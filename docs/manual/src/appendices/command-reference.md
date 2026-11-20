@@ -52,7 +52,9 @@ lc
 │   ├── packet-custody     Initialize raw receiver custody (offline)
 │   └── policy-store       Initialize encrypted signed policy (offline)
 ├── rm                     Remove resources
-│   └── filter             Remove a filter
+│   ├── filter             Remove a filter
+│   ├── packet-spool       Purge raw sender payload (offline)
+│   └── event-spool        Purge event sender payload (offline)
 ├── migrate                Offline encrypted store initialization/migration
 │   ├── filter-store       Managed filters (all/cli/processor/tap builds)
 │   └── li-state           Administrative state (LI builds only)
@@ -1318,6 +1320,59 @@ lc rm filter [flags]
 | `--file`      | `-f`  | string |              | Load filter IDs from file |
 
 Plus [TLS Client Flags](#tls-client-flags) and `--insecure`.
+
+---
+
+### `lc rm packet-spool` {#lc-rm-packet-spool}
+
+Purge all retained raw sender payload offline. Stop and join its owner first. The command preserves storage identity and sequence history, and commits a fresh destination block plus exact loss coverage before deletion. It never acknowledges or enables delivery. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for failure handling, encrypted storage and receipt settlement.
+
+<!-- i18n:skip -->
+
+```
+lc rm packet-spool [flags]
+```
+
+| Flag                 | Type         | Default      | Description                                         |
+| -------------------- | ------------ | ------------ | --------------------------------------------------- |
+| `--dir`              | string       | **required** | Existing raw sender spool directory.                |
+| `--source-id`        | string       | **required** | Original hunter/source ID.                          |
+| `--destination-id`   | string       | **required** | Original logical receipt destination.               |
+| `--ack-scope`        | string       | `receiver`   | Original `receiver` or `central` receipt scope.     |
+| `--protection`       | string       | **required** | Original `private` or `encrypted` protection mode.  |
+| `--key-id`           | string       | Empty        | Active encryption key ID.                           |
+| `--key-file`         | string       | Empty        | Private file containing the active raw 32-byte key. |
+| `--read-key`         | string array | Empty        | Repeatable prior `id=path` key reference.           |
+| `--max-bytes`        | uint64       | `0`          | Retained-byte validation bound; `0` is unlimited.   |
+| `--max-record-bytes` | uint64       | `4194304`    | Per-record payload validation limit.                |
+| `--max-read-bytes`   | uint64       | `0`          | Read bound; `0` selects the store default.          |
+| `--max-records`      | integer      | `4096`       | Retained-record validation limit.                   |
+| `--max-loss-ranges`  | integer      | `4096`       | Exact loss metadata limit.                          |
+
+Encrypted protection requires `--key-id`, `--key-file` and any prior keys needed to read retained objects. Match the original configured limits. No `--max-age` option is provided: administrative open disables expiry. Missing, busy, uninitialized, unbound or incompatible stores are refused without initialization or migration.
+
+---
+
+### `lc rm event-spool` {#lc-rm-event-spool}
+
+Purge a bound hunter event spool or a complete processor/tap upstream root offline. Stop and join its owner first. Direct child purge is refused; use `--upstream-root` for processor/tap storage. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for the shared-root block, separate child transactions and partial-failure recovery.
+
+<!-- i18n:skip -->
+
+```
+lc rm event-spool [flags]
+```
+
+| Flag                 | Type    | Default      | Description                                                      |
+| -------------------- | ------- | ------------ | ---------------------------------------------------------------- |
+| `--dir`              | string  | **required** | Existing hunter event spool or complete upstream root.           |
+| `--source-id`        | string  | Empty        | Required for a hunter spool; invalid with `--upstream-root`.     |
+| `--destination-id`   | string  | **required** | Original logical event destination.                              |
+| `--trusted-cert`     | string  | **required** | Single PEM certificate matching the retained authority SPKI pin. |
+| `--max-record-bytes` | uint64  | `0`          | Record validation limit; `0` selects the store maximum.          |
+| `--upstream-root`    | boolean | `false`      | Purge all producer sessions under an initialized upstream root.  |
+
+This command preserves directories, bindings, identities, sequence history and prior exact losses. It commits a fresh operator block and exact loss coverage before removing payload; it never acknowledges delivery, enables a destination or promises secure erasure.
 
 ---
 

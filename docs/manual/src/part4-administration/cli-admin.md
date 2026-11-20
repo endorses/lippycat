@@ -44,9 +44,50 @@ flowchart LR
 
 </figure>
 
-All remote commands connect to a processor via gRPC and share a common set of connection flags. Local commands (`show config`, `list interfaces`) run without a processor connection.
+All remote commands connect to a processor via gRPC and share a common set of connection flags. Local commands (`show config`, `list interfaces`, `rm packet-spool`, `rm event-spool`) run without a processor connection.
 
 The example results below use illustrative values. Interface names and descriptions depend on the host; optional JSON fields depend on the deployment and available telemetry.
+
+## Offline Spool Purge {#offline-spool-purge}
+
+Stop the hunter, processor or tap and wait for all workers to finish before using `lc rm packet-spool` or `lc rm event-spool`. These commands take exclusive ownership of existing sender storage. Busy, missing, uninitialized, unbound or incompatible stores are refused; purge does not initialize or migrate them. Supply the original source, logical destination and storage configuration. Endpoint edits do not authorize discarding old custody.
+
+Purge commits a fresh `operator_block` generation and exact loss coverage before deleting retained payload. It preserves directories, producer identities, sequence and ACK frontiers, existing losses and confirmations, and encryption keys. Even an empty purge fences earlier enable attempts. It never acknowledges delivery or enables a destination. Removing payload files does not promise secure erasure; metadata and exact loss reports remain for normal receipt settlement.
+
+Use the original configured raw storage limits, especially if they exceed the command defaults. Age expiry is disabled during administrative open so deliberate removal is recorded as `purged`, not `expired`. Insufficient loss metadata capacity preserves the retained payload. See the [raw purge flags](../appendices/command-reference.md#lc-rm-packet-spool) and [event purge flags](../appendices/command-reference.md#lc-rm-event-spool).
+
+Raw packet purge, with the original receipt scope and protection mode:
+
+<!-- i18n:skip -->
+
+```bash
+lc rm packet-spool --dir /var/lib/lippycat/raw \
+  --source-id edge-01 --destination-id central-domain \
+  --ack-scope central --protection private
+```
+
+For encrypted raw storage, also provide its active `--key-id` and `--key-file`, and any required prior `--read-key id=path` references. A hunter's bound event spool uses its original source ID and the single PEM certificate matching the stored authority pin:
+
+<!-- i18n:skip -->
+
+```bash
+lc rm event-spool --dir /var/lib/lippycat/events \
+  --source-id edge-01 --destination-id central-domain \
+  --trusted-cert /etc/lippycat/central.crt
+```
+
+Processor/tap upstream storage requires the complete initialized root and `--upstream-root`; `--source-id` and direct child purge are refused in this mode. The command acquires the root and every child before blocking the shared destination. Child purges are separate transactions: a partial failure leaves the root blocked for inspection and retry, with the root, guard and child directories retained.
+
+<!-- i18n:skip -->
+
+```bash
+lc rm event-spool --upstream-root --dir /var/lib/lippycat/upstream-events \
+  --destination-id central-domain --trusted-cert /etc/lippycat/central.crt
+```
+
+A failed publication retains payload under the last known custody metadata; uncertain durability deletes nothing and requires reopening the same store to resolve its visible complete state. A committed purge may report a later cleanup failure: the block and loss coverage are already durable, and cleanup can be retried. Preserve the directory and follow the reported error rather than deleting files.
+
+After restart with the original binding, normal receiver authentication, valid receipts and pending loss delivery remain available while blocked. Resuming payload production or delivery requires a separate explicit authenticated same-destination enable. See [raw packet destination access](../part3-distributed/hunt.md#raw-packet-destination-access) and [upstream event protection](../part3-distributed/processor-failover.md#protect-upstream-event-spools).
 
 ## Connection Flags {#connection-flags}
 

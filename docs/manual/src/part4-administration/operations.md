@@ -290,8 +290,9 @@ instead of reporting successful delivery. A durability-uncertain error likewise
 blocks forwarding and spool changes. Stop the affected node and reopen the same
 directory to recover its last complete state. On ownership, corruption, or
 recovery errors, preserve the entire directory, correct the reported cause, and
-restart. Move it aside only when you explicitly accept all outstanding events
-as lost.
+restart. For deliberate payload removal, stop and join the owner and use
+[offline spool purge](cli-admin.md#offline-spool-purge), which preserves exact
+loss accounting and a fresh destination block.
 
 Before an upgrade that changes the event analysis policy fingerprint, drain
 pending events-mode spool records with the prior version and its original

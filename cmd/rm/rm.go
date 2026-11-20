@@ -11,10 +11,12 @@ import (
 var RmCmd = &cobra.Command{
 	Use:   "rm",
 	Short: "Remove resources",
-	Long: `Remove resources from remote processors.
+	Long: `Remove remote resources or purge retained payload in offline local spools.
 
 Subcommands:
   filter  - Remove a filter
+  packet-spool - Purge retained raw payload with exact loss coverage
+  event-spool  - Purge retained event payload with exact loss coverage
 
 Examples:
   lc rm filter --id myfilter

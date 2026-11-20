@@ -799,14 +799,14 @@ Primary modules: [raw packet configuration](../../internal/pkg/hunter/packetforw
 - [ ] Add persisted enabled/blocked destination state and reason. Classify authenticated revocation or destination permission failure separately from network failure and invalid/untrusted peer input.
 - [ ] Stop new reliable production for a blocked destination across endpoint failover and restart; preserve existing custody, historical identity and valid receipt processing.
 - [x] Require explicit authenticated same-destination re-enable; omission, startup defaults and endpoint edits cannot erase a persisted block.
-- [ ] Implement administrative purge with exact committed loss coverage before deletion. Preserve uncertain state on failed commit/cleanup and prevent stale control generations from unblocking a destination.
+- [x] Implement administrative purge with exact committed loss coverage before deletion. Preserve uncertain state on failed commit/cleanup and prevent stale control generations from unblocking a destination.
 - [x] Document directory ownership and rollback/upgrade behavior for raw/event stores, including unsupported downgrade and independent destination namespaces.
 
 Verification:
 
 - [ ] Recover retained events/raw records across same-destination endpoint failover, unrelated destination change, blocked restart and explicit re-enable.
 - [x] Upgrade a legacy event directory, reject ambiguous migration, and inject failure before/after manifest publication without relabeling or deleting evidence.
-- [ ] Verify block persistence, receipt handling while blocked, forged/untrusted control rejection and purge failure/uncertainty with exact loss retention.
+- [x] Verify block persistence, receipt handling while blocked, forged/untrusted control rejection and purge failure/uncertainty with exact loss retention.
 
 Re-enable is qualified for hunter packets/events and the shared processor/tap
 event router. Each owner captures only explicit startup intent and its exact
@@ -815,7 +815,8 @@ for the complete retained identity; events require the verified bound stream's
 accepted Open and full policy CAS. Address edits, default values, old readiness,
 reconnects and stale callbacks do not create another target. Actual direct and
 relayed raw tests and real event-Open restart/reblock tests provide the evidence;
-broader blocked-delivery/failover and purge requirements remain separate below.
+broader blocked-delivery/failover requirements remain separate below; offline
+purge is qualified in the administrative purge follow-up.
 
 Directory ownership and upgrade behavior are documented in
 [Store ownership and upgrades](../PROCESSOR_FAILOVER.md#store-ownership-and-upgrades)
@@ -13377,3 +13378,50 @@ actionable issue. CUDA and privileged live capture remain not-run.
 The [controls and relay coverage ledger](../research/hunter-completeness-coverage.md#hc-26-controls-relay)
 records current source and test evidence. Three original phase-8 rows are now
 complete; checklist accounting is 285 checked and 105 open.
+
+
+### Offline administrative purge
+
+`lc rm packet-spool` and `lc rm event-spool` now open existing stores under
+exclusive offline ownership. `--upstream-root` covers the complete processor/tap
+event root, acquiring every child before blocking or purging. Missing,
+uninitialized, foreign, ambiguous or actively owned stores are refused; the
+commands do not provision or migrate a store. Original destination binding,
+protection, keys and configured resource bounds remain required.
+
+Raw and bound event purge compare the complete owner, saved access state and
+assigned frontier before mutation. They close admission and commit a fresh
+operator block with exact normalized omission coverage before deleting payload.
+An empty purge still fences delayed enable callbacks. Existing confirmations,
+receipt authority, highwaters and producer identities remain intact. Capacity or
+accounting overflow preserves payload. Uncertain publication deletes nothing;
+committed cleanup failures retain exact loss and can be recovered without
+counting it again. Event administration anchors writes to the owned directory
+and refuses replacement, symlinks, hardlinks and foreign ownership before writes.
+
+An upstream root commits its new block before independent child transactions.
+Cancellation or partial failure preserves that block, completed child losses and
+unpurged custody for retry. This provides no cross-directory atomicity claim.
+A real mTLS raw restart test settles the purge loss through a signed receiver
+receipt while capture and native processing remain dormant. No purge operation
+enables delivery, acknowledges receiver custody or securely erases media.
+
+The original purge row and its block/control/purge verification row are complete.
+The latter also uses existing raw/event restart, admitted receipt, untrusted
+proof and verified-stream rejection regressions. The separate endpoint-failover
+and production-stop requirements remain open, as do an independently authorized
+denial issuer and the event physical-capture-epoch wire projection. No wire,
+signing format or dependency changes are introduced.
+
+Final-source `make test` passes all-tag integration and dedicated LI suites.
+Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and
+LI exclusion. Full affected `all,li` races pass cmd/rm, all hunter packages,
+packetspool and processor/upstream (hunter 41.638s, upstream 11.935s). CLI-tag
+command and full raw/event spool races pass three repetitions. Separate command,
+storage and verification-scope reviews find no remaining actionable issue.
+Manual checks, all three edition builds and rendered command/default/link checks
+pass. CUDA and privileged live capture remain not-run.
+
+The [purge coverage ledger](../research/hunter-completeness-coverage.md#hc-26-purge)
+records source and verification evidence. Checklist accounting is now 287 checked
+and 103 open.

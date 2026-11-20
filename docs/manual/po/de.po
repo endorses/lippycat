@@ -43900,3 +43900,227 @@ msgstr "`LIPPYCAT_HUNTER_DESTINATION_ACCESS`"
 #: src/appendices/config-reference.md:1307
 msgid "Hunter raw destination access uses `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS`, or `hunter.destination_access`, in that precedence order, followed by the `enabled` default. Values must be exactly the strings `enabled` or `blocked`. Omission preserves a saved block; explicit use requires reliable packet forwarding without event fallback, a persistent spool, a configured receiver and verified mutual TLS. See [Raw packet destination access](../part3-distributed/hunt.md#raw-packet-destination-access) for startup, fresh-grant and retention behavior."
 msgstr "Der Zielzugriff für Rohpakete des Hunters verwendet `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS` oder `hunter.destination_access` in dieser Rangfolge, gefolgt vom Standard `enabled`. Werte müssen exakt die Zeichenfolgen `enabled` oder `blocked` sein. Weglassen erhält eine gespeicherte Sperre; explizite Verwendung erfordert zuverlässige Paketweiterleitung ohne Ereignis-Fallback, einen persistenten Spool, einen konfigurierten Empfänger und verifiziertes gegenseitiges TLS. Siehe [Zielzugriff für Rohpakete](../part3-distributed/hunt.md#raw-packet-destination-access) zu Start, frischer Freigabe und Aufbewahrung."
+
+#: src/part3-distributed/hunt.md:248
+msgid "On blocked startup, the hunter runs its control connection and retention maintenance, but defers native protocol constructors, packet capture and the raw producer. Existing retained custody and valid receipts remain effective. Configured retention commits exact loss coverage before deleting expired payload, including while disconnected. Blocking does not purge the spool. For deliberate payload removal after stopping and joining the hunter, use [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge); it commits exact loss coverage and a fresh block without resetting identity or acknowledging delivery."
+msgstr "Bei blockiertem Start betreibt der Hunter seine Steuerverbindung und die Aufbewahrungswartung, verschiebt jedoch native Protokollkonstruktoren, Paketerfassung und den Rohpaketproduzenten. Bestehende Verwahrung und gültige Belege bleiben wirksam. Die konfigurierte Aufbewahrung schreibt eine exakte Verlustabdeckung fest, bevor abgelaufene Nutzdaten gelöscht werden, auch ohne Verbindung. Eine Blockierung leert den Spool nicht. Verwenden Sie nach dem Beenden des Hunters und aller seiner Worker die [Offline-Spool-Bereinigung](../part4-administration/cli-admin.md#offline-spool-purge), um Nutzdaten gezielt zu entfernen; sie schreibt exakte Verlustabdeckung und eine neue Blockierung fest, ohne die Identität zurückzusetzen oder die Übermittlung zu quittieren."
+
+#: src/part3-distributed/processor-failover.md:160
+msgid "Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling. For deliberate payload removal after stopping and joining the owner, use [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge). Processor/tap upstream roots require `lc rm event-spool --upstream-root`; partial failure leaves the shared destination blocked for retry."
+msgstr "Die Ereignisweiterleitung von Huntern unterstützt [Ereignis-Zielzugriff](hunt.md#event-destination-access). Zuverlässige Rohpaket-Hunter unterstützen [Rohpaket-Zielzugriff](hunt.md#raw-packet-destination-access), einschließlich einer neuen signierten Challenge vor dem Aufheben einer gespeicherten Blockierung. Ein signierter Bereitschaftsbeleg allein kann sie nicht aufheben. Bei blockierter Verwahrung bleiben Belegverarbeitung und Aufbewahrung wirksam. Verwenden Sie nach dem Beenden des Eigentümers und aller seiner Worker die [Offline-Spool-Bereinigung](../part4-administration/cli-admin.md#offline-spool-purge), um Nutzdaten gezielt zu entfernen. Für Upstream-Wurzelverzeichnisse von Prozessoren und Taps ist `lc rm event-spool --upstream-root` erforderlich; bei einem teilweisen Fehlschlag bleibt das gemeinsame Ziel bis zum erneuten Versuch blockiert."
+
+#: src/part4-administration/cli-admin.md:47
+msgid "All remote commands connect to a processor via gRPC and share a common set of connection flags. Local commands (`show config`, `list interfaces`, `rm packet-spool`, `rm event-spool`) run without a processor connection."
+msgstr "Alle Remote-Befehle verbinden sich per gRPC mit einem Prozessor und verwenden dieselben Verbindungsflags. Lokale Befehle (`show config`, `list interfaces`, `rm packet-spool`, `rm event-spool`) laufen ohne Prozessorverbindung."
+
+#: src/part4-administration/cli-admin.md:51
+msgid "Offline Spool Purge"
+msgstr "Offline-Spool-Bereinigung"
+
+#: src/part4-administration/cli-admin.md:53
+msgid "Stop the hunter, processor or tap and wait for all workers to finish before using `lc rm packet-spool` or `lc rm event-spool`. These commands take exclusive ownership of existing sender storage. Busy, missing, uninitialized, unbound or incompatible stores are refused; purge does not initialize or migrate them. Supply the original source, logical destination and storage configuration. Endpoint edits do not authorize discarding old custody."
+msgstr "Beenden Sie vor `lc rm packet-spool` oder `lc rm event-spool` den Hunter, Prozessor oder Tap und warten Sie, bis alle Worker beendet sind. Diese Befehle übernehmen exklusiv den bestehenden Senderspeicher. Belegte, fehlende, nicht initialisierte, ungebundene oder inkompatible Speicher werden abgelehnt; die Bereinigung initialisiert oder migriert sie nicht. Geben Sie die ursprüngliche Quelle, das logische Ziel und die Speicherkonfiguration an. Änderungen am Endpunkt berechtigen nicht zum Verwerfen alter Verwahrung."
+
+#: src/part4-administration/cli-admin.md:57
+msgid "Purge commits a fresh `operator_block` generation and exact loss coverage before deleting retained payload. It preserves directories, producer identities, sequence and ACK frontiers, existing losses and confirmations, and encryption keys. Even an empty purge fences earlier enable attempts. It never acknowledges delivery or enables a destination. Removing payload files does not promise secure erasure; metadata and exact loss reports remain for normal receipt settlement."
+msgstr "Die Bereinigung schreibt vor dem Löschen aufbewahrter Nutzdaten eine neue `operator_block`-Generation und exakte Verlustabdeckung fest. Verzeichnisse, Produzentenidentitäten, Sequenz- und ACK-Grenzen, bestehende Verluste und Bestätigungen sowie Verschlüsselungsschlüssel bleiben erhalten. Auch eine leere Bereinigung sperrt frühere Freigabeversuche aus. Sie quittiert niemals die Übermittlung und gibt kein Ziel frei. Das Entfernen von Nutzdatendateien garantiert keine sichere Löschung; Metadaten und exakte Verlustmeldungen bleiben für die normale Belegabwicklung erhalten."
+
+#: src/part4-administration/cli-admin.md:57
+msgid "Use the original configured raw storage limits, especially if they exceed the command defaults. Age expiry is disabled during administrative open so deliberate removal is recorded as `purged`, not `expired`. Insufficient loss metadata capacity preserves the retained payload. See the [raw purge flags](../appendices/command-reference.md#lc-rm-packet-spool) and [event purge flags](../appendices/command-reference.md#lc-rm-event-spool)."
+msgstr "Verwenden Sie die ursprünglich konfigurierten Rohspeichergrenzen, insbesondere wenn sie die Befehlsvorgaben überschreiten. Beim administrativen Öffnen ist der altersbedingte Ablauf deaktiviert, damit gezieltes Entfernen als `purged` statt `expired` erfasst wird. Reicht die Kapazität für Verlustmetadaten nicht aus, bleiben die aufbewahrten Nutzdaten erhalten. Siehe die [Flags für die Rohpaketbereinigung](../appendices/command-reference.md#lc-rm-packet-spool) und die [Flags für die Ereignisbereinigung](../appendices/command-reference.md#lc-rm-event-spool)."
+
+#: src/part4-administration/cli-admin.md:59
+msgid "Raw packet purge, with the original receipt scope and protection mode:"
+msgstr "Rohpaketbereinigung mit dem ursprünglichen Belegumfang und Schutzmodus:"
+
+#: src/part4-administration/cli-admin.md:69
+msgid "For encrypted raw storage, also provide its active `--key-id` and `--key-file`, and any required prior `--read-key id=path` references. A hunter's bound event spool uses its original source ID and the single PEM certificate matching the stored authority pin:"
+msgstr "Geben Sie für verschlüsselten Rohspeicher außerdem die aktiven Angaben `--key-id` und `--key-file` sowie erforderliche frühere Schlüsselverweise `--read-key id=path` an. Ein gebundener Ereignis-Spool eines Hunters verwendet seine ursprüngliche Quell-ID und das einzelne PEM-Zertifikat, das zur gespeicherten Autoritätsschlüsselbindung passt:"
+
+#: src/part4-administration/cli-admin.md:79
+msgid "Processor/tap upstream storage requires the complete initialized root and `--upstream-root`; `--source-id` and direct child purge are refused in this mode. The command acquires the root and every child before blocking the shared destination. Child purges are separate transactions: a partial failure leaves the root blocked for inspection and retry, with the root, guard and child directories retained."
+msgstr "Upstream-Speicher von Prozessoren und Taps erfordert das vollständige initialisierte Wurzelverzeichnis und `--upstream-root`; `--source-id` und die direkte Bereinigung einzelner Kind-Spools werden in diesem Modus abgelehnt. Der Befehl übernimmt das Wurzelverzeichnis und alle Kind-Spools, bevor er das gemeinsame Ziel blockiert. Kind-Spools werden in getrennten Transaktionen bereinigt: Bei einem teilweisen Fehlschlag bleibt die Wurzel für Prüfung und Wiederholung blockiert; Wurzel-, Schutz- und Kindverzeichnisse bleiben erhalten."
+
+#: src/part4-administration/cli-admin.md:88
+msgid "A failed publication retains payload under the last known custody metadata; uncertain durability deletes nothing and requires reopening the same store to resolve its visible complete state. A committed purge may report a later cleanup failure: the block and loss coverage are already durable, and cleanup can be retried. Preserve the directory and follow the reported error rather than deleting files."
+msgstr "Eine fehlgeschlagene Veröffentlichung behält Nutzdaten unter den zuletzt bekannten Verwahrungsmetadaten; bei ungewisser Dauerhaftigkeit wird nichts gelöscht, und derselbe Speicher muss erneut geöffnet werden, um seinen sichtbaren vollständigen Zustand zu bestimmen. Eine festgeschriebene Bereinigung kann einen späteren Fehler beim Aufräumen melden: Blockierung und Verlustabdeckung sind bereits dauerhaft gespeichert, und das Aufräumen kann wiederholt werden. Bewahren Sie das Verzeichnis und beheben Sie den gemeldeten Fehler, statt Dateien zu löschen."
+
+#: src/part4-administration/cli-admin.md:90
+msgid "After restart with the original binding, normal receiver authentication, valid receipts and pending loss delivery remain available while blocked. Resuming payload production or delivery requires a separate explicit authenticated same-destination enable. See [raw packet destination access](../part3-distributed/hunt.md#raw-packet-destination-access) and [upstream event protection](../part3-distributed/processor-failover.md#protect-upstream-event-spools)."
+msgstr "Nach einem Neustart mit der ursprünglichen Bindung bleiben normale Empfängerauthentifizierung, gültige Belege und ausstehende Verlustübermittlung auch bei Blockierung verfügbar. Die Wiederaufnahme von Nutzdatenproduktion oder -übermittlung erfordert eine separate explizite authentifizierte Freigabe desselben Ziels. Siehe [Rohpaket-Zielzugriff](../part3-distributed/hunt.md#raw-packet-destination-access) und [Schutz von Upstream-Ereignissen](../part3-distributed/processor-failover.md#protect-upstream-event-spools)."
+
+#: src/part4-administration/operations.md:288
+msgid "If storage cannot retain an event and its exact loss coverage, forwarding stops instead of reporting successful delivery. A durability-uncertain error likewise blocks forwarding and spool changes. Stop the affected node and reopen the same directory to recover its last complete state. On ownership, corruption, or recovery errors, preserve the entire directory, correct the reported cause, and restart. For deliberate payload removal, stop and join the owner and use [offline spool purge](cli-admin.md#offline-spool-purge), which preserves exact loss accounting and a fresh destination block."
+msgstr "Kann der Speicher ein Ereignis und seine exakte Verlustabdeckung nicht aufbewahren, stoppt die Weiterleitung, statt erfolgreiche Übermittlung zu melden. Ein Fehler mit ungewisser Dauerhaftigkeit blockiert ebenfalls die Weiterleitung und Spool-Änderungen. Beenden Sie den betroffenen Knoten und öffnen Sie dasselbe Verzeichnis erneut, um seinen letzten vollständigen Zustand wiederherzustellen. Bewahren Sie bei Eigentums-, Beschädigungs- oder Wiederherstellungsfehlern das gesamte Verzeichnis, beheben Sie die gemeldete Ursache und starten Sie neu. Beenden Sie zum gezielten Entfernen von Nutzdaten den Eigentümer und alle seine Worker und verwenden Sie die [Offline-Spool-Bereinigung](cli-admin.md#offline-spool-purge), die exakte Verlustbuchführung und eine neue Zielblockierung erhält."
+
+#: src/appendices/command-reference.md:1326
+msgid "`lc rm packet-spool`"
+msgstr "`lc rm packet-spool`"
+
+#: src/appendices/command-reference.md:1328
+msgid "Purge all retained raw sender payload offline. Stop and join its owner first. The command preserves storage identity and sequence history, and commits a fresh destination block plus exact loss coverage before deletion. It never acknowledges or enables delivery. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for failure handling, encrypted storage and receipt settlement."
+msgstr "Bereinigt alle aufbewahrten Rohdaten des Senders offline. Beenden Sie zunächst den Eigentümer und alle seine Worker. Der Befehl erhält Speicheridentität und Sequenzhistorie und schreibt vor dem Löschen eine neue Zielblockierung samt exakter Verlustabdeckung fest. Er quittiert die Übermittlung nicht und gibt sie nicht frei. Siehe [Offline-Spool-Bereinigung](../part4-administration/cli-admin.md#offline-spool-purge) für Fehlerbehandlung, verschlüsselten Speicher und Belegabwicklung."
+
+#: src/appendices/command-reference.md:1338
+#: src/appendices/command-reference.md:1368
+msgid "`--dir`"
+msgstr "`--dir`"
+
+#: src/appendices/command-reference.md:1338
+msgid "Existing raw sender spool directory."
+msgstr "Bestehendes Rohdaten-Spool-Verzeichnis des Senders."
+
+#: src/appendices/command-reference.md:1339
+#: src/appendices/command-reference.md:1369
+msgid "`--source-id`"
+msgstr "`--source-id`"
+
+#: src/appendices/command-reference.md:1339
+msgid "Original hunter/source ID."
+msgstr "Ursprüngliche Hunter-/Quell-ID."
+
+#: src/appendices/command-reference.md:1340
+#: src/appendices/command-reference.md:1370
+msgid "`--destination-id`"
+msgstr "`--destination-id`"
+
+#: src/appendices/command-reference.md:1340
+msgid "Original logical receipt destination."
+msgstr "Ursprüngliches logisches Belegziel."
+
+#: src/appendices/command-reference.md:1341
+msgid "`--ack-scope`"
+msgstr "`--ack-scope`"
+
+#: src/appendices/command-reference.md:1341
+msgid "`receiver`"
+msgstr "`receiver`"
+
+#: src/appendices/command-reference.md:1341
+msgid "Original `receiver` or `central` receipt scope."
+msgstr "Ursprünglicher Belegumfang `receiver` oder `central`."
+
+#: src/appendices/command-reference.md:1342
+msgid "`--protection`"
+msgstr "`--protection`"
+
+#: src/appendices/command-reference.md:1342
+msgid "Original `private` or `encrypted` protection mode."
+msgstr "Ursprünglicher Schutzmodus `private` oder `encrypted`."
+
+#: src/appendices/command-reference.md:1343
+msgid "`--key-id`"
+msgstr "`--key-id`"
+
+#: src/appendices/command-reference.md:1343
+msgid "Active encryption key ID."
+msgstr "ID des aktiven Verschlüsselungsschlüssels."
+
+#: src/appendices/command-reference.md:1344
+msgid "`--key-file`"
+msgstr "`--key-file`"
+
+#: src/appendices/command-reference.md:1344
+msgid "Private file containing the active raw 32-byte key."
+msgstr "Private Datei mit dem aktiven Schlüssel aus 32 Rohbytes."
+
+#: src/appendices/command-reference.md:1345
+msgid "`--read-key`"
+msgstr "`--read-key`"
+
+#: src/appendices/command-reference.md:1345
+msgid "Repeatable prior `id=path` key reference."
+msgstr "Wiederholbarer früherer Schlüsselverweis `id=path`."
+
+#: src/appendices/command-reference.md:1346
+msgid "`--max-bytes`"
+msgstr "`--max-bytes`"
+
+#: src/appendices/command-reference.md:1346
+msgid "Retained-byte validation bound; `0` is unlimited."
+msgstr "Prüfgrenze für aufbewahrte Bytes; `0` ist unbegrenzt."
+
+#: src/appendices/command-reference.md:1347
+#: src/appendices/command-reference.md:1372
+msgid "`--max-record-bytes`"
+msgstr "`--max-record-bytes`"
+
+#: src/appendices/command-reference.md:1347
+msgid "Per-record payload validation limit."
+msgstr "Prüfgrenze für Nutzdaten pro Datensatz."
+
+#: src/appendices/command-reference.md:1348
+msgid "`--max-read-bytes`"
+msgstr "`--max-read-bytes`"
+
+#: src/appendices/command-reference.md:1348
+msgid "Read bound; `0` selects the store default."
+msgstr "Lesegrenze; `0` wählt die Speichervorgabe."
+
+#: src/appendices/command-reference.md:1349
+msgid "`--max-records`"
+msgstr "`--max-records`"
+
+#: src/appendices/command-reference.md:1349
+msgid "Retained-record validation limit."
+msgstr "Prüfgrenze für aufbewahrte Datensätze."
+
+#: src/appendices/command-reference.md:1350
+msgid "`--max-loss-ranges`"
+msgstr "`--max-loss-ranges`"
+
+#: src/appendices/command-reference.md:1350
+msgid "Exact loss metadata limit."
+msgstr "Grenze für exakte Verlustmetadaten."
+
+#: src/appendices/command-reference.md:1352
+msgid "Encrypted protection requires `--key-id`, `--key-file` and any prior keys needed to read retained objects. Match the original configured limits. No `--max-age` option is provided: administrative open disables expiry. Missing, busy, uninitialized, unbound or incompatible stores are refused without initialization or migration."
+msgstr "Verschlüsselter Schutz erfordert `--key-id`, `--key-file` und alle früheren Schlüssel, die zum Lesen aufbewahrter Objekte benötigt werden. Verwenden Sie die ursprünglich konfigurierten Grenzen. Eine Option `--max-age` wird nicht angeboten: Administratives Öffnen deaktiviert den Ablauf. Fehlende, belegte, nicht initialisierte, ungebundene oder inkompatible Speicher werden ohne Initialisierung oder Migration abgelehnt."
+
+#: src/appendices/command-reference.md:1356
+msgid "`lc rm event-spool`"
+msgstr "`lc rm event-spool`"
+
+#: src/appendices/command-reference.md:1358
+msgid "Purge a bound hunter event spool or a complete processor/tap upstream root offline. Stop and join its owner first. Direct child purge is refused; use `--upstream-root` for processor/tap storage. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for the shared-root block, separate child transactions and partial-failure recovery."
+msgstr "Bereinigt einen gebundenen Hunter-Ereignis-Spool oder ein vollständiges Upstream-Wurzelverzeichnis eines Prozessors/Taps offline. Beenden Sie zunächst den Eigentümer und alle seine Worker. Direkte Kind-Spool-Bereinigung wird abgelehnt; verwenden Sie für Prozessor-/Tap-Speicher `--upstream-root`. Siehe [Offline-Spool-Bereinigung](../part4-administration/cli-admin.md#offline-spool-purge) für die gemeinsame Wurzelblockierung, getrennte Kindtransaktionen und Wiederherstellung nach teilweisen Fehlschlägen."
+
+#: src/appendices/command-reference.md:1368
+msgid "Existing hunter event spool or complete upstream root."
+msgstr "Bestehender Hunter-Ereignis-Spool oder vollständiges Upstream-Wurzelverzeichnis."
+
+#: src/appendices/command-reference.md:1369
+msgid "Required for a hunter spool; invalid with `--upstream-root`."
+msgstr "Für einen Hunter-Spool erforderlich; mit `--upstream-root` unzulässig."
+
+#: src/appendices/command-reference.md:1370
+msgid "Original logical event destination."
+msgstr "Ursprüngliches logisches Ereignisziel."
+
+#: src/appendices/command-reference.md:1371
+msgid "`--trusted-cert`"
+msgstr "`--trusted-cert`"
+
+#: src/appendices/command-reference.md:1371
+msgid "Single PEM certificate matching the retained authority SPKI pin."
+msgstr "Einzelnes PEM-Zertifikat passend zur gespeicherten SPKI-Autoritätsschlüsselbindung."
+
+#: src/appendices/command-reference.md:1372
+msgid "Record validation limit; `0` selects the store maximum."
+msgstr "Prüfgrenze für Datensätze; `0` wählt das Speichermaximum."
+
+#: src/appendices/command-reference.md:1373
+msgid "`--upstream-root`"
+msgstr "`--upstream-root`"
+
+#: src/appendices/command-reference.md:1373
+msgid "Purge all producer sessions under an initialized upstream root."
+msgstr "Alle Produzentensitzungen unter einem initialisierten Upstream-Wurzelverzeichnis bereinigen."
+
+#: src/appendices/command-reference.md:1375
+msgid "This command preserves directories, bindings, identities, sequence history and prior exact losses. It commits a fresh operator block and exact loss coverage before removing payload; it never acknowledges delivery, enables a destination or promises secure erasure."
+msgstr "Dieser Befehl erhält Verzeichnisse, Bindungen, Identitäten, Sequenzhistorie und frühere exakte Verluste. Er schreibt vor dem Entfernen von Nutzdaten eine neue Betreiberblockierung und exakte Verlustabdeckung fest; er quittiert keine Übermittlung, gibt kein Ziel frei und verspricht keine sichere Löschung."
+
+#: src/appendices/config-reference.md:1313
+msgid "Offline purge uses explicit command flags rather than runtime spool settings. Match the original storage identity, protection, keys and validation limits; administrative open disables age expiry. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for raw, hunter-event and complete upstream-root commands."
+msgstr "Die Offline-Bereinigung verwendet explizite Befehlsflags statt der Spool-Einstellungen des laufenden Betriebs. Verwenden Sie die ursprüngliche Speicheridentität, den Schutz, die Schlüssel und die Prüfgrenzen; administratives Öffnen deaktiviert den altersbedingten Ablauf. Siehe [Offline-Spool-Bereinigung](../part4-administration/cli-admin.md#offline-spool-purge) für Befehle für Rohpakete, Hunter-Ereignisse und vollständige Upstream-Wurzelverzeichnisse."

@@ -1,10 +1,18 @@
 # Raw destination-access checkpoint ownership
 
-The raw packet spool has an internal destination-access gate, distinct from
-packet selection, flow control and transport reachability. This is a storage and
-transport foundation. Command configuration, authenticated rejection handling and
-operator re-enable are not connected yet; there is no user-facing access flag.
-Event-spool access persistence and administrative purge remain separate work.
+The raw packet spool's destination-access gate is wired into hunter command
+configuration, fresh authentication and native/capture activation. It is distinct
+from packet selection, flow control and transport reachability. Hunter exposes
+`--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS` and selected-file
+`hunter.destination_access`, in that priority order. Values are exactly `enabled`
+or `blocked`; omission never authorizes clearing a saved block. Explicit use
+requires reliable packet forwarding, persistent storage and verified mTLS.
+
+Offline administrative purge is available through `lc rm packet-spool`. See the
+[command guide](../../cmd/rm/README.md#offline-spool-purge) and
+[fresh-authentication contract](raw-destination-authentication.md). The current
+production authority issues grants only; signed-denial issuance and broader
+lifecycle qualification remain separate work.
 
 ## State and recovery
 
@@ -43,8 +51,10 @@ compares the full producer identity and exact captured blocked state under the
 spool lock, then commits enabled state while retaining the generation. A later
 block, epoch/session replacement or failed reblock invalidates an earlier enable
 callback. Startup defaults, endpoint edits and transport recovery are not enable
-authority. Future connection hooks must enforce this caller contract before
-exposing the capability.
+authority. The [hunter access owner](../../internal/pkg/hunter/packet_destination_access.go)
+captures one startup enable target and supplies the generation-pinned connection
+hooks. Only a fresh verified authority grant can clear that exact target before
+native/capture activation; reconnect cannot renew it.
 
 ## Admission and custody
 
@@ -60,9 +70,29 @@ and receive its valid authenticated receipt; blocking cannot recall that admissi
 pacing callback. Existing expiry and exact loss accounting continue before that
 parking point. Receipts, loss confirmation and session retirement retain their
 existing authority checks; blocking alone never deletes or relabels custody.
-Loss-only progress requires a still-authorized transport. Future authenticated
-rejection hooks must close a rejected channel rather than using this permission
-to continue sending controls on it.
+Loss-only progress requires a still-authorized transport. A verified signed-denial
+callback cancels the payload pass before publishing its block. Permission for
+payload-free progress does not authorize using a rejected channel.
+
+## Offline administrative purge
+
+After stopping and joining the runtime owner,
+[`OpenForAdministration`](../../internal/pkg/packetspool/administration.go) opens
+an existing initialized store with its original binding, protection and keys.
+It does not provision storage or apply age expiry.
+[`PurgeForIdentity`](../../internal/pkg/packetspool/purge.go) compares complete
+identity, access state and assigned sequence frontier before mutation or storage
+fault reporting. It commits a fresh `operator_block` generation and exact
+`purged` loss coverage before deleting retained payload. Existing loss reasons
+and confirmations, identity, sequence/ACK frontiers and retirement state remain
+intact. An empty purge still fences delayed enable callbacks.
+
+Preparation or publication failure leaves local admission closed. Uncertain
+publication deletes no records; reopen resolves the complete old or new state.
+A committed purge may report a later cleanup error without undoing its block or
+loss coverage. Preserve the directory for retry rather than deleting metadata or
+keys. A normal restart can authenticate and settle pending losses while blocked;
+payload production requires separate explicit authenticated enable.
 
 ## Verification boundaries
 
@@ -76,5 +106,9 @@ by an earlier successful authentication callback.
 Transport regressions cover blocked direct send without expected-batch/counter/wire
 publication, signed receipts for already admitted payload, duplicate-receipt
 accounting, exact loss progress while parked, unchanged payload after enabling,
-and a block arriving during pacing. These tests exercise the internal caller
-contract; they do not establish command or end-to-end authentication integration.
+and a block arriving during pacing. Actual direct and relayed mTLS startup tests
+exercise fresh enable and omitted-intent blocking. The
+[purge/restart regression](../../internal/pkg/hunter/packet_purge_integration_test.go)
+uses a real processor and signed loss receipt to settle purged custody while
+native processing and capture remain dormant. These checks do not establish a
+production signed-denial issuer or complete the broader lifecycle work.

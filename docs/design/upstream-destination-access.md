@@ -8,6 +8,11 @@ pinned TLS authority and shared access state. It remains after child retirement
 and complete drain. The owner holds its exclusive lock until every child handler,
 sender and spool has stopped.
 
+Process and tap command controls and authenticated enable are wired to this
+owner. Offline `lc rm event-spool --upstream-root` purges an existing stopped root
+while preserving its binding and custody metadata; see the
+[command guide](../../cmd/rm/README.md#event-spool).
+
 ## Initialization and recovery
 
 Transport, binding, profile and retention settings are validated before root
@@ -130,6 +135,38 @@ initial bound Open EOF path cancels before its sole status drain. Unbound Open
 EOF does not gain a proof drain. This preserves observed terminal status without
 granting local callbacks or separate RPCs the stream's authority.
 
+## Offline administrative purge
+
+[`PurgeEventSpoolRoot`](../../internal/pkg/processor/upstream/event_spool_purge.go)
+opens only an initialized root with its original logical destination and authority
+pin. It validates ownership, layout and every bound producer child, and acquires
+the root and all child owners before committing a fresh shared `operator_block`.
+It does not provision a root, migrate legacy storage or apply age expiry.
+
+Each child's
+[`PurgeForPolicy`](../../internal/pkg/hunter/eventspool/purge.go) then commits its
+own fresh block, exact pending/embedded loss union and record retirement before
+deletion. Original producer policies, identities, event/batch highwaters, offer
+frontiers and the root downgrade guard remain intact. An empty root or child
+still receives the fresh block fence; purge does not enable access or acknowledge
+custody.
+
+This operation is not atomic across child directories. Cancellation or failure
+after root blocking leaves completed child transactions intact and the shared
+destination blocked. Preserve the complete root and retry the root command:
+remaining payload stays under its original custody, and retrying completed
+children preserves their exact losses. A cleanup error may follow a committed
+child mutation, so the reported completed-child count is not proof that other
+children were unchanged. An uncertain child publication deletes no payload until
+recovery establishes the complete old or new state. Loss metadata capacity
+exhaustion preserves retained records. The root, guard, directories and keys must
+not be deleted as a retry mechanism.
+
+After restart, authentication and loss/receipt settlement retain their normal
+authority while the root stays blocked. Payload production needs a separate
+explicit authenticated same-destination enable. Direct child purge is refused by
+the command; use root mode for processor/tap storage.
+
 ## Hunter event access
 
 Hunter uses its existing exclusively owned event spool rather than the router's
@@ -157,7 +194,10 @@ loss must commit before expired payload is deleted. Capacity and storage faults
 retain custody and stop forwarding. Valid receipts and bounded loss-only delivery
 remain available during a healthy block.
 
-Raw forwarding still lacks fresh authenticated destination readiness; a replayable
-signed zero-sequence receipt cannot clear a saved block. Administrative purge also
-remains open. Event wire bytes, receipt inputs and child schema meanings are
-unchanged.
+Reliable raw forwarding uses its separate
+[fresh challenge authentication](raw-destination-authentication.md); a replayable
+signed zero-sequence readiness receipt still cannot clear a saved block. Raw
+packet purge uses the separate `lc rm packet-spool` command and store identity.
+Event wire bytes, receipt inputs and child schema meanings are unchanged. These
+access and purge paths do not complete broader lifecycle qualification or add a
+production raw signed-denial issuer.

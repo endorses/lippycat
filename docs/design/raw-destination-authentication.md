@@ -1,6 +1,6 @@
 # Fresh authentication for reliable raw destinations
 
-Status: raw hunter runtime authentication, explicit command controls, single-use startup intent, native activation gates and blocked-custody retention are implemented. Direct and relayed fresh-proof startup are qualified. Production signed-denial issuance and broader lifecycle qualification remain open. Existing packet opens, custody receipts and their signing inputs are unchanged.
+Status: raw hunter runtime authentication, explicit command controls, single-use startup intent, native activation gates, blocked-custody retention and offline administrative purge are implemented. Direct and relayed fresh-proof startup are qualified. Production signed-denial issuance and broader lifecycle qualification remain open. Existing packet opens, custody receipts and their signing inputs are unchanged. See the [purge command guide](../../cmd/rm/README.md#offline-spool-purge) and [raw store ownership contract](raw-destination-access.md).
 
 ## Existing trust and the replay boundary
 
@@ -25,12 +25,12 @@ New messages avoid adding fields to existing packet opens or custody receipts. E
 
 The request contains:
 
-| Field | Contract |
-| --- | --- |
-| `supported_versions` | Exactly `[1]` initially; bounded to at most four distinct supported nonzero values in future implementations. |
-| `identity` | Exact current `RawPacketIdentity`, including destination and ACK scope. |
-| `challenge` | Exactly 32 bytes from `crypto/rand`, freshly generated for this RPC attempt. |
-| `relay_id` | Empty on a direct hunter request; a relay substitutes its own authenticated processor identity when forwarding. This routing field is outside the signed statement. |
+| Field                | Contract                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `supported_versions` | Exactly `[1]` initially; bounded to at most four distinct supported nonzero values in future implementations.                                                       |
+| `identity`           | Exact current `RawPacketIdentity`, including destination and ACK scope.                                                                                             |
+| `challenge`          | Exactly 32 bytes from `crypto/rand`, freshly generated for this RPC attempt.                                                                                        |
+| `relay_id`           | Empty on a direct hunter request; a relay substitutes its own authenticated processor identity when forwarding. This routing field is outside the signed statement. |
 
 The statement contains `version`, the complete `identity`, the exact `challenge`, `decision`, `authority_id` and `signature`. Version 1 decisions are `GRANTED`, `PERMISSION_DENIED` and `AUTHENTICATION_REJECTED`; zero and all other values are invalid. There is no arbitrary reason text, packet payload, sequence acknowledgement, loss coverage or retirement meaning. The selected version is signed and must have been offered. The response is a statement about this authenticated origin's access to this logical destination and scope, rather than authorization for a specific relay to mutate custody.
 
@@ -172,19 +172,32 @@ Omitted intent remains blocked after an accepted real authority grant.
 Additional failover/retirement lifecycle qualification and an authenticated
 denial issuer remain open. The existing receiver still issues grants only; a
 synthetic signed-denial test peer does not establish a production revocation
-policy. Administrative purge is not exposed.
+policy.
 
-| Area | Files and required change |
-| --- | --- |
-| Wire contract | `api/proto/data.proto`, `api/gen/data/`: additive RPC and new messages only; regenerated descriptors; old-method and old-peer compatibility tests. |
-| Cryptographic contract | `internal/pkg/packetreceipt/`: new domain-separated signer/verifier helpers, strict statement validation, deterministic vectors, nonce/identity substitution tests; preserve existing receipt vectors. |
-| Final authority | `internal/pkg/processor/reliable_packets.go`: new authenticated RPC handler, permission decision without custody mutation, current source/delegation checks, signed response. |
-| Relay | `internal/pkg/processor/reliable_packets.go`, `internal/pkg/processor/upstream/`: bounded forwarding through the selected live upstream generation; opaque signed statement returned unchanged; no fabricated grant or signed denial. |
-| Hunter stream | `internal/pkg/hunter/packetforwarding/`: one fresh challenge per attempt, typed verified-result boundary, no authentication authority derived from existing readiness; preserve its sole Recv owner. |
-| Connection lifecycle | `internal/pkg/hunter/connection/manager.go`, `packet_pass.go`, `packet_retry.go`: callback after fully validated registration/readiness, serialized generation/pass checks before CAS, trusted rejection before ordinary disconnect/failover. |
-| Local owner/config | `internal/pkg/hunter/reliable_packets.go`, `packetspool/`, command configuration: startup intent target and exact identity/CAS, independent blocked retention, source quiescence, no default-based enable. Existing storage owns persistence. |
+Offline `lc rm packet-spool` uses
+[`OpenForAdministration`](../../internal/pkg/packetspool/administration.go) and
+[`PurgeForIdentity`](../../internal/pkg/packetspool/purge.go) after the runtime
+owner has stopped and joined. Exact identity/access/frontier comparison precedes
+a single commit of fresh `operator_block` and exact loss coverage, then deletion.
+Even an empty purge invalidates an older startup enable target. Failed or
+uncertain publication cannot delete retained payload; committed cleanup failures
+preserve durable loss coverage for retry. Restart with omitted access intent can
+authenticate and settle signed loss receipts without starting native processing
+or capture or clearing the saved block. Purge is neither authentication nor
+receiver custody acknowledgement. Processor/tap event-root purge has separate
+[partial retry semantics](upstream-destination-access.md#offline-administrative-purge).
 
-Split implementation between wire/crypto, receiver/relay, hunter stream/lifecycle, and integration/compatibility tests with explicit file ownership. Wire and crypto definitions must settle before the receiver and hunter code depends on them.
+| Area                   | Files and ownership                                                                                                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wire contract          | `api/proto/data.proto`, `api/gen/data/`: additive RPC and new messages only; regenerated descriptors; old-method and old-peer compatibility tests.                                                                                            |
+| Cryptographic contract | `internal/pkg/packetreceipt/`: new domain-separated signer/verifier helpers, strict statement validation, deterministic vectors, nonce/identity substitution tests; preserve existing receipt vectors.                                        |
+| Final authority        | `internal/pkg/processor/reliable_packets.go`: new authenticated RPC handler, permission decision without custody mutation, current source/delegation checks, signed response.                                                                 |
+| Relay                  | `internal/pkg/processor/reliable_packets.go`, `internal/pkg/processor/upstream/`: bounded forwarding through the selected live upstream generation; opaque signed statement returned unchanged; no fabricated grant or signed denial.         |
+| Hunter stream          | `internal/pkg/hunter/packetforwarding/`: one fresh challenge per attempt, typed verified-result boundary, no authentication authority derived from existing readiness; preserve its sole Recv owner.                                          |
+| Connection lifecycle   | `internal/pkg/hunter/connection/manager.go`, `packet_pass.go`, `packet_retry.go`: callback after fully validated registration/readiness, serialized generation/pass checks before CAS, trusted rejection before ordinary disconnect/failover. |
+| Local owner/config     | `internal/pkg/hunter/reliable_packets.go`, `packetspool/`, command configuration: startup intent target and exact identity/CAS, independent blocked retention, source quiescence, no default-based enable. Existing storage owns persistence. |
+
+Wire/crypto, receiver/relay, hunter stream/lifecycle and integration tests retain these ownership boundaries. Existing packet and receipt contracts remain independent of administrative purge and local access intent.
 
 Send failures require care: a gRPC `Send` can report EOF while the sole concurrent control receiver owns the final status. Never start a second Recv from the sender to recover it. Preserve terminal proof through the existing receiver owner and coordinate cancellation; a generic EOF remains a transient route failure. Neither a local store/callback error nor an independent RPC may borrow authentication from another successful stream.
 

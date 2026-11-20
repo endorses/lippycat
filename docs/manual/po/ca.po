@@ -43729,3 +43729,227 @@ msgstr "`LIPPYCAT_HUNTER_DESTINATION_ACCESS`"
 #: src/appendices/config-reference.md:1307
 msgid "Hunter raw destination access uses `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS`, or `hunter.destination_access`, in that precedence order, followed by the `enabled` default. Values must be exactly the strings `enabled` or `blocked`. Omission preserves a saved block; explicit use requires reliable packet forwarding without event fallback, a persistent spool, a configured receiver and verified mutual TLS. See [Raw packet destination access](../part3-distributed/hunt.md#raw-packet-destination-access) for startup, fresh-grant and retention behavior."
 msgstr "L’accés a la destinació de paquets en brut del Hunter utilitza `--destination-access`, `LIPPYCAT_HUNTER_DESTINATION_ACCESS` o `hunter.destination_access`, en aquest ordre de precedència, seguits del valor predeterminat `enabled`. Els valors han de ser exactament les cadenes `enabled` o `blocked`. Ometre la configuració conserva un bloqueig desat; l’ús explícit requereix reenviament fiable de paquets sense alternativa d’esdeveniments, una cua persistent, un receptor configurat i TLS mutu verificat. Consulteu [Accés a la destinació de paquets en brut](../part3-distributed/hunt.md#raw-packet-destination-access) per al comportament d’inici, de concessió nova i de retenció."
+
+#: src/part3-distributed/hunt.md:248
+msgid "On blocked startup, the hunter runs its control connection and retention maintenance, but defers native protocol constructors, packet capture and the raw producer. Existing retained custody and valid receipts remain effective. Configured retention commits exact loss coverage before deleting expired payload, including while disconnected. Blocking does not purge the spool. For deliberate payload removal after stopping and joining the hunter, use [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge); it commits exact loss coverage and a fresh block without resetting identity or acknowledging delivery."
+msgstr "En iniciar-se bloquejat, el Hunter manté la connexió de control i el manteniment de retenció, però ajorna els constructors de protocols natius, la captura de paquets i el productor de paquets en brut. La custòdia existent i els rebuts vàlids continuen vigents. La retenció configurada confirma una cobertura exacta de pèrdues abans de suprimir les dades caducades, també sense connexió. El bloqueig no purga la cua. Per suprimir dades deliberadament després d’aturar el Hunter i esperar que acabin tots els seus treballadors, feu servir la [purga de cues fora de línia](../part4-administration/cli-admin.md#offline-spool-purge); confirma una cobertura exacta de pèrdues i un bloqueig nou sense restablir la identitat ni confirmar la transmissió."
+
+#: src/part3-distributed/processor-failover.md:160
+msgid "Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling. For deliberate payload removal after stopping and joining the owner, use [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge). Processor/tap upstream roots require `lc rm event-spool --upstream-root`; partial failure leaves the shared destination blocked for retry."
+msgstr "La transmissió d’esdeveniments del Hunter admet l’[accés al destí d’esdeveniments](hunt.md#event-destination-access). Els Hunters de paquets en brut fiables admeten l’[accés al destí de paquets en brut](hunt.md#raw-packet-destination-access), inclòs un repte signat nou abans d’aixecar un bloqueig desat. Un rebut de disponibilitat signat per si sol no el pot aixecar. La custòdia bloquejada conserva la gestió de rebuts i de retenció. Per suprimir dades deliberadament després d’aturar el propietari i esperar que acabin tots els seus treballadors, feu servir la [purga de cues fora de línia](../part4-administration/cli-admin.md#offline-spool-purge). Les arrels de transmissió ascendent de processadors i Taps requereixen `lc rm event-spool --upstream-root`; un error parcial deixa el destí compartit bloquejat per tornar-ho a provar."
+
+#: src/part4-administration/cli-admin.md:47
+msgid "All remote commands connect to a processor via gRPC and share a common set of connection flags. Local commands (`show config`, `list interfaces`, `rm packet-spool`, `rm event-spool`) run without a processor connection."
+msgstr "Totes les ordres remotes es connecten a un processador per gRPC i comparteixen els indicadors de connexió. Les ordres locals (`show config`, `list interfaces`, `rm packet-spool`, `rm event-spool`) s’executen sense connexió a un processador."
+
+#: src/part4-administration/cli-admin.md:51
+msgid "Offline Spool Purge"
+msgstr "Purga de cues fora de línia"
+
+#: src/part4-administration/cli-admin.md:53
+msgid "Stop the hunter, processor or tap and wait for all workers to finish before using `lc rm packet-spool` or `lc rm event-spool`. These commands take exclusive ownership of existing sender storage. Busy, missing, uninitialized, unbound or incompatible stores are refused; purge does not initialize or migrate them. Supply the original source, logical destination and storage configuration. Endpoint edits do not authorize discarding old custody."
+msgstr "Abans d’utilitzar `lc rm packet-spool` o `lc rm event-spool`, atureu el Hunter, el processador o el Tap i espereu que acabin tots els treballadors. Aquestes ordres obtenen la propietat exclusiva de l’emmagatzematge emissor existent. Es rebutgen els magatzems ocupats, absents, no inicialitzats, sense vinculació o incompatibles; la purga no els inicialitza ni els migra. Indiqueu l’origen, el destí lògic i la configuració d’emmagatzematge originals. Canviar els extrems no autoritza descartar la custòdia anterior."
+
+#: src/part4-administration/cli-admin.md:57
+msgid "Purge commits a fresh `operator_block` generation and exact loss coverage before deleting retained payload. It preserves directories, producer identities, sequence and ACK frontiers, existing losses and confirmations, and encryption keys. Even an empty purge fences earlier enable attempts. It never acknowledges delivery or enables a destination. Removing payload files does not promise secure erasure; metadata and exact loss reports remain for normal receipt settlement."
+msgstr "La purga confirma una generació nova d’`operator_block` i una cobertura exacta de pèrdues abans de suprimir les dades retingudes. Conserva els directoris, les identitats dels productors, els límits de seqüència i ACK, les pèrdues i confirmacions existents i les claus de xifratge. Fins i tot una purga buida invalida els intents d’habilitació anteriors. Mai no confirma la transmissió ni habilita cap destí. Suprimir fitxers de dades no garanteix un esborrament segur; les metadades i els informes exactes de pèrdues es conserven per a la liquidació normal dels rebuts."
+
+#: src/part4-administration/cli-admin.md:57
+msgid "Use the original configured raw storage limits, especially if they exceed the command defaults. Age expiry is disabled during administrative open so deliberate removal is recorded as `purged`, not `expired`. Insufficient loss metadata capacity preserves the retained payload. See the [raw purge flags](../appendices/command-reference.md#lc-rm-packet-spool) and [event purge flags](../appendices/command-reference.md#lc-rm-event-spool)."
+msgstr "Feu servir els límits originals configurats per a l’emmagatzematge en brut, especialment si superen els valors predeterminats de l’ordre. La caducitat per antiguitat es desactiva durant l’obertura administrativa perquè la supressió deliberada es registri com a `purged`, no com a `expired`. Si la capacitat de metadades de pèrdues és insuficient, les dades retingudes es conserven. Consulteu els [indicadors de purga de paquets en brut](../appendices/command-reference.md#lc-rm-packet-spool) i els [indicadors de purga d’esdeveniments](../appendices/command-reference.md#lc-rm-event-spool)."
+
+#: src/part4-administration/cli-admin.md:59
+msgid "Raw packet purge, with the original receipt scope and protection mode:"
+msgstr "Purga de paquets en brut amb l’àmbit de rebuts i el mode de protecció originals:"
+
+#: src/part4-administration/cli-admin.md:69
+msgid "For encrypted raw storage, also provide its active `--key-id` and `--key-file`, and any required prior `--read-key id=path` references. A hunter's bound event spool uses its original source ID and the single PEM certificate matching the stored authority pin:"
+msgstr "Per a l’emmagatzematge en brut xifrat, indiqueu també els valors actius `--key-id` i `--key-file` i les referències anteriors `--read-key id=path` que calguin. Una cua d’esdeveniments vinculada d’un Hunter utilitza l’ID d’origen original i l’únic certificat PEM que coincideix amb la clau d’autoritat fixada desada:"
+
+#: src/part4-administration/cli-admin.md:79
+msgid "Processor/tap upstream storage requires the complete initialized root and `--upstream-root`; `--source-id` and direct child purge are refused in this mode. The command acquires the root and every child before blocking the shared destination. Child purges are separate transactions: a partial failure leaves the root blocked for inspection and retry, with the root, guard and child directories retained."
+msgstr "L’emmagatzematge de transmissió ascendent d’un processador o Tap requereix l’arrel inicialitzada completa i `--upstream-root`; en aquest mode es rebutgen `--source-id` i la purga directa de cues filles. L’ordre obté la propietat de l’arrel i de totes les cues filles abans de bloquejar el destí compartit. Les purgues filles són transaccions separades: un error parcial deixa l’arrel bloquejada per inspeccionar-la i tornar-ho a provar, conservant els directoris de l’arrel, de protecció i de les cues filles."
+
+#: src/part4-administration/cli-admin.md:88
+msgid "A failed publication retains payload under the last known custody metadata; uncertain durability deletes nothing and requires reopening the same store to resolve its visible complete state. A committed purge may report a later cleanup failure: the block and loss coverage are already durable, and cleanup can be retried. Preserve the directory and follow the reported error rather than deleting files."
+msgstr "Una publicació fallida conserva les dades sota les últimes metadades de custòdia conegudes; si la durabilitat és incerta, no se suprimeix res i cal reobrir el mateix magatzem per resoldre’n l’estat complet visible. Una purga confirmada pot informar d’un error posterior de neteja: el bloqueig i la cobertura de pèrdues ja són duradors i la neteja es pot tornar a provar. Conserveu el directori i seguiu l’error indicat en lloc de suprimir fitxers."
+
+#: src/part4-administration/cli-admin.md:90
+msgid "After restart with the original binding, normal receiver authentication, valid receipts and pending loss delivery remain available while blocked. Resuming payload production or delivery requires a separate explicit authenticated same-destination enable. See [raw packet destination access](../part3-distributed/hunt.md#raw-packet-destination-access) and [upstream event protection](../part3-distributed/processor-failover.md#protect-upstream-event-spools)."
+msgstr "Després de reiniciar amb la vinculació original, l’autenticació normal del receptor, els rebuts vàlids i la transmissió de pèrdues pendents continuen disponibles mentre hi ha bloqueig. Reprendre la producció o la transmissió de dades requereix una habilitació separada, explícita i autenticada del mateix destí. Consulteu l’[accés al destí de paquets en brut](../part3-distributed/hunt.md#raw-packet-destination-access) i la [protecció dels esdeveniments de transmissió ascendent](../part3-distributed/processor-failover.md#protect-upstream-event-spools)."
+
+#: src/part4-administration/operations.md:288
+msgid "If storage cannot retain an event and its exact loss coverage, forwarding stops instead of reporting successful delivery. A durability-uncertain error likewise blocks forwarding and spool changes. Stop the affected node and reopen the same directory to recover its last complete state. On ownership, corruption, or recovery errors, preserve the entire directory, correct the reported cause, and restart. For deliberate payload removal, stop and join the owner and use [offline spool purge](cli-admin.md#offline-spool-purge), which preserves exact loss accounting and a fresh destination block."
+msgstr "Si l’emmagatzematge no pot retenir un esdeveniment i la seva cobertura exacta de pèrdues, la transmissió s’atura en lloc d’informar d’un lliurament correcte. Un error de durabilitat incerta també bloqueja la transmissió i els canvis a la cua. Atureu el node afectat i reobriu el mateix directori per recuperar-ne l’últim estat complet. Davant d’errors de propietat, corrupció o recuperació, conserveu tot el directori, corregiu la causa indicada i reinicieu. Per suprimir dades deliberadament, atureu el propietari, espereu que acabin tots els seus treballadors i feu servir la [purga de cues fora de línia](cli-admin.md#offline-spool-purge), que conserva la comptabilitat exacta de pèrdues i un bloqueig nou del destí."
+
+#: src/appendices/command-reference.md:1326
+msgid "`lc rm packet-spool`"
+msgstr "`lc rm packet-spool`"
+
+#: src/appendices/command-reference.md:1328
+msgid "Purge all retained raw sender payload offline. Stop and join its owner first. The command preserves storage identity and sequence history, and commits a fresh destination block plus exact loss coverage before deletion. It never acknowledges or enables delivery. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for failure handling, encrypted storage and receipt settlement."
+msgstr "Purga fora de línia totes les dades en brut retingudes de l’emissor. Primer atureu-ne el propietari i espereu que acabin tots els seus treballadors. L’ordre conserva la identitat de l’emmagatzematge i l’historial de seqüències, i confirma un bloqueig nou del destí amb cobertura exacta de pèrdues abans de suprimir les dades. Mai no confirma ni habilita la transmissió. Consulteu la [purga de cues fora de línia](../part4-administration/cli-admin.md#offline-spool-purge) per a la gestió d’errors, l’emmagatzematge xifrat i la liquidació dels rebuts."
+
+#: src/appendices/command-reference.md:1338
+#: src/appendices/command-reference.md:1368
+msgid "`--dir`"
+msgstr "`--dir`"
+
+#: src/appendices/command-reference.md:1338
+msgid "Existing raw sender spool directory."
+msgstr "Directori existent de la cua de l’emissor de dades en brut."
+
+#: src/appendices/command-reference.md:1339
+#: src/appendices/command-reference.md:1369
+msgid "`--source-id`"
+msgstr "`--source-id`"
+
+#: src/appendices/command-reference.md:1339
+msgid "Original hunter/source ID."
+msgstr "ID original del Hunter o de l’origen."
+
+#: src/appendices/command-reference.md:1340
+#: src/appendices/command-reference.md:1370
+msgid "`--destination-id`"
+msgstr "`--destination-id`"
+
+#: src/appendices/command-reference.md:1340
+msgid "Original logical receipt destination."
+msgstr "Destí lògic original dels rebuts."
+
+#: src/appendices/command-reference.md:1341
+msgid "`--ack-scope`"
+msgstr "`--ack-scope`"
+
+#: src/appendices/command-reference.md:1341
+msgid "`receiver`"
+msgstr "`receiver`"
+
+#: src/appendices/command-reference.md:1341
+msgid "Original `receiver` or `central` receipt scope."
+msgstr "Àmbit original dels rebuts, `receiver` o `central`."
+
+#: src/appendices/command-reference.md:1342
+msgid "`--protection`"
+msgstr "`--protection`"
+
+#: src/appendices/command-reference.md:1342
+msgid "Original `private` or `encrypted` protection mode."
+msgstr "Mode de protecció original, `private` o `encrypted`."
+
+#: src/appendices/command-reference.md:1343
+msgid "`--key-id`"
+msgstr "`--key-id`"
+
+#: src/appendices/command-reference.md:1343
+msgid "Active encryption key ID."
+msgstr "ID de la clau de xifratge activa."
+
+#: src/appendices/command-reference.md:1344
+msgid "`--key-file`"
+msgstr "`--key-file`"
+
+#: src/appendices/command-reference.md:1344
+msgid "Private file containing the active raw 32-byte key."
+msgstr "Fitxer privat que conté la clau activa de 32 bytes en brut."
+
+#: src/appendices/command-reference.md:1345
+msgid "`--read-key`"
+msgstr "`--read-key`"
+
+#: src/appendices/command-reference.md:1345
+msgid "Repeatable prior `id=path` key reference."
+msgstr "Referència repetible a una clau anterior `id=path`."
+
+#: src/appendices/command-reference.md:1346
+msgid "`--max-bytes`"
+msgstr "`--max-bytes`"
+
+#: src/appendices/command-reference.md:1346
+msgid "Retained-byte validation bound; `0` is unlimited."
+msgstr "Límit de validació dels bytes retinguts; `0` és il·limitat."
+
+#: src/appendices/command-reference.md:1347
+#: src/appendices/command-reference.md:1372
+msgid "`--max-record-bytes`"
+msgstr "`--max-record-bytes`"
+
+#: src/appendices/command-reference.md:1347
+msgid "Per-record payload validation limit."
+msgstr "Límit de validació de dades per registre."
+
+#: src/appendices/command-reference.md:1348
+msgid "`--max-read-bytes`"
+msgstr "`--max-read-bytes`"
+
+#: src/appendices/command-reference.md:1348
+msgid "Read bound; `0` selects the store default."
+msgstr "Límit de lectura; `0` selecciona el valor predeterminat del magatzem."
+
+#: src/appendices/command-reference.md:1349
+msgid "`--max-records`"
+msgstr "`--max-records`"
+
+#: src/appendices/command-reference.md:1349
+msgid "Retained-record validation limit."
+msgstr "Límit de validació dels registres retinguts."
+
+#: src/appendices/command-reference.md:1350
+msgid "`--max-loss-ranges`"
+msgstr "`--max-loss-ranges`"
+
+#: src/appendices/command-reference.md:1350
+msgid "Exact loss metadata limit."
+msgstr "Límit de metadades exactes de pèrdues."
+
+#: src/appendices/command-reference.md:1352
+msgid "Encrypted protection requires `--key-id`, `--key-file` and any prior keys needed to read retained objects. Match the original configured limits. No `--max-age` option is provided: administrative open disables expiry. Missing, busy, uninitialized, unbound or incompatible stores are refused without initialization or migration."
+msgstr "La protecció xifrada requereix `--key-id`, `--key-file` i les claus anteriors necessàries per llegir els objectes retinguts. Feu coincidir els límits originals configurats. No s’ofereix cap opció `--max-age`: l’obertura administrativa desactiva la caducitat. Els magatzems absents, ocupats, no inicialitzats, sense vinculació o incompatibles es rebutgen sense inicialització ni migració."
+
+#: src/appendices/command-reference.md:1356
+msgid "`lc rm event-spool`"
+msgstr "`lc rm event-spool`"
+
+#: src/appendices/command-reference.md:1358
+msgid "Purge a bound hunter event spool or a complete processor/tap upstream root offline. Stop and join its owner first. Direct child purge is refused; use `--upstream-root` for processor/tap storage. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for the shared-root block, separate child transactions and partial-failure recovery."
+msgstr "Purga fora de línia una cua d’esdeveniments vinculada d’un Hunter o una arrel completa de transmissió ascendent d’un processador o Tap. Primer atureu-ne el propietari i espereu que acabin tots els seus treballadors. Es rebutja la purga directa de cues filles; feu servir `--upstream-root` per a l’emmagatzematge del processador o Tap. Consulteu la [purga de cues fora de línia](../part4-administration/cli-admin.md#offline-spool-purge) per al bloqueig de l’arrel compartida, les transaccions filles separades i la recuperació d’errors parcials."
+
+#: src/appendices/command-reference.md:1368
+msgid "Existing hunter event spool or complete upstream root."
+msgstr "Cua d’esdeveniments existent d’un Hunter o arrel completa de transmissió ascendent."
+
+#: src/appendices/command-reference.md:1369
+msgid "Required for a hunter spool; invalid with `--upstream-root`."
+msgstr "Obligatori per a una cua de Hunter; no és vàlid amb `--upstream-root`."
+
+#: src/appendices/command-reference.md:1370
+msgid "Original logical event destination."
+msgstr "Destí lògic original dels esdeveniments."
+
+#: src/appendices/command-reference.md:1371
+msgid "`--trusted-cert`"
+msgstr "`--trusted-cert`"
+
+#: src/appendices/command-reference.md:1371
+msgid "Single PEM certificate matching the retained authority SPKI pin."
+msgstr "Un únic certificat PEM que coincideix amb la clau SPKI d’autoritat fixada retinguda."
+
+#: src/appendices/command-reference.md:1372
+msgid "Record validation limit; `0` selects the store maximum."
+msgstr "Límit de validació dels registres; `0` selecciona el màxim del magatzem."
+
+#: src/appendices/command-reference.md:1373
+msgid "`--upstream-root`"
+msgstr "`--upstream-root`"
+
+#: src/appendices/command-reference.md:1373
+msgid "Purge all producer sessions under an initialized upstream root."
+msgstr "Purga totes les sessions de productors sota una arrel de transmissió ascendent inicialitzada."
+
+#: src/appendices/command-reference.md:1375
+msgid "This command preserves directories, bindings, identities, sequence history and prior exact losses. It commits a fresh operator block and exact loss coverage before removing payload; it never acknowledges delivery, enables a destination or promises secure erasure."
+msgstr "Aquesta ordre conserva els directoris, les vinculacions, les identitats, l’historial de seqüències i les pèrdues exactes anteriors. Confirma un bloqueig nou de l’operador i una cobertura exacta de pèrdues abans de suprimir les dades; mai no confirma la transmissió, no habilita cap destí ni promet un esborrament segur."
+
+#: src/appendices/config-reference.md:1313
+msgid "Offline purge uses explicit command flags rather than runtime spool settings. Match the original storage identity, protection, keys and validation limits; administrative open disables age expiry. See [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge) for raw, hunter-event and complete upstream-root commands."
+msgstr "La purga fora de línia utilitza indicadors explícits de l’ordre en lloc de la configuració de cua del temps d’execució. Feu coincidir la identitat de l’emmagatzematge, la protecció, les claus i els límits de validació originals; l’obertura administrativa desactiva la caducitat per antiguitat. Consulteu la [purga de cues fora de línia](../part4-administration/cli-admin.md#offline-spool-purge) per a les ordres de paquets en brut, d’esdeveniments del Hunter i d’arrel completa de transmissió ascendent."

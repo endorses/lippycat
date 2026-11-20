@@ -157,7 +157,7 @@ An explicit `blocked` request takes effect before child routes start. An explici
 
 Only `Unauthenticated` or `PermissionDenied` returned by that same event stream after its destination headers and TLS binding have been verified cause a persisted block with the bounded reason `authentication_rejected` or `permission_denied`. The rejected channel is retired. Pre-header failures, status errors from other operations, network or TLS failures, and binding mismatches do not prove destination revocation.
 
-Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling; explicit purge remains unavailable.
+Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling. For deliberate payload removal after stopping and joining the owner, use [offline spool purge](../part4-administration/cli-admin.md#offline-spool-purge). Processor/tap upstream roots require `lc rm event-spool --upstream-root`; partial failure leaves the shared destination blocked for retry.
 
 ## Apply Optional LI Authority {#apply-optional-li-authority}
 

@@ -498,7 +498,7 @@ An explicit `blocked` request takes effect before child routes start. An explici
 
 Only `Unauthenticated` or `PermissionDenied` returned by that same event stream after its destination headers and TLS binding have been verified cause a persisted block with the bounded reason `authentication_rejected` or `permission_denied`. The rejected channel is retired. Pre-header failures, status errors from other operations, network or TLS failures, and binding mismatches do not prove destination revocation.
 
-These controls apply to processor and tap upstream events. Hunters also support [event and reliable raw-packet destination access](../hunt/README.md#raw-packet-destination-access). Explicit purge remains unavailable.
+These controls apply to processor and tap upstream events. Hunters also support [event and reliable raw-packet destination access](../hunt/README.md#raw-packet-destination-access). To deliberately remove retained upstream event payload, stop and join the tap, then use [`lc rm event-spool --upstream-root`](../rm/README.md#event-spool) with the original destination binding. It acquires the root and all children, commits a fresh shared block and exact child losses before deletion, and preserves identities, history and pending loss reports. Child transactions are separate; a partial failure leaves the root blocked for retry. Direct child purge is refused.
 
 Give every tap instance its own spool directory. A commit whose final durability is
 uncertain blocks sending, mutation, and garbage collection; stop the tap and

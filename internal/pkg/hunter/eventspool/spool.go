@@ -204,6 +204,7 @@ type Spool struct {
 	mu                                                                        sync.Mutex
 	config                                                                    Config
 	fs                                                                        *fsOps
+	administration                                                            *administrationOwner
 	records                                                                   []record
 	index                                                                     map[string]string
 	activeNames                                                               map[string]bool
@@ -233,6 +234,10 @@ type Spool struct {
 // Open exclusively owns the directory until Close. The manifest and committed
 // journal are authoritative; record-only legacy directories are migrated.
 func Open(config Config) (_ *Spool, retErr error) {
+	return openSpool(config, false, nil)
+}
+
+func openSpool(config Config, administration bool, validatePolicy func(SessionPolicy) error) (_ *Spool, retErr error) {
 	if err := validateExpectedDestination(config); err != nil {
 		return nil, fmt.Errorf("open event spool: %w", err)
 	}
@@ -273,8 +278,12 @@ func Open(config Config) (_ *Spool, retErr error) {
 	if fs == nil {
 		fs = defaultFS()
 	}
-	if err := os.MkdirAll(config.Directory, 0o700); err != nil {
-		return nil, fmt.Errorf("open event spool: create directory: %w", err)
+	if !administration {
+		if err := os.MkdirAll(config.Directory, 0o700); err != nil {
+			return nil, fmt.Errorf("open event spool: create directory: %w", err)
+		}
+	} else if err := validateAdministrationDirectory(config); err != nil {
+		return nil, err
 	}
 	// Lock the directory inode itself. A separate lock file can be unlinked or
 	// replaced while its descriptor remains locked, allowing another opener to
@@ -290,9 +299,14 @@ func Open(config Config) (_ *Spool, retErr error) {
 	s := &Spool{config: config, fs: fs, lock: lock, index: map[string]string{}}
 	defer func() {
 		if retErr != nil {
-			_ = s.releaseLock()
+			retErr = errors.Join(retErr, s.releaseLock())
 		}
 	}()
+	if administration {
+		if err := s.prepareAdministration(validatePolicy); err != nil {
+			return nil, err
+		}
+	}
 	if err = s.load(); err != nil {
 		return nil, err
 	}
@@ -1193,16 +1207,21 @@ func (s *Spool) Close() error {
 	return s.releaseLock()
 }
 func (s *Spool) releaseLock() error {
+	var administrationErr error
+	if s.administration != nil {
+		administrationErr = s.administration.close()
+		s.administration = nil
+	}
 	if s.lock == nil {
-		return nil
+		return administrationErr
 	}
 	unlockErr := syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
 	closeErr := s.lock.Close()
 	s.lock = nil
 	if unlockErr != nil {
-		return fmt.Errorf("close event spool lock: %w", unlockErr)
+		unlockErr = fmt.Errorf("close event spool lock: %w", unlockErr)
 	}
-	return closeErr
+	return errors.Join(administrationErr, unlockErr, closeErr)
 }
 
 func (s *Spool) RecoveryState() (source, session string, lastEvent, lastBatch uint64, err error) {

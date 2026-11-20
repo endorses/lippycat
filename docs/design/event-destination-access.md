@@ -1,10 +1,19 @@
 # Event destination-access storage and offer ownership
 
 The event spool persists destination access separately from immutable session
-policy. This is an internal storage and forwarding foundation. Command settings,
-authenticated rejection classification, explicit operator re-enable and shared
-destination ownership across upstream route creation remain unfinished. There is
-no user-facing destination-access flag or administrative purge operation.
+policy. Hunter command controls, authenticated stream callbacks and producer
+admission gates use that state. Processor and tap upstream forwarding use a
+[shared destination owner](upstream-destination-access.md) across producer
+sessions. Offline purge is available through `lc rm event-spool`; see the
+[command guide](../../cmd/rm/README.md#event-spool).
+
+Hunter exposes `--event-destination-access`,
+`LIPPYCAT_HUNTER_EVENTS_DESTINATION_ACCESS` and selected-file
+`hunter.events.destination_access`, in that priority order. Values are exactly
+`enabled` or `blocked`; omission does not request enable. Explicit controls
+require configured bound event forwarding, persistent storage and verified mTLS.
+Processor/tap root controls and their separate ownership contract are described
+in the shared-owner document.
 
 ## Storage transition
 
@@ -52,6 +61,14 @@ unbound legacy session cannot prove that authority. Policy or generation changes
 invalidate delayed callbacks. Successful enable retains the generation and
 storage version. Startup defaults and endpoint edits do not enable a store.
 
+The [hunter runtime owner](../../internal/pkg/hunter/event_destination_access.go)
+captures one exact startup block for explicit enable. Its connection hook runs
+only after the current stream's TLS authority pin, destination and accepted Open
+have been verified. Connection generation, forwarder and complete session policy
+fence the callback; reconnect and producer replacement cannot renew the target.
+Authenticated terminal rejection on that same verified stream blocks its current
+owner. Bare statuses, unrelated RPCs and local callback failures supply no proof.
+
 `DestinationAccessChanges` supplies a broadcast notification. Senders subscribe
 before reading status, preventing a block or enable from disappearing between
 state observation and an idle wait. Status and completion snapshots are detached
@@ -86,10 +103,37 @@ An event already assigned by the dispatcher when blocking occurs retains its
 exact transport omission. This soft block does not permanently poison the sink;
 later authenticated enable can resume with the next event and unchanged batch
 sequence, carrying the gap. Persistence faults still stop the sink through its
-existing terminal failure path. Future producer hooks must stop assignment at the
-earlier admission boundary where applicable.
+existing terminal failure path. Hunter's packet-analysis gate and atomic
+spool/producer assignment gate stop fresh unassigned production during a block,
+including across producer replacement.
 
-Authentication rejection hooks must close a rejected channel. This foundation's
-permission for payload-free controls does not authorize sending on that channel.
-Administrative purge, end-to-end command authorization and destination-wide
-upstream block inheritance are not established by these internal APIs.
+Authenticated rejection closes the rejected channel before block publication.
+Permission for payload-free controls does not authorize sending on that channel.
+
+## Offline administrative purge
+
+With runtime producers and senders stopped and joined,
+[`OpenForAdministration`](../../internal/pkg/hunter/eventspool/administration.go)
+opens an existing bound store without provisioning or legacy migration. It
+validates the original destination/authority before recovery repair or cleanup,
+disables age expiry and anchors administrative writes to the owned directory.
+
+[`PurgeForPolicy`](../../internal/pkg/hunter/eventspool/purge.go) compares the
+complete version-2 policy, access state and last batch sequence before mutation or
+storage fault reporting. One transaction publishes a fresh `operator_block`, the
+normalized union of pending and embedded loss coverage, and retirement of all
+current records, including loss-only carriers. It preserves source/session
+identity, event/batch highwaters and existing offer frontiers; purge does not
+invent events, ACKs or offers. Repeated exact ranges are retained once. The final
+loss metadata must fit the existing bounds before any payload is deleted.
+
+Even an empty purge creates a fresh block generation. Failed preparation or
+publication keeps local admission closed; uncertain publication deletes no
+records and requires reopen. A committed purge can report a later cleanup error
+while the block and loss coverage remain durable. Restart with the same binding
+permits normal loss-carrier publication and valid receipt settlement while
+blocked. Separate explicit authenticated enable is required for payload
+production. Processor/tap roots must use
+[`PurgeEventSpoolRoot`](../../internal/pkg/processor/upstream/event_spool_purge.go),
+not direct administration of an individual child; partial root retry is described
+in the [shared ownership contract](upstream-destination-access.md#offline-administrative-purge).

@@ -1495,3 +1495,71 @@ CUDA and privileged live capture remain **not-run**.
 | Raw strict resolver regressions | [internal/pkg/cmdutil/packet_destination_access_test.go](../../internal/pkg/cmdutil/packet_destination_access_test.go) | `a025306fcb29eadc6508c4658c90701b30b95b8b` |
 | Protocol and preflight regressions | [cmd/hunt/packet_destination_config_test.go](../../cmd/hunt/packet_destination_config_test.go) | `1a72b1fc7590e84019b9d7aac81d070e1b404d8f` |
 | Actual relayed hunter qualification | [internal/pkg/processor/raw_destination_hunter_relay_integration_test.go](../../internal/pkg/processor/raw_destination_hunter_relay_integration_test.go) | `c0dea3c28b2054d7f705c0653fd020824b20073f` |
+
+
+<a id="hc-26-purge"></a>
+
+### HC-26 follow-up: offline administrative purge
+
+HC-26 remains **partial**. Existing raw sender, bound hunter event and complete
+processor/tap upstream event stores now support offline purge through
+`lc rm packet-spool` and `lc rm event-spool` (with `--upstream-root` for the
+complete upstream root). Commands refuse missing, uninitialized, foreign and
+actively owned stores. They require the original source/destination authority,
+protection and encryption keys where applicable. Bound event policy is validated
+before recovery can repair or clean up files. Administration disables age expiry
+so it cannot hide payload removal behind an implicit retention transition.
+
+Each valid purge closes production admission and commits a fresh operator block
+with exact normalized omission coverage before payload deletion. Empty purges
+also invalidate earlier enable callbacks. Full owner/access/frontier comparison
+precedes mutable storage faults. Existing losses and confirmations, producer
+identities, assigned highwaters, keys and receipt authority are preserved. Raw
+metadata records the sender-local `purged` reason; event losses retain their
+existing typed exact-range and count-only accounting. Neither operation invents
+ACKs or producer/event identifiers. Final configured loss bounds and checked
+accounting apply before removal.
+
+Administrative event writes use descriptor-rooted ownership, regular-file and
+inode checks. Symlinks, directory replacement, foreign ownership and hardlinked
+journals are refused before writes. Upstream purge acquires all existing children
+before publishing its root block, then commits each child's loss independently.
+Cancellation and partial failure retain the blocked root, completed transactions
+and remaining custody for retry; there is no cross-directory atomic transaction.
+Uncertain publication deletes nothing. Known committed cleanup errors preserve
+loss evidence and support retry without duplicate loss accounting.
+
+| Evidence                                     | Executed result and scope                                                                                                                                                                                                                                                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Raw purge and recovery                       | Full packetspool race ×3 passes (1.877s), including private/encrypted owners, complete CAS, normalized bounds, overflow, publication outcomes, cleanup failure, preserved confirmation and stale-enable fencing.                                                                                                     |
+| Bound event purge and administrative opening | Full eventspool race ×3 passes (6.231s), including complete policy/frontier CAS, exact gapped and count-only loss union, final unit/byte bounds, publication/cleanup outcomes, missing/foreign/legacy/live-owner refusal and anchored path/hardlink protection.                                                      |
+| Public commands                              | CLI-tag command race ×3 passes (1.079s), including actual private/encrypted raw and event stores, source refusal before recovery, root delegation, ancestor ownership refusal, canceled/missing input and strict unsigned resource flags.                                                                            |
+| Upstream root                                | Focused ordinary/LI races ×3 pass (1.794s/1.748s), covering independent child identities, no fabricated gaps, all-owner exclusion, canceled partial progress and retry, missing/foreign/hash/symlink refusal and path replacement. Full affected LI race passes upstream (11.935s).                                  |
+| Actual receiver custody                      | New real mTLS raw purge/restart regression passes race ×3 (1.148s). A signed exact loss receipt settles retained custody after restart while capture/native activation stays dormant; reopened sender and receiver checkpoints preserve original identity/block and record no payload.                               |
+| Existing control safety                      | Raw/event restart and admitted-receipt tests, fresh-request signature substitution tests, bare-status rejection, verified event stream admission and actual mTLS upstream rejection classification jointly cover the original block/control verification row. A production denial issuer remains outside this claim. |
+| Operator/manual references                   | `make manual-check` passes 47 tests; DE/CA each translate 6629/6629 current messages. `make manual` builds all three editions; rendered command tables, defaults, text and links are verified.                                                                                                                       |
+| Affected LI-enabled races                    | Full cmd/rm, all hunter packages, packetspool and processor/upstream pass; hunter 41.638s, eventspool 3.739s and packetspool 1.486s.                                                                                                                                                                                 |
+| Required final-source qualification          | `make test` passes all-tag integration and dedicated LI suites. Supported non-CUDA `make build-matrix verify-no-li` passes compilation, vet and LI exclusion. Scoped command/storage and verification-row reviews find no remaining actionable issue.                                                                |
+
+The original administrative purge implementation row and combined
+block/control/purge verification row are now complete. Broader failover recovery,
+production-stop lifecycle qualification, independently authorized denial issuance
+and the event physical-capture-epoch wire projection remain open. No wire schema,
+signature input or dependency changes are introduced. CUDA and privileged live
+capture remain **not-run**.
+
+| Artifact                          | Path                                                                                                                         | Git blob                                   |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Offline public commands           | [cmd/rm/spool.go](../../cmd/rm/spool.go)                                                                                     | `9a8ec6352f1910fd3cc31ee21a2682b99a8d95bf` |
+| Command regressions               | [cmd/rm/spool_test.go](../../cmd/rm/spool_test.go)                                                                           | `3957419647d1294cb6d9134708d94a0105da934f` |
+| Existing raw store opener         | [internal/pkg/packetspool/administration.go](../../internal/pkg/packetspool/administration.go)                               | `28a6ea69d5ec1e632438dcdca5ce7f3fb3e0ac6b` |
+| Raw purge transaction             | [internal/pkg/packetspool/purge.go](../../internal/pkg/packetspool/purge.go)                                                 | `9e027222e469ec09073a5ae8469a4691586f1fa6` |
+| Raw purge fault evidence          | [internal/pkg/packetspool/purge_test.go](../../internal/pkg/packetspool/purge_test.go)                                       | `1e943f2cdb8bd68ddb38cb9917c972f3895a1c5f` |
+| Anchored bound event opening      | [internal/pkg/hunter/eventspool/administration.go](../../internal/pkg/hunter/eventspool/administration.go)                   | `d7b798ecf44f788625bc29700e8ee56d6fa356a9` |
+| Event opening regressions         | [internal/pkg/hunter/eventspool/administration_test.go](../../internal/pkg/hunter/eventspool/administration_test.go)         | `52649dfd36af98275ec2a8223746e25638864688` |
+| Event recovery and owner lifetime | [internal/pkg/hunter/eventspool/spool.go](../../internal/pkg/hunter/eventspool/spool.go)                                     | `5fc4e7ab7bdfb1fe13f6e4e4121cba456a7f0871` |
+| Event purge transaction           | [internal/pkg/hunter/eventspool/purge.go](../../internal/pkg/hunter/eventspool/purge.go)                                     | `6e399850e8bf8e797a9be9d47a3b807b95f6088d` |
+| Event purge fault evidence        | [internal/pkg/hunter/eventspool/purge_test.go](../../internal/pkg/hunter/eventspool/purge_test.go)                           | `fb3d40e9412f46b073bc515312fe361792e0ab41` |
+| Complete upstream root operation  | [internal/pkg/processor/upstream/event_spool_purge.go](../../internal/pkg/processor/upstream/event_spool_purge.go)           | `4080a9db1b6a4a25b57e8f544a32c0ec03882412` |
+| Root partial-progress evidence    | [internal/pkg/processor/upstream/event_spool_purge_test.go](../../internal/pkg/processor/upstream/event_spool_purge_test.go) | `de5b9724b35fc274c332a14f47578f90e1784e7a` |
+| Actual mTLS purge settlement      | [internal/pkg/hunter/packet_purge_integration_test.go](../../internal/pkg/hunter/packet_purge_integration_test.go)           | `25ede6c24f4d0f63283b242d83595a38e214dab6` |

@@ -24,7 +24,7 @@ type POP3Parser struct {
 }
 
 // NewPOP3Parser creates a new POP3 parser.
-func NewPOP3Parser() *POP3Parser {
+func newPOP3ParserPatterns() *POP3Parser {
 	return &POP3Parser{
 		okRe:        regexp.MustCompile(`^\+OK\s*(.*)$`),
 		errRe:       regexp.MustCompile(`^-ERR\s*(.*)$`),
@@ -37,6 +37,11 @@ func NewPOP3Parser() *POP3Parser {
 		toRe:        regexp.MustCompile(`(?i)^To:\s*(.+)`),
 	}
 }
+
+var sharedPOP3ParserPatterns = newPOP3ParserPatterns()
+
+// NewPOP3Parser borrows immutable package-owned regular-expression programs.
+func NewPOP3Parser() *POP3Parser { p := *sharedPOP3ParserPatterns; return &p }
 
 // ParseLine parses a single POP3 line and updates the metadata.
 // Returns true if the line was recognized as POP3 protocol.

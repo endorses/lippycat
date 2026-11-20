@@ -30,6 +30,8 @@ type POP3Stream struct {
 	isFromServer bool
 	sessionID    string
 	parser       *POP3Parser
+	retention    *smtpParserRetention
+	parserFailed bool
 
 	// Multi-line response state
 	inMultiline   bool            // In multi-line response (LIST, UIDL, RETR, TOP, CAPA)
@@ -60,8 +62,24 @@ func (s *POP3Stream) emit(line string, m *types.EmailMetadata, release bool) boo
 	})
 }
 func (s *POP3Stream) run() {
+	s.parserFailed = true
 	s.safeReader = newSafePOP3Reader(s.reader, s.ctx)
-	defer s.safeReader.close()
+	s.safeReader.smtpRetention = s.retention
+	defer func() {
+		if s.ctx.Err() != nil || s.safeReader.ownership != nil && s.safeReader.ownership.IntegrityFailed() {
+			s.parserFailed = false
+		}
+		if s.parserFailed && s.safeReader.ownership != nil {
+			s.safeReader.ownership.FailInterpretation()
+		}
+		s.safeReader.close()
+		if s.retention != nil {
+			s.bodyBuffer = strings.Builder{}
+			s.safeReader, s.reader, s.factory, s.parser, s.session = nil, nil, nil, nil, nil
+			s.sessionID = ""
+			s.retention.close()
+		}
+	}()
 	if s.session != nil && !s.isFromServer {
 		if r, ok := s.reader.(*capture.TCPStreamReader); ok {
 			s.session.setClientReader(r)
@@ -71,6 +89,7 @@ func (s *POP3Stream) run() {
 	var hasCommand bool
 	var transactionStart int64
 	for {
+		s.retention.nextLine()
 		limit := s.pendingLimit()
 		if s.inMultiline {
 			limit -= int(s.safeReader.consumed - transactionStart)
@@ -81,6 +100,12 @@ func (s *POP3Stream) run() {
 		}
 		raw, err := s.safeReader.readLineLimit(limit)
 		if err != nil {
+			if err == io.EOF {
+				s.parserFailed = false
+			}
+			return
+		}
+		if !mailParserWork(s.retention, len(raw)) {
 			return
 		}
 		line := strings.TrimRight(raw, "\r\n")
@@ -90,6 +115,12 @@ func (s *POP3Stream) run() {
 				if command.content {
 					m := &types.EmailMetadata{Protocol: "POP3", IsServer: true, POP3Status: "+OK", POP3Command: command.name, BodySize: s.bodySize}
 					content := s.bodyBuffer.String()
+					if s.retention != nil {
+						if !s.retention.addWork(len(s.retention.body)) || !mailParserWork(s.retention, len(s.retention.body)) {
+							return
+						}
+						content = string(s.retention.body)
+					}
 					s.extractHeadersFromBody(content, m)
 					m.BodyPreview = content
 					m.BodyTruncated = s.bodyTruncated
@@ -100,9 +131,15 @@ func (s *POP3Stream) run() {
 					s.safeReader.discardThrough(s.safeReader.consumed)
 				}
 				if hasCommand {
-					s.session.finish()
+					if !s.session.finish() {
+						return
+					}
 				}
 				s.bodyBuffer = strings.Builder{}
+				if s.retention != nil {
+					s.retention.body = nil
+					s.retention.drop(&s.retention.preview)
+				}
 				s.bodySize = 0
 				s.bodyLineSeen, s.bodyTruncated = false, false
 				hasCommand = false
@@ -119,10 +156,27 @@ func (s *POP3Stream) run() {
 				hadLine := s.bodyLineSeen
 				s.bodyLineSeen = true
 				if s.factory != nil && s.factory.captureBody && !s.bodyTruncated {
-					if hadLine && !appendSMTPBodyPreview(&s.bodyBuffer, "\n", s.factory.maxBodySize) {
-						s.bodyTruncated = true
+					if s.retention != nil {
+						if hadLine {
+							complete, ok := s.retention.appendPreview("\n", s.factory.maxBodySize)
+							if !ok {
+								return
+							}
+							s.bodyTruncated = !complete
+						}
+						if !s.bodyTruncated {
+							complete, ok := s.retention.appendPreview(line, s.factory.maxBodySize)
+							if !ok {
+								return
+							}
+							s.bodyTruncated = !complete
+						}
 					} else {
-						s.bodyTruncated = !appendSMTPBodyPreview(&s.bodyBuffer, line, s.factory.maxBodySize)
+						if hadLine && !appendSMTPBodyPreview(&s.bodyBuffer, "\n", s.factory.maxBodySize) {
+							s.bodyTruncated = true
+						} else {
+							s.bodyTruncated = !appendSMTPBodyPreview(&s.bodyBuffer, line, s.factory.maxBodySize)
+						}
 					}
 				}
 				if s.inHeaders {
@@ -185,10 +239,16 @@ func (s *POP3Stream) run() {
 			s.inHeaders = command.content
 			transactionStart = s.safeReader.consumed - int64(len(raw))
 			s.bodyBuffer = strings.Builder{}
+			if s.retention != nil {
+				s.retention.body = nil
+				s.retention.drop(&s.retention.preview)
+			}
 			s.bodySize = 0
 			s.bodyLineSeen, s.bodyTruncated = false, false
 		} else if hasCommand {
-			s.session.finish()
+			if !s.session.finish() {
+				return
+			}
 			hasCommand = false
 		}
 	}

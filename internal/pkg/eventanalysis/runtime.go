@@ -669,7 +669,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		if supplied {
 			r.advanceDNSCaptureClock(ts)
 		}
-		r.advanceWatermark(ts)
+		r.advanceTCPObservation(ts)
 		return ts, nil
 	}
 	// Transported captures carry interface provenance per packet. Preserve an
@@ -698,7 +698,10 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	}
 	truncated := raw.CaptureLength < raw.OriginalLength || packet.Metadata().Truncated
 	eligible := r.cfg.Policy.Inventory.Enabled && (!r.watermarkKnown || !ts.Before(r.watermark)) && (!r.expiryWatermarkKnown || ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout))) && !truncated && packetEvidenceMatches(packet, env.Flow)
-	r.advanceWatermark(ts)
+	// Retire TCP parser owners before this record can refresh their last capture
+	// time or complete a pending message. Connection summaries and non-TCP
+	// associations retain their existing batch/idle maintenance boundaries.
+	r.advanceTCPObservation(ts)
 	udpEvidence := r.observeNetworkDatagram(source, env, packet, truncated)
 	if !r.transportOnlyProfile() {
 		observation, radiusErr := grpcadapter.RADIUSFromProto(raw)
@@ -1175,6 +1178,20 @@ func (r *Runtime) expireIdle(now time.Time) {
 	r.expireState(r.watermark.Add(elapsed), true)
 }
 
+// advanceTCPObservation runs before protocol lookup on each valid record,
+// including non-IP progress within a batch. It keeps physical record timestamps
+// separate from the selected capture domain's monotonic retirement frontier.
+func (r *Runtime) advanceTCPObservation(at time.Time) {
+	r.advanceWatermark(at)
+	r.expireTCP()
+}
+
+func (r *Runtime) expireTCP() {
+	if r.tcpAssembler != nil && r.expiryWatermarkKnown {
+		r.tcpAssembler.FlushCloseAtOrBeforeMatching(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout), r.matchesDomain())
+	}
+}
+
 func (r *Runtime) expire(now time.Time) {
 	r.advanceWatermark(now)
 	r.expireState(now, false)
@@ -1185,6 +1202,9 @@ func (r *Runtime) expireState(now time.Time, idle bool) {
 		r.expiryWatermark = now
 		r.expiryWatermarkKnown = true
 	}
+	// The watcher may already have advanced expiry beyond the latest physical
+	// packet. Backward observations cannot move any owner behind that frontier.
+	now = r.expiryWatermark
 	if idle {
 		r.inventory.ExpireIdleDomain(r.domain, r.expiryWatermark)
 	} else {
@@ -1200,9 +1220,7 @@ func (r *Runtime) expireState(now time.Time, idle bool) {
 		r.dhcp.AdvanceDomain(r.domain, now)
 		r.ntp.AdvanceDomain(r.domain, now)
 	}
-	if r.tcpAssembler != nil {
-		r.tcpAssembler.FlushCloseOlderThanMatching(now.Add(-r.cfg.Connections.IdleTimeout), r.matchesDomain())
-	}
+	r.expireTCP()
 	for _, ev := range r.connections.ExpireDomain(now, r.domain) {
 		r.emitConnection(ev)
 	}

@@ -39,11 +39,14 @@ func (l *emailWorkerLifecycle) connection(makeRun func(*capture.TCPStreamReader,
 	return l.connectionWithRetention(makeRun, nil, nil)
 }
 
-func (l *emailWorkerLifecycle) connectionWithRetention(makeRun func(*capture.TCPStreamReader, reassembly.TCPFlowDirection) func(), retention func(reassembly.TCPFlowDirection) capture.TCPReaderRetention, readerFailure func(string)) reassembly.Stream {
+func (l *emailWorkerLifecycle) connectionWithRetention(makeRun func(*capture.TCPStreamReader, reassembly.TCPFlowDirection) func(), retention func(reassembly.TCPFlowDirection) capture.TCPReaderRetention, readerFailure func(string), workerRefused ...func()) reassembly.Stream {
 	c := capture.NewTCPStreamConnectionWithRetention(func(c *capture.TCPStreamConnection, d reassembly.TCPFlowDirection) bool {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if l.closed || l.ctx.Err() != nil || atomic.LoadInt64(l.active) >= int64(l.max) {
+			for _, refused := range workerRefused {
+				refused()
+			}
 			return false
 		}
 		reader := c.NewHalf(d)
@@ -51,6 +54,12 @@ func (l *emailWorkerLifecycle) connectionWithRetention(makeRun func(*capture.TCP
 			return false
 		}
 		run := makeRun(reader, d)
+		if run == nil {
+			if err := reader.Close(); err != nil {
+				logger.Error("Failed to close refused email parser reader", "operation", "parser_admission", "error", err)
+			}
+			return false
+		}
 		l.readers[reader] = struct{}{}
 		atomic.AddInt64(l.active, 1)
 		l.workers.Add(1)

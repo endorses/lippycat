@@ -719,6 +719,8 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [ ] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 - [x] Cancel and join each legacy SMTP, IMAP and POP3 session tracker cleanup worker at Stop; reject post-stop session creation, release retained session maps and keep repeated/concurrent Stop idempotent across file-pass instances.
 - [x] Replace global hunter SMTP packet buffers with per-capture, scoped native-generation owners; bound session/packet/raw-byte/content retention, count detached leases, expire before refresh and report loss without silent oldest-packet removal.
+- [x] Share standalone SMTP/IMAP/POP3 reader session and byte ownership across both directions and multiprotocol capture; reserve parser/literal/preview backing before allocation, retain charges through callbacks, expose refusal diagnostics and validate settings before capture/output setup.
+- [x] Retire idle event TCP parser generations before record reuse at inclusive scoped deadlines; preserve physical timestamps, backward-time fences, existing non-TCP batch summaries and recovery-policy compatibility.
 
 Verification:
 
@@ -13496,3 +13498,52 @@ serialization, the binding/fingerprint row and an independently authorized raw
 denial issuer remain open. Generated capture devices and TCP fault routes do not
 qualify NIC/CUDA operation, independent raw receiver stores or global exactly-once
 event analysis. No manual content changes are introduced.
+
+## Execution update — standalone mail ownership and pre-use TCP expiry
+
+Standalone SMTP/IMAP/POP3 factories now share explicit session and byte ownership
+across directions, and multiprotocol capture shares a single budget across
+protocols. Queue/range backing, parser state, literals, metadata and opt-in previews
+reserve before allocation and remain charged through external callbacks and EOF.
+Admission refuses the affected generation without evicting another session;
+refusing the reverse worker now also fences incomplete bidirectional analysis.
+Strict reader settings resolve before capture/output setup, and joined shutdown
+reports fixed, saturating analysis-refusal diagnostics.
+
+Standalone assembly now separates source/epoch/file/interface/encapsulation/policy
+identity and retains only fixed-size clock context. Each replay pass recovers
+monotonic observation progress from explicitly known immutable physical provenance
+when the legacy cursor omits its availability flag. Unknown input before the first
+known time is excluded from analysis with a summary count; raw output remains
+independent. Existing repeated replay tests preserve exact packet bytes and capture
+timestamps.
+
+Event TCP parser generations expire before record reuse at inclusive idle
+deadlines, including queued pages and retained closed utility streams. Backward
+records cannot revive expired SMTP DATA authority. The implementation preserves
+non-TCP whole-batch summaries and existing batch/idle connection-summary expiry.
+The analysis revision advances to `network-observations-v7`; recovery preserves
+and refuses previous-revision pending events while permitting drained rotation.
+No event schema or wire format changes are introduced.
+
+The [reader ownership follow-up](../research/hunter-completeness-coverage.md#hc-19-reader-bounds)
+and [TCP expiry follow-up](../research/hunter-completeness-coverage.md#hc-20-tcp-idle)
+record source, tests and remaining boundaries. Native page-count limits, dormant
+tracker APIs and every downstream consumer remain separate; the broad mail
+ownership and command/event integration rows stay open.
+
+Focused ownership, clock and inclusive-deadline races pass three repetitions.
+Existing actual protocol replay races pass in ordinary and LI builds with exact
+bytes/timestamps. Full `all,li` races pass email (1.423s), sniff (2.750s), event
+analysis (8.288s) and hunter (49.392s); capture, reassembly, pipeline and eventconfig
+LI races also pass. The new fingerprint and previous-revision recovery races pass.
+
+Final-source `make test` passes the all-tag suite, integration (131.374s) and the
+dedicated LI suite. `make build-matrix verify-no-li` passes supported non-CUDA
+compilation, vet and implementation exclusion. `make manual-check manual` passes
+English, German and Catalan with all 6,632 current messages translated. The existing
+gettext/mdBook version warning remains nonfatal. Independent reviews found and
+corrected reverse-worker/parser fencing, a malformed configuration ancestor hidden
+by other environment overrides, the non-TCP summary regression and legacy replay
+clock availability; no concrete review findings remain. These checks do not
+qualify live NIC/CUDA hardware or every protocol/output/restart combination.

@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/google/gopacket"
@@ -15,6 +14,7 @@ import (
 
 // imapStreamFactory manages TCP stream creation for IMAP.
 type imapStreamFactory struct {
+	resources        *mailReaderOwner
 	ctx              context.Context
 	cancel           context.CancelFunc
 	activeGoroutines int64
@@ -32,6 +32,7 @@ type imapStreamFactory struct {
 
 // IMAPStreamFactoryConfig holds configuration for the factory.
 type IMAPStreamFactoryConfig struct {
+	ReaderResources ReaderResourceConfig
 	MaxGoroutines   int
 	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
 	CleanupInterval time.Duration
@@ -49,6 +50,18 @@ func DefaultIMAPStreamFactoryConfig() IMAPStreamFactoryConfig {
 
 // NewIMAPStreamFactory creates a new IMAP stream factory.
 func NewIMAPStreamFactory(ctx context.Context, handler IMAPMessageHandler, config IMAPStreamFactoryConfig) reassembly.StreamFactory {
+	f, err := NewIMAPStreamFactoryChecked(ctx, handler, config)
+	if err != nil {
+		logger.Error("Invalid mail reader configuration", "error", err)
+	}
+	return f
+}
+
+func NewIMAPStreamFactoryChecked(ctx context.Context, handler IMAPMessageHandler, config IMAPStreamFactoryConfig) (reassembly.StreamFactory, error) {
+	resources, err := newMailReaderOwner(config.ReaderResources)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 
 	if config.MaxGoroutines <= 0 {
@@ -66,6 +79,7 @@ func NewIMAPStreamFactory(ctx context.Context, handler IMAPMessageHandler, confi
 		maxPendingBytes = DefaultMaxEmailPendingBytes
 	}
 	factory := &imapStreamFactory{
+		resources:       resources,
 		maxPendingBytes: maxPendingBytes,
 		ctx:             ctx,
 		cancel:          cancel,
@@ -86,17 +100,19 @@ func NewIMAPStreamFactory(ctx context.Context, handler IMAPMessageHandler, confi
 	factory.allWorkers.Add(1)
 	go factory.cleanupRoutine()
 
-	return factory
+	return factory, nil
 }
 
 // New creates a new IMAP stream (implements reassembly.StreamFactory).
 func (f *imapStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	sessionID := createSessionID(net, transport)
-	return f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
-		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
-		stream := createIMAPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), f.isServerPort(emailSourcePort(tcpFlow)), sessionID)
-		return stream.run
-	})
+	return f.resources.connection(f.workers, net, transport, mailReaderFactoryOptions{protocol: "IMAP", ctx: f.ctx, limit: f.maxPendingBytes, server: f.isServerPort, imap: f.handler})
+}
+
+func (f *imapStreamFactory) ReaderStats() ReaderStats {
+	if f == nil {
+		return ReaderStats{}
+	}
+	return f.resources.snapshot()
 }
 
 // isServerPort checks if a port is configured as a server port.
@@ -133,8 +149,12 @@ func (f *imapStreamFactory) Close() {
 	}
 }
 func (f *imapStreamFactory) Shutdown() error {
+	if f == nil {
+		return nil
+	}
 	f.workers.shutdown(func() { f.cancel(); f.cleanupTicker.Stop() })
 	f.allWorkers.Wait()
+	f.resources.close()
 	return nil
 }
 

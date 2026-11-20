@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/google/gopacket"
@@ -16,6 +15,7 @@ import (
 
 // smtpStreamFactory manages TCP stream creation for SMTP.
 type smtpStreamFactory struct {
+	resources               *mailReaderOwner
 	ctx                     context.Context
 	cancel                  context.CancelFunc
 	activeGoroutines        int64
@@ -38,6 +38,7 @@ type smtpStreamFactory struct {
 
 // SMTPStreamFactoryConfig holds configuration for the factory.
 type SMTPStreamFactoryConfig struct {
+	ReaderResources ReaderResourceConfig
 	HunterBuffer    MailBufferConfig // Hunter-owned raw session retention; unused by standalone readers.
 	MaxGoroutines   int
 	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
@@ -63,6 +64,18 @@ type SMTPStreamFactory interface {
 
 // NewSMTPStreamFactory creates a new SMTP stream factory.
 func NewSMTPStreamFactory(ctx context.Context, handler SMTPMessageHandler, config SMTPStreamFactoryConfig) SMTPStreamFactory {
+	f, err := NewSMTPStreamFactoryChecked(ctx, handler, config)
+	if err != nil {
+		logger.Error("Invalid mail reader configuration", "error", err)
+	}
+	return f
+}
+
+func NewSMTPStreamFactoryChecked(ctx context.Context, handler SMTPMessageHandler, config SMTPStreamFactoryConfig) (SMTPStreamFactory, error) {
+	resources, err := newMailReaderOwner(config.ReaderResources)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 
 	if config.MaxGoroutines <= 0 {
@@ -86,6 +99,7 @@ func NewSMTPStreamFactory(ctx context.Context, handler SMTPMessageHandler, confi
 		maxPendingBytes = DefaultMaxEmailPendingBytes
 	}
 	factory := &smtpStreamFactory{
+		resources:       resources,
 		maxPendingBytes: maxPendingBytes,
 		ctx:             ctx,
 		cancel:          cancel,
@@ -108,23 +122,19 @@ func NewSMTPStreamFactory(ctx context.Context, handler SMTPMessageHandler, confi
 	factory.allWorkers.Add(1)
 	go factory.cleanupRoutine()
 
-	return factory
+	return factory, nil
 }
 
 // New creates a new SMTP stream (implements reassembly.StreamFactory).
 func (f *smtpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	sessionID := createSessionID(net, transport)
-	session := newSMTPSession(f.maxPendingBytes)
-	connection := f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
-		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
-		stream := createSMTPStream(reader, f.ctx, f, network, tcpFlow.Reverse(), f.isServerPort(emailSourcePort(tcpFlow)), sessionID)
-		stream.session = session
-		return func() { stream.run() }
-	})
-	if connection == nil {
-		return nil
+	return f.resources.connection(f.workers, net, transport, mailReaderFactoryOptions{protocol: "SMTP", ctx: f.ctx, limit: f.maxPendingBytes, server: f.isServerPort, smtp: f.handler, captureBody: f.captureBody, bodyLimit: f.maxBodySize})
+}
+
+func (f *smtpStreamFactory) ReaderStats() ReaderStats {
+	if f == nil {
+		return ReaderStats{}
 	}
-	return newSMTPConnection(connection.(*capture.TCPStreamConnection), session, f.isServerPort(emailSourcePort(transport)))
+	return f.resources.snapshot()
 }
 
 // isServerPort checks if a port is configured as a server port.
@@ -177,8 +187,12 @@ func (f *smtpStreamFactory) Close() {
 	}
 }
 func (f *smtpStreamFactory) Shutdown() error {
+	if f == nil {
+		return nil
+	}
 	f.workers.shutdown(func() { f.cancel(); f.cleanupTicker.Stop() })
 	f.allWorkers.Wait()
+	f.resources.close()
 	return nil
 }
 

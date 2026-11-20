@@ -179,6 +179,9 @@ var emailRuntimeHooks = sniffRuntimeHooks{
 }
 
 func emailHandler(cmd *cobra.Command, args []string) error {
+	if _, err := email.ConfiguredReaderResources(); err != nil {
+		return err
+	}
 	if err := capture.ValidateIPDefragConfig(); err != nil {
 		return err
 	}

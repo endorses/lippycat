@@ -23,6 +23,8 @@ type pop3Command struct {
 type pop3ResponseMark struct{ begin, end, clientThrough int64 }
 
 type pop3Session struct {
+	quota                       smtpOwnershipQuota
+	backing                     [4]int
 	continuation                bool
 	serverPrefix                [5]byte
 	serverPrefixLen             int
@@ -69,6 +71,7 @@ func (c *pop3Connection) ReassemblyDiscontinuity(d reassembly.Discontinuity) {
 	c.session.buffer = nil
 	c.session.retired = nil
 	c.session.serverMarks = nil
+	c.session.releaseBackingLocked()
 	c.session.mu.Unlock()
 	c.TCPStreamConnection.ReassemblyDiscontinuity(d)
 }
@@ -88,6 +91,19 @@ func (s *pop3Session) observe(sg reassembly.ScatterGather) bool {
 		return false
 	}
 	available, _ := sg.Lengths()
+	if available < 0 {
+		return false
+	}
+	if s.quota != nil {
+		if !s.quota.Grow(available) {
+			return false
+		}
+		defer func() {
+			if !s.quota.Shrink(available) {
+				panic("POP3 fetch reservation mismatch")
+			}
+		}()
+	}
 	if dir != s.clientDir {
 		if int64(available) > math.MaxInt64-s.serverOffset {
 			return false
@@ -100,6 +116,9 @@ func (s *pop3Session) observe(sg reassembly.ScatterGather) bool {
 			s.serverMarks[n-1].end = next
 		} else {
 			if len(s.serverMarks) >= max(1, s.limit/64) {
+				return false
+			}
+			if !preparePOP3Slice(s, &s.serverMarks, len(s.serverMarks)+1, 0) {
 				return false
 			}
 			s.serverMarks = append(s.serverMarks, pop3ResponseMark{s.serverOffset, next, s.cursor})
@@ -135,6 +154,9 @@ func (s *pop3Session) observe(sg reassembly.ScatterGather) bool {
 	data := sg.Fetch(available)
 	for _, b := range data {
 		s.cursor++
+		if !preparePOP3Slice(s, &s.buffer, len(s.buffer)+1, 1) {
+			return false
+		}
 		s.buffer = append(s.buffer, b)
 		if b != '\n' {
 			continue
@@ -146,8 +168,13 @@ func (s *pop3Session) observe(sg reassembly.ScatterGather) bool {
 			s.commands[len(s.commands)-1].end = s.cursor
 			s.continuation = false
 			s.buffer = nil
+			s.releaseBackingSlotLocked(1)
 			s.lineBegin = s.cursor
 			continue
+		}
+		workspace, ok := smtpParseWorkspace(len(s.buffer))
+		if !ok || s.quota != nil && !s.quota.Grow(workspace) {
+			return false
 		}
 		fields := strings.Fields(string(s.buffer))
 		command := pop3Command{begin: s.lineBegin, end: s.cursor, initialEnd: s.cursor}
@@ -175,10 +202,23 @@ func (s *pop3Session) observe(sg reassembly.ScatterGather) bool {
 			}
 		}
 		if int64(len(s.commands)+len(s.retired)+1)*64+s.cursor-s.released > int64(s.limit) {
+			if s.quota != nil && !s.quota.Shrink(workspace) {
+				panic("POP3 command workspace mismatch")
+			}
+			return false
+		}
+		if !preparePOP3Slice(s, &s.commands, len(s.commands)+1, 2) {
+			if s.quota != nil && !s.quota.Shrink(workspace) {
+				panic("POP3 command workspace mismatch")
+			}
 			return false
 		}
 		s.commands = append(s.commands, command)
+		if s.quota != nil && !s.quota.Shrink(workspace) {
+			panic("POP3 command workspace mismatch")
+		}
 		s.buffer = nil
+		s.releaseBackingSlotLocked(1)
 		s.lineBegin = s.cursor
 	}
 	return true
@@ -210,22 +250,29 @@ func (s *pop3Session) serverThrough(end int64) {
 	}
 	if len(s.serverMarks) == 0 {
 		s.serverMarks = nil
+		s.releaseBackingSlotLocked(0)
 	}
 }
-func (s *pop3Session) finish() {
+func (s *pop3Session) finish() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.commands) == 0 {
-		return
+		return true
 	}
 	command := s.commands[0]
 	s.commands[0] = pop3Command{}
 	s.commands = s.commands[1:]
 	if len(s.commands) == 0 {
 		s.commands = nil
+		s.releaseBackingSlotLocked(2)
+	}
+	if !preparePOP3Slice(s, &s.retired, len(s.retired)+1, 3) {
+		s.failed = true
+		return false
 	}
 	s.retired = append(s.retired, command)
 	s.releaseCompletedLocked()
+	return true
 }
 func (s *pop3Session) clientThrough(end int64) {
 	s.mu.Lock()
@@ -245,6 +292,7 @@ func (s *pop3Session) releaseCompletedLocked() {
 	}
 	if len(s.retired) == 0 {
 		s.retired = nil
+		s.releaseBackingSlotLocked(3)
 	}
 }
 

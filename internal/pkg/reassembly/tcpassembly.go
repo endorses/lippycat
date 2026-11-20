@@ -1672,7 +1672,25 @@ func (a *Assembler) FlushWithOptions(opt FlushOptions) (flushed, closed int) {
 func (a *Assembler) FlushCloseOlderThanMatching(t time.Time, match func(string) bool) (flushed, closed int) {
 	return a.flushWithOptionsMatching(FlushOptions{T: t, TC: t}, match)
 }
+
+// FlushCloseAtOrBeforeMatching flushes pending pages and closes idle connections
+// whose capture times are at or before t, within matching immutable namespaces.
+// This is the inclusive counterpart of FlushCloseOlderThanMatching; the older
+// APIs retain their strict-before behavior. The predicate must not reenter the
+// assembler. A nil predicate matches every namespace.
+func (a *Assembler) FlushCloseAtOrBeforeMatching(t time.Time, match func(string) bool) (flushed, closed int) {
+	return a.flushWithDeadline(FlushOptions{T: t, TC: t}, match, true)
+}
+
 func (a *Assembler) flushWithOptionsMatching(opt FlushOptions, match func(string) bool) (flushed, closed int) {
+	return a.flushWithDeadline(opt, match, false)
+}
+
+func pastFlushDeadline(seen, deadline time.Time, inclusive bool) bool {
+	return seen.Before(deadline) || inclusive && seen.Equal(deadline)
+}
+
+func (a *Assembler) flushWithDeadline(opt FlushOptions, match func(string) bool, inclusive bool) (flushed, closed int) {
 	conns := a.connPool.connections()
 	closes := 0
 	flushes := 0
@@ -1685,7 +1703,7 @@ func (a *Assembler) flushWithOptionsMatching(opt FlushOptions, match func(string
 			continue
 		}
 		for _, half := range []*halfconnection{&conn.s2c, &conn.c2s} {
-			flushed, closed := a.flushClose(conn, half, opt.T, opt.TC)
+			flushed, closed := a.flushClose(conn, half, opt.T, opt.TC, inclusive)
 			if flushed {
 				flushes++
 			}
@@ -1693,7 +1711,7 @@ func (a *Assembler) flushWithOptionsMatching(opt FlushOptions, match func(string
 				closes++
 			}
 		}
-		if conn.s2c.closed && conn.c2s.closed && conn.s2c.lastSeen.Before(opt.TC) && conn.c2s.lastSeen.Before(opt.TC) {
+		if conn.s2c.closed && conn.c2s.closed && pastFlushDeadline(conn.s2c.lastSeen, opt.TC, inclusive) && pastFlushDeadline(conn.c2s.lastSeen, opt.TC, inclusive) {
 			remove = true
 		}
 		if remove {
@@ -1710,12 +1728,12 @@ func (a *Assembler) FlushCloseOlderThan(t time.Time) (flushed, closed int) {
 	return a.FlushWithOptions(FlushOptions{T: t, TC: t})
 }
 
-func (a *Assembler) flushClose(conn *connection, half *halfconnection, t time.Time, tc time.Time) (bool, bool) {
+func (a *Assembler) flushClose(conn *connection, half *halfconnection, t time.Time, tc time.Time, inclusive bool) (bool, bool) {
 	flushed, closed := false, false
 	if half.closed {
 		return flushed, closed
 	}
-	for half.first != nil && half.first.seen.Before(t) {
+	for half.first != nil && pastFlushDeadline(half.first.seen, t, inclusive) {
 		flushed = true
 		a.skipFlush(conn, half)
 		if half.closed {
@@ -1724,7 +1742,7 @@ func (a *Assembler) flushClose(conn *connection, half *halfconnection, t time.Ti
 		}
 	}
 	// Close the connection only if both halfs of the connection last seen before tc.
-	if !half.closed && half.first == nil && conn.lastSeen().Before(tc) {
+	if !half.closed && half.first == nil && pastFlushDeadline(conn.lastSeen(), tc, inclusive) {
 		a.closeHalfConnection(conn, half)
 		closed = true
 	}

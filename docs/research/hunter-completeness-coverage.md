@@ -1604,3 +1604,90 @@ exactly-once analysis across independent WALs. NIC/CUDA operation remains
 | Raw actual endpoint lifetime   | [internal/pkg/hunter/packet_destination_failover_integration_test.go](../../internal/pkg/hunter/packet_destination_failover_integration_test.go)             | `a8db1ffcf188239070f3ac2525f2f1c176f9e577` |
 | Hunter event actual lifetime   | [internal/pkg/hunter/event_destination_failover_integration_test.go](../../internal/pkg/hunter/event_destination_failover_integration_test.go)               | `b603cc75c82d11cfb7a0b8d5875bacf8f87d032e` |
 | Upstream event actual lifetime | [internal/pkg/processor/upstream/destination_lifecycle_integration_test.go](../../internal/pkg/processor/upstream/destination_lifecycle_integration_test.go) | `4043f1a10f7615c63200c6b1d88631a0bc1fac4e` |
+
+<a id="hc-19-reader-bounds"></a>
+
+### HC-19 follow-up: standalone mail reader ownership
+
+HC-19 remains **partial**. Standalone SMTP, IMAP and POP3 factories now use a
+session owner that reserves reader queues, copied chunks/ranges, parser state,
+metadata, literals and opt-in previews before allocation. Multiprotocol capture
+shares one owner across all three protocols and both directions. Parser and reader
+pins keep a retired session charged through buffered input and external handoff.
+Refusing a direction or parser fences the affected generation; admission never
+evicts another session. Saturating refusal counters measure analysis attempts,
+not exact packet or event delivery loss.
+
+Strict `email.reader.max_sessions`, `email.reader.max_bytes` and
+`email.reader.max_session_bytes` settings default to 1000 sessions, 67108864 bytes
+and 8388608 bytes per session. Exact `LIPPYCAT_EMAIL_READER_*` environment values
+override YAML; explicit zero, malformed types and overflow fail before capture or
+output setup. Byte limits measure owned backing and descriptors, not RSS.
+
+Standalone assembly contexts now separate physical source, capture epoch, input
+file/argument/interface, encapsulation and policy generation. A fixed-size context
+carries observation time independently of physical capture time and retains no
+packet or ancillary backing. Replay input lacking known observation progress is
+refused for TCP analysis with a pass-level counter; raw PCAP output remains
+independent. Native assembler pages retain their separate page limits. Dormant
+legacy tracker APIs, every downstream consumer and producer-wide aggregate page
+bytes are outside this reader budget. The broad mail ownership and command/event
+integration plan rows remain open.
+
+Implementation: [reader_resource.go](../../internal/pkg/email/reader_resource.go),
+[reader_connection.go](../../internal/pkg/email/reader_connection.go),
+[assembly_context.go](../../internal/pkg/email/assembly_context.go),
+[reader_resource_config.go](../../internal/pkg/email/reader_resource_config.go),
+and [core.go](../../internal/pkg/email/core.go).
+
+Focused regressions cover shared protocol/session limits, exact byte boundaries,
+detached pins, blocked callbacks through EOF, literal and queue allocation refusal,
+reverse-direction failure, source/VLAN/epoch/policy isolation, wide and known-zero
+timestamps, strict ingress and startup ordering. See
+[reader_resource_test.go](../../internal/pkg/email/reader_resource_test.go),
+[assembly_context_test.go](../../internal/pkg/email/assembly_context_test.go),
+[reader_resource_config_test.go](../../internal/pkg/email/reader_resource_config_test.go),
+and [reader_resource_preflight_test.go](../../internal/pkg/email/reader_resource_preflight_test.go).
+
+<a id="hc-20-tcp-idle"></a>
+
+### HC-20 follow-up: expiry before TCP parser reuse
+
+HC-20 remains **partial**. Each valid captured record advances the selected
+observation domain and retires idle TCP parser generations before protocol lookup
+or feed. Inclusive deadlines apply to queued pages, active connections and retained
+closed utility streams. Existing strict-before assembler methods preserve their
+behavior. Backward observations cannot revive authority behind the expiry
+high-water, including progress already advanced by live maintenance.
+
+Transported whole-batch, native packet and envelope paths now reject late SMTP
+DATA completion at or after the idle deadline. Existing physical event timestamps,
+live/replay domain separation and non-TCP batch semantics remain intact. Connection
+summaries still expire during existing batch/idle maintenance; this increment does
+not qualify TCP connection-summary splitting before every record.
+
+The analysis revision advances to `network-observations-v7`. Previous-version
+pending events retain their policy and bytes and are refused under the new
+fingerprint; drained storage can rotate. No wire/event schema changes are made.
+
+Implementation: [runtime.go](../../internal/pkg/eventanalysis/runtime.go),
+[tcpassembly.go](../../internal/pkg/reassembly/tcpassembly.go),
+[reassembly.go](../../internal/pkg/capture/reassembly.go), and
+[eventconfig/config.go](../../internal/pkg/eventconfig/config.go).
+Regression pointers:
+[smtp_idle_expiry_test.go](../../internal/pkg/eventanalysis/smtp_idle_expiry_test.go),
+[inclusive_expiry_test.go](../../internal/pkg/reassembly/inclusive_expiry_test.go),
+[reassembly_inclusive_expiry_test.go](../../internal/pkg/capture/reassembly_inclusive_expiry_test.go),
+and [event_policy_recovery_test.go](../../internal/pkg/hunter/event_policy_recovery_test.go).
+
+Qualification for both follow-ups: focused boundary/lifecycle and clock races pass
+three repetitions. Actual repeated protocol replay passes ordinary and LI races,
+preserving exact packets, capture timestamps and per-pass results. Full `all,li`
+races pass email, sniff, event analysis and hunter; capture, reassembly, pipeline
+and eventconfig LI races also pass. Fingerprint/recovery races qualify v6 pending
+refusal, preserved data and drained rotation to v7. `make test` passes the all-tag
+suite, integration and dedicated LI packages. `make build-matrix verify-no-li`
+passes supported non-CUDA builds, vet and LI exclusion. `make manual-check manual`
+passes all editions with 6,632 current messages translated. The existing
+gettext/mdBook version warning is nonfatal. Hardware capture, CUDA and every
+protocol/output/restart cross-product are not qualified by these fixtures.

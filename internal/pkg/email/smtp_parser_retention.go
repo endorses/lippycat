@@ -151,11 +151,15 @@ func smtpParseWorkspace(n int) (int, bool) {
 	return 32*n + fixed, true
 }
 func (s *SMTPStream) parserWork(n int) bool {
-	if s.retention == nil {
+	return mailParserWork(s.retention, n)
+}
+
+func mailParserWork(retention *smtpParserRetention, n int) bool {
+	if retention == nil {
 		return true
 	}
 	cost, ok := smtpParseWorkspace(n)
-	return ok && s.retention.addWork(cost)
+	return ok && retention.addWork(cost)
 }
 
 func smtpMetadataCost(m *types.EmailMetadata) (int, bool) {

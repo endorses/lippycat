@@ -260,6 +260,17 @@ func (a *TCPAssembler) FlushCloseOlderThan(cutoff time.Time) (flushed, closed in
 // FlushCloseOlderThanMatching ages matching namespaces under the shared assembler lock.
 // A nil predicate matches all. Predicates must not reenter the assembler.
 func (a *TCPAssembler) FlushCloseOlderThanMatching(cutoff time.Time, match func(string) bool) (flushed, closed int) {
+	return a.flushCloseMatching(cutoff, match, false)
+}
+
+// FlushCloseAtOrBeforeMatching is the inclusive capture-time deadline variant.
+// It preserves the same serialization, explicit-flush accounting and predicate
+// contract as FlushCloseOlderThanMatching. Older APIs remain strict-before.
+func (a *TCPAssembler) FlushCloseAtOrBeforeMatching(cutoff time.Time, match func(string) bool) (flushed, closed int) {
+	return a.flushCloseMatching(cutoff, match, true)
+}
+
+func (a *TCPAssembler) flushCloseMatching(cutoff time.Time, match func(string) bool, inclusive bool) (flushed, closed int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.explicitFlush.Store(true)
@@ -273,6 +284,9 @@ func (a *TCPAssembler) FlushCloseOlderThanMatching(cutoff time.Time, match func(
 			panic(r)
 		}
 	}()
+	if inclusive {
+		return a.asm.FlushCloseAtOrBeforeMatching(cutoff, match)
+	}
 	return a.asm.FlushCloseOlderThanMatching(cutoff, match)
 }
 

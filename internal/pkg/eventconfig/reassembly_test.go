@@ -120,8 +120,8 @@ func TestReassemblyPolicyFingerprintIncludesEffectiveLimit(t *testing.T) {
 	b := a.Clone()
 	b.Reassembly.MaxRetainedBytes++
 	require.NotEqual(t, a.Fingerprint(), b.Fingerprint())
-	// Existing analysis revision remains unchanged: the new serialized policy
-	// member already changes every digest relative to the previous shape.
+	// The serialized policy member changes the digest independently of the
+	// analysis revision that also distinguishes pre-use inclusive idle expiry.
 	payload, err := json.Marshal(a.Clone())
 	require.NoError(t, err)
 	require.Contains(t, string(payload), "Reassembly")
@@ -138,5 +138,7 @@ func TestReassemblyPolicyFingerprintIncludesEffectiveLimit(t *testing.T) {
 	require.NoError(t, err)
 	oldDigest := sha256.Sum256(append([]byte(AnalysisRevision+"\x00"), oldPayload...))
 	require.NotEqual(t, a.Fingerprint(), AnalysisRevision+":"+hex.EncodeToString(oldDigest[:]))
-	require.Equal(t, "network-observations-v6", AnalysisRevision)
+	require.Equal(t, "network-observations-v7", AnalysisRevision)
+	previousDigest := sha256.Sum256(append([]byte("network-observations-v6\x00"), payload...))
+	require.NotEqual(t, a.Fingerprint(), "network-observations-v6:"+hex.EncodeToString(previousDigest[:]))
 }

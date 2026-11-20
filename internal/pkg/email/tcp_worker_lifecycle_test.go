@@ -112,7 +112,7 @@ func TestEmailFactoriesAdmissionRacingShutdown(t *testing.T) {
 	}
 }
 
-func TestEmailFactoriesCapOneRefusesReverseWithoutClosingForward(t *testing.T) {
+func TestEmailFactoriesCapOneRefusesReverseAndFencesGeneration(t *testing.T) {
 	for _, tc := range lifecycleStandaloneFactories() {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.build(context.Background(), 1)
@@ -129,13 +129,13 @@ func TestEmailFactoriesCapOneRefusesReverseWithoutClosingForward(t *testing.T) {
 			f.workers.mu.Unlock()
 			a.Assemble(lifecycleEmailNet.Reverse(), lifecycleEmailTCP(f.port, 12345, 900, false, "reverse"), time.Unix(100, 0))
 			a.Assemble(lifecycleEmailNet.Reverse(), lifecycleEmailTCP(f.port, 12345, 907, false, "again"), time.Unix(100, 0))
-			require.Equal(t, int64(1), f.active())
-			require.False(t, reader.IntegrityFailed())
-			f.workers.mu.Lock()
-			require.Len(t, f.workers.readers, 1)
-			f.workers.mu.Unlock()
+			require.True(t, reader.IntegrityFailed())
+			require.False(t, reader.BeginHandoff(0), "refused reverse bytes fence semantic publication")
+			require.Eventually(t, func() bool { return f.active() == 0 }, time.Second, time.Millisecond)
+			stats := f.factory.(interface{ ReaderStats() ReaderStats }).ReaderStats()
+			require.EqualValues(t, 1, stats.WorkerLimitRefusals)
 			a.Assemble(lifecycleEmailNet, lifecycleEmailTCP(12345, f.port, 108, false, "more"), time.Unix(100, 0))
-			require.False(t, reader.IntegrityFailed())
+			require.True(t, reader.IntegrityFailed())
 		})
 	}
 }

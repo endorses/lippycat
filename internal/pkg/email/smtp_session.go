@@ -221,6 +221,13 @@ func (s *smtpSession) fail() { s.end() }
 func (s *smtpSession) observe(sg reassembly.ScatterGather) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.retention != nil {
+		n, _ := sg.Lengths()
+		if n < 0 || !s.retention.reserve(uint64(n), "buffer") {
+			return false
+		}
+		defer s.retention.release(uint64(n))
+	}
 	return s.observeLocked(sg)
 }
 

@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/google/gopacket"
@@ -15,6 +14,7 @@ import (
 
 // pop3StreamFactory manages TCP stream creation for POP3.
 type pop3StreamFactory struct {
+	resources        *mailReaderOwner
 	ctx              context.Context
 	cancel           context.CancelFunc
 	activeGoroutines int64
@@ -36,6 +36,7 @@ type pop3StreamFactory struct {
 
 // POP3StreamFactoryConfig holds configuration for the factory.
 type POP3StreamFactoryConfig struct {
+	ReaderResources ReaderResourceConfig
 	MaxGoroutines   int
 	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
 	CleanupInterval time.Duration
@@ -55,6 +56,18 @@ func DefaultPOP3StreamFactoryConfig() POP3StreamFactoryConfig {
 
 // NewPOP3StreamFactory creates a new POP3 stream factory.
 func NewPOP3StreamFactory(ctx context.Context, handler POP3MessageHandler, config POP3StreamFactoryConfig) reassembly.StreamFactory {
+	f, err := NewPOP3StreamFactoryChecked(ctx, handler, config)
+	if err != nil {
+		logger.Error("Invalid mail reader configuration", "error", err)
+	}
+	return f
+}
+
+func NewPOP3StreamFactoryChecked(ctx context.Context, handler POP3MessageHandler, config POP3StreamFactoryConfig) (reassembly.StreamFactory, error) {
+	resources, err := newMailReaderOwner(config.ReaderResources)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 
 	if config.MaxGoroutines <= 0 {
@@ -78,6 +91,7 @@ func NewPOP3StreamFactory(ctx context.Context, handler POP3MessageHandler, confi
 		maxPendingBytes = DefaultMaxEmailPendingBytes
 	}
 	factory := &pop3StreamFactory{
+		resources:       resources,
 		maxPendingBytes: maxPendingBytes,
 		ctx:             ctx,
 		cancel:          cancel,
@@ -100,23 +114,19 @@ func NewPOP3StreamFactory(ctx context.Context, handler POP3MessageHandler, confi
 	factory.allWorkers.Add(1)
 	go factory.cleanupRoutine()
 
-	return factory
+	return factory, nil
 }
 
 // New creates a new POP3 stream (implements reassembly.StreamFactory).
 func (f *pop3StreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext) reassembly.Stream {
-	sessionID := createSessionID(net, transport)
-	session := &pop3Session{}
-	connection := f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
-		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
-		stream := createPOP3Stream(reader, f.ctx, f, network, tcpFlow.Reverse(), f.isServerPort(emailSourcePort(tcpFlow)), sessionID)
-		stream.session = session
-		return stream.run
-	})
-	if connection == nil {
-		return nil
+	return f.resources.connection(f.workers, net, transport, mailReaderFactoryOptions{protocol: "POP3", ctx: f.ctx, limit: f.maxPendingBytes, server: f.isServerPort, pop3: f.handler, captureBody: f.captureBody, bodyLimit: f.maxBodySize})
+}
+
+func (f *pop3StreamFactory) ReaderStats() ReaderStats {
+	if f == nil {
+		return ReaderStats{}
 	}
-	return newPOP3Connection(connection.(*capture.TCPStreamConnection), session, f.isServerPort(emailSourcePort(transport)), f.maxPendingBytes)
+	return f.resources.snapshot()
 }
 
 // isServerPort checks if a port is configured as a server port.
@@ -153,8 +163,12 @@ func (f *pop3StreamFactory) Close() {
 	}
 }
 func (f *pop3StreamFactory) Shutdown() error {
+	if f == nil {
+		return nil
+	}
 	f.workers.shutdown(func() { f.cancel(); f.cleanupTicker.Stop() })
 	f.allWorkers.Wait()
+	f.resources.close()
 	return nil
 }
 

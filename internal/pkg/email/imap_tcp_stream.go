@@ -30,6 +30,8 @@ type IMAPStream struct {
 	isFromServer bool
 	sessionID    string
 	parser       *IMAPParser
+	retention    *smtpParserRetention
+	parserFailed bool
 }
 
 type safeIMAPReader = safeMailReader
@@ -53,11 +55,33 @@ func (s *IMAPStream) emit(line string, metadata *types.EmailMetadata, release bo
 }
 
 func (s *IMAPStream) run() {
+	s.parserFailed = true
 	s.safeReader = newSafeIMAPReader(s.reader, s.ctx)
-	defer s.safeReader.close()
+	s.safeReader.smtpRetention = s.retention
+	defer func() {
+		if s.ctx.Err() != nil || s.safeReader.ownership != nil && s.safeReader.ownership.IntegrityFailed() {
+			s.parserFailed = false
+		}
+		if s.parserFailed && s.safeReader.ownership != nil {
+			s.safeReader.ownership.FailInterpretation()
+		}
+		s.safeReader.close()
+		if s.retention != nil {
+			s.safeReader, s.reader, s.factory, s.parser = nil, nil, nil, nil
+			s.sessionID = ""
+			s.retention.close()
+		}
+	}()
 	for {
+		s.retention.nextLine()
 		raw, err := s.safeReader.readLineLimit(s.pendingLimit())
 		if err != nil {
+			if err == io.EOF {
+				s.parserFailed = false
+			}
+			return
+		}
+		if !mailParserWork(s.retention, len(raw)) {
 			return
 		}
 		line := strings.TrimRight(raw, "\r\n")
@@ -79,6 +103,9 @@ func (s *IMAPStream) run() {
 		// The marker remains authoritative until exactly the declared original
 		// bytes arrive. CRLF, binary bytes and following responses are not rewritten.
 		if count > uint64(s.pendingLimit()-len(raw)) {
+			return
+		}
+		if s.retention != nil && (!s.retention.addWork(int(count)) || !mailParserWork(s.retention, int(count))) {
 			return
 		}
 		metadata := &types.EmailMetadata{}

@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/google/gopacket"
@@ -24,6 +23,7 @@ type EmailMessageHandler interface {
 
 // MultiProtocolFactory routes TCP streams to the appropriate email protocol handler.
 type MultiProtocolFactory struct {
+	resources        *mailReaderOwner
 	ctx              context.Context
 	cancel           context.CancelFunc
 	activeGoroutines int64
@@ -49,6 +49,7 @@ type MultiProtocolFactory struct {
 
 // MultiProtocolFactoryConfig holds configuration for the factory.
 type MultiProtocolFactoryConfig struct {
+	ReaderResources ReaderResourceConfig
 	MaxGoroutines   int // Directional worker limit; 0 = default 3000.
 	MaxPendingBytes int // Maximum pending parser frame/transaction bytes; 0 = default 1 MiB.
 	Protocol        string
@@ -61,6 +62,18 @@ type MultiProtocolFactoryConfig struct {
 
 // NewMultiProtocolFactory creates a new multi-protocol stream factory.
 func NewMultiProtocolFactory(ctx context.Context, handler EmailMessageHandler, config MultiProtocolFactoryConfig) *MultiProtocolFactory {
+	f, err := NewMultiProtocolFactoryChecked(ctx, handler, config)
+	if err != nil {
+		logger.Error("Invalid mail reader configuration", "error", err)
+	}
+	return f
+}
+
+func NewMultiProtocolFactoryChecked(ctx context.Context, handler EmailMessageHandler, config MultiProtocolFactoryConfig) (*MultiProtocolFactory, error) {
+	resources, err := newMailReaderOwner(config.ReaderResources)
+	if err != nil {
+		return nil, err
+	}
 	// Preserve the former concrete handler argument's typed-nil behavior.
 	if cli, ok := handler.(*cliEmailHandler); ok && cli == nil {
 		handler = nil
@@ -81,6 +94,7 @@ func NewMultiProtocolFactory(ctx context.Context, handler EmailMessageHandler, c
 	}
 
 	factory := &MultiProtocolFactory{
+		resources:       resources,
 		maxPendingBytes: maxPendingBytes,
 		ctx:             ctx,
 		cancel:          cancel,
@@ -101,7 +115,7 @@ func NewMultiProtocolFactory(ctx context.Context, handler EmailMessageHandler, c
 	factory.allWorkers.Add(1)
 	go factory.cleanupRoutine()
 
-	return factory
+	return factory, nil
 }
 
 // New creates a new stream based on the port (implements reassembly.StreamFactory).
@@ -111,46 +125,14 @@ func (f *MultiProtocolFactory) New(net, transport gopacket.Flow, tcp *layers.TCP
 	if protocol == "" {
 		return nil
 	}
-	sessionID := createSessionID(net, transport)
-	// The standalone and multiprotocol paths share parser implementations. These
-	// lightweight facades carry protocol options only; the outer lifecycle owns
-	// every worker and its active counter.
-	smtp := &smtpStreamFactory{captureBody: f.captureBody, maxBodySize: f.maxBodySize, maxPendingBytes: f.maxPendingBytes}
-	imap := &imapStreamFactory{maxPendingBytes: f.maxPendingBytes}
-	pop3 := &pop3StreamFactory{captureBody: f.captureBody, maxBodySize: f.maxBodySize, maxPendingBytes: f.maxPendingBytes}
-	if f.handler != nil {
-		smtp.handler = f.handler
-		imap.handler = f.handler
-		pop3.handler = f.handler
+	return f.resources.connection(f.workers, net, transport, mailReaderFactoryOptions{protocol: protocol, ctx: f.ctx, limit: f.maxPendingBytes, server: f.isServerPort, smtp: f.handler, imap: f.handler, pop3: f.handler, captureBody: f.captureBody, bodyLimit: f.maxBodySize})
+}
+
+func (f *MultiProtocolFactory) ReaderStats() ReaderStats {
+	if f == nil {
+		return ReaderStats{}
 	}
-	session := &pop3Session{}
-	smtpState := newSMTPSession(f.maxPendingBytes)
-	connection := f.workers.connection(func(reader *capture.TCPStreamReader, dir reassembly.TCPFlowDirection) func() {
-		network, tcpFlow := emailDirectionalFlows(net, transport, dir)
-		fromServer := f.isServerPort(emailSourcePort(tcpFlow))
-		switch protocol {
-		case "SMTP":
-			stream := createSMTPStream(reader, f.ctx, smtp, network, tcpFlow.Reverse(), fromServer, sessionID)
-			stream.session = smtpState
-			return func() { stream.run() }
-		case "IMAP":
-			return createIMAPStream(reader, f.ctx, imap, network, tcpFlow.Reverse(), fromServer, sessionID).run
-		default:
-			stream := createPOP3Stream(reader, f.ctx, pop3, network, tcpFlow.Reverse(), fromServer, sessionID)
-			stream.session = session
-			return stream.run
-		}
-	})
-	if connection == nil {
-		return nil
-	}
-	if protocol == "SMTP" {
-		return newSMTPConnection(connection.(*capture.TCPStreamConnection), smtpState, f.isServerPort(src))
-	}
-	if protocol == "POP3" {
-		return newPOP3Connection(connection.(*capture.TCPStreamConnection), session, f.isServerPort(src), f.maxPendingBytes)
-	}
-	return connection
+	return f.resources.snapshot()
 }
 
 // detectProtocol determines the email protocol based on ports.
@@ -198,8 +180,12 @@ func (f *MultiProtocolFactory) Close() {
 }
 
 func (f *MultiProtocolFactory) Shutdown() error {
+	if f == nil {
+		return nil
+	}
 	f.workers.shutdown(func() { f.cancel(); f.cleanupTicker.Stop() })
 	f.allWorkers.Wait()
+	f.resources.close()
 	return nil
 }
 

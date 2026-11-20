@@ -25,7 +25,7 @@ type IMAPParser struct {
 }
 
 // NewIMAPParser creates a new IMAP parser.
-func NewIMAPParser() *IMAPParser {
+func newIMAPParserPatterns() *IMAPParser {
 	return &IMAPParser{
 		taggedRespRe:  regexp.MustCompile(`^([A-Za-z0-9]+)\s+(OK|NO|BAD)\s*(.*)$`),
 		untaggedRe:    regexp.MustCompile(`^\*\s+(.+)$`),
@@ -39,6 +39,11 @@ func NewIMAPParser() *IMAPParser {
 		subjectRe:     regexp.MustCompile(`(?i)^Subject:\s*(.+)`),
 	}
 }
+
+var sharedIMAPParserPatterns = newIMAPParserPatterns()
+
+// NewIMAPParser borrows immutable package-owned regular-expression programs.
+func NewIMAPParser() *IMAPParser { p := *sharedIMAPParserPatterns; return &p }
 
 // ParseLine parses a single IMAP line and updates the metadata.
 // Returns true if the line was recognized as IMAP protocol.

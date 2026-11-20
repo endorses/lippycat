@@ -141,6 +141,10 @@ func StartEmailSniffer(devices []pcaptypes.PcapInterface, filter string) {
 }
 
 func startEmailSniffer(devices []pcaptypes.PcapInterface, filter string, isOffline bool) {
+	if _, err := ConfiguredReaderResources(); err != nil {
+		logger.Error("Invalid Email reader limits", "error", err)
+		return
+	}
 	if err := ValidateConfiguredContentFilter(); err != nil {
 		logger.Error("Invalid Email content filter", "error", err)
 		return
@@ -169,6 +173,10 @@ func startEmailSniffer(devices []pcaptypes.PcapInterface, filter string, isOffli
 // consumeEmailPass creates analysis state for one capture pass and drains it
 // before returning. The output sink belongs to the surrounding replay session.
 func consumeEmailPass(parentCtx context.Context, packetChan <-chan capture.PacketInfo, kind pipeline.SourceKind) (err error) {
+	readerResources, err := ConfiguredReaderResources()
+	if err != nil {
+		return err
+	}
 	if err := ValidateConfiguredContentFilter(); err != nil {
 		return err
 	}
@@ -248,14 +256,18 @@ func consumeEmailPass(parentCtx context.Context, packetChan <-chan capture.Packe
 		return err
 	}
 
-	multiFactory := NewMultiProtocolFactory(ctx, emailHandler, MultiProtocolFactoryConfig{
-		Protocol:    activeProtocol,
-		CaptureBody: bodyConfig.Capture,
-		MaxBodySize: bodyConfig.MaxBytes,
-		SMTPPorts:   activeSmtpPorts,
-		IMAPPorts:   activeImapPorts,
-		POP3Ports:   activePop3Ports,
+	multiFactory, err := NewMultiProtocolFactoryChecked(ctx, emailHandler, MultiProtocolFactoryConfig{
+		Protocol:        activeProtocol,
+		CaptureBody:     bodyConfig.Capture,
+		MaxBodySize:     bodyConfig.MaxBytes,
+		SMTPPorts:       activeSmtpPorts,
+		IMAPPorts:       activeImapPorts,
+		POP3Ports:       activePop3Ports,
+		ReaderResources: readerResources,
 	})
+	if err != nil {
+		return err
+	}
 	var factory pipeline.StreamFactory = multiFactory
 	if kind == pipeline.SourcePCAPReplay {
 		factory = &replayEmailFactory{MultiProtocolFactory: multiFactory}
@@ -269,8 +281,22 @@ func consumeEmailPass(parentCtx context.Context, packetChan <-chan capture.Packe
 		}
 	}()
 
+	var assemblyRefusals uint64
+	var assemblyCountersSaturated bool
+	var assemblyClock mailAssemblyClock
 	defer func() {
 		err = errors.Join(err, asm.Close())
+		stats := multiFactory.ReaderStats()
+		logger.Debug("Email reader resource statistics",
+			"active_sessions", stats.ActiveSessions, "retained_bytes", stats.RetainedBytes,
+			"peak_retained_bytes", stats.PeakRetainedBytes,
+			"session_limit_refusals", stats.SessionLimitRefusals,
+			"aggregate_limit_refusals", stats.AggregateLimitRefusals,
+			"session_byte_limit_refusals", stats.SessionByteLimitRefusals,
+			"worker_limit_refusals", stats.WorkerLimitRefusals,
+			"parser_failures", stats.ParserFailures, "queue_refusals", stats.QueueRefusals,
+			"integrity_faults", stats.IntegrityFaults, "counters_saturated", stats.Saturated || assemblyCountersSaturated,
+			"assembly_context_refusals", assemblyRefusals)
 		printStatistics()
 	}()
 	for {
@@ -282,7 +308,14 @@ func consumeEmailPass(parentCtx context.Context, packetChan <-chan capture.Packe
 				return nil
 			}
 			env := captureadapter.FromPacketInfo(info, kind)
-			processEmailEnvelope(env, asm)
+			assemblyClock.Observe(env)
+			if processEmailEnvelope(env, asm) {
+				if assemblyRefusals == ^uint64(0) {
+					assemblyCountersSaturated = true
+				} else {
+					assemblyRefusals++
+				}
+			}
 		}
 	}
 }
@@ -356,29 +389,34 @@ func initializePortMaps() {
 	}
 }
 
-func processEmailEnvelope(env *pipeline.PacketEnvelope, asm *pipeline.ReassemblyEngine) {
+// processEmailEnvelope reports an analysis context refusal independently of raw
+// packet output. It never substitutes a wall clock for unknown replay progress.
+func processEmailEnvelope(env *pipeline.PacketEnvelope, asm *pipeline.ReassemblyEngine) (refused bool) {
 	pktInfo := captureadapter.ToPacketInfo(env)
 	packet := pktInfo.Packet
 
 	// Check for TCP layer
 	tcpLayer := packet.Layer(layers.LayerTypeTCP)
 	if tcpLayer == nil {
-		return
+		return false
 	}
 
 	if _, ok := tcpLayer.(*layers.TCP); !ok {
-		return
+		return false
 	}
 
 	// Get network layer for flow
 	netLayer := packet.NetworkLayer()
 	if netLayer == nil {
-		return
+		return false
 	}
 
 	// Feed to assembler
 	if asm != nil {
-		if err := asm.Assemble(env); err != nil {
+		ac, ok := newMailAssemblyContext(env)
+		if !ok {
+			refused = true
+		} else if err := asm.AssembleWithContext(env, ac); err != nil {
 			logger.Error("Failed to assemble email TCP packet", "error", err)
 		}
 	}
@@ -389,6 +427,7 @@ func processEmailEnvelope(env *pipeline.PacketEnvelope, asm *pipeline.Reassembly
 			logger.Error("Email PCAP sink failed", "outcome", result.Outcome, "error", result.Err)
 		}
 	}
+	return refused
 }
 
 // cleanup releases resources.
@@ -471,6 +510,9 @@ func StartOfflineEmailSniffer(readFiles []string, filter string) {
 // StartOfflineEmailSnifferWithReplay retains output for the full replay session
 // and creates fresh protocol state for each pass.
 func StartOfflineEmailSnifferWithReplay(ctx context.Context, readFiles []string, filter string, opts capture.OfflineReplayOptions) error {
+	if _, err := ConfiguredReaderResources(); err != nil {
+		return err
+	}
 	if err := ValidateConfiguredContentFilter(); err != nil {
 		return err
 	}

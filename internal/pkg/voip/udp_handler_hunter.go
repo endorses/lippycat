@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"net"
 	"sort"
 	"strconv"
@@ -19,10 +18,12 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	mediaadaptor "github.com/endorses/lippycat/internal/pkg/voip/admission"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
@@ -37,21 +38,24 @@ type UDPPacketHandler struct {
 	sipRetention        *sipretention.Owner
 	onSIPRetentionError func(error)
 
-	ctx                    context.Context
-	capturePolicy          *hunterCapturePolicy
-	admission              *mediaadaptor.Bridge
-	tracker                *CallTracker
-	forwarder              PacketForwarder
-	bufferMgr              *BufferManager
-	appFilter              ApplicationFilter // Optional: for proper filter matching (supports phone_number, sip_user, etc.)
-	selectionPolicy        *hunterSelectionPolicy
-	orchestrator           *sipflow.Orchestrator
-	analysisMu             sync.Mutex
-	bufferedSIP            map[string][]bufferedSIPAnalysis
-	inheritanceSuppressed  atomic.Uint64
-	rtpOwnershipUnresolved atomic.Uint64
-	rtpOwnershipAmbiguous  atomic.Uint64
-	lastAmbiguousWarning   atomic.Int64
+	ctx                     context.Context
+	capturePolicy           *hunterCapturePolicy
+	admission               *mediaadaptor.Bridge
+	tracker                 *CallTracker
+	forwarder               PacketForwarder
+	bufferMgr               *BufferManager
+	appFilter               ApplicationFilter // Optional: for proper filter matching (supports phone_number, sip_user, etc.)
+	selectionPolicy         *hunterSelectionPolicy
+	orchestrator            *sipflow.Orchestrator
+	analysisMu              sync.Mutex
+	bufferedSIP             map[string][]bufferedSIPAnalysis
+	rtpAttributionMu        sync.Mutex
+	rtpAttributionRecorder  func(uint64, uint64, uint64)
+	rtpAttributionSaturated atomic.Bool
+	inheritanceSuppressed   atomic.Uint64
+	rtpOwnershipUnresolved  atomic.Uint64
+	rtpOwnershipAmbiguous   atomic.Uint64
+	lastAmbiguousWarning    atomic.Int64
 }
 
 type bufferedSIPAnalysis struct {
@@ -74,6 +78,7 @@ type RTPAttributionStats struct {
 	OwnershipUnresolved   uint64
 	OwnershipAmbiguous    uint64
 	InheritanceSuppressed uint64
+	CountersSaturated     bool
 }
 
 func hashedMediaFlow(packet gopacket.Packet) string {
@@ -570,14 +575,17 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 		directMatched, directFilterIDs = filter.MatchPacketLevelWithIDs(packet)
 	}
 	if resolution.Status != callregistry.MediaResolved {
+		var unresolved, ambiguous uint64
 		switch resolution.Status {
 		case callregistry.MediaUnresolved:
-			h.rtpOwnershipUnresolved.Add(1)
+			unresolved = 1
 		case callregistry.MediaAmbiguous:
-			h.rtpOwnershipAmbiguous.Add(1)
+			ambiguous = 1
+		}
+		h.recordRTPAttribution(unresolved, ambiguous, 1)
+		if ambiguous != 0 {
 			h.warnAmbiguousRTP(packet)
 		}
-		h.inheritanceSuppressed.Add(1)
 		// Ambiguous or unresolved media cannot inherit identity selection, but a
 		// direct packet-level IP/CIDR match remains authoritative on its own.
 		if directMatched {
@@ -731,13 +739,35 @@ func (h *UDPPacketHandler) IdentityInheritanceSuppressed() uint64 {
 	return h.inheritanceSuppressed.Load()
 }
 
-// RTPAttributionStats returns a consistent-enough monotonic snapshot; each
-// counter is independent and may advance while the snapshot is being read.
+// SetRTPAttributionRecorder binds an additive recorder without replaying prior
+// local outcomes. A concurrent binding applies to subsequent recorded outcomes.
+func (h *UDPPacketHandler) SetRTPAttributionRecorder(record func(unresolved, ambiguous, suppressed uint64)) {
+	h.rtpAttributionMu.Lock()
+	h.rtpAttributionRecorder = record
+	h.rtpAttributionMu.Unlock()
+}
+
+func (h *UDPPacketHandler) recordRTPAttribution(unresolved, ambiguous, suppressed uint64) {
+	h.rtpAttributionMu.Lock()
+	counterutil.Add(&h.rtpOwnershipUnresolved, unresolved, &h.rtpAttributionSaturated)
+	counterutil.Add(&h.rtpOwnershipAmbiguous, ambiguous, &h.rtpAttributionSaturated)
+	counterutil.Add(&h.inheritanceSuppressed, suppressed, &h.rtpAttributionSaturated)
+	record := h.rtpAttributionRecorder
+	h.rtpAttributionMu.Unlock()
+	if record != nil {
+		record(unresolved, ambiguous, suppressed)
+	}
+}
+
+// RTPAttributionStats returns a passive, consistent snapshot of local outcomes.
 func (h *UDPPacketHandler) RTPAttributionStats() RTPAttributionStats {
+	h.rtpAttributionMu.Lock()
+	defer h.rtpAttributionMu.Unlock()
 	return RTPAttributionStats{
 		OwnershipUnresolved:   h.rtpOwnershipUnresolved.Load(),
 		OwnershipAmbiguous:    h.rtpOwnershipAmbiguous.Load(),
 		InheritanceSuppressed: h.inheritanceSuppressed.Load(),
+		CountersSaturated:     h.rtpAttributionSaturated.Load(),
 	}
 }
 

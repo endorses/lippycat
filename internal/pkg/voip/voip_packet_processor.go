@@ -97,11 +97,25 @@ func (p *VoIPPacketProcessor) SetSMSObservationDomain(domain uint32) {
 // IdentityInheritanceSuppressed reports media packets that failed closed
 // before hunter forwarding because ownership was not authoritative.
 func (p *VoIPPacketProcessor) IdentityInheritanceSuppressed() uint64 {
+	if p == nil || p.udpHandler == nil {
+		return 0
+	}
 	return p.udpHandler.IdentityInheritanceSuppressed()
+}
+
+// SetRTPAttributionRecorder binds the source owner's additive outcome recorder.
+func (p *VoIPPacketProcessor) SetRTPAttributionRecorder(record func(unresolved, ambiguous, suppressed uint64)) {
+	if p == nil || p.udpHandler == nil {
+		return
+	}
+	p.udpHandler.SetRTPAttributionRecorder(record)
 }
 
 // RTPAttributionStats reports bounded-cardinality RTP attribution outcomes.
 func (p *VoIPPacketProcessor) RTPAttributionStats() RTPAttributionStats {
+	if p == nil || p.udpHandler == nil {
+		return RTPAttributionStats{}
+	}
 	return p.udpHandler.RTPAttributionStats()
 }
 

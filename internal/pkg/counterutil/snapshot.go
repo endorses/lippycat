@@ -15,4 +15,5 @@ type Snapshot struct {
 	PostCaptureDropped, Retirement, QueueRefusals, Dropped                   uint64
 	RegularDropped, SIPDropped, SIPDemoted                                   uint64
 	CaptureLoss, AnalysisLoss, QueueLoss, UnsupportedKindLoss, TransportLoss uint64
+	RTPUnresolved, RTPAmbiguous, IdentityInheritanceSuppressed               uint64
 }

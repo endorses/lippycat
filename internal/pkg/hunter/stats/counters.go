@@ -41,6 +41,7 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 		PostCaptureDropped: c.packetsDropped.Load(), Retirement: c.retirementDiscards.Load(), QueueRefusals: c.batchQueueRefusedPacketProducts.Load(),
 		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),
 		CaptureLoss: c.captureLosses.Load(), AnalysisLoss: c.analysisLosses.Load(), QueueLoss: c.queueLosses.Load(), UnsupportedKindLoss: c.unsupportedKindLosses.Load(), TransportLoss: c.transportLosses.Load(),
+		RTPUnresolved: c.rtpOwnershipUnresolved.Load(), RTPAmbiguous: c.rtpOwnershipAmbiguous.Load(), IdentityInheritanceSuppressed: c.identityInheritanceSuppressed.Load(),
 	}
 	s.Dropped = c.sum(s.PostCaptureDropped, s.Retirement, s.RegularDropped, s.SIPDropped)
 	s.Saturated = c.counterSaturated.Load()

@@ -1382,6 +1382,26 @@ wrap. They are not newly published as packet losses. CLI JSON, remote Nodes and
 Statistics preserve forwarding epochs, availability, lower bounds and detached
 future messages without deriving fleet sums, loss rates, health or flow control.
 
+RTP-attribution counter compatibility: unresolved, ambiguous and inheritance-
+suppressed outcomes retain the existing source `counter_epoch` and sticky
+source overflow marker. Hunter VoIP handlers record checked outcome tuples
+directly into the run-owned collector at the existing decision boundary. The
+hunter binds the recorder before installing a processor, including direct event
+analysis; forwarding managers bind the same collector and skip snapshot polling
+for these implementations. Rebinding never replays local history. Joined old
+callbacks retain their source owner, and rebuilt finite capture passes/scoped
+domains cannot replace cumulative totals with new zero snapshots. Collector
+counts and overflow are read under the same existing source snapshot barrier.
+
+Standalone leaf snapshots and scoped legacy aggregation saturate rather than
+wrap and carry a local overflow observation. Existing custom providers without
+recorder support keep their snapshot compatibility path; this does not claim a
+new lifetime contract for them. Native source increments use its existing
+checked counter helper. Exact maximum alone remains exact; positive overflow is
+sticky. Attribution observations do not become packet loss, source captures,
+selection authority, custody, rates, health or flow control. The existing wire/storage formats, signature domain and configured limits
+remain valid.
+
 - [x] Increment original captured records at initial hunter ownership before queue admission; synthetic reconstruction, event production and retries are not new captures.
 - [x] Publish qualified per-capture IPv4/IPv6 fragment snapshots through actual hunter heartbeat and native tap status, processor storage/status/topology, CLI JSON and remote Statistics/Nodes; preserve availability, epochs, primary reasons and rejection-only saturation without adding packet loss.
 - [x] Tie packet receipt counts and receiver contact to the exact admitted network registration; keep delayed processing, local custody replay and relayed origins from refreshing a current hunter or replacement.
@@ -1390,6 +1410,7 @@ future messages without deriving fleet sums, loss rates, health or flow control.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
 - [x] Saturate processor packet-processing, successful upstream packet-handoff and exact-registration accepted-product counters; publish detached lifetime/overflow metadata through status/topology, JSON and remote diagnostics without merging source counters or changing receipt, replay, health or flow-control behavior.
 - [x] Saturate processor-owned packet-route drop and event-router loss observations across manager/router replacement; publish independent lifetimes and overflow markers through status/topology, JSON and remote diagnostics, preserve native event overflow, and saturate private virtual-interface error observations without changing exact custody or control behavior.
+- [x] Record hunter VoIP RTP attribution outcomes directly into the source/run collector across finite-pass, scoped-domain and forwarding-manager replacement; preserve coherent source overflow and saturating leaf/native snapshots without changing attribution or packet decisions.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14547,3 +14568,43 @@ and every dedicated LI package. The scoped forwarding item is complete: the
 plan now contains 312 checked and 97 unchecked items. The broader cumulative
 counter and stage-accounting rows remain open. Source remained frozen through
 final validation.
+
+## Execution update — Source-owned RTP attribution outcomes
+
+Hunter VoIP and scoped-domain RTP attribution now record additive outcomes into
+one run-owned collector before packet processing, including paths without a
+forwarding manager. Rebuilt capture passes and replaced forwarding managers keep
+the source epoch and prior outcomes. Rebinding never transfers historical
+snapshots or double counts. Retained callbacks record their joined final tail
+without requiring a later packet to trigger polling.
+
+The [RTP attribution follow-up](../research/hunter-completeness-coverage.md#hc-22-rtp-attribution-counts)
+links actual ownership decisions, finite single/scoped factory replacement,
+coherent source publication and native packet tests. Source snapshots publish
+all three fields with their existing epoch/overflow barrier. Standalone handler
+and scoped legacy snapshots clamp with a local sticky overflow observation;
+legacy providers keep their existing compatibility path. Native tap increments
+use the source's checked additions, and exact maximum remains distinct from
+positive overflow. No packet-selection, inherited authority, loss, health or
+flow-control behavior changes. The broader cumulative-counter row stays open;
+analysis revision remains `network-observations-v13`.
+
+Focused leaf and actual finite-factory regressions pass three ordinary and LI
+race repetitions. Collector, forwarding/direct-hunter binding and native-source
+regressions pass three LI race repetitions; native tests include actual
+unresolved, ambiguous and resolved packet processing. Independent read-only
+reviews of source binding and leaf/router/native arithmetic report no material
+findings. Full affected LI race tests pass hunter (39.341s), forwarding
+(7.893s), hunter stats (2.161s), VoIP (18.454s), native source (3.611s),
+processor (176.988s), hunt command (6.165s), counter utilities (1.012s) and every
+affected hunter/VoIP subpackage. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. Manual checks and all English, German and Catalan
+editions pass with all 6,656 current messages translated; the existing
+gettext/mdBook version warning remains nonfatal. Production/test source remains
+unchanged during final qualification.
+
+The final serialized `make test` passes every all-tag package, integration
+(128.229s) and every dedicated LI package. This scoped RTP attribution item is
+complete: the plan now has 313 checked and 97 unchecked items. Broader cumulative
+counter and stage-accounting work remains open. Production/test source stayed
+frozen through final validation.

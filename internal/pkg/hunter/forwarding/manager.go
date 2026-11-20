@@ -59,6 +59,14 @@ type rtpAttributionProvider interface {
 	RTPAttributionStats() voip.RTPAttributionStats
 }
 
+type rtpAttributionRecorderReceiver interface {
+	SetRTPAttributionRecorder(func(unresolved, ambiguous, suppressed uint64))
+}
+
+type rtpAttributionRecorder interface {
+	RecordRTPAttribution(unresolved, ambiguous, suppressed uint64)
+}
+
 // ApplicationFilter provides application-layer packet filtering (protocol-agnostic)
 type ApplicationFilter interface {
 	// MatchPacket checks if a packet matches any filter.
@@ -261,9 +269,10 @@ type Manager struct {
 	disconnectNotified  bool
 
 	// Optional packet processing
-	packetProcessor     PacketProcessor
-	applicationFilter   ApplicationFilter
-	dnsMetadataProvider DNSMetadataProvider
+	packetProcessor      PacketProcessor
+	rtpAttributionDirect bool // configured before processing; callbacks target the run collector directly
+	applicationFilter    ApplicationFilter
+	dnsMetadataProvider  DNSMetadataProvider
 
 	// Dependencies
 	statsCollector   StatsCollector
@@ -434,6 +443,13 @@ func (m *Manager) SetPacketProcessor(processor PacketProcessor) {
 		return
 	}
 	m.packetProcessor = processor
+	m.rtpAttributionDirect = false
+	if receiver, ok := processor.(rtpAttributionRecorderReceiver); ok {
+		if recorder, ok := m.statsCollector.(rtpAttributionRecorder); ok {
+			receiver.SetRTPAttributionRecorder(recorder.RecordRTPAttribution)
+			m.rtpAttributionDirect = true
+		}
+	}
 }
 
 // SetDisconnectCallback sets a callback to be invoked when connection appears dead
@@ -666,8 +682,13 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				// Apply custom packet processor if set (for VoIP buffering, etc.)
 				if m.packetProcessor != nil {
 					forward := m.packetProcessor.ProcessPacket(pktInfo)
-					if provider, ok := m.packetProcessor.(rtpAttributionProvider); ok {
+					if provider, ok := m.packetProcessor.(rtpAttributionProvider); ok && !m.rtpAttributionDirect {
 						attribution := provider.RTPAttributionStats()
+						if attribution.CountersSaturated {
+							if marker, ok := m.statsCollector.(interface{ MarkCountersSaturated() }); ok {
+								marker.MarkCountersSaturated()
+							}
+						}
 						if sink, ok := m.statsCollector.(rtpAttributionStatsSink); ok {
 							sink.SetRTPAttribution(attribution.OwnershipUnresolved, attribution.OwnershipAmbiguous, attribution.InheritanceSuppressed)
 						}

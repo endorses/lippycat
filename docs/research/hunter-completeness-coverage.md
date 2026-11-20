@@ -3102,3 +3102,82 @@ and every dedicated LI package. The scoped forwarding item is complete: the
 plan now contains 312 checked and 97 unchecked items. The broader cumulative
 counter and stage-accounting rows remain open. Source remained frozen through
 final validation.
+
+<a id="hc-22-rtp-attribution-counts"></a>
+
+## Source-owned RTP attribution outcomes
+
+The three existing RTP attribution fields retain their source-owned counter epoch
+and sticky source overflow observation. Hunter VoIP handlers now record each
+nonresolved outcome directly into the run collector at the original attribution
+boundary. The tuple preserves unresolved/ambiguous classification and inheritance
+suppression without altering direct selection, call ownership, inherited
+provenance or forwarding decisions. Resolved outcomes add no exceptional count;
+unknown nonresolved leaf outcomes retain the existing suppressed-only behavior.
+
+Both `Hunter.SetPacketProcessor` and forwarding-manager setup bind an optional
+recorder before processing. This includes the direct event-analysis path, which
+can bypass packet forwarding managers. Fixed scoped-domain routers delegate the
+same recorder into every child. Binding never replays prior local history;
+forwarding managers skip legacy snapshot polling for bound implementations. Old
+callbacks retain their source collector for joined completion, and finite-pass
+rebuilds or manager replacement cannot replace production cumulative totals with
+zero from a fresh handler. Legacy custom providers/sinks retain the existing
+snapshot compatibility path; no stronger lifetime is claimed for those adapters.
+
+The collector adds all three deltas under its existing source counter barrier;
+`CounterSnapshot` and heartbeat `ToProto` publish the same counts and marker.
+Standalone handler snapshots have a local barrier and sticky overflow observation.
+Scoped legacy aggregation uses checked sums and retains child overflow. Exact
+`MaxUint64` is exact; positive overflow clamps and sticks. Recorder callbacks run
+after releasing the leaf lock, including reentrant snapshot or binding calls.
+
+Native tap uses the existing checked source helper for all three increments.
+Its actual unresolved/ambiguous RTP path saturates without wrapping, while
+resolved media and direct packet selection remain unchanged. Source status and
+batch marker retain their existing lifetime and format. These observations are
+not original captures or additional packet loss, and do not change custody,
+authorization, expiry, queues, configured limits, rates, health or flow control.
+No wire, signature, storage, dependency or performance gate changes are needed.
+
+Implementation and regression evidence:
+
+- [x] [Leaf outcome recording, passive snapshots and callback delegation](../../internal/pkg/voip/udp_handler_hunter.go), with [actual ownership outcomes, binding, overflow and concurrency controls](../../internal/pkg/voip/rtp_attribution_recorder_test.go).
+- [x] [Collector source lifetime and coherent publication](../../internal/pkg/hunter/stats/rtp_attribution_test.go), [actual forwarding processing, no polling/recount, delayed tail and legacy compatibility](../../internal/pkg/hunter/forwarding/rtp_attribution_test.go), and [direct hunter binding/replacement](../../internal/pkg/hunter/rtp_attribution_binding_test.go).
+- [x] [Actual single/scoped finite factory generations and checked aggregation](../../cmd/hunt/voip_attribution_test.go).
+- [x] [Native checked source outcomes, concurrent snapshots and actual unresolved/ambiguous/resolved packet processing](../../internal/pkg/processor/source/rtp_attribution_counters_test.go).
+
+The broader cumulative-counter and stage-accounting items remain open pending
+separately scoped evidence. Analysis revision stays `network-observations-v13`.
+
+Focused leaf and actual finite-factory regressions pass three ordinary and LI
+race repetitions. Collector, forwarding/direct-hunter binding and native-source
+regressions pass three LI race repetitions; native tests include actual
+unresolved, ambiguous and resolved packet processing. Independent read-only
+reviews of source binding and leaf/router/native arithmetic report no material
+findings. Full affected LI race tests pass hunter (39.341s), forwarding
+(7.893s), hunter stats (2.161s), VoIP (18.454s), native source (3.611s),
+processor (176.988s), hunt command (6.165s), counter utilities (1.012s) and every
+affected hunter/VoIP subpackage. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. Manual checks and all English, German and Catalan
+editions pass with all 6,656 current messages translated; the existing
+gettext/mdBook version warning remains nonfatal. Production/test source remains
+unchanged during final qualification.
+
+Read-only follow-up keeps the broad cumulative-counter item open. Published
+TCP stream diagnostics still use wrapping process-global signed counters and can
+be reset by TUI capture lifecycle under an unchanged native source epoch
+(`internal/pkg/voip/tcp_metrics.go`, `cmd/tap/tap_voip.go`, `internal/pkg/tui/capture_lifecycle.go`). Other
+separately scoped publication gaps remain in PCAP lifecycle counters, SIP retry
+diagnostics, notice-command/logstream outcomes, DNS notice metadata propagation,
+media-admission diagnostics and LI encoding observations. Their exact gauges,
+authority generations, completion bookkeeping and source attribution must remain
+independent from diagnostic saturation. No new implementation or tests for these
+families are claimed here. Legacy RTP custom adapters retain snapshot behavior;
+all current production providers use the new additive binding.
+
+The final serialized `make test` passes every all-tag package, integration
+(128.229s) and every dedicated LI package. This scoped RTP attribution item is
+complete: the plan now has 313 checked and 97 unchecked items. Broader cumulative
+counter and stage-accounting work remains open. Production/test source stayed
+frozen through final validation.

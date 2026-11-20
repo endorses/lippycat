@@ -393,7 +393,7 @@ func (s *AtomicStats) AddBatch() {
 
 // AddIdentityInheritanceSuppressed records a fail-closed media attribution.
 func (s *AtomicStats) AddIdentityInheritanceSuppressed() {
-	s.identityInheritanceSuppressed.Add(1)
+	s.add(&s.identityInheritanceSuppressed, 1)
 }
 
 // AddRTPResolution records one non-authoritative RTP ownership outcome. A
@@ -401,9 +401,9 @@ func (s *AtomicStats) AddIdentityInheritanceSuppressed() {
 func (s *AtomicStats) AddRTPResolution(status callregistry.MediaResolutionStatus) {
 	switch status {
 	case callregistry.MediaUnresolved:
-		s.rtpOwnershipUnresolved.Add(1)
+		s.add(&s.rtpOwnershipUnresolved, 1)
 	case callregistry.MediaAmbiguous:
-		s.rtpOwnershipAmbiguous.Add(1)
+		s.add(&s.rtpOwnershipAmbiguous, 1)
 	}
 }
 

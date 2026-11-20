@@ -566,6 +566,16 @@ func (h *Hunter) closeRADIUSCapture() {
 // SetPacketProcessor sets a custom packet processor for this hunter.
 // This should be called before Start() to enable custom packet handling.
 func (h *Hunter) SetPacketProcessor(processor forwarding.PacketProcessor) {
+	// Native event-only paths can process without a packet forwarding manager.
+	// Bind before publication/owner Start; joined old owners retain their callback
+	// into this run's collector while a successor is being installed.
+	if h.statsCollector != nil {
+		if receiver, ok := processor.(interface {
+			SetRTPAttributionRecorder(func(unresolved, ambiguous, suppressed uint64))
+		}); ok {
+			receiver.SetRTPAttributionRecorder(h.statsCollector.RecordRTPAttribution)
+		}
+	}
 	h.packetProcessor = processor
 }
 

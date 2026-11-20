@@ -12,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -58,16 +59,33 @@ func (r *admissionHunterRouter) SetApplicationFilter(filter voip.ApplicationFilt
 		scope.processor.SetApplicationFilter(filter)
 	}
 }
+
+// SetRTPAttributionRecorder binds each fixed domain directly to the run owner.
+// Binding does not replay child snapshots or aggregate them on packet reads.
+func (r *admissionHunterRouter) SetRTPAttributionRecorder(record func(unresolved, ambiguous, suppressed uint64)) {
+	for _, scope := range r.domains {
+		scope.processor.SetRTPAttributionRecorder(record)
+	}
+}
+
 func (r *admissionHunterRouter) RTPAttributionStats() voip.RTPAttributionStats {
 	var result voip.RTPAttributionStats
 	for _, scope := range r.domains {
-		s := scope.processor.RTPAttributionStats()
-		result.OwnershipUnresolved += s.OwnershipUnresolved
-		result.OwnershipAmbiguous += s.OwnershipAmbiguous
-		result.InheritanceSuppressed += s.InheritanceSuppressed
+		result = sumRTPAttributionStats(result, scope.processor.RTPAttributionStats())
 	}
 	return result
 }
+
+func sumRTPAttributionStats(left, right voip.RTPAttributionStats) voip.RTPAttributionStats {
+	unresolved, unresolvedOverflow := counterutil.Sum(left.OwnershipUnresolved, right.OwnershipUnresolved)
+	ambiguous, ambiguousOverflow := counterutil.Sum(left.OwnershipAmbiguous, right.OwnershipAmbiguous)
+	suppressed, suppressedOverflow := counterutil.Sum(left.InheritanceSuppressed, right.InheritanceSuppressed)
+	return voip.RTPAttributionStats{
+		OwnershipUnresolved: unresolved, OwnershipAmbiguous: ambiguous, InheritanceSuppressed: suppressed,
+		CountersSaturated: left.CountersSaturated || right.CountersSaturated || unresolvedOverflow || ambiguousOverflow || suppressedOverflow,
+	}
+}
+
 func (r *admissionHunterRouter) Close() error {
 	var errs []error
 	for _, scope := range r.domains {

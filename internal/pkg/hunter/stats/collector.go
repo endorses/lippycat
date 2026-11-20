@@ -121,11 +121,24 @@ func (c *Collector) SetBufferBytes(bytes uint64) {
 }
 
 // SetRTPAttribution publishes the VoIP processor's cumulative attribution
-// snapshot for the next heartbeat/status response.
+// snapshot for legacy providers. Source-owned processors use additive recording
+// so a protocol-pass replacement cannot overwrite prior outcomes with zero.
 func (c *Collector) SetRTPAttribution(unresolved, ambiguous, inheritanceSuppressed uint64) {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
 	c.rtpOwnershipUnresolved.Store(unresolved)
 	c.rtpOwnershipAmbiguous.Store(ambiguous)
 	c.identityInheritanceSuppressed.Store(inheritanceSuppressed)
+}
+
+// RecordRTPAttribution records outcome deltas at their source boundary. All
+// three values and the sticky source overflow marker share the snapshot barrier.
+func (c *Collector) RecordRTPAttribution(unresolved, ambiguous, inheritanceSuppressed uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.rtpOwnershipUnresolved, unresolved, &c.counterSaturated)
+	counterutil.Add(&c.rtpOwnershipAmbiguous, ambiguous, &c.counterSaturated)
+	counterutil.Add(&c.identityInheritanceSuppressed, inheritanceSuppressed, &c.counterSaturated)
 }
 
 // GetCaptured returns packets captured count
@@ -261,9 +274,9 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		QueueLosses:                   counts.QueueLoss,
 		UnsupportedKindLosses:         counts.UnsupportedKindLoss,
 		TransportLosses:               counts.TransportLoss,
-		RtpOwnershipUnresolved:        c.rtpOwnershipUnresolved.Load(),
-		RtpOwnershipAmbiguous:         c.rtpOwnershipAmbiguous.Load(),
-		IdentityInheritanceSuppressed: c.identityInheritanceSuppressed.Load(),
+		RtpOwnershipUnresolved:        counts.RTPUnresolved,
+		RtpOwnershipAmbiguous:         counts.RTPAmbiguous,
+		IdentityInheritanceSuppressed: counts.IdentityInheritanceSuppressed,
 		Detector:                      detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
 		CounterEpoch:                  counts.Epoch,
 		CountersSaturated:             proto.Bool(counts.Saturated),

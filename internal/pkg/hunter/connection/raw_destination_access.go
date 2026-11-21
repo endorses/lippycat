@@ -72,7 +72,7 @@ func (m *Manager) checkPacketAccessOwner(setup context.Context, owner *packetAcc
 		return setup.Err()
 	}
 	if owner == nil || owner.connection == nil || owner.connection.Err() != nil || m.connCtx != owner.connection ||
-		m.generation.Load() != owner.generation || m.reconnecting || m.finalStatus.Load() != nil ||
+		m.generation.Load() != owner.generation || m.reconnecting || m.setupFenced() ||
 		owner.pass == nil || owner.pass.ctx.Err() != nil || m.packetPass != owner.pass ||
 		owner.stream == nil || m.packetStreamOwner != owner.stream || m.stream == nil {
 		return context.Canceled

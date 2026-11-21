@@ -58,6 +58,9 @@ func (m *Manager) StopAdmission() {
 		}
 	}
 	m.RequestStop()
+	if buffer := m.stopBuffer.Load(); buffer != nil {
+		buffer.FenceInputs()
+	}
 }
 
 func (m *Manager) checkAdmission() error {

@@ -22,6 +22,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/processor"
@@ -138,7 +139,16 @@ func TestReliableRawOfflineProductionRestartAndReceiverReceipt(t *testing.T) {
 	require.Zero(t, h.packetReplay.Load())
 	identity := h.packetSpool.Identity()
 	cancel()
-	require.NoError(t, <-done)
+	result := <-done
+	require.ErrorIs(t, result, huntershutdown.ErrIncompleteDelivery, "the disconnected sender intentionally retains three products for restart")
+	require.ErrorIs(t, result, context.DeadlineExceeded)
+	var outcome *huntershutdown.Error
+	require.ErrorAs(t, result, &outcome)
+	require.True(t, outcome.OwnerJoined)
+	require.Equal(t, identity, h.packetSpool.Identity())
+	require.EqualValues(t, 3, h.packetSpool.Status().PendingRecords)
+	require.Zero(t, h.packetSpool.Status().AckedSequence)
+	require.NoError(t, h.terminalError())
 	require.NoError(t, h.Close())
 	// Reopening preserves the original producer session and unacknowledged work.
 	h, err = New(config)
@@ -243,7 +253,24 @@ func TestReliableRawAbsentPolicyCannotRetainConfiguredAllow(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() { finished <- h.Start(ctx) }()
-	t.Cleanup(func() { cancel(); require.NoError(t, <-finished); require.NoError(t, h.Close()) })
+	t.Cleanup(func() {
+		before := h.packetSpool.Status()
+		cancel()
+		result := <-finished
+		require.ErrorIs(t, result, huntershutdown.ErrIncompleteDelivery, "the explicit policy later selects one product while registration remains held")
+		require.ErrorIs(t, result, context.DeadlineExceeded)
+		var outcome *huntershutdown.Error
+		require.ErrorAs(t, result, &outcome)
+		require.True(t, outcome.OwnerJoined)
+		require.EqualValues(t, 1, before.PendingRecords)
+		after := h.packetSpool.Status()
+		require.Equal(t, before.Identity, after.Identity)
+		require.Equal(t, before.LastSequence, after.LastSequence)
+		require.Equal(t, before.AckedSequence, after.AckedSequence)
+		require.Equal(t, before.PendingRecords, after.PendingRecords)
+		require.NoError(t, h.terminalError())
+		require.NoError(t, h.Close())
+	})
 	select {
 	case <-peer.registration:
 	case <-time.After(5 * time.Second):

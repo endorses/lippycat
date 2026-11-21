@@ -180,8 +180,12 @@ type Config struct {
 	// FinishCapture joins capture-owned protocol workers before the final seal.
 	// A false argument denotes transport cancellation; the owner decides whether
 	// its capture lifetime has actually ended (reconnect alone must preserve it).
-	FinishCapture            func(sourceEnded bool)
-	ProductionAllowed        func() bool
+	FinishCapture     func(sourceEnded bool)
+	ProductionAllowed func() bool
+	// SendAllowed is an optional final handoff gate, independent of capture
+	// production. It must be passive and nonblocking; false retires pending
+	// best-effort work without attempting an RPC or deleting reliable custody.
+	SendAllowed              func() bool
 	CaptureAllowed           func(time.Time) bool
 	RequireCaptureProvenance bool
 	InitialCapturePolicy     []byte
@@ -259,9 +263,12 @@ type Manager struct {
 	productionDone chan struct{}
 
 	// Batch sending (async)
-	batchQueue    chan *pipeline.PacketBatch
-	senderWg      sync.WaitGroup // tracks batch sender goroutine
-	senderStopped atomic.Bool    // set after the sole sender releases its stream
+	batchQueue         chan *pipeline.PacketBatch
+	senderWg           sync.WaitGroup // tracks batch sender goroutine
+	senderStopped      atomic.Bool    // set after the sole sender releases its stream
+	deliveryRequests   chan deliveryRequest
+	deliveryDone       chan struct{}
+	deliveryIncomplete atomic.Bool // this sender observed an unsuccessful/uncertain handoff
 
 	// Disk overflow buffer (optional)
 	diskBuffer  *buffer.DiskOverflowBuffer
@@ -327,6 +334,8 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		config:            config,
 		currentBatch:      make([]*pipeline.PacketEnvelope, 0, config.BatchSize),
 		productionDone:    make(chan struct{}),
+		deliveryRequests:  make(chan deliveryRequest, 1),
+		deliveryDone:      make(chan struct{}),
 		statsCollector:    statsCollector,
 		packetBufferProv:  packetBufferProv,
 		connCtx:           connCtx,
@@ -1076,6 +1085,9 @@ func (m *Manager) durableSender() {
 		if err := m.waitDataAdmission(ctx); err != nil {
 			return err
 		}
+		if m.config.SendAllowed != nil && !m.config.SendAllowed() {
+			return context.Canceled
+		}
 		m.pacer.Admit()
 		return nil
 	}
@@ -1133,6 +1145,7 @@ func (m *Manager) recordBatchQueueRefusal(count uint64) {
 // batchSender goroutine sends batches from queue asynchronously
 func (m *Manager) batchSender() {
 	defer m.senderWg.Done()
+	defer close(m.deliveryDone)
 	defer m.senderStopped.Store(true)
 	defer m.closeStream()
 	if !m.waitAdmission() {
@@ -1154,6 +1167,10 @@ func (m *Manager) batchSender() {
 // the same loop be exercised at exact dequeue/control boundaries in tests.
 func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 	var pending *pipeline.PacketBatch
+	var delivery *deliveryRequest
+	probeDisk := false
+	ready := make(chan time.Time)
+	close(ready)
 	defer func() {
 		// Dequeue transfers one batch out of the persistent memory/disk queue
 		// into this sender's ownership. Cancellation before send admission
@@ -1177,6 +1194,14 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 			}
 			continue
 		}
+		if delivery != nil {
+			if delivery.ctx.Err() != nil {
+				delivery = nil
+			} else if len(m.batchQueue) == 0 && m.diskBuffer == nil {
+				m.completeDelivery(delivery)
+				delivery = nil
+			}
+		}
 
 		// A nil channel disables the dequeue case. PAUSE therefore leaves all
 		// capture-side batching and bounded overflow behavior active while it
@@ -1186,18 +1211,36 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 		if !m.paused.Load() {
 			sendQueue = m.batchQueue
 			diskQueue = diskCheckChan
+			if delivery != nil && probeDisk && m.diskBuffer != nil && len(m.batchQueue) == 0 {
+				diskQueue = ready
+			}
+		}
+		var requests <-chan deliveryRequest
+		var requestCanceled <-chan struct{}
+		if delivery == nil {
+			requests = m.deliveryRequests
+		} else {
+			requestCanceled = delivery.ctx.Done()
 		}
 		select {
 		case <-m.connCtx.Done():
 			return
 
 		case <-m.flowChanged:
+			probeDisk = true
 			continue
+		case <-requestCanceled:
+			delivery = nil
+		case request := <-requests:
+			delivery = &request
+			probeDisk = true
 
 		case batch := <-sendQueue:
 			pending = batch
+			probeDisk = true
 
 		case <-diskQueue:
+			probeDisk = false
 			// Memory batches all predate the disk backlog, so drain them first.
 			// A tick selected concurrently with PAUSE must not dequeue disk work.
 			if m.paused.Load() || len(m.batchQueue) != 0 {
@@ -1220,6 +1263,10 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 			m.overflowMu.Unlock()
 			if batch != nil {
 				pending = batch
+				probeDisk = true
+			} else if err == nil && delivery != nil && len(m.batchQueue) == 0 {
+				m.completeDelivery(delivery)
+				delivery = nil
 			}
 		}
 	}
@@ -1234,6 +1281,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	m.streamMu.Unlock()
 
 	if stream == nil {
+		m.deliveryIncomplete.Store(true)
 		logger.Warn("Stream not available, dropping batch",
 			"sequence", batch.Sequence)
 		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
@@ -1269,11 +1317,20 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		err = packetwire.ValidateBatchPacketViews(wireBatch, packetwire.PeerPacketViewProfile(stream))
 	}
 	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) {
+		m.deliveryIncomplete.Store(true)
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
 		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
 		// Best-effort rejection is local to this batch. The stream remains
 		// usable for later legacy frames; no RPC or send admission occurred.
 		return true
+	}
+	// Check the absolute shutdown boundary after selection and encoding, not
+	// merely before a pacing wait or dequeue. A delayed cancellation observer
+	// must not admit another RPC. A send already admitted retains its owner.
+	if err == nil && m.config.SendAllowed != nil && !m.config.SendAllowed() {
+		m.deliveryIncomplete.Store(true)
+		m.statsCollector.IncrementRetirementDiscards(uint64(len(batch.Packets)))
+		return false
 	}
 	timedOut := atomic.Bool{}
 	timer := time.AfterFunc(m.config.SendTimeout, func() {
@@ -1290,6 +1347,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	}
 	timer.Stop()
 	if err != nil {
+		m.deliveryIncomplete.Store(true)
 		logger.Error("Failed to send batch", "error", err, "sequence", batch.Sequence,
 			"timed_out", timedOut.Load())
 		if measured, ok := m.statsCollector.(sendErrorStats); sendAttempted && ok {

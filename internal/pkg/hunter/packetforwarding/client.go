@@ -50,6 +50,7 @@ type Stream struct {
 	rawLinkTypeBits       uint32
 	packetViewProfile     uint32
 	cancel                context.CancelFunc
+	sendAllowed           func() bool // immutable final wire handoff gate; nil preserves legacy admission
 }
 
 func Open(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier) (*Stream, error) {
@@ -64,7 +65,14 @@ func OpenWithSource(ctx context.Context, conn grpc.ClientConnInterface, spool *p
 }
 
 // OpenWithSourceAndCounters retains one process-local observer across reconnects.
-func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier, source pipeline.SourceKind, counters *DeliveryCounters) (*Stream, error) {
+func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier, source pipeline.SourceKind, counters *DeliveryCounters, sendAllowed ...func() bool) (*Stream, error) {
+	if len(sendAllowed) > 1 {
+		return nil, errors.New("raw transport accepts at most one send admission predicate")
+	}
+	var allowed func() bool
+	if len(sendAllowed) == 1 {
+		allowed = sendAllowed[0]
+	}
 	if counters != nil && counters.spool != spool {
 		return nil, errors.New("delivery counter spool owner mismatch")
 	}
@@ -89,7 +97,21 @@ func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterfac
 	if source == pipeline.SourcePCAPReplay || state.RetirementRequested {
 		retirementOffer = packetreceipt.SessionRetirementVersion
 	}
-	return &Stream{retirementOffer: retirementOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	return &Stream{sendAllowed: allowed, retirementOffer: retirementOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+}
+
+// sendMessage is the final local admission for every wire message, including
+// readiness, exact loss and retirement controls which bypass data pacing. A
+// refusal never deletes spool custody or invents a receiver acknowledgement.
+// observe runs only for an actual admitted attempt, before the underlying Send.
+func (s *Stream) sendMessage(message *data.ReliablePacketMessage, observe func()) error {
+	if s.sendAllowed != nil && !s.sendAllowed() {
+		return context.Canceled
+	}
+	if observe != nil {
+		observe()
+	}
+	return s.ReliablePacketService_StreamReliablePacketsClient.Send(message)
 }
 
 // A stalled HTTP/2 sender must release its generation just like a missing
@@ -108,7 +130,7 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 		return err
 	}
 	if batch.Sequence == 0 && len(batch.Packets) == 0 {
-		return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile, SessionRetirementVersion: s.retirementOffer})
+		return s.sendMessage(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile, SessionRetirementVersion: s.retirementOffer}, nil)
 	}
 	if batch.HunterId != s.identity.SourceId || batch.ProducerSessionId != s.identity.ProducerSessionId || batch.CaptureEpoch != s.identity.CaptureEpoch {
 		return errors.New("durable raw batch producer identity mismatch")
@@ -131,8 +153,7 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 	}
 	s.expected = proto.Clone(batch).(*data.PacketBatch)
 	s.mu.Unlock()
-	s.counters.batchAttempt(batch.Sequence, len(batch.Packets))
-	return s.ReliablePacketService_StreamReliablePacketsClient.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: !s.historicalSource && batch.Sequence > s.backlogThrough})
+	return s.sendMessage(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: !s.historicalSource && batch.Sequence > s.backlogThrough}, func() { s.counters.batchAttempt(batch.Sequence, len(batch.Packets)) })
 }
 
 func (s *Stream) Recv() (*data.StreamControl, error) {
@@ -338,8 +359,7 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 			s.lossSnapshot = losses
 			s.mu.Unlock()
 			if err := s.boundedSend(receiptTimeout, func() error {
-				s.counters.lossAttempt()
-				return s.ReliablePacketService_StreamReliablePacketsClient.Send(message)
+				return s.sendMessage(message, func() { s.counters.lossAttempt() })
 			}); err != nil {
 				return 0, err
 			}

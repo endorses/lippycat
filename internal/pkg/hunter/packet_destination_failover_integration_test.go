@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -209,10 +210,29 @@ func TestRawDestinationActualFailoverRestartPreservesBlockedCustodyAndNativeLife
 		done := make(chan error, 1)
 		go func() { done <- h.Start(ctx) }()
 		stop := sync.OnceFunc(func() {
+			before := h.packetSpool.Status()
+			blockedPending := before.DestinationAccess.Mode == destinationaccess.Blocked && (before.PendingRecords != 0 || before.PendingLosses != 0)
 			cancel()
 			select {
 			case err := <-done:
-				require.NoError(t, err)
+				if blockedPending {
+					require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery)
+					var outcome *huntershutdown.Error
+					require.ErrorAs(t, err, &outcome)
+					require.True(t, outcome.OwnerJoined)
+					require.ErrorIs(t, err, context.Canceled)
+					require.NoError(t, h.terminalError())
+					after := h.packetSpool.Status()
+					require.Equal(t, before.Identity, after.Identity)
+					require.Equal(t, before.LastSequence, after.LastSequence)
+					require.Equal(t, before.AckedSequence, after.AckedSequence)
+					require.Equal(t, before.DestinationAccess, after.DestinationAccess)
+					require.Equal(t, before.PendingRecords, after.PendingRecords)
+					require.Equal(t, before.PendingLosses, after.PendingLosses)
+					require.Equal(t, before.LogicalBytes, after.LogicalBytes)
+				} else {
+					require.NoError(t, err)
+				}
 			case <-time.After(10 * time.Second):
 				t.Error("raw destination hunter did not join")
 			}

@@ -115,5 +115,7 @@ func (r Resources) Report(source string) (Report, error) {
 		add(family.name+".stale_age", family.age.String(), int64(family.age), "Go_duration", "nanoseconds", family.scope, false, true)
 	}
 	add("ipv4_defrag.sweep_interval", r.IPv4Defrag.SweepInterval.String(), int64(r.IPv4Defrag.SweepInterval), "Go_duration", "nanoseconds", "per_ipv4_reassembler", false, true)
+	add(ShutdownDrainTimeoutSetting.Key, int64(r.Shutdown.DrainTimeout/time.Millisecond), int64(r.Shutdown.DrainTimeout/time.Millisecond), "milliseconds", "milliseconds", "hunter_run_shutdown_drain_subbudget", false, true)
+	add(ShutdownTimeoutSetting.Key, int64(r.Shutdown.Timeout/time.Millisecond), int64(r.Shutdown.Timeout/time.Millisecond), "milliseconds", "milliseconds", "hunter_run_shutdown_total_budget", false, true)
 	return report, nil
 }

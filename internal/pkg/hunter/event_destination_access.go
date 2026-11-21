@@ -76,6 +76,9 @@ func (h *Hunter) prepareEventAccess(client *eventforwarding.Client) (connection.
 			if owner.enableTarget == nil || *owner.enableTarget != expected {
 				return nil
 			}
+			if err := h.guardShutdownPolicy(); err != nil {
+				return err
+			}
 			err := owner.spool.EnableDestinationAfterAuthentication(policy, expected)
 			if errors.Is(err, destinationaccess.ErrStateChanged) {
 				// A new block or another successful callback cannot renew intent.
@@ -177,6 +180,9 @@ func (h *Hunter) startEventDestinationMaintenance() func() {
 }
 
 func (h *Hunter) eventDestinationProductionAllowed() bool {
+	if !h.shutdownPublicationAllowed() {
+		return false
+	}
 	owner := h.eventDestinationAccess
 	if owner == nil {
 		return true

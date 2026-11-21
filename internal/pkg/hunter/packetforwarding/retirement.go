@@ -93,7 +93,7 @@ func (s *Stream) sendRetirement(ctx context.Context, receiptTimeout time.Duratio
 	s.retirementExpected = true
 	s.mu.Unlock()
 	message := &data.ReliablePacketMessage{ProtocolVersion: packetreceipt.ProtocolVersion, Identity: s.identity, RetireSession: true}
-	if err := s.boundedSend(receiptTimeout, func() error { return s.ReliablePacketService_StreamReliablePacketsClient.Send(message) }); err != nil {
+	if err := s.boundedSend(receiptTimeout, func() error { return s.sendMessage(message, nil) }); err != nil {
 		return err
 	}
 	ackCtx, cancel := context.WithTimeout(ctx, receiptTimeout)

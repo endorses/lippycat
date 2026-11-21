@@ -165,7 +165,7 @@ The current event wire encoder cannot represent Go-zero (`time.Time{}`) event ti
 
 After each source EOF, a finite hunter reports `WARNING` while accepted output drains, unless a source or terminal fault requires `ERROR`. Queued originals retain their capture epoch; EOF neither replaces their authority nor renews it. After the final pass’s readers, protocol finalizers and selected delivery profile settle, clean EOF reports `STOPPING`; a source corruption error keeps `ERROR` precedence.
 
-Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. Caller cancellation interrupts the wait. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero.
+Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. A stop request starts the configured shutdown budgets; remaining total time also bounds final publication. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero.
 
 Processor status/topology and CLI JSON expose retained reliable-packet state through `raw_packets`; the remote Statistics view shows **Reliable packet custody** per hunter. Treat unavailable legacy values, restored-unknown age and last-known faulted gauges separately from a healthy empty spool. See [retained custody diagnostics](processor-failover.md#inspect-retained-custody) for field units and availability.
 
@@ -249,13 +249,21 @@ On blocked startup, the hunter runs its control connection and retention mainten
 
 Bare RPC status errors, network failures and TLS failures do not persist a block. A denial must be a fresh signed decision for the exact source and destination, issued after source authentication. The current processor issues signed grants only; it does not yet issue signed denial decisions. A verified denial received from a compatible peer stops local production before durable block publication.
 
+### Graceful Shutdown {#graceful-shutdown}
+
+`--shutdown-drain-timeout-ms` defaults to `5000` milliseconds; `--shutdown-timeout-ms` defaults to `10000`. Their YAML keys are `hunter.shutdown_drain_timeout_ms` and `hunter.shutdown_timeout_ms`; their exact environment variables are `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS` and `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`. Explicit flags override environment, YAML, then defaults. Values must be positive decimal integer milliseconds within the platform integer and duration range, with drain no greater than total. Invalid selected values fail before startup.
+
+The first stop request fences new capture, registration, reconnect, replacement and replay-pass setup. Already accepted work can drain through its existing authenticated lane under its original identity and unexpired authority. Shutdown does not renew leases or grant new selection. Revocation, expiry, authenticated rejection and genuine disconnection remain effective; reliable custody stays retained when publication is no longer authorized.
+
+Both budgets start at that first request; repeated signals do not extend them. Drain expiry cancels accepted work and stops waiting for remote delivery, preserving unacknowledged durable custody. The total budget includes cleanup and final status publication. A final heartbeat uses only the pinned ready registration; it cannot reconnect to obtain a new lane.
+
+Shutdown distinguishes `incomplete_delivery`, `cleanup_failure` and `deadline_exceeded` from clean completion, while preserving original failure causes. A deadline result with `owner_joined=false` leaves resources exclusively owned by the still-running cleanup owner. That owner completes native, hook and store cleanup before `RunDone` confirms the actual join; the command never forces a store closed underneath a worker. Later cleanup failures are logged because the returned deadline result cannot be changed.
+
 ### Terminal Failures {#terminal-failures}
 
-A terminal hunter capture, producer, storage or setup failure preserves its first cause before shutdown begins. The hunter returns that cause after capture, workers and stores finish cleanup. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings.
+A terminal hunter capture, producer, storage or setup failure preserves its first cause before shutdown begins. Shutdown results retain that cause, including when the total deadline expires before cleanup joins. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings.
 
-Native cleanup and final resource-close failures remain visible in the hunter command result alongside the original run error. Inspect every reported cause when cleanup fails; a retry failure does not replace or hide an earlier failure.
-
-Once hunter shutdown fences capture admission, reconnects and later policy setup cannot reopen a source. Originals already accepted retain their capture identity until their owners release them. Delivery and cleanup continue to follow the existing cancellation behavior.
+Joined native cleanup and final resource-close failures remain visible in the hunter command result alongside the original run error. Inspect every reported cause when cleanup fails; a retry failure does not replace or hide an earlier failure. Cleanup that finishes after a deadline result reports its failures in local logs.
 
 A newly registered hunter starts at `WARNING` pending a source health report. Not-connected, idle, connecting, negotiating, retrying, waiting and unknown producer states remain `WARNING` until ready. A terminal or source fault has highest priority as `ERROR`; otherwise cancellation or a stopping/stopped producer reports `STOPPING`. Only a connected producer with permitted capture authority proceeds to the existing pressure/drop checks and `HEALTHY` status.
 

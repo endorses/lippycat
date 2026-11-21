@@ -117,8 +117,10 @@ type Config struct {
 	SlowInterval           time.Duration // Minimum data admission spacing while SLOW.
 	BatchQueueSize         int           // Number of batches to buffer for async sending (0 = default: 1000)
 	// Flow control settings
-	MaxBufferedBatches int           // Max batches to buffer before blocking (0 = unlimited)
-	SendTimeout        time.Duration // Packet transport/final-status timeout; zero uses the normalized default.
+	MaxBufferedBatches   int           // Max batches to buffer before blocking (0 = unlimited)
+	SendTimeout          time.Duration // Packet transport/final-status timeout; zero uses the normalized default.
+	ShutdownDrainTimeout time.Duration // Selected-output drain budget; zero selects 5 seconds.
+	ShutdownTimeout      time.Duration // Total shutdown budget; zero selects 10 seconds.
 	// VoIP filtering
 	VoIPSignallingPolicy string                    // matched (default), all or none
 	VoIPMediaPolicy      string                    // local (default) or processor
@@ -170,6 +172,12 @@ type Hunter struct {
 	lifecycleRunning         bool
 	lifecycleCloseDone       chan struct{}
 	lifecycleCloseErr        error
+	runDone                  chan struct{}
+	runCleanup               func() error
+	runCleanupOnce           sync.Once
+	runCleanupErr            error
+	shutdown                 atomic.Pointer[hunterShutdownState]
+	shutdownClock            pacing.Clock // optional controlled clock, installed before Start
 	mediaRules               *hunterMediaRules
 	packetReplay             atomic.Uint64
 	packetSpool              *packetspool.Spool
@@ -183,6 +191,7 @@ type Hunter struct {
 	packetReceiptVerifier    *packetreceipt.Verifier
 	packetProducer           *forwarding.Manager
 	packetProducerMu         sync.RWMutex
+	eventAnalysisDone        chan struct{}
 	eventAnalysisStarted     atomic.Bool // initial event policy has no analysis consumer before accepted event mode
 	packetPacer              *pacing.Limiter
 	radiusProcessor          *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
@@ -579,12 +588,8 @@ func (h *Hunter) SetPacketProcessor(processor forwarding.PacketProcessor) {
 	h.packetProcessor = processor
 }
 
-// Start begins hunter operation
-func (h *Hunter) Start(ctx context.Context) (runErr error) {
-	if err := h.beginRun(); err != nil {
-		return err
-	}
-	defer h.finishRun()
+// run owns every worker and cleanup action even if Start reports a deadline.
+func (h *Hunter) run(ctx context.Context) (runErr error) {
 	// Registered before resource cleanup so the final result observes faults
 	// raised by owners while cancellation and cleanup are being joined.
 	defer func() {
@@ -597,13 +602,38 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}()
 	recoveringPackets := h.packetSpool != nil && h.packetSpool.Status().RetirementRequested
-	h.ctx, h.cancel = context.WithCancel(ctx)
+	h.PrepareRunContext(ctx)
 	blockedPackets := h.packetSpool != nil && !h.packetDestinationProductionAllowed()
 	h.packetProductionReady = make(chan struct{})
 	// Producer cancellation must not destroy the current registration's final
-	// diagnostic lane. Caller cancellation still stops both lifetimes immediately.
-	controlCtx, controlCancel := context.WithCancel(ctx)
+	// diagnostic lane. The coordinator cancels both at the drain boundary.
+	controlCtx, controlCancel := context.WithCancel(context.WithoutCancel(ctx))
+	if state := h.shutdown.Load(); state != nil {
+		state.control.Store(&shutdownCancellation{cancel: controlCancel})
+		if state.coordinator.Aborted() {
+			controlCancel()
+		}
+	}
 	var controlWG sync.WaitGroup
+	var lastCaptureLosses captureLossSample
+	var runOwners sync.Once
+	joinRunOwners := func() {
+		runOwners.Do(func() {
+			h.beginShutdownCleanup()
+			h.captureManager.StopAdmission()
+			h.cancel()
+			h.shutdownResponsibility("control and source worker joins")
+			h.quiesceControlSources(ctx, controlCancel, &controlWG)
+			h.wg.Wait()
+			h.shutdownResponsibility("native protocol worker joins")
+			runErr = errors.Join(runErr, h.recordShutdownCleanupError(h.CloseCaptureProtocolPass()))
+			h.shutdownResponsibility("capture owner join")
+			h.joinCaptureAndSampleLosses(&lastCaptureLosses)
+			if err := h.finishCommandCleanup(); err != nil {
+				runErr = errors.Join(runErr, err)
+			}
+		})
+	}
 	defer func() { controlCancel(); controlWG.Wait() }()
 	if h.captureManager.IsOffline() {
 		h.captureManager.SetTerminalErrorHandler(h.recordFiniteSourceFault)
@@ -615,20 +645,21 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	defer h.closeForwardingPayloads()
 	defer h.closeReliablePackets()
 	defer h.startPacketDestinationMaintenance()()
-	defer func() { runErr = errors.Join(runErr, h.CloseCaptureProtocolPass()) }()
+	defer func() { runErr = errors.Join(runErr, h.recordShutdownCleanupError(h.CloseCaptureProtocolPass())) }()
 	defer h.closeOwnedHTTPProcessor()
 	defer h.closeRADIUSCapture()
 	if h.mediaRules != nil {
 		defer func() {
 			if err := h.mediaRules.store.Close(); err != nil {
-				h.failTerminal(fmt.Errorf("close temporary hunter media rules: %w", err))
+				h.failTerminal(h.recordShutdownCleanupError(fmt.Errorf("close temporary hunter media rules: %w", err)))
 				logger.Error("Close temporary hunter media rules", "error", err)
 			}
 		}()
 	}
 	defer func() {
+		joinRunOwners()
 		if err := h.filterManager.CloseSharedPolicy(); err != nil {
-			h.failTerminal(fmt.Errorf("close hunter shared policy: %w", err))
+			h.failTerminal(h.recordShutdownCleanupError(fmt.Errorf("close hunter shared policy: %w", err)))
 			logger.Error("Failed to close hunter shared policy", "error", err)
 		}
 	}()
@@ -781,20 +812,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}
 	defer h.captureManager.Stop()
-	var lastCaptureLosses captureLossSample
-	defer func() {
-		h.captureManager.StopAdmission()
-		h.cancel()
-		h.quiesceControlSources(ctx, controlCancel, &controlWG)
-		h.wg.Wait()
-		// A prepared native pass can have workers even if its next source
-		// fails preflight before any packet consumer is launched.
-		runErr = errors.Join(runErr, h.CloseCaptureProtocolPass())
-		// A timed Stop must never permit stores to close while a capture
-		// owner remains alive. Join only after connection callbacks finish,
-		// since policy callbacks can themselves hold the capture lifecycle lock.
-		h.joinCaptureAndSampleLosses(&lastCaptureLosses)
-	}()
+	defer joinRunOwners()
 	if !recoveringPackets {
 		h.maintainMediaRules()
 	}
@@ -830,6 +848,14 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		if err := h.captureManager.Start(h.filterManager.GetFilters()); err != nil {
 			return h.startError(fmt.Errorf("failed to start capture: %w", err))
 		}
+	}
+
+	if ctx.Err() != nil {
+		h.requestShutdown()
+	}
+	if state := h.shutdown.Load(); state != nil && state.coordinator.Stopped() {
+		h.drainAcceptedWork()
+		return nil
 	}
 
 	if err := h.ctx.Err(); err != nil {
@@ -910,6 +936,12 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		h, // ForwardingManagerFactory interface
 		h.handleFlowControl,
 	)
+	if state := h.shutdown.Load(); state != nil {
+		state.route.Store(h.connectionManager)
+		if state.coordinator.Stopped() {
+			h.connectionManager.BeginDrain()
+		}
+	}
 	h.connectionManager.SetEventForwarder(h.eventForwarder)
 	h.statsCollector.SetProcessorSelectionProvider(func() *management.ProcessorSelectionStatus {
 		status := h.connectionManager.Status()
@@ -951,6 +983,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 
 	if blockedPackets && !recoveringPackets {
 		select {
+		case <-h.shutdown.Load().coordinator.StopRequested():
+			h.drainAcceptedWork()
+			return nil
 		case <-h.ctx.Done():
 			if h.captureManager.IsOffline() {
 				return h.ctx.Err()
@@ -985,6 +1020,9 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			}
 		} else {
 			select {
+			case <-h.shutdown.Load().coordinator.StopRequested():
+				h.drainAcceptedWork()
+				return nil
 			case <-h.ctx.Done():
 				h.captureManager.StopAdmission()
 				h.wg.Wait()
@@ -1001,9 +1039,11 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		}
 	}
 	if h.eventRuntime != nil {
+		h.eventAnalysisDone = make(chan struct{})
 		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
+			defer close(h.eventAnalysisDone)
 			mode, err := h.initialEventAnalysisMode()
 			if err != nil {
 				h.failPolicyBoundary(fmt.Errorf("wait for event forwarding mode: %w", err))
@@ -1015,12 +1055,14 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 			}
 		}()
 	} else if h.eventForwarder != nil {
+		h.eventAnalysisDone = make(chan struct{})
 		// Recovery of a committed final sequence starts forwarding-only. Consume
 		// the current connection's negotiated mode, drain that final record, then
 		// rotate the exhausted identity before enabling analysis again.
 		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
+			defer close(h.eventAnalysisDone)
 			mode, err := h.initialEventAnalysisMode()
 			if err != nil {
 				h.failPolicyBoundary(fmt.Errorf("wait for recovered event forwarding mode: %w", err))
@@ -1037,8 +1079,13 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		return h.completeFiniteCapture(h.ctx)
 	}
 
-	// Wait for shutdown
-	<-h.ctx.Done()
+	// A stop request fences input before canceling accepted analysis/output.
+	select {
+	case <-h.shutdown.Load().coordinator.StopRequested():
+		h.drainAcceptedWork()
+	case <-h.ctx.Done():
+	}
+	h.beginShutdownCleanup()
 	h.captureManager.StopAdmission()
 
 	// Wait for goroutines
@@ -1088,6 +1135,10 @@ func (h *Hunter) resumeEventsAfterExhaustedDrain(lastBatch uint64) {
 		}
 	}
 	h.eventMu.Lock()
+	if state := h.shutdown.Load(); state != nil && state.coordinator.Stopped() {
+		h.eventMu.Unlock()
+		return
+	}
 	producer, err := events.NewLiveProducer(h.config.HunterID)
 	if err == nil {
 		err = h.eventSpool.ResetSession(h.eventSessionPolicy(producer.SessionID()))
@@ -1298,7 +1349,7 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	destinationProducer, err := newEventDestinationProducer(spool, producer)
+	destinationProducer, err := newEventDestinationProducer(spool, producer, h.shutdownEventPublicationAllowed)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -1337,7 +1388,7 @@ func (h *Hunter) newEventForwarder(spool *eventspool.Spool, sessionID string) (*
 	if h.config.EventDeliveryProfile == "memory_only" {
 		profile = eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
 	}
-	return eventforwarding.New(eventforwarding.Config{SlowInterval: h.config.SlowInterval, Destination: h.config.EventDestination, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: protoadapter.SupportedKinds(h.config.EventAnalysis != nil && h.config.EventAnalysis.Inventory.Enabled), Profile: profile, OnLoss: func(kind eventsv1.LossKind, count uint64) {
+	return eventforwarding.New(eventforwarding.Config{SendAllowed: h.shutdownPublicationAllowed, SlowInterval: h.config.SlowInterval, Destination: h.config.EventDestination, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID, EventAPIMajor: 1, SemanticProfileRevision: 1, EventKinds: protoadapter.SupportedKinds(h.config.EventAnalysis != nil && h.config.EventAnalysis.Inventory.Enabled), Profile: profile, OnLoss: func(kind eventsv1.LossKind, count uint64) {
 		switch kind {
 		case eventsv1.LossKind_LOSS_KIND_TRANSPORT:
 			h.statsCollector.IncrementTransportLoss(count)
@@ -1384,6 +1435,9 @@ func (h *Hunter) RequiresInitialPolicyBoundary() bool {
 // has proved the effective capture restriction unchanged. Event publication
 // retains its strict producer-session/replay boundary and capture restart.
 func (h *Hunter) ApplyApplicationPolicyChange(hotReload, restartCapture, startReplay func() error) error {
+	if err := h.guardShutdownPolicy(); err != nil {
+		return err
+	}
 	hotReload = h.fencePublishedPolicyFailure(hotReload)
 	if h.captureManager != nil && h.captureManager.IsOffline() {
 		return h.ApplyPolicyChangeWithHistoricalReplay(restartCapture, startReplay)
@@ -1421,6 +1475,9 @@ func (h *Hunter) ApplyInitialPolicyChange(noConsumer, consumerDrained func() err
 // analyzer starts, noConsumer publishes without closing its runtime or rotating
 // historical spool custody. Neither callback may start an unfiltered receiver.
 func (h *Hunter) ApplyInitialCaptureSnapshot(encoded []byte, noConsumer, consumerDrained func() error) error {
+	if err := h.guardShutdownPolicy(); err != nil {
+		return err
+	}
 	if noConsumer == nil || consumerDrained == nil {
 		return errors.New("initial policy publication requires both source callbacks")
 	}
@@ -1435,6 +1492,9 @@ func (h *Hunter) ApplyInitialCaptureSnapshot(encoded []byte, noConsumer, consume
 	noConsumer = h.fencePublishedPolicyFailure(noConsumer)
 	consumerDrained = h.fencePublishedPolicyFailure(consumerDrained)
 	apply := func(ctx context.Context, producer *forwarding.Manager) error {
+		if err := h.guardShutdownPolicy(); err != nil {
+			return err
+		}
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -1468,6 +1528,9 @@ func (h *Hunter) ApplyInitialCaptureSnapshot(encoded []byte, noConsumer, consume
 // accepted stream. New production stays behind eventMu and policy publication;
 // historical custody must drain before this producer identity can be rotated.
 func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, startReplay func() error) error {
+	if err := h.guardShutdownPolicy(); err != nil {
+		return err
+	}
 	if apply == nil {
 		return nil
 	}
@@ -1521,6 +1584,9 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 	}
 	h.eventMu.Lock()
 	defer h.eventMu.Unlock()
+	if err := h.guardShutdownPolicy(); err != nil {
+		return err
+	}
 	h.eventRuntime.Close()
 	drainCtx := boundaryCtx
 	if err := h.eventDispatcher.Close(drainCtx); err != nil {
@@ -1530,6 +1596,9 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 	}
 	h.sampleEventQueueLossesLocked(h.eventDispatcher)
 	if startReplay != nil && h.eventSpool.HasPending() {
+		if err := h.guardShutdownPolicy(); err != nil {
+			return err
+		}
 		if err := startReplay(); err != nil {
 			failure := fmt.Errorf("start fenced historical event replay: %w", err)
 			h.failPolicyBoundary(failure)
@@ -1546,6 +1615,9 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 			return failure
 		case <-ticker.C:
 		}
+	}
+	if err := h.guardShutdownPolicy(); err != nil {
+		return err
 	}
 	producer, err := events.NewLiveProducer(h.config.HunterID)
 	if err != nil {
@@ -1585,9 +1657,21 @@ func (h *Hunter) fencePublishedPolicyFailure(apply func() error) func() error {
 		return nil
 	}
 	return func() error {
+		if err := h.guardShutdownPolicy(); err != nil {
+			return err
+		}
 		err := apply()
 		if sharedfilter.IsPolicyPublished(err) {
-			h.failPolicyBoundary(err)
+			if state := h.shutdown.Load(); state != nil {
+				state.authorityRevoked.Store(true)
+			}
+			h.failTerminal(err)
+			return err
+		}
+		if err != nil && onlyCancellation(err) {
+			if stopped := h.guardShutdownPolicy(); stopped != nil {
+				return errors.Join(err, stopped)
+			}
 		}
 		return err
 	}
@@ -1624,6 +1708,9 @@ func (h *Hunter) drainRawPolicySource(parent context.Context) error {
 // withPolicyProducer snapshots one route owner for the entire operation. A
 // retired callback cannot select or mutate the producer of a successor route.
 func (h *Hunter) withPolicyProducer(operation func(context.Context, *forwarding.Manager) error, unstarted func() error) error {
+	if err := h.guardShutdownPolicy(); err != nil {
+		return err
+	}
 	if producer := h.reliablePacketProducer(); producer != nil {
 		return operation(h.ctx, producer)
 	}

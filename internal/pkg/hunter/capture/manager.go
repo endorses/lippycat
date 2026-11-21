@@ -67,6 +67,7 @@ type Manager struct {
 	// Packet buffer (shared with forwarding)
 	bufferMu     sync.RWMutex // publishes replacements to concurrent telemetry readers
 	packetBuffer *capture.PacketBuffer
+	stopBuffer   atomic.Pointer[capture.PacketBuffer] // nonblocking shutdown admission fence
 
 	// Capture lifecycle
 	captureCtx    context.Context
@@ -362,7 +363,11 @@ func (m *Manager) prepareBuffer() error {
 	if err := m.withAdmissionCommit(func() error {
 		m.bufferMu.Lock()
 		m.packetBuffer = buffer
+		m.stopBuffer.Store(buffer)
 		m.bufferMu.Unlock()
+		if m.checkAdmission() != nil {
+			buffer.FenceInputs()
+		}
 		return nil
 	}); err != nil {
 		buffer.Close()

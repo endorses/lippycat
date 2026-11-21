@@ -21,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	edge "github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/voip"
@@ -163,7 +164,14 @@ func TestHunterRelayedDestinationAuthenticationPreservesEndAuthority(t *testing.
 			if mode == "omitted intent" {
 				intent = destinationaccess.Intent{}
 			}
-			h, err := edge.New(edge.Config{HunterID: "edge", ProcessorAddr: relayAddress, Failover: failover.Config{AttemptTimeout: 5 * time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+			// Retained-block cases intentionally cannot settle selected output.
+			// Exercise their typed drain result without waiting the product default
+			// in every authentication vector. A successful grant keeps defaults.
+			var drainTimeout, totalTimeout time.Duration
+			if mode != "grant" {
+				drainTimeout, totalTimeout = 100*time.Millisecond, time.Second
+			}
+			h, err := edge.New(edge.Config{ShutdownDrainTimeout: drainTimeout, ShutdownTimeout: totalTimeout, HunterID: "edge", ProcessorAddr: relayAddress, Failover: failover.Config{AttemptTimeout: 5 * time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
 				captures.Add(1)
 				return []pcaptypes.PcapInterface{pcaptypes.CreateOfflineInterface(file)}
 			}, BufferSize: 16, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, NoFilterPolicy: "allow", SupportedFilterTypes: []string{"bpf", "ip_address"}, TLSEnabled: true, TLSCAFile: pki.caFile, TLSCertFile: edgeCertificate, TLSKeyFile: edgeKey, Packets: delivery, PacketDestinationAccess: intent})
@@ -176,13 +184,26 @@ func TestHunterRelayedDestinationAuthenticationPreservesEndAuthority(t *testing.
 			done := make(chan error, 1)
 			go func() { done <- h.Start(ctx) }()
 			joined := false
+			assertJoinedResult := func(err error) {
+				t.Helper()
+				if mode == "grant" {
+					require.NoError(t, err)
+					return
+				}
+				var shutdownErr *huntershutdown.Error
+				require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery)
+				require.ErrorAs(t, err, &shutdownErr)
+				require.Equal(t, huntershutdown.IncompleteDelivery, shutdownErr.Outcome)
+				require.True(t, shutdownErr.OwnerJoined)
+				require.ErrorIs(t, err, context.DeadlineExceeded, "blocked retained output exhausts the drain budget")
+			}
 			t.Cleanup(func() {
 				cancel()
 				if !joined {
 					select {
 					case err := <-done:
-						require.NoError(t, err)
-					case <-time.After(5 * time.Second):
+						assertJoinedResult(err)
+					case <-time.After(15 * time.Second):
 						t.Error("hunter did not join authentication")
 					}
 				}
@@ -270,10 +291,15 @@ func TestHunterRelayedDestinationAuthenticationPreservesEndAuthority(t *testing.
 			cancel()
 			select {
 			case err := <-done:
-				require.NoError(t, err)
 				joined = true
-			case <-time.After(5 * time.Second):
+				assertJoinedResult(err)
+			case <-time.After(15 * time.Second):
 				t.Fatal("hunter did not join")
+			}
+			select {
+			case <-h.RunDone():
+			default:
+				t.Fatal("Start result preceded actual owner completion")
 			}
 			require.NoError(t, h.Close())
 			spool, err = packetspool.Open(spoolConfig)
@@ -298,6 +324,7 @@ func TestHunterRelayedDestinationAuthenticationPreservesEndAuthority(t *testing.
 				require.Zero(t, nativeCloses.Load())
 				require.Equal(t, saved, spool.Status().DestinationAccess)
 				require.Zero(t, spool.Status().AckedSequence)
+				require.EqualValues(t, 1, spool.Status().PendingRecords)
 				batches, err := spool.BatchesAfter(0, 1)
 				require.NoError(t, err)
 				require.Len(t, batches, 1)

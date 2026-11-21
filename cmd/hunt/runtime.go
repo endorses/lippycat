@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -36,25 +37,28 @@ func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, p
 	if err != nil {
 		return fmt.Errorf("failed to create hunter: %w", err)
 	}
-	defer func() {
-		if err := h.Close(); err != nil {
-			logger.Error("Failed to release hunter persistent stores", "error", err)
-			runErr = errors.Join(runErr, fmt.Errorf("release hunter resources: %w", err))
-		}
-	}()
-
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	cleanupSignals := signals.SetupHandler(ctx, cancel)
 	defer cleanupSignals()
+	accepted := h.PrepareRunContext(ctx)
+	var protocolCleanup func()
+	passConfigured := false
+	defer func() {
+		cancel()
+		runErr = errors.Join(runErr, retireHunterRuntime(h, protocolCleanup, passConfigured))
+	}()
 
 	if hooks.setup != nil {
-		cleanup, err := hooks.setup(ctx, h)
+		cleanup, err := hooks.setup(accepted, h)
 		if err != nil {
 			return fmt.Errorf("failed to initialize %s hunter: %w", protocol.Name, err)
 		}
 		if cleanup != nil {
-			defer cleanup()
+			protocolCleanup = sync.OnceFunc(cleanup)
+			if err := h.ConfigureRunCleanup(func() error { protocolCleanup(); return nil }); err != nil {
+				return fmt.Errorf("configure %s hunter cleanup: %w", protocol.Name, err)
+			}
 		}
 	}
 
@@ -62,7 +66,7 @@ func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, p
 		if err := h.ConfigureCaptureProtocolPass(ctx, hooks.capturePass); err != nil {
 			return fmt.Errorf("initialize %s capture protocol pass: %w", protocol.Name, err)
 		}
-		defer func() { runErr = errors.Join(runErr, h.CloseCaptureProtocolPass()) }()
+		passConfigured = true
 	}
 
 	start := hooks.start
@@ -88,6 +92,51 @@ func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, p
 		return fmt.Errorf("hunter error: %w", runErr)
 	}
 	return nil
+}
+
+type hunterRuntimeCleanupOwner interface {
+	CancelAcceptedWork()
+	RunDone() <-chan struct{}
+	CloseCaptureProtocolPass() error
+	Close() error
+}
+
+// retireHunterRuntime retains cleanup ownership when Start has returned its
+// deadline result before joining. A background join never changes that result.
+func retireHunterRuntime(owner hunterRuntimeCleanupOwner, protocolCleanup func(), passConfigured bool) error {
+	owner.CancelAcceptedWork()
+	runDone := owner.RunDone()
+	cleanup := func() error {
+		if protocolCleanup != nil {
+			protocolCleanup()
+		}
+		var cleanupErr error
+		// A real run already retired native workers and cached its resource
+		// cleanup result inside the total budget. Only setup/no-run paths own
+		// a direct native close here; retrying after RunDone can block again.
+		if passConfigured && runDone == nil {
+			cleanupErr = owner.CloseCaptureProtocolPass()
+		}
+		if err := owner.Close(); err != nil {
+			logger.Error("Failed to release hunter persistent stores", "error", err)
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("release hunter resources: %w", err))
+		}
+		return cleanupErr
+	}
+	if runDone != nil {
+		select {
+		case <-runDone:
+		default:
+			go func() {
+				<-runDone
+				if err := cleanup(); err != nil {
+					logger.Error("Deferred hunter cleanup failed after owner joined", "error", err)
+				}
+			}()
+			return nil
+		}
+	}
+	return cleanup()
 }
 
 func runCatalogHunterRuntime(config hunter.Config, name string, hooks hunterRuntimeHooks) error {

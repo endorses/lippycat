@@ -44629,3 +44629,69 @@ msgstr ""
 "Els paquets originals ja acceptats conserven la seva identitat de captura "
 "fins que els seus propietaris els alliberen. El lliurament i la neteja "
 "continuen seguint el comportament de cancel·lació existent."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. A stop request starts the configured shutdown budgets; remaining total time also bounds final publication. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero."
+msgstr "En acabar una entrada finita, l’únic emissor de la generació activa publica un batec final i espera la confirmació d’aquella mateixa petició abans d’indicar èxit i desmuntar el transport. Una confirmació periòdica anterior no la pot substituir. El temps límit d’enviament existent (5 segons per defecte) limita tota l’operació d’encuar, enviar i confirmar l’estat final, no el buidatge anterior de la captura o la custòdia. Una petició d’aturada inicia els pressupostos de finalització configurats; el temps total restant també limita la publicació final. Si aquesta falla, es retorna un error juntament amb qualsevol error de la font, en lloc d’un èxit net. La instantània `raw_packets` posterior a la custòdia mostra la seqüència confirmada i la cua retinguda a l’estat/topologia del processador i al JSON de la CLI; una instantània antiga absent no està disponible, no és un zero mesurat."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Graceful Shutdown"
+msgstr "Aturada ordenada"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-drain-timeout-ms` defaults to `5000` milliseconds; `--shutdown-timeout-ms` defaults to `10000`. Their YAML keys are `hunter.shutdown_drain_timeout_ms` and `hunter.shutdown_timeout_ms`; their exact environment variables are `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS` and `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`. Explicit flags override environment, YAML, then defaults. Values must be positive decimal integer milliseconds within the platform integer and duration range, with drain no greater than total. Invalid selected values fail before startup."
+msgstr "`--shutdown-drain-timeout-ms` té el valor predeterminat de `5000` mil·lisegons; `--shutdown-timeout-ms`, de `10000`. Les claus YAML són `hunter.shutdown_drain_timeout_ms` i `hunter.shutdown_timeout_ms`; les variables d’entorn exactes són `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS` i `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`. Els indicadors explícits tenen prioritat sobre l’entorn, YAML i els valors predeterminats. Els valors han de ser mil·lisegons enters decimals positius dins del rang d’enters i durades de la plataforma; el pressupost de buidatge no pot superar el total. Els valors seleccionats no vàlids provoquen un error abans de l’inici."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "The first stop request fences new capture, registration, reconnect, replacement and replay-pass setup. Already accepted work can drain through its existing authenticated lane under its original identity and unexpired authority. Shutdown does not renew leases or grant new selection. Revocation, expiry, authenticated rejection and genuine disconnection remain effective; reliable custody stays retained when publication is no longer authorized."
+msgstr "La primera petició d’aturada impedeix noves captures, registres, reconnexions, substitucions i preparacions de passades de reproducció. La feina ja acceptada es pot completar pel canal autenticat existent amb la identitat original i l’autorització encara vigent. L’aturada no renova permisos ni concedeix seleccions noves. La revocació, el venciment, el rebuig autenticat i la desconnexió real continuen sent efectius; la custòdia fiable es conserva quan la publicació ja no està autoritzada."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Both budgets start at that first request; repeated signals do not extend them. Drain expiry cancels accepted work and stops waiting for remote delivery, preserving unacknowledged durable custody. The total budget includes cleanup and final status publication. A final heartbeat uses only the pinned ready registration; it cannot reconnect to obtain a new lane."
+msgstr "Tots dos pressupostos comencen amb aquesta primera petició; els senyals repetits no els amplien. Quan venç el pressupost de buidatge, es cancel·la la feina acceptada i es deixa d’esperar la transmissió remota, conservant la custòdia durable no confirmada. El pressupost total inclou la neteja i la publicació final de l’estat. El batec final només utilitza el registre fixat que ja estava preparat; no es pot reconnectar per obtenir un canal nou."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Shutdown distinguishes `incomplete_delivery`, `cleanup_failure` and `deadline_exceeded` from clean completion, while preserving original failure causes. A deadline result with `owner_joined=false` leaves resources exclusively owned by the still-running cleanup owner. That owner completes native, hook and store cleanup before `RunDone` confirms the actual join; the command never forces a store closed underneath a worker. Later cleanup failures are logged because the returned deadline result cannot be changed."
+msgstr "L’aturada distingeix `incomplete_delivery`, `cleanup_failure` i `deadline_exceeded` d’una finalització neta, i conserva les causes originals dels errors. Un resultat per venciment amb `owner_joined=false` deixa els recursos sota la propietat exclusiva del responsable de neteja que encara s’executa. Aquest responsable acaba la neteja dels components natius, els hooks i els magatzems abans que `RunDone` confirmi la finalització real; l’ordre mai no força el tancament d’un magatzem que un worker encara utilitza. Els errors de neteja posteriors es registren perquè el resultat per venciment ja retornat no es pot modificar."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "A terminal hunter capture, producer, storage or setup failure preserves its first cause before shutdown begins. Shutdown results retain that cause, including when the total deadline expires before cleanup joins. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings."
+msgstr "Un error terminal de captura, productor, emmagatzematge o preparació del Hunter conserva la primera causa abans que comenci l’aturada. Els resultats de l’aturada mantenen aquesta causa, fins i tot quan venç el límit total abans d’acabar la neteja. Els errors posteriors o les confirmacions saludables del processador no l’esborren. Qualsevol batec que encara s’enviï informa d’`ERROR` amb prioritat sobre `STOPPING` o els avisos de cua o descart."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Joined native cleanup and final resource-close failures remain visible in the hunter command result alongside the original run error. Inspect every reported cause when cleanup fails; a retry failure does not replace or hide an earlier failure. Cleanup that finishes after a deadline result reports its failures in local logs."
+msgstr "Els errors de neteja nativa ja finalitzada i de tancament final de recursos continuen sent visibles al resultat de l’ordre Hunter, juntament amb l’error original d’execució. Reviseu totes les causes notificades quan falla la neteja; un reintent fallit no substitueix ni amaga un error anterior. La neteja que acaba després d’un resultat per venciment informa dels errors als registres locals."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-drain-timeout-ms`"
+msgstr "`--shutdown-drain-timeout-ms`"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Accepted-output drain budget in milliseconds"
+msgstr "Pressupost de buidatge de la sortida acceptada en mil·lisegons"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-timeout-ms`"
+msgstr "`--shutdown-timeout-ms`"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Total shutdown budget in milliseconds, including cleanup"
+msgstr "Pressupost total d’aturada en mil·lisegons, inclosa la neteja"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Hunter Shutdown"
+msgstr "Aturada del Hunter"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Explicit flags override the exact environment variable, YAML, then the default. Values require positive decimal integer milliseconds within the platform integer and duration range; drain must not exceed total. Zero, signs, whitespace, fractional values, units, nulls and wrong YAML types are rejected. A valid higher-priority value can override an invalid lower-priority value. Both deadlines start at the first stop request, including cleanup in the total budget; repeated requests cannot extend them. See [Graceful Shutdown](../part3-distributed/hunt.md#graceful-shutdown) for accepted work, retained custody and cleanup ownership."
+msgstr "Els indicadors explícits tenen prioritat sobre la variable d’entorn exacta, YAML i el valor predeterminat. Els valors requereixen mil·lisegons enters decimals positius dins del rang d’enters i durades de la plataforma; el buidatge no pot superar el total. Es rebutgen zero, signes, espais, fraccions, unitats, valors nuls i tipus YAML incorrectes. Un valor vàlid de prioritat superior pot substituir-ne un de no vàlid de prioritat inferior. Tots dos terminis comencen amb la primera petició d’aturada, amb la neteja inclosa al pressupost total; les peticions repetides no els poden ampliar. Vegeu [Aturada ordenada](../part3-distributed/hunt.md#graceful-shutdown) per a la feina acceptada, la custòdia retinguda i la responsabilitat de neteja."
+
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-drain-timeout-ms` maps to YAML `hunter.shutdown_drain_timeout_ms` and environment `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS`; the default is `5000` milliseconds."
+msgstr "`--shutdown-drain-timeout-ms` correspon a YAML `hunter.shutdown_drain_timeout_ms` i a la variable d’entorn `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS`; el valor predeterminat és de `5000` mil·lisegons."
+
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-timeout-ms` maps to YAML `hunter.shutdown_timeout_ms` and environment `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`; the default is `10000` milliseconds."
+msgstr "`--shutdown-timeout-ms` correspon a YAML `hunter.shutdown_timeout_ms` i a la variable d’entorn `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`; el valor predeterminat és de `10000` mil·lisegons."

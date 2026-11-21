@@ -24,6 +24,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
@@ -52,7 +53,7 @@ func dnsNoticeHunterPacket(t *testing.T) capture.PacketInfo {
 	return packet
 }
 
-func startDNSNoticeHunter(t *testing.T, address, certificate, key string) (*Hunter, func()) {
+func startDNSNoticeHunter(t *testing.T, address, certificate, key string, rejected ...bool) (*Hunter, func()) {
 	t.Helper()
 	h, err := New(Config{CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "edge", ProcessorAddr: address, ForwardMode: "events", EventAnalysis: dnsNoticeHunterPolicy(), EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(), BufferSize: 16, BatchSize: 1, BatchTimeout: time.Millisecond,
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}})
@@ -67,7 +68,11 @@ func startDNSNoticeHunter(t *testing.T, address, certificate, key string) (*Hunt
 		cancel()
 		select {
 		case err := <-done:
-			require.NoError(t, err)
+			if len(rejected) > 0 && rejected[0] {
+				require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery)
+			} else {
+				require.NoError(t, err)
+			}
 		case <-time.After(10 * time.Second):
 			t.Error("DNS notice hunter did not join after cancellation")
 		}
@@ -190,7 +195,7 @@ func TestDNSNoticeActualHunterRejectsPeerWithoutNoticeSupport(t *testing.T) {
 		server.Stop()
 		require.NoError(t, <-done)
 	})
-	h, _ := startDNSNoticeHunter(t, listener.Addr().String(), certificate, key)
+	h, _ := startDNSNoticeHunter(t, listener.Addr().String(), certificate, key, true)
 	select {
 	case registration := <-service.registrations:
 		require.Contains(t, registration.EventForwarding.EventKinds, int32(eventsv1.EventKind_EVENT_KIND_NOTICE))

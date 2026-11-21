@@ -24,6 +24,7 @@ import (
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/google/gopacket/layers"
@@ -185,8 +186,8 @@ func TestRawDestinationSignedDenialStopsActiveCaptureWithoutLosingCustody(t *tes
 		if !joined {
 			select {
 			case err := <-done:
-				require.NoError(t, err)
-			case <-time.After(5 * time.Second):
+				require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery)
+			case <-time.After(10 * time.Second):
 				t.Error("hunter did not join")
 			}
 		}
@@ -229,9 +230,13 @@ func TestRawDestinationSignedDenialStopsActiveCaptureWithoutLosingCustody(t *tes
 	cancel()
 	select {
 	case err := <-done:
-		require.NoError(t, err)
 		joined = true
-	case <-time.After(5 * time.Second):
+		require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		var outcome *huntershutdown.Error
+		require.ErrorAs(t, err, &outcome)
+		require.True(t, outcome.OwnerJoined)
+	case <-time.After(10 * time.Second):
 		t.Fatal("hunter failed to join after denial")
 	}
 	require.Zero(t, native.calls.Load(), "closed production cannot enter native processing")

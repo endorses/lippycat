@@ -16,8 +16,10 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
+	"github.com/endorses/lippycat/internal/testutil/manualclock"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
 	"github.com/google/gopacket/pcapgo"
@@ -116,10 +118,14 @@ func (a *lifecycleAttachment) Close() error {
 }
 
 func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
-	for _, terminal := range []bool{false, true} {
+	for _, test := range []struct{ terminal, deadline bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		terminal := test.terminal
 		name := "caller cancellation"
 		if terminal {
 			name = "first terminal fault"
+		}
+		if test.deadline {
+			name += " total deadline"
 		}
 		t.Run(name, func(t *testing.T) {
 			config := packetspool.Config{Directory: filepath.Join(t.TempDir(), "spool"), SourceID: "edge", DestinationID: "central", AckScope: packetspool.Central, Protection: packetspool.Private}
@@ -129,6 +135,10 @@ func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, spool.Close()) })
 			h, err := New(Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", BufferSize: 8, NoFilterPolicy: "allow"})
 			require.NoError(t, err)
+			clock := manualclock.New()
+			if test.deadline {
+				h.shutdownClock = clock
+			}
 			h.packetSpool = spool
 			file, err := os.Create(filepath.Join(t.TempDir(), "empty.pcap"))
 			require.NoError(t, err)
@@ -140,17 +150,14 @@ func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
 			attachment := &lifecycleAttachment{entered: make(chan struct{}), release: make(chan struct{}), cancel: cancel}
 			release := sync.OnceFunc(func() { close(attachment.release) })
 			t.Cleanup(release)
-			var installer capture.FilterInstaller = lifecycleFilterInstaller{attachment}
+			var installer capture.FilterInstaller = stopAdmissionFaultInstaller{FilterInstaller: lifecycleFilterInstaller{attachment}, fail: cancel}
 			if terminal {
 				// The terminal admission fence now rejects a provider-time fault
 				// before any source exists. Fault after preparing a real attachment
 				// so this test still proves joined cleanup retains the store.
-				installer = stopAdmissionFaultInstaller{FilterInstaller: installer, fail: func() { h.failTerminal(firstFault) }}
+				installer = stopAdmissionFaultInstaller{FilterInstaller: lifecycleFilterInstaller{attachment}, fail: func() { h.failTerminal(firstFault) }}
 			}
 			h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: installer, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-				if !terminal {
-					cancel()
-				}
 				return []pcaptypes.PcapInterface{lifecycleOfflineCapture(file.Name(), attachment)}
 			}}, context.Background())
 			h.filterManager = filtering.New("edge", h.captureManager, h)
@@ -172,19 +179,52 @@ func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
 				t.Fatalf("Start returned before capture cleanup completed: %v", err)
 			default:
 			}
-			release()
-			select {
-			case err := <-finished:
-				if terminal {
-					require.Same(t, firstFault, err)
-				} else {
-					require.NoError(t, err)
-					require.NoError(t, h.terminalError())
+			if test.deadline {
+				shutdownTestTimers(t, clock)
+				clock.Advance(10*time.Second - time.Nanosecond)
+				h.requestShutdown()
+				select {
+				case err := <-finished:
+					t.Fatalf("early total result: %v", err)
+				default:
 				}
-				require.Nil(t, h.connectionManager, "canceled startup cannot create a control connection after source readiness")
-			case <-time.After(5 * time.Second):
-				t.Fatal("hunter did not join released capture owner")
+				clock.Advance(time.Nanosecond)
+				select {
+				case err := <-finished:
+					var result *huntershutdown.Error
+					require.ErrorAs(t, err, &result)
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+					require.False(t, result.OwnerJoined)
+					if terminal {
+						require.ErrorIs(t, err, firstFault)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("total deadline did not return while capture cleanup was blocked")
+				}
+				require.ErrorIs(t, h.Close(), ErrHunterRunning)
+				select {
+				case <-h.RunDone():
+					t.Fatal("capture owner was claimed joined")
+				default:
+				}
+				release()
+				shutdownTestWait(t, h.RunDone())
+			} else {
+				release()
+				select {
+				case err := <-finished:
+					if terminal {
+						require.ErrorIs(t, err, firstFault)
+					} else {
+						require.NoError(t, err)
+						require.NoError(t, h.terminalError())
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("hunter did not join released capture owner")
+				}
 			}
+			// No successor route may be created after canceled source setup.
+			require.Nil(t, h.connectionManager)
 			require.NoError(t, h.Close())
 			reopened, err := packetspool.Open(config)
 			require.NoError(t, err)

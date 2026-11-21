@@ -139,6 +139,9 @@ func (h *Hunter) preparePacketAccess(stream data.DataService_StreamPacketsClient
 			if owner.enableTarget == nil || id != owner.startupIdentity || expected != *owner.enableTarget {
 				return nil
 			}
+			if err := h.guardShutdownPolicy(); err != nil {
+				return err
+			}
 			err := owner.spool.EnableDestinationAfterAuthentication(id, expected)
 			if errors.Is(err, destinationaccess.ErrStateChanged) {
 				// A later block or an already consumed target cannot renew startup intent.
@@ -178,6 +181,9 @@ func (h *Hunter) closePacketDestinationProduction() {
 }
 
 func (h *Hunter) packetDestinationProductionAllowed() bool {
+	if !h.shutdownPublicationAllowed() {
+		return false
+	}
 	owner := h.packetDestinationAccess
 	spool := h.packetSpool
 	if owner != nil {

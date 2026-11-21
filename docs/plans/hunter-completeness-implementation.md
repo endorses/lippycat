@@ -759,11 +759,17 @@ Reconnect/setup admission and accepted payload delivery currently share source c
 
 - [ ] Replace protocol sleeps and conditional joins with one shutdown coordinator using the first stop request's monotonic origin, drain budget and total budget.
 - [x] Replace the hunter CLI's ordinary sleep/conditional join with an unconditional start-hook result join; accept successful early completion and preserve a run error that arrives during cancellation before protocol/store cleanup.
+- [x] Resolve strict shutdown drain/total millisecond settings across flags, canonical environment, YAML and typed configuration; validate before side effects and report the same effective values.
+- [x] Coordinate a running hunter's first stop, absolute drain/total deadlines and actual cleanup completion separately; retain native worker lifetimes while accepted work drains and keep final command/store cleanup in the same owner.
+- [x] Fence capture queue admission and connection setup/retry/replacement without waiting on owner locks; pin the existing route, reject native successor construction and check absolute time at actual raw/event wire handoff.
+- [x] Settle best-effort sending with a sole-sender memory/disk barrier; use verified raw receipts and event acknowledgements for reliable custody, and join dispatcher/sink workers before closing their stores.
+- [x] Refuse late policy publication, exhausted-session rotation and fresh destination enabling during drain; preserve authenticated rejection, current expiry and original error causes.
+
 - [x] Guard each hunter instance's single run and persistent-store release: reject active close/repeated start, serialize concurrent closes, delay tracked worker launch until its join is installed, and prove capture-owner quiescence before releasing run ownership or stores.
 - [ ] Fence new capture immediately; finalize bounded analyses, seal/drain work, retain unsettled durable records, then cancel and join every sender/receiver before store close.
 - [ ] Include nested heartbeat/control readers and late callbacks in ownership/join tracking. Repeated stops share the original deadline and cannot restart drain.
 - [ ] Return clean, incomplete-delivery, cleanup-failure and deadline-exceeded outcomes with unsettled responsibilities; preserve the original capture/auth/authority/durability error as the terminal cause.
-- [ ] Define safe deadline handling for uncooperative owners: fence mutation and retain exclusive store ownership until workers cannot access it. Do not turn a timed-out join into permission for concurrent store close.
+- [x] Define safe deadline handling for uncooperative owners: fence mutation and retain exclusive store ownership until workers cannot access it. Do not turn a timed-out join into permission for concurrent store close.
 - [ ] Keep packet-derived DNS/RADIUS/SIP/mail and decoder state owned by capture lifetime; reconnect replaces stream ownership without resetting correlation or metrics. Actual capture epoch changes reset the appropriate analysis state.
 - [x] Preserve existing packet-mode DNS tunneling evidence across transport replacement and reset it on real capture-source boundaries; keep queued old DNS metadata parse-only after a gap.
 - [x] Preserve sticky failover, endpoint cooldown, stale-disconnect rejection and cancellation-before-generation-replacement behavior.
@@ -771,7 +777,7 @@ Reconnect/setup admission and accepted payload delivery currently share source c
 Verification:
 
 - [ ] Stop while capture, parsing, stream send/receive, spool commit or heartbeat is blocked; verify the defined result and no mutation after resource release.
-- [ ] Cover repeated signals, early completion, drain expiry and total expiry with injected clocks and barriers rather than long sleeps.
+- [x] Cover repeated signals, early completion, drain expiry and total expiry with injected clocks and barriers rather than long sleeps.
 - [ ] Reconnect between a RADIUS/DNS request and response and within a segmented message; preserve correlation for the same capture lifetime and invalidate it for a new epoch.
 
 ## Phase 7 — Correct sender readiness, controls and pacing
@@ -15389,3 +15395,52 @@ The [terminal admission follow-up](../research/hunter-completeness-coverage.md#h
 Full affected all+LI race suites pass, including hunter (41.320s), with passing cache entries reused for unchanged packages. Supported non-CUDA role builds, vet and LI implementation exclusion pass. The final `make test` passes all-tag packages and every dedicated LI package; unchanged integration results are reused from the preceding passing run. Manual checks pass all 47 checks with all 6,697 current messages translated, and English, German and Catalan editions build and render the new guidance. The existing gettext/mdBook version warning remains nonfatal. Runtime/test logic remains unchanged through qualification.
 
 The established `make test-ebpf` also passes actual kernel/live-capture checks and every tap/hunter command group (574.259s), including domain isolation, negotiation/capacity/reconnection recovery, partial SDP, reliable provisional answers, independent selectors and mandatory local selection. Only its explicitly disabled optional measurement is skipped. No new performance gate or deadline-coordinator qualification is implied.
+
+
+## Execution update — bounded running-hunter shutdown
+
+Running hunters now use one first-stop coordinator with separate accepted-work
+and request lifetimes. The strict drain/total settings, input and connection
+fences, sender settlement, direct-clock wire admission, joined dispatcher cleanup
+and actual-owner deadline results are implemented. Final command/native/store
+cleanup remains inside the same owner; a deadline result retains its exclusive
+resources until actual completion. Later `Close` calls reuse the final resource
+result without retrying blocking I/O.
+
+The [shutdown coverage follow-up](../research/hunter-completeness-coverage.md#hc-6-bounded-shutdown)
+links the implementation and regressions. Controlled-clock tests cover exact
+boundaries, repeated stops, early completion and a real blocked capture attachment
+with exclusive packet-store ownership. Authorization regressions cover late
+signed destination grants, verified event acceptance, committed policy failures
+and producer rotation after stop. Best-effort settlement remains distinct from
+receiver custody; blocked retained output returns incomplete delivery.
+
+The encompassing shutdown rows remain open for setup ownership before `Start`,
+full blocked-stage/protocol qualification and broader lifecycle integration.
+Normal finite EOF keeps its established custody/retirement behavior; an explicit
+stop applies the shared shutdown budgets. No performance acceptance target or
+new wire/telemetry format is introduced.
+
+Checklist accounting is 346 checked and 95 unchecked items.
+
+The final `make test` passes all-tag packages, including hunter and processor,
+and the dedicated LI packages; unchanged integration results are reused. Supported non-CUDA role builds, test-package compilation, vet and
+LI implementation exclusion pass. Manual validation passes all 47 checks with
+all 6,713 current messages translated in German and Catalan; English, German and
+Catalan editions build and render the changed guidance. The existing
+gettext/mdBook version warning remains nonfatal.
+
+The established kernel/live-capture command suite passed (575.524s) for the
+capture and connection changes. The later dormant-spool and CLI cleanup
+adjustments have dedicated regressions and full-suite coverage. The optional
+measurement remains disabled; no performance gate is added. The CLI also avoids
+retrying native cleanup after `RunDone`, preserving the actual owner's cached
+result without another operation outside its budget.
+
+All affected all+LI race packages pass, including the complete final hunter
+rerun after its startup fixture was changed to wait for verified retained-tail
+custody and actual clean source EOF. Successful grants still require clean
+shutdown; deliberately retained output requires typed incomplete delivery and
+exact custody preservation. Focused ownership, admission, configuration and
+policy controls also pass with repeated ordinary and LI race checks. Runtime
+source remains unchanged through final qualification.

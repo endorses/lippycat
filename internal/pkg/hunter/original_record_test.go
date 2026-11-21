@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,7 +26,15 @@ func TestHunterCountsOriginalRecordsBeforePacketOrEventDequeue(t *testing.T) {
 				cancel()
 				select {
 				case err := <-done:
-					require.NoError(t, err)
+					require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery, "this fixture never establishes an accepted transport")
+					require.ErrorIs(t, err, forwarding.ErrDeliveryIncomplete)
+					var outcome *huntershutdown.Error
+					require.ErrorAs(t, err, &outcome)
+					require.True(t, outcome.OwnerJoined)
+					require.NoError(t, h.terminalError())
+					require.EqualValues(t, records, h.statsCollector.GetCaptured())
+					require.Zero(t, h.statsCollector.GetMatched())
+					require.Zero(t, h.statsCollector.GetForwarded())
 				case <-time.After(5 * time.Second):
 					t.Error("hunter did not join")
 				}

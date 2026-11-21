@@ -109,7 +109,7 @@ func (h *Hunter) openReliablePacketStream(lifetime, setup context.Context, conn 
 	if h.captureManager != nil && h.captureManager.IsOffline() {
 		source = pipeline.SourcePCAPReplay
 	}
-	return packetforwarding.OpenWithSourceAndCounters(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source, h.packetDelivery)
+	return packetforwarding.OpenWithSourceAndCounters(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source, h.packetDelivery, h.shutdownPublicationAllowed)
 }
 
 func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Context, grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error) {
@@ -244,13 +244,13 @@ func (h *Hunter) startPacketAuthorityWatcher() {
 func (h *Hunter) closeReliablePackets() {
 	if producer := h.reliablePacketProducer(); producer != nil {
 		if err := producer.Close(); err != nil {
-			h.failPolicyBoundary(fmt.Errorf("close raw packet producer: %w", err))
+			h.failPolicyBoundary(h.recordShutdownCleanupError(fmt.Errorf("close raw packet producer: %w", err)))
 			logger.Error("Close raw packet producer", "error", err)
 		}
 	}
 	if h.packetSpool != nil {
 		if err := h.packetSpool.Close(); err != nil {
-			h.failTerminal(fmt.Errorf("close raw packet spool: %w", err))
+			h.failTerminal(h.recordShutdownCleanupError(fmt.Errorf("close raw packet spool: %w", err)))
 			logger.Error("Close raw packet spool", "error", err)
 		}
 	}
@@ -260,26 +260,29 @@ func (h *Hunter) closeReliablePackets() {
 // An active run returns ErrHunterRunning without touching its resources. Callers
 // must cancel and join Start before retrying. Concurrent closes share one result.
 func (h *Hunter) Close() error {
-	return h.closeWhenIdle(func() error {
-		h.closeOwnedHTTPProcessor()
-		err := h.CloseCaptureProtocolPass()
-		if producer := h.reliablePacketProducer(); producer != nil {
-			err = errors.Join(err, producer.Close())
-		}
-		h.closeForwardingPayloads()
-		h.closeRADIUSCapture()
-		if h.packetSpool != nil {
-			err = errors.Join(err, h.packetSpool.Close())
-		}
-		if h.filterManager != nil {
-			err = errors.Join(err, h.filterManager.CloseSharedPolicy())
-		}
-		return err
-	})
+	return h.closeWhenIdle(h.closeResources)
+}
+
+func (h *Hunter) closeResources() error {
+	h.CancelAcceptedWork()
+	h.closeOwnedHTTPProcessor()
+	err := h.CloseCaptureProtocolPass()
+	if producer := h.reliablePacketProducer(); producer != nil {
+		err = errors.Join(err, producer.Close())
+	}
+	h.closeForwardingPayloads()
+	h.closeRADIUSCapture()
+	if h.packetSpool != nil {
+		err = errors.Join(err, h.packetSpool.Close())
+	}
+	if h.filterManager != nil {
+		err = errors.Join(err, h.filterManager.CloseSharedPolicy())
+	}
+	return err
 }
 
 func (h *Hunter) packetForwardingConfig() forwarding.Config {
-	return forwarding.Config{ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers"), CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
+	return forwarding.Config{SendAllowed: h.shutdownPublicationAllowed, ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers"), CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
 }
 
 // ApplyCaptureSnapshotWithHistoricalReplay preserves the event producer boundary

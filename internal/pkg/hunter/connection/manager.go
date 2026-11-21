@@ -189,6 +189,7 @@ type Manager struct {
 	flowControlHandler func(*data.StreamControl)
 	eventForwarder     *eventforwarding.Client
 	eventForwarderMu   sync.RWMutex
+	acceptedPayload    atomic.Int32
 	acceptedMode       management.ForwardingMode
 	modeReady          chan management.ForwardingMode
 	startupError       chan error
@@ -223,10 +224,12 @@ type Manager struct {
 	connWg             sync.WaitGroup
 	generation         atomic.Uint64
 	finalStatus        atomic.Pointer[finalStatusOwner]
+	setupOwner         atomic.Pointer[connectionSetupOwner]
 	sourceCtx          context.Context
 	sourceMu           sync.Mutex
 	sourceQuiescing    bool
 	sourceSetupActive  bool
+	sourceSetupOwner   *connectionSetupOwner // sourceMu; initial setup sentinel
 	activeHeartbeat    atomic.Pointer[heartbeatLane]
 	sourceGeneration   context.Context
 	sourceCancel       context.CancelFunc
@@ -394,7 +397,7 @@ func (m *Manager) markGenerationDisconnected(generation uint64) {
 	// A sealed sender can recover only its payload stream. Losing the shared
 	// registration/control owner ends this invocation; reopening registration
 	// would give already completed capture a fresh authority lifetime.
-	if m.finalStatus.Load() == nil && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
+	if !m.setupFenced() && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
 		m.reconnecting = true
 		m.reconnectMu.Unlock()
 		m.publishTerminal(errors.New("authenticated registration lost during sealed packet retirement"))
@@ -623,6 +626,28 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			}
 		}
 
+		// Install all accepted control owners before publishing readiness. The
+		// setup slot's commit orders this exact route against BeginDrain.
+		if run := m.mediaRulesRun; run != nil {
+			sourceCtx := m.sourceContext()
+			m.launchSourceWorker(func() {
+				ctx := sourceCtx
+				if err := run(); err != nil && ctx.Err() == nil {
+					logger.Error("Temporary media rule subscription failed", "error", err)
+					m.markSourceGenerationDisconnected(generation)
+				}
+			})
+		}
+		if !m.config.RetainedOutputOnly {
+			m.launchSourceWorker(m.subscribeToFilters)
+		}
+		m.connWg.Add(1)
+		heartbeatOwner := m.snapshotHeartbeatOwner()
+		go m.sendHeartbeatsFor(heartbeatOwner)
+		if !m.finishSourceSetup() || m.sourceContext().Err() != nil || m.connCtx.Err() != nil {
+			m.cleanup()
+			continue
+		}
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			forwarder := m.GetForwardingManager()
 			forwarder.ReleaseAdmission()
@@ -642,26 +667,8 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.status.Reason = "registration and ingress ready"
 		m.status.LastConnected = time.Now()
 		m.statusMu.Unlock()
-
 		m.publishAcceptedMode()
 		m.hadReadyRegistration.Store(true)
-		if run := m.mediaRulesRun; run != nil {
-			sourceCtx := m.sourceContext()
-			m.launchSourceWorker(func() {
-				ctx := sourceCtx
-				if err := run(); err != nil && ctx.Err() == nil {
-					logger.Error("Temporary media rule subscription failed", "error", err)
-					m.markSourceGenerationDisconnected(generation)
-				}
-			})
-		}
-		if !m.config.RetainedOutputOnly {
-			m.launchSourceWorker(m.subscribeToFilters)
-		}
-		m.connWg.Add(1)
-		heartbeatOwner := m.snapshotHeartbeatOwner()
-		go m.sendHeartbeatsFor(heartbeatOwner)
-		m.finishSourceSetup()
 		m.monitorConnection()
 		m.cleanup()
 		m.statusMu.Lock()
@@ -727,6 +734,7 @@ func (m *Manager) setCooldownSelection() {
 }
 
 func (m *Manager) publishAcceptedMode() {
+	m.acceptedPayload.Store(int32(m.acceptedMode))
 	if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		m.config.ForwardMode = "packets"
 	}
@@ -738,6 +746,9 @@ func (m *Manager) publishAcceptedMode() {
 
 // connectAndRegister bounds setup independently from its long-lived streams.
 func (m *Manager) connectAndRegister() error {
+	if m.setupFenced() {
+		return ErrConnectionDraining
+	}
 	if err := m.connectToProcessor(); err != nil {
 		return fmt.Errorf("connect processor: %w", err)
 	}
@@ -933,6 +944,9 @@ func (m *Manager) registrationContext() context.Context {
 
 // register registers hunter with processor
 func (m *Manager) register() error {
+	if m.setupFenced() {
+		return ErrConnectionDraining
+	}
 	m.packetMu.Lock()
 	if m.packetPass != nil {
 		m.packetPass.cancel()
@@ -1008,6 +1022,10 @@ func (m *Manager) register() error {
 
 	if err := m.lockRegistrationAdmission(m.registrationContext()); err != nil {
 		return err
+	}
+	if m.setupFenced() {
+		m.registrationAdmissionMu.Unlock()
+		return ErrConnectionDraining
 	}
 	if m.hadReadyRegistration.Load() && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
 		m.registrationAdmissionMu.Unlock()
@@ -1170,6 +1188,9 @@ func (m *Manager) startStreamingWithSetup(setup context.Context) error {
 }
 
 func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *grpc.ClientConn) error {
+	if m.setupFenced() {
+		return ErrConnectionDraining
+	}
 	if err := setup.Err(); err != nil {
 		return err
 	}
@@ -1232,6 +1253,9 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 }
 
 func (m *Manager) startEventStreaming() error {
+	if m.setupFenced() {
+		return ErrConnectionDraining
+	}
 	ctx, cancel := context.WithCancel(m.sourceContext())
 	forwarder := m.getEventForwarder()
 	if forwarder == nil {
@@ -1501,7 +1525,7 @@ func (m *Manager) calculateStatus() management.HunterStatus {
 	if state == "terminal" || m.config.HasTerminalFault != nil && m.config.HasTerminalFault() || m.config.HasSourceFault != nil && m.config.HasSourceFault() {
 		return management.HunterStatus_STATUS_ERROR
 	}
-	if state == "stopping" || state == "stopped" || m.ctx != nil && m.ctx.Err() != nil || m.config.CaptureCompleted != nil && m.config.CaptureCompleted() {
+	if state == "stopping" || state == "stopped" || m.setupOwner.Load() == fencedConnectionSetup || m.ctx != nil && m.ctx.Err() != nil || m.config.CaptureCompleted != nil && m.config.CaptureCompleted() {
 		return management.HunterStatus_STATUS_STOPPING
 	}
 	// Registration/transport setup alone is not readiness. Unknown and absent
@@ -1908,4 +1932,10 @@ func (m *Manager) markStopped() {
 	}
 	m.status.State, m.status.Reason = "stopped", "connection manager stopped"
 	m.status.ActiveEndpoint, m.status.AttemptEndpoint = "", ""
+}
+
+// AcceptedForwardingMode observes the last accepted payload profile without
+// consuming its one-shot readiness notification or reinterpreting configuration.
+func (m *Manager) AcceptedForwardingMode() management.ForwardingMode {
+	return management.ForwardingMode(m.acceptedPayload.Load())
 }

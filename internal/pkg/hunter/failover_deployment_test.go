@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket/pcapgo"
@@ -160,13 +161,25 @@ func TestHunterFailoverIndependentProcessorDeployment(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() { done <- h.Start(ctx) }()
+			backupStopped := false
 			var stopHunter sync.Once
 			t.Cleanup(func() {
 				stopHunter.Do(func() {
 					cancel()
 					select {
 					case err := <-done:
-						require.NoError(t, err)
+						if err != nil && backupStopped {
+							// The fixture deliberately retires its selected endpoint
+							// before stopping the sender. Already-settled work may
+							// succeed; an unavailable lane must report incompleteness.
+							require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery)
+							var outcome *huntershutdown.Error
+							require.ErrorAs(t, err, &outcome)
+							require.True(t, outcome.OwnerJoined)
+							require.NoError(t, h.terminalError())
+						} else {
+							require.NoError(t, err)
+						}
 					case <-time.After(10 * time.Second):
 						t.Error("hunter did not join its lifecycle after cancellation")
 					}
@@ -236,6 +249,7 @@ func TestHunterFailoverIndependentProcessorDeployment(t *testing.T) {
 				t.Fatalf("recovered primary unexpectedly received %s", unexpected.Kind())
 			default:
 			}
+			backupStopped = true
 			backup.stop()
 			if mode == "packets" {
 				assertFailoverPCAP(t, primary.config.WriteFile, [][]byte{packets[3].Packet.Data()})

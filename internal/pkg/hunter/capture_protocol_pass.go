@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sync"
 
+	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 )
@@ -60,7 +61,7 @@ func (h *Hunter) ConfigureCaptureProtocolPass(ctx context.Context, factory Captu
 		state.factory = factory
 		return nil
 	}
-	owner, err := h.newCaptureProtocolPass(ctx, ctx, factory)
+	owner, err := h.newCaptureProtocolPass(ctx, h.PrepareRunContext(ctx), factory)
 	if err != nil {
 		return err
 	}
@@ -113,6 +114,9 @@ func (h *Hunter) activateCaptureProtocolPass(setup context.Context) error {
 	return nil
 }
 func (h *Hunter) newCaptureProtocolPass(setup, lifetime context.Context, factory CaptureProtocolPassFactory) (*CaptureProtocolPass, error) {
+	if err := h.captureProtocolSetupAllowed(); err != nil {
+		return nil, err
+	}
 	if lifetime == nil {
 		return nil, errors.New("capture protocol pass requires a run lifetime")
 	}
@@ -129,7 +133,7 @@ func (h *Hunter) newCaptureProtocolPass(setup, lifetime context.Context, factory
 		err = errors.New("capture protocol pass has no processor")
 	}
 	if err == nil {
-		err = errors.Join(setup.Err(), lifetime.Err())
+		err = errors.Join(setup.Err(), lifetime.Err(), h.captureProtocolSetupAllowed())
 	}
 	if !unlink() {
 		err = errors.Join(err, setup.Err())
@@ -229,4 +233,11 @@ func (h *Hunter) installCaptureProtocolPass(owner *CaptureProtocolPass) {
 			receiver.SetApplicationFilter(h.applicationFilter)
 		}
 	}
+}
+
+func (h *Hunter) captureProtocolSetupAllowed() error {
+	if state := h.shutdown.Load(); state != nil && state.coordinator.Stopped() {
+		return huntercapture.ErrCaptureAdmissionStopped
+	}
+	return nil
 }

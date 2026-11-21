@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/stretchr/testify/require"
 )
@@ -37,8 +38,19 @@ func TestHunterStartMaintainsBlockedPacketCustodyWithoutReadyEndpoint(t *testing
 		cancel()
 		select {
 		case err := <-done:
-			require.NoError(t, err)
-		case <-time.After(5 * time.Second):
+			require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery, "the endpoint never accepts the retained exact loss")
+			require.ErrorIs(t, err, context.Canceled)
+			var outcome *huntershutdown.Error
+			require.ErrorAs(t, err, &outcome)
+			require.True(t, outcome.OwnerJoined)
+			status := h.packetSpool.Status()
+			require.Equal(t, blocked, status.DestinationAccess)
+			require.EqualValues(t, 1, status.LastSequence)
+			require.Zero(t, status.AckedSequence)
+			require.Zero(t, status.PendingRecords)
+			require.Equal(t, 1, status.PendingLosses)
+			require.NoError(t, h.terminalError())
+		case <-time.After(10 * time.Second):
 			t.Error("hunter did not join blocked retention and shutdown")
 		}
 	})

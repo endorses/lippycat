@@ -107,7 +107,7 @@ func TestHunterTerminalRetentionFaultReturnsAfterCaptureCleanup(t *testing.T) {
 			case err := <-done:
 				if scenario == "uncommitted failure" {
 					require.ErrorIs(t, err, packetspool.ErrClosed)
-					require.Same(t, firstCause, err, "Start returns first terminal cause, not a cancellation replacement")
+					require.ErrorIs(t, err, firstCause, "the shutdown outcome retains the first terminal cause")
 				} else {
 					require.NoError(t, err)
 				}

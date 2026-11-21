@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
@@ -99,5 +100,10 @@ func NormalizeResourceConfig(config Config) (Config, error) {
 	if config.BatchQueueSize > maximum/config.BatchSize {
 		return Config{}, fmt.Errorf("hunter queued packet capacity overflows int")
 	}
+	shutdown, err := (huntershutdown.Limits{DrainTimeout: config.ShutdownDrainTimeout, Timeout: config.ShutdownTimeout}).Normalize()
+	if err != nil {
+		return Config{}, err
+	}
+	config.ShutdownDrainTimeout, config.ShutdownTimeout = shutdown.DrainTimeout, shutdown.Timeout
 	return config, nil
 }

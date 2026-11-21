@@ -79,6 +79,12 @@ func (h *Hunter) completeFiniteCapture(ctx context.Context) error {
 		if outputErr != nil {
 			return errors.Join(sourceErr, outputErr)
 		}
+		if state := h.shutdown.Load(); state != nil && state.coordinator.Stopped() {
+			if onlyCancellation(sourceErr) {
+				return nil
+			}
+			return sourceErr
+		}
 		if sourceErr != nil || pass == h.offlinePassCount() {
 			return h.publishFinalFiniteCapture(ctx, sourceErr)
 		}
@@ -107,6 +113,11 @@ func (h *Hunter) settleFiniteCapturePass(ctx context.Context, completion *hunter
 	if ctx.Err() != nil {
 		return sourceErr, ctx.Err()
 	}
+	retire := true
+	if state := h.shutdown.Load(); state != nil && state.coordinator.Stopped() {
+		ctx = h.shutdownDrainContext(ctx)
+		retire = false
+	}
 	// Completion joins readers and closes only their inputs. Protocol workers
 	// and the final partial batch still belong to the lifetime producer.
 	if h.config.ForwardMode == "events" {
@@ -118,7 +129,11 @@ func (h *Hunter) settleFiniteCapturePass(ctx context.Context, completion *hunter
 		if err != nil {
 			return sourceErr, fmt.Errorf("finish finite packet production: %w", err)
 		}
-		if err := h.waitReliablePacketRetirement(ctx, target); err != nil {
+		deliver := h.waitReliablePacketRetirement
+		if !retire {
+			deliver = h.waitReliablePacketDelivery
+		}
+		if err := deliver(ctx, target); err != nil {
 			return sourceErr, fmt.Errorf("finish finite packet delivery: %w", err)
 		}
 	}
@@ -130,7 +145,11 @@ func (h *Hunter) publishFinalFiniteCapture(ctx context.Context, sourceErr error)
 	// Use the existing configured transport operation budget once for the final
 	// management round trip, including admission and acknowledgement. Reconnects
 	// must not extend it. Source failure remains visible if publication also fails.
-	publication, cancel := context.WithTimeout(ctx, h.config.SendTimeout)
+	publication, cancel := context.WithCancel(ctx)
+	if state := h.shutdown.Load(); state == nil || !state.coordinator.Stopped() {
+		cancel()
+		publication, cancel = context.WithTimeout(ctx, h.config.SendTimeout)
+	}
 	defer cancel()
 	if err := h.connectionManager.PublishHeartbeat(publication); err != nil {
 		return errors.Join(sourceErr, fmt.Errorf("publish final finite capture status: %w", err))

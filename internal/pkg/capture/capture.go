@@ -163,6 +163,7 @@ type PacketBuffer struct {
 	bufferSize    int
 	resolved      ResolvedPacketBufferConfig
 	overflowGate  *overflowSummaryGate
+	inputStopped  atomic.Bool    // terminal admission fence; independent of joined input closure
 	closed        int32          // atomic flag: 0 = open, 1 = closed
 	sendersMu     sync.Mutex     // protects closed-check-and-add sequence to prevent race with Wait()
 	sendersWg     sync.WaitGroup // tracks active Send() operations to prevent race on channel close
@@ -358,6 +359,10 @@ func (pb *PacketBuffer) SetPauseFn(fn func() bool) {
 }
 
 func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
+	// Refused new calls never enter a potentially blocking pause hook.
+	if pb.sendUnavailable(context.Background()) != nil {
+		return false
+	}
 	// Fast path: check pause state first (skip packet if paused)
 	pb.pauseMu.RLock()
 	pauseFn := pb.pauseFn
@@ -367,14 +372,14 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 	}
 
 	// Fast path: check if already closed (no lock needed for read)
-	if atomic.LoadInt32(&pb.closed) == 1 {
+	if pb.inputStopped.Load() || atomic.LoadInt32(&pb.closed) == 1 {
 		return false
 	}
 
 	// Use mutex to ensure closed-check-and-add is atomic with respect to Close()
 	// This prevents the race between Add() and Wait() on sendersWg
 	pb.sendersMu.Lock()
-	if atomic.LoadInt32(&pb.closed) == 1 {
+	if pb.inputStopped.Load() || atomic.LoadInt32(&pb.closed) == 1 {
 		pb.sendersMu.Unlock()
 		return false
 	}
@@ -616,6 +621,7 @@ func (pb *PacketBuffer) GetSIPFlowClassifierStats() (SIPFlowClassifierStats, int
 }
 
 func (pb *PacketBuffer) Close() {
+	pb.FenceInputs()
 	// Use mutex to ensure no Send() can Add() after we set closed and before Wait()
 	pb.sendersMu.Lock()
 	alreadyClosed := !atomic.CompareAndSwapInt32(&pb.closed, 0, 1)
@@ -683,6 +689,7 @@ func (pb *PacketBuffer) IsClosed() bool {
 // Unlike Close(), this does NOT cancel the context, allowing the merger
 // to drain remaining packets before closing the output channel.
 func (pb *PacketBuffer) CloseInputs() {
+	pb.FenceInputs()
 	pb.sendersMu.Lock()
 	if !atomic.CompareAndSwapInt32(&pb.closed, 0, 1) {
 		pb.sendersMu.Unlock()

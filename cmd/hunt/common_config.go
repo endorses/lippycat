@@ -11,6 +11,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -40,6 +42,7 @@ type hunterCommonConfig struct {
 	PacketAckScope             string
 	DebugListen                string
 	SIPPriority                capture.SIPPriorityConfig
+	Shutdown                   huntershutdown.Limits
 }
 
 type hunterCommonStringField struct {
@@ -218,11 +221,16 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if priorityErr != nil {
 		return hunterCommonConfig{}, priorityErr
 	}
+	c.Shutdown, priorityErr = hunterconfig.ResolveShutdownLimits(v, flags)
+	if priorityErr != nil {
+		return hunterCommonConfig{}, priorityErr
+	}
 	return c, nil
 }
 
 func (c hunterCommonConfig) apply(config *hunter.Config) {
 	config.SIPPriority = c.SIPPriority.Clone()
+	config.ShutdownDrainTimeout, config.ShutdownTimeout = c.Shutdown.DrainTimeout, c.Shutdown.Timeout
 	config.HunterID = c.ID
 	config.Interfaces = append([]string(nil), c.Interfaces...)
 	config.OfflinePace = c.OfflinePace

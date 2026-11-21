@@ -182,7 +182,9 @@ func newReliableVoIPBoundaryFixture(t *testing.T, configure ...func(*reliableVoI
 	t.Cleanup(func() {
 		if !f.stopped {
 			f.cancel()
-			require.NoError(t, <-f.done)
+			result := <-f.done
+			f.stopped = true
+			require.NoError(t, result)
 		}
 		select {
 		case <-f.held.release:

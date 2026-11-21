@@ -15,6 +15,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/ahocorasick"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
+	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 )
@@ -57,7 +59,17 @@ func TestHunterStartupUsesConfiguredPatternAlgorithm(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				done := make(chan error, 1)
 				go func() { done <- h.Start(ctx) }()
-				t.Cleanup(func() { cancel(); require.NoError(t, <-done); require.NoError(t, h.Close()) })
+				t.Cleanup(func() {
+					cancel()
+					result := <-done
+					require.ErrorIs(t, result, huntershutdown.ErrIncompleteDelivery, "the registration barrier deliberately never accepts transport")
+					require.ErrorIs(t, result, forwarding.ErrDeliveryIncomplete)
+					var outcome *huntershutdown.Error
+					require.ErrorAs(t, result, &outcome)
+					require.True(t, outcome.OwnerJoined)
+					require.NoError(t, h.terminalError())
+					require.NoError(t, h.Close())
+				})
 				select {
 				case <-peer.registration:
 				case <-time.After(5 * time.Second):

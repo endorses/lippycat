@@ -66,7 +66,7 @@ func TestHunterConnectionTerminalFailureStopsRawEventAndSharedStartup(t *testing
 				select {
 				case err := <-done:
 					require.ErrorContains(t, err, "failover durations must be positive")
-					require.Same(t, h.terminalError(), err)
+					require.ErrorIs(t, err, h.terminalError())
 					require.NoError(t, ctx.Err(), "terminal manager failure must stop a live caller's run")
 					require.Equal(t, "terminal", h.connectionManager.Status().State)
 					require.Contains(t, h.connectionManager.Status().Reason, "failover durations")
@@ -120,7 +120,7 @@ func TestHunterConnectionTerminalFailureRetainsCaptureOwnerUntilCleanup(t *testi
 	release()
 	select {
 	case err := <-done:
-		require.Same(t, first, err)
+		require.ErrorIs(t, err, first)
 	case <-time.After(5 * time.Second):
 		t.Fatal("hunter did not join released capture owner")
 	}

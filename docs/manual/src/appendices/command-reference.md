@@ -768,6 +768,8 @@ lc hunt [flags]
 | `--processors`                    |       | strings  |                                 | Ordered processor candidate addresses                              |
 | `--processor-attempt-timeout`     |       | duration | `10s`                           | Deadline for each processor setup attempt                          |
 | `--processor-reconnect-attempts`  |       | int      | `1`                             | Active processor retries; `0` advances immediately                 |
+| `--shutdown-drain-timeout-ms`     |       | int      | `5000`                          | Accepted-output drain budget in milliseconds                       |
+| `--shutdown-timeout-ms`           |       | int      | `10000`                         | Total shutdown budget in milliseconds, including cleanup           |
 | `--forward-mode`                  |       | string   | `packets`                       | Upstream representation: `packets` or `events`                     |
 | `--event-fallback-to-packets`     |       | bool     | `false`                         | Permit fallback only in unbound `memory-only` event mode           |
 | `--event-delivery-profile`        |       | string   | `reliable`                      | `reliable` or `memory-only` event delivery                         |

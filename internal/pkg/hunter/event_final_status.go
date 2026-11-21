@@ -4,9 +4,11 @@ package hunter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
+	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 )
 
@@ -21,7 +23,7 @@ type finalStatusControl interface {
 }
 
 // Stop policy and payload owners before joining capture or settling the event
-// runtime. The existing configured send budget also bounds this control handoff;
+// runtime. The shared absolute total budget bounds this control handoff;
 // if it cannot finish, retire and join the transport before closing any stores.
 func (h *Hunter) quiesceControlSources(parent context.Context, cancel context.CancelFunc, wg *sync.WaitGroup) {
 	control := h.finalControl.Load()
@@ -31,7 +33,7 @@ func (h *Hunter) quiesceControlSources(parent context.Context, cancel context.Ca
 	// Cleanup may discover the first terminal sink fault. Pin the existing lane
 	// before settling owners, while ordinary shutdown still sends no extra report.
 	control.control.FreezeForFinalStatus()
-	handoff, done := context.WithTimeout(parent, h.config.SendTimeout)
+	handoff, done := h.eventShutdownContext(parent)
 	defer done()
 	if err := control.control.QuiesceSourceWorkers(handoff); err != nil {
 		logger.Warn("Source control handoff requires transport retirement", "error", err)
@@ -53,18 +55,23 @@ func (h *Hunter) closeEventsWithFinalStatus(parent context.Context, cancel conte
 		logger.Error("Failed to close native event capture pass", "error", err)
 	}
 	h.eventMu.Lock()
-	if h.eventRuntime != nil {
-		h.eventRuntime.Close()
+	runtime, dispatcher := h.eventRuntime, h.eventDispatcher
+	h.eventMu.Unlock()
+	if runtime != nil {
+		runtime.Close()
 	}
-	if h.eventDispatcher != nil {
-		if err := h.eventDispatcher.Close(context.Background()); err != nil {
+	if dispatcher != nil {
+		ctx, done := h.eventShutdownContext(parent)
+		// Retain sink/store ownership even if the public shutdown budget expires.
+		err := closeJoinedEventDispatcher(ctx, dispatcher)
+		done()
+		if err != nil {
 			h.failTerminal(fmt.Errorf("close hunter event dispatcher: %w", err))
 			logger.Error("Failed to close hunter event dispatcher", "error", err)
 		}
 	}
-	h.eventMu.Unlock()
 	if control := h.finalControl.Load(); control != nil && h.hasTerminalFault() && parent.Err() == nil {
-		publication, done := context.WithTimeout(parent, h.config.SendTimeout)
+		publication, done := h.eventShutdownContext(parent)
 		if err := control.control.PublishFinalHeartbeat(publication); err != nil {
 			// Diagnostics cannot replace the first producer/storage/authority cause.
 			logger.Warn("Final event loss status was not acknowledged", "error", err)
@@ -81,4 +88,26 @@ func (h *Hunter) closeEventsWithFinalStatus(parent context.Context, cancel conte
 			logger.Error("Failed to close hunter event spool", "error", err)
 		}
 	}
+}
+
+// Active runs use the coordinator's absolute total deadline. Legacy embeddings
+// without a coordinator retain their configured control-send timeout.
+func (h *Hunter) eventShutdownContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx := h.shutdownTotalContext(parent)
+	if h.shutdown.Load() != nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, h.config.SendTimeout)
+}
+
+// A canceled wait is not a failed production seal once actual workers join and
+// the skipped flush succeeds. A deadline, sink failure or failed flush remains
+// observable. The same caller context governs all operations.
+func closeJoinedEventDispatcher(ctx context.Context, dispatcher *events.Dispatcher) error {
+	stopErr := dispatcher.Stop(ctx)
+	dispatcher.Wait()
+	if onlyCancellation(stopErr) && errors.Is(stopErr, context.Canceled) && !errors.Is(stopErr, context.DeadlineExceeded) {
+		stopErr = dispatcher.FlushJoined(ctx)
+	}
+	return errors.Join(stopErr, dispatcher.Close(ctx))
 }

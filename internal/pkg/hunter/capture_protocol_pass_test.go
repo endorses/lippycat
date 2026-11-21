@@ -157,7 +157,7 @@ func TestCanceledCaptureProtocolRearmJoinsUnpublishedNativeOwner(t *testing.T) {
 	require.NoError(t, h.CloseCaptureProtocolPass())
 }
 
-func TestInitialCaptureProtocolLifetimeStillFollowsConfigureContext(t *testing.T) {
+func TestInitialCaptureProtocolLifetimeSurvivesConfigureStopRequest(t *testing.T) {
 	h := &Hunter{ctx: t.Context()}
 	initial, cancel := context.WithCancel(t.Context())
 	var native context.Context
@@ -166,6 +166,7 @@ func TestInitialCaptureProtocolLifetimeStillFollowsConfigureContext(t *testing.T
 		return CaptureProtocolPass{Processor: &protocolPassTestProcessor{}}, nil
 	}))
 	cancel()
-	require.ErrorIs(t, native.Err(), context.Canceled)
+	require.NoError(t, native.Err(), "accepted owner survives the request signal")
 	require.NoError(t, h.CloseCaptureProtocolPass())
+	require.ErrorIs(t, native.Err(), context.Canceled)
 }

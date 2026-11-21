@@ -33,6 +33,7 @@ import (
 )
 
 type hunterMediaRules struct {
+	beforeUpdate            func() error
 	store                   *mediarules.Store
 	runtime                 *core.Runtime
 	genericReceiver         *learnedwire.Receiver
@@ -87,7 +88,7 @@ func (h *Hunter) configureMediaRules() error {
 			}
 		}
 	}
-	runtime := &hunterMediaRules{settings: settings, hunterID: h.config.HunterID, domains: domainConfig}
+	runtime := &hunterMediaRules{beforeUpdate: h.guardShutdownPolicy, settings: settings, hunterID: h.config.HunterID, domains: domainConfig}
 	var observer mediarules.Observer
 	if h.config.MediaAdmission != nil {
 		runtime.projection, err = admissionadapter.NewForSource(context.Background(), h.config.MediaAdmission.Controller, h.config.HunterID, domainConfig.Domains(), func(err error) { logger.Error("Remote media admission is incomplete", "error", err) })
@@ -306,6 +307,11 @@ func (r *hunterMediaRules) openLegacy(lifetime, setup context.Context, conn grpc
 		return nil, err
 	}
 	for {
+		if r.beforeUpdate != nil {
+			if err := r.beforeUpdate(); err != nil {
+				return nil, err
+			}
+		}
 		if err := receiver.Apply(first); err != nil {
 			return nil, err
 		}
@@ -339,6 +345,11 @@ func (r *hunterMediaRules) openLegacy(lifetime, setup context.Context, conn grpc
 			r.mu.Unlock()
 			if !current {
 				return mediarules.ErrSession
+			}
+			if r.beforeUpdate != nil {
+				if err := r.beforeUpdate(); err != nil {
+					return err
+				}
 			}
 			if err := receiver.Apply(update); err != nil {
 				if invalidateErr := r.invalidate(); invalidateErr != nil {
@@ -493,6 +504,11 @@ func (r *hunterMediaRules) openGeneric(lifetime, setup context.Context, conn grp
 		return nil, err
 	}
 	for {
+		if r.beforeUpdate != nil {
+			if err := r.beforeUpdate(); err != nil {
+				return nil, err
+			}
+		}
 		if err := receiver.Apply(first); err != nil {
 			return nil, err
 		}
@@ -526,6 +542,11 @@ func (r *hunterMediaRules) openGeneric(lifetime, setup context.Context, conn grp
 			r.mu.Unlock()
 			if !current {
 				return mediarules.ErrSession
+			}
+			if r.beforeUpdate != nil {
+				if err := r.beforeUpdate(); err != nil {
+					return err
+				}
 			}
 			if err := receiver.Apply(update); err != nil {
 				return errors.Join(err, r.invalidate())

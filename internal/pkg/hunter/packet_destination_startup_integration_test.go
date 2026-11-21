@@ -108,6 +108,7 @@ func TestRawDestinationStartupRequiresFreshGrantBeforeNativeCapture(t *testing.T
 				if !joined {
 					select {
 					case err := <-done:
+						joined = true
 						require.NoError(t, err)
 					case <-time.After(5 * time.Second):
 						t.Error("blocked hunter did not join")
@@ -152,8 +153,25 @@ func TestRawDestinationStartupRequiresFreshGrantBeforeNativeCapture(t *testing.T
 				manager, ok := control.control.(*connection.Manager)
 				return ok && manager.Status().State == "connected"
 			}, 10*time.Second, 5*time.Millisecond, "actual mTLS registration and fresh raw authentication must complete")
+			// Connection readiness and native factory/provider invocation precede
+			// delivery. Wait for the real verified receipt: enabled sends the saved
+			// record, while blocked modes send its already-recorded expiry loss.
+			require.Eventually(t, func() bool {
+				state := h.packetSpool.Status()
+				return state.AckedSequence == 1 && state.PendingRecords == 0 && state.PendingLosses == 0
+			}, 10*time.Second, 5*time.Millisecond, "the retained tail must settle through actual signed receiver custody before successful shutdown")
 			if test.enabled {
-				require.Eventually(t, func() bool { return h.packetProductionPrepared.Load() && captures.Load() > 0 }, 5*time.Second, 5*time.Millisecond)
+				require.Eventually(t, func() bool {
+					return h.packetProductionPrepared.Load() && captures.Load() > 0 && h.captureManager.ActiveCaptureEpoch() != ""
+				}, 5*time.Second, 5*time.Millisecond)
+				// This provider is an actual empty file: join its successful EOF,
+				// rather than treating factory/provider invocation as source readiness.
+				completion := h.captureManager.Completion()
+				require.NotNil(t, completion)
+				readyCtx, readyCancel := context.WithTimeout(t.Context(), 5*time.Second)
+				t.Cleanup(readyCancel)
+				require.NoError(t, completion.Wait(readyCtx))
+				require.False(t, h.captureManager.CaptureActive())
 				require.EqualValues(t, 1, factories.Load())
 				require.EqualValues(t, 1, starts.Load())
 				require.True(t, matcherInstalled.Load())
@@ -168,12 +186,19 @@ func TestRawDestinationStartupRequiresFreshGrantBeforeNativeCapture(t *testing.T
 				require.False(t, h.packetProductionPrepared.Load())
 				require.Equal(t, destinationaccess.Blocked, h.packetSpool.Status().DestinationAccess.Mode)
 			}
-			require.Equal(t, identity, h.packetSpool.Identity())
+			settled := h.packetSpool.Status()
+			require.Equal(t, identity, settled.Identity)
+			require.EqualValues(t, 1, settled.LastSequence)
+			if test.enabled {
+				require.Zero(t, settled.DroppedRecords, "the saved record reached custody rather than expiring into a loss")
+			} else {
+				require.EqualValues(t, 1, settled.DroppedRecords)
+			}
 			cancel()
 			select {
 			case err := <-done:
-				require.NoError(t, err)
 				joined = true
+				require.NoError(t, err)
 			case <-time.After(5 * time.Second):
 				t.Fatal("hunter did not join after cancellation")
 			}
@@ -235,7 +260,7 @@ func TestRawDestinationStartupRejectsAuthenticatedNativeCatalogMismatch(t *testi
 	select {
 	case err := <-done:
 		require.ErrorContains(t, err, "deferred native capture capabilities differ from the registered catalog")
-		require.Same(t, h.terminalError(), err)
+		require.ErrorIs(t, err, h.terminalError(), "typed shutdown outcome retains the original catalog rejection")
 	case <-time.After(10 * time.Second):
 		cancel()
 		select {

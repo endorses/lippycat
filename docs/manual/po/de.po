@@ -44806,3 +44806,69 @@ msgstr ""
 "keine Quelle erneut öffnen. Bereits angenommene Originalpakete behalten ihre "
 "Erfassungsidentität, bis ihre Besitzer sie freigeben. Übermittlung und "
 "Bereinigung folgen weiterhin dem bestehenden Abbruchverhalten."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Finite completion publishes a final heartbeat through the active generation’s sole sender and waits for that request’s own acknowledgement before success and transport teardown. An earlier periodic acknowledgement cannot satisfy it. The existing send timeout (5 seconds by default) bounds the entire final-status queue/send/acknowledgement operation, not the preceding capture or custody drain. A stop request starts the configured shutdown budgets; remaining total time also bounds final publication. Failed final publication returns an error, joined with any source error, rather than clean success. The post-custody `raw_packets` snapshot exposes the acknowledged sequence and retained queue in processor status/topology and CLI JSON; an absent legacy snapshot is unavailable, not a measured zero."
+msgstr "Beim endlichen Abschluss veröffentlicht der einzige Sender der aktiven Generation einen abschließenden Heartbeat und wartet vor Erfolg und Transportabbau auf die Bestätigung genau dieser Anfrage. Eine frühere periodische Bestätigung genügt nicht. Das bestehende Sendezeitlimit (standardmäßig 5 Sekunden) begrenzt den gesamten Vorgang aus Einreihen, Senden und Bestätigen des Abschlussstatus, nicht das vorherige Leeren der Paketerfassung oder Verwahrung. Eine Stoppanforderung startet die konfigurierten Beendigungsbudgets; die verbleibende Gesamtzeit begrenzt auch die abschließende Veröffentlichung. Schlägt diese fehl, wird ein Fehler zusammen mit einem etwaigen Quellfehler statt eines sauberen Erfolgs zurückgegeben. Der nach der Verwahrung erstellte Snapshot `raw_packets` zeigt die bestätigte Sequenz und die vorgehaltene Warteschlange in Prozessorstatus/-topologie und CLI-JSON; ein fehlender Legacy-Snapshot ist nicht verfügbar, kein gemessener Nullwert."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Graceful Shutdown"
+msgstr "Geordnetes Beenden"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-drain-timeout-ms` defaults to `5000` milliseconds; `--shutdown-timeout-ms` defaults to `10000`. Their YAML keys are `hunter.shutdown_drain_timeout_ms` and `hunter.shutdown_timeout_ms`; their exact environment variables are `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS` and `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`. Explicit flags override environment, YAML, then defaults. Values must be positive decimal integer milliseconds within the platform integer and duration range, with drain no greater than total. Invalid selected values fail before startup."
+msgstr "`--shutdown-drain-timeout-ms` hat den Standardwert `5000` Millisekunden; `--shutdown-timeout-ms` den Standardwert `10000`. Die YAML-Schlüssel sind `hunter.shutdown_drain_timeout_ms` und `hunter.shutdown_timeout_ms`; die genauen Umgebungsvariablen heißen `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS` und `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`. Explizite Flags haben Vorrang vor Umgebung, YAML und Standardwerten. Werte müssen positive dezimale ganzzahlige Millisekunden innerhalb des Integer- und Zeitdauerbereichs der Plattform sein; das Leerungsbudget darf das Gesamtbudget nicht überschreiten. Ungültige ausgewählte Werte führen vor dem Start zum Fehler."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "The first stop request fences new capture, registration, reconnect, replacement and replay-pass setup. Already accepted work can drain through its existing authenticated lane under its original identity and unexpired authority. Shutdown does not renew leases or grant new selection. Revocation, expiry, authenticated rejection and genuine disconnection remain effective; reliable custody stays retained when publication is no longer authorized."
+msgstr "Die erste Stoppanforderung sperrt neue Paketerfassung, Registrierung, Wiederverbindung, Ersetzung und Einrichtung weiterer Wiedergabedurchläufe. Bereits angenommene Arbeit kann über ihre bestehende authentifizierte Verbindung mit ursprünglicher Identität und noch gültiger Berechtigung abgearbeitet werden. Die Beendigung verlängert keine Berechtigungen und gewährt keine neue Auswahl. Widerruf, Ablauf, authentifizierte Ablehnung und tatsächlicher Verbindungsverlust bleiben wirksam; zuverlässige Verwahrung bleibt erhalten, wenn die Veröffentlichung nicht mehr autorisiert ist."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Both budgets start at that first request; repeated signals do not extend them. Drain expiry cancels accepted work and stops waiting for remote delivery, preserving unacknowledged durable custody. The total budget includes cleanup and final status publication. A final heartbeat uses only the pinned ready registration; it cannot reconnect to obtain a new lane."
+msgstr "Beide Budgets beginnen mit dieser ersten Anforderung; wiederholte Signale verlängern sie nicht. Nach Ablauf des Leerungsbudgets wird angenommene Arbeit abgebrochen und nicht mehr auf entfernte Übermittlung gewartet; unbestätigte dauerhafte Verwahrung bleibt erhalten. Das Gesamtbudget umfasst Bereinigung und abschließende Statusveröffentlichung. Ein abschließender Heartbeat nutzt nur die festgehaltene bereite Registrierung; er kann keine neue Verbindung herstellen, um einen neuen Übermittlungsweg zu erhalten."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Shutdown distinguishes `incomplete_delivery`, `cleanup_failure` and `deadline_exceeded` from clean completion, while preserving original failure causes. A deadline result with `owner_joined=false` leaves resources exclusively owned by the still-running cleanup owner. That owner completes native, hook and store cleanup before `RunDone` confirms the actual join; the command never forces a store closed underneath a worker. Later cleanup failures are logged because the returned deadline result cannot be changed."
+msgstr "Die Beendigung unterscheidet `incomplete_delivery`, `cleanup_failure` und `deadline_exceeded` von einem sauberen Abschluss und bewahrt ursprüngliche Fehlerursachen. Ein Zeitlimit-Ergebnis mit `owner_joined=false` belässt Ressourcen ausschließlich beim noch laufenden Bereinigungsverantwortlichen. Dieser schließt die Bereinigung nativer Komponenten, Hooks und Speicher ab, bevor `RunDone` den tatsächlichen Abschluss bestätigt; der Befehl erzwingt niemals das Schließen eines noch von einem Worker genutzten Speichers. Spätere Bereinigungsfehler werden protokolliert, da das bereits zurückgegebene Zeitlimit-Ergebnis nicht mehr geändert werden kann."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "A terminal hunter capture, producer, storage or setup failure preserves its first cause before shutdown begins. Shutdown results retain that cause, including when the total deadline expires before cleanup joins. Later failures or healthy processor acknowledgements do not clear it. Any heartbeat still sent reports `ERROR` ahead of `STOPPING` or queue/drop warnings."
+msgstr "Ein terminaler Fehler bei Paketerfassung, Produzent, Speicher oder Einrichtung eines Hunters bewahrt seine erste Ursache vor Beginn der Beendigung. Beendigungsergebnisse erhalten diese Ursache auch dann, wenn das Gesamtzeitlimit vor Abschluss der Bereinigung abläuft. Spätere Fehler oder gesunde Prozessorbestätigungen löschen sie nicht. Jeder noch gesendete Heartbeat meldet `ERROR` mit Vorrang vor `STOPPING` oder Warteschlangen-/Verwurfwarnungen."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Joined native cleanup and final resource-close failures remain visible in the hunter command result alongside the original run error. Inspect every reported cause when cleanup fails; a retry failure does not replace or hide an earlier failure. Cleanup that finishes after a deadline result reports its failures in local logs."
+msgstr "Fehler bei abgeschlossener nativer Bereinigung und abschließender Ressourcenfreigabe bleiben im Ergebnis des Hunter-Befehls neben dem ursprünglichen Ausführungsfehler sichtbar. Prüfen Sie bei Bereinigungsfehlern jede gemeldete Ursache; ein fehlgeschlagener Wiederholungsversuch ersetzt oder verbirgt keinen früheren Fehler. Eine erst nach einem Zeitlimit-Ergebnis abgeschlossene Bereinigung meldet ihre Fehler in lokalen Protokollen."
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-drain-timeout-ms`"
+msgstr "`--shutdown-drain-timeout-ms`"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Accepted-output drain budget in milliseconds"
+msgstr "Leerungsbudget für angenommene Ausgabe in Millisekunden"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-timeout-ms`"
+msgstr "`--shutdown-timeout-ms`"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Total shutdown budget in milliseconds, including cleanup"
+msgstr "Gesamtes Beendigungsbudget in Millisekunden einschließlich Bereinigung"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Hunter Shutdown"
+msgstr "Hunter-Beendigung"
+
+# Hunter shutdown lifecycle and configuration.
+msgid "Explicit flags override the exact environment variable, YAML, then the default. Values require positive decimal integer milliseconds within the platform integer and duration range; drain must not exceed total. Zero, signs, whitespace, fractional values, units, nulls and wrong YAML types are rejected. A valid higher-priority value can override an invalid lower-priority value. Both deadlines start at the first stop request, including cleanup in the total budget; repeated requests cannot extend them. See [Graceful Shutdown](../part3-distributed/hunt.md#graceful-shutdown) for accepted work, retained custody and cleanup ownership."
+msgstr "Explizite Flags haben Vorrang vor der genauen Umgebungsvariablen, YAML und dem Standardwert. Werte erfordern positive dezimale ganzzahlige Millisekunden innerhalb des Integer- und Zeitdauerbereichs der Plattform; das Leerungsbudget darf das Gesamtbudget nicht überschreiten. Null, Vorzeichen, Leerraum, Bruchteile, Einheiten, Nullwerte und falsche YAML-Typen werden abgelehnt. Ein gültiger Wert höherer Priorität kann einen ungültigen Wert niedrigerer Priorität überschreiben. Beide Fristen beginnen mit der ersten Stoppanforderung; das Gesamtbudget umfasst die Bereinigung, und wiederholte Anforderungen verlängern sie nicht. [Geordnetes Beenden](../part3-distributed/hunt.md#graceful-shutdown) erläutert angenommene Arbeit, vorgehaltene Verwahrung und Bereinigungsverantwortung."
+
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-drain-timeout-ms` maps to YAML `hunter.shutdown_drain_timeout_ms` and environment `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS`; the default is `5000` milliseconds."
+msgstr "`--shutdown-drain-timeout-ms` entspricht YAML `hunter.shutdown_drain_timeout_ms` und der Umgebungsvariablen `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS`; der Standardwert beträgt `5000` Millisekunden."
+
+
+# Hunter shutdown lifecycle and configuration.
+msgid "`--shutdown-timeout-ms` maps to YAML `hunter.shutdown_timeout_ms` and environment `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`; the default is `10000` milliseconds."
+msgstr "`--shutdown-timeout-ms` entspricht YAML `hunter.shutdown_timeout_ms` und der Umgebungsvariablen `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`; der Standardwert beträgt `10000` Millisekunden."

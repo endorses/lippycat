@@ -307,7 +307,7 @@ func TestHunterRADIUSRejectedStartupReleasesCaptureOwner(t *testing.T) {
 	require.Nil(t, h.captureManager.GetPacketBuffer(), "capability rejection precedes capture startup")
 	_, stats := h.radiusProcessor.Stats()
 	require.True(t, stats.GlobalSuppressed, "rejected startup still releases its single-use capture owner")
-	require.ErrorIs(t, h.Start(t.Context()), ErrHunterAlreadyStarted)
+	require.ErrorIs(t, h.Start(t.Context()), ErrHunterClosed, "the run owner performs final resource closure before returning")
 }
 
 func TestHunterRADIUSReconnectRechecksCurrentTypedCriteria(t *testing.T) {

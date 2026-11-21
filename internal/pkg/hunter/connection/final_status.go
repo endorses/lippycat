@@ -53,10 +53,21 @@ func (m *Manager) sourceContext() context.Context {
 func (m *Manager) beginSourceSetup() bool {
 	m.sourceMu.Lock()
 	defer m.sourceMu.Unlock()
-	if m.sourceQuiescing || m.finalStatus.Load() != nil {
+	if m.sourceQuiescing || m.setupFenced() {
 		return false
 	}
 	m.sourceGeneration, m.sourceCancel = context.WithCancel(m.connCtx)
+	sourceCancel, connectionCancel := m.sourceCancel, m.connCancel
+	owner, err := m.admitConnectionSetup(func() {
+		sourceCancel()
+		if connectionCancel != nil {
+			connectionCancel()
+		}
+	})
+	if err != nil {
+		return false
+	}
+	m.sourceSetupOwner = owner
 	if m.sourceCtx != nil {
 		m.sourceUnlink = context.AfterFunc(m.sourceCtx, m.sourceCancel)
 		if m.sourceCtx.Err() != nil {
@@ -67,18 +78,22 @@ func (m *Manager) beginSourceSetup() bool {
 	m.sourceWg.Add(1)
 	return true
 }
-func (m *Manager) finishSourceSetup() {
+func (m *Manager) finishSourceSetup() bool {
 	m.sourceMu.Lock()
 	defer m.sourceMu.Unlock()
 	if m.sourceSetupActive {
+		committed := m.finishConnectionSetup(m.sourceSetupOwner)
+		m.sourceSetupOwner = nil
 		m.sourceSetupActive = false
 		m.sourceWg.Done()
+		return committed
 	}
+	return false
 }
 func (m *Manager) launchSourceWorker(run func()) bool {
 	m.sourceMu.Lock()
 	defer m.sourceMu.Unlock()
-	if m.sourceQuiescing || m.finalStatus.Load() != nil {
+	if m.sourceQuiescing || m.setupFenced() {
 		return false
 	}
 	m.sourceWg.Add(1)
@@ -123,9 +138,6 @@ func (m *Manager) QuiesceSourceWorkers(ctx context.Context) error {
 // Source cancellation is local completion, not heartbeat transport failure.
 // Genuine heartbeat failure uses markGenerationDisconnected directly.
 func (m *Manager) markSourceGenerationDisconnected(generation uint64) {
-	if m.finalStatus.Load() != nil {
-		return
-	}
 	if ctx := m.sourceContext(); ctx != nil && ctx.Err() != nil {
 		return
 	}

@@ -610,6 +610,14 @@ Hunter resource settings below resolve explicit CLI flags, their documented envi
 
 Packet-buffer and batch sizes, batch timeout, and SLOW interval must be positive. SIP capacity and batch queue accept `0` to select the regular capacity and 1000 batches respectively. Disk-buffer capacity uses binary MiB; `0` selects 1024 MiB. Nonpositive kernel-buffer values select 16777216 bytes; positive values must fit libpcap's signed 32-bit byte range. Aggregate buffer sizes and MiB-to-byte conversions are checked for overflow.
 
+#### Hunter Shutdown {#hunter-shutdown}
+
+`--shutdown-drain-timeout-ms` maps to YAML `hunter.shutdown_drain_timeout_ms` and environment `LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS`; the default is `5000` milliseconds.
+
+`--shutdown-timeout-ms` maps to YAML `hunter.shutdown_timeout_ms` and environment `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`; the default is `10000` milliseconds.
+
+Explicit flags override the exact environment variable, YAML, then the default. Values require positive decimal integer milliseconds within the platform integer and duration range; drain must not exceed total. Zero, signs, whitespace, fractional values, units, nulls and wrong YAML types are rejected. A valid higher-priority value can override an invalid lower-priority value. Both deadlines start at the first stop request, including cleanup in the total budget; repeated requests cannot extend them. See [Graceful Shutdown](../part3-distributed/hunt.md#graceful-shutdown) for accepted work, retained custody and cleanup ownership.
+
 #### Hunter TLS {#hunter-tls}
 
 | Key                      | Type    | Default | Description                                                             |

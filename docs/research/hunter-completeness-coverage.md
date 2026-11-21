@@ -4393,3 +4393,76 @@ Focused normal, hunter race and all+LI race checks pass, with three repetitions 
 The established `make test-ebpf` also passes actual kernel/live-capture checks and every tap/hunter command group (574.259s), including domain isolation, negotiation/capacity/reconnection recovery, partial SDP, reliable provisional answers, independent selectors and mandatory local selection. Only its explicitly disabled optional measurement is skipped. No new performance gate or deadline-coordinator qualification is implied. The [established isolated runner](../../test/scripts/test_voip_ebpf.sh) executes these cases in a disposable privileged container.
 
 No setting, durable/wire format, policy lease, capture generation, destination authority or configured resource limit changes. The full shutdown coordinator, accepted-work draining and configured deadline outcomes remain open. Broad checklist accounting stays at 339 checked and 97 unchecked; no performance target is introduced.
+
+
+<a id="hc-6-bounded-shutdown"></a>
+
+## Bounded running-hunter shutdown
+
+A running hunter now separates a stop request from accepted native/analysis/output
+work. The first observed stop fixes monotonic drain and total deadlines; repeated
+requests cannot extend them. Defaults are 5,000 and 10,000 milliseconds, with
+positive explicit values and drain no greater than total. Flags, canonical
+environment, YAML and typed configuration share validation and effective reporting;
+the version-1 resource projection now contains 31 entries.
+
+Source admission and capture queue inputs are fenced immediately. Connection
+setup, retry and replacement stop while the accepted payload/control generation
+keeps its existing identity. Native protocol successors cannot be constructed
+after stop. Authenticated changes that cannot be applied safely during drain
+fail closed; late grants cannot enable blocked destinations, and recovered event
+custody cannot rotate into a fresh session. Existing signed rejection and expiry
+checks remain active.
+
+Best-effort completion uses the sole sender's memory/disk settlement barrier after
+native production and final sealing have joined. It is local handoff settlement,
+not receiver custody. Reliable raw completion uses verified receipt frontiers;
+event completion waits for acknowledgements of its sealed producer target.
+Direct clock checks immediately before raw/event send admission prevent a delayed
+cancellation observer from extending delivery. Started sends and contextless
+storage operations retain their owners until actual completion.
+
+Drain expiry stops remote waiting and cancels transport without retiring pending
+durable records. The caller can receive a total-deadline result while cleanup is
+still blocked. `RunDone` signals the later actual completion; `Close` refuses
+active ownership, and stores remain exclusively locked. Final command cleanup,
+native cleanup and resource-release retries belong to the same actual run. Later
+closes share the final resource result without another blocking retry. Errors
+preserve original causes and distinguish incomplete delivery, cleanup failure and
+deadline expiry; success can finish early.
+
+Implementation and regression evidence:
+
+- [x] [Strict limits and configuration](../../internal/pkg/huntershutdown/config.go), [shared resolution](../../internal/pkg/hunterconfig/shutdown.go), [CLI precedence/preflight](../../cmd/hunt/shutdown_config_test.go) and [typed preflight](../../internal/pkg/hunter/shutdown_config_test.go).
+- [x] [Absolute coordinator](../../internal/pkg/huntershutdown/coordinator.go), [controlled-clock boundaries](../../internal/pkg/huntershutdown/coordinator_test.go), [run ownership](../../internal/pkg/hunter/shutdown.go), [actual blocked capture/store retention](../../internal/pkg/hunter/lifecycle_test.go) and [cleanup/deadline regressions](../../internal/pkg/hunter/shutdown_test.go).
+- [x] [Queue input fence](../../internal/pkg/capture/packet_buffer_admission.go), [retained queue/owner checks](../../internal/pkg/capture/packet_buffer_fence_test.go), [connection drain fence](../../internal/pkg/hunter/connection/drain.go) and [accepted route/control and setup races](../../internal/pkg/hunter/connection/drain_test.go).
+- [x] [Best-effort settlement](../../internal/pkg/hunter/forwarding/delivery.go), [memory/disk, PAUSE and blocked-send controls](../../internal/pkg/hunter/forwarding/delivery_test.go), [best-effort final admission](../../internal/pkg/hunter/forwarding/send_admission_test.go), [reliable final admission](../../internal/pkg/hunter/packetforwarding/send_admission_test.go) and [event final admission](../../internal/pkg/hunter/eventforwarding/shutdown_send_test.go).
+- [x] [Event native EOF and custody](../../internal/pkg/hunter/event_drain_test.go), [dispatcher actual joins](../../internal/pkg/events/dispatcher_join_test.go), [cancellation versus sink failures](../../internal/pkg/hunter/event_join_finalization_test.go), [late policy/session races](../../internal/pkg/hunter/shutdown_policy_test.go) and [signed/mTLS late destination grants](../../internal/pkg/hunter/shutdown_access_policy_test.go).
+- [x] [CLI cleanup ownership](../../cmd/hunt/runtime.go) and [actual deadline, deferred cleanup, original errors and once-only callbacks](../../cmd/hunt/runtime_test.go).
+
+This increment bounds running-hunter stop handling. Setup before `Start`, the full
+blocked-stage/protocol matrix and the broader lifecycle requirements remain open.
+Normal finite EOF retains its established receipt/retirement behavior. The work
+adds no wire format, processor telemetry field or performance acceptance target.
+
+The final `make test` passes all-tag packages, including hunter and processor,
+and the dedicated LI packages; unchanged integration results are reused. Supported non-CUDA role builds, test-package compilation, vet and
+LI implementation exclusion pass. Manual validation passes all 47 checks with
+all 6,713 current messages translated in German and Catalan; English, German and
+Catalan editions build and render the changed guidance. The existing
+gettext/mdBook version warning remains nonfatal.
+
+The established kernel/live-capture command suite passed (575.524s) for the
+capture and connection changes. The later dormant-spool and CLI cleanup
+adjustments have dedicated regressions and full-suite coverage. The optional
+measurement remains disabled; no performance gate is added. The CLI also avoids
+retrying native cleanup after `RunDone`, preserving the actual owner's cached
+result without another operation outside its budget.
+
+All affected all+LI race packages pass, including the complete final hunter
+rerun after its startup fixture was changed to wait for verified retained-tail
+custody and actual clean source EOF. Successful grants still require clean
+shutdown; deliberately retained output requires typed incomplete delivery and
+exact custody preservation. Focused ownership, admission, configuration and
+policy controls also pass with repeated ordinary and LI race checks. Runtime
+source remains unchanged through final qualification.

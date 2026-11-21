@@ -42,6 +42,8 @@ type DestinationAccessGate interface {
 }
 
 type Config struct {
+	// SendAllowed is an optional local shutdown admission fence. It grants no authority.
+	SendAllowed             func() bool
 	Destination             eventdest.Binding
 	SharedDestinationAccess DestinationAccessGate
 	SourceNodeID            string
@@ -427,6 +429,9 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 		kinds = append([]eventsv1.EventKind(nil), candidateKinds...)
 	}
 	open := &eventsv1.EventIngressOpen{SourceNodeId: c.config.SourceNodeID, ProducerSessionId: c.config.ProducerSessionID, EventApiMajor: c.config.EventAPIMajor, SemanticProfileRevision: c.config.SemanticProfileRevision, EventKinds: kinds, Profile: c.config.Profile, RelayNodeId: c.config.RelayNodeID}
+	if c.config.SendAllowed != nil && !c.config.SendAllowed() {
+		return context.Canceled
+	}
 	if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Open{Open: open}}); err != nil {
 		if errors.Is(err, io.EOF) {
 			if _, verified := stream.(authenticatedRejectionStream); verified {
@@ -572,7 +577,11 @@ serveLoop:
 						return offerErr
 					})
 					if err == nil && retained {
-						err = reporter(lossCtx, next)
+						if c.config.SendAllowed != nil && !c.config.SendAllowed() {
+							err = context.Canceled
+						} else {
+							err = reporter(lossCtx, next)
+						}
 					}
 					result <- err
 				}()
@@ -622,6 +631,9 @@ serveLoop:
 				cached = cached[1:]
 				if len(next.Events) > 0 {
 					c.pacer.Admit()
+				}
+				if c.config.SendAllowed != nil && !c.config.SendAllowed() {
+					return context.Canceled
 				}
 				if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Batch{Batch: next}}); err != nil {
 					preserveReceiveRejection = errors.Is(err, io.EOF)

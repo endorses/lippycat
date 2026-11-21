@@ -84,7 +84,11 @@ func (m *Manager) PrepareNextOfflinePass(ctx context.Context, previous *Completi
 	}
 	m.bufferMu.Lock()
 	m.packetBuffer = next
+	m.stopBuffer.Store(next)
 	m.bufferMu.Unlock()
+	if m.checkAdmission() != nil {
+		next.FenceInputs()
+	}
 	m.offlineNextPrepared = true
 	m.resultMu.Lock()
 	m.finalObservation, m.finalObservationKnown = time.Time{}, false

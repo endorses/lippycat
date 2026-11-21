@@ -58,7 +58,7 @@ func TestActualRunPublishesSettledTerminalLossBeforeControlRetires(t *testing.T)
 		t.Fatal("terminal source cancellation did not settle and publish")
 	}
 	require.ErrorIs(t, result, os.ErrNotExist)
-	require.Same(t, h.terminalError(), result, "final publication/cleanup must not replace first source cause")
+	require.ErrorIs(t, result, h.terminalError(), "typed shutdown outcome must retain the first source cause")
 	require.NoError(t, ctx.Err(), "terminal producer cancellation is separate from caller/control cancellation")
 	status, err := receiver.client.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: h.config.HunterID})
 	require.NoError(t, err)

@@ -59,7 +59,7 @@ func TestHunterCaptureRuntimeFaultCancelsBeforeCleanupAndReturnsOriginalCause(t 
 	release()
 	select {
 	case result := <-done:
-		require.Same(t, first, result)
+		require.ErrorIs(t, result, first)
 	case <-time.After(5 * time.Second):
 		t.Fatal("hunter did not join released capture owner")
 	}

@@ -103,7 +103,9 @@ func (h *Hunter) finishFiniteEventProduction(pass *finiteEventPass) {
 			if h.ctx.Err() != nil {
 				// Cancellation ends the run. Join accepted dispatcher/sink work
 				// before final store teardown, even though admission is canceled.
-				productionErr = errors.Join(productionErr, dispatcher.Close(context.Background()))
+				ctx, done := h.eventShutdownContext(h.ctx)
+				productionErr = errors.Join(productionErr, closeJoinedEventDispatcher(ctx, dispatcher))
+				done()
 			} else {
 				productionErr = errors.Join(productionErr, dispatcher.Flush(h.ctx))
 			}

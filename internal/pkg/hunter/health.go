@@ -30,6 +30,9 @@ func (h *Hunter) failTerminal(err error) {
 		}
 	}
 	h.healthMu.Unlock()
+	if state := h.shutdown.Load(); state != nil {
+		state.coordinator.Abort()
+	}
 	if h.captureManager != nil {
 		h.captureManager.StopAdmission()
 	}
@@ -52,6 +55,9 @@ func (h *Hunter) hasTerminalFault() bool { return h.terminalError() != nil }
 // joined storage failure still counts as a fault even if cancellation is also
 // present; only a tree containing exclusively cancellation causes is benign.
 func (h *Hunter) failPolicyBoundary(err error) {
+	if state := h.shutdown.Load(); state != nil && state.coordinator.Stopped() && onlyCancellation(err) {
+		return
+	}
 	// The permanent gate may become visible before the run cancellation. It
 	// is deliberate retirement, while a joined storage/owner error stays fatal.
 	if errors.Is(err, huntercapture.ErrCaptureAdmissionStopped) && onlyCancellation(err) {
@@ -70,6 +76,7 @@ func (h *Hunter) startError(err error) error {
 		h.captureManager.StopAdmission()
 	}
 	h.failPolicyBoundary(err)
+	h.beginShutdownCleanup()
 	return err
 }
 

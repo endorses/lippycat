@@ -16,16 +16,33 @@ var (
 // lane-selection lock that lets priority data overtake its regular predecessor.
 // Lazy initialization also supports internal test buffers without a merger.
 type packetAdmissionGate struct {
-	once    sync.Once
-	held    chan struct{}
-	stopped chan struct{}
+	once     sync.Once
+	stopOnce sync.Once
+	held     chan struct{}
+	stopped  chan struct{}
 }
 
 func (g *packetAdmissionGate) init() {
 	g.once.Do(func() { g.held = make(chan struct{}, 1); g.stopped = make(chan struct{}) })
 }
-func (g *packetAdmissionGate) stop()   { g.init(); close(g.stopped) }
+func (g *packetAdmissionGate) stop() {
+	g.init()
+	g.stopOnce.Do(func() { close(g.stopped) })
+}
 func (g *packetAdmissionGate) unlock() { <-g.held }
+
+// FenceInputs permanently refuses new packet input and wakes blocked admissions.
+// It does not wait for senders, hooks or the merger, cancel the buffer, close
+// channels, or remove accepted packets. An admission already in progress may
+// finish its selected send. CloseInputs still owns joining those admissions and
+// closing the lanes; Close still owns terminal cancellation and cleanup.
+func (pb *PacketBuffer) FenceInputs() {
+	if pb == nil {
+		return
+	}
+	pb.inputStopped.Store(true)
+	pb.tcpEnqueueGate.stop()
+}
 
 func (pb *PacketBuffer) sendUnavailable(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -34,7 +51,7 @@ func (pb *PacketBuffer) sendUnavailable(ctx context.Context) error {
 	if err := pb.ctx.Err(); err != nil {
 		return err
 	}
-	if atomic.LoadInt32(&pb.closed) != 0 {
+	if pb.inputStopped.Load() || atomic.LoadInt32(&pb.closed) != 0 {
 		return ErrPacketBufferClosed
 	}
 	return nil
@@ -76,7 +93,7 @@ func (pb *PacketBuffer) SendBlockingContext(ctx context.Context, pkt PacketInfo)
 		return ErrPacketBufferPaused
 	}
 	pb.sendersMu.Lock()
-	if atomic.LoadInt32(&pb.closed) != 0 {
+	if pb.inputStopped.Load() || atomic.LoadInt32(&pb.closed) != 0 {
 		pb.sendersMu.Unlock()
 		return ErrPacketBufferClosed
 	}

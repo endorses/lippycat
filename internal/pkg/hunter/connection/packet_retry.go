@@ -22,6 +22,12 @@ func (m *Manager) markPacketPassDisconnected(pass *packetPass, generation uint64
 	if generation != m.generation.Load() || !m.currentPacketPass(pass) {
 		return
 	}
+	if m.setupFenced() {
+		// Drain forbids replacement, but a real failure of the accepted lane
+		// must still retire that exact generation and its authority connection.
+		m.markSourceGenerationDisconnected(generation)
+		return
+	}
 	if pass == nil || m.config.PacketPassRetryAllowed == nil || !m.config.PacketPassRetryAllowed() {
 		m.markSourceGenerationDisconnected(generation)
 		return
@@ -30,7 +36,11 @@ func (m *Manager) markPacketPassDisconnected(pass *packetPass, generation uint64
 		m.cancelPacketPass(pass)
 		m.launchSourceWorker(func() {
 			if err := m.retryRetiringPacketPass(pass, generation); err != nil && m.sourceContext().Err() == nil {
-				m.publishTerminal(fmt.Errorf("recover retiring packet transport: %w", err))
+				if m.setupFenced() {
+					m.markSourceGenerationDisconnected(generation)
+				} else {
+					m.publishTerminal(fmt.Errorf("recover retiring packet transport: %w", err))
+				}
 			}
 		})
 	})
@@ -47,6 +57,9 @@ func (m *Manager) retryRetiringPacketPass(previous *packetPass, generation uint6
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
 	for !m.packetOperationMu.TryLock() {
+		if m.setupFenced() {
+			return ErrConnectionDraining
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -54,6 +67,11 @@ func (m *Manager) retryRetiringPacketPass(previous *packetPass, generation uint6
 		}
 	}
 	defer m.packetOperationMu.Unlock()
+	ctx, finishSetup, err := m.replacementOperation(ctx)
+	if err != nil {
+		return err
+	}
+	defer finishSetup()
 	if m.packetPassSnapshot() != previous {
 		return nil
 	}
@@ -88,6 +106,9 @@ func (m *Manager) retryRetiringPacketPass(previous *packetPass, generation uint6
 		return closeErr
 	}
 	for {
+		if m.setupFenced() {
+			return ErrConnectionDraining
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -133,6 +154,9 @@ func (m *Manager) lockPacketRetryPolicy(ctx context.Context) error {
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if m.setupFenced() {
+			return ErrConnectionDraining
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}

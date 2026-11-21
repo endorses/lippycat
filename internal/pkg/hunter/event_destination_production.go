@@ -23,9 +23,10 @@ type eventDestinationProducer struct {
 	policy   eventspool.SessionPolicy
 	fault    error
 	soft     bool
+	allowed  func() bool
 }
 
-func newEventDestinationProducer(spool *eventspool.Spool, producer *events.Producer) (events.IdentityAssigner, error) {
+func newEventDestinationProducer(spool *eventspool.Spool, producer *events.Producer, allowed ...func() bool) (events.IdentityAssigner, error) {
 	if spool == nil || producer == nil {
 		return nil, errors.New("event destination production requires a spool and producer")
 	}
@@ -33,13 +34,21 @@ func newEventDestinationProducer(spool *eventspool.Spool, producer *events.Produ
 	if !present || policy.SourceNodeID != producer.NodeID() || policy.ProducerSessionID != producer.SessionID() {
 		return nil, errors.New("event destination producer does not own the spool session")
 	}
-	return &eventDestinationProducer{spool: spool, producer: producer, policy: policy}, nil
+	p := &eventDestinationProducer{spool: spool, producer: producer, policy: policy}
+	if len(allowed) > 0 {
+		p.allowed = allowed[0]
+	}
+	return p, nil
 }
 
 func (p *eventDestinationProducer) Assign(event events.Event) events.Event {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.soft = false
+	if p.allowed != nil && !p.allowed() {
+		p.soft = true
+		return nil
+	}
 	if event == nil || reflect.ValueOf(event).Kind() == reflect.Ptr && reflect.ValueOf(event).IsNil() {
 		return nil
 	}
@@ -51,6 +60,10 @@ func (p *eventDestinationProducer) Assign(event events.Event) events.Event {
 	}
 	var assigned events.Event
 	err := p.spool.WithProductionAdmission(p.policy, func() {
+		if p.allowed != nil && !p.allowed() {
+			p.soft = true
+			return
+		}
 		if p.fault == nil {
 			assigned = p.producer.Assign(event)
 		}

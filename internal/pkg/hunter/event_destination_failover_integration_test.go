@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/stretchr/testify/require"
@@ -61,10 +62,43 @@ func startDestinationHunter(t *testing.T, config Config) (*Hunter, func()) {
 	done := make(chan error, 1)
 	go func() { done <- h.Start(ctx) }()
 	stop := sync.OnceFunc(func() {
+		before := h.eventSpool.CompletionSnapshot()
+		blockedPending := before.Status.DestinationAccessPresent && before.Status.DestinationAccess.Mode == destinationaccess.Blocked && (before.Status.PendingRecords != 0 || before.Status.PendingLosses != 0)
+		retained := h.eventSpool.Batches()
+		policy, policyPresent := h.eventSpool.SessionPolicy()
 		cancel()
 		select {
 		case err := <-done:
-			require.NoError(t, err)
+			if blockedPending {
+				// This fixture deliberately forbids ordinary retained delivery.
+				// Its drain deadline preserves custody instead of claiming success.
+				require.ErrorIs(t, err, huntershutdown.ErrIncompleteDelivery)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				var outcome *huntershutdown.Error
+				require.ErrorAs(t, err, &outcome)
+				require.True(t, outcome.OwnerJoined)
+				require.NoError(t, h.terminalError())
+				after := h.eventSpool.CompletionSnapshot()
+				require.Equal(t, before.SourceNodeID, after.SourceNodeID)
+				require.Equal(t, before.ProducerSessionID, after.ProducerSessionID)
+				require.Equal(t, before.LastEventSequence, after.LastEventSequence)
+				require.Equal(t, before.LastBatchSequence, after.LastBatchSequence)
+				require.Equal(t, before.RetiredBatchSequence, after.RetiredBatchSequence)
+				require.Equal(t, before.Status.DestinationAccess, after.Status.DestinationAccess)
+				require.Equal(t, before.Status.PendingRecords, after.Status.PendingRecords)
+				require.Equal(t, before.Status.PendingLosses, after.Status.PendingLosses)
+				require.Equal(t, before.Status.LogicalBytes, after.Status.LogicalBytes)
+				got := h.eventSpool.Batches()
+				require.Len(t, got, len(retained))
+				for i := range retained {
+					require.True(t, proto.Equal(retained[i], got[i]))
+				}
+				gotPolicy, gotPresent := h.eventSpool.SessionPolicy()
+				require.Equal(t, policyPresent, gotPresent)
+				require.Equal(t, policy, gotPolicy)
+			} else {
+				require.NoError(t, err)
+			}
 		case <-time.After(10 * time.Second):
 			t.Error("event destination hunter did not join")
 		}

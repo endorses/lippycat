@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/spf13/pflag"
@@ -48,6 +49,7 @@ type Resources struct {
 	CapturePayloadBytes, ForwardingPayloadBytes          uint64
 	DiskEnabled                                          bool
 	SIPPriority                                          SIPPriorityResolution
+	Shutdown                                             huntershutdown.Limits
 	IPv4Defrag                                           capture.IPv4DefragConfig
 	IPv6Defrag                                           capture.IPv6DefragConfig
 	sources                                              map[string]cmdutil.SettingSource
@@ -210,6 +212,13 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		r.sources[key] = source
 	}
 	r.IPv6Defrag, sources, err = capture.ResolveIPv6DefragConfigWithSource(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range sources {
+		r.sources[key] = source
+	}
+	r.Shutdown, sources, err = ResolveShutdownLimitsWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

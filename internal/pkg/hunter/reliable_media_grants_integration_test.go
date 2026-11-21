@@ -21,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capturegrant"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -225,10 +226,43 @@ func sendAndDrainGrantCapture(t *testing.T, f *reliableVoIPBoundaryFixture, pack
 	require.NoError(t, f.h.packetProducer.WithCaptureBoundary(func() error { return nil }))
 }
 func (g *reliableGrantFixture) stopHunter(t *testing.T) {
+	g.stopHunterWithRetainedCustody(t, false)
+}
+
+func (g *reliableGrantFixture) waitCapturePolicyInstalled(t *testing.T, revision uint64) {
 	t.Helper()
+	require.Eventually(t, func() bool { return g.h.filterManager.EffectiveCapturePolicyRevision() == revision }, 5*time.Second, time.Millisecond)
+	// The revision is published before source installation finishes. The real
+	// producer holds this boundary through ApplyCapturePolicy, including the
+	// capture restart, so join it before deliberately canceling a successful run.
+	require.NoError(t, g.h.packetProducer.WithCaptureBoundary(func() error { return nil }))
+	require.NoError(t, g.h.terminalError())
+}
+
+func (g *reliableGrantFixture) stopHunterWithRetainedCustody(t *testing.T, retained bool) {
+	t.Helper()
+	before := g.h.packetSpool.Status()
 	g.cancel()
-	require.NoError(t, <-g.done)
+	result := <-g.done
 	g.stopped = true
+	if retained {
+		require.Positive(t, before.PendingRecords, "this disconnected fixture intentionally retains unacknowledged work")
+		require.ErrorIs(t, result, huntershutdown.ErrIncompleteDelivery)
+		require.ErrorIs(t, result, context.DeadlineExceeded)
+		var outcome *huntershutdown.Error
+		require.ErrorAs(t, result, &outcome)
+		require.True(t, outcome.OwnerJoined)
+		require.NoError(t, g.h.terminalError())
+		after := g.h.packetSpool.Status()
+		require.Equal(t, before.Identity, after.Identity)
+		require.Equal(t, before.LastSequence, after.LastSequence)
+		require.Equal(t, before.AckedSequence, after.AckedSequence)
+		require.Equal(t, before.PendingRecords, after.PendingRecords)
+		require.Equal(t, before.PendingLosses, after.PendingLosses)
+		require.Equal(t, before.LogicalBytes, after.LogicalBytes)
+	} else {
+		require.NoError(t, result)
+	}
 	require.NoError(t, g.h.Close())
 }
 func assertGrantBatch(t *testing.T, g *reliableGrantFixture, batch *data.PacketBatch, expectedPolicy uint64) {
@@ -292,7 +326,7 @@ func TestGrantOnlyReliableHunterExactMediaPolicyReplacementAndWithdrawal(t *test
 	signed, err := g.verifier.SignSnapshot(g.signer, replacement)
 	require.NoError(t, err)
 	g.policy.publish(signed)
-	require.Eventually(t, func() bool { return g.h.filterManager.EffectiveCapturePolicyRevision() == 2 }, 5*time.Second, time.Millisecond)
+	g.waitCapturePolicyInstalled(t, 2)
 	_, selected := g.h.mediaRules.ResolveMedia(grantBoundaryMedia(t, 45000).Packet, "protected-interface")
 	require.False(t, selected, "old media rule cannot inherit a replacement grant")
 	sendAndDrainGrantCapture(t, g.reliableVoIPBoundaryFixture, grantBoundaryMedia(t, 45000))
@@ -321,7 +355,7 @@ func TestGrantOnlyReliableHunterExactMediaPolicyReplacementAndWithdrawal(t *test
 	signed, err = g.verifier.SignSnapshot(g.signer, replacement)
 	require.NoError(t, err)
 	g.policy.publish(signed)
-	require.Eventually(t, func() bool { return g.h.filterManager.EffectiveCapturePolicyRevision() == 3 }, 5*time.Second, time.Millisecond)
+	g.waitCapturePolicyInstalled(t, 3)
 	require.False(t, g.h.filterManager.CaptureAllowed(time.Now()))
 	g.stopHunter(t)
 	g.server.Stop()
@@ -389,7 +423,7 @@ func grantOnlyReliableHunterOfflineExpiryRestartReplaysOriginalProof(t *testing.
 	_, ok := g.h.mediaRules.ResolveMedia(grantBoundaryMedia(t, 45000).Packet, "protected-interface")
 	require.False(t, ok, "disconnected rule expiry cannot renew media capture")
 	config := g.h.config
-	g.stopHunter(t)
+	g.stopHunterWithRetainedCustody(t, true)
 	// A fresh signed withdrawal permits control/replay after restart, while it
 	// supplies no current matcher or media capture authority.
 	withdrawal := proto.Clone(g.snapshot.Snapshot).(*management.PolicySnapshot)
@@ -480,7 +514,7 @@ func TestSharedOwnerGrantProducerChecksOriginalCaptureAndSealAuthority(t *testin
 	signed, err := g.verifier.SignSnapshot(g.signer, replacement)
 	require.NoError(t, err)
 	g.policy.publish(signed)
-	require.Eventually(t, func() bool { return g.h.filterManager.EffectiveCapturePolicyRevision() == 2 }, time.Second, time.Millisecond)
+	g.waitCapturePolicyInstalled(t, 2)
 	require.ErrorContains(t, g.h.ForwardPacketWithCaptureSelectionProof(grantBoundaryMedia(t, 45000).Packet, nil, "protected-interface", layers.LinkTypeEthernet, nil, []string{"opaque-selection-reference"}, proof, nil), "capture authority")
 	next := g.rule
 	next.Revision = 2
@@ -527,7 +561,7 @@ func TestSharedOwnerGrantProducerChecksOriginalCaptureAndSealAuthority(t *testin
 	signed, err = g.verifier.SignSnapshot(g.signer, replacement)
 	require.NoError(t, err)
 	g.policy.publish(signed)
-	require.Eventually(t, func() bool { return g.h.filterManager.EffectiveCapturePolicyRevision() == 3 }, time.Second, time.Millisecond)
+	g.waitCapturePolicyInstalled(t, 3)
 	require.ErrorContains(t, g.h.ForwardPacketWithCaptureSelectionProof(grantBoundaryMedia(t, 45000).Packet, nil, "protected-interface", layers.LinkTypeEthernet, nil, []string{"opaque-selection-reference"}, proof, nil), "capture authority")
 	g.stopHunter(t)
 	g.server.Stop()

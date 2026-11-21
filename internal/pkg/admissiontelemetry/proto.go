@@ -27,6 +27,9 @@ func ToProto(s mediaadmission.Snapshot) *management.MediaAdmissionStatus {
 	if s.Shadow.CounterEpoch != "" {
 		p.ShadowCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Shadow.CounterEpoch, CountersSaturated: s.Shadow.CountersSaturated}
 	}
+	if s.Evidence.ClockCounterEpoch != "" {
+		p.ClockCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Evidence.ClockCounterEpoch, CountersSaturated: s.Evidence.ClockCountersSaturated}
+	}
 	p.ShadowSampleEvery = uint64(s.Evidence.SampleEvery)
 	p.EvidenceKernelLost = s.Evidence.KernelLost
 	p.SampledPreSelection = s.Shadow.Preselection
@@ -53,6 +56,9 @@ func ToProto(s mediaadmission.Snapshot) *management.MediaAdmissionStatus {
 		v.DegradedDurationNs = uint64(s.DegradedDuration)
 		u := s.Uncertainty
 		v.Uncertainty = &management.MediaAdmissionUncertainty{UnknownCalls: u.UnknownCalls, ConflictingHeaders: u.Reasons[mediaadmission.ReasonConflictingHeaders], FaultyPrack: u.Reasons[mediaadmission.ReasonFaultyPRACK], PartialSdp: u.Reasons[mediaadmission.ReasonPartialSDP], DelayedOffer: u.Reasons[mediaadmission.ReasonDelayedOffer], ForkAmbiguity: u.Reasons[mediaadmission.ReasonForkAmbiguity], EvidenceLoss: u.Reasons[mediaadmission.ReasonEvidenceLoss], IdenticalDuplicates: u.IdenticalDuplicates, ConflictingDuplicates: u.ConflictingDuplicates, MalformedRseq: u.MalformedRSeq, MalformedRack: u.MalformedRAck, ReplayGuards: u.ReplayGuards, ReplayGuardCapacity: u.ReplayGuardCapacity, ReplayGuardBytes: u.ReplayGuardBytes, ReplayGuardByteLimit: u.ReplayGuardByteLimit, ReplayWindowNs: u.ReplayWindowNanos, ReplayUnrecorded: u.ReplayUnrecorded, ReplayDegradedNs: u.ReplayDegradedNanos}
+		if u.CounterEpoch != "" {
+			v.Uncertainty.DiagnosticCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: u.CounterEpoch, CountersSaturated: u.CountersSaturated}
+		}
 		if s.Reason != "" {
 			v.Reason = "admission synchronization failed"
 		}

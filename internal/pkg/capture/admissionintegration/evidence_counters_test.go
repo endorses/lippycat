@@ -23,10 +23,10 @@ func evidenceCounterSession(t *testing.T, capacity int) *Session {
 	cfg := mediaadmission.DefaultConfig()
 	cfg.Enabled, cfg.Mode, cfg.ShadowEvidenceCapacity = true, mediaadmission.ModeShadow, capacity
 	s := &Session{Config: cfg, telemetry: &sessionTelemetry{
-		evidence:            mediaadmission.EvidenceStats{Capacity: capacity, SampleEvery: cfg.ShadowSampleEvery},
-		diagnostics:         mediaadmission.NewDiagnostics(cfg.OwnerCapacity, cfg.MissingMediaInterval),
-		correlator:          mediaadmission.NewSampledShadowCorrelator(capacity, cfg.OwnerCapacity, uint64(cfg.PendingTTL), cfg.ShadowSampleEvery),
-		clockErrorsBaseline: monotonicReadErrors(),
+		evidence:    mediaadmission.EvidenceStats{Capacity: capacity, SampleEvery: cfg.ShadowSampleEvery},
+		diagnostics: mediaadmission.NewDiagnostics(cfg.OwnerCapacity, cfg.MissingMediaInterval),
+		correlator:  mediaadmission.NewSampledShadowCorrelator(capacity, cfg.OwnerCapacity, uint64(cfg.PendingTTL), cfg.ShadowSampleEvery),
+		clock:       newSessionClock(),
 	}}
 	s.telemetry.initializeEvidenceReaderCounters()
 	return s
@@ -35,7 +35,7 @@ func evidenceCounterSession(t *testing.T, capacity int) *Session {
 func evidenceDecision(t *testing.T, generation uint64) []byte {
 	t.Helper()
 	raw := make([]byte, 344)
-	now := monotonicNow()
+	now := newSessionClock().now()
 	require.NotZero(t, now)
 	binary.NativeEndian.PutUint64(raw, now)
 	binary.NativeEndian.PutUint64(raw[8:], generation)
@@ -178,7 +178,7 @@ func TestEvidenceCountersConcurrentPassiveSnapshotAndInvalidation(t *testing.T) 
 	s.telemetry.mu.Lock()
 	s.telemetry.evidence.ReadErrors = math.MaxUint64
 	s.telemetry.mu.Unlock()
-	beforeClock := monotonicReadErrors()
+	_, beforeClock, _ := s.telemetry.clock.snapshot()
 	epoch := s.Status().Evidence.CounterEpoch
 	var wg sync.WaitGroup
 	for range 4 {
@@ -196,8 +196,9 @@ func TestEvidenceCountersConcurrentPassiveSnapshotAndInvalidation(t *testing.T) 
 		}()
 	}
 	wg.Wait()
-	require.Equal(t, beforeClock, monotonicReadErrors(), "diagnostic overflow cannot mutate clock failure accounting")
-	s.telemetry.correlator.Advance(monotonicNow() + 2*uint64(s.Config.PendingTTL) + 1)
+	_, afterClock, _ := s.telemetry.clock.snapshot()
+	require.Equal(t, beforeClock, afterClock, "diagnostic overflow cannot mutate clock failure accounting")
+	s.telemetry.correlator.Advance(newSessionClock().now() + 2*uint64(s.Config.PendingTTL) + 1)
 	require.NotZero(t, s.telemetry.correlator.Snapshot().Incomplete, "real read errors must still invalidate pending correlation")
 	copy := s.Status().Evidence
 	copy.CounterEpoch = "changed"
@@ -217,8 +218,8 @@ func TestEvidenceCountersLossPreservesCorrelationInvalidation(t *testing.T) {
 			c.Expectation(owner, 0, true, true, 1, eventTime-10, 3)
 			s.telemetry.handleEvidenceRecord(raw, 2)
 			frame := raw[84:88]
-			c.Observed(0, frame, monotonicNow())
-			c.Attributed(owner, 0, frame, monotonicNow())
+			c.Observed(0, frame, newSessionClock().now())
+			c.Attributed(owner, 0, frame, newSessionClock().now())
 			switch reason {
 			case "closed":
 				s.telemetry.handleEvidenceReadError(ringbuf.ErrClosed)
@@ -227,7 +228,7 @@ func TestEvidenceCountersLossPreservesCorrelationInvalidation(t *testing.T) {
 			case "read failure":
 				s.telemetry.handleEvidenceReadError(errors.New("ring failure"))
 			}
-			c.Advance(monotonicNow() + 2*uint64(s.Config.PendingTTL) + 1)
+			c.Advance(newSessionClock().now() + 2*uint64(s.Config.PendingTTL) + 1)
 			result := c.Snapshot()
 			if reason == "closed" {
 				require.EqualValues(t, 1, result.Admitted)

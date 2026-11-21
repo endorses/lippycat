@@ -28,6 +28,9 @@ type ScopeTelemetry struct {
 	CounterReadFailed bool
 }
 type EvidenceStats struct {
+	// Clock diagnostics qualify only ClockReadErrors, independently of the reader.
+	ClockCounterEpoch      string
+	ClockCountersSaturated bool
 	// Reader diagnostics qualify only Received, Overwritten, Malformed and ReadErrors.
 	CounterEpoch                                 string
 	CountersSaturated                            bool

@@ -8,18 +8,18 @@ import (
 )
 
 type sessionTelemetry struct {
-	mu                  sync.Mutex
-	counters            func(mediaadmission.DomainID) ([16]uint64, error)
-	stop                func() error
-	done                chan struct{}
-	samples             []mediaadmission.ShadowSample
-	next                int
-	evidence            mediaadmission.EvidenceStats
-	diagnostics         *mediaadmission.Diagnostics
-	correlator          *mediaadmission.ShadowCorrelator
-	kernelLost          uint64
-	clockErrorsBaseline uint64
-	last                map[mediaadmission.DomainID]mediaadmission.State
+	mu          sync.Mutex
+	counters    func(mediaadmission.DomainID) ([16]uint64, error)
+	stop        func() error
+	done        chan struct{}
+	samples     []mediaadmission.ShadowSample
+	next        int
+	evidence    mediaadmission.EvidenceStats
+	diagnostics *mediaadmission.Diagnostics
+	correlator  *mediaadmission.ShadowCorrelator
+	kernelLost  uint64
+	clock       *sessionClock
+	last        map[mediaadmission.DomainID]mediaadmission.State
 }
 
 func (s *Session) Status() mediaadmission.Snapshot {
@@ -51,7 +51,7 @@ func (s *Session) Status() mediaadmission.Snapshot {
 		result.Evidence = s.telemetry.evidence
 		s.telemetry.mu.Unlock()
 		result.Media = s.telemetry.diagnostics.Snapshot(time.Now())
-		result.Evidence.ClockReadErrors = monotonicReadErrors() - s.telemetry.clockErrorsBaseline
+		result.Evidence.ClockCounterEpoch, result.Evidence.ClockReadErrors, result.Evidence.ClockCountersSaturated = s.telemetry.clock.snapshot()
 		if result.Evidence.ClockReadErrors != 0 {
 			result.Evidence.Incomplete = true
 		}
@@ -91,7 +91,7 @@ func (s *Session) RecordSelection(owner mediaadmission.OwnerID, domain mediaadmi
 	if s.telemetry != nil {
 		s.telemetry.diagnostics.Selection(owner, domain, answered, active, at)
 		if s.telemetry.correlator != nil {
-			s.telemetry.correlator.Selection(owner, domain, monotonicTime(at))
+			s.telemetry.correlator.Selection(owner, domain, s.telemetry.clock.at(at))
 		}
 	}
 }
@@ -100,8 +100,8 @@ func (s *Session) RecordSelectionLifetime(owner mediaadmission.OwnerID, domain m
 	if s.telemetry != nil && s.telemetry.correlator != nil {
 		// The lifetime hook can precede the compatibility selection hook.
 		// Selection retains its first monotonic conversion without renewal.
-		s.telemetry.correlator.Selection(owner, domain, monotonicTime(selectedAt))
-		s.telemetry.correlator.RecordLifetimeStart(owner, domain, monotonicTime(createdAt))
+		s.telemetry.correlator.Selection(owner, domain, s.telemetry.clock.at(selectedAt))
+		s.telemetry.correlator.RecordLifetimeStart(owner, domain, s.telemetry.clock.at(createdAt))
 	}
 }
 
@@ -120,7 +120,7 @@ func (s *Session) RecordMediaExpectation(owner mediaadmission.OwnerID, domain me
 	if known && active && s.Controller != nil {
 		for _, scope := range s.Controller.Status() {
 			if scope.Domain == domain && scope.State == mediaadmission.StateShadow && !scope.ControlUncertain && scope.PendingUpdates == 0 && scope.InstalledGeneration == scope.DesiredGeneration {
-				published, generation = monotonicNow(), scope.LastConfirmed.Generation
+				published, generation = s.telemetry.clock.now(), scope.LastConfirmed.Generation
 			}
 		}
 	}
@@ -137,7 +137,7 @@ func (s *Session) ShadowFrameEligible(domain mediaadmission.DomainID, frame []by
 // decoding. Full bounded bytes remain transient; status exposes counts only.
 func (s *Session) RecordObservedPacket(domain mediaadmission.DomainID, frame []byte) {
 	if s.ShadowFrameEligible(domain, frame) {
-		s.telemetry.correlator.Observed(domain, frame, monotonicNow())
+		s.telemetry.correlator.Observed(domain, frame, s.telemetry.clock.now())
 	}
 }
 
@@ -153,7 +153,7 @@ func (s *Session) RecordMediaAttributionUnavailable() {
 // attribution to this selected owner lifetime before calling it.
 func (s *Session) RecordAttributedPacket(owner mediaadmission.OwnerID, domain mediaadmission.DomainID, frame []byte) {
 	if s.ShadowFrameEligible(domain, frame) {
-		s.telemetry.correlator.Attributed(owner, domain, frame, monotonicNow())
+		s.telemetry.correlator.Attributed(owner, domain, frame, s.telemetry.clock.now())
 	}
 }
 
@@ -165,7 +165,7 @@ func (s *Session) RecordAttributionUnavailable() {
 	}
 	s.telemetry.diagnostics.AttributionUnavailable()
 	if s.telemetry.correlator != nil {
-		s.telemetry.correlator.EvidenceLost(monotonicNow())
+		s.telemetry.correlator.EvidenceLost(s.telemetry.clock.now())
 	}
 }
 func (s *Session) RecordAttributedMedia(owner mediaadmission.OwnerID) {
@@ -177,7 +177,7 @@ func (s *Session) RecordFinalized(owner mediaadmission.OwnerID) {
 	if s.telemetry != nil {
 		s.telemetry.diagnostics.Finalized(owner)
 		if s.telemetry.correlator != nil {
-			s.telemetry.correlator.Finalized(owner, monotonicNow())
+			s.telemetry.correlator.Finalized(owner, s.telemetry.clock.now())
 		}
 	}
 }
@@ -192,17 +192,17 @@ func (s *Session) maintainTelemetry() {
 			for _, domain := range s.Config.Domains() {
 				counts, err := s.telemetry.counters(domain)
 				if err != nil {
-					s.telemetry.correlator.EvidenceLost(monotonicNow())
+					s.telemetry.correlator.EvidenceLost(s.telemetry.clock.now())
 					continue
 				}
 				lost += counts[11]
 			}
 			if lost != s.telemetry.kernelLost {
-				s.telemetry.correlator.EvidenceLost(monotonicNow())
+				s.telemetry.correlator.EvidenceLost(s.telemetry.clock.now())
 				s.telemetry.kernelLost = lost
 			}
 		}
-		s.telemetry.correlator.Advance(monotonicNow())
+		s.telemetry.correlator.Advance(s.telemetry.clock.now())
 	}
 	for _, alert := range s.telemetry.diagnostics.MissingAlerts(time.Now()) {
 		logger.Warn("Selected media has not been observed", "owner_reference", alert.Reference, "domain", alert.Domain, "state", "known-active-media-missing")

@@ -14,16 +14,21 @@ import (
 func (s *Session) initTelemetry(ctx context.Context, backend *ebpfadmission.Backend) error {
 	telemetry := &sessionTelemetry{counters: backend.Counters, diagnostics: mediaadmission.NewDiagnostics(s.Config.OwnerCapacity, s.Config.MissingMediaInterval), last: make(map[mediaadmission.DomainID]mediaadmission.State)}
 	telemetry.evidence.Capacity = s.Config.ShadowEvidenceCapacity
-	telemetry.clockErrorsBaseline = monotonicReadErrors()
 	telemetry.evidence.SampleEvery = s.Config.ShadowSampleEvery
 	s.telemetry = telemetry
 	if s.Config.Mode != mediaadmission.ModeShadow {
+		if s.Config.Enabled {
+			telemetry.clock = newSessionClock()
+		}
 		return nil
 	}
 	telemetry.correlator = mediaadmission.NewSampledShadowCorrelator(s.Config.ShadowEvidenceCapacity, s.Config.OwnerCapacity, uint64(s.Config.PendingTTL), s.Config.ShadowSampleEvery)
 	reader, err := backend.DecisionReader()
 	if err != nil {
 		return err
+	}
+	if s.Config.Enabled {
+		telemetry.clock = newSessionClock()
 	}
 	telemetry.initializeEvidenceReaderCounters()
 	telemetry.done = make(chan struct{})

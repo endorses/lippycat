@@ -1,19 +1,28 @@
 package admission
 
 import (
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
-	"time"
 )
+
+// Caller holds b.mu. These diagnostics never participate in replay authority.
+func (b *Bridge) addSignalingCounterLocked(value *uint64, count uint64) {
+	next, overflow := counterutil.Sum(*value, count)
+	b.signalingCountersSaturated = b.signalingCountersSaturated || overflow
+	*value = next
+}
 
 // Occurrences count duplicate-bearing singleton header groups per message, not
 // raw repeated lines. Valid identical groups are diagnostics, not unknown calls.
 func (b *Bridge) countDuplicateGroupsLocked(result pipeline.SIPResult) {
 	if result.ReliableHeaderEvidence.RSeqMalformed {
-		b.malformedRSeq++
+		b.addSignalingCounterLocked(&b.malformedRSeq, 1)
 	}
 	if result.ReliableHeaderEvidence.RAckMalformed {
-		b.malformedRAck++
+		b.addSignalingCounterLocked(&b.malformedRAck, 1)
 	}
 	duplicates := result.DuplicateReliableHeaders
 	conflicts := result.ReliableHeaderEvidence.Conflicts
@@ -22,22 +31,22 @@ func (b *Bridge) countDuplicateGroupsLocked(result pipeline.SIPResult) {
 			continue
 		}
 		if group[1] {
-			b.conflictingDuplicateGroups++
+			b.addSignalingCounterLocked(&b.conflictingDuplicateGroups, 1)
 		} else {
-			b.identicalDuplicateGroups++
+			b.addSignalingCounterLocked(&b.identicalDuplicateGroups, 1)
 		}
 	}
 }
 
 func (b *Bridge) publishUncertaintyLocked() {
-	stats := mediaadmission.UncertaintyStats{IdenticalDuplicates: b.identicalDuplicateGroups, ConflictingDuplicates: b.conflictingDuplicateGroups}
+	stats := mediaadmission.UncertaintyStats{CounterEpoch: b.signalingCounterEpoch, CountersSaturated: b.signalingCountersSaturated, IdenticalDuplicates: b.identicalDuplicateGroups, ConflictingDuplicates: b.conflictingDuplicateGroups}
 	stats.MalformedRSeq, stats.MalformedRAck = b.malformedRSeq, b.malformedRAck
 	stats.ReplayGuards = uint64(len(b.proofHistory.initiators))
 	stats.ReplayGuardCapacity = uint64(b.cfg.Limits.ReplayGuardCapacity)
 	stats.ReplayGuardBytes = stats.ReplayGuards * lifetimeProofEntryBytes
 	stats.ReplayGuardByteLimit = uint64(b.cfg.Limits.ReplayGuardBytes)
 	stats.ReplayWindowNanos = uint64(b.cfg.Limits.ReplayWindow)
-	stats.ReplayUnrecorded = b.proofHistory.unrecorded
+	stats.ReplayUnrecorded = b.replayUnrecorded
 	if remaining := time.Until(b.proofHistory.blockedUntil); remaining > 0 {
 		stats.ReplayDegradedNanos = uint64(remaining)
 	}

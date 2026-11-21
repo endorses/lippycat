@@ -72,7 +72,7 @@ func TestReplayUnrecordedRetirementExtendsFiniteDomainProtection(t *testing.T) {
 	firstDeadline := b.proofHistory.blockedUntil
 	require.ErrorIs(t, b.rememberLifetimeLocked("synthetic-overflow-again", old), mediaadmission.ErrCapacity)
 	require.False(t, b.proofHistory.blockedUntil.Before(firstDeadline))
-	require.Equal(t, uint64(2), b.proofHistory.unrecorded)
+	require.Equal(t, uint64(2), b.replayUnrecorded)
 	current := &selectedCall{lifetime: callregistry.Lifetime{Session: 1, Generation: 2}, known: true}
 	b.selected["synthetic-unrelated"] = current
 	key := mediaadmission.DialogKey{CallID: "synthetic-unrelated", FromTag: "from", CSeq: 5, CSeqMethod: "INVITE", CSeqValid: true}

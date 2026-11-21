@@ -47,12 +47,12 @@ func (n *NodesView) renderMediaAdmission() string {
 	if status == nil {
 		return ""
 	}
-	if !status.Enabled && status.MetadataCounters == nil && status.EvidenceCounters == nil && status.MediaDiagnosticCounters == nil && status.ShadowCounters == nil {
-		controllerReported := false
+	if !status.Enabled && status.MetadataCounters == nil && status.EvidenceCounters == nil && status.MediaDiagnosticCounters == nil && status.ShadowCounters == nil && status.ClockCounters == nil {
+		scopeReported := false
 		for _, scope := range status.Scopes {
-			controllerReported = controllerReported || scope.GetControllerCounters() != nil
+			scopeReported = scopeReported || scope.GetControllerCounters() != nil || scope.GetUncertainty().GetDiagnosticCounters() != nil
 		}
-		if !controllerReported {
+		if !scopeReported {
 			return ""
 		}
 	}
@@ -65,14 +65,10 @@ func (n *NodesView) renderMediaAdmission() string {
 		lines := []string{
 			fmt.Sprintf("RTP admission domain %d: %s; unknown calls %d; degraded %s", scope.Domain, scope.State, u.GetUnknownCalls(), time.Duration(scope.DegradedDurationNs).Round(time.Millisecond)),
 			fmt.Sprintf("Reasons (overlap): headers %d, PRACK %d, partial SDP %d, delayed offer %d, forks %d, evidence loss %d", u.GetConflictingHeaders(), u.GetFaultyPrack(), u.GetPartialSdp(), u.GetDelayedOffer(), u.GetForkAmbiguity(), u.GetEvidenceLoss()),
-			fmt.Sprintf("Duplicate header groups: identical %d, conflicting %d", u.GetIdenticalDuplicates(), u.GetConflictingDuplicates()),
-			fmt.Sprintf("Malformed header groups: RSeq %d, RAck %d", u.GetMalformedRseq(), u.GetMalformedRack()),
 		}
-		lines = append(lines, admissionControllerLines(scope)...)
 		if u.GetReplayWindowNs() > 0 {
 			lines = append(lines,
 				fmt.Sprintf("Replay guards (domain/shared cap): %d/%d; bytes %d/%d; window %s", u.GetReplayGuards(), u.GetReplayGuardCapacity(), u.GetReplayGuardBytes(), u.GetReplayGuardByteLimit(), time.Duration(u.GetReplayWindowNs()).Round(time.Millisecond)),
-				fmt.Sprintf("Replay retirements unrecorded: %d; domain proof degraded for %s", u.GetReplayUnrecorded(), time.Duration(u.GetReplayDegradedNs()).Round(time.Millisecond)),
 			)
 		}
 		for _, line := range lines {
@@ -82,14 +78,57 @@ func (n *NodesView) renderMediaAdmission() string {
 	}
 	// Keep operational admission state ahead of cumulative diagnostics so a
 	// bounded viewport does not hide it when another counter group is added.
+	for _, scope := range status.Scopes {
+		if scope == nil {
+			continue
+		}
+		lines := []string{fmt.Sprintf("Admission diagnostics domain %d", scope.Domain)}
+		lines = append(lines, signalingUncertaintyLines(scope.GetUncertainty())...)
+		lines = append(lines, admissionControllerLines(scope)...)
+		for _, line := range lines {
+			text.WriteString(nodesview.TruncateString(line, n.width))
+			text.WriteByte('\n')
+		}
+	}
 	lines := append(metadataStoreLines(status), evidenceReaderLines(status)...)
 	lines = append(lines, mediaDiagnosticLines(status)...)
 	lines = append(lines, sampledShadowLines(status)...)
+	lines = append(lines, admissionClockLines(status)...)
 	for _, line := range lines {
 		text.WriteString(nodesview.TruncateString(line, n.width))
 		text.WriteByte('\n')
 	}
 	return text.String()
+}
+
+func signalingUncertaintyLines(value *management.MediaAdmissionUncertainty) []string {
+	m := value.GetDiagnosticCounters()
+	degraded := time.Duration(value.GetReplayDegradedNs()).Round(time.Millisecond)
+	if !processorcount.ValidMetadata(m) {
+		lines := []string{"Signaling uncertainty counters: unavailable"}
+		if value.GetReplayWindowNs() > 0 || value.GetReplayDegradedNs() > 0 {
+			lines = append(lines, fmt.Sprintf("Replay retirements unrecorded: unavailable; domain proof degraded for %s", degraded))
+		}
+		return lines
+	}
+	count := func(value uint64) string { return diagnosticWorkCount(value, m.CountersSaturated) }
+	return []string{
+		"Signaling uncertainty counter epoch: " + sanitizeEventText(m.CounterEpoch),
+		fmt.Sprintf("Duplicate header groups: identical %s, conflicting %s", count(value.GetIdenticalDuplicates()), count(value.GetConflictingDuplicates())),
+		fmt.Sprintf("Malformed header groups: RSeq %s, RAck %s", count(value.GetMalformedRseq()), count(value.GetMalformedRack())),
+		fmt.Sprintf("Replay retirements unrecorded: %s; domain proof degraded for %s", count(value.GetReplayUnrecorded()), degraded),
+	}
+}
+
+func admissionClockLines(status *management.MediaAdmissionStatus) []string {
+	m := status.ClockCounters
+	if !processorcount.ValidMetadata(m) {
+		return []string{"Monotonic clock counters: unavailable"}
+	}
+	return []string{
+		"Monotonic clock counter epoch: " + sanitizeEventText(m.CounterEpoch),
+		"Monotonic clock read errors: " + diagnosticWorkCount(status.EvidenceClockReadErrors, m.CountersSaturated),
+	}
 }
 
 func mediaDiagnosticLines(status *management.MediaAdmissionStatus) []string {

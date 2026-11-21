@@ -1832,6 +1832,9 @@ message MediaAdmissionStatus {
  // Shadow-correlator lifetime only, qualifying fields 27-35. Sampled
  // observations never become exact packet loss or correlation authority.
  DiagnosticCounterMetadata shadow_counters = 47;
+ // Per-session monotonic-clock lifetime only, qualifying field 42. Independent
+ // of evidence-reader diagnostics and the zero result that refuses temporal evidence.
+ DiagnosticCounterMetadata clock_counters = 48;
 }
 message MediaAdmissionScope {
  uint32 domain = 1;
@@ -1891,6 +1894,9 @@ message MediaAdmissionUncertainty {
  // conservative interval is a gauge; sustained overload may extend it.
  uint64 replay_unrecorded = 17;
  uint64 replay_degraded_ns = 18;
+ // Per-signaling-bridge lifetime only, qualifying fields 8-11 and 17.
+ // Never a replay proof generation, active reason count or resource gauge.
+ DiagnosticCounterMetadata diagnostic_counters = 19;
 }
 
 // Signed full replacement policy, independent of transport route. All filter

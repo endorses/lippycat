@@ -36,7 +36,7 @@ func (t *sessionTelemetry) handleEvidenceReadError(err error) {
 	if err == nil || errors.Is(err, ringbuf.ErrClosed) {
 		return
 	}
-	t.correlator.EvidenceLost(monotonicNow())
+	t.correlator.EvidenceLost(t.clock.now())
 	t.mu.Lock()
 	t.addEvidenceCounter(&t.evidence.ReadErrors, 1)
 	t.evidence.Incomplete = true
@@ -50,12 +50,12 @@ func (t *sessionTelemetry) handleEvidenceRecord(raw []byte, capacity int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err != nil {
-		t.correlator.EvidenceLost(monotonicNow())
+		t.correlator.EvidenceLost(t.clock.now())
 		t.addEvidenceCounter(&t.evidence.Malformed, 1)
 		t.evidence.Incomplete = true
 		return
 	}
-	monotonic := monotonicNow()
+	monotonic := t.clock.now()
 	if monotonic == 0 {
 		t.evidence.Incomplete = true
 	}

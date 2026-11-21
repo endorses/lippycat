@@ -5,6 +5,7 @@ package admission
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"net/netip"
@@ -108,6 +109,9 @@ type selectedCall struct {
 }
 
 type Bridge struct {
+	signalingCounterEpoch                                string
+	signalingCountersSaturated                           bool
+	replayUnrecorded                                     uint64
 	malformedRSeq, malformedRAck                         uint64
 	identicalDuplicateGroups, conflictingDuplicateGroups uint64
 	proofHistory                                         lifetimeProofHistory
@@ -146,7 +150,7 @@ func New(cfg Config) (*Bridge, error) {
 	if cfg.NativeCorrelation != NativeCorrelationDisabled {
 		cfg.Registry = &nativeRegistry{parent: cfg.Registry, mode: cfg.NativeCorrelation}
 	}
-	b := &Bridge{cfg: cfg, session: bridgeSessions.Add(1), selected: make(map[string]*selectedCall), stop: make(chan struct{}), done: make(chan struct{})}
+	b := &Bridge{cfg: cfg, signalingCounterEpoch: rand.Text(), session: bridgeSessions.Add(1), selected: make(map[string]*selectedCall), stop: make(chan struct{}), done: make(chan struct{})}
 	cfg.Registry.AddObserver(b)
 	cfg.Registry.AddEndpointObserver(b)
 	go b.retryLoop()
@@ -827,8 +831,8 @@ func (b *Bridge) Close() error {
 		}
 	}
 	b.selected = make(map[string]*selectedCall)
-	b.publishUncertaintyLocked()
 	proofErr := b.releaseLifetimeProofLocked()
+	b.publishUncertaintyLocked()
 	if len(errs) > 0 {
 		// Retiring one owner can remain incomplete until the other pending
 		// owners are retired too. Validate the final current set once, rather

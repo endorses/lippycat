@@ -1449,6 +1449,8 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify actual evidence-reader diagnostic counts within an independent lifetime; preserve bounded redacted retention and loss invalidation through receive/overwrite/malformed/read-error paths and existing publication without qualifying absent readers, kernel loss, clock failures or other admission owners.
 - [x] Qualify missing-media diagnostic totals within a separate lifetime while preserving exact attribution-freshness invalidation, alert references, nonblocking pressure paths and current gauges through existing publication and consumers.
 - [x] Qualify sampled-shadow outcomes and refusal totals within a separate lifetime; separate diagnostic multiplicity from zero/one/many uniqueness, preserve pressure invalidation after saturation, and publish detached owner metadata without changing correlation windows, quotas or authority.
+- [x] Qualify signaling duplicate/malformed/replay-refusal totals within each bridge lifetime; preserve totals through proof expiry and Close, publish post-cleanup proof gauges, and retain every replay authority and reservation boundary through existing status and consumers.
+- [x] Replace process-global clock-error baseline accounting with independent supported capture-session owners; preserve zero-on-failure temporal refusal after diagnostic saturation and publish detached availability through status, topology, JSON and bounded remote views.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14952,3 +14954,66 @@ The final serialized `make test` passes all-tag packages, integration
 items are complete: the plan now contains 324 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open.
 Production/test source stayed unchanged through final project verification.
+
+## Execution update — Signaling and session-clock diagnostics
+
+Signaling bridges now own constructor epochs and five checked cumulative
+outcomes: identical/conflicting duplicate groups, malformed RSeq/RAck groups
+and replay-proof retirements that could not be recorded. The last total now
+belongs to the bridge rather than releasable proof history, so proof expiry and
+Close retain its lifetime. Close publishes after cleanup. Successful release
+clears only the corresponding proof map; a later release failure retains the
+failed class, its reservation/guard state and original error. Active proof
+generations, cutoffs, deadlines, CSeq bounds, configured limits and retry logic
+remain independent.
+
+Supported capture sessions now own immutable monotonic-clock readers and
+independent diagnostic epochs/counts. Global subtraction is gone, preventing a
+concurrent session's failures from appearing in another session's status.
+Every failed read still returns zero after diagnostic saturation. Successful
+enforcing setup owns a clock without requiring a decision reader; successful
+shadow setup owns clock and reader groups independently. Disabled, failed,
+absent/literal and unsupported-platform observations stay unqualified. Close
+retains the clock lifetime.
+
+The [signaling and session-clock follow-up](../research/hunter-completeness-coverage.md#hc-22-signaling-clock-diagnostics)
+links actual parsed-header, proof-pressure/cleanup and injected-clock boundaries,
+independent owner/gauge regressions, existing publication, old-reader
+compatibility and bounded consumers. Operational scope state and exact replay
+gauges precede diagnostic summaries. Neither new metadata group qualifies
+controller/kernel/evidence/shadow/media/source populations or grants authority.
+
+The broader cumulative-counter and stage-accounting rows remain open. Analysis
+revision stays `network-observations-v13`. No dependency, performance gate,
+packet format, signature domain, configured limit, authorization or expiry
+change is introduced. Final qualification is recorded below.
+
+Focused ordinary and LI race checks pass three repetitions for signaling,
+session-clock, telemetry/publication and compatibility/consumer regressions.
+The signaling fixture follows actual parsed SIP headers through the bridge,
+controller, hunter collector and existing receiver/native publication. Its
+clock count is a typed fixture; separate session-clock tests inject actual
+syscall failures through hooks/readers, status and protobuf mapping. Positive
+replay-refusal and overflow cases are exercised separately at the leaf and
+mapping boundaries. These checks do not claim physical capture or mTLS RPC
+coverage. Independent source reviews found no material issues.
+
+Full affected LI race suites pass signaling/media admission, capture admission
+integration, telemetry, hunter, processor and affected subpackages. Consumer
+race suites pass counter compatibility, status client, remote capture, TUI and
+affected subpackages. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. A narrow non-Linux clock-shim compile passes;
+it is not a full alternate-platform build. CUDA hardware and privileged live
+capture remain outside these checks.
+
+Management generation reproduces exactly. Manual checks and every English,
+German and Catalan edition pass with all 6,670 current messages translated;
+the existing gettext/mdBook version warning remains nonfatal. Production/test
+source remains unchanged during final project verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(128.828s) and every dedicated LI package, including X1 schema checks. Both
+scoped signaling/session-clock items are complete: the plan now contains
+326 checked and 97 unchecked items. Broader cumulative-counter and
+stage-accounting rows remain open. Production/test source stayed unchanged
+through final project verification.

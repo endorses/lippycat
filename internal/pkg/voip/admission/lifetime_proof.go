@@ -22,7 +22,6 @@ type lifetimeProofHistory struct {
 	invalidThrough uint64
 	blockedUntil   time.Time
 	pressureCutoff uint64
-	unrecorded     uint64
 	lastWarning    time.Time
 }
 
@@ -108,7 +107,7 @@ func (b *Bridge) rememberLifetimeLocked(callID string, old *selectedCall) error 
 			reservationErr = b.cfg.Metadata.ReserveReplayGuards(mediaadmission.SelectedDerivationUsage{}, mediaadmission.SelectedDerivationUsage{Contexts: 1, Bytes: lifetimeProofEntryBytes})
 		}
 		if reservationErr != nil {
-			b.proofHistory.unrecorded++
+			b.addSignalingCounterLocked(&b.replayUnrecorded, 1)
 			generationExhausted := false
 			if !now.Before(b.proofHistory.blockedUntil) {
 				b.proofHistory.pressureCutoff = b.nextMetadata
@@ -240,10 +239,14 @@ func (b *Bridge) releaseLifetimeProofLocked() error {
 	if err := b.cfg.Metadata.ReserveReplayGuards(mediaadmission.SelectedDerivationUsage{Contexts: count, Bytes: count * lifetimeProofEntryBytes}, mediaadmission.SelectedDerivationUsage{}); err != nil {
 		return err
 	}
+	// Cleanup can fail after one reservation class was released. Keep the
+	// retained proof maps aligned with the classes still owned on that path.
+	b.proofHistory.initiators = nil
 	count = len(b.proofHistory.overflow)
 	if err := b.cfg.Metadata.ReserveReplayOverflow(mediaadmission.SelectedDerivationUsage{Contexts: count, Bytes: count * lifetimeProofEntryBytes}, mediaadmission.SelectedDerivationUsage{}); err != nil {
 		return err
 	}
+	b.proofHistory.overflow = nil
 	b.proofHistory = lifetimeProofHistory{}
 	return nil
 }

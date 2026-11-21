@@ -3,29 +3,48 @@
 package admissionintegration
 
 import (
-	"golang.org/x/sys/unix"
+	"crypto/rand"
 	"sync/atomic"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"golang.org/x/sys/unix"
 )
 
-var monotonicFailures atomic.Uint64
+// sessionClock is immutable after construction except for diagnostic atomics.
+// Its lifetime is independent of the optional evidence reader.
+type sessionClock struct {
+	epoch     string
+	read      func(int32, *unix.Timespec) error
+	errors    atomic.Uint64
+	saturated atomic.Bool
+}
 
-func monotonicNow() uint64 { return readMonotonic(unix.ClockGettime) }
-
-func readMonotonic(read func(int32, *unix.Timespec) error) uint64 {
+func newSessionClock() *sessionClock { return newSessionClockWithReader(unix.ClockGettime) }
+func newSessionClockWithReader(read func(int32, *unix.Timespec) error) *sessionClock {
+	return &sessionClock{epoch: rand.Text(), read: read}
+}
+func (c *sessionClock) now() uint64 {
+	if c == nil || c.read == nil {
+		return 0
+	}
 	var ts unix.Timespec
-	if err := read(unix.CLOCK_MONOTONIC, &ts); err != nil {
-		// Aggregate the failure without waiting for logging in a packet path.
-		// Zero is invalid evidence and prevents temporal classification.
-		monotonicFailures.Add(1)
+	if err := c.read(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		// Every failure remains unavailable evidence even after diagnostics saturate.
+		counterutil.Add(&c.errors, 1, &c.saturated)
 		return 0
 	}
 	return uint64(ts.Nano())
 }
-
-func monotonicReadErrors() uint64 { return monotonicFailures.Load() }
-func monotonicTime(at time.Time) uint64 {
-	now := monotonicNow()
+func (c *sessionClock) snapshot() (string, uint64, bool) {
+	if c == nil {
+		return "", 0, false
+	}
+	count := c.errors.Load()
+	return c.epoch, count, c.saturated.Load()
+}
+func (c *sessionClock) at(at time.Time) uint64 {
+	now := c.now()
 	if now == 0 {
 		return 0
 	}

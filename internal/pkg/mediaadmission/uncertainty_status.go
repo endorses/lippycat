@@ -17,6 +17,9 @@ const (
 // UncertaintyStats contains no call identities, endpoint data, or dynamic labels.
 // Duplicate counts are cumulative occurrences, independent of active call counts.
 type UncertaintyStats struct {
+	// Counter metadata qualifies only the five cumulative signaling diagnostics.
+	CounterEpoch          string
+	CountersSaturated     bool
 	UnknownCalls          uint64
 	Reasons               [UncertaintyReasonCount]uint64
 	IdenticalDuplicates   uint64

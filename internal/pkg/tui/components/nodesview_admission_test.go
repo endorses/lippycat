@@ -12,7 +12,7 @@ import (
 )
 
 func TestNodesViewAdmissionSelectedStatusBothLayouts(t *testing.T) {
-	status := &management.MediaAdmissionStatus{Enabled: true, Scopes: []*management.MediaAdmissionScope{{Domain: 1, State: "degraded-closed", DegradedDurationNs: 2000000000, Reason: "private raw error", Uncertainty: &management.MediaAdmissionUncertainty{UnknownCalls: 2, FaultyPrack: 2, PartialSdp: 1, IdenticalDuplicates: 8, ConflictingDuplicates: 3, MalformedRseq: 4, MalformedRack: 5, ReplayGuards: 6, ReplayGuardCapacity: 10, ReplayGuardBytes: 768, ReplayGuardByteLimit: 1280, ReplayWindowNs: 32000000000, ReplayUnrecorded: 7, ReplayDegradedNs: 8000000000}}}}
+	status := &management.MediaAdmissionStatus{Enabled: true, Scopes: []*management.MediaAdmissionScope{{Domain: 1, State: "degraded-closed", DegradedDurationNs: 2000000000, Reason: "private raw error", Uncertainty: &management.MediaAdmissionUncertainty{DiagnosticCounters: &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: "signaling"}, UnknownCalls: 2, FaultyPrack: 2, PartialSdp: 1, IdenticalDuplicates: 8, ConflictingDuplicates: 3, MalformedRseq: 4, MalformedRack: 5, ReplayGuards: 6, ReplayGuardCapacity: 10, ReplayGuardBytes: 768, ReplayGuardByteLimit: 1280, ReplayWindowNs: 32000000000, ReplayUnrecorded: 7, ReplayDegradedNs: 8000000000}}}}
 	for _, mode := range []string{"table", "graph"} {
 		t.Run(mode, func(t *testing.T) {
 			n := NewNodesView()

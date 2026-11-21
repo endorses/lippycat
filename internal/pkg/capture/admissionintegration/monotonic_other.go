@@ -4,6 +4,9 @@ package admissionintegration
 
 import "time"
 
-func monotonicNow() uint64           { return 0 }
-func monotonicTime(time.Time) uint64 { return 0 }
-func monotonicReadErrors() uint64    { return 0 }
+type sessionClock struct{}
+
+func newSessionClock() *sessionClock                   { return nil }
+func (*sessionClock) now() uint64                      { return 0 }
+func (*sessionClock) at(time.Time) uint64              { return 0 }
+func (*sessionClock) snapshot() (string, uint64, bool) { return "", 0, false }

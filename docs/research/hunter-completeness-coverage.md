@@ -3670,3 +3670,90 @@ The final serialized `make test` passes all-tag packages, integration
 items are complete: the plan now contains 324 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open.
 Production/test source stayed unchanged through final project verification.
+
+<a id="hc-22-signaling-clock-diagnostics"></a>
+
+## Signaling and session-clock diagnostics
+
+Each signaling bridge now owns an epoch and sticky positive-overflow
+observation for five existing cumulative counts. Duplicate singleton-header
+groups retain their parsed-local-message units, including retransmissions;
+malformed RSeq/RAck flags count their existing message groups. Exact maximum
+values remain exact. Unrecorded retired-proof outcomes now belong to the bridge
+rather than the releasable history structure, so expiry, call retirement and
+Close cannot erase their cumulative total or owner metadata.
+
+Proof cleanup publishes uncertainty after release. Each history map is cleared
+only after its own reservation class is successfully released. A partial
+failure preserves the failed class, remaining reservation and guard state,
+and original error, while final exact-history gauges reflect actual released
+ownership. Diagnostic saturation does not change proof generation exhaustion,
+invalid-through/cutoff tokens, protection deadlines, lifetime identities, CSeq
+bounds, capacities or replay/recovery decisions. Active unknown-call/reason
+counts, proof-history usage, configured bounds and remaining degraded time stay
+independent of cumulative qualification.
+
+Monotonic-clock failures now belong to one successfully initialized supported
+capture session, replacing process-global baseline subtraction. Every production
+selection/lifetime, publication, observed/attributed/finalized, reader/error and
+maintenance clock read uses the session's immutable reader. Counts load before
+their sticky marker, and every failed syscall returns zero regardless of
+counter saturation. Temporal refusal and loss invalidation retain their
+existing zero-evidence behavior. Independent concurrent sessions cannot share
+failures. Enforcing setup owns this group even without a reader; shadow setup
+creates independent clock and reader groups after successful setup. Disabled,
+failed, absent/literal and non-Linux shim observations remain unqualified.
+Close retains the owner and cumulative count.
+
+Neutral mapping qualifies only the clock-error scalar and the five signaling
+outcomes. Existing hunter/native status, topology, JSON and remote conversion
+retain detached metadata, including future/unknown protobuf fields. Repeated
+reports replace observations rather than add counts, health-only heartbeats
+retain observations, and explicit old/unavailable snapshots clear new groups.
+Bounded Nodes keeps operational scope state and exact replay gauges ahead of
+diagnostic summaries. Version 1 plus nonempty epoch qualifies zero and false;
+absent, empty-epoch or future metadata stays unavailable. Other source,
+controller, reader, metadata, media, shadow and kernel populations remain
+separate; neither new group supplies replay, capture or temporal authority.
+
+Implementation and regression evidence:
+
+- [x] [Bridge signaling arithmetic and publication](../../internal/pkg/voip/admission/uncertainty_status.go), [retired-proof recording and exact cleanup](../../internal/pkg/voip/admission/lifetime_proof.go), and [actual five-boundary, parsed-header, pressure/recovery, expiry/Close, partial-release, domain/owner and snapshot regressions](../../internal/pkg/voip/admission/signaling_counters_test.go).
+- [x] [Session clock ownership and syscall handling](../../internal/pkg/capture/admissionintegration/monotonic_linux.go), [all production hook publication](../../internal/pkg/capture/admissionintegration/status.go), [reader/error clock routing](../../internal/pkg/capture/admissionintegration/evidence_counters.go), [actual failure/zero/maximum/overflow, independent-session, conversion, availability, Close and projection regressions](../../internal/pkg/capture/admissionintegration/monotonic_linux_test.go), and [updated actual reader/correlation regressions](../../internal/pkg/capture/admissionintegration/evidence_counters_test.go).
+- [x] [Independent six-field mapping](../../internal/pkg/admissiontelemetry/signaling_clock_counters_test.go) and [actual parsed-SIP bridge through controller/collector, receiver/native status/topology, detached report replacement and Close](../../internal/pkg/processor/admission_signaling_clock_test.go).
+- [x] [Old-reader compatibility](../../internal/pkg/processorcount/admission_signaling_clock_compatibility_test.go), [detached JSON](../../internal/pkg/statusclient/admission_signaling_clock_test.go), [detached remote status/topology](../../internal/pkg/remotecapture/admission_signaling_clock_test.go), and [independent bounded Nodes rendering and unchanged viewport assertions](../../internal/pkg/tui/components/admission_signaling_clock_test.go).
+
+Broader cumulative-counter and stage-accounting work remains open, including
+separately scoped LI and kernel/map diagnostics and loss-change detection.
+Analysis revision remains `network-observations-v13`; no new performance
+acceptance target is added.
+
+Focused ordinary and LI race checks pass three repetitions for signaling,
+session-clock, telemetry/publication and compatibility/consumer regressions.
+The signaling fixture follows actual parsed SIP headers through the bridge,
+controller, hunter collector and existing receiver/native publication. Its
+clock count is a typed fixture; separate session-clock tests inject actual
+syscall failures through hooks/readers, status and protobuf mapping. Positive
+replay-refusal and overflow cases are exercised separately at the leaf and
+mapping boundaries. These checks do not claim physical capture or mTLS RPC
+coverage. Independent source reviews found no material issues.
+
+Full affected LI race suites pass signaling/media admission, capture admission
+integration, telemetry, hunter, processor and affected subpackages. Consumer
+race suites pass counter compatibility, status client, remote capture, TUI and
+affected subpackages. Supported non-CUDA build partitions, vet and LI
+implementation exclusion pass. A narrow non-Linux clock-shim compile passes;
+it is not a full alternate-platform build. CUDA hardware and privileged live
+capture remain outside these checks.
+
+Management generation reproduces exactly. Manual checks and every English,
+German and Catalan edition pass with all 6,670 current messages translated;
+the existing gettext/mdBook version warning remains nonfatal. Production/test
+source remains unchanged during final project verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(128.828s) and every dedicated LI package, including X1 schema checks. Both
+scoped signaling/session-clock items are complete: the plan now contains
+326 checked and 97 unchecked items. Broader cumulative-counter and
+stage-accounting rows remain open. Production/test source stayed unchanged
+through final project verification.

@@ -169,14 +169,35 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.LIEncoding = cloneLIEncodingStats(resp.ProcessorStats.LiEncoding)
 		status.LIIRIPolicy = cloneLIIRIPolicyStats(resp.ProcessorStats.LiIriPolicy)
 		status.LIDelivery = cloneLIDeliveryStats(resp.ProcessorStats.LiDelivery)
-		status.LIDefinitions = resp.ProcessorStats.LiDefinitions
-		status.LIStartupSync = resp.ProcessorStats.LiStartupSync
-		status.LIReconciliation = resp.ProcessorStats.LiReconciliation
+		status.LIDefinitions = cloneLIDefinitionStats(resp.ProcessorStats.LiDefinitions)
+		status.LIStartupSync = cloneLIStartupSyncStats(resp.ProcessorStats.LiStartupSync)
+		status.LIReconciliation = cloneLIReconciliationStats(resp.ProcessorStats.LiReconciliation)
 		status.Storage = resp.ProcessorStats.Storage
 		status.RTPEBPF = types.CloneMediaAdmissionStatus(resp.ProcessorStats.RtpEbpf)
 	}
 
 	return output.MarshalJSONPretty(status, pretty)
+}
+
+// Administrative snapshots retain independently scoped metadata and detached
+// future/unknown fields, including nested reconciliation failure details.
+func cloneLIDefinitionStats(value *management.LIDefinitionStats) *management.LIDefinitionStats {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.LIDefinitionStats)
+}
+func cloneLIStartupSyncStats(value *management.LIStartupSyncStats) *management.LIStartupSyncStats {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.LIStartupSyncStats)
+}
+func cloneLIReconciliationStats(value *management.LIReconciliationStats) *management.LIReconciliationStats {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.LIReconciliationStats)
 }
 
 // Whole-message copies preserve future owner metadata and unknown wire backing.

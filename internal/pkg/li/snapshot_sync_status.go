@@ -20,6 +20,8 @@ type SnapshotFailure struct {
 // It is independent of the startup retry lifecycle and never includes selectors,
 // delivery addresses, malformed identifiers or remote error text.
 type SnapshotSyncStatus struct {
+	CounterEpoch                       string
+	CountersSaturated                  bool
 	Source                             string
 	State                              string
 	Attempts                           uint64

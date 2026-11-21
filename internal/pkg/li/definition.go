@@ -45,10 +45,12 @@ func authoritativeDefinition(task *InterceptTask) TaskDefinitionState {
 
 // DefinitionStats uses aggregate counts only, with no target/destination labels.
 type DefinitionStats struct {
-	Incomplete     uint64
-	PullOnly       uint64
-	Conflicts      uint64
-	UnknownWindows uint64
-	OpenEnded      uint64
-	Repairs        uint64
+	CounterEpoch      string
+	CountersSaturated bool
+	Incomplete        uint64
+	PullOnly          uint64
+	Conflicts         uint64
+	UnknownWindows    uint64
+	OpenEnded         uint64
+	Repairs           uint64
 }

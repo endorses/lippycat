@@ -538,6 +538,7 @@ func New(config Config) (_ *Processor, constructorErr error) {
 
 	p := &Processor{
 		config:         config,
+		radiusLIStats:  newRadiusDeliveryStats(config.LIEnabled),
 		callAggregator: voip.NewCallAggregator(), // Initialize call aggregator
 	}
 	p.packetWork = newPacketWorkCounters(&p.packetsReceived, &p.packetsForwarded)

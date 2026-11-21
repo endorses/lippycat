@@ -21,10 +21,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestLIStartupReconciliationPrecedesRemoteServing(t *testing.T) {
 	response, err := xml.Marshal(schema.GetAllDetailsResponse{
+		NeStatusDetails:                  &schema.NeStatusDetails{NeStatus: "operational"},
 		ListOfTaskResponseDetails:        &schema.ListOfTaskResponseDetails{},
 		ListOfDestinationResponseDetails: &schema.ListOfDestinationResponseDetails{},
 	})
@@ -74,6 +76,13 @@ func TestLIStartupReconciliationPrecedesRemoteServing(t *testing.T) {
 	require.EqualValues(t, 1, stats.LiStartupSync.Attempts)
 	require.Equal(t, p.liManager.StartupSyncStatus().LastAttempt.UTC().Format(time.RFC3339Nano), stats.LiStartupSync.LastAttempt)
 	require.Empty(t, stats.LiStartupSync.RecoveredAt)
+	startupEpoch := stats.LiStartupSync.DiagnosticCounters.GetCounterEpoch()
+	require.NotEmpty(t, startupEpoch)
+	require.EqualValues(t, 1, stats.LiStartupSync.DiagnosticCounters.GetVersion())
+	require.False(t, stats.LiStartupSync.DiagnosticCounters.GetCountersSaturated())
+	require.NotEmpty(t, stats.LiReconciliation.DiagnosticCounters.GetCounterEpoch())
+	require.NotEqual(t, startupEpoch, stats.LiReconciliation.DiagnosticCounters.CounterEpoch)
+	require.Zero(t, stats.LiReconciliation.Attempts, "startup request has not yet returned a snapshot")
 	p.listenerMu.Lock()
 	address := p.listener.Addr().String()
 	p.listenerMu.Unlock()
@@ -90,6 +99,26 @@ func TestLIStartupReconciliationPrecedesRemoteServing(t *testing.T) {
 	defer readyCancel()
 	_, err = client.GetFilters(ready, &management.FilterRequest{}, grpc.WaitForReady(true))
 	require.NoError(t, err, "serving begins after the real encrypted state and ADMF path completes")
+	status, err := client.GetHunterStatus(ready, &management.StatusRequest{})
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", status.ProcessorStats.LiStartupSync.State)
+	require.EqualValues(t, 1, status.ProcessorStats.LiStartupSync.Attempts)
+	require.NotEmpty(t, status.ProcessorStats.LiStartupSync.RecoveredAt)
+	require.Equal(t, startupEpoch, status.ProcessorStats.LiStartupSync.DiagnosticCounters.CounterEpoch)
+	require.EqualValues(t, 1, status.ProcessorStats.LiReconciliation.Attempts)
+	require.Equal(t, "complete", status.ProcessorStats.LiReconciliation.State)
+	require.Zero(t, status.ProcessorStats.LiReconciliation.TotalFailures)
+	require.Equal(t, stats.LiReconciliation.DiagnosticCounters.CounterEpoch, status.ProcessorStats.LiReconciliation.DiagnosticCounters.CounterEpoch)
+	for _, metadata := range []*management.DiagnosticCounterMetadata{status.ProcessorStats.LiStartupSync.DiagnosticCounters, status.ProcessorStats.LiReconciliation.DiagnosticCounters, status.ProcessorStats.LiDefinitions.DiagnosticCounters, status.ProcessorStats.LiEncoding.InheritedCounters} {
+		require.EqualValues(t, 1, metadata.Version)
+		require.NotEmpty(t, metadata.CounterEpoch)
+		require.False(t, metadata.CountersSaturated)
+	}
+	wire, err := proto.Marshal(status)
+	require.NoError(t, err)
+	var decoded management.StatusResponse
+	require.NoError(t, proto.Unmarshal(wire, &decoded))
+	require.True(t, proto.Equal(status, &decoded))
 	cancel()
 	select {
 	case err := <-done:

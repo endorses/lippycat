@@ -136,7 +136,7 @@ func (m *Manager) applySnapshotDefinition(in *SnapshotTask) error {
 		}
 	}
 	if repaired {
-		m.definitionRepairs.Add(1)
+		m.definitionDiagnostics.addAtomic(&m.definitionRepairs, 1)
 		logger.Info("LI task definition repaired", "xid", task.XID, "provenance", task.Definition.Source, "fields", changedFields, "reason", "complete_snapshot")
 	}
 	m.confirmDefinitionReplayLocked(task)
@@ -258,9 +258,13 @@ func changedDefinitionFields(a, b *InterceptTask) []string {
 }
 
 func (m *Manager) definitionStats() DefinitionStats {
+	if m == nil {
+		return DefinitionStats{}
+	}
 	m.adminMu.Lock()
 	defer m.adminMu.Unlock()
-	s := DefinitionStats{Repairs: m.definitionRepairs.Load()}
+	repairs, epoch, saturated := m.definitionDiagnostics.snapshotAtomic(&m.definitionRepairs)
+	s := DefinitionStats{Repairs: repairs, CounterEpoch: epoch, CountersSaturated: saturated}
 	seen := make(map[uuid.UUID]bool)
 	count := func(task *InterceptTask) {
 		if IsRADIUSTask(task) || seen[task.XID] || task.Status == TaskStatusDeactivated || task.Status == TaskStatusFailed {
@@ -283,7 +287,9 @@ func (m *Manager) definitionStats() DefinitionStats {
 			s.Conflicts++
 		}
 	}
-	m.registry.ListTasks(func(task *InterceptTask) bool { count(task); return true })
+	if m.registry != nil {
+		m.registry.ListTasks(func(task *InterceptTask) bool { count(task); return true })
+	}
 	for _, task := range m.persistenceCandidates {
 		count(task)
 	}

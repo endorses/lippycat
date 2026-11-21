@@ -1204,8 +1204,18 @@ func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
 	if dst == nil || !p.isLIEnabled() {
 		return
 	}
-	stats := p.getLIEncodingStats()
-	managerStats := p.liManager.Stats()
+	populateLIEncodingStatsSnapshot(dst, p.getLIEncodingStats(), p.liManager.Stats())
+	if p.packetSource != nil {
+		sourceStats := p.packetSource.Stats()
+		dst.LiEncoding.RtpOwnershipUnresolved = sourceStats.RTPOwnershipUnresolved
+		dst.LiEncoding.RtpOwnershipAmbiguous = sourceStats.RTPOwnershipAmbiguous
+		dst.LiEncoding.IdentityInheritanceSuppressed = sourceStats.IdentityInheritanceSuppressed
+	}
+}
+
+// Each owner supplies an independent diagnostic snapshot. Mapping these values
+// does not confer a shared lifetime on source, policy or administrative state.
+func populateLIEncodingStatsSnapshot(dst *management.ProcessorStats, stats LIEncodingStats, managerStats li.ManagerStats) {
 	dst.LiIriPolicy = &management.LIIRIPolicyStats{
 		DiagnosticCounters: deliveryCounterMetadata(stats.PolicyCounterEpoch, stats.PolicyCountersSaturated),
 		Objects:            uint64(managerStats.IRIPolicy.Objects),          // #nosec G115 -- bounded nonnegative map counts
@@ -1216,9 +1226,10 @@ func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
 		EvaluationErrors:   stats.IRIPolicyErrors,
 	}
 	dst.LiStartupSync = &management.LIStartupSyncStats{
-		State:       string(managerStats.StartupSync.State),
-		Attempts:    managerStats.StartupSync.Attempts,
-		LastFailure: managerStats.StartupSync.LastFailure,
+		DiagnosticCounters: deliveryCounterMetadata(managerStats.StartupSync.CounterEpoch, managerStats.StartupSync.CountersSaturated),
+		State:              string(managerStats.StartupSync.State),
+		Attempts:           managerStats.StartupSync.Attempts,
+		LastFailure:        managerStats.StartupSync.LastFailure,
 	}
 	if !managerStats.StartupSync.LastAttempt.IsZero() {
 		dst.LiStartupSync.LastAttempt = managerStats.StartupSync.LastAttempt.UTC().Format(time.RFC3339Nano)
@@ -1228,14 +1239,16 @@ func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
 	}
 	dst.LiReconciliation = mapLISnapshotSyncStats(managerStats.SnapshotSync)
 	dst.LiDefinitions = &management.LIDefinitionStats{
-		Incomplete:     managerStats.Definitions.Incomplete,
-		PullOnly:       managerStats.Definitions.PullOnly,
-		Conflicts:      managerStats.Definitions.Conflicts,
-		UnknownWindows: managerStats.Definitions.UnknownWindows,
-		OpenEnded:      managerStats.Definitions.OpenEnded,
-		Repairs:        managerStats.Definitions.Repairs,
+		DiagnosticCounters: deliveryCounterMetadata(managerStats.Definitions.CounterEpoch, managerStats.Definitions.CountersSaturated),
+		Incomplete:         managerStats.Definitions.Incomplete,
+		PullOnly:           managerStats.Definitions.PullOnly,
+		Conflicts:          managerStats.Definitions.Conflicts,
+		UnknownWindows:     managerStats.Definitions.UnknownWindows,
+		OpenEnded:          managerStats.Definitions.OpenEnded,
+		Repairs:            managerStats.Definitions.Repairs,
 	}
 	dst.LiEncoding = &management.LIEncodingStats{
+		InheritedCounters:            deliveryCounterMetadata(managerStats.InheritedCounterEpoch, managerStats.InheritedCountersSaturated),
 		DiagnosticCounters:           deliveryCounterMetadata(stats.CounterEpoch, stats.CountersSaturated),
 		DirectionCounters:            deliveryCounterMetadata(stats.DirectionCounterEpoch, stats.DirectionCountersSaturated),
 		X2Encoded:                    stats.X2Encoded,
@@ -1250,12 +1263,6 @@ func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
 		X3FinalizedOrStaleSuppressed: stats.X3FinalizedSuppressed,
 		X3BufferedDiscarded:          stats.X3BufferedDiscarded,
 		InheritedProvenanceRejected:  managerStats.InheritedProvenanceRejected,
-	}
-	if p.packetSource != nil {
-		sourceStats := p.packetSource.Stats()
-		dst.LiEncoding.RtpOwnershipUnresolved = sourceStats.RTPOwnershipUnresolved
-		dst.LiEncoding.RtpOwnershipAmbiguous = sourceStats.RTPOwnershipAmbiguous
-		dst.LiEncoding.IdentityInheritanceSuppressed = sourceStats.IdentityInheritanceSuppressed
 	}
 }
 
@@ -1303,7 +1310,8 @@ func logLITaskDeactivation(task *li.InterceptTask, reason li.DeactivationReason)
 // status-only and never becomes a metric label.
 func mapLISnapshotSyncStats(status li.SnapshotSyncStatus) *management.LIReconciliationStats {
 	result := &management.LIReconciliationStats{
-		Source: status.Source, State: status.State, Attempts: status.Attempts,
+		DiagnosticCounters: deliveryCounterMetadata(status.CounterEpoch, status.CountersSaturated),
+		Source:             status.Source, State: status.State, Attempts: status.Attempts,
 		TaskFailures: status.TaskFailures, DestinationFailures: status.DestinationFailures,
 		TotalFailures: status.TotalFailures, FailuresTruncated: status.FailuresTruncated,
 		TaskOrphanRemovalSuppressed:        status.TaskOrphanRemovalSuppressed,

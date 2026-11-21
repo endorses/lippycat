@@ -261,12 +261,16 @@ func (m *Manager) applyADMFSnapshotEntries(resp *schema.GetAllDetailsResponse, s
 }
 
 func (m *Manager) SnapshotSyncStatus() SnapshotSyncStatus {
+	if m == nil {
+		return SnapshotSyncStatus{}
+	}
 	if status := m.snapshotStatus.Load(); status != nil {
 		copy := *status
 		copy.Failures = append([]SnapshotFailure(nil), status.Failures...)
 		return copy
 	}
-	return SnapshotSyncStatus{}
+	epoch, saturated := m.snapshotDiagnostics.metadata()
+	return SnapshotSyncStatus{CounterEpoch: epoch, CountersSaturated: saturated}
 }
 
 // publishSnapshotStatus retains one bounded immutable snapshot. The complete
@@ -275,7 +279,8 @@ func (m *Manager) SnapshotSyncStatus() SnapshotSyncStatus {
 func (m *Manager) publishSnapshotStatus(snapshot *admfSnapshot, source string) {
 	status := snapshot.status
 	previous := m.SnapshotSyncStatus()
-	status.Source, status.LastAttempt, status.Attempts = source, time.Now().UTC(), previous.Attempts+1
+	status.Source, status.LastAttempt = source, time.Now().UTC()
+	suppressWarning := false
 	status.WarningsSuppressed = previous.WarningsSuppressed
 	status.State = "complete"
 	if status.TotalFailures > 0 {
@@ -283,14 +288,15 @@ func (m *Manager) publishSnapshotStatus(snapshot *admfSnapshot, source string) {
 	}
 	status.fingerprint = sha256.Sum256([]byte(fmt.Sprintf("%x/%t/%t", snapshot.failureHash.Sum(nil), status.TaskOrphanRemovalSuppressed, status.DestinationOrphanRemovalSuppressed)))
 	if status.TotalFailures > 0 || status.TaskOrphanRemovalSuppressed || status.DestinationOrphanRemovalSuppressed {
-		if previous.Attempts > 0 && status.fingerprint == previous.fingerprint {
-			status.WarningsSuppressed++
+		if m.snapshotStatus.Load() != nil && status.fingerprint == previous.fingerprint {
+			suppressWarning = true
 		} else {
 			logger.Warn("ADMF snapshot reconciliation incomplete", "source", source, "task_failures", status.TaskFailures, "destination_failures", status.DestinationFailures, "generic_object_failures", status.GenericObjectFailures, "failures", status.Failures, "failures_truncated", status.FailuresTruncated, "task_orphans_suppressed", status.TaskOrphanRemovalSuppressed, "destination_orphans_suppressed", status.DestinationOrphanRemovalSuppressed)
 		}
 	} else if previous.TotalFailures > 0 || previous.TaskOrphanRemovalSuppressed || previous.DestinationOrphanRemovalSuppressed {
 		logger.Info("ADMF snapshot reconciliation recovered", "source", source)
 	}
+	status.Attempts, status.WarningsSuppressed, status.CounterEpoch, status.CountersSaturated = m.snapshotDiagnostics.advanceSnapshot(previous.Attempts, status.WarningsSuppressed, suppressWarning)
 	status.Failures = append([]SnapshotFailure(nil), status.Failures...)
 	m.snapshotStatus.Store(&status)
 }

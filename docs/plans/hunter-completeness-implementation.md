@@ -1455,6 +1455,8 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify destination connection and per-interface keepalive cumulative diagnostics within separate lifetimes; preserve reconnect pairing after diagnostic saturation, initial-association exclusion, ACK/liveness controls and existing independent client/queue status and JSON publication.
 - [x] Qualify process-wide LI encoding and policy outcomes and resolver-local media-direction diagnostics with independent epochs and overflow; retain actual encode/sequence, policy refusal and direction authority through status and detached JSON, without qualifying source ownership or manager gauges.
 - [x] Qualify journal rejection, expiry, revocation and bounded uncertainty observations within successful runtime activation; preserve recovery/custody gauges, durable identity, prepared/read-only availability, replay and fault fencing through existing status and detached JSON.
+- [x] Qualify manager-owned inherited provenance, startup attempts, reconciliation attempts/warning suppression and successful definition repairs with independent lifetimes; retain exact latest-attempt failure populations, gauges, retry/deduplication, definition and provenance authority through existing status and detached JSON.
+- [x] Qualify the seven private per-Processor RADIUS delivery diagnostics in existing periodic/final logs, retaining their owner across allocator replacement and shutdown without merging process encoding counters or changing task, sequence or queue authority.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -15170,3 +15172,66 @@ through final verification. The two scoped owner items are complete: the plan
 now contains 330 checked and 97 unchecked items. Broader cumulative-counter and
 stage-accounting rows remain open. These checks make no physical capture,
 privileged kernel, CUDA, management-RPC or MDF acceptance claim.
+
+
+## Execution update — LI manager and private RADIUS diagnostics
+
+Four independent constructor-owned LI manager diagnostic groups now qualify
+inherited-filter provenance refusals, startup attempts, reconciliation attempts
+and suppressed warnings, and successful definition repairs. Checked additions
+and coherent per-owner snapshots preserve exact maximum and sticky positive
+overflow. Constructor zero is available before any attempt; nil/literal and
+non-LI observations remain unqualified. Task/filter churn, reconciliation and
+Stop retain owner lifetimes; a new manager starts fresh runtime diagnostics.
+
+Reconciliation warning deduplication uses actual prior-publication presence,
+independently of capped attempts. Startup retry log ordinals cannot wrap. Latest
+attempt failure populations, bounded details and truncation, timestamps, orphan
+controls and definition gauges remain separate. Recovery confirmation, two-poll
+orphan removal, task generations, filters, provenance admission and both repair
+transactions retain their authority and behavior. The inherited diagnostic counts
+rejected existing filter occurrences, not unique rejected packets.
+
+Seven private RADIUS callback/PDU outcomes now have a separate LI-enabled
+Processor constructor lifetime and checked arithmetic under the existing mutex.
+Periodic/final log records include version, epoch and saturation metadata from
+the same locked snapshot. Allocator replacement and shutdown retain counts and
+epoch; literal/disabled/non-LI owners remain unqualified. Log scheduling, shared
+process-wide encoding counters, task admission leases, correlation allocation,
+sequence order, queue admission and shutdown remain unchanged. These private
+counts add no management scalar and must not be added to overlapping encoding
+outcomes.
+
+Existing management status and detached JSON add four independently scoped
+metadata fields. Whole-message administrative clones retain nested failure
+details and future/unknown backing. Source RTP, process encoding/policy, resolver,
+journal and earlier delivery owners stay independent. The [manager and RADIUS
+follow-up](../research/hunter-completeness-coverage.md#hc-22-li-manager-diagnostics)
+links actual recording, status/wire, logs and compatibility controls. Final
+qualification follows below.
+
+Focused manager race checks pass three repetitions, including real startup
+recovery, post-cap two-poll orphan removal, both successful repair sites and
+valid provenance after refusal. Private RADIUS focused normal and all+LI race
+checks pass, with three race repetitions covering seven actual callback
+populations, allocator replacement, shutdown, logs and concurrent refusal
+snapshots. Processor typed/extreme and actual repair/provenance/startup
+publication passes three all+LI race repetitions. Ordinary and all+LI consumer
+compatibility/JSON race checks also pass three repetitions. Independent source,
+authority and projection reviews found no material issues.
+
+Full affected all+LI race suites pass every LI package, delivery (117.254s),
+processor (165.089s) and affected processor subpackages. Full consumer race
+suites pass. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Management generation reproduces exactly. Manual checks and
+English, German and Catalan editions pass with all 6,680 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Frozen production/test hashes remain unchanged. The final serialized project
+suite result is recorded below when complete.
+
+The final serialized `make test` passes all-tag packages, integration (120.155s)
+and every dedicated LI package. Frozen production/test hashes remain unchanged
+through final project verification. Both scoped manager/private RADIUS items
+are complete: the plan now contains 332 checked and 97 unchecked items. Broader
+cumulative-counter and stage-accounting rows remain open. These checks make no
+physical capture, privileged kernel, CUDA or MDF receiver-acceptance claim.

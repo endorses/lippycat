@@ -80,7 +80,7 @@ func TestStrictContractPreservesRADIUSRestartAndReadback(t *testing.T) {
 	m := newStateTestManager(t, ManagerConfig{Enabled: true, StateFile: path, ADMFCompleteTaskContract: true, RADIUSScope: task.RADIUSScope, RADIUSMACProfile: task.RADIUSMACProfile}, nil)
 	require.NoError(t, m.Start())
 	require.Zero(t, m.TaskCount())
-	require.Equal(t, DefinitionStats{}, m.Stats().Definitions)
+	require.Equal(t, DefinitionStats{CounterEpoch: m.Stats().Definitions.CounterEpoch}, m.Stats().Definitions)
 	require.NoError(t, m.activateStartupTask(task))
 	response, err := m.GetTaskDetailsX1(task.XID)
 	require.NoError(t, err)
@@ -88,6 +88,6 @@ func TestStrictContractPreservesRADIUSRestartAndReadback(t *testing.T) {
 	require.Equal(t, task.StartTime, response.StartTime)
 	require.Equal(t, task.EndTime, response.EndTime)
 	require.True(t, response.ImplicitDeactivationAllowed)
-	require.Equal(t, DefinitionStats{}, m.Stats().Definitions)
+	require.Equal(t, DefinitionStats{CounterEpoch: m.Stats().Definitions.CounterEpoch}, m.Stats().Definitions)
 	require.False(t, m.ReplayTaskAuthorized(task.XID, task.ActivationGeneration))
 }

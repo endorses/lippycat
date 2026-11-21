@@ -271,6 +271,8 @@ func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*d
 // radiusDeliveryStats belongs to one processor. All fields count RADIUS callback
 // outcomes/PDUs, not per-destination delivery attempts; guarded by radiusLIMu.
 type radiusDeliveryStats struct {
+	CounterEpoch                                                                                    string
+	CountersSaturated                                                                               bool
 	StaleGeneration, EncodingErrors, AllocationErrors, Encoded, QueueAccepted, QueueErrors, Skipped uint64
 }
 

@@ -1268,6 +1268,9 @@ message LIReconciliationStats {
     bool task_orphan_removal_suppressed = 10;
     bool destination_orphan_removal_suppressed = 11;
     uint64 warnings_suppressed = 12;
+    // Manager-lifetime cumulative attempts and warning suppressions only (3, 12).
+    // Latest-attempt failure populations, details and orphan controls are separate.
+    DiagnosticCounterMetadata diagnostic_counters = 13;
 }
 
 message LIStartupSyncStats {
@@ -1279,6 +1282,8 @@ message LIStartupSyncStats {
     // UTC RFC3339 timestamps, empty before the corresponding event.
     string last_attempt = 4;
     string recovered_at = 5;
+    // Manager-lifetime attempts only (2), independent of recovery state/timestamps.
+    DiagnosticCounterMetadata diagnostic_counters = 6;
 }
 
 // Definition gauges contain no target, destination, or per-task labels.
@@ -1290,6 +1295,8 @@ message LIDefinitionStats {
     uint64 open_ended = 5;
     // Monotonic successful repair count for this manager lifetime.
     uint64 repairs = 6;
+    // Manager-lifetime successful repairs only (6); fields 1-5 remain exact gauges.
+    DiagnosticCounterMetadata diagnostic_counters = 7;
 }
 
 message ProcessorStorageStats {
@@ -1495,6 +1502,9 @@ message LIEncodingStats {
     DiagnosticCounterMetadata diagnostic_counters = 16;
     // Media-direction resolver lifetime only, qualifying fields 8-9.
     DiagnosticCounterMetadata direction_counters = 17;
+    // Manager-lifetime inherited provenance refusals only (15).
+    // Independent of process encoding, resolver and source ownership.
+    DiagnosticCounterMetadata inherited_counters = 18;
 }
 
 // ListHuntersRequest to retrieve available hunters

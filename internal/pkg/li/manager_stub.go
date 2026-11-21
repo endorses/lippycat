@@ -39,14 +39,17 @@ type Manager struct{}
 
 // ManagerStats contains LI processing statistics.
 type ManagerStats struct {
-	Definitions      DefinitionStats
-	StartupSync      StartupSyncStatus
-	SnapshotSync     SnapshotSyncStatus
-	PacketsProcessed uint64
-	PacketsMatched   uint64
-	X2EventsSent     uint64
-	X3EventsSent     uint64
-	MatchErrors      uint64
+	InheritedCounterEpoch       string
+	InheritedCountersSaturated  bool
+	InheritedProvenanceRejected uint64
+	Definitions                 DefinitionStats
+	StartupSync                 StartupSyncStatus
+	SnapshotSync                SnapshotSyncStatus
+	PacketsProcessed            uint64
+	PacketsMatched              uint64
+	X2EventsSent                uint64
+	X3EventsSent                uint64
+	MatchErrors                 uint64
 }
 
 // NewManager returns a stub manager when LI is not available.

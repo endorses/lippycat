@@ -35,7 +35,7 @@ func (p *Processor) deliverLIRADIUS(task *li.InterceptTask, observation *radius.
 	admission, active := p.liManager.AcquireTaskAdmission(task.XID, task.ActivationGeneration)
 	if !active {
 		p.radiusLIMu.Lock()
-		p.radiusLIStats.StaleGeneration++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.StaleGeneration, 1)
 		p.logRADIUSDeliveryStats()
 		p.radiusLIMu.Unlock()
 		return
@@ -56,26 +56,26 @@ func (p *Processor) deliverLIRADIUS(task *li.InterceptTask, observation *radius.
 	}()
 	if p.radiusLIStopped {
 		liX2Skipped.Add(1)
-		p.radiusLIStats.Skipped++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.Skipped, 1)
 		return
 	}
 	if liRADIUSEncoder == nil {
 		liNoEncoder.Add(1)
-		p.radiusLIStats.Skipped++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.Skipped, 1)
 		return
 	}
 	if p.radiusLIAllocator == nil {
 		path, err := p.liManager.RADIUSCorrelationStateFile()
 		if err != nil {
 			liX2Errors.Add(1)
-			p.radiusLIStats.AllocationErrors++
+			p.radiusLIStats.addCounter(&p.radiusLIStats.AllocationErrors, 1)
 			logger.Warn("RADIUS correlation allocator pin unavailable")
 			return
 		}
 		allocator, err := li.NewRADIUSCorrelationAllocator(li.RADIUSCorrelationConfig{RequestLifetime: p.config.LIRADIUSCorrelationLifetime, Path: path, NFID: p.config.ProcessorID, IPID: p.config.ProcessorID})
 		if err != nil {
 			liX2Errors.Add(1)
-			p.radiusLIStats.AllocationErrors++
+			p.radiusLIStats.addCounter(&p.radiusLIStats.AllocationErrors, 1)
 			logger.Warn("RADIUS correlation allocator unavailable", "error", err)
 			return
 		}
@@ -84,42 +84,42 @@ func (p *Processor) deliverLIRADIUS(task *li.InterceptTask, observation *radius.
 	correlation, err := p.radiusLIAllocator.Allocate(observation)
 	if err != nil {
 		liX2Errors.Add(1)
-		p.radiusLIStats.AllocationErrors++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.AllocationErrors, 1)
 		logger.Warn("RADIUS correlation allocation failed", "error", err)
 		return
 	}
 	pdu, err := liRADIUSEncoder.Encode(observation, task.XID, correlation)
 	if err != nil {
 		liX2Errors.Add(1)
-		p.radiusLIStats.EncodingErrors++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.EncodingErrors, 1)
 		logger.Warn("RADIUS X2 encoding failed", "error", err)
 		return
 	}
 	if err := p.addLIMatchedTarget(pdu, task); err != nil {
 		liX2Errors.Add(1)
-		p.radiusLIStats.EncodingErrors++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.EncodingErrors, 1)
 		logger.Warn("RADIUS X2 matched target encoding failed", "error", err)
 		return
 	}
 	raw, err := pdu.MarshalBinary()
 	if err != nil {
 		liX2Errors.Add(1)
-		p.radiusLIStats.EncodingErrors++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.EncodingErrors, 1)
 		logger.Warn("RADIUS X2 serialization failed", "error", err)
 		return
 	}
 	liX2Encoded.Add(1)
-	p.radiusLIStats.Encoded++
+	p.radiusLIStats.addCounter(&p.radiusLIStats.Encoded, 1)
 	if liDeliveryClient == nil {
 		liX2Skipped.Add(1)
-		p.radiusLIStats.Skipped++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.Skipped, 1)
 		return
 	}
 	admission, active = p.liManager.AcquireTaskAdmission(task.XID, task.ActivationGeneration)
 	if !active {
-		p.radiusLIStats.StaleGeneration++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.StaleGeneration, 1)
 		liX2Skipped.Add(1)
-		p.radiusLIStats.Skipped++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.Skipped, 1)
 		return
 	}
 	defer admission.Release()
@@ -129,10 +129,10 @@ func (p *Processor) deliverLIRADIUS(task *li.InterceptTask, observation *radius.
 			ProfileRevision: observation.Scope.ProfileRevision, NFID: p.config.ProcessorID, IPID: p.config.ProcessorID, CorrelationID: correlation}}
 	if err := liDeliveryClient.SendX2WithMetadata(task.XID, task.DestinationIDs, raw, metadata); err != nil {
 		liX2Errors.Add(1)
-		p.radiusLIStats.QueueErrors++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.QueueErrors, 1)
 		logger.Debug("RADIUS X2 queue admission failed", "error", err)
 	} else {
-		p.radiusLIStats.QueueAccepted++
+		p.radiusLIStats.addCounter(&p.radiusLIStats.QueueAccepted, 1)
 	}
 }
 
@@ -151,7 +151,12 @@ func (p *Processor) closeLIRADIUS() {
 
 func (p *Processor) logRADIUSDeliveryStats() {
 	s := p.radiusLIStats
+	version := uint32(0)
+	if s.CounterEpoch != "" {
+		version = 1
+	}
 	logger.Info("RADIUS X2 counters", "processor_id", p.config.ProcessorID,
+		"counter_version", version, "counter_epoch", s.CounterEpoch, "counters_saturated", s.CountersSaturated,
 		"stale_generations", s.StaleGeneration, "allocation_errors", s.AllocationErrors,
 		"encoding_errors", s.EncodingErrors, "encoded", s.Encoded, "queue_accepted", s.QueueAccepted,
 		"queue_errors", s.QueueErrors, "skipped", s.Skipped)

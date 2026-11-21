@@ -4018,3 +4018,103 @@ through final verification. The two scoped owner items are complete: the plan
 now contains 330 checked and 97 unchecked items. Broader cumulative-counter and
 stage-accounting rows remain open. These checks make no physical capture,
 privileged kernel, CUDA, management-RPC or MDF acceptance claim.
+
+
+<a id="hc-22-li-manager-diagnostics"></a>
+
+## LI manager and private RADIUS diagnostic owners
+
+Four manager groups start independent diagnostic epochs in NewManager and
+retain them through task/filter churn, startup retry, reconciliation and Stop.
+Fresh managers create fresh runtime diagnostics; nil/literal and non-LI
+observations do not gain epochs by being read. Inherited filter rejection and
+successful repair increments use short diagnostic barriers; startup and
+reconciliation publish counts and metadata in immutable snapshots under existing
+snapshot serialization. Diagnostic locks never cover callbacks or I/O.
+
+Checked increments keep exact maximum exact and clamp positive overflow with a
+sticky owner-local marker. Startup's displayed next-attempt ordinal cannot wrap.
+Reconciliation warning suppression uses prior snapshot presence rather than a
+capped attempt total. Only attempts and warning suppression are cumulative there;
+per-attempt failure populations, bounded sanitized details, truncation and orphan
+flags remain current observations. Definition metadata qualifies repairs only,
+not current incomplete/pull-only/conflict/window gauges. No durable formats,
+state incarnations, task generations, replay confirmation, orphan streaks,
+filters, task leases, correlation, resource limits or authority changes.
+
+Additive management fields qualify only inherited provenance refusals
+(LIEncodingStats18, scalar15), startup attempts (LIStartupSyncStats6, scalar2),
+reconciliation attempts/warning suppression (LIReconciliationStats13, scalars3/12)
+and definition repairs (LIDefinitionStats7, scalar6). Existing process encoding,
+resolver, policy, source RTP and delivery/journal owners remain independent.
+Inherited refusals count existing rejected filter occurrences, potentially several
+on one RTP packet, not unique packet loss. Status JSON clones complete
+administrative subtrees, including bounded failure entries and unknown backing.
+Version 1 plus nonempty epoch qualifies measured zero and false saturation;
+missing, empty-epoch and future metadata remain unavailable.
+
+Private RADIUS diagnostics instead belong to an LI-enabled Processor constructor,
+independently of its manager, replaceable allocator and process-wide encoding
+owners. All seven existing callback/PDU totals use checked additions under
+radiusLIMu. The existing periodic/final structured log reports version, epoch,
+saturation and counts together; logging does not create ownership or change the
+report clock. Shutdown and allocator replacement preserve that lifetime. Disabled,
+non-LI and literal owners remain unqualified. No private RADIUS wire scalar is
+added. Different callback/PDU and destination-copy populations retain their
+existing units; overlapping process encoding outcomes must not be summed.
+
+Implementation and regression evidence:
+
+- [x] [Manager diagnostic barriers](../../internal/pkg/li/manager_diagnostic_counters.go), [constructor, inherited refusal and successful push repair](../../internal/pkg/li/manager.go), [startup attempt and retry ordinal](../../internal/pkg/li/startup_sync.go), [snapshot publication and prior-publication sentinel](../../internal/pkg/li/snapshot_sync.go), [successful pull repair and exact gauges](../../internal/pkg/li/definition_convergence.go), and [actual recording/authority/lifetime/concurrency controls](../../internal/pkg/li/manager_diagnostic_counters_test.go).
+- [x] [Processor constructor](../../internal/pkg/processor/processor.go), [LI-enabled private owner](../../internal/pkg/processor/processor_radius_counters_li.go), [non-LI unavailability](../../internal/pkg/processor/processor_radius_counters_stub.go), [checked private arithmetic](../../internal/pkg/processor/processor_radius_counters.go), [all existing RADIUS callback/log sites](../../internal/pkg/processor/processor_radius_li.go), and [actual seven-population boundary, lifecycle, log and concurrent refusal controls](../../internal/pkg/processor/processor_radius_counters_test.go).
+- [x] [Independent processor mapping](../../internal/pkg/processor/processor_li.go), [typed maximum mapping versus actual public repair/provenance status/wire](../../internal/pkg/processor/processor_li_manager_counters_test.go), and [actual pending-to-success ADMF startup with loopback management status](../../internal/pkg/processor/processor_li_startup_test.go).
+- [x] [Whole-message administrative JSON clones](../../internal/pkg/statusclient/json.go), [four independent owner, exact latest-state and detached future/unknown JSON controls](../../internal/pkg/statusclient/li_manager_counters_test.go), and [older-reader exact four-field compatibility retaining previous owner metadata](../../internal/pkg/processorcount/li_manager_counters_compatibility_test.go).
+
+Near-maximum fixtures seed existing diagnostic values before actual recording;
+they do not generate 2^64 operations. Manager leaf tests exercise real HTTP startup
+failure/recovery, actual periodic reconciliation preserving two-poll orphan
+removal after cap, both pull and push repair boundaries, and inherited refusal
+followed by valid same-call authorization. Private RADIUS tests invoke actual
+callbacks for all seven outcomes, including allocation/encoder/queue refusal and
+successful encoding/enqueue after cap; selected allocation cases inject an
+allocator. Existing actual TLS/error/pressure and task-change controls also pass.
+
+Processor extreme-value mapping uses typed neutral snapshots, separately from
+actual public repair/provenance operations and status/wire publication. The
+startup fixture uses authenticated encrypted local state, real HTTP ADMF and an
+insecure loopback management RPC; it asserts pending/success and independent
+startup/reconciliation ownership without claiming mTLS. Consumer tests retain
+32-entry failure details, future metadata and unknown wire bytes in detached
+clones and deterministic old-reader round trips. Independent source, authority
+and projection reviews found no material issues.
+
+Other Manager/X1 error families, source ownership and kernel/map loss-change
+accounting remain separate work. Broader cumulative-counter and stage-accounting
+rows remain open. Analysis revision stays `network-observations-v13`; no new
+performance acceptance gate, hardware qualification or resource-limit change.
+
+Focused manager race checks pass three repetitions, including real startup
+recovery, post-cap two-poll orphan removal, both successful repair sites and
+valid provenance after refusal. Private RADIUS focused normal and all+LI race
+checks pass, with three race repetitions covering seven actual callback
+populations, allocator replacement, shutdown, logs and concurrent refusal
+snapshots. Processor typed/extreme and actual repair/provenance/startup
+publication passes three all+LI race repetitions. Ordinary and all+LI consumer
+compatibility/JSON race checks also pass three repetitions. Independent source,
+authority and projection reviews found no material issues.
+
+Full affected all+LI race suites pass every LI package, delivery (117.254s),
+processor (165.089s) and affected processor subpackages. Full consumer race
+suites pass. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Management generation reproduces exactly. Manual checks and
+English, German and Catalan editions pass with all 6,680 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Frozen production/test hashes remain unchanged. The final serialized project
+suite result is recorded below when complete.
+
+The final serialized `make test` passes all-tag packages, integration (120.155s)
+and every dedicated LI package. Frozen production/test hashes remain unchanged
+through final project verification. Both scoped manager/private RADIUS items
+are complete: the plan now contains 332 checked and 97 unchecked items. Broader
+cumulative-counter and stage-accounting rows remain open. These checks make no
+physical capture, privileged kernel, CUDA or MDF receiver-acceptance claim.

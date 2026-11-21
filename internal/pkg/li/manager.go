@@ -145,6 +145,10 @@ type PacketBatchProcessor func(tasks []*InterceptTask, pkt *types.PacketDisplay)
 //
 // The Manager is the main entry point for LI operations in the processor.
 type Manager struct {
+	inheritedDiagnostics  managerDiagnosticOwner
+	startupDiagnostics    managerDiagnosticOwner
+	snapshotDiagnostics   managerDiagnosticOwner
+	definitionDiagnostics managerDiagnosticOwner
 	iriMu                 sync.RWMutex
 	iriObjects            []iripolicy.Object
 	iriConfirmed          map[uuid.UUID]bool
@@ -273,10 +277,12 @@ type managerAtomicStats struct {
 
 // ManagerStats contains LI processing statistics.
 type ManagerStats struct {
-	IRIPolicy    IRIPolicyStats
-	Definitions  DefinitionStats
-	StartupSync  StartupSyncStatus
-	SnapshotSync SnapshotSyncStatus
+	InheritedCounterEpoch      string
+	InheritedCountersSaturated bool
+	IRIPolicy                  IRIPolicyStats
+	Definitions                DefinitionStats
+	StartupSync                StartupSyncStatus
+	SnapshotSync               SnapshotSyncStatus
 	// RADIUSStaleReferences counts rejected task owner references at admission.
 	RADIUSStaleReferences       uint64
 	PacketsProcessed            uint64
@@ -358,6 +364,10 @@ func NewManager(config ManagerConfig, deactivationCallback DeactivationCallback)
 	config.IRIProfile = cloneIRIProfile(config.IRIProfile)
 	recoveryCtx, recoveryCancel := context.WithCancel(context.Background())
 	m := &Manager{
+		inheritedDiagnostics:  newManagerDiagnosticOwner(),
+		startupDiagnostics:    newManagerDiagnosticOwner(),
+		snapshotDiagnostics:   newManagerDiagnosticOwner(),
+		definitionDiagnostics: newManagerDiagnosticOwner(),
 		recoveryCtx:           recoveryCtx,
 		recoveryCancel:        recoveryCancel,
 		config:                config,
@@ -1288,7 +1298,7 @@ func (m *Manager) validatedFilterIDs(pkt *types.PacketDisplay, provenance Packet
 		if authoritative && exists && (match.Filter.Type != management.FilterType_FILTER_IP_ADDRESS || localSelection) && !sharedfilter.IsRADIUSFilter(match.Filter.Type) {
 			valid = append(valid, match.FilterID)
 		} else if exists {
-			m.stats.inheritedProvenanceRejected.Add(1)
+			m.inheritedDiagnostics.addAtomic(&m.stats.inheritedProvenanceRejected, 1)
 		}
 	}
 	return stableFilterUnion(valid, nil)
@@ -1356,7 +1366,7 @@ func (m *Manager) ActivateTask(task *InterceptTask) error {
 			if err := m.promoteTaskDefinitionLocked(task); err != nil {
 				return err
 			}
-			m.definitionRepairs.Add(1)
+			m.definitionDiagnostics.addAtomic(&m.definitionRepairs, 1)
 			logger.Info("LI task definition repaired", "xid", task.XID, "provenance", DefinitionPush, "fields", changedDefinitionFields(held, task), "reason", "full_activation")
 			return nil
 		}
@@ -2350,7 +2360,12 @@ func convertTaskStatusToX1(s TaskStatus) x1.TaskStatus {
 
 // Stats returns current LI processing statistics.
 func (m *Manager) Stats() ManagerStats {
+	if m == nil {
+		return ManagerStats{}
+	}
+	inherited, epoch, saturated := m.inheritedDiagnostics.snapshotAtomic(&m.stats.inheritedProvenanceRejected)
 	return ManagerStats{
+		InheritedCounterEpoch: epoch, InheritedCountersSaturated: saturated,
 		IRIPolicy:                   m.IRIPolicyStats(),
 		Definitions:                 m.definitionStats(),
 		StartupSync:                 m.StartupSyncStatus(),
@@ -2362,7 +2377,7 @@ func (m *Manager) Stats() ManagerStats {
 		X3EventsSent:                m.stats.x3EventsSent.Load(),
 		MatchErrors:                 m.stats.matchErrors.Load(),
 		RejectedCombinations:        m.stats.rejectedCombinations.Load(),
-		InheritedProvenanceRejected: m.stats.inheritedProvenanceRejected.Load(),
+		InheritedProvenanceRejected: inherited,
 	}
 }
 

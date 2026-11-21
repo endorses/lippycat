@@ -42,10 +42,14 @@ func startupFailureSummary(err error) string {
 }
 
 func (m *Manager) StartupSyncStatus() StartupSyncStatus {
+	if m == nil {
+		return StartupSyncStatus{}
+	}
 	if status := m.startupStatus.Load(); status != nil {
 		return *status
 	}
-	return StartupSyncStatus{}
+	epoch, saturated := m.startupDiagnostics.metadata()
+	return StartupSyncStatus{CounterEpoch: epoch, CountersSaturated: saturated}
 }
 
 func (m *Manager) syncAttemptTimeout() time.Duration {
@@ -66,7 +70,7 @@ func (m *Manager) attemptStartupSync() bool {
 		return false
 	}
 	status.State = StartupSyncPending
-	status.Attempts++
+	status.Attempts, status.CounterEpoch, status.CountersSaturated = m.startupDiagnostics.increment(status.Attempts, 1)
 	status.LastAttempt = time.Now().UTC()
 	m.startupStatus.Store(&status)
 	ctx, cancel := context.WithTimeout(m.recoveryCtx, m.syncAttemptTimeout())
@@ -107,7 +111,7 @@ func (m *Manager) retryStartupSync() {
 			return
 		case <-timer.C:
 		}
-		logger.Debug("Retrying ADMF startup synchronization", "attempt", m.StartupSyncStatus().Attempts+1)
+		logger.Debug("Retrying ADMF startup synchronization", "attempt", nextDiagnosticOrdinal(m.StartupSyncStatus().Attempts))
 		if !m.attemptStartupSync() {
 			return
 		}

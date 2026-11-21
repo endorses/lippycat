@@ -94,5 +94,26 @@ func (r Resources) Report(source string) (Report, error) {
 	add(ForwardingPayloadSetting.Key, r.ForwardingPayloadBytes, r.ForwardingPayloadBytes, "bytes", "bytes", "queue_batch_sender_payload", false, true)
 	add(DiskEnabledSetting.Key, r.DiskEnabled, r.DiskEnabled, "boolean", "boolean", "generation_disk_overflow", false, true)
 	add(DiskBufferSetting.Key, r.DiskMaxMB, disk, "MiB", "bytes", "generation_disk_overflow", false, r.DiskEnabled)
+	sipPriority := r.SIPPriority.Config
+	add(SIPPromotionFlowsSetting.Key, sipPriority.PromotionMaxFlows, sipPriority.PromotionMaxFlows, "flows", "flows", "producer_bidirectional_sip_promotions", false, true)
+	add(SIPPromotionIdleSetting.Key, sipPriority.PromotionIdleTimeout.String(), int64(sipPriority.PromotionIdleTimeout), "Go_duration", "nanoseconds", "producer_bidirectional_sip_promotions", false, true)
+	add(SIPPortHintsSetting.Key, sipPriority.PortHints, sipPriority.PortHints, "boolean", "boolean", "sip_scheduling_only", false, true)
+	add(SIPPartialHintsSetting.Key, sipPriority.PartialPrefixHints, sipPriority.PartialPrefixHints, "boolean", "boolean", "sip_scheduling_only", false, true)
+	add(SIPCleartextPortsSetting.Key, append([]string{}, r.SIPPriority.RequestedPorts...), append([]uint16{}, sipPriority.CleartextPorts...), "decimal_port_strings", "ports", "optional_cleartext_sip_port_hints", false, sipPriority.PortHints)
+	for _, family := range []struct {
+		name, scope, datagramScope               string
+		datagrams, fragments, bytes, perDatagram int
+		age                                      time.Duration
+	}{
+		{"ipv4_defrag", "per_ipv4_reassembler", "per_ipv4_datagram", r.IPv4Defrag.MaxDatagrams, r.IPv4Defrag.MaxFragments, r.IPv4Defrag.MaxPayloadBytes, r.IPv4Defrag.MaxFragmentsPerDatagram, r.IPv4Defrag.StaleAge},
+		{"ipv6_defrag", "shared_ipv6_pool", "per_ipv6_datagram", r.IPv6Defrag.MaxDatagrams, r.IPv6Defrag.MaxFragments, r.IPv6Defrag.MaxPayloadBytes, r.IPv6Defrag.MaxFragmentsPerDatagram, r.IPv6Defrag.StaleAge},
+	} {
+		add(family.name+".max_datagrams", family.datagrams, family.datagrams, "datagrams", "datagrams", family.scope, false, true)
+		add(family.name+".max_fragments", family.fragments, family.fragments, "fragments", "fragments", family.scope, false, true)
+		add(family.name+".max_payload_bytes", family.bytes, family.bytes, "bytes", "bytes", family.scope, false, true)
+		add(family.name+".max_fragments_per_datagram", family.perDatagram, family.perDatagram, "fragments", "fragments", family.datagramScope, false, true)
+		add(family.name+".stale_age", family.age.String(), int64(family.age), "Go_duration", "nanoseconds", family.scope, false, true)
+	}
+	add("ipv4_defrag.sweep_interval", r.IPv4Defrag.SweepInterval.String(), int64(r.IPv4Defrag.SweepInterval), "Go_duration", "nanoseconds", "per_ipv4_reassembler", false, true)
 	return report, nil
 }

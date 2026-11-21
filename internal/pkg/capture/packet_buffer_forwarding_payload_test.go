@@ -54,13 +54,21 @@ func TestForwardingByteBlockedAdmissionJoinsCloseAndCloseInputs(t *testing.T) {
 				if closeInputs {
 					pb.CloseInputs()
 				} else {
+					// Select terminal context cancellation before waking admission;
+					// CloseInputs below independently checks graceful closure.
+					pb.cancel()
 					pb.Close()
 				}
 				close(closed)
 			}()
 			select {
 			case err := <-result:
-				require.ErrorIs(t, err, payloadbudget.ErrClosed)
+				if closeInputs {
+					require.ErrorIs(t, err, ErrPacketBufferClosed)
+				} else {
+					require.ErrorIs(t, err, context.Canceled)
+				}
+				require.NotErrorIs(t, err, payloadbudget.ErrClosed)
 			case <-time.After(time.Second):
 				t.Fatal("byte-blocked sender outlived input retirement")
 			}
@@ -72,6 +80,21 @@ func TestForwardingByteBlockedAdmissionJoinsCloseAndCloseInputs(t *testing.T) {
 			require.Equal(t, n, pool.Snapshot().Bytes, "retirement must not revoke another owner")
 		})
 	}
+}
+
+func TestForwardingPayloadIndependentPoolClosureRemainsDistinct(t *testing.T) {
+	packet, _, n := sameSizePayloadPackets()
+	pb := manualPayloadBuffer(t, 2, 2, 2*n)
+	pb.forwardingPayload = payloadbudget.New(n)
+	pb.forwardingPayload.CloseAdmission()
+	err := pb.SendBlockingContext(t.Context(), packet)
+	require.ErrorIs(t, err, payloadbudget.ErrClosed)
+	require.NotErrorIs(t, err, ErrPacketBufferClosed)
+	require.NoError(t, pb.sendUnavailable(t.Context()))
+	require.Zero(t, pb.Len())
+	require.Zero(t, pb.Snapshot().InputPayloadBytes)
+	require.Zero(t, pb.forwardingPayload.Snapshot().Bytes)
+	requireNoAdmissionLoss(t, pb)
 }
 func TestForwardingPayloadCleanupDoesNotRequireInputPool(t *testing.T) {
 	packet, _, n := sameSizePayloadPackets()

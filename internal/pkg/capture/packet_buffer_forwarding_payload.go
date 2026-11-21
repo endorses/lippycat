@@ -3,6 +3,8 @@ package capture
 import (
 	"context"
 	"errors"
+
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 )
 
 // ReleaseForwardingPayload ends this capture queue consumer's reference. Parser
@@ -20,6 +22,14 @@ func (pb *PacketBuffer) reserveForwardingPayload(ctx context.Context, pkt Packet
 	var err error
 	if blocking {
 		pkt.forwardingPayload, err = pb.forwardingPayload.AcquireUntilWithExtra(ctx, pkt.OriginalRecord(), data, extra, pb.ctx.Done(), pb.tcpEnqueueGate.stopped)
+		if errors.Is(err, payloadbudget.ErrClosed) {
+			// The shared budget also observes buffer retirement. Report the
+			// actual admission lifetime cause, while preserving an independent
+			// pool closure when this packet buffer remains available.
+			if unavailable := pb.sendUnavailable(ctx); unavailable != nil {
+				err = unavailable
+			}
+		}
 	} else {
 		pkt.forwardingPayload, err = pb.forwardingPayload.TryAcquireWithExtra(pkt.OriginalRecord(), data, extra)
 	}

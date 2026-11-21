@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/stretchr/testify/require"
 )
 
@@ -205,6 +206,84 @@ func TestInputPayloadCloseInputsWakesByteBlockedAdmission(t *testing.T) {
 	pb.Close()
 	require.Zero(t, pb.Snapshot().InputPayloadBytes)
 	requireNoAdmissionLoss(t, pb)
+}
+
+func TestInputPayloadRetirementBeforeForwardingReservation(t *testing.T) {
+	for _, withPool := range []bool{false, true} {
+		for _, cause := range []string{"close_inputs", "caller_cancel", "buffer_cancel"} {
+			t.Run(map[bool]string{false: "no_pool", true: "shared_pool"}[withPool]+"/"+cause, func(t *testing.T) {
+				regular, _, n := sameSizePayloadPackets()
+				pb := manualPayloadBuffer(t, 8, 8, 4*n)
+				if withPool {
+					pb.forwardingPayload = payloadbudget.New(8 * n)
+				}
+				for range 3 {
+					require.NoError(t, pb.SendBlockingContext(t.Context(), regular))
+				}
+				before := pb.forwardingPayload.Snapshot().Bytes
+				entered, resume := make(chan struct{}), make(chan struct{})
+				var release sync.Once
+				unblock := func() { release.Do(func() { close(resume) }) }
+				t.Cleanup(unblock)
+				checks := 0 // Only the one sender below invokes this callback.
+				pb.SetPauseFn(func() bool {
+					checks++
+					if checks == 2 {
+						// The second check is after lockEnqueue and immediately
+						// before forwarding/input payload reservation.
+						close(entered)
+						<-resume
+					}
+					return false
+				})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() { done <- pb.SendBlockingContext(ctx, regular) }()
+				select {
+				case <-entered:
+				case <-time.After(5 * time.Second):
+					t.Fatal("sender did not reach pre-reservation boundary")
+				}
+				want := ErrPacketBufferClosed
+				if cause == "caller_cancel" {
+					cancel()
+					want = context.Canceled
+				} else if cause == "buffer_cancel" {
+					pb.cancel()
+					want = context.Canceled
+				}
+				closed := make(chan struct{})
+				go func() { pb.CloseInputs(); close(closed) }()
+				select {
+				case <-pb.tcpEnqueueGate.stopped:
+				case <-time.After(5 * time.Second):
+					t.Fatal("input closure did not stop admission")
+				}
+				select {
+				case <-closed:
+					t.Fatal("input closure did not join the held sender")
+				default:
+				}
+				unblock()
+				err := admissionResult(t, done)
+				require.ErrorIs(t, err, want)
+				require.NotErrorIs(t, err, payloadbudget.ErrClosed)
+				select {
+				case <-closed:
+				case <-time.After(5 * time.Second):
+					t.Fatal("input closure did not finish after sender joined")
+				}
+				require.Equal(t, 3*n, pb.Snapshot().InputPayloadBytes)
+				require.Equal(t, before, pb.forwardingPayload.Snapshot().Bytes)
+				require.Len(t, pb.ch, 3, "refused admission must not enqueue a fourth packet")
+				requireNoAdmissionLoss(t, pb)
+				pb.Close()
+				require.Zero(t, pb.Snapshot().InputPayloadBytes)
+				require.Zero(t, pb.forwardingPayload.Snapshot().Bytes)
+			})
+		}
+	}
 }
 
 func TestInputPayloadDrainAndInitialDiscardMarkersDoNotRetainBytes(t *testing.T) {

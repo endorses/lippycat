@@ -27,6 +27,9 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", "LIPPYCAT_PCAP_BUFFER_SIZE", "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB",
 		"LIPPYCAT_PCAP_TIMEOUT_MS", "PCAP_TIMEOUT_MS", "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES",
 		"LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED",
+		"LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", "LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS",
+		"LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV4_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV4_DEFRAG_STALE_AGE", "LIPPYCAT_IPV4_DEFRAG_SWEEP_INTERVAL",
+		"LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV6_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV6_DEFRAG_STALE_AGE",
 	} {
 		if previous, found := os.LookupEnv(key); found {
 			require.NoError(t, os.Unsetenv(key))
@@ -58,6 +61,13 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.capture.snaplen": true, "pcap_buffer_size": true, "pcap_timeout_ms": true,
 		"hunter.capture_payload_bytes": true, "hunter.forwarding_payload_bytes": true,
 		"hunter.disk_buffer.enabled": true, "hunter.disk_buffer.max_mb": true,
+	}
+	for _, key := range []string{
+		"hunter.sip_priority.promotion_max_flows", "hunter.sip_priority.promotion_idle_timeout", "hunter.sip_priority.port_hints", "hunter.sip_priority.partial_prefix_hints", "hunter.sip_priority.cleartext_ports",
+		"ipv4_defrag.max_datagrams", "ipv4_defrag.max_fragments", "ipv4_defrag.max_payload_bytes", "ipv4_defrag.max_fragments_per_datagram", "ipv4_defrag.stale_age", "ipv4_defrag.sweep_interval",
+		"ipv6_defrag.max_datagrams", "ipv6_defrag.max_fragments", "ipv6_defrag.max_payload_bytes", "ipv6_defrag.max_fragments_per_datagram", "ipv6_defrag.stale_age",
+	} {
+		expected[key] = true
 	}
 	rows := make(map[string]map[string]any)
 	require.Len(t, report.Resources, len(expected))

@@ -47,6 +47,9 @@ type Resources struct {
 	Snaplen, KernelBufferBytes, ReadTimeoutMS, DiskMaxMB int
 	CapturePayloadBytes, ForwardingPayloadBytes          uint64
 	DiskEnabled                                          bool
+	SIPPriority                                          SIPPriorityResolution
+	IPv4Defrag                                           capture.IPv4DefragConfig
+	IPv6Defrag                                           capture.IPv6DefragConfig
 	sources                                              map[string]cmdutil.SettingSource
 }
 
@@ -190,6 +193,28 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r.DiskEnabled, r.sources[DiskEnabledSetting.Key], err = DiskEnabledSetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err
+	}
+	r.SIPPriority, err = ResolveSIPPriorityWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range r.SIPPriority.Sources {
+		r.sources[key] = source
+	}
+	var sources map[string]cmdutil.SettingSource
+	r.IPv4Defrag, sources, err = capture.ResolveIPv4DefragConfigWithSource(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range sources {
+		r.sources[key] = source
+	}
+	r.IPv6Defrag, sources, err = capture.ResolveIPv6DefragConfigWithSource(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range sources {
+		r.sources[key] = source
 	}
 	return r, nil
 }

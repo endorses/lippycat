@@ -17,19 +17,29 @@ type StringSetting struct {
 }
 
 func (s StringSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (string, error) {
+	value, _, err := s.ResolveWithSource(v, flags)
+	return value, err
+}
+
+// ResolveWithSource preserves Resolve's selected value and reports its layer.
+// Programmatic and file Viper values retain the existing uncertain Viper label.
+func (s StringSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (string, SettingSource, error) {
+	source := fallbackSettingSource(v, s.Key)
 	var raw any
 	if flag := explicitSettingFlag(flags, s.Flag); flag != nil {
 		value, err := flags.GetString(s.Flag)
 		if err != nil {
-			return "", s.invalid()
+			return "", source, s.invalid()
 		}
+		source = SourceFlag
 		raw = value
 	} else if text, present := os.LookupEnv(s.Environment); s.Environment != "" && present {
+		source = SourceEnvironment
 		raw = text
 	} else {
 		value, present, err := selectedNativeSetting(v, s.Key)
 		if err != nil {
-			return "", s.invalid()
+			return "", source, s.invalid()
 		}
 		if present {
 			raw = value
@@ -42,9 +52,9 @@ func (s StringSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (string, er
 	}
 	value, ok := raw.(string)
 	if !ok || strings.ContainsRune(value, 0) {
-		return "", s.invalid()
+		return "", source, s.invalid()
 	}
-	return value, nil
+	return value, source, nil
 }
 
 func (s StringSetting) invalid() error {
@@ -59,6 +69,13 @@ type StringListSetting struct {
 }
 
 func (s StringListSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]string, error) {
+	value, _, err := s.ResolveWithSource(v, flags)
+	return value, err
+}
+
+// ResolveWithSource returns an owned list and its selected configuration layer.
+func (s StringListSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) ([]string, SettingSource, error) {
+	source := fallbackSettingSource(v, s.Key)
 	var values []string
 	if flag := explicitSettingFlag(flags, s.Flag); flag != nil {
 		var value []string
@@ -69,19 +86,21 @@ func (s StringListSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]stri
 			value, err = flags.GetStringSlice(s.Flag)
 		}
 		if err != nil {
-			return nil, s.invalid()
+			return nil, source, s.invalid()
 		}
+		source = SourceFlag
 		values = value
 	} else if text, present := os.LookupEnv(s.Environment); s.Environment != "" && present {
 		value, err := parseSingleCSVRecord(text)
 		if err != nil {
-			return nil, s.invalid()
+			return nil, source, s.invalid()
 		}
+		source = SourceEnvironment
 		values = value
 	} else {
 		raw, present, err := selectedNativeSetting(v, s.Key)
 		if err != nil {
-			return nil, s.invalid()
+			return nil, source, s.invalid()
 		}
 		if !present {
 			raw = v.Get(s.Key)
@@ -98,23 +117,23 @@ func (s StringListSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]stri
 				for i, item := range value {
 					text, ok := item.(string)
 					if !ok {
-						return nil, s.invalid()
+						return nil, source, s.invalid()
 					}
 					values[i] = text
 				}
 			default:
-				return nil, s.invalid()
+				return nil, source, s.invalid()
 			}
 		}
 	}
 	result := make([]string, len(values))
 	for i, value := range values {
 		if strings.ContainsRune(value, 0) {
-			return nil, s.invalid()
+			return nil, source, s.invalid()
 		}
 		result[i] = value
 	}
-	return result, nil
+	return result, source, nil
 }
 
 func (s StringListSetting) invalid() error {

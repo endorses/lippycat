@@ -135,7 +135,7 @@ func newFiniteEventFixture(t *testing.T, profile string, packets []capture.Packe
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	gate := &finiteEventGate{client: eventsv1.NewEventServiceClient(conn), block: blockACK, entered: make(chan struct{}), binding: binding}
-	heartbeat := &finiteHeartbeatControl{block: blockHeartbeat, entered: make(chan struct{}), release: make(chan struct{})}
+	heartbeat := &finiteHeartbeatControl{block: blockHeartbeat, entered: make(chan struct{}), release: make(chan struct{}), retired: make(chan struct{})}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	registrations := new(atomic.Uint32)
@@ -145,6 +145,9 @@ func newFiniteEventFixture(t *testing.T, profile string, packets []capture.Packe
 		}
 		return handler(ctx, request)
 	}), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if info.FullMethod == management.ManagementService_Heartbeat_FullMethodName {
+			defer heartbeat.retireOnce.Do(func() { close(heartbeat.retired) })
+		}
 		return handler(srv, finiteReceiptGate{ServerStream: stream, heartbeat: heartbeat})
 	}))
 	management.RegisterManagementServiceServer(server, receiver.p)

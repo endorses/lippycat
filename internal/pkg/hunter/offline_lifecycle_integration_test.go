@@ -48,11 +48,13 @@ type finiteReceiptGate struct {
 }
 
 type finiteHeartbeatControl struct {
-	block   bool
-	settled func() bool
-	entered chan struct{}
-	release chan struct{}
-	once    sync.Once
+	block      bool
+	settled    func() bool
+	entered    chan struct{}
+	release    chan struct{}
+	once       sync.Once
+	retired    chan struct{}
+	retireOnce sync.Once
 }
 
 type finiteStatusOptions struct {
@@ -152,7 +154,7 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 	if len(options) != 0 {
 		statusOptions = options[0]
 	}
-	f.heartbeat = &finiteHeartbeatControl{block: statusOptions.block, entered: make(chan struct{}), release: make(chan struct{})}
+	f.heartbeat = &finiteHeartbeatControl{block: statusOptions.block, entered: make(chan struct{}), release: make(chan struct{}), retired: make(chan struct{})}
 	f.store = packetreceipt.StoreConfig{Directory: filepath.Join(t.TempDir(), "receiver"), DestinationID: "receiver", Protection: "private", MaxBytes: 1 << 20, MaxRecordBytes: 16384, MaxSessions: 4, MaxRecords: 16, MaxLossRanges: 4}
 	require.NoError(t, packetreceipt.Initialize(f.store))
 	receiver, err := processor.New(processor.Config{ProcessorID: "receiver", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "filters", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, PacketCustody: processor.PacketCustodyConfig{Enabled: true, Store: f.store, AuthorityID: "receiver", SigningCertificate: certificate, SigningKey: key}})
@@ -172,6 +174,9 @@ func newFiniteHunterFixture(t *testing.T, corrupt, blockReceipt bool, filter *ma
 		}
 		return handler(ctx, request)
 	}), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if info.FullMethod == management.ManagementService_Heartbeat_FullMethodName {
+			defer f.heartbeat.retireOnce.Do(func() { close(f.heartbeat.retired) })
+		}
 		return handler(srv, &finiteReceiptGate{ServerStream: stream, block: blockReceipt, entered: f.receiptBlocked, once: &gateOnce, heartbeat: f.heartbeat, rawControl: statusOptions.rawControl, beforeFilterSnapshot: statusOptions.beforeFilterSnapshot, fixture: f, lastBatch: &data.ReliablePacketMessage{}})
 	}))
 	management.RegisterManagementServiceServer(server, receiver)

@@ -45,6 +45,9 @@ func configuredDeadlineResult(t *testing.T, result <-chan error) {
 		require.ErrorAs(t, err, &outcome)
 		require.Equal(t, huntershutdown.DeadlineExceeded, outcome.Outcome)
 		require.False(t, outcome.OwnerJoined)
+		require.GreaterOrEqual(t, len(outcome.Responsibilities), 2)
+		require.NotEmpty(t, outcome.Responsibilities[0], "deadline identifies the active cleanup phase")
+		require.Contains(t, outcome.Responsibilities, "exclusive resource ownership retained until actual completion")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	case <-time.After(5 * time.Second):
 		t.Fatal("configured total deadline did not return")

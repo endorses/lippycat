@@ -70,7 +70,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		return response.ProcessorStats.PacketBatchReports
 	}
 	require.Empty(t, check().Reports)
-	batch := &data.PacketBatch{HunterId: "edge", ProducerSessionId: "session", CaptureEpoch: "capture", Sequence: 9, TimestampNs: -123, Stats: &data.BatchStats{SelectionRevalidationRejectedPacketProducts: proto.Uint64(5), TotalCaptured: 17, CounterEpoch: "batch-counter", QueueGaugesAvailable: proto.Bool(false), BufferUsageAvailable: proto.Bool(false), CountersSaturated: proto.Bool(true)}}
+	batch := &data.PacketBatch{HunterId: "edge", ProducerSessionId: "session", CaptureEpoch: "capture", Sequence: 9, TimestampNs: -123, Stats: &data.BatchStats{SendErrorPacketProducts: proto.Uint64(4), SelectionRevalidationRejectedPacketProducts: proto.Uint64(5), TotalCaptured: 17, Dropped: 9, BatchChannelDrops: 9, CounterEpoch: "batch-counter", QueueGaugesAvailable: proto.Bool(false), BufferUsageAvailable: proto.Bool(false), CountersSaturated: proto.Bool(true)}}
 	direct, err := data.NewDataServiceClient(directConn).StreamPackets(ctx)
 	require.NoError(t, err)
 	require.NoError(t, direct.Send(batch))
@@ -84,15 +84,29 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.EqualValues(t, 17, first.Stats.TotalCaptured)
 	require.NotNil(t, first.Stats.SelectionRevalidationRejectedPacketProducts)
 	require.EqualValues(t, 5, first.Stats.GetSelectionRevalidationRejectedPacketProducts())
+	require.EqualValues(t, 4, first.Stats.GetSendErrorPacketProducts())
 	require.EqualValues(t, -123, first.BatchCreatedNs)
 	require.NotZero(t, first.ReceivedAtNs)
 	ownerEpoch := first.OwnerEpoch
 	beat, err := managementClient.Heartbeat(ctx)
 	require.NoError(t, err)
-	require.NoError(t, beat.Send(&management.HunterHeartbeat{HunterId: "edge", HeartbeatGeneration: registration.HeartbeatGeneration, Stats: &management.HunterStats{SelectionRevalidationRejectedPacketProducts: proto.Uint64(0), PacketsCaptured: 900, CounterEpoch: "heartbeat-counter"}}))
+	require.NoError(t, beat.Send(&management.HunterHeartbeat{HunterId: "edge", HeartbeatGeneration: registration.HeartbeatGeneration, Stats: &management.HunterStats{SendErrorPacketProducts: proto.Uint64(0), SelectionRevalidationRejectedPacketProducts: proto.Uint64(0), PacketsCaptured: 900, CounterEpoch: "heartbeat-counter"}}))
 	_, err = beat.Recv()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(reports, check()), "heartbeat does not merge or refresh packet snapshots")
+	response, err := managementClient.GetHunterStatus(ctx, &management.StatusRequest{HunterId: "edge"})
+	require.NoError(t, err)
+	topology, err := managementClient.GetTopology(ctx, &management.TopologyRequest{})
+	require.NoError(t, err)
+	for _, hunters := range [][]*management.ConnectedHunter{response.Hunters, topology.Processor.Hunters} {
+		require.Len(t, hunters, 1)
+		stats := hunters[0].Stats
+		require.Equal(t, "heartbeat-counter", stats.CounterEpoch)
+		require.Equal(t, proto.Uint64(0), stats.SendErrorPacketProducts)
+		require.Equal(t, proto.Uint64(0), stats.SelectionRevalidationRejectedPacketProducts)
+		require.Zero(t, stats.PacketsDropped)
+		require.Zero(t, stats.BatchChannelDrops)
+	}
 	batch.Sequence, batch.TimestampNs, batch.Stats = 1, 1<<62, nil
 	require.NoError(t, direct.Send(batch))
 	_, err = direct.Recv()

@@ -353,6 +353,8 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		BatchChannelDrops:            stats.BatchChannelDrops,
 		SelectionRevalidationRejectedPacketProducts:      stats.GetSelectionRevalidationRejectedPacketProducts(),
 		SelectionRevalidationRejectedPacketProductsKnown: stats.SelectionRevalidationRejectedPacketProducts != nil,
+		SendErrorPacketProducts:                          stats.GetSendErrorPacketProducts(),
+		SendErrorPacketProductsKnown:                     stats.SendErrorPacketProducts != nil,
 		BatchQueueRefusedPacketProducts:                  stats.GetBatchQueueRefusedPacketProducts(),
 		CaptureQueueRetiredPacketProducts:                stats.GetCaptureQueueRetiredPacketProducts(),
 		BatchQueueRefusedPacketProductsKnown:             stats.BatchQueueRefusedPacketProducts != nil,

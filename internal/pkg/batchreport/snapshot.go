@@ -31,6 +31,7 @@ func CloneStats(value *data.BatchStats) *data.BatchStats {
 		CounterEpoch: value.CounterEpoch, CountersSaturated: copyOptional(value.CountersSaturated),
 		CaptureQueueRetiredPacketProducts:           copyOptional(value.CaptureQueueRetiredPacketProducts),
 		SelectionRevalidationRejectedPacketProducts: copyOptional(value.SelectionRevalidationRejectedPacketProducts),
+		SendErrorPacketProducts:                     copyOptional(value.SendErrorPacketProducts),
 		QueueGaugesAvailable:                        copyOptional(value.QueueGaugesAvailable), BufferUsageAvailable: copyOptional(value.BufferUsageAvailable),
 	}
 }

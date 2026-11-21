@@ -37,6 +37,7 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
 		CaptureQueueRetired:           c.captureQueueRetired.Load(),
 		SelectionRevalidationRejected: c.selectionRevalidationRejectedPacketProducts.Load(),
+		SendErrorPacketProducts:       c.sendErrorPacketProducts.Load(),
 		Captured:                      c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
 		PostCaptureDropped: c.packetsDropped.Load(), Retirement: c.retirementDiscards.Load(), QueueRefusals: c.batchQueueRefusedPacketProducts.Load(),
 		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),

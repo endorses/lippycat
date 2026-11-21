@@ -255,6 +255,10 @@ type BatchStats struct {
 	// availability from an older producer must not become a measured zero.
 	SelectionRevalidationRejectedPacketProducts      uint64
 	SelectionRevalidationRejectedPacketProductsKnown bool
+	// SendErrorPacketProducts counts packet products in failed RPC send attempts.
+	// It is a nonadditive subset of the legacy post-capture drop aggregate.
+	SendErrorPacketProducts      uint64
+	SendErrorPacketProductsKnown bool
 	// CaptureQueueRetiredPacketProducts counts abandoned queue-owned PacketInfo
 	// products before selection. It is independent of legacy drop aggregates.
 	CaptureQueueRetiredPacketProducts      uint64

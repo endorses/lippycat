@@ -459,6 +459,14 @@ message HunterStats {
     // Absent or unsupported metadata means unavailable; zero is measured.
     // Does not qualify capture counters, gauges, loss, or source overflow.
     DiagnosticCounterMetadata tcp_counters = 54;
+    // Packet products passed to an actual best-effort whole-message Send that
+    // returned an error (including cancellation after the call began). Counts
+    // attempted products, not RPC calls or unique final/remote packet loss.
+    // Excludes local preparation, nil stream, policy/queue refusal and retirement.
+    // Nonadditive subset of legacy dropped/channel totals, with source epoch
+    // and sticky saturation. Never infer custody, receiver acceptance or health.
+    // Absent means this stage is unavailable; present zero is measured.
+    optional uint64 send_error_packet_products = 55;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

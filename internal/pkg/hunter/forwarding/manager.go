@@ -132,6 +132,13 @@ type selectionRevalidationStats interface {
 	GetSelectionRevalidationRejectedPacketProducts() uint64
 }
 
+// Send errors describe uncertain attempted products, not unique packet loss.
+// Legacy collectors without this optional stage retain unknown availability.
+type sendErrorStats interface {
+	RecordSendErrorPacketProducts(uint64)
+	GetSendErrorPacketProducts() uint64
+}
+
 // PacketBufferProvider provides access to the packet buffer
 type PacketBufferProvider interface {
 	GetPacketBuffer() *capture.PacketBuffer
@@ -824,6 +831,11 @@ func (m *Manager) SendBatch() {
 		queueRefused = queueStats.GetBatchQueueRefusedPacketProducts()
 	}
 	var captureRetired uint64
+	var sendErrors uint64
+	sendStats, sendErrorsKnown := m.statsCollector.(sendErrorStats)
+	if sendErrorsKnown {
+		sendErrors = sendStats.GetSendErrorPacketProducts()
+	}
 	var selectionRejected uint64
 	selectionStats, selectionRejectedKnown := m.statsCollector.(selectionRevalidationStats)
 	if selectionRejectedKnown {
@@ -866,6 +878,7 @@ func (m *Manager) SendBatch() {
 		captureRetired = snapshot.CaptureQueueRetired
 		captureRetiredKnown = true
 		selectionRejected = snapshot.SelectionRevalidationRejected
+		sendErrors = snapshot.SendErrorPacketProducts
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
 	}
 
@@ -897,6 +910,8 @@ func (m *Manager) SendBatch() {
 			RetirementDiscardsKnown:                          true,
 			SelectionRevalidationRejectedPacketProducts:      selectionRejected,
 			SelectionRevalidationRejectedPacketProductsKnown: selectionRejectedKnown,
+			SendErrorPacketProducts:                          sendErrors,
+			SendErrorPacketProductsKnown:                     sendErrorsKnown,
 			QueueGaugesAvailable:                             queueAvailable,
 			QueueGaugesAvailableKnown:                        true,
 			BufferUsageAvailableKnown:                        true,
@@ -1235,15 +1250,23 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		timedOut.Store(true)
 		m.signalDisconnect()
 	})
+	var sendAttempted bool
+	var sendProducts uint64
 	if err == nil {
 		m.pacer.Admit()
+		sendAttempted = true
+		sendProducts = uint64(len(wireBatch.Packets))
 		err = stream.Send(wireBatch)
 	}
 	timer.Stop()
 	if err != nil {
 		logger.Error("Failed to send batch", "error", err, "sequence", batch.Sequence,
 			"timed_out", timedOut.Load())
-		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		if measured, ok := m.statsCollector.(sendErrorStats); sendAttempted && ok {
+			measured.RecordSendErrorPacketProducts(sendProducts)
+		} else {
+			m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		}
 		m.recordSendFailure()
 		return false
 	}

@@ -916,6 +916,8 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.BatchChannelDrops = hunter.Stats.BatchChannelDrops
 		hunterInfo.SelectionRevalidationRejectedPacketProducts = hunter.Stats.GetSelectionRevalidationRejectedPacketProducts()
 		hunterInfo.SelectionRevalidationRejectedPacketProductsKnown = hunter.Stats.SelectionRevalidationRejectedPacketProducts != nil
+		hunterInfo.SendErrorPacketProducts = hunter.Stats.GetSendErrorPacketProducts()
+		hunterInfo.SendErrorPacketProductsKnown = hunter.Stats.SendErrorPacketProducts != nil
 		hunterInfo.BatchQueueRefusedPacketProducts = hunter.Stats.GetBatchQueueRefusedPacketProducts()
 		hunterInfo.CaptureQueueRetiredPacketProducts = hunter.Stats.GetCaptureQueueRetiredPacketProducts()
 		hunterInfo.BatchQueueRefusedPacketProductsKnown = hunter.Stats.BatchQueueRefusedPacketProducts != nil
@@ -1078,6 +1080,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.BatchChannelDrops = h.Stats.BatchChannelDrops
 				hunterInfo.SelectionRevalidationRejectedPacketProducts = h.Stats.GetSelectionRevalidationRejectedPacketProducts()
 				hunterInfo.SelectionRevalidationRejectedPacketProductsKnown = h.Stats.SelectionRevalidationRejectedPacketProducts != nil
+				hunterInfo.SendErrorPacketProducts = h.Stats.GetSendErrorPacketProducts()
+				hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
 				hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
 				hunterInfo.CaptureQueueRetiredPacketProducts = h.Stats.GetCaptureQueueRetiredPacketProducts()
 				hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil
@@ -1241,6 +1245,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.BatchChannelDrops = h.Stats.BatchChannelDrops
 			hunterInfo.SelectionRevalidationRejectedPacketProducts = h.Stats.GetSelectionRevalidationRejectedPacketProducts()
 			hunterInfo.SelectionRevalidationRejectedPacketProductsKnown = h.Stats.SelectionRevalidationRejectedPacketProducts != nil
+			hunterInfo.SendErrorPacketProducts = h.Stats.GetSendErrorPacketProducts()
+			hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
 			hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
 			hunterInfo.CaptureQueueRetiredPacketProducts = h.Stats.GetCaptureQueueRetiredPacketProducts()
 			hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil

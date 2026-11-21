@@ -43,6 +43,7 @@ type Collector struct {
 	retirementDiscards                          atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
+	sendErrorPacketProducts                     atomic.Uint64
 	bufferBytes                                 atomic.Uint64
 	captureLosses, analysisLosses, queueLosses  atomic.Uint64
 	unsupportedKindLosses, transportLosses      atomic.Uint64
@@ -109,6 +110,20 @@ func (c *Collector) RecordSelectionRevalidationRejectedPacketProducts(count uint
 
 func (c *Collector) GetSelectionRevalidationRejectedPacketProducts() uint64 {
 	return c.selectionRevalidationRejectedPacketProducts.Load()
+}
+
+// RecordSendErrorPacketProducts records products passed to a whole-message Send
+// that returned an error. The remote outcome can be uncertain. This nonadditive
+// stage and the existing post-capture dropped aggregate share one source barrier.
+func (c *Collector) RecordSendErrorPacketProducts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.sendErrorPacketProducts, count, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
+}
+
+func (c *Collector) GetSendErrorPacketProducts() uint64 {
+	return c.sendErrorPacketProducts.Load()
 }
 
 func (c *Collector) IncrementCaptureLoss(count uint64)  { c.add(&c.captureLosses, count) }
@@ -254,6 +269,7 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	queueRefused := counts.QueueRefusals
 	captureRetired := counts.CaptureQueueRetired
 	selectionRejected := counts.SelectionRevalidationRejected
+	sendErrors := counts.SendErrorPacketProducts
 	return &management.HunterStats{
 		TcpCounters:                                 tcpMetadata,
 		TcpEstablishedIdleRetentions:                tcp.EstablishedIdleRetentions,
@@ -280,6 +296,7 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		BatchQueueRefusedPacketProducts:             &queueRefused,
 		CaptureQueueRetiredPacketProducts:           &captureRetired,
 		SelectionRevalidationRejectedPacketProducts: &selectionRejected,
+		SendErrorPacketProducts:                     &sendErrors,
 		BufferBytes:                                 c.bufferBytes.Load(),
 		ActiveFilters:                               activeFilters,
 		CpuPercent:                                  float32(metrics.CPUPercent),

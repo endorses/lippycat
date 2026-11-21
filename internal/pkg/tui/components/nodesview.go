@@ -1248,6 +1248,7 @@ func (n *NodesView) renderContent() string {
 	if detail := n.renderMediaAdmission(); detail != "" {
 		content += "\n" + detail
 	}
+	content += n.renderSendErrorPacketProducts()
 
 	// In graph mode, center the content vertically if it's shorter than viewport
 	if n.viewMode == "graph" && n.ready {

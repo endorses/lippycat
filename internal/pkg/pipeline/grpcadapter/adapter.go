@@ -132,6 +132,8 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 		out.Stats.SelectionRevalidationRejectedPacketProducts = b.Stats.GetSelectionRevalidationRejectedPacketProducts()
 		out.Stats.SelectionRevalidationRejectedPacketProductsKnown = b.Stats.SelectionRevalidationRejectedPacketProducts != nil
+		out.Stats.SendErrorPacketProducts = b.Stats.GetSendErrorPacketProducts()
+		out.Stats.SendErrorPacketProductsKnown = b.Stats.SendErrorPacketProducts != nil
 	}
 	for i, p := range b.Packets {
 		e, err := decode(p, source)
@@ -176,6 +178,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.BatchQueueRefusedPacketProductsKnown {
 			out.Stats.BatchQueueRefusedPacketProducts = proto.Uint64(b.Stats.BatchQueueRefusedPacketProducts)
+		}
+		if b.Stats.SendErrorPacketProductsKnown {
+			out.Stats.SendErrorPacketProducts = proto.Uint64(b.Stats.SendErrorPacketProducts)
 		}
 		if b.Stats.SelectionRevalidationRejectedPacketProductsKnown {
 			out.Stats.SelectionRevalidationRejectedPacketProducts = proto.Uint64(b.Stats.SelectionRevalidationRejectedPacketProducts)

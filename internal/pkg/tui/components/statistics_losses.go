@@ -55,6 +55,12 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		}
 		result.WriteString("    Selection-revalidation rejected packet products: " + selectionRejected + "\n")
 		result.WriteString("    Nonadditive subset of legacy post-capture dropped packet products.\n")
+		sendErrors := "unavailable"
+		if hunter.SendErrorPacketProductsKnown {
+			sendErrors = strconv.FormatUint(hunter.SendErrorPacketProducts, 10)
+		}
+		result.WriteString("    Send-error packet products: " + sendErrors + "\n")
+		result.WriteString("    Uncertain RPC outcomes; nonadditive, not unique packet loss.\n")
 		queueRefusals := "unavailable"
 		if hunter.BatchQueueRefusedPacketProductsKnown {
 			queueRefusals = strconv.FormatUint(hunter.BatchQueueRefusedPacketProducts, 10)

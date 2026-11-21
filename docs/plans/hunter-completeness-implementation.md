@@ -1461,6 +1461,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify the remaining active manager processing/activation diagnostics and X1 client report outcomes within independent constructor lifetimes; preserve dormant legacy sent-field unavailability, final retry-cycle units, health timestamps, cancellation and current admission authority in existing getters/logs.
 - [x] Qualify X1 server revision classification and limiter-cache evictions within independent diagnostic lifetimes; preserve exact limiter entries/tokens, retention, revision response authority and warning deduplication through existing local getters.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
+- [x] Record actual best-effort RPC send-error packet products as an optional nonadditive source-lifetime diagnostic; preserve uncertain attempt units, legacy totals, immutable batch snapshots and native/legacy unavailability through heartbeat, receiver status/topology, received-batch reports, JSON and remote Statistics/Nodes.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
 - [x] Synchronize overflow-buffer sequence/stat snapshots with concurrent reads and writes so pending counts remain coherent without a data race.
@@ -15303,3 +15304,20 @@ items are complete: the plan now contains 335 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open. These checks
 make no physical capture, privileged kernel, CUDA, new authenticated management
 RPC or MDF receiver-acceptance claim.
+
+
+## Execution update — best-effort send-error packet products
+
+The optional `send_error_packet_products` diagnostic counts packet products passed to a whole-message best-effort RPC `Send` only when that call returns an error. Cancellation after the call begins is included; partial selection counts only products passed to the call. Empty failed sends contribute zero. Missing streams, local conversion failures, unsupported peers, selection refusal, queue refusal, retirement and reliable sinks remain outside this stage. A failed send has an uncertain remote outcome; these are attempted products, not unique final packet losses or acknowledgments.
+
+Actual recording updates this stage and its existing legacy dropped aggregate under one source snapshot barrier. Checked additions retain the source epoch and sticky overflow marker; exact maximum differs from overflow. The stage is nonadditive and is never summed again into legacy drops. Replacing forwarding transport preserves the collector lifetime. Already sealed batch snapshots remain immutable, so subsequent snapshots carry the new total. Native tap and older collectors retain unavailable presence rather than inventing zero.
+
+The diagnostic now traverses neutral batching, adapters, heartbeat storage, status and topology RPCs, received-batch reports, detached JSON and remote Nodes/Statistics. Heartbeat and receiver-local last-batch observations keep independent owners and availability. This work also repairs an existing omission in receiver storage and manual status/topology mappings for `selection_revalidation_rejected_packet_products`; actual RPC tests now cover both fields.
+
+The [send-error follow-up](../research/hunter-completeness-coverage.md#hc-22-send-error-products) links producer, receiver, consumer and compatibility evidence. Broader cumulative-counter, generic-drop and stage-accounting rows remain open. Analysis revision remains `network-observations-v13`; no acceptance gate or control behavior changes.
+
+Focused producer, propagation, consumer and management compatibility race checks pass three repetitions in their applicable all, hunter, standalone TUI and all+LI partitions. Signed-custody compatibility checks also pass three race repetitions. Both data and management generation reproduce exactly.
+
+Full affected all+LI race suites pass hunter (45.776s), processor (184.631s), their subpackages, neutral pipeline, batch reports, receipt validators and every LI package, including delivery (118.313s). Full consumer race suites pass types, remote conversion, JSON, TUI (160.831s), components (116.681s) and management compatibility. Supported non-CUDA build partitions, vet and LI implementation exclusion pass. Manual checks pass all 47 checks with all 6,686 current messages translated, and English, German and Catalan editions build and render the new passages. The existing gettext/mdBook version warning remains nonfatal. Source/test hashes remain frozen. These checks make no physical capture, privileged kernel, CUDA or receiver-acceptance claim for failed sends.
+
+The final serialized `make test` passes all-tag packages, integration (127.973s) and every dedicated LI package. Frozen source/test hashes remain unchanged through project verification. The scoped send-error item is complete: the plan now contains 336 checked and 97 unchecked items. Broader cumulative-counter, generic-drop and stage-accounting rows remain open.

@@ -662,6 +662,14 @@ message BatchStats {
     // Cumulative source lifetime, subset of batch_channel_drops and dropped;
     // never add it again. Absent is unavailable; present zero is measured.
     optional uint64 selection_revalidation_rejected_packet_products = 22;
+    // Packet products passed to an actual best-effort whole-message Send that
+    // returned an error (including cancellation after the call began). Counts
+    // attempted products, not RPC calls or unique final/remote packet loss.
+    // Excludes local preparation, nil stream, policy/queue refusal and retirement.
+    // Nonadditive subset of legacy dropped/channel totals, with source epoch
+    // and sticky saturation. Never infer custody, receiver acceptance or health.
+    // Absent means this stage is unavailable; present zero is measured.
+    optional uint64 send_error_packet_products = 23;
 }
 
 // StreamControl messages from processor to hunter

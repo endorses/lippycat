@@ -611,7 +611,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		h.captureManager.SetTerminalErrorHandler(h.failTerminal)
 	}
 	h.captureManager.SetOriginalRecordHandler(h.statsCollector.IncrementCaptured)
-	defer h.cancel()
+	defer func() { h.captureManager.StopAdmission(); h.cancel() }()
 	defer h.closeForwardingPayloads()
 	defer h.closeReliablePackets()
 	defer h.startPacketDestinationMaintenance()()
@@ -783,6 +783,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 	defer h.captureManager.Stop()
 	var lastCaptureLosses captureLossSample
 	defer func() {
+		h.captureManager.StopAdmission()
 		h.cancel()
 		h.quiesceControlSources(ctx, controlCancel, &controlWG)
 		h.wg.Wait()
@@ -985,6 +986,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		} else {
 			select {
 			case <-h.ctx.Done():
+				h.captureManager.StopAdmission()
 				h.wg.Wait()
 				return h.ctx.Err()
 			case <-h.filterManager.SharedReady():
@@ -993,6 +995,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 		if err := h.startCaptureAfterPolicy(); err != nil {
 			failure := fmt.Errorf("start capture after shared policy: %w", err)
 			h.failPolicyBoundary(failure)
+			h.captureManager.StopAdmission()
 			h.wg.Wait()
 			return failure
 		}
@@ -1036,6 +1039,7 @@ func (h *Hunter) Start(ctx context.Context) (runErr error) {
 
 	// Wait for shutdown
 	<-h.ctx.Done()
+	h.captureManager.StopAdmission()
 
 	// Wait for goroutines
 	h.wg.Wait()

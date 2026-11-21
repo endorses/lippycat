@@ -5,13 +5,15 @@ package hunter
 import (
 	"context"
 	"errors"
+
+	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 )
 
 var errEventLossSequenceExhausted = errors.New("exhausted event producer cannot assign remaining exact loss coverage another batch sequence")
 
 // failTerminal preserves the first run-owned failure before waking cancellation
-// observers. It never joins workers or touches capture, policy or spool state,
-// so a sink or ownership-boundary callback can use it without reentering them.
+// observers. It never joins workers or enters capture, policy or spool locks,
+// so callbacks can fence source admission without reentering those owners.
 func (h *Hunter) failTerminal(err error) {
 	if err == nil {
 		return
@@ -28,6 +30,9 @@ func (h *Hunter) failTerminal(err error) {
 		}
 	}
 	h.healthMu.Unlock()
+	if h.captureManager != nil {
+		h.captureManager.StopAdmission()
+	}
 	if h.cancel != nil {
 		h.cancel()
 	}
@@ -47,6 +52,11 @@ func (h *Hunter) hasTerminalFault() bool { return h.terminalError() != nil }
 // joined storage failure still counts as a fault even if cancellation is also
 // present; only a tree containing exclusively cancellation causes is benign.
 func (h *Hunter) failPolicyBoundary(err error) {
+	// The permanent gate may become visible before the run cancellation. It
+	// is deliberate retirement, while a joined storage/owner error stays fatal.
+	if errors.Is(err, huntercapture.ErrCaptureAdmissionStopped) && onlyCancellation(err) {
+		return
+	}
 	if h.ctx != nil && h.ctx.Err() != nil && onlyCancellation(err) {
 		return
 	}
@@ -56,6 +66,9 @@ func (h *Hunter) failPolicyBoundary(err error) {
 // Capture synchronous setup failure before deferred cleanup can report a later
 // error. Preserve the original returned error and ordinary cancellation result.
 func (h *Hunter) startError(err error) error {
+	if h.captureManager != nil {
+		h.captureManager.StopAdmission()
+	}
 	h.failPolicyBoundary(err)
 	return err
 }

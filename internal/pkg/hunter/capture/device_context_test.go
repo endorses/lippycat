@@ -71,7 +71,7 @@ func TestConfiguredContextFailurePreservesCurrentGeneration(t *testing.T) {
 			canceled := false
 			manager.captureCancel = func() { canceled = true }
 			epoch := "old-epoch"
-			manager.activeCaptureEpoch.Store(&epoch)
+			require.NoError(t, manager.publishCaptureEpoch(&epoch))
 			manager.confirmedLinks = []layers.LinkType{layers.LinkTypeEthernet}
 			candidate := preflightBPF("ip broadcast and (")
 			var err error
@@ -133,7 +133,7 @@ func TestConfiguredCaptureLiveExtensionsRemainDeferredWithoutActivation(t *testi
 	canceled := false
 	manager.captureCancel = func() { canceled = true }
 	epoch := "old-epoch"
-	manager.activeCaptureEpoch.Store(&epoch)
+	require.NoError(t, manager.publishCaptureEpoch(&epoch))
 	for _, expression := range []string{"ifindex 17", "inbound", "outbound", "ifindex 17 and ("} {
 		// The dead compiler stops at the live-only extension, so even a malformed
 		// tail remains indeterminate until actual backend installation.

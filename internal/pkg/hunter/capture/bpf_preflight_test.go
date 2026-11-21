@@ -30,7 +30,7 @@ func TestCaptureExpressionPreflightPreservesActiveGeneration(t *testing.T) {
 			m.captureDone = beforeDone
 			m.captureCancel = func() { cancelled = true }
 			epoch := "old-epoch"
-			m.activeCaptureEpoch.Store(&epoch)
+			require.NoError(t, m.publishCaptureEpoch(&epoch))
 			m.confirmedLinks = []layers.LinkType{layers.LinkTypeEthernet}
 			candidate := preflightBPF("udp and SECRET_BAD_SELECTOR (")
 			var err error

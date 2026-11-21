@@ -255,6 +255,8 @@ A terminal hunter capture, producer, storage or setup failure preserves its firs
 
 Native cleanup and final resource-close failures remain visible in the hunter command result alongside the original run error. Inspect every reported cause when cleanup fails; a retry failure does not replace or hide an earlier failure.
 
+Once hunter shutdown fences capture admission, reconnects and later policy setup cannot reopen a source. Originals already accepted retain their capture identity until their owners release them. Delivery and cleanup continue to follow the existing cancellation behavior.
+
 A newly registered hunter starts at `WARNING` pending a source health report. Not-connected, idle, connecting, negotiating, retrying, waiting and unknown producer states remain `WARNING` until ready. A terminal or source fault has highest priority as `ERROR`; otherwise cancellation or a stopping/stopped producer reports `STOPPING`. Only a connected producer with permitted capture authority proceeds to the existing pressure/drop checks and `HEALTHY` status.
 
 `WARNING` can also mean blocked capture authority while transport remains connected. An expired required authority produces a recoverable warning without canceling the run, latching a terminal failure or renewing authorization. A freshly accepted policy can restore readiness. A warning therefore does not by itself establish queue overload.

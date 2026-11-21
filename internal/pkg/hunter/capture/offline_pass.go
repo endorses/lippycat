@@ -18,6 +18,9 @@ import (
 func (m *Manager) PrepareNextOfflinePass(ctx context.Context, previous *Completion, consumerJoined <-chan struct{}) error {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -69,6 +72,12 @@ func (m *Manager) PrepareNextOfflinePass(ctx context.Context, previous *Completi
 		next.Close()
 		return err
 	}
+	// This CAS admits the replacement while preserving the stopped owner's
+	// identity if terminal shutdown won before this commit.
+	if err := m.publishCaptureEpoch(nil); err != nil {
+		next.Close()
+		return err
+	}
 	m.packetBuffer.Close()
 	if m.captureCancel != nil {
 		m.captureCancel()
@@ -77,7 +86,6 @@ func (m *Manager) PrepareNextOfflinePass(ctx context.Context, previous *Completi
 	m.packetBuffer = next
 	m.bufferMu.Unlock()
 	m.offlineNextPrepared = true
-	m.activeCaptureEpoch.Store(nil)
 	m.resultMu.Lock()
 	m.finalObservation, m.finalObservationKnown = time.Time{}, false
 	m.confirmedLinks = nil

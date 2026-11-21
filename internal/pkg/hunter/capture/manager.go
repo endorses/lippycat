@@ -32,6 +32,7 @@ import (
 
 // Manager handles packet capture lifecycle
 type Manager struct {
+	admission             captureAdmissionGate
 	admissionAllowed      func() bool
 	activeCancel          atomic.Pointer[captureCancellation]
 	lifecycleMu           sync.Mutex
@@ -44,7 +45,6 @@ type Manager struct {
 	captureOptions        capture.CaptureOptions
 	captureInterfaces     func() []pcaptypes.PcapInterface
 	radiusBoundary        atomic.Int64
-	activeCaptureEpoch    atomic.Pointer[string]
 	// Configuration
 	hunterID              string
 	offlineValidated      bool
@@ -87,11 +87,17 @@ func (m *Manager) RequestStop() {
 
 func (m *Manager) publishCaptureCancellation() error {
 	m.activeCancel.Store(&captureCancellation{cancel: m.captureCancel})
+	// Publish then recheck: StopAdmission either sees this cancellation, or
+	// this setup sees the permanent fence. No newly published setup is missed.
+	if err := m.checkAdmission(); err != nil {
+		m.captureCancel()
+		return err
+	}
 	if m.admissionAllowed != nil && !m.admissionAllowed() {
 		m.captureCancel()
 		return packetspool.ErrDestinationBlocked
 	}
-	return nil
+	return m.checkAdmission()
 }
 
 // Config contains capture manager configuration
@@ -203,7 +209,7 @@ func (m *Manager) CaptureActive() bool {
 // ActiveCaptureEpoch is the capture-owned activation published before any
 // source queues packets. Empty means no successfully activated scoped source.
 func (m *Manager) ActiveCaptureEpoch() string {
-	epoch := m.activeCaptureEpoch.Load()
+	epoch := admissionValue(m.admission.state.Load()).epoch
 	if epoch == nil {
 		return ""
 	}
@@ -337,6 +343,9 @@ func (m *Manager) PrepareBuffer() error {
 }
 
 func (m *Manager) prepareBuffer() error {
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	if !m.offlineValidated {
 		if err := m.validateOfflineConfig(); err != nil {
 			return err
@@ -350,13 +359,22 @@ func (m *Manager) prepareBuffer() error {
 	if err != nil {
 		return fmt.Errorf("create packet buffer: %w", err)
 	}
-	m.bufferMu.Lock()
-	m.packetBuffer = buffer
-	m.bufferMu.Unlock()
+	if err := m.withAdmissionCommit(func() error {
+		m.bufferMu.Lock()
+		m.packetBuffer = buffer
+		m.bufferMu.Unlock()
+		return nil
+	}); err != nil {
+		buffer.Close()
+		return err
+	}
 	return nil
 }
 
 func (m *Manager) start(dynamicFilters []*management.Filter) error {
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	if m.admissionAllowed != nil && !m.admissionAllowed() {
 		return packetspool.ErrDestinationBlocked
 	}
@@ -377,7 +395,9 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	// An actual source setup/reopen cannot inherit an older activation while
 	// its provider or handles are still opening. Keep this after the active-run
 	// rejection so a refused duplicate Start cannot erase the live epoch.
-	m.activeCaptureEpoch.Store(nil)
+	if err := m.publishCaptureEpoch(nil); err != nil {
+		return err
+	}
 	names, err := capture.NormalizeLiveInterfaceNames(m.interfaces)
 	if err != nil {
 		return err
@@ -415,6 +435,10 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	if m.captureInterfaces != nil {
 		devices = m.captureInterfaces()
 	}
+	if err := m.checkAdmission(); err != nil {
+		m.captureCancel()
+		return err
+	}
 	ready := make(chan error, 1)
 	generation := &captureGeneration{ctx: m.captureCtx, done: make(chan struct{})}
 	m.resultMu.Lock()
@@ -425,32 +449,60 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	options := m.captureOptions.Clone()
 	callerCompilerReady := options.OnCaptureCompilerReady
 	options.OnCaptureCompilerReady = func(compiler *capture.CaptureCompilerLease) error {
-		if callerCompilerReady != nil {
-			if err := callerCompilerReady(compiler); err != nil {
-				return err
-			}
-		}
-		m.resultMu.Lock()
-		defer m.resultMu.Unlock()
-		if compiler == nil || m.activeGeneration != generation || generation.finished || generation.ctx.Err() != nil {
-			return capture.ErrCaptureCompilerExpired
-		}
-		generation.compiler = compiler
-		return nil
-	}
-	if m.hunterID != "" {
-		options.OnCaptureActivation = func(epoch string) error {
-			if epoch == "" {
-				return errors.New("capture activation epoch is unavailable")
+		return m.withAdmissionCommit(func() error {
+			if callerCompilerReady != nil {
+				if err := callerCompilerReady(compiler); err != nil {
+					return err
+				}
 			}
 			m.resultMu.Lock()
 			defer m.resultMu.Unlock()
-			if m.activeGeneration != generation || generation.finished {
-				return errors.New("capture activation generation is no longer current")
+			if err := m.checkAdmission(); err != nil {
+				return err
 			}
-			m.activeCaptureEpoch.Store(&epoch)
-			generation.fragmentEpoch = epoch
+			if compiler == nil || m.activeGeneration != generation || generation.finished || generation.ctx.Err() != nil {
+				return capture.ErrCaptureCompilerExpired
+			}
+			generation.compiler = compiler
 			return nil
+		})
+	}
+	// Scoped activation adds a final atomic epoch fence. An ordinary unscoped
+	// embedding must keep a nil activation hook: capture intentionally requires
+	// source identity whenever an activation observer is present. Its compiler,
+	// cancellation publication and readiness paths still enforce the stop gate.
+	callerActivation := options.OnCaptureActivation
+	if m.hunterID != "" || callerActivation != nil {
+		options.OnCaptureActivation = func(epoch string) error {
+			return m.withAdmissionCommit(func() error {
+				if m.hunterID == "" && callerActivation != nil {
+					if err := callerActivation(epoch); err != nil {
+						return err
+					}
+				}
+				m.resultMu.Lock()
+				defer m.resultMu.Unlock()
+				if err := m.checkAdmission(); err != nil {
+					return err
+				}
+				if err := generation.ctx.Err(); err != nil {
+					return err
+				}
+				if m.activeGeneration != generation || generation.finished {
+					return errors.New("capture activation generation is no longer current")
+				}
+				if m.hunterID != "" {
+					if epoch == "" {
+						return errors.New("capture activation epoch is unavailable")
+					}
+					if err := m.publishCaptureEpoch(&epoch); err != nil {
+						return err
+					}
+					generation.fragmentEpoch = epoch
+					return nil
+				}
+				return m.publishCaptureEpoch(nil)
+			})
 		}
 	}
 	options.OnRuntimeError = func(err error) { m.reportGenerationError(generation, err) }
@@ -464,6 +516,9 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		defer close(done)
 		var readySucceeded atomic.Bool
 		err := capture.InitWithBufferReadyChecked(ctx, devices, bpfFilter, buffer, func(links []layers.LinkType, err error) {
+			if err == nil {
+				err = m.checkAdmission()
+			}
 			if err == nil {
 				m.resultMu.Lock()
 				if m.activeGeneration == generation && !generation.finished {
@@ -487,6 +542,11 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		<-m.captureDone
 		return fmt.Errorf("initialize packet capture: %w", err)
 	}
+	if err := m.checkAdmission(); err != nil {
+		m.captureCancel()
+		<-generation.done
+		return err
+	}
 	logger.Info("Packet capture started", "interfaces", m.interfaces)
 	return nil
 }
@@ -508,6 +568,9 @@ func (m *Manager) Restart(dynamicFilters []*management.Filter) error {
 func (m *Manager) PublishCapturePolicy(filters []*management.Filter, publish func() error) error {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	if publish == nil {
 		return errors.New("capture policy publication callback is required")
 	}
@@ -531,10 +594,12 @@ func (m *Manager) PublishCapturePolicy(filters []*management.Filter, publish fun
 		}
 		// Old physical authority ends at the joined generation even if the
 		// callback fails. No replacement receiver exists during publication.
-		m.activeCaptureEpoch.Store(nil)
+		if err := m.publishCaptureEpoch(nil); err != nil {
+			return err
+		}
 		m.radiusBoundary.Store(time.Now().UnixNano())
 	}
-	if err := publish(); err != nil {
+	if err := m.withAdmissionCommit(publish); err != nil {
 		return fmt.Errorf("publish capture policy: %w", err)
 	}
 	if !started {
@@ -549,6 +614,9 @@ func (m *Manager) PublishCapturePolicy(filters []*management.Filter, publish fun
 func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	effective, _, err := m.validateCaptureFiltersLocked(dynamicFilters)
 	if err != nil {
 		return err
@@ -606,6 +674,9 @@ func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 func (m *Manager) PublishInitialCapturePolicy(filters []*management.Filter, publish func() error) (err error) {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	if publish == nil {
 		return errors.New("initial capture policy publication callback is required")
 	}
@@ -634,7 +705,9 @@ func (m *Manager) PublishInitialCapturePolicy(filters []*management.Filter, publ
 		if err := m.quiesce(ctx); err != nil {
 			return fmt.Errorf("join capture before initial policy publication: %w", err)
 		}
-		m.activeCaptureEpoch.Store(nil)
+		if err := m.publishCaptureEpoch(nil); err != nil {
+			return err
+		}
 		m.radiusBoundary.Store(time.Now().UnixNano())
 	}
 	if reservation != nil {
@@ -647,7 +720,7 @@ func (m *Manager) PublishInitialCapturePolicy(filters []*management.Filter, publ
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := publish(); err != nil {
+	if err := m.withAdmissionCommit(publish); err != nil {
 		return fmt.Errorf("publish initial capture policy: %w", err)
 	}
 	// Release output ownership before any fallible native startup. A consumer
@@ -766,6 +839,9 @@ func (m *Manager) buildProcessorPortExclusionFilter() string {
 // is contacted. Unreachable DNS candidates cannot leave an unexcluded active
 // sender; their setup fails and selection advances to another endpoint.
 func (m *Manager) PrepareProcessor(ctx context.Context, endpoint failover.Endpoint, filters []*management.Filter) error {
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	if len(m.offlineFiles) > 0 {
 		return nil
 	}
@@ -793,6 +869,9 @@ func (m *Manager) PrepareProcessor(ctx context.Context, endpoint failover.Endpoi
 	}
 	if len(normalized) == 0 {
 		return fmt.Errorf("processor exclusion for %s resolved no addresses", host)
+	}
+	if err := m.checkAdmission(); err != nil {
+		return err
 	}
 	m.processorPeersMu.Lock()
 	previous := m.processorPeers[endpoint.Address]
@@ -1163,6 +1242,9 @@ func (m *Manager) validateOfflineConfig() error {
 // startOffline launches one source owner. It never implicitly rewinds a pass.
 // Requires lifecycleMu, like the live start path.
 func (m *Manager) startOffline(filters []*management.Filter) error {
+	if err := m.checkAdmission(); err != nil {
+		return err
+	}
 	if m.admissionAllowed != nil && !m.admissionAllowed() {
 		return packetspool.ErrDestinationBlocked
 	}
@@ -1186,29 +1268,44 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 	if err := m.publishCaptureCancellation(); err != nil {
 		return err
 	}
+	if err := m.publishCaptureEpoch(nil); err != nil {
+		m.captureCancel()
+		return err
+	}
 	generation := &captureGeneration{ctx: m.captureCtx, done: make(chan struct{})}
 	m.resultMu.Lock()
 	generation.callback = m.onTerminalError
 	m.activeGeneration = generation
 	m.resultMu.Unlock()
 	m.captureDone = generation.done
-	m.activeCaptureEpoch.Store(nil)
 	options := m.captureOptions.Clone()
 	ready := make(chan error, 1)
 	options.OnCaptureActivation = func(epoch string) error {
-		if epoch == "" {
-			return errors.New("capture activation epoch is unavailable")
+		err := m.withAdmissionCommit(func() error {
+			if epoch == "" {
+				return errors.New("capture activation epoch is unavailable")
+			}
+			m.resultMu.Lock()
+			defer m.resultMu.Unlock()
+			if err := m.checkAdmission(); err != nil {
+				return err
+			}
+			if err := generation.ctx.Err(); err != nil {
+				return err
+			}
+			if m.activeGeneration != generation || generation.finished {
+				return errors.New("capture activation generation is no longer current")
+			}
+			if err := m.publishCaptureEpoch(&epoch); err != nil {
+				return err
+			}
+			generation.fragmentEpoch = epoch
+			return nil
+		})
+		if err == nil {
+			ready <- nil
 		}
-		m.resultMu.Lock()
-		if m.activeGeneration != generation || generation.finished {
-			m.resultMu.Unlock()
-			return errors.New("capture activation generation is no longer current")
-		}
-		m.activeCaptureEpoch.Store(&epoch)
-		generation.fragmentEpoch = epoch
-		m.resultMu.Unlock()
-		ready <- nil
-		return nil
+		return err
 	}
 	options.OnRuntimeError = func(err error) { m.reportGenerationError(generation, err) }
 	options.OnOfflineFragmentDiagnostics = func(summary capture.OfflineFragmentDiagnostics) {
@@ -1253,6 +1350,11 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 		m.captureCancel()
 		<-generation.done
 		return fmt.Errorf("initialize offline capture: %w", err)
+	}
+	if err := m.checkAdmission(); err != nil {
+		m.captureCancel()
+		<-generation.done
+		return err
 	}
 	return nil
 }

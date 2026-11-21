@@ -140,12 +140,15 @@ func TestHunterStartRetainsStoreUntilCaptureOwnerActuallyExits(t *testing.T) {
 			attachment := &lifecycleAttachment{entered: make(chan struct{}), release: make(chan struct{}), cancel: cancel}
 			release := sync.OnceFunc(func() { close(attachment.release) })
 			t.Cleanup(release)
-			h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: lifecycleFilterInstaller{attachment}, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-				// This runs before the source publishes readiness, making the early
-				// cancellation branch deterministic rather than racing EOF against Start.
-				if terminal {
-					h.failTerminal(firstFault)
-				} else {
+			var installer capture.FilterInstaller = lifecycleFilterInstaller{attachment}
+			if terminal {
+				// The terminal admission fence now rejects a provider-time fault
+				// before any source exists. Fault after preparing a real attachment
+				// so this test still proves joined cleanup retains the store.
+				installer = stopAdmissionFaultInstaller{FilterInstaller: installer, fail: func() { h.failTerminal(firstFault) }}
+			}
+			h.captureManager = huntercapture.New(huntercapture.Config{BufferSize: 8, FilterInstaller: installer, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+				if !terminal {
 					cancel()
 				}
 				return []pcaptypes.PcapInterface{lifecycleOfflineCapture(file.Name(), attachment)}

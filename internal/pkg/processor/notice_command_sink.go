@@ -4,11 +4,13 @@ package processor
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math"
 	"sync"
 
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
 
@@ -25,6 +27,8 @@ type NoticeCommandSinkConfig struct {
 }
 
 type NoticeCommandSinkStats struct {
+	CounterEpoch                                   string
+	CountersSaturated                              bool
 	Completed, Failed, Dropped, Duplicate, Ignored uint64
 	Queued, Identities                             int
 }
@@ -56,7 +60,7 @@ func NewNoticeCommandSink(executor *CommandExecutor, config NoticeCommandSinkCon
 	if config.AuthorityNodeID == "" || config.AuthorityGeneration == "" || len(config.AuthorityNodeID) > 1024 || len(config.AuthorityGeneration) > 1024 || config.QueueSize <= 0 || config.MaxIdentities <= 0 || config.MaxOutputBytes <= 0 || config.QueueSize > config.MaxIdentities {
 		return nil, errors.New("notice command sink requires bounded authority, positive limits, and queue <= identity capacity")
 	}
-	return &NoticeCommandSink{executor: executor, config: config, queue: make(chan TunnelingMetadata, config.QueueSize), identities: make(map[string]struct{}), done: make(chan struct{}), changed: make(chan struct{})}, nil
+	return &NoticeCommandSink{stats: NoticeCommandSinkStats{CounterEpoch: rand.Text()}, executor: executor, config: config, queue: make(chan TunnelingMetadata, config.QueueSize), identities: make(map[string]struct{}), done: make(chan struct{}), changed: make(chan struct{})}, nil
 }
 
 func (s *NoticeCommandSink) notifyLocked() {
@@ -106,7 +110,7 @@ func noticeCommandMetadata(notice events.NoticeEvent) (TunnelingMetadata, error)
 func (s *NoticeCommandSink) HandleLocalNotice(ctx context.Context, notice events.NoticeEvent) error {
 	if notice.DetectorNodeID != s.config.AuthorityNodeID || notice.DetectorGeneration != s.config.AuthorityGeneration || notice.Detector != events.NoticeDetectorDNSTunneling || notice.Category != events.NoticeCategorySecurity || notice.Status != events.NoticeTriggered || notice.Severity != events.NoticeWarning {
 		s.mu.Lock()
-		s.stats.Ignored++
+		s.addCounterLocked(&s.stats.Ignored, 1)
 		s.mu.Unlock()
 		return nil
 	}
@@ -114,32 +118,32 @@ func (s *NoticeCommandSink) HandleLocalNotice(ctx context.Context, notice events
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
-		s.stats.Dropped++
+		s.addCounterLocked(&s.stats.Dropped, 1)
 		return err
 	}
 	if s.closed {
-		s.stats.Dropped++
+		s.addCounterLocked(&s.stats.Dropped, 1)
 		return ErrNoticeCommandClosed
 	}
 	if !s.started {
-		s.stats.Dropped++
+		s.addCounterLocked(&s.stats.Dropped, 1)
 		return ErrNoticeCommandNotReady
 	}
 	if ctx == nil {
-		s.stats.Dropped++
+		s.addCounterLocked(&s.stats.Dropped, 1)
 		return errors.New("notice admission requires a context")
 	}
 	if err := ctx.Err(); err != nil {
-		s.stats.Dropped++
+		s.addCounterLocked(&s.stats.Dropped, 1)
 		return err
 	}
 	id := notice.Envelope().EventID
 	if _, duplicate := s.identities[id]; duplicate {
-		s.stats.Duplicate++
+		s.addCounterLocked(&s.stats.Duplicate, 1)
 		return nil
 	}
 	if len(s.identities) >= s.config.MaxIdentities {
-		s.stats.Dropped++
+		s.addCounterLocked(&s.stats.Dropped, 1)
 		return ErrNoticeCommandHistory
 	}
 	// Preserve the attempted identity even on queue overflow. A later replay
@@ -150,7 +154,7 @@ func (s *NoticeCommandSink) HandleLocalNotice(ctx context.Context, notice events
 		s.admitted++
 		return nil
 	default:
-		s.stats.Dropped++
+		s.addCounterLocked(&s.stats.Dropped, 1)
 		return ErrNoticeCommandFull
 	}
 }
@@ -175,7 +179,7 @@ func (s *NoticeCommandSink) run(ctx context.Context) {
 						s.mu.Unlock()
 						return
 					}
-					s.stats.Dropped++
+					s.addCounterLocked(&s.stats.Dropped, 1)
 					s.finished++
 				default:
 					s.notifyLocked()
@@ -192,11 +196,11 @@ func (s *NoticeCommandSink) run(ctx context.Context) {
 			s.finished++
 			switch {
 			case err == nil:
-				s.stats.Completed++
+				s.addCounterLocked(&s.stats.Completed, 1)
 			case errors.Is(err, ErrCommandConcurrencyLimit) || ctx.Err() != nil:
-				s.stats.Dropped++
+				s.addCounterLocked(&s.stats.Dropped, 1)
 			default:
-				s.stats.Failed++
+				s.addCounterLocked(&s.stats.Failed, 1)
 			}
 			s.notifyLocked()
 			s.mu.Unlock()
@@ -257,7 +261,18 @@ func (s *NoticeCommandSink) Close(ctx context.Context) error {
 	}
 }
 
+// addCounterLocked changes diagnostics only; admitted/finished remain exact
+// Flush completion authority and never use diagnostic saturation.
+func (s *NoticeCommandSink) addCounterLocked(value *uint64, count uint64) {
+	next, overflow := counterutil.Sum(*value, count)
+	*value = next
+	s.stats.CountersSaturated = s.stats.CountersSaturated || overflow
+}
+
 func (s *NoticeCommandSink) Stats() NoticeCommandSinkStats {
+	if s == nil {
+		return NoticeCommandSinkStats{}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stats := s.stats

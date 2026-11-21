@@ -252,6 +252,15 @@ func dnsNoticeIntegrationForgedAuthority(t *testing.T, node *Processor, producer
 	return producer.Assign(notice).(events.NoticeEvent)
 }
 
+// A constructed local sink has diagnostic metadata even when received or
+// recovered findings never enter its local action route. Every outcome,
+// overflow flag and exact gauge must still remain zero.
+func requireNoNoticeCommandActions(t *testing.T, stats NoticeCommandSinkStats) {
+	t.Helper()
+	require.NotEmpty(t, stats.CounterEpoch)
+	require.Equal(t, NoticeCommandSinkStats{CounterEpoch: stats.CounterEpoch}, stats, "received/recovered authority strings cannot enter the local action route")
+}
+
 func TestDNSNoticeEventIngressRetryCannotExecuteSpoofedLocalAuthority(t *testing.T) {
 	for _, profile := range []string{"memory_only", "reliable"} {
 		t.Run(profile, func(t *testing.T) {
@@ -306,7 +315,7 @@ func TestDNSNoticeEventIngressRetryCannotExecuteSpoofedLocalAuthority(t *testing
 			require.NoError(t, node.processor.noticeCommands.Flush(ctx))
 			require.Empty(t, node.sink.notices, "transport retry must not republish the same finding")
 			require.Zero(t, node.processor.GetNoticeStats().Emitted, "received DNS/notice events are not rescored")
-			require.Equal(t, NoticeCommandSinkStats{}, node.processor.GetNoticeStats().Commands, "matching wire authority is not the local action route")
+			requireNoNoticeCommandActions(t, node.processor.GetNoticeStats().Commands)
 			status := dnsNoticeIntegrationStatus(t, node)
 			require.Zero(t, status.Emitted)
 			require.Zero(t, status.CommandCompleted)
@@ -339,7 +348,7 @@ func TestDNSNoticeWALRecoveryCannotExecuteSpoofedLocalAuthority(t *testing.T) {
 	defer cancel()
 	require.NoError(t, node.processor.eventDispatcher.Flush(ctx))
 	require.NoError(t, node.processor.noticeCommands.Flush(ctx))
-	require.Equal(t, NoticeCommandSinkStats{}, node.processor.GetNoticeStats().Commands)
+	requireNoNoticeCommandActions(t, node.processor.GetNoticeStats().Commands)
 	require.Zero(t, node.processor.GetNoticeStats().Emitted)
 	status := dnsNoticeIntegrationStatus(t, node)
 	require.Zero(t, status.Emitted)
@@ -369,7 +378,7 @@ func TestDNSNoticeHierarchyHasOneCanonicalActionOwner(t *testing.T) {
 				original := nextDNSNoticeIntegration(t, middle)
 				require.Equal(t, original.Envelope().EventID, got.Envelope().EventID)
 				require.Zero(t, terminal.processor.GetNoticeStats().Emitted)
-				require.Equal(t, NoticeCommandSinkStats{}, terminal.processor.GetNoticeStats().Commands)
+				requireNoNoticeCommandActions(t, terminal.processor.GetNoticeStats().Commands)
 				_, err := os.Stat(terminalOutput)
 				require.ErrorIs(t, err, os.ErrNotExist)
 			} else {

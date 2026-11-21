@@ -1095,6 +1095,17 @@ message DNSNoticeStats {
     uint64 log_errors = 13;
     uint64 dispatcher_sink_dropped = 14;
     uint64 dispatcher_sink_errors = 15;
+    // Four independent diagnostic lifetimes. Version 1 plus a nonempty epoch
+    // qualifies measured zero; absent/unsupported metadata is unavailable.
+    // Runtime counters qualify fields 2-5, not source capture/loss counters.
+    DiagnosticCounterMetadata runtime_counters = 16;
+    // Command sink outcome counts (6-9,20); queue/identity gauges stay exact.
+    DiagnosticCounterMetadata command_counters = 17;
+    // Shared log sink observations (12-13), covering all registered streams.
+    DiagnosticCounterMetadata log_counters = 18;
+    // Dispatcher sink observations (14-15), covering all registered sinks.
+    DiagnosticCounterMetadata dispatcher_counters = 19;
+    uint64 command_ignored = 20;
 }
 
 // Fixed-cardinality current capture-control state. No selectors or call IDs.

@@ -158,6 +158,10 @@ local-authority enablement, findings/suppression/loss, and command outcome and
 boundary accounting. Its log and dispatcher sink counters are shared totals
 across all streams; they do not attribute losses specifically to notices.
 
+`dns_notices` carries four independent diagnostic metadata groups: `runtime_counters` for emitted, suppressed, dropped and action-dropped findings; `command_counters` for completed, failed, dropped, duplicate and ignored actions; `log_counters` for shared log observations; and `dispatcher_counters` for shared dispatcher sink observations. The runtime and dispatcher retain their own existing lifetimes. Command and log sinks receive new epochs when constructed. Runtime reset and EOF retain runtime counts; log callbacks already admitted before close may finish later under the same sink epoch. Command queue depth and retained identity count remain current gauges.
+
+Metadata version `1` with a nonempty `counter_epoch` qualifies measured zero and false overflow. Missing metadata, an empty epoch or an unsupported version is unavailable. Counts clamp at `MaxUint64` (`18446744073709551615`); reaching it exactly remains exact, while positive overflow sets the owner’s sticky `counters_saturated` lower-bound marker. Each owner has its own marker. Reading or publishing these groups grants no action authority and cannot modify source counters. Log counts cover all registered streams, and dispatcher sink counts cover all registered sinks; they are not unique DNS losses. These observations remain separate from packet loss, rates, health, flow control and command completion bookkeeping. Status JSON exposes these diagnostic groups.
+
 ## SSH handshake observations
 
 Select the optional `ssh` stream to write visible initial SSH handshake metadata:

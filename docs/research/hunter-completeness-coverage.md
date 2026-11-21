@@ -3340,3 +3340,88 @@ The final serialized `make test` passes every all-tag package, integration
 complete: the plan now contains 316 checked and 97 unchecked items. Broader
 cumulative-counter and stage-accounting rows remain open. Production/test
 source stayed frozen through final qualification.
+
+<a id="hc-22-notice-log-diagnostics"></a>
+
+## Notice and shared log diagnostic ownership
+
+`DNSNoticeStats` no longer strips runtime and dispatcher diagnostic lifetimes.
+Four separate `DiagnosticCounterMetadata` fields qualify existing observations:
+`runtime_counters` 16 for emitted/suppressed/dropped/action-dropped findings,
+`command_counters` 17 for command outcomes, `log_counters` 18 for shared log
+observations and `dispatcher_counters` 19 for shared dispatcher sink observations.
+`command_ignored` 20 completes the existing command outcome projection. Earlier
+scalar fields retain their units. Version 1 and a nonempty epoch qualify zero
+and false; absent, empty-epoch and future metadata remain unavailable.
+
+The runtime marker is its direct owned-counter marker, independent of tracker,
+retention and source overflow. Runtime Reset/EOF retain its lifetime. Dispatcher
+replacement uses its own new epoch. Command sinks now saturate completed,
+failed, dropped, duplicate and ignored outcomes under their existing mutex.
+Their constructor-only epoch is independent of detector authority generations.
+Admission/finished counts, deduplication identities, queue limits, command
+eligibility and invocation, cancellation, Flush and Close keep their existing
+control semantics. Queue depth and identity count remain exact gauges.
+
+Shared log sinks now saturate enqueued/written/dropped/error/rotation counts with
+one passive snapshot barrier and sticky owner overflow. Exact `MaxUint64` stays
+exact; positive overflow clamps and sticks. The barrier does not span builders,
+I/O, hooks or logging. Per-stream warning drop counts also clamp rather than
+wrap, and surface overflow without inventing a precise delta. Existing returned
+Flush/Stop errors and builder refusals retain their original boundaries. Already
+admitted asynchronous rotation hooks may record their final error after writer
+Close under the same sink lifetime; completion channels and queue gauges remain
+independent of telemetry.
+
+Processor status and CLI JSON preserve all four groups and existing counts as
+detached observations, including future metadata and nil clearing. Protocol
+clones retain unknown protobuf fields. This scoped increment uses the existing
+status publication path;
+it does not claim topology or TUI notice-stat publication. Shared log counts
+cover all registered streams, and dispatcher sink counts all registered sinks.
+They are not unique DNS losses, source loss increments, rates, health, custody
+or flow-control inputs. Counter epochs do not authorize actions or recovery.
+
+Implementation and regression evidence:
+
+- [x] [Local command owner and checked outcomes](../../internal/pkg/processor/notice_command_sink.go), with [actual success/failure/refusal/duplicate/ignore/cancel/drain and completion authority tests](../../internal/pkg/processor/notice_command_counters_test.go).
+- [x] [Shared log sink and warning counts](../../internal/pkg/logstream/sink.go), with [actual output/rotation/error/drop, reentrant callbacks, asynchronous tail and counter/gauge tests](../../internal/pkg/logstream/counter_qualification_test.go).
+- [x] [Same-owner runtime projection](../../internal/pkg/processor/protocol_events.go), [four-group status projection](../../internal/pkg/processor/dns_notice_stats.go) and [actual notice emission/suppression, action/output refusal, Reset/EOF, JSON and maximum/availability tests](../../internal/pkg/processor/notice_counter_projection_test.go).
+- [x] [Detached JSON and independent groups](../../internal/pkg/statusclient/notice_diagnostics_test.go) and [old-reader status compatibility](../../internal/pkg/processorcount/notice_diagnostics_compatibility_test.go).
+
+The earlier read-only notice/log follow-up described the pre-change gap. The
+broader cumulative-counter and stage-accounting items remain open for separately
+scoped evidence, including media-admission and LI diagnostics. Analysis revision
+remains `network-observations-v13`; no new performance acceptance target is added.
+
+Focused command, log, projection, status-JSON and old-reader regressions pass
+three ordinary and LI race repetitions. The existing event-ingress retry, WAL
+recovery and hierarchy security regressions also pass three ordinary and LI race
+repetitions: constructed sinks have nonempty diagnostic epochs while every
+outcome, overflow marker, queue and identity count remains zero for spoofed or
+received authority. No action-output file is created. Independent read-only
+reviews report no material findings.
+
+Full affected LI race suites pass processor, logstream and records,
+eventanalysis, events/broadcast/protoadapter, status client and counter
+compatibility. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Management generation reproduces exactly. Manual checks and all
+English, German and Catalan editions pass with all 6,661 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production/test source stays unchanged during final project verification.
+
+Read-only follow-up keeps media-admission work separately scoped.
+`learnedrules.Store` diagnostics also feed the `mediarules` compatibility view;
+those projections share one actual store lifetime, distinct from session
+control generations and leases. Other admission diagnostics have separate
+controller, metadata, evidence and shadow owners. Some current fields also gate
+evidence freshness/correlation, so checked published totals must be separated
+from exact guard state before their arithmetic changes. Kernel/map counters and
+per-CPU aggregation need their own lifetime and overflow evidence. No changes
+or tests for these families are claimed in this increment.
+
+The final serialized `make test` passes all-tag packages, integration and every
+dedicated LI package. Both scoped notice/log items are complete: the plan now
+contains 318 checked and 97 unchecked items. Broader cumulative-counter and
+stage-accounting rows remain open. Production/test source stayed unchanged
+through final project verification.

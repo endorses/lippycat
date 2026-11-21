@@ -197,13 +197,16 @@ func (p *Processor) handleLocalNotice(notice events.NoticeEvent) error {
 // NoticeStats separates detector decisions, producer drops and command outcomes.
 // Relayed findings do not increment this node's detector/action counters.
 type NoticeStats struct {
+	// Runtime diagnostic lifetime, independent of command/log/dispatcher owners.
+	CounterEpoch                                string
+	CountersSaturated                           bool
 	Emitted, Suppressed, Dropped, ActionDropped uint64
 	Commands                                    NoticeCommandSinkStats
 }
 
 func (p *Processor) GetNoticeStats() NoticeStats {
 	analysis := p.eventAnalysisStats()
-	result := NoticeStats{Emitted: analysis.DNSNotices, Suppressed: analysis.DNSSuppressed, Dropped: analysis.DNSNoticeDropped, ActionDropped: analysis.DNSActionDropped}
+	result := NoticeStats{CounterEpoch: analysis.CounterEpoch, CountersSaturated: analysis.OwnedCountersSaturated, Emitted: analysis.DNSNotices, Suppressed: analysis.DNSSuppressed, Dropped: analysis.DNSNoticeDropped, ActionDropped: analysis.DNSActionDropped}
 	if p.noticeCommands != nil {
 		result.Commands = p.noticeCommands.Stats()
 	}

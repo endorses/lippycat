@@ -1441,6 +1441,8 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Saturate SIP retry outcome counters within a constructor-owned aggregator lifetime and publish coherent epoch/overflow metadata through heartbeat, status/topology, JSON and remote diagnostics without changing retry decisions or call state.
 - [x] Saturate PCAP writer and shared-registry cumulative diagnostics within separate owner lifetimes; preserve exact gauges, identity/admission/finalization behavior, writer-replacement semantics and compatible status/heartbeat/topology/JSON/remote publication.
 - [x] Give the seven published TCP SIP diagnostics independent capture-run owners with checked counts, retain owners across domains/shards/pass replacements, isolate TUI capture resets and preserve heartbeat/status/topology/JSON/remote availability without source-loss inference.
+- [x] Preserve independent runtime, dispatcher and command diagnostic metadata in notice status; saturate command outcomes without changing local action authority, deduplication, completion bookkeeping or gauges.
+- [x] Saturate shared log sink cumulative observations and per-stream warning counts within an explicit sink lifetime; publish independent notice-status metadata while preserving asynchronous hooks, output boundaries, queue gauges and flush/close semantics.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14722,3 +14724,47 @@ The final serialized `make test` passes every all-tag package, integration
 complete: the plan now contains 316 checked and 97 unchecked items. Broader
 cumulative-counter and stage-accounting rows remain open. Production/test
 source stayed frozen through final qualification.
+
+## Execution update — Notice and shared log diagnostics
+
+Notice status now retains four independent diagnostic lifetimes: analysis
+runtime, local command sink, shared log sink and dispatcher. Existing runtime
+and dispatcher epochs/overflow markers are preserved from the same snapshots as
+their counts. Command and log sinks now own constructor epochs and checked
+cumulative additions. The ignored-command outcome is published as an additive
+field; queue depth and identity count remain exact gauges.
+
+The [notice and log diagnostic follow-up](../research/hunter-completeness-coverage.md#hc-22-notice-log-diagnostics)
+links actual command execution/refusal/duplicate/ignore/cancellation and log
+write/drop/error/rotation/hook boundaries, passive coherent snapshots, actual
+notice status and JSON, and old-reader compatibility. Command completion and
+deduplication authority remain independent of diagnostic values. Log callbacks
+retain their existing asynchronous completion lifetime. Shared log/dispatcher
+observations do not become unique DNS loss totals or source overflow.
+
+The broader cumulative-counter and stage-accounting items remain open. Analysis
+revision stays `network-observations-v13`. No packet format, signature domain,
+authorization, expiry, configured resource limit, dependency or performance gate
+changes. Both scoped items pass the final verification below.
+
+Focused command, log, projection, status-JSON and old-reader regressions pass
+three ordinary and LI race repetitions. The existing event-ingress retry, WAL
+recovery and hierarchy security regressions also pass three ordinary and LI race
+repetitions: constructed sinks have nonempty diagnostic epochs while every
+outcome, overflow marker, queue and identity count remains zero for spoofed or
+received authority. No action-output file is created. Independent read-only
+reviews report no material findings.
+
+Full affected LI race suites pass processor, logstream and records,
+eventanalysis, events/broadcast/protoadapter, status client and counter
+compatibility. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Management generation reproduces exactly. Manual checks and all
+English, German and Catalan editions pass with all 6,661 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production/test source stays unchanged during final project verification.
+
+The final serialized `make test` passes all-tag packages, integration and every
+dedicated LI package. Both scoped notice/log items are complete: the plan now
+contains 318 checked and 97 unchecked items. Broader cumulative-counter and
+stage-accounting rows remain open. Production/test source stayed unchanged
+through final project verification.

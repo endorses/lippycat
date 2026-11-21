@@ -3,6 +3,7 @@ package logstream
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/logschema"
@@ -39,7 +41,11 @@ type Config struct {
 	Logger          *slog.Logger
 	Now             func() time.Time
 }
-type Stats struct{ Enqueued, Written, Dropped, Errors, Rotations uint64 }
+type Stats struct {
+	CounterEpoch                                  string
+	CountersSaturated                             bool
+	Enqueued, Written, Dropped, Errors, Rotations uint64
+}
 type binding struct {
 	stream string
 	build  Builder
@@ -50,13 +56,14 @@ type item struct {
 	stop   chan error
 }
 type streamWriter struct {
-	name    string
-	sink    *Sink
-	queue   chan item
-	file    *os.File
-	enc     encoder
-	opened  time.Time
-	dropped atomic.Uint64
+	name             string
+	sink             *Sink
+	queue            chan item
+	file             *os.File
+	enc              encoder
+	opened           time.Time
+	dropped          atomic.Uint64
+	droppedSaturated atomic.Bool
 }
 
 type Sink struct {
@@ -69,6 +76,10 @@ type Sink struct {
 	cancel                                          context.CancelFunc
 	wg                                              sync.WaitGroup
 	enqueued, written, dropped, failures, rotations atomic.Uint64
+	// The diagnostic barrier never spans I/O, builders, hooks or logging.
+	counterMu         sync.Mutex
+	counterEpoch      string
+	countersSaturated atomic.Bool
 }
 
 func New(cfg Config) (*Sink, error) {
@@ -93,7 +104,7 @@ func New(cfg Config) (*Sink, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Sink{cfg: cfg, bindings: make(map[events.Kind][]binding), streams: make(map[string]*streamWriter)}, nil
+	return &Sink{cfg: cfg, bindings: make(map[events.Kind][]binding), streams: make(map[string]*streamWriter), counterEpoch: rand.Text()}, nil
 }
 
 func (s *Sink) Register(kind events.Kind, stream string, builder Builder) error {
@@ -163,10 +174,9 @@ func (s *Sink) HandleEvent(_ context.Context, ev events.Event) error {
 		}
 		select {
 		case writer.queue <- item{record: &record}:
-			s.enqueued.Add(1)
+			s.addCounter(&s.enqueued, 1)
 		default:
-			s.dropped.Add(1)
-			writer.dropped.Add(1)
+			s.recordDrop(writer)
 		}
 	}
 	return nil
@@ -200,12 +210,13 @@ func (w *streamWriter) run() {
 		defer rotateTimer.Stop()
 	}
 	var prior uint64
+	var priorSaturated bool
 	for {
 		select {
 		case it := <-w.queue:
 			if it.record != nil {
 				if err := w.write(*it.record); err != nil {
-					w.sink.failures.Add(1)
+					w.sink.addCounter(&w.sink.failures, 1)
 					w.sink.cfg.Logger.Error("structured log write failed", "stream", w.name, "error", err)
 				}
 			}
@@ -219,17 +230,18 @@ func (w *streamWriter) run() {
 		case <-rotate:
 			if w.file != nil {
 				if err := w.rotate(); err != nil {
-					w.sink.failures.Add(1)
+					w.sink.addCounter(&w.sink.failures, 1)
 					w.sink.cfg.Logger.Error("structured log rotation failed", "stream", w.name, "error", err)
 				}
 			}
 			rotateTimer.Reset(w.sink.cfg.RotateInterval)
 		case <-warn.C:
-			now := w.dropped.Load()
-			if now > prior {
-				w.sink.cfg.Logger.Warn("structured log records dropped", "stream", w.name, "dropped", now-prior)
+			now, saturated := w.dropSnapshot()
+			if now > prior || saturated && !priorSaturated {
+				w.sink.cfg.Logger.Warn("structured log records dropped", "stream", w.name, "dropped", now-prior, "counters_saturated", saturated)
 			}
 			prior = now
+			priorSaturated = saturated
 		}
 	}
 }
@@ -249,7 +261,7 @@ func (w *streamWriter) write(r Record) error {
 	if err := w.enc.Flush(); err != nil {
 		return fmt.Errorf("flush %s record: %w", w.name, err)
 	}
-	w.sink.written.Add(1)
+	w.sink.addCounter(&w.sink.written, 1)
 	return nil
 }
 func (w *streamWriter) open() error {
@@ -264,7 +276,7 @@ func (w *streamWriter) open() error {
 		if err != nil {
 			return fmt.Errorf("rotate %s before changing format from %s to %s: %w", path, existingFormat, w.sink.cfg.Format, err)
 		}
-		w.sink.rotations.Add(1)
+		w.sink.addCounter(&w.sink.rotations, 1)
 		w.runPostRotate(rotated)
 	}
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
@@ -334,7 +346,7 @@ func (w *streamWriter) rotate() error {
 	if err != nil {
 		return fmt.Errorf("archive rotated log: %w", err)
 	}
-	w.sink.rotations.Add(1)
+	w.sink.addCounter(&w.sink.rotations, 1)
 	w.runPostRotate(rotated)
 	return nil
 }
@@ -343,7 +355,7 @@ func (w *streamWriter) runPostRotate(rotated string) {
 	if hook := w.sink.cfg.PostRotate; hook != nil {
 		go func() {
 			if err := hook(w.sink.ctx, rotated); err != nil {
-				w.sink.failures.Add(1)
+				w.sink.addCounter(&w.sink.failures, 1)
 				w.sink.cfg.Logger.Error("structured log post-rotate hook failed", "file", rotated, "error", err)
 			}
 		}()
@@ -500,7 +512,34 @@ func (s *Sink) QueueCapacity() int {
 	return len(s.streams) * s.cfg.QueueSize
 }
 func (s *Sink) Stats() Stats {
-	return Stats{s.enqueued.Load(), s.written.Load(), s.dropped.Load(), s.failures.Load(), s.rotations.Load()}
+	if s == nil {
+		return Stats{}
+	}
+	s.counterMu.Lock()
+	defer s.counterMu.Unlock()
+	return Stats{CounterEpoch: s.counterEpoch, CountersSaturated: s.countersSaturated.Load(), Enqueued: s.enqueued.Load(), Written: s.written.Load(), Dropped: s.dropped.Load(), Errors: s.failures.Load(), Rotations: s.rotations.Load()}
+}
+
+func (s *Sink) addCounter(counter *atomic.Uint64, count uint64) {
+	s.counterMu.Lock()
+	defer s.counterMu.Unlock()
+	counterutil.Add(counter, count, &s.countersSaturated)
+}
+
+func (s *Sink) recordDrop(writer *streamWriter) {
+	s.counterMu.Lock()
+	defer s.counterMu.Unlock()
+	counterutil.Add(&s.dropped, 1, &s.countersSaturated)
+	counterutil.AddWithMarker(&writer.dropped, 1, func() {
+		writer.droppedSaturated.Store(true)
+		s.countersSaturated.Store(true)
+	})
+}
+
+func (w *streamWriter) dropSnapshot() (uint64, bool) {
+	w.sink.counterMu.Lock()
+	defer w.sink.counterMu.Unlock()
+	return w.dropped.Load(), w.droppedSaturated.Load()
 }
 
 var _ events.Sink = (*Sink)(nil)

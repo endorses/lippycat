@@ -5,6 +5,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/output"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // StatusJSON represents processor status in JSON-friendly format
@@ -147,7 +148,7 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.PacketWorkCounters = types.ClonePacketWorkCounters(resp.ProcessorStats.PacketWorkCounters)
 		status.PacketBatchReports = types.ClonePacketBatchReports(resp.ProcessorStats.PacketBatchReports)
 		status.MediaRules = resp.ProcessorStats.MediaRules
-		status.DNSNotices = resp.ProcessorStats.DnsNotices
+		status.DNSNotices = cloneDNSNoticeStats(resp.ProcessorStats.DnsNotices)
 		status.LearnedRules = resp.ProcessorStats.LearnedRules
 		status.PacketDuplicates = resp.ProcessorStats.PacketDuplicates
 		status.RawPackets = resp.ProcessorStats.RawPackets
@@ -174,6 +175,15 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 	}
 
 	return output.MarshalJSONPretty(status, pretty)
+}
+
+// cloneDNSNoticeStats preserves unavailable and future owner metadata without
+// sharing nested snapshots with the producer. The four lifetimes stay separate.
+func cloneDNSNoticeStats(value *management.DNSNoticeStats) *management.DNSNoticeStats {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.DNSNoticeStats)
 }
 
 // HuntersToJSON converts a slice of ConnectedHunter to JSON bytes.

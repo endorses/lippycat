@@ -3841,3 +3841,87 @@ The final serialized `make test` passes all-tag packages, integration
 item is complete: the plan now contains 327 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open. Frozen
 production/test hashes remain unchanged through final project verification.
+
+<a id="hc-22-li-connection-diagnostics"></a>
+
+## LI connection and keepalive diagnostics
+
+Destination-state construction now creates independent connection, X2 keepalive
+and X3 keepalive diagnostic epochs. Seven connection totals and nine totals per
+interface use checked arithmetic under the existing destination mutex. Exact
+maximum is still exact; positive overflow clamps and sets only that owner's
+sticky lower-bound marker. Association replacement and endpoint updates retain
+the destination state and its three owners. Remove/re-add or a new manager
+creates fresh owners; reads and literal snapshots cannot claim measured zero.
+Keepalive snapshot refresh retains cumulative counts and metadata while
+refreshing its existing configuration, timestamps and reconnect reason.
+
+Successful replacement accounting no longer compares published reconnect and
+disconnect totals. Two fixed private per-interface pairing tokens record each
+enabled-interface invalidation and are consumed by successful replacement
+associations. Initial associations remain excluded. Checked token overflow
+cannot wrap to apparent absence and marks only interface diagnostics; if debt
+caps, the published reconnect count reaches its lower bound before that debt
+can drain. This diagnostic pairing does not control transport, ACK acceptance,
+connection membership, liveness or retry scheduling. Exact sequence/outstanding
+ACK maps, timestamps, timeout/backoff decisions, successful-write thresholds,
+generations, pool/resource ownership and live connection gauges remain separate.
+
+Additive management metadata qualifies only the three existing published
+connection outcome fields and five existing keepalive outcome fields per
+interface. Other leaf totals retain their existing typed API exposure; this
+increment adds no scalar population to the wire. Processor merging leaves
+client/queue counts and metadata untouched. Manager-only destinations can
+publish connection/interface owners without queue ownership, and manager removal
+clears those groups while retaining a separately owned queue observation.
+Whole-delivery JSON cloning preserves detached future/unknown metadata and
+independent destination/interface observations. Version 1 with a nonempty epoch
+qualifies zero and false; absent, empty-epoch and future metadata remains
+unavailable. Enabled flags stay configuration rather than availability claims.
+These diagnostics establish neither MDF acceptance nor delivery authority.
+
+Implementation and regression evidence:
+
+- [x] [Connection/interface arithmetic and private pairing](../../internal/pkg/li/delivery/destination_counters.go) and [existing recording, ACK, replacement and snapshot sites](../../internal/pkg/li/delivery/destination.go), plus [all seven/nine boundary, maximum/overflow/zero, independent-interface ACK authority, pairing-after-cap, lifecycle, passive/concurrent snapshot and backoff controls](../../internal/pkg/li/delivery/destination_counters_test.go).
+- [x] [Independent same-snapshot connection/interface projection](../../internal/pkg/processor/processor_li_delivery_stats.go) and [typed full-field merge plus actual manager failure/status-wire, endpoint-update, remove/re-add and independent queue lifetime regressions](../../internal/pkg/processor/processor_li_connection_counters_test.go).
+- [x] [Detached JSON and independent metadata populations](../../internal/pkg/statusclient/li_connection_counters_test.go) and [old-reader exact field-38/13 roundtrip retaining earlier owners](../../internal/pkg/processorcount/li_connection_counters_compatibility_test.go).
+
+Maximum/overflow projection uses typed snapshots. The actual manager publication
+fixture induces a real failed connection against private loopback listeners and
+calls status and serialization directly. Positive keepalive outcomes in this
+fixture are typed, not a claim of live ACK exchange or an mTLS management RPC.
+Leaf recording and ACK behavior are qualified separately. Independent source and
+projection review found no material issues. Journals, encoding and kernel/map
+counter families and broader stage-accounting rows remain open. Analysis revision
+stays `network-observations-v13`; no performance acceptance gate, configured
+resource limit or authorization/expiry contract changes.
+
+Focused normal leaf tests pass; final LI and all+LI leaf race tests pass three
+repetitions, including both-interface malformed-ACK and runtime-replacement
+controls. Processor publication passes three all+LI race repetitions, and
+ordinary/LI compatibility and JSON race checks pass three repetitions. Full
+affected consumer race suites pass. Management generation reproduces exactly.
+
+Manual checks and every English, German and Catalan edition pass with all
+6,674 current messages translated; the existing gettext/mdBook version warning
+remains nonfatal. Final production/test source is frozen for broad verification. No physical capture, privileged kernel or MDF acceptance claim
+is made by these checks.
+
+Final leaf-test review found no material issues. The full nine-boundary
+keepalive matrix uses X2; X3 has independent-owner and malformed-ACK/runtime
+replacement controls. Association membership fixtures use closable TLS wrappers,
+while connect-success, sent-probe and inbound-ACK-write cases use real loopback
+TLS. Saturation is seeded near the maximum before actual recording boundaries;
+these tests do not generate 2^64 operations.
+
+Full affected all+LI race suites pass every LI package, delivery (64.428s),
+processor (152.978s) and affected processor subpackages. Supported non-CUDA
+build partitions, vet and LI implementation exclusion pass. Final frozen
+source/test hashes remain unchanged. The serialized full project test result
+is recorded below when complete.
+
+The final serialized `make test` passes all-tag packages, integration
+(124.953s) and every dedicated LI package. The scoped connection/keepalive
+item is complete: the plan now contains 328 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open. Final frozen
+production/test hashes stayed unchanged through project verification.

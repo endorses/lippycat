@@ -225,10 +225,17 @@ type destinationState struct {
 
 	// stats holds connection statistics.
 	stats DestinationStats
+	// Diagnostic pairing debt is independent of the capped published totals.
+	// These fixed scalars never govern transport, ACKs or retry scheduling.
+	x2PendingReconnects uint64
+	x3PendingReconnects uint64
 }
 
 // DestinationStats contains statistics for a destination.
 type DestinationStats struct {
+	// Counter metadata qualifies only the cumulative connection diagnostics.
+	CounterEpoch      string
+	CountersSaturated bool
 	// ConnectionState is disconnected, connecting, or connected. Interface
 	// connection counts include checked-out connections, not just idle pool entries.
 	ConnectionState string
@@ -262,23 +269,26 @@ type DestinationStats struct {
 }
 
 type InterfaceKeepaliveStats struct {
-	Enabled         bool
-	TimeP1          time.Duration
-	TimeP2          time.Duration
-	LastSequence    uint32
-	LastSent        time.Time
-	LastValidACK    time.Time
-	ACKAge          time.Duration
-	Timeouts        uint64
-	Sent            uint64
-	Acknowledged    uint64
-	Disconnected    uint64
-	Reconnected     uint64
-	Inbound         uint64
-	InboundACKed    uint64
-	Unexpected      uint64
-	Malformed       uint64
-	ReconnectReason string
+	// Counter metadata is independent for each destination's X2/X3 interface.
+	CounterEpoch      string
+	CountersSaturated bool
+	Enabled           bool
+	TimeP1            time.Duration
+	TimeP2            time.Duration
+	LastSequence      uint32
+	LastSent          time.Time
+	LastValidACK      time.Time
+	ACKAge            time.Duration
+	Timeouts          uint64
+	Sent              uint64
+	Acknowledged      uint64
+	Disconnected      uint64
+	Reconnected       uint64
+	Inbound           uint64
+	InboundACKed      uint64
+	Unexpected        uint64
+	Malformed         uint64
+	ReconnectReason   string
 }
 
 type connectionRuntime struct {
@@ -672,10 +682,7 @@ func (m *Manager) AddDestination(dest *li.Destination) error {
 		backoff:        m.config.InitialBackoff,
 		connections:    make(map[*tls.Conn]struct{}),
 		generation:     1,
-		stats: DestinationStats{
-			X2Keepalive: InterfaceKeepaliveStats{Enabled: m.config.X2KeepaliveEnabled, TimeP1: m.config.X2KeepaliveTimeP1, TimeP2: m.config.X2KeepaliveTimeP2},
-			X3Keepalive: InterfaceKeepaliveStats{Enabled: m.config.X3KeepaliveEnabled, TimeP1: m.config.X3KeepaliveTimeP1, TimeP2: m.config.X3KeepaliveTimeP2},
-		},
+		stats:          newDestinationStats(m.config),
 	}
 
 	m.destinations[dest.DID] = state
@@ -948,7 +955,7 @@ func (m *Manager) invalidateConnection(did uuid.UUID, conn *tls.Conn, reconnectD
 	if runtimeOK {
 		wakeRetiredConnection(value.(*connectionRuntime))
 	}
-	state.stats.Disconnects++
+	state.addConnectionCounterLocked(&state.stats.Disconnects, 1)
 	remaining := len(state.connections)
 	// Resolve aggregate state while connection membership is still locked.
 	// A new publication must not be marked disconnected by this older removal.
@@ -958,11 +965,9 @@ func (m *Manager) invalidateConnection(did uuid.UUID, conn *tls.Conn, reconnectD
 		runtime := value.(*connectionRuntime)
 		pool = state.interfacePools[runtime.iface]
 		if runtime.keepalive.enabled {
-			if runtime.iface == PDUTypeX2 {
-				state.stats.X2Keepalive.Disconnected++
-			} else {
-				state.stats.X3Keepalive.Disconnected++
-			}
+			stats, pending := state.interfaceCountersLocked(runtime.iface)
+			stats.addCounter(&stats.Disconnected, 1)
+			stats.addCounter(pending, 1)
 		}
 	}
 	state.mu.Unlock()
@@ -1085,7 +1090,7 @@ func (m *Manager) connectDestination(did uuid.UUID) {
 
 	state.mu.Lock()
 	generation := state.generation
-	state.stats.ConnectAttempts++
+	state.addConnectionCounterLocked(&state.stats.ConnectAttempts, 1)
 	state.lastConnectAttempt = time.Now()
 	state.mu.Unlock()
 
@@ -1112,7 +1117,7 @@ func (m *Manager) connectDestination(did uuid.UUID) {
 			return
 		}
 		state.mu.Lock()
-		state.stats.ConnectFailures++
+		state.addConnectionCounterLocked(&state.stats.ConnectFailures, 1)
 		state.mu.Unlock()
 		// A foreground dial may have published a healthy association while
 		// this background handshake was pending. Its connected state wins;
@@ -1157,7 +1162,7 @@ func (m *Manager) connectDestination(did uuid.UUID) {
 	m.recordInterfaceReconnect(did, iface)
 
 	state.mu.Lock()
-	state.stats.ConnectSuccesses++
+	state.addConnectionCounterLocked(&state.stats.ConnectSuccesses, 1)
 	state.successfulWrites = 0
 	state.lastError = nil
 	dest := state.dest
@@ -1352,7 +1357,7 @@ func (m *Manager) handleInboundPDU(did uuid.UUID, conn *tls.Conn, pdu *x2x3.PDU)
 		}
 		delete(state.outstanding, seq)
 		state.lastACK = time.Now()
-		m.incrementKeepaliveStat(did, runtime.iface, func(stats *InterfaceKeepaliveStats) { stats.Acknowledged++ })
+		m.incrementKeepaliveStat(did, runtime.iface, func(stats *InterfaceKeepaliveStats) { stats.addCounter(&stats.Acknowledged, 1) })
 		m.updateKeepaliveStats(did, runtime.iface, state, "")
 		runtime.mu.Unlock()
 		select {
@@ -1361,7 +1366,7 @@ func (m *Manager) handleInboundPDU(did uuid.UUID, conn *tls.Conn, pdu *x2x3.PDU)
 		}
 		return
 	}
-	m.incrementKeepaliveStat(did, runtime.iface, func(stats *InterfaceKeepaliveStats) { stats.Inbound++ })
+	m.incrementKeepaliveStat(did, runtime.iface, func(stats *InterfaceKeepaliveStats) { stats.addCounter(&stats.Inbound, 1) })
 	ackInbound := runtime.ackInbound
 	runtime.mu.Unlock()
 	if !ackInbound {
@@ -1377,16 +1382,16 @@ func (m *Manager) handleInboundPDU(did uuid.UUID, conn *tls.Conn, pdu *x2x3.PDU)
 		m.InvalidateConnection(did, conn)
 		return
 	}
-	m.incrementKeepaliveStat(did, runtime.iface, func(stats *InterfaceKeepaliveStats) { stats.InboundACKed++ })
+	m.incrementKeepaliveStat(did, runtime.iface, func(stats *InterfaceKeepaliveStats) { stats.addCounter(&stats.InboundACKed, 1) })
 }
 
 // recordUnexpectedInbound keeps protocol anomalies observable without allowing
 // a noisy peer to amplify logs. Counters are never rate limited.
 func (m *Manager) recordUnexpectedInbound(did uuid.UUID, runtime *connectionRuntime, malformed bool, reason string) {
 	m.incrementKeepaliveStat(did, runtime.iface, func(stats *InterfaceKeepaliveStats) {
-		stats.Unexpected++
+		stats.addCounter(&stats.Unexpected, 1)
 		if malformed {
-			stats.Malformed++
+			stats.addCounter(&stats.Malformed, 1)
 		}
 	})
 	runtime.mu.Lock()
@@ -1453,7 +1458,7 @@ func (m *Manager) keepaliveLoop(did uuid.UUID, conn *tls.Conn) {
 				state.outstanding[seq] = now
 				state.lastSequence = seq
 				state.lastSent = now
-				m.incrementKeepaliveStat(did, iface, func(stats *InterfaceKeepaliveStats) { stats.Sent++ })
+				m.incrementKeepaliveStat(did, iface, func(stats *InterfaceKeepaliveStats) { stats.addCounter(&stats.Sent, 1) })
 				m.updateKeepaliveStats(did, iface, state, "")
 			}
 		}
@@ -1572,11 +1577,19 @@ func (m *Manager) publishPooledConnection(did uuid.UUID, state *destinationState
 // recordInterfaceReconnect pairs a successful replacement association with a
 // previously observed disconnect. Initial connections are not reconnections.
 func (m *Manager) recordInterfaceReconnect(did uuid.UUID, iface PDUType) {
-	m.incrementKeepaliveStat(did, iface, func(stats *InterfaceKeepaliveStats) {
-		if stats.Enabled && stats.Reconnected < stats.Disconnected {
-			stats.Reconnected++
-		}
-	})
+	m.mu.RLock()
+	state, ok := m.destinations[did]
+	m.mu.RUnlock()
+	if !ok {
+		return
+	}
+	state.mu.Lock()
+	stats, pending := state.interfaceCountersLocked(iface)
+	if stats.Enabled && *pending != 0 {
+		*pending--
+		stats.addCounter(&stats.Reconnected, 1)
+	}
+	state.mu.Unlock()
 }
 
 func (m *Manager) updateKeepaliveStats(did uuid.UUID, iface PDUType, keepalive *interfaceKeepaliveState, reason string) {
@@ -1613,22 +1626,24 @@ func (m *Manager) updateKeepaliveStatsForState(state *destinationState, iface PD
 	state.mu.Lock()
 	if iface == PDUTypeX2 {
 		previous := state.stats.X2Keepalive
+		stats.CounterEpoch, stats.CountersSaturated = previous.CounterEpoch, previous.CountersSaturated
 		stats.Timeouts, stats.Sent, stats.Acknowledged, stats.Disconnected, stats.Reconnected, stats.Inbound, stats.InboundACKed, stats.Unexpected, stats.Malformed = previous.Timeouts, previous.Sent, previous.Acknowledged, previous.Disconnected, previous.Reconnected, previous.Inbound, previous.InboundACKed, previous.Unexpected, previous.Malformed
 		if reason == "" {
 			stats.ReconnectReason = state.stats.X2Keepalive.ReconnectReason
 		}
 		if reason != "" {
-			stats.Timeouts++
+			stats.addCounter(&stats.Timeouts, 1)
 		}
 		state.stats.X2Keepalive = stats
 	} else {
 		previous := state.stats.X3Keepalive
+		stats.CounterEpoch, stats.CountersSaturated = previous.CounterEpoch, previous.CountersSaturated
 		stats.Timeouts, stats.Sent, stats.Acknowledged, stats.Disconnected, stats.Reconnected, stats.Inbound, stats.InboundACKed, stats.Unexpected, stats.Malformed = previous.Timeouts, previous.Sent, previous.Acknowledged, previous.Disconnected, previous.Reconnected, previous.Inbound, previous.InboundACKed, previous.Unexpected, previous.Malformed
 		if reason == "" {
 			stats.ReconnectReason = state.stats.X3Keepalive.ReconnectReason
 		}
 		if reason != "" {
-			stats.Timeouts++
+			stats.addCounter(&stats.Timeouts, 1)
 		}
 		state.stats.X3Keepalive = stats
 	}
@@ -1791,8 +1806,8 @@ func (m *Manager) RecordBytesSent(did uuid.UUID, bytes uint64) {
 
 	if exists {
 		state.mu.Lock()
-		state.stats.BytesSent += bytes
-		state.stats.PDUsSent++
+		state.addConnectionCounterLocked(&state.stats.BytesSent, bytes)
+		state.addConnectionCounterLocked(&state.stats.PDUsSent, 1)
 		state.successfulWrites++
 		threshold := m.config.SuccessfulWritesBeforeBackoffReset
 		if threshold <= 0 {
@@ -1814,7 +1829,7 @@ func (m *Manager) RecordWriteError(did uuid.UUID) {
 
 	if exists {
 		state.mu.Lock()
-		state.stats.WriteErrors++
+		state.addConnectionCounterLocked(&state.stats.WriteErrors, 1)
 		state.mu.Unlock()
 	}
 }

@@ -1423,6 +1423,9 @@ message LIDestinationDeliveryStats {
     // Destination-queue lifetime only: fields 6-11 and 32-36. A replacement queue
     // has a new epoch; connection/keepalive/journal state and gauges are separate.
     DiagnosticCounterMetadata diagnostic_counters = 37;
+    // Destination connection-state lifetime only, qualifying fields 19-21.
+    // Queue outcomes, keepalive owners and current connection gauges are separate.
+    DiagnosticCounterMetadata connection_counters = 38;
 }
 
 // Journal bytes include pending reservations; enqueue success is not a sync ACK.
@@ -1458,6 +1461,9 @@ message LIInterfaceKeepaliveStats {
     uint64 disconnected = 10;
     uint64 reconnected = 11;
     string reconnect_reason = 12;
+    // Per-destination/interface lifetime only, qualifying fields 7-11. Association
+    // replacement retains this owner; ACK validation and liveness are independent.
+    DiagnosticCounterMetadata diagnostic_counters = 13;
 }
 
 // LIEncodingStats reports monotonic counters from the processor's LI encoding

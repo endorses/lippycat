@@ -37,16 +37,24 @@ func (p *Processor) populateLIDeliveryStats(dst *management.ProcessorStats) {
 			destination = &management.LIDestinationDeliveryStats{}
 			dst.LiDelivery.Destinations[did.String()] = destination
 		}
-		destination.ConnectionState = conn.ConnectionState
-		destination.LastConnectionError = conn.LastError
-		destination.ConnectAttempts = conn.ConnectAttempts
-		destination.ConnectFailures = conn.ConnectFailures
-		destination.WriteErrors = conn.WriteErrors
-		destination.X2Connections = conn.X2Connections
-		destination.X3Connections = conn.X3Connections
-		destination.X2Keepalive = deliveryKeepaliveStats(conn.X2Keepalive)
-		destination.X3Keepalive = deliveryKeepaliveStats(conn.X3Keepalive)
+		populateDeliveryConnectionStats(destination, conn)
 	}
+}
+
+func populateDeliveryConnectionStats(destination *management.LIDestinationDeliveryStats, conn delivery.DestinationStats) {
+	if destination == nil {
+		return
+	}
+	destination.ConnectionState = conn.ConnectionState
+	destination.LastConnectionError = conn.LastError
+	destination.ConnectAttempts = conn.ConnectAttempts
+	destination.ConnectFailures = conn.ConnectFailures
+	destination.WriteErrors = conn.WriteErrors
+	destination.X2Connections = conn.X2Connections
+	destination.X3Connections = conn.X3Connections
+	destination.X2Keepalive = deliveryKeepaliveStats(conn.X2Keepalive)
+	destination.X3Keepalive = deliveryKeepaliveStats(conn.X3Keepalive)
+	destination.ConnectionCounters = deliveryCounterMetadata(conn.CounterEpoch, conn.CountersSaturated)
 }
 
 func deliveryCounterMetadata(epoch string, saturated bool) *management.DiagnosticCounterMetadata {
@@ -126,17 +134,18 @@ func deliveryUnixMillis(value time.Time) int64 {
 
 func deliveryKeepaliveStats(stats delivery.InterfaceKeepaliveStats) *management.LIInterfaceKeepaliveStats {
 	return &management.LIInterfaceKeepaliveStats{
-		Enabled:         stats.Enabled,
-		IntervalMs:      stats.TimeP1.Milliseconds(),
-		TimeoutMs:       stats.TimeP2.Milliseconds(),
-		LastProbeUnixMs: deliveryUnixMillis(stats.LastSent),
-		LastAckUnixMs:   deliveryUnixMillis(stats.LastValidACK),
-		AckAgeMs:        stats.ACKAge.Milliseconds(),
-		Sent:            stats.Sent,
-		Acknowledged:    stats.Acknowledged,
-		Timeouts:        stats.Timeouts,
-		Disconnected:    stats.Disconnected,
-		Reconnected:     stats.Reconnected,
-		ReconnectReason: stats.ReconnectReason,
+		DiagnosticCounters: deliveryCounterMetadata(stats.CounterEpoch, stats.CountersSaturated),
+		Enabled:            stats.Enabled,
+		IntervalMs:         stats.TimeP1.Milliseconds(),
+		TimeoutMs:          stats.TimeP2.Milliseconds(),
+		LastProbeUnixMs:    deliveryUnixMillis(stats.LastSent),
+		LastAckUnixMs:      deliveryUnixMillis(stats.LastValidACK),
+		AckAgeMs:           stats.ACKAge.Milliseconds(),
+		Sent:               stats.Sent,
+		Acknowledged:       stats.Acknowledged,
+		Timeouts:           stats.Timeouts,
+		Disconnected:       stats.Disconnected,
+		Reconnected:        stats.Reconnected,
+		ReconnectReason:    stats.ReconnectReason,
 	}
 }

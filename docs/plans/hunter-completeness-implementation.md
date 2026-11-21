@@ -1452,6 +1452,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify signaling duplicate/malformed/replay-refusal totals within each bridge lifetime; preserve totals through proof expiry and Close, publish post-cleanup proof gauges, and retain every replay authority and reservation boundary through existing status and consumers.
 - [x] Replace process-global clock-error baseline accounting with independent supported capture-session owners; preserve zero-on-failure temporal refusal after diagnostic saturation and publish detached availability through status, topology, JSON and bounded remote views.
 - [x] Qualify LI delivery-client and destination-queue cumulative outcomes within separate lifetimes; preserve per-call and per-copy units, retain retired queue outcomes in client totals, and publish independent overflow/availability through existing status and JSON without changing custody, resource limits or delivery authority.
+- [x] Qualify destination connection and per-interface keepalive cumulative diagnostics within separate lifetimes; preserve reconnect pairing after diagnostic saturation, initial-association exclusion, ACK/liveness controls and existing independent client/queue status and JSON publication.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -15064,3 +15065,55 @@ The final serialized `make test` passes all-tag packages, integration
 item is complete: the plan now contains 327 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open. Frozen
 production/test hashes remain unchanged through final project verification.
+
+## Execution update — LI connection and keepalive diagnostics
+
+Destination connection statistics and each X2/X3 keepalive group now own
+independent constructor lifetimes. Checked cumulative connection outcomes cover
+attempts, successes, failures, disconnects, written bytes/PDUs and write errors;
+interface diagnostics retain nine existing probe/ACK/timeout/disconnect/reconnect
+and inbound/unexpected/malformed populations. Published fields keep their units.
+TLS replacement and endpoint updates preserve owners; remove/re-add creates new
+owners. Snapshot reads and literal values cannot manufacture an epoch.
+
+Reconnect accounting no longer compares capped published totals. Separate fixed
+per-interface diagnostic pairing tokens preserve initial-association exclusion
+and successful replacement recording after saturation. These tokens never
+authorize ACKs, liveness, transport, retries or delivery. Configuration, sequence
+maps, timeouts/timestamps, backoff, generations, connection membership/gauges and
+resource ownership retain their existing behavior.
+
+Existing processor status and detached whole-message JSON publish connection
+and interface metadata independently of client and queue groups. Manager-only
+destinations do not borrow queue qualification. Journals, encoding and kernel/map
+families remain separate work. The [connection and keepalive follow-up](../research/hunter-completeness-coverage.md#hc-22-li-connection-diagnostics) links implementation, actual recording/publication boundaries and compatibility coverage. Final qualification follows below.
+
+Focused normal leaf tests pass; final LI and all+LI leaf race tests pass three
+repetitions, including both-interface malformed-ACK and runtime-replacement
+controls. Processor publication passes three all+LI race repetitions, and
+ordinary/LI compatibility and JSON race checks pass three repetitions. Full
+affected consumer race suites pass. Management generation reproduces exactly.
+
+Manual checks and every English, German and Catalan edition pass with all
+6,674 current messages translated; the existing gettext/mdBook version warning
+remains nonfatal. Final production/test source is frozen for broad verification. No physical capture, privileged kernel or MDF acceptance claim
+is made by these checks.
+
+Final leaf-test review found no material issues. The full nine-boundary
+keepalive matrix uses X2; X3 has independent-owner and malformed-ACK/runtime
+replacement controls. Association membership fixtures use closable TLS wrappers,
+while connect-success, sent-probe and inbound-ACK-write cases use real loopback
+TLS. Saturation is seeded near the maximum before actual recording boundaries;
+these tests do not generate 2^64 operations.
+
+Full affected all+LI race suites pass every LI package, delivery (64.428s),
+processor (152.978s) and affected processor subpackages. Supported non-CUDA
+build partitions, vet and LI implementation exclusion pass. Final frozen
+source/test hashes remain unchanged. The serialized full project test result
+is recorded below when complete.
+
+The final serialized `make test` passes all-tag packages, integration
+(124.953s) and every dedicated LI package. The scoped connection/keepalive
+item is complete: the plan now contains 328 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open. Final frozen
+production/test hashes stayed unchanged through project verification.

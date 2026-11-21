@@ -30,6 +30,9 @@ func ToProto(s mediaadmission.Snapshot) *management.MediaAdmissionStatus {
 	if s.Evidence.ClockCounterEpoch != "" {
 		p.ClockCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Evidence.ClockCounterEpoch, CountersSaturated: s.Evidence.ClockCountersSaturated}
 	}
+	if s.Evidence.KernelCounterEpoch != "" {
+		p.KernelLossCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Evidence.KernelCounterEpoch, CountersSaturated: s.Evidence.KernelCountersSaturated}
+	}
 	p.ShadowSampleEvery = uint64(s.Evidence.SampleEvery)
 	p.EvidenceKernelLost = s.Evidence.KernelLost
 	p.SampledPreSelection = s.Shadow.Preselection
@@ -50,6 +53,9 @@ func ToProto(s mediaadmission.Snapshot) *management.MediaAdmissionStatus {
 	p.EvidenceClockReadErrors = s.Evidence.ClockReadErrors
 	for _, s := range s.Scopes {
 		v := &management.MediaAdmissionScope{Domain: uint32(s.Domain), State: string(s.State), ConfirmedMode: uint32(s.LastConfirmed.Mode), ConfirmedGeneration: s.LastConfirmed.Generation, ControlUncertain: s.ControlUncertain, DesiredGeneration: s.DesiredGeneration, InstalledGeneration: s.InstalledGeneration, Owners: uint64(s.Owners), DesiredEndpoints: uint64(s.DesiredEndpoints), InstalledEndpoints: uint64(s.InstalledEndpoints), PendingUpdates: uint64(s.PendingUpdates), UpdateErrors: s.UpdateErrors, ControlErrors: s.ControlErrors, Recoveries: s.Recoveries, StaleUpdates: s.StaleUpdates, OpenDurationNs: uint64(s.OpenDuration), DecisionCounters: append([]uint64(nil), s.Counters[:]...), CounterReadFailed: s.CounterReadFailed}
+		if s.DecisionCounterEpoch != "" && !s.CounterReadFailed {
+			v.KernelCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.DecisionCounterEpoch, CountersSaturated: s.DecisionCountersSaturated}
+		}
 		if s.CounterEpoch != "" {
 			v.ControllerCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.CounterEpoch, CountersSaturated: s.CountersSaturated}
 		}

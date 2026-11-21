@@ -47,10 +47,10 @@ func (n *NodesView) renderMediaAdmission() string {
 	if status == nil {
 		return ""
 	}
-	if !status.Enabled && status.MetadataCounters == nil && status.EvidenceCounters == nil && status.MediaDiagnosticCounters == nil && status.ShadowCounters == nil && status.ClockCounters == nil {
+	if !status.Enabled && status.MetadataCounters == nil && status.EvidenceCounters == nil && status.MediaDiagnosticCounters == nil && status.ShadowCounters == nil && status.ClockCounters == nil && status.KernelLossCounters == nil {
 		scopeReported := false
 		for _, scope := range status.Scopes {
-			scopeReported = scopeReported || scope.GetControllerCounters() != nil || scope.GetUncertainty().GetDiagnosticCounters() != nil
+			scopeReported = scopeReported || scope.GetKernelCounters() != nil || scope.GetControllerCounters() != nil || scope.GetUncertainty().GetDiagnosticCounters() != nil
 		}
 		if !scopeReported {
 			return ""
@@ -85,6 +85,7 @@ func (n *NodesView) renderMediaAdmission() string {
 		lines := []string{fmt.Sprintf("Admission diagnostics domain %d", scope.Domain)}
 		lines = append(lines, signalingUncertaintyLines(scope.GetUncertainty())...)
 		lines = append(lines, admissionControllerLines(scope)...)
+		lines = append(lines, kernelDecisionLines(scope)...)
 		for _, line := range lines {
 			text.WriteString(nodesview.TruncateString(line, n.width))
 			text.WriteByte('\n')
@@ -94,6 +95,7 @@ func (n *NodesView) renderMediaAdmission() string {
 	lines = append(lines, mediaDiagnosticLines(status)...)
 	lines = append(lines, sampledShadowLines(status)...)
 	lines = append(lines, admissionClockLines(status)...)
+	lines = append(lines, kernelLossLines(status)...)
 	for _, line := range lines {
 		text.WriteString(nodesview.TruncateString(line, n.width))
 		text.WriteByte('\n')

@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Session) initTelemetry(ctx context.Context, backend *ebpfadmission.Backend) error {
-	telemetry := &sessionTelemetry{counters: backend.Counters, diagnostics: mediaadmission.NewDiagnostics(s.Config.OwnerCapacity, s.Config.MissingMediaInterval), last: make(map[mediaadmission.DomainID]mediaadmission.State)}
+	telemetry := &sessionTelemetry{counters: backend.KernelCounters, diagnostics: mediaadmission.NewDiagnostics(s.Config.OwnerCapacity, s.Config.MissingMediaInterval), last: make(map[mediaadmission.DomainID]mediaadmission.State)}
 	telemetry.evidence.Capacity = s.Config.ShadowEvidenceCapacity
 	telemetry.evidence.SampleEvery = s.Config.ShadowSampleEvery
 	s.telemetry = telemetry

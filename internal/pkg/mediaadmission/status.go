@@ -26,8 +26,15 @@ type ScopeTelemetry struct {
 	ScopeStatus
 	Counters          [16]uint64
 	CounterReadFailed bool
+	// Kernel decisions have a map-set lifetime, independent of the controller.
+	DecisionCounterEpoch      string
+	DecisionCountersSaturated bool
+	KernelLossSaturated       bool
 }
 type EvidenceStats struct {
+	// Kernel diagnostics qualify only KernelLost, independently of reader/clock.
+	KernelCounterEpoch      string
+	KernelCountersSaturated bool
 	// Clock diagnostics qualify only ClockReadErrors, independently of the reader.
 	ClockCounterEpoch      string
 	ClockCountersSaturated bool

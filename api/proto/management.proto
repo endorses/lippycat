@@ -1885,6 +1885,10 @@ message MediaAdmissionStatus {
  // Per-session monotonic-clock lifetime only, qualifying field 42. Independent
  // of evidence-reader diagnostics and the zero result that refuses temporal evidence.
  DiagnosticCounterMetadata clock_counters = 48;
+ // Successful kernel map-set lifetime only, qualifying evidence_kernel_lost.
+ // Checked reason-11 sums can be lower bounds; independent of reader, clock,
+ // controller and decision-family overflow. Never a unique packet-loss count.
+ DiagnosticCounterMetadata kernel_loss_counters = 49;
 }
 message MediaAdmissionScope {
  uint32 domain = 1;
@@ -1915,6 +1919,10 @@ message MediaAdmissionScope {
  // Per-domain controller lifetime only, qualifying fields 12-15. Never a
  // control generation, recovery authority, decision-counter or gauge marker.
  DiagnosticCounterMetadata controller_counters = 25;
+ // Successful kernel map-set lifetime for this domain's decision_counters only.
+ // Reasons overlap; checked per-CPU sums and sticky cell overflow never imply
+ // unique packet loss, freshness, authority, or controller/source saturation.
+ DiagnosticCounterMetadata kernel_counters = 26;
 }
 
 // Active reason counts overlap and must not be summed as distinct calls.

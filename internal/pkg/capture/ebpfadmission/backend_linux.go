@@ -5,6 +5,7 @@ package ebpfadmission
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -13,17 +14,21 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/ringbuf"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"golang.org/x/net/bpf"
 )
 
 type Backend struct {
-	controlMu sync.Mutex
-	mu        sync.RWMutex
-	maps      map[string]*ebpf.Map
-	spec      *ebpf.CollectionSpec
-	opts      Options
-	controls  map[mediaadmission.DomainID]kernelControl
+	controlMu      sync.Mutex
+	mu             sync.RWMutex
+	maps           map[string]*ebpf.Map
+	spec           *ebpf.CollectionSpec
+	opts           Options
+	controls       map[mediaadmission.DomainID]kernelControl
+	counterEpoch   string
+	possibleCPUs   int
+	atomicCounters bool
 }
 type endpoint struct {
 	Domain  uint32
@@ -57,6 +62,10 @@ func NewBackend(opts Options) (*Backend, error) {
 	if opts.EvidenceBytes < 4096 || opts.EvidenceBytes&(opts.EvidenceBytes-1) != 0 {
 		return nil, fmt.Errorf("evidence bytes must be a power of two at least 4096")
 	}
+	atomicCounters, err := detectAtomicCounters()
+	if err != nil {
+		return nil, fmt.Errorf("detect kernel counter update support: %w", err)
+	}
 	spec, err := loadAdmission()
 	if err != nil {
 		return nil, fmt.Errorf("load embedded admission object: %w", err)
@@ -67,7 +76,7 @@ func NewBackend(opts Options) (*Backend, error) {
 	spec.Maps["controls"].MaxEntries = opts.Domains
 	spec.Maps["counters"].MaxEntries = opts.Domains * 16
 	spec.Maps["decisions"].MaxEntries = opts.EvidenceBytes
-	b := &Backend{maps: make(map[string]*ebpf.Map), spec: spec, opts: opts, controls: make(map[mediaadmission.DomainID]kernelControl)}
+	b := &Backend{maps: make(map[string]*ebpf.Map), spec: spec, opts: opts, controls: make(map[mediaadmission.DomainID]kernelControl), atomicCounters: atomicCounters}
 	for _, name := range []string{"endpoints", "addresses", "prefixes", "controls", "counters", "decisions", "port_policy"} {
 		m, e := ebpf.NewMap(spec.Maps[name])
 		if e != nil {
@@ -107,6 +116,15 @@ func NewBackend(opts Options) (*Backend, error) {
 			return nil, errors.Join(fmt.Errorf("initialize port policy: %w", err), b.Close())
 		}
 	}
+	possibleCPUs, err := ebpf.PossibleCPU()
+	if err != nil || possibleCPUs <= 0 {
+		if err == nil {
+			err = fmt.Errorf("empty possible CPU layout")
+		}
+		return nil, errors.Join(fmt.Errorf("initialize kernel counter layout: %w", err), b.Close())
+	}
+	b.possibleCPUs = possibleCPUs
+	b.counterEpoch = rand.Text()
 	return b, nil
 }
 func (b *Backend) Close() error {
@@ -331,8 +349,11 @@ func (b *Backend) NewProgram(d mediaadmission.DomainID, snaplen uint32, linkType
 		}
 	}
 	program := spec.Programs["admit"]
+	if err := configureCounterUpdate(program, b.atomicCounters); err != nil {
+		return nil, fmt.Errorf("configure kernel counter updates: %w", err)
+	}
 	if len(filter) > 0 {
-		prefix, err := translate(filter, uint32(d))
+		prefix, err := translateCounters(filter, uint32(d), b.atomicCounters)
 		if err != nil {
 			return nil, err
 		}
@@ -354,21 +375,57 @@ func DropProgram() (*ebpf.Program, error) {
 	return ebpf.NewProgram(&ebpf.ProgramSpec{Name: "admit_startup", Type: ebpf.SocketFilter, License: "GPL", Instructions: asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}})
 }
 func (b *Backend) Counters(d mediaadmission.DomainID) ([16]uint64, error) {
+	snapshot, err := b.KernelCounters(d)
+	return snapshot.Counters, err
+}
+
+// KernelCounters reads one map-owner diagnostic snapshot. The detached raw
+// reason11 cells are retained separately from saturated sums so consumers can
+// detect later evidence losses even when a published total is capped. Reads
+// never consume a loss/change baseline or alter control generations.
+func (b *Backend) KernelCounters(d mediaadmission.DomainID) (mediaadmission.KernelCounterSnapshot, error) {
 	if err := b.readLock(); err != nil {
-		return [16]uint64{}, err
+		return mediaadmission.KernelCounterSnapshot{}, err
 	}
 	defer b.mu.RUnlock()
-	var result [16]uint64
-	for i := range result {
-		var cpus []uint64
+	if uint32(d) >= b.opts.Domains || b.counterEpoch == "" || b.possibleCPUs <= 0 {
+		return mediaadmission.KernelCounterSnapshot{}, fmt.Errorf("invalid kernel counter owner/domain")
+	}
+	result := mediaadmission.KernelCounterSnapshot{CounterEpoch: b.counterEpoch}
+	for i := range result.Counters {
+		var cpus []mediaadmission.KernelCounterCell
 		if err := b.maps["counters"].Lookup(uint32(d)*16+uint32(i), &cpus); err != nil {
-			return result, err
+			return mediaadmission.KernelCounterSnapshot{}, fmt.Errorf("read kernel counter reason %d: %w", i, err)
 		}
-		for _, v := range cpus {
-			result[i] += v
+		total, saturated, err := sumKernelCounterCells(cpus, b.possibleCPUs)
+		if err != nil {
+			return mediaadmission.KernelCounterSnapshot{}, fmt.Errorf("read kernel counter reason %d: %w", i, err)
+		}
+		result.Counters[i] = total
+		result.CountersSaturated = result.CountersSaturated || saturated
+		if i == 11 {
+			result.EvidenceLost = cpus
+			result.EvidenceLostSaturated = saturated
 		}
 	}
 	return result, nil
+}
+
+func sumKernelCounterCells(cells []mediaadmission.KernelCounterCell, possibleCPUs int) (uint64, bool, error) {
+	if possibleCPUs <= 0 || len(cells) != possibleCPUs {
+		return 0, false, fmt.Errorf("invalid kernel counter CPU layout")
+	}
+	var total uint64
+	var saturated bool
+	for _, cell := range cells {
+		if cell.Overflow > 1 || (cell.Overflow != 0 && cell.Value != ^uint64(0)) {
+			return 0, false, fmt.Errorf("invalid kernel counter cell")
+		}
+		next, overflow := counterutil.Sum(total, cell.Value)
+		total = next
+		saturated = saturated || overflow || cell.Overflow != 0
+	}
+	return total, saturated, nil
 }
 func (b *Backend) DecisionReader() (*ringbuf.Reader, error) {
 	if err := b.readLock(); err != nil {

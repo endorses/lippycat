@@ -54,6 +54,10 @@ func newAdmissionCommandFixture(t *testing.T, binary, topology, mode, settings s
 }
 
 func newAdmissionCommandFixtureDomains(t *testing.T, binary, topology, mode, settings string, domains []uint32, extra ...string) *admissionCommandFixture {
+	return newAdmissionCommandFixtureSelection(t, binary, topology, mode, settings, "selected", domains, extra...)
+}
+
+func newAdmissionCommandFixtureSelection(t *testing.T, binary, topology, mode, settings, localSIPUser string, domains []uint32, extra ...string) *admissionCommandFixture {
 	t.Helper()
 	dir := t.TempDir()
 	// Managed filter storage requires a private directory regardless of umask.
@@ -100,7 +104,7 @@ func newAdmissionCommandFixtureDomains(t *testing.T, binary, topology, mode, set
 	}
 	var stopCapture, stopProcessor func()
 	if topology == "tap" {
-		args := append(append([]string{}, common...), "tap", "voip", "--interface", captureName, "--listen", address, "--id", "admission-tap", "--insecure", "--filter-file", filterFile, "--sip-user", "selected", "--per-call-pcap-dir", out, "--rtp-ebpf", "--rtp-ebpf-mode", wireMode, "--sip-port", "5060", "--filter", "udp and not port 53")
+		args := append(append([]string{}, common...), "tap", "voip", "--interface", captureName, "--listen", address, "--id", "admission-tap", "--insecure", "--filter-file", filterFile, "--sip-user", localSIPUser, "--per-call-pcap-dir", out, "--rtp-ebpf", "--rtp-ebpf-mode", wireMode, "--sip-port", "5060", "--filter", "udp and not port 53")
 		stopCapture = startAdmissionCommandObserved(t, binary, dir, "tap", observeExit, append(args, extra...)...)
 	} else {
 		args := append(append([]string{}, common...), "process", "--listen", address, "--id", "admission-process", "--insecure", "--filter-file", filterFile, "--per-call-pcap", "--per-call-pcap-dir", out)

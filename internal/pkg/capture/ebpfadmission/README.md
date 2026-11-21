@@ -50,7 +50,39 @@ multi-step operation: the controller must retain the appropriate degraded state
 until full selector and endpoint reconciliation succeeds. Domain IDs must fit the
 configured control-map size. Maps are shared across sockets in one backend.
 
-Counters are per-domain/per-CPU. Optional shadow events use a bounded ring buffer,
+Counters are per-domain/per-CPU and belong to one successfully initialized map
+set. Each 16-byte cell contains a value and sticky overflow marker: reaching
+`MaxUint64` is exact; a subsequent increment retains the value and marks overflow.
+The C program and injected explicit-predicate rejection use the same layout.
+Per-reason CPU sums and cross-domain evidence-loss sums also saturate without
+wrapping. Decision reasons overlap and must not be summed as unique packet loss.
+Status qualifies decision vectors and reason-11 evidence loss separately from
+controller, evidence-reader and clock diagnostics. Failed/invalid reads remain
+unqualified; polls never reset counters or consume maintenance state.
+
+Initialization probes actual 64-bit compare-and-exchange support in a socket
+filter. Supported kernels use bounded atomic updates for both C and translated
+rejection counters, including preemptible same-CPU execution. Exhausting retries
+sets a persistent diagnostic-uncertainty marker, distinct from numeric overflow;
+reads then remain unavailable until backend replacement. This failure cannot
+silently publish an exact count or restore correlation continuity. The generated
+legacy helper contains no modern atomic opcodes. Its compatibility path is
+limited to identified Linux 5.8–5.11 releases with a recognized unsupported-atomic
+verifier error, relying on their serialized BH execution. Permission, resource,
+unknown-verifier or newer-kernel probe failures fail initialization. No fallback
+is inferred from a generic ISA version or absent realtime sysfs flag.
+
+Maintenance compares detached raw reason-11 CPU cells per configured domain,
+independently of the capped published total. Changed cells, unavailable reads,
+unexpected layouts or map epochs invalidate pending correlation before
+settlement. An unchanged aggregate sum after saturation cannot hide later raw
+loss changes. Once any raw loss cell overflows, every maintenance pass invalidates
+correlation until that backend is replaced. Aggregate sum overflow alone does not
+destroy raw-cell continuity. These observations do not change packet admission or
+control generations. Maps are volatile and recreated with a backend; no existing
+8-byte map is reused with the new objects.
+
+Optional shadow events use a bounded ring buffer,
 monotonic timestamps and the control's confirmed generation. Sampling is explicit:
 `--rtp-ebpf-shadow-sample-every N` samples approximately one in N decisions and
 does not enable admission by itself. Header fingerprints are not unique packet

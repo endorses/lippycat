@@ -1,6 +1,9 @@
 package admissionintegration
 
 import (
+	"math"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"sync"
@@ -9,7 +12,7 @@ import (
 
 type sessionTelemetry struct {
 	mu          sync.Mutex
-	counters    func(mediaadmission.DomainID) ([16]uint64, error)
+	counters    func(mediaadmission.DomainID) (mediaadmission.KernelCounterSnapshot, error)
 	stop        func() error
 	done        chan struct{}
 	samples     []mediaadmission.ShadowSample
@@ -17,9 +20,36 @@ type sessionTelemetry struct {
 	evidence    mediaadmission.EvidenceStats
 	diagnostics *mediaadmission.Diagnostics
 	correlator  *mediaadmission.ShadowCorrelator
-	kernelLost  uint64
-	clock       *sessionClock
-	last        map[mediaadmission.DomainID]mediaadmission.State
+	// Only maintenance owns raw loss baselines. Status sampling never consumes
+	// them; the fixed configured-domain set bounds this map's cardinality.
+	maintenanceMu sync.Mutex
+	kernelLoss    map[mediaadmission.DomainID]kernelLossBaseline
+	clock         *sessionClock
+	last          map[mediaadmission.DomainID]mediaadmission.State
+}
+
+type kernelLossBaseline struct {
+	epoch string
+	cells []mediaadmission.KernelCounterCell
+	gap   bool
+}
+
+// validKernelCounters verifies the private raw reason-11 representation before
+// it can supply continuity. Backend enforces the fixed PossibleCPU layout.
+func validKernelCounters(snapshot mediaadmission.KernelCounterSnapshot) bool {
+	if snapshot.CounterEpoch == "" || len(snapshot.EvidenceLost) == 0 {
+		return false
+	}
+	var total uint64
+	var saturated bool
+	for _, cell := range snapshot.EvidenceLost {
+		if cell.Overflow > 1 || cell.Overflow != 0 && cell.Value != math.MaxUint64 {
+			return false
+		}
+		next, overflow := counterutil.Sum(total, cell.Value)
+		total, saturated = next, saturated || overflow || cell.Overflow != 0
+	}
+	return total == snapshot.Counters[11] && saturated == snapshot.EvidenceLostSaturated && (!saturated || snapshot.CountersSaturated)
 }
 
 func (s *Session) Status() mediaadmission.Snapshot {
@@ -27,6 +57,11 @@ func (s *Session) Status() mediaadmission.Snapshot {
 		return mediaadmission.Snapshot{}
 	}
 	result := mediaadmission.Snapshot{Enabled: s.Config.Enabled, ConfiguredMode: s.Config.Mode, FailurePolicy: s.Config.FailurePolicy, EndpointCapacity: s.Config.EndpointCapacity}
+	var kernelEpoch string
+	var kernelCells int
+	var kernelLost uint64
+	var kernelSaturated bool
+	kernelComplete := s.Controller != nil && s.telemetry != nil && s.telemetry.counters != nil
 	if s.Controller != nil {
 		for _, scope := range s.Controller.Status() {
 			if scope.Reason != "" {
@@ -34,10 +69,27 @@ func (s *Session) Status() mediaadmission.Snapshot {
 			}
 			t := mediaadmission.ScopeTelemetry{ScopeStatus: scope}
 			if s.telemetry != nil && s.telemetry.counters != nil {
-				var err error
-				t.Counters, err = s.telemetry.counters(scope.Domain)
-				t.CounterReadFailed = err != nil
+				snapshot, err := s.telemetry.counters(scope.Domain)
+				t.CounterReadFailed = err != nil || !validKernelCounters(snapshot)
+				if !t.CounterReadFailed {
+					t.Counters = snapshot.Counters
+					t.DecisionCounterEpoch = snapshot.CounterEpoch
+					t.DecisionCountersSaturated = snapshot.CountersSaturated
+					t.KernelLossSaturated = snapshot.EvidenceLostSaturated
+					var overflow bool
+					kernelLost, overflow = counterutil.Sum(kernelLost, snapshot.Counters[11])
+					kernelSaturated = kernelSaturated || overflow || snapshot.EvidenceLostSaturated
+					if kernelEpoch == "" {
+						kernelEpoch = snapshot.CounterEpoch
+						kernelCells = len(snapshot.EvidenceLost)
+					} else if kernelEpoch != snapshot.CounterEpoch || kernelCells != len(snapshot.EvidenceLost) {
+						kernelComplete = false
+					}
+				}
+			} else {
+				t.CounterReadFailed = true
 			}
+			kernelComplete = kernelComplete && !t.CounterReadFailed
 			result.Scopes = append(result.Scopes, t)
 		}
 	} else {
@@ -69,7 +121,14 @@ func (s *Session) Status() mediaadmission.Snapshot {
 		if scope.Counters[11] > 0 {
 			result.Evidence.Incomplete = true
 		}
-		result.Evidence.KernelLost += scope.Counters[11]
+	}
+	result.Evidence.KernelLost = kernelLost
+	result.Evidence.KernelCountersSaturated = kernelSaturated
+	result.Evidence.KernelCounterEpoch = ""
+	if kernelComplete && len(result.Scopes) != 0 {
+		result.Evidence.KernelCounterEpoch = kernelEpoch
+	} else if kernelEpoch != "" {
+		result.Evidence.Incomplete = true
 	}
 	return result
 }
@@ -187,26 +246,66 @@ func (s *Session) maintainTelemetry() {
 		return
 	}
 	if s.telemetry.correlator != nil {
-		var lost uint64
-		if s.telemetry.counters != nil {
-			for _, domain := range s.Config.Domains() {
-				counts, err := s.telemetry.counters(domain)
-				if err != nil {
-					s.telemetry.correlator.EvidenceLost(s.telemetry.clock.now())
-					continue
-				}
-				lost += counts[11]
-			}
-			if lost != s.telemetry.kernelLost {
-				s.telemetry.correlator.EvidenceLost(s.telemetry.clock.now())
-				s.telemetry.kernelLost = lost
-			}
-		}
-		s.telemetry.correlator.Advance(s.telemetry.clock.now())
+		s.maintainKernelEvidence()
 	}
 	for _, alert := range s.telemetry.diagnostics.MissingAlerts(time.Now()) {
 		logger.Warn("Selected media has not been observed", "owner_reference", alert.Reference, "domain", alert.Domain, "state", "known-active-media-missing")
 	}
+}
+
+func (s *Session) maintainKernelEvidence() {
+	t := s.telemetry
+	t.maintenanceMu.Lock()
+	defer t.maintenanceMu.Unlock()
+	if t.kernelLoss == nil {
+		t.kernelLoss = make(map[mediaadmission.DomainID]kernelLossBaseline)
+	}
+	var passEpoch string
+	var passCells int
+	for _, domain := range s.Config.Domains() {
+		baseline := t.kernelLoss[domain]
+		var snapshot mediaadmission.KernelCounterSnapshot
+		valid := false
+		if t.counters != nil {
+			var err error
+			snapshot, err = t.counters(domain)
+			valid = err == nil && validKernelCounters(snapshot)
+		}
+		if !valid || baseline.epoch == snapshot.CounterEpoch && baseline.epoch != "" && len(baseline.cells) != len(snapshot.EvidenceLost) {
+			baseline.gap = true
+			t.kernelLoss[domain] = baseline
+			t.correlator.EvidenceLost(t.clock.now())
+			continue
+		}
+		lost := baseline.gap || baseline.epoch != "" && baseline.epoch != snapshot.CounterEpoch
+		if passEpoch == "" {
+			passEpoch, passCells = snapshot.CounterEpoch, len(snapshot.EvidenceLost)
+		} else if passEpoch != snapshot.CounterEpoch || passCells != len(snapshot.EvidenceLost) {
+			lost = true
+		}
+		for i, cell := range snapshot.EvidenceLost {
+			if cell.Overflow != 0 || baseline.epoch == "" && cell.Value != 0 {
+				lost = true
+			}
+			if baseline.epoch == snapshot.CounterEpoch && baseline.cells[i] != cell {
+				lost = true
+			}
+		}
+		if lost {
+			t.correlator.EvidenceLost(t.clock.now())
+		}
+		// A new backend epoch supplies a new fixed layout. Within an epoch,
+		// reuse the original bounded backing rather than grow after a bad read.
+		if baseline.epoch != snapshot.CounterEpoch {
+			baseline.cells = make([]mediaadmission.KernelCounterCell, len(snapshot.EvidenceLost))
+		}
+		copy(baseline.cells, snapshot.EvidenceLost)
+		baseline.epoch, baseline.gap = snapshot.CounterEpoch, false
+		t.kernelLoss[domain] = baseline
+	}
+	// All domain changes and unavailable intervals fence pending claims before
+	// settlement. No telemetry.mu is held during correlator callbacks.
+	t.correlator.Advance(t.clock.now())
 }
 func (s *Session) closeTelemetry() error {
 	if s.telemetry == nil || s.telemetry.stop == nil {

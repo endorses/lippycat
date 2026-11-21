@@ -61,13 +61,19 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 			startErr = errors.Join(startErr, p.Shutdown())
 		}
 	}()
-	if local, ok := p.packetSource.(*source.LocalSource); ok && local.IsFiniteReplay() {
-		if err := local.EnableReplayPassBoundaries(); err != nil {
-			return fmt.Errorf("enable local replay pass boundaries: %w", err)
-		}
+	if local, ok := p.packetSource.(*source.LocalSource); ok {
 		if local.IsFiniteReplay() {
+			if err := local.EnableReplayPassBoundaries(); err != nil {
+				return fmt.Errorf("enable local replay pass boundaries: %w", err)
+			}
+		}
+		// Match the scoped-call composition used by rawCallScope. Presentation
+		// must be installed before admission for live physical scopes too;
+		// internal lifecycle and writer identities remain fully scoped.
+		if native := local.GetVoIPProcessor(); local.IsFiniteReplay() ||
+			native != nil && native.LiveCorrelationIsolationEnabled() {
 			if err := p.sessionOutputManager.SetCallIDDisplay(displayScopedCallID); err != nil {
-				return fmt.Errorf("configure replay call display identity: %w", err)
+				return fmt.Errorf("configure scoped call display identity: %w", err)
 			}
 		}
 	}

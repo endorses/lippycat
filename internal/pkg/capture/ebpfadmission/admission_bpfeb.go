@@ -28,6 +28,12 @@ type admissionControl struct {
 	NoFilters  uint32
 }
 
+type admissionCounterCell struct {
+	_        structs.HostLayout
+	Value    uint64
+	Overflow uint64
+}
+
 type admissionEndpoint struct {
 	_       structs.HostLayout
 	Domain  uint32

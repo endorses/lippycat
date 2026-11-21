@@ -17,6 +17,10 @@ func Translate(raw []bpf.RawInstruction) (asm.Instructions, error) {
 }
 
 func translate(raw []bpf.RawInstruction, domain uint32) (asm.Instructions, error) {
+	return translateCounters(raw, domain, false)
+}
+
+func translateCounters(raw []bpf.RawInstruction, domain uint32, atomicCounters bool) (asm.Instructions, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -142,8 +146,17 @@ func translate(raw []bpf.RawInstruction, domain uint32) (asm.Instructions, error
 		asm.StoreImm(asm.R10, -68, int64(domain*16+12), asm.Word).WithSymbol("capture_reject"),
 		asm.LoadMapPtr(asm.R1, 0).WithReference("counters"),
 		asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, -68),
-		asm.FnMapLookupElem.Call(), asm.JEq.Imm(asm.R0, 0, "capture_reject_return"),
-		asm.LoadMem(asm.R1, asm.R0, 0, asm.DWord), asm.Add.Imm(asm.R1, 1), asm.StoreMem(asm.R0, 0, asm.R1, asm.DWord),
+		asm.FnMapLookupElem.Call(), asm.JEq.Imm(asm.R0, 0, "capture_reject_return"))
+	if atomicCounters {
+		out = append(out, asm.Mov.Reg(asm.R1, asm.R0), asm.Call.Label("increment_counter"))
+	} else {
+		out = append(out,
+			asm.LoadMem(asm.R1, asm.R0, 0, asm.DWord),
+			asm.JNE.Imm(asm.R1, -1, "capture_reject_increment"),
+			asm.Mov.Imm(asm.R1, 1), asm.StoreMem(asm.R0, 8, asm.R1, asm.DWord), asm.Ja.Label("capture_reject_return"),
+			asm.Add.Imm(asm.R1, 1).WithSymbol("capture_reject_increment"), asm.StoreMem(asm.R0, 0, asm.R1, asm.DWord))
+	}
+	out = append(out,
 		asm.Mov.Imm(asm.R0, 0).WithSymbol("capture_reject_return"), asm.Return(), asm.Mov.Reg(asm.R1, asm.R6).WithSymbol("capture_accept"))
 	return out, nil
 }

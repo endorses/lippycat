@@ -9,11 +9,12 @@ struct address { __u32 domain; __u8 family; __u8 pad[3]; __u8 address[16]; };
 struct prefix { __u32 bits; struct address address; };
 struct control { __u64 generation; __u32 mode; __u32 no_filters; };
 struct decision { __u64 time_ns; __u64 generation; __u32 domain; __u32 reason; __u32 length; __u32 fingerprint; struct endpoint source; struct endpoint destination; __u32 identity_length; __u8 identity[256]; __u32 sample_every; };
+struct counter_cell { __u64 value; __u64 overflow; };
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 65536); __type(key, struct endpoint); __type(value, __u8); } endpoints SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 4096); __type(key, struct address); __type(value, __u8); } addresses SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_LPM_TRIE); __uint(max_entries, 4096); __uint(map_flags, BPF_F_NO_PREALLOC); __type(key, struct prefix); __type(value, __u8); } prefixes SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 64); __type(key, __u32); __type(value, struct control); } controls SEC(".maps");
-struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 64*16); __type(key, __u32); __type(value, __u64); } counters SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 64*16); __type(key, __u32); __type(value, struct counter_cell); } counters SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 1<<20); } decisions SEC(".maps");
 const volatile __u32 domain = 0;
 const volatile __u32 capture_length = 65535;
@@ -26,10 +27,17 @@ const volatile __u32 shadow_sample_every = 1;
 // 0 reject, 1 endpoint, 2 signaling, 3 independent, 4 no filters,
 // 5 nonUDP, 6 fragment, 7 encapsulation, 8 unknown/truncated, 9 shadow,
 // 10 degraded-open, 11 evidence lost, 12 explicit predicate rejected (Go prefix).
+// Keep the embedded object compatible with the original ISA. Backends with
+// atomic compare/exchange support replace this one helper before loading.
+static __noinline int increment_counter(struct counter_cell *cell) {
+    if (cell->value == ~0ULL) cell->overflow = 1;
+    else cell->value++;
+    return 0;
+}
 static __always_inline void count(__u32 reason) {
     __u32 key = domain * 16 + reason;
-    __u64 *value = bpf_map_lookup_elem(&counters, &key);
-    if (value) (*value)++;
+    struct counter_cell *cell = bpf_map_lookup_elem(&counters, &key);
+    if (cell) increment_counter(cell);
 }
 static __always_inline int port_allowed(__u32 port, __u32 flag) {
     __u32 *policy = bpf_map_lookup_elem(&port_policy, &port);

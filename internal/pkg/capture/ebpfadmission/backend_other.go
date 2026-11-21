@@ -28,3 +28,9 @@ func (*Backend) SetControl(context.Context, mediaadmission.DomainID, mediaadmiss
 func (*Backend) ReplaceSelectors(context.Context, mediaadmission.DomainID, []netip.Prefix, bool) error {
 	return ErrUnsupported
 }
+func (*Backend) KernelCounters(mediaadmission.DomainID) (mediaadmission.KernelCounterSnapshot, error) {
+	return mediaadmission.KernelCounterSnapshot{}, ErrUnsupported
+}
+func (*Backend) Counters(mediaadmission.DomainID) ([16]uint64, error) {
+	return [16]uint64{}, ErrUnsupported
+}

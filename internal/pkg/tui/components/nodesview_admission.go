@@ -44,11 +44,20 @@ func (n *NodesView) renderMediaAdmission() string {
 	} else {
 		status = n.mediaAdmission[n.selectedProcessorAddr]
 	}
-	if status == nil || (!status.Enabled && status.MetadataCounters == nil) {
+	if status == nil {
 		return ""
 	}
+	if !status.Enabled && status.MetadataCounters == nil && status.EvidenceCounters == nil {
+		controllerReported := false
+		for _, scope := range status.Scopes {
+			controllerReported = controllerReported || scope.GetControllerCounters() != nil
+		}
+		if !controllerReported {
+			return ""
+		}
+	}
 	var text strings.Builder
-	for _, line := range metadataStoreLines(status) {
+	for _, line := range append(metadataStoreLines(status), evidenceReaderLines(status)...) {
 		text.WriteString(nodesview.TruncateString(line, n.width))
 		text.WriteByte('\n')
 	}
@@ -63,6 +72,7 @@ func (n *NodesView) renderMediaAdmission() string {
 			fmt.Sprintf("Duplicate header groups: identical %d, conflicting %d", u.GetIdenticalDuplicates(), u.GetConflictingDuplicates()),
 			fmt.Sprintf("Malformed header groups: RSeq %d, RAck %d", u.GetMalformedRseq(), u.GetMalformedRack()),
 		}
+		lines = append(lines, admissionControllerLines(scope)...)
 		if u.GetReplayWindowNs() > 0 {
 			lines = append(lines,
 				fmt.Sprintf("Replay guards (domain/shared cap): %d/%d; bytes %d/%d; window %s", u.GetReplayGuards(), u.GetReplayGuardCapacity(), u.GetReplayGuardBytes(), u.GetReplayGuardByteLimit(), time.Duration(u.GetReplayWindowNs()).Round(time.Millisecond)),
@@ -75,6 +85,43 @@ func (n *NodesView) renderMediaAdmission() string {
 		}
 	}
 	return text.String()
+}
+
+func evidenceReaderLines(status *management.MediaAdmissionStatus) []string {
+	lines := []string{fmt.Sprintf("Evidence retained/capacity: %d/%d; incomplete: %t", status.EvidenceRetained, status.EvidenceCapacity, status.EvidenceIncomplete)}
+	m := status.EvidenceCounters
+	if !processorcount.ValidMetadata(m) {
+		return append(lines, "Evidence reader counters: unavailable")
+	}
+	lines = append(lines, "Evidence reader counter epoch: "+sanitizeEventText(m.CounterEpoch))
+	for _, counter := range []struct {
+		label string
+		value uint64
+	}{
+		{"received", status.EvidenceReceived}, {"overwritten", status.EvidenceOverwritten},
+		{"malformed", status.EvidenceMalformed}, {"read errors", status.EvidenceReadErrors},
+	} {
+		lines = append(lines, "Evidence "+counter.label+": "+diagnosticWorkCount(counter.value, m.CountersSaturated))
+	}
+	return lines
+}
+
+func admissionControllerLines(scope *management.MediaAdmissionScope) []string {
+	m := scope.ControllerCounters
+	if !processorcount.ValidMetadata(m) {
+		return []string{"Controller counters: unavailable"}
+	}
+	lines := []string{"Controller counter epoch: " + sanitizeEventText(m.CounterEpoch)}
+	for _, counter := range []struct {
+		label string
+		value uint64
+	}{
+		{"update errors", scope.UpdateErrors}, {"control errors", scope.ControlErrors},
+		{"recoveries", scope.Recoveries}, {"stale updates", scope.StaleUpdates},
+	} {
+		lines = append(lines, "Controller "+counter.label+": "+diagnosticWorkCount(counter.value, m.CountersSaturated))
+	}
+	return lines
 }
 
 func metadataStoreLines(status *management.MediaAdmissionStatus) []string {

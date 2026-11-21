@@ -1823,6 +1823,9 @@ message MediaAdmissionStatus {
  // of kernel, evidence, shadow, controller, source and freshness populations.
  DiagnosticCounterMetadata metadata_counters = 43;
  uint64 metadata_selected_rejected = 44;
+ // Evidence-reader lifetime only, qualifying fields 14-17. Independent of
+ // retained/capacity gauges, completeness, kernel loss and clock-read failures.
+ DiagnosticCounterMetadata evidence_counters = 45;
 }
 message MediaAdmissionScope {
  uint32 domain = 1;
@@ -1850,6 +1853,9 @@ message MediaAdmissionScope {
  int64 last_published_unix_ns = 22;
  MediaAdmissionUncertainty uncertainty = 23;
  uint64 degraded_duration_ns = 24;
+ // Per-domain controller lifetime only, qualifying fields 12-15. Never a
+ // control generation, recovery authority, decision-counter or gauge marker.
+ DiagnosticCounterMetadata controller_counters = 25;
 }
 
 // Active reason counts overlap and must not be summed as distinct calls.

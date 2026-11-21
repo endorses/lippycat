@@ -1445,6 +1445,8 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Saturate shared log sink cumulative observations and per-stream warning counts within an explicit sink lifetime; publish independent notice-status metadata while preserving asynchronous hooks, output boundaries, queue gauges and flush/close semantics.
 - [x] Qualify shared learned-rule and media-rule diagnostic counts within one store lifetime; preserve checked arithmetic and nonadditive aliases through generic/legacy application reports, processor status, hunter topology, JSON and remote views without changing control authority or adapter gauges.
 - [x] Qualify pending-metadata store diagnostics within a separate lifetime, including selected reservation refusals; preserve exact reservations, Clear behavior and limits through native status/topology, JSON and remote views without qualifying other admission owners.
+- [x] Qualify per-domain controller diagnostic counts within independent lifetimes, retaining checked outcomes through recovery, reconciliation and close; publish them through existing hunter/native status, topology, JSON and bounded remote views without changing control authority or gauges.
+- [x] Qualify actual evidence-reader diagnostic counts within an independent lifetime; preserve bounded redacted retention and loss invalidation through receive/overwrite/malformed/read-error paths and existing publication without qualifying absent readers, kernel loss, clock failures or other admission owners.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14825,3 +14827,62 @@ The final serialized `make test` passes all-tag packages, integration
 are complete: the plan now contains 320 checked and 97 unchecked items. Broader
 cumulative-counter and stage-accounting rows remain open. Production/test source
 stayed unchanged through final project verification.
+
+## Execution update — Controller and evidence-reader diagnostics
+
+Each configured admission domain now owns a separate controller diagnostic
+epoch, four checked cumulative outcomes and a sticky overflow observation.
+Reconciliation, selector changes, recovery and Close retain that scope's
+lifetime. Existing desired/installed/confirmed generations, ownership, limits,
+backend writes, failure policy, uncertainty and current resource gauges retain
+their existing control semantics.
+
+Successful decision-reader construction establishes an independent evidence
+owner. Decoded records received, retained slots overwritten, malformed records
+and unexpected read errors now clamp on positive overflow. Expected closure is
+not a read error, and final counts survive reader Close. Absent or failed
+readers, including enforcing mode without a decision reader, remain unqualified.
+Existing raw-record decode, sampled correlation invalidation, bounded redacted
+retention, sample intervals and completeness behavior stay unchanged.
+
+The [controller and evidence-reader follow-up](../research/hunter-completeness-coverage.md#hc-22-controller-evidence-diagnostics)
+links actual recording/failure boundaries and owner/gauge regressions, real
+controller through hunter collector and receiver/native status/topology,
+detached JSON/remote conversion, old-reader compatibility and bounded Nodes
+rendering. Kernel/map loss, clock-read failures, shadow outcomes, attribution and
+freshness guards retain their independent meanings; neither new group qualifies
+those populations or marks source packet overflow.
+
+The broader cumulative-counter and stage-accounting items remain open. Analysis
+revision stays `network-observations-v13`. No dependency, performance gate,
+packet format, signature domain, authorization or expiry change is introduced.
+Final qualification is recorded below.
+
+Focused controller, evidence-reader, mapping/publication and consumer
+regressions pass three ordinary and LI race repetitions. Actual controller
+failure/recovery/stale-owner APIs and raw decision-record/read-error handlers
+exercise the diagnostic boundaries. Reader tests cover retained-byte redaction,
+ring-slot replacement, expected closure, failed/absent setup and correlation
+invalidation; they do not qualify privileged live eBPF reader activation.
+Independent read-only reviews check constructor ordering, authority/gauge
+separation, detached publication and bounded rendering.
+
+Management generation reproduces exactly. Manual checks and all English,
+German and Catalan editions pass with all 6,666 current messages translated;
+the existing gettext/mdBook version warning remains nonfatal. Production/test
+source remains frozen during final broad verification.
+
+Full affected LI race suites pass admission controller/metadata, capture
+admission integration, telemetry mapping, hunter (41.386s), processor
+(173.661s), receiver/native source subpackages, counter compatibility, status
+client, remote capture, TUI (155.391s), components (114.935s) and affected
+subpackages. Independent read-only reviews report no material findings.
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+CUDA hardware/backend and privileged live eBPF activation remain unqualified by
+these checks. Production/test source stayed frozen through broad verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(124.732s) and every dedicated LI package. Both scoped controller/evidence-reader
+items are complete: the plan now contains 322 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open.
+Production/test source stayed unchanged through final project verification.

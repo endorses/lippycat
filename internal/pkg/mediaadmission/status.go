@@ -25,6 +25,9 @@ type ScopeTelemetry struct {
 	CounterReadFailed bool
 }
 type EvidenceStats struct {
+	// Reader diagnostics qualify only Received, Overwritten, Malformed and ReadErrors.
+	CounterEpoch                                 string
+	CountersSaturated                            bool
 	Received, Overwritten, Malformed, ReadErrors uint64
 	KernelLost                                   uint64
 	ClockReadErrors                              uint64

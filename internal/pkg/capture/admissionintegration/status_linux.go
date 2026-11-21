@@ -4,11 +4,8 @@ package admissionintegration
 
 import (
 	"context"
-	"errors"
 	"sync"
-	"time"
 
-	"github.com/cilium/ebpf/ringbuf"
 	"github.com/endorses/lippycat/internal/pkg/capture/ebpfadmission"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -28,6 +25,7 @@ func (s *Session) initTelemetry(ctx context.Context, backend *ebpfadmission.Back
 	if err != nil {
 		return err
 	}
+	telemetry.initializeEvidenceReaderCounters()
 	telemetry.done = make(chan struct{})
 	var once sync.Once
 	var closeErr error
@@ -46,45 +44,10 @@ func (s *Session) initTelemetry(ctx context.Context, backend *ebpfadmission.Back
 		for {
 			record, err := reader.Read()
 			if err != nil {
-				if !errors.Is(err, ringbuf.ErrClosed) {
-					telemetry.correlator.EvidenceLost(monotonicNow())
-					telemetry.mu.Lock()
-					telemetry.evidence.ReadErrors++
-					telemetry.evidence.Incomplete = true
-					telemetry.mu.Unlock()
-				}
+				telemetry.handleEvidenceReadError(err)
 				return
 			}
-			decision, err := ebpfadmission.DecodeDecision(record.RawSample)
-			telemetry.mu.Lock()
-			if err != nil {
-				telemetry.correlator.EvidenceLost(monotonicNow())
-				telemetry.evidence.Malformed++
-				telemetry.evidence.Incomplete = true
-				telemetry.mu.Unlock()
-				continue
-			}
-			monotonic := monotonicNow()
-			if monotonic == 0 {
-				telemetry.evidence.Incomplete = true
-			}
-			sample := mediaadmission.ShadowSample{Domain: decision.Domain, Generation: decision.Generation, EventMonotonicNS: decision.TimeNS, ObservedMonotonicNS: monotonic, ObservedAt: time.Now(), Reason: decision.Reason, Length: decision.Length, Fingerprint: decision.Fingerprint, Source: decision.Source, Destination: decision.Destination, IdentityLength: decision.IdentityLength, Identity: decision.Identity, SampleEvery: decision.SampleEvery}
-			telemetry.correlator.Sample(sample, sample.ObservedMonotonicNS)
-			// Retained diagnostic samples contain no frame bytes. The bounded
-			// correlator exclusively owns full identity until its expiry.
-			sample.IdentityLength = 0
-			sample.Identity = [256]byte{}
-			telemetry.evidence.Received++
-			if len(telemetry.samples) < s.Config.ShadowEvidenceCapacity {
-				telemetry.samples = append(telemetry.samples, sample)
-			} else {
-				telemetry.samples[telemetry.next] = sample
-				telemetry.next = (telemetry.next + 1) % len(telemetry.samples)
-				telemetry.evidence.Overwritten++
-				telemetry.evidence.Incomplete = true
-			}
-			telemetry.evidence.Retained = len(telemetry.samples)
-			telemetry.mu.Unlock()
+			telemetry.handleEvidenceRecord(record.RawSample, s.Config.ShadowEvidenceCapacity)
 		}
 	}()
 	return nil

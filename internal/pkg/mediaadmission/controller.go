@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 )
 
 type ownerState struct {
@@ -75,7 +77,7 @@ func NewController(ctx context.Context, config Config, backend Backend) (*Contro
 		c.session = 1
 	}
 	for _, domain := range config.Domains() {
-		s := &scopeState{status: ScopeStatus{Domain: domain, State: StateInitializing}, desired: make(map[EndpointKey]int), installed: make(map[EndpointKey]struct{})}
+		s := &scopeState{status: ScopeStatus{Domain: domain, State: StateInitializing, CounterEpoch: rand.Text()}, desired: make(map[EndpointKey]int), installed: make(map[EndpointKey]struct{})}
 		c.scopes[domain] = s
 		// New sessions must not inherit pinned/stale entries from a former capture.
 		existing, err := backend.ListEndpoints(ctx, domain)
@@ -188,7 +190,7 @@ func (c *Controller) UpdateOwner(ctx context.Context, domain DomainID, id OwnerI
 	}
 	owner, ok := c.owners[id]
 	if !ok || owner.domain != domain {
-		s.status.StaleUpdates++
+		s.addDiagnosticCounter(&s.status.StaleUpdates, 1)
 		return ErrStaleOwner
 	}
 	if owner.pending && len(c.owners)-c.pendingOwners >= c.config.OwnerCapacity {
@@ -244,7 +246,7 @@ func (c *Controller) EndOwner(ctx context.Context, domain DomainID, id OwnerID) 
 	}
 	owner, ok := c.owners[id]
 	if !ok || owner.domain != domain {
-		s.status.StaleUpdates++
+		s.addDiagnosticCounter(&s.status.StaleUpdates, 1)
 		return ErrStaleOwner
 	}
 	c.removeDesired(s, owner.endpoints)
@@ -461,7 +463,7 @@ func (c *Controller) sync(ctx context.Context, s *scopeState, enumerate bool) er
 	s.status.Reason = ""
 	s.status.DegradedSince = time.Time{}
 	if recovered {
-		s.status.Recoveries++
+		s.addDiagnosticCounter(&s.status.Recoveries, 1)
 	}
 	return nil
 }
@@ -469,7 +471,7 @@ func (c *Controller) sync(ctx context.Context, s *scopeState, enumerate bool) er
 func (c *Controller) control(ctx context.Context, s *scopeState, mode KernelMode, generation uint64) error {
 	next := Control{Mode: mode, Generation: generation}
 	if err := c.backend.SetControl(ctx, s.status.Domain, next); err != nil {
-		s.status.ControlErrors++
+		s.addDiagnosticCounter(&s.status.ControlErrors, 1)
 		s.status.ControlUncertain = true
 		return err
 	}
@@ -488,7 +490,7 @@ func (c *Controller) control(ctx context.Context, s *scopeState, mode KernelMode
 }
 
 func (c *Controller) fail(s *scopeState, cause error) error {
-	s.status.UpdateErrors++
+	s.addDiagnosticCounter(&s.status.UpdateErrors, 1)
 	s.status.Reason = cause.Error()
 	if s.status.DegradedSince.IsZero() {
 		s.status.DegradedSince = time.Now()
@@ -632,6 +634,9 @@ func (c *Controller) replaceSelectorsLocked(ctx context.Context, domain DomainID
 // Status returns an immutable published snapshot without waiting for backend
 // syscalls or reconciliation. It never exposes controller-owned slices/maps.
 func (c *Controller) Status() []ScopeStatus {
+	if c == nil {
+		return nil
+	}
 	snapshot := c.snapshot.Load()
 	if snapshot == nil {
 		return nil
@@ -649,4 +654,12 @@ func (c *Controller) Status() []ScopeStatus {
 }
 func (c *Controller) publishStatusLocked() {
 	c.snapshot.Store(&statusSnapshot{scopes: c.statusLocked(), at: time.Now()})
+}
+
+// addDiagnosticCounter requires the controller lock (or unpublished construction).
+// It never changes generations, backend state, resource gauges, or failure policy.
+func (s *scopeState) addDiagnosticCounter(value *uint64, count uint64) {
+	next, overflow := counterutil.Sum(*value, count)
+	*value = next
+	s.status.CountersSaturated = s.status.CountersSaturated || overflow
 }

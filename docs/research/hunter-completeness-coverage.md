@@ -3500,3 +3500,82 @@ The final serialized `make test` passes all-tag packages, integration
 are complete: the plan now contains 320 checked and 97 unchecked items. Broader
 cumulative-counter and stage-accounting rows remain open. Production/test source
 stayed unchanged through final project verification.
+
+<a id="hc-22-controller-evidence-diagnostics"></a>
+
+## Controller and evidence-reader diagnostics
+
+Per-domain controller status now carries independent constructor epochs and
+sticky positive-overflow observations for update errors, failed control writes,
+completed recoveries from degradation and stale-owner update/removal refusals.
+Exact maximum values remain exact. Configured domains do not share markers,
+counts or epochs. Recovery, selector publication, reconciliation and Close
+preserve the domain's lifetime; passive snapshots never create one. The existing
+atomic status snapshot remains available during blocked backend I/O. Diagnostic
+values do not change owner identity, desired/installed/confirmed generations,
+backend operations, exact resource gauges, failure policy or recovery decisions.
+
+Evidence-reader metadata qualifies only decoded records received, retained slots
+overwritten, malformed records and unexpected read errors. It starts after
+successful decision-reader construction, before the worker starts. Enforcing
+mode without a reader, failed setup and literal/absent telemetry do not claim
+measured-zero reader outcomes. Record/read-error handling preserves original
+decode, correlation invalidation, redaction, retention and completeness
+boundaries; expected reader closure is not an error. Close retains the final
+epoch and cumulative totals. The group does not qualify kernel loss, clock-read
+failures, sampling interval, retained/capacity gauges, shadow outcomes or
+attribution/freshness state.
+
+The neutral mapping publishes each same-owner snapshot through the existing
+hunter collector and native source paths. Processor heartbeat storage and
+hunter/native status/topology retain detached snapshots, and repeated reports
+replace rather than add observations. Health-only reports retain the previous
+snapshot; explicit older/unavailable stats clear the new metadata. Existing
+JSON and remote conversion preserve unknown/future fields without interpreting
+them. Bounded Nodes qualifies each group independently of source heartbeat
+availability; version 1 plus nonempty epoch qualifies measured zero and false,
+while absent, empty-epoch and future groups stay unavailable. Positive overflow
+marks owner totals as lower bounds. No new processor-root topology fields or
+callback routes are introduced.
+
+Implementation and regression evidence:
+
+- [x] [Controller checked outcomes](../../internal/pkg/mediaadmission/controller.go) and [actual four-boundary, domain-isolation, recovery/Close, gauge, snapshot and blocked-backend regressions](../../internal/pkg/mediaadmission/controller_counters_test.go).
+- [x] [Evidence record and read-error boundaries](../../internal/pkg/capture/admissionintegration/evidence_counters.go), [actual reader construction](../../internal/pkg/capture/admissionintegration/status_linux.go), and [raw records, retention/redaction, all four overflow boundaries, absent/failed readers, Close and concurrent invalidation regressions](../../internal/pkg/capture/admissionintegration/evidence_counters_test.go).
+- [x] [Independent neutral mapping regressions](../../internal/pkg/admissiontelemetry/controller_evidence_counters_test.go) and [real controller, collector, heartbeat, native status/topology and clearing regressions](../../internal/pkg/processor/admission_controller_evidence_test.go).
+- [x] [Old-reader compatibility](../../internal/pkg/processorcount/admission_controller_evidence_compatibility_test.go), [detached JSON](../../internal/pkg/statusclient/admission_controller_evidence_test.go), [detached remote status/topology](../../internal/pkg/remotecapture/admission_controller_evidence_test.go), and [owner-qualified bounded Nodes rendering](../../internal/pkg/tui/components/admission_controller_evidence_test.go).
+
+Broader cumulative-counter and stage-accounting rows remain open. Shadow,
+attribution, LI and kernel/map families require separate lifetime and overflow
+evidence. Fields also used for conservative freshness/correlation guards must
+retain authority independently of diagnostic totals. Analysis revision remains
+`network-observations-v13`; no new performance acceptance target is added.
+
+Focused controller, evidence-reader, mapping/publication and consumer
+regressions pass three ordinary and LI race repetitions. Actual controller
+failure/recovery/stale-owner APIs and raw decision-record/read-error handlers
+exercise the diagnostic boundaries. Reader tests cover retained-byte redaction,
+ring-slot replacement, expected closure, failed/absent setup and correlation
+invalidation; they do not qualify privileged live eBPF reader activation.
+Independent read-only reviews check constructor ordering, authority/gauge
+separation, detached publication and bounded rendering.
+
+Management generation reproduces exactly. Manual checks and all English,
+German and Catalan editions pass with all 6,666 current messages translated;
+the existing gettext/mdBook version warning remains nonfatal. Production/test
+source remains frozen during final broad verification.
+
+Full affected LI race suites pass admission controller/metadata, capture
+admission integration, telemetry mapping, hunter (41.386s), processor
+(173.661s), receiver/native source subpackages, counter compatibility, status
+client, remote capture, TUI (155.391s), components (114.935s) and affected
+subpackages. Independent read-only reviews report no material findings.
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+CUDA hardware/backend and privileged live eBPF activation remain unqualified by
+these checks. Production/test source stayed frozen through broad verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(124.732s) and every dedicated LI package. Both scoped controller/evidence-reader
+items are complete: the plan now contains 322 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open.
+Production/test source stayed unchanged through final project verification.

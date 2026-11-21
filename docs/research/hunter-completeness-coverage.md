@@ -3757,3 +3757,87 @@ scoped signaling/session-clock items are complete: the plan now contains
 326 checked and 97 unchecked items. Broader cumulative-counter and
 stage-accounting rows remain open. Production/test source stayed unchanged
 through final project verification.
+
+<a id="hc-22-li-delivery-diagnostics"></a>
+
+## LI delivery-client and destination-queue diagnostics
+
+One constructor-owned epoch now qualifies each delivery client's cumulative
+outcomes, with independent epochs for each actual destination queue. Checked
+arithmetic covers successful asynchronous enqueue calls, local write completion,
+failed/dropped destination copies, retry attempts, dropped bytes, reason counts
+and bytes, and uncertain-write observations. Queue-owned diagnostics also retain
+eviction counts and X3 expiry outcomes. Enqueue calls remain per successful
+asynchronous call/admission, including a successful call with no eligible
+destinations; they are not destination-copy counts. Eviction counters still count
+actual old entries evicted, not every refused arrival. Terminal once-only CAS
+continues to own each finalized result and payload release.
+
+Client cumulative scalars, reason maps and sticky saturation share the existing
+short outcomes barrier; queue snapshots use the existing queue lock. No
+journal, completion or transport callback runs under either counter barrier,
+and helpers do not hold both owner locks together. Zero and exact maximum remain
+exact. Positive overflow clamps diagnostics while preserving exact queue depth,
+logical/physical/in-flight bytes, reservations, capacities, first-drop times,
+ages and error/success timestamps. Task/call authorization, revocation joins,
+expiry, sequence allocation, retry/backoff and journal custody remain unchanged.
+
+Client totals survive destination removal and stop, retaining retired queue
+work. Reconnects and retries retain the queue owner; removing and recreating a
+queue gives it a fresh epoch, and late work against an old queue cannot modify
+the replacement queue. Client totals are not reconstructed by summing current
+queues. Journals, connection/keepalive observations and encoding counters remain
+separate owners and are not qualified by this metadata.
+
+The additive management fields qualify only existing client outcome fields and
+queue outcome fields. Processor status uses the same typed snapshots without
+borrowing metadata from connection-manager entries. A known connection without
+a queue remains unqualified for queue outcomes. Status JSON now clones the
+whole delivery message, preserving independent future/unknown fields and detached
+maps, journals and keepalive observations. Metadata version 1 and a nonempty
+epoch qualify measured zero and false; missing, empty-epoch or future metadata
+remains unavailable. These local observations never establish receiver acceptance
+or capture/delivery authority.
+
+Implementation and regression evidence:
+
+- [x] [Client/queue checked arithmetic and recording](../../internal/pkg/li/delivery/client_counters.go), [existing outcome/publication sites](../../internal/pkg/li/delivery/client.go), [prepared X3 enqueue](../../internal/pkg/li/delivery/client_revocation.go), and [maximum/overflow/zero, terminal custody, fanout/eviction/refusal, queue replacement, late-owner, concurrent snapshot and detached-map regressions](../../internal/pkg/li/delivery/client_counters_test.go).
+- [x] [Independent management qualification and detached maps](../../internal/pkg/processor/processor_li_delivery_stats.go) and [typed full-field mapping plus actual client/status-wire overflow, retry, removal and replacement publication](../../internal/pkg/processor/processor_li_delivery_counters_test.go).
+- [x] [Whole-message JSON detachment and independent availability](../../internal/pkg/statusclient/li_delivery_counters_test.go) and [old-reader exact field-23/37 status roundtrip](../../internal/pkg/processorcount/li_delivery_counters_compatibility_test.go).
+
+Maximum/overflow projection tests use typed snapshots; leaf tests seed private
+counts before exercising the existing recording boundaries. The actual client
+publication fixture uses pre-start bounded queues and an intentionally unavailable
+private loopback TLS endpoint to produce real overflow and retries, then calls
+status publication and protobuf serialization directly. It does not claim an
+mTLS management RPC, MDF acceptance, physical capture, kernel overflow or a full
+LI qualification. Independent implementation/consumer reviews found no material
+issues. Broader cumulative-counter and stage-accounting rows remain open,
+including connection, keepalive, journal, encoding and kernel/map families.
+Analysis revision remains `network-observations-v13`; no performance acceptance
+target or configured resource limit is introduced.
+
+Focused leaf tests pass in LI and all+LI builds with three race repetitions;
+focused processor publication passes three all+LI race repetitions. Ordinary
+and LI compatibility/JSON race checks pass three repetitions, and full affected
+consumer race suites pass. Source reviews found no material implementation or
+projection issues. Management generation reproduces exactly.
+
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+Manual checks and every English, German and Catalan edition pass with all
+6,672 current messages translated; the existing gettext/mdBook version warning
+remains nonfatal. CUDA hardware, privileged live capture and MDF receiver
+acceptance remain outside these checks. Production/test source stays frozen
+through final broad verification.
+
+Full affected all+LI race suites pass every LI package, delivery (88.037s),
+processor (170.998s) and affected processor subpackages. Source/test files
+remain unchanged across focused checks, affected suites and supported build/vet
+qualification. The serialized final project suite is recorded below when
+complete.
+
+The final serialized `make test` passes all-tag packages, integration
+(127.567s) and every dedicated LI package. The scoped delivery-client/queue
+item is complete: the plan now contains 327 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open. Frozen
+production/test hashes remain unchanged through final project verification.

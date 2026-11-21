@@ -1349,7 +1349,8 @@ message SIPRetryTelemetry {
 }
 
 // Writes mean local TLS write completion, not receiver acceptance. Counters
-// reset on restart. Enqueue calls and destination copies have different units.
+// have independent delivery-client and destination-queue lifetimes. Enqueue calls
+// and destination copies have different units.
 message LIDeliveryStats {
     // Successful asynchronous enqueue calls; may have no eligible destinations.
     uint64 x2_enqueue_calls = 1;
@@ -1375,6 +1376,9 @@ message LIDeliveryStats {
     uint64 uncertain_bytes = 20;
     int64 physical_queue_bytes = 21;
     LIJournalStats x3_journal = 22;
+    // Delivery-client lifetime only: fields 1-7, 11, 16-17 and 19-20.
+    // Does not qualify destination queues, journals, connections or resource gauges.
+    DiagnosticCounterMetadata diagnostic_counters = 23;
 }
 
 message LIDestinationDeliveryStats {
@@ -1416,6 +1420,9 @@ message LIDestinationDeliveryStats {
     uint64 x3_expired = 34;
     uint64 uncertain_writes = 35;
     uint64 uncertain_bytes = 36;
+    // Destination-queue lifetime only: fields 6-11 and 32-36. A replacement queue
+    // has a new epoch; connection/keepalive/journal state and gauges are separate.
+    DiagnosticCounterMetadata diagnostic_counters = 37;
 }
 
 // Journal bytes include pending reservations; enqueue success is not a sync ACK.

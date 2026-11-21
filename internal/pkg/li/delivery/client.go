@@ -141,6 +141,8 @@ func DefaultClientConfig() ClientConfig {
 }
 
 type ClientStats struct {
+	CounterEpoch         string
+	CountersSaturated    bool
 	PhysicalQueueBytes   int64
 	UncertainWrites      uint64
 	UncertainBytes       uint64
@@ -163,6 +165,8 @@ type ClientStats struct {
 }
 
 type DestinationDeliveryStats struct {
+	CounterEpoch         string
+	CountersSaturated    bool
 	UncertainWrites      uint64
 	UncertainBytes       uint64
 	FirstDroppedAt       time.Time
@@ -242,7 +246,7 @@ func queueIndex(t PDUType) int {
 	return 1
 }
 func newDestinationQueue(did uuid.UUID, capacity int) *destinationQueue {
-	return &destinationQueue{capacities: [2]int{capacity, capacity}, expiryNotify: make(chan struct{}, 1), did: did, capacity: capacity, notify: make(chan struct{}, 1), notifyX3: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), stats: DestinationDeliveryStats{QueueCapacity: capacity, DroppedByReason: make(map[string]uint64), DroppedBytesByReason: make(map[string]uint64), FirstDroppedByReason: make(map[string]time.Time)}}
+	return &destinationQueue{capacities: [2]int{capacity, capacity}, expiryNotify: make(chan struct{}, 1), did: did, capacity: capacity, notify: make(chan struct{}, 1), notifyX3: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), stats: DestinationDeliveryStats{CounterEpoch: newDeliveryCounterEpoch(), QueueCapacity: capacity, DroppedByReason: make(map[string]uint64), DroppedBytesByReason: make(map[string]uint64), FirstDroppedByReason: make(map[string]time.Time)}}
 }
 func (q *destinationQueue) signal() {
 	for _, ch := range []chan struct{}{q.notify, q.notifyX3, q.expiryNotify} {
@@ -284,11 +288,11 @@ func (q *destinationQueue) enqueue(item *deliveryItem) (*deliveryItem, bool) {
 		candidate.element = nil
 		l.Remove(head)
 		q.bytes[i] -= int64(len(candidate.data))
-		q.stats.QueueOverflows++
+		q.addCounterLocked(&q.stats.QueueOverflows, 1)
 		if i == 0 {
-			q.stats.X2Overflows++
+			q.addCounterLocked(&q.stats.X2Overflows, 1)
 		} else {
-			q.stats.X3Overflows++
+			q.addCounterLocked(&q.stats.X3Overflows, 1)
 		}
 	}
 	item.expiryIndex = -1
@@ -535,7 +539,7 @@ func NewClient(manager *Manager, config ClientConfig) *Client {
 	if config.RetrySuccessThreshold <= 0 {
 		config.RetrySuccessThreshold = defaults.RetrySuccessThreshold
 	}
-	c := &Client{outcomes: make(map[string]uint64), outcomeBytes: make(map[string]uint64),
+	c := &Client{stats: ClientStats{CounterEpoch: newDeliveryCounterEpoch()}, outcomes: make(map[string]uint64), outcomeBytes: make(map[string]uint64),
 		manager: manager, taskNotify: make(chan struct{}, 1), taskStop: make(chan struct{}),
 		conflictGenerations: make(map[uuid.UUID]uint64), revoked: make(map[uuid.UUID]*li.StateRevocation), closedCalls: make(map[li.DeliveryCallIdentity]bool), acceptedCalls: make(map[li.DeliveryCallIdentity]bool), preparedCalls: make(map[li.DeliveryCallIdentity]int), currentTasks: make(map[uuid.UUID]uint64), taskFacts: make(map[x3TaskIdentity]time.Time), revokedTasks: make(map[x3TaskIdentity]bool), expiredTaskControls: make(map[x3TaskIdentity]bool),
 		config: config,
@@ -792,11 +796,7 @@ func (c *Client) enqueueWithMetadataAndPublication(t PDUType, xid uuid.UUID, des
 		}
 	}
 	if !synchronous && failure == nil {
-		if t == PDUTypeX2 {
-			atomic.AddUint64(&c.stats.X2Queued, 1)
-		} else {
-			atomic.AddUint64(&c.stats.X3Queued, 1)
-		}
+		c.recordQueued(t)
 	}
 	return completions, failure
 }
@@ -984,12 +984,7 @@ func (c *Client) destinationDispatcher(q *destinationQueue, t PDUType) {
 		cancel()
 		if errors.Is(err, ErrUncertainWrite) {
 			item.uncertain.Store(true)
-			atomic.AddUint64(&c.stats.UncertainWrites, 1)
-			atomic.AddUint64(&c.stats.UncertainBytes, uint64(len(item.data)))
-			q.mu.Lock()
-			q.stats.UncertainWrites++
-			q.stats.UncertainBytes += uint64(len(item.data))
-			q.mu.Unlock()
+			c.recordUncertain(q, uint64(len(item.data)))
 		}
 		q.mu.Lock()
 		item.cancel = nil
@@ -1088,16 +1083,12 @@ func (c *Client) recordSuccess(q *destinationQueue, item *deliveryItem) {
 			logger.Error("checkpoint delivery journal", "fault_code", securestore.PublicFaultCode(checkpointErr))
 		}
 	}
-	if item.pduType == PDUTypeX2 {
-		atomic.AddUint64(&c.stats.X2Sent, 1)
-	} else {
-		atomic.AddUint64(&c.stats.X3Sent, 1)
-	}
+	c.recordSent(item.pduType)
 	q.mu.Lock()
 	if item.pduType == PDUTypeX2 {
-		q.stats.X2Sent++
+		q.addCounterLocked(&q.stats.X2Sent, 1)
 	} else {
-		q.stats.X3Sent++
+		q.addCounterLocked(&q.stats.X3Sent, 1)
 	}
 	q.stats.LastSuccess = time.Now()
 	q.stats.LastError = ""
@@ -1108,9 +1099,11 @@ func (c *Client) recordSuccess(q *destinationQueue, item *deliveryItem) {
 }
 
 func (c *Client) recordRetry(q *destinationQueue, err error) {
-	atomic.AddUint64(&c.stats.Retries, 1)
+	c.outcomesMu.Lock()
+	c.addCounterLocked(&c.stats.Retries, 1)
+	c.outcomesMu.Unlock()
 	q.mu.Lock()
-	q.stats.Retries++
+	q.addCounterLocked(&q.stats.Retries, 1)
 	q.stats.LastError = err.Error()
 	q.mu.Unlock()
 }
@@ -1141,22 +1134,26 @@ func (c *Client) recordTerminalDrop(did uuid.UUID, q *destinationQueue, item *de
 		item.completion <- fmt.Errorf("delivery discarded: %s", reason)
 	}
 	c.outcomesMu.Lock()
-	c.outcomes[reason]++
-	c.outcomeBytes[reason] += uint64(len(item.data))
-	c.outcomesMu.Unlock()
-	atomic.AddUint64(&c.stats.DroppedBytes, uint64(len(item.data)))
+	count := c.outcomes[reason]
+	c.addCounterLocked(&count, 1)
+	c.outcomes[reason] = count
+	size := c.outcomeBytes[reason]
+	c.addCounterLocked(&size, uint64(len(item.data)))
+	c.outcomeBytes[reason] = size
+	c.addCounterLocked(&c.stats.DroppedBytes, uint64(len(item.data)))
 	affected := item.queued
 	if affected.IsZero() {
 		affected = time.Now()
 	}
 	atomic.CompareAndSwapInt64(&c.stats.FirstDroppedUnixNano, 0, affected.UnixNano())
 	if item.pduType == PDUTypeX2 {
-		atomic.AddUint64(&c.stats.X2Dropped, 1)
-		atomic.AddUint64(&c.stats.X2Failed, 1)
+		c.addCounterLocked(&c.stats.X2Dropped, 1)
+		c.addCounterLocked(&c.stats.X2Failed, 1)
 	} else {
-		atomic.AddUint64(&c.stats.X3Dropped, 1)
-		atomic.AddUint64(&c.stats.X3Failed, 1)
+		c.addCounterLocked(&c.stats.X3Dropped, 1)
+		c.addCounterLocked(&c.stats.X3Failed, 1)
 	}
+	c.outcomesMu.Unlock()
 	if q == nil {
 		return
 	}
@@ -1167,18 +1164,22 @@ func (c *Client) recordTerminalDrop(did uuid.UUID, q *destinationQueue, item *de
 	if q.stats.FirstDroppedByReason[reason].IsZero() {
 		q.stats.FirstDroppedByReason[reason] = affected
 	}
-	q.stats.TerminalDrops++
-	q.stats.DroppedBytes += uint64(len(item.data))
-	q.stats.DroppedBytesByReason[reason] += uint64(len(item.data))
+	q.addCounterLocked(&q.stats.TerminalDrops, 1)
+	q.addCounterLocked(&q.stats.DroppedBytes, uint64(len(item.data)))
+	size = q.stats.DroppedBytesByReason[reason]
+	q.addCounterLocked(&size, uint64(len(item.data)))
+	q.stats.DroppedBytesByReason[reason] = size
 	if reason == "expired" {
-		q.stats.X3Expired++
+		q.addCounterLocked(&q.stats.X3Expired, 1)
 	}
 	if item.pduType == PDUTypeX2 {
-		q.stats.X2Dropped++
+		q.addCounterLocked(&q.stats.X2Dropped, 1)
 	} else {
-		q.stats.X3Dropped++
+		q.addCounterLocked(&q.stats.X3Dropped, 1)
 	}
-	q.stats.DroppedByReason[reason]++
+	count = q.stats.DroppedByReason[reason]
+	q.addCounterLocked(&count, 1)
+	q.stats.DroppedByReason[reason] = count
 	q.mu.Unlock()
 	if item.pduType == PDUTypeX2 {
 		q.mu.Lock()
@@ -1338,6 +1339,9 @@ func (c *Client) RemoveDestination(did uuid.UUID) {
 }
 
 func (c *Client) Stats() ClientStats {
+	if c == nil {
+		return ClientStats{}
+	}
 	c.outcomesMu.Lock()
 	counts := make(map[string]uint64)
 	bytes := make(map[string]uint64)
@@ -1347,23 +1351,23 @@ func (c *Client) Stats() ClientStats {
 	for k, v := range c.outcomeBytes {
 		bytes[k] = v
 	}
-	c.outcomesMu.Unlock()
+	defer c.outcomesMu.Unlock()
 	first := time.Time{}
 	if n := atomic.LoadInt64(&c.stats.FirstDroppedUnixNano); n != 0 {
 		first = time.Unix(0, n)
 	}
-	return ClientStats{PhysicalQueueBytes: atomic.LoadInt64(&c.stats.PhysicalQueueBytes), UncertainWrites: atomic.LoadUint64(&c.stats.UncertainWrites), UncertainBytes: atomic.LoadUint64(&c.stats.UncertainBytes), DroppedByReason: counts, DroppedBytesByReason: bytes, FirstDroppedAt: first, FirstDroppedUnixNano: atomic.LoadInt64(&c.stats.FirstDroppedUnixNano),
-		X2Queued:   atomic.LoadUint64(&c.stats.X2Queued),
-		X2Sent:     atomic.LoadUint64(&c.stats.X2Sent),
-		X2Failed:   atomic.LoadUint64(&c.stats.X2Failed),
-		X2Dropped:  atomic.LoadUint64(&c.stats.X2Dropped),
-		X3Queued:   atomic.LoadUint64(&c.stats.X3Queued),
-		X3Sent:     atomic.LoadUint64(&c.stats.X3Sent),
-		X3Failed:   atomic.LoadUint64(&c.stats.X3Failed),
-		X3Dropped:  atomic.LoadUint64(&c.stats.X3Dropped),
-		Retries:    atomic.LoadUint64(&c.stats.Retries),
+	return ClientStats{CounterEpoch: c.stats.CounterEpoch, CountersSaturated: c.stats.CountersSaturated, PhysicalQueueBytes: atomic.LoadInt64(&c.stats.PhysicalQueueBytes), UncertainWrites: c.stats.UncertainWrites, UncertainBytes: c.stats.UncertainBytes, DroppedByReason: counts, DroppedBytesByReason: bytes, FirstDroppedAt: first, FirstDroppedUnixNano: atomic.LoadInt64(&c.stats.FirstDroppedUnixNano),
+		X2Queued:   c.stats.X2Queued,
+		X2Sent:     c.stats.X2Sent,
+		X2Failed:   c.stats.X2Failed,
+		X2Dropped:  c.stats.X2Dropped,
+		X3Queued:   c.stats.X3Queued,
+		X3Sent:     c.stats.X3Sent,
+		X3Failed:   c.stats.X3Failed,
+		X3Dropped:  c.stats.X3Dropped,
+		Retries:    c.stats.Retries,
 		QueueDepth: atomic.LoadInt64(&c.stats.QueueDepth),
-		QueueBytes: atomic.LoadInt64(&c.stats.QueueBytes), DroppedBytes: atomic.LoadUint64(&c.stats.DroppedBytes),
+		QueueBytes: atomic.LoadInt64(&c.stats.QueueBytes), DroppedBytes: c.stats.DroppedBytes,
 	}
 }
 

@@ -420,7 +420,7 @@ func (c *Client) sendAcceptedX3Claimed(a *AcceptedX3) (result error) {
 			c.recordTerminalDrop(q.did, q, item, "journal_rejected")
 			return err
 		}
-		atomic.AddUint64(&c.stats.X3Queued, 1)
+		c.recordQueued(PDUTypeX3)
 		return nil
 	}
 	atomic.AddInt64(&c.stats.QueueDepth, 1)
@@ -447,7 +447,7 @@ func (c *Client) sendAcceptedX3Claimed(a *AcceptedX3) (result error) {
 		item.persisted.Store(true)
 		q.signal()
 	}
-	atomic.AddUint64(&c.stats.X3Queued, 1)
+	c.recordQueued(PDUTypeX3)
 	return nil
 }
 

@@ -142,7 +142,7 @@ type TopologyNodeJSON struct {
 func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte, error) {
 	status := &StatusJSON{}
 
-	if resp.ProcessorStats != nil {
+	if resp != nil && resp.ProcessorStats != nil {
 		status.SIPRetry = types.CloneSIPRetryTelemetry(resp.ProcessorStats.SipRetry)
 		status.PCAPWriter = types.ClonePCAPWriterTelemetry(resp.ProcessorStats.PcapWriter)
 		status.PacketWorkCounters = types.ClonePacketWorkCounters(resp.ProcessorStats.PacketWorkCounters)
@@ -166,7 +166,7 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.UpstreamProcessor = resp.ProcessorStats.UpstreamProcessor
 		status.LICallCorrelation = resp.ProcessorStats.LiCallCorrelation
 		status.LIEncoding = resp.ProcessorStats.LiEncoding
-		status.LIDelivery = resp.ProcessorStats.LiDelivery
+		status.LIDelivery = cloneLIDeliveryStats(resp.ProcessorStats.LiDelivery)
 		status.LIDefinitions = resp.ProcessorStats.LiDefinitions
 		status.LIStartupSync = resp.ProcessorStats.LiStartupSync
 		status.LIReconciliation = resp.ProcessorStats.LiReconciliation
@@ -175,6 +175,15 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 	}
 
 	return output.MarshalJSONPretty(status, pretty)
+}
+
+// cloneLIDeliveryStats preserves independent client and destination diagnostics,
+// including future metadata and unknown fields, without sharing nested backing.
+func cloneLIDeliveryStats(value *management.LIDeliveryStats) *management.LIDeliveryStats {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.LIDeliveryStats)
 }
 
 // cloneDNSNoticeStats preserves unavailable and future owner metadata without

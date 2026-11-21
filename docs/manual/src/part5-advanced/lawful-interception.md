@@ -735,6 +735,10 @@ discard telemetry.
 Deployments requiring atomic cross-MDF delivery must coordinate it outside
 lippycat and reconcile the per-destination sequence and drop statistics.
 
+`li_delivery.diagnostic_counters` identifies one delivery-client lifetime for enqueue calls, local write completions, terminal drops, retry attempts, dropped bytes, reason counts/bytes and uncertain-write observations. Totals and the epoch survive destination removal and client stop; a new client starts a new lifetime. Enqueue calls and destination copies keep their separate units. Removed queues are not subtracted from client totals, and queue snapshots must not be added to client totals. These diagnostics do not establish receiver acceptance, journal custody or delivery authority.
+
+`li_delivery.destinations[...].diagnostic_counters` independently identifies each delivery queue. Reconnects and retries retain that epoch; removing and recreating a queue changes it. It qualifies queue write/drop/retry outcomes, dropped bytes and reason counts/bytes, X3 expiry and uncertain-write observations. A destination with connection information but no queue has no queue-counter metadata. For both groups, version `1` plus a nonempty `counter_epoch` qualifies measured zero and a false `counters_saturated` marker. Exact `MaxUint64` remains exact; positive overflow clamps the total and sets a sticky lower-bound marker. Missing, empty-epoch or future metadata is unavailable. Queue and in-flight bytes, capacities, reservations, oldest ages, timestamps, connection/keepalive observations and journal state remain separate; saturation cannot change expiry, authorization or resource limits.
+
 ## Filter Integration {#filter-integration}
 
 When the ADMF activates a task, the LI Manager translates target identifiers into lippycat's internal filter system. This uses the same optimized filter infrastructure described in earlier chapters on hunters ([Chapter 7](../part3-distributed/hunt.md)) and processors ([Chapter 8](../part3-distributed/process.md)).

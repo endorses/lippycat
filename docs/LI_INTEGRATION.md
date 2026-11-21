@@ -1536,7 +1536,11 @@ compare successive samples to identify new losses. The last connection error is
 cleared on successful connect; the last queue error is cleared on successful
 queued-product write.
 
-These counters are volatile and reset when the delivery client restarts.
+`li_delivery.diagnostic_counters` identifies one delivery-client lifetime for enqueue calls, local write completions, terminal drops, retry attempts, dropped bytes, reason counts/bytes and uncertain-write observations. Totals and the epoch survive destination removal and client stop; a new client starts a new lifetime. Enqueue calls and destination copies keep their separate units. Removed queues are not subtracted from client totals, and queue snapshots must not be added to client totals. These diagnostics do not establish receiver acceptance, journal custody or delivery authority.
+
+`li_delivery.destinations[...].diagnostic_counters` independently identifies each delivery queue. Reconnects and retries retain that epoch; removing and recreating a queue changes it. It qualifies queue write/drop/retry outcomes, dropped bytes and reason counts/bytes, X3 expiry and uncertain-write observations. A destination with connection information but no queue has no queue-counter metadata. For both groups, version `1` plus a nonempty `counter_epoch` qualifies measured zero and a false `counters_saturated` marker. Exact `MaxUint64` remains exact; positive overflow clamps the total and sets a sticky lower-bound marker. Missing, empty-epoch or future metadata is unavailable. Queue and in-flight bytes, capacities, reservations, oldest ages, timestamps, connection/keepalive observations and journal state remain separate; saturation cannot change expiry, authorization or resource limits.
+
+Delivery-client counters are volatile and reset when a new client is constructed.
 Per-destination details disappear when a destination is removed; collect them
 externally if historical diagnostics are required. Zero-valued fields may be
 omitted from JSON. An absent `li_delivery` means delivery telemetry is unavailable,

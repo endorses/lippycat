@@ -1451,6 +1451,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify sampled-shadow outcomes and refusal totals within a separate lifetime; separate diagnostic multiplicity from zero/one/many uniqueness, preserve pressure invalidation after saturation, and publish detached owner metadata without changing correlation windows, quotas or authority.
 - [x] Qualify signaling duplicate/malformed/replay-refusal totals within each bridge lifetime; preserve totals through proof expiry and Close, publish post-cleanup proof gauges, and retain every replay authority and reservation boundary through existing status and consumers.
 - [x] Replace process-global clock-error baseline accounting with independent supported capture-session owners; preserve zero-on-failure temporal refusal after diagnostic saturation and publish detached availability through status, topology, JSON and bounded remote views.
+- [x] Qualify LI delivery-client and destination-queue cumulative outcomes within separate lifetimes; preserve per-call and per-copy units, retain retired queue outcomes in client totals, and publish independent overflow/availability through existing status and JSON without changing custody, resource limits or delivery authority.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -15017,3 +15018,49 @@ scoped signaling/session-clock items are complete: the plan now contains
 326 checked and 97 unchecked items. Broader cumulative-counter and
 stage-accounting rows remain open. Production/test source stayed unchanged
 through final project verification.
+
+## Execution update — LI delivery-client and queue diagnostics
+
+Delivery clients and destination queues now own independent diagnostic lifetimes.
+Checked cumulative outcomes include enqueue calls, local write completion,
+terminal drop/reason counts and bytes, retries and uncertain-write observations;
+queue diagnostics also retain their existing eviction and X3-expiry units.
+Client snapshots keep counters and reason maps under one short arithmetic
+barrier, while each queue uses its existing lock. Counter locks do not span
+journal, completion or transport callbacks.
+
+Constructor epochs qualify zero and exact maxima; positive overflow clamps and
+sets a sticky lower-bound marker. Client totals retain removed queues' work;
+replacement queues get independent epochs. Exact queue/in-flight/reserved and
+physical bytes, capacities, timestamps, expiry, once-only terminal completion,
+authorization, sequencing and journal custody remain separate. Existing processor
+status and JSON carry detached independent metadata. Connection-only destination
+entries do not borrow queue qualification. Connection, keepalive, encoding and
+journal counter families remain separately scoped work.
+
+The [LI delivery follow-up](../research/hunter-completeness-coverage.md#hc-22-li-delivery-diagnostics) links actual outcome and publication boundaries, owner isolation, exact resource controls, detached consumers and old-reader compatibility. Final qualification is recorded below after verification.
+
+Focused leaf tests pass in LI and all+LI builds with three race repetitions;
+focused processor publication passes three all+LI race repetitions. Ordinary
+and LI compatibility/JSON race checks pass three repetitions, and full affected
+consumer race suites pass. Source reviews found no material implementation or
+projection issues. Management generation reproduces exactly.
+
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+Manual checks and every English, German and Catalan edition pass with all
+6,672 current messages translated; the existing gettext/mdBook version warning
+remains nonfatal. CUDA hardware, privileged live capture and MDF receiver
+acceptance remain outside these checks. Production/test source stays frozen
+through final broad verification.
+
+Full affected all+LI race suites pass every LI package, delivery (88.037s),
+processor (170.998s) and affected processor subpackages. Source/test files
+remain unchanged across focused checks, affected suites and supported build/vet
+qualification. The serialized final project suite is recorded below when
+complete.
+
+The final serialized `make test` passes all-tag packages, integration
+(127.567s) and every dedicated LI package. The scoped delivery-client/queue
+item is complete: the plan now contains 327 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open. Frozen
+production/test hashes remain unchanged through final project verification.

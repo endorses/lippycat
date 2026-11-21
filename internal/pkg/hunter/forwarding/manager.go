@@ -259,8 +259,9 @@ type Manager struct {
 	productionDone chan struct{}
 
 	// Batch sending (async)
-	batchQueue chan *pipeline.PacketBatch
-	senderWg   sync.WaitGroup // tracks batch sender goroutine
+	batchQueue    chan *pipeline.PacketBatch
+	senderWg      sync.WaitGroup // tracks batch sender goroutine
+	senderStopped atomic.Bool    // set after the sole sender releases its stream
 
 	// Disk overflow buffer (optional)
 	diskBuffer  *buffer.DiskOverflowBuffer
@@ -281,6 +282,8 @@ type Manager struct {
 	disconnectMu        sync.Mutex
 	disconnectPending   bool
 	disconnectNotified  bool
+	disconnectRetired   bool // disconnectMu; fences callback WaitGroup additions
+	disconnectWg        sync.WaitGroup
 
 	// Optional packet processing
 	packetProcessor      PacketProcessor
@@ -377,6 +380,8 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		} else {
 			go m.batchSender()
 		}
+	} else {
+		m.senderStopped.Store(true)
 	}
 
 	return m, nil
@@ -466,20 +471,28 @@ func (m *Manager) SetPacketProcessor(processor PacketProcessor) {
 	}
 }
 
-// SetDisconnectCallback sets a callback to be invoked when connection appears dead
+// SetDisconnectCallback sets a callback to be invoked when connection appears
+// dead. A callback must not call this manager's Wait or Close: it cannot join
+// its own completion. Production callbacks signal their connection owner and
+// schedule any retry/join work on a separate worker.
 func (m *Manager) SetDisconnectCallback(callback func()) {
 	if m.initErr != nil {
 		return
 	}
 	m.disconnectMu.Lock()
+	if m.disconnectRetired {
+		m.disconnectMu.Unlock()
+		return
+	}
 	m.disconnectCallback = callback
 	notify := m.disconnectPending && !m.disconnectNotified && callback != nil
 	if notify {
 		m.disconnectNotified = true
+		m.disconnectWg.Add(1)
 	}
 	m.disconnectMu.Unlock()
 	if notify {
-		go callback()
+		go m.runDisconnectCallback(callback)
 	}
 }
 
@@ -1051,6 +1064,7 @@ func (m *Manager) processingClosed() bool {
 
 func (m *Manager) durableSender() {
 	defer m.senderWg.Done()
+	defer m.senderStopped.Store(true)
 	defer m.closeStream()
 	if !m.waitAdmission() {
 		return
@@ -1119,6 +1133,7 @@ func (m *Manager) recordBatchQueueRefusal(count uint64) {
 // batchSender goroutine sends batches from queue asynchronously
 func (m *Manager) batchSender() {
 	defer m.senderWg.Done()
+	defer m.senderStopped.Store(true)
 	defer m.closeStream()
 	if !m.waitAdmission() {
 		return
@@ -1454,14 +1469,33 @@ func (m *Manager) signalDisconnect() {
 		m.disconnectMu.Lock()
 		m.disconnectPending = true
 		callback := m.disconnectCallback
-		if callback != nil {
+		if m.disconnectRetired {
+			callback = nil
+		} else if callback != nil {
 			m.disconnectNotified = true
+			m.disconnectWg.Add(1)
 		}
 		m.disconnectMu.Unlock()
 		if callback != nil {
-			go callback()
+			go m.runDisconnectCallback(callback)
 		}
 	})
+}
+
+func (m *Manager) runDisconnectCallback(callback func()) {
+	defer m.disconnectWg.Done()
+	callback()
+}
+
+// retireDisconnectCallbacks closes the launch gate before joining accepted
+// callbacks. Callback execution and joining never hold disconnectMu or any
+// processing/sealing lock needed by a callback.
+func (m *Manager) retireDisconnectCallbacks() {
+	m.disconnectMu.Lock()
+	m.disconnectRetired = true
+	m.disconnectCallback = nil
+	m.disconnectMu.Unlock()
+	m.disconnectWg.Wait()
 }
 
 func (m *Manager) closeStream() {
@@ -1476,8 +1510,14 @@ func (m *Manager) closeStream() {
 	}
 }
 
-// Wait waits for the connection generation's stream owner to exit.
-func (m *Manager) Wait() { m.senderWg.Wait() }
+// Wait joins the connection generation's stream owner, then fences and joins
+// its disconnect callbacks. The sender goes first because a disconnect callback
+// may be required to cancel a blocked Send. Callers must not hold locks required
+// by their callback, or invoke Wait from that callback itself.
+func (m *Manager) Wait() {
+	m.senderWg.Wait()
+	m.retireDisconnectCallbacks()
+}
 
 // recordSendFailure tracks consecutive send failures and triggers disconnect if threshold exceeded
 func (m *Manager) recordSendFailure() {
@@ -1642,6 +1682,12 @@ func (m *Manager) IsPaused() bool {
 func (m *Manager) Close() error {
 	if m.initErr != nil {
 		return m.initErr
+	}
+	// Preserve Close's existing caller-owned sender join precondition. Do not
+	// suppress a callback still needed to release a live sender. A caller which
+	// skips cancellation/Wait has not established complete retirement.
+	if m.senderStopped.Load() {
+		m.retireDisconnectCallbacks()
 	}
 	// Join authorized protocol mutations and fence further work first. Never
 	// retain processingMu while waiting for sealMu: a detached batch's release

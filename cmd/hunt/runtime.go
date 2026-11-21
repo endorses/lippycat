@@ -39,6 +39,7 @@ func runHunterRuntimeWithContext(parent context.Context, config hunter.Config, p
 	defer func() {
 		if err := h.Close(); err != nil {
 			logger.Error("Failed to release hunter persistent stores", "error", err)
+			runErr = errors.Join(runErr, fmt.Errorf("release hunter resources: %w", err))
 		}
 	}()
 

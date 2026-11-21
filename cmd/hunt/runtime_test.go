@@ -153,6 +153,38 @@ func TestHunterRuntimeCapturePassCleanupWaitsForRunAndPreservesCleanupError(t *t
 	require.Equal(t, 2, closed, "Hunter.Close retries the previously failed native cleanup")
 }
 
+func TestHunterRuntimePreservesCloseRetryFailureAndRunError(t *testing.T) {
+	for _, startErr := range []error{nil, errors.New("capture owner failed")} {
+		name := "successful_run"
+		if startErr != nil {
+			name = "failed_run"
+		}
+		t.Run(name, func(t *testing.T) {
+			firstCleanupErr := errors.New("first native cleanup failed")
+			closeErr := errors.New("native cleanup retry failed")
+			closed := 0
+			err := runHunterRuntime(hunter.Config{ProcessorAddr: "processor:55555", HunterID: "native-close-failure"}, protocolcatalog.MustLookup("email"), hunterRuntimeHooks{
+				capturePass: func(context.Context, *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
+					return hunter.CaptureProtocolPass{Processor: &runtimeNativeProcessor{}, Close: func() error {
+						closed++
+						if closed == 1 {
+							return firstCleanupErr
+						}
+						return closeErr
+					}}, nil
+				},
+				start: func(context.Context, *hunter.Hunter) error { return startErr },
+			})
+			require.ErrorIs(t, err, firstCleanupErr)
+			require.ErrorIs(t, err, closeErr, "Hunter.Close failures must remain visible to the caller")
+			if startErr != nil {
+				require.ErrorIs(t, err, startErr, "cleanup must preserve the original run failure")
+			}
+			require.Equal(t, 2, closed)
+		})
+	}
+}
+
 type runtimeNativeProcessor struct{}
 
 func (*runtimeNativeProcessor) ProcessPacket(capture.PacketInfo) bool { return false }

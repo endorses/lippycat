@@ -228,9 +228,9 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	var interfaceDomains map[string]mediaadmission.DomainID
-	if err := viper.UnmarshalKey("tap.voip.interface_domains", &interfaceDomains); err != nil {
-		return fmt.Errorf("decode tap VoIP interface domains: %w", err)
+	interfaceDomains, err := cmdutil.ReadInterfaceDomains(viper.GetViper(), "tap.voip.interface_domains")
+	if err != nil {
+		return err
 	}
 	admissionConfig, err := cmdutil.ReadMediaAdmissionConfig(viper.GetViper(), "tap.voip.rtp_ebpf")
 	if err != nil {

@@ -45,17 +45,25 @@ func RegisterMediaAdmissionFlags(cmd *cobra.Command, v *viper.Viper, prefix stri
 
 func ReadMediaAdmissionConfig(v *viper.Viper, prefix string) (mediaadmission.Config, error) {
 	config := mediaadmission.DefaultConfig()
+	domains, err := ReadInterfaceDomains(v, prefix+".interface_domains")
+	if err != nil {
+		return config, err
+	}
 	// Resolve each leaf through Viper: UnmarshalKey on a parent does not include
 	// changed flags bound to nested keys.
 	settings := viper.New()
 	for _, key := range v.AllKeys() {
 		if child, ok := strings.CutPrefix(key, prefix+"."); ok {
+			if child == "interface_domains" || strings.HasPrefix(child, "interface_domains.") {
+				continue
+			}
 			settings.Set(child, v.Get(key))
 		}
 	}
 	if err := settings.Unmarshal(&config); err != nil {
 		return config, fmt.Errorf("decode %s: %w", prefix, err)
 	}
+	config.InterfaceDomains = domains
 	if err := config.Validate(); err != nil {
 		return config, fmt.Errorf("%s: %w", prefix, err)
 	}

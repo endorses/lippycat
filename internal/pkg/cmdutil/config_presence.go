@@ -10,21 +10,23 @@ import (
 )
 
 type selectedConfigPresence struct {
-	path              string
-	nulls             map[string]struct{}
-	securityBools     map[string]securityBoolState
-	destinationAccess map[string]destinationAccessState
+	path                string
+	nulls               map[string]struct{}
+	securityBools       map[string]securityBoolState
+	destinationAccess   map[string]destinationAccessState
+	interfaceDomainKeys map[string]uintptr
 }
 
 // Metadata belongs to the live configuration owner without keeping temporary
-// Vipers alive. Only null key names, parsed fixed-list boolean/access states, and
-// the selected path are retained; raw values and credentials never enter the registry.
+// Vipers alive. Only null key names, parsed fixed-list boolean/access states,
+// opaque fixed-path domain-map identities and the selected path are retained;
+// raw values and credentials never enter the registry.
 var selectedConfigSources = struct {
 	sync.Mutex
 	byOwner map[weak.Pointer[viper.Viper]]selectedConfigPresence
 }{byOwner: make(map[weak.Pointer[viper.Viper]]selectedConfigPresence)}
 
-func rememberSelectedConfigNulls(owner, source *viper.Viper, path string) {
+func rememberSelectedConfigNulls(owner, source *viper.Viper, path string, interfaceDomainKeys map[string]uintptr) {
 	nulls := make(map[string]struct{})
 	for _, key := range source.AllKeys() {
 		if source.Get(key) == nil {
@@ -37,7 +39,7 @@ func rememberSelectedConfigNulls(owner, source *viper.Viper, path string) {
 	pruneSelectedConfigSourcesLocked()
 	key := weak.Make(owner)
 	securityBools := securityBoolSnapshot(source)
-	selectedConfigSources.byOwner[key] = selectedConfigPresence{path: path, nulls: nulls, securityBools: securityBools, destinationAccess: access}
+	selectedConfigSources.byOwner[key] = selectedConfigPresence{path: path, nulls: nulls, securityBools: securityBools, destinationAccess: access, interfaceDomainKeys: interfaceDomainKeys}
 	runtime.KeepAlive(owner)
 }
 

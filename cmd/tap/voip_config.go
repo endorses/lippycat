@@ -20,6 +20,11 @@ type tapVoIPConfig struct{ Users *sipusers.Selector }
 type tapVoIPConfigKey struct{}
 
 func prepareTapVoIPCommand(cmd *cobra.Command) error {
+	for _, key := range []string{"tap.voip.interface_domains", "tap.voip.rtp_ebpf.interface_domains"} {
+		if _, err := cmdutil.ReadInterfaceDomains(viper.GetViper(), key); err != nil {
+			return err
+		}
+	}
 	config, err := resolveTapVoIPConfig(viper.GetViper(), cmd.Flags())
 	if err != nil {
 		return err

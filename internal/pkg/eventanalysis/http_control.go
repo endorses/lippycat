@@ -61,6 +61,9 @@ func (s *applicationStream) observeHTTPControl(sg reassembly.ScatterGather, ctx 
 		} else if sourceServer == destinationServer {
 			return false
 		}
+		if !s.reserveHTTPWorkspace() {
+			return false
+		}
 		s.httpFirstIsServer = firstIsServer
 		s.httpControl = httpparser.NewControlWithHeaderLimit(maxReassembledApplicationBytes, s.runtime.httpHeaderLimit(), firstIsServer)
 	}

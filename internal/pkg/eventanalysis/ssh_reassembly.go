@@ -18,8 +18,9 @@ import (
 
 // Reserve the worst-case parser packet and owned ordered-list strings for both
 // halves before admitting a recognized flow. Reassembly pages and dispatcher
-// snapshots have their own existing bounded owners. The reservation remains
-// until connection completion/expiry, including terminal parser tombstones.
+// snapshots have their own existing bounded owners. Generic analysis also
+// charges this claim to its shared framing ledger before allocation. The claim
+// remains until connection completion/expiry, including parser tombstones.
 const sshFlowReservationBytes int64 = 4*sshparser.MaxPacketBytes + 2*sshparser.MaxIdentificationBytes + 4096
 
 type SSHStats struct {
@@ -130,6 +131,14 @@ func (s *applicationStream) admitSSH() bool {
 		s.runtime.addOwnedCounter(&stats.Rejected, 1)
 		s.sshRejected = true
 		return false
+	}
+	if !s.runtime.reassemblyRetention.reserve(uint64(sshFlowReservationBytes), "workspace") {
+		s.runtime.addOwnedCounter(&stats.Rejected, 1)
+		s.sshRejected = true
+		return false
+	}
+	if s.runtime.reassemblyRetention != nil {
+		s.retainedSSHParser = uint64(sshFlowReservationBytes)
 	}
 	s.ssh = &sshConnection{}
 	stats.ActiveFlows++
@@ -458,6 +467,7 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 
 func (s *applicationStream) closeSSH() {
 	defer s.releaseSSHContexts()
+	defer s.releaseSSHParser()
 	if s.ssh == nil {
 		return
 	}
@@ -471,6 +481,12 @@ func (s *applicationStream) closeSSH() {
 	s.runtime.stats.SSH.ActiveFlows--
 	s.runtime.stats.SSH.ReservedBytes -= sshFlowReservationBytes
 	s.ssh = nil
+}
+
+func (s *applicationStream) releaseSSHParser() {
+	n := s.retainedSSHParser
+	s.retainedSSHParser = 0
+	s.runtime.reassemblyRetention.release(n)
 }
 
 // compareSSHRetainedOverlap reads live parser framing, split identification

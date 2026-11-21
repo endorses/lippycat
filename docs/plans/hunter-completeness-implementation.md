@@ -206,6 +206,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Merge complementary root/hunter alias leaves for `voip`, `events`, `packets` and `filter_policy`; accept identical duplicates and reject conflicting values or object/scalar shapes at one priority. Keep shared `http` and hunter selection `hunter.http` distinct.
 - [x] Normalize those aliases within the selected file before runtime settings are consumed, preserving typed duplicates, explicit false/zero/null leaves, snapshot identity and higher-priority overrides. Document the file-only boundary separately from environment alias handling.
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
+- [x] Reject coercion and uint32 wrapping in hunter/tap observation-domain maps and matching RTP admission maps before startup; retain explicit zero, full-width valid identities, omitted/empty semantics and selected-file key-shape validation.
 - [x] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
 - [x] Resolve the role's `insecure`, hunter/watch `tls.skip_verify` and tap/processor `tls.client_auth` switches with strict boolean input and explicit-false precedence. Preserve compatible root `insecure` file fallback without letting generic getters mask the role's canonical setting.
 - [x] Reject malformed production mode at hunt/tap/process/watch CLI preflight and hunter/processor library construction; enforce the existing production TLS/mTLS rules before their debug listeners, capture, stores or output initialization. Keep the broader direct-client egress audit separate.
@@ -727,6 +728,7 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [x] Retain general SMTP transaction command/header/body evidence and conservative capture provenance inside the shared framing envelope; release metadata and evidence on transaction reset/completion and reject unrepresentable body counts before mutation.
 - [x] Adopt tracked directional ownership, serialized worker admission, joined shutdown and bounded pending SMTP/IMAP/POP3 framing in standalone and multiprotocol email factories; preserve raw transaction/literal authority and capture-order POP3 correlation.
 - [ ] Complete ownership comparison for pending derived metadata, SMTP previews, SSH parser internals, reader pipelines and SIP worker/parser buffers; include their metadata reservations in the shared envelope.
+- [x] Charge generic HTTP control/header/EOF projection workspace and the existing SSH parser allowance to the shared framing ledger before allocation; preserve bidirectional sharing, protocol sublimits, synchronous callback ownership and exact retirement refunds.
 - [x] Bound scoped mail sessions, total retained bytes and per-session content/contributors; implement stale-session cleanup and explicit loss instead of silent oldest-packet discard.
 - [x] Cancel and join each legacy SMTP, IMAP and POP3 session tracker cleanup worker at Stop; reject post-stop session creation, release retained session maps and keep repeated/concurrent Stop idempotent across file-pass instances.
 - [x] Replace global hunter SMTP packet buffers with per-capture, scoped native-generation owners; bound session/packet/raw-byte/content retention, count detached leases, expire before refresh and report loss without silent oldest-packet removal.
@@ -779,6 +781,7 @@ Verification:
 - [ ] Stop while capture, parsing, stream send/receive, spool commit or heartbeat is blocked; verify the defined result and no mutation after resource release.
 - [x] Cover repeated signals, early completion, drain expiry and total expiry with injected clocks and barriers rather than long sleeps.
 - [ ] Reconnect between a RADIUS/DNS request and response and within a segmented message; preserve correlation for the same capture lifetime and invalidate it for a new epoch.
+- [x] Qualify the RADIUS request/response portion through the default configured run, real transport reconnect and actual capture restart, preserving request identity and cumulative counters only within the appropriate capture lifetime.
 
 ## Phase 7 — Correct sender readiness, controls and pacing
 
@@ -15470,3 +15473,15 @@ The [actual-owner qualification follow-up](../research/hunter-completeness-cover
 Checklist accounting is 349 checked and 92 unchecked items. This increment changes test fixtures and coverage documentation; runtime behavior and operator configuration are unchanged.
 
 Final verification passes `make test`, including the complete all-tag hunter suite (119.725s), integration (119.160s) and every dedicated LI package. The complete affected all+LI hunter race suite passes (133.958s), alongside repeated focused ordinary/LI race checks for the new cases. Supported non-CUDA role builds, test-package compilation and vet partitions pass. Test source hashes remain unchanged through final qualification, and checks use the committed API schema. Production and manual sources are unchanged in this increment.
+
+## Execution update — strict domains, shared workspace and capture correlation
+
+Hunter and tap observation-domain maps and RTP admission maps now reject boolean/fractional coercion, negative values and uint32 overflow before startup. Valid zero/full-width identities, empty maps and existing source selection remain intact. Selected YAML key-shape validation follows aliases, dotted paths and merged anchors without letting an invalid file map override a valid programmatic map. Direct untracked Viper callers retain their documented key-provenance limitation.
+
+Generic event HTTP control, pending headers and EOF projections now reserve the existing conservative workspace against the shared framing ledger before allocation. Both directions share it, and synchronous projections keep it until final use. SSH parser admission charges its existing allowance to the same ledger while preserving independent protocol limits. Multi-source quota tests verify refusal without eviction, exact terminal refunds, unknown TCP compatibility and no duplicate dedicated HTTP charge.
+
+The default-run RADIUS integration preserves request identity, correlation and cumulative counters through a real authenticated transport reconnect. A real capture restart changes the capture epoch, rejects the old response, and admits a fresh request/response pair. The [coverage follow-up](../research/hunter-completeness-coverage.md#hc-domain-and-shared-workspace) links the implementation and regressions. The broader configuration, parser accounting and segmented-message/decoder continuity items remain open.
+
+Checklist accounting is 352 checked and 92 unchecked items. Three scoped implementation/qualification items are complete; their encompassing requirements remain unchecked. No new wire schema, telemetry destination, configured default or performance acceptance target is introduced.
+
+Final verification passes the full `make test` entrypoint, including all-tag hunter/integration tests and every dedicated LI package. Complete event-analysis race suites pass three runs in ordinary and LI profiles; complete affected command/configuration LI race suites and repeated focused ordinary/LI configuration and RADIUS reconnect races also pass. Supported non-CUDA builds, test-package compilation, vet partitions and LI implementation exclusion pass. Manual validation passes all 47 checks with all 6,716 current messages translated in German and Catalan; all three editions build, and the changed rendered HTML is checked. The existing gettext/mdBook version warning remains nonfatal. Go source remains unchanged through final verification, which uses the committed API schema.

@@ -212,8 +212,12 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		if err := viper.UnmarshalKey("hunter.voip.media_rules", &config.MediaRules); err != nil {
 			return hunter.Config{}, fmt.Errorf("decode hunter media rules: %w", err)
 		}
-		if err := viper.UnmarshalKey("hunter.voip.interface_domains", &config.VoIPInterfaceDomains); err != nil {
-			return hunter.Config{}, fmt.Errorf("decode hunter VoIP interface domains: %w", err)
+		config.VoIPInterfaceDomains, err = cmdutil.ReadInterfaceDomains(viper.GetViper(), "hunter.voip.interface_domains")
+		if err != nil {
+			return hunter.Config{}, err
+		}
+		if _, err := cmdutil.ReadInterfaceDomains(viper.GetViper(), "hunter.voip.rtp_ebpf.interface_domains"); err != nil {
+			return hunter.Config{}, err
 		}
 		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(voipConfig.Policies.Signalling), string(voipConfig.Policies.Media)
 	}

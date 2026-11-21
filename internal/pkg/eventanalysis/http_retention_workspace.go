@@ -66,3 +66,33 @@ func HTTPFramingReservation(c HTTPConfig) (int, error) {
 	}
 	return total, nil
 }
+
+// Generic HTTP recognition acquires the same conservative bidirectional
+// workspace as a dedicated HTTP connection, using its existing header/message
+// bounds. It shares the generic ledger with other protocols and queued pages;
+// unrelated connections acquire no HTTP claim. Dedicated HTTP already reserves
+// this workspace at native connection admission and must not charge it twice.
+func (s *applicationStream) reserveHTTPWorkspace() bool {
+	owner := s.httpOwner()
+	b := owner.runtime.reassemblyRetention
+	if b == nil || owner.retainedHTTPWorkspace != 0 {
+		return true
+	}
+	n, err := HTTPFramingReservation(HTTPConfig{MaxHeaderBytes: owner.runtime.httpHeaderLimit()})
+	if err != nil {
+		return b.reject("workspace")
+	}
+	if !b.reserve(uint64(n), "workspace") {
+		return false
+	}
+	owner.retainedHTTPWorkspace = uint64(n)
+	return true
+}
+
+// Release only after both directions and their control authority are detached.
+// Normal completion keeps this claim through synchronous EOF projections.
+func (s *applicationStream) releaseHTTPWorkspace() {
+	n := s.retainedHTTPWorkspace
+	s.retainedHTTPWorkspace = 0
+	s.runtime.reassemblyRetention.release(n)
+}

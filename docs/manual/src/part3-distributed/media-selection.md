@@ -39,6 +39,8 @@ Configure publication under `processor.voip.media_rules`, hunter policies/subscr
 
 The following processor fragment joins two capture interfaces to one observation domain. The hunters must configure the matching local numbers in `hunter.voip.interface_domains`: `eth0: 10` on `edge-a` and `eth1: 20` on `edge-b`. Any existing eBPF interface-domain map must agree; this independent map also works without eBPF.
 
+Hunter and tap interface-domain maps require nonempty interface names and unsigned decimal domain IDs from `0` through `4294967295`. Integer values and decimal strings are accepted; booleans, fractions, signed strings, null entries and overflow fail before startup. Omitted maps and empty maps preserve the shared zero domain for unassigned interfaces. The enabled eBPF backend retains its narrower domain range.
+
 <!-- i18n:skip -->
 
 ```yaml

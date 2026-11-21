@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -71,6 +72,10 @@ func readConfigFile(v *viper.Viper, path string) error {
 	if err := source.ReadConfig(bytes.NewReader(contents)); err != nil {
 		return fmt.Errorf("read configuration file %q: %w", path, err)
 	}
+	domainKeys, err := interfaceDomainKeyShapes(contents, path)
+	if err != nil {
+		return fmt.Errorf("read configuration file %q: %w", path, err)
+	}
 	aliases, err := hunterFileAliases(source)
 	if err != nil {
 		return fmt.Errorf("read configuration file %q: %w", path, err)
@@ -80,6 +85,14 @@ func readConfigFile(v *viper.Viper, path string) error {
 	if err := source.MergeConfigMap(cloneFileAliasValue(aliases).(map[string]any)); err != nil {
 		return fmt.Errorf("normalize selected configuration aliases: %w", err)
 	}
+	// Retain only these temporary source-map references across replacement so
+	// address reuse cannot confuse a newly loaded map with a preexisting override.
+	// An effective map surviving the read is not the selected file map, even when
+	// its values happen to equal Viper's coerced file representation.
+	priorDomainMaps := make(map[string]any, len(domainKeys))
+	for key := range domainKeys {
+		priorDomainMaps[key] = v.Get(key)
+	}
 	v.SetConfigFile(path)
 	if err := v.ReadConfig(bytes.NewReader(contents)); err != nil {
 		return fmt.Errorf("read configuration file %q: %w", path, err)
@@ -87,7 +100,15 @@ func readConfigFile(v *viper.Viper, path string) error {
 	if err := v.MergeConfigMap(cloneFileAliasValue(aliases).(map[string]any)); err != nil {
 		return fmt.Errorf("normalize configuration aliases: %w", err)
 	}
-	rememberSelectedConfigNulls(v, source, path)
+	selectedDomainKeys := make(map[string]uintptr, len(domainKeys))
+	for key := range domainKeys {
+		current := interfaceDomainMapIdentity(v.Get(key))
+		if current != 0 && current != interfaceDomainMapIdentity(priorDomainMaps[key]) {
+			selectedDomainKeys[key] = current
+		}
+	}
+	runtime.KeepAlive(priorDomainMaps)
+	rememberSelectedConfigNulls(v, source, path, selectedDomainKeys)
 	return nil
 }
 

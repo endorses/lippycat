@@ -187,12 +187,14 @@ type applicationStream struct {
 	// Generic framing has a separate state for each direction; reverse is
 	// allocated only when that direction carries application bytes.
 	retainedWorkspace     uint64
+	retainedHTTPWorkspace uint64
 	retainedBuffer        uint64
 	retainedMarks         uint64
 	retainedRanges        uint64
 	retainedContextMax    uint64
 	retainedSSHContext    uint64
 	retainedSSHContextMax uint64
+	retainedSSHParser     uint64
 	owner                 *applicationStream
 	reverse               *applicationStream
 	bufferRanges          []applicationSequenceRange
@@ -570,6 +572,8 @@ func (s *applicationStream) abortIntegrity() {
 		s.reverse.integrityFailed = true
 		s.reverse.clearApplicationState()
 	}
+	s.httpControl = nil
+	s.releaseHTTPWorkspace()
 	// Already published SSH findings stand, but integrity loss cannot manufacture
 	// ordinary EOF completion or a KEX result from ambiguous retained bytes.
 	if s.ssh != nil {
@@ -577,6 +581,7 @@ func (s *applicationStream) abortIntegrity() {
 		s.runtime.stats.SSH.ReservedBytes -= sshFlowReservationBytes
 		s.ssh = nil
 	}
+	s.releaseSSHParser()
 	s.sshProbe = [2]sshIdentificationProbe{}
 	s.releaseSSHContexts()
 	s.sshRejected = true
@@ -642,6 +647,7 @@ func (s *applicationStream) ReassemblyComplete(reassembly.AssemblerContext) bool
 			}
 			s.httpControl = nil
 			s.httpCloseContext = reassemblyMark{}
+			s.releaseHTTPWorkspace()
 			s.flowKey = reassemblyFlowKey{}
 			s.runtime.framingRetention().release(s.retainedWorkspace)
 			s.retainedWorkspace = 0

@@ -20,6 +20,9 @@ func CloneDetectorTelemetry(value *management.DetectorTelemetry) *management.Det
 func CloneHunterTelemetrySnapshots(hunters []HunterInfo) []HunterInfo {
 	result := append([]HunterInfo(nil), hunters...)
 	for i := range result {
+		result[i].MediaAdmission = CloneMediaAdmissionStatus(result[i].MediaAdmission)
+		result[i].MediaRules = CloneMediaRuleStatus(result[i].MediaRules)
+		result[i].LearnedRules = CloneLearnedRuleStatus(result[i].LearnedRules)
 		result[i].TCPCounters = processorcount.CloneMetadata(result[i].TCPCounters)
 		result[i].PacketReceiptCounters = ClonePacketReceiptCounters(result[i].PacketReceiptCounters)
 		result[i].CountersSaturated = CloneOptionalBool(result[i].CountersSaturated)

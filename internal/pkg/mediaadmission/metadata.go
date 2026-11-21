@@ -2,10 +2,13 @@ package mediaadmission
 
 import (
 	"container/list"
+	"crypto/rand"
 	"errors"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 )
 
 // DialogKey deliberately includes a lifetime and transaction identity. The SIP
@@ -45,6 +48,8 @@ type DialogKey struct {
 }
 
 type MetadataStats struct {
+	CounterEpoch                                       string
+	CountersSaturated                                  bool
 	ReplayContexts, ReplayBytes                        int
 	SelectedContexts, SelectedBytes, SelectedEndpoints int
 	SelectedRejected                                   uint64
@@ -117,7 +122,7 @@ func (s *MetadataStore) ReserveSelectedDerivation(old, next SelectedDerivationUs
 	bytes := s.stats.SelectedBytes - old.Bytes + next.Bytes
 	endpoints := s.stats.SelectedEndpoints - old.Endpoints + next.Endpoints
 	if contexts > s.config.PendingDialogCapacity || bytes > s.config.PendingBytes || endpoints > s.config.PendingEndpointCapacity {
-		s.stats.SelectedRejected++
+		s.addCounter(&s.stats.SelectedRejected, 1)
 		return ErrCapacity
 	}
 	s.stats.SelectedContexts, s.stats.SelectedBytes, s.stats.SelectedEndpoints = contexts, bytes, endpoints
@@ -158,7 +163,15 @@ func NewMetadataStore(config Config) (*MetadataStore, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	return &MetadataStore{config: config, entries: make(map[DialogKey]*list.Element), byCall: make(map[pendingCall]map[DialogKey]struct{}), oldest: list.New()}, nil
+	return &MetadataStore{config: config, entries: make(map[DialogKey]*list.Element), byCall: make(map[pendingCall]map[DialogKey]struct{}), oldest: list.New(), stats: MetadataStats{CounterEpoch: rand.Text()}}, nil
+}
+
+// addCounter requires mu. Diagnostic saturation never changes the exact
+// resource charges, identity indexes, or admission decisions beside it.
+func (s *MetadataStore) addCounter(counter *uint64, count uint64) {
+	next, overflow := counterutil.Sum(*counter, count)
+	*counter = next
+	s.stats.CountersSaturated = s.stats.CountersSaturated || overflow
 }
 
 // metadataBytes is a conservative accounting charge including key strings,
@@ -179,22 +192,22 @@ func (s *MetadataStore) ObserveDerived(key DialogKey, endpoints []EndpointKey, c
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if key.CallID == "" || key.Session == 0 || key.Generation == 0 || now.IsZero() {
-		s.stats.Rejected++
+		s.addCounter(&s.stats.Rejected, 1)
 		return errors.New("invalid pending SDP identity or time")
 	}
 	// Bound input copying even if one malicious SIP message supplies many keys.
 	if len(endpoints) > s.config.MaxEndpointsPerOwner {
-		s.stats.Rejected++
+		s.addCounter(&s.stats.Rejected, 1)
 		return ErrCapacity
 	}
 	normalized := make(map[EndpointKey]struct{}, len(endpoints))
 	for _, ep := range endpoints {
 		if ep.Domain != key.Domain {
-			s.stats.Rejected++
+			s.addCounter(&s.stats.Rejected, 1)
 			return ErrUnknownDomain
 		}
 		if err := ep.Validate(); err != nil {
-			s.stats.Rejected++
+			s.addCounter(&s.stats.Rejected, 1)
 			return err
 		}
 		normalized[ep] = struct{}{}
@@ -204,7 +217,7 @@ func (s *MetadataStore) ObserveDerived(key DialogKey, endpoints []EndpointKey, c
 		old := existing.Value.(*metadataEntry)
 		if now.Sub(old.updated) >= s.config.PendingTTL {
 			s.remove(existing)
-			s.stats.Expired++
+			s.addCounter(&s.stats.Expired, 1)
 			existing = nil
 		} else {
 			// Conflicting or incomplete copies of one transaction/body cannot
@@ -225,7 +238,7 @@ func (s *MetadataStore) ObserveDerived(key DialogKey, endpoints []EndpointKey, c
 	}
 	cost := metadataBytes(key, len(normalized))
 	if len(normalized) > s.config.MaxEndpointsPerOwner || len(normalized) > s.config.PendingEndpointCapacity || cost > s.config.PendingBytes {
-		s.stats.Rejected++
+		s.addCounter(&s.stats.Rejected, 1)
 		return ErrCapacity
 	}
 	// Remove the previous value only after validating the complete replacement.
@@ -236,11 +249,11 @@ func (s *MetadataStore) ObserveDerived(key DialogKey, endpoints []EndpointKey, c
 	for len(s.entries) >= s.config.PendingDialogCapacity || s.stats.Endpoints+len(normalized) > s.config.PendingEndpointCapacity || s.stats.Bytes+cost > s.config.PendingBytes {
 		oldest := s.oldest.Front()
 		if oldest == nil {
-			s.stats.Rejected++
+			s.addCounter(&s.stats.Rejected, 1)
 			return ErrCapacity
 		}
 		s.remove(oldest)
-		s.stats.Evicted++
+		s.addCounter(&s.stats.Evicted, 1)
 	}
 	entry := &metadataEntry{complete: complete, key: key, endpoints: normalized, updated: now, bytes: cost}
 	// Calls normally arrive in monotonic wall-clock order. Enforce the ordering
@@ -278,7 +291,7 @@ func (s *MetadataStore) lookup(key DialogKey, now time.Time) (*list.Element, boo
 	}
 	if now.Sub(element.Value.(*metadataEntry).updated) >= s.config.PendingTTL {
 		s.remove(element)
-		s.stats.Expired++
+		s.addCounter(&s.stats.Expired, 1)
 		return nil, false
 	}
 	return element, true
@@ -309,13 +322,13 @@ func (s *MetadataStore) TakeRecord(key DialogKey, now time.Time) (MetadataRecord
 	defer s.mu.Unlock()
 	element, ok := s.lookup(key, now)
 	if !ok {
-		s.stats.PromotionMisses++
+		s.addCounter(&s.stats.PromotionMisses, 1)
 		return MetadataRecord{}, false
 	}
 	entry := element.Value.(*metadataEntry)
 	result := MetadataRecord{Key: key, Complete: entry.complete, Endpoints: copyEndpoints(entry)}
 	s.remove(element)
-	s.stats.Promotions++
+	s.addCounter(&s.stats.Promotions, 1)
 	return result, true
 }
 func (s *MetadataStore) Delete(key DialogKey) {
@@ -333,7 +346,7 @@ func (s *MetadataStore) expire(now time.Time, limit int) int {
 			break
 		}
 		s.remove(element)
-		s.stats.Expired++
+		s.addCounter(&s.stats.Expired, 1)
 		n++
 	}
 	return n
@@ -347,6 +360,9 @@ func (s *MetadataStore) Expire(now time.Time) int {
 	return s.expire(now, s.config.ExpirationBatch)
 }
 func (s *MetadataStore) Stats() MetadataStats {
+	if s == nil {
+		return MetadataStats{}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.stats

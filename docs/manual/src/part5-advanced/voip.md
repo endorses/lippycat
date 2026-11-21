@@ -611,6 +611,12 @@ both table and graph layouts. No endpoint addresses, call identities or raw
 parser/backend errors appear in these diagnostics. Older nodes omit the new
 fields and older clients ignore them.
 
+`media_rules.diagnostic_counters` and `learned_rules.diagnostic_counters` identify the same shared rule-store lifetime. They qualify expiry removals, stale-update refusals, subscription resyncs, candidate overflows and capacity refusals. The epoch and cumulative counts survive control-session changes and reconnects; a newly constructed store has a new epoch. The media compatibility view shares these global diagnostics across registered adapters while its rule and endpoint gauges remain specific to VoIP. Never add the two views as separate totals. Generic and legacy application reports carry the source store’s observations to processor status and hunter topology independently of source packet-heartbeat statistics.
+
+`rtp_ebpf.metadata_counters` separately identifies the pending-metadata store. It qualifies metadata evictions, expiries, rejected observations, promotion misses, promotions and `metadata_selected_rejected` reservation-refusal attempts. Clearing retained metadata preserves this epoch and its cumulative counts. Pending dialogs, endpoints and bytes, and selected/replay reservations, remain current gauges. This metadata group does not qualify kernel decisions, evidence, shadow correlation or controller diagnostics.
+
+For these diagnostic owners, metadata version `1` and a nonempty `counter_epoch` qualify measured zero and a false overflow marker. Missing metadata, an empty epoch or a future version is unavailable. Exact `MaxUint64` (`18446744073709551615`) remains exact; positive overflow clamps the count and sets the owner’s sticky `counters_saturated` lower-bound marker. Readiness, control generations, revisions, sequences, leases, resource gauges and admission decisions retain their existing meanings. Diagnostic publication grants no capture authority and does not increment source loss, rates, health or flow-control observations.
+
 These shared endpoint semantics also apply
 with eBPF disabled; opening kernel admission never invents userspace attribution.
 

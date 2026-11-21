@@ -512,6 +512,8 @@ type HunterInfo struct {
 	ProcessorSelection           *management.ProcessorSelectionStatus // nil: source has not supplied connection details.
 	Detector                     *management.DetectorTelemetry        // nil: unavailable or older peer, not reported zero.
 	MediaAdmission               *management.MediaAdmissionStatus
+	MediaRules                   *management.MediaRuleStatus
+	LearnedRules                 *management.LearnedRuleStatus
 	ID                           string
 	Hostname                     string
 	RemoteAddr                   string

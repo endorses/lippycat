@@ -1,5 +1,6 @@
 syntax = "proto3";
 package lippycat.learnedrules;
+import "management.proto";
 option go_package = "github.com/endorses/lippycat/api/gen/learnedrules";
 
 // Capability advertisement is a promise that the complete capture path can
@@ -83,6 +84,8 @@ message LearnedRuleApplication {
     uint64 resyncs = 13;
     uint64 capacity_rejections = 14;
     repeated LearnedAdapterApplication adapter_applications = 15;
+    // Advisory store diagnostics. Never used as a control/session watermark.
+    lippycat.management.DiagnosticCounterMetadata diagnostic_counters = 16;
 }
 message LearnedRuleReceipt { bool accepted = 1; }
 

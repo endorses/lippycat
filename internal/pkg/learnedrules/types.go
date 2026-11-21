@@ -284,6 +284,9 @@ type Change struct {
 }
 type Observer interface{ OnLearnedRulesChanged(Change) }
 type Status struct {
+	// Diagnostic lifetime is independent of rule/control authority.
+	CounterEpoch       string
+	CountersSaturated  bool
 	Session            Session
 	Revision           Revision
 	Sequence           uint64

@@ -20,7 +20,7 @@ func (s *Store) match(packet Packet, maxCandidates int, sourceID string) Candida
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if maxCandidates <= 0 {
-		s.status.CandidateOverflows++
+		s.addDiagnosticLocked(&s.status.CandidateOverflows, 1)
 		return Candidates{Overflow: true}
 	}
 	if !packet.Source.Address.IsValid() || !packet.Destination.Address.IsValid() || packet.Source.Port == 0 || packet.Destination.Port == 0 || (packet.Protocol != TCP && packet.Protocol != UDP) {
@@ -48,7 +48,7 @@ func (s *Store) match(packet Packet, maxCandidates int, sourceID string) Candida
 				continue
 			}
 			if len(result.Bindings) == maxCandidates {
-				s.status.CandidateOverflows++
+				s.addDiagnosticLocked(&s.status.CandidateOverflows, 1)
 				return Candidates{Overflow: true}
 			}
 			result.Bindings = append(result.Bindings, b)

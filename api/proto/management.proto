@@ -1124,6 +1124,11 @@ message MediaRuleStatus {
     uint64 resyncs = 12;
     uint64 active_calls = 13;
     bool application_failed = 14;
+    // Shared learned-rule store lifetime, not the control generation. The
+    // compatibility media view aliases this owner across all registered adapters.
+    DiagnosticCounterMetadata diagnostic_counters = 15;
+    uint64 candidate_overflows = 16;
+    uint64 capacity_rejections = 17;
 }
 
 // Generic capture-control state. Subject IDs, intents, addresses and arbitrary
@@ -1151,6 +1156,9 @@ message LearnedRuleStatus {
     uint64 candidate_overflows = 17;
     repeated LearnedRuleCapabilityStatus capabilities = 18;
     uint64 capacity_rejections = 19;
+    // Qualifies occurrence counters only; generations/revisions and gauges
+    // remain exact control state. Shared with the compatibility media view.
+    DiagnosticCounterMetadata diagnostic_counters = 20;
 }
 message LearnedRuleCapabilityStatus {
     string adapter_id = 1;
@@ -1811,6 +1819,10 @@ message MediaAdmissionStatus {
  uint64 diagnostic_attribution_dropped = 40;
  uint64 diagnostic_observation_uncertain = 41;
  uint64 evidence_clock_read_errors = 42;
+ // Metadata-store lifetime only, qualifying fields 9-13 and 44. Independent
+ // of kernel, evidence, shadow, controller, source and freshness populations.
+ DiagnosticCounterMetadata metadata_counters = 43;
+ uint64 metadata_selected_rejected = 44;
 }
 message MediaAdmissionScope {
  uint32 domain = 1;

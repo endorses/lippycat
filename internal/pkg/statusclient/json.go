@@ -147,9 +147,9 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.PCAPWriter = types.ClonePCAPWriterTelemetry(resp.ProcessorStats.PcapWriter)
 		status.PacketWorkCounters = types.ClonePacketWorkCounters(resp.ProcessorStats.PacketWorkCounters)
 		status.PacketBatchReports = types.ClonePacketBatchReports(resp.ProcessorStats.PacketBatchReports)
-		status.MediaRules = resp.ProcessorStats.MediaRules
+		status.MediaRules = types.CloneMediaRuleStatus(resp.ProcessorStats.MediaRules)
 		status.DNSNotices = cloneDNSNoticeStats(resp.ProcessorStats.DnsNotices)
-		status.LearnedRules = resp.ProcessorStats.LearnedRules
+		status.LearnedRules = types.CloneLearnedRuleStatus(resp.ProcessorStats.LearnedRules)
 		status.PacketDuplicates = resp.ProcessorStats.PacketDuplicates
 		status.RawPackets = resp.ProcessorStats.RawPackets
 		status.UpstreamRoute = types.CloneRouteStatus(resp.ProcessorStats.UpstreamRoute)
@@ -171,7 +171,7 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.LIStartupSync = resp.ProcessorStats.LiStartupSync
 		status.LIReconciliation = resp.ProcessorStats.LiReconciliation
 		status.Storage = resp.ProcessorStats.Storage
-		status.RTPEBPF = resp.ProcessorStats.RtpEbpf
+		status.RTPEBPF = types.CloneMediaAdmissionStatus(resp.ProcessorStats.RtpEbpf)
 	}
 
 	return output.MarshalJSONPretty(status, pretty)
@@ -232,13 +232,13 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 		hunter.Stats = &HunterStatsJSON{
 			TCPCounters:               processorcount.CloneMetadata(h.Stats.TcpCounters),
 			PCAPWriter:                types.ClonePCAPWriterTelemetry(h.Stats.PcapWriter),
-			MediaRules:                h.Stats.MediaRules,
-			LearnedRules:              h.Stats.LearnedRules,
+			MediaRules:                types.CloneMediaRuleStatus(h.Stats.MediaRules),
+			LearnedRules:              types.CloneLearnedRuleStatus(h.Stats.LearnedRules),
 			RawPackets:                h.Stats.RawPackets,
 			Fragments:                 types.CloneFragmentTelemetry(h.Stats.Fragments),
 			EventLossStatus:           types.CloneEventLossStatus(h.Stats.EventLossStatus),
 			ProcessorSelection:        h.Stats.ProcessorSelection,
-			RTPEBPF:                   h.Stats.RtpEbpf,
+			RTPEBPF:                   types.CloneMediaAdmissionStatus(h.Stats.RtpEbpf),
 			Detector:                  h.Stats.Detector,
 			PacketsCaptured:           h.Stats.PacketsCaptured,
 			PacketsMatched:            h.Stats.PacketsMatched,

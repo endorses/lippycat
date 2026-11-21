@@ -7,6 +7,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 )
 
 func (p *Processor) mediaRulesStatusProto() *management.MediaRuleStatus {
@@ -15,7 +16,7 @@ func (p *Processor) mediaRulesStatusProto() *management.MediaRuleStatus {
 		return nil
 	}
 	state := r.store.Status()
-	return &management.MediaRuleStatus{Enabled: true, Ready: state.Ready, Generation: state.Session.Generation, Revision: uint64(state.Revision), Sequence: state.Sequence, Rules: uint64(state.Rules), Endpoints: uint64(state.Endpoints), Bytes: uint64(state.Bytes), Subscribers: uint64(state.Subscribers), Expired: state.Expired, StaleUpdates: state.StaleUpdates, Resyncs: state.Resyncs, ActiveCalls: uint64(len(r.tracker.Snapshot()))}
+	return &management.MediaRuleStatus{Enabled: true, Ready: state.Ready, Generation: state.Session.Generation, Revision: uint64(state.Revision), Sequence: state.Sequence, Rules: uint64(state.Rules), Endpoints: uint64(state.Endpoints), Bytes: uint64(state.Bytes), Subscribers: uint64(state.Subscribers), Expired: state.Expired, StaleUpdates: state.StaleUpdates, Resyncs: state.Resyncs, ActiveCalls: uint64(len(r.tracker.Snapshot())), DiagnosticCounters: diagnosticMetadata(state.CounterEpoch, state.CountersSaturated), CandidateOverflows: state.CandidateOverflows, CapacityRejections: state.CapacityRejections}
 }
 
 func (p *Processor) remoteMediaRuleStatus(hunterID string) *management.MediaRuleStatus {
@@ -26,6 +27,10 @@ func (p *Processor) remoteMediaRuleStatus(hunterID string) *management.MediaRule
 	application := r.service.Application(hunterID)
 	if generic := r.genericService.Application(hunterID); generic != nil {
 		result := &management.MediaRuleStatus{Enabled: true, Ready: generic.Synchronized, Generation: generic.Session.Generation, Revision: generic.AppliedRevision, ApplicationFailed: generic.Error != ""}
+		result.DiagnosticCounters = processorcount.CloneMetadata(generic.DiagnosticCounters)
+		result.Expired, result.StaleUpdates, result.Resyncs = generic.Expired, generic.StaleUpdates, generic.Resyncs
+		result.CandidateOverflows, result.CapacityRejections = generic.CandidateOverflows, generic.CapacityRejections
+
 		for _, adapter := range generic.AdapterApplications {
 			if adapter.AdapterId == "voip" && adapter.ContextVersion == 1 {
 				result.Rules = uint64(adapter.ActiveBindings)
@@ -37,7 +42,7 @@ func (p *Processor) remoteMediaRuleStatus(hunterID string) *management.MediaRule
 	if application == nil {
 		return &management.MediaRuleStatus{Enabled: true}
 	}
-	return &management.MediaRuleStatus{Enabled: true, Ready: application.Synchronized, Generation: application.Session.Generation, Revision: application.AppliedRevision, Rules: uint64(application.ActiveRules), Endpoints: uint64(application.ActiveEndpoints), ApplicationFailed: application.Error != ""}
+	return &management.MediaRuleStatus{Enabled: true, Ready: application.Synchronized, Generation: application.Session.Generation, Revision: application.AppliedRevision, Rules: uint64(application.ActiveRules), Endpoints: uint64(application.ActiveEndpoints), ApplicationFailed: application.Error != "", DiagnosticCounters: processorcount.CloneMetadata(application.DiagnosticCounters), Expired: application.Expired, StaleUpdates: application.StaleUpdates, Resyncs: application.Resyncs, CandidateOverflows: application.CandidateOverflows, CapacityRejections: application.CapacityRejections}
 }
 
 func (p *Processor) packetDuplicateStatusProto() *management.PacketDuplicateStatus {
@@ -62,7 +67,7 @@ func learnedStatus(store *core.Store) *management.LearnedRuleStatus {
 		return nil
 	}
 	s := store.Status()
-	return &management.LearnedRuleStatus{Enabled: true, Ready: s.Ready, Generation: s.Session.Generation, Revision: uint64(s.Revision), Sequence: s.Sequence, Bindings: uint64(s.Rules), Selectors: uint64(s.Endpoints), Bytes: uint64(s.Bytes), Subscribers: uint64(s.Subscribers), Expired: s.Expired, StaleUpdates: s.StaleUpdates, Resyncs: s.Resyncs, DesiredRevision: s.Sequence, CandidateOverflows: s.CandidateOverflows, CapacityRejections: s.CapacityRejections}
+	return &management.LearnedRuleStatus{Enabled: true, Ready: s.Ready, Generation: s.Session.Generation, Revision: uint64(s.Revision), Sequence: s.Sequence, Bindings: uint64(s.Rules), Selectors: uint64(s.Endpoints), Bytes: uint64(s.Bytes), Subscribers: uint64(s.Subscribers), Expired: s.Expired, StaleUpdates: s.StaleUpdates, Resyncs: s.Resyncs, DesiredRevision: s.Sequence, CandidateOverflows: s.CandidateOverflows, CapacityRejections: s.CapacityRejections, DiagnosticCounters: diagnosticMetadata(s.CounterEpoch, s.CountersSaturated)}
 }
 func registryCapabilityStatus(store *core.Store) []*management.LearnedRuleCapabilityStatus {
 	if store == nil {
@@ -135,5 +140,6 @@ func (p *Processor) remoteLearnedRuleStatus(hunterID string) *management.Learned
 	result.Resyncs = application.Resyncs
 	result.CandidateOverflows = application.CandidateOverflows
 	result.CapacityRejections = application.CapacityRejections
+	result.DiagnosticCounters = processorcount.CloneMetadata(application.DiagnosticCounters)
 	return result
 }

@@ -239,6 +239,12 @@ func (r *hunterMediaRules) application() *management.MediaRuleApplication {
 		endpoints += len(rule.Endpoints)
 	}
 	result := &management.MediaRuleApplication{HunterId: r.hunterID, Session: wire.EncodeSession(state.Session), AppliedRevision: uint64(state.Revision), Synchronized: state.Ready && (r.projection == nil || r.projection.Ready(state.Sequence)), ActiveRules: uint32(len(active)), ActiveEndpoints: uint32(endpoints)}
+	result.Expired, result.StaleUpdates, result.Resyncs = state.Expired, state.StaleUpdates, state.Resyncs
+	result.CandidateOverflows, result.CapacityRejections = state.CandidateOverflows, state.CapacityRejections
+	if state.CounterEpoch != "" {
+		result.DiagnosticCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: state.CounterEpoch, CountersSaturated: state.CountersSaturated}
+	}
+
 	if r.projection != nil && r.projection.Error() != nil {
 		result.Error = "remote media admission projection is incomplete"
 	}
@@ -573,6 +579,11 @@ func learnedApplicationCounts(store *core.Store) []*learnedpb.LearnedAdapterAppl
 
 func populateLearnedApplication(application *learnedpb.LearnedRuleApplication, store *core.Store) {
 	state := store.Status()
+	application.DiagnosticCounters = nil
+	if state.CounterEpoch != "" {
+		application.DiagnosticCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: state.CounterEpoch, CountersSaturated: state.CountersSaturated}
+	}
+
 	application.CandidateOverflows = state.CandidateOverflows
 	application.RetainedBytes = uint64(state.Bytes)
 	application.Expired = state.Expired

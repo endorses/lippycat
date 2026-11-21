@@ -90,6 +90,13 @@ message MediaRuleApplication {
     uint32 active_rules = 5;
     uint32 active_endpoints = 6;
     string error = 7;
+    // Advisory shared-store observations, independent of application authority.
+    uint64 expired = 8;
+    uint64 stale_updates = 9;
+    uint64 resyncs = 10;
+    uint64 candidate_overflows = 11;
+    uint64 capacity_rejections = 12;
+    DiagnosticCounterMetadata diagnostic_counters = 13;
 }
 
 message MediaRuleReceipt {

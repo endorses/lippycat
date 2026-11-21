@@ -122,15 +122,19 @@ type Observer interface{ OnMediaRulesChanged(Change) }
 type Resolution = voiprules.Resolution
 
 type Status struct {
-	Session      Session
-	Revision     Revision
-	Sequence     uint64
-	Ready        bool
-	Rules        int
-	Bytes        int
-	Endpoints    int
-	Subscribers  int
-	Expired      uint64
-	StaleUpdates uint64
-	Resyncs      uint64
+	CounterEpoch       string
+	CountersSaturated  bool
+	CapacityRejections uint64
+	CandidateOverflows uint64
+	Session            Session
+	Revision           Revision
+	Sequence           uint64
+	Ready              bool
+	Rules              int
+	Bytes              int
+	Endpoints          int
+	Subscribers        int
+	Expired            uint64
+	StaleUpdates       uint64
+	Resyncs            uint64
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"github.com/endorses/lippycat/internal/pkg/tui/components/nodesview"
 	"google.golang.org/protobuf/proto"
 )
@@ -43,10 +44,14 @@ func (n *NodesView) renderMediaAdmission() string {
 	} else {
 		status = n.mediaAdmission[n.selectedProcessorAddr]
 	}
-	if status == nil || !status.Enabled {
+	if status == nil || (!status.Enabled && status.MetadataCounters == nil) {
 		return ""
 	}
 	var text strings.Builder
+	for _, line := range metadataStoreLines(status) {
+		text.WriteString(nodesview.TruncateString(line, n.width))
+		text.WriteByte('\n')
+	}
 	for _, scope := range status.Scopes {
 		if scope == nil {
 			continue
@@ -70,4 +75,61 @@ func (n *NodesView) renderMediaAdmission() string {
 		}
 	}
 	return text.String()
+}
+
+func metadataStoreLines(status *management.MediaAdmissionStatus) []string {
+	lines := []string{fmt.Sprintf("Metadata pending: dialogs %d, endpoints %d, bytes %d", status.PendingDialogs, status.PendingEndpoints, status.PendingBytes)}
+	m := status.MetadataCounters
+	if !processorcount.ValidMetadata(m) {
+		return append(lines, "Metadata store counters: unavailable")
+	}
+	lines = append(lines, "Metadata store counter epoch: "+sanitizeEventText(m.CounterEpoch))
+	for _, counter := range []struct {
+		label string
+		value uint64
+	}{
+		{"evictions", status.MetadataEvicted}, {"expiries", status.MetadataExpired},
+		{"rejections", status.MetadataRejected}, {"promotion misses", status.PromotionMisses},
+		{"promotions", status.MetadataPromotions}, {"selected rejections", status.MetadataSelectedRejected},
+	} {
+		lines = append(lines, "Metadata "+counter.label+": "+diagnosticWorkCount(counter.value, m.CountersSaturated))
+	}
+	return lines
+}
+
+func (n *NodesView) renderRuleStoreDiagnostics() string {
+	h := n.GetSelectedHunter()
+	if h == nil {
+		return ""
+	}
+	var lines []string
+	if v := h.LearnedRules; v != nil {
+		lines = append(lines, fmt.Sprintf("Learned rule gauges: bindings %d, selectors %d, bytes %d", v.Bindings, v.Selectors, v.Bytes))
+		lines = append(lines, ruleStoreLines("Learned", v.DiagnosticCounters, v.Expired, v.StaleUpdates, v.Resyncs, v.CandidateOverflows, v.CapacityRejections)...)
+	}
+	if v := h.MediaRules; v != nil {
+		lines = append(lines, fmt.Sprintf("Media rule gauges: rules %d, endpoints %d, bytes %d", v.Rules, v.Endpoints, v.Bytes))
+		if h.LearnedRules != nil && processorcount.ValidMetadata(v.DiagnosticCounters) && processorcount.ValidMetadata(h.LearnedRules.DiagnosticCounters) && v.DiagnosticCounters.CounterEpoch == h.LearnedRules.DiagnosticCounters.CounterEpoch {
+			lines = append(lines, "Media rule counters: alias of learned rule store; not additive")
+		} else {
+			lines = append(lines, ruleStoreLines("Media", v.DiagnosticCounters, v.Expired, v.StaleUpdates, v.Resyncs, v.CandidateOverflows, v.CapacityRejections)...)
+		}
+	}
+	var text strings.Builder
+	for _, line := range lines {
+		text.WriteString(nodesview.TruncateString(line, n.width))
+		text.WriteByte('\n')
+	}
+	return text.String()
+}
+
+func ruleStoreLines(label string, metadata *management.DiagnosticCounterMetadata, values ...uint64) []string {
+	if !processorcount.ValidMetadata(metadata) {
+		return []string{label + " rule counters: unavailable"}
+	}
+	lines := []string{label + " rule counter epoch: " + sanitizeEventText(metadata.CounterEpoch)}
+	for i, name := range []string{"expiries", "stale updates", "resyncs", "candidate overflows", "capacity rejections"} {
+		lines = append(lines, label+" rule "+name+": "+diagnosticWorkCount(values[i], metadata.CountersSaturated))
+	}
+	return lines
 }

@@ -14,6 +14,10 @@ func ToProtoPointer(snapshot *mediaadmission.Snapshot) *management.MediaAdmissio
 }
 func ToProto(s mediaadmission.Snapshot) *management.MediaAdmissionStatus {
 	p := &management.MediaAdmissionStatus{Enabled: s.Enabled, ConfiguredMode: string(s.ConfiguredMode), FailurePolicy: string(s.FailurePolicy), EndpointCapacity: uint64(s.EndpointCapacity), PendingDialogs: uint64(s.Metadata.Dialogs), PendingEndpoints: uint64(s.Metadata.Endpoints), PendingBytes: uint64(s.Metadata.Bytes), MetadataEvicted: s.Metadata.Evicted, MetadataExpired: s.Metadata.Expired, MetadataRejected: s.Metadata.Rejected, PromotionMisses: s.Metadata.PromotionMisses, MetadataPromotions: s.Metadata.Promotions, EvidenceReceived: s.Evidence.Received, EvidenceOverwritten: s.Evidence.Overwritten, EvidenceMalformed: s.Evidence.Malformed, EvidenceReadErrors: s.Evidence.ReadErrors, EvidenceRetained: uint64(s.Evidence.Retained), EvidenceCapacity: uint64(s.Evidence.Capacity), EvidenceIncomplete: s.Evidence.Incomplete, DiagnosticCalls: uint64(s.Media.Tracked), SelectedAnsweredWithoutMedia: uint64(s.Media.SelectedAnsweredWithoutMedia), AttributedMediaPackets: s.Media.AttributedPackets, DiagnosticTrackingRejected: s.Media.TrackingRejected}
+	p.MetadataSelectedRejected = s.Metadata.SelectedRejected
+	if s.Metadata.CounterEpoch != "" {
+		p.MetadataCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Metadata.CounterEpoch, CountersSaturated: s.Metadata.CountersSaturated}
+	}
 	p.ShadowSampleEvery = uint64(s.Evidence.SampleEvery)
 	p.EvidenceKernelLost = s.Evidence.KernelLost
 	p.SampledPreSelection = s.Shadow.Preselection

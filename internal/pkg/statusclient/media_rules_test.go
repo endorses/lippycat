@@ -88,12 +88,13 @@ func TestMediaAndDuplicateStatusUnavailableAndPendingDefaults(t *testing.T) {
 
 func TestMediaAndDuplicateSummariesContainOnlyBoundedCounters(t *testing.T) {
 	const secret = "PRIVATE-CALL-SELECTOR-ADDRESS-APPLICATION-ERROR"
-	media := &management.MediaRuleStatus{Enabled: true, ApplicationFailed: true}
+	media := &management.MediaRuleStatus{Enabled: true, ApplicationFailed: true, DiagnosticCounters: &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: "rule-store"}}
 	// Unknown wire fields survive protobuf transport but must not be promoted to
 	// operator JSON as raw source/application diagnostics by compatibility code.
 	unknown := protowire.AppendTag(nil, 500, protowire.BytesType)
 	unknown = protowire.AppendString(unknown, secret)
 	media.ProtoReflect().SetUnknown(unknown)
+	media.DiagnosticCounters.ProtoReflect().SetUnknown(unknown)
 	duplicates := &management.PacketDuplicateStatus{Duplicates: 1}
 	duplicates.ProtoReflect().SetUnknown(unknown)
 	for _, message := range []proto.Message{media, duplicates} {
@@ -102,6 +103,26 @@ func TestMediaAndDuplicateSummariesContainOnlyBoundedCounters(t *testing.T) {
 			field := fields.Get(i)
 			require.False(t, field.IsList())
 			require.False(t, field.IsMap())
+			if field.Kind() == protoreflect.MessageKind {
+				require.Equal(t, media.ProtoReflect().Descriptor().FullName(), field.ContainingMessage().FullName())
+				require.Equal(t, protoreflect.Name("diagnostic_counters"), field.Name())
+				require.Equal(t, protoreflect.FieldNumber(15), field.Number())
+				require.Equal(t, (&management.DiagnosticCounterMetadata{}).ProtoReflect().Descriptor().FullName(), field.Message().FullName())
+				children := field.Message().Fields()
+				require.Equal(t, 3, children.Len())
+				for j, expected := range []struct {
+					name protoreflect.Name
+					kind protoreflect.Kind
+				}{{"version", protoreflect.Uint32Kind}, {"counter_epoch", protoreflect.StringKind}, {"counters_saturated", protoreflect.BoolKind}} {
+					child := children.Get(j)
+					require.Equal(t, expected.name, child.Name())
+					require.Equal(t, protoreflect.FieldNumber(j+1), child.Number())
+					require.Equal(t, expected.kind, child.Kind())
+					require.False(t, child.IsList())
+					require.False(t, child.IsMap())
+				}
+				continue
+			}
 			require.Contains(t, []protoreflect.Kind{protoreflect.BoolKind, protoreflect.Uint64Kind}, field.Kind(), "status must not expose variable-length selectors or raw application errors")
 		}
 	}

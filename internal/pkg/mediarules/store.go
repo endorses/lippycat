@@ -91,8 +91,11 @@ func (s *Store) Close() error        { return s.core.Close() }
 func (s *Store) Snapshot() Snapshot  { return fromSnapshot(s.core.Snapshot()) }
 func (s *Store) ActiveRules() []Rule { return fromBindings(s.core.ActiveRules()) }
 func (s *Store) Status() Status {
+	if s == nil {
+		return Status{}
+	}
 	v := s.core.StatusForAdapter(voiprules.AdapterID)
-	return Status{Session: v.Session, Revision: v.Revision, Sequence: v.Sequence, Ready: v.Ready, Rules: v.Rules, Bytes: v.Bytes, Endpoints: v.Endpoints, Subscribers: v.Subscribers, Expired: v.Expired, StaleUpdates: v.StaleUpdates, Resyncs: v.Resyncs}
+	return Status{CounterEpoch: v.CounterEpoch, CountersSaturated: v.CountersSaturated, CapacityRejections: v.CapacityRejections, CandidateOverflows: v.CandidateOverflows, Session: v.Session, Revision: v.Revision, Sequence: v.Sequence, Ready: v.Ready, Rules: v.Rules, Bytes: v.Bytes, Endpoints: v.Endpoints, Subscribers: v.Subscribers, Expired: v.Expired, StaleUpdates: v.StaleUpdates, Resyncs: v.Resyncs}
 }
 func (s *Store) Resolve(source, destination mediaadmission.EndpointKey) Resolution {
 	var eligible []core.Binding

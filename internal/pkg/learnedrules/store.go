@@ -1,11 +1,14 @@
 package learnedrules
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 )
 
 type entry struct {
@@ -43,7 +46,7 @@ func New(config Config) (*Store, error) {
 	if clock == nil {
 		clock = systemClock{start: time.Now()}
 	}
-	return &Store{config: config, clock: clock, anchorWall: clock.Now(), anchorTick: clock.Elapsed(), rules: make(map[string]entry), subscribers: make(map[*Subscription]struct{})}, nil
+	return &Store{status: Status{CounterEpoch: rand.Text()}, config: config, clock: clock, anchorWall: clock.Now(), anchorTick: clock.Elapsed(), rules: make(map[string]entry), subscribers: make(map[*Subscription]struct{})}, nil
 }
 
 // StartSession must be called by the authenticated transport owner, using the
@@ -86,7 +89,7 @@ func (s *Store) checkLocked(control Control) error {
 		return ErrClosed
 	}
 	if control != s.control || control.local == 0 {
-		s.status.StaleUpdates++
+		s.addDiagnosticLocked(&s.status.StaleUpdates, 1)
 		return ErrSession
 	}
 	return nil
@@ -101,14 +104,14 @@ func (s *Store) ApplySnapshot(control Control, revision Revision, rules []Bindin
 		return err
 	}
 	if revision == 0 || revision < s.snapshotFloor || (s.status.Ready && revision <= s.status.Revision) {
-		s.status.StaleUpdates++
+		s.addDiagnosticLocked(&s.status.StaleUpdates, 1)
 		s.mu.Unlock()
 		return ErrRevision
 	}
 	next, err := s.prepareLocked(rules, revision)
 	if err != nil {
 		if errors.Is(err, ErrCapacity) {
-			s.status.CapacityRejections++
+			s.addDiagnosticLocked(&s.status.CapacityRejections, 1)
 		}
 		s.mu.Unlock()
 		return err
@@ -142,12 +145,12 @@ func (s *Store) ApplyDelta(control Control, revision Revision, upserts []Binding
 		return ErrNotReady
 	}
 	if s.status.Revision == ^Revision(0) || revision != s.status.Revision+1 {
-		s.status.StaleUpdates++
+		s.addDiagnosticLocked(&s.status.StaleUpdates, 1)
 		s.mu.Unlock()
 		return ErrRevision
 	}
 	if len(upserts) > s.config.MaxRules || len(removals) > s.config.MaxRules {
-		s.status.CapacityRejections++
+		s.addDiagnosticLocked(&s.status.CapacityRejections, 1)
 		s.mu.Unlock()
 		return ErrCapacity
 	}
@@ -165,7 +168,7 @@ func (s *Store) ApplyDelta(control Control, revision Revision, upserts []Binding
 	}
 	for _, rule := range upserts {
 		if rule.Revision == 0 {
-			s.status.StaleUpdates++
+			s.addDiagnosticLocked(&s.status.StaleUpdates, 1)
 			s.mu.Unlock()
 			return ErrRevision
 		}
@@ -175,7 +178,7 @@ func (s *Store) ApplyDelta(control Control, revision Revision, upserts []Binding
 		}
 		seen[rule.ID] = struct{}{}
 		if old, ok := s.rules[rule.ID]; ok && (rule.Revision <= old.rule.Revision || !sameOwner(old.rule, rule)) {
-			s.status.StaleUpdates++
+			s.addDiagnosticLocked(&s.status.StaleUpdates, 1)
 			s.mu.Unlock()
 			return ErrRevision
 		}
@@ -196,7 +199,7 @@ func (s *Store) ApplyDelta(control Control, revision Revision, upserts []Binding
 	next, err := s.prepareLocked(all, revision)
 	if err != nil {
 		if errors.Is(err, ErrCapacity) {
-			s.status.CapacityRejections++
+			s.addDiagnosticLocked(&s.status.CapacityRejections, 1)
 		}
 		s.mu.Unlock()
 		return err
@@ -295,7 +298,7 @@ func (s *Store) Sweep() error {
 		if tick >= value.end || !now.Before(value.rule.ExpiresAt.Add(-s.config.ClockUncertainty)) {
 			delete(s.rules, id)
 			removed = append(removed, Removal{Rule: cloneRule(value.rule), Reason: RemovedExpired})
-			s.status.Expired++
+			s.addDiagnosticLocked(&s.status.Expired, 1)
 			changed = true
 		} else if active := tick >= value.start && !now.Before(value.rule.NotBefore.Add(s.config.ClockUncertainty)); active != value.active {
 			value.active = active
@@ -357,6 +360,9 @@ func (s *Store) ActiveRules() []Binding {
 }
 
 func (s *Store) Status() Status {
+	if s == nil {
+		return Status{}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recountLocked()
@@ -382,7 +388,7 @@ func (s *Store) changeLocked(removed []Removal) Change {
 			sub.reset(marker)
 			sub.closed()
 			delete(s.subscribers, sub)
-			s.status.Resyncs++
+			s.addDiagnosticLocked(&s.status.Resyncs, 1)
 		}
 	}
 
@@ -436,7 +442,7 @@ func (s *Store) SubscribeSink(offer func(Change) bool, reset func(Change), close
 		return nil, ErrInvalid
 	}
 	if len(s.subscribers) >= s.config.MaxSubscribers {
-		s.status.CapacityRejections++
+		s.addDiagnosticLocked(&s.status.CapacityRejections, 1)
 		return nil, ErrCapacity
 	}
 	sub := &Subscription{Initial: Change{Snapshot: s.snapshotLocked(), Active: s.activeLocked()}, store: s, offer: offer, reset: reset, closed: closed}
@@ -503,4 +509,12 @@ func (s *Store) Close() error {
 	s.mu.Unlock()
 	s.observe(change)
 	return nil
+}
+
+// addDiagnosticLocked updates observations only. Control generations, revisions,
+// sequence watermarks and configured resource gauges retain their exact semantics.
+func (s *Store) addDiagnosticLocked(value *uint64, count uint64) {
+	next, overflow := counterutil.Sum(*value, count)
+	*value = next
+	s.status.CountersSaturated = s.status.CountersSaturated || overflow
 }

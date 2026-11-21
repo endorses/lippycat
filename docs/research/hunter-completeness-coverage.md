@@ -3425,3 +3425,78 @@ dedicated LI package. Both scoped notice/log items are complete: the plan now
 contains 318 checked and 97 unchecked items. Broader cumulative-counter and
 stage-accounting rows remain open. Production/test source stayed unchanged
 through final project verification.
+
+<a id="hc-22-admission-store-diagnostics"></a>
+
+## Shared rule-store and metadata diagnostics
+
+The shared learned-rule store now owns a constructor epoch and checked expiry,
+stale-update, resync, candidate-overflow and capacity-refusal observations. Exact
+maximum values remain exact; positive overflow clamps and sets a sticky marker.
+Status reads are passive. Session changes, snapshot/delta updates, reconnects
+and Close retain that diagnostic lifetime. The media compatibility view shares
+these global totals and their metadata, while retaining VoIP-specific current
+rule/endpoint gauges. These two views must never be added as separate totals.
+
+Generic and legacy application reports publish the same source-store snapshot.
+Processor projections preserve it independently of publisher-store metadata and
+source heartbeat availability. Repeated reports replace observations rather
+than add counts. Existing authenticated session, subscription and revision
+validation still determines application authority; diagnostics cannot make a
+report valid or ready. A missing report does not borrow the publisher's epoch.
+
+Pending-metadata stores have a separate constructor-owned diagnostic group for
+evictions, expiry, rejected observations, promotion misses, promotions and
+selected reservation-refusal attempts. Clear retains the group and cumulative
+counts; current retained metadata and selected/replay reservations remain exact
+gauges. The group does not qualify kernel, evidence, shadow, controller or source
+counters and does not alter matching, indexes, TTLs or configured limits.
+
+Existing processor status and CLI JSON retain processor-local rule snapshots.
+Hunter status/topology retain source application diagnostics, and native virtual
+hunters retain metadata-store diagnostics. JSON, remote conversion and existing
+TUI topology paths detach whole protobuf snapshots, including unknown fields.
+Selected-hunter Nodes qualifies each owner independently of packet heartbeat
+availability and labels matching media/learned epochs as nonadditive aliases.
+No new processor-root topology fields or callback route are introduced.
+Version 1 with a nonempty epoch qualifies zero and false; absent, empty-epoch
+and future metadata stay unavailable. Diagnostic epochs do not replace control
+generations, revisions, sequences, leases, readiness or freshness tokens.
+
+Implementation and regression evidence:
+
+- [x] [Shared store arithmetic and passive snapshots](../../internal/pkg/learnedrules/store.go), [actual five-boundary and lifetime regressions](../../internal/pkg/learnedrules/counter_qualification_test.go), and [shared media alias/gauge regressions](../../internal/pkg/mediarules/counter_qualification_test.go).
+- [x] [Metadata owner and checked outcomes](../../internal/pkg/mediaadmission/metadata.go), [six-boundary, Clear, reservation and concurrency regressions](../../internal/pkg/mediaadmission/metadata_counters_test.go), and [same-snapshot native mapping](../../internal/pkg/admissiontelemetry/metadata_counters_test.go).
+- [x] [Generic/legacy source application publication](../../internal/pkg/hunter/media_rules.go), [actual TLS report and joined reconnect regressions](../../internal/pkg/hunter/media_counter_publication_test.go), and [actual receiver, local/native, status and topology projection regressions](../../internal/pkg/processor/admission_counter_projection_test.go).
+- [x] [Old-reader status/topology/application compatibility](../../internal/pkg/processorcount/admission_diagnostics_compatibility_test.go), [detached remote conversion](../../internal/pkg/remotecapture/admission_diagnostics_test.go), [detached JSON](../../internal/pkg/statusclient/admission_diagnostics_test.go), [TUI topology replacement](../../internal/pkg/tui/admission_diagnostics_test.go), and [bounded owner-qualified Nodes rendering](../../internal/pkg/tui/components/admission_diagnostics_test.go).
+
+Broader cumulative-counter and stage-accounting work remains open. Controller,
+evidence, shadow, LI and kernel/map families require their own lifetime and
+overflow evidence; fields also used for conservative freshness/correlation guards
+must retain exact authority independently of published totals. Analysis revision
+remains `network-observations-v13`; no new performance acceptance target is added.
+
+Focused shared-store, metadata-store, application publication, receiver/native
+projection, compatibility and consumer regressions pass three ordinary and LI
+race repetitions. Actual TLS generic and legacy reports retain source-store
+ownership across joined reconnects. Independent read-only reviews report no
+material findings. The existing bounded-status schema guard now permits only
+the exact optional diagnostic metadata schema and still excludes selector/raw
+error material, including unknown fields on that nested message.
+
+Full affected LI race suites pass shared learned/media stores and wire adapters,
+metadata admission, admission telemetry, capture admission integration, hunter
+(45.897s), processor (168.723s), remote capture (3.183s), status client (1.225s),
+counter compatibility, TUI (170.714s), components (119.805s) and affected
+subpackages. The capture admission integration package passes (1.026s).
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+All three changed protobuf outputs reproduce exactly. Manual checks and all
+English, German and Catalan editions pass with all 6,664 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production/test source remains frozen during final project verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(119.744s) and every dedicated LI package. Both scoped rule-store/metadata items
+are complete: the plan now contains 320 checked and 97 unchecked items. Broader
+cumulative-counter and stage-accounting rows remain open. Production/test source
+stayed unchanged through final project verification.

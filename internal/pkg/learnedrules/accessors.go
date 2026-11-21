@@ -13,6 +13,9 @@ func (r *Runtime) Configuration() Config { return r.Store.Configuration() }
 // StatusForAdapter preserves protocol-specific count views over shared state.
 // Session, publication and aggregate lifecycle/subscriber counters remain shared.
 func (s *Store) StatusForAdapter(adapterID string) Status {
+	if s == nil {
+		return Status{}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recountLocked()

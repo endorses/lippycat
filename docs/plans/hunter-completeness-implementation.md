@@ -1443,6 +1443,8 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Give the seven published TCP SIP diagnostics independent capture-run owners with checked counts, retain owners across domains/shards/pass replacements, isolate TUI capture resets and preserve heartbeat/status/topology/JSON/remote availability without source-loss inference.
 - [x] Preserve independent runtime, dispatcher and command diagnostic metadata in notice status; saturate command outcomes without changing local action authority, deduplication, completion bookkeeping or gauges.
 - [x] Saturate shared log sink cumulative observations and per-stream warning counts within an explicit sink lifetime; publish independent notice-status metadata while preserving asynchronous hooks, output boundaries, queue gauges and flush/close semantics.
+- [x] Qualify shared learned-rule and media-rule diagnostic counts within one store lifetime; preserve checked arithmetic and nonadditive aliases through generic/legacy application reports, processor status, hunter topology, JSON and remote views without changing control authority or adapter gauges.
+- [x] Qualify pending-metadata store diagnostics within a separate lifetime, including selected reservation refusals; preserve exact reservations, Clear behavior and limits through native status/topology, JSON and remote views without qualifying other admission owners.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14768,3 +14770,58 @@ dedicated LI package. Both scoped notice/log items are complete: the plan now
 contains 318 checked and 97 unchecked items. Broader cumulative-counter and
 stage-accounting rows remain open. Production/test source stayed unchanged
 through final project verification.
+
+## Execution update — Shared rule-store and metadata diagnostics
+
+Shared learned-rule and media-rule diagnostics now use one constructor-owned
+epoch, checked cumulative additions and a sticky overflow observation. Control
+session changes and reconnects retain that lifetime. The media compatibility
+view keeps VoIP-specific rule and endpoint gauges while its five diagnostic
+counts alias the shared store totals. Generic and legacy application reports
+carry the source store snapshot to the processor independently of packet
+heartbeat availability.
+
+Pending-metadata stores own a separate epoch and six checked outcomes, including
+selected-reservation refusals. Clear preserves the epoch and cumulative counts;
+current metadata and reservation gauges keep their existing semantics. Native
+status and virtual-hunter topology publish these observations separately from
+kernel, evidence, shadow and controller diagnostics.
+
+The [shared rule-store and metadata follow-up](../research/hunter-completeness-coverage.md#hc-22-admission-store-diagnostics)
+links leaf arithmetic and lifetime regressions, actual TLS application reports
+and reconnects, receiver/native projections, detached consumers and old-reader
+compatibility. Remote Nodes labels shared store views as nonadditive aliases.
+Future or absent metadata stays unavailable; exact maximum values stay exact
+until positive overflow. Processor-local rule diagnostics use existing status
+and JSON publication; no new processor-root topology fields are introduced.
+
+The broader cumulative-counter and stage-accounting items remain open. Analysis
+revision stays `network-observations-v13`. Authorization, expiry, session and
+control generations, revisions, sequences, leases, configured resource limits,
+readiness and flow-control decisions remain unchanged. No dependency or
+performance gate is introduced. Final qualification is recorded below.
+
+Focused shared-store, metadata-store, application publication, receiver/native
+projection, compatibility and consumer regressions pass three ordinary and LI
+race repetitions. Actual TLS generic and legacy reports retain source-store
+ownership across joined reconnects. Independent read-only reviews report no
+material findings. The existing bounded-status schema guard now permits only
+the exact optional diagnostic metadata schema and still excludes selector/raw
+error material, including unknown fields on that nested message.
+
+Full affected LI race suites pass shared learned/media stores and wire adapters,
+metadata admission, admission telemetry, capture admission integration, hunter
+(45.897s), processor (168.723s), remote capture (3.183s), status client (1.225s),
+counter compatibility, TUI (170.714s), components (119.805s) and affected
+subpackages. The capture admission integration package passes (1.026s).
+Supported non-CUDA build partitions, vet and LI implementation exclusion pass.
+All three changed protobuf outputs reproduce exactly. Manual checks and all
+English, German and Catalan editions pass with all 6,664 current messages
+translated; the existing gettext/mdBook version warning remains nonfatal.
+Production/test source remains frozen during final project verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(119.744s) and every dedicated LI package. Both scoped rule-store/metadata items
+are complete: the plan now contains 320 checked and 97 unchecked items. Broader
+cumulative-counter and stage-accounting rows remain open. Production/test source
+stayed unchanged through final project verification.

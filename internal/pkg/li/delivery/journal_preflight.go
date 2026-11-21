@@ -333,6 +333,7 @@ func startPreparedLegacy(j *Journal) (result error) {
 	j.readOnly = false
 	j.preparedTemporaries = nil
 	j.telemetry.Ready()
+	j.activateCounters()
 	go j.run()
 	return nil
 }

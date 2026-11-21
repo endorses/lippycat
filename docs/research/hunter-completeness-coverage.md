@@ -3925,3 +3925,96 @@ The final serialized `make test` passes all-tag packages, integration
 item is complete: the plan now contains 328 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open. Final frozen
 production/test hashes stayed unchanged through project verification.
+
+<a id="hc-22-li-owner-diagnostics"></a>
+
+## LI encoding, policy, direction and journal diagnostic owners
+
+Existing process-global encoding/lifecycle and policy counters now have two
+independent process-lifetime epochs and checked Add/Load wrappers. The wrappers
+preserve every original recording site, including SIP/RADIUS encoding, ordered
+X3 completion, direct lifecycle finalization and policy evaluation. Per-owner
+snapshots hold only the short diagnostic barrier; warning timestamp CAS,
+sequencing, task/call admission, deferred encoding and callbacks retain their
+existing behavior. Replacing a Processor or LI runtime cannot falsely reset
+these process totals. Buffered discards keep their existing entry/copy units,
+not unique packet-loss units.
+
+Media-direction diagnostics belong to a separate resolver lifetime. Three
+existing totals use checked atomic arithmetic under a short diagnostic barrier;
+Stats follows the fixed resolver-mutex then diagnostic-mutex order. Nil/literal
+observations stay unqualified. ClearCall, ClearXID, expiry and Close retain counts;
+a new resolver gets a fresh epoch. Cached SSRC verdicts do not become new
+resolutions. Exact CallsTracked, TTL, capacity, cache/SSRC ownership and direction
+selection remain unchanged. Only the two existing direction wire fields receive
+resolver qualification; the private refusal total adds no scalar to management.
+
+Journals begin diagnostic ownership only after fallible runtime activation and
+immediately before launching workers. This covers direct/prepared legacy and
+shared segmented launch. Read-only/offline, failed and not-yet-activated owners
+remain unqualified; Close preserves the final snapshot. Existing rejection,
+expiry and revocation occurrences now saturate. Uncertain persistence operations
+remain first-fault-bounded int observations with unchanged increments. Recovery
+reconstructs exact retained custody and authority independently of fresh runtime
+totals; terminal replay controls are not recounted. Runtime epochs never replace
+durable journal UUIDs, state incarnations, IDs, highwaters, leases, sequence
+checkpoints or replay revisions. Occupancy/capacity arithmetic, approved/retained
+aliases, replay eligibility, fault fencing and on-disk formats remain unchanged.
+
+Additive management metadata qualifies exactly five groups: process encoding,
+process policy, resolver direction, X2 journal and X3 journal. Policy graph gauges,
+source RTP ownership/inheritance, manager provenance, journal custody gauges,
+storage transactions and earlier delivery/queue/connection/keepalive owners stay
+separate. Metadata version 1 and a nonempty epoch qualify zero and false; missing,
+empty-epoch and future metadata remain unavailable. Exact maximum stays exact;
+positive overflow clamps and sets only its owner's sticky lower-bound marker.
+JSON now includes existing IRI policy statistics, and whole-message encoding,
+policy and delivery clones preserve detached future/unknown fields. Diagnostic
+publication supplies no authorization, delivery acceptance or receiver ACK.
+
+Implementation and regression evidence:
+
+- [x] [Process owner/barrier implementation](../../internal/pkg/processor/processor_li_counters.go), [unchanged lifecycle/encoding publication sites](../../internal/pkg/processor/processor_li.go), [all eleven wrapper boundaries, lifecycle/no-op/warning-clock, owner-replacement and concurrent snapshot controls](../../internal/pkg/processor/processor_li_counters_test.go), and [actual TLS X2 sequence advancement at cap, policy suppression/stale-generation refusal and journal refusal/reopen publication](../../internal/pkg/processor/processor_li_owner_publication_test.go).
+- [x] [Resolver arithmetic, ownership and snapshot locking](../../internal/pkg/li/mediadirection.go) and [actual three-counter maximum/overflow/zero, cache/unknown/ambiguity/capacity, slot reuse, lifetime and concurrency regressions](../../internal/pkg/li/mediadirection_counters_test.go).
+- [x] [Journal activation/arithmetic](../../internal/pkg/li/delivery/journal_counters.go), [shared segmented worker launch](../../internal/pkg/li/delivery/journal_segment_linux.go), [prepared legacy activation](../../internal/pkg/li/delivery/journal_preflight.go), [terminal occurrence recording](../../internal/pkg/li/delivery/journal_control_linux.go), and [legacy/X2/X3 rejection, concurrency, terminal duplicate/recovery, activation, fault fence, held custody and fresh runtime regressions](../../internal/pkg/li/delivery/journal_counters_test.go).
+- [x] [Journal projection preserving custody aliases](../../internal/pkg/processor/processor_li_delivery_stats.go), [five-group detached JSON and optional policy projection](../../internal/pkg/statusclient/li_owner_counters_test.go), and [old-reader exact encoding-16/17, policy-7, journal-15 compatibility retaining older owners](../../internal/pkg/processorcount/li_owner_counters_compatibility_test.go).
+
+Maximum fixtures seed counts near the boundary. The wrapper table exercises
+checked recording, not every actual encoder error branch. Separate production
+fixtures deliver real TLS-backed X2 products with sequence 0/1 while the count
+caps, refuse actual policy suppression/stale-generation evaluations without
+allocating sequences or changing graph gauges, and project actual journal
+refusal/reopen snapshots. Typed journal maximum mapping is separate. Journal
+terminal tests cover legacy revocation and segmented X3 revocation/explicit
+Expire, including duplicates and recovered controls; they do not rerun every
+natural-expiry scheduler path or a crash matrix. Actual uncertainty faults
+exercise the existing first-fault fence and recovered held custody. No management
+mTLS RPC or MDF product acceptance is inferred from direct status/wire tests.
+Independent source, authority and projection reviews found no material issues.
+
+Broader cumulative-counter and stage-accounting rows remain open, including
+separately scoped per-Processor RADIUS diagnostics, manager/source provenance,
+administrative owners and kernel/map loss-change accounting. Analysis revision
+stays `network-observations-v13`; this adds no performance acceptance gate or
+configured resource-limit change.
+
+Focused journal and resolver race checks pass three repetitions, as do actual
+processor encoding/policy/journal publication and consumer compatibility/JSON
+checks. The processor fixture preserves X2 sequence advancement at saturation
+and refuses stale/suppressed policy evaluations without allocating sequences.
+Independent source, authority and projection reviews found no material issues.
+Management generation reproduces exactly.
+
+Full affected all+LI race suites pass every LI package, delivery (106.343s),
+processor (158.833s) and affected processor subpackages; full consumer race suites
+also pass. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Manual checks and all English, German and Catalan editions pass
+with all 6,677 current messages translated; the existing gettext/mdBook version
+warning remains nonfatal.
+
+The final serialized `make test` passes all-tag packages, integration (122.059s)
+and every dedicated LI package. Frozen production/test hashes remain unchanged
+through final verification. The two scoped owner items are complete: the plan
+now contains 330 checked and 97 unchecked items. Broader cumulative-counter and
+stage-accounting rows remain open. These checks make no physical capture,
+privileged kernel, CUDA, management-RPC or MDF acceptance claim.

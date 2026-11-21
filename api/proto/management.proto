@@ -1444,6 +1444,9 @@ message LIJournalStats {
     uint64 retained = 12;
     uint64 expired = 13;
     uint64 revoked = 14;
+    // Runtime journal diagnostics only: fields 6, 9, 13-14. A recovered journal
+    // gets a fresh epoch; durable custody gauges and authority remain separate.
+    DiagnosticCounterMetadata diagnostic_counters = 15;
 }
 
 // Keepalive ACKs establish control responsiveness, not product acknowledgement.
@@ -1487,6 +1490,11 @@ message LIEncodingStats {
     uint64 rtp_ownership_ambiguous = 13;
     uint64 identity_inheritance_suppressed = 14;
     uint64 inherited_provenance_rejected = 15;
+    // Process-lifetime encoding/lifecycle diagnostics, fields 1-7 and 10-11.
+    // Not a Processor, source, policy, resolver or LI-runtime lifetime.
+    DiagnosticCounterMetadata diagnostic_counters = 16;
+    // Media-direction resolver lifetime only, qualifying fields 8-9.
+    DiagnosticCounterMetadata direction_counters = 17;
 }
 
 // ListHuntersRequest to retrieve available hunters
@@ -2089,6 +2097,9 @@ message LIIRIPolicyStats {
     uint64 confirmed_objects = 4;
     uint64 suppressed = 5;
     uint64 evaluation_errors = 6;
+    // Separate process-lifetime policy outcomes only, fields 5-6; object/rule
+    // gauges and all policy authorization/revision state remain independent.
+    DiagnosticCounterMetadata diagnostic_counters = 7;
 }
 
 // Availability of the sampled visible memory hierarchy. Zero is also the

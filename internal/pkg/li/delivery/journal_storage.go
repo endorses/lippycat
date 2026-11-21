@@ -336,6 +336,7 @@ func openLegacyJournal(cfg JournalConfig, upgrade bool) (_ *Journal, result erro
 		j.readOnly = true
 		return j, nil
 	}
+	j.activateCounters()
 	go j.run()
 	return j, nil
 }

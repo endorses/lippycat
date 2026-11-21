@@ -48,18 +48,18 @@ var (
 
 // LI statistics
 var (
-	liX2Encoded             atomic.Uint64
-	liX3Encoded             atomic.Uint64
-	liX2Errors              atomic.Uint64
-	liX3Errors              atomic.Uint64
-	liX2Skipped             atomic.Uint64
-	liX3Skipped             atomic.Uint64
-	liNoEncoder             atomic.Uint64
-	liX3FinalizedSuppressed atomic.Uint64
-	liX3BufferedDiscarded   atomic.Uint64
+	liX2Encoded             = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liX3Encoded             = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liX2Errors              = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liX3Errors              = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liX2Skipped             = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liX3Skipped             = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liNoEncoder             = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liX3FinalizedSuppressed = newLIDiagnosticCounter(liEncodingDiagnostics)
+	liX3BufferedDiscarded   = newLIDiagnosticCounter(liEncodingDiagnostics)
 	liX3LastLateWarning     atomic.Int64
-	liIRIPolicySuppressed   atomic.Uint64
-	liIRIPolicyErrors       atomic.Uint64
+	liIRIPolicySuppressed   = newLIDiagnosticCounter(liPolicyDiagnostics)
+	liIRIPolicyErrors       = newLIDiagnosticCounter(liPolicyDiagnostics)
 )
 
 const liLateX3WarningInterval = time.Minute
@@ -1166,15 +1166,21 @@ func (p *Processor) isLIEnabled() bool {
 
 // LIEncodingStats contains X2/X3 encoding statistics.
 type LIEncodingStats struct {
-	IRIPolicySuppressed uint64
-	IRIPolicyErrors     uint64
-	X2Encoded           uint64
-	X2Errors            uint64
-	X2Skipped           uint64
-	X3Encoded           uint64
-	X3Errors            uint64
-	X3Skipped           uint64
-	NoEncoder           uint64
+	CounterEpoch               string
+	CountersSaturated          bool
+	PolicyCounterEpoch         string
+	PolicyCountersSaturated    bool
+	DirectionCounterEpoch      string
+	DirectionCountersSaturated bool
+	IRIPolicySuppressed        uint64
+	IRIPolicyErrors            uint64
+	X2Encoded                  uint64
+	X2Errors                   uint64
+	X2Skipped                  uint64
+	X3Encoded                  uint64
+	X3Errors                   uint64
+	X3Skipped                  uint64
+	NoEncoder                  uint64
 
 	// DirectionResolvedMedia counts RTP streams (SSRCs) whose Payload Direction
 	// was derived from the call's observed signalling.
@@ -1187,22 +1193,11 @@ type LIEncodingStats struct {
 
 // getLIEncodingStats returns current LI encoding statistics.
 func (p *Processor) getLIEncodingStats() LIEncodingStats {
+	stats := snapshotLIEncodingCounters()
 	dirStats := liMediaDirection.Stats()
-	return LIEncodingStats{
-		IRIPolicySuppressed:    liIRIPolicySuppressed.Load(),
-		IRIPolicyErrors:        liIRIPolicyErrors.Load(),
-		X2Encoded:              liX2Encoded.Load(),
-		X2Errors:               liX2Errors.Load(),
-		X2Skipped:              liX2Skipped.Load(),
-		X3Encoded:              liX3Encoded.Load(),
-		X3Errors:               liX3Errors.Load(),
-		X3Skipped:              liX3Skipped.Load(),
-		NoEncoder:              liNoEncoder.Load(),
-		DirectionResolvedMedia: dirStats.ResolvedFromMedia,
-		DirectionUnknownRTP:    dirStats.UnknownRTP,
-		X3FinalizedSuppressed:  liX3FinalizedSuppressed.Load(),
-		X3BufferedDiscarded:    liX3BufferedDiscarded.Load(),
-	}
+	stats.DirectionCounterEpoch, stats.DirectionCountersSaturated = dirStats.CounterEpoch, dirStats.CountersSaturated
+	stats.DirectionResolvedMedia, stats.DirectionUnknownRTP = dirStats.ResolvedFromMedia, dirStats.UnknownRTP
+	return stats
 }
 
 func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
@@ -1212,12 +1207,13 @@ func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
 	stats := p.getLIEncodingStats()
 	managerStats := p.liManager.Stats()
 	dst.LiIriPolicy = &management.LIIRIPolicyStats{
-		Objects:          uint64(managerStats.IRIPolicy.Objects),          // #nosec G115 -- bounded nonnegative map counts
-		Policies:         uint64(managerStats.IRIPolicy.Policies),         // #nosec G115 -- bounded nonnegative map counts
-		Rules:            uint64(managerStats.IRIPolicy.Rules),            // #nosec G115 -- bounded nonnegative map counts
-		ConfirmedObjects: uint64(managerStats.IRIPolicy.ConfirmedObjects), // #nosec G115 -- bounded nonnegative map counts
-		Suppressed:       stats.IRIPolicySuppressed,
-		EvaluationErrors: stats.IRIPolicyErrors,
+		DiagnosticCounters: deliveryCounterMetadata(stats.PolicyCounterEpoch, stats.PolicyCountersSaturated),
+		Objects:            uint64(managerStats.IRIPolicy.Objects),          // #nosec G115 -- bounded nonnegative map counts
+		Policies:           uint64(managerStats.IRIPolicy.Policies),         // #nosec G115 -- bounded nonnegative map counts
+		Rules:              uint64(managerStats.IRIPolicy.Rules),            // #nosec G115 -- bounded nonnegative map counts
+		ConfirmedObjects:   uint64(managerStats.IRIPolicy.ConfirmedObjects), // #nosec G115 -- bounded nonnegative map counts
+		Suppressed:         stats.IRIPolicySuppressed,
+		EvaluationErrors:   stats.IRIPolicyErrors,
 	}
 	dst.LiStartupSync = &management.LIStartupSyncStats{
 		State:       string(managerStats.StartupSync.State),
@@ -1240,6 +1236,8 @@ func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
 		Repairs:        managerStats.Definitions.Repairs,
 	}
 	dst.LiEncoding = &management.LIEncodingStats{
+		DiagnosticCounters:           deliveryCounterMetadata(stats.CounterEpoch, stats.CountersSaturated),
+		DirectionCounters:            deliveryCounterMetadata(stats.DirectionCounterEpoch, stats.DirectionCountersSaturated),
 		X2Encoded:                    stats.X2Encoded,
 		X2Errors:                     stats.X2Errors,
 		X2Skipped:                    stats.X2Skipped,

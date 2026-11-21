@@ -34,6 +34,7 @@ type StatusJSON struct {
 	PacketsForwarded   uint64                             `json:"total_packets_forwarded"`
 	TotalFilters       uint32                             `json:"total_filters"`
 	UpstreamProcessor  string                             `json:"upstream_processor,omitempty"`
+	LIIRIPolicy        *management.LIIRIPolicyStats       `json:"li_iri_policy,omitempty"`
 	LIEncoding         *management.LIEncodingStats        `json:"li_encoding,omitempty"`
 	LIDefinitions      *management.LIDefinitionStats      `json:"li_definitions,omitempty"`
 	LIStartupSync      *management.LIStartupSyncStats     `json:"li_startup_sync,omitempty"`
@@ -165,7 +166,8 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.TotalFilters = resp.ProcessorStats.TotalFilters
 		status.UpstreamProcessor = resp.ProcessorStats.UpstreamProcessor
 		status.LICallCorrelation = resp.ProcessorStats.LiCallCorrelation
-		status.LIEncoding = resp.ProcessorStats.LiEncoding
+		status.LIEncoding = cloneLIEncodingStats(resp.ProcessorStats.LiEncoding)
+		status.LIIRIPolicy = cloneLIIRIPolicyStats(resp.ProcessorStats.LiIriPolicy)
 		status.LIDelivery = cloneLIDeliveryStats(resp.ProcessorStats.LiDelivery)
 		status.LIDefinitions = resp.ProcessorStats.LiDefinitions
 		status.LIStartupSync = resp.ProcessorStats.LiStartupSync
@@ -175,6 +177,20 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 	}
 
 	return output.MarshalJSONPretty(status, pretty)
+}
+
+// Whole-message copies preserve future owner metadata and unknown wire backing.
+func cloneLIEncodingStats(value *management.LIEncodingStats) *management.LIEncodingStats {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.LIEncodingStats)
+}
+func cloneLIIRIPolicyStats(value *management.LIIRIPolicyStats) *management.LIIRIPolicyStats {
+	if value == nil {
+		return nil
+	}
+	return proto.Clone(value).(*management.LIIRIPolicyStats)
 }
 
 // cloneLIDeliveryStats preserves independent client and destination diagnostics,

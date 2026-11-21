@@ -45,7 +45,7 @@ func (s *journalSegments) reserveMetadata(n, metadata int64) (*JournalAdmission,
 	// extent's unused bytes are part of data capacity, not extra physical capacity.
 	free := s.dataFree
 	if s.controlMemory+int64(len(j.entries)+s.reservations+1)*32 > journalControlMemory || s.reservations >= j.cfg.MaxPending || len(j.entries)+s.reservations >= j.cfg.MaxRecords || credit > s.pendingAvailable() || credit > free-s.reservedBytes || !s.terminalCreditAvailable() || s.admission >= s.admissionLease || j.next >= s.recordLease {
-		j.stats.Rejected++
+		j.addCounterLocked(&j.stats.Rejected, 1)
 		return nil, ErrJournalFull
 	}
 	s.admission++
@@ -86,7 +86,11 @@ func (s *journalSegments) consume(r JournalRecord, cb func(uint64, error), admis
 	j := s.j
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	fail := func(err error) (uint64, error) { s.releaseReservationLocked(credit); j.stats.Rejected++; return 0, err }
+	fail := func(err error) (uint64, error) {
+		s.releaseReservationLocked(credit)
+		j.addCounterLocked(&j.stats.Rejected, 1)
+		return 0, err
+	}
 	if j.closed || j.lastErr != nil {
 		return fail(ErrJournalClosed)
 	}

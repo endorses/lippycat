@@ -73,6 +73,9 @@ type JournalRecord struct {
 	Data                                                  []byte
 }
 type JournalStats struct {
+	// Runtime-owner diagnostics only; durable identity and occupancy are separate.
+	CounterEpoch       string
+	CountersSaturated  bool
 	Approved, Retained int
 	Expired, Revoked   uint64
 
@@ -234,12 +237,12 @@ func (j *Journal) admit(rec JournalRecord, cb func(uint64, error), clone bool) (
 		}
 	}
 	if len(rec.Data) > int(journalMaxRecord) || len(rec.CallID) > 64<<10 || !utf8.ValidString(rec.CallID) {
-		j.stats.Rejected++
+		j.addCounterLocked(&j.stats.Rejected, 1)
 		return 0, ErrJournalFull
 	}
 	size := max(journalSequenceReserve, j.allocationUnit) + j.diskSize(journalOverhead+int64(len(rec.Data))*2+int64(len(rec.CallID))*6)
 	if size > journalMaxRecord || size > j.cfg.MaxBytes-j.faultReserve-j.stats.Bytes || len(j.entries) >= j.cfg.MaxRecords || len(j.ops) == cap(j.ops) {
-		j.stats.Rejected++
+		j.addCounterLocked(&j.stats.Rejected, 1)
 		return 0, ErrJournalFull
 	}
 	if j.next == ^uint64(0) {
@@ -262,7 +265,7 @@ func (j *Journal) admit(rec JournalRecord, cb func(uint64, error), clone bool) (
 		delete(j.entries, rec.ID)
 		j.stats.Bytes -= size
 		j.stats.Pending--
-		j.stats.Rejected++
+		j.addCounterLocked(&j.stats.Rejected, 1)
 		return 0, ErrJournalFull
 	}
 }

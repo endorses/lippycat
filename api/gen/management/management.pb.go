@@ -7799,8 +7799,11 @@ type LIJournalStats struct {
 	Retained      uint64                 `protobuf:"varint,12,opt,name=retained,proto3" json:"retained,omitempty"`
 	Expired       uint64                 `protobuf:"varint,13,opt,name=expired,proto3" json:"expired,omitempty"`
 	Revoked       uint64                 `protobuf:"varint,14,opt,name=revoked,proto3" json:"revoked,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Runtime journal diagnostics only: fields 6, 9, 13-14. A recovered journal
+	// gets a fresh epoch; durable custody gauges and authority remain separate.
+	DiagnosticCounters *DiagnosticCounterMetadata `protobuf:"bytes,15,opt,name=diagnostic_counters,json=diagnosticCounters,proto3" json:"diagnostic_counters,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *LIJournalStats) Reset() {
@@ -7929,6 +7932,13 @@ func (x *LIJournalStats) GetRevoked() uint64 {
 		return x.Revoked
 	}
 	return 0
+}
+
+func (x *LIJournalStats) GetDiagnosticCounters() *DiagnosticCounterMetadata {
+	if x != nil {
+		return x.DiagnosticCounters
+	}
+	return nil
 }
 
 // Keepalive ACKs establish control responsiveness, not product acknowledgement.
@@ -8097,8 +8107,13 @@ type LIEncodingStats struct {
 	RtpOwnershipAmbiguous         uint64 `protobuf:"varint,13,opt,name=rtp_ownership_ambiguous,json=rtpOwnershipAmbiguous,proto3" json:"rtp_ownership_ambiguous,omitempty"`
 	IdentityInheritanceSuppressed uint64 `protobuf:"varint,14,opt,name=identity_inheritance_suppressed,json=identityInheritanceSuppressed,proto3" json:"identity_inheritance_suppressed,omitempty"`
 	InheritedProvenanceRejected   uint64 `protobuf:"varint,15,opt,name=inherited_provenance_rejected,json=inheritedProvenanceRejected,proto3" json:"inherited_provenance_rejected,omitempty"`
-	unknownFields                 protoimpl.UnknownFields
-	sizeCache                     protoimpl.SizeCache
+	// Process-lifetime encoding/lifecycle diagnostics, fields 1-7 and 10-11.
+	// Not a Processor, source, policy, resolver or LI-runtime lifetime.
+	DiagnosticCounters *DiagnosticCounterMetadata `protobuf:"bytes,16,opt,name=diagnostic_counters,json=diagnosticCounters,proto3" json:"diagnostic_counters,omitempty"`
+	// Media-direction resolver lifetime only, qualifying fields 8-9.
+	DirectionCounters *DiagnosticCounterMetadata `protobuf:"bytes,17,opt,name=direction_counters,json=directionCounters,proto3" json:"direction_counters,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *LIEncodingStats) Reset() {
@@ -8234,6 +8249,20 @@ func (x *LIEncodingStats) GetInheritedProvenanceRejected() uint64 {
 		return x.InheritedProvenanceRejected
 	}
 	return 0
+}
+
+func (x *LIEncodingStats) GetDiagnosticCounters() *DiagnosticCounterMetadata {
+	if x != nil {
+		return x.DiagnosticCounters
+	}
+	return nil
+}
+
+func (x *LIEncodingStats) GetDirectionCounters() *DiagnosticCounterMetadata {
+	if x != nil {
+		return x.DirectionCounters
+	}
+	return nil
 }
 
 // ListHuntersRequest to retrieve available hunters
@@ -12176,8 +12205,11 @@ type LIIRIPolicyStats struct {
 	ConfirmedObjects uint64                 `protobuf:"varint,4,opt,name=confirmed_objects,json=confirmedObjects,proto3" json:"confirmed_objects,omitempty"`
 	Suppressed       uint64                 `protobuf:"varint,5,opt,name=suppressed,proto3" json:"suppressed,omitempty"`
 	EvaluationErrors uint64                 `protobuf:"varint,6,opt,name=evaluation_errors,json=evaluationErrors,proto3" json:"evaluation_errors,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Separate process-lifetime policy outcomes only, fields 5-6; object/rule
+	// gauges and all policy authorization/revision state remain independent.
+	DiagnosticCounters *DiagnosticCounterMetadata `protobuf:"bytes,7,opt,name=diagnostic_counters,json=diagnosticCounters,proto3" json:"diagnostic_counters,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *LIIRIPolicyStats) Reset() {
@@ -12250,6 +12282,13 @@ func (x *LIIRIPolicyStats) GetEvaluationErrors() uint64 {
 		return x.EvaluationErrors
 	}
 	return 0
+}
+
+func (x *LIIRIPolicyStats) GetDiagnosticCounters() *DiagnosticCounterMetadata {
+	if x != nil {
+		return x.DiagnosticCounters
+	}
+	return nil
 }
 
 var File_management_proto protoreflect.FileDescriptor
@@ -13016,7 +13055,7 @@ const file_management_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\x1aG\n" +
 	"\x19DroppedBytesByReasonEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"\xb9\x03\n" +
+	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"\x9a\x04\n" +
 	"\x0eLIJournalStats\x12\x14\n" +
 	"\x05bytes\x18\x01 \x01(\x03R\x05bytes\x12\x1b\n" +
 	"\tmax_bytes\x18\x02 \x01(\x03R\bmaxBytes\x12\x18\n" +
@@ -13033,7 +13072,8 @@ const file_management_proto_rawDesc = "" +
 	"\bapproved\x18\v \x01(\x04R\bapproved\x12\x1a\n" +
 	"\bretained\x18\f \x01(\x04R\bretained\x12\x18\n" +
 	"\aexpired\x18\r \x01(\x04R\aexpired\x12\x18\n" +
-	"\arevoked\x18\x0e \x01(\x04R\arevoked\"\x8f\x04\n" +
+	"\arevoked\x18\x0e \x01(\x04R\arevoked\x12_\n" +
+	"\x13diagnostic_counters\x18\x0f \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\x12diagnosticCounters\"\x8f\x04\n" +
 	"\x19LIInterfaceKeepaliveStats\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1f\n" +
 	"\vinterval_ms\x18\x02 \x01(\x03R\n" +
@@ -13051,7 +13091,7 @@ const file_management_proto_rawDesc = "" +
 	" \x01(\x04R\fdisconnected\x12 \n" +
 	"\vreconnected\x18\v \x01(\x04R\vreconnected\x12)\n" +
 	"\x10reconnect_reason\x18\f \x01(\tR\x0freconnectReason\x12_\n" +
-	"\x13diagnostic_counters\x18\r \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\x12diagnosticCounters\"\xce\x05\n" +
+	"\x13diagnostic_counters\x18\r \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\x12diagnosticCounters\"\x8e\a\n" +
 	"\x0fLIEncodingStats\x12\x1d\n" +
 	"\n" +
 	"x2_encoded\x18\x01 \x01(\x04R\tx2Encoded\x12\x1b\n" +
@@ -13073,7 +13113,9 @@ const file_management_proto_rawDesc = "" +
 	"\x18rtp_ownership_unresolved\x18\f \x01(\x04R\x16rtpOwnershipUnresolved\x126\n" +
 	"\x17rtp_ownership_ambiguous\x18\r \x01(\x04R\x15rtpOwnershipAmbiguous\x12F\n" +
 	"\x1fidentity_inheritance_suppressed\x18\x0e \x01(\x04R\x1didentityInheritanceSuppressed\x12B\n" +
-	"\x1dinherited_provenance_rejected\x18\x0f \x01(\x04R\x1binheritedProvenanceRejected\"\x14\n" +
+	"\x1dinherited_provenance_rejected\x18\x0f \x01(\x04R\x1binheritedProvenanceRejected\x12_\n" +
+	"\x13diagnostic_counters\x18\x10 \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\x12diagnosticCounters\x12]\n" +
+	"\x12direction_counters\x18\x11 \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\x11directionCounters\"\x14\n" +
 	"\x12ListHuntersRequest\"U\n" +
 	"\x13ListHuntersResponse\x12>\n" +
 	"\ahunters\x18\x01 \x03(\v2$.lippycat.management.AvailableHunterR\ahunters\"\xc9\x02\n" +
@@ -13455,7 +13497,7 @@ const file_management_proto_rawDesc = "" +
 	"\x1aacknowledged_loss_receipts\x18\v \x01(\x04R\x18acknowledgedLossReceipts\x12\x1c\n" +
 	"\tsaturated\x18\f \x01(\bR\tsaturated\x12G\n" +
 	" unclassified_batch_send_attempts\x18\r \x01(\x04R\x1dunclassifiedBatchSendAttempts\x12X\n" +
-	")unclassified_packet_product_send_attempts\x18\x0e \x01(\x04R%unclassifiedPacketProductSendAttempts\"\xd8\x01\n" +
+	")unclassified_packet_product_send_attempts\x18\x0e \x01(\x04R%unclassifiedPacketProductSendAttempts\"\xb9\x02\n" +
 	"\x10LIIRIPolicyStats\x12\x18\n" +
 	"\aobjects\x18\x01 \x01(\x04R\aobjects\x12\x1a\n" +
 	"\bpolicies\x18\x02 \x01(\x04R\bpolicies\x12\x14\n" +
@@ -13464,7 +13506,8 @@ const file_management_proto_rawDesc = "" +
 	"\n" +
 	"suppressed\x18\x05 \x01(\x04R\n" +
 	"suppressed\x12+\n" +
-	"\x11evaluation_errors\x18\x06 \x01(\x04R\x10evaluationErrors*j\n" +
+	"\x11evaluation_errors\x18\x06 \x01(\x04R\x10evaluationErrors\x12_\n" +
+	"\x13diagnostic_counters\x18\a \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\x12diagnosticCounters*j\n" +
 	"\x0eForwardingMode\x12\x1f\n" +
 	"\x1bFORWARDING_MODE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17FORWARDING_MODE_PACKETS\x10\x01\x12\x1a\n" +
@@ -13816,99 +13859,103 @@ var file_management_proto_depIdxs = []int32{
 	92,  // 104: lippycat.management.LIDestinationDeliveryStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
 	92,  // 105: lippycat.management.LIDestinationDeliveryStats.connection_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
 	65,  // 106: lippycat.management.LIJournalStats.storage:type_name -> lippycat.management.StorageStatus
-	92,  // 107: lippycat.management.LIInterfaceKeepaliveStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	75,  // 108: lippycat.management.ListHuntersResponse.hunters:type_name -> lippycat.management.AvailableHunter
-	1,   // 109: lippycat.management.AvailableHunter.status:type_name -> lippycat.management.HunterStatus
-	17,  // 110: lippycat.management.AvailableHunter.capabilities:type_name -> lippycat.management.HunterCapabilities
-	78,  // 111: lippycat.management.TopologyResponse.processor:type_name -> lippycat.management.ProcessorNode
-	3,   // 112: lippycat.management.ProcessorNode.status:type_name -> lippycat.management.ProcessorStatus
-	46,  // 113: lippycat.management.ProcessorNode.hunters:type_name -> lippycat.management.ConnectedHunter
-	78,  // 114: lippycat.management.ProcessorNode.downstream_processors:type_name -> lippycat.management.ProcessorNode
-	9,   // 115: lippycat.management.ProcessorNode.node_type:type_name -> lippycat.management.NodeType
-	50,  // 116: lippycat.management.ProcessorNode.packet_batch_reports:type_name -> lippycat.management.PacketBatchReportSet
-	48,  // 117: lippycat.management.ProcessorNode.packet_work_counters:type_name -> lippycat.management.PacketWorkCounters
-	106, // 118: lippycat.management.ProcessorNode.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
-	67,  // 119: lippycat.management.ProcessorNode.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
-	91,  // 120: lippycat.management.ProcessorNode.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
-	10,  // 121: lippycat.management.TopologyUpdate.update_type:type_name -> lippycat.management.TopologyUpdateType
-	81,  // 122: lippycat.management.TopologyUpdate.hunter_connected:type_name -> lippycat.management.HunterConnectedEvent
-	82,  // 123: lippycat.management.TopologyUpdate.hunter_disconnected:type_name -> lippycat.management.HunterDisconnectedEvent
-	83,  // 124: lippycat.management.TopologyUpdate.processor_connected:type_name -> lippycat.management.ProcessorConnectedEvent
-	84,  // 125: lippycat.management.TopologyUpdate.processor_disconnected:type_name -> lippycat.management.ProcessorDisconnectedEvent
-	85,  // 126: lippycat.management.TopologyUpdate.hunter_status_changed:type_name -> lippycat.management.HunterStatusChangedEvent
-	46,  // 127: lippycat.management.HunterConnectedEvent.hunter:type_name -> lippycat.management.ConnectedHunter
-	78,  // 128: lippycat.management.ProcessorConnectedEvent.processor:type_name -> lippycat.management.ProcessorNode
-	1,   // 129: lippycat.management.HunterStatusChangedEvent.old_status:type_name -> lippycat.management.HunterStatus
-	1,   // 130: lippycat.management.HunterStatusChangedEvent.new_status:type_name -> lippycat.management.HunterStatus
-	88,  // 131: lippycat.management.FragmentTelemetry.ipv4:type_name -> lippycat.management.IPv4FragmentTelemetry
-	89,  // 132: lippycat.management.FragmentTelemetry.ipv6:type_name -> lippycat.management.IPv6FragmentTelemetry
-	87,  // 133: lippycat.management.IPv4FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
-	87,  // 134: lippycat.management.IPv6FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
-	92,  // 135: lippycat.management.PcapWriterTelemetry.writer_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 136: lippycat.management.PcapWriterTelemetry.lifecycle_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	94,  // 137: lippycat.management.MediaAdmissionStatus.scopes:type_name -> lippycat.management.MediaAdmissionScope
-	92,  // 138: lippycat.management.MediaAdmissionStatus.metadata_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 139: lippycat.management.MediaAdmissionStatus.evidence_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 140: lippycat.management.MediaAdmissionStatus.media_diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 141: lippycat.management.MediaAdmissionStatus.shadow_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 142: lippycat.management.MediaAdmissionStatus.clock_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	95,  // 143: lippycat.management.MediaAdmissionScope.uncertainty:type_name -> lippycat.management.MediaAdmissionUncertainty
-	92,  // 144: lippycat.management.MediaAdmissionScope.controller_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 145: lippycat.management.MediaAdmissionUncertainty.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	96,  // 146: lippycat.management.CaptureSelectionGrant.scopes:type_name -> lippycat.management.CaptureSelectionScope
-	11,  // 147: lippycat.management.CaptureSelectionGrant.purpose:type_name -> lippycat.management.CaptureSelectionPurpose
-	32,  // 148: lippycat.management.PolicySnapshot.filters:type_name -> lippycat.management.Filter
-	98,  // 149: lippycat.management.PolicySnapshot.selection_grants:type_name -> lippycat.management.CaptureSelectionGrant
-	99,  // 150: lippycat.management.SignedPolicySnapshot.snapshot:type_name -> lippycat.management.PolicySnapshot
-	32,  // 151: lippycat.management.PolicyPublication.filters:type_name -> lippycat.management.Filter
-	106, // 152: lippycat.management.RouteStatus.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
-	108, // 153: lippycat.management.RawPacketStatus.delivery:type_name -> lippycat.management.RawPacketDeliveryCounters
-	69,  // 154: lippycat.management.LIDeliveryStats.DestinationsEntry.value:type_name -> lippycat.management.LIDestinationDeliveryStats
-	13,  // 155: lippycat.management.ManagementService.RegisterHunter:input_type -> lippycat.management.HunterRegistration
-	15,  // 156: lippycat.management.ManagementService.RegisterProcessor:input_type -> lippycat.management.ProcessorRegistration
-	19,  // 157: lippycat.management.ManagementService.ReportEventLosses:input_type -> lippycat.management.EventLossReportRequest
-	22,  // 158: lippycat.management.ManagementService.Heartbeat:input_type -> lippycat.management.HunterHeartbeat
-	30,  // 159: lippycat.management.ManagementService.GetFilters:input_type -> lippycat.management.FilterRequest
-	30,  // 160: lippycat.management.ManagementService.SubscribeFilters:input_type -> lippycat.management.FilterRequest
-	44,  // 161: lippycat.management.ManagementService.GetHunterStatus:input_type -> lippycat.management.StatusRequest
-	32,  // 162: lippycat.management.ManagementService.UpdateFilter:input_type -> lippycat.management.Filter
-	38,  // 163: lippycat.management.ManagementService.DeleteFilter:input_type -> lippycat.management.FilterDeleteRequest
-	73,  // 164: lippycat.management.ManagementService.ListAvailableHunters:input_type -> lippycat.management.ListHuntersRequest
-	76,  // 165: lippycat.management.ManagementService.GetTopology:input_type -> lippycat.management.TopologyRequest
-	79,  // 166: lippycat.management.ManagementService.SubscribeTopology:input_type -> lippycat.management.TopologySubscribeRequest
-	41,  // 167: lippycat.management.ManagementService.UpdateFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterRequest
-	42,  // 168: lippycat.management.ManagementService.DeleteFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterDeleteRequest
-	43,  // 169: lippycat.management.ManagementService.GetFiltersFromProcessor:input_type -> lippycat.management.ProcessorFilterQuery
-	39,  // 170: lippycat.management.ManagementService.RequestAuthToken:input_type -> lippycat.management.AuthTokenRequest
-	101, // 171: lippycat.management.FilterPolicyService.GetSnapshot:input_type -> lippycat.management.PolicySnapshotRequest
-	101, // 172: lippycat.management.FilterPolicyService.SubscribeSnapshots:input_type -> lippycat.management.PolicySnapshotRequest
-	100, // 173: lippycat.management.FilterPolicyService.ApplySnapshot:input_type -> lippycat.management.SignedPolicySnapshot
-	102, // 174: lippycat.management.FilterPolicyService.PublishSnapshot:input_type -> lippycat.management.PolicyPublication
-	18,  // 175: lippycat.management.ManagementService.RegisterHunter:output_type -> lippycat.management.RegistrationResponse
-	16,  // 176: lippycat.management.ManagementService.RegisterProcessor:output_type -> lippycat.management.ProcessorRegistrationResponse
-	20,  // 177: lippycat.management.ManagementService.ReportEventLosses:output_type -> lippycat.management.EventLossReportReceipt
-	29,  // 178: lippycat.management.ManagementService.Heartbeat:output_type -> lippycat.management.ProcessorHeartbeat
-	31,  // 179: lippycat.management.ManagementService.GetFilters:output_type -> lippycat.management.FilterResponse
-	36,  // 180: lippycat.management.ManagementService.SubscribeFilters:output_type -> lippycat.management.FilterUpdate
-	45,  // 181: lippycat.management.ManagementService.GetHunterStatus:output_type -> lippycat.management.StatusResponse
-	37,  // 182: lippycat.management.ManagementService.UpdateFilter:output_type -> lippycat.management.FilterUpdateResult
-	37,  // 183: lippycat.management.ManagementService.DeleteFilter:output_type -> lippycat.management.FilterUpdateResult
-	74,  // 184: lippycat.management.ManagementService.ListAvailableHunters:output_type -> lippycat.management.ListHuntersResponse
-	77,  // 185: lippycat.management.ManagementService.GetTopology:output_type -> lippycat.management.TopologyResponse
-	80,  // 186: lippycat.management.ManagementService.SubscribeTopology:output_type -> lippycat.management.TopologyUpdate
-	37,  // 187: lippycat.management.ManagementService.UpdateFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
-	37,  // 188: lippycat.management.ManagementService.DeleteFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
-	31,  // 189: lippycat.management.ManagementService.GetFiltersFromProcessor:output_type -> lippycat.management.FilterResponse
-	40,  // 190: lippycat.management.ManagementService.RequestAuthToken:output_type -> lippycat.management.AuthorizationToken
-	100, // 191: lippycat.management.FilterPolicyService.GetSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
-	100, // 192: lippycat.management.FilterPolicyService.SubscribeSnapshots:output_type -> lippycat.management.SignedPolicySnapshot
-	103, // 193: lippycat.management.FilterPolicyService.ApplySnapshot:output_type -> lippycat.management.PolicyReceipt
-	100, // 194: lippycat.management.FilterPolicyService.PublishSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
-	175, // [175:195] is the sub-list for method output_type
-	155, // [155:175] is the sub-list for method input_type
-	155, // [155:155] is the sub-list for extension type_name
-	155, // [155:155] is the sub-list for extension extendee
-	0,   // [0:155] is the sub-list for field type_name
+	92,  // 107: lippycat.management.LIJournalStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 108: lippycat.management.LIInterfaceKeepaliveStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 109: lippycat.management.LIEncodingStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 110: lippycat.management.LIEncodingStats.direction_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	75,  // 111: lippycat.management.ListHuntersResponse.hunters:type_name -> lippycat.management.AvailableHunter
+	1,   // 112: lippycat.management.AvailableHunter.status:type_name -> lippycat.management.HunterStatus
+	17,  // 113: lippycat.management.AvailableHunter.capabilities:type_name -> lippycat.management.HunterCapabilities
+	78,  // 114: lippycat.management.TopologyResponse.processor:type_name -> lippycat.management.ProcessorNode
+	3,   // 115: lippycat.management.ProcessorNode.status:type_name -> lippycat.management.ProcessorStatus
+	46,  // 116: lippycat.management.ProcessorNode.hunters:type_name -> lippycat.management.ConnectedHunter
+	78,  // 117: lippycat.management.ProcessorNode.downstream_processors:type_name -> lippycat.management.ProcessorNode
+	9,   // 118: lippycat.management.ProcessorNode.node_type:type_name -> lippycat.management.NodeType
+	50,  // 119: lippycat.management.ProcessorNode.packet_batch_reports:type_name -> lippycat.management.PacketBatchReportSet
+	48,  // 120: lippycat.management.ProcessorNode.packet_work_counters:type_name -> lippycat.management.PacketWorkCounters
+	106, // 121: lippycat.management.ProcessorNode.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
+	67,  // 122: lippycat.management.ProcessorNode.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
+	91,  // 123: lippycat.management.ProcessorNode.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
+	10,  // 124: lippycat.management.TopologyUpdate.update_type:type_name -> lippycat.management.TopologyUpdateType
+	81,  // 125: lippycat.management.TopologyUpdate.hunter_connected:type_name -> lippycat.management.HunterConnectedEvent
+	82,  // 126: lippycat.management.TopologyUpdate.hunter_disconnected:type_name -> lippycat.management.HunterDisconnectedEvent
+	83,  // 127: lippycat.management.TopologyUpdate.processor_connected:type_name -> lippycat.management.ProcessorConnectedEvent
+	84,  // 128: lippycat.management.TopologyUpdate.processor_disconnected:type_name -> lippycat.management.ProcessorDisconnectedEvent
+	85,  // 129: lippycat.management.TopologyUpdate.hunter_status_changed:type_name -> lippycat.management.HunterStatusChangedEvent
+	46,  // 130: lippycat.management.HunterConnectedEvent.hunter:type_name -> lippycat.management.ConnectedHunter
+	78,  // 131: lippycat.management.ProcessorConnectedEvent.processor:type_name -> lippycat.management.ProcessorNode
+	1,   // 132: lippycat.management.HunterStatusChangedEvent.old_status:type_name -> lippycat.management.HunterStatus
+	1,   // 133: lippycat.management.HunterStatusChangedEvent.new_status:type_name -> lippycat.management.HunterStatus
+	88,  // 134: lippycat.management.FragmentTelemetry.ipv4:type_name -> lippycat.management.IPv4FragmentTelemetry
+	89,  // 135: lippycat.management.FragmentTelemetry.ipv6:type_name -> lippycat.management.IPv6FragmentTelemetry
+	87,  // 136: lippycat.management.IPv4FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
+	87,  // 137: lippycat.management.IPv6FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
+	92,  // 138: lippycat.management.PcapWriterTelemetry.writer_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 139: lippycat.management.PcapWriterTelemetry.lifecycle_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	94,  // 140: lippycat.management.MediaAdmissionStatus.scopes:type_name -> lippycat.management.MediaAdmissionScope
+	92,  // 141: lippycat.management.MediaAdmissionStatus.metadata_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 142: lippycat.management.MediaAdmissionStatus.evidence_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 143: lippycat.management.MediaAdmissionStatus.media_diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 144: lippycat.management.MediaAdmissionStatus.shadow_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 145: lippycat.management.MediaAdmissionStatus.clock_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	95,  // 146: lippycat.management.MediaAdmissionScope.uncertainty:type_name -> lippycat.management.MediaAdmissionUncertainty
+	92,  // 147: lippycat.management.MediaAdmissionScope.controller_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	92,  // 148: lippycat.management.MediaAdmissionUncertainty.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	96,  // 149: lippycat.management.CaptureSelectionGrant.scopes:type_name -> lippycat.management.CaptureSelectionScope
+	11,  // 150: lippycat.management.CaptureSelectionGrant.purpose:type_name -> lippycat.management.CaptureSelectionPurpose
+	32,  // 151: lippycat.management.PolicySnapshot.filters:type_name -> lippycat.management.Filter
+	98,  // 152: lippycat.management.PolicySnapshot.selection_grants:type_name -> lippycat.management.CaptureSelectionGrant
+	99,  // 153: lippycat.management.SignedPolicySnapshot.snapshot:type_name -> lippycat.management.PolicySnapshot
+	32,  // 154: lippycat.management.PolicyPublication.filters:type_name -> lippycat.management.Filter
+	106, // 155: lippycat.management.RouteStatus.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
+	108, // 156: lippycat.management.RawPacketStatus.delivery:type_name -> lippycat.management.RawPacketDeliveryCounters
+	92,  // 157: lippycat.management.LIIRIPolicyStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	69,  // 158: lippycat.management.LIDeliveryStats.DestinationsEntry.value:type_name -> lippycat.management.LIDestinationDeliveryStats
+	13,  // 159: lippycat.management.ManagementService.RegisterHunter:input_type -> lippycat.management.HunterRegistration
+	15,  // 160: lippycat.management.ManagementService.RegisterProcessor:input_type -> lippycat.management.ProcessorRegistration
+	19,  // 161: lippycat.management.ManagementService.ReportEventLosses:input_type -> lippycat.management.EventLossReportRequest
+	22,  // 162: lippycat.management.ManagementService.Heartbeat:input_type -> lippycat.management.HunterHeartbeat
+	30,  // 163: lippycat.management.ManagementService.GetFilters:input_type -> lippycat.management.FilterRequest
+	30,  // 164: lippycat.management.ManagementService.SubscribeFilters:input_type -> lippycat.management.FilterRequest
+	44,  // 165: lippycat.management.ManagementService.GetHunterStatus:input_type -> lippycat.management.StatusRequest
+	32,  // 166: lippycat.management.ManagementService.UpdateFilter:input_type -> lippycat.management.Filter
+	38,  // 167: lippycat.management.ManagementService.DeleteFilter:input_type -> lippycat.management.FilterDeleteRequest
+	73,  // 168: lippycat.management.ManagementService.ListAvailableHunters:input_type -> lippycat.management.ListHuntersRequest
+	76,  // 169: lippycat.management.ManagementService.GetTopology:input_type -> lippycat.management.TopologyRequest
+	79,  // 170: lippycat.management.ManagementService.SubscribeTopology:input_type -> lippycat.management.TopologySubscribeRequest
+	41,  // 171: lippycat.management.ManagementService.UpdateFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterRequest
+	42,  // 172: lippycat.management.ManagementService.DeleteFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterDeleteRequest
+	43,  // 173: lippycat.management.ManagementService.GetFiltersFromProcessor:input_type -> lippycat.management.ProcessorFilterQuery
+	39,  // 174: lippycat.management.ManagementService.RequestAuthToken:input_type -> lippycat.management.AuthTokenRequest
+	101, // 175: lippycat.management.FilterPolicyService.GetSnapshot:input_type -> lippycat.management.PolicySnapshotRequest
+	101, // 176: lippycat.management.FilterPolicyService.SubscribeSnapshots:input_type -> lippycat.management.PolicySnapshotRequest
+	100, // 177: lippycat.management.FilterPolicyService.ApplySnapshot:input_type -> lippycat.management.SignedPolicySnapshot
+	102, // 178: lippycat.management.FilterPolicyService.PublishSnapshot:input_type -> lippycat.management.PolicyPublication
+	18,  // 179: lippycat.management.ManagementService.RegisterHunter:output_type -> lippycat.management.RegistrationResponse
+	16,  // 180: lippycat.management.ManagementService.RegisterProcessor:output_type -> lippycat.management.ProcessorRegistrationResponse
+	20,  // 181: lippycat.management.ManagementService.ReportEventLosses:output_type -> lippycat.management.EventLossReportReceipt
+	29,  // 182: lippycat.management.ManagementService.Heartbeat:output_type -> lippycat.management.ProcessorHeartbeat
+	31,  // 183: lippycat.management.ManagementService.GetFilters:output_type -> lippycat.management.FilterResponse
+	36,  // 184: lippycat.management.ManagementService.SubscribeFilters:output_type -> lippycat.management.FilterUpdate
+	45,  // 185: lippycat.management.ManagementService.GetHunterStatus:output_type -> lippycat.management.StatusResponse
+	37,  // 186: lippycat.management.ManagementService.UpdateFilter:output_type -> lippycat.management.FilterUpdateResult
+	37,  // 187: lippycat.management.ManagementService.DeleteFilter:output_type -> lippycat.management.FilterUpdateResult
+	74,  // 188: lippycat.management.ManagementService.ListAvailableHunters:output_type -> lippycat.management.ListHuntersResponse
+	77,  // 189: lippycat.management.ManagementService.GetTopology:output_type -> lippycat.management.TopologyResponse
+	80,  // 190: lippycat.management.ManagementService.SubscribeTopology:output_type -> lippycat.management.TopologyUpdate
+	37,  // 191: lippycat.management.ManagementService.UpdateFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
+	37,  // 192: lippycat.management.ManagementService.DeleteFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
+	31,  // 193: lippycat.management.ManagementService.GetFiltersFromProcessor:output_type -> lippycat.management.FilterResponse
+	40,  // 194: lippycat.management.ManagementService.RequestAuthToken:output_type -> lippycat.management.AuthorizationToken
+	100, // 195: lippycat.management.FilterPolicyService.GetSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
+	100, // 196: lippycat.management.FilterPolicyService.SubscribeSnapshots:output_type -> lippycat.management.SignedPolicySnapshot
+	103, // 197: lippycat.management.FilterPolicyService.ApplySnapshot:output_type -> lippycat.management.PolicyReceipt
+	100, // 198: lippycat.management.FilterPolicyService.PublishSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
+	179, // [179:199] is the sub-list for method output_type
+	159, // [159:179] is the sub-list for method input_type
+	159, // [159:159] is the sub-list for extension type_name
+	159, // [159:159] is the sub-list for extension extendee
+	0,   // [0:159] is the sub-list for field type_name
 }
 
 func init() { file_management_proto_init() }

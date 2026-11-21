@@ -98,7 +98,7 @@ func (j *Journal) revokeLegacy(control *li.StateRevocation) (securestore.Outcome
 		if entry := j.entries[id]; entry != nil {
 			j.stats.Bytes -= entry.size
 			j.stats.Persisted--
-			j.stats.Revoked++
+			j.addCounterLocked(&j.stats.Revoked, 1)
 			if entry.held {
 				j.stats.Held--
 				j.decrementHeldLocked(entry.did)

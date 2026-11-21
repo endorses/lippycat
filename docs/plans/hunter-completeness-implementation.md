@@ -1453,6 +1453,8 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Replace process-global clock-error baseline accounting with independent supported capture-session owners; preserve zero-on-failure temporal refusal after diagnostic saturation and publish detached availability through status, topology, JSON and bounded remote views.
 - [x] Qualify LI delivery-client and destination-queue cumulative outcomes within separate lifetimes; preserve per-call and per-copy units, retain retired queue outcomes in client totals, and publish independent overflow/availability through existing status and JSON without changing custody, resource limits or delivery authority.
 - [x] Qualify destination connection and per-interface keepalive cumulative diagnostics within separate lifetimes; preserve reconnect pairing after diagnostic saturation, initial-association exclusion, ACK/liveness controls and existing independent client/queue status and JSON publication.
+- [x] Qualify process-wide LI encoding and policy outcomes and resolver-local media-direction diagnostics with independent epochs and overflow; retain actual encode/sequence, policy refusal and direction authority through status and detached JSON, without qualifying source ownership or manager gauges.
+- [x] Qualify journal rejection, expiry, revocation and bounded uncertainty observations within successful runtime activation; preserve recovery/custody gauges, durable identity, prepared/read-only availability, replay and fault fencing through existing status and detached JSON.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -15117,3 +15119,54 @@ The final serialized `make test` passes all-tag packages, integration
 item is complete: the plan now contains 328 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open. Final frozen
 production/test hashes stayed unchanged through project verification.
+
+## Execution update — LI encoding, direction and journal diagnostics
+
+Process-wide encoding/lifecycle totals and policy outcomes now have separate
+process-lifetime owners. All existing Add/Load sites keep their units, including
+SIP, RADIUS, ordered X3 and direct lifecycle callbacks. Checked additions return
+capped diagnostic values without changing warning clocks, sequence allocation
+or authorization. Each owner snapshots counts and its sticky marker together;
+Processor or LI-runtime replacement does not manufacture a fresh process epoch.
+
+The media-direction resolver owns a separate constructor lifetime for three
+existing diagnostics. Clearing calls, TTL expiry and Close retain counts; a new
+resolver has a fresh epoch. Short diagnostic locking preserves exact tracked-call
+occupancy, cache/SSRC state, capacity, TTL and direction decisions. Only the two
+existing published direction outcomes receive resolver metadata on the wire.
+
+Journals initialize diagnostic epochs only immediately before successful worker
+launch, after fallible activation work. Direct/prepared legacy and segmented
+activation share this rule; read-only/offline, failed and not-yet-activated owners
+remain unqualified. Existing rejection/expiry/revocation outcomes saturate;
+first-fault-bounded uncertainty occurrences remain unchanged. Recovery rebuilds
+custody gauges and authority independently of fresh runtime totals, and Close
+retains the final epoch. Durable formats, IDs/checkpoints, leases, revocations,
+admission/replay/resource arithmetic and fault fences remain unchanged.
+
+Existing status and JSON expose five independent groups: encoding, policy,
+direction, X2 journal and X3 journal. JSON now includes the existing policy object
+and outcome statistics and clones complete encoding/policy subtrees. Source RTP
+ownership/provenance fields, policy graph gauges and exact journal custody aliases
+remain separate. The [LI owner follow-up](../research/hunter-completeness-coverage.md#hc-22-li-owner-diagnostics) links source, real encoding/policy/journal outcomes, recovery controls and detached compatibility evidence. Final qualification follows below.
+
+Focused journal and resolver race checks pass three repetitions, as do actual
+processor encoding/policy/journal publication and consumer compatibility/JSON
+checks. The processor fixture preserves X2 sequence advancement at saturation
+and refuses stale/suppressed policy evaluations without allocating sequences.
+Independent source, authority and projection reviews found no material issues.
+Management generation reproduces exactly.
+
+Full affected all+LI race suites pass every LI package, delivery (106.343s),
+processor (158.833s) and affected processor subpackages; full consumer race suites
+also pass. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Manual checks and all English, German and Catalan editions pass
+with all 6,677 current messages translated; the existing gettext/mdBook version
+warning remains nonfatal.
+
+The final serialized `make test` passes all-tag packages, integration (122.059s)
+and every dedicated LI package. Frozen production/test hashes remain unchanged
+through final verification. The two scoped owner items are complete: the plan
+now contains 330 checked and 97 unchecked items. Broader cumulative-counter and
+stage-accounting rows remain open. These checks make no physical capture,
+privileged kernel, CUDA, management-RPC or MDF acceptance claim.

@@ -352,6 +352,7 @@ func startSegmentOwner(s *journalSegments) error {
 	return nil
 }
 func launchSegmentOwner(s *journalSegments) {
+	s.j.activateCounters()
 	go s.callbackLoop()
 	go s.controlLoop()
 	go s.j.run()

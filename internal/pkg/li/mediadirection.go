@@ -3,12 +3,14 @@
 package li
 
 import (
+	"crypto/rand"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/li/x2x3"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -48,6 +50,9 @@ type MediaDirectionConfig struct {
 
 // MediaDirectionStats reports resolver activity.
 type MediaDirectionStats struct {
+	// Metadata qualifies cumulative diagnostics only, never CallsTracked.
+	CounterEpoch      string
+	CountersSaturated bool
 	// ResolvedFromMedia counts SSRCs whose direction was derived from observed
 	// signalling (each SSRC is resolved once, then cached).
 	ResolvedFromMedia uint64
@@ -120,6 +125,11 @@ type MediaDirectionResolver struct {
 	unknownRTP   atomic.Uint64
 	callsDropped atomic.Uint64
 	warnedFull   atomic.Bool
+	// Lock order is mu then diagnosticMu; diagnostic recording never acquires
+	// mu. No parser, cache, logging or lifecycle callback runs under this barrier.
+	diagnosticMu      sync.Mutex
+	counterEpoch      string
+	countersSaturated bool
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -168,10 +178,11 @@ func NewMediaDirectionResolver(cfg MediaDirectionConfig) *MediaDirectionResolver
 	}
 
 	r := &MediaDirectionResolver{
-		ttl:      ttl,
-		maxCalls: maxCalls,
-		calls:    make(map[callMediaKey]*callMediaState),
-		stop:     make(chan struct{}),
+		counterEpoch: rand.Text(),
+		ttl:          ttl,
+		maxCalls:     maxCalls,
+		calls:        make(map[callMediaKey]*callMediaState),
+		stop:         make(chan struct{}),
 	}
 
 	if sweep > 0 {
@@ -194,14 +205,23 @@ func (r *MediaDirectionResolver) Stats() MediaDirectionStats {
 		return MediaDirectionStats{}
 	}
 	r.mu.Lock()
-	tracked := len(r.calls)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	r.diagnosticMu.Lock()
+	defer r.diagnosticMu.Unlock()
 	return MediaDirectionStats{
+		CounterEpoch:      r.counterEpoch,
+		CountersSaturated: r.countersSaturated,
 		ResolvedFromMedia: r.resolved.Load(),
 		UnknownRTP:        r.unknownRTP.Load(),
 		CallsDropped:      r.callsDropped.Load(),
-		CallsTracked:      tracked,
+		CallsTracked:      len(r.calls),
 	}
+}
+
+func (r *MediaDirectionResolver) recordDiagnostic(counter *atomic.Uint64, count uint64) {
+	r.diagnosticMu.Lock()
+	defer r.diagnosticMu.Unlock()
+	counterutil.AddWithMarker(counter, count, func() { r.countersSaturated = true })
 }
 
 // PayloadDirection resolves the Payload Direction of a packet for a task's
@@ -276,7 +296,7 @@ func (r *MediaDirectionResolver) ObserveSIPForCapture(xid uuid.UUID, target Targ
 	state := r.calls[key]
 	if state == nil {
 		if len(r.calls) >= r.maxCalls && !r.evictExpiredLocked(now) {
-			r.callsDropped.Add(1)
+			r.recordDiagnostic(&r.callsDropped, 1)
 			if r.warnedFull.CompareAndSwap(false, true) {
 				logger.Warn("LI media direction state at capacity, new calls will report indeterminate direction",
 					"max_calls", r.maxCalls)
@@ -321,7 +341,7 @@ func (r *MediaDirectionResolver) ObserveSIPForCapture(xid uuid.UUID, target Targ
 func (r *MediaDirectionResolver) directionForRTP(xid uuid.UUID, pkt *types.PacketDisplay, captureKey string) x2x3.PayloadDirection {
 	voip := pkt.VoIPData
 	if voip.CallID == "" || captureKey == "" {
-		r.unknownRTP.Add(1)
+		r.recordDiagnostic(&r.unknownRTP, 1)
 		return x2x3.PayloadDirectionUnknown
 	}
 
@@ -334,7 +354,7 @@ func (r *MediaDirectionResolver) directionForRTP(xid uuid.UUID, pkt *types.Packe
 	if state == nil {
 		// No signalling observed for this call (RTP-only call, or the task was
 		// activated mid-call). Nothing to derive from.
-		r.unknownRTP.Add(1)
+		r.recordDiagnostic(&r.unknownRTP, 1)
 		return x2x3.PayloadDirectionUnknown
 	}
 	state.lastSeen = time.Now()
@@ -345,12 +365,12 @@ func (r *MediaDirectionResolver) directionForRTP(xid uuid.UUID, pkt *types.Packe
 
 	dir := state.resolveEndpoints(pkt)
 	if dir == x2x3.PayloadDirectionUnknown {
-		r.unknownRTP.Add(1)
+		r.recordDiagnostic(&r.unknownRTP, 1)
 		return dir
 	}
 
 	state.ssrcDir[voip.SSRC] = dir
-	r.resolved.Add(1)
+	r.recordDiagnostic(&r.resolved, 1)
 	logger.Debug("LI media direction resolved for SSRC",
 		"xid", xid, "ssrc", voip.SSRC,
 		"from_target", dir == x2x3.PayloadDirectionFromTarget)

@@ -117,7 +117,8 @@ func destinationDeliveryStatsProto(queue delivery.DestinationDeliveryStats) *man
 
 func deliveryJournalStats(stats delivery.JournalStats, storage securestore.StorageStatus) *management.LIJournalStats {
 	return &management.LIJournalStats{
-		Bytes: stats.Bytes, MaxBytes: stats.MaxBytes,
+		DiagnosticCounters: deliveryCounterMetadata(stats.CounterEpoch, stats.CountersSaturated),
+		Bytes:              stats.Bytes, MaxBytes: stats.MaxBytes,
 		Pending: uint64(stats.Pending), Persisted: uint64(stats.Persisted), Held: uint64(stats.Held),
 		ReplayPending: uint64(stats.ReplayPending), Approved: uint64(stats.Approved), Retained: uint64(stats.Retained),
 		Expired: stats.Expired, Revoked: stats.Revoked, Rejected: stats.Rejected, Uncertain: uint64(stats.Uncertain),

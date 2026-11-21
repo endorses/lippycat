@@ -231,10 +231,10 @@ func (s *journalSegments) removeEntryLocked(id uint64, reason string) {
 		s.j.stats.ReplayPending--
 	}
 	if reason == "expired" {
-		s.j.stats.Expired++
+		s.j.addCounterLocked(&s.j.stats.Expired, 1)
 	}
 	if reason == "revoked" {
-		s.j.stats.Revoked++
+		s.j.addCounterLocked(&s.j.stats.Revoked, 1)
 	}
 	s.forgetDeadline(id)
 	delete(s.j.entries, id)

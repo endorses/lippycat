@@ -24,6 +24,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/uuid"
@@ -1206,10 +1207,20 @@ func (p *Processor) populateLIEncodingStats(dst *management.ProcessorStats) {
 	}
 	populateLIEncodingStatsSnapshot(dst, p.getLIEncodingStats(), p.liManager.Stats())
 	if p.packetSource != nil {
-		sourceStats := p.packetSource.Stats()
-		dst.LiEncoding.RtpOwnershipUnresolved = sourceStats.RTPOwnershipUnresolved
-		dst.LiEncoding.RtpOwnershipAmbiguous = sourceStats.RTPOwnershipAmbiguous
-		dst.LiEncoding.IdentityInheritanceSuppressed = sourceStats.IdentityInheritanceSuppressed
+		populateLISourceAttributionStats(dst.LiEncoding, p.packetSource.Stats())
+	}
+}
+
+// This is an alias of three existing native source counters. A receipt source
+// cannot qualify remote hunter attribution, and shared source overflow does not
+// identify which of these (or other source diagnostics) reached its maximum.
+func populateLISourceAttributionStats(dst *management.LIEncodingStats, stats source.Stats) {
+	dst.RtpOwnershipUnresolved = stats.RTPOwnershipUnresolved
+	dst.RtpOwnershipAmbiguous = stats.RTPOwnershipAmbiguous
+	dst.IdentityInheritanceSuppressed = stats.IdentityInheritanceSuppressed
+	dst.SourceCounters = nil
+	if stats.CountersSaturatedKnown {
+		dst.SourceCounters = deliveryCounterMetadata(stats.CounterEpoch, stats.CountersSaturated)
 	}
 }
 

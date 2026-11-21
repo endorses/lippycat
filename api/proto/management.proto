@@ -1505,6 +1505,9 @@ message LIEncodingStats {
     // Manager-lifetime inherited provenance refusals only (15).
     // Independent of process encoding, resolver and source ownership.
     DiagnosticCounterMetadata inherited_counters = 18;
+    // Alias of the native source/run counter group, qualifying only fields 12-14.
+    // Its shared overflow can reflect other source diagnostics. Not a fleet sum.
+    DiagnosticCounterMetadata source_counters = 19;
 }
 
 // ListHuntersRequest to retrieve available hunters

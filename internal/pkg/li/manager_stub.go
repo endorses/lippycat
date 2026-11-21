@@ -39,6 +39,10 @@ type Manager struct{}
 
 // ManagerStats contains LI processing statistics.
 type ManagerStats struct {
+	ProcessingCounterEpoch      string
+	ProcessingCountersSaturated bool
+	RADIUSStaleReferences       uint64
+	RejectedCombinations        uint64
 	InheritedCounterEpoch       string
 	InheritedCountersSaturated  bool
 	InheritedProvenanceRejected uint64
@@ -47,9 +51,10 @@ type ManagerStats struct {
 	SnapshotSync                SnapshotSyncStatus
 	PacketsProcessed            uint64
 	PacketsMatched              uint64
-	X2EventsSent                uint64
-	X3EventsSent                uint64
 	MatchErrors                 uint64
+	// Dormant legacy fields, excluded from processing-counter qualification.
+	X2EventsSent uint64
+	X3EventsSent uint64
 }
 
 // NewManager returns a stub manager when LI is not available.

@@ -18,7 +18,7 @@ func (m *Manager) processRADIUSPacket(pkt *types.PacketDisplay, provenance Packe
 	if !m.config.Enabled || pkt == nil || !provenance.RADIUSTrusted || o == nil || radius.ValidateProvenance(o) != nil || !bytes.Equal(pkt.RawData, o.Packet) || !pkt.Timestamp.Equal(o.Capture.Timestamp) {
 		return
 	}
-	m.stats.packetsProcessed.Add(1)
+	m.processingDiagnostics.addAtomic(&m.stats.packetsProcessed, 1)
 	holder := m.onPacketMatch.Load()
 	radiusHolder := m.onRADIUSMatch.Load()
 	if holder == nil && radiusHolder == nil {
@@ -39,7 +39,7 @@ func (m *Manager) processRADIUSPacket(pkt *types.PacketDisplay, provenance Packe
 				continue
 			}
 			if !ok || !group.CurrentReference(ref) {
-				m.stats.radiusStaleReferences.Add(1)
+				m.processingDiagnostics.addAtomic(&m.stats.radiusStaleReferences, 1)
 				continue
 			}
 			if !inherited {
@@ -54,7 +54,7 @@ func (m *Manager) processRADIUSPacket(pkt *types.PacketDisplay, provenance Packe
 			}
 			admission, active := m.AcquireTaskAdmission(xid, ref.TaskGeneration)
 			if !active {
-				m.stats.radiusStaleReferences.Add(1)
+				m.processingDiagnostics.addAtomic(&m.stats.radiusStaleReferences, 1)
 				continue
 			}
 			task, err := m.registry.GetTaskDetails(xid)
@@ -65,7 +65,7 @@ func (m *Manager) processRADIUSPacket(pkt *types.PacketDisplay, provenance Packe
 				continue
 			}
 			seen[xid] = true
-			m.stats.packetsMatched.Add(1)
+			m.processingDiagnostics.addAtomic(&m.stats.packetsMatched, 1)
 			if radiusHolder != nil {
 				radiusHolder.fn(task, o)
 				continue

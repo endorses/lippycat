@@ -72,7 +72,10 @@ func TestServer_ProtocolRevisionErrorAndMetrics(t *testing.T) {
 			assert.Contains(t, container.Errors[0].ErrorInformation.ErrorDescription, DefaultProtocolVersion)
 		}
 	}
-	assert.Equal(t, RevisionStats{AcceptedExact: 1, AcceptedCompatible: 1, Absent: 1, Malformed: 1, Unsupported: 1}, s.RevisionStats())
+	snapshot := s.RevisionStats()
+	require.NotEmpty(t, snapshot.CounterEpoch)
+	snapshot.CounterEpoch = ""
+	assert.Equal(t, RevisionStats{AcceptedExact: 1, AcceptedCompatible: 1, Absent: 1, Malformed: 1, Unsupported: 1}, snapshot)
 
 	// Repeated observations for one peer/revision retain one bounded log key.
 	s.logRevisionOnce("192.0.2.1", "v1.13.1")

@@ -9,6 +9,7 @@ package x1
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/xml"
@@ -23,12 +24,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/time/rate"
 
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/li/x1/schema"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 )
@@ -320,10 +321,12 @@ type Server struct {
 	listener      net.Listener
 	shutdownOnce  sync.Once
 
-	rateLimitersMu       sync.Mutex
-	rateLimiters         map[string]*limiterEntry
-	trustedProxies       []netip.Prefix
-	rateLimiterEvictions atomic.Uint64
+	rateLimitersMu               sync.Mutex
+	rateLimiters                 map[string]*limiterEntry
+	trustedProxies               []netip.Prefix
+	rateLimiterEvictions         uint64
+	rateLimiterCounterEpoch      string
+	rateLimiterCountersSaturated bool
 
 	revisionMetrics revisionMetrics
 	revisionLogsMu  sync.Mutex
@@ -355,12 +358,40 @@ const (
 )
 
 type revisionMetrics struct {
-	acceptedExact, acceptedCompatible atomic.Uint64
-	absent, malformed, unsupported    atomic.Uint64
+	mu                                sync.Mutex
+	epoch                             string
+	saturated                         bool
+	acceptedExact, acceptedCompatible uint64
+	absent, malformed, unsupported    uint64
+}
+
+func (m *revisionMetrics) record(disposition revisionDisposition) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var value *uint64
+	switch disposition {
+	case revisionAcceptedExact:
+		value = &m.acceptedExact
+	case revisionAcceptedCompatible:
+		value = &m.acceptedCompatible
+	case revisionAbsent:
+		value = &m.absent
+	case revisionMalformed:
+		value = &m.malformed
+	case revisionUnsupported:
+		value = &m.unsupported
+	default:
+		return
+	}
+	next, overflow := counterutil.Sum(*value, 1)
+	*value = next
+	m.saturated = m.saturated || overflow
 }
 
 // RevisionStats is a snapshot of inbound X1 protocol revision counters.
 type RevisionStats struct {
+	CounterEpoch                      string
+	CountersSaturated                 bool
 	AcceptedExact, AcceptedCompatible uint64
 	Absent, Malformed, Unsupported    uint64
 }
@@ -424,10 +455,15 @@ func classifyProtocolVersion(version string) revisionDisposition {
 
 // RevisionStats returns inbound revision classifications since server creation.
 func (s *Server) RevisionStats() RevisionStats {
-	return RevisionStats{
-		AcceptedExact: s.revisionMetrics.acceptedExact.Load(), AcceptedCompatible: s.revisionMetrics.acceptedCompatible.Load(),
-		Absent: s.revisionMetrics.absent.Load(), Malformed: s.revisionMetrics.malformed.Load(), Unsupported: s.revisionMetrics.unsupported.Load(),
+	if s == nil {
+		return RevisionStats{}
 	}
+	m := &s.revisionMetrics
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return RevisionStats{CounterEpoch: m.epoch, CountersSaturated: m.saturated,
+		AcceptedExact: m.acceptedExact, AcceptedCompatible: m.acceptedCompatible,
+		Absent: m.absent, Malformed: m.malformed, Unsupported: m.unsupported}
 }
 
 // NewServer creates a new X1 server.
@@ -471,13 +507,15 @@ func NewServer(config ServerConfig, destManager DestinationManager, taskManager 
 		objectManager = manager
 	}
 	return &Server{
-		objectManager:  objectManager,
-		config:         config,
-		destManager:    destManager,
-		taskManager:    taskManager,
-		rateLimiters:   make(map[string]*limiterEntry),
-		revisionLogs:   make(map[string]struct{}),
-		trustedProxies: trusted,
+		revisionMetrics:         revisionMetrics{epoch: rand.Text()},
+		rateLimiterCounterEpoch: rand.Text(),
+		objectManager:           objectManager,
+		config:                  config,
+		destManager:             destManager,
+		taskManager:             taskManager,
+		rateLimiters:            make(map[string]*limiterEntry),
+		revisionLogs:            make(map[string]struct{}),
+		trustedProxies:          trusted,
 	}
 }
 
@@ -666,7 +704,7 @@ func (s *Server) getRateLimiter(ip string) *rate.Limiter {
 	for key, entry := range s.rateLimiters {
 		if now.Sub(entry.lastSeen) > s.config.RateLimiterTTL {
 			delete(s.rateLimiters, key)
-			s.rateLimiterEvictions.Add(1)
+			s.recordRateLimiterEvictionLocked()
 		}
 	}
 	if len(s.rateLimiters) >= s.config.RateLimiterMaxEntries {
@@ -678,7 +716,7 @@ func (s *Server) getRateLimiter(ip string) *rate.Limiter {
 			}
 		}
 		delete(s.rateLimiters, oldestKey)
-		s.rateLimiterEvictions.Add(1)
+		s.recordRateLimiterEvictionLocked()
 	}
 	limiter := rate.NewLimiter(rate.Limit(s.config.RateLimitPerIP), s.config.RateLimitBurst)
 	s.rateLimiters[ip] = &limiterEntry{limiter: limiter, lastSeen: now}
@@ -687,10 +725,35 @@ func (s *Server) getRateLimiter(ip string) *rate.Limiter {
 
 // RateLimiterStats reports bounded-cache observability counters.
 func (s *Server) RateLimiterStats() (entries int, evictions uint64) {
+	snapshot := s.RateLimiterDiagnostics()
+	return snapshot.Entries, snapshot.Evictions
+}
+
+// RateLimiterDiagnostics is a detached cache snapshot. Entries is an exact
+// current gauge; the metadata qualifies only cumulative Evictions.
+type RateLimiterDiagnostics struct {
+	CounterEpoch      string
+	CountersSaturated bool
+	Entries           int
+	Evictions         uint64
+}
+
+// RateLimiterDiagnostics returns cache diagnostics without expiring entries.
+func (s *Server) RateLimiterDiagnostics() RateLimiterDiagnostics {
+	if s == nil {
+		return RateLimiterDiagnostics{}
+	}
 	s.rateLimitersMu.Lock()
-	entries = len(s.rateLimiters)
-	s.rateLimitersMu.Unlock()
-	return entries, s.rateLimiterEvictions.Load()
+	defer s.rateLimitersMu.Unlock()
+	return RateLimiterDiagnostics{CounterEpoch: s.rateLimiterCounterEpoch,
+		CountersSaturated: s.rateLimiterCountersSaturated,
+		Entries:           len(s.rateLimiters), Evictions: s.rateLimiterEvictions}
+}
+
+func (s *Server) recordRateLimiterEvictionLocked() {
+	next, overflow := counterutil.Sum(s.rateLimiterEvictions, 1)
+	s.rateLimiterEvictions = next
+	s.rateLimiterCountersSaturated = s.rateLimiterCountersSaturated || overflow
 }
 
 // extractClientIP extracts the client IP from the request, handling proxies.
@@ -1060,21 +1123,18 @@ func (s *Server) validateProtocolVersion(reqMsg *schema.X1RequestMessage, peer s
 	if reqMsg != nil {
 		version = reqMsg.Version
 	}
-	switch classifyProtocolVersion(version) {
+	disposition := classifyProtocolVersion(version)
+	s.revisionMetrics.record(disposition)
+	switch disposition {
 	case revisionAcceptedExact:
-		s.revisionMetrics.acceptedExact.Add(1)
 	case revisionAcceptedCompatible:
-		s.revisionMetrics.acceptedCompatible.Add(1)
 		revision, _ := parseProtocolRevision(version)
 		s.logRevisionOnce(peer, revision.String())
 	case revisionAbsent:
-		s.revisionMetrics.absent.Add(1)
 		s.logRevisionOnce(peer, "unspecified")
 	case revisionMalformed:
-		s.revisionMetrics.malformed.Add(1)
 		return s.protocolVersionError(reqMsg, version)
 	case revisionUnsupported:
-		s.revisionMetrics.unsupported.Add(1)
 		return s.protocolVersionError(reqMsg, version)
 	}
 	return nil

@@ -145,6 +145,7 @@ type PacketBatchProcessor func(tasks []*InterceptTask, pkt *types.PacketDisplay)
 //
 // The Manager is the main entry point for LI operations in the processor.
 type Manager struct {
+	processingDiagnostics managerDiagnosticOwner
 	inheritedDiagnostics  managerDiagnosticOwner
 	startupDiagnostics    managerDiagnosticOwner
 	snapshotDiagnostics   managerDiagnosticOwner
@@ -268,30 +269,36 @@ type managerAtomicStats struct {
 	radiusStaleReferences       atomic.Uint64
 	packetsProcessed            atomic.Uint64
 	packetsMatched              atomic.Uint64
-	x2EventsSent                atomic.Uint64
-	x3EventsSent                atomic.Uint64
 	matchErrors                 atomic.Uint64
 	rejectedCombinations        atomic.Uint64
 	inheritedProvenanceRejected atomic.Uint64
+	// Dormant legacy fields: no production recording sites or qualified owner.
+	x2EventsSent atomic.Uint64
+	x3EventsSent atomic.Uint64
 }
 
 // ManagerStats contains LI processing statistics.
 type ManagerStats struct {
-	InheritedCounterEpoch      string
-	InheritedCountersSaturated bool
-	IRIPolicy                  IRIPolicyStats
-	Definitions                DefinitionStats
-	StartupSync                StartupSyncStatus
-	SnapshotSync               SnapshotSyncStatus
+	// Five active processing totals share this Manager lifetime. Generic matches
+	// count once per input; RADIUS matches count distinct admitted tasks per input.
+	ProcessingCounterEpoch      string
+	ProcessingCountersSaturated bool
+	InheritedCounterEpoch       string
+	InheritedCountersSaturated  bool
+	IRIPolicy                   IRIPolicyStats
+	Definitions                 DefinitionStats
+	StartupSync                 StartupSyncStatus
+	SnapshotSync                SnapshotSyncStatus
 	// RADIUSStaleReferences counts rejected task owner references at admission.
 	RADIUSStaleReferences       uint64
 	PacketsProcessed            uint64
 	PacketsMatched              uint64
-	X2EventsSent                uint64
-	X3EventsSent                uint64
 	MatchErrors                 uint64
 	RejectedCombinations        uint64
 	InheritedProvenanceRejected uint64
+	// Dormant legacy fields, excluded from ProcessingCounterEpoch qualification.
+	X2EventsSent uint64
+	X3EventsSent uint64
 }
 
 // PacketFilterProvenance preserves why a packet matched while crossing the LI
@@ -364,6 +371,7 @@ func NewManager(config ManagerConfig, deactivationCallback DeactivationCallback)
 	config.IRIProfile = cloneIRIProfile(config.IRIProfile)
 	recoveryCtx, recoveryCancel := context.WithCancel(context.Background())
 	m := &Manager{
+		processingDiagnostics: newManagerDiagnosticOwner(),
 		inheritedDiagnostics:  newManagerDiagnosticOwner(),
 		startupDiagnostics:    newManagerDiagnosticOwner(),
 		snapshotDiagnostics:   newManagerDiagnosticOwner(),
@@ -657,10 +665,16 @@ func (m *Manager) stop() {
 	}
 	m.adminMu.Unlock()
 
+	processing := m.processingCounterSnapshot()
+	version := uint32(0)
+	if processing.CounterEpoch != "" {
+		version = 1
+	}
 	logger.Info("LI Manager stopped",
-		"radius_stale_references", m.stats.radiusStaleReferences.Load(),
-		"packets_processed", m.stats.packetsProcessed.Load(),
-		"packets_matched", m.stats.packetsMatched.Load(),
+		"counter_version", version, "counter_epoch", processing.CounterEpoch, "counters_saturated", processing.CountersSaturated,
+		"radius_stale_references", processing.RADIUSStaleReferences,
+		"packets_processed", processing.PacketsProcessed,
+		"packets_matched", processing.PacketsMatched,
 	)
 }
 
@@ -1213,7 +1227,7 @@ func (m *Manager) ProcessPacketWithProvenance(pkt *types.PacketDisplay, provenan
 	}
 
 	// Update stats
-	m.stats.packetsProcessed.Add(1)
+	m.processingDiagnostics.addAtomic(&m.stats.packetsProcessed, 1)
 
 	// Look up which LI tasks these filter IDs belong to
 	matches := m.filters.LookupMatches(matchedFilterIDs)
@@ -1222,7 +1236,7 @@ func (m *Manager) ProcessPacketWithProvenance(pkt *types.PacketDisplay, provenan
 	}
 
 	// Update match stats and get processor
-	m.stats.packetsMatched.Add(1)
+	m.processingDiagnostics.addAtomic(&m.stats.packetsMatched, 1)
 	holder := m.onPacketMatch.Load()
 	batch := m.onPacketBatchMatch.Load()
 
@@ -1236,7 +1250,7 @@ func (m *Manager) ProcessPacketWithProvenance(pkt *types.PacketDisplay, provenan
 		task, err := m.registry.GetTaskDetails(match.XID)
 		if err != nil {
 			// Task may have been deactivated between match and lookup
-			m.stats.matchErrors.Add(1)
+			m.processingDiagnostics.addAtomic(&m.stats.matchErrors, 1)
 			continue
 		}
 
@@ -1413,7 +1427,7 @@ func (m *Manager) activateTask(task *InterceptTask) error {
 	// First activate in registry (validates task)
 	if err := m.registry.ActivateTask(task); err != nil {
 		if errors.Is(err, ErrUnsupportedDeliveryCombination) {
-			m.stats.rejectedCombinations.Add(1)
+			m.processingDiagnostics.addAtomic(&m.stats.rejectedCombinations, 1)
 		}
 		return err
 	}
@@ -2364,19 +2378,21 @@ func (m *Manager) Stats() ManagerStats {
 		return ManagerStats{}
 	}
 	inherited, epoch, saturated := m.inheritedDiagnostics.snapshotAtomic(&m.stats.inheritedProvenanceRejected)
+	processing := m.processingCounterSnapshot()
 	return ManagerStats{
+		ProcessingCounterEpoch: processing.CounterEpoch, ProcessingCountersSaturated: processing.CountersSaturated,
 		InheritedCounterEpoch: epoch, InheritedCountersSaturated: saturated,
 		IRIPolicy:                   m.IRIPolicyStats(),
 		Definitions:                 m.definitionStats(),
 		StartupSync:                 m.StartupSyncStatus(),
 		SnapshotSync:                m.SnapshotSyncStatus(),
-		RADIUSStaleReferences:       m.stats.radiusStaleReferences.Load(),
-		PacketsProcessed:            m.stats.packetsProcessed.Load(),
-		PacketsMatched:              m.stats.packetsMatched.Load(),
+		RADIUSStaleReferences:       processing.RADIUSStaleReferences,
+		PacketsProcessed:            processing.PacketsProcessed,
+		PacketsMatched:              processing.PacketsMatched,
 		X2EventsSent:                m.stats.x2EventsSent.Load(),
 		X3EventsSent:                m.stats.x3EventsSent.Load(),
-		MatchErrors:                 m.stats.matchErrors.Load(),
-		RejectedCombinations:        m.stats.rejectedCombinations.Load(),
+		MatchErrors:                 processing.MatchErrors,
+		RejectedCombinations:        processing.RejectedCombinations,
 		InheritedProvenanceRejected: inherited,
 	}
 }

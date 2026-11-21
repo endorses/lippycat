@@ -5,6 +5,7 @@ package x1
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/xml"
@@ -191,6 +192,11 @@ func DefaultClientConfig() ClientConfig {
 
 // ClientStats contains X1 client statistics.
 type ClientStats struct {
+	// CounterEpoch and CountersSaturated qualify only the eight cumulative
+	// sent/failed outcomes, not LastKeepalive health or LastError.
+	CounterEpoch      string
+	CountersSaturated bool
+
 	// KeepalivesSent is the number of keepalive messages sent.
 	KeepalivesSent uint64
 
@@ -310,6 +316,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 
 	return &Client{
 		config:         config,
+		stats:          ClientStats{CounterEpoch: rand.Text()},
 		httpClient:     httpClient,
 		stopChan:       make(chan struct{}),
 		admfIdentifier: config.ADMFIdentifier,
@@ -382,7 +389,14 @@ func (c *Client) Stop() {
 	stats := c.stats
 	c.mu.RUnlock()
 
+	version := uint32(0)
+	if stats.CounterEpoch != "" {
+		version = 1
+	}
 	logger.Info("X1 client stopped",
+		"counter_version", version,
+		"counter_epoch", stats.CounterEpoch,
+		"counters_saturated", stats.CountersSaturated,
 		"keepalives_sent", stats.KeepalivesSent,
 		"task_reports_sent", stats.TaskReportsSent,
 	)
@@ -416,7 +430,7 @@ func (c *Client) recordKeepaliveResult(err error) bool {
 	}
 	if err != nil {
 		c.mu.Lock()
-		c.stats.KeepalivesFailed++
+		c.stats.addCounter(&c.stats.KeepalivesFailed, 1)
 		c.stats.LastError = err.Error()
 		c.mu.Unlock()
 
@@ -425,7 +439,7 @@ func (c *Client) recordKeepaliveResult(err error) bool {
 	}
 
 	c.mu.Lock()
-	c.stats.KeepalivesSent++
+	c.stats.addCounter(&c.stats.KeepalivesSent, 1)
 	c.stats.LastKeepalive = time.Now()
 	c.mu.Unlock()
 
@@ -487,10 +501,10 @@ func (c *Client) reportTaskIssue(ctx context.Context, xid uuid.UUID, reportType 
 	err := c.sendRequestWithRetry(ctx, "ReportTaskIssueRequest", req)
 	c.mu.Lock()
 	if err != nil {
-		c.stats.TaskReportsFailed++
+		c.stats.addCounter(&c.stats.TaskReportsFailed, 1)
 		c.stats.LastError = err.Error()
 	} else {
-		c.stats.TaskReportsSent++
+		c.stats.addCounter(&c.stats.TaskReportsSent, 1)
 	}
 	c.mu.Unlock()
 	return err
@@ -538,10 +552,10 @@ func (c *Client) ReportDestinationIssue(ctx context.Context, did uuid.UUID, repo
 	err := c.sendRequestWithRetry(ctx, "ReportDestinationIssueRequest", req)
 	c.mu.Lock()
 	if err != nil {
-		c.stats.DestinationReportsFailed++
+		c.stats.addCounter(&c.stats.DestinationReportsFailed, 1)
 		c.stats.LastError = err.Error()
 	} else {
-		c.stats.DestinationReportsSent++
+		c.stats.addCounter(&c.stats.DestinationReportsSent, 1)
 	}
 	c.mu.Unlock()
 
@@ -594,10 +608,10 @@ func (c *Client) ReportNEIssue(ctx context.Context, issueType string, descriptio
 	})
 	c.mu.Lock()
 	if err != nil {
-		c.stats.NEReportsFailed++
+		c.stats.addCounter(&c.stats.NEReportsFailed, 1)
 		c.stats.LastError = err.Error()
 	} else {
-		c.stats.NEReportsSent++
+		c.stats.addCounter(&c.stats.NEReportsSent, 1)
 	}
 	c.mu.Unlock()
 
@@ -1184,6 +1198,9 @@ func (c *Client) sendRequest(ctx context.Context, rootElement string, req any) e
 
 // Stats returns current client statistics.
 func (c *Client) Stats() ClientStats {
+	if c == nil {
+		return ClientStats{}
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.stats

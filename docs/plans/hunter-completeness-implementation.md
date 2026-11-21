@@ -1457,6 +1457,9 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify journal rejection, expiry, revocation and bounded uncertainty observations within successful runtime activation; preserve recovery/custody gauges, durable identity, prepared/read-only availability, replay and fault fencing through existing status and detached JSON.
 - [x] Qualify manager-owned inherited provenance, startup attempts, reconciliation attempts/warning suppression and successful definition repairs with independent lifetimes; retain exact latest-attempt failure populations, gauges, retry/deduplication, definition and provenance authority through existing status and detached JSON.
 - [x] Qualify the seven private per-Processor RADIUS delivery diagnostics in existing periodic/final logs, retaining their owner across allocator replacement and shutdown without merging process encoding counters or changing task, sequence or queue authority.
+- [x] Qualify the existing LI source-attribution scalar aliases from one native source snapshot, preserving shared source overflow, remote/unknown availability and virtual-hunter identity without borrowing other LI epochs or creating a fleet total.
+- [x] Qualify the remaining active manager processing/activation diagnostics and X1 client report outcomes within independent constructor lifetimes; preserve dormant legacy sent-field unavailability, final retry-cycle units, health timestamps, cancellation and current admission authority in existing getters/logs.
+- [x] Qualify X1 server revision classification and limiter-cache evictions within independent diagnostic lifetimes; preserve exact limiter entries/tokens, retention, revision response authority and warning deduplication through existing local getters.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -15235,3 +15238,68 @@ through final project verification. Both scoped manager/private RADIUS items
 are complete: the plan now contains 332 checked and 97 unchecked items. Broader
 cumulative-counter and stage-accounting rows remain open. These checks make no
 physical capture, privileged kernel, CUDA or MDF receiver-acceptance claim.
+
+
+## Execution update — native LI source aliases and local X1 diagnostics
+
+LIEncodingStats adds source_counters (field 19) for the three existing native
+source attribution aliases. One PacketSource.Stats snapshot supplies values,
+epoch and known saturation. Missing epoch/unknown marker, nil source and remote
+receipt sources remain unqualified without changing legacy scalar values.
+Native attribution stays an alias of the shared source/run collector, including
+its shared overflow marker; no new counter/reset, fleet aggregate, packet-loss
+inference or authority is introduced. Existing whole-message JSON preserves
+the added source metadata and future/unknown backing.
+
+Five remaining active manager processing/activation outcomes now have a separate
+constructor-owned diagnostic group. Generic matched-input and RADIUS
+matched-distinct-task populations retain their units. Stop logs its existing
+three totals from one qualified snapshot; dormant legacy X2/X3 sent fields remain
+separate and unqualified. No processing total changes admission, filters, task
+generations, callbacks, replay or any earlier manager diagnostic owner.
+
+X1 client success/failure totals retain their eight existing recording boundaries
+under the client mutex. Successful construction assigns the owner; stop, restart,
+identifier learning and transport replacement preserve it. A report counts one
+final helper outcome after its retry cycle, not each HTTP attempt. Direct
+keepalive calls retain their existing uncounted boundary, and canceled shutdown
+remains nonfailure. Health timestamps, latest errors, stopped state and retries
+are independent of capped totals. Existing stop logs include owner metadata.
+
+X1 server revision classification and limiter-cache eviction diagnostics have two
+independent constructor lifetimes. Short revision locking keeps five totals and
+metadata coherent; cache increments use the existing limiter mutex. Exact cache
+entries/tokens, TTL, response validation, bounded warning deduplication and listener
+lifecycle remain unchanged. The legacy limiter tuple API remains available;
+RateLimiterDiagnostics adds owner metadata to the same passive cache snapshot.
+These private manager/X1 families add no management scalar or control behavior.
+
+The [native source and X1 follow-up](../research/hunter-completeness-coverage.md#hc-22-li-x1-observation-diagnostics)
+links actual recording/finite-capture, status/wire aliases, local getter/log and
+compatibility evidence. Final qualification follows below.
+
+Focused native source/status race checks pass three repetitions, covering an
+actual finite RTP record, shared source overflow and virtual-hunter aliases.
+Manager normal non-LI/LI checks pass, and LI/all+LI race checks pass three
+repetitions. X1 client and server normal checks pass; their LI/all+LI race checks
+also pass three repetitions.
+Consumer source qualification, detached JSON and old-reader compatibility pass
+ordinary and all+LI race checks three times. Independent source, authority and
+projection reviews found no material issues. Management generation reproduces
+exactly.
+
+Full affected all+LI race suites pass every LI package, delivery (112.294s),
+processor (204.989s) and affected processor subpackages. Full consumer race
+suites pass. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass. Manual checks and every English, German and Catalan edition
+pass with all 6,683 current messages translated; the existing gettext/mdBook
+version warning remains nonfatal. Production/test hashes remain frozen. Final
+serialized project verification is recorded below when complete.
+
+The final serialized `make test` passes all-tag packages, integration (124.592s)
+and every dedicated LI package. Final frozen source/test hashes remain unchanged
+through project verification. All three scoped native-source/private manager/X1
+items are complete: the plan now contains 335 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open. These checks
+make no physical capture, privileged kernel, CUDA, new authenticated management
+RPC or MDF receiver-acceptance claim.

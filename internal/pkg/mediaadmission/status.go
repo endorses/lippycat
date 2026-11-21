@@ -1,9 +1,12 @@
 package mediaadmission
 
 import (
+	"crypto/rand"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 )
 
 // StatusProvider exposes snapshots without capture/transport dependencies.
@@ -36,6 +39,9 @@ type EvidenceStats struct {
 	Incomplete                                   bool
 }
 type MediaDiagnostics struct {
+	// Counter metadata qualifies only the four cumulative diagnostic counts.
+	CounterEpoch                          string
+	CountersSaturated                     bool
 	Tracked, SelectedAnsweredWithoutMedia int
 	UnknownExpectation, InactiveSelected  int
 	AttributedPackets, TrackingRejected   uint64
@@ -73,11 +79,15 @@ type Diagnostics struct {
 	calls                 map[OwnerID]diagnosticCall
 	attributed, rejected  uint64
 	nextReference, alerts uint64
-	attributionDropped    atomic.Uint64
+	// attributionDropped is an exact freshness guard, not a diagnostic count.
+	attributionDropped atomic.Uint64
+	publishedDropped   atomic.Uint64
+	countersSaturated  atomic.Bool
+	counterEpoch       string
 }
 
 func NewDiagnostics(capacity int, interval time.Duration) *Diagnostics {
-	return &Diagnostics{capacity: capacity, interval: interval, calls: make(map[OwnerID]diagnosticCall)}
+	return &Diagnostics{counterEpoch: rand.Text(), capacity: capacity, interval: interval, calls: make(map[OwnerID]diagnosticCall)}
 }
 func (d *Diagnostics) Selection(owner OwnerID, domain DomainID, answered, active bool, at time.Time) {
 	d.mu.Lock()
@@ -85,7 +95,7 @@ func (d *Diagnostics) Selection(owner OwnerID, domain DomainID, answered, active
 	v, exists := d.calls[owner]
 	if !exists {
 		if len(d.calls) >= d.capacity {
-			d.rejected++
+			d.addCounter(&d.rejected)
 			return
 		}
 		v.selectedAt = at
@@ -141,18 +151,18 @@ func (d *Diagnostics) MissingAlerts(now time.Time) []MissingMediaAlert {
 			alerts = append(alerts, MissingMediaAlert{Reference: v.reference, Domain: v.domain})
 			v.lastAlert = now
 			d.calls[owner] = v
-			d.alerts++
+			d.addCounter(&d.alerts)
 		}
 	}
 	return alerts
 }
 func (d *Diagnostics) Attributed(owner OwnerID) {
 	if !d.mu.TryLock() {
-		d.attributionDropped.Add(1)
+		d.AttributionUnavailable()
 		return
 	}
 	defer d.mu.Unlock()
-	d.attributed++
+	d.addCounter(&d.attributed)
 	if v, ok := d.calls[owner]; ok {
 		v.attributed = true
 		v.observationEpoch = d.attributionDropped.Load()
@@ -167,11 +177,27 @@ func (d *Diagnostics) Finalized(owner OwnerID) {
 
 // AttributionUnavailable records evidence lost before an owner could be
 // verified, without waiting for diagnostic maintenance.
-func (d *Diagnostics) AttributionUnavailable() { d.attributionDropped.Add(1) }
+func (d *Diagnostics) AttributionUnavailable() {
+	d.attributionDropped.Add(1)
+	counterutil.Add(&d.publishedDropped, 1, &d.countersSaturated)
+}
+
+// addCounter runs under mu; the atomic marker is shared with the nonblocking
+// attribution-pressure path.
+func (d *Diagnostics) addCounter(value *uint64) {
+	next, overflow := counterutil.Sum(*value, 1)
+	if overflow {
+		d.countersSaturated.Store(true)
+	}
+	*value = next
+}
 func (d *Diagnostics) Snapshot(now time.Time) MediaDiagnostics {
+	if d == nil {
+		return MediaDiagnostics{}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := MediaDiagnostics{Tracked: len(d.calls), AttributedPackets: d.attributed, TrackingRejected: d.rejected, Alerts: d.alerts, AttributionDropped: d.attributionDropped.Load()}
+	s := MediaDiagnostics{Tracked: len(d.calls), AttributedPackets: d.attributed, TrackingRejected: d.rejected, Alerts: d.alerts, AttributionDropped: d.publishedDropped.Load(), CounterEpoch: d.counterEpoch}
 	for _, v := range d.calls {
 		if !v.known {
 			s.UnknownExpectation++
@@ -185,5 +211,8 @@ func (d *Diagnostics) Snapshot(now time.Time) MediaDiagnostics {
 			s.SelectedAnsweredWithoutMedia++
 		}
 	}
+	// Load counts before the sticky marker so saturation can never be hidden
+	// for a published saturated value.
+	s.CountersSaturated = d.countersSaturated.Load()
 	return s
 }

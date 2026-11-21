@@ -1447,6 +1447,8 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify pending-metadata store diagnostics within a separate lifetime, including selected reservation refusals; preserve exact reservations, Clear behavior and limits through native status/topology, JSON and remote views without qualifying other admission owners.
 - [x] Qualify per-domain controller diagnostic counts within independent lifetimes, retaining checked outcomes through recovery, reconciliation and close; publish them through existing hunter/native status, topology, JSON and bounded remote views without changing control authority or gauges.
 - [x] Qualify actual evidence-reader diagnostic counts within an independent lifetime; preserve bounded redacted retention and loss invalidation through receive/overwrite/malformed/read-error paths and existing publication without qualifying absent readers, kernel loss, clock failures or other admission owners.
+- [x] Qualify missing-media diagnostic totals within a separate lifetime while preserving exact attribution-freshness invalidation, alert references, nonblocking pressure paths and current gauges through existing publication and consumers.
+- [x] Qualify sampled-shadow outcomes and refusal totals within a separate lifetime; separate diagnostic multiplicity from zero/one/many uniqueness, preserve pressure invalidation after saturation, and publish detached owner metadata without changing correlation windows, quotas or authority.
 - [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
@@ -14884,5 +14886,69 @@ these checks. Production/test source stayed frozen through broad verification.
 The final serialized `make test` passes all-tag packages, integration
 (124.732s) and every dedicated LI package. Both scoped controller/evidence-reader
 items are complete: the plan now contains 322 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open.
+Production/test source stayed unchanged through final project verification.
+
+## Execution update — Media-attribution and shadow diagnostics
+
+Missing-media diagnostics now own a constructor epoch and four checked
+cumulative observations. The published unavailable-attribution total is separate
+from the existing freshness generation. Pressure and unavailable attribution
+continue invalidating evidence on every call after the diagnostic total caps;
+verified attribution, expectation changes, alert references and current gauges
+retain their existing behavior. Packet callbacks keep the existing nonblocking
+TryLock fallback.
+
+Shadow correlators own a separate epoch and nine checked cumulative outcomes.
+Per-entry diagnostic sample multiplicity is separate from bounded zero/one/many
+uniqueness state, so duplicate evidence cannot become unique after arithmetic
+wrap. Incomplete and ambiguous outcomes retain sampled multiplicity units.
+Tracking-refusal snapshots check the sum of maintenance and packet-pressure
+counts without mutating owner state. Because both components are cumulative,
+composite overflow remains visible on later snapshots. Every pressure refusal
+continues invalidating pending evidence after diagnostic saturation.
+
+The [media-attribution and shadow follow-up](../research/hunter-completeness-coverage.md#hc-22-media-shadow-diagnostics)
+links actual leaf boundaries, continued freshness/uniqueness invalidation,
+existing publication and consumers. Source packet counters, kernel/map loss,
+clock failures, controller/evidence/metadata owners, current gauges, exact
+identity checks, revisions, generations and temporal windows remain separate.
+Operational scope state/details precede cumulative summaries, preserving
+admission-state visibility in the standard 30-line viewport. No new callback
+or processor-root topology field is introduced.
+
+The broader cumulative-counter and stage-accounting items remain open. Analysis
+revision stays `network-observations-v13`. No dependency, performance gate,
+packet format, signature domain, configured resource limit, authorization or
+expiry change is introduced. Final qualification is recorded below.
+
+Focused missing-media, shadow, mapping/publication and consumer regressions
+pass three ordinary and LI race repetitions. Existing arrival-order, sampling,
+duplicate, domain/capacity, late-evidence, pressure and missing-alert cases also
+pass. Independent read-only reviews report no material findings. The composed
+publication fixture uses real leaf outcomes, collector and receiver methods,
+and a native source provider; it does not exercise physical capture or an
+mTLS heartbeat connection. Old-reader tests exercise protobuf encoding and
+unknown-field retention separately.
+
+Management generation reproduces exactly. Manual checks and all English,
+German and Catalan editions pass with all 6,668 current messages translated;
+the existing gettext/mdBook version warning remains nonfatal. Production/test
+source remains frozen during final broad verification.
+
+Full affected LI race suites pass media admission, capture admission
+integration, telemetry mapping, hunter (41.279s), processor (176.518s),
+receiver/native source and affected subpackages. Final consumer race suites
+pass counter compatibility, remote capture, status client, TUI (94.111s),
+components (70.875s) and affected subpackages. Qualification includes the
+unchanged hidden-update presentation assertion and the new state-before-summary
+regression. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass against the final ordering. CUDA hardware/backend and privileged
+live capture remain outside these checks. Production/test source stayed
+unchanged during final project verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(127.143s) and every dedicated LI package. Both scoped media-attribution/shadow
+items are complete: the plan now contains 324 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open.
 Production/test source stayed unchanged through final project verification.

@@ -1826,6 +1826,12 @@ message MediaAdmissionStatus {
  // Evidence-reader lifetime only, qualifying fields 14-17. Independent of
  // retained/capacity gauges, completeness, kernel loss and clock-read failures.
  DiagnosticCounterMetadata evidence_counters = 45;
+ // Missing-media diagnostic lifetime only, qualifying fields 23, 24, 39, 40.
+ // Independent of freshness generations, alert references and current gauges.
+ DiagnosticCounterMetadata media_diagnostic_counters = 46;
+ // Shadow-correlator lifetime only, qualifying fields 27-35. Sampled
+ // observations never become exact packet loss or correlation authority.
+ DiagnosticCounterMetadata shadow_counters = 47;
 }
 message MediaAdmissionScope {
  uint32 domain = 1;

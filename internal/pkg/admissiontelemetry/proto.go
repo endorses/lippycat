@@ -21,6 +21,12 @@ func ToProto(s mediaadmission.Snapshot) *management.MediaAdmissionStatus {
 	if s.Evidence.CounterEpoch != "" {
 		p.EvidenceCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Evidence.CounterEpoch, CountersSaturated: s.Evidence.CountersSaturated}
 	}
+	if s.Media.CounterEpoch != "" {
+		p.MediaDiagnosticCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Media.CounterEpoch, CountersSaturated: s.Media.CountersSaturated}
+	}
+	if s.Shadow.CounterEpoch != "" {
+		p.ShadowCounters = &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: s.Shadow.CounterEpoch, CountersSaturated: s.Shadow.CountersSaturated}
+	}
 	p.ShadowSampleEvery = uint64(s.Evidence.SampleEvery)
 	p.EvidenceKernelLost = s.Evidence.KernelLost
 	p.SampledPreSelection = s.Shadow.Preselection

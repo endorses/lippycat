@@ -47,7 +47,7 @@ func (n *NodesView) renderMediaAdmission() string {
 	if status == nil {
 		return ""
 	}
-	if !status.Enabled && status.MetadataCounters == nil && status.EvidenceCounters == nil {
+	if !status.Enabled && status.MetadataCounters == nil && status.EvidenceCounters == nil && status.MediaDiagnosticCounters == nil && status.ShadowCounters == nil {
 		controllerReported := false
 		for _, scope := range status.Scopes {
 			controllerReported = controllerReported || scope.GetControllerCounters() != nil
@@ -57,10 +57,6 @@ func (n *NodesView) renderMediaAdmission() string {
 		}
 	}
 	var text strings.Builder
-	for _, line := range append(metadataStoreLines(status), evidenceReaderLines(status)...) {
-		text.WriteString(nodesview.TruncateString(line, n.width))
-		text.WriteByte('\n')
-	}
 	for _, scope := range status.Scopes {
 		if scope == nil {
 			continue
@@ -84,7 +80,57 @@ func (n *NodesView) renderMediaAdmission() string {
 			text.WriteByte('\n')
 		}
 	}
+	// Keep operational admission state ahead of cumulative diagnostics so a
+	// bounded viewport does not hide it when another counter group is added.
+	lines := append(metadataStoreLines(status), evidenceReaderLines(status)...)
+	lines = append(lines, mediaDiagnosticLines(status)...)
+	lines = append(lines, sampledShadowLines(status)...)
+	for _, line := range lines {
+		text.WriteString(nodesview.TruncateString(line, n.width))
+		text.WriteByte('\n')
+	}
 	return text.String()
+}
+
+func mediaDiagnosticLines(status *management.MediaAdmissionStatus) []string {
+	m := status.MediaDiagnosticCounters
+	if !processorcount.ValidMetadata(m) {
+		return []string{"Media diagnostic counters: unavailable"}
+	}
+	lines := []string{"Media diagnostic counter epoch: " + sanitizeEventText(m.CounterEpoch)}
+	for _, counter := range []struct {
+		label string
+		value uint64
+	}{
+		{"attributed media packets", status.AttributedMediaPackets},
+		{"tracking rejections", status.DiagnosticTrackingRejected},
+		{"missing-media alerts", status.MissingMediaAlerts},
+		{"attribution drops", status.DiagnosticAttributionDropped},
+	} {
+		lines = append(lines, "Media diagnostic "+counter.label+": "+diagnosticWorkCount(counter.value, m.CountersSaturated))
+	}
+	return append(lines, "Media diagnostics are observations; not unique packet losses.")
+}
+
+func sampledShadowLines(status *management.MediaAdmissionStatus) []string {
+	m := status.ShadowCounters
+	if !processorcount.ValidMetadata(m) {
+		return []string{"Sampled shadow counters: unavailable"}
+	}
+	lines := []string{"Sampled shadow counter epoch: " + sanitizeEventText(m.CounterEpoch)}
+	for _, counter := range []struct {
+		label string
+		value uint64
+	}{
+		{"pre-selection", status.SampledPreSelection}, {"publication-window", status.SampledPublicationWindow},
+		{"rejected after publication", status.SampledRejectedAfterPublication}, {"admitted", status.SampledAdmitted},
+		{"incomplete", status.SampledIncomplete}, {"ambiguous", status.SampledAmbiguous},
+		{"identity unavailable", status.SampledIdentityUnavailable}, {"late", status.SampledLate},
+		{"tracking rejections", status.CorrelationTrackingRejected},
+	} {
+		lines = append(lines, "Sampled shadow "+counter.label+": "+diagnosticWorkCount(counter.value, m.CountersSaturated))
+	}
+	return append(lines, "Sampled observations only; not all-traffic totals or admission authority.")
 }
 
 func evidenceReaderLines(status *management.MediaAdmissionStatus) []string {

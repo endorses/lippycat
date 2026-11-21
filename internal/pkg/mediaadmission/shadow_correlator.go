@@ -1,8 +1,11 @@
 package mediaadmission
 
 import (
+	"crypto/rand"
 	"sync"
 	"sync/atomic"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 )
 
 // ShadowIdentityBytes limits transient full-frame correlation. No prefix or
@@ -10,6 +13,9 @@ import (
 const ShadowIdentityBytes = 256
 
 type ShadowStats struct {
+	// This lifetime qualifies cumulative shadow outcomes, never uniqueness guards.
+	CounterEpoch                                                        string
+	CountersSaturated                                                   bool
 	Preselection, PublicationWindow, RejectedAfterPublication, Admitted uint64
 	Incomplete, Ambiguous, TooLarge, Late, TrackingRejected             uint64
 	Pending, Owners                                                     int
@@ -21,9 +27,11 @@ type shadowIdentity struct {
 	frame  [ShadowIdentityBytes]byte
 }
 type shadowEntry struct {
-	first                               uint64
-	sample                              ShadowSample
-	samples, observations, attributions uint64
+	first  uint64
+	sample ShadowSample
+	// Zero/one/many is sufficient for uniqueness and cannot wrap back to one.
+	samples, observations, attributions uint8
+	diagnosticSamples                   uint64
 	observed, attributed                uint64
 	owner                               OwnerID
 	revision                            uint64
@@ -66,6 +74,7 @@ type ShadowCorrelator struct {
 	owners                  map[OwnerID]shadowOwner
 	stats                   ShadowStats
 	pressure                atomic.Uint64
+	countersSaturated       atomic.Bool
 	evidenceEpoch           atomic.Uint64
 	lossAt                  atomic.Uint64
 }
@@ -77,7 +86,22 @@ func NewShadowCorrelator(capacity, ownerCapacity int, ttlNS uint64) *ShadowCorre
 // NewSampledShadowCorrelator binds one immutable interval to every correlation
 // hook for this capture session. Zero never produces classifiable evidence.
 func NewSampledShadowCorrelator(capacity, ownerCapacity int, ttlNS uint64, sampleEvery uint32) *ShadowCorrelator {
-	return &ShadowCorrelator{capacity: capacity, ownerCapacity: ownerCapacity, ttl: ttlNS, sampleEvery: sampleEvery, entries: make(map[shadowIdentity]*shadowEntry), owners: make(map[OwnerID]shadowOwner)}
+	return &ShadowCorrelator{stats: ShadowStats{CounterEpoch: rand.Text()}, capacity: capacity, ownerCapacity: ownerCapacity, ttl: ttlNS, sampleEvery: sampleEvery, entries: make(map[shadowIdentity]*shadowEntry), owners: make(map[OwnerID]shadowOwner)}
+}
+
+// addDiagnosticLocked requires mu. It does not update correlation authority.
+func (c *ShadowCorrelator) addDiagnosticLocked(value *uint64, count uint64) {
+	next, overflow := counterutil.Sum(*value, count)
+	if overflow {
+		c.countersSaturated.Store(true)
+	}
+	*value = next
+}
+
+func incrementShadowMultiplicity(value *uint8) {
+	if *value < 2 {
+		*value++
+	}
 }
 
 // FrameEligible is safe before locks and prevents unsampled traffic from
@@ -92,7 +116,7 @@ func (c *ShadowCorrelator) Selection(owner OwnerID, domain DomainID, selectedNS 
 		return
 	}
 	if len(c.owners) >= c.ownerCapacity {
-		c.stats.TrackingRejected++
+		c.addDiagnosticLocked(&c.stats.TrackingRejected, 1)
 		return
 	}
 	c.owners[owner] = shadowOwner{domain: domain, window: ShadowWindow{SelectedNS: selectedNS}}
@@ -147,7 +171,7 @@ func (c *ShadowCorrelator) entry(key shadowIdentity, now uint64) *shadowEntry {
 	v := c.entries[key]
 	if v == nil {
 		if len(c.entries) >= c.capacity {
-			c.stats.TrackingRejected++
+			c.addDiagnosticLocked(&c.stats.TrackingRejected, 1)
 			c.markLoss(now)
 			return nil
 		}
@@ -167,18 +191,18 @@ func (c *ShadowCorrelator) Sample(sample ShadowSample, now uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if mismatch {
-		c.stats.Incomplete++
+		c.addDiagnosticLocked(&c.stats.Incomplete, 1)
 		c.markLoss(now)
 		return
 	}
 	if !valid {
-		c.stats.Incomplete++
-		c.stats.TooLarge++
+		c.addDiagnosticLocked(&c.stats.Incomplete, 1)
+		c.addDiagnosticLocked(&c.stats.TooLarge, 1)
 		return
 	}
 	if sample.EventMonotonicNS == 0 || now < sample.EventMonotonicNS || now-sample.EventMonotonicNS > c.ttl {
-		c.stats.Incomplete++
-		c.stats.Late++
+		c.addDiagnosticLocked(&c.stats.Incomplete, 1)
+		c.addDiagnosticLocked(&c.stats.Late, 1)
 		// Discarding an eligible copy cannot leave a pending identity unique.
 		// Delayed kernel delivery can reveal a duplicate even when the capture
 		// socket supplied only one observed/attributed copy.
@@ -188,10 +212,11 @@ func (c *ShadowCorrelator) Sample(sample ShadowSample, now uint64) {
 	key := shadowIdentity{domain: sample.Domain, length: sample.IdentityLength, frame: sample.Identity}
 	v := c.entry(key, now)
 	if v == nil {
-		c.stats.Incomplete++
+		c.addDiagnosticLocked(&c.stats.Incomplete, 1)
 		return
 	}
-	v.samples++
+	incrementShadowMultiplicity(&v.samples)
+	c.addDiagnosticLocked(&v.diagnosticSamples, 1)
 	if v.samples == 1 {
 		v.sample = sample
 	}
@@ -201,7 +226,7 @@ func (c *ShadowCorrelator) Observed(domain DomainID, frame []byte, now uint64) {
 		return
 	}
 	if !c.mu.TryLock() {
-		c.pressure.Add(1)
+		counterutil.Add(&c.pressure, 1, &c.countersSaturated)
 		c.markLoss(now)
 		return
 	}
@@ -214,7 +239,7 @@ func (c *ShadowCorrelator) Observed(domain DomainID, frame []byte, now uint64) {
 	if v == nil {
 		return
 	}
-	v.observations++
+	incrementShadowMultiplicity(&v.observations)
 	v.observed = now
 }
 func (c *ShadowCorrelator) Attributed(owner OwnerID, domain DomainID, frame []byte, now uint64) {
@@ -222,7 +247,7 @@ func (c *ShadowCorrelator) Attributed(owner OwnerID, domain DomainID, frame []by
 		return
 	}
 	if !c.mu.TryLock() {
-		c.pressure.Add(1)
+		counterutil.Add(&c.pressure, 1, &c.countersSaturated)
 		c.markLoss(now)
 		return
 	}
@@ -235,7 +260,7 @@ func (c *ShadowCorrelator) Attributed(owner OwnerID, domain DomainID, frame []by
 	if v == nil {
 		return
 	}
-	v.attributions++
+	incrementShadowMultiplicity(&v.attributions)
 	v.attributed, v.owner = now, owner
 	if current, exists := c.owners[owner]; exists {
 		v.revision = current.revision
@@ -292,17 +317,17 @@ func (c *ShadowCorrelator) Advance(now uint64) {
 		if v.samples != 0 {
 			switch c.classification(v) {
 			case ShadowPreselection:
-				c.stats.Preselection++
+				c.addDiagnosticLocked(&c.stats.Preselection, 1)
 			case ShadowPublicationWindow:
-				c.stats.PublicationWindow++
+				c.addDiagnosticLocked(&c.stats.PublicationWindow, 1)
 			case ShadowUnexpectedRejection:
-				c.stats.RejectedAfterPublication++
+				c.addDiagnosticLocked(&c.stats.RejectedAfterPublication, 1)
 			case ShadowAdmitted:
-				c.stats.Admitted++
+				c.addDiagnosticLocked(&c.stats.Admitted, 1)
 			default:
-				c.stats.Incomplete += v.samples
+				c.addDiagnosticLocked(&c.stats.Incomplete, v.diagnosticSamples)
 				if v.samples > 1 || v.observations > 1 || v.attributions > 1 {
-					c.stats.Ambiguous += v.samples
+					c.addDiagnosticLocked(&c.stats.Ambiguous, v.diagnosticSamples)
 				}
 			}
 		}
@@ -315,10 +340,17 @@ func (c *ShadowCorrelator) Advance(now uint64) {
 	}
 }
 func (c *ShadowCorrelator) Snapshot() ShadowStats {
+	if c == nil {
+		return ShadowStats{}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v := c.stats
-	v.TrackingRejected += c.pressure.Load()
+	var overflow bool
+	v.TrackingRejected, overflow = counterutil.Sum(v.TrackingRejected, c.pressure.Load())
+	// Pressure's marker is published before a saturated value. Reading it after
+	// the count avoids falsely presenting an overflowed observation as exact.
+	v.CountersSaturated = c.countersSaturated.Load() || overflow
 	v.Pending, v.Owners = len(c.entries), len(c.owners)
 	return v
 }

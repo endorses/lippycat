@@ -3579,3 +3579,94 @@ The final serialized `make test` passes all-tag packages, integration
 items are complete: the plan now contains 322 checked and 97 unchecked items.
 Broader cumulative-counter and stage-accounting rows remain open.
 Production/test source stayed unchanged through final project verification.
+
+<a id="hc-22-media-shadow-diagnostics"></a>
+
+## Media-attribution and shadow diagnostics
+
+Missing-media diagnostic owners now carry constructor epochs and sticky
+positive-overflow observations for attributed-media observations, rejected
+tracking attempts, emitted alerts and unavailable-attribution observations.
+Exact maximum values remain exact. A separate checked atomic diagnostic count
+is published for unavailable attribution; the existing freshness generation
+continues to advance and cannot freeze when that diagnostic total saturates.
+Successful verified attribution and expectation changes retain their existing
+freshness behavior. Alert references, rate limiting, revisions, tracked-call and
+expectation/uncertainty gauges remain independent. Finalization retains counts
+and epoch, and reads never create or renew an owner.
+
+Sampled shadow owners have independent metadata for nine existing cumulative
+outcomes. Stored outcomes and packet-pressure counts use checked arithmetic.
+Snapshot composition checks maintenance refusals plus nonblocking pressure;
+its derived overflow observation is passive and remains sticky because neither
+component decreases. Pending identities and owner histories remain current
+gauges. Per-entry diagnostic sample multiplicity is separate from bounded
+zero/one/many uniqueness guards; classification still requires exactly one
+sample, capture observation and verified attribution. Duplicate evidence cannot
+wrap back to uniqueness. Incomplete/ambiguous totals preserve sample units,
+including conservative lower bounds after diagnostic overflow.
+
+Pressure still invalidates evidence on every refused eligible observation,
+even after its diagnostic count caps. Evidence generations and loss times,
+owner/publication revisions, exact frame identity, domain isolation, sampling,
+configured quotas, late-evidence rules and settlement/retirement windows retain
+their existing semantics. Kernel/map loss, clock failures, reader/controller/
+metadata diagnostics and source packet overflow are separate populations. These
+sampled outcomes overlap and are not unique packet-loss totals or authority to
+attribute, capture, renew a lifetime or recover control.
+
+Existing neutral mapping, hunter collectors, heartbeat storage and native
+source publication retain each owner snapshot through processor status and
+hunter topology. Repeated reports replace observations rather than add totals;
+whole snapshots detach unknown/future protobuf fields. Explicit older or
+unavailable stats clear new owner metadata without borrowing another owner's
+epoch. Bounded Nodes qualifies each group independently of source heartbeat
+availability. Version 1 plus a nonempty epoch qualifies measured zero and false;
+absent, empty-epoch and future metadata remain unavailable. No new callback
+route or processor-root topology field is introduced.
+Operational scope state/details precede top-level cumulative summaries; the
+unchanged hidden-update presentation test and a dedicated ordering regression
+preserve admission-state visibility in a 30-line viewport.
+
+Implementation and regression evidence:
+
+- [x] [Missing-media diagnostic owner](../../internal/pkg/mediaadmission/status.go), with [actual four-boundary, nonblocking pressure, continued freshness, alert/reference/gauge, lifetime and snapshot regressions](../../internal/pkg/mediaadmission/diagnostic_counters_test.go).
+- [x] [Shadow outcomes and separate uniqueness state](../../internal/pkg/mediaadmission/shadow_correlator.go), with [actual nine-boundary, multiplicity/composite overflow, continued pressure invalidation, classification, quota/domain, expiry and passive snapshot regressions](../../internal/pkg/mediaadmission/shadow_counters_test.go).
+- [x] [Independent thirteen-field mapping](../../internal/pkg/admissiontelemetry/media_shadow_counters_test.go) and [actual leaf outcomes through collector, receiver/native status/topology, report replacement and finalization](../../internal/pkg/processor/admission_media_shadow_test.go).
+- [x] [Old-reader compatibility](../../internal/pkg/processorcount/admission_media_shadow_compatibility_test.go), [detached JSON](../../internal/pkg/statusclient/admission_media_shadow_test.go), [detached remote status/topology](../../internal/pkg/remotecapture/admission_media_shadow_test.go), and [owner-qualified bounded Nodes rendering](../../internal/pkg/tui/components/admission_media_shadow_test.go).
+
+Broader cumulative-counter and stage-accounting work remains open, including
+separately scoped LI, signaling duplicate/replay, clock and kernel/map families.
+Analysis revision remains `network-observations-v13`; no new performance
+acceptance target is added.
+
+Focused missing-media, shadow, mapping/publication and consumer regressions
+pass three ordinary and LI race repetitions. Existing arrival-order, sampling,
+duplicate, domain/capacity, late-evidence, pressure and missing-alert cases also
+pass. Independent read-only reviews report no material findings. The composed
+publication fixture uses real leaf outcomes, collector and receiver methods,
+and a native source provider; it does not exercise physical capture or an
+mTLS heartbeat connection. Old-reader tests exercise protobuf encoding and
+unknown-field retention separately.
+
+Management generation reproduces exactly. Manual checks and all English,
+German and Catalan editions pass with all 6,668 current messages translated;
+the existing gettext/mdBook version warning remains nonfatal. Production/test
+source remains frozen during final broad verification.
+
+Full affected LI race suites pass media admission, capture admission
+integration, telemetry mapping, hunter (41.279s), processor (176.518s),
+receiver/native source and affected subpackages. Final consumer race suites
+pass counter compatibility, remote capture, status client, TUI (94.111s),
+components (70.875s) and affected subpackages. Qualification includes the
+unchanged hidden-update presentation assertion and the new state-before-summary
+regression. Supported non-CUDA build partitions, vet and LI implementation
+exclusion pass against the final ordering. CUDA hardware/backend and privileged
+live capture remain outside these checks. Production/test source stayed
+unchanged during final project verification.
+
+The final serialized `make test` passes all-tag packages, integration
+(127.143s) and every dedicated LI package. Both scoped media-attribution/shadow
+items are complete: the plan now contains 324 checked and 97 unchecked items.
+Broader cumulative-counter and stage-accounting rows remain open.
+Production/test source stayed unchanged through final project verification.

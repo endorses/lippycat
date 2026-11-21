@@ -4466,3 +4466,24 @@ shutdown; deliberately retained output requires typed incomplete delivery and
 exact custody preservation. Focused ownership, admission, configuration and
 policy controls also pass with repeated ordinary and LI race checks. Runtime
 source remains unchanged through final qualification.
+
+<a id="hc-6-preparation-ownership"></a>
+
+## Shared construction, preparation and shutdown ownership
+
+Every hunter command now enters [the configured run owner](../../internal/pkg/hunter/configured_run.go) before resourceful construction, protocol setup or optional VoIP RTP admission. Pure configuration normalization precedes those callbacks. Constructor, preparation, packet processing and final cleanup use the same [first-stop coordinator](../../internal/pkg/hunter/shutdown.go); moving between stages cannot renew its drain or total budget. The legacy `Hunter.Start` entrypoint uses the same execution path. Setup observes request cancellation immediately, while successfully installed native workers retain the accepted-work lifetime until the shared drain boundary.
+
+A deadline result can precede constructor completion or even allocation of a `Hunter`. It does not close resources under an unfinished callback. Returned partial cleanup is retained on failure, runs in reverse preparation order after actual native joins, and preserves the original error. A constructed hunter refuses `Close` while its owner is active; `RunDone` remains an actual completion signal. Native final cleanup retries finish before session retirement and cache their final resource result; the run result still preserves earlier cleanup failures. Media-rule observers retire before the admission session, including failed setup and never-started hunters. The [VoIP hooks](../../cmd/hunt/voip.go) pass the same prepared admission session to every native pass.
+
+Implementation and regression evidence:
+
+- [x] [Common command entrypoint](../../cmd/hunt/runtime.go), [blocked preconstruction/setup/factory, partial cleanup, retry order and retained-owner checks](../../cmd/hunt/runtime_test.go).
+- [x] [Controlled-clock constructor and preconstruction tests](../../internal/pkg/hunter/configured_run_test.go) retain a real exclusive packet-store lock after the deadline, reject late setup/capture, enforce unchanged budgets and verify media-before-session cleanup.
+- [x] [Native finalization](../../internal/pkg/hunter/capture_protocol_pass.go), [media-rule retirement](../../internal/pkg/hunter/media_rules.go) and [actual fake-map VoIP session transfer across two native passes](../../cmd/hunt/voip_preparation_test.go).
+- [x] [Heartbeat worker retirement](../../internal/pkg/hunter/connection/heartbeat.go) now retires the lane before releasing its connection wait-group claim. The [real mutex-barrier regression](../../internal/pkg/hunter/connection/heartbeat_retirement_test.go) proves that the receiver has exited while the join still waits for lane retirement; it fails against the former ordering.
+
+This completes the coordinator implementation across constructor, setup, run and cleanup. The broader nested-owner audit, blocked-stage/protocol integration matrix and independent delivery/correlation requirements remain open. No new wire schema, telemetry consumer or performance acceptance gate is introduced.
+
+Final verification passes the full `make test` entrypoint (hunter 117.292s, integration 122.910s and every dedicated LI package) and complete affected all+LI race suites (hunter 126.764s, command 6.497s and connection). Repeated constructor/setup/error-preservation races pass three runs. All supported non-CUDA builds, test-package compilation, vet partitions and LI implementation exclusion pass. Manual validation passes all 47 checks with all 6,714 current messages translated in German and Catalan; three editions build, and six changed pages pass rendered review. The existing gettext/mdBook version warning remains nonfatal.
+
+The established kernel/live-capture suite passes (575.471s), including every tap/hunter command group and mandatory local selection; only its explicitly disabled optional measurement is skipped. That run covers the new setup/session wiring before the later error-identity and final retry-result refinements, which are covered by the final full normal/race suites. Runtime/test and manual source hashes remain unchanged through their final checks. Verification uses the committed API schema.

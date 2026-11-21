@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/sipretention"
-	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"sync"
 	"time"
 
@@ -15,6 +13,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/endorses/lippycat/internal/pkg/smsconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/cobra"
@@ -232,21 +232,14 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 		"interfaces", config.Interfaces,
 		"pattern_algorithm", config.PatternAlgorithm)
 
+	hooks := hunterRuntimeHooks{capturePass: hunterVoIPProtocolPassFactory(config, streamConfig, policies)}
 	if admissionConfig.Enabled {
-		session, err := admissionintegration.NewSession(context.Background(), admissionConfig, admissionOptions)
-		if err != nil {
-			return fmt.Errorf("initialize hunter RTP admission: %w", err)
-		}
-		defer func() {
-			if err := session.Close(); err != nil {
-				logger.Error("Close hunter RTP admission", "error", err)
-			}
-		}()
-		config.MediaAdmission = session
+		hooks = hunterVoIPAdmissionRuntimeHooks(config, streamConfig, policies, func(ctx context.Context) (*admissionintegration.Session, error) {
+			return admissionintegration.NewSession(ctx, admissionConfig, admissionOptions)
+		})
 	}
-	return runCatalogHunterRuntime(config, "voip", hunterRuntimeHooks{
-		capturePass: hunterVoIPProtocolPassFactory(config, streamConfig, policies),
-	})
+	return runCatalogHunterRuntime(config, "voip", hooks)
+
 }
 
 func huntSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
@@ -290,4 +283,44 @@ func hunterMediaResolver(h any) voip.RemoteMediaResolver {
 		return provider.VoIPMediaResolver()
 	}
 	return nil
+}
+
+// hunterVoIPAdmissionRuntimeHooks keeps the admission session above native pass
+// replacements but inside the same owner as constructor/setup and final cleanup.
+func hunterVoIPAdmissionRuntimeHooks(config hunter.Config, stream voip.Config, policies voip.CapturePolicies, create func(context.Context) (*admissionintegration.Session, error)) hunterRuntimeHooks {
+	var session *admissionintegration.Session
+	return hunterRuntimeHooks{
+		beforeNew: func(setup, lifetime context.Context, prepared *hunter.Config) (func() error, error) {
+			ownerCtx, cancel := context.WithCancel(lifetime)
+			unlink := context.AfterFunc(setup, cancel)
+			var err error
+			session, err = create(ownerCtx)
+			unlink()
+			cleanup := func() error {
+				cancel()
+				if session != nil {
+					return session.Close()
+				}
+				return nil
+			}
+			if err != nil {
+				return cleanup, fmt.Errorf("initialize hunter RTP admission: %w", err)
+			}
+			if session == nil {
+				return cleanup, errors.New("initialize hunter RTP admission: session is unavailable")
+			}
+			if err := setup.Err(); err != nil {
+				return cleanup, err
+			}
+			prepared.MediaAdmission = session
+			return cleanup, nil
+		},
+		capturePass: func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
+			// The session is assigned once by BeforeNew. Every later pass uses that
+			// same run owner rather than the original by-value config's nil session.
+			prepared := config
+			prepared.MediaAdmission = session
+			return hunterVoIPProtocolPassFactory(prepared, stream, policies)(ctx, h)
+		},
+	}
 }

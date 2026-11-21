@@ -251,79 +251,88 @@ type Hunter struct {
 }
 
 // New creates a new hunter instance
-func New(config Config) (_ *Hunter, result error) {
+func New(config Config) (*Hunter, error) {
+	config, limits, err := normalizeHunterConstruction(config)
+	if err != nil {
+		return nil, err
+	}
+	return newPreparedHunter(config, limits, nil)
+}
+
+// normalizeHunterConstruction performs validation before resourceful preparation.
+func normalizeHunterConstruction(config Config) (Config, detector.Limits, error) {
 	var sourceErr error
 	config, sourceErr = normalizeOfflineHunterConfigWithInspection(config, false)
 	if sourceErr != nil {
-		return nil, sourceErr
+		return Config{}, detector.Limits{}, sourceErr
 	}
 	config, sourceErr = normalizeCaptureSelection(config)
 	if sourceErr != nil {
-		return nil, sourceErr
+		return Config{}, detector.Limits{}, sourceErr
 	}
 	if err := capture.ValidateIPDefragConfig(); err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	detectorLimits, limitsErr := detector.ResolveLimits(viper.GetViper())
 	if limitsErr != nil {
-		return nil, fmt.Errorf("detector configuration: %w", limitsErr)
+		return Config{}, detector.Limits{}, fmt.Errorf("detector configuration: %w", limitsErr)
 	}
 	if err := detector.CheckDefaultLimits(detectorLimits); err != nil {
-		return nil, fmt.Errorf("detector configuration: %w", err)
+		return Config{}, detector.Limits{}, fmt.Errorf("detector configuration: %w", err)
 	}
 	if config.ESPConfig != nil {
 		if err := config.ESPConfig.Validate(); err != nil {
-			return nil, fmt.Errorf("hunter ESP configuration: %w", err)
+			return Config{}, detector.Limits{}, fmt.Errorf("hunter ESP configuration: %w", err)
 		}
 	}
 	var err error
 	config, err = NormalizeResourceConfig(config)
 	if err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	config, err = normalizeTLSEventConfig(config)
 	if err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	config, err = normalizeDNSEventConfig(config)
 	if err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	config, err = normalizeHTTPEventConfig(config)
 	if err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	if config.EventSpoolMaxAge < 0 {
-		return nil, errors.New("hunter.events.spool.max_age must be non-negative (0 = unlimited)")
+		return Config{}, detector.Limits{}, errors.New("hunter.events.spool.max_age must be non-negative (0 = unlimited)")
 	}
 	if config.NoFilterPolicy == "" {
 		config.NoFilterPolicy = "deny"
 	}
 	if config.NoFilterPolicy != "deny" && config.NoFilterPolicy != "allow" {
-		return nil, errors.New("hunter.no_filter_policy must be allow or deny")
+		return Config{}, detector.Limits{}, errors.New("hunter.no_filter_policy must be allow or deny")
 	}
 	if err := ValidateSecurityConfig(config); err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	// Preserve transport/capture validation priority while still rejecting raw
 	// spool resource errors before any policy, spool or capture owner is opened.
 	packets, packetErr := config.Packets.Normalize()
 	if packetErr != nil {
-		return nil, packetErr
+		return Config{}, detector.Limits{}, packetErr
 	}
 	config.Packets = packets
 	policy, policyErr := eventconfig.Resolve(config.EventAnalysis)
 	if policyErr != nil {
-		return nil, fmt.Errorf("event analysis configuration: %w", policyErr)
+		return Config{}, detector.Limits{}, fmt.Errorf("event analysis configuration: %w", policyErr)
 	}
 	config.EventAnalysis = policy
 
 	if _, err := radius.NewCorrelator(config.RADIUSCorrelation); err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	for _, port := range config.RADIUSPorts {
 		if port == 0 {
-			return nil, fmt.Errorf("RADIUS service port must be nonzero")
+			return Config{}, detector.Limits{}, fmt.Errorf("RADIUS service port must be nonzero")
 		}
 	}
 	legacyProcessor := config.ProcessorAddr
@@ -332,29 +341,34 @@ func New(config Config) (_ *Hunter, result error) {
 	}
 	endpoints, err := failover.NormalizeEndpoints(legacyProcessor, config.Processors)
 	if err != nil {
-		return nil, fmt.Errorf("processor endpoints: %w", err)
+		return Config{}, detector.Limits{}, fmt.Errorf("processor endpoints: %w", err)
 	}
 	if len(endpoints) == 0 {
-		return nil, fmt.Errorf("processor address is required")
+		return Config{}, detector.Limits{}, fmt.Errorf("processor address is required")
 	}
 	config.Processors = endpoints
 	config.ProcessorAddr = endpoints[0].Address
 	config.Failover, err = failover.NormalizeConfig(config.Failover)
 	if err != nil {
-		return nil, fmt.Errorf("processor failover: %w", err)
+		return Config{}, detector.Limits{}, fmt.Errorf("processor failover: %w", err)
 	}
 
 	if config.HunterID == "" {
-		return nil, fmt.Errorf("hunter ID is required")
+		return Config{}, detector.Limits{}, fmt.Errorf("hunter ID is required")
 	}
 	if _, err := observationscope.New(observationscope.Facts{NodeID: config.HunterID}); err != nil {
-		return nil, errors.New("hunter.id is not a representable observation identity")
+		return Config{}, detector.Limits{}, errors.New("hunter.id is not a representable observation identity")
 	}
 	config.Interfaces, err = capture.NormalizeLiveInterfaceNames(config.Interfaces)
 	if err != nil {
-		return nil, err
+		return Config{}, detector.Limits{}, err
 	}
 	config.RADIUSPorts = append([]uint16(nil), config.RADIUSPorts...)
+	return config, detectorLimits, nil
+}
+
+func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hunterShutdownState) (_ *Hunter, result error) {
+	var err error
 	// The recovery-only open authenticates the existing checkpoint and refuses
 	// unsealed stores before any payload recovery or cleanup. Keep its exclusive
 	// owner through construction; it is never opened twice.
@@ -411,9 +425,11 @@ func New(config Config) (_ *Hunter, result error) {
 	// refines this catalog after an optional custom processor is installed.
 	config.SupportedFilterTypes = sharedfilter.CaptureFilterCatalog(config.SupportedFilterTypes, config.VoIPMode, !config.VoIPMode && config.DNSEvents == nil && config.TLSEvents == nil, true)
 
-	// Create main context for initialization (will be replaced in Start())
-	// This is just for the capture manager constructor
+	// Constructors inside an owned run share its accepted-work lifetime.
 	ctx := context.Background()
+	if owner != nil {
+		ctx = owner.accepted
+	}
 
 	// Create capture manager (will be recreated with proper context in Start())
 	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, OfflineReaderLimits: config.OfflineReaderLimits}).Clone()
@@ -470,6 +486,19 @@ func New(config Config) (_ *Hunter, result error) {
 		batchQueue:            make(chan *pipeline.PacketBatch, batchQueueSize),
 		batchQueueSize:        batchQueueSize,
 	}
+
+	if owner != nil {
+		if err := h.beginRun(); err != nil {
+			return nil, err
+		}
+		owner.attach(h)
+	}
+
+	defer func() {
+		if !constructed {
+			result = errors.Join(result, h.closeMediaRules())
+		}
+	}()
 
 	if config.VoIPSignallingPolicy == "all" {
 		h.signallingSelectionToken = newSelectionLifetime()
@@ -545,7 +574,11 @@ func New(config Config) (_ *Hunter, result error) {
 		}
 	}
 	if recoverySpool == nil && h.packetDestinationProductionAllowed() {
-		if err := h.initializeOwnedHTTPProcessor(ctx); err != nil {
+		setup := ctx
+		if owner != nil {
+			setup = owner.request
+		}
+		if err := h.initializeOwnedHTTPProcessor(setup); err != nil {
 			return nil, errors.Join(err, h.filterManager.CloseSharedPolicy())
 		}
 	}
@@ -626,9 +659,14 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			h.quiesceControlSources(ctx, controlCancel, &controlWG)
 			h.wg.Wait()
 			h.shutdownResponsibility("native protocol worker joins")
-			runErr = errors.Join(runErr, h.recordShutdownCleanupError(h.CloseCaptureProtocolPass()))
+			if err := h.recordShutdownCleanupError(h.finalizeCaptureProtocolPass()); err != nil {
+				runErr = errors.Join(runErr, err)
+			}
 			h.shutdownResponsibility("capture owner join")
 			h.joinCaptureAndSampleLosses(&lastCaptureLosses)
+			if err := h.recordShutdownCleanupError(h.closeMediaRules()); err != nil {
+				runErr = errors.Join(runErr, err)
+			}
 			if err := h.finishCommandCleanup(); err != nil {
 				runErr = errors.Join(runErr, err)
 			}
@@ -645,17 +683,8 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	defer h.closeForwardingPayloads()
 	defer h.closeReliablePackets()
 	defer h.startPacketDestinationMaintenance()()
-	defer func() { runErr = errors.Join(runErr, h.recordShutdownCleanupError(h.CloseCaptureProtocolPass())) }()
 	defer h.closeOwnedHTTPProcessor()
 	defer h.closeRADIUSCapture()
-	if h.mediaRules != nil {
-		defer func() {
-			if err := h.mediaRules.store.Close(); err != nil {
-				h.failTerminal(h.recordShutdownCleanupError(fmt.Errorf("close temporary hunter media rules: %w", err)))
-				logger.Error("Close temporary hunter media rules", "error", err)
-			}
-		}()
-	}
 	defer func() {
 		joinRunOwners()
 		if err := h.filterManager.CloseSharedPolicy(); err != nil {

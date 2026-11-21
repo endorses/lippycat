@@ -18,6 +18,9 @@ func (h *Hunter) initializeOwnedHTTPProcessor(ctx context.Context) error {
 	if h.config.HTTPPacketProcessorFactory == nil || h.ownedHTTPProcessor != nil {
 		return nil
 	}
+	if err := h.captureProtocolSetupAllowed(); err != nil {
+		return err
+	}
 	if !h.packetDestinationProductionAllowed() {
 		return packetspool.ErrDestinationBlocked
 	}
@@ -34,7 +37,7 @@ func (h *Hunter) initializeOwnedHTTPProcessor(ctx context.Context) error {
 	if !unlink() {
 		err = errors.Join(err, ctx.Err())
 	}
-	err = errors.Join(err, ctx.Err(), lifetime.Err())
+	err = errors.Join(err, ctx.Err(), lifetime.Err(), h.captureProtocolSetupAllowed())
 	if err != nil {
 		cancel()
 		if processor != nil {

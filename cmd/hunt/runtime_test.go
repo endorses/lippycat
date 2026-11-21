@@ -23,11 +23,12 @@ func TestRunHunterRuntimeUsesProtocolHooksAndCleansUp(t *testing.T) {
 	cleanupCalled := false
 
 	err := runHunterRuntime(hunter.Config{ProcessorAddr: "processor:55555", HunterID: "test"}, protocolcatalog.Spec{Name: "test", Analyzer: "test"}, hunterRuntimeHooks{
-		setup: func(ctx context.Context, _ *hunter.Hunter) (func(), error) {
+		setup: func(_ context.Context, ctx context.Context, _ *hunter.Hunter) (func() error, error) {
 			setupCalled = true
-			return func() {
+			return func() error {
 				require.ErrorIs(t, ctx.Err(), context.Canceled, "cancel protocol workers before their cleanup")
 				cleanupCalled = true
+				return nil
 			}, nil
 		},
 		start: func(context.Context, *hunter.Hunter) error { return wantErr },
@@ -41,7 +42,7 @@ func TestRunHunterRuntimeUsesProtocolHooksAndCleansUp(t *testing.T) {
 func TestRunHunterRuntimeWrapsSetupFailure(t *testing.T) {
 	wantErr := errors.New("setup failed")
 	err := runHunterRuntime(hunter.Config{ProcessorAddr: "processor:55555", HunterID: "test"}, protocolcatalog.MustLookup("dns"), hunterRuntimeHooks{
-		setup: func(context.Context, *hunter.Hunter) (func(), error) {
+		setup: func(context.Context, context.Context, *hunter.Hunter) (func() error, error) {
 			return nil, wantErr
 		},
 	})
@@ -68,14 +69,15 @@ func TestOrdinaryHunterCancellationWaitsForOwnerAndPreservesResult(t *testing.T)
 			result := make(chan error, 1)
 			go func() {
 				result <- runHunterRuntimeWithContext(ctx, hunter.Config{ProcessorAddr: "processor:55555", HunterID: "test"}, protocolcatalog.MustLookup("dns"), hunterRuntimeHooks{
-					setup: func(context.Context, *hunter.Hunter) (func(), error) {
-						return func() {
+					setup: func(context.Context, context.Context, *hunter.Hunter) (func() error, error) {
+						return func() error {
 							select {
 							case <-ownerReturned:
 							default:
 								prematureCleanup <- struct{}{}
 							}
 							close(cleaned)
+							return nil
 						}, nil
 					},
 					start: func(ctx context.Context, _ *hunter.Hunter) error {
@@ -139,11 +141,19 @@ func TestHunterRuntimeCapturePassCleanupWaitsForRunAndPreservesCleanupError(t *t
 	cleanupErr := errors.New("native owner cleanup failed")
 	started, returned := false, false
 	closed := 0
+	var steps []string
 	err := runHunterRuntime(hunter.Config{ProcessorAddr: "processor:55555", HunterID: "native-pass-runtime"}, protocolcatalog.MustLookup("email"), hunterRuntimeHooks{
+		beforeNew: func(context.Context, context.Context, *hunter.Config) (func() error, error) {
+			return func() error { steps = append(steps, "session"); return nil }, nil
+		},
+		setup: func(context.Context, context.Context, *hunter.Hunter) (func() error, error) {
+			return func() error { steps = append(steps, "setup"); return nil }, nil
+		},
 		capturePass: func(context.Context, *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
 			return hunter.CaptureProtocolPass{Processor: &runtimeNativeProcessor{}, Start: func() { started = true }, Close: func() error {
 				require.True(t, returned, "native cleanup must follow joined Start")
 				closed++
+				steps = append(steps, "native")
 				if closed == 1 {
 					return cleanupErr
 				}
@@ -153,7 +163,8 @@ func TestHunterRuntimeCapturePassCleanupWaitsForRunAndPreservesCleanupError(t *t
 		start: func(context.Context, *hunter.Hunter) error { require.True(t, started); returned = true; return nil },
 	})
 	require.ErrorIs(t, err, cleanupErr)
-	require.Equal(t, 2, closed, "Hunter.Close retries the previously failed native cleanup")
+	require.Equal(t, 2, closed, "owned resource cleanup retries the previously failed native close")
+	require.Equal(t, []string{"native", "native", "setup", "session"}, steps, "native retries must finish before releasing their shared admission session")
 }
 
 func TestHunterRuntimePreservesCloseRetryFailureAndRunError(t *testing.T) {
@@ -192,126 +203,14 @@ type runtimeNativeProcessor struct{}
 
 func (*runtimeNativeProcessor) ProcessPacket(capture.PacketInfo) bool { return false }
 
-type runtimeCleanupOwner struct {
-	cancel    context.CancelFunc
-	done      <-chan struct{}
-	steps     chan string
-	passErr   error
-	closeErr  error
-	passClose func() error
-}
-
-func (o *runtimeCleanupOwner) CancelAcceptedWork()      { o.cancel() }
-func (o *runtimeCleanupOwner) RunDone() <-chan struct{} { return o.done }
-func (o *runtimeCleanupOwner) CloseCaptureProtocolPass() error {
-	if o.passClose != nil {
-		return o.passClose()
-	}
-	o.steps <- "pass"
-	return o.passErr
-}
-func (o *runtimeCleanupOwner) Close() error {
-	o.steps <- "stores"
-	return o.closeErr
-}
-
-func TestHunterRuntimeCleanupRetainsOwnershipUntilRunJoins(t *testing.T) {
-	accepted, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan struct{})
-	owner := &runtimeCleanupOwner{cancel: cancel, done: done, steps: make(chan string, 3)}
-	err := retireHunterRuntime(owner, func() { owner.steps <- "protocol" }, true)
-	require.NoError(t, err, "a pending join must not replace the returned deadline result")
-	require.ErrorIs(t, accepted.Err(), context.Canceled)
-	require.Empty(t, owner.steps, "no cleanup may release resources still owned by the run")
-	close(done)
-	for _, step := range []string{"protocol", "stores"} {
-		select {
-		case actual := <-owner.steps:
-			require.Equal(t, step, actual)
-		case <-time.After(5 * time.Second):
-			t.Fatal("cleanup did not resume after the owner joined")
-		}
-	}
-}
-
-func TestHunterRuntimeJoinedCleanupPreservesErrors(t *testing.T) {
-	for _, started := range []bool{false, true} {
-		name := "not_started"
-		if started {
-			name = "joined"
-		}
-		t.Run(name, func(t *testing.T) {
-			accepted, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			owner := &runtimeCleanupOwner{cancel: cancel, steps: make(chan string, 3), passErr: errors.New("native cleanup"), closeErr: errors.New("store cleanup")}
-			if started {
-				done := make(chan struct{})
-				close(done)
-				owner.done = done
-				owner.closeErr = errors.Join(owner.passErr, owner.closeErr)
-			}
-			err := retireHunterRuntime(owner, func() {
-				require.ErrorIs(t, accepted.Err(), context.Canceled)
-				owner.steps <- "protocol"
-			}, true)
-			require.ErrorIs(t, err, owner.passErr)
-			require.ErrorIs(t, err, owner.closeErr)
-			steps := []string{"protocol", "pass", "stores"}
-			if started {
-				steps = []string{"protocol", "stores"}
-			}
-			for _, step := range steps {
-				require.Equal(t, step, <-owner.steps)
-			}
-		})
-	}
-}
-
-func TestHunterRuntimeJoinedOwnerDoesNotRetryNativeClose(t *testing.T) {
-	_, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	joined := make(chan struct{})
-	close(joined)
-	entered, release := make(chan struct{}), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	defer unblock()
-	nativeErr := errors.New("native cleanup result already recorded by run")
-	owner := &runtimeCleanupOwner{cancel: cancel, done: joined, steps: make(chan string, 1), closeErr: nativeErr,
-		passClose: func() error { close(entered); <-release; return nativeErr },
-	}
-	result, finished := make(chan error, 1), make(chan struct{})
-	go func() {
-		defer close(finished)
-		result <- retireHunterRuntime(owner, nil, true)
-	}()
-	t.Cleanup(func() {
-		unblock()
-		select {
-		case <-finished:
-		case <-time.After(5 * time.Second):
-			t.Error("runtime cleanup test owner did not finish")
-		}
-	})
-	select {
-	case <-entered:
-		t.Fatal("CLI retried native close after the actual owner joined")
-	case err := <-result:
-		require.ErrorIs(t, err, nativeErr, "cached native cleanup failure must remain visible")
-	case <-time.After(5 * time.Second):
-		t.Fatal("CLI did not return the cached cleanup result")
-	}
-	require.Equal(t, "stores", <-owner.steps)
-}
-
 func TestHunterRuntimeRequestStopPreservesPreparedNativeLifetime(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	var accepted, native context.Context
 	err := runHunterRuntimeWithContext(ctx, hunter.Config{ProcessorAddr: "processor:55555", HunterID: "prepared-native-lifetime"}, protocolcatalog.MustLookup("email"), hunterRuntimeHooks{
-		setup: func(ctx context.Context, _ *hunter.Hunter) (func(), error) {
+		setup: func(_ context.Context, ctx context.Context, _ *hunter.Hunter) (func() error, error) {
 			accepted = ctx
-			return func() { require.ErrorIs(t, accepted.Err(), context.Canceled) }, nil
+			return func() error { require.ErrorIs(t, accepted.Err(), context.Canceled); return nil }, nil
 		},
 		capturePass: func(ctx context.Context, _ *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
 			native = ctx
@@ -335,7 +234,7 @@ func TestHunterRuntimeRequestStopPreservesPreparedNativeLifetime(t *testing.T) {
 
 func TestHunterRuntimeRegisteredCleanupStaysOwnedAcrossDeadline(t *testing.T) {
 	request, stop := context.WithCancel(t.Context())
-	stop()
+	defer stop()
 	entered, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
@@ -347,14 +246,16 @@ func TestHunterRuntimeRegisteredCleanupStaysOwnedAcrossDeadline(t *testing.T) {
 			ProcessorAddr: "127.0.0.1:1", HunterID: "runtime-cleanup-owner",
 			ShutdownDrainTimeout: 20 * time.Millisecond, ShutdownTimeout: 100 * time.Millisecond,
 		}, protocolcatalog.MustLookup("dns"), hunterRuntimeHooks{
-			setup: func(_ context.Context, h *hunter.Hunter) (func(), error) {
+			setup: func(_ context.Context, _ context.Context, h *hunter.Hunter) (func() error, error) {
 				owner = h
-				return func() {
+				return func() error {
 					calls.Add(1)
 					close(entered)
 					<-release
+					return nil
 				}, nil
 			},
+			start: func(context.Context, *hunter.Hunter) error { stop(); return nil },
 		})
 	}()
 	select {
@@ -389,4 +290,113 @@ func TestHunterRuntimeRegisteredCleanupStaysOwnedAcrossDeadline(t *testing.T) {
 	}
 	require.NoError(t, owner.Close())
 	require.Equal(t, int64(1), calls.Load(), "CLI fallback must not repeat the registered cleanup")
+}
+
+func TestHunterRuntimeRetainsCleanupReturnedWithSetupFailure(t *testing.T) {
+	setupErr, cleanupErr := errors.New("partial setup"), errors.New("partial cleanup")
+	var steps []string
+	err := runHunterRuntime(hunter.Config{ProcessorAddr: "processor:55555", HunterID: "partial-setup"}, protocolcatalog.MustLookup("dns"), hunterRuntimeHooks{
+		beforeNew: func(context.Context, context.Context, *hunter.Config) (func() error, error) {
+			return func() error { steps = append(steps, "before cleanup"); return nil }, nil
+		},
+		setup: func(context.Context, context.Context, *hunter.Hunter) (func() error, error) {
+			return func() error { steps = append(steps, "setup cleanup"); return cleanupErr }, setupErr
+		},
+		start: func(context.Context, *hunter.Hunter) error { t.Error("failed setup entered run"); return nil },
+	})
+	require.ErrorIs(t, err, setupErr)
+	require.ErrorIs(t, err, cleanupErr)
+	require.Equal(t, []string{"setup cleanup", "before cleanup"}, steps)
+}
+
+func TestHunterRuntimeStopDuringPreparationRetainsActualOwner(t *testing.T) {
+	for _, phase := range []string{"before constructor", "setup", "capture factory"} {
+		t.Run(phase, func(t *testing.T) {
+			request, stop := context.WithCancel(t.Context())
+			defer stop()
+			entered, release, cleaned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			var started, cleanupCalls atomic.Int32
+			var owner *hunter.Hunter
+			var setupContext context.Context
+			block := func(setup context.Context) {
+				setupContext = setup
+				close(entered)
+				<-release
+			}
+			cleanup := func() error { cleanupCalls.Add(1); close(cleaned); return nil }
+			hooks := hunterRuntimeHooks{start: func(context.Context, *hunter.Hunter) error { started.Add(1); return nil }}
+			switch phase {
+			case "before constructor":
+				hooks.beforeNew = func(setup, _ context.Context, _ *hunter.Config) (func() error, error) {
+					block(setup)
+					return cleanup, nil
+				}
+				hooks.setup = func(context.Context, context.Context, *hunter.Hunter) (func() error, error) {
+					t.Error("stopped preconstruction entered setup")
+					return nil, nil
+				}
+			case "setup":
+				hooks.setup = func(setup, _ context.Context, h *hunter.Hunter) (func() error, error) {
+					owner = h
+					block(setup)
+					return cleanup, nil
+				}
+			case "capture factory":
+				hooks.capturePass = func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
+					owner = h
+					block(ctx)
+					return hunter.CaptureProtocolPass{Processor: &runtimeNativeProcessor{}, Close: cleanup}, nil
+				}
+			}
+			result := make(chan error, 1)
+			go func() {
+				result <- runHunterRuntimeWithContext(request, hunter.Config{
+					ProcessorAddr: "processor:55555", HunterID: "held-preparation",
+					ShutdownDrainTimeout: 20 * time.Millisecond, ShutdownTimeout: 100 * time.Millisecond,
+				}, protocolcatalog.MustLookup("dns"), hooks)
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("preparation did not enter")
+			}
+			stop()
+			select {
+			case <-setupContext.Done():
+			case <-time.After(5 * time.Second):
+				t.Fatal("setup did not observe cancellation")
+			}
+			select {
+			case err := <-result:
+				var outcome *huntershutdown.Error
+				require.ErrorAs(t, err, &outcome)
+				require.Equal(t, huntershutdown.DeadlineExceeded, outcome.Outcome)
+				require.False(t, outcome.OwnerJoined)
+			case <-time.After(5 * time.Second):
+				t.Fatal("total deadline did not release the caller during setup")
+			}
+			require.Zero(t, cleanupCalls.Load(), "deadline return cannot close resources beneath setup")
+			if owner != nil {
+				require.ErrorIs(t, owner.Close(), hunter.ErrHunterRunning)
+			}
+			unblock()
+			select {
+			case <-cleaned:
+			case <-time.After(5 * time.Second):
+				t.Fatal("partial setup owner did not clean up after release")
+			}
+			if owner != nil {
+				select {
+				case <-owner.RunDone():
+				case <-time.After(5 * time.Second):
+					t.Fatal("actual owner did not join")
+				}
+				require.NoError(t, owner.Close())
+			}
+			require.Zero(t, started.Load(), "late preparation cannot start capture after stop")
+			require.EqualValues(t, 1, cleanupCalls.Load())
+		})
+	}
 }

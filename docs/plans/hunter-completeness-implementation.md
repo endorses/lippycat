@@ -757,7 +757,7 @@ The coordinator must distinguish the first stop request from cancellation of acc
 
 Reconnect/setup admission and accepted payload delivery currently share source contexts and must be separated. Freezing replacement setup must not suppress authenticated revocation, destination blocking or expiry. Drain must not create a new registration/session, renew proofs or leases, replace captured attribution, or treat dispatcher/spool admission as receiver custody. Keep final status on the pinned existing control owner; use no fresh per-stage timeout. Configured-deadline boundary tests require ready-work barriers and an injected monotonic clock, independently of scheduler timing.
 
-- [ ] Replace protocol sleeps and conditional joins with one shutdown coordinator using the first stop request's monotonic origin, drain budget and total budget.
+- [x] Replace protocol sleeps and conditional joins with one shutdown coordinator using the first stop request's monotonic origin, drain budget and total budget.
 - [x] Replace the hunter CLI's ordinary sleep/conditional join with an unconditional start-hook result join; accept successful early completion and preserve a run error that arrives during cancellation before protocol/store cleanup.
 - [x] Resolve strict shutdown drain/total millisecond settings across flags, canonical environment, YAML and typed configuration; validate before side effects and report the same effective values.
 - [x] Coordinate a running hunter's first stop, absolute drain/total deadlines and actual cleanup completion separately; retain native worker lifetimes while accepted work drains and keep final command/store cleanup in the same owner.
@@ -15444,3 +15444,17 @@ shutdown; deliberately retained output requires typed incomplete delivery and
 exact custody preservation. Focused ownership, admission, configuration and
 policy controls also pass with repeated ordinary and LI race checks. Runtime
 source remains unchanged through final qualification.
+
+## Execution update — shutdown ownership includes construction and setup
+
+All hunter command paths now enter one configured run owner before resourceful construction, command/native setup and optional VoIP RTP admission. The same first-stop coordinator owns those stages, packet processing and final cleanup; preparation cannot change its normalized budgets. A stop cancels unfinished setup immediately while accepted native work retains its separate lifetime. A late constructor or setup result cannot start capture after stop, and a deadline result leaves its resources with the actual owner until cleanup completes.
+
+Partial cleanup returned with an error is retained. Native workers and final cleanup retries retire before media-rule observers and reverse command/session cleanup; persistent resources close last. Original startup errors retain their identity when cleanup succeeds, earlier cleanup failures remain visible in the run result, and later `Close` reuses the final resource result without more I/O. The VoIP native factory now receives the exact prepared admission session across passes. Heartbeat lane retirement also finishes before its connection wait-group claim is released.
+
+The [preparation ownership follow-up](../research/hunter-completeness-coverage.md#hc-6-preparation-ownership) links controlled-clock tests with real exclusive store locks, actual fake-map native pass transfer, failed setup cleanup ordering and the heartbeat retirement barrier regression. Independent review confirms all base/DNS/TLS/HTTP/email/VoIP hunter entrypoints and legacy `Hunter.Start` use the same coordinator. The encompassing coordinator implementation item is complete. The broader nested-owner audit, blocked-stage/protocol matrix and independent correlation/delivery requirements remain open.
+
+Checklist accounting is 347 checked and 94 unchecked items. No new wire format, processor telemetry contract or performance acceptance gate is introduced.
+
+Final verification passes the full `make test` entrypoint (hunter 117.292s, integration 122.910s and every dedicated LI package) and complete affected all+LI race suites (hunter 126.764s, command 6.497s and connection). Repeated constructor/setup/error-preservation races pass three runs. All supported non-CUDA builds, test-package compilation, vet partitions and LI implementation exclusion pass. Manual validation passes all 47 checks with all 6,714 current messages translated in German and Catalan; three editions build, and six changed pages pass rendered review. The existing gettext/mdBook version warning remains nonfatal.
+
+The established kernel/live-capture suite passes (575.471s), including every tap/hunter command group and mandatory local selection; only its explicitly disabled optional measurement is skipped. That run covers the new setup/session wiring before the later error-identity and final retry-result refinements, which are covered by the final full normal/race suites. Runtime/test and manual source hashes remain unchanged through their final checks. Verification uses the committed API schema.

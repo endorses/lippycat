@@ -12,23 +12,33 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
+	"github.com/endorses/lippycat/internal/pkg/logger"
 )
 
 type shutdownCancellation struct{ cancel context.CancelFunc }
 
 type hunterShutdownState struct {
-	authorityRevoked atomic.Bool
-	responsibility   atomic.Pointer[string]
-	request          context.Context
-	coordinator      *huntershutdown.Coordinator
-	control          atomic.Pointer[shutdownCancellation]
-	route            atomic.Pointer[connection.Manager]
-	sourceDone       chan struct{}
-	mu               sync.Mutex
-	cleanupErr       error
-	drainErr         error
-	result           error
+	hunter             atomic.Pointer[Hunter]
+	accepted           context.Context
+	cancel             context.CancelFunc
+	done               chan struct{}
+	sourceOnce         sync.Once
+	preparationCleanup []func() error // actual owner only
+	preparationOnce    sync.Once
+	preparationErr     error
+	authorityRevoked   atomic.Bool
+	responsibility     atomic.Pointer[string]
+	request            context.Context
+	coordinator        *huntershutdown.Coordinator
+	control            atomic.Pointer[shutdownCancellation]
+	route              atomic.Pointer[connection.Manager]
+	sourceDone         chan struct{}
+	mu                 sync.Mutex
+	cleanupErr         error
+	drainErr           error
+	result             error
 }
 
 // PrepareRunContext gives accepted native workers a lifetime distinct from the
@@ -68,91 +78,172 @@ func (h *Hunter) startOwned(ctx context.Context, run func(context.Context) error
 		return err
 	}
 	h.PrepareRunContext(ctx)
-	coordinator, err := huntershutdown.New(huntershutdown.Limits{DrainTimeout: h.config.ShutdownDrainTimeout, Timeout: h.config.ShutdownTimeout}, h.shutdownClock)
+	state, err := newHunterShutdownState(ctx, h.config, h.shutdownClock, h.ctx, h.cancel)
 	if err != nil {
 		h.finishRun()
 		return err
 	}
-	state := &hunterShutdownState{coordinator: coordinator, request: ctx, sourceDone: make(chan struct{})}
-	initialResponsibility := "run initialization or packet processing"
-	state.responsibility.Store(&initialResponsibility)
-	h.shutdown.Store(state)
-	h.lifecycleMu.Lock()
-	h.runDone = make(chan struct{})
-	done := h.runDone
-	h.lifecycleMu.Unlock()
-	callbackDone := make(chan struct{})
-	stopCallback := context.AfterFunc(ctx, func() {
-		defer close(callbackDone)
-		h.requestShutdown()
-	})
-	if ctx.Err() != nil {
-		h.requestShutdown()
+	state.attach(h)
+	return state.execute(func() error { return run(ctx) })
+}
+
+func newHunterShutdownState(ctx context.Context, config Config, clock pacing.Clock, accepted context.Context, cancel context.CancelFunc) (*hunterShutdownState, error) {
+	coordinator, err := huntershutdown.New(huntershutdown.Limits{DrainTimeout: config.ShutdownDrainTimeout, Timeout: config.ShutdownTimeout}, clock)
+	if err != nil {
+		return nil, err
 	}
-	go h.stopSourceForDrain(state)
-	go func() {
-		<-coordinator.DrainDone()
-		h.CancelAcceptedWork()
-		if coordinator.DrainExpired() {
-			state.cancelControl()
+	if accepted == nil {
+		accepted, cancel = context.WithCancel(context.WithoutCancel(ctx))
+	}
+	state := &hunterShutdownState{coordinator: coordinator, request: ctx, accepted: accepted, cancel: cancel, done: make(chan struct{}), sourceDone: make(chan struct{})}
+	state.phase("hunter construction")
+	return state, nil
+}
+
+// attach publishes only a fully allocated capture manager. Constructor fields
+// remain private to the actual owner; stop observers touch only this fixed gate.
+func (s *hunterShutdownState) attach(h *Hunter) {
+	h.ctx, h.cancel = s.accepted, s.cancel
+	h.shutdown.Store(s)
+	h.lifecycleMu.Lock()
+	h.runDone = s.done
+	oldCleanup := h.runCleanup
+	h.runCleanup = func() error {
+		var err error
+		if oldCleanup != nil {
+			err = oldCleanup()
 		}
-		<-coordinator.TotalDone()
-		state.cancelControl()
+		return errors.Join(err, s.finishPreparationCleanup())
+	}
+	h.lifecycleMu.Unlock()
+	s.hunter.Store(h)
+	s.sourceOnce.Do(func() { go h.stopSourceForDrain(s) })
+	if s.coordinator.Stopped() {
+		s.requestStop()
+	}
+}
+
+func (s *hunterShutdownState) phase(phase string) { s.responsibility.Store(&phase) }
+
+func (s *hunterShutdownState) requestStop() {
+	s.coordinator.Stop()
+	if h := s.hunter.Load(); h != nil && h.captureManager != nil {
+		h.captureManager.StopAdmission()
+	}
+	if route := s.route.Load(); route != nil {
+		route.BeginDrain()
+	}
+}
+
+func (s *hunterShutdownState) finishPreparationCleanup() error {
+	s.preparationOnce.Do(func() {
+		for i := len(s.preparationCleanup) - 1; i >= 0; i-- {
+			s.preparationErr = errors.Join(s.preparationErr, s.preparationCleanup[i]())
+		}
+	})
+	return s.preparationErr
+}
+
+// execute gives constructor, preparation, run and cleanup one actual owner. Its
+// deadline observer never acquires or closes partially constructed resources.
+func (s *hunterShutdownState) execute(run func() error) error {
+	callbackDone := make(chan struct{})
+	stopCallback := context.AfterFunc(s.request, func() { defer close(callbackDone); s.requestStop() })
+	if s.request.Err() != nil {
+		s.requestStop()
+	}
+	go func() {
+		<-s.coordinator.DrainDone()
+		s.cancel()
+		if s.coordinator.DrainExpired() {
+			s.cancelControl()
+		}
+		<-s.coordinator.TotalDone()
+		s.cancelControl()
 	}()
 	go func() {
-		runErr := run(ctx)
-		if ctx.Err() != nil && onlyCancellation(runErr) && (h.captureManager == nil || !h.captureManager.IsOffline()) {
+		runErr := run()
+		h := s.hunter.Load()
+		if s.request.Err() != nil && onlyCancellation(runErr) && (h == nil || h.captureManager == nil || !h.captureManager.IsOffline()) {
 			runErr = nil
 		}
-		h.beginShutdownCleanup()
+		if h != nil {
+			h.beginShutdownCleanup()
+		} else {
+			s.requestStop()
+			s.sourceOnce.Do(func() { close(s.sourceDone) })
+			s.coordinator.FinishDrain()
+			s.cancel()
+		}
 		if !stopCallback() {
 			<-callbackDone
 		}
-		state.cancelControl()
-		if err := h.finishCommandCleanup(); err != nil {
-			runErr = errors.Join(runErr, err)
+		s.cancelControl()
+		if h != nil {
+			// Run may have failed before its ordinary joins were installed. Join any
+			// preparation-created source before native or session cleanup.
+			if h.captureManager != nil {
+				if err := h.captureManager.Quiesce(context.Background()); err != nil {
+					runErr = errors.Join(runErr, err)
+				}
+				h.captureManager.Stop()
+			}
+			h.closeOwnedHTTPProcessor()
+			nativeErr := h.recordShutdownCleanupError(h.finalizeCaptureProtocolPass())
+			mediaErr := h.recordShutdownCleanupError(h.closeMediaRules())
+			if err := errors.Join(nativeErr, mediaErr, h.finishCommandCleanup()); err != nil {
+				runErr = errors.Join(runErr, err)
+			}
+			h.lifecycleMu.Lock()
+			h.lifecycleCloseDone = make(chan struct{})
+			closeDone := h.lifecycleCloseDone
+			h.lifecycleMu.Unlock()
+			s.phase("persistent resource cleanup")
+			cleanupErr := h.recordShutdownCleanupError(h.closeResources())
+			if cleanupErr != nil {
+				runErr = errors.Join(runErr, cleanupErr)
+			}
+			h.lifecycleMu.Lock()
+			h.lifecycleCloseErr = cleanupErr
+			close(closeDone)
+			h.lifecycleMu.Unlock()
+			h.finishRun()
+		} else {
+			s.phase("preconstruction cleanup")
+			cleanupErr := s.finishPreparationCleanup()
+			s.mu.Lock()
+			s.cleanupErr = errors.Join(s.cleanupErr, cleanupErr)
+			s.mu.Unlock()
+			if cleanupErr != nil {
+				runErr = errors.Join(runErr, cleanupErr)
+			}
 		}
-		// Include final retries/resource release in this same actual owner's
-		// total budget. Later Close calls share this result without more I/O.
-		h.lifecycleMu.Lock()
-		h.lifecycleCloseDone = make(chan struct{})
-		closeDone := h.lifecycleCloseDone
-		h.lifecycleMu.Unlock()
-		h.shutdownResponsibility("persistent resource cleanup")
-		cleanupErr := h.recordShutdownCleanupError(h.closeResources())
-		if cleanupErr != nil {
-			runErr = errors.Join(runErr, cleanupErr)
+		s.mu.Lock()
+		s.result = runErr
+		s.mu.Unlock()
+		s.coordinator.Complete()
+		if s.coordinator.TotalExpired() && runErr != nil {
+			logger.Error("Hunter cleanup completed after shutdown deadline", "error", runErr)
 		}
-		h.lifecycleMu.Lock()
-		h.lifecycleCloseErr = cleanupErr
-		close(closeDone)
-		h.lifecycleMu.Unlock()
-		state.mu.Lock()
-		state.result = runErr
-		state.mu.Unlock()
-		// Only this joined owner can release the lifecycle guard.
-		h.finishRun()
-		coordinator.Complete()
-		close(done)
+		close(s.done)
 	}()
+	result := func(joined bool) error { return s.hunter.Load().shutdownResult(s, joined) }
 	select {
-	case <-done:
-		return h.shutdownResult(state, true)
-	case <-coordinator.TotalDone():
-		// Completion and the deadline can be ready together. The coordinator
-		// records actual completion time, rather than observer scheduling time.
+	case <-s.done:
+		return result(true)
+	case <-s.coordinator.TotalDone():
 		select {
-		case <-done:
-			return h.shutdownResult(state, true)
+		case <-s.done:
+			return result(true)
 		default:
 		}
-		if coordinator.TotalExpired() {
-			h.CancelAcceptedWork()
-			state.cancelControl()
-			return h.shutdownResult(state, false)
+		if s.coordinator.TotalExpired() {
+			s.cancel()
+			s.cancelControl()
+			return result(false)
 		}
-		<-done
-		return h.shutdownResult(state, true)
+		<-s.done
+		return result(true)
 	}
 }
 
@@ -168,13 +259,7 @@ func (h *Hunter) requestShutdown() {
 	if state == nil {
 		return
 	}
-	state.coordinator.Stop()
-	if h.captureManager != nil {
-		h.captureManager.StopAdmission()
-	}
-	if route := state.route.Load(); route != nil {
-		route.BeginDrain()
-	}
+	state.requestStop()
 }
 
 func (h *Hunter) stopSourceForDrain(state *hunterShutdownState) {
@@ -274,8 +359,10 @@ func (h *Hunter) shutdownResult(state *hunterShutdownState, joined bool) error {
 	}
 	state.mu.Unlock()
 	cause := runErr
-	if terminal := h.terminalError(); terminal != nil && !errors.Is(cause, terminal) {
-		cause = errors.Join(cause, terminal)
+	if h != nil {
+		if terminal := h.terminalError(); terminal != nil && !errors.Is(cause, terminal) {
+			cause = errors.Join(cause, terminal)
+		}
 	}
 	if drainErr != nil {
 		cause = errors.Join(cause, drainErr)

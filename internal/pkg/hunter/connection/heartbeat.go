@@ -153,8 +153,10 @@ func (m *Manager) sendHeartbeatsFor(owner heartbeatOwner) {
 			}
 			m.markGenerationDisconnected(owner.generation)
 		}
-		m.connWg.Done()
 		m.retireHeartbeatLane(lane, result)
+		// Retirement publishes the final lane result and clears its owner.
+		// A connection join must include that last mutation, not only its RPCs.
+		m.connWg.Done()
 	}()
 	stream, err := owner.client.Heartbeat(ctx)
 	if err != nil {

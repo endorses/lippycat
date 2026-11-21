@@ -33,6 +33,8 @@ import (
 )
 
 type hunterMediaRules struct {
+	closeOnce               sync.Once
+	closeErr                error
 	beforeUpdate            func() error
 	store                   *mediarules.Store
 	runtime                 *core.Runtime
@@ -45,6 +47,21 @@ type hunterMediaRules struct {
 	receiver                *wire.Receiver
 	capturePolicyCurrent    func(uint64) bool
 	captureMediaRuleAllowed func(*management.MediaRule, gopacket.Packet, uint32, time.Time) bool
+}
+
+// closeMediaRules runs only after all capture/native/control users have joined.
+// Store closure notifies admission observers, so it precedes session cleanup.
+func (h *Hunter) closeMediaRules() error {
+	if h.mediaRules == nil {
+		return nil
+	}
+	r := h.mediaRules
+	r.closeOnce.Do(func() {
+		if err := r.store.Close(); err != nil {
+			r.closeErr = fmt.Errorf("close temporary hunter media rules: %w", err)
+		}
+	})
+	return r.closeErr
 }
 
 func (h *Hunter) configureMediaRules() error {

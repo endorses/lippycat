@@ -33,10 +33,12 @@ type CaptureProtocolPass struct {
 type CaptureProtocolPassFactory func(context.Context, *Hunter) (CaptureProtocolPass, error)
 
 type captureProtocolPassState struct {
-	mu      sync.Mutex
-	factory CaptureProtocolPassFactory
-	current *CaptureProtocolPass
-	closed  bool
+	mu        sync.Mutex
+	factory   CaptureProtocolPassFactory
+	current   *CaptureProtocolPass
+	closed    bool
+	finalized bool
+	finalErr  error
 }
 
 // ConfigureCaptureProtocolPass installs the initial native owner before Start,
@@ -215,6 +217,9 @@ func (h *Hunter) CloseCaptureProtocolPass() error {
 	state := &h.captureProtocols
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	if state.finalized {
+		return state.finalErr
+	}
 	state.closed = true
 	owner := state.current
 	if owner != nil && owner.Close != nil {
@@ -224,6 +229,31 @@ func (h *Hunter) CloseCaptureProtocolPass() error {
 	}
 	state.current = nil
 	return nil
+}
+
+// finalizeCaptureProtocolPass performs the final quiescent cleanup retry before
+// command/session owners retire, then caches the result without later I/O.
+func (h *Hunter) finalizeCaptureProtocolPass() error {
+	state := &h.captureProtocols
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.finalized {
+		return state.finalErr
+	}
+	state.closed = true
+	var initialErr error
+	if owner := state.current; owner != nil && owner.Close != nil {
+		initialErr = owner.Close()
+		state.finalErr = initialErr
+		if initialErr != nil {
+			state.finalErr = owner.Close()
+		}
+	}
+	state.finalized = true
+	if state.finalErr == nil {
+		state.current = nil
+	}
+	return errors.Join(initialErr, state.finalErr)
 }
 
 func (h *Hunter) installCaptureProtocolPass(owner *CaptureProtocolPass) {

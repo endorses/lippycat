@@ -192,7 +192,7 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	return runCatalogHunterRuntime(config, "http", hunterRuntimeHooks{
-		setup: func(_ context.Context, h *hunter.Hunter) (func(), error) {
+		setup: func(_ context.Context, _ context.Context, h *hunter.Hunter) (func() error, error) {
 			// The constructor installs the concrete packet/event selector before
 			// cached policy validation and capability publication.
 			logger.Info("HTTP hunter initialized with content filtering",

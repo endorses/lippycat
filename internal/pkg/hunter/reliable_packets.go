@@ -266,7 +266,7 @@ func (h *Hunter) Close() error {
 func (h *Hunter) closeResources() error {
 	h.CancelAcceptedWork()
 	h.closeOwnedHTTPProcessor()
-	err := h.CloseCaptureProtocolPass()
+	err := errors.Join(h.CloseCaptureProtocolPass(), h.closeMediaRules())
 	if producer := h.reliablePacketProducer(); producer != nil {
 		err = errors.Join(err, producer.Close())
 	}

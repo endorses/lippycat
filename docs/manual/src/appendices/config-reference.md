@@ -616,7 +616,7 @@ Packet-buffer and batch sizes, batch timeout, and SLOW interval must be positive
 
 `--shutdown-timeout-ms` maps to YAML `hunter.shutdown_timeout_ms` and environment `LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS`; the default is `10000` milliseconds.
 
-Explicit flags override the exact environment variable, YAML, then the default. Values require positive decimal integer milliseconds within the platform integer and duration range; drain must not exceed total. Zero, signs, whitespace, fractional values, units, nulls and wrong YAML types are rejected. A valid higher-priority value can override an invalid lower-priority value. Both deadlines start at the first stop request, including cleanup in the total budget; repeated requests cannot extend them. See [Graceful Shutdown](../part3-distributed/hunt.md#graceful-shutdown) for accepted work, retained custody and cleanup ownership.
+Explicit flags override the exact environment variable, YAML, then the default. Values require positive decimal integer milliseconds within the platform integer and duration range; drain must not exceed total. Zero, signs, whitespace, fractional values, units, nulls and wrong YAML types are rejected. A valid higher-priority value can override an invalid lower-priority value. Both deadlines start at the first stop request, even during resourceful construction or protocol setup, including cleanup in the total budget; repeated requests cannot extend them. See [Graceful Shutdown](../part3-distributed/hunt.md#graceful-shutdown) for accepted work, retained custody and cleanup ownership.
 
 #### Hunter TLS {#hunter-tls}
 

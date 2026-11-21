@@ -83,6 +83,7 @@ type ConnectedHunter struct {
 	CaptureBufferSIPDrops                       uint64
 	CaptureBufferSIPDemotions                   uint64
 	SelectionRevalidationRejectedPacketProducts *uint64 // nil: peer did not report local selection diagnostics
+	ObservedCaptureBoundaryRefusedAttempts      *uint64 // nil: peer did not report observed-boundary attempts
 	SendErrorPacketProducts                     *uint64 // nil: peer did not report RPC send diagnostics
 	BatchQueueRefusedPacketProducts             *uint64 // nil: legacy peer did not report this measurement
 	CaptureQueueRetiredPacketProducts           *uint64 // nil: legacy peer did not report this measurement
@@ -455,6 +456,10 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			if stats.SelectionRevalidationRejectedPacketProducts != nil {
 				hunter.SelectionRevalidationRejectedPacketProducts = proto.Uint64(*stats.SelectionRevalidationRejectedPacketProducts)
 			}
+			hunter.ObservedCaptureBoundaryRefusedAttempts = nil
+			if stats.ObservedCaptureBoundaryRefusedAttempts != nil {
+				hunter.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*stats.ObservedCaptureBoundaryRefusedAttempts)
+			}
 			hunter.SendErrorPacketProducts = nil
 			if stats.SendErrorPacketProducts != nil {
 				hunter.SendErrorPacketProducts = proto.Uint64(*stats.SendErrorPacketProducts)
@@ -665,6 +670,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.SelectionRevalidationRejectedPacketProducts != nil {
 			snapshot.SelectionRevalidationRejectedPacketProducts = proto.Uint64(*hunter.SelectionRevalidationRejectedPacketProducts)
+		}
+		if hunter.ObservedCaptureBoundaryRefusedAttempts != nil {
+			snapshot.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*hunter.ObservedCaptureBoundaryRefusedAttempts)
 		}
 		if hunter.SendErrorPacketProducts != nil {
 			snapshot.SendErrorPacketProducts = proto.Uint64(*hunter.SendErrorPacketProducts)

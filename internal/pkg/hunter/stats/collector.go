@@ -44,6 +44,7 @@ type Collector struct {
 	batchQueueRefusedPacketProducts             atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
 	sendErrorPacketProducts                     atomic.Uint64
+	observedCaptureBoundaryRefusedAttempts      atomic.Uint64
 	bufferBytes                                 atomic.Uint64
 	captureLosses, analysisLosses, queueLosses  atomic.Uint64
 	unsupportedKindLosses, transportLosses      atomic.Uint64
@@ -124,6 +125,20 @@ func (c *Collector) RecordSendErrorPacketProducts(count uint64) {
 
 func (c *Collector) GetSendErrorPacketProducts() uint64 {
 	return c.sendErrorPacketProducts.Load()
+}
+
+// RecordObservedCaptureBoundaryRefusedAttempts counts refused calls, whose
+// retained packet-product cardinality is unknown. Preserve their existing
+// legacy dropped increment within the same source snapshot barrier.
+func (c *Collector) RecordObservedCaptureBoundaryRefusedAttempts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.observedCaptureBoundaryRefusedAttempts, count, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
+}
+
+func (c *Collector) GetObservedCaptureBoundaryRefusedAttempts() uint64 {
+	return c.observedCaptureBoundaryRefusedAttempts.Load()
 }
 
 func (c *Collector) IncrementCaptureLoss(count uint64)  { c.add(&c.captureLosses, count) }
@@ -270,6 +285,7 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	captureRetired := counts.CaptureQueueRetired
 	selectionRejected := counts.SelectionRevalidationRejected
 	sendErrors := counts.SendErrorPacketProducts
+	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
 	return &management.HunterStats{
 		TcpCounters:                                 tcpMetadata,
 		TcpEstablishedIdleRetentions:                tcp.EstablishedIdleRetentions,
@@ -297,6 +313,7 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 		CaptureQueueRetiredPacketProducts:           &captureRetired,
 		SelectionRevalidationRejectedPacketProducts: &selectionRejected,
 		SendErrorPacketProducts:                     &sendErrors,
+		ObservedCaptureBoundaryRefusedAttempts:      &observedRefusals,
 		BufferBytes:                                 c.bufferBytes.Load(),
 		ActiveFilters:                               activeFilters,
 		CpuPercent:                                  float32(metrics.CPUPercent),

@@ -89,6 +89,8 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		fmt.Sprintf("Legacy post-capture drops %d; queue-refused subset %s (not additive)", s.BatchChannelDrops, batchReportCount(s.BatchQueueRefusedPacketProducts)),
 		"Selection-revalidation rejected packet products: " + batchReportCount(s.SelectionRevalidationRejectedPacketProducts) + " (nonadditive legacy dropped subset)",
 		"Send-error packet products: " + batchReportCount(s.SendErrorPacketProducts) + " (uncertain RPC outcomes; nonadditive, not unique packet loss)",
+		"Observed-capture boundary refused attempts: " + batchReportCount(s.ObservedCaptureBoundaryRefusedAttempts) + " (pre-callback lifetime/policy checks; repeated probes count separately)",
+		"Boundary refusal attempts are nonadditive with legacy drops, not packet products or unique packet loss.",
 		"Selected retirement discards: " + batchReportCount(s.RetirementDiscards) + "; capture-queue retired products: " + batchReportCount(s.CaptureQueueRetiredPacketProducts),
 	}
 	if s.QueueGaugesAvailable == nil {

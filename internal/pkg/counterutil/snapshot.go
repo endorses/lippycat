@@ -3,7 +3,8 @@ package counterutil
 // Snapshot contains one barrier-protected source collector observation. Capture
 // counts are original records, matched/forwarded/retirement/refusal counts are
 // packet products. Send-error products describe uncertain attempted handoffs,
-// not unique remote loss. The five loss-kind fields retain their existing stage-specific units and
+// not unique remote loss. Observed-boundary refusals count calls, not products.
+// The five loss-kind fields retain their existing stage-specific units and
 // must not be added to packet totals. Byte
 // and slot gauges, detector counters and independent raw-custody epochs are not
 // part of this lifetime.
@@ -11,6 +12,7 @@ type Snapshot struct {
 	CaptureQueueRetired                                                      uint64
 	SelectionRevalidationRejected                                            uint64
 	SendErrorPacketProducts                                                  uint64
+	ObservedCaptureBoundaryRefusedAttempts                                   uint64
 	Epoch                                                                    string
 	Saturated                                                                bool
 	Captured, Matched, Forwarded                                             uint64

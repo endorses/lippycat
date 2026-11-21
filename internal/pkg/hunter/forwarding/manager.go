@@ -139,6 +139,13 @@ type sendErrorStats interface {
 	GetSendErrorPacketProducts() uint64
 }
 
+// Boundary calls do not expose their retained packet cardinality. Only owners
+// implementing this capability may publish measured call-attempt counters.
+type observedBoundaryRefusalStats interface {
+	RecordObservedCaptureBoundaryRefusedAttempts(uint64)
+	GetObservedCaptureBoundaryRefusedAttempts() uint64
+}
+
 // PacketBufferProvider provides access to the packet buffer
 type PacketBufferProvider interface {
 	GetPacketBuffer() *capture.PacketBuffer
@@ -832,6 +839,11 @@ func (m *Manager) SendBatch() {
 	}
 	var captureRetired uint64
 	var sendErrors uint64
+	var observedRefusals uint64
+	observedStats, observedRefusalsKnown := m.statsCollector.(observedBoundaryRefusalStats)
+	if observedRefusalsKnown {
+		observedRefusals = observedStats.GetObservedCaptureBoundaryRefusedAttempts()
+	}
 	sendStats, sendErrorsKnown := m.statsCollector.(sendErrorStats)
 	if sendErrorsKnown {
 		sendErrors = sendStats.GetSendErrorPacketProducts()
@@ -879,6 +891,7 @@ func (m *Manager) SendBatch() {
 		captureRetiredKnown = true
 		selectionRejected = snapshot.SelectionRevalidationRejected
 		sendErrors = snapshot.SendErrorPacketProducts
+		observedRefusals = snapshot.ObservedCaptureBoundaryRefusedAttempts
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
 	}
 
@@ -912,6 +925,8 @@ func (m *Manager) SendBatch() {
 			SelectionRevalidationRejectedPacketProductsKnown: selectionRejectedKnown,
 			SendErrorPacketProducts:                          sendErrors,
 			SendErrorPacketProductsKnown:                     sendErrorsKnown,
+			ObservedCaptureBoundaryRefusedAttempts:           observedRefusals,
+			ObservedCaptureBoundaryRefusedAttemptsKnown:      observedRefusalsKnown,
 			QueueGaugesAvailable:                             queueAvailable,
 			QueueGaugesAvailableKnown:                        true,
 			BufferUsageAvailableKnown:                        true,
@@ -1707,7 +1722,11 @@ func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bo
 	if !valid {
 		// Compatibility counter: one refused callback, not an inferred number
 		// of packet products retained by an asynchronous protocol owner.
-		m.statsCollector.IncrementDropped(1)
+		if measured, ok := m.statsCollector.(observedBoundaryRefusalStats); ok {
+			measured.RecordObservedCaptureBoundaryRefusedAttempts(1)
+		} else {
+			m.statsCollector.IncrementDropped(1)
+		}
 		return false
 	}
 	return apply()

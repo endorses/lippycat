@@ -3163,8 +3163,16 @@ type BatchStats struct {
 	// and sticky saturation. Never infer custody, receiver acceptance or health.
 	// Absent means this stage is unavailable; present zero is measured.
 	SendErrorPacketProducts *uint64 `protobuf:"varint,23,opt,name=send_error_packet_products,json=sendErrorPacketProducts,proto3,oneof" json:"send_error_packet_products,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Calls refused by the observed-capture pre-callback lifetime/policy gate.
+	// Counts attempts, including repeated validity probes; retained packet or
+	// message cardinality is unknown. Excludes initialization refusal and an
+	// admitted callback returning false. Nonadditive subset of legacy dropped/
+	// channel totals, sharing source epoch and sticky saturation. Not packet
+	// loss, selection-product rejection, custody, receiver acceptance or health.
+	// Absent means unavailable (including native handoff); zero is measured.
+	ObservedCaptureBoundaryRefusedAttempts *uint64 `protobuf:"varint,24,opt,name=observed_capture_boundary_refused_attempts,json=observedCaptureBoundaryRefusedAttempts,proto3,oneof" json:"observed_capture_boundary_refused_attempts,omitempty"`
+	unknownFields                          protoimpl.UnknownFields
+	sizeCache                              protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -3354,6 +3362,13 @@ func (x *BatchStats) GetSelectionRevalidationRejectedPacketProducts() uint64 {
 func (x *BatchStats) GetSendErrorPacketProducts() uint64 {
 	if x != nil && x.SendErrorPacketProducts != nil {
 		return *x.SendErrorPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetObservedCaptureBoundaryRefusedAttempts() uint64 {
+	if x != nil && x.ObservedCaptureBoundaryRefusedAttempts != nil {
+		return *x.ObservedCaptureBoundaryRefusedAttempts
 	}
 	return 0
 }
@@ -5349,7 +5364,7 @@ const file_data_proto_rawDesc = "" +
 	"\fbody_preview\x18\x05 \x01(\tR\vbodyPreview\x12\x1b\n" +
 	"\tbody_size\x18\x06 \x01(\x05R\bbodySize\x12%\n" +
 	"\x0ebody_truncated\x18\a \x01(\bR\rbodyTruncated\x12!\n" +
-	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\xe4\f\n" +
+	"\fcontent_type\x18\b \x01(\tR\vcontentType\"\xf4\r\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -5375,7 +5390,8 @@ const file_data_proto_rawDesc = "" +
 	"\x16queue_gauges_available\x18\x14 \x01(\bH\x04R\x14queueGaugesAvailable\x88\x01\x01\x129\n" +
 	"\x16buffer_usage_available\x18\x15 \x01(\bH\x05R\x14bufferUsageAvailable\x88\x01\x01\x12i\n" +
 	"/selection_revalidation_rejected_packet_products\x18\x16 \x01(\x04H\x06R+selectionRevalidationRejectedPacketProducts\x88\x01\x01\x12@\n" +
-	"\x1asend_error_packet_products\x18\x17 \x01(\x04H\aR\x17sendErrorPacketProducts\x88\x01\x01B\x16\n" +
+	"\x1asend_error_packet_products\x18\x17 \x01(\x04H\aR\x17sendErrorPacketProducts\x88\x01\x01\x12_\n" +
+	"*observed_capture_boundary_refused_attempts\x18\x18 \x01(\x04H\bR&observedCaptureBoundaryRefusedAttempts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -5383,7 +5399,8 @@ const file_data_proto_rawDesc = "" +
 	"\x17_queue_gauges_availableB\x19\n" +
 	"\x17_buffer_usage_availableB2\n" +
 	"0_selection_revalidation_rejected_packet_productsB\x1d\n" +
-	"\x1b_send_error_packet_products\"\xa0\x02\n" +
+	"\x1b_send_error_packet_productsB-\n" +
+	"+_observed_capture_boundary_refused_attempts\"\xa0\x02\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

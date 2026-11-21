@@ -918,6 +918,8 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.SelectionRevalidationRejectedPacketProductsKnown = hunter.Stats.SelectionRevalidationRejectedPacketProducts != nil
 		hunterInfo.SendErrorPacketProducts = hunter.Stats.GetSendErrorPacketProducts()
 		hunterInfo.SendErrorPacketProductsKnown = hunter.Stats.SendErrorPacketProducts != nil
+		hunterInfo.ObservedCaptureBoundaryRefusedAttempts = hunter.Stats.GetObservedCaptureBoundaryRefusedAttempts()
+		hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = hunter.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 		hunterInfo.BatchQueueRefusedPacketProducts = hunter.Stats.GetBatchQueueRefusedPacketProducts()
 		hunterInfo.CaptureQueueRetiredPacketProducts = hunter.Stats.GetCaptureQueueRetiredPacketProducts()
 		hunterInfo.BatchQueueRefusedPacketProductsKnown = hunter.Stats.BatchQueueRefusedPacketProducts != nil
@@ -1082,6 +1084,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.SelectionRevalidationRejectedPacketProductsKnown = h.Stats.SelectionRevalidationRejectedPacketProducts != nil
 				hunterInfo.SendErrorPacketProducts = h.Stats.GetSendErrorPacketProducts()
 				hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
+				hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
+				hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 				hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
 				hunterInfo.CaptureQueueRetiredPacketProducts = h.Stats.GetCaptureQueueRetiredPacketProducts()
 				hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil
@@ -1247,6 +1251,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.SelectionRevalidationRejectedPacketProductsKnown = h.Stats.SelectionRevalidationRejectedPacketProducts != nil
 			hunterInfo.SendErrorPacketProducts = h.Stats.GetSendErrorPacketProducts()
 			hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
+			hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
+			hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 			hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
 			hunterInfo.CaptureQueueRetiredPacketProducts = h.Stats.GetCaptureQueueRetiredPacketProducts()
 			hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil

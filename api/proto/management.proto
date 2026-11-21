@@ -467,6 +467,14 @@ message HunterStats {
     // and sticky saturation. Never infer custody, receiver acceptance or health.
     // Absent means this stage is unavailable; present zero is measured.
     optional uint64 send_error_packet_products = 55;
+    // Calls refused by the observed-capture pre-callback lifetime/policy gate.
+    // Counts attempts, including repeated validity probes; retained packet or
+    // message cardinality is unknown. Excludes initialization refusal and an
+    // admitted callback returning false. Nonadditive subset of legacy dropped/
+    // channel totals, sharing source epoch and sticky saturation. Not packet
+    // loss, selection-product rejection, custody, receiver acceptance or health.
+    // Absent means unavailable (including native handoff); zero is measured.
+    optional uint64 observed_capture_boundary_refused_attempts = 56;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

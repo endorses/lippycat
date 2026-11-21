@@ -61,6 +61,13 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		}
 		result.WriteString("    Send-error packet products: " + sendErrors + "\n")
 		result.WriteString("    Uncertain RPC outcomes; nonadditive, not unique packet loss.\n")
+		boundaryRefusals := "unavailable"
+		if hunter.ObservedCaptureBoundaryRefusedAttemptsKnown {
+			boundaryRefusals = strconv.FormatUint(hunter.ObservedCaptureBoundaryRefusedAttempts, 10)
+		}
+		result.WriteString("    Observed-capture boundary refused attempts: " + boundaryRefusals + "\n")
+		result.WriteString("    Refused pre-callback lifetime/policy checks; repeated probes count separately.\n")
+		result.WriteString("    Nonadditive legacy aggregate subset; not packet products or unique packet loss.\n")
 		queueRefusals := "unavailable"
 		if hunter.BatchQueueRefusedPacketProductsKnown {
 			queueRefusals = strconv.FormatUint(hunter.BatchQueueRefusedPacketProducts, 10)

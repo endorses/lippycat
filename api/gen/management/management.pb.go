@@ -2077,8 +2077,16 @@ type HunterStats struct {
 	// and sticky saturation. Never infer custody, receiver acceptance or health.
 	// Absent means this stage is unavailable; present zero is measured.
 	SendErrorPacketProducts *uint64 `protobuf:"varint,55,opt,name=send_error_packet_products,json=sendErrorPacketProducts,proto3,oneof" json:"send_error_packet_products,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Calls refused by the observed-capture pre-callback lifetime/policy gate.
+	// Counts attempts, including repeated validity probes; retained packet or
+	// message cardinality is unknown. Excludes initialization refusal and an
+	// admitted callback returning false. Nonadditive subset of legacy dropped/
+	// channel totals, sharing source epoch and sticky saturation. Not packet
+	// loss, selection-product rejection, custody, receiver acceptance or health.
+	// Absent means unavailable (including native handoff); zero is measured.
+	ObservedCaptureBoundaryRefusedAttempts *uint64 `protobuf:"varint,56,opt,name=observed_capture_boundary_refused_attempts,json=observedCaptureBoundaryRefusedAttempts,proto3,oneof" json:"observed_capture_boundary_refused_attempts,omitempty"`
+	unknownFields                          protoimpl.UnknownFields
+	sizeCache                              protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2492,6 +2500,13 @@ func (x *HunterStats) GetTcpCounters() *DiagnosticCounterMetadata {
 func (x *HunterStats) GetSendErrorPacketProducts() uint64 {
 	if x != nil && x.SendErrorPacketProducts != nil {
 		return *x.SendErrorPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetObservedCaptureBoundaryRefusedAttempts() uint64 {
+	if x != nil && x.ObservedCaptureBoundaryRefusedAttempts != nil {
+		return *x.ObservedCaptureBoundaryRefusedAttempts
 	}
 	return 0
 }
@@ -12464,7 +12479,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xc3\x1b\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xd3\x1c\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -12525,13 +12540,15 @@ const file_management_proto_rawDesc = "" +
 	"\tfragments\x184 \x01(\v2&.lippycat.management.FragmentTelemetryR\tfragments\x12i\n" +
 	"/selection_revalidation_rejected_packet_products\x185 \x01(\x04H\x04R+selectionRevalidationRejectedPacketProducts\x88\x01\x01\x12Q\n" +
 	"\ftcp_counters\x186 \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\vtcpCounters\x12@\n" +
-	"\x1asend_error_packet_products\x187 \x01(\x04H\x05R\x17sendErrorPacketProducts\x88\x01\x01B\x16\n" +
+	"\x1asend_error_packet_products\x187 \x01(\x04H\x05R\x17sendErrorPacketProducts\x88\x01\x01\x12_\n" +
+	"*observed_capture_boundary_refused_attempts\x188 \x01(\x04H\x06R&observedCaptureBoundaryRefusedAttempts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
 	"&_capture_queue_retired_packet_productsB2\n" +
 	"0_selection_revalidation_rejected_packet_productsB\x1d\n" +
-	"\x1b_send_error_packet_products\"\x95\x02\n" +
+	"\x1b_send_error_packet_productsB-\n" +
+	"+_observed_capture_boundary_refused_attempts\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

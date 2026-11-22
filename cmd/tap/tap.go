@@ -7,7 +7,6 @@ package tap
 import (
 	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
-	"os"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/auth"
@@ -555,7 +554,7 @@ func runTap(cmd *cobra.Command, args []string) error {
 }
 
 func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.Spec, effectiveBPF string, hooks tapRuntimeHooks) error {
-	hooks.MediaRuleSettings = tapPreparedMediaRuleSettings(cmd)
+	hooks.MediaRuleConfig = tapPreparedMediaRuleConfig(cmd)
 	logger.Info("Starting lippycat in standalone tap mode", "protocol", protocol.Name)
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)
@@ -642,13 +641,9 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 	}
 
 	// Set default tap ID to hostname if not specified
-	effectiveTapID := cmdutil.GetStringConfig("tap.tap_id", tapID)
-	if effectiveTapID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		effectiveTapID = hostname + "-tap"
+	effectiveTapID, err := tapMediaRuleProcessorID(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build processor configuration

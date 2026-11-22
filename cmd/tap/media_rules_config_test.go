@@ -57,7 +57,9 @@ func TestTapMediaRulesAllProfilesPrepareZeroDefaultsBeforeDebug(t *testing.T) {
 			tapMediaRuleFixture(t, cmd, map[string]any{"enabled": false, "rule_ttl": 0, "max_lifetime": 0, "clock_uncertainty": 0, "max_rules": 0, "max_bytes": 0, "max_endpoints": 0, "max_endpoints_per_rule": 0, "max_subscribers": 0, "subscription_buffer": 0, "max_message_bytes": 0, "max_snapshot_bytes": 0})
 			err := TapCmd.PersistentPreRunE(cmd, nil)
 			require.ErrorContains(t, err, "debug")
-			require.Equal(t, &defaults, tapPreparedMediaRuleSettings(cmd))
+			expected := defaults
+			expected.ProcessorID = tapPreparedMediaRuleConfig(cmd).ProcessorID
+			require.Equal(t, &expected, tapPreparedMediaRuleSettings(cmd))
 		})
 	}
 }
@@ -81,7 +83,7 @@ func TestTapMediaRulesNullUnrepresentableAndEffectiveOverride(t *testing.T) {
 	// The runtime consumes that already checked candidate, rather than silently
 	// coercing a changed shared leaf after preparation.
 	viper.Set("tap.voip.media_rules.max_rules", true)
-	config, err := resolveTapRuntimeMediaRules(processor.MediaRulesConfig{}, tapPreparedMediaRuleSettings(voipTapCmd))
+	config, err := resolveTapRuntimeMediaRules(processor.MediaRulesConfig{}, tapPreparedMediaRuleConfig(voipTapCmd))
 	require.NoError(t, err)
 	require.Equal(t, 7, config.MaxRules)
 }
@@ -96,7 +98,7 @@ func TestTapMediaRulePublisherOptionsPreserveParentSelectionAndTypedBase(t *test
 	base := processor.MediaRulesConfig{TrailingGrace: 3 * time.Second, CallTimeout: 8 * time.Second}
 	prepared, err := cmdutil.ReadMediaRuleSettings(viper.GetViper(), "tap.voip.media_rules", base.Settings)
 	require.NoError(t, err)
-	config, err := resolveTapRuntimeMediaRules(base, &prepared)
+	config, err := resolveTapRuntimeMediaRules(base, &processor.MediaRulesConfig{Settings: prepared, Sources: []processor.MediaSourceMapping{{HunterID: "edge", Interface: "eth0", Domain: 3, HunterDomain: 4}}, TrailingGrace: 2 * time.Second, CallTimeout: 7 * time.Second})
 	require.NoError(t, err)
 	require.Equal(t, []processor.MediaSourceMapping{{HunterID: "edge", Interface: "eth0", Domain: 3, HunterDomain: 4}}, config.Sources)
 	require.Equal(t, 2*time.Second, config.TrailingGrace)
@@ -114,4 +116,72 @@ func TestTapMediaRulePublisherOptionsPreserveParentSelectionAndTypedBase(t *test
 	require.NoError(t, err)
 	require.Equal(t, 3*time.Second, config.TrailingGrace)
 	require.Equal(t, 8*time.Second, config.CallTimeout)
+}
+
+func TestTapMediaRulePublisherAllProfilesRefuseBeforeDebug(t *testing.T) {
+	for _, cmd := range []*cobra.Command{TapCmd, voipTapCmd, dnsTapCmd, httpTapCmd, tlsTapCmd, emailTapCmd, radiusTapCmd} {
+		for _, options := range []map[string]any{
+			{"sources": nil}, {"sources": []any{map[string]any{"hunter_id": "edge", "interface": "eth0", "hunter_domain": uint64(math.MaxUint32) + 1}}},
+			{"sources": []any{map[string]any{"hunter_id": true, "interface": "eth0"}}}, {"sources": []any{nil}},
+			{"trailing_grace": -1}, {"call_timeout": "0.1ns"}, {"enabled": true},
+			{"sources": []processor.MediaSourceMapping{{HunterID: "*", Interface: "eth0", Domain: 1}, {HunterID: "edge", Interface: "eth1", Domain: 2}}},
+		} {
+			t.Run(cmd.Name(), func(t *testing.T) {
+				tapMediaRuleFixture(t, cmd, options)
+				err := TapCmd.PersistentPreRunE(cmd, nil)
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "debug")
+				require.NotContains(t, err.Error(), "SECRET")
+				require.Nil(t, tapPreparedMediaRuleConfig(cmd))
+			})
+		}
+	}
+}
+
+func TestTapMediaRuleImplicitEnableAndCompleteCandidateOwnership(t *testing.T) {
+	tapMediaRuleFixture(t, voipTapCmd, map[string]any{"enabled": false})
+	viper.Set("tap.voip.media_policy", "processor")
+	err := TapCmd.PersistentPreRunE(voipTapCmd, nil)
+	require.ErrorContains(t, err, "source mappings")
+	require.Nil(t, tapPreparedMediaRuleConfig(voipTapCmd))
+	viper.Set("tap.tap_id", "actual-tap")
+	input := []*processor.MediaSourceMapping{{HunterID: "*", Interface: "eth0", Domain: math.MaxUint32}}
+	viper.Set("tap.voip.media_rules", map[string]any{"enabled": false, "sources": input, "trailing_grace": 0, "call_timeout": 0})
+	require.ErrorContains(t, TapCmd.PersistentPreRunE(voipTapCmd, nil), "debug")
+	input[0].Domain = 1
+	viper.Set("tap.voip.media_rules", true)
+	viper.Set("tap.tap_id", "late-id")
+	config, err := tapMediaRuleCommandConfig(voipTapCmd)
+	require.NoError(t, err)
+	require.True(t, config.Enabled)
+	require.Equal(t, "actual-tap", config.ProcessorID)
+	require.EqualValues(t, uint32(math.MaxUint32), config.Sources[0].Domain)
+	require.Equal(t, 5*time.Second, config.TrailingGrace)
+	require.Equal(t, 30*time.Minute, config.CallTimeout)
+	runtime, err := resolveTapRuntimeMediaRules(processor.MediaRulesConfig{}, tapPreparedMediaRuleConfig(voipTapCmd))
+	require.NoError(t, err)
+	require.Equal(t, config, runtime)
+	runtime.Sources[0].Domain = 3
+	require.EqualValues(t, uint32(math.MaxUint32), tapPreparedMediaRuleConfig(voipTapCmd).Sources[0].Domain)
+	id, err := tapMediaRuleProcessorID(voipTapCmd)
+	require.NoError(t, err)
+	require.Equal(t, "actual-tap", id)
+}
+
+func TestTapMediaRuleActualProtocolIdentityDefaults(t *testing.T) {
+	previous, previousID, previousDeprecated := *viper.GetViper(), tapID, tapIDDeprecated
+	t.Cleanup(func() { *viper.GetViper(), tapID, tapIDDeprecated = previous, previousID, previousDeprecated })
+	*viper.GetViper() = *viper.New()
+	tapID, tapIDDeprecated = "", ""
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	for _, cmd := range []*cobra.Command{TapCmd, voipTapCmd, dnsTapCmd, httpTapCmd, tlsTapCmd, emailTapCmd, radiusTapCmd} {
+		id, err := resolveTapMediaRuleProcessorID(cmd)
+		require.NoError(t, err)
+		suffix := "-" + cmd.Name() + "-tap"
+		if cmd == TapCmd || cmd == radiusTapCmd {
+			suffix = "-tap"
+		}
+		require.Equal(t, host+suffix, id)
+	}
 }

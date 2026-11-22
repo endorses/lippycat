@@ -8,7 +8,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"net/netip"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -217,7 +216,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	mediaRuleSettings, err := tapMediaRuleCommandSettings(cmd)
+	mediaRuleConfig, err := tapMediaRuleCommandConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -424,14 +423,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	}
 
 	// Set default tap ID
-	effectiveTapID := cmdutil.GetStringConfig("tap.tap_id", tapID)
-	if effectiveTapID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		effectiveTapID = hostname + "-voip-tap"
-	}
+	effectiveTapID := mediaRuleConfig.ProcessorID
 
 	// Build processor configuration
 	eventQueue, structuredLogs := structuredLoggingConfig()
@@ -534,7 +526,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	}
 
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("voip"), tapRuntimeHooks{
-		MediaRuleSettings:      &mediaRuleSettings,
+		MediaRuleConfig:        &mediaRuleConfig,
 		ApplicationIPSelectors: admissionSession != nil,
 		ProcessorMedia:         policies.Media == voip.MediaProcessor,
 		ConfigureSourceConfig: func(cfg *source.LocalSourceConfig) {

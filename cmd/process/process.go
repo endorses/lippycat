@@ -355,7 +355,7 @@ func runProcess(cmd *cobra.Command, args []string) error {
 	if securityErr != nil {
 		return securityErr
 	}
-	mediaSettings, err := processMediaRuleSettings(cmd)
+	mediaConfig, err := processMediaRuleConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -498,7 +498,7 @@ func runProcess(cmd *cobra.Command, args []string) error {
 			FileMaxSize: viper.GetInt64("files.max_size"), FileTotalSize: viper.GetInt64("files.total_size"),
 		},
 		ListenAddr:                  cmdutil.GetStringConfig("processor.listen_addr", listenAddr),
-		ProcessorID:                 cmdutil.GetStringConfig("processor.processor_id", processorID),
+		ProcessorID:                 mediaConfig.ProcessorID,
 		RelayOrigins:                viper.GetStringMapStringSlice("processor.relay_origins"),
 		UpstreamAddr:                cmdutil.GetStringConfig("processor.processor_addr", processorAddr),
 		MaxHunters:                  cmdutil.GetIntConfig("processor.max_hunters", maxHunters),
@@ -693,10 +693,7 @@ func runProcess(cmd *cobra.Command, args []string) error {
 	if err := viper.UnmarshalKey("processor.packets.receiver", &config.PacketCustody); err != nil {
 		return fmt.Errorf("decode raw packet custody: %w", err)
 	}
-	config.MediaRules, err = processMediaRulePublication(viper.GetViper(), mediaSettings)
-	if err != nil {
-		return err
-	}
+	config.MediaRules = mediaConfig
 	if err := viper.UnmarshalKey("processor.packet_dedup", &config.PacketDedup); err != nil {
 		return fmt.Errorf("decode packet duplicate suppression: %w", err)
 	}

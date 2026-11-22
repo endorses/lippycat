@@ -1351,6 +1351,12 @@ subscription-channel allocation overflow are rejected before resource acquisitio
 See the [configuration reference](../../docs/manual/src/appendices/config-reference.md#learned-rule-configuration-compatibility)
 for accepted types and the separate publisher settings.
 
+Publisher source mappings and call lifetimes are also validated before debug,
+optional RTP admission or persistent storage opens. Domain IDs retain their full
+uint32 range without coercion or wrapping. The complete checked configuration is
+retained for startup; processor media policy requires valid source mappings even
+when publication was not separately enabled.
+
 Managed `local_only` selectors, exact current media association and rule expiry
 apply locally. Existing BPF/port restrictions and eBPF failure policy remain in
 force. Optional `tap.packet_dedup.enabled` uses independent consumer decisions;

@@ -1143,6 +1143,11 @@ subscription-channel allocation overflow are rejected before resource acquisitio
 See the [configuration reference](../../docs/manual/src/appendices/config-reference.md#learned-rule-configuration-compatibility)
 for accepted types and the separate publisher settings.
 
+Publisher source mappings and call lifetimes are also validated before debug or
+persistent storage opens. Domain IDs retain their full uint32 range without
+coercion or wrapping. The complete checked configuration is retained for startup;
+enabled publication still requires valid mappings and the actual processor ID.
+
 Create a managed selector with `lc set filter --distribution-scope local_only`.
 The default remains `distributed`; local-only filters are stored and matched
 centrally and omitted from hunter snapshots/updates. Existing distributed copies

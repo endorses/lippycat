@@ -4,7 +4,6 @@ package tap
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/auth"
@@ -223,13 +222,9 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 	}
 
 	// Set default tap ID
-	effectiveTapID := cmdutil.GetStringConfig("tap.tap_id", tapID)
-	if effectiveTapID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		effectiveTapID = hostname + "-http-tap"
+	effectiveTapID, err := tapMediaRuleProcessorID(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build processor configuration
@@ -316,7 +311,7 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("http"), tapRuntimeHooks{MediaRuleSettings: tapPreparedMediaRuleSettings(cmd), ApplicationIPSelectors: true, HTTPSelection: true})
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("http"), tapRuntimeHooks{MediaRuleConfig: tapPreparedMediaRuleConfig(cmd), ApplicationIPSelectors: true, HTTPSelection: true})
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ package tap
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/auth"
@@ -167,13 +166,9 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 	}
 
 	// Set default tap ID
-	effectiveTapID := cmdutil.GetStringConfig("tap.tap_id", tapID)
-	if effectiveTapID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		effectiveTapID = hostname + "-dns-tap"
+	effectiveTapID, err := tapMediaRuleProcessorID(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build command executor config if tunneling command is configured
@@ -282,7 +277,7 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 	}
 
 	config.EventAnalysis = effective.Analysis
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("dns"), tapRuntimeHooks{MediaRuleSettings: tapPreparedMediaRuleSettings(cmd), ApplicationIPSelectors: true})
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("dns"), tapRuntimeHooks{MediaRuleConfig: tapPreparedMediaRuleConfig(cmd), ApplicationIPSelectors: true})
 	if err != nil {
 		return err
 	}

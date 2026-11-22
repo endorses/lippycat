@@ -520,6 +520,13 @@ func New(config Config) (_ *Processor, constructorErr error) {
 	if config.ListenAddr == "" {
 		return nil, fmt.Errorf("listen address is required")
 	}
+	// Complete typed publisher validation precedes persistence, policy, receipt
+	// custody and runtime owners, including when publication is disabled.
+	mediaRules, mediaErr := NormalizeMediaRulesConfig(config.MediaRules, config.ProcessorID)
+	if mediaErr != nil {
+		return nil, fmt.Errorf("media rules configuration: %w", mediaErr)
+	}
+	config.MediaRules = mediaRules
 
 	storeConfig, err := filtering.ResolveStoreConfig(filtering.StoreConfig{
 		Mode: config.FilterStoreMode, File: config.FilterFile, Keys: config.FilterStoreKeys,

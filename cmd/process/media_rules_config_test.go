@@ -4,6 +4,8 @@ package process
 
 import (
 	"context"
+	"math"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +57,8 @@ func TestProcessMediaRulePreparedSettingsAreNotWeaklyReread(t *testing.T) {
 	previous := *viper.GetViper()
 	t.Cleanup(func() { *viper.GetViper() = previous })
 	viper.Reset()
+	viper.Set("processor.processor_id", "central")
+	viper.Set("processor.voip.media_rules.sources", []processor.MediaSourceMapping{{HunterID: "edge", Interface: "eth0", Domain: 7}})
 	viper.Set("processor.voip.media_rules.enabled", true)
 	viper.Set("processor.voip.media_rules.processor_id", "central")
 	viper.Set("processor.voip.media_rules.rule_ttl", "2s")
@@ -133,4 +137,72 @@ func TestProcessMediaRulePublisherOptionsMatchSelectedParent(t *testing.T) {
 		require.Equal(t, prior.CallTimeout, got.CallTimeout)
 		require.Equal(t, settings, got.Settings)
 	}
+}
+
+func TestProcessMediaRulePublisherRefusesBeforeDebugAndCachesCompleteCandidate(t *testing.T) {
+	previous, previousContext, previousID := *viper.GetViper(), ProcessCmd.Context(), processorID
+	t.Cleanup(func() { *viper.GetViper() = previous; ProcessCmd.SetContext(previousContext); processorID = previousID })
+	processorID = ""
+	for _, options := range []map[string]any{
+		{"sources": nil}, {"sources": map[string]any{"hunter_id": "edge", "interface": "eth0"}},
+		{"sources": []any{map[string]any{"hunter_id": "edge", "interface": "eth0", "domain": uint64(math.MaxUint32) + 1}}},
+		{"sources": []any{map[string]any{"hunter_id": 7, "interface": "eth0"}}},
+		{"trailing_grace": "0.1ns"}, {"call_timeout": true},
+		{"enabled": true}, {"enabled": true, "processor_id": "other", "sources": []processor.MediaSourceMapping{{HunterID: "edge", Interface: "eth0"}}},
+		{"sources": []processor.MediaSourceMapping{{HunterID: "*", Interface: "eth0", Domain: 1}, {HunterID: "edge", Interface: "eth1", Domain: 2}}},
+	} {
+		*viper.GetViper() = *viper.New()
+		ProcessCmd.SetContext(context.Background())
+		viper.Set("processor.insecure", true)
+		viper.Set("processor.processor_id", "actual")
+		viper.Set("processor.debug_listen", "SECRET-invalid-debug-address")
+		viper.Set("processor.voip.media_rules", options)
+		err := ProcessCmd.PreRunE(ProcessCmd, nil)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "debug")
+		require.NotContains(t, err.Error(), "SECRET")
+		require.Nil(t, ProcessCmd.Context().Value(processMediaRuleSettingsKey{}))
+	}
+	*viper.GetViper() = *viper.New()
+	ProcessCmd.SetContext(context.Background())
+	input := []processor.MediaSourceMapping{{HunterID: "*", Interface: "eth0", Domain: math.MaxUint32}}
+	viper.Set("processor.insecure", true)
+	viper.Set("processor.processor_id", "actual")
+	viper.Set("processor.debug_listen", "SECRET-invalid-debug-address")
+	viper.Set("processor.voip.media_rules", map[string]any{"enabled": true, "sources": input, "trailing_grace": 0, "call_timeout": "0s"})
+	require.ErrorContains(t, ProcessCmd.PreRunE(ProcessCmd, nil), "debug")
+	input[0].Domain = 1
+	viper.Set("processor.voip.media_rules", true)
+	config, err := processMediaRuleConfig(ProcessCmd)
+	require.NoError(t, err)
+	require.Equal(t, "actual", config.ProcessorID)
+	require.EqualValues(t, uint32(math.MaxUint32), config.Sources[0].Domain)
+	require.Equal(t, 5*time.Second, config.TrailingGrace)
+	require.Equal(t, 30*time.Minute, config.CallTimeout)
+	config.Sources[0].Domain = 2
+	again, err := processMediaRuleConfig(ProcessCmd)
+	require.NoError(t, err)
+	require.EqualValues(t, uint32(math.MaxUint32), again.Sources[0].Domain)
+}
+
+func TestProcessMediaRuleActualDefaultAndDeprecatedIdentity(t *testing.T) {
+	previous, previousID, previousDeprecated := *viper.GetViper(), processorID, processorIDDeprecated
+	flag := ProcessCmd.Flags().Lookup("processor-id")
+	previousChanged := flag.Changed
+	t.Cleanup(func() {
+		*viper.GetViper(), processorID, processorIDDeprecated = previous, previousID, previousDeprecated
+		flag.Changed = previousChanged
+	})
+	*viper.GetViper() = *viper.New()
+	processorID, processorIDDeprecated = "", ""
+	flag.Changed = false
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	config, err := resolveProcessMediaRuleConfig(ProcessCmd)
+	require.NoError(t, err)
+	require.Equal(t, host, config.ProcessorID)
+	processorIDDeprecated, flag.Changed = "legacy-id", true
+	config, err = resolveProcessMediaRuleConfig(ProcessCmd)
+	require.NoError(t, err)
+	require.Equal(t, "legacy-id", config.ProcessorID)
 }

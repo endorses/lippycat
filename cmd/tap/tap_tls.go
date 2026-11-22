@@ -4,7 +4,6 @@ package tap
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/auth"
@@ -144,13 +143,9 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 	}
 
 	// Set default tap ID
-	effectiveTapID := cmdutil.GetStringConfig("tap.tap_id", tapID)
-	if effectiveTapID == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return fmt.Errorf("failed to get hostname: %w", err)
-		}
-		effectiveTapID = hostname + "-tls-tap"
+	effectiveTapID, err := tapMediaRuleProcessorID(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build processor configuration
@@ -233,7 +228,7 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Security: TLS ENABLED, Mode: " + authMode)
 	}
 
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("tls"), tapRuntimeHooks{MediaRuleSettings: tapPreparedMediaRuleSettings(cmd), ApplicationIPSelectors: true})
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("tls"), tapRuntimeHooks{MediaRuleConfig: tapPreparedMediaRuleConfig(cmd), ApplicationIPSelectors: true})
 	if err != nil {
 		return err
 	}

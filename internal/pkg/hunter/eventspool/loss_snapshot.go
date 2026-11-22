@@ -43,7 +43,7 @@ func (s *Spool) LossMetadataSnapshot() LossSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := LossSnapshot{
-		Status:      Status{LogicalBytes: s.bytes, PhysicalBytes: s.physicalBytes, PendingRecords: len(s.records), PendingLosses: len(s.pendingLosses), DurabilityUncertain: s.uncertain, CheckpointRequired: s.checkpointRequired, Closed: s.closed},
+		Status:      s.statusLocked(),
 		Durable:     s.config.Directory != "",
 		Available:   !s.diagnosticUnavailable,
 		IdentitySet: s.identitySet, Homogeneous: s.homogeneous,

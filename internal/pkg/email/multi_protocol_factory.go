@@ -135,6 +135,8 @@ func (f *MultiProtocolFactory) ReaderStats() ReaderStats {
 	return f.resources.snapshot()
 }
 
+func (f *MultiProtocolFactory) PageRetention() reassembly.PageRetention { return f.resources }
+
 // detectProtocol determines the email protocol based on ports.
 func (f *MultiProtocolFactory) detectProtocol(srcPort, dstPort uint16) string {
 	// Check source port first (server response), then destination (client request)

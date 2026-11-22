@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"testing"
+	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
@@ -19,7 +20,8 @@ func TestEventLossHeartbeatSnapshotRetainsTerminalLocalAndSpoolPopulations(t *te
 	for _, reliable := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory_ingress", true: "reliable_ingress"}[reliable], func(t *testing.T) {
 			directory := t.TempDir()
-			spool, err := eventspool.Open(eventspool.Config{Directory: directory})
+			elapsed := time.Now()
+			spool, err := eventspool.Open(eventspool.Config{Directory: directory, ElapsedClock: func() time.Time { return elapsed }})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, spool.Close()) })
 			profile := eventsv1.IngressProfile_INGRESS_PROFILE_MEMORY_ONLY
@@ -58,6 +60,17 @@ func TestEventLossHeartbeatSnapshotRetainsTerminalLocalAndSpoolPopulations(t *te
 			require.NotEmpty(t, first.EventLossStatus.Dispatcher.CounterEpoch)
 			require.EqualValues(t, 1, first.EventLossStatus.Dispatcher.UnassignedRefusals)
 			producer := first.EventLossStatus.Producer
+			require.EqualValues(t, 1, producer.GetDelivery().GetVersion())
+			require.NotEmpty(t, producer.GetDelivery().GetCounterEpoch())
+			require.Zero(t, producer.Delivery.BatchSendAttempts)
+			require.False(t, producer.Delivery.CountersSaturated)
+			require.EqualValues(t, 1, producer.Spool.RetentionVersion)
+			require.True(t, producer.Spool.RetentionAvailable)
+			require.Equal(t, spool.Status().LogicalBytes, producer.Spool.LogicalRecordBytes)
+			require.Equal(t, spool.Status().PhysicalBytes, producer.Spool.PhysicalRecordBytes)
+			require.EqualValues(t, spool.Status().PendingRecords, producer.Spool.PendingRecords)
+			require.Equal(t, "known", producer.Spool.OldestAgeState)
+			require.Zero(t, producer.Spool.OldestAgeNs, "a known elapsed age of zero is distinct from unavailable")
 			require.True(t, producer.Terminal)
 			require.True(t, producer.BatchSequenceExhausted)
 			require.Equal(t, "session", producer.ProducerSessionId)

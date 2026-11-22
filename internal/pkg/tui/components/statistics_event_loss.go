@@ -15,68 +15,11 @@ func (s *StatisticsView) renderHunterEventLossStatus() string {
 		return ""
 	}
 	var result strings.Builder
-	result.WriteString(lipgloss.NewStyle().Bold(true).Foreground(s.theme.InfoColor).Render("Pending event-loss observations"))
+	result.WriteString(lipgloss.NewStyle().Bold(true).Foreground(s.theme.InfoColor).Render("Source event delivery, retention and loss observations"))
 	result.WriteString("\nPopulations can overlap; never sum them as unique lost events.\n")
 	for _, hunter := range s.distributedStats.HunterContributions {
-		result.WriteString("\n  " + sanitizeEventText(hunter.ID) + "\n")
-		status := hunter.EventLossStatus
-		if hunter.StatsUnavailable || hunter.SourceStatsReported != nil && !*hunter.SourceStatsReported || status == nil {
-			result.WriteString("    Event-loss status: unavailable\n")
-			continue
-		}
-		if status.Version != 1 {
-			result.WriteString("    Event-loss status: unavailable (unsupported version)\n")
-			continue
-		}
-		if status.CollectorEpoch == "" {
-			result.WriteString("    Event-loss status: unavailable (missing collector epoch)\n")
-			continue
-		}
-		result.WriteString("    Source node: " + sanitizeEventText(status.SourceNodeId) + "\n")
-		result.WriteString("    Collector epoch: " + sanitizeEventText(status.CollectorEpoch) + "\n")
-		if dispatch := status.Dispatcher; dispatch == nil {
-			result.WriteString("    Dispatcher refusals: no dispatcher owner\n")
-		} else if dispatch.CounterEpoch == "" {
-			result.WriteString("    Dispatcher refusals: unavailable (missing epoch)\n")
-		} else {
-			result.WriteString("    Dispatcher counter epoch: " + sanitizeEventText(dispatch.CounterEpoch) + "\n")
-			result.WriteString(fmt.Sprintf("    Retryable/fanout refusal observations: unassigned %d; assigned %d (not final losses)\n", dispatch.UnassignedRefusals, dispatch.AssignedRefusals))
-			if dispatch.CountersSaturated {
-				result.WriteString("    Dispatcher counts are lower bounds.\n")
-			}
-		}
-		producer := status.Producer
-		if producer == nil {
-			result.WriteString("    Event producer: no event producer owner\n")
-			continue
-		}
-		result.WriteString("    Producer source: " + sanitizeEventText(producer.SourceNodeId) + "\n")
-		result.WriteString("    Producer session: " + sanitizeEventText(producer.ProducerSessionId) + "\n")
-		result.WriteString(fmt.Sprintf("    Sink attached: %t; terminal: %t; batch sequence exhausted: %t\n", producer.SinkAttached, producer.Terminal, producer.BatchSequenceExhausted))
-		result.WriteString(fmt.Sprintf("    Volatile local loss groups: %d; count-only overflow: %t\n", producer.LocalLossGroups, producer.CountOnlyOverflow))
-		result.WriteString(renderEventLossKinds("Volatile local pending", producer.LocalPending))
-		if producer.Saturated {
-			result.WriteString("    Producer counts are lower bounds.\n")
-		}
-		spool := producer.Spool
-		if spool == nil || !spool.Available {
-			result.WriteString("    Spool loss observations: unavailable\n")
-			continue
-		}
-		result.WriteString(fmt.Sprintf("    Spool: durable %t; closed %t; durability uncertain %t; checkpoint required %t; cleanup failed %t\n", spool.Durable, spool.Closed, spool.DurabilityUncertain, spool.CheckpointRequired, spool.CleanupFailed))
-		if spool.Closed || spool.DurabilityUncertain {
-			result.WriteString("    Spool observations are last held metadata.\n")
-		}
-		result.WriteString(fmt.Sprintf("    Spool identity set: %t; homogeneous: %t\n", spool.IdentitySet, spool.Homogeneous))
-		if spool.IdentitySet {
-			result.WriteString("    Spool source: " + sanitizeEventText(spool.SourceNodeId) + "; session: " + sanitizeEventText(spool.ProducerSessionId) + "\n")
-		}
-		result.WriteString(renderEventLossKinds("Spool pending", spool.Pending))
-		result.WriteString(renderEventLossKinds("Retained carrier observations (may overlap)", spool.Retained))
-		result.WriteString(fmt.Sprintf("    Pending metadata: %d/%d units; %d/%d bytes; capacity full: %t\n", spool.PendingMetadataUnits, spool.PendingMetadataUnitLimit, spool.PendingMetadataBytes, spool.PendingMetadataByteLimit, spool.PendingMetadataCapacityFull))
-		if spool.Saturated {
-			result.WriteString("    Spool counts are lower bounds.\n")
-		}
+		available := !hunter.StatsUnavailable && (hunter.SourceStatsReported == nil || *hunter.SourceStatsReported)
+		result.WriteString(renderSourceEventLossStatus(hunter.ID, hunter.EventLossStatus, available))
 	}
 	return result.String()
 }
@@ -121,6 +64,72 @@ func renderEventLossKinds(label string, values []*management.EventLossKindStatus
 		result.WriteString("      Unsupported kind observations: unavailable\n")
 	} else if !observed {
 		result.WriteString("      none observed\n")
+	}
+	return result.String()
+}
+
+// Shared by source-scoped Statistics and Nodes; rendering never mutates snapshots.
+func renderSourceEventLossStatus(id string, status *management.EventLossStatus, available bool) string {
+	var result strings.Builder
+	result.WriteString("\n  " + sanitizeEventText(id) + "\n")
+	if !available || status == nil {
+		result.WriteString("    Event-loss status: unavailable\n")
+		return result.String()
+	}
+	if status.Version != 1 {
+		result.WriteString("    Event-loss status: unavailable (unsupported version)\n")
+		return result.String()
+	}
+	if status.CollectorEpoch == "" {
+		result.WriteString("    Event-loss status: unavailable (missing collector epoch)\n")
+		return result.String()
+	}
+	result.WriteString("    Source node: " + sanitizeEventText(status.SourceNodeId) + "\n")
+	result.WriteString("    Collector epoch: " + sanitizeEventText(status.CollectorEpoch) + "\n")
+	if dispatch := status.Dispatcher; dispatch == nil {
+		result.WriteString("    Dispatcher refusals: no dispatcher owner\n")
+	} else if dispatch.CounterEpoch == "" {
+		result.WriteString("    Dispatcher refusals: unavailable (missing epoch)\n")
+	} else {
+		result.WriteString("    Dispatcher counter epoch: " + sanitizeEventText(dispatch.CounterEpoch) + "\n")
+		result.WriteString(fmt.Sprintf("    Retryable/fanout refusal observations: unassigned %d; assigned %d (not final losses)\n", dispatch.UnassignedRefusals, dispatch.AssignedRefusals))
+		if dispatch.CountersSaturated {
+			result.WriteString("    Dispatcher counts are lower bounds.\n")
+		}
+	}
+	producer := status.Producer
+	if producer == nil {
+		result.WriteString("    Event producer: no event producer owner\n")
+		return result.String()
+	}
+	result.WriteString("    Producer source: " + sanitizeEventText(producer.SourceNodeId) + "\n")
+	result.WriteString("    Producer session: " + sanitizeEventText(producer.ProducerSessionId) + "\n")
+	result.WriteString(fmt.Sprintf("    Sink attached: %t; terminal: %t; batch sequence exhausted: %t\n", producer.SinkAttached, producer.Terminal, producer.BatchSequenceExhausted))
+	result.WriteString(fmt.Sprintf("    Volatile local loss groups: %d; count-only overflow: %t\n", producer.LocalLossGroups, producer.CountOnlyOverflow))
+	result.WriteString(renderEventLossKinds("Volatile local pending", producer.LocalPending))
+	if producer.Saturated {
+		result.WriteString("    Volatile producer loss-observation counts are lower bounds.\n")
+	}
+	result.WriteString(renderEventDeliveryCounters(producer.Delivery))
+	spool := producer.Spool
+	if spool == nil || !spool.Available {
+		result.WriteString("    Spool loss observations: unavailable\n")
+		return result.String()
+	}
+	result.WriteString(fmt.Sprintf("    Spool: durable %t; closed %t; durability uncertain %t; checkpoint required %t; cleanup failed %t\n", spool.Durable, spool.Closed, spool.DurabilityUncertain, spool.CheckpointRequired, spool.CleanupFailed))
+	if spool.Closed || spool.DurabilityUncertain {
+		result.WriteString("    Spool observations are last held metadata.\n")
+	}
+	result.WriteString(fmt.Sprintf("    Spool identity set: %t; homogeneous: %t\n", spool.IdentitySet, spool.Homogeneous))
+	if spool.IdentitySet {
+		result.WriteString("    Spool source: " + sanitizeEventText(spool.SourceNodeId) + "; session: " + sanitizeEventText(spool.ProducerSessionId) + "\n")
+	}
+	result.WriteString(renderEventRetention(spool))
+	result.WriteString(renderEventLossKinds("Spool pending", spool.Pending))
+	result.WriteString(renderEventLossKinds("Retained carrier observations (may overlap)", spool.Retained))
+	result.WriteString(fmt.Sprintf("    Pending metadata: %d/%d units; %d/%d bytes; capacity full: %t\n", spool.PendingMetadataUnits, spool.PendingMetadataUnitLimit, spool.PendingMetadataBytes, spool.PendingMetadataByteLimit, spool.PendingMetadataCapacityFull))
+	if spool.Saturated {
+		result.WriteString("    Spool loss-observation counts are lower bounds.\n")
 	}
 	return result.String()
 }

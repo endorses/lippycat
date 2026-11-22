@@ -72,6 +72,7 @@ type Client struct {
 	wake           chan struct{}
 	pacer          *pacing.Limiter
 	flowControl    atomic.Int32
+	delivery       deliveryCounters
 	diagnosticMu   sync.RWMutex
 	diagnosticSink *Sink
 
@@ -143,7 +144,7 @@ func New(config Config, spool *eventspool.Spool) (*Client, error) {
 	if config.Clock == nil {
 		config.Clock = pacing.RealClock{}
 	}
-	return &Client{config: config, spool: spool, wake: make(chan struct{}, 1), pacer: pacing.New(config.Clock, config.SlowInterval)}, nil
+	return &Client{delivery: newDeliveryCounters(), config: config, spool: spool, wake: make(chan struct{}, 1), pacer: pacing.New(config.Clock, config.SlowInterval)}, nil
 }
 
 // SetAcceptedKinds applies registration negotiation without rewriting durable
@@ -580,7 +581,11 @@ serveLoop:
 						if c.config.SendAllowed != nil && !c.config.SendAllowed() {
 							err = context.Canceled
 						} else {
+							c.delivery.recordLossReport(false)
 							err = reporter(lossCtx, next)
+							if err == nil {
+								c.delivery.recordLossReport(true)
+							}
 						}
 					}
 					result <- err
@@ -635,6 +640,7 @@ serveLoop:
 				if c.config.SendAllowed != nil && !c.config.SendAllowed() {
 					return context.Canceled
 				}
+				c.delivery.recordAttempt(next.BatchSequence, uint64(len(next.Events)))
 				if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Batch{Batch: next}}); err != nil {
 					preserveReceiveRejection = errors.Is(err, io.EOF)
 					return fmt.Errorf("serve event forwarding: send batch %d: %w", sequence, err)
@@ -766,7 +772,7 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 	switch ctrl.GetKind() {
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK:
 		if err := c.withCustodyMutation(func() error {
-			return c.spool.AckOffered(c.config.SourceNodeID, c.config.ProducerSessionID, ctrl.GetCumulativeAckSequence())
+			return c.acknowledge(ctrl.GetCumulativeAckSequence())
 		}); err != nil {
 			return paused, highestSent, false, err
 		}

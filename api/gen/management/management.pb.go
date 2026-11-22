@@ -2772,8 +2772,10 @@ type EventLossProducerStatus struct {
 	CountOnlyOverflow      bool                   `protobuf:"varint,8,opt,name=count_only_overflow,json=countOnlyOverflow,proto3" json:"count_only_overflow,omitempty"`
 	Saturated              bool                   `protobuf:"varint,9,opt,name=saturated,proto3" json:"saturated,omitempty"`
 	Spool                  *EventLossSpoolStatus  `protobuf:"bytes,10,opt,name=spool,proto3" json:"spool,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Process-local transport observations, independent of loss populations.
+	Delivery      *EventDeliveryCounters `protobuf:"bytes,11,opt,name=delivery,proto3" json:"delivery,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EventLossProducerStatus) Reset() {
@@ -2876,6 +2878,187 @@ func (x *EventLossProducerStatus) GetSpool() *EventLossSpoolStatus {
 	return nil
 }
 
+func (x *EventLossProducerStatus) GetDelivery() *EventDeliveryCounters {
+	if x != nil {
+		return x.Delivery
+	}
+	return nil
+}
+
+// One event client owns these counters across stream replacements. Restart or
+// a new client starts a new epoch; retained data never reconstructs attempts.
+// Counts are observations, not unique events, rates or proof of receiver work.
+type EventDeliveryCounters struct {
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	Version                  uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`                                              // Currently 1; absent/unknown versions are unavailable.
+	CounterEpoch             string                 `protobuf:"bytes,2,opt,name=counter_epoch,json=counterEpoch,proto3" json:"counter_epoch,omitempty"`                 // Nonempty only for an actual client owner.
+	CountersSaturated        bool                   `protobuf:"varint,3,opt,name=counters_saturated,json=countersSaturated,proto3" json:"counters_saturated,omitempty"` // Sticky overflow; affected counts are lower bounds.
+	BatchSendAttempts        uint64                 `protobuf:"varint,4,opt,name=batch_send_attempts,json=batchSendAttempts,proto3" json:"batch_send_attempts,omitempty"`
+	EventProductSendAttempts uint64                 `protobuf:"varint,5,opt,name=event_product_send_attempts,json=eventProductSendAttempts,proto3" json:"event_product_send_attempts,omitempty"`
+	// Repeat means the same highest attempted batch sequence in this client.
+	RepeatBatchSendAttempts        uint64 `protobuf:"varint,6,opt,name=repeat_batch_send_attempts,json=repeatBatchSendAttempts,proto3" json:"repeat_batch_send_attempts,omitempty"`
+	RepeatEventProductSendAttempts uint64 `protobuf:"varint,7,opt,name=repeat_event_product_send_attempts,json=repeatEventProductSendAttempts,proto3" json:"repeat_event_product_send_attempts,omitempty"`
+	// An older sequence cannot be classified without retaining attempt history.
+	UnclassifiedBatchSendAttempts        uint64 `protobuf:"varint,8,opt,name=unclassified_batch_send_attempts,json=unclassifiedBatchSendAttempts,proto3" json:"unclassified_batch_send_attempts,omitempty"`
+	UnclassifiedEventProductSendAttempts uint64 `protobuf:"varint,9,opt,name=unclassified_event_product_send_attempts,json=unclassifiedEventProductSendAttempts,proto3" json:"unclassified_event_product_send_attempts,omitempty"`
+	// Actual retained records/events retired by committed ordinary ACKs. Holes
+	// and records already removed by retention do not manufacture these units.
+	AcknowledgedBatches       uint64 `protobuf:"varint,10,opt,name=acknowledged_batches,json=acknowledgedBatches,proto3" json:"acknowledged_batches,omitempty"`
+	AcknowledgedEventProducts uint64 `protobuf:"varint,11,opt,name=acknowledged_event_products,json=acknowledgedEventProducts,proto3" json:"acknowledged_event_products,omitempty"`
+	AckControls               uint64 `protobuf:"varint,12,opt,name=ack_controls,json=ackControls,proto3" json:"ack_controls,omitempty"` // Accepted scoped cumulative ACK observations.
+	// Equal to the preceding accepted ACK in this client, not signed receipts.
+	DuplicateAckControls uint64 `protobuf:"varint,13,opt,name=duplicate_ack_controls,json=duplicateAckControls,proto3" json:"duplicate_ack_controls,omitempty"`
+	// No actual record retirement; overlaps duplicates and must not be added.
+	NonadvancingAckControls uint64 `protobuf:"varint,14,opt,name=nonadvancing_ack_controls,json=nonadvancingAckControls,proto3" json:"nonadvancing_ack_controls,omitempty"`
+	// Independent loss RPC outcomes never acknowledge ordinary event custody.
+	IndependentLossReportAttempts  uint64 `protobuf:"varint,15,opt,name=independent_loss_report_attempts,json=independentLossReportAttempts,proto3" json:"independent_loss_report_attempts,omitempty"`
+	IndependentLossReportSuccesses uint64 `protobuf:"varint,16,opt,name=independent_loss_report_successes,json=independentLossReportSuccesses,proto3" json:"independent_loss_report_successes,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
+}
+
+func (x *EventDeliveryCounters) Reset() {
+	*x = EventDeliveryCounters{}
+	mi := &file_management_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventDeliveryCounters) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventDeliveryCounters) ProtoMessage() {}
+
+func (x *EventDeliveryCounters) ProtoReflect() protoreflect.Message {
+	mi := &file_management_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventDeliveryCounters.ProtoReflect.Descriptor instead.
+func (*EventDeliveryCounters) Descriptor() ([]byte, []int) {
+	return file_management_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *EventDeliveryCounters) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetCounterEpoch() string {
+	if x != nil {
+		return x.CounterEpoch
+	}
+	return ""
+}
+
+func (x *EventDeliveryCounters) GetCountersSaturated() bool {
+	if x != nil {
+		return x.CountersSaturated
+	}
+	return false
+}
+
+func (x *EventDeliveryCounters) GetBatchSendAttempts() uint64 {
+	if x != nil {
+		return x.BatchSendAttempts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetEventProductSendAttempts() uint64 {
+	if x != nil {
+		return x.EventProductSendAttempts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetRepeatBatchSendAttempts() uint64 {
+	if x != nil {
+		return x.RepeatBatchSendAttempts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetRepeatEventProductSendAttempts() uint64 {
+	if x != nil {
+		return x.RepeatEventProductSendAttempts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetUnclassifiedBatchSendAttempts() uint64 {
+	if x != nil {
+		return x.UnclassifiedBatchSendAttempts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetUnclassifiedEventProductSendAttempts() uint64 {
+	if x != nil {
+		return x.UnclassifiedEventProductSendAttempts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetAcknowledgedBatches() uint64 {
+	if x != nil {
+		return x.AcknowledgedBatches
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetAcknowledgedEventProducts() uint64 {
+	if x != nil {
+		return x.AcknowledgedEventProducts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetAckControls() uint64 {
+	if x != nil {
+		return x.AckControls
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetDuplicateAckControls() uint64 {
+	if x != nil {
+		return x.DuplicateAckControls
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetNonadvancingAckControls() uint64 {
+	if x != nil {
+		return x.NonadvancingAckControls
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetIndependentLossReportAttempts() uint64 {
+	if x != nil {
+		return x.IndependentLossReportAttempts
+	}
+	return 0
+}
+
+func (x *EventDeliveryCounters) GetIndependentLossReportSuccesses() uint64 {
+	if x != nil {
+		return x.IndependentLossReportSuccesses
+	}
+	return 0
+}
+
 type EventLossSpoolStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// False after failed recovery: partial metadata cannot prove empty custody.
@@ -2905,13 +3088,28 @@ type EventLossSpoolStatus struct {
 	OfferedBatchSequence        uint64                 `protobuf:"varint,21,opt,name=offered_batch_sequence,json=offeredBatchSequence,proto3" json:"offered_batch_sequence,omitempty"`
 	LossOfferedBatchSequence    uint64                 `protobuf:"varint,22,opt,name=loss_offered_batch_sequence,json=lossOfferedBatchSequence,proto3" json:"loss_offered_batch_sequence,omitempty"`
 	Saturated                   bool                   `protobuf:"varint,23,opt,name=saturated,proto3" json:"saturated,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Version 1 supports fields 25-30; zero/unknown versions are unavailable.
+	// available and retention_available must both qualify record gauges.
+	RetentionVersion   uint32 `protobuf:"varint,24,opt,name=retention_version,json=retentionVersion,proto3" json:"retention_version,omitempty"`
+	LogicalRecordBytes uint64 `protobuf:"varint,25,opt,name=logical_record_bytes,json=logicalRecordBytes,proto3" json:"logical_record_bytes,omitempty"`
+	// Retained and cleanup-pending record storage only; excludes manifest,
+	// journal and lock storage. Never add to logical or pending metadata bytes.
+	PhysicalRecordBytes uint64 `protobuf:"varint,26,opt,name=physical_record_bytes,json=physicalRecordBytes,proto3" json:"physical_record_bytes,omitempty"`
+	PendingRecords      uint64 `protobuf:"varint,27,opt,name=pending_records,json=pendingRecords,proto3" json:"pending_records,omitempty"`
+	OldestAgeNs         int64  `protobuf:"varint,28,opt,name=oldest_age_ns,json=oldestAgeNs,proto3" json:"oldest_age_ns,omitempty"` // Meaningful only for oldest_age_state=known.
+	// unavailable, empty, known, restored_unknown. Empty describes records,
+	// not pending loss metadata; restored records have no elapsed-time origin.
+	OldestAgeState string `protobuf:"bytes,29,opt,name=oldest_age_state,json=oldestAgeState,proto3" json:"oldest_age_state,omitempty"`
+	// False when recovery or an uncertain staged checkpoint cannot establish
+	// the current logical record set. Independent of readable loss metadata.
+	RetentionAvailable bool `protobuf:"varint,30,opt,name=retention_available,json=retentionAvailable,proto3" json:"retention_available,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *EventLossSpoolStatus) Reset() {
 	*x = EventLossSpoolStatus{}
-	mi := &file_management_proto_msgTypes[15]
+	mi := &file_management_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2923,7 +3121,7 @@ func (x *EventLossSpoolStatus) String() string {
 func (*EventLossSpoolStatus) ProtoMessage() {}
 
 func (x *EventLossSpoolStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[15]
+	mi := &file_management_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2936,7 +3134,7 @@ func (x *EventLossSpoolStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventLossSpoolStatus.ProtoReflect.Descriptor instead.
 func (*EventLossSpoolStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{15}
+	return file_management_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EventLossSpoolStatus) GetAvailable() bool {
@@ -3100,6 +3298,55 @@ func (x *EventLossSpoolStatus) GetSaturated() bool {
 	return false
 }
 
+func (x *EventLossSpoolStatus) GetRetentionVersion() uint32 {
+	if x != nil {
+		return x.RetentionVersion
+	}
+	return 0
+}
+
+func (x *EventLossSpoolStatus) GetLogicalRecordBytes() uint64 {
+	if x != nil {
+		return x.LogicalRecordBytes
+	}
+	return 0
+}
+
+func (x *EventLossSpoolStatus) GetPhysicalRecordBytes() uint64 {
+	if x != nil {
+		return x.PhysicalRecordBytes
+	}
+	return 0
+}
+
+func (x *EventLossSpoolStatus) GetPendingRecords() uint64 {
+	if x != nil {
+		return x.PendingRecords
+	}
+	return 0
+}
+
+func (x *EventLossSpoolStatus) GetOldestAgeNs() int64 {
+	if x != nil {
+		return x.OldestAgeNs
+	}
+	return 0
+}
+
+func (x *EventLossSpoolStatus) GetOldestAgeState() string {
+	if x != nil {
+		return x.OldestAgeState
+	}
+	return ""
+}
+
+func (x *EventLossSpoolStatus) GetRetentionAvailable() bool {
+	if x != nil {
+		return x.RetentionAvailable
+	}
+	return false
+}
+
 // ProcessorHeartbeat response from processor
 type ProcessorHeartbeat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3120,7 +3367,7 @@ type ProcessorHeartbeat struct {
 
 func (x *ProcessorHeartbeat) Reset() {
 	*x = ProcessorHeartbeat{}
-	mi := &file_management_proto_msgTypes[16]
+	mi := &file_management_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3132,7 +3379,7 @@ func (x *ProcessorHeartbeat) String() string {
 func (*ProcessorHeartbeat) ProtoMessage() {}
 
 func (x *ProcessorHeartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[16]
+	mi := &file_management_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3145,7 +3392,7 @@ func (x *ProcessorHeartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorHeartbeat.ProtoReflect.Descriptor instead.
 func (*ProcessorHeartbeat) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{16}
+	return file_management_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ProcessorHeartbeat) GetTimestampNs() int64 {
@@ -3203,7 +3450,7 @@ type FilterRequest struct {
 
 func (x *FilterRequest) Reset() {
 	*x = FilterRequest{}
-	mi := &file_management_proto_msgTypes[17]
+	mi := &file_management_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3215,7 +3462,7 @@ func (x *FilterRequest) String() string {
 func (*FilterRequest) ProtoMessage() {}
 
 func (x *FilterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[17]
+	mi := &file_management_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3228,7 +3475,7 @@ func (x *FilterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilterRequest.ProtoReflect.Descriptor instead.
 func (*FilterRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{17}
+	return file_management_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *FilterRequest) GetHunterId() string {
@@ -3256,7 +3503,7 @@ type FilterResponse struct {
 
 func (x *FilterResponse) Reset() {
 	*x = FilterResponse{}
-	mi := &file_management_proto_msgTypes[18]
+	mi := &file_management_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3268,7 +3515,7 @@ func (x *FilterResponse) String() string {
 func (*FilterResponse) ProtoMessage() {}
 
 func (x *FilterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[18]
+	mi := &file_management_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3281,7 +3528,7 @@ func (x *FilterResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilterResponse.ProtoReflect.Descriptor instead.
 func (*FilterResponse) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{18}
+	return file_management_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *FilterResponse) GetFilters() []*Filter {
@@ -3316,7 +3563,7 @@ type Filter struct {
 
 func (x *Filter) Reset() {
 	*x = Filter{}
-	mi := &file_management_proto_msgTypes[19]
+	mi := &file_management_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3328,7 +3575,7 @@ func (x *Filter) String() string {
 func (*Filter) ProtoMessage() {}
 
 func (x *Filter) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[19]
+	mi := &file_management_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3341,7 +3588,7 @@ func (x *Filter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Filter.ProtoReflect.Descriptor instead.
 func (*Filter) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{19}
+	return file_management_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Filter) GetId() string {
@@ -3419,7 +3666,7 @@ type RadiusScopeBinding struct {
 
 func (x *RadiusScopeBinding) Reset() {
 	*x = RadiusScopeBinding{}
-	mi := &file_management_proto_msgTypes[20]
+	mi := &file_management_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3431,7 +3678,7 @@ func (x *RadiusScopeBinding) String() string {
 func (*RadiusScopeBinding) ProtoMessage() {}
 
 func (x *RadiusScopeBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[20]
+	mi := &file_management_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3444,7 +3691,7 @@ func (x *RadiusScopeBinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RadiusScopeBinding.ProtoReflect.Descriptor instead.
 func (*RadiusScopeBinding) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{20}
+	return file_management_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RadiusScopeBinding) GetOperatorScope() string {
@@ -3489,7 +3736,7 @@ type RadiusCriterion struct {
 
 func (x *RadiusCriterion) Reset() {
 	*x = RadiusCriterion{}
-	mi := &file_management_proto_msgTypes[21]
+	mi := &file_management_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3501,7 +3748,7 @@ func (x *RadiusCriterion) String() string {
 func (*RadiusCriterion) ProtoMessage() {}
 
 func (x *RadiusCriterion) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[21]
+	mi := &file_management_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3514,7 +3761,7 @@ func (x *RadiusCriterion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RadiusCriterion.ProtoReflect.Descriptor instead.
 func (*RadiusCriterion) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{21}
+	return file_management_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RadiusCriterion) GetFilterId() string {
@@ -3574,7 +3821,7 @@ type RadiusFilterCriteria struct {
 
 func (x *RadiusFilterCriteria) Reset() {
 	*x = RadiusFilterCriteria{}
-	mi := &file_management_proto_msgTypes[22]
+	mi := &file_management_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3586,7 +3833,7 @@ func (x *RadiusFilterCriteria) String() string {
 func (*RadiusFilterCriteria) ProtoMessage() {}
 
 func (x *RadiusFilterCriteria) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[22]
+	mi := &file_management_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3599,7 +3846,7 @@ func (x *RadiusFilterCriteria) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RadiusFilterCriteria.ProtoReflect.Descriptor instead.
 func (*RadiusFilterCriteria) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{22}
+	return file_management_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RadiusFilterCriteria) GetMacProfile() string {
@@ -3668,7 +3915,7 @@ type FilterUpdate struct {
 
 func (x *FilterUpdate) Reset() {
 	*x = FilterUpdate{}
-	mi := &file_management_proto_msgTypes[23]
+	mi := &file_management_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3680,7 +3927,7 @@ func (x *FilterUpdate) String() string {
 func (*FilterUpdate) ProtoMessage() {}
 
 func (x *FilterUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[23]
+	mi := &file_management_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3693,7 +3940,7 @@ func (x *FilterUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilterUpdate.ProtoReflect.Descriptor instead.
 func (*FilterUpdate) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{23}
+	return file_management_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FilterUpdate) GetUpdateType() FilterUpdateType {
@@ -3739,7 +3986,7 @@ type FilterUpdateResult struct {
 
 func (x *FilterUpdateResult) Reset() {
 	*x = FilterUpdateResult{}
-	mi := &file_management_proto_msgTypes[24]
+	mi := &file_management_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3751,7 +3998,7 @@ func (x *FilterUpdateResult) String() string {
 func (*FilterUpdateResult) ProtoMessage() {}
 
 func (x *FilterUpdateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[24]
+	mi := &file_management_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3764,7 +4011,7 @@ func (x *FilterUpdateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilterUpdateResult.ProtoReflect.Descriptor instead.
 func (*FilterUpdateResult) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{24}
+	return file_management_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *FilterUpdateResult) GetSuccess() bool {
@@ -3799,7 +4046,7 @@ type FilterDeleteRequest struct {
 
 func (x *FilterDeleteRequest) Reset() {
 	*x = FilterDeleteRequest{}
-	mi := &file_management_proto_msgTypes[25]
+	mi := &file_management_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3811,7 +4058,7 @@ func (x *FilterDeleteRequest) String() string {
 func (*FilterDeleteRequest) ProtoMessage() {}
 
 func (x *FilterDeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[25]
+	mi := &file_management_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3824,7 +4071,7 @@ func (x *FilterDeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilterDeleteRequest.ProtoReflect.Descriptor instead.
 func (*FilterDeleteRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{25}
+	return file_management_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *FilterDeleteRequest) GetFilterId() string {
@@ -3845,7 +4092,7 @@ type AuthTokenRequest struct {
 
 func (x *AuthTokenRequest) Reset() {
 	*x = AuthTokenRequest{}
-	mi := &file_management_proto_msgTypes[26]
+	mi := &file_management_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3857,7 +4104,7 @@ func (x *AuthTokenRequest) String() string {
 func (*AuthTokenRequest) ProtoMessage() {}
 
 func (x *AuthTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[26]
+	mi := &file_management_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3870,7 +4117,7 @@ func (x *AuthTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthTokenRequest.ProtoReflect.Descriptor instead.
 func (*AuthTokenRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{26}
+	return file_management_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *AuthTokenRequest) GetTargetProcessorId() string {
@@ -3904,7 +4151,7 @@ type AuthorizationToken struct {
 
 func (x *AuthorizationToken) Reset() {
 	*x = AuthorizationToken{}
-	mi := &file_management_proto_msgTypes[27]
+	mi := &file_management_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3916,7 +4163,7 @@ func (x *AuthorizationToken) String() string {
 func (*AuthorizationToken) ProtoMessage() {}
 
 func (x *AuthorizationToken) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[27]
+	mi := &file_management_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3929,7 +4176,7 @@ func (x *AuthorizationToken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizationToken.ProtoReflect.Descriptor instead.
 func (*AuthorizationToken) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{27}
+	return file_management_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *AuthorizationToken) GetSignature() []byte {
@@ -3990,7 +4237,7 @@ type ProcessorFilterRequest struct {
 
 func (x *ProcessorFilterRequest) Reset() {
 	*x = ProcessorFilterRequest{}
-	mi := &file_management_proto_msgTypes[28]
+	mi := &file_management_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4002,7 +4249,7 @@ func (x *ProcessorFilterRequest) String() string {
 func (*ProcessorFilterRequest) ProtoMessage() {}
 
 func (x *ProcessorFilterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[28]
+	mi := &file_management_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4015,7 +4262,7 @@ func (x *ProcessorFilterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorFilterRequest.ProtoReflect.Descriptor instead.
 func (*ProcessorFilterRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{28}
+	return file_management_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ProcessorFilterRequest) GetProcessorId() string {
@@ -4055,7 +4302,7 @@ type ProcessorFilterDeleteRequest struct {
 
 func (x *ProcessorFilterDeleteRequest) Reset() {
 	*x = ProcessorFilterDeleteRequest{}
-	mi := &file_management_proto_msgTypes[29]
+	mi := &file_management_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4067,7 +4314,7 @@ func (x *ProcessorFilterDeleteRequest) String() string {
 func (*ProcessorFilterDeleteRequest) ProtoMessage() {}
 
 func (x *ProcessorFilterDeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[29]
+	mi := &file_management_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4080,7 +4327,7 @@ func (x *ProcessorFilterDeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorFilterDeleteRequest.ProtoReflect.Descriptor instead.
 func (*ProcessorFilterDeleteRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{29}
+	return file_management_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ProcessorFilterDeleteRequest) GetProcessorId() string {
@@ -4120,7 +4367,7 @@ type ProcessorFilterQuery struct {
 
 func (x *ProcessorFilterQuery) Reset() {
 	*x = ProcessorFilterQuery{}
-	mi := &file_management_proto_msgTypes[30]
+	mi := &file_management_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4132,7 +4379,7 @@ func (x *ProcessorFilterQuery) String() string {
 func (*ProcessorFilterQuery) ProtoMessage() {}
 
 func (x *ProcessorFilterQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[30]
+	mi := &file_management_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4145,7 +4392,7 @@ func (x *ProcessorFilterQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorFilterQuery.ProtoReflect.Descriptor instead.
 func (*ProcessorFilterQuery) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{30}
+	return file_management_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ProcessorFilterQuery) GetProcessorId() string {
@@ -4180,7 +4427,7 @@ type StatusRequest struct {
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_management_proto_msgTypes[31]
+	mi := &file_management_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4192,7 +4439,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[31]
+	mi := &file_management_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4205,7 +4452,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{31}
+	return file_management_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *StatusRequest) GetHunterId() string {
@@ -4228,7 +4475,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_management_proto_msgTypes[32]
+	mi := &file_management_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4240,7 +4487,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[32]
+	mi := &file_management_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4253,7 +4500,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{32}
+	return file_management_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *StatusResponse) GetHunters() []*ConnectedHunter {
@@ -4309,7 +4556,7 @@ type ConnectedHunter struct {
 
 func (x *ConnectedHunter) Reset() {
 	*x = ConnectedHunter{}
-	mi := &file_management_proto_msgTypes[33]
+	mi := &file_management_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4321,7 +4568,7 @@ func (x *ConnectedHunter) String() string {
 func (*ConnectedHunter) ProtoMessage() {}
 
 func (x *ConnectedHunter) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[33]
+	mi := &file_management_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4334,7 +4581,7 @@ func (x *ConnectedHunter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectedHunter.ProtoReflect.Descriptor instead.
 func (*ConnectedHunter) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{33}
+	return file_management_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ConnectedHunter) GetHunterId() string {
@@ -4440,7 +4687,7 @@ type PacketReceiptCounters struct {
 
 func (x *PacketReceiptCounters) Reset() {
 	*x = PacketReceiptCounters{}
-	mi := &file_management_proto_msgTypes[34]
+	mi := &file_management_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4452,7 +4699,7 @@ func (x *PacketReceiptCounters) String() string {
 func (*PacketReceiptCounters) ProtoMessage() {}
 
 func (x *PacketReceiptCounters) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[34]
+	mi := &file_management_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4465,7 +4712,7 @@ func (x *PacketReceiptCounters) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketReceiptCounters.ProtoReflect.Descriptor instead.
 func (*PacketReceiptCounters) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{34}
+	return file_management_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *PacketReceiptCounters) GetVersion() uint32 {
@@ -4519,7 +4766,7 @@ type PacketWorkCounters struct {
 
 func (x *PacketWorkCounters) Reset() {
 	*x = PacketWorkCounters{}
-	mi := &file_management_proto_msgTypes[35]
+	mi := &file_management_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4531,7 +4778,7 @@ func (x *PacketWorkCounters) String() string {
 func (*PacketWorkCounters) ProtoMessage() {}
 
 func (x *PacketWorkCounters) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[35]
+	mi := &file_management_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4544,7 +4791,7 @@ func (x *PacketWorkCounters) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketWorkCounters.ProtoReflect.Descriptor instead.
 func (*PacketWorkCounters) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{35}
+	return file_management_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PacketWorkCounters) GetVersion() uint32 {
@@ -4654,7 +4901,7 @@ type ProcessorStats struct {
 
 func (x *ProcessorStats) Reset() {
 	*x = ProcessorStats{}
-	mi := &file_management_proto_msgTypes[36]
+	mi := &file_management_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4666,7 +4913,7 @@ func (x *ProcessorStats) String() string {
 func (*ProcessorStats) ProtoMessage() {}
 
 func (x *ProcessorStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[36]
+	mi := &file_management_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4679,7 +4926,7 @@ func (x *ProcessorStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorStats.ProtoReflect.Descriptor instead.
 func (*ProcessorStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{36}
+	return file_management_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ProcessorStats) GetTotalHunters() uint32 {
@@ -4906,7 +5153,7 @@ type PacketBatchReportSet struct {
 
 func (x *PacketBatchReportSet) Reset() {
 	*x = PacketBatchReportSet{}
-	mi := &file_management_proto_msgTypes[37]
+	mi := &file_management_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4918,7 +5165,7 @@ func (x *PacketBatchReportSet) String() string {
 func (*PacketBatchReportSet) ProtoMessage() {}
 
 func (x *PacketBatchReportSet) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[37]
+	mi := &file_management_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4931,7 +5178,7 @@ func (x *PacketBatchReportSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketBatchReportSet.ProtoReflect.Descriptor instead.
 func (*PacketBatchReportSet) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{37}
+	return file_management_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PacketBatchReportSet) GetVersion() uint32 {
@@ -4985,7 +5232,7 @@ type PacketBatchReport struct {
 
 func (x *PacketBatchReport) Reset() {
 	*x = PacketBatchReport{}
-	mi := &file_management_proto_msgTypes[38]
+	mi := &file_management_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4997,7 +5244,7 @@ func (x *PacketBatchReport) String() string {
 func (*PacketBatchReport) ProtoMessage() {}
 
 func (x *PacketBatchReport) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[38]
+	mi := &file_management_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5010,7 +5257,7 @@ func (x *PacketBatchReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketBatchReport.ProtoReflect.Descriptor instead.
 func (*PacketBatchReport) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{38}
+	return file_management_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PacketBatchReport) GetOwnerEpoch() string {
@@ -5124,7 +5371,7 @@ type EventLossReportStatus struct {
 
 func (x *EventLossReportStatus) Reset() {
 	*x = EventLossReportStatus{}
-	mi := &file_management_proto_msgTypes[39]
+	mi := &file_management_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5136,7 +5383,7 @@ func (x *EventLossReportStatus) String() string {
 func (*EventLossReportStatus) ProtoMessage() {}
 
 func (x *EventLossReportStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[39]
+	mi := &file_management_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5149,7 +5396,7 @@ func (x *EventLossReportStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventLossReportStatus.ProtoReflect.Descriptor instead.
 func (*EventLossReportStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{39}
+	return file_management_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *EventLossReportStatus) GetVersion() uint32 {
@@ -5292,7 +5539,7 @@ type DNSNoticeStats struct {
 
 func (x *DNSNoticeStats) Reset() {
 	*x = DNSNoticeStats{}
-	mi := &file_management_proto_msgTypes[40]
+	mi := &file_management_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5304,7 +5551,7 @@ func (x *DNSNoticeStats) String() string {
 func (*DNSNoticeStats) ProtoMessage() {}
 
 func (x *DNSNoticeStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[40]
+	mi := &file_management_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5317,7 +5564,7 @@ func (x *DNSNoticeStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DNSNoticeStats.ProtoReflect.Descriptor instead.
 func (*DNSNoticeStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{40}
+	return file_management_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DNSNoticeStats) GetEnabled() bool {
@@ -5488,7 +5735,7 @@ type MediaRuleStatus struct {
 
 func (x *MediaRuleStatus) Reset() {
 	*x = MediaRuleStatus{}
-	mi := &file_management_proto_msgTypes[41]
+	mi := &file_management_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5500,7 +5747,7 @@ func (x *MediaRuleStatus) String() string {
 func (*MediaRuleStatus) ProtoMessage() {}
 
 func (x *MediaRuleStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[41]
+	mi := &file_management_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5513,7 +5760,7 @@ func (x *MediaRuleStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaRuleStatus.ProtoReflect.Descriptor instead.
 func (*MediaRuleStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{41}
+	return file_management_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *MediaRuleStatus) GetEnabled() bool {
@@ -5670,7 +5917,7 @@ type LearnedRuleStatus struct {
 
 func (x *LearnedRuleStatus) Reset() {
 	*x = LearnedRuleStatus{}
-	mi := &file_management_proto_msgTypes[42]
+	mi := &file_management_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5682,7 +5929,7 @@ func (x *LearnedRuleStatus) String() string {
 func (*LearnedRuleStatus) ProtoMessage() {}
 
 func (x *LearnedRuleStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[42]
+	mi := &file_management_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5695,7 +5942,7 @@ func (x *LearnedRuleStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LearnedRuleStatus.ProtoReflect.Descriptor instead.
 func (*LearnedRuleStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{42}
+	return file_management_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *LearnedRuleStatus) GetEnabled() bool {
@@ -5852,7 +6099,7 @@ type LearnedRuleCapabilityStatus struct {
 
 func (x *LearnedRuleCapabilityStatus) Reset() {
 	*x = LearnedRuleCapabilityStatus{}
-	mi := &file_management_proto_msgTypes[43]
+	mi := &file_management_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5864,7 +6111,7 @@ func (x *LearnedRuleCapabilityStatus) String() string {
 func (*LearnedRuleCapabilityStatus) ProtoMessage() {}
 
 func (x *LearnedRuleCapabilityStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[43]
+	mi := &file_management_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5877,7 +6124,7 @@ func (x *LearnedRuleCapabilityStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LearnedRuleCapabilityStatus.ProtoReflect.Descriptor instead.
 func (*LearnedRuleCapabilityStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{43}
+	return file_management_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *LearnedRuleCapabilityStatus) GetAdapterId() string {
@@ -5932,7 +6179,7 @@ type LearnedRuleQualifierStatus struct {
 
 func (x *LearnedRuleQualifierStatus) Reset() {
 	*x = LearnedRuleQualifierStatus{}
-	mi := &file_management_proto_msgTypes[44]
+	mi := &file_management_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5944,7 +6191,7 @@ func (x *LearnedRuleQualifierStatus) String() string {
 func (*LearnedRuleQualifierStatus) ProtoMessage() {}
 
 func (x *LearnedRuleQualifierStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[44]
+	mi := &file_management_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5957,7 +6204,7 @@ func (x *LearnedRuleQualifierStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LearnedRuleQualifierStatus.ProtoReflect.Descriptor instead.
 func (*LearnedRuleQualifierStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{44}
+	return file_management_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *LearnedRuleQualifierStatus) GetId() string {
@@ -6004,7 +6251,7 @@ type PacketDuplicateStatus struct {
 
 func (x *PacketDuplicateStatus) Reset() {
 	*x = PacketDuplicateStatus{}
-	mi := &file_management_proto_msgTypes[45]
+	mi := &file_management_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6016,7 +6263,7 @@ func (x *PacketDuplicateStatus) String() string {
 func (*PacketDuplicateStatus) ProtoMessage() {}
 
 func (x *PacketDuplicateStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[45]
+	mi := &file_management_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6029,7 +6276,7 @@ func (x *PacketDuplicateStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketDuplicateStatus.ProtoReflect.Descriptor instead.
 func (*PacketDuplicateStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{45}
+	return file_management_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *PacketDuplicateStatus) GetAttempts() uint64 {
@@ -6209,7 +6456,7 @@ type LICallCorrelationStats struct {
 
 func (x *LICallCorrelationStats) Reset() {
 	*x = LICallCorrelationStats{}
-	mi := &file_management_proto_msgTypes[46]
+	mi := &file_management_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6221,7 +6468,7 @@ func (x *LICallCorrelationStats) String() string {
 func (*LICallCorrelationStats) ProtoMessage() {}
 
 func (x *LICallCorrelationStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[46]
+	mi := &file_management_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6234,7 +6481,7 @@ func (x *LICallCorrelationStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LICallCorrelationStats.ProtoReflect.Descriptor instead.
 func (*LICallCorrelationStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{46}
+	return file_management_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *LICallCorrelationStats) GetAdopted() map[string]uint64 {
@@ -6484,7 +6731,7 @@ type LIReconciliationFailure struct {
 
 func (x *LIReconciliationFailure) Reset() {
 	*x = LIReconciliationFailure{}
-	mi := &file_management_proto_msgTypes[47]
+	mi := &file_management_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6496,7 +6743,7 @@ func (x *LIReconciliationFailure) String() string {
 func (*LIReconciliationFailure) ProtoMessage() {}
 
 func (x *LIReconciliationFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[47]
+	mi := &file_management_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6509,7 +6756,7 @@ func (x *LIReconciliationFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIReconciliationFailure.ProtoReflect.Descriptor instead.
 func (*LIReconciliationFailure) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{47}
+	return file_management_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *LIReconciliationFailure) GetKind() string {
@@ -6563,7 +6810,7 @@ type LIReconciliationStats struct {
 
 func (x *LIReconciliationStats) Reset() {
 	*x = LIReconciliationStats{}
-	mi := &file_management_proto_msgTypes[48]
+	mi := &file_management_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6575,7 +6822,7 @@ func (x *LIReconciliationStats) String() string {
 func (*LIReconciliationStats) ProtoMessage() {}
 
 func (x *LIReconciliationStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[48]
+	mi := &file_management_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6588,7 +6835,7 @@ func (x *LIReconciliationStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIReconciliationStats.ProtoReflect.Descriptor instead.
 func (*LIReconciliationStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{48}
+	return file_management_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *LIReconciliationStats) GetSource() string {
@@ -6700,7 +6947,7 @@ type LIStartupSyncStats struct {
 
 func (x *LIStartupSyncStats) Reset() {
 	*x = LIStartupSyncStats{}
-	mi := &file_management_proto_msgTypes[49]
+	mi := &file_management_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6712,7 +6959,7 @@ func (x *LIStartupSyncStats) String() string {
 func (*LIStartupSyncStats) ProtoMessage() {}
 
 func (x *LIStartupSyncStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[49]
+	mi := &file_management_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6725,7 +6972,7 @@ func (x *LIStartupSyncStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIStartupSyncStats.ProtoReflect.Descriptor instead.
 func (*LIStartupSyncStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{49}
+	return file_management_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *LIStartupSyncStats) GetState() string {
@@ -6788,7 +7035,7 @@ type LIDefinitionStats struct {
 
 func (x *LIDefinitionStats) Reset() {
 	*x = LIDefinitionStats{}
-	mi := &file_management_proto_msgTypes[50]
+	mi := &file_management_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6800,7 +7047,7 @@ func (x *LIDefinitionStats) String() string {
 func (*LIDefinitionStats) ProtoMessage() {}
 
 func (x *LIDefinitionStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[50]
+	mi := &file_management_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6813,7 +7060,7 @@ func (x *LIDefinitionStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIDefinitionStats.ProtoReflect.Descriptor instead.
 func (*LIDefinitionStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{50}
+	return file_management_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *LIDefinitionStats) GetIncomplete() uint64 {
@@ -6876,7 +7123,7 @@ type ProcessorStorageStats struct {
 
 func (x *ProcessorStorageStats) Reset() {
 	*x = ProcessorStorageStats{}
-	mi := &file_management_proto_msgTypes[51]
+	mi := &file_management_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6888,7 +7135,7 @@ func (x *ProcessorStorageStats) String() string {
 func (*ProcessorStorageStats) ProtoMessage() {}
 
 func (x *ProcessorStorageStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[51]
+	mi := &file_management_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6901,7 +7148,7 @@ func (x *ProcessorStorageStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorStorageStats.ProtoReflect.Descriptor instead.
 func (*ProcessorStorageStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{51}
+	return file_management_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ProcessorStorageStats) GetFilters() *StorageStatus {
@@ -6944,7 +7191,7 @@ type StorageStatus struct {
 
 func (x *StorageStatus) Reset() {
 	*x = StorageStatus{}
-	mi := &file_management_proto_msgTypes[52]
+	mi := &file_management_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6956,7 +7203,7 @@ func (x *StorageStatus) String() string {
 func (*StorageStatus) ProtoMessage() {}
 
 func (x *StorageStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[52]
+	mi := &file_management_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6969,7 +7216,7 @@ func (x *StorageStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageStatus.ProtoReflect.Descriptor instead.
 func (*StorageStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{52}
+	return file_management_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *StorageStatus) GetMode() string {
@@ -7093,7 +7340,7 @@ type EncryptionUsageStats struct {
 
 func (x *EncryptionUsageStats) Reset() {
 	*x = EncryptionUsageStats{}
-	mi := &file_management_proto_msgTypes[53]
+	mi := &file_management_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7105,7 +7352,7 @@ func (x *EncryptionUsageStats) String() string {
 func (*EncryptionUsageStats) ProtoMessage() {}
 
 func (x *EncryptionUsageStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[53]
+	mi := &file_management_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7118,7 +7365,7 @@ func (x *EncryptionUsageStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncryptionUsageStats.ProtoReflect.Descriptor instead.
 func (*EncryptionUsageStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{53}
+	return file_management_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *EncryptionUsageStats) GetReservedInvocations() uint64 {
@@ -7221,7 +7468,7 @@ type SIPRetryTelemetry struct {
 
 func (x *SIPRetryTelemetry) Reset() {
 	*x = SIPRetryTelemetry{}
-	mi := &file_management_proto_msgTypes[54]
+	mi := &file_management_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7233,7 +7480,7 @@ func (x *SIPRetryTelemetry) String() string {
 func (*SIPRetryTelemetry) ProtoMessage() {}
 
 func (x *SIPRetryTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[54]
+	mi := &file_management_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7246,7 +7493,7 @@ func (x *SIPRetryTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SIPRetryTelemetry.ProtoReflect.Descriptor instead.
 func (*SIPRetryTelemetry) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{54}
+	return file_management_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *SIPRetryTelemetry) GetRetriesSeen() uint64 {
@@ -7329,7 +7576,7 @@ type LIDeliveryStats struct {
 
 func (x *LIDeliveryStats) Reset() {
 	*x = LIDeliveryStats{}
-	mi := &file_management_proto_msgTypes[55]
+	mi := &file_management_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7341,7 +7588,7 @@ func (x *LIDeliveryStats) String() string {
 func (*LIDeliveryStats) ProtoMessage() {}
 
 func (x *LIDeliveryStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[55]
+	mi := &file_management_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7354,7 +7601,7 @@ func (x *LIDeliveryStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIDeliveryStats.ProtoReflect.Descriptor instead.
 func (*LIDeliveryStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{55}
+	return file_management_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *LIDeliveryStats) GetX2EnqueueCalls() uint64 {
@@ -7570,7 +7817,7 @@ type LIDestinationDeliveryStats struct {
 
 func (x *LIDestinationDeliveryStats) Reset() {
 	*x = LIDestinationDeliveryStats{}
-	mi := &file_management_proto_msgTypes[56]
+	mi := &file_management_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7582,7 +7829,7 @@ func (x *LIDestinationDeliveryStats) String() string {
 func (*LIDestinationDeliveryStats) ProtoMessage() {}
 
 func (x *LIDestinationDeliveryStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[56]
+	mi := &file_management_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7595,7 +7842,7 @@ func (x *LIDestinationDeliveryStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIDestinationDeliveryStats.ProtoReflect.Descriptor instead.
 func (*LIDestinationDeliveryStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{56}
+	return file_management_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *LIDestinationDeliveryStats) GetQueueDepth() uint64 {
@@ -7890,7 +8137,7 @@ type LIJournalStats struct {
 
 func (x *LIJournalStats) Reset() {
 	*x = LIJournalStats{}
-	mi := &file_management_proto_msgTypes[57]
+	mi := &file_management_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7902,7 +8149,7 @@ func (x *LIJournalStats) String() string {
 func (*LIJournalStats) ProtoMessage() {}
 
 func (x *LIJournalStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[57]
+	mi := &file_management_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7915,7 +8162,7 @@ func (x *LIJournalStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIJournalStats.ProtoReflect.Descriptor instead.
 func (*LIJournalStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{57}
+	return file_management_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *LIJournalStats) GetBytes() int64 {
@@ -8048,7 +8295,7 @@ type LIInterfaceKeepaliveStats struct {
 
 func (x *LIInterfaceKeepaliveStats) Reset() {
 	*x = LIInterfaceKeepaliveStats{}
-	mi := &file_management_proto_msgTypes[58]
+	mi := &file_management_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8060,7 +8307,7 @@ func (x *LIInterfaceKeepaliveStats) String() string {
 func (*LIInterfaceKeepaliveStats) ProtoMessage() {}
 
 func (x *LIInterfaceKeepaliveStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[58]
+	mi := &file_management_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8073,7 +8320,7 @@ func (x *LIInterfaceKeepaliveStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIInterfaceKeepaliveStats.ProtoReflect.Descriptor instead.
 func (*LIInterfaceKeepaliveStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{58}
+	return file_management_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *LIInterfaceKeepaliveStats) GetEnabled() bool {
@@ -8206,7 +8453,7 @@ type LIEncodingStats struct {
 
 func (x *LIEncodingStats) Reset() {
 	*x = LIEncodingStats{}
-	mi := &file_management_proto_msgTypes[59]
+	mi := &file_management_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8218,7 +8465,7 @@ func (x *LIEncodingStats) String() string {
 func (*LIEncodingStats) ProtoMessage() {}
 
 func (x *LIEncodingStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[59]
+	mi := &file_management_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8231,7 +8478,7 @@ func (x *LIEncodingStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIEncodingStats.ProtoReflect.Descriptor instead.
 func (*LIEncodingStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{59}
+	return file_management_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *LIEncodingStats) GetX2Encoded() uint64 {
@@ -8376,7 +8623,7 @@ type ListHuntersRequest struct {
 
 func (x *ListHuntersRequest) Reset() {
 	*x = ListHuntersRequest{}
-	mi := &file_management_proto_msgTypes[60]
+	mi := &file_management_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8388,7 +8635,7 @@ func (x *ListHuntersRequest) String() string {
 func (*ListHuntersRequest) ProtoMessage() {}
 
 func (x *ListHuntersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[60]
+	mi := &file_management_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8401,7 +8648,7 @@ func (x *ListHuntersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHuntersRequest.ProtoReflect.Descriptor instead.
 func (*ListHuntersRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{60}
+	return file_management_proto_rawDescGZIP(), []int{61}
 }
 
 // ListHuntersResponse contains list of available hunters
@@ -8415,7 +8662,7 @@ type ListHuntersResponse struct {
 
 func (x *ListHuntersResponse) Reset() {
 	*x = ListHuntersResponse{}
-	mi := &file_management_proto_msgTypes[61]
+	mi := &file_management_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8427,7 +8674,7 @@ func (x *ListHuntersResponse) String() string {
 func (*ListHuntersResponse) ProtoMessage() {}
 
 func (x *ListHuntersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[61]
+	mi := &file_management_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8440,7 +8687,7 @@ func (x *ListHuntersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHuntersResponse.ProtoReflect.Descriptor instead.
 func (*ListHuntersResponse) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{61}
+	return file_management_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ListHuntersResponse) GetHunters() []*AvailableHunter {
@@ -8473,7 +8720,7 @@ type AvailableHunter struct {
 
 func (x *AvailableHunter) Reset() {
 	*x = AvailableHunter{}
-	mi := &file_management_proto_msgTypes[62]
+	mi := &file_management_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8485,7 +8732,7 @@ func (x *AvailableHunter) String() string {
 func (*AvailableHunter) ProtoMessage() {}
 
 func (x *AvailableHunter) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[62]
+	mi := &file_management_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8498,7 +8745,7 @@ func (x *AvailableHunter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AvailableHunter.ProtoReflect.Descriptor instead.
 func (*AvailableHunter) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{62}
+	return file_management_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *AvailableHunter) GetHunterId() string {
@@ -8559,7 +8806,7 @@ type TopologyRequest struct {
 
 func (x *TopologyRequest) Reset() {
 	*x = TopologyRequest{}
-	mi := &file_management_proto_msgTypes[63]
+	mi := &file_management_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8571,7 +8818,7 @@ func (x *TopologyRequest) String() string {
 func (*TopologyRequest) ProtoMessage() {}
 
 func (x *TopologyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[63]
+	mi := &file_management_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8584,7 +8831,7 @@ func (x *TopologyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopologyRequest.ProtoReflect.Descriptor instead.
 func (*TopologyRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{63}
+	return file_management_proto_rawDescGZIP(), []int{64}
 }
 
 // TopologyResponse contains the complete topology
@@ -8598,7 +8845,7 @@ type TopologyResponse struct {
 
 func (x *TopologyResponse) Reset() {
 	*x = TopologyResponse{}
-	mi := &file_management_proto_msgTypes[64]
+	mi := &file_management_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8610,7 +8857,7 @@ func (x *TopologyResponse) String() string {
 func (*TopologyResponse) ProtoMessage() {}
 
 func (x *TopologyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[64]
+	mi := &file_management_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8623,7 +8870,7 @@ func (x *TopologyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopologyResponse.ProtoReflect.Descriptor instead.
 func (*TopologyResponse) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{64}
+	return file_management_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *TopologyResponse) GetProcessor() *ProcessorNode {
@@ -8672,7 +8919,7 @@ type ProcessorNode struct {
 
 func (x *ProcessorNode) Reset() {
 	*x = ProcessorNode{}
-	mi := &file_management_proto_msgTypes[65]
+	mi := &file_management_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8684,7 +8931,7 @@ func (x *ProcessorNode) String() string {
 func (*ProcessorNode) ProtoMessage() {}
 
 func (x *ProcessorNode) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[65]
+	mi := &file_management_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8697,7 +8944,7 @@ func (x *ProcessorNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorNode.ProtoReflect.Descriptor instead.
 func (*ProcessorNode) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{65}
+	return file_management_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ProcessorNode) GetAddress() string {
@@ -8825,7 +9072,7 @@ type TopologySubscribeRequest struct {
 
 func (x *TopologySubscribeRequest) Reset() {
 	*x = TopologySubscribeRequest{}
-	mi := &file_management_proto_msgTypes[66]
+	mi := &file_management_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8837,7 +9084,7 @@ func (x *TopologySubscribeRequest) String() string {
 func (*TopologySubscribeRequest) ProtoMessage() {}
 
 func (x *TopologySubscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[66]
+	mi := &file_management_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8850,7 +9097,7 @@ func (x *TopologySubscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopologySubscribeRequest.ProtoReflect.Descriptor instead.
 func (*TopologySubscribeRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{66}
+	return file_management_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *TopologySubscribeRequest) GetIncludeDownstream() bool {
@@ -8892,7 +9139,7 @@ type TopologyUpdate struct {
 
 func (x *TopologyUpdate) Reset() {
 	*x = TopologyUpdate{}
-	mi := &file_management_proto_msgTypes[67]
+	mi := &file_management_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8904,7 +9151,7 @@ func (x *TopologyUpdate) String() string {
 func (*TopologyUpdate) ProtoMessage() {}
 
 func (x *TopologyUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[67]
+	mi := &file_management_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8917,7 +9164,7 @@ func (x *TopologyUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopologyUpdate.ProtoReflect.Descriptor instead.
 func (*TopologyUpdate) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{67}
+	return file_management_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *TopologyUpdate) GetUpdateType() TopologyUpdateType {
@@ -9038,7 +9285,7 @@ type HunterConnectedEvent struct {
 
 func (x *HunterConnectedEvent) Reset() {
 	*x = HunterConnectedEvent{}
-	mi := &file_management_proto_msgTypes[68]
+	mi := &file_management_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9050,7 +9297,7 @@ func (x *HunterConnectedEvent) String() string {
 func (*HunterConnectedEvent) ProtoMessage() {}
 
 func (x *HunterConnectedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[68]
+	mi := &file_management_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9063,7 +9310,7 @@ func (x *HunterConnectedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HunterConnectedEvent.ProtoReflect.Descriptor instead.
 func (*HunterConnectedEvent) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{68}
+	return file_management_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *HunterConnectedEvent) GetHunter() *ConnectedHunter {
@@ -9086,7 +9333,7 @@ type HunterDisconnectedEvent struct {
 
 func (x *HunterDisconnectedEvent) Reset() {
 	*x = HunterDisconnectedEvent{}
-	mi := &file_management_proto_msgTypes[69]
+	mi := &file_management_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9098,7 +9345,7 @@ func (x *HunterDisconnectedEvent) String() string {
 func (*HunterDisconnectedEvent) ProtoMessage() {}
 
 func (x *HunterDisconnectedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[69]
+	mi := &file_management_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9111,7 +9358,7 @@ func (x *HunterDisconnectedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HunterDisconnectedEvent.ProtoReflect.Descriptor instead.
 func (*HunterDisconnectedEvent) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{69}
+	return file_management_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *HunterDisconnectedEvent) GetHunterId() string {
@@ -9139,7 +9386,7 @@ type ProcessorConnectedEvent struct {
 
 func (x *ProcessorConnectedEvent) Reset() {
 	*x = ProcessorConnectedEvent{}
-	mi := &file_management_proto_msgTypes[70]
+	mi := &file_management_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9151,7 +9398,7 @@ func (x *ProcessorConnectedEvent) String() string {
 func (*ProcessorConnectedEvent) ProtoMessage() {}
 
 func (x *ProcessorConnectedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[70]
+	mi := &file_management_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9164,7 +9411,7 @@ func (x *ProcessorConnectedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorConnectedEvent.ProtoReflect.Descriptor instead.
 func (*ProcessorConnectedEvent) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{70}
+	return file_management_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ProcessorConnectedEvent) GetProcessor() *ProcessorNode {
@@ -9189,7 +9436,7 @@ type ProcessorDisconnectedEvent struct {
 
 func (x *ProcessorDisconnectedEvent) Reset() {
 	*x = ProcessorDisconnectedEvent{}
-	mi := &file_management_proto_msgTypes[71]
+	mi := &file_management_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9201,7 +9448,7 @@ func (x *ProcessorDisconnectedEvent) String() string {
 func (*ProcessorDisconnectedEvent) ProtoMessage() {}
 
 func (x *ProcessorDisconnectedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[71]
+	mi := &file_management_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9214,7 +9461,7 @@ func (x *ProcessorDisconnectedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorDisconnectedEvent.ProtoReflect.Descriptor instead.
 func (*ProcessorDisconnectedEvent) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{71}
+	return file_management_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ProcessorDisconnectedEvent) GetProcessorId() string {
@@ -9253,7 +9500,7 @@ type HunterStatusChangedEvent struct {
 
 func (x *HunterStatusChangedEvent) Reset() {
 	*x = HunterStatusChangedEvent{}
-	mi := &file_management_proto_msgTypes[72]
+	mi := &file_management_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9265,7 +9512,7 @@ func (x *HunterStatusChangedEvent) String() string {
 func (*HunterStatusChangedEvent) ProtoMessage() {}
 
 func (x *HunterStatusChangedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[72]
+	mi := &file_management_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9278,7 +9525,7 @@ func (x *HunterStatusChangedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HunterStatusChangedEvent.ProtoReflect.Descriptor instead.
 func (*HunterStatusChangedEvent) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{72}
+	return file_management_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *HunterStatusChangedEvent) GetHunterId() string {
@@ -9318,7 +9565,7 @@ type FragmentTelemetry struct {
 
 func (x *FragmentTelemetry) Reset() {
 	*x = FragmentTelemetry{}
-	mi := &file_management_proto_msgTypes[73]
+	mi := &file_management_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9330,7 +9577,7 @@ func (x *FragmentTelemetry) String() string {
 func (*FragmentTelemetry) ProtoMessage() {}
 
 func (x *FragmentTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[73]
+	mi := &file_management_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9343,7 +9590,7 @@ func (x *FragmentTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FragmentTelemetry.ProtoReflect.Descriptor instead.
 func (*FragmentTelemetry) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{73}
+	return file_management_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *FragmentTelemetry) GetCaptureEpoch() string {
@@ -9403,7 +9650,7 @@ type FragmentRejectionReasons struct {
 
 func (x *FragmentRejectionReasons) Reset() {
 	*x = FragmentRejectionReasons{}
-	mi := &file_management_proto_msgTypes[74]
+	mi := &file_management_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9415,7 +9662,7 @@ func (x *FragmentRejectionReasons) String() string {
 func (*FragmentRejectionReasons) ProtoMessage() {}
 
 func (x *FragmentRejectionReasons) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[74]
+	mi := &file_management_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9428,7 +9675,7 @@ func (x *FragmentRejectionReasons) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FragmentRejectionReasons.ProtoReflect.Descriptor instead.
 func (*FragmentRejectionReasons) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{74}
+	return file_management_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *FragmentRejectionReasons) GetMalformed() uint64 {
@@ -9518,7 +9765,7 @@ type IPv4FragmentTelemetry struct {
 
 func (x *IPv4FragmentTelemetry) Reset() {
 	*x = IPv4FragmentTelemetry{}
-	mi := &file_management_proto_msgTypes[75]
+	mi := &file_management_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9530,7 +9777,7 @@ func (x *IPv4FragmentTelemetry) String() string {
 func (*IPv4FragmentTelemetry) ProtoMessage() {}
 
 func (x *IPv4FragmentTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[75]
+	mi := &file_management_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9543,7 +9790,7 @@ func (x *IPv4FragmentTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IPv4FragmentTelemetry.ProtoReflect.Descriptor instead.
 func (*IPv4FragmentTelemetry) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{75}
+	return file_management_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *IPv4FragmentTelemetry) GetObservedFragments() uint64 {
@@ -9627,7 +9874,7 @@ type IPv6FragmentTelemetry struct {
 
 func (x *IPv6FragmentTelemetry) Reset() {
 	*x = IPv6FragmentTelemetry{}
-	mi := &file_management_proto_msgTypes[76]
+	mi := &file_management_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9639,7 +9886,7 @@ func (x *IPv6FragmentTelemetry) String() string {
 func (*IPv6FragmentTelemetry) ProtoMessage() {}
 
 func (x *IPv6FragmentTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[76]
+	mi := &file_management_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9652,7 +9899,7 @@ func (x *IPv6FragmentTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IPv6FragmentTelemetry.ProtoReflect.Descriptor instead.
 func (*IPv6FragmentTelemetry) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{76}
+	return file_management_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *IPv6FragmentTelemetry) GetObservedFragments() uint64 {
@@ -9754,7 +10001,7 @@ type DetectorTelemetry struct {
 
 func (x *DetectorTelemetry) Reset() {
 	*x = DetectorTelemetry{}
-	mi := &file_management_proto_msgTypes[77]
+	mi := &file_management_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9766,7 +10013,7 @@ func (x *DetectorTelemetry) String() string {
 func (*DetectorTelemetry) ProtoMessage() {}
 
 func (x *DetectorTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[77]
+	mi := &file_management_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9779,7 +10026,7 @@ func (x *DetectorTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetectorTelemetry.ProtoReflect.Descriptor instead.
 func (*DetectorTelemetry) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{77}
+	return file_management_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *DetectorTelemetry) GetFlowEntries() uint64 {
@@ -9924,7 +10171,7 @@ type PcapWriterTelemetry struct {
 
 func (x *PcapWriterTelemetry) Reset() {
 	*x = PcapWriterTelemetry{}
-	mi := &file_management_proto_msgTypes[78]
+	mi := &file_management_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9936,7 +10183,7 @@ func (x *PcapWriterTelemetry) String() string {
 func (*PcapWriterTelemetry) ProtoMessage() {}
 
 func (x *PcapWriterTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[78]
+	mi := &file_management_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9949,7 +10196,7 @@ func (x *PcapWriterTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PcapWriterTelemetry.ProtoReflect.Descriptor instead.
 func (*PcapWriterTelemetry) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{78}
+	return file_management_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *PcapWriterTelemetry) GetActiveWriters() uint64 {
@@ -10051,7 +10298,7 @@ type DiagnosticCounterMetadata struct {
 
 func (x *DiagnosticCounterMetadata) Reset() {
 	*x = DiagnosticCounterMetadata{}
-	mi := &file_management_proto_msgTypes[79]
+	mi := &file_management_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10063,7 +10310,7 @@ func (x *DiagnosticCounterMetadata) String() string {
 func (*DiagnosticCounterMetadata) ProtoMessage() {}
 
 func (x *DiagnosticCounterMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[79]
+	mi := &file_management_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10076,7 +10323,7 @@ func (x *DiagnosticCounterMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiagnosticCounterMetadata.ProtoReflect.Descriptor instead.
 func (*DiagnosticCounterMetadata) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{79}
+	return file_management_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *DiagnosticCounterMetadata) GetVersion() uint32 {
@@ -10173,7 +10420,7 @@ type MediaAdmissionStatus struct {
 
 func (x *MediaAdmissionStatus) Reset() {
 	*x = MediaAdmissionStatus{}
-	mi := &file_management_proto_msgTypes[80]
+	mi := &file_management_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10185,7 +10432,7 @@ func (x *MediaAdmissionStatus) String() string {
 func (*MediaAdmissionStatus) ProtoMessage() {}
 
 func (x *MediaAdmissionStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[80]
+	mi := &file_management_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10198,7 +10445,7 @@ func (x *MediaAdmissionStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaAdmissionStatus.ProtoReflect.Descriptor instead.
 func (*MediaAdmissionStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{80}
+	return file_management_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *MediaAdmissionStatus) GetEnabled() bool {
@@ -10584,7 +10831,7 @@ type MediaAdmissionScope struct {
 
 func (x *MediaAdmissionScope) Reset() {
 	*x = MediaAdmissionScope{}
-	mi := &file_management_proto_msgTypes[81]
+	mi := &file_management_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10596,7 +10843,7 @@ func (x *MediaAdmissionScope) String() string {
 func (*MediaAdmissionScope) ProtoMessage() {}
 
 func (x *MediaAdmissionScope) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[81]
+	mi := &file_management_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10609,7 +10856,7 @@ func (x *MediaAdmissionScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaAdmissionScope.ProtoReflect.Descriptor instead.
 func (*MediaAdmissionScope) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{81}
+	return file_management_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *MediaAdmissionScope) GetDomain() uint32 {
@@ -10831,7 +11078,7 @@ type MediaAdmissionUncertainty struct {
 
 func (x *MediaAdmissionUncertainty) Reset() {
 	*x = MediaAdmissionUncertainty{}
-	mi := &file_management_proto_msgTypes[82]
+	mi := &file_management_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10843,7 +11090,7 @@ func (x *MediaAdmissionUncertainty) String() string {
 func (*MediaAdmissionUncertainty) ProtoMessage() {}
 
 func (x *MediaAdmissionUncertainty) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[82]
+	mi := &file_management_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10856,7 +11103,7 @@ func (x *MediaAdmissionUncertainty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaAdmissionUncertainty.ProtoReflect.Descriptor instead.
 func (*MediaAdmissionUncertainty) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{82}
+	return file_management_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *MediaAdmissionUncertainty) GetUnknownCalls() uint64 {
@@ -11002,7 +11249,7 @@ type CaptureSelectionScope struct {
 
 func (x *CaptureSelectionScope) Reset() {
 	*x = CaptureSelectionScope{}
-	mi := &file_management_proto_msgTypes[83]
+	mi := &file_management_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11014,7 +11261,7 @@ func (x *CaptureSelectionScope) String() string {
 func (*CaptureSelectionScope) ProtoMessage() {}
 
 func (x *CaptureSelectionScope) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[83]
+	mi := &file_management_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11027,7 +11274,7 @@ func (x *CaptureSelectionScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureSelectionScope.ProtoReflect.Descriptor instead.
 func (*CaptureSelectionScope) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{83}
+	return file_management_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *CaptureSelectionScope) GetHunterId() string {
@@ -11054,7 +11301,7 @@ type CaptureSelectionRef struct {
 
 func (x *CaptureSelectionRef) Reset() {
 	*x = CaptureSelectionRef{}
-	mi := &file_management_proto_msgTypes[84]
+	mi := &file_management_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11066,7 +11313,7 @@ func (x *CaptureSelectionRef) String() string {
 func (*CaptureSelectionRef) ProtoMessage() {}
 
 func (x *CaptureSelectionRef) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[84]
+	mi := &file_management_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11079,7 +11326,7 @@ func (x *CaptureSelectionRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureSelectionRef.ProtoReflect.Descriptor instead.
 func (*CaptureSelectionRef) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{84}
+	return file_management_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *CaptureSelectionRef) GetId() string {
@@ -11111,7 +11358,7 @@ type CaptureSelectionGrant struct {
 
 func (x *CaptureSelectionGrant) Reset() {
 	*x = CaptureSelectionGrant{}
-	mi := &file_management_proto_msgTypes[85]
+	mi := &file_management_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11123,7 +11370,7 @@ func (x *CaptureSelectionGrant) String() string {
 func (*CaptureSelectionGrant) ProtoMessage() {}
 
 func (x *CaptureSelectionGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[85]
+	mi := &file_management_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11136,7 +11383,7 @@ func (x *CaptureSelectionGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureSelectionGrant.ProtoReflect.Descriptor instead.
 func (*CaptureSelectionGrant) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{85}
+	return file_management_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *CaptureSelectionGrant) GetId() string {
@@ -11208,7 +11455,7 @@ type PolicySnapshot struct {
 
 func (x *PolicySnapshot) Reset() {
 	*x = PolicySnapshot{}
-	mi := &file_management_proto_msgTypes[86]
+	mi := &file_management_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11220,7 +11467,7 @@ func (x *PolicySnapshot) String() string {
 func (*PolicySnapshot) ProtoMessage() {}
 
 func (x *PolicySnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[86]
+	mi := &file_management_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11233,7 +11480,7 @@ func (x *PolicySnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicySnapshot.ProtoReflect.Descriptor instead.
 func (*PolicySnapshot) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{86}
+	return file_management_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *PolicySnapshot) GetProtocolVersion() uint32 {
@@ -11330,7 +11577,7 @@ type SignedPolicySnapshot struct {
 
 func (x *SignedPolicySnapshot) Reset() {
 	*x = SignedPolicySnapshot{}
-	mi := &file_management_proto_msgTypes[87]
+	mi := &file_management_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11342,7 +11589,7 @@ func (x *SignedPolicySnapshot) String() string {
 func (*SignedPolicySnapshot) ProtoMessage() {}
 
 func (x *SignedPolicySnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[87]
+	mi := &file_management_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11355,7 +11602,7 @@ func (x *SignedPolicySnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedPolicySnapshot.ProtoReflect.Descriptor instead.
 func (*SignedPolicySnapshot) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{87}
+	return file_management_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *SignedPolicySnapshot) GetSnapshot() *PolicySnapshot {
@@ -11382,7 +11629,7 @@ type PolicySnapshotRequest struct {
 
 func (x *PolicySnapshotRequest) Reset() {
 	*x = PolicySnapshotRequest{}
-	mi := &file_management_proto_msgTypes[88]
+	mi := &file_management_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11394,7 +11641,7 @@ func (x *PolicySnapshotRequest) String() string {
 func (*PolicySnapshotRequest) ProtoMessage() {}
 
 func (x *PolicySnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[88]
+	mi := &file_management_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11407,7 +11654,7 @@ func (x *PolicySnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicySnapshotRequest.ProtoReflect.Descriptor instead.
 func (*PolicySnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{88}
+	return file_management_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *PolicySnapshotRequest) GetDomain() string {
@@ -11442,7 +11689,7 @@ type PolicyPublication struct {
 
 func (x *PolicyPublication) Reset() {
 	*x = PolicyPublication{}
-	mi := &file_management_proto_msgTypes[89]
+	mi := &file_management_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11454,7 +11701,7 @@ func (x *PolicyPublication) String() string {
 func (*PolicyPublication) ProtoMessage() {}
 
 func (x *PolicyPublication) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[89]
+	mi := &file_management_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11467,7 +11714,7 @@ func (x *PolicyPublication) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyPublication.ProtoReflect.Descriptor instead.
 func (*PolicyPublication) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{89}
+	return file_management_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *PolicyPublication) GetDomain() string {
@@ -11549,7 +11796,7 @@ type PolicyReceipt struct {
 
 func (x *PolicyReceipt) Reset() {
 	*x = PolicyReceipt{}
-	mi := &file_management_proto_msgTypes[90]
+	mi := &file_management_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11561,7 +11808,7 @@ func (x *PolicyReceipt) String() string {
 func (*PolicyReceipt) ProtoMessage() {}
 
 func (x *PolicyReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[90]
+	mi := &file_management_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11574,7 +11821,7 @@ func (x *PolicyReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyReceipt.ProtoReflect.Descriptor instead.
 func (*PolicyReceipt) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{90}
+	return file_management_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *PolicyReceipt) GetRevision() uint64 {
@@ -11599,7 +11846,7 @@ type ProcessorSelectionStatus struct {
 
 func (x *ProcessorSelectionStatus) Reset() {
 	*x = ProcessorSelectionStatus{}
-	mi := &file_management_proto_msgTypes[91]
+	mi := &file_management_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11611,7 +11858,7 @@ func (x *ProcessorSelectionStatus) String() string {
 func (*ProcessorSelectionStatus) ProtoMessage() {}
 
 func (x *ProcessorSelectionStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[91]
+	mi := &file_management_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11624,7 +11871,7 @@ func (x *ProcessorSelectionStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorSelectionStatus.ProtoReflect.Descriptor instead.
 func (*ProcessorSelectionStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{91}
+	return file_management_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ProcessorSelectionStatus) GetCandidates() []string {
@@ -11694,7 +11941,7 @@ type RouteStatus struct {
 
 func (x *RouteStatus) Reset() {
 	*x = RouteStatus{}
-	mi := &file_management_proto_msgTypes[92]
+	mi := &file_management_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11706,7 +11953,7 @@ func (x *RouteStatus) String() string {
 func (*RouteStatus) ProtoMessage() {}
 
 func (x *RouteStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[92]
+	mi := &file_management_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11719,7 +11966,7 @@ func (x *RouteStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteStatus.ProtoReflect.Descriptor instead.
 func (*RouteStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{92}
+	return file_management_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *RouteStatus) GetConfigured() bool {
@@ -11820,7 +12067,7 @@ type ForwardingCounters struct {
 
 func (x *ForwardingCounters) Reset() {
 	*x = ForwardingCounters{}
-	mi := &file_management_proto_msgTypes[93]
+	mi := &file_management_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11832,7 +12079,7 @@ func (x *ForwardingCounters) String() string {
 func (*ForwardingCounters) ProtoMessage() {}
 
 func (x *ForwardingCounters) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[93]
+	mi := &file_management_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11845,7 +12092,7 @@ func (x *ForwardingCounters) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardingCounters.ProtoReflect.Descriptor instead.
 func (*ForwardingCounters) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{93}
+	return file_management_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ForwardingCounters) GetVersion() uint32 {
@@ -11996,7 +12243,7 @@ type RawPacketStatus struct {
 
 func (x *RawPacketStatus) Reset() {
 	*x = RawPacketStatus{}
-	mi := &file_management_proto_msgTypes[94]
+	mi := &file_management_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12008,7 +12255,7 @@ func (x *RawPacketStatus) String() string {
 func (*RawPacketStatus) ProtoMessage() {}
 
 func (x *RawPacketStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[94]
+	mi := &file_management_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12021,7 +12268,7 @@ func (x *RawPacketStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawPacketStatus.ProtoReflect.Descriptor instead.
 func (*RawPacketStatus) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{94}
+	return file_management_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *RawPacketStatus) GetProfile() string {
@@ -12195,7 +12442,7 @@ type RawPacketDeliveryCounters struct {
 
 func (x *RawPacketDeliveryCounters) Reset() {
 	*x = RawPacketDeliveryCounters{}
-	mi := &file_management_proto_msgTypes[95]
+	mi := &file_management_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12207,7 +12454,7 @@ func (x *RawPacketDeliveryCounters) String() string {
 func (*RawPacketDeliveryCounters) ProtoMessage() {}
 
 func (x *RawPacketDeliveryCounters) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[95]
+	mi := &file_management_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12220,7 +12467,7 @@ func (x *RawPacketDeliveryCounters) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawPacketDeliveryCounters.ProtoReflect.Descriptor instead.
 func (*RawPacketDeliveryCounters) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{95}
+	return file_management_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *RawPacketDeliveryCounters) GetEpoch() string {
@@ -12338,7 +12585,7 @@ type LIIRIPolicyStats struct {
 
 func (x *LIIRIPolicyStats) Reset() {
 	*x = LIIRIPolicyStats{}
-	mi := &file_management_proto_msgTypes[96]
+	mi := &file_management_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12350,7 +12597,7 @@ func (x *LIIRIPolicyStats) String() string {
 func (*LIIRIPolicyStats) ProtoMessage() {}
 
 func (x *LIIRIPolicyStats) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[96]
+	mi := &file_management_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12363,7 +12610,7 @@ func (x *LIIRIPolicyStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LIIRIPolicyStats.ProtoReflect.Descriptor instead.
 func (*LIIRIPolicyStats) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{96}
+	return file_management_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *LIIRIPolicyStats) GetObjects() uint64 {
@@ -12618,7 +12865,7 @@ const file_management_proto_rawDesc = "" +
 	"\fexact_events\x18\x03 \x01(\x04R\vexactEvents\x12\x1f\n" +
 	"\vrange_units\x18\x04 \x01(\x04R\n" +
 	"rangeUnits\x12\x1c\n" +
-	"\tsaturated\x18\x05 \x01(\bR\tsaturated\"\xf4\x03\n" +
+	"\tsaturated\x18\x05 \x01(\bR\tsaturated\"\xbc\x04\n" +
 	"\x17EventLossProducerStatus\x12$\n" +
 	"\x0esource_node_id\x18\x01 \x01(\tR\fsourceNodeId\x12.\n" +
 	"\x13producer_session_id\x18\x02 \x01(\tR\x11producerSessionId\x12#\n" +
@@ -12630,7 +12877,26 @@ const file_management_proto_rawDesc = "" +
 	"\x13count_only_overflow\x18\b \x01(\bR\x11countOnlyOverflow\x12\x1c\n" +
 	"\tsaturated\x18\t \x01(\bR\tsaturated\x12?\n" +
 	"\x05spool\x18\n" +
-	" \x01(\v2).lippycat.management.EventLossSpoolStatusR\x05spool\"\xee\b\n" +
+	" \x01(\v2).lippycat.management.EventLossSpoolStatusR\x05spool\x12F\n" +
+	"\bdelivery\x18\v \x01(\v2*.lippycat.management.EventDeliveryCountersR\bdelivery\"\xba\a\n" +
+	"\x15EventDeliveryCounters\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion\x12#\n" +
+	"\rcounter_epoch\x18\x02 \x01(\tR\fcounterEpoch\x12-\n" +
+	"\x12counters_saturated\x18\x03 \x01(\bR\x11countersSaturated\x12.\n" +
+	"\x13batch_send_attempts\x18\x04 \x01(\x04R\x11batchSendAttempts\x12=\n" +
+	"\x1bevent_product_send_attempts\x18\x05 \x01(\x04R\x18eventProductSendAttempts\x12;\n" +
+	"\x1arepeat_batch_send_attempts\x18\x06 \x01(\x04R\x17repeatBatchSendAttempts\x12J\n" +
+	"\"repeat_event_product_send_attempts\x18\a \x01(\x04R\x1erepeatEventProductSendAttempts\x12G\n" +
+	" unclassified_batch_send_attempts\x18\b \x01(\x04R\x1dunclassifiedBatchSendAttempts\x12V\n" +
+	"(unclassified_event_product_send_attempts\x18\t \x01(\x04R$unclassifiedEventProductSendAttempts\x121\n" +
+	"\x14acknowledged_batches\x18\n" +
+	" \x01(\x04R\x13acknowledgedBatches\x12>\n" +
+	"\x1backnowledged_event_products\x18\v \x01(\x04R\x19acknowledgedEventProducts\x12!\n" +
+	"\fack_controls\x18\f \x01(\x04R\vackControls\x124\n" +
+	"\x16duplicate_ack_controls\x18\r \x01(\x04R\x14duplicateAckControls\x12:\n" +
+	"\x19nonadvancing_ack_controls\x18\x0e \x01(\x04R\x17nonadvancingAckControls\x12G\n" +
+	" independent_loss_report_attempts\x18\x0f \x01(\x04R\x1dindependentLossReportAttempts\x12I\n" +
+	"!independent_loss_report_successes\x18\x10 \x01(\x04R\x1eindependentLossReportSuccesses\"\xa9\v\n" +
 	"\x14EventLossSpoolStatus\x12\x1c\n" +
 	"\tavailable\x18\x01 \x01(\bR\tavailable\x12!\n" +
 	"\fidentity_set\x18\x02 \x01(\bR\videntitySet\x12 \n" +
@@ -12655,7 +12921,14 @@ const file_management_proto_rawDesc = "" +
 	"\x16retired_batch_sequence\x18\x14 \x01(\x04R\x14retiredBatchSequence\x124\n" +
 	"\x16offered_batch_sequence\x18\x15 \x01(\x04R\x14offeredBatchSequence\x12=\n" +
 	"\x1bloss_offered_batch_sequence\x18\x16 \x01(\x04R\x18lossOfferedBatchSequence\x12\x1c\n" +
-	"\tsaturated\x18\x17 \x01(\bR\tsaturated\"\xd5\x02\n" +
+	"\tsaturated\x18\x17 \x01(\bR\tsaturated\x12+\n" +
+	"\x11retention_version\x18\x18 \x01(\rR\x10retentionVersion\x120\n" +
+	"\x14logical_record_bytes\x18\x19 \x01(\x04R\x12logicalRecordBytes\x122\n" +
+	"\x15physical_record_bytes\x18\x1a \x01(\x04R\x13physicalRecordBytes\x12'\n" +
+	"\x0fpending_records\x18\x1b \x01(\x04R\x0ependingRecords\x12\"\n" +
+	"\roldest_age_ns\x18\x1c \x01(\x03R\voldestAgeNs\x12(\n" +
+	"\x10oldest_age_state\x18\x1d \x01(\tR\x0eoldestAgeState\x12/\n" +
+	"\x13retention_available\x18\x1e \x01(\bR\x12retentionAvailable\"\xd5\x02\n" +
 	"\x12ProcessorHeartbeat\x12!\n" +
 	"\ftimestamp_ns\x18\x01 \x01(\x03R\vtimestampNs\x12<\n" +
 	"\x06status\x18\x02 \x01(\x0e2$.lippycat.management.ProcessorStatusR\x06status\x12+\n" +
@@ -13766,7 +14039,7 @@ func file_management_proto_rawDescGZIP() []byte {
 }
 
 var file_management_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_management_proto_msgTypes = make([]protoimpl.MessageInfo, 106)
+var file_management_proto_msgTypes = make([]protoimpl.MessageInfo, 107)
 var file_management_proto_goTypes = []any{
 	(ForwardingMode)(0),                   // 0: lippycat.management.ForwardingMode
 	(HunterStatus)(0),                     // 1: lippycat.management.HunterStatus
@@ -13796,99 +14069,100 @@ var file_management_proto_goTypes = []any{
 	(*EventDispatchRefusalStatus)(nil),    // 25: lippycat.management.EventDispatchRefusalStatus
 	(*EventLossKindStatus)(nil),           // 26: lippycat.management.EventLossKindStatus
 	(*EventLossProducerStatus)(nil),       // 27: lippycat.management.EventLossProducerStatus
-	(*EventLossSpoolStatus)(nil),          // 28: lippycat.management.EventLossSpoolStatus
-	(*ProcessorHeartbeat)(nil),            // 29: lippycat.management.ProcessorHeartbeat
-	(*FilterRequest)(nil),                 // 30: lippycat.management.FilterRequest
-	(*FilterResponse)(nil),                // 31: lippycat.management.FilterResponse
-	(*Filter)(nil),                        // 32: lippycat.management.Filter
-	(*RadiusScopeBinding)(nil),            // 33: lippycat.management.RadiusScopeBinding
-	(*RadiusCriterion)(nil),               // 34: lippycat.management.RadiusCriterion
-	(*RadiusFilterCriteria)(nil),          // 35: lippycat.management.RadiusFilterCriteria
-	(*FilterUpdate)(nil),                  // 36: lippycat.management.FilterUpdate
-	(*FilterUpdateResult)(nil),            // 37: lippycat.management.FilterUpdateResult
-	(*FilterDeleteRequest)(nil),           // 38: lippycat.management.FilterDeleteRequest
-	(*AuthTokenRequest)(nil),              // 39: lippycat.management.AuthTokenRequest
-	(*AuthorizationToken)(nil),            // 40: lippycat.management.AuthorizationToken
-	(*ProcessorFilterRequest)(nil),        // 41: lippycat.management.ProcessorFilterRequest
-	(*ProcessorFilterDeleteRequest)(nil),  // 42: lippycat.management.ProcessorFilterDeleteRequest
-	(*ProcessorFilterQuery)(nil),          // 43: lippycat.management.ProcessorFilterQuery
-	(*StatusRequest)(nil),                 // 44: lippycat.management.StatusRequest
-	(*StatusResponse)(nil),                // 45: lippycat.management.StatusResponse
-	(*ConnectedHunter)(nil),               // 46: lippycat.management.ConnectedHunter
-	(*PacketReceiptCounters)(nil),         // 47: lippycat.management.PacketReceiptCounters
-	(*PacketWorkCounters)(nil),            // 48: lippycat.management.PacketWorkCounters
-	(*ProcessorStats)(nil),                // 49: lippycat.management.ProcessorStats
-	(*PacketBatchReportSet)(nil),          // 50: lippycat.management.PacketBatchReportSet
-	(*PacketBatchReport)(nil),             // 51: lippycat.management.PacketBatchReport
-	(*EventLossReportStatus)(nil),         // 52: lippycat.management.EventLossReportStatus
-	(*DNSNoticeStats)(nil),                // 53: lippycat.management.DNSNoticeStats
-	(*MediaRuleStatus)(nil),               // 54: lippycat.management.MediaRuleStatus
-	(*LearnedRuleStatus)(nil),             // 55: lippycat.management.LearnedRuleStatus
-	(*LearnedRuleCapabilityStatus)(nil),   // 56: lippycat.management.LearnedRuleCapabilityStatus
-	(*LearnedRuleQualifierStatus)(nil),    // 57: lippycat.management.LearnedRuleQualifierStatus
-	(*PacketDuplicateStatus)(nil),         // 58: lippycat.management.PacketDuplicateStatus
-	(*LICallCorrelationStats)(nil),        // 59: lippycat.management.LICallCorrelationStats
-	(*LIReconciliationFailure)(nil),       // 60: lippycat.management.LIReconciliationFailure
-	(*LIReconciliationStats)(nil),         // 61: lippycat.management.LIReconciliationStats
-	(*LIStartupSyncStats)(nil),            // 62: lippycat.management.LIStartupSyncStats
-	(*LIDefinitionStats)(nil),             // 63: lippycat.management.LIDefinitionStats
-	(*ProcessorStorageStats)(nil),         // 64: lippycat.management.ProcessorStorageStats
-	(*StorageStatus)(nil),                 // 65: lippycat.management.StorageStatus
-	(*EncryptionUsageStats)(nil),          // 66: lippycat.management.EncryptionUsageStats
-	(*SIPRetryTelemetry)(nil),             // 67: lippycat.management.SIPRetryTelemetry
-	(*LIDeliveryStats)(nil),               // 68: lippycat.management.LIDeliveryStats
-	(*LIDestinationDeliveryStats)(nil),    // 69: lippycat.management.LIDestinationDeliveryStats
-	(*LIJournalStats)(nil),                // 70: lippycat.management.LIJournalStats
-	(*LIInterfaceKeepaliveStats)(nil),     // 71: lippycat.management.LIInterfaceKeepaliveStats
-	(*LIEncodingStats)(nil),               // 72: lippycat.management.LIEncodingStats
-	(*ListHuntersRequest)(nil),            // 73: lippycat.management.ListHuntersRequest
-	(*ListHuntersResponse)(nil),           // 74: lippycat.management.ListHuntersResponse
-	(*AvailableHunter)(nil),               // 75: lippycat.management.AvailableHunter
-	(*TopologyRequest)(nil),               // 76: lippycat.management.TopologyRequest
-	(*TopologyResponse)(nil),              // 77: lippycat.management.TopologyResponse
-	(*ProcessorNode)(nil),                 // 78: lippycat.management.ProcessorNode
-	(*TopologySubscribeRequest)(nil),      // 79: lippycat.management.TopologySubscribeRequest
-	(*TopologyUpdate)(nil),                // 80: lippycat.management.TopologyUpdate
-	(*HunterConnectedEvent)(nil),          // 81: lippycat.management.HunterConnectedEvent
-	(*HunterDisconnectedEvent)(nil),       // 82: lippycat.management.HunterDisconnectedEvent
-	(*ProcessorConnectedEvent)(nil),       // 83: lippycat.management.ProcessorConnectedEvent
-	(*ProcessorDisconnectedEvent)(nil),    // 84: lippycat.management.ProcessorDisconnectedEvent
-	(*HunterStatusChangedEvent)(nil),      // 85: lippycat.management.HunterStatusChangedEvent
-	(*FragmentTelemetry)(nil),             // 86: lippycat.management.FragmentTelemetry
-	(*FragmentRejectionReasons)(nil),      // 87: lippycat.management.FragmentRejectionReasons
-	(*IPv4FragmentTelemetry)(nil),         // 88: lippycat.management.IPv4FragmentTelemetry
-	(*IPv6FragmentTelemetry)(nil),         // 89: lippycat.management.IPv6FragmentTelemetry
-	(*DetectorTelemetry)(nil),             // 90: lippycat.management.DetectorTelemetry
-	(*PcapWriterTelemetry)(nil),           // 91: lippycat.management.PcapWriterTelemetry
-	(*DiagnosticCounterMetadata)(nil),     // 92: lippycat.management.DiagnosticCounterMetadata
-	(*MediaAdmissionStatus)(nil),          // 93: lippycat.management.MediaAdmissionStatus
-	(*MediaAdmissionScope)(nil),           // 94: lippycat.management.MediaAdmissionScope
-	(*MediaAdmissionUncertainty)(nil),     // 95: lippycat.management.MediaAdmissionUncertainty
-	(*CaptureSelectionScope)(nil),         // 96: lippycat.management.CaptureSelectionScope
-	(*CaptureSelectionRef)(nil),           // 97: lippycat.management.CaptureSelectionRef
-	(*CaptureSelectionGrant)(nil),         // 98: lippycat.management.CaptureSelectionGrant
-	(*PolicySnapshot)(nil),                // 99: lippycat.management.PolicySnapshot
-	(*SignedPolicySnapshot)(nil),          // 100: lippycat.management.SignedPolicySnapshot
-	(*PolicySnapshotRequest)(nil),         // 101: lippycat.management.PolicySnapshotRequest
-	(*PolicyPublication)(nil),             // 102: lippycat.management.PolicyPublication
-	(*PolicyReceipt)(nil),                 // 103: lippycat.management.PolicyReceipt
-	(*ProcessorSelectionStatus)(nil),      // 104: lippycat.management.ProcessorSelectionStatus
-	(*RouteStatus)(nil),                   // 105: lippycat.management.RouteStatus
-	(*ForwardingCounters)(nil),            // 106: lippycat.management.ForwardingCounters
-	(*RawPacketStatus)(nil),               // 107: lippycat.management.RawPacketStatus
-	(*RawPacketDeliveryCounters)(nil),     // 108: lippycat.management.RawPacketDeliveryCounters
-	(*LIIRIPolicyStats)(nil),              // 109: lippycat.management.LIIRIPolicyStats
-	nil,                                   // 110: lippycat.management.LICallCorrelationStats.AdoptedEntry
-	nil,                                   // 111: lippycat.management.LICallCorrelationStats.StandaloneEntry
-	nil,                                   // 112: lippycat.management.LICallCorrelationStats.SdpEntry
-	nil,                                   // 113: lippycat.management.LICallCorrelationStats.ResponseWaitEntry
-	nil,                                   // 114: lippycat.management.LIDeliveryStats.DestinationsEntry
-	nil,                                   // 115: lippycat.management.LIDeliveryStats.DroppedByReasonEntry
-	nil,                                   // 116: lippycat.management.LIDeliveryStats.DroppedBytesByReasonEntry
-	nil,                                   // 117: lippycat.management.LIDestinationDeliveryStats.DroppedByReasonEntry
-	nil,                                   // 118: lippycat.management.LIDestinationDeliveryStats.DroppedBytesByReasonEntry
-	(*data.PacketQueueTelemetry)(nil),     // 119: lippycat.data.PacketQueueTelemetry
-	(*data.BatchStats)(nil),               // 120: lippycat.data.BatchStats
+	(*EventDeliveryCounters)(nil),         // 28: lippycat.management.EventDeliveryCounters
+	(*EventLossSpoolStatus)(nil),          // 29: lippycat.management.EventLossSpoolStatus
+	(*ProcessorHeartbeat)(nil),            // 30: lippycat.management.ProcessorHeartbeat
+	(*FilterRequest)(nil),                 // 31: lippycat.management.FilterRequest
+	(*FilterResponse)(nil),                // 32: lippycat.management.FilterResponse
+	(*Filter)(nil),                        // 33: lippycat.management.Filter
+	(*RadiusScopeBinding)(nil),            // 34: lippycat.management.RadiusScopeBinding
+	(*RadiusCriterion)(nil),               // 35: lippycat.management.RadiusCriterion
+	(*RadiusFilterCriteria)(nil),          // 36: lippycat.management.RadiusFilterCriteria
+	(*FilterUpdate)(nil),                  // 37: lippycat.management.FilterUpdate
+	(*FilterUpdateResult)(nil),            // 38: lippycat.management.FilterUpdateResult
+	(*FilterDeleteRequest)(nil),           // 39: lippycat.management.FilterDeleteRequest
+	(*AuthTokenRequest)(nil),              // 40: lippycat.management.AuthTokenRequest
+	(*AuthorizationToken)(nil),            // 41: lippycat.management.AuthorizationToken
+	(*ProcessorFilterRequest)(nil),        // 42: lippycat.management.ProcessorFilterRequest
+	(*ProcessorFilterDeleteRequest)(nil),  // 43: lippycat.management.ProcessorFilterDeleteRequest
+	(*ProcessorFilterQuery)(nil),          // 44: lippycat.management.ProcessorFilterQuery
+	(*StatusRequest)(nil),                 // 45: lippycat.management.StatusRequest
+	(*StatusResponse)(nil),                // 46: lippycat.management.StatusResponse
+	(*ConnectedHunter)(nil),               // 47: lippycat.management.ConnectedHunter
+	(*PacketReceiptCounters)(nil),         // 48: lippycat.management.PacketReceiptCounters
+	(*PacketWorkCounters)(nil),            // 49: lippycat.management.PacketWorkCounters
+	(*ProcessorStats)(nil),                // 50: lippycat.management.ProcessorStats
+	(*PacketBatchReportSet)(nil),          // 51: lippycat.management.PacketBatchReportSet
+	(*PacketBatchReport)(nil),             // 52: lippycat.management.PacketBatchReport
+	(*EventLossReportStatus)(nil),         // 53: lippycat.management.EventLossReportStatus
+	(*DNSNoticeStats)(nil),                // 54: lippycat.management.DNSNoticeStats
+	(*MediaRuleStatus)(nil),               // 55: lippycat.management.MediaRuleStatus
+	(*LearnedRuleStatus)(nil),             // 56: lippycat.management.LearnedRuleStatus
+	(*LearnedRuleCapabilityStatus)(nil),   // 57: lippycat.management.LearnedRuleCapabilityStatus
+	(*LearnedRuleQualifierStatus)(nil),    // 58: lippycat.management.LearnedRuleQualifierStatus
+	(*PacketDuplicateStatus)(nil),         // 59: lippycat.management.PacketDuplicateStatus
+	(*LICallCorrelationStats)(nil),        // 60: lippycat.management.LICallCorrelationStats
+	(*LIReconciliationFailure)(nil),       // 61: lippycat.management.LIReconciliationFailure
+	(*LIReconciliationStats)(nil),         // 62: lippycat.management.LIReconciliationStats
+	(*LIStartupSyncStats)(nil),            // 63: lippycat.management.LIStartupSyncStats
+	(*LIDefinitionStats)(nil),             // 64: lippycat.management.LIDefinitionStats
+	(*ProcessorStorageStats)(nil),         // 65: lippycat.management.ProcessorStorageStats
+	(*StorageStatus)(nil),                 // 66: lippycat.management.StorageStatus
+	(*EncryptionUsageStats)(nil),          // 67: lippycat.management.EncryptionUsageStats
+	(*SIPRetryTelemetry)(nil),             // 68: lippycat.management.SIPRetryTelemetry
+	(*LIDeliveryStats)(nil),               // 69: lippycat.management.LIDeliveryStats
+	(*LIDestinationDeliveryStats)(nil),    // 70: lippycat.management.LIDestinationDeliveryStats
+	(*LIJournalStats)(nil),                // 71: lippycat.management.LIJournalStats
+	(*LIInterfaceKeepaliveStats)(nil),     // 72: lippycat.management.LIInterfaceKeepaliveStats
+	(*LIEncodingStats)(nil),               // 73: lippycat.management.LIEncodingStats
+	(*ListHuntersRequest)(nil),            // 74: lippycat.management.ListHuntersRequest
+	(*ListHuntersResponse)(nil),           // 75: lippycat.management.ListHuntersResponse
+	(*AvailableHunter)(nil),               // 76: lippycat.management.AvailableHunter
+	(*TopologyRequest)(nil),               // 77: lippycat.management.TopologyRequest
+	(*TopologyResponse)(nil),              // 78: lippycat.management.TopologyResponse
+	(*ProcessorNode)(nil),                 // 79: lippycat.management.ProcessorNode
+	(*TopologySubscribeRequest)(nil),      // 80: lippycat.management.TopologySubscribeRequest
+	(*TopologyUpdate)(nil),                // 81: lippycat.management.TopologyUpdate
+	(*HunterConnectedEvent)(nil),          // 82: lippycat.management.HunterConnectedEvent
+	(*HunterDisconnectedEvent)(nil),       // 83: lippycat.management.HunterDisconnectedEvent
+	(*ProcessorConnectedEvent)(nil),       // 84: lippycat.management.ProcessorConnectedEvent
+	(*ProcessorDisconnectedEvent)(nil),    // 85: lippycat.management.ProcessorDisconnectedEvent
+	(*HunterStatusChangedEvent)(nil),      // 86: lippycat.management.HunterStatusChangedEvent
+	(*FragmentTelemetry)(nil),             // 87: lippycat.management.FragmentTelemetry
+	(*FragmentRejectionReasons)(nil),      // 88: lippycat.management.FragmentRejectionReasons
+	(*IPv4FragmentTelemetry)(nil),         // 89: lippycat.management.IPv4FragmentTelemetry
+	(*IPv6FragmentTelemetry)(nil),         // 90: lippycat.management.IPv6FragmentTelemetry
+	(*DetectorTelemetry)(nil),             // 91: lippycat.management.DetectorTelemetry
+	(*PcapWriterTelemetry)(nil),           // 92: lippycat.management.PcapWriterTelemetry
+	(*DiagnosticCounterMetadata)(nil),     // 93: lippycat.management.DiagnosticCounterMetadata
+	(*MediaAdmissionStatus)(nil),          // 94: lippycat.management.MediaAdmissionStatus
+	(*MediaAdmissionScope)(nil),           // 95: lippycat.management.MediaAdmissionScope
+	(*MediaAdmissionUncertainty)(nil),     // 96: lippycat.management.MediaAdmissionUncertainty
+	(*CaptureSelectionScope)(nil),         // 97: lippycat.management.CaptureSelectionScope
+	(*CaptureSelectionRef)(nil),           // 98: lippycat.management.CaptureSelectionRef
+	(*CaptureSelectionGrant)(nil),         // 99: lippycat.management.CaptureSelectionGrant
+	(*PolicySnapshot)(nil),                // 100: lippycat.management.PolicySnapshot
+	(*SignedPolicySnapshot)(nil),          // 101: lippycat.management.SignedPolicySnapshot
+	(*PolicySnapshotRequest)(nil),         // 102: lippycat.management.PolicySnapshotRequest
+	(*PolicyPublication)(nil),             // 103: lippycat.management.PolicyPublication
+	(*PolicyReceipt)(nil),                 // 104: lippycat.management.PolicyReceipt
+	(*ProcessorSelectionStatus)(nil),      // 105: lippycat.management.ProcessorSelectionStatus
+	(*RouteStatus)(nil),                   // 106: lippycat.management.RouteStatus
+	(*ForwardingCounters)(nil),            // 107: lippycat.management.ForwardingCounters
+	(*RawPacketStatus)(nil),               // 108: lippycat.management.RawPacketStatus
+	(*RawPacketDeliveryCounters)(nil),     // 109: lippycat.management.RawPacketDeliveryCounters
+	(*LIIRIPolicyStats)(nil),              // 110: lippycat.management.LIIRIPolicyStats
+	nil,                                   // 111: lippycat.management.LICallCorrelationStats.AdoptedEntry
+	nil,                                   // 112: lippycat.management.LICallCorrelationStats.StandaloneEntry
+	nil,                                   // 113: lippycat.management.LICallCorrelationStats.SdpEntry
+	nil,                                   // 114: lippycat.management.LICallCorrelationStats.ResponseWaitEntry
+	nil,                                   // 115: lippycat.management.LIDeliveryStats.DestinationsEntry
+	nil,                                   // 116: lippycat.management.LIDeliveryStats.DroppedByReasonEntry
+	nil,                                   // 117: lippycat.management.LIDeliveryStats.DroppedBytesByReasonEntry
+	nil,                                   // 118: lippycat.management.LIDestinationDeliveryStats.DroppedByReasonEntry
+	nil,                                   // 119: lippycat.management.LIDestinationDeliveryStats.DroppedBytesByReasonEntry
+	(*data.PacketQueueTelemetry)(nil),     // 120: lippycat.data.PacketQueueTelemetry
+	(*data.BatchStats)(nil),               // 121: lippycat.data.BatchStats
 }
 var file_management_proto_depIdxs = []int32{
 	17,  // 0: lippycat.management.HunterRegistration.capabilities:type_name -> lippycat.management.HunterCapabilities
@@ -13896,213 +14170,214 @@ var file_management_proto_depIdxs = []int32{
 	0,   // 2: lippycat.management.EventForwardingCapabilities.requested_mode:type_name -> lippycat.management.ForwardingMode
 	14,  // 3: lippycat.management.ProcessorRegistration.event_forwarding:type_name -> lippycat.management.EventForwardingCapabilities
 	0,   // 4: lippycat.management.ProcessorRegistrationResponse.accepted_forwarding_mode:type_name -> lippycat.management.ForwardingMode
-	32,  // 5: lippycat.management.RegistrationResponse.filters:type_name -> lippycat.management.Filter
+	33,  // 5: lippycat.management.RegistrationResponse.filters:type_name -> lippycat.management.Filter
 	21,  // 6: lippycat.management.RegistrationResponse.config:type_name -> lippycat.management.ProcessorConfig
 	0,   // 7: lippycat.management.RegistrationResponse.accepted_forwarding_mode:type_name -> lippycat.management.ForwardingMode
 	1,   // 8: lippycat.management.HunterHeartbeat.status:type_name -> lippycat.management.HunterStatus
 	23,  // 9: lippycat.management.HunterHeartbeat.stats:type_name -> lippycat.management.HunterStats
-	90,  // 10: lippycat.management.HunterStats.detector:type_name -> lippycat.management.DetectorTelemetry
-	91,  // 11: lippycat.management.HunterStats.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
-	93,  // 12: lippycat.management.HunterStats.rtp_ebpf:type_name -> lippycat.management.MediaAdmissionStatus
-	104, // 13: lippycat.management.HunterStats.processor_selection:type_name -> lippycat.management.ProcessorSelectionStatus
-	107, // 14: lippycat.management.HunterStats.raw_packets:type_name -> lippycat.management.RawPacketStatus
-	54,  // 15: lippycat.management.HunterStats.media_rules:type_name -> lippycat.management.MediaRuleStatus
-	55,  // 16: lippycat.management.HunterStats.learned_rules:type_name -> lippycat.management.LearnedRuleStatus
+	91,  // 10: lippycat.management.HunterStats.detector:type_name -> lippycat.management.DetectorTelemetry
+	92,  // 11: lippycat.management.HunterStats.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
+	94,  // 12: lippycat.management.HunterStats.rtp_ebpf:type_name -> lippycat.management.MediaAdmissionStatus
+	105, // 13: lippycat.management.HunterStats.processor_selection:type_name -> lippycat.management.ProcessorSelectionStatus
+	108, // 14: lippycat.management.HunterStats.raw_packets:type_name -> lippycat.management.RawPacketStatus
+	55,  // 15: lippycat.management.HunterStats.media_rules:type_name -> lippycat.management.MediaRuleStatus
+	56,  // 16: lippycat.management.HunterStats.learned_rules:type_name -> lippycat.management.LearnedRuleStatus
 	12,  // 17: lippycat.management.HunterStats.memory_limit_state:type_name -> lippycat.management.MemoryLimitState
 	24,  // 18: lippycat.management.HunterStats.event_loss_status:type_name -> lippycat.management.EventLossStatus
-	86,  // 19: lippycat.management.HunterStats.fragments:type_name -> lippycat.management.FragmentTelemetry
-	92,  // 20: lippycat.management.HunterStats.tcp_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	119, // 21: lippycat.management.HunterStats.packet_queues:type_name -> lippycat.data.PacketQueueTelemetry
+	87,  // 19: lippycat.management.HunterStats.fragments:type_name -> lippycat.management.FragmentTelemetry
+	93,  // 20: lippycat.management.HunterStats.tcp_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	120, // 21: lippycat.management.HunterStats.packet_queues:type_name -> lippycat.data.PacketQueueTelemetry
 	25,  // 22: lippycat.management.EventLossStatus.dispatcher:type_name -> lippycat.management.EventDispatchRefusalStatus
 	27,  // 23: lippycat.management.EventLossStatus.producer:type_name -> lippycat.management.EventLossProducerStatus
 	2,   // 24: lippycat.management.EventLossKindStatus.kind:type_name -> lippycat.management.EventLossObservationKind
 	26,  // 25: lippycat.management.EventLossProducerStatus.local_pending:type_name -> lippycat.management.EventLossKindStatus
-	28,  // 26: lippycat.management.EventLossProducerStatus.spool:type_name -> lippycat.management.EventLossSpoolStatus
-	26,  // 27: lippycat.management.EventLossSpoolStatus.pending:type_name -> lippycat.management.EventLossKindStatus
-	26,  // 28: lippycat.management.EventLossSpoolStatus.retained:type_name -> lippycat.management.EventLossKindStatus
-	3,   // 29: lippycat.management.ProcessorHeartbeat.status:type_name -> lippycat.management.ProcessorStatus
-	91,  // 30: lippycat.management.ProcessorHeartbeat.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
-	67,  // 31: lippycat.management.ProcessorHeartbeat.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
-	32,  // 32: lippycat.management.FilterResponse.filters:type_name -> lippycat.management.Filter
-	5,   // 33: lippycat.management.Filter.type:type_name -> lippycat.management.FilterType
-	35,  // 34: lippycat.management.Filter.radius:type_name -> lippycat.management.RadiusFilterCriteria
-	4,   // 35: lippycat.management.Filter.distribution_scope:type_name -> lippycat.management.FilterDistributionScope
-	33,  // 36: lippycat.management.RadiusFilterCriteria.scope:type_name -> lippycat.management.RadiusScopeBinding
-	34,  // 37: lippycat.management.RadiusFilterCriteria.criteria:type_name -> lippycat.management.RadiusCriterion
-	6,   // 38: lippycat.management.FilterUpdate.update_type:type_name -> lippycat.management.FilterUpdateType
-	32,  // 39: lippycat.management.FilterUpdate.filter:type_name -> lippycat.management.Filter
-	32,  // 40: lippycat.management.FilterUpdate.filters:type_name -> lippycat.management.Filter
-	32,  // 41: lippycat.management.ProcessorFilterRequest.filter:type_name -> lippycat.management.Filter
-	40,  // 42: lippycat.management.ProcessorFilterRequest.auth_token:type_name -> lippycat.management.AuthorizationToken
-	40,  // 43: lippycat.management.ProcessorFilterDeleteRequest.auth_token:type_name -> lippycat.management.AuthorizationToken
-	40,  // 44: lippycat.management.ProcessorFilterQuery.auth_token:type_name -> lippycat.management.AuthorizationToken
-	46,  // 45: lippycat.management.StatusResponse.hunters:type_name -> lippycat.management.ConnectedHunter
-	49,  // 46: lippycat.management.StatusResponse.processor_stats:type_name -> lippycat.management.ProcessorStats
-	1,   // 47: lippycat.management.ConnectedHunter.status:type_name -> lippycat.management.HunterStatus
-	23,  // 48: lippycat.management.ConnectedHunter.stats:type_name -> lippycat.management.HunterStats
-	32,  // 49: lippycat.management.ConnectedHunter.filters:type_name -> lippycat.management.Filter
-	17,  // 50: lippycat.management.ConnectedHunter.capabilities:type_name -> lippycat.management.HunterCapabilities
-	47,  // 51: lippycat.management.ConnectedHunter.packet_receipt_counters:type_name -> lippycat.management.PacketReceiptCounters
-	3,   // 52: lippycat.management.ProcessorStats.status:type_name -> lippycat.management.ProcessorStatus
-	72,  // 53: lippycat.management.ProcessorStats.li_encoding:type_name -> lippycat.management.LIEncodingStats
-	68,  // 54: lippycat.management.ProcessorStats.li_delivery:type_name -> lippycat.management.LIDeliveryStats
-	67,  // 55: lippycat.management.ProcessorStats.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
-	64,  // 56: lippycat.management.ProcessorStats.storage:type_name -> lippycat.management.ProcessorStorageStats
-	63,  // 57: lippycat.management.ProcessorStats.li_definitions:type_name -> lippycat.management.LIDefinitionStats
-	62,  // 58: lippycat.management.ProcessorStats.li_startup_sync:type_name -> lippycat.management.LIStartupSyncStats
-	61,  // 59: lippycat.management.ProcessorStats.li_reconciliation:type_name -> lippycat.management.LIReconciliationStats
-	93,  // 60: lippycat.management.ProcessorStats.rtp_ebpf:type_name -> lippycat.management.MediaAdmissionStatus
-	59,  // 61: lippycat.management.ProcessorStats.li_call_correlation:type_name -> lippycat.management.LICallCorrelationStats
-	105, // 62: lippycat.management.ProcessorStats.upstream_route:type_name -> lippycat.management.RouteStatus
-	107, // 63: lippycat.management.ProcessorStats.raw_packets:type_name -> lippycat.management.RawPacketStatus
-	54,  // 64: lippycat.management.ProcessorStats.media_rules:type_name -> lippycat.management.MediaRuleStatus
-	58,  // 65: lippycat.management.ProcessorStats.packet_duplicates:type_name -> lippycat.management.PacketDuplicateStatus
-	55,  // 66: lippycat.management.ProcessorStats.learned_rules:type_name -> lippycat.management.LearnedRuleStatus
-	109, // 67: lippycat.management.ProcessorStats.li_iri_policy:type_name -> lippycat.management.LIIRIPolicyStats
-	53,  // 68: lippycat.management.ProcessorStats.dns_notices:type_name -> lippycat.management.DNSNoticeStats
-	52,  // 69: lippycat.management.ProcessorStats.event_loss_reports:type_name -> lippycat.management.EventLossReportStatus
-	50,  // 70: lippycat.management.ProcessorStats.packet_batch_reports:type_name -> lippycat.management.PacketBatchReportSet
-	48,  // 71: lippycat.management.ProcessorStats.packet_work_counters:type_name -> lippycat.management.PacketWorkCounters
-	91,  // 72: lippycat.management.ProcessorStats.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
-	51,  // 73: lippycat.management.PacketBatchReportSet.reports:type_name -> lippycat.management.PacketBatchReport
-	7,   // 74: lippycat.management.PacketBatchReport.ingress:type_name -> lippycat.management.PacketBatchIngress
-	8,   // 75: lippycat.management.PacketBatchReport.replay:type_name -> lippycat.management.PacketBatchReplay
-	120, // 76: lippycat.management.PacketBatchReport.stats:type_name -> lippycat.data.BatchStats
-	92,  // 77: lippycat.management.DNSNoticeStats.runtime_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 78: lippycat.management.DNSNoticeStats.command_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 79: lippycat.management.DNSNoticeStats.log_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 80: lippycat.management.DNSNoticeStats.dispatcher_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 81: lippycat.management.MediaRuleStatus.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	56,  // 82: lippycat.management.LearnedRuleStatus.capabilities:type_name -> lippycat.management.LearnedRuleCapabilityStatus
-	92,  // 83: lippycat.management.LearnedRuleStatus.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	57,  // 84: lippycat.management.LearnedRuleCapabilityStatus.qualifiers:type_name -> lippycat.management.LearnedRuleQualifierStatus
-	110, // 85: lippycat.management.LICallCorrelationStats.adopted:type_name -> lippycat.management.LICallCorrelationStats.AdoptedEntry
-	111, // 86: lippycat.management.LICallCorrelationStats.standalone:type_name -> lippycat.management.LICallCorrelationStats.StandaloneEntry
-	112, // 87: lippycat.management.LICallCorrelationStats.sdp:type_name -> lippycat.management.LICallCorrelationStats.SdpEntry
-	65,  // 88: lippycat.management.LICallCorrelationStats.storage:type_name -> lippycat.management.StorageStatus
-	113, // 89: lippycat.management.LICallCorrelationStats.response_wait:type_name -> lippycat.management.LICallCorrelationStats.ResponseWaitEntry
-	60,  // 90: lippycat.management.LIReconciliationStats.failures:type_name -> lippycat.management.LIReconciliationFailure
-	92,  // 91: lippycat.management.LIReconciliationStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 92: lippycat.management.LIStartupSyncStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 93: lippycat.management.LIDefinitionStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	65,  // 94: lippycat.management.ProcessorStorageStats.filters:type_name -> lippycat.management.StorageStatus
-	65,  // 95: lippycat.management.ProcessorStorageStats.li_state:type_name -> lippycat.management.StorageStatus
-	66,  // 96: lippycat.management.StorageStatus.key_usage:type_name -> lippycat.management.EncryptionUsageStats
-	92,  // 97: lippycat.management.SIPRetryTelemetry.counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	114, // 98: lippycat.management.LIDeliveryStats.destinations:type_name -> lippycat.management.LIDeliveryStats.DestinationsEntry
-	70,  // 99: lippycat.management.LIDeliveryStats.x2_journal:type_name -> lippycat.management.LIJournalStats
-	115, // 100: lippycat.management.LIDeliveryStats.dropped_by_reason:type_name -> lippycat.management.LIDeliveryStats.DroppedByReasonEntry
-	116, // 101: lippycat.management.LIDeliveryStats.dropped_bytes_by_reason:type_name -> lippycat.management.LIDeliveryStats.DroppedBytesByReasonEntry
-	70,  // 102: lippycat.management.LIDeliveryStats.x3_journal:type_name -> lippycat.management.LIJournalStats
-	92,  // 103: lippycat.management.LIDeliveryStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	117, // 104: lippycat.management.LIDestinationDeliveryStats.dropped_by_reason:type_name -> lippycat.management.LIDestinationDeliveryStats.DroppedByReasonEntry
-	71,  // 105: lippycat.management.LIDestinationDeliveryStats.x2_keepalive:type_name -> lippycat.management.LIInterfaceKeepaliveStats
-	71,  // 106: lippycat.management.LIDestinationDeliveryStats.x3_keepalive:type_name -> lippycat.management.LIInterfaceKeepaliveStats
-	118, // 107: lippycat.management.LIDestinationDeliveryStats.dropped_bytes_by_reason:type_name -> lippycat.management.LIDestinationDeliveryStats.DroppedBytesByReasonEntry
-	92,  // 108: lippycat.management.LIDestinationDeliveryStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 109: lippycat.management.LIDestinationDeliveryStats.connection_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	65,  // 110: lippycat.management.LIJournalStats.storage:type_name -> lippycat.management.StorageStatus
-	92,  // 111: lippycat.management.LIJournalStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 112: lippycat.management.LIInterfaceKeepaliveStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 113: lippycat.management.LIEncodingStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 114: lippycat.management.LIEncodingStats.direction_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 115: lippycat.management.LIEncodingStats.inherited_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 116: lippycat.management.LIEncodingStats.source_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	75,  // 117: lippycat.management.ListHuntersResponse.hunters:type_name -> lippycat.management.AvailableHunter
-	1,   // 118: lippycat.management.AvailableHunter.status:type_name -> lippycat.management.HunterStatus
-	17,  // 119: lippycat.management.AvailableHunter.capabilities:type_name -> lippycat.management.HunterCapabilities
-	78,  // 120: lippycat.management.TopologyResponse.processor:type_name -> lippycat.management.ProcessorNode
-	3,   // 121: lippycat.management.ProcessorNode.status:type_name -> lippycat.management.ProcessorStatus
-	46,  // 122: lippycat.management.ProcessorNode.hunters:type_name -> lippycat.management.ConnectedHunter
-	78,  // 123: lippycat.management.ProcessorNode.downstream_processors:type_name -> lippycat.management.ProcessorNode
-	9,   // 124: lippycat.management.ProcessorNode.node_type:type_name -> lippycat.management.NodeType
-	50,  // 125: lippycat.management.ProcessorNode.packet_batch_reports:type_name -> lippycat.management.PacketBatchReportSet
-	48,  // 126: lippycat.management.ProcessorNode.packet_work_counters:type_name -> lippycat.management.PacketWorkCounters
-	106, // 127: lippycat.management.ProcessorNode.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
-	67,  // 128: lippycat.management.ProcessorNode.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
-	91,  // 129: lippycat.management.ProcessorNode.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
-	10,  // 130: lippycat.management.TopologyUpdate.update_type:type_name -> lippycat.management.TopologyUpdateType
-	81,  // 131: lippycat.management.TopologyUpdate.hunter_connected:type_name -> lippycat.management.HunterConnectedEvent
-	82,  // 132: lippycat.management.TopologyUpdate.hunter_disconnected:type_name -> lippycat.management.HunterDisconnectedEvent
-	83,  // 133: lippycat.management.TopologyUpdate.processor_connected:type_name -> lippycat.management.ProcessorConnectedEvent
-	84,  // 134: lippycat.management.TopologyUpdate.processor_disconnected:type_name -> lippycat.management.ProcessorDisconnectedEvent
-	85,  // 135: lippycat.management.TopologyUpdate.hunter_status_changed:type_name -> lippycat.management.HunterStatusChangedEvent
-	46,  // 136: lippycat.management.HunterConnectedEvent.hunter:type_name -> lippycat.management.ConnectedHunter
-	78,  // 137: lippycat.management.ProcessorConnectedEvent.processor:type_name -> lippycat.management.ProcessorNode
-	1,   // 138: lippycat.management.HunterStatusChangedEvent.old_status:type_name -> lippycat.management.HunterStatus
-	1,   // 139: lippycat.management.HunterStatusChangedEvent.new_status:type_name -> lippycat.management.HunterStatus
-	88,  // 140: lippycat.management.FragmentTelemetry.ipv4:type_name -> lippycat.management.IPv4FragmentTelemetry
-	89,  // 141: lippycat.management.FragmentTelemetry.ipv6:type_name -> lippycat.management.IPv6FragmentTelemetry
-	87,  // 142: lippycat.management.IPv4FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
-	87,  // 143: lippycat.management.IPv6FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
-	92,  // 144: lippycat.management.PcapWriterTelemetry.writer_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 145: lippycat.management.PcapWriterTelemetry.lifecycle_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	94,  // 146: lippycat.management.MediaAdmissionStatus.scopes:type_name -> lippycat.management.MediaAdmissionScope
-	92,  // 147: lippycat.management.MediaAdmissionStatus.metadata_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 148: lippycat.management.MediaAdmissionStatus.evidence_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 149: lippycat.management.MediaAdmissionStatus.media_diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 150: lippycat.management.MediaAdmissionStatus.shadow_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 151: lippycat.management.MediaAdmissionStatus.clock_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 152: lippycat.management.MediaAdmissionStatus.kernel_loss_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	95,  // 153: lippycat.management.MediaAdmissionScope.uncertainty:type_name -> lippycat.management.MediaAdmissionUncertainty
-	92,  // 154: lippycat.management.MediaAdmissionScope.controller_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 155: lippycat.management.MediaAdmissionScope.kernel_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	92,  // 156: lippycat.management.MediaAdmissionUncertainty.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	96,  // 157: lippycat.management.CaptureSelectionGrant.scopes:type_name -> lippycat.management.CaptureSelectionScope
-	11,  // 158: lippycat.management.CaptureSelectionGrant.purpose:type_name -> lippycat.management.CaptureSelectionPurpose
-	32,  // 159: lippycat.management.PolicySnapshot.filters:type_name -> lippycat.management.Filter
-	98,  // 160: lippycat.management.PolicySnapshot.selection_grants:type_name -> lippycat.management.CaptureSelectionGrant
-	99,  // 161: lippycat.management.SignedPolicySnapshot.snapshot:type_name -> lippycat.management.PolicySnapshot
-	32,  // 162: lippycat.management.PolicyPublication.filters:type_name -> lippycat.management.Filter
-	106, // 163: lippycat.management.RouteStatus.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
-	108, // 164: lippycat.management.RawPacketStatus.delivery:type_name -> lippycat.management.RawPacketDeliveryCounters
-	92,  // 165: lippycat.management.LIIRIPolicyStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
-	69,  // 166: lippycat.management.LIDeliveryStats.DestinationsEntry.value:type_name -> lippycat.management.LIDestinationDeliveryStats
-	13,  // 167: lippycat.management.ManagementService.RegisterHunter:input_type -> lippycat.management.HunterRegistration
-	15,  // 168: lippycat.management.ManagementService.RegisterProcessor:input_type -> lippycat.management.ProcessorRegistration
-	19,  // 169: lippycat.management.ManagementService.ReportEventLosses:input_type -> lippycat.management.EventLossReportRequest
-	22,  // 170: lippycat.management.ManagementService.Heartbeat:input_type -> lippycat.management.HunterHeartbeat
-	30,  // 171: lippycat.management.ManagementService.GetFilters:input_type -> lippycat.management.FilterRequest
-	30,  // 172: lippycat.management.ManagementService.SubscribeFilters:input_type -> lippycat.management.FilterRequest
-	44,  // 173: lippycat.management.ManagementService.GetHunterStatus:input_type -> lippycat.management.StatusRequest
-	32,  // 174: lippycat.management.ManagementService.UpdateFilter:input_type -> lippycat.management.Filter
-	38,  // 175: lippycat.management.ManagementService.DeleteFilter:input_type -> lippycat.management.FilterDeleteRequest
-	73,  // 176: lippycat.management.ManagementService.ListAvailableHunters:input_type -> lippycat.management.ListHuntersRequest
-	76,  // 177: lippycat.management.ManagementService.GetTopology:input_type -> lippycat.management.TopologyRequest
-	79,  // 178: lippycat.management.ManagementService.SubscribeTopology:input_type -> lippycat.management.TopologySubscribeRequest
-	41,  // 179: lippycat.management.ManagementService.UpdateFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterRequest
-	42,  // 180: lippycat.management.ManagementService.DeleteFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterDeleteRequest
-	43,  // 181: lippycat.management.ManagementService.GetFiltersFromProcessor:input_type -> lippycat.management.ProcessorFilterQuery
-	39,  // 182: lippycat.management.ManagementService.RequestAuthToken:input_type -> lippycat.management.AuthTokenRequest
-	101, // 183: lippycat.management.FilterPolicyService.GetSnapshot:input_type -> lippycat.management.PolicySnapshotRequest
-	101, // 184: lippycat.management.FilterPolicyService.SubscribeSnapshots:input_type -> lippycat.management.PolicySnapshotRequest
-	100, // 185: lippycat.management.FilterPolicyService.ApplySnapshot:input_type -> lippycat.management.SignedPolicySnapshot
-	102, // 186: lippycat.management.FilterPolicyService.PublishSnapshot:input_type -> lippycat.management.PolicyPublication
-	18,  // 187: lippycat.management.ManagementService.RegisterHunter:output_type -> lippycat.management.RegistrationResponse
-	16,  // 188: lippycat.management.ManagementService.RegisterProcessor:output_type -> lippycat.management.ProcessorRegistrationResponse
-	20,  // 189: lippycat.management.ManagementService.ReportEventLosses:output_type -> lippycat.management.EventLossReportReceipt
-	29,  // 190: lippycat.management.ManagementService.Heartbeat:output_type -> lippycat.management.ProcessorHeartbeat
-	31,  // 191: lippycat.management.ManagementService.GetFilters:output_type -> lippycat.management.FilterResponse
-	36,  // 192: lippycat.management.ManagementService.SubscribeFilters:output_type -> lippycat.management.FilterUpdate
-	45,  // 193: lippycat.management.ManagementService.GetHunterStatus:output_type -> lippycat.management.StatusResponse
-	37,  // 194: lippycat.management.ManagementService.UpdateFilter:output_type -> lippycat.management.FilterUpdateResult
-	37,  // 195: lippycat.management.ManagementService.DeleteFilter:output_type -> lippycat.management.FilterUpdateResult
-	74,  // 196: lippycat.management.ManagementService.ListAvailableHunters:output_type -> lippycat.management.ListHuntersResponse
-	77,  // 197: lippycat.management.ManagementService.GetTopology:output_type -> lippycat.management.TopologyResponse
-	80,  // 198: lippycat.management.ManagementService.SubscribeTopology:output_type -> lippycat.management.TopologyUpdate
-	37,  // 199: lippycat.management.ManagementService.UpdateFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
-	37,  // 200: lippycat.management.ManagementService.DeleteFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
-	31,  // 201: lippycat.management.ManagementService.GetFiltersFromProcessor:output_type -> lippycat.management.FilterResponse
-	40,  // 202: lippycat.management.ManagementService.RequestAuthToken:output_type -> lippycat.management.AuthorizationToken
-	100, // 203: lippycat.management.FilterPolicyService.GetSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
-	100, // 204: lippycat.management.FilterPolicyService.SubscribeSnapshots:output_type -> lippycat.management.SignedPolicySnapshot
-	103, // 205: lippycat.management.FilterPolicyService.ApplySnapshot:output_type -> lippycat.management.PolicyReceipt
-	100, // 206: lippycat.management.FilterPolicyService.PublishSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
-	187, // [187:207] is the sub-list for method output_type
-	167, // [167:187] is the sub-list for method input_type
-	167, // [167:167] is the sub-list for extension type_name
-	167, // [167:167] is the sub-list for extension extendee
-	0,   // [0:167] is the sub-list for field type_name
+	29,  // 26: lippycat.management.EventLossProducerStatus.spool:type_name -> lippycat.management.EventLossSpoolStatus
+	28,  // 27: lippycat.management.EventLossProducerStatus.delivery:type_name -> lippycat.management.EventDeliveryCounters
+	26,  // 28: lippycat.management.EventLossSpoolStatus.pending:type_name -> lippycat.management.EventLossKindStatus
+	26,  // 29: lippycat.management.EventLossSpoolStatus.retained:type_name -> lippycat.management.EventLossKindStatus
+	3,   // 30: lippycat.management.ProcessorHeartbeat.status:type_name -> lippycat.management.ProcessorStatus
+	92,  // 31: lippycat.management.ProcessorHeartbeat.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
+	68,  // 32: lippycat.management.ProcessorHeartbeat.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
+	33,  // 33: lippycat.management.FilterResponse.filters:type_name -> lippycat.management.Filter
+	5,   // 34: lippycat.management.Filter.type:type_name -> lippycat.management.FilterType
+	36,  // 35: lippycat.management.Filter.radius:type_name -> lippycat.management.RadiusFilterCriteria
+	4,   // 36: lippycat.management.Filter.distribution_scope:type_name -> lippycat.management.FilterDistributionScope
+	34,  // 37: lippycat.management.RadiusFilterCriteria.scope:type_name -> lippycat.management.RadiusScopeBinding
+	35,  // 38: lippycat.management.RadiusFilterCriteria.criteria:type_name -> lippycat.management.RadiusCriterion
+	6,   // 39: lippycat.management.FilterUpdate.update_type:type_name -> lippycat.management.FilterUpdateType
+	33,  // 40: lippycat.management.FilterUpdate.filter:type_name -> lippycat.management.Filter
+	33,  // 41: lippycat.management.FilterUpdate.filters:type_name -> lippycat.management.Filter
+	33,  // 42: lippycat.management.ProcessorFilterRequest.filter:type_name -> lippycat.management.Filter
+	41,  // 43: lippycat.management.ProcessorFilterRequest.auth_token:type_name -> lippycat.management.AuthorizationToken
+	41,  // 44: lippycat.management.ProcessorFilterDeleteRequest.auth_token:type_name -> lippycat.management.AuthorizationToken
+	41,  // 45: lippycat.management.ProcessorFilterQuery.auth_token:type_name -> lippycat.management.AuthorizationToken
+	47,  // 46: lippycat.management.StatusResponse.hunters:type_name -> lippycat.management.ConnectedHunter
+	50,  // 47: lippycat.management.StatusResponse.processor_stats:type_name -> lippycat.management.ProcessorStats
+	1,   // 48: lippycat.management.ConnectedHunter.status:type_name -> lippycat.management.HunterStatus
+	23,  // 49: lippycat.management.ConnectedHunter.stats:type_name -> lippycat.management.HunterStats
+	33,  // 50: lippycat.management.ConnectedHunter.filters:type_name -> lippycat.management.Filter
+	17,  // 51: lippycat.management.ConnectedHunter.capabilities:type_name -> lippycat.management.HunterCapabilities
+	48,  // 52: lippycat.management.ConnectedHunter.packet_receipt_counters:type_name -> lippycat.management.PacketReceiptCounters
+	3,   // 53: lippycat.management.ProcessorStats.status:type_name -> lippycat.management.ProcessorStatus
+	73,  // 54: lippycat.management.ProcessorStats.li_encoding:type_name -> lippycat.management.LIEncodingStats
+	69,  // 55: lippycat.management.ProcessorStats.li_delivery:type_name -> lippycat.management.LIDeliveryStats
+	68,  // 56: lippycat.management.ProcessorStats.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
+	65,  // 57: lippycat.management.ProcessorStats.storage:type_name -> lippycat.management.ProcessorStorageStats
+	64,  // 58: lippycat.management.ProcessorStats.li_definitions:type_name -> lippycat.management.LIDefinitionStats
+	63,  // 59: lippycat.management.ProcessorStats.li_startup_sync:type_name -> lippycat.management.LIStartupSyncStats
+	62,  // 60: lippycat.management.ProcessorStats.li_reconciliation:type_name -> lippycat.management.LIReconciliationStats
+	94,  // 61: lippycat.management.ProcessorStats.rtp_ebpf:type_name -> lippycat.management.MediaAdmissionStatus
+	60,  // 62: lippycat.management.ProcessorStats.li_call_correlation:type_name -> lippycat.management.LICallCorrelationStats
+	106, // 63: lippycat.management.ProcessorStats.upstream_route:type_name -> lippycat.management.RouteStatus
+	108, // 64: lippycat.management.ProcessorStats.raw_packets:type_name -> lippycat.management.RawPacketStatus
+	55,  // 65: lippycat.management.ProcessorStats.media_rules:type_name -> lippycat.management.MediaRuleStatus
+	59,  // 66: lippycat.management.ProcessorStats.packet_duplicates:type_name -> lippycat.management.PacketDuplicateStatus
+	56,  // 67: lippycat.management.ProcessorStats.learned_rules:type_name -> lippycat.management.LearnedRuleStatus
+	110, // 68: lippycat.management.ProcessorStats.li_iri_policy:type_name -> lippycat.management.LIIRIPolicyStats
+	54,  // 69: lippycat.management.ProcessorStats.dns_notices:type_name -> lippycat.management.DNSNoticeStats
+	53,  // 70: lippycat.management.ProcessorStats.event_loss_reports:type_name -> lippycat.management.EventLossReportStatus
+	51,  // 71: lippycat.management.ProcessorStats.packet_batch_reports:type_name -> lippycat.management.PacketBatchReportSet
+	49,  // 72: lippycat.management.ProcessorStats.packet_work_counters:type_name -> lippycat.management.PacketWorkCounters
+	92,  // 73: lippycat.management.ProcessorStats.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
+	52,  // 74: lippycat.management.PacketBatchReportSet.reports:type_name -> lippycat.management.PacketBatchReport
+	7,   // 75: lippycat.management.PacketBatchReport.ingress:type_name -> lippycat.management.PacketBatchIngress
+	8,   // 76: lippycat.management.PacketBatchReport.replay:type_name -> lippycat.management.PacketBatchReplay
+	121, // 77: lippycat.management.PacketBatchReport.stats:type_name -> lippycat.data.BatchStats
+	93,  // 78: lippycat.management.DNSNoticeStats.runtime_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 79: lippycat.management.DNSNoticeStats.command_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 80: lippycat.management.DNSNoticeStats.log_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 81: lippycat.management.DNSNoticeStats.dispatcher_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 82: lippycat.management.MediaRuleStatus.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	57,  // 83: lippycat.management.LearnedRuleStatus.capabilities:type_name -> lippycat.management.LearnedRuleCapabilityStatus
+	93,  // 84: lippycat.management.LearnedRuleStatus.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	58,  // 85: lippycat.management.LearnedRuleCapabilityStatus.qualifiers:type_name -> lippycat.management.LearnedRuleQualifierStatus
+	111, // 86: lippycat.management.LICallCorrelationStats.adopted:type_name -> lippycat.management.LICallCorrelationStats.AdoptedEntry
+	112, // 87: lippycat.management.LICallCorrelationStats.standalone:type_name -> lippycat.management.LICallCorrelationStats.StandaloneEntry
+	113, // 88: lippycat.management.LICallCorrelationStats.sdp:type_name -> lippycat.management.LICallCorrelationStats.SdpEntry
+	66,  // 89: lippycat.management.LICallCorrelationStats.storage:type_name -> lippycat.management.StorageStatus
+	114, // 90: lippycat.management.LICallCorrelationStats.response_wait:type_name -> lippycat.management.LICallCorrelationStats.ResponseWaitEntry
+	61,  // 91: lippycat.management.LIReconciliationStats.failures:type_name -> lippycat.management.LIReconciliationFailure
+	93,  // 92: lippycat.management.LIReconciliationStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 93: lippycat.management.LIStartupSyncStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 94: lippycat.management.LIDefinitionStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	66,  // 95: lippycat.management.ProcessorStorageStats.filters:type_name -> lippycat.management.StorageStatus
+	66,  // 96: lippycat.management.ProcessorStorageStats.li_state:type_name -> lippycat.management.StorageStatus
+	67,  // 97: lippycat.management.StorageStatus.key_usage:type_name -> lippycat.management.EncryptionUsageStats
+	93,  // 98: lippycat.management.SIPRetryTelemetry.counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	115, // 99: lippycat.management.LIDeliveryStats.destinations:type_name -> lippycat.management.LIDeliveryStats.DestinationsEntry
+	71,  // 100: lippycat.management.LIDeliveryStats.x2_journal:type_name -> lippycat.management.LIJournalStats
+	116, // 101: lippycat.management.LIDeliveryStats.dropped_by_reason:type_name -> lippycat.management.LIDeliveryStats.DroppedByReasonEntry
+	117, // 102: lippycat.management.LIDeliveryStats.dropped_bytes_by_reason:type_name -> lippycat.management.LIDeliveryStats.DroppedBytesByReasonEntry
+	71,  // 103: lippycat.management.LIDeliveryStats.x3_journal:type_name -> lippycat.management.LIJournalStats
+	93,  // 104: lippycat.management.LIDeliveryStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	118, // 105: lippycat.management.LIDestinationDeliveryStats.dropped_by_reason:type_name -> lippycat.management.LIDestinationDeliveryStats.DroppedByReasonEntry
+	72,  // 106: lippycat.management.LIDestinationDeliveryStats.x2_keepalive:type_name -> lippycat.management.LIInterfaceKeepaliveStats
+	72,  // 107: lippycat.management.LIDestinationDeliveryStats.x3_keepalive:type_name -> lippycat.management.LIInterfaceKeepaliveStats
+	119, // 108: lippycat.management.LIDestinationDeliveryStats.dropped_bytes_by_reason:type_name -> lippycat.management.LIDestinationDeliveryStats.DroppedBytesByReasonEntry
+	93,  // 109: lippycat.management.LIDestinationDeliveryStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 110: lippycat.management.LIDestinationDeliveryStats.connection_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	66,  // 111: lippycat.management.LIJournalStats.storage:type_name -> lippycat.management.StorageStatus
+	93,  // 112: lippycat.management.LIJournalStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 113: lippycat.management.LIInterfaceKeepaliveStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 114: lippycat.management.LIEncodingStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 115: lippycat.management.LIEncodingStats.direction_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 116: lippycat.management.LIEncodingStats.inherited_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 117: lippycat.management.LIEncodingStats.source_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	76,  // 118: lippycat.management.ListHuntersResponse.hunters:type_name -> lippycat.management.AvailableHunter
+	1,   // 119: lippycat.management.AvailableHunter.status:type_name -> lippycat.management.HunterStatus
+	17,  // 120: lippycat.management.AvailableHunter.capabilities:type_name -> lippycat.management.HunterCapabilities
+	79,  // 121: lippycat.management.TopologyResponse.processor:type_name -> lippycat.management.ProcessorNode
+	3,   // 122: lippycat.management.ProcessorNode.status:type_name -> lippycat.management.ProcessorStatus
+	47,  // 123: lippycat.management.ProcessorNode.hunters:type_name -> lippycat.management.ConnectedHunter
+	79,  // 124: lippycat.management.ProcessorNode.downstream_processors:type_name -> lippycat.management.ProcessorNode
+	9,   // 125: lippycat.management.ProcessorNode.node_type:type_name -> lippycat.management.NodeType
+	51,  // 126: lippycat.management.ProcessorNode.packet_batch_reports:type_name -> lippycat.management.PacketBatchReportSet
+	49,  // 127: lippycat.management.ProcessorNode.packet_work_counters:type_name -> lippycat.management.PacketWorkCounters
+	107, // 128: lippycat.management.ProcessorNode.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
+	68,  // 129: lippycat.management.ProcessorNode.sip_retry:type_name -> lippycat.management.SIPRetryTelemetry
+	92,  // 130: lippycat.management.ProcessorNode.pcap_writer:type_name -> lippycat.management.PcapWriterTelemetry
+	10,  // 131: lippycat.management.TopologyUpdate.update_type:type_name -> lippycat.management.TopologyUpdateType
+	82,  // 132: lippycat.management.TopologyUpdate.hunter_connected:type_name -> lippycat.management.HunterConnectedEvent
+	83,  // 133: lippycat.management.TopologyUpdate.hunter_disconnected:type_name -> lippycat.management.HunterDisconnectedEvent
+	84,  // 134: lippycat.management.TopologyUpdate.processor_connected:type_name -> lippycat.management.ProcessorConnectedEvent
+	85,  // 135: lippycat.management.TopologyUpdate.processor_disconnected:type_name -> lippycat.management.ProcessorDisconnectedEvent
+	86,  // 136: lippycat.management.TopologyUpdate.hunter_status_changed:type_name -> lippycat.management.HunterStatusChangedEvent
+	47,  // 137: lippycat.management.HunterConnectedEvent.hunter:type_name -> lippycat.management.ConnectedHunter
+	79,  // 138: lippycat.management.ProcessorConnectedEvent.processor:type_name -> lippycat.management.ProcessorNode
+	1,   // 139: lippycat.management.HunterStatusChangedEvent.old_status:type_name -> lippycat.management.HunterStatus
+	1,   // 140: lippycat.management.HunterStatusChangedEvent.new_status:type_name -> lippycat.management.HunterStatus
+	89,  // 141: lippycat.management.FragmentTelemetry.ipv4:type_name -> lippycat.management.IPv4FragmentTelemetry
+	90,  // 142: lippycat.management.FragmentTelemetry.ipv6:type_name -> lippycat.management.IPv6FragmentTelemetry
+	88,  // 143: lippycat.management.IPv4FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
+	88,  // 144: lippycat.management.IPv6FragmentTelemetry.rejection_reasons:type_name -> lippycat.management.FragmentRejectionReasons
+	93,  // 145: lippycat.management.PcapWriterTelemetry.writer_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 146: lippycat.management.PcapWriterTelemetry.lifecycle_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	95,  // 147: lippycat.management.MediaAdmissionStatus.scopes:type_name -> lippycat.management.MediaAdmissionScope
+	93,  // 148: lippycat.management.MediaAdmissionStatus.metadata_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 149: lippycat.management.MediaAdmissionStatus.evidence_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 150: lippycat.management.MediaAdmissionStatus.media_diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 151: lippycat.management.MediaAdmissionStatus.shadow_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 152: lippycat.management.MediaAdmissionStatus.clock_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 153: lippycat.management.MediaAdmissionStatus.kernel_loss_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	96,  // 154: lippycat.management.MediaAdmissionScope.uncertainty:type_name -> lippycat.management.MediaAdmissionUncertainty
+	93,  // 155: lippycat.management.MediaAdmissionScope.controller_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 156: lippycat.management.MediaAdmissionScope.kernel_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	93,  // 157: lippycat.management.MediaAdmissionUncertainty.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	97,  // 158: lippycat.management.CaptureSelectionGrant.scopes:type_name -> lippycat.management.CaptureSelectionScope
+	11,  // 159: lippycat.management.CaptureSelectionGrant.purpose:type_name -> lippycat.management.CaptureSelectionPurpose
+	33,  // 160: lippycat.management.PolicySnapshot.filters:type_name -> lippycat.management.Filter
+	99,  // 161: lippycat.management.PolicySnapshot.selection_grants:type_name -> lippycat.management.CaptureSelectionGrant
+	100, // 162: lippycat.management.SignedPolicySnapshot.snapshot:type_name -> lippycat.management.PolicySnapshot
+	33,  // 163: lippycat.management.PolicyPublication.filters:type_name -> lippycat.management.Filter
+	107, // 164: lippycat.management.RouteStatus.forwarding_counters:type_name -> lippycat.management.ForwardingCounters
+	109, // 165: lippycat.management.RawPacketStatus.delivery:type_name -> lippycat.management.RawPacketDeliveryCounters
+	93,  // 166: lippycat.management.LIIRIPolicyStats.diagnostic_counters:type_name -> lippycat.management.DiagnosticCounterMetadata
+	70,  // 167: lippycat.management.LIDeliveryStats.DestinationsEntry.value:type_name -> lippycat.management.LIDestinationDeliveryStats
+	13,  // 168: lippycat.management.ManagementService.RegisterHunter:input_type -> lippycat.management.HunterRegistration
+	15,  // 169: lippycat.management.ManagementService.RegisterProcessor:input_type -> lippycat.management.ProcessorRegistration
+	19,  // 170: lippycat.management.ManagementService.ReportEventLosses:input_type -> lippycat.management.EventLossReportRequest
+	22,  // 171: lippycat.management.ManagementService.Heartbeat:input_type -> lippycat.management.HunterHeartbeat
+	31,  // 172: lippycat.management.ManagementService.GetFilters:input_type -> lippycat.management.FilterRequest
+	31,  // 173: lippycat.management.ManagementService.SubscribeFilters:input_type -> lippycat.management.FilterRequest
+	45,  // 174: lippycat.management.ManagementService.GetHunterStatus:input_type -> lippycat.management.StatusRequest
+	33,  // 175: lippycat.management.ManagementService.UpdateFilter:input_type -> lippycat.management.Filter
+	39,  // 176: lippycat.management.ManagementService.DeleteFilter:input_type -> lippycat.management.FilterDeleteRequest
+	74,  // 177: lippycat.management.ManagementService.ListAvailableHunters:input_type -> lippycat.management.ListHuntersRequest
+	77,  // 178: lippycat.management.ManagementService.GetTopology:input_type -> lippycat.management.TopologyRequest
+	80,  // 179: lippycat.management.ManagementService.SubscribeTopology:input_type -> lippycat.management.TopologySubscribeRequest
+	42,  // 180: lippycat.management.ManagementService.UpdateFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterRequest
+	43,  // 181: lippycat.management.ManagementService.DeleteFilterOnProcessor:input_type -> lippycat.management.ProcessorFilterDeleteRequest
+	44,  // 182: lippycat.management.ManagementService.GetFiltersFromProcessor:input_type -> lippycat.management.ProcessorFilterQuery
+	40,  // 183: lippycat.management.ManagementService.RequestAuthToken:input_type -> lippycat.management.AuthTokenRequest
+	102, // 184: lippycat.management.FilterPolicyService.GetSnapshot:input_type -> lippycat.management.PolicySnapshotRequest
+	102, // 185: lippycat.management.FilterPolicyService.SubscribeSnapshots:input_type -> lippycat.management.PolicySnapshotRequest
+	101, // 186: lippycat.management.FilterPolicyService.ApplySnapshot:input_type -> lippycat.management.SignedPolicySnapshot
+	103, // 187: lippycat.management.FilterPolicyService.PublishSnapshot:input_type -> lippycat.management.PolicyPublication
+	18,  // 188: lippycat.management.ManagementService.RegisterHunter:output_type -> lippycat.management.RegistrationResponse
+	16,  // 189: lippycat.management.ManagementService.RegisterProcessor:output_type -> lippycat.management.ProcessorRegistrationResponse
+	20,  // 190: lippycat.management.ManagementService.ReportEventLosses:output_type -> lippycat.management.EventLossReportReceipt
+	30,  // 191: lippycat.management.ManagementService.Heartbeat:output_type -> lippycat.management.ProcessorHeartbeat
+	32,  // 192: lippycat.management.ManagementService.GetFilters:output_type -> lippycat.management.FilterResponse
+	37,  // 193: lippycat.management.ManagementService.SubscribeFilters:output_type -> lippycat.management.FilterUpdate
+	46,  // 194: lippycat.management.ManagementService.GetHunterStatus:output_type -> lippycat.management.StatusResponse
+	38,  // 195: lippycat.management.ManagementService.UpdateFilter:output_type -> lippycat.management.FilterUpdateResult
+	38,  // 196: lippycat.management.ManagementService.DeleteFilter:output_type -> lippycat.management.FilterUpdateResult
+	75,  // 197: lippycat.management.ManagementService.ListAvailableHunters:output_type -> lippycat.management.ListHuntersResponse
+	78,  // 198: lippycat.management.ManagementService.GetTopology:output_type -> lippycat.management.TopologyResponse
+	81,  // 199: lippycat.management.ManagementService.SubscribeTopology:output_type -> lippycat.management.TopologyUpdate
+	38,  // 200: lippycat.management.ManagementService.UpdateFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
+	38,  // 201: lippycat.management.ManagementService.DeleteFilterOnProcessor:output_type -> lippycat.management.FilterUpdateResult
+	32,  // 202: lippycat.management.ManagementService.GetFiltersFromProcessor:output_type -> lippycat.management.FilterResponse
+	41,  // 203: lippycat.management.ManagementService.RequestAuthToken:output_type -> lippycat.management.AuthorizationToken
+	101, // 204: lippycat.management.FilterPolicyService.GetSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
+	101, // 205: lippycat.management.FilterPolicyService.SubscribeSnapshots:output_type -> lippycat.management.SignedPolicySnapshot
+	104, // 206: lippycat.management.FilterPolicyService.ApplySnapshot:output_type -> lippycat.management.PolicyReceipt
+	101, // 207: lippycat.management.FilterPolicyService.PublishSnapshot:output_type -> lippycat.management.SignedPolicySnapshot
+	188, // [188:208] is the sub-list for method output_type
+	168, // [168:188] is the sub-list for method input_type
+	168, // [168:168] is the sub-list for extension type_name
+	168, // [168:168] is the sub-list for extension extendee
+	0,   // [0:168] is the sub-list for field type_name
 }
 
 func init() { file_management_proto_init() }
@@ -14111,25 +14386,25 @@ func file_management_proto_init() {
 		return
 	}
 	file_management_proto_msgTypes[10].OneofWrappers = []any{}
-	file_management_proto_msgTypes[33].OneofWrappers = []any{}
-	file_management_proto_msgTypes[38].OneofWrappers = []any{}
-	file_management_proto_msgTypes[45].OneofWrappers = []any{}
-	file_management_proto_msgTypes[67].OneofWrappers = []any{
+	file_management_proto_msgTypes[34].OneofWrappers = []any{}
+	file_management_proto_msgTypes[39].OneofWrappers = []any{}
+	file_management_proto_msgTypes[46].OneofWrappers = []any{}
+	file_management_proto_msgTypes[68].OneofWrappers = []any{
 		(*TopologyUpdate_HunterConnected)(nil),
 		(*TopologyUpdate_HunterDisconnected)(nil),
 		(*TopologyUpdate_ProcessorConnected)(nil),
 		(*TopologyUpdate_ProcessorDisconnected)(nil),
 		(*TopologyUpdate_HunterStatusChanged)(nil),
 	}
-	file_management_proto_msgTypes[77].OneofWrappers = []any{}
-	file_management_proto_msgTypes[94].OneofWrappers = []any{}
+	file_management_proto_msgTypes[78].OneofWrappers = []any{}
+	file_management_proto_msgTypes[95].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_management_proto_rawDesc), len(file_management_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   106,
+			NumMessages:   107,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

@@ -21,7 +21,7 @@ func TestOpenRejectsNegativeMaxAgeBeforeCreatingDirectory(t *testing.T) {
 
 func TestOpenRejectsNegativeMaxAgeBeforeExistingOwnershipAndRecovery(t *testing.T) {
 	directory := t.TempDir()
-	owner, err := Open(Config{Directory: directory})
+	owner, err := Open(Config{Directory: directory, ElapsedClock: func() time.Time { return time.Unix(1, 0) }})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, owner.Close()) })
 	result, err := owner.Enqueue(batch("hunter", "session", 1, 1, 1))

@@ -3,10 +3,11 @@ package eventspool
 import (
 	"github.com/stretchr/testify/require"
 	"testing"
+	"time"
 )
 
 func TestCompletionSnapshotSeparatesOfferedFromRetiredCustody(t *testing.T) {
-	s, err := Open(Config{Directory: t.TempDir()})
+	s, err := Open(Config{Directory: t.TempDir(), ElapsedClock: func() time.Time { return time.Unix(1, 0) }})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, s.Close()) }()
 	require.NoError(t, s.BindSessionPolicy(sessionPolicy("session", "reliable", false)))

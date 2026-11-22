@@ -405,6 +405,9 @@ func (s *Spool) commitLargeTransaction(tx transaction) error {
 			cleanupErr := s.retryCleanup([]string{filepath.Base(journalPath(s.config.Directory, newGeneration))})
 			return errors.Join(err, cleanupErr)
 		}
+		// The oversized transaction was applied only to stage a replacement
+		// checkpoint; an uncertain publication cannot qualify that set's age.
+		s.elapsedSetUncertain = true
 		return err
 	}
 	s.transactionsSinceCheckpoint = 0

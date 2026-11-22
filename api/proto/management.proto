@@ -540,6 +540,37 @@ message EventLossProducerStatus {
     bool count_only_overflow = 8;
     bool saturated = 9;
     EventLossSpoolStatus spool = 10;
+    // Process-local transport observations, independent of loss populations.
+    EventDeliveryCounters delivery = 11;
+}
+
+// One event client owns these counters across stream replacements. Restart or
+// a new client starts a new epoch; retained data never reconstructs attempts.
+// Counts are observations, not unique events, rates or proof of receiver work.
+message EventDeliveryCounters {
+    uint32 version = 1; // Currently 1; absent/unknown versions are unavailable.
+    string counter_epoch = 2; // Nonempty only for an actual client owner.
+    bool counters_saturated = 3; // Sticky overflow; affected counts are lower bounds.
+    uint64 batch_send_attempts = 4;
+    uint64 event_product_send_attempts = 5;
+    // Repeat means the same highest attempted batch sequence in this client.
+    uint64 repeat_batch_send_attempts = 6;
+    uint64 repeat_event_product_send_attempts = 7;
+    // An older sequence cannot be classified without retaining attempt history.
+    uint64 unclassified_batch_send_attempts = 8;
+    uint64 unclassified_event_product_send_attempts = 9;
+    // Actual retained records/events retired by committed ordinary ACKs. Holes
+    // and records already removed by retention do not manufacture these units.
+    uint64 acknowledged_batches = 10;
+    uint64 acknowledged_event_products = 11;
+    uint64 ack_controls = 12; // Accepted scoped cumulative ACK observations.
+    // Equal to the preceding accepted ACK in this client, not signed receipts.
+    uint64 duplicate_ack_controls = 13;
+    // No actual record retirement; overlaps duplicates and must not be added.
+    uint64 nonadvancing_ack_controls = 14;
+    // Independent loss RPC outcomes never acknowledge ordinary event custody.
+    uint64 independent_loss_report_attempts = 15;
+    uint64 independent_loss_report_successes = 16;
 }
 
 message EventLossSpoolStatus {
@@ -570,6 +601,21 @@ message EventLossSpoolStatus {
     uint64 offered_batch_sequence = 21;
     uint64 loss_offered_batch_sequence = 22;
     bool saturated = 23;
+    // Version 1 supports fields 25-30; zero/unknown versions are unavailable.
+    // available and retention_available must both qualify record gauges.
+    uint32 retention_version = 24;
+    uint64 logical_record_bytes = 25;
+    // Retained and cleanup-pending record storage only; excludes manifest,
+    // journal and lock storage. Never add to logical or pending metadata bytes.
+    uint64 physical_record_bytes = 26;
+    uint64 pending_records = 27;
+    int64 oldest_age_ns = 28; // Meaningful only for oldest_age_state=known.
+    // unavailable, empty, known, restored_unknown. Empty describes records,
+    // not pending loss metadata; restored records have no elapsed-time origin.
+    string oldest_age_state = 29;
+    // False when recovery or an uncertain staged checkpoint cannot establish
+    // the current logical record set. Independent of readable loss metadata.
+    bool retention_available = 30;
 }
 
 // ProcessorHeartbeat response from processor

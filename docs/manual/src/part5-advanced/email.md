@@ -93,6 +93,8 @@ Standalone `sniff email` shares one reader budget across SMTP, IMAP and POP3 and
 
 Standalone mail reassembly separates source, capture epoch, input file, encapsulation and capture-policy generations. Retention uses the observation clock while original capture timestamps remain intact. Replay records without a known observation high-water are refused for analysis and counted in `assembly_context_refusals`; independent raw PCAP output remains available. Native assembler pages retain their separate page limits. The reader budget does not replace those limits or bound legacy tracker APIs and every downstream consumer.
 
+Mail reassembly page capacity and saved source-context backing consume the same session and aggregate byte allowances as native readers or retained originals. The allowance is shared across SMTP, POP3 and IMAP, both directions and all sessions of one owner. Page storage is reserved before copying; a saved context is charged once while any page retains it, and bytes return after consumption, integrity refusal or joined shutdown. Reassembly page-count limits still apply. The byte limit can therefore refuse queued or read-ahead data even when captured-original bytes alone would fit; raw PCAP output and independent selection keep their existing rules. These are logical active-retention bounds, not Go heap or RSS measurements.
+
 Routine email startup diagnostics summarize content filters without logging sender, recipient, subject, mailbox, command or keyword selector text. Deliberately requested protocol stdout/JSON and structured `smtp.log` metadata retain their documented fields.
 
 ## Email Metadata Fields {#email-metadata-fields}

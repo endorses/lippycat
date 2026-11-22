@@ -40,7 +40,10 @@ func TestNodesHiddenUpdatesDeferViewportFormatting(t *testing.T) {
 	assert.Contains(t, output, "example:5555")
 	assert.Contains(t, output, "hidden-edge")
 	assert.NotContains(t, output, "discard-edge")
-	assert.Contains(t, output, "RTP admission domain 1: enforcing")
+	// Per-owner diagnostics follow the overview and remain reachable in the
+	// bounded viewport after hidden updates are synchronized.
+	n.viewport.GotoBottom()
+	assert.Contains(t, ansi.Strip(n.View()), "RTP admission domain 1: enforcing")
 	assert.False(t, n.IsPresentationDirty())
 	// renderContent recreates these maps; a clean preparation must leave them
 	// untouched, so this sentinel distinguishes a no-op from reformatting.

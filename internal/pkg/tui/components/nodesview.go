@@ -1243,6 +1243,7 @@ func (n *NodesView) renderContent() string {
 	content += n.renderForwardingCounters()
 	content += n.renderProtocolDiagnostics()
 	content += n.renderTCPDiagnostics()
+	content += n.renderHunterEventLossStatus()
 	content += n.renderPacketQueues()
 	content += n.renderSelectionRevalidation()
 	content += n.renderRuleStoreDiagnostics()

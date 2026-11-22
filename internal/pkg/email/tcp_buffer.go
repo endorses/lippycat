@@ -49,6 +49,7 @@ type MailBufferSession struct {
 	publicationUnready   int
 	publicationLive      *mailPublication
 	metadataReservations int
+	pageContexts         int
 	graph                *mailOwnershipGraph // accessed under store.mu
 	contentBytes         int
 	failed, ended        bool
@@ -109,18 +110,20 @@ type MailBufferStore struct {
 // Detached content retains its separate InFlightContentBytes
 // counter. Pool fields remain zero: no reuse pool retains packet references.
 type EmailTCPBufferStats struct {
-	ActiveBuffers          int    `json:"active_buffers"`
-	TotalPackets           int    `json:"total_packets"`
-	PoolSize               int    `json:"pool_size"`
-	PoolAvailable          int    `json:"pool_available"`
-	RetainedBytes          uint64 `json:"retained_bytes"`
-	InFlightPackets        int    `json:"in_flight_packets"`
-	InFlightBytes          uint64 `json:"in_flight_bytes"`
-	RetainedMetadataBytes  uint64 `json:"retained_metadata_bytes"`
-	RetainedSessionBytes   uint64 `json:"retained_session_bytes"`
-	RetainedSelectionBytes uint64 `json:"retained_selection_bytes"`
-	InFlightSelectionBytes uint64 `json:"in_flight_selection_bytes"`
-	InFlightContentBytes   uint64 `json:"in_flight_content_bytes"`
+	ActiveBuffers           int    `json:"active_buffers"`
+	TotalPackets            int    `json:"total_packets"`
+	PoolSize                int    `json:"pool_size"`
+	PoolAvailable           int    `json:"pool_available"`
+	RetainedBytes           uint64 `json:"retained_bytes"`
+	RetainedReassemblyBytes uint64 `json:"retained_reassembly_bytes"`
+	RetainedReassemblyPages int    `json:"retained_reassembly_pages"`
+	InFlightPackets         int    `json:"in_flight_packets"`
+	InFlightBytes           uint64 `json:"in_flight_bytes"`
+	RetainedMetadataBytes   uint64 `json:"retained_metadata_bytes"`
+	RetainedSessionBytes    uint64 `json:"retained_session_bytes"`
+	RetainedSelectionBytes  uint64 `json:"retained_selection_bytes"`
+	InFlightSelectionBytes  uint64 `json:"in_flight_selection_bytes"`
+	InFlightContentBytes    uint64 `json:"in_flight_content_bytes"`
 	// Admission reservations precede the provider callback and original
 	// admission. Their raw/source-identity/snapshot bytes are included in RetainedBytes; their
 	// packet slots are excluded from TotalPackets until admission succeeds.
@@ -604,7 +607,7 @@ func (s *MailBufferStore) dropQueuedLocked(session *MailBufferSession, lost bool
 	return uint64(count - deferred.protected)
 }
 func (s *MailBufferStore) retireLocked(session *MailBufferSession) {
-	if !session.registered || !session.ended || session.workers != 0 || session.leases != 0 || session.admissions != 0 || session.abortCallbacks != 0 {
+	if !session.registered || !session.ended || session.workers != 0 || session.leases != 0 || session.admissions != 0 || session.abortCallbacks != 0 || session.pageContexts != 0 {
 		return
 	}
 	// Native framing is joined. Retire parser-only queue ownership even when

@@ -4788,3 +4788,122 @@ vet partitions and LI implementation exclusion pass. The twelve final Go input
 hashes remain unchanged through qualification, using committed-schema overlays
 for unrelated API drafts. No manual or operator configuration changes are needed
 for these continuity and retained-original corrections.
+
+<a id="hc-event-delivery-diagnostics"></a>
+
+## Reliable event delivery and retention observations
+
+Reliable events now expose client-owned, saturating delivery counters separately
+from spool loss metadata. [Actual send and ACK accounting](../../internal/pkg/hunter/eventforwarding/delivery_counters.go)
+uses a fresh diagnostic epoch for each client and preserves it across stream
+replacement. Send attempts include failed calls; repeat and unclassified subsets
+use a constant-space highest-sequence classifier without reconstructing history.
+ACK progress counts actual committed record/event retirement, including a commit
+followed by physical cleanup failure. Accepted ACK controls, repeated cumulative
+ACKs, nonadvancing observations and independent loss reports remain distinct,
+overlapping populations. Independent report success never acknowledges ordinary
+custody. These diagnostics do not control admission, health or delivery.
+
+[Spool status](../../internal/pkg/hunter/eventspool/status_age.go) samples logical
+record bytes, physical retained/cleanup-pending record bytes and pending records
+without I/O, expiry or cleanup. Age comes from ephemeral elapsed-time origins
+established after commit; recovery reports `restored_unknown`. Wall-clock
+retention remains independent. A staged uncertain checkpoint cannot establish
+the active record set: `retention_available` is false even if older loss metadata
+is readable. Ordinary journal uncertainty preserves observations of the existing
+committed set. Version and availability qualify the new gauges separately from
+loss metadata. Manifest, journal and lock bytes are outside physical record bytes.
+
+Evidence follows the actual boundaries:
+
+| Boundary | Regression evidence |
+| --- | --- |
+| Send, replacement, blocked/error handoff, final fence, exact ACK retirement, independent reports, all counter overflows and coherent snapshots | [Delivery counters](../../internal/pkg/hunter/eventforwarding/delivery_counters_test.go) |
+| Passive elapsed age, wall changes, restored records, eviction/refusal, uncertain commit, committed maintenance failure and concurrent snapshots | [Spool age and outcomes](../../internal/pkg/hunter/eventspool/status_age_test.go) |
+| Real retained/replayed events, destination-blocked failover, fresh client epoch and actual committed ACK | [Authenticated destination failover](../../internal/pkg/hunter/event_destination_failover_integration_test.go) |
+| Producer mapping and detached protobuf values | [Hunter status](../../internal/pkg/hunter/event_loss_status_test.go) |
+| Actual collector, authenticated heartbeat, current status/topology and compact/pretty JSON; missing/replaced values and detached nested fields | [Processor RPC projection](../../internal/pkg/processor/event_loss_delivery_rpc_test.go) and [remote projection](../../internal/pkg/remotecapture/event_loss_status_test.go) |
+| Source-scoped Nodes/Statistics with no local traffic, unsupported versions, zero/unavailable values, independent epochs, saturation and sanitized text | [Remote rendering](../../internal/pkg/tui/components/event_loss_delivery_test.go) |
+
+The raw packet counterpart already has [delivery observations](../../internal/pkg/hunter/packetforwarding/delivery.go),
+[actual send/receipt tests](../../internal/pkg/hunter/packetforwarding/delivery_test.go),
+[passive age/recovery tests](../../internal/pkg/packetspool/status_age_test.go),
+[hunter state tests](../../internal/pkg/hunter/raw_packet_state_test.go) and
+[processor RPC tests](../../internal/pkg/processor/raw_packet_status_rpc_test.go).
+This completes the named reliable progress/attempt/retention diagnostic item for
+both profiles. It does not complete the other source-stage accounting rows.
+
+<a id="hc-mail-page-budget"></a>
+
+## Shared mail page and saved-context ownership
+
+[Standalone readers](../../internal/pkg/email/page_retention.go) and
+[hunter mail buffering](../../internal/pkg/email/page_retention_hunter.go) now
+charge native reassembly page capacity and known saved-context backing before
+copying. Both directions and SMTP/POP3/IMAP share the existing session and
+aggregate byte owner. Saved contexts are charged once across multiple pages;
+pins retain their session until the last page releases it. A connection's
+canonical namespace digest remains charged for its entire lifetime and pages
+borrow that same backing. Unknown external contexts cannot obtain saved-page
+retention by presenting a small descriptor with arbitrary backing. Immediate
+scalar assembly keeps its existing behavior. Existing page-count caps remain.
+
+[Direct ownership/KeepFrom tests](../../internal/pkg/email/page_retention_test.go),
+[actual standalone and multiprotocol bindings](../../internal/pkg/email/page_retention_standalone_test.go)
+and [actual hunter native streams](../../internal/pkg/email/page_retention_hunter_test.go)
+cover cross-protocol pressure, preservation of already admitted work, queued gap
+delivery, EOF, conflict, refusal, context deduplication, canonical backing sharing,
+and refunds after consumption, End/Close and joined retirement. The complete
+email package passes normal and three ordinary/LI race runs on the corrected
+namespace-lifetime charge.
+
+The broad parser/metadata accounting row stays open. In particular,
+[`grpcadapter.MetadataFromProto`](../../internal/pkg/pipeline/grpcadapter/adapter.go)
+marshals payload and clones Details before generic DNS/TLS/mail callbacks reach
+forwarding-pool admission. SIP has a separate pre-encoding reservation; this
+increment does not generalize it. Existing parser/projection and reader bounds
+plus these new native page charges do not establish that missing transient
+encoding admission. No new resource default, operational cap or RSS guarantee
+is introduced.
+
+<a id="hc-joined-shutdown-implementation"></a>
+
+## Joined shutdown implementation audit
+
+The implementation row for capture fencing, accepted analysis finalization,
+delivery settlement and joins before store close is complete. The
+[coordinator](../../internal/pkg/hunter/shutdown.go) fences admission/setup on the
+first stop, quiesces capture, closes accepted inputs, waits for native production
+and seals the delivery frontier. Drain cancellation ends remote waiting without
+retiring unacknowledged durable records. Actual resource-owner completion stays
+separate from a caller's deadline result; a timed-out join cannot release stores.
+The [hunter owner](../../internal/pkg/hunter/hunter.go) and
+[connection owner](../../internal/pkg/hunter/connection/manager.go) join source,
+sender, receiver, control and dispatcher/sink workers before resource close.
+
+Existing real [DNS/mail callbacks](../../internal/pkg/hunter/shutdown_native_integration_test.go),
+[HTTP/TLS callbacks](../../internal/pkg/hunter/shutdown_http_tls_integration_test.go),
+[backpressured gRPC sends](../../internal/pkg/hunter/shutdown_transport_integration_test.go),
+[final heartbeats](../../internal/pkg/hunter/shutdown_heartbeat_integration_test.go),
+[deadline/exclusive-store ownership](../../internal/pkg/hunter/shutdown_test.go)
+and [nested control retirement](../../internal/pkg/hunter/connection/heartbeat_retirement_test.go)
+support those implementation boundaries. The encompassing blocked-stage
+verification row stays open: an actual blocked capture `ReadPacketData` and
+actual blocked spool commit still need default-run evidence. Holding an ACK
+does not prove a blocked commit, and a surrogate callback does not prove a
+blocked capture read.
+
+
+Final qualification for these three updates passes full `make test`, including
+the all-tag and dedicated LI packages, and complete affected ordinary/LI race
+suites. Focused event forwarding/spool, mail and consumer suites pass three
+ordinary/LI race runs. Supported non-CUDA builds, test-package compilation, vet
+and LI implementation exclusion pass. A concurrent full-suite attempt hit a
+localhost port collision; an isolated rerun passes with unchanged source. The
+Nodes hidden-update test scrolls the actual bounded viewport to reach details
+below the overview while preserving its synchronization and clean-preparation
+assertions. Manual checks pass all 47 cases, both catalogs translate all 6,738
+current messages, all three editions build, and every new message is verified
+in rendered HTML. The existing gettext/mdBook version notice remains nonfatal.
+All 35 final Go source hashes remain unchanged through qualification; unrelated
+API drafts are isolated with committed-schema overlays.

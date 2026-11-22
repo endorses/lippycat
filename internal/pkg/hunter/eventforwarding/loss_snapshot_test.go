@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
@@ -16,7 +17,7 @@ import (
 func lossSnapshotFixture(t *testing.T, firstBatch uint64) (*Client, *Sink, *eventspool.Spool, string) {
 	t.Helper()
 	directory := t.TempDir()
-	spool, err := eventspool.Open(eventspool.Config{Directory: directory})
+	spool, err := eventspool.Open(eventspool.Config{Directory: directory, ElapsedClock: func() time.Time { return time.Unix(1, 0) }})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.Close()) })
 	client, err := New(Config{SourceNodeID: "node", ProducerSessionID: "session"}, spool)

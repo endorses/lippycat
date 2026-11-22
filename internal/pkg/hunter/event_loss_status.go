@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 )
 
@@ -33,6 +34,7 @@ func (h *Hunter) eventLossStatus() *management.EventLossStatus {
 		SourceNodeId: snapshot.SourceNodeID, ProducerSessionId: snapshot.ProducerSessionID,
 		SinkAttached: snapshot.SinkAttached, LocalPending: lossKindsToStatus(snapshot.LocalPending), LocalLossGroups: uint64(snapshot.LocalLossGroups),
 		Terminal: snapshot.Terminal, BatchSequenceExhausted: snapshot.BatchSequenceExhausted, CountOnlyOverflow: snapshot.CountOnlyOverflow, Saturated: snapshot.Saturated,
+		Delivery: eventDeliveryToStatus(snapshot.Delivery),
 		Spool: &management.EventLossSpoolStatus{
 			Available: spool.Available, IdentitySet: spool.IdentitySet, Homogeneous: spool.Homogeneous,
 			SourceNodeId: spool.SourceNodeID, ProducerSessionId: spool.ProducerSessionID, Durable: spool.Durable,
@@ -42,9 +44,30 @@ func (h *Hunter) eventLossStatus() *management.EventLossStatus {
 			PendingMetadataUnitLimit: uint64(spool.PendingMetadataUnitLimit), PendingMetadataByteLimit: uint64(spool.PendingMetadataByteLimit), PendingMetadataCapacityFull: spool.PendingMetadataCapacityFull,
 			LastEventSequence: spool.LastEventSequence, LastBatchSequence: spool.LastBatchSequence,
 			RetiredBatchSequence: spool.RetiredBatchSequence, OfferedBatchSequence: spool.OfferedBatchSequence, LossOfferedBatchSequence: spool.LossOfferedBatchSequence, Saturated: spool.Saturated,
+			RetentionVersion: 1, RetentionAvailable: spool.Status.RetentionAvailable,
+			LogicalRecordBytes: spool.Status.LogicalBytes, PhysicalRecordBytes: spool.Status.PhysicalBytes,
+			PendingRecords: uint64(spool.Status.PendingRecords), OldestAgeState: string(spool.Status.OldestAgeState),
 		},
 	}
+	if spool.Status.OldestAgeState == eventspool.OldestAgeKnown {
+		out.Producer.Spool.OldestAgeNs = int64(spool.Status.OldestAge)
+	}
 	return out
+}
+
+func eventDeliveryToStatus(snapshot eventforwarding.DeliverySnapshot) *management.EventDeliveryCounters {
+	if snapshot.CounterEpoch == "" {
+		return nil
+	}
+	return &management.EventDeliveryCounters{
+		Version: 1, CounterEpoch: snapshot.CounterEpoch, CountersSaturated: snapshot.CountersSaturated,
+		BatchSendAttempts: snapshot.BatchSendAttempts, EventProductSendAttempts: snapshot.EventProductSendAttempts,
+		RepeatBatchSendAttempts: snapshot.RepeatBatchSendAttempts, RepeatEventProductSendAttempts: snapshot.RepeatEventProductSendAttempts,
+		UnclassifiedBatchSendAttempts: snapshot.UnclassifiedBatchSendAttempts, UnclassifiedEventProductSendAttempts: snapshot.UnclassifiedEventProductSendAttempts,
+		AcknowledgedBatches: snapshot.AcknowledgedBatches, AcknowledgedEventProducts: snapshot.AcknowledgedEventProducts,
+		AckControls: snapshot.ACKControls, DuplicateAckControls: snapshot.DuplicateACKControls, NonadvancingAckControls: snapshot.NonadvancingACKControls,
+		IndependentLossReportAttempts: snapshot.IndependentLossReportAttempts, IndependentLossReportSuccesses: snapshot.IndependentLossReportSuccesses,
+	}
 }
 
 // Snapshot owners validate their finite kind catalog before retaining metadata;

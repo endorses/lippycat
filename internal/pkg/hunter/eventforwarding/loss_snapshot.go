@@ -20,6 +20,7 @@ type LossSnapshot struct {
 	BatchSequenceExhausted          bool
 	CountOnlyOverflow               bool
 	Spool                           eventspool.LossSnapshot
+	Delivery                        DeliverySnapshot
 }
 
 // LossMetadataSnapshot reads the current sink and spool metadata without
@@ -32,18 +33,18 @@ func (c *Client) LossMetadataSnapshot() LossSnapshot {
 	if sink != nil {
 		return sink.LossMetadataSnapshot()
 	}
-	spool := c.spool.LossMetadataSnapshot()
-	return LossSnapshot{SourceNodeID: c.config.SourceNodeID, ProducerSessionID: c.config.ProducerSessionID, Spool: spool, Saturated: spool.Saturated, BatchSequenceExhausted: spool.LastBatchSequence == ^uint64(0)}
+	delivery, spool := c.deliveryAndSpoolSnapshot()
+	return LossSnapshot{SourceNodeID: c.config.SourceNodeID, ProducerSessionID: c.config.ProducerSessionID, Spool: spool, Delivery: delivery, Saturated: spool.Saturated, BatchSequenceExhausted: spool.LastBatchSequence == ^uint64(0)}
 }
 
 func (s *Sink) LossMetadataSnapshot() LossSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	local, saturated := eventspool.SummarizeLosses(s.pendingLosses)
-	spool := s.client.spool.LossMetadataSnapshot()
+	delivery, spool := s.client.deliveryAndSpoolSnapshot()
 	return LossSnapshot{
 		SourceNodeID: s.client.config.SourceNodeID, ProducerSessionID: s.client.config.ProducerSessionID,
-		SinkAttached: true, LocalPending: local, LocalLossGroups: len(s.pendingLosses), Spool: spool,
+		SinkAttached: true, LocalPending: local, LocalLossGroups: len(s.pendingLosses), Spool: spool, Delivery: delivery,
 		Saturated: saturated || spool.Saturated || s.countOnlyOverflow,
 		Terminal:  s.failed != nil, CountOnlyOverflow: s.countOnlyOverflow,
 		BatchSequenceExhausted: errors.Is(s.failed, errBatchSequenceExhausted) || spool.LastBatchSequence == ^uint64(0),

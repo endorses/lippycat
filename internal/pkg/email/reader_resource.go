@@ -49,6 +49,8 @@ type ReaderStats struct {
 	Saturated                                                              bool
 	ActiveSessions                                                         int
 	RetainedBytes, PeakRetainedBytes                                       uint64
+	RetainedReassemblyBytes                                                uint64
+	RetainedReassemblyPages                                                int
 	SessionLimitRefusals, AggregateLimitRefusals, SessionByteLimitRefusals uint64
 	WorkerLimitRefusals, ParserFailures, QueueRefusals, IntegrityFaults    uint64
 }
@@ -69,11 +71,12 @@ type mailReaderSession struct {
 	ended, failed, retiring bool
 	connection              *capture.TCPStreamConnection
 	cleanup                 func()
+	namespace               string // immutable backing shared with the native key and saved contexts
 }
 
 // The formatted IPv6 TCP tuple is at most 2*39+2*5+3 bytes. This envelope also
 // owns the wrapper and fixed session/identity backing before formatting it.
-var mailReaderSessionBytes = uint64(unsafe.Sizeof(mailReaderSession{})) + uint64(unsafe.Sizeof(mailReaderConnection{})) + 128 + mailAssemblyContextBytes + uint64(reassembly.ConnectionRetentionBytes())
+var mailReaderSessionBytes = uint64(unsafe.Sizeof(mailReaderSession{})) + uint64(unsafe.Sizeof(mailReaderConnection{})) + 128 + mailAssemblyNamespaceBytes + uint64(reassembly.ConnectionRetentionBytes())
 
 func newMailReaderOwner(config ReaderResourceConfig) (*mailReaderOwner, error) {
 	c, err := config.Normalize()
@@ -306,6 +309,7 @@ func (s *mailReaderSession) retire() {
 	s.bytes = 0
 	s.connection = nil
 	s.cleanup = nil
+	s.namespace = ""
 	o.mu.Unlock()
 }
 func (o *mailReaderOwner) close() {
@@ -331,6 +335,19 @@ type mailReaderConnection struct {
 }
 
 func (c *mailReaderConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir reassembly.TCPFlowDirection, next reassembly.Sequence, start *bool, ac reassembly.AssemblerContext) bool {
+	if context, ok := ac.(*mailAssemblyContext); ok {
+		c.owner.owner.mu.Lock()
+		if context.pageCount != 0 && context.pageSession != c.owner {
+			c.owner.owner.mu.Unlock()
+			return false
+		}
+		if c.owner.namespace == "" {
+			c.owner.namespace = context.namespace
+		}
+		context.namespace = c.owner.namespace
+		context.pageSession = c.owner
+		c.owner.owner.mu.Unlock()
+	}
 	accepted := c.Stream.Accept(tcp, ci, dir, next, start, ac)
 	c.owner.owner.mu.Lock()
 	failed := c.owner.failed

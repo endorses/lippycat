@@ -14,16 +14,20 @@ import (
 )
 
 const mailAssemblyNamespacePrefix = "mail-reader-stream-v1:"
+const mailAssemblyNamespaceBytes = uint64(len(mailAssemblyNamespacePrefix) + sha256.Size*2)
 
 // Contexts contain no packets, original records, source text or ancillary data.
-// Native queued-page count limits separately bound per-record context references.
-const mailAssemblyContextBytes = uint64(unsafe.Sizeof(mailAssemblyContext{})) + uint64(len(mailAssemblyNamespacePrefix)+sha256.Size*2)
+// A session owns its canonical digest; page retention charges each saved scalar
+// context once, independently of how many pages retain it.
+const mailAssemblyContextBytes = uint64(unsafe.Sizeof(mailAssemblyContext{}))
 
 type mailAssemblyContext struct {
 	captureInfo                  gopacket.CaptureInfo
 	namespace                    string
 	physical, observed           time.Time
 	physicalKnown, observedKnown bool
+	pageSession                  *mailReaderSession // protected by the reader owner's mutex
+	pageCount                    int
 }
 
 func (c *mailAssemblyContext) GetCaptureInfo() gopacket.CaptureInfo { return c.captureInfo }

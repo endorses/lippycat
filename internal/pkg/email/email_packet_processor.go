@@ -197,6 +197,8 @@ type hunterMailContext struct {
 	now           time.Time
 	physicalKnown bool
 	physicalTime  time.Time
+	pageSession   *MailBufferSession // protected by store.mu
+	pageCount     int
 }
 
 func (c *hunterMailContext) OriginalCaptureTimestamp() (time.Time, bool) {
@@ -212,6 +214,7 @@ func (c *hunterMailContext) GetCaptureInfo() gopacket.CaptureInfo { return c.cap
 func (c *hunterMailContext) useSessionKey(session *MailBufferSession) {
 	c.key = session.Key()
 	c.namespace = c.key.namespace
+	c.pageSession = session
 }
 
 func newHunterMailContext(info capture.PacketInfo, key MailSessionKey, now time.Time, physicalKnown bool) *hunterMailContext {

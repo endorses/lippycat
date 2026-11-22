@@ -101,6 +101,8 @@ type Config struct {
 	MaxAge                                  time.Duration
 	Policy                                  ExhaustionPolicy
 	Clock                                   func() time.Time
+	// ElapsedClock measures in-process retained age, independently of retention wall time.
+	ElapsedClock func() time.Time
 	// CheckpointEvery is the minimum journal-frame trigger. The active-set
 	// checkpoint base raises it so full checkpoint rewrites remain amortized linear.
 	CheckpointEvery                         uint64
@@ -110,10 +112,13 @@ type Config struct {
 }
 
 type record struct {
-	name, path        string
-	created           time.Time
-	size, payloadSize uint64
-	batch             *eventsv1.ProtocolEventBatch
+	name, path string
+	created    time.Time
+	// Ephemeral: recovery never infers elapsed age from persisted wall timestamps.
+	elapsedOrigin      time.Time
+	elapsedOriginKnown bool
+	size, payloadSize  uint64
+	batch              *eventsv1.ProtocolEventBatch
 }
 type manifestRecord struct {
 	Name              string `json:"name"`
@@ -157,6 +162,10 @@ type EnqueueResult struct {
 }
 type RetentionResult struct{ Committed bool }
 type Status struct {
+	// RetentionAvailable qualifies the current record-set gauges independently of durability uncertainty.
+	RetentionAvailable                                 bool
+	OldestAge                                          time.Duration
+	OldestAgeState                                     OldestAgeState
 	LogicalBytes, PhysicalBytes                        uint64
 	PendingRecords, PendingLosses                      int
 	DurabilityUncertain, CheckpointRequired, Closed    bool
@@ -211,6 +220,7 @@ type Spool struct {
 	bytes, physicalBytes, generation, txSequence, transactionsSinceCheckpoint uint64
 	pendingLosses                                                             []*eventsv1.EventLoss
 	uncertain, checkpointRequired, closed                                     bool
+	elapsedSetUncertain                                                       bool
 	diagnosticUnavailable                                                     bool
 	checkpointErr                                                             error
 	cleanupErr                                                                error
@@ -252,6 +262,9 @@ func openSpool(config Config, administration bool, validatePolicy func(SessionPo
 	}
 	if config.Policy != DropOldest && config.Policy != DropNew {
 		return nil, fmt.Errorf("open event spool: invalid exhaustion policy %q", config.Policy)
+	}
+	if config.ElapsedClock == nil {
+		config.ElapsedClock = time.Now
 	}
 	if config.Clock == nil {
 		config.Clock = time.Now
@@ -754,6 +767,7 @@ func (s *Spool) Enqueue(batch *eventsv1.ProtocolEventBatch) (EnqueueResult, erro
 	beforeCommit := s.commitCount
 	if err = s.commit(tx); err != nil {
 		if s.commitCount > beforeCommit {
+			s.recordElapsedOrigin(r.name)
 			// The active-set transaction is already authoritative. A subsequent
 			// checkpoint-maintenance failure must not invite the caller to reuse
 			// this batch sequence or retry it as a fresh admission.
@@ -765,6 +779,7 @@ func (s *Spool) Enqueue(batch *eventsv1.ProtocolEventBatch) (EnqueueResult, erro
 		cleanupErr := s.retryCleanup([]string{r.name})
 		return EnqueueResult{}, errors.Join(err, cleanupErr)
 	}
+	s.recordElapsedOrigin(r.name)
 	if cleanupErr := s.retryCleanup(tx.Remove); cleanupErr != nil {
 		return EnqueueResult{Stored: true, Losses: newLosses}, cleanupErr
 	}
@@ -872,15 +887,27 @@ func (s *Spool) OfferedThrough(source, session string) (uint64, error) {
 	return s.offeredBatchSequence, nil
 }
 
+// AckOutcome describes actual logical retirement, including a committed removal
+// whose later physical cleanup failed. It is not inferred from sequence distance.
+type AckOutcome struct {
+	Committed                            bool
+	RetiredBatches, RetiredEventProducts uint64
+}
+
 // AckOffered rejects an ACK outside durable send history before changing custody.
 func (s *Spool) AckOffered(source, session string, sequence uint64) error {
+	_, err := s.AckOfferedOutcome(source, session, sequence)
+	return err
+}
+
+func (s *Spool) AckOfferedOutcome(source, session string, sequence uint64) (AckOutcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.mutable(); err != nil {
-		return err
+		return AckOutcome{}, err
 	}
 	if sequence > s.offeredBatchSequence || s.identitySet && !s.singleSession(source, session) {
-		return errors.New("event ACK exceeds durable offered history or has wrong identity")
+		return AckOutcome{}, errors.New("event ACK exceeds durable offered history or has wrong identity")
 	}
 	return s.ackLocked(source, session, sequence)
 }
@@ -891,10 +918,12 @@ func (s *Spool) Ack(source, session string, sequence uint64) error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
-	return s.ackLocked(source, session, sequence)
+	_, err := s.ackLocked(source, session, sequence)
+	return err
 }
 
-func (s *Spool) ackLocked(source, session string, sequence uint64) error {
+func (s *Spool) ackLocked(source, session string, sequence uint64) (AckOutcome, error) {
+	var outcome AckOutcome
 	s.retryKnownCleanup()
 	var remove []string
 	retired := s.retiredBatchSequence
@@ -909,6 +938,7 @@ func (s *Spool) ackLocked(source, session string, sequence uint64) error {
 		}
 		for _, r := range s.records[:end] {
 			remove = append(remove, r.name)
+			outcome.RetiredEventProducts += uint64(len(r.batch.Events))
 			retired = max(retired, r.batch.GetBatchSequence())
 		}
 	} else {
@@ -917,17 +947,26 @@ func (s *Spool) ackLocked(source, session string, sequence uint64) error {
 			b := r.batch
 			if b.GetSourceNodeId() == source && b.GetProducerSessionId() == session && b.GetBatchSequence() <= sequence {
 				remove = append(remove, r.name)
+				outcome.RetiredEventProducts += uint64(len(r.batch.Events))
 				retired = max(retired, b.GetBatchSequence())
 			}
 		}
 	}
 	if len(remove) == 0 {
-		return nil
+		return AckOutcome{}, nil
 	}
-	if err := s.commit(transaction{Version: manifestVersion, Generation: s.generation, Sequence: s.txSequence + 1, Remove: remove, PendingLosses: cloneLosses(s.pendingLosses), RetiredBatchSequence: retired}); err != nil {
-		return err
+	beforeCommit := s.commitCount
+	err := s.commit(transaction{Version: manifestVersion, Generation: s.generation, Sequence: s.txSequence + 1, Remove: remove, PendingLosses: cloneLosses(s.pendingLosses), RetiredBatchSequence: retired})
+	if s.commitCount > beforeCommit && !s.elapsedSetUncertain {
+		outcome.Committed = true
+		outcome.RetiredBatches = uint64(len(remove))
+	} else {
+		outcome = AckOutcome{}
 	}
-	return s.retryCleanup(remove)
+	if err != nil {
+		return outcome, err
+	}
+	return outcome, s.retryCleanup(remove)
 }
 
 func (s *Spool) BatchesAfter(source, session string, after uint64, limit int) ([]*eventsv1.ProtocolEventBatch, error) {
@@ -1133,6 +1172,7 @@ func (s *Spool) FlushPendingLosses(source, session string, batchSequence uint64,
 	beforeCommit := s.commitCount
 	if err = s.commit(tx); err != nil {
 		if s.commitCount > beforeCommit {
+			s.recordElapsedOrigin(r.name)
 			return EnqueueResult{Stored: true, Losses: newLosses}, err
 		}
 		if errors.Is(err, ErrDurabilityUncertain) {
@@ -1141,6 +1181,7 @@ func (s *Spool) FlushPendingLosses(source, session string, batchSequence uint64,
 		cleanupErr := s.retryCleanup([]string{r.name})
 		return EnqueueResult{}, errors.Join(err, cleanupErr)
 	}
+	s.recordElapsedOrigin(r.name)
 	if cleanupErr := s.retryCleanup(tx.Remove); cleanupErr != nil {
 		return EnqueueResult{Stored: true, Losses: newLosses}, cleanupErr
 	}
@@ -1149,11 +1190,7 @@ func (s *Spool) FlushPendingLosses(source, session string, batchSequence uint64,
 func (s *Spool) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{DestinationAccess: s.destinationAccess(), DestinationAccessPresent: s.destinationAccessState != nil, DestinationAccessPending: s.destinationBlockUncommitted, LogicalBytes: s.bytes, PhysicalBytes: s.physicalBytes, PendingRecords: len(s.records), PendingLosses: len(s.pendingLosses), DurabilityUncertain: s.uncertain, CheckpointRequired: s.checkpointRequired, Closed: s.closed}
-	if s.cleanupErr != nil {
-		st.CleanupError = s.cleanupErr.Error()
-	}
-	return st
+	return s.statusLocked()
 }
 func (s *Spool) SnapshotMetrics() Metrics { s.mu.Lock(); defer s.mu.Unlock(); return s.metrics }
 
@@ -1164,6 +1201,7 @@ func (s *Spool) Recover() error {
 		return ErrClosed
 	}
 	s.diagnosticUnavailable = true
+	s.elapsedSetUncertain = false
 	s.records = nil
 	s.index = map[string]string{}
 	s.activeNames = map[string]bool{}

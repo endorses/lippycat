@@ -365,6 +365,12 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 	if err != nil {
 		return Config{}, detector.Limits{}, err
 	}
+	// Validate even disabled settings before any constructor opens stores or
+	// creates admission owners. Policy-dependent enablement remains unchanged.
+	config.MediaRules, _, err = validatedMediaRuleConfig(config)
+	if err != nil {
+		return Config{}, detector.Limits{}, fmt.Errorf("hunter.voip.media_rules: %w", err)
+	}
 	config.RADIUSPorts = append([]uint16(nil), config.RADIUSPorts...)
 	return config, detectorLimits, nil
 }

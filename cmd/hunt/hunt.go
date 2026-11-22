@@ -93,6 +93,9 @@ Example:
 				"Or skip verification (INSECURE - testing only): --tls-skip-verify\n" +
 				"Or disable TLS entirely (NOT RECOMMENDED): --insecure")
 		}
+		if err := hunter.ValidateMediaRuleConfig(config); err != nil {
+			return err
+		}
 		booleans, err := resolveHunterBooleans(viper.GetViper(), eventPolicyFlags)
 		if err != nil {
 			return err

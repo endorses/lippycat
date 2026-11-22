@@ -5,16 +5,16 @@ package process
 import (
 	"context"
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/capture"
-	"github.com/endorses/lippycat/internal/pkg/detector"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/auth"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/debugserver"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
@@ -70,6 +70,9 @@ Examples:
 			return err
 		}
 		if err := validateEventAccessIntent(cmd); err != nil {
+			return err
+		}
+		if err := prepareProcessMediaRuleSettings(cmd); err != nil {
 			return err
 		}
 		if err := debugserver.StartPprofFromConfig(
@@ -351,6 +354,10 @@ func runProcess(cmd *cobra.Command, args []string) error {
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "processor", true)
 	if securityErr != nil {
 		return securityErr
+	}
+	mediaSettings, err := processMediaRuleSettings(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build per-call PCAP config if enabled
@@ -686,8 +693,9 @@ func runProcess(cmd *cobra.Command, args []string) error {
 	if err := viper.UnmarshalKey("processor.packets.receiver", &config.PacketCustody); err != nil {
 		return fmt.Errorf("decode raw packet custody: %w", err)
 	}
-	if err := viper.UnmarshalKey("processor.voip.media_rules", &config.MediaRules); err != nil {
-		return fmt.Errorf("decode media rule publication: %w", err)
+	config.MediaRules, err = processMediaRulePublication(viper.GetViper(), mediaSettings)
+	if err != nil {
+		return err
 	}
 	if err := viper.UnmarshalKey("processor.packet_dedup", &config.PacketDedup); err != nil {
 		return fmt.Errorf("decode packet duplicate suppression: %w", err)

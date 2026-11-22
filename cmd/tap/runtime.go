@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -28,6 +29,7 @@ import (
 // tapRuntimeHooks binds flag-derived setup hooks to a catalog protocol. It is
 // topology wiring, not a second protocol specification.
 type tapRuntimeHooks struct {
+	MediaRuleSettings      *mediarules.Settings
 	ProcessorMedia         bool
 	HTTPSelection          bool
 	ApplicationIPSelectors bool
@@ -88,8 +90,9 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if err := viper.UnmarshalKey("tap.packets.receiver", &config.PacketCustody); err != nil {
 		return nil, fmt.Errorf("decode raw packet custody: %w", err)
 	}
-	if err := viper.UnmarshalKey("tap.voip.media_rules", &config.MediaRules); err != nil {
-		return nil, fmt.Errorf("decode media rule publication: %w", err)
+	config.MediaRules, err = resolveTapRuntimeMediaRules(config.MediaRules, hooks.MediaRuleSettings)
+	if err != nil {
+		return nil, err
 	}
 	if hooks.ProcessorMedia {
 		config.MediaRules.Enabled = true

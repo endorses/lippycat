@@ -1386,6 +1386,12 @@ not extend expired rules, and unsupported peers do not authorize remote media.
 See [distributed media selection](../../docs/DISTRIBUTED_MEDIA.md) for complete
 processor/hunter configurations, expiry, buffering and duplicate coverage.
 
+The 13 shared media-rule settings are type-checked before startup, including
+disabled configurations. Existing zero defaults remain; malformed values and
+subscription-channel allocation overflow are rejected before resource acquisition.
+See the [configuration reference](../../docs/manual/src/appendices/config-reference.md#learned-rule-configuration-compatibility)
+for accepted types and the separate publisher settings.
+
 For LI-owned central task selection, use `signalling_policy: none` with
 `media_policy: processor` when trusted tap-local capture supplies initial SIP.
 The hunter receives separate scoped `MEDIA` grants and exact signed media rules,

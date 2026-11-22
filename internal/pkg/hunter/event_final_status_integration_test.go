@@ -44,6 +44,12 @@ func TestActualRunPublishesSettledTerminalLossBeforeControlRetires(t *testing.T)
 	})
 	t.Cleanup(stop)
 	require.Eventually(t, func() bool { return h.statsCollector.ToProto(0).GetProcessorSelection().GetState() == "connected" }, 5*time.Second, time.Millisecond)
+	// Registration/ingress readiness precedes the heartbeat worker's lane
+	// installation. This scenario requires an acknowledged control owner before
+	// fault injection; freezing an absent lane is valid but cannot publish status.
+	heartbeatContext, heartbeatCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer heartbeatCancel()
+	require.NoError(t, h.connectionManager.PublishHeartbeat(heartbeatContext))
 	// Keep the spool's actual lock/FD ownership intact while making a new record
 	// impossible to create. This is a real uncommitted storage failure.
 	require.NoError(t, os.Rename(directory, directory+"-unavailable"))

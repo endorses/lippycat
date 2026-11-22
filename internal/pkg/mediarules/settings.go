@@ -59,6 +59,9 @@ func (s Settings) Normalize() (Settings, error) {
 	if s.RuleTTL < time.Millisecond || s.RuleTTL > s.MaxLifetime || s.MaxMessageBytes < 128 || s.MaxMessageBytes > 4<<20 || s.MaxSnapshotBytes < s.MaxMessageBytes || s.MaxRules <= 0 || s.MaxBytes <= 0 || s.MaxEndpoints <= 0 || s.MaxEndpointsPerRule <= 0 || s.MaxSubscribers <= 0 || s.SubscriptionBuffer <= 0 || s.ClockUncertainty < 0 || s.ClockUncertainty >= s.RuleTTL/2 {
 		return s, fmt.Errorf("invalid temporary media-rule bounds or lifetime")
 	}
+	if err := validateSubscriptionBuffer(s.SubscriptionBuffer); err != nil {
+		return s, err
+	}
 	return s, nil
 }
 

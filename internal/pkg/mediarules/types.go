@@ -59,6 +59,9 @@ func (c Config) validate() error {
 	if c.ProcessorID == "" || c.MaxRules <= 0 || c.MaxBytes <= 0 || c.MaxEndpoints <= 0 || c.MaxEndpointsPerRule <= 0 || c.MaxSubscribers <= 0 || c.SubscriptionBuffer <= 0 || c.MaxLifetime <= 0 || c.ClockUncertainty < 0 {
 		return errors.New("media rules require an issuer and positive configured resource/lifetime limits")
 	}
+	if err := validateSubscriptionBuffer(c.SubscriptionBuffer); err != nil {
+		return err
+	}
 	if c.HunterID != "" && len(c.Domains) == 0 {
 		return errors.New("hunter media rules require explicit observation domains")
 	}

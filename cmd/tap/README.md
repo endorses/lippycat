@@ -1345,6 +1345,12 @@ subscription inside the tap, without loopback gRPC. Configure
 `tap.voip.media_rules.sources` using the actual local source ID `<tap-id>-local`,
 concrete interface names and corresponding `tap.voip.interface_domains`.
 
+The 13 shared media-rule settings are type-checked before startup, including
+disabled configurations. Existing zero defaults remain; malformed values and
+subscription-channel allocation overflow are rejected before resource acquisition.
+See the [configuration reference](../../docs/manual/src/appendices/config-reference.md#learned-rule-configuration-compatibility)
+for accepted types and the separate publisher settings.
+
 Managed `local_only` selectors, exact current media association and rule expiry
 apply locally. Existing BPF/port restrictions and eBPF failure policy remain in
 force. Optional `tap.packet_dedup.enabled` uses independent consumer decisions;

@@ -64,36 +64,59 @@ func (h *Hunter) closeMediaRules() error {
 	return r.closeErr
 }
 
+// ValidateMediaRuleConfig checks shared settings and the existing media-policy
+// applicability and transport requirements without constructing resources or
+// changing policy enablement. Command preparation can use it before debug setup.
+func ValidateMediaRuleConfig(config Config) error {
+	_, _, err := validatedMediaRuleConfig(config)
+	return err
+}
+
+func validatedMediaRuleConfig(config Config) (mediarules.Settings, voip.CapturePolicies, error) {
+	settings, err := config.MediaRules.Normalize()
+	if err != nil {
+		return settings, voip.CapturePolicies{}, err
+	}
+	if !config.VoIPMode && (settings.Enabled || config.VoIPMediaPolicy == string(voip.MediaProcessor)) {
+		return settings, voip.CapturePolicies{}, errors.New("temporary media rules require VoIP capture mode")
+	}
+	if !config.VoIPMode {
+		return settings, voip.CapturePolicies{}, nil
+	}
+	policies, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(config.VoIPSignallingPolicy), Media: voip.MediaPolicy(config.VoIPMediaPolicy)}).Normalize()
+	if err != nil {
+		return settings, policies, err
+	}
+	if !settings.Enabled && policies.Media != voip.MediaProcessor {
+		return settings, policies, nil
+	}
+	if policies.Media != voip.MediaProcessor {
+		return settings, policies, errors.New("temporary media rules require media-policy processor")
+	}
+	if settings.ProcessorID == "" {
+		return settings, policies, errors.New("processor media requires hunter.voip.media_rules.processor_id")
+	}
+	if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
+		return settings, policies, errors.New("processor media requires verified mutual TLS")
+	}
+	return settings, policies, nil
+}
+
 func (h *Hunter) configureMediaRules() error {
-	if !h.config.VoIPMode && (h.config.MediaRules.Enabled || h.config.VoIPMediaPolicy == string(voip.MediaProcessor)) {
-		return errors.New("temporary media rules require VoIP capture mode")
+	settings, policies, err := validatedMediaRuleConfig(h.config)
+	if err != nil {
+		return err
 	}
 	if !h.config.VoIPMode {
 		return nil
 	}
-	policies, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(h.config.VoIPSignallingPolicy), Media: voip.MediaPolicy(h.config.VoIPMediaPolicy)}).Normalize()
-	if err != nil {
-		return err
-	}
 	h.config.VoIPSignallingPolicy, h.config.VoIPMediaPolicy = string(policies.Signalling), string(policies.Media)
 	if policies.Media == voip.MediaProcessor {
-		h.config.MediaRules.Enabled = true
+		settings.Enabled = true
 	}
-	if !h.config.MediaRules.Enabled {
+	h.config.MediaRules = settings
+	if !settings.Enabled {
 		return nil
-	}
-	if policies.Media != voip.MediaProcessor {
-		return errors.New("temporary media rules require media-policy processor")
-	}
-	settings, err := h.config.MediaRules.Normalize()
-	if err != nil {
-		return err
-	}
-	if settings.ProcessorID == "" {
-		return errors.New("processor media requires hunter.voip.media_rules.processor_id")
-	}
-	if !h.config.TLSEnabled || h.config.TLSSkipVerify || h.config.TLSCertFile == "" || h.config.TLSKeyFile == "" {
-		return errors.New("processor media requires verified mutual TLS")
 	}
 	domainConfig := mediaadmission.DefaultConfig()
 	domainConfig.InterfaceDomains = h.config.VoIPInterfaceDomains

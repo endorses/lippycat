@@ -217,6 +217,10 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	mediaRuleSettings, err := tapMediaRuleCommandSettings(cmd)
+	if err != nil {
+		return err
+	}
 	if err := validateTapOfflineCommand(cmd); err != nil {
 		return err
 	}
@@ -530,6 +534,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	}
 
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("voip"), tapRuntimeHooks{
+		MediaRuleSettings:      &mediaRuleSettings,
 		ApplicationIPSelectors: admissionSession != nil,
 		ProcessorMedia:         policies.Media == voip.MediaProcessor,
 		ConfigureSourceConfig: func(cfg *source.LocalSourceConfig) {

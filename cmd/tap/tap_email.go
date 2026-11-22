@@ -320,7 +320,7 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("email"), tapRuntimeHooks{ApplicationIPSelectors: true})
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("email"), tapRuntimeHooks{MediaRuleSettings: tapPreparedMediaRuleSettings(cmd), ApplicationIPSelectors: true})
 	if err != nil {
 		return err
 	}

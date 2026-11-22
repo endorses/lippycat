@@ -150,6 +150,9 @@ Examples:
 		if err := validateEventAccessIntent(cmd); err != nil {
 			return err
 		}
+		if err := prepareTapMediaRuleSettings(cmd); err != nil {
+			return err
+		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("tap.debug_listen", debugListen),
 			cmdutil.GetBoolConfig("tap.debug_allow_non_loopback", debugAllowNonLoopback),
@@ -552,6 +555,7 @@ func runTap(cmd *cobra.Command, args []string) error {
 }
 
 func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.Spec, effectiveBPF string, hooks tapRuntimeHooks) error {
+	hooks.MediaRuleSettings = tapPreparedMediaRuleSettings(cmd)
 	logger.Info("Starting lippycat in standalone tap mode", "protocol", protocol.Name)
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)

@@ -1137,6 +1137,12 @@ hunter can capture an existing selected call without observing its INVITE or
 waiting for another SDP offer. Candidate SIP must reach the processor; use the
 hunter's explicit `--signalling-policy all` when selection patterns remain local.
 
+The 13 shared media-rule settings are type-checked before startup, including
+disabled configurations. Existing zero defaults remain; malformed values and
+subscription-channel allocation overflow are rejected before resource acquisition.
+See the [configuration reference](../../docs/manual/src/appendices/config-reference.md#learned-rule-configuration-compatibility)
+for accepted types and the separate publisher settings.
+
 Create a managed selector with `lc set filter --distribution-scope local_only`.
 The default remains `distributed`; local-only filters are stored and matched
 centrally and omitted from hunter snapshots/updates. Existing distributed copies

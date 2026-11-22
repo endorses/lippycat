@@ -221,6 +221,9 @@ func (c Config) validate() error {
 	if c.ProcessorID == "" || c.Registry == nil || c.MaxRules <= 0 || c.MaxBytes <= 0 || c.MaxEndpoints <= 0 || c.MaxEndpointsPerRule <= 0 || c.MaxSubscribers <= 0 || c.SubscriptionBuffer <= 0 || c.MaxLifetime <= 0 || c.ClockUncertainty < 0 {
 		return ErrInvalid
 	}
+	if err := ValidateSubscriptionBuffer(c.SubscriptionBuffer); err != nil {
+		return err
+	}
 	if c.HunterID != "" && len(c.Domains) == 0 {
 		return ErrScope
 	}

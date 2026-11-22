@@ -161,7 +161,13 @@ type Subscription struct {
 }
 
 func (s *Store) Subscribe() (*Subscription, error) {
-	events := make(chan Change, s.subscriptionBuffer())
+	capacity := s.subscriptionBuffer()
+	// Wrap accepts an existing engine without an error return, so validate its
+	// independently supplied projection capacity before allocating the channel.
+	if err := validateSubscriptionBuffer(capacity); err != nil {
+		return nil, err
+	}
+	events := make(chan Change, capacity)
 	shared, err := s.core.SubscribeSink(func(c core.Change) bool {
 		select {
 		case events <- fromChange(c):

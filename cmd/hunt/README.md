@@ -1099,6 +1099,8 @@ In YAML files, the root `voip`, `events`, `packets`, and `filter_policy` mapping
 
 Each family section must be a mapping. Explicit `null` leaves inside it still undergo the setting's normal validation. These aliases add no environment-variable names and do not apply to `http`/`hunter.http` or `processor` settings. Explicit CLI flags still override documented environment variables, then normalized file settings, then defaults.
 
+Hunter `filter_policy` values are checked before debug listeners, stores or capture open. Text fields require strings; `sync_interval` accepts a unit-bearing duration string or integer nanoseconds, with zero retaining the five-second shared-policy default. Nulls, booleans, fractional numbers and malformed nested key references are rejected without printing their values. Hunters reject authority signing keys and replicas, and LI-owned policy requires `startup: wait`. Certificate loading, stored-policy verification and capture authorization still occur during their existing initialization steps.
+
 Complementary sections can be split between the two spellings:
 
 ```yaml
@@ -1299,6 +1301,8 @@ lc hunt --enable-voip-filter --gpu-backend cpu-simd  # Fallback to CPU
 - [docs/PERFORMANCE.md](../../docs/PERFORMANCE.md) - Performance tuning guide
 
 ## RADIUS capture
+
+The five RADIUS resource limits (`max_candidates`, `max_per_key`, `max_suppression_keys`, `candidate_bytes`, `total_bytes`) accept native integers or unsigned decimal text through their existing flags, `LIPPYCAT_RADIUS_*` environment variables and YAML keys. Quoted leading zeros remain decimal: `"010"` means ten. Signs, base prefixes, fractional values, booleans, nulls and overflow are rejected; existing positive bounds and the total-above-candidate relationship still apply. Hunter validates the complete RADIUS configuration before debug startup and uses that same checked candidate at runtime.
 
 `lc hunt radius` observes visible UDP authentication and accounting on 1812/1813
 and additional `--radius-port` ports. Shared `--radius-username`, `--radius-mac`,

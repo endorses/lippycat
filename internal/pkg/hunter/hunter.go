@@ -329,7 +329,8 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 	}
 	config.EventAnalysis = policy
 
-	if _, err := radius.NewCorrelator(config.RADIUSCorrelation); err != nil {
+	config.RADIUSCorrelation, err = radius.NormalizeCorrelatorConfig(config.RADIUSCorrelation)
+	if err != nil {
 		return Config{}, detector.Limits{}, err
 	}
 	for _, port := range config.RADIUSPorts {
@@ -370,6 +371,10 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 	config.MediaRules, _, err = validatedMediaRuleConfig(config)
 	if err != nil {
 		return Config{}, detector.Limits{}, fmt.Errorf("hunter.voip.media_rules: %w", err)
+	}
+	config.FilterPolicy, err = filterpolicy.NormalizeHunter(config.FilterPolicy)
+	if err != nil {
+		return Config{}, detector.Limits{}, fmt.Errorf("initialize hunter shared policy: %w", err)
 	}
 	config.RADIUSPorts = append([]uint16(nil), config.RADIUSPorts...)
 	return config, detectorLimits, nil

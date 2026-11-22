@@ -208,6 +208,8 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [ ] Validate all resolved types, ranges, cross-field relationships, duration/byte multiplication and allocation overflow before capture, stores or retry loops. Reject negative batch capacity as an error instead of allowing a channel-allocation panic.
 - [x] Strictly resolve all 13 shared media-rule settings for hunt, tap and processor before startup effects; preserve existing zero defaults and publisher-specific fields, validate dormant typed hunter settings, and reject unrepresentable subscription-channel element allocation in both rule-store implementations.
 - [x] Strictly resolve publisher source mappings and call lifetimes before processor/tap debug, admission or persistent ownership; cache the complete checked candidate, preserve domain widths, effective-object precedence, defaults and existing mapping authority, and validate typed processor publication before resources open.
+- [x] Strictly decode all hunter filter-policy fields and nested key/replica types from the effective policy object; reuse pure hunter-role validation before preparation/debug/stores, preserve defaults and processor behavior, and refuse forbidden replica values without echoing them.
+- [x] Retain strict decimal results for all five shared RADIUS resource counts through CLI/environment/YAML resolution; preserve existing bounds and flag types, validate without constructing an owner, and consume one checked hunter candidate per execution before debug startup.
 - [x] Reject coercion and uint32 wrapping in hunter/tap observation-domain maps and matching RTP admission maps before startup; retain explicit zero, full-width valid identities, omitted/empty semantics and selected-file key-shape validation.
 - [x] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
 - [x] Resolve the role's `insecure`, hunter/watch `tls.skip_verify` and tap/processor `tls.client_auth` switches with strict boolean input and explicit-false precedence. Preserve compatible root `insecure` file fallback without letting generic getters mask the role's canonical setting.
@@ -273,6 +275,28 @@ Capture and media admission use the same normalized names without re-splitting
 or hostname/device inference. This does not add interface discovery privileges,
 change file-source semantics, mutate raw Viper input, alter wire/durable formats
 or introduce performance gates.
+
+Filter-policy compatibility for the scoped strict-decoding increment: select the
+same effective policy parent object as the previous decoder; a direct replacement
+object must not borrow missing leaves from a lower source. Preserve existing
+selected-file aliases, native typed configuration, unknown-key behavior and
+processor decoding. Text fields require strings; nested storage keys and replica
+endpoints retain their existing field spellings and typed list/object shapes.
+Sync duration accepts integer nanoseconds or duration strings, including the
+existing zero/default sentinel, but rejects coercion, overflow and nonzero text
+that truncates to zero. Reuse the existing hunter signing/replica prohibition and
+LI startup restriction before preparation or stores. Do not interpret forbidden
+replica strings in endpoint errors or add environment names, limits or authority.
+
+The five RADIUS count controls retain their existing names, CLI `int`/`int64`
+types, defaults and positive runtime bounds. Changed flags, canonical environment,
+selected file and defaults select unsigned decimal values once; leading zeros in
+text do not select octal. Preserve the signed destination widths and existing
+candidate/total relationship. Shared sniff/tap resolution uses the same correction;
+other identity and duration controls retain their existing behavior. Pure typed
+normalization creates no correlation owner. Hunter caches the complete RADIUS
+candidate before debug setup, consumes it once at runtime, and clears it on failed
+preparation or debug startup so a later direct entry revalidates current settings.
 
 ### Behavior settings to implement
 

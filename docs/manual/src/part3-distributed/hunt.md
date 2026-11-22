@@ -660,6 +660,8 @@ sudo lc hunt radius --no-filter-policy allow --processor processor:55555 -i mirr
 
 For hunt and tap, explicit local BPF restrictions and remote BPF policy also constrain RADIUS capture; the RADIUS service-port predicate does not bypass either restriction. Include both request and response directions and every service port needed for transaction correlation in those restrictions. A BPF match controls capture admission and never establishes subscriber identity or grants application selection.
 
+The five RADIUS resource limits (`max_candidates`, `max_per_key`, `max_suppression_keys`, `candidate_bytes`, `total_bytes`) accept native integers or unsigned decimal text through their existing flags, `LIPPYCAT_RADIUS_*` environment variables and YAML keys. Quoted leading zeros remain decimal: `"010"` means ten. Signs, base prefixes, fractional values, booleans, nulls and overflow are rejected; existing positive bounds and the total-above-candidate relationship still apply. Hunter validates the complete RADIUS configuration before debug startup and uses that same checked candidate at runtime.
+
 The RADIUS subcommand shares its port, identity, scope, and bounded-correlation
 flags with `sniff radius` and `tap radius`. See
 [RADIUS capture and POI](../part5-advanced/radius.md) for the complete flag table
@@ -909,6 +911,8 @@ Application-filter attribution includes every matching rule ID for overlapping e
 ## Configuration File {#configuration-file}
 
 Hunter settings can be set in YAML. See [Configuration File Locations](../appendices/config-reference.md#configuration-file-locations) for effective-user home discovery and selected-file errors.
+
+Hunter `filter_policy` values are checked before debug listeners, stores or capture open. Text fields require strings; `sync_interval` accepts a unit-bearing duration string or integer nanoseconds, with zero retaining the five-second shared-policy default. Nulls, booleans, fractional numbers and malformed nested key references are rejected without printing their values. Hunters reject authority signing keys and replicas, and LI-owned policy requires `startup: wait`. Certificate loading, stored-policy verification and capture authorization still occur during their existing initialization steps.
 
 Hunter credentials use `--api-key`, `LIPPYCAT_HUNTER_API_KEY`, or `hunter.api_key`, in that precedence order. See [API Key Authentication](../part5-advanced/security.md#api-key-authentication) for validation and transport requirements.
 

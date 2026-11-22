@@ -228,7 +228,9 @@ func (c *Correlator) RetireReplayOwner(o *ReplayOwner) error {
 	return nil
 }
 
-func NewCorrelator(config CorrelatorConfig) (*Correlator, error) {
+// NormalizeCorrelatorConfig validates the existing limits without constructing
+// a correlation owner or retaining transaction state.
+func NormalizeCorrelatorConfig(config CorrelatorConfig) (CorrelatorConfig, error) {
 	if config.Lifetime == 0 {
 		config.Lifetime = 30 * time.Second
 	}
@@ -257,7 +259,15 @@ func NewCorrelator(config CorrelatorConfig) (*Correlator, error) {
 		config.Now = time.Now
 	}
 	if config.Lifetime < time.Second || config.Lifetime > 300*time.Second || config.QuietGuard < config.Lifetime || config.CleanupInterval <= 0 || config.MaxCandidates < 1 || config.MaxCandidates > 1048576 || config.MaxPerKey < 1 || config.MaxPerKey > 16 || config.MaxSuppressionKeys < 1 || config.MaxSuppressionKeys > 1048576 || config.CandidateBytes < 1<<20 || config.CandidateBytes > 1024<<20 || config.TotalBytes < 2<<20 || config.TotalBytes > 2048<<20 || config.TotalBytes <= config.CandidateBytes {
-		return nil, fmt.Errorf("invalid RADIUS correlator limits")
+		return CorrelatorConfig{}, fmt.Errorf("invalid RADIUS correlator limits")
+	}
+	return config, nil
+}
+
+func NewCorrelator(config CorrelatorConfig) (*Correlator, error) {
+	config, err := NormalizeCorrelatorConfig(config)
+	if err != nil {
+		return nil, err
 	}
 	return &Correlator{config: config, states: make(map[transactionKey]*transactionState)}, nil
 }

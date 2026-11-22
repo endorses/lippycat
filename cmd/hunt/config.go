@@ -238,7 +238,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	config.FilterPolicy, err = filterpolicy.FromViper(viper.GetViper(), "hunter")
+	config.FilterPolicy, err = filterpolicy.HunterFromViper(viper.GetViper(), "hunter")
 	if err != nil {
 		return hunter.Config{}, err
 	}

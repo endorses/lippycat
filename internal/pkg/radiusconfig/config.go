@@ -4,10 +4,13 @@ package radiusconfig
 import (
 	"encoding/hex"
 	"fmt"
+	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -41,11 +44,19 @@ func RegisterFlags(cmd *cobra.Command) {
 	f.Duration("radius-transaction-timeout", 30*time.Second, "Transaction retention (1s–5m)")
 	f.Duration("radius-quiet-guard", 30*time.Second, "State loss guard; must be at least transaction timeout")
 	f.Duration("radius-cleanup-interval", time.Second, "Association cleanup interval")
-	f.Int("radius-max-candidates", 65536, "Maximum retained request candidates (1–1048576)")
-	f.Int("radius-max-per-key", 4, "Maximum competing requests per tuple (1–16)")
-	f.Int("radius-max-suppression-keys", 65536, "Maximum suppression keys (1–1048576)")
-	f.Int64("radius-candidate-bytes", 64<<20, "Candidate storage limit in bytes (1–1024 MiB)")
-	f.Int64("radius-total-bytes", 96<<20, "Total association storage in bytes (2–2048 MiB; above candidate limit)")
+	for _, item := range []struct {
+		name  string
+		value int
+		help  string
+	}{
+		{"max-candidates", 65536, "Maximum retained request candidates (1–1048576)"},
+		{"max-per-key", 4, "Maximum competing requests per tuple (1–16)"},
+		{"max-suppression-keys", 65536, "Maximum suppression keys (1–1048576)"},
+	} {
+		cmdutil.RegisterCountFlag(f, new(int), radiusCountSetting(item.name, item.value), "", item.help)
+	}
+	f.Var(&radiusByteCountValue{value: 64 << 20, key: "radius.candidate_bytes"}, "radius-candidate-bytes", "Candidate storage limit in bytes (1–1024 MiB)")
+	f.Var(&radiusByteCountValue{value: 96 << 20, key: "radius.total_bytes"}, "radius-total-bytes", "Total association storage in bytes (2–2048 MiB; above candidate limit)")
 }
 
 func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
@@ -75,10 +86,48 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 			return c, fmt.Errorf("radius.%s must not be empty when supplied", name)
 		}
 	}
-	for _, name := range []string{"max_candidates", "max_per_key", "max_suppression_keys", "candidate_bytes", "total_bytes"} {
-		if _, err := strconv.ParseInt(fmt.Sprint(v.Get("radius."+name)), 10, 64); err != nil {
-			return c, fmt.Errorf("radius.%s must be an integer", name)
+	var counts radius.CorrelatorConfig
+	for _, item := range []struct {
+		name string
+		def  int
+		dst  *int
+	}{
+		{"max-candidates", 65536, &counts.MaxCandidates}, {"max-per-key", 4, &counts.MaxPerKey}, {"max-suppression-keys", 65536, &counts.MaxSuppressionKeys},
+	} {
+		value, err := radiusCountSetting(item.name, item.def).Resolve(v, cmd.Flags())
+		if err != nil {
+			return c, err
 		}
+		*item.dst = value
+	}
+	for _, item := range []struct {
+		name string
+		def  uint64
+		dst  *int64
+	}{
+		{"candidate-bytes", 64 << 20, &counts.CandidateBytes}, {"total-bytes", 96 << 20, &counts.TotalBytes},
+	} {
+		setting := cmdutil.Uint64Setting{Key: "radius." + strings.ReplaceAll(item.name, "-", "_"), Flag: "radius-" + item.name, Environment: "LIPPYCAT_RADIUS_" + strings.ToUpper(strings.ReplaceAll(item.name, "-", "_")), Default: item.def}
+		// A programmatic parent object can carry an explicit nil leaf even
+		// without selected-file metadata. Do not let bound flag defaults hide
+		// it; explicit flag/environment selections still take precedence.
+		if !cmd.Flags().Changed(setting.Flag) {
+			if _, present := os.LookupEnv(setting.Environment); !present {
+				if parent, ok := v.Get("radius").(map[string]any); ok {
+					if raw, present := parent[strings.ReplaceAll(item.name, "-", "_")]; present && raw == nil {
+						return c, fmt.Errorf("%s must not be null", setting.Key)
+					}
+				}
+			}
+		}
+		value, err := setting.Resolve(v, cmd.Flags())
+		if err != nil {
+			return c, err
+		}
+		if value > math.MaxInt64 {
+			return c, fmt.Errorf("%s must be an unsigned decimal integer within int64 range", setting.Key)
+		}
+		*item.dst = int64(value)
 	}
 	for _, name := range []string{"transaction_timeout", "quiet_guard", "cleanup_interval"} {
 		switch value := v.Get("radius." + name).(type) {
@@ -117,15 +166,18 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 	if strings.TrimSpace(c.Scope.OperatorScope) == "" || strings.TrimSpace(c.Scope.ProfileRevision) == "" {
 		return c, fmt.Errorf("RADIUS operator scope and profile revision must be nonempty")
 	}
-	c.Correlation = radius.CorrelatorConfig{Lifetime: v.GetDuration("radius.transaction_timeout"), QuietGuard: v.GetDuration("radius.quiet_guard"), CleanupInterval: v.GetDuration("radius.cleanup_interval"), MaxCandidates: v.GetInt("radius.max_candidates"), MaxPerKey: v.GetInt("radius.max_per_key"), MaxSuppressionKeys: v.GetInt("radius.max_suppression_keys"), CandidateBytes: v.GetInt64("radius.candidate_bytes"), TotalBytes: v.GetInt64("radius.total_bytes")}
+	c.Correlation = counts
+	c.Correlation.Lifetime = v.GetDuration("radius.transaction_timeout")
+	c.Correlation.QuietGuard = v.GetDuration("radius.quiet_guard")
+	c.Correlation.CleanupInterval = v.GetDuration("radius.cleanup_interval")
 	if c.Correlation.Lifetime <= 0 || c.Correlation.QuietGuard <= 0 || c.Correlation.CleanupInterval <= 0 || c.Correlation.MaxCandidates <= 0 || c.Correlation.MaxPerKey <= 0 || c.Correlation.MaxSuppressionKeys <= 0 || c.Correlation.CandidateBytes <= 0 || c.Correlation.TotalBytes <= 0 {
 		return c, fmt.Errorf("RADIUS transaction limits must be positive")
 	}
-	correlator, err := radius.NewCorrelator(c.Correlation)
+	normalized, err := radius.NormalizeCorrelatorConfig(c.Correlation)
 	if err != nil {
 		return c, err
 	}
-	correlator.Close()
+	c.Correlation = normalized
 	var criteria []radius.PredicateSpec
 	if username := v.GetString("radius.username"); username != "" {
 		criteria = append(criteria, radius.PredicateSpec{Kind: radius.PredicateUserName, Value: username})
@@ -254,4 +306,30 @@ func attributeValues(value any) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("radius.attribute requires a hex string or list of hex strings")
 	}
+}
+
+func radiusCountSetting(name string, value int) cmdutil.CountSetting {
+	leaf := strings.ReplaceAll(name, "-", "_")
+	return cmdutil.CountSetting{Key: "radius." + leaf, Flag: "radius-" + name, Environment: "LIPPYCAT_RADIUS_" + strings.ToUpper(leaf), Default: value}
+}
+
+// Preserve the existing pflag int64/GetInt64 surface while parsing the original
+// CLI spelling as decimal before pflag can normalize an octal or signed value.
+type radiusByteCountValue struct {
+	value int64
+	key   string
+}
+
+func (v *radiusByteCountValue) String() string { return strconv.FormatInt(v.value, 10) }
+func (v *radiusByteCountValue) Type() string   { return "int64" }
+func (v *radiusByteCountValue) Set(text string) error {
+	if text == "" || strings.IndexFunc(text, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return fmt.Errorf("%s must be an unsigned decimal integer within int64 range", v.key)
+	}
+	value, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%s must be an unsigned decimal integer within int64 range", v.key)
+	}
+	v.value = value
+	return nil
 }

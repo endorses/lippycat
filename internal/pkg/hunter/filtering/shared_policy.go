@@ -29,18 +29,12 @@ type sharedPolicyConsumer struct {
 }
 
 func (m *Manager) InitializeSharedPolicy(config filterpolicy.Config, supportedTypes []string) error {
-	config, err := filterpolicy.Normalize(config)
+	config, err := filterpolicy.NormalizeHunter(config)
 	if err != nil {
 		return err
 	}
 	if config.Mode != "shared" {
 		return nil
-	}
-	if config.SigningKeyFile != "" || len(config.Replicas) > 0 {
-		return fmt.Errorf("hunters cannot sign or replicate authority policy")
-	}
-	if config.Owner == "li" && config.Startup != "wait" {
-		return fmt.Errorf("LI-owned capture requires startup wait for a fresh signed revision")
 	}
 	state, err := filterpolicy.Open(config)
 	if err != nil {

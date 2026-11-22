@@ -96,11 +96,17 @@ Example:
 		if err := hunter.ValidateMediaRuleConfig(config); err != nil {
 			return err
 		}
+		if cmd == radiusHuntCmd {
+			if err := prepareHunterRADIUSConfig(cmd); err != nil {
+				return err
+			}
+		}
 		booleans, err := resolveHunterBooleans(viper.GetViper(), eventPolicyFlags)
 		if err != nil {
 			return err
 		}
 		if err := debugserver.StartPprofFromConfig(common.DebugListen, booleans.value(debugAccessSetting)); err != nil {
+			clearHunterRADIUSConfig(cmd)
 			return err
 		}
 		if eventPolicyFlags != nil && eventPolicyFlags.Lookup("hunter-id") != nil && eventPolicyFlags.Changed("hunter-id") {

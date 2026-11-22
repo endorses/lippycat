@@ -133,6 +133,13 @@ type selectionRevalidationStats interface {
 	GetSelectionRevalidationRejectedPacketProducts() uint64
 }
 
+// Queued boundary refusals are a separate subset of the legacy drop total.
+// Older collectors cannot qualify this measurement, including a measured zero.
+type queuedBoundaryRefusalStats interface {
+	RecordQueuedBoundaryRefusedPacketProducts(uint64)
+	GetQueuedBoundaryRefusedPacketProducts() uint64
+}
+
 // Send errors describe uncertain attempted products, not unique packet loss.
 // Legacy collectors without this optional stage retain unknown availability.
 type sendErrorStats interface {
@@ -648,6 +655,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					return
 				}
 				if m.config.ProductionAllowed != nil && !m.config.ProductionAllowed() {
+					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
+						measured.IncrementCaptureQueueRetiredPacketProducts(1)
+					}
 					return
 				}
 				// Replay admission time is stamped per accepted record; live clocks
@@ -657,6 +667,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					m.radiusProcessor.AdvanceDomain(capture.ExpiryClockDomain(pktInfo), pktInfo.ObservationTime)
 				}
 				if m.config.CaptureAllowed != nil && !m.config.CaptureAllowed(time.Now()) {
+					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
+						measured.IncrementCaptureQueueRetiredPacketProducts(1)
+					}
 					return
 				}
 				m.batchMu.Lock()
@@ -833,7 +846,7 @@ func (m *Manager) SendBatch() {
 			continue
 		}
 		if m.config.RequireCaptureProvenance && (envelope.Source.CapturePolicyGeneration != m.captureGeneration || m.config.CaptureAllowed == nil || !m.config.CaptureAllowed(time.Now())) {
-			m.statsCollector.IncrementDropped(1)
+			m.recordQueuedRevalidationRefusal(false)
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -875,6 +888,11 @@ func (m *Manager) SendBatch() {
 	selectionStats, selectionRejectedKnown := m.statsCollector.(selectionRevalidationStats)
 	if selectionRejectedKnown {
 		selectionRejected = selectionStats.GetSelectionRevalidationRejectedPacketProducts()
+	}
+	var queuedBoundaryRefused uint64
+	boundaryStats, queuedBoundaryRefusedKnown := m.statsCollector.(queuedBoundaryRefusalStats)
+	if queuedBoundaryRefusedKnown {
+		queuedBoundaryRefused = boundaryStats.GetQueuedBoundaryRefusedPacketProducts()
 	}
 	retirementStats, captureRetiredKnown := m.statsCollector.(interface{ GetCaptureQueueRetiredPacketProducts() uint64 })
 	if captureRetiredKnown {
@@ -919,6 +937,7 @@ func (m *Manager) SendBatch() {
 		captureRetired = snapshot.CaptureQueueRetired
 		captureRetiredKnown = true
 		selectionRejected = snapshot.SelectionRevalidationRejected
+		queuedBoundaryRefused = snapshot.QueuedBoundaryRefusedPacketProducts
 		sendErrors = snapshot.SendErrorPacketProducts
 		observedRefusals = snapshot.ObservedCaptureBoundaryRefusedAttempts
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
@@ -953,6 +972,8 @@ func (m *Manager) SendBatch() {
 			RetirementDiscardsKnown:                          true,
 			SelectionRevalidationRejectedPacketProducts:      selectionRejected,
 			SelectionRevalidationRejectedPacketProductsKnown: selectionRejectedKnown,
+			QueuedBoundaryRefusedPacketProducts:              queuedBoundaryRefused,
+			QueuedBoundaryRefusedPacketProductsKnown:         queuedBoundaryRefusedKnown,
 			SendErrorPacketProducts:                          sendErrors,
 			SendErrorPacketProductsKnown:                     sendErrorsKnown,
 			ObservedCaptureBoundaryRefusedAttempts:           observedRefusals,
@@ -1471,6 +1492,14 @@ func (m *Manager) recordQueuedRevalidationRefusal(selectionRejected bool) {
 			collector.RecordSelectionRevalidationRejectedPacketProducts(1)
 			return
 		}
+		// An older collector missing the ordinary recorder must not turn that
+		// known ordinary refusal into a different diagnostic population.
+		m.statsCollector.IncrementDropped(1)
+		return
+	}
+	if collector, ok := m.statsCollector.(queuedBoundaryRefusalStats); ok {
+		collector.RecordQueuedBoundaryRefusedPacketProducts(1)
+		return
 	}
 	m.statsCollector.IncrementDropped(1)
 }

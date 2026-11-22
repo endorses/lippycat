@@ -210,6 +210,10 @@ type Stats struct {
 	// subset of BatchChannelDrops, not an additional loss stage to sum.
 	SelectionRevalidationRejectedPacketProducts      uint64
 	SelectionRevalidationRejectedPacketProductsKnown bool
+	// QueuedBoundaryRefusedPacketProducts counts queued products terminally
+	// refused by other boundary checks. It is a nonadditive legacy-drop subset.
+	QueuedBoundaryRefusedPacketProducts      uint64
+	QueuedBoundaryRefusedPacketProductsKnown bool
 	// CaptureQueueRetiredPacketProducts counts abandoned queue-owned PacketInfo
 	// products before selection. It is independent of legacy drop aggregates.
 	CaptureQueueRetiredPacketProducts      uint64
@@ -305,6 +309,7 @@ type AtomicStats struct {
 	packetsForwarded                            atomic.Uint64
 	packetsDropped                              atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
+	queuedBoundaryRefusedPacketProducts         atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
 	retirementDiscards                          atomic.Uint64
 	bytesReceived                               atomic.Uint64
@@ -388,6 +393,15 @@ func (s *AtomicStats) AddSelectionRevalidationRejectedPacketProducts(count uint6
 	counterutil.Add(&s.selectionRevalidationRejectedPacketProducts, count, &s.countersSaturated)
 }
 
+// AddQueuedBoundaryRefusedPacketProducts records a terminal queued-boundary
+// refusal and its legacy aggregate within the same source snapshot barrier.
+func (s *AtomicStats) AddQueuedBoundaryRefusedPacketProducts(count uint64) {
+	s.counterMu.RLock()
+	defer s.counterMu.RUnlock()
+	counterutil.Add(&s.packetsDropped, count, &s.countersSaturated)
+	counterutil.Add(&s.queuedBoundaryRefusedPacketProducts, count, &s.countersSaturated)
+}
+
 // AddRetirementDiscards records packets abandoned by a canceled finite owner,
 // separately from the legacy batch-channel/local-rejection counter.
 func (s *AtomicStats) AddRetirementDiscards(count uint64) { s.add(&s.retirementDiscards, count) }
@@ -448,6 +462,8 @@ func (s *AtomicStats) snapshotLocked() Stats {
 		BatchQueueRefusedPacketProductsKnown:             true,
 		SelectionRevalidationRejectedPacketProducts:      s.selectionRevalidationRejectedPacketProducts.Load(),
 		SelectionRevalidationRejectedPacketProductsKnown: s.counterEpoch != "",
+		QueuedBoundaryRefusedPacketProducts:              s.queuedBoundaryRefusedPacketProducts.Load(),
+		QueuedBoundaryRefusedPacketProductsKnown:         s.counterEpoch != "",
 		CaptureQueueRetiredPacketProductsKnown:           s.counterEpoch != "",
 		BytesReceived:                                    s.bytesReceived.Load(),
 		BatchesReceived:                                  s.batchesReceived.Load(),
@@ -568,7 +584,7 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 	}
 	if b.Stats != nil {
 		normalized.HasStats = true
-		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
+		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, QueuedBoundaryRefusedPacketProducts: b.Stats.GetQueuedBoundaryRefusedPacketProducts(), QueuedBoundaryRefusedPacketProductsKnown: b.Stats.QueuedBoundaryRefusedPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 		normalized.Stats.PacketQueues = packetqueuetelemetry.FromProto(b.Stats.PacketQueues)
 	}
 	pb, err := encode(normalized)

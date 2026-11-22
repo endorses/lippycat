@@ -87,6 +87,7 @@ type ConnectedHunter struct {
 	CaptureBufferSIPDemotions                   uint64
 	SelectionRevalidationRejectedPacketProducts *uint64 // nil: peer did not report local selection diagnostics
 	ObservedCaptureBoundaryRefusedAttempts      *uint64 // nil: peer did not report observed-boundary attempts
+	QueuedBoundaryRefusedPacketProducts         *uint64 // nil: peer did not report queued-boundary refused products
 	SendErrorPacketProducts                     *uint64 // nil: peer did not report RPC send diagnostics
 	BatchQueueRefusedPacketProducts             *uint64 // nil: legacy peer did not report this measurement
 	CaptureQueueRetiredPacketProducts           *uint64 // nil: legacy peer did not report this measurement
@@ -460,8 +461,12 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 				hunter.SelectionRevalidationRejectedPacketProducts = proto.Uint64(*stats.SelectionRevalidationRejectedPacketProducts)
 			}
 			hunter.ObservedCaptureBoundaryRefusedAttempts = nil
+			hunter.QueuedBoundaryRefusedPacketProducts = nil
 			if stats.ObservedCaptureBoundaryRefusedAttempts != nil {
 				hunter.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*stats.ObservedCaptureBoundaryRefusedAttempts)
+			}
+			if stats.QueuedBoundaryRefusedPacketProducts != nil {
+				hunter.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*stats.QueuedBoundaryRefusedPacketProducts)
 			}
 			hunter.SendErrorPacketProducts = nil
 			if stats.SendErrorPacketProducts != nil {
@@ -680,6 +685,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.ObservedCaptureBoundaryRefusedAttempts != nil {
 			snapshot.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*hunter.ObservedCaptureBoundaryRefusedAttempts)
+		}
+		if hunter.QueuedBoundaryRefusedPacketProducts != nil {
+			snapshot.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*hunter.QueuedBoundaryRefusedPacketProducts)
 		}
 		if hunter.SendErrorPacketProducts != nil {
 			snapshot.SendErrorPacketProducts = proto.Uint64(*hunter.SendErrorPacketProducts)

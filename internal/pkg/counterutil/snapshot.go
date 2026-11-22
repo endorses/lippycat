@@ -13,6 +13,7 @@ type Snapshot struct {
 	SelectionRevalidationRejected                                            uint64
 	SendErrorPacketProducts                                                  uint64
 	ObservedCaptureBoundaryRefusedAttempts                                   uint64
+	QueuedBoundaryRefusedPacketProducts                                      uint64
 	Epoch                                                                    string
 	Saturated                                                                bool
 	Captured, Matched, Forwarded                                             uint64

@@ -740,6 +740,12 @@ message BatchStats {
     // Source observation at sealing, independent of receiver/heartbeat timing.
     // Absent means this sender does not provide this diagnostic.
     PacketQueueTelemetry packet_queues = 25;
+    // Known packet-envelope products terminally refused at queued validation,
+    // excluding products classified as selection revalidation. Nonadditive
+    // subset of legacy dropped totals; source epoch and sticky saturation apply.
+    // Not unique loss, custody or receiver acceptance. Absent is unavailable;
+    // present zero is measured, including native sources with this capability.
+    optional uint64 queued_boundary_refused_packet_products = 26;
 }
 
 // StreamControl messages from processor to hunter

@@ -136,7 +136,9 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.SendErrorPacketProducts = b.Stats.GetSendErrorPacketProducts()
 		out.Stats.SendErrorPacketProductsKnown = b.Stats.SendErrorPacketProducts != nil
 		out.Stats.ObservedCaptureBoundaryRefusedAttempts = b.Stats.GetObservedCaptureBoundaryRefusedAttempts()
+		out.Stats.QueuedBoundaryRefusedPacketProducts = b.Stats.GetQueuedBoundaryRefusedPacketProducts()
 		out.Stats.ObservedCaptureBoundaryRefusedAttemptsKnown = b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
+		out.Stats.QueuedBoundaryRefusedPacketProductsKnown = b.Stats.QueuedBoundaryRefusedPacketProducts != nil
 		out.Stats.PacketQueues = packetqueuetelemetry.FromProto(b.Stats.PacketQueues)
 	}
 	for i, p := range b.Packets {
@@ -186,6 +188,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.ObservedCaptureBoundaryRefusedAttemptsKnown {
 			out.Stats.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(b.Stats.ObservedCaptureBoundaryRefusedAttempts)
+		}
+		if b.Stats.QueuedBoundaryRefusedPacketProductsKnown {
+			out.Stats.QueuedBoundaryRefusedPacketProducts = proto.Uint64(b.Stats.QueuedBoundaryRefusedPacketProducts)
 		}
 		if b.Stats.SendErrorPacketProductsKnown {
 			out.Stats.SendErrorPacketProducts = proto.Uint64(b.Stats.SendErrorPacketProducts)

@@ -39,6 +39,7 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 		SelectionRevalidationRejected:          c.selectionRevalidationRejectedPacketProducts.Load(),
 		SendErrorPacketProducts:                c.sendErrorPacketProducts.Load(),
 		ObservedCaptureBoundaryRefusedAttempts: c.observedCaptureBoundaryRefusedAttempts.Load(),
+		QueuedBoundaryRefusedPacketProducts:    c.queuedBoundaryRefusedPacketProducts.Load(),
 		Captured:                               c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
 		PostCaptureDropped: c.packetsDropped.Load(), Retirement: c.retirementDiscards.Load(), QueueRefusals: c.batchQueueRefusedPacketProducts.Load(),
 		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),

@@ -87,6 +87,7 @@ type HunterStatsJSON struct {
 	SelectionRevalidationRejectedPacketProducts *uint64                               `json:"selection_revalidation_rejected_packet_products,omitempty"`
 	SendErrorPacketProducts                     *uint64                               `json:"send_error_packet_products,omitempty"`
 	ObservedCaptureBoundaryRefusedAttempts      *uint64                               `json:"observed_capture_boundary_refused_attempts,omitempty"`
+	QueuedBoundaryRefusedPacketProducts         *uint64                               `json:"queued_boundary_refused_packet_products,omitempty"`
 	BatchQueueRefusedPacketProducts             *uint64                               `json:"batch_queue_refused_packet_products,omitempty"`
 	CaptureQueueRetiredPacketProducts           *uint64                               `json:"capture_queue_retired_packet_products,omitempty"`
 	RetirementDiscards                          *uint64                               `json:"retirement_discards,omitempty"`
@@ -309,6 +310,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			SelectionRevalidationRejectedPacketProducts: types.CloneOptionalUint64(h.Stats.SelectionRevalidationRejectedPacketProducts),
 			SendErrorPacketProducts:                     types.CloneOptionalUint64(h.Stats.SendErrorPacketProducts),
 			ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.Stats.ObservedCaptureBoundaryRefusedAttempts),
+			QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.QueuedBoundaryRefusedPacketProducts),
 			BatchQueueRefusedPacketProducts:             h.Stats.BatchQueueRefusedPacketProducts,
 			CaptureQueueRetiredPacketProducts:           h.Stats.CaptureQueueRetiredPacketProducts,
 			RetirementDiscards:                          h.Stats.RetirementDiscards,

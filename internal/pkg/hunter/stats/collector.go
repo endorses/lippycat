@@ -47,6 +47,7 @@ type Collector struct {
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
 	sendErrorPacketProducts                     atomic.Uint64
 	observedCaptureBoundaryRefusedAttempts      atomic.Uint64
+	queuedBoundaryRefusedPacketProducts         atomic.Uint64
 	bufferBytes                                 atomic.Uint64
 	captureLosses, analysisLosses, queueLosses  atomic.Uint64
 	unsupportedKindLosses, transportLosses      atomic.Uint64
@@ -141,6 +142,23 @@ func (c *Collector) RecordObservedCaptureBoundaryRefusedAttempts(count uint64) {
 
 func (c *Collector) GetObservedCaptureBoundaryRefusedAttempts() uint64 {
 	return c.observedCaptureBoundaryRefusedAttempts.Load()
+}
+
+// RecordQueuedBoundaryRefusedPacketProducts records queued envelopes terminally
+// refused by captured authority/evidence checks, excluding ordinary selection
+// revalidation. A boolean refusal does not identify revocation, expiry or another
+// authority cause. This nonadditive subset and the legacy dropped aggregate are
+// updated within one source snapshot barrier; original capture-queue products
+// retired before protocol processing and refused callback attempts are separate.
+func (c *Collector) RecordQueuedBoundaryRefusedPacketProducts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.queuedBoundaryRefusedPacketProducts, count, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
+}
+
+func (c *Collector) GetQueuedBoundaryRefusedPacketProducts() uint64 {
+	return c.queuedBoundaryRefusedPacketProducts.Load()
 }
 
 func (c *Collector) IncrementCaptureLoss(count uint64)  { c.add(&c.captureLosses, count) }
@@ -296,6 +314,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	selectionRejected := counts.SelectionRevalidationRejected
 	sendErrors := counts.SendErrorPacketProducts
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
+	queuedRefusals := counts.QueuedBoundaryRefusedPacketProducts
 	return &management.HunterStats{
 		PacketQueues:                                packetqueuetelemetry.ToProto(c.PacketQueueSnapshot(snapshot)),
 		TcpCounters:                                 tcpMetadata,
@@ -325,6 +344,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		SelectionRevalidationRejectedPacketProducts: &selectionRejected,
 		SendErrorPacketProducts:                     &sendErrors,
 		ObservedCaptureBoundaryRefusedAttempts:      &observedRefusals,
+		QueuedBoundaryRefusedPacketProducts:         &queuedRefusals,
 		BufferBytes:                                 c.bufferBytes.Load(),
 		ActiveFilters:                               activeFilters,
 		CpuPercent:                                  float32(metrics.CPUPercent),

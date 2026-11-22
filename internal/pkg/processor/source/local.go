@@ -1689,6 +1689,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 	captureQueueRetired := counts.CaptureQueueRetiredPacketProducts
 	batchQueueRefusedPacketProducts := counts.BatchQueueRefusedPacketProducts
 	selectionRevalidationRejected := counts.SelectionRevalidationRejectedPacketProducts
+	queuedBoundaryRefused := counts.QueuedBoundaryRefusedPacketProducts
 	saturated := counts.CountersSaturated
 	batch := &PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), s.currentBatchSignedCapturePolicy...),
@@ -1715,6 +1716,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 			BatchChannelDrops:                           counts.BatchChannelDrops,
 			BatchQueueRefusedPacketProducts:             &batchQueueRefusedPacketProducts,
 			SelectionRevalidationRejectedPacketProducts: &selectionRevalidationRejected,
+			QueuedBoundaryRefusedPacketProducts:         &queuedBoundaryRefused,
 			CaptureQueueRetiredPacketProducts:           &captureQueueRetired,
 			RetirementDiscards:                          &retirementDiscards,
 			CaptureBufferRegularLen:                     counts.CaptureBufferRegularLen,
@@ -1749,7 +1751,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 					if selectionRefusal {
 						s.stats.AddSelectionRevalidationRejectedPacketProducts(1)
 					} else {
-						s.stats.AddDropped(1)
+						s.stats.AddQueuedBoundaryRefusedPacketProducts(1)
 					}
 					rejected = append(rejected, envelope)
 					continue

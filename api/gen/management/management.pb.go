@@ -2088,9 +2088,15 @@ type HunterStats struct {
 	// Source-owned queue/reservation gauges at heartbeat sampling. Independent
 	// of receiver-owned carried BatchStats reports and cumulative counter_epoch.
 	// Absent means unavailable; no queue/pool may be inferred from legacy zeros.
-	PacketQueues  *data.PacketQueueTelemetry `protobuf:"bytes,57,opt,name=packet_queues,json=packetQueues,proto3" json:"packet_queues,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PacketQueues *data.PacketQueueTelemetry `protobuf:"bytes,57,opt,name=packet_queues,json=packetQueues,proto3" json:"packet_queues,omitempty"`
+	// Known packet-envelope products terminally refused at queued validation,
+	// excluding products classified as selection revalidation. Nonadditive
+	// subset of legacy dropped totals; source epoch and sticky saturation apply.
+	// Not unique loss, custody or receiver acceptance. Absent is unavailable;
+	// present zero is measured, including native sources with this capability.
+	QueuedBoundaryRefusedPacketProducts *uint64 `protobuf:"varint,58,opt,name=queued_boundary_refused_packet_products,json=queuedBoundaryRefusedPacketProducts,proto3,oneof" json:"queued_boundary_refused_packet_products,omitempty"`
+	unknownFields                       protoimpl.UnknownFields
+	sizeCache                           protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2520,6 +2526,13 @@ func (x *HunterStats) GetPacketQueues() *data.PacketQueueTelemetry {
 		return x.PacketQueues
 	}
 	return nil
+}
+
+func (x *HunterStats) GetQueuedBoundaryRefusedPacketProducts() uint64 {
+	if x != nil && x.QueuedBoundaryRefusedPacketProducts != nil {
+		return *x.QueuedBoundaryRefusedPacketProducts
+	}
+	return 0
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.
@@ -12512,7 +12525,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x9d\x1d\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xa4\x1e\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -12575,14 +12588,16 @@ const file_management_proto_rawDesc = "" +
 	"\ftcp_counters\x186 \x01(\v2..lippycat.management.DiagnosticCounterMetadataR\vtcpCounters\x12@\n" +
 	"\x1asend_error_packet_products\x187 \x01(\x04H\x05R\x17sendErrorPacketProducts\x88\x01\x01\x12_\n" +
 	"*observed_capture_boundary_refused_attempts\x188 \x01(\x04H\x06R&observedCaptureBoundaryRefusedAttempts\x88\x01\x01\x12H\n" +
-	"\rpacket_queues\x189 \x01(\v2#.lippycat.data.PacketQueueTelemetryR\fpacketQueuesB\x16\n" +
+	"\rpacket_queues\x189 \x01(\v2#.lippycat.data.PacketQueueTelemetryR\fpacketQueues\x12Y\n" +
+	"'queued_boundary_refused_packet_products\x18: \x01(\x04H\aR#queuedBoundaryRefusedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
 	"&_capture_queue_retired_packet_productsB2\n" +
 	"0_selection_revalidation_rejected_packet_productsB\x1d\n" +
 	"\x1b_send_error_packet_productsB-\n" +
-	"+_observed_capture_boundary_refused_attempts\"\x95\x02\n" +
+	"+_observed_capture_boundary_refused_attemptsB*\n" +
+	"(_queued_boundary_refused_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

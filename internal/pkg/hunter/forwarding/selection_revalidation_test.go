@@ -156,6 +156,12 @@ func TestQueuedSealRevalidationCountsOnlyClassifiedRefusalOnce(t *testing.T) {
 			heartbeat := collector.ToProto(0)
 			require.NotNil(t, heartbeat.SelectionRevalidationRejectedPacketProducts)
 			require.Equal(t, want, heartbeat.GetSelectionRevalidationRejectedPacketProducts())
+			wantBoundary := uint64(1)
+			if want != 0 || outcome == "partial survives" || outcome == "sink failure" || outcome == "initial refusal" || outcome == "close" {
+				wantBoundary = 0
+			}
+			require.NotNil(t, heartbeat.QueuedBoundaryRefusedPacketProducts)
+			require.Equal(t, wantBoundary, heartbeat.GetQueuedBoundaryRefusedPacketProducts())
 			if outcome == "partial survives" || outcome == "sink failure" {
 				require.EqualValues(t, 1, handoffs.Load())
 				require.True(t, sealed.Stats.SelectionRevalidationRejectedPacketProductsKnown)

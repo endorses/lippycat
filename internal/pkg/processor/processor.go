@@ -1364,6 +1364,10 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 	if stats.SelectionRevalidationRejectedPacketProductsKnown {
 		selectionRevalidationRejected = proto.Uint64(stats.SelectionRevalidationRejectedPacketProducts)
 	}
+	var queuedBoundaryRefused *uint64
+	if stats.QueuedBoundaryRefusedPacketProductsKnown {
+		queuedBoundaryRefused = proto.Uint64(stats.QueuedBoundaryRefusedPacketProducts)
+	}
 	var countersSaturated *bool
 	if stats.CountersSaturatedKnown {
 		countersSaturated = proto.Bool(stats.CountersSaturated)
@@ -1427,6 +1431,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			BatchQueueRefusedPacketProducts:             proto.Uint64(stats.BatchQueueRefusedPacketProducts),
 			CaptureQueueRetiredPacketProducts:           proto.Uint64(stats.CaptureQueueRetiredPacketProducts),
 			SelectionRevalidationRejectedPacketProducts: selectionRevalidationRejected,
+			QueuedBoundaryRefusedPacketProducts:         queuedBoundaryRefused,
 			RetirementDiscards:                          proto.Uint64(stats.RetirementDiscards),
 			CaptureBufferRegularLen:                     stats.CaptureBufferRegularLen,
 			CaptureBufferRegularCapacity:                stats.CaptureBufferRegularCapacity,

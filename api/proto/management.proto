@@ -479,6 +479,12 @@ message HunterStats {
     // of receiver-owned carried BatchStats reports and cumulative counter_epoch.
     // Absent means unavailable; no queue/pool may be inferred from legacy zeros.
     lippycat.data.PacketQueueTelemetry packet_queues = 57;
+    // Known packet-envelope products terminally refused at queued validation,
+    // excluding products classified as selection revalidation. Nonadditive
+    // subset of legacy dropped totals; source epoch and sticky saturation apply.
+    // Not unique loss, custody or receiver acceptance. Absent is unavailable;
+    // present zero is measured, including native sources with this capability.
+    optional uint64 queued_boundary_refused_packet_products = 58;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

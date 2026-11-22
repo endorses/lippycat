@@ -1,0 +1,38 @@
+//go:build tui || all
+
+package components
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/endorses/lippycat/internal/pkg/tui/components/nodesview"
+)
+
+func (n *NodesView) renderQueuedBoundaryRefusals() string {
+	if n.selectedProcessorAddr != "" {
+		return ""
+	}
+	h := n.GetSelectedHunter()
+	if h == nil {
+		return ""
+	}
+	count := "unavailable"
+	if !h.StatsUnavailable && (h.SourceStatsReported == nil || *h.SourceStatsReported) && h.QueuedBoundaryRefusedPacketProductsKnown {
+		count = fmt.Sprint(h.QueuedBoundaryRefusedPacketProducts)
+	}
+	lines := []string{
+		"Queued-boundary refused packet products: " + count,
+		"Queued validation refusals outside ordinary selection revalidation.",
+		"Nonadditive legacy dropped subset; not unique packet loss or custody.",
+		"Source counter epoch: " + batchReportText(h.CounterEpoch),
+		"Cumulative counts saturated (lower bounds): " + batchReportBool(h.CountersSaturated),
+	}
+	var result strings.Builder
+	result.WriteByte('\n')
+	for _, line := range lines {
+		result.WriteString(nodesview.TruncateString(line, n.width))
+		result.WriteByte('\n')
+	}
+	return result.String()
+}

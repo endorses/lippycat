@@ -3579,9 +3579,15 @@ type BatchStats struct {
 	ObservedCaptureBoundaryRefusedAttempts *uint64 `protobuf:"varint,24,opt,name=observed_capture_boundary_refused_attempts,json=observedCaptureBoundaryRefusedAttempts,proto3,oneof" json:"observed_capture_boundary_refused_attempts,omitempty"`
 	// Source observation at sealing, independent of receiver/heartbeat timing.
 	// Absent means this sender does not provide this diagnostic.
-	PacketQueues  *PacketQueueTelemetry `protobuf:"bytes,25,opt,name=packet_queues,json=packetQueues,proto3" json:"packet_queues,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PacketQueues *PacketQueueTelemetry `protobuf:"bytes,25,opt,name=packet_queues,json=packetQueues,proto3" json:"packet_queues,omitempty"`
+	// Known packet-envelope products terminally refused at queued validation,
+	// excluding products classified as selection revalidation. Nonadditive
+	// subset of legacy dropped totals; source epoch and sticky saturation apply.
+	// Not unique loss, custody or receiver acceptance. Absent is unavailable;
+	// present zero is measured, including native sources with this capability.
+	QueuedBoundaryRefusedPacketProducts *uint64 `protobuf:"varint,26,opt,name=queued_boundary_refused_packet_products,json=queuedBoundaryRefusedPacketProducts,proto3,oneof" json:"queued_boundary_refused_packet_products,omitempty"`
+	unknownFields                       protoimpl.UnknownFields
+	sizeCache                           protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -3787,6 +3793,13 @@ func (x *BatchStats) GetPacketQueues() *PacketQueueTelemetry {
 		return x.PacketQueues
 	}
 	return nil
+}
+
+func (x *BatchStats) GetQueuedBoundaryRefusedPacketProducts() uint64 {
+	if x != nil && x.QueuedBoundaryRefusedPacketProducts != nil {
+		return *x.QueuedBoundaryRefusedPacketProducts
+	}
+	return 0
 }
 
 // StreamControl messages from processor to hunter
@@ -5820,7 +5833,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xbe\x0e\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xc5\x0f\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -5848,7 +5861,8 @@ const file_data_proto_rawDesc = "" +
 	"/selection_revalidation_rejected_packet_products\x18\x16 \x01(\x04H\x06R+selectionRevalidationRejectedPacketProducts\x88\x01\x01\x12@\n" +
 	"\x1asend_error_packet_products\x18\x17 \x01(\x04H\aR\x17sendErrorPacketProducts\x88\x01\x01\x12_\n" +
 	"*observed_capture_boundary_refused_attempts\x18\x18 \x01(\x04H\bR&observedCaptureBoundaryRefusedAttempts\x88\x01\x01\x12H\n" +
-	"\rpacket_queues\x18\x19 \x01(\v2#.lippycat.data.PacketQueueTelemetryR\fpacketQueuesB\x16\n" +
+	"\rpacket_queues\x18\x19 \x01(\v2#.lippycat.data.PacketQueueTelemetryR\fpacketQueues\x12Y\n" +
+	"'queued_boundary_refused_packet_products\x18\x1a \x01(\x04H\tR#queuedBoundaryRefusedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -5857,7 +5871,8 @@ const file_data_proto_rawDesc = "" +
 	"\x17_buffer_usage_availableB2\n" +
 	"0_selection_revalidation_rejected_packet_productsB\x1d\n" +
 	"\x1b_send_error_packet_productsB-\n" +
-	"+_observed_capture_boundary_refused_attempts\"\xa0\x02\n" +
+	"+_observed_capture_boundary_refused_attemptsB*\n" +
+	"(_queued_boundary_refused_packet_products\"\xa0\x02\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

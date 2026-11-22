@@ -1251,6 +1251,7 @@ func (n *NodesView) renderContent() string {
 	}
 	content += n.renderSendErrorPacketProducts()
 	content += n.renderObservedCaptureRefusals()
+	content += n.renderQueuedBoundaryRefusals()
 
 	// In graph mode, center the content vertically if it's shorter than viewport
 	if n.viewMode == "graph" && n.ready {

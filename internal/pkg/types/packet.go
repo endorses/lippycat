@@ -543,6 +543,8 @@ type HunterInfo struct {
 	SendErrorPacketProductsKnown                     bool
 	ObservedCaptureBoundaryRefusedAttempts           uint64
 	ObservedCaptureBoundaryRefusedAttemptsKnown      bool
+	QueuedBoundaryRefusedPacketProducts              uint64
+	QueuedBoundaryRefusedPacketProductsKnown         bool
 	BatchQueueRefusedPacketProducts                  uint64
 	CaptureQueueRetiredPacketProducts                uint64
 	BatchQueueRefusedPacketProductsKnown             bool

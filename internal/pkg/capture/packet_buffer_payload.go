@@ -126,6 +126,7 @@ func (pb *PacketBuffer) applyInputPayloadSnapshot(s *PacketBufferSnapshot) {
 	s.ForwardingPayloadOwnerEpoch = forwarding.OwnerEpoch
 	s.ForwardingPayloadBytes, s.ForwardingPayloadByteLimit = forwarding.ReservedBytes, forwarding.Limit
 	s.ForwardingPayloadBackingBytes, s.ForwardingPayloadDiskCreditBytes = forwarding.BackingBytes, forwarding.DiskCreditBytes
+	s.ForwardingPayloadMetadataBytes = forwarding.MetadataBytes
 	s.ForwardingPayloadAllocationGroups = forwarding.AllocationGroups
 	p := pb.inputPayload
 	if p == nil {

@@ -147,6 +147,14 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 			after()
 		}
 	}
+	// Pending keyword/multipart decisions need later input. Move the complete
+	// already-normalized metadata claim to the shared SIP owner before the
+	// controller can retain it, so it cannot pin the forwarding input allowance.
+	if err := transferLocalSMSMetadata(envelope); err != nil {
+		s.ReportSIPRetentionError(err)
+		discardEnvelope()
+		return
+	}
 	controller, err := s.smsController()
 	if err != nil {
 		logger.Error("Initialize local SMS", "error", err)
@@ -171,7 +179,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 			discardEnvelope()
 			return
 		}
-		if err := writeLocalSMSMetadata(envelope, metadata, result); err != nil {
+		if err := s.writeLocalSMSMetadata(envelope, metadata, result); err != nil {
 			logger.Error("Preserve retired local SMS metadata", "error", err)
 			s.ReportSIPRetentionError(err)
 			discardEnvelope()
@@ -214,7 +222,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 		size += len(envelope.Metadata.Payload)
 	}
 	_, err = controller.Process(smsflow.Entry{Result: result, Size: size, RetentionTime: s.smsRetentionTime(envelope), RetentionTimeKnown: true, Current: releaseCheck, Discard: func() { envelope.ReleaseForwardingPayload(); completed() }, Deliver: func(updated pipeline.SIPResult) error {
-		if err := writeLocalSMSMetadata(envelope, metadata, updated); err != nil {
+		if err := s.writeLocalSMSMetadata(envelope, metadata, updated); err != nil {
 			s.ReportSIPRetentionError(err)
 			envelope.ReleaseForwardingPayload()
 			completed()
@@ -232,7 +240,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	}
 }
 
-func writeLocalSMSMetadata(envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata, result pipeline.SIPResult) error {
+func (s *LocalSource) writeLocalSMSMetadata(envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata, result pipeline.SIPResult) error {
 	if metadata.Sip == nil {
 		metadata.Sip = &data.SIPMetadata{CallId: result.CallID, Method: result.Method, CseqMethod: result.CSeqMethod, CseqNumber: result.CSeqNumber, ViaBranch: result.ViaBranch, FromUri: result.FromURI, ToUri: result.ToURI, FromUser: result.FromUser, ToUser: result.ToUser, FromTag: result.FromTag, ToTag: result.ToTag, PAssertedIdentity: result.PAssertedIdentity, ResponseCode: uint32(result.ResponseCode)}
 	}
@@ -248,14 +256,38 @@ func writeLocalSMSMetadata(envelope *pipeline.PacketEnvelope, metadata *data.Pac
 		return reserveErr
 	}
 
-	normalized, err := grpcadapter.MetadataFromProto(metadata)
+	// SMS output is prepaid by its shared SIP owner. This legacy projection
+	// borrows summary strings from the retained SIP result; it must not wait on
+	// the generic forwarding pool while the controller owns its decision lock.
+	projected, err := grpcadapter.MetadataFromProto(metadata)
 	if err != nil {
 		encoded.Release()
 		return err
 	}
+	envelope.Metadata = projected
 	retainLocalSMSLease(envelope, encoded)
-	envelope.Metadata = normalized
 	return nil
+}
+
+func transferLocalSMSMetadata(envelope *pipeline.PacketEnvelope) error {
+	return envelope.TransferPreparedMetadata(func(metadata *pipeline.Metadata, reservedBytes uint64) error {
+		owner := envelope.SIPRetention.Owner()
+		if owner == nil {
+			return errors.New("normalized SMS metadata requires a shared SIP retention owner")
+		}
+		if metadata == nil || uint64(len(metadata.Payload)) > reservedBytes {
+			return sipretention.ErrTooLarge
+		}
+		// The preparation cost includes detached summary strings/Details as well
+		// as encoded bytes. Admit the new owner before releasing the old claim;
+		// failure leaves the forwarding claim and immutable metadata unchanged.
+		lease, err := owner.TryReserve(uint64(len(metadata.Payload)), reservedBytes-uint64(len(metadata.Payload)))
+		if err != nil {
+			return err
+		}
+		retainLocalSMSLease(envelope, lease)
+		return nil
+	})
 }
 
 func localSMSResult(envelope *pipeline.PacketEnvelope) (pipeline.SIPResult, *data.PacketMetadata, bool, error) {

@@ -4907,3 +4907,87 @@ current messages, all three editions build, and every new message is verified
 in rendered HTML. The existing gettext/mdBook version notice remains nonfatal.
 All 35 final Go source hashes remain unchanged through qualification; unrelated
 API drafts are isolated with committed-schema overlays.
+
+
+<a id="hc-normalized-metadata-ownership"></a>
+
+## Metadata normalization and retained parser ownership
+
+Generic hunter and native tap normalization now reserves the existing forwarding
+allowance before encoding or cloning. The cost includes the encoded span,
+detached summary/Details string backing and logical descriptors. Encoded bytes
+transfer atomically to the array union; the residual metadata allowance stays
+charged through the final consumer. A replacement prepays both representations
+before releasing the old one. Normalization does not claim queue admission or
+skip original, analysis or RADIUS byte ownership. Constructor failures and
+terminal pre-queue refusals refund preparation without releasing independent
+original contributors; terminal envelopes cannot be reused.
+
+The implementation is in [metadata credit](../../internal/pkg/payloadbudget/metadata.go),
+[envelope preparation and transfer](../../internal/pkg/pipeline/prepared_metadata.go)
+and the [budgeted adapter](../../internal/pkg/pipeline/grpcadapter/metadata_budget.go).
+[Credit tests](../../internal/pkg/payloadbudget/metadata_credit_test.go) cover
+separate reservation populations, existing-array deduplication and exact refunds.
+[Envelope tests](../../internal/pkg/pipeline/prepared_metadata_test.go) cover
+raw/RADIUS admission, new-before-old replacement, failure rollback, independent
+owner transfer and concurrent final release. [Adapter tests](../../internal/pkg/pipeline/grpcadapter/metadata_budget_test.go)
+prove refusal before invalid UTF-8 encoding, detached referents, nil compatibility
+and constructor cleanup after a composed setter installs metadata then fails.
+
+[Actual immediate hunter consumption and blocked send](../../internal/pkg/hunter/forwarding/metadata_preparation_test.go)
+and [retained/observed callbacks](../../internal/pkg/hunter/metadata_forwarding_test.go)
+exercise the real preparation-to-queue boundary and setup, policy, association and
+payload refusals. [Native source admission](../../internal/pkg/processor/source/metadata_budget.go)
+checks raw backing plus old/new metadata coexistence before each finite wait,
+flushes partial predecessors outside producer locks and returns an explicit
+resource error for impossible coexistence. [Native regressions](../../internal/pkg/processor/source/metadata_budget_test.go)
+cover rejection refunds, replacement, live/finite consumer retention and changing
+raw holders. The [actual tap-to-processor PCAP test](../../cmd/tap/forwarding_payload_integration_test.go)
+uses exactly one complete record allowance, including normalization, and retains
+all four original packets and timestamps through finite EOF without timer flush.
+
+SMS decisions can require future packets. Before the controller retains an
+entry, the identical normalized representation transfers to its existing shared
+SIP owner, admitting that owner before releasing forwarding preparation. Rewrites
+retain their existing nonwaiting SIP-prepaid path with borrowed string referents;
+legacy SIP projection contracts are unchanged. This avoids pinning the finite
+input allowance or introducing a generic metadata wait under the controller's
+mutex. [SMS regressions](../../internal/pkg/processor/source/sms_metadata_budget_test.go)
+cover pending multipart completion, selection refusal, close, both SIP quota
+axes, missing bounded owners, nil-pool compatibility, and an actual two-record
+raw PCAP through the native VoIP adapter to completion and EOF with exact bytes
+and times. Fixtures using bounded SMS now inject the same shared owner as real
+tap composition; existing selection/replay assertions remain.
+
+Forwarding queue telemetry version 2 adds a distinct optional metadata allowance,
+including measured zero. Its checked equation is backing union + disk replay
+credit + metadata allowance = reserved bytes. Version 1 remains readable with
+its original two-term equation and absent metadata field; unsupported versions
+remain unavailable. [Projection and rendering tests](../../internal/pkg/packetqueuetelemetry/metadata_test.go)
+cover presence, overflow, detached clones and source scope. [Older-reader signed
+compatibility](../../internal/pkg/packetreceipt/packet_queue_metadata_compatibility_test.go)
+verifies exact nested unknown-field retention, unchanged signed bytes/receipts
+and rejection of retrofitted field presence. Current heartbeat observations and
+historical received batches retain their separate meanings through processor,
+JSON and remote views. None of these observations controls health or custody.
+
+The ownership audit closes the named pending-metadata/SMTP/SSH/reader/SIP item.
+It follows the complete listed populations rather than inferring completion
+from the adapter change alone:
+
+| Retained population | Current owner and assertion evidence |
+| --- | --- |
+| Generic, DNS, TLS and HTTP pending metadata | [Shared analysis retention](../../internal/pkg/eventanalysis/analysis_retention.go), [DNS retention](../../internal/pkg/eventanalysis/dns_retention.go), [TLS retention](../../internal/pkg/eventanalysis/tls_retention.go) and [HTTP retention](../../internal/pkg/eventanalysis/http_retention_workspace.go) prepay decoder/context/projection storage through synchronous emission. Existing decoder-before-selector, queued-page context, hello/projection refusal and multi-source EOF/reset/close tests qualify those lifetimes. The new normalization regressions above cover their independent transport representation. |
+| SMTP previews, control, file and derived metadata | [Application retention](../../internal/pkg/eventanalysis/smtp_application_retention.go), [control retention](../../internal/pkg/eventanalysis/smtp_control_retention.go), [file retention](../../internal/pkg/eventanalysis/smtp_file_retention.go) and [native parser retention](../../internal/pkg/email/smtp_parser_retention.go) cover lines, folded headers, UTF-8 previews and projections. Existing tests verify tiny fields detach from large backing, new/old preview coexistence, refused projection publishes nothing and concurrent incomplete state shares the aggregate allowance. |
+| SSH parser/probe/banner state | [SSH reassembly](../../internal/pkg/eventanalysis/ssh_reassembly.go) charges its existing bidirectional parser/probe/string/context allowance to the shared runtime ledger. Generic SSH workspace tests cover competition with HTTP, failed admission rollback, terminal synchronous projection and native close/abort refunds. |
+| Reader queues, pumps, parser/handoff state and queued pages | [Reader resource owner](../../internal/pkg/email/reader_resource.go), [reader connections](../../internal/pkg/email/reader_connection.go) and [page ownership](../../internal/pkg/email/page_retention.go) share session/aggregate allowances across protocols and directions. Existing reader and new mail-page tests qualify callback/EOF retention, refusal without eviction, saved contexts, KeepFrom/conflict and exact release. The [mail-page update](#hc-mail-page-budget) supplies the complete native/hunter references. |
+| SIP workers, parsers, projections and SMS | [SIP retention](../../internal/pkg/voip/sip_retention.go), [worker/parser ownership](../../internal/pkg/voip/tcp_stream.go), [metadata retention](../../internal/pkg/voip/sip_metadata_retention.go) and [synthesis retention](../../internal/pkg/voip/tcp_sip_synth.go) cover channel/read/replay/parser/page/projection handoffs under the configured shared owner. Existing before-SG-copy, reader comparison release, joined parser lease, factory sharing, page descriptor and both-direction conflict regressions qualify these owners; the SMS transfer tests above cover the added normalization dependency. |
+
+Generic `protocolmeta.Enrich` input remains synchronous packet-bounded producer
+scratch; it is not retained by the queue. This audit does not claim a global
+allocator/RSS bound, include unrelated transport/encryption scratch, or close the
+broader TCP accounting/conflict rows. No new configured limit, default, eviction
+policy, signing format, delivery authority or performance target is introduced.
+
+
+Final qualification passes full `make test`, including all-tag packages and every dedicated LI package, plus complete affected ordinary and LI race suites. Focused metadata core, native source and queue/consumer regressions pass three ordinary and LI race runs. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion pass. Existing finite-output fixtures now budget the full normalized representation; bounded SMS fixtures use the same shared SIP owner as actual tap composition while retaining their selection, replay and output assertions. Manual validation passes all 47 checks with all 6,739 current messages translated in German and Catalan; all three editions build, and the changed paragraphs are verified in rendered HTML. The existing gettext/mdBook version warning remains nonfatal. All 50 final Go source hashes remain unchanged through qualification, using committed-schema overlays for unrelated API drafts.

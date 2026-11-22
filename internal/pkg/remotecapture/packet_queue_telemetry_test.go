@@ -4,12 +4,13 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"testing"
 )
 
 func TestPacketQueueRemoteConversionKeepsPresenceAndDetaches(t *testing.T) {
 	client := &Client{addr: "processor.test:55555"}
-	for _, value := range []*data.PacketQueueTelemetry{nil, {}, {Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "zero"}}, {Version: 99, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "future", Len: 7, Capacity: 9}}} {
+	for _, value := range []*data.PacketQueueTelemetry{{Version: 2, Capture: &data.CapturePacketQueues{OwnerEpoch: "metadata-capture"}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "metadata-pool", ReservedBytes: 12, ByteLimit: 100, BackingBytes: 3, CreditBytes: 2, MetadataBytes: proto.Uint64(7)}}, nil, {}, {Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "zero"}}, {Version: 99, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "future", Len: 7, Capacity: 9}}} {
 		got := client.convertToHunterInfo(&management.ConnectedHunter{Stats: &management.HunterStats{PacketQueues: value}})
 		if value == nil {
 			require.Nil(t, got.PacketQueues)

@@ -129,7 +129,7 @@ func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *d
 		return allowed, !allowed && ordinarySelectionEvidence(envelope)
 	}}
 	if allowed, _ := check.evaluate(envelope); !allowed {
-		done()
+		envelope.ReleaseForwardingPayload()
 		return ErrRetainedSelectionRejected
 	}
 	// Native composition excludes VoIP/SMS routing. Its owner reports refused

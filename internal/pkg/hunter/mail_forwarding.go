@@ -64,7 +64,7 @@ func (h *Hunter) forwardRetainedPacket(info capture.PacketInfo, metadata *data.P
 	env.Source.NodeID = h.config.HunterID
 	env.Stages = env.Stages.With(pipeline.StageAnalyzed)
 	var err error
-	env.Metadata, err = grpcadapter.MetadataFromProto(metadata)
+	err = grpcadapter.SetMetadataWithPool(env, metadata, h.forwardingPayloadPool)
 	if err != nil {
 		return fmt.Errorf("normalize retained packet metadata: %w", err)
 	}

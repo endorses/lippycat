@@ -1,0 +1,214 @@
+package source
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/stretchr/testify/require"
+)
+
+func localBudgetMetadata() *data.PacketMetadata {
+	return &data.PacketMetadata{Protocol: "DNS", SrcIp: "192.0.2.1", DstIp: "192.0.2.2", Transport: "udp", Info: strings.Repeat("selected", 8), Details: map[string]string{"answer": strings.Repeat("bounded", 8)}, Dns: &data.DNSMetadata{QueryName: "example.test"}}
+}
+
+func localMetadataCost(t *testing.T, metadata *data.PacketMetadata) uint64 {
+	t.Helper()
+	bytes, err := grpcadapter.MetadataReservationBytes(metadata)
+	require.NoError(t, err)
+	return bytes
+}
+
+func TestLocalMetadataPreparationSharesPoolThroughConsumer(t *testing.T) {
+	s := payloadSource(t, 1<<20)
+	info := buildUDPPacket(t, 9999, "original")
+	wire := convertPacketInfo(info)
+	wire.Metadata = localBudgetMetadata()
+	cost := localMetadataCost(t, wire.Metadata)
+	inputInfo := wire.Metadata.Info
+	envelope, err := s.normalizeObservedLocalPacket(wire, info)
+	require.NoError(t, err)
+	require.Equal(t, cost, s.ForwardingPayloadSnapshot().Bytes)
+	observed := s.forwardingPayloadPool.ReservationSnapshot()
+	require.EqualValues(t, len(envelope.Metadata.Payload), observed.BackingBytes)
+	require.Equal(t, cost-observed.BackingBytes, observed.MetadataBytes)
+	require.Zero(t, observed.DiskCreditBytes)
+	require.NotSame(t, unsafe.StringData(inputInfo), unsafe.StringData(envelope.Metadata.Info))
+	wire.Metadata.Info, wire.Metadata.Details["answer"] = "changed", "changed"
+	require.Equal(t, inputInfo, envelope.Metadata.Info)
+	require.Equal(t, strings.Repeat("bounded", 8), envelope.Metadata.Details["answer"])
+	released := 0
+	envelope.ReleaseRetainedPacket = func() { released++ }
+	s.appendEnvelopeDirect(envelope, nil, nil, nil)
+	batch := <-s.Batches()
+	require.Equal(t, cost+uint64(len(envelope.Data)), s.ForwardingPayloadSnapshot().Bytes, "queue admission shares the already encoded allocation")
+	batch.RunAfterProcess()
+	batch.RunAfterProcess()
+	require.Equal(t, 1, released)
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	require.Zero(t, s.forwardingPayloadPool.ReservationSnapshot().MetadataBytes)
+}
+
+func TestLocalMetadataPreparationRefusalReplacementAndLegacy(t *testing.T) {
+	metadata := localBudgetMetadata()
+	cost := localMetadataCost(t, metadata)
+	t.Run("refusal", func(t *testing.T) {
+		s := payloadSource(t, cost-1)
+		info := buildUDPPacket(t, 9999, "original")
+		wire := convertPacketInfo(info)
+		wire.Metadata = metadata
+		envelope, err := s.normalizeObservedLocalPacket(wire, info)
+		require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+		require.Nil(t, envelope)
+		require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	})
+	t.Run("replacement coexistence", func(t *testing.T) {
+		s := payloadSource(t, 2*cost-1)
+		envelope := &pipeline.PacketEnvelope{}
+		require.NoError(t, s.setPacketMetadata(envelope, metadata))
+		first := envelope.Metadata
+		require.ErrorIs(t, s.setPacketMetadata(envelope, metadata), payloadbudget.ErrFull)
+		require.Same(t, first, envelope.Metadata)
+		require.Equal(t, cost, s.ForwardingPayloadSnapshot().Bytes)
+		envelope.ReleaseForwardingPayload()
+		require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	})
+	t.Run("nil legacy owner", func(t *testing.T) {
+		s := payloadSource(t, 1)
+		s.forwardingPayloadPool = nil
+		envelope := &pipeline.PacketEnvelope{}
+		require.NoError(t, s.setPacketMetadata(envelope, metadata))
+		require.Equal(t, metadata.Info, envelope.Metadata.Info)
+		require.NotSame(t, unsafe.StringData(metadata.Info), unsafe.StringData(envelope.Metadata.Info))
+		require.Zero(t, envelope.PreparedMetadataReservationBytes())
+		envelope.ReleaseForwardingPayload()
+	})
+}
+
+func TestNativeMetadataInitialSelectionRefusalReleasesPreparation(t *testing.T) {
+	s := payloadSource(t, 1<<20)
+	s.config.ProtocolMode = "tls"
+	var released atomic.Uint32
+	err := s.PublishRetainedPacket(buildTCPPacket(t, 1), localBudgetMetadata(), func(*pipeline.PacketEnvelope) bool { return false }, func() { released.Add(1) })
+	require.ErrorIs(t, err, ErrRetainedSelectionRejected)
+	require.EqualValues(t, 1, released.Load())
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	require.Empty(t, s.Batches())
+}
+
+func TestFiniteMetadataPreparationChecksRawAndOldNewCoexistence(t *testing.T) {
+	metadata := localBudgetMetadata()
+	cost := localMetadataCost(t, metadata)
+	for _, replacement := range []bool{false, true} {
+		t.Run(map[bool]string{false: "raw plus new", true: "raw plus old plus new"}[replacement], func(t *testing.T) {
+			limit := uint64(8) + cost - 1
+			if replacement {
+				limit += cost
+			}
+			s := payloadSource(t, limit)
+			s.config.OfflineFiles = []string{"finite"}
+			raw := finitePayloadPacket(8)
+			require.NoError(t, s.finitePayload.acquire(t.Context(), raw))
+			envelope := &pipeline.PacketEnvelope{Data: raw.Packet.Data()[:4]}
+			if replacement {
+				require.NoError(t, s.setPacketMetadata(envelope, metadata))
+			}
+			old := envelope.Metadata
+			require.ErrorIs(t, s.setPacketMetadata(envelope, metadata), ErrFinitePayloadCoexistence)
+			if old == nil {
+				require.Nil(t, envelope.Metadata)
+			} else {
+				require.Same(t, old, envelope.Metadata)
+			}
+			want := uint64(8)
+			if replacement {
+				want += cost
+			}
+			require.Equal(t, want, s.ForwardingPayloadSnapshot().Bytes)
+			require.NoError(t, s.ctx.Err(), "impossibility is explicit, without a timeout needed to break its own dependency")
+			require.True(t, s.finitePayloadFailed.Load())
+			envelope.ReleaseForwardingPayload()
+			s.finitePayload.release()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
+}
+
+func TestFiniteMetadataPreparationFlushesAndRechecksRawHolder(t *testing.T) {
+	for _, changeHolder := range []bool{false, true} {
+		t.Run(map[bool]string{false: "consumer releases predecessor", true: "new raw holder"}[changeHolder], func(t *testing.T) {
+			metadata := localBudgetMetadata()
+			cost := localMetadataCost(t, metadata)
+			limit := cost + 4
+			s := payloadSource(t, limit)
+			s.config.OfflineFiles, s.config.BatchSize = []string{"finite"}, 100
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			s.ctx = ctx
+			backing := make([]byte, limit)
+			s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: backing}, nil, nil, nil)
+			envelope := &pipeline.PacketEnvelope{Data: make([]byte, 4)}
+			done := make(chan error, 1)
+			go func() { done <- s.setPacketMetadata(envelope, metadata) }()
+			var prior *PacketBatch
+			select {
+			case prior = <-s.Batches():
+			case <-ctx.Done():
+				t.Fatal("metadata wait did not publish its partial predecessor")
+			}
+			require.Zero(t, s.forwardingPayloadPool.ReservationSnapshot().MetadataBytes, "no normalization allocation before admission")
+			if changeHolder {
+				info := finitePayloadPacket(int(limit))
+				// Reuse the predecessor's actual admitted backing. No pool release
+				// occurs; only the raw-holder notification can wake this waiter.
+				info.Packet = prior.Envelopes[0].Packet()
+				require.NoError(t, s.finitePayload.acquire(ctx, info))
+				require.ErrorIs(t, <-done, ErrFinitePayloadCoexistence)
+				s.finitePayload.release()
+				prior.RunAfterProcess()
+			} else {
+				prior.RunAfterProcess()
+				require.NoError(t, <-done)
+				s.appendEnvelopeDirect(envelope, nil, nil, nil)
+				s.sendBatch()
+				(<-s.Batches()).RunAfterProcess()
+			}
+			require.NoError(t, ctx.Err())
+			envelope.ReleaseForwardingPayload()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
+}
+
+func TestNativeFiniteMetadataPublicationOwnsUntilConsumer(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	metadata := localBudgetMetadata()
+	limit := uint64(len(finiteLocalFrame(t, 0))) + localMetadataCost(t, metadata)
+	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "tls", OfflineFiles: []string{finiteLocalFile(t, false, at)}, BatchSize: 100, BatchTimeout: time.Hour, ForwardingPayloadBytes: limit})
+	var released atomic.Uint32
+	publication := make(chan error, 1)
+	require.NoError(t, s.SetNativePacketProcessor(&nativeSourceOwner{process: func(info capture.PacketInfo) bool {
+		publication <- s.PublishRetainedPacket(info, metadata, func(*pipeline.PacketEnvelope) bool { return true }, func() { released.Add(1) })
+		return false
+	}}))
+	_, done := finiteLocalStart(t, s)
+	require.NoError(t, <-publication)
+	require.NoError(t, finiteLocalResult(t, done))
+	require.Equal(t, limit, s.ForwardingPayloadSnapshot().Bytes)
+	require.Zero(t, released.Load())
+	batch := <-s.Batches()
+	require.Len(t, batch.Envelopes, 1)
+	require.Equal(t, at, batch.Envelopes[0].CaptureTime)
+	batch.RunAfterProcess()
+	batch.RunAfterProcess()
+	require.EqualValues(t, 1, released.Load())
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+}

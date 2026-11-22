@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/stretchr/testify/require"
 )
@@ -17,6 +18,7 @@ import (
 func TestVirtualHunterPublishesNativeSelectionRevalidationRefusal(t *testing.T) {
 	local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "selection-local", OfflineFiles: []string{queuedSMSFile(t)}, ProtocolMode: "voip", BatchSize: 1, BatchBuffer: 2})
 	t.Cleanup(local.Stop)
+	require.NoError(t, local.SetSIPRetention(sipretention.New(0, 0)))
 	require.NoError(t, local.SetSMSConfig(smsflow.Config{Keywords: []string{"hello"}}))
 	filter, err := hunter.NewApplicationFilter(nil)
 	require.NoError(t, err)

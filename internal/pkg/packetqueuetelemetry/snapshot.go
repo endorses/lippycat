@@ -8,7 +8,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 )
 
-const Version uint32 = 1
+const Version uint32 = 2
 
 type Capture struct {
 	OwnerEpoch                                                                  string
@@ -19,6 +19,7 @@ type InputPayload struct {
 	ReservedBytes, ByteLimit, RegularReservedBytes, RegularByteLimit uint64
 }
 type ForwardingPayload struct {
+	MetadataBytes                                                         *uint64
 	OwnerEpoch                                                            string
 	ReservedBytes, ByteLimit, BackingBytes, CreditBytes, AllocationGroups uint64
 }
@@ -46,7 +47,7 @@ func ToProto(s *Snapshot) *data.PacketQueueTelemetry {
 		v.InputPayload = &data.CaptureInputPayloadReservation{OwnerEpoch: strings.Clone(q.OwnerEpoch), ReservedBytes: q.ReservedBytes, ByteLimit: q.ByteLimit, RegularReservedBytes: q.RegularReservedBytes, RegularByteLimit: q.RegularByteLimit}
 	}
 	if q := s.ForwardingPayload; q != nil {
-		v.ForwardingPayload = &data.ForwardingPayloadReservation{OwnerEpoch: strings.Clone(q.OwnerEpoch), ReservedBytes: q.ReservedBytes, ByteLimit: q.ByteLimit, BackingBytes: q.BackingBytes, CreditBytes: q.CreditBytes, AllocationGroups: q.AllocationGroups}
+		v.ForwardingPayload = &data.ForwardingPayloadReservation{OwnerEpoch: strings.Clone(q.OwnerEpoch), ReservedBytes: q.ReservedBytes, ByteLimit: q.ByteLimit, BackingBytes: q.BackingBytes, CreditBytes: q.CreditBytes, AllocationGroups: q.AllocationGroups, MetadataBytes: cloneUint64(q.MetadataBytes)}
 	}
 	if q := s.BatchQueue; q != nil {
 		v.BatchQueue = &data.PacketBatchQueue{OwnerEpoch: strings.Clone(q.OwnerEpoch), Len: q.Len, Capacity: q.Capacity}
@@ -68,7 +69,7 @@ func FromProto(v *data.PacketQueueTelemetry) *Snapshot {
 		s.InputPayload = &InputPayload{OwnerEpoch: strings.Clone(q.OwnerEpoch), ReservedBytes: q.ReservedBytes, ByteLimit: q.ByteLimit, RegularReservedBytes: q.RegularReservedBytes, RegularByteLimit: q.RegularByteLimit}
 	}
 	if q := v.ForwardingPayload; q != nil {
-		s.ForwardingPayload = &ForwardingPayload{OwnerEpoch: strings.Clone(q.OwnerEpoch), ReservedBytes: q.ReservedBytes, ByteLimit: q.ByteLimit, BackingBytes: q.BackingBytes, CreditBytes: q.CreditBytes, AllocationGroups: q.AllocationGroups}
+		s.ForwardingPayload = &ForwardingPayload{OwnerEpoch: strings.Clone(q.OwnerEpoch), ReservedBytes: q.ReservedBytes, ByteLimit: q.ByteLimit, BackingBytes: q.BackingBytes, CreditBytes: q.CreditBytes, AllocationGroups: q.AllocationGroups, MetadataBytes: cloneUint64(q.MetadataBytes)}
 	}
 	if q := v.BatchQueue; q != nil {
 		s.BatchQueue = &BatchQueue{OwnerEpoch: strings.Clone(q.OwnerEpoch), Len: q.Len, Capacity: q.Capacity}
@@ -80,4 +81,14 @@ func FromProto(v *data.PacketQueueTelemetry) *Snapshot {
 // versions. It never borrows unknown raw data or interprets unsupported versions.
 func Clone(v *data.PacketQueueTelemetry) *data.PacketQueueTelemetry { return ToProto(FromProto(v)) }
 
-func Valid(v *data.PacketQueueTelemetry) bool { return v != nil && v.Version == Version }
+func Valid(v *data.PacketQueueTelemetry) bool {
+	return v != nil && (v.Version == 1 || v.Version == Version)
+}
+
+func cloneUint64(v *uint64) *uint64 {
+	if v == nil {
+		return nil
+	}
+	out := *v
+	return &out
+}

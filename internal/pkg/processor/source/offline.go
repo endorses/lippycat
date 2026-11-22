@@ -266,12 +266,25 @@ func (s *LocalSource) normalizeObservedPacket(packet *data.CapturedPacket, info 
 	}
 	envelope := captureadapter.FromPacketInfo(info, kind)
 	envelope.Source.NodeID = s.SourceID()
-	if err := grpcadapter.ApplyCapturedPacketAnnotations(envelope, packet); err != nil {
+	observedRADIUS := false
+	applyRADIUS := func() {
+		if info.RADIUS != nil && envelope.RADIUSValidationError == nil {
+			envelope.RADIUS = info.RADIUS.Clone()
+			envelope.RADIUS.Packet = info.RADIUS.Packet
+		}
+		observedRADIUS = true
+	}
+	if err := grpcadapter.ApplyCapturedPacketAnnotationsWithMetadata(envelope, packet, func(envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
+		// Restore the native shared packet span before a finite coexistence
+		// check measures the RADIUS view imported by the transport adapter.
+		applyRADIUS()
+		return s.setPacketMetadata(envelope, metadata)
+	}); err != nil {
+		envelope.ReleaseForwardingPayload()
 		return nil, err
 	}
-	if info.RADIUS != nil && envelope.RADIUSValidationError == nil {
-		envelope.RADIUS = info.RADIUS.Clone()
-		envelope.RADIUS.Packet = info.RADIUS.Packet
+	if !observedRADIUS {
+		applyRADIUS()
 	}
 	envelope.Source.ObservationDomain = packet.ObservationDomain
 	envelope.Source.ObservationDomainKnown = packet.ObservationDomainKnown

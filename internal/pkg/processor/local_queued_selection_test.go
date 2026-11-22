@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -56,6 +57,7 @@ func TestProcessorRechecksPublishedLocalSelectionBeforeAnyStage(t *testing.T) {
 			subscriber := p.subscriberManager.Add("queued-output")
 			local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "queued-local", OfflineFiles: []string{queuedSMSFile(t)}, ProtocolMode: "voip", BatchSize: 1, BatchBuffer: 2, BatchTimeout: time.Hour})
 			t.Cleanup(local.Stop)
+			require.NoError(t, local.SetSIPRetention(sipretention.New(0, 0)))
 			require.NoError(t, local.SetSMSConfig(smsflow.Config{Keywords: []string{"hello"}}))
 			app, err := hunter.NewApplicationFilter(nil)
 			require.NoError(t, err)

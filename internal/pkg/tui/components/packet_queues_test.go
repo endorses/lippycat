@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func packetQueueFixture() *data.PacketQueueTelemetry {
@@ -23,7 +24,7 @@ func packetQueueFixture() *data.PacketQueueTelemetry {
 }
 
 func TestPacketQueuePresentationAvailabilityUnitsAndOwnerIsolation(t *testing.T) {
-	for _, value := range []*data.PacketQueueTelemetry{nil, {}, {Version: 2, Capture: &data.CapturePacketQueues{OwnerEpoch: "future", RegularLen: 98, RegularCapacity: 99}}} {
+	for _, value := range []*data.PacketQueueTelemetry{nil, {}, {Version: 99, Capture: &data.CapturePacketQueues{OwnerEpoch: "future", RegularLen: 98, RegularCapacity: 99}}} {
 		require.Equal(t, []string{"Packet queue observations: unavailable"}, packetqueuetelemetry.Lines(value))
 	}
 	zero := packetQueueFixture()
@@ -280,4 +281,24 @@ func TestPacketQueueHistoricalReportsStaySeparateAndDetached(t *testing.T) {
 		require.Contains(t, text, "Packet queue observations: unavailable")
 		require.NotContains(t, text, "historical-owner")
 	}
+}
+
+func TestPacketQueueMetadataAllowanceActualViews(t *testing.T) {
+	q := packetQueueFixture()
+	q.Version = 2
+	q.ForwardingPayload.MetadataBytes = proto.Uint64(7)
+	q.ForwardingPayload.ReservedBytes = 7
+	q.ForwardingPayload.ByteLimit = 100
+	view := NewStatisticsView()
+	view.SetSize(180, 300)
+	view.SetSubView(SubViewDistributed)
+	view.UpdateDistributedStats([]HunterInfo{{ID: "metadata-edge", PacketQueues: q}}, nil)
+	view.PreparePresentation(true)
+	require.Contains(t, ansi.Strip(view.View()), "metadata allowance 7")
+	n := NewNodesView()
+	n.SetSize(180, 300)
+	n.SetHunters([]HunterInfo{{ID: "metadata-edge", PacketQueues: q}})
+	n.selectedIndex = 0
+	n.PreparePresentation()
+	require.Contains(t, ansi.Strip(n.View()), "metadata allowance 7")
 }

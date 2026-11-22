@@ -167,6 +167,7 @@ func TestSMSLocalSourceUDPWorkerAndBaselineSelection(t *testing.T) {
 	for _, baseline := range []bool{true, false} {
 		t.Run(fmt.Sprint(baseline), func(t *testing.T) {
 			s := smsSource(t, []string{"hello"})
+			require.NoError(t, s.SetSIPRetention(sipretention.New(8<<20, 8<<20)))
 			s.ctx = context.Background()
 			s.config.BatchTimeout = time.Hour
 			if !baseline {
@@ -203,6 +204,7 @@ func TestSMSLocalSourceUDPWorkerAndBaselineSelection(t *testing.T) {
 
 func TestSMSLocalSourceInjectedReassemblyRetainsCallbacks(t *testing.T) {
 	s := smsSource(t, []string{"hello"})
+	require.NoError(t, s.SetSIPRetention(sipretention.New(8<<20, 8<<20)))
 	s.config.BatchSize = 2
 	s.config.BatchTimeout = time.Hour
 	ctx, cancel := context.WithCancel(context.Background())
@@ -244,6 +246,7 @@ func TestSMSLocalSourceInjectedReassemblyRetainsCallbacks(t *testing.T) {
 
 func TestSMSLocalSourceIndependentPolicyPath(t *testing.T) {
 	s := smsSource(t, []string{"hello"})
+	require.NoError(t, s.SetSIPRetention(sipretention.New(8<<20, 8<<20)))
 	require.NoError(t, s.SetCapturePolicies(capturepolicy.CapturePolicies{Signalling: capturepolicy.SignallingAll, Media: capturepolicy.MediaProcessor}, nil))
 	completed := 0
 	for part, text := range []string{"hel", "lo"} {
@@ -433,6 +436,7 @@ func TestSMSLocalSourceUDPDatagramRejectsTrailingMessageWhenFiltering(t *testing
 					keywords = []string{"hello"}
 				}
 				s := smsSource(t, keywords)
+				require.NoError(t, s.SetSIPRetention(sipretention.New(8<<20, 8<<20)))
 				s.ctx = context.Background()
 				s.config.BatchTimeout = time.Hour
 				first := smsSourceInfo(smsSourcePacket(t, "allowed", "hello", 0))

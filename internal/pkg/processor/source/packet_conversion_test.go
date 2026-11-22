@@ -74,7 +74,7 @@ func TestNativeCollectorRetainsOnlyOriginalPacketAllocation(t *testing.T) {
 	require.Same(t, original, batch.Envelopes[0].Original)
 	require.Same(t, &original.Data()[0], &batch.Envelopes[0].Data[0])
 	require.NotNil(t, batch.Envelopes[0].Metadata)
-	require.EqualValues(t, len(original.Data())+len(batch.Envelopes[0].Metadata.Payload), source.ForwardingPayloadSnapshot().Bytes)
+	require.Equal(t, uint64(len(original.Data()))+batch.Envelopes[0].PreparedMetadataReservationBytes(), source.ForwardingPayloadSnapshot().Bytes)
 	require.EqualValues(t, 2, source.ForwardingPayloadSnapshot().Allocations, "raw aliases once; encoded metadata has independent backing")
 	batch.RunAfterProcess()
 	require.Zero(t, source.ForwardingPayloadSnapshot().Bytes)

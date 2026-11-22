@@ -178,12 +178,15 @@ type PacketEnvelope struct {
 	// RADIUSValidationError rejects metadata claims without suppressing raw packet sinks.
 	RADIUSValidationError error
 
-	forwardingPayload        *payloadbudget.Lease
-	forwardingPayloadMu      sync.Mutex
-	forwardingPayloadClaimed bool
-	decodeOnce               sync.Once
-	selectionReleaseOnce     sync.Once
-	packet                   gopacket.Packet
+	forwardingPayload         *payloadbudget.Lease
+	forwardingPayloadMu       sync.Mutex
+	forwardingPayloadClaimed  bool
+	forwardingPayloadReleased bool
+	preparedMetadataReleased  bool
+	preparedMetadata          *preparedMetadata
+	decodeOnce                sync.Once
+	selectionReleaseOnce      sync.Once
+	packet                    gopacket.Packet
 	// nativeAncillaryData borrows immutable producer metadata captured before
 	// publication; reading it never initializes or advances a packet decoder.
 	nativeAncillaryData []any
@@ -389,13 +392,19 @@ type Result struct {
 // ReserveForwardingPayload admits this envelope once to its queue owner. Parser
 // owners are independent; reservation never waits while producer locks are held.
 func (p *PacketEnvelope) ReserveForwardingPayload(pool *payloadbudget.Pool) error {
-	if pool == nil {
-		return nil
+	if p == nil {
+		return fmt.Errorf("reserve forwarding payload: nil envelope")
 	}
 	p.forwardingPayloadMu.Lock()
 	defer p.forwardingPayloadMu.Unlock()
-	if p.forwardingPayloadClaimed {
+	if p.forwardingPayloadClaimed || p.forwardingPayloadReleased || p.preparedMetadataReleased {
 		return fmt.Errorf("packet envelope already admitted to forwarding payload owner")
+	}
+	if pool == nil {
+		return nil
+	}
+	if p.preparedMetadata != nil && p.preparedMetadata.pool != pool {
+		return fmt.Errorf("packet metadata belongs to another forwarding payload owner")
 	}
 	lease, err := pool.TryAcquireWithMetadata(p.Original, p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
 	if err != nil {
@@ -412,7 +421,11 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	}
 	p.forwardingPayloadMu.Lock()
 	lease := p.forwardingPayload
+	prepared := p.preparedMetadata
+	p.preparedMetadata = nil
+	p.forwardingPayloadReleased = true
 	p.forwardingPayloadMu.Unlock()
+	prepared.release()
 	lease.Release()
 	p.retainedReleaseOnce.Do(func() {
 		if p.ReleaseRetainedPacket != nil {
@@ -431,13 +444,19 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 
 // ReserveForwardingPayloadCredit transfers a replay preallocation reservation.
 func (p *PacketEnvelope) ReserveForwardingPayloadCredit(credit *payloadbudget.Credit) error {
-	if credit == nil {
-		return nil
+	if p == nil {
+		return fmt.Errorf("reserve forwarding payload: nil envelope")
 	}
 	p.forwardingPayloadMu.Lock()
 	defer p.forwardingPayloadMu.Unlock()
-	if p.forwardingPayloadClaimed {
+	if p.forwardingPayloadClaimed || p.forwardingPayloadReleased || p.preparedMetadataReleased {
 		return fmt.Errorf("packet envelope already admitted to forwarding payload owner")
+	}
+	if credit == nil {
+		return nil
+	}
+	if p.preparedMetadata != nil && !credit.OwnedBy(p.preparedMetadata.pool) {
+		return fmt.Errorf("packet metadata belongs to another forwarding payload owner")
 	}
 	lease, err := credit.AcquireWithMetadata(p.Original, p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
 	if err != nil {

@@ -57,17 +57,18 @@ func TestTapFinitePayloadBudgetDrainsThroughProcessorToPCAP(t *testing.T) {
 		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(100+int64(marker), 123), CaptureLength: len(frame), Length: len(frame)}, frame))
 	}
 	require.NoError(t, input.Close())
-	// Match the source's flow enrichment and encoded annotation adapter. The
-	// immutable original/analysis bytes share storage; metadata owns a separate
-	// array. Admit exactly one complete record rather than one raw frame alone.
+	// Match the source's flow enrichment and complete normalization allowance.
+	// Original/analysis bytes share storage; encoded metadata, detached summary
+	// strings and logical descriptors also need room. Admit exactly one record.
 	var oneRecordBytes uint64
 	for _, frame := range frames {
 		packet := gopacket.NewPacket(frame, layers.LinkTypeEthernet, gopacket.Default)
-		metadata, err := grpcadapter.MetadataFromProto(protocolmeta.Enrich(packet, nil, false))
-		require.NoError(t, err)
+		metadata := protocolmeta.Enrich(packet, nil, false)
 		require.NotNil(t, metadata)
-		require.NotEmpty(t, metadata.Payload)
-		retained := uint64(len(frame) + len(metadata.Payload))
+		metadataBytes, err := grpcadapter.MetadataReservationBytes(metadata)
+		require.NoError(t, err)
+		require.Positive(t, metadataBytes)
+		retained := uint64(len(frame)) + metadataBytes
 		if oneRecordBytes == 0 {
 			oneRecordBytes = retained
 		}

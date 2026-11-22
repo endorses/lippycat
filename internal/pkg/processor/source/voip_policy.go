@@ -202,6 +202,9 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 	releaseTransferred := false
 	defer func() {
 		if !releaseTransferred && accepted != nil {
+			if accepted.envelope != nil {
+				accepted.envelope.ReleaseForwardingPayload()
+			}
 			accepted.retention.Release()
 			if accepted.releaseSIPResult != nil {
 				accepted.releaseSIPResult()

@@ -72,6 +72,7 @@ type PacketBufferSnapshot struct {
 	ForwardingPayloadOwnerEpoch       string
 	InputPayloadAvailable             bool
 	ForwardingPayloadAvailable        bool
+	ForwardingPayloadMetadataBytes    uint64
 	ForwardingPayloadBackingBytes     uint64
 	ForwardingPayloadDiskCreditBytes  uint64
 	ForwardingPayloadAllocationGroups uint64
@@ -107,7 +108,7 @@ func (s PacketBufferSnapshot) PacketQueueSnapshot() *packetqueuetelemetry.Snapsh
 		q.InputPayload = &packetqueuetelemetry.InputPayload{OwnerEpoch: s.InputPayloadOwnerEpoch, ReservedBytes: s.InputPayloadBytes, ByteLimit: s.InputPayloadByteLimit, RegularReservedBytes: s.RegularInputPayloadBytes, RegularByteLimit: s.RegularInputPayloadByteLimit}
 	}
 	if s.ForwardingPayloadAvailable && s.ForwardingPayloadOwnerEpoch != "" {
-		q.ForwardingPayload = &packetqueuetelemetry.ForwardingPayload{OwnerEpoch: s.ForwardingPayloadOwnerEpoch, ReservedBytes: s.ForwardingPayloadBytes, ByteLimit: s.ForwardingPayloadByteLimit, BackingBytes: s.ForwardingPayloadBackingBytes, CreditBytes: s.ForwardingPayloadDiskCreditBytes, AllocationGroups: s.ForwardingPayloadAllocationGroups}
+		q.ForwardingPayload = &packetqueuetelemetry.ForwardingPayload{OwnerEpoch: s.ForwardingPayloadOwnerEpoch, ReservedBytes: s.ForwardingPayloadBytes, ByteLimit: s.ForwardingPayloadByteLimit, BackingBytes: s.ForwardingPayloadBackingBytes, CreditBytes: s.ForwardingPayloadDiskCreditBytes, AllocationGroups: s.ForwardingPayloadAllocationGroups, MetadataBytes: &s.ForwardingPayloadMetadataBytes}
 	}
 	return q
 }

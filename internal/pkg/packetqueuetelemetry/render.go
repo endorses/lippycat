@@ -29,11 +29,11 @@ func Lines(value *data.PacketQueueTelemetry) []string {
 			fmt.Sprintf("Input reserved bytes/limit: %d/%d; regular subset %d/%d bytes", q.ReservedBytes, q.ByteLimit, q.RegularReservedBytes, q.RegularByteLimit),
 			"Input and forwarding payload reservations may overlap; never add them.")
 	}
-	if q := value.ForwardingPayload; q == nil || q.OwnerEpoch == "" || q.ReservedBytes > q.ByteLimit || q.BackingBytes > math.MaxUint64-q.CreditBytes || q.BackingBytes+q.CreditBytes != q.ReservedBytes {
+	if q := value.ForwardingPayload; !validForwarding(value.Version, q) {
 		lines = append(lines, "Forwarding payload reservation: unavailable")
 	} else {
 		lines = append(lines, "Forwarding payload owner epoch: "+displayEpoch(q.OwnerEpoch),
-			fmt.Sprintf("Forwarding reserved bytes/limit: %d/%d = backing union %d + credit %d bytes; allocation groups %d", q.ReservedBytes, q.ByteLimit, q.BackingBytes, q.CreditBytes, q.AllocationGroups))
+			fmt.Sprintf("Forwarding reserved bytes/limit: %d/%d = backing union %d + credit %d%s bytes; allocation groups %d", q.ReservedBytes, q.ByteLimit, q.BackingBytes, q.CreditBytes, metadataLabel(q.MetadataBytes), q.AllocationGroups))
 	}
 	if q := value.BatchQueue; q == nil || q.OwnerEpoch == "" || q.Len > q.Capacity {
 		lines = append(lines, "Packet batch queue: unavailable")
@@ -60,4 +60,24 @@ func displayEpoch(epoch string) string {
 		n++
 	}
 	return out.String()
+}
+
+func validForwarding(version uint32, q *data.ForwardingPayloadReservation) bool {
+	if q == nil || q.OwnerEpoch == "" || q.ReservedBytes > q.ByteLimit || q.BackingBytes > math.MaxUint64-q.CreditBytes {
+		return false
+	}
+	total := q.BackingBytes + q.CreditBytes
+	if version == 1 {
+		return q.MetadataBytes == nil && total == q.ReservedBytes
+	}
+	if q.MetadataBytes == nil || total > math.MaxUint64-*q.MetadataBytes {
+		return false
+	}
+	return total+*q.MetadataBytes == q.ReservedBytes
+}
+func metadataLabel(value *uint64) string {
+	if value == nil {
+		return ""
+	}
+	return fmt.Sprintf(" + metadata allowance %d", *value)
 }

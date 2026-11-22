@@ -13,7 +13,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
-	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 )
 
@@ -82,6 +81,12 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 	if err != nil {
 		return nil, err
 	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			envelope.ReleaseForwardingPayload()
+		}
+	}()
 	selected, err := captureadapter.Select(runtime, envelope)
 	if err != nil {
 		return s.independentLearnedFallback(info, filter)
@@ -96,11 +101,9 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 			}
 			packet.Metadata.Sip = &data.SIPMetadata{CallId: association.CallID}
 			envelope.InheritedMatchedFilterIDs = composeFilterIDs(association.InheritedFilterIDs, nil)
-			metadata, err := grpcadapter.MetadataFromProto(packet.Metadata)
-			if err != nil {
+			if err := s.setPacketMetadata(envelope, packet.Metadata); err != nil {
 				return nil, err
 			}
-			envelope.Metadata = metadata
 		}
 	}
 	if filter != nil {
@@ -147,6 +150,7 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 	}
 	// Keep the selected domain envelope and its immutable evidence. Routing it
 	// through CapturedPacket would narrow replay timestamps and lose local facts.
+	transferred = true
 	return &policyCapture{packet: packet, observed: info, envelope: envelope, check: valid, signedCapturePolicy: capturedPolicy}, nil
 }
 

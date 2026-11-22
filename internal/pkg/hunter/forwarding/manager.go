@@ -813,13 +813,12 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					}
 				}
 				if metadata != nil {
-					encoded, err := grpcadapter.MetadataFromProto(metadata)
+					err := grpcadapter.SetMetadataWithPool(envelope, metadata, m.config.ForwardingPayloadPool)
 					if err != nil {
 						logger.Error("Failed to normalize packet metadata", "error", err)
 						m.statsCollector.IncrementDropped(1)
 						return
 					}
-					envelope.Metadata = encoded
 					envelope.Stages = envelope.Stages.With(pipeline.StageDetected).With(pipeline.StageAnalyzed)
 				}
 
@@ -1693,6 +1692,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 	if m.initErr != nil {
 		if envelope != nil {
 			envelope.ReleaseLocalSelection()
+			envelope.ReleasePreparedMetadata()
 		}
 		return false
 	}
@@ -1706,6 +1706,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		if envelope != nil {
 			m.statsCollector.IncrementDropped(1)
 			envelope.ReleaseLocalSelection()
+			envelope.ReleasePreparedMetadata()
 		}
 		return false
 	}
@@ -1713,6 +1714,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		m.batchMu.Unlock()
 		m.statsCollector.IncrementDropped(1)
 		envelope.ReleaseLocalSelection()
+		envelope.ReleasePreparedMetadata()
 		return false
 	}
 	envelope.SetCaptureSelectionChecks(envelope.CurrentCaptureAssociation, envelope.CurrentCaptureSelection)
@@ -1720,6 +1722,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		m.batchMu.Unlock()
 		m.statsCollector.IncrementDropped(1)
 		envelope.ReleaseLocalSelection()
+		envelope.ReleasePreparedMetadata()
 		return false
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
@@ -1743,6 +1746,7 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 	if m.initErr != nil {
 		if envelope != nil {
 			envelope.ReleaseLocalSelection()
+			envelope.ReleasePreparedMetadata()
 		}
 		return false, m.initErr
 	}
@@ -1756,6 +1760,7 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		m.batchMu.Unlock()
 		if !accepted {
 			envelope.ReleaseLocalSelection()
+			envelope.ReleasePreparedMetadata()
 		}
 	}()
 	if envelope == nil {

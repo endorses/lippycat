@@ -1,6 +1,6 @@
 // Package payloadbudget owns queue-scoped reservations for immutable packet
-// backing arrays and encoded metadata payloads. Parser state, metadata objects
-// and encoding scratch remain independently owned.
+// backing arrays, encoded metadata payloads and opt-in normalization allowances.
+// Parser state and unrelated metadata objects remain independently owned.
 package payloadbudget
 
 import (
@@ -25,15 +25,16 @@ type allocationKey struct {
 }
 
 type Pool struct {
-	mu          sync.Mutex
-	ownerEpoch  string // immutable diagnostic identity, never admission authority
-	limit, used uint64
-	diskCredit  uint64 // subset of used not yet transferred to retained arrays
-	allocations map[allocationKey]*allocation
-	tree        *allocation
-	nextSerial  uint64
-	changed     chan struct{}
-	closed      bool
+	mu            sync.Mutex
+	ownerEpoch    string // immutable diagnostic identity, never admission authority
+	limit, used   uint64
+	diskCredit    uint64 // subset of used not yet transferred to retained arrays
+	metadataBytes uint64 // separate pre-admitted normalization allowance
+	allocations   map[allocationKey]*allocation
+	tree          *allocation
+	nextSerial    uint64
+	changed       chan struct{}
+	closed        bool
 }
 
 type Lease struct {
@@ -55,11 +56,11 @@ func (p *Pool) OwnerEpoch() string {
 }
 
 // ReservationSnapshot separates unique retained array backing from conservative
-// disk replay credit. ReservedBytes is their exact sum under the pool lock.
+// disk replay credit and metadata allowances. ReservedBytes is their exact sum under the pool lock.
 // Input-lane reservations overlap this owner and must never be added to it.
 type ReservationSnapshot struct {
-	OwnerEpoch                                                            string
-	ReservedBytes, BackingBytes, DiskCreditBytes, Limit, AllocationGroups uint64
+	OwnerEpoch                                                                           string
+	ReservedBytes, BackingBytes, DiskCreditBytes, MetadataBytes, Limit, AllocationGroups uint64
 }
 
 // New returns nil for legacy unbounded callers. Production owners supply an
@@ -194,7 +195,7 @@ func (p *Pool) ReservationSnapshot() ReservationSnapshot {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return ReservationSnapshot{OwnerEpoch: p.ownerEpoch, ReservedBytes: p.used, BackingBytes: p.used - p.diskCredit, DiskCreditBytes: p.diskCredit, Limit: p.limit, AllocationGroups: uint64(len(p.allocations))}
+	return ReservationSnapshot{OwnerEpoch: p.ownerEpoch, ReservedBytes: p.used, BackingBytes: p.used - p.diskCredit - p.metadataBytes, DiskCreditBytes: p.diskCredit, MetadataBytes: p.metadataBytes, Limit: p.limit, AllocationGroups: uint64(len(p.allocations))}
 }
 func (p *Pool) CloseAdmission() {
 	if p == nil {

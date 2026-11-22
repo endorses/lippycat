@@ -22,7 +22,8 @@ func TestPacketQueueTelemetryLegacySignedCustodyCompatibility(t *testing.T) {
 		{"no measured owners", &data.PacketQueueTelemetry{Version: 1}},
 		{"measured zero", &data.PacketQueueTelemetry{Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "buffer"}, InputPayload: &data.CaptureInputPayloadReservation{OwnerEpoch: "input", ByteLimit: 1024, RegularByteLimit: 768}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "pool", ByteLimit: 2048}, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "batches"}}},
 		{"retained overlapping scopes", &data.PacketQueueTelemetry{Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "buffer", RegularLen: 1, RegularCapacity: 4, SipCapacity: 2, OutputCapacity: 4}, InputPayload: &data.CaptureInputPayloadReservation{OwnerEpoch: "input", ReservedBytes: 128, ByteLimit: 1024, RegularReservedBytes: 128, RegularByteLimit: 768}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "pool", ReservedBytes: 192, BackingBytes: 128, CreditBytes: 64, ByteLimit: 2048, AllocationGroups: 1}, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "batches", Len: 1, Capacity: 8}}},
-		{"future version", &data.PacketQueueTelemetry{Version: 2, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "future", ReservedBytes: 3}}},
+		{"version two metadata", &data.PacketQueueTelemetry{Version: 2, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "pool", ReservedBytes: 7, MetadataBytes: proto.Uint64(7)}}},
+		{"future version", &data.PacketQueueTelemetry{Version: 99, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "future", ReservedBytes: 3}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			message := custodyTestMessage(4)

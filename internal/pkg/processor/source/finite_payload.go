@@ -158,17 +158,7 @@ func (s *LocalSource) waitFiniteForwardingPayload(envelope *pipeline.PacketEnvel
 		}
 		poolChanged := s.forwardingPayloadPool.Changes()
 		_, holderChanged := s.finitePayload.snapshot()
-		arrays := [][]byte{envelope.Data}
-		if envelope.Original != nil {
-			arrays = append(arrays, envelope.Original.Data())
-		}
-		if envelope.RADIUS != nil {
-			arrays = append(arrays, envelope.RADIUS.Packet)
-		}
-		if envelope.Metadata != nil {
-			arrays = append(arrays, envelope.Metadata.Payload)
-		}
-		bytes, err := s.finitePayload.unionBytes(arrays...)
+		bytes, err := s.finiteForwardingRequirement(envelope, 0)
 		if err != nil {
 			return err
 		}

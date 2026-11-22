@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,15 +137,9 @@ func TestNativeForwardingPayloadFiniteBackpressureAndCancellation(t *testing.T) 
 func nativeFinitePayloadCharge(t *testing.T, raw []byte) uint64 {
 	t.Helper()
 	packet := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
-	metadata, err := grpcadapter.MetadataFromProto(protocolmeta.Enrich(packet, nil, false))
+	metadata, err := grpcadapter.MetadataReservationBytes(protocolmeta.Enrich(packet, nil, false))
 	require.NoError(t, err)
-	var encoded []byte
-	if metadata != nil {
-		encoded = metadata.Payload
-	}
-	bytes, err := payloadbudget.UnionBytes(raw, encoded)
-	require.NoError(t, err)
-	return bytes
+	return uint64(len(raw)) + metadata
 }
 
 func TestNativeFinitePayloadOneRecordAllowanceFlushesPartialBatch(t *testing.T) {
@@ -193,7 +188,7 @@ func TestNativeFiniteDerivedCoexistenceFailurePreservesPublishedPrefix(t *testin
 		t.Run(fmt.Sprint(batchSize), func(t *testing.T) {
 			prefix := finiteLocalFrame(t, 17)
 			raw := buildTCPPacket(t, 1)
-			derived := buildUDPPacket(t, 9999, string(make([]byte, 100)))
+			derived := buildUDPPacket(t, 9999, strings.Repeat("x", int(nativeFinitePayloadCharge(t, prefix))))
 			// This injected fixture has no precomputed metadata; only its raw data is retained.
 			limit := uint64(len(raw.Packet.Data()) + len(derived.Packet.Data()) - 1)
 			require.Greater(t, limit, nativeFinitePayloadCharge(t, prefix)+uint64(len(raw.Packet.Data())))

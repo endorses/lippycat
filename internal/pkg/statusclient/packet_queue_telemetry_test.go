@@ -13,7 +13,7 @@ import (
 )
 
 func TestPacketQueueJSONPreservesVersionPresenceAndDetachedKnownFields(t *testing.T) {
-	for _, value := range []*data.PacketQueueTelemetry{nil, {}, {Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "empty"}}, {Version: 99, Capture: &data.CapturePacketQueues{OwnerEpoch: "future", RegularLen: math.MaxUint64}, InputPayload: &data.CaptureInputPayloadReservation{OwnerEpoch: "input", ReservedBytes: 11, RegularReservedBytes: 7}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "forward", ReservedBytes: 11, BackingBytes: 7, CreditBytes: 4}, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "batch", Len: 3, Capacity: 5}}} {
+	for _, value := range []*data.PacketQueueTelemetry{{Version: 2, Capture: &data.CapturePacketQueues{OwnerEpoch: "metadata-capture"}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "metadata-pool", ReservedBytes: 12, ByteLimit: 100, BackingBytes: 3, CreditBytes: 2, MetadataBytes: proto.Uint64(7)}}, nil, {}, {Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "empty"}}, {Version: 99, Capture: &data.CapturePacketQueues{OwnerEpoch: "future", RegularLen: math.MaxUint64}, InputPayload: &data.CaptureInputPayloadReservation{OwnerEpoch: "input", ReservedBytes: 11, RegularReservedBytes: 7}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "forward", ReservedBytes: 11, BackingBytes: 7, CreditBytes: 4}, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "batch", Len: 3, Capacity: 5}}} {
 		if value != nil {
 			value.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 7})
 		}

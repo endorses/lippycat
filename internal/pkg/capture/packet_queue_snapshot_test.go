@@ -42,3 +42,22 @@ func TestPacketQueueSnapshotInputOverlapAndForwardingHandoff(t *testing.T) {
 	info.ReleaseForwardingPayload()
 	require.Zero(t, b.Snapshot().PacketQueueSnapshot().ForwardingPayload.ReservedBytes)
 }
+
+func TestPacketQueueSnapshotMetadataAllowanceIsSeparate(t *testing.T) {
+	p := payloadbudget.New(100)
+	metadata, err := p.TryMetadataCredit(7)
+	require.NoError(t, err)
+	defer metadata.Close()
+	b, err := NewPacketBufferWithConfig(t.Context(), PacketBufferConfig{RegularCapacity: 1, ForwardingPayloadPool: p})
+	require.NoError(t, err)
+	defer b.Close()
+	snapshot := b.Snapshot().PacketQueueSnapshot()
+	require.EqualValues(t, 2, snapshot.Version)
+	require.EqualValues(t, 7, *snapshot.ForwardingPayload.MetadataBytes)
+	require.EqualValues(t, 7, snapshot.ForwardingPayload.ReservedBytes)
+	require.Zero(t, snapshot.ForwardingPayload.BackingBytes)
+	require.Zero(t, snapshot.ForwardingPayload.CreditBytes)
+	metadata.Close()
+	require.Zero(t, *b.Snapshot().PacketQueueSnapshot().ForwardingPayload.MetadataBytes)
+	require.EqualValues(t, 7, *snapshot.ForwardingPayload.MetadataBytes, "published observation is detached")
+}

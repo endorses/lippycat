@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"errors"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -215,6 +216,7 @@ func TestOfflineRepeatMultipartSMSDoesNotInheritRetiredWallFence(t *testing.T) {
 	}
 	require.NoError(t, file.Close())
 	s := NewLocalSource(LocalSourceConfig{OfflineFiles: []string{path}, OfflinePasses: sourceRepeatCount(2), ProtocolMode: "voip", BatchSize: 1})
+	require.NoError(t, s.SetSIPRetention(sipretention.New(8<<20, 8<<20)))
 	require.NoError(t, s.SetSMSConfig(smsflow.Config{Keywords: []string{"hello"}}))
 	require.NoError(t, s.EnableReplayPassBoundaries())
 	require.NoError(t, s.SetReplayPassRearm(func(context.Context, uint32) error { return nil }))

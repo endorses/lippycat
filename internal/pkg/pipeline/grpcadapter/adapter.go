@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
@@ -28,7 +29,22 @@ func FromCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance
 	return fromCapturedPacketAt(p, source, time.Unix(0, p.TimestampNs))
 }
 
+// FromCapturedPacketWithMetadata preserves construction/recipe checks while the
+// caller owns optional metadata pre-admission (including finite-source waits).
+func FromCapturedPacketWithMetadata(p *data.CapturedPacket, source pipeline.SourceProvenance, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error) (*pipeline.PacketEnvelope, error) {
+	if err := packetwire.RejectOfflineProvenancePacket(p); err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, fmt.Errorf("convert captured packet: nil packet")
+	}
+	return fromCapturedPacketAtWithMetadata(p, source, time.Unix(0, p.TimestampNs), set)
+}
+
 func fromCapturedPacketAt(p *data.CapturedPacket, source pipeline.SourceProvenance, captureTime time.Time) (*pipeline.PacketEnvelope, error) {
+	return fromCapturedPacketAtWithMetadata(p, source, captureTime, nil)
+}
+func fromCapturedPacketAtWithMetadata(p *data.CapturedPacket, source pipeline.SourceProvenance, captureTime time.Time, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error) (*pipeline.PacketEnvelope, error) {
 	if p == nil {
 		return nil, fmt.Errorf("convert captured packet: nil packet")
 	}
@@ -58,7 +74,10 @@ func fromCapturedPacketAt(p *data.CapturedPacket, source pipeline.SourceProvenan
 		decoded.Original = original
 		e = decoded
 	}
-	if err := ApplyCapturedPacketAnnotations(e, p); err != nil {
+	if err := ApplyCapturedPacketAnnotationsWithMetadata(e, p, set); err != nil {
+		// This constructor owns the new envelope until it returns. A composed
+		// setter may install metadata and then fail a later admission check.
+		e.ReleasePreparedMetadata()
 		return nil, err
 	}
 	return e, nil
@@ -67,6 +86,21 @@ func fromCapturedPacketAt(p *data.CapturedPacket, source pipeline.SourceProvenan
 // ApplyCapturedPacketAnnotations imports owned transport annotations without
 // copying or replacing native capture bytes, timestamps, or provenance.
 func ApplyCapturedPacketAnnotations(e *pipeline.PacketEnvelope, p *data.CapturedPacket) error {
+	return ApplyCapturedPacketAnnotationsWithMetadata(e, p, nil)
+}
+
+// ApplyCapturedPacketAnnotationsWithPool opts into metadata pre-admission while
+// retaining the existing original/recipe/RADIUS annotation decisions.
+func ApplyCapturedPacketAnnotationsWithPool(e *pipeline.PacketEnvelope, p *data.CapturedPacket, pool *payloadbudget.Pool) error {
+	return ApplyCapturedPacketAnnotationsWithMetadata(e, p, func(env *pipeline.PacketEnvelope, m *data.PacketMetadata) error {
+		return SetMetadataWithPool(env, m, pool)
+	})
+}
+
+// ApplyCapturedPacketAnnotationsWithMetadata invokes set exactly once, after
+// importing other annotations. The caller may wait/retry metadata admission
+// without repeating annotation allocations. Nil set preserves legacy behavior.
+func ApplyCapturedPacketAnnotationsWithMetadata(e *pipeline.PacketEnvelope, p *data.CapturedPacket, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error) error {
 	if e == nil || p == nil {
 		return fmt.Errorf("convert captured packet annotations: nil packet")
 	}
@@ -90,11 +124,17 @@ func ApplyCapturedPacketAnnotations(e *pipeline.PacketEnvelope, p *data.Captured
 		e.InheritedMatchedFilterIDs = nil
 	}
 	if p.Metadata != nil && (p.PacketViewRecipe == nil || packetview.StatusOf(e.Packet()) == packetview.Terminal) {
-		metadata, err := MetadataFromProto(p.Metadata)
-		if err != nil {
-			return err
+		if set != nil {
+			if err := set(e, p.Metadata); err != nil {
+				return err
+			}
+		} else {
+			metadata, err := MetadataFromProto(p.Metadata)
+			if err != nil {
+				return err
+			}
+			e.Metadata = metadata
 		}
-		e.Metadata = metadata
 	}
 	if len(e.MatchedFilterIDs) > 0 {
 		e.Stages = e.Stages.With(pipeline.StageFiltered)
@@ -108,9 +148,9 @@ func MetadataFromProto(metadata *data.PacketMetadata) (*pipeline.Metadata, error
 	if metadata == nil {
 		return nil, nil
 	}
-	payload, err := proto.Marshal(metadata)
+	payload, err := marshalMetadata(metadata)
 	if err != nil {
-		return nil, fmt.Errorf("encode packet metadata: %w", err)
+		return nil, err
 	}
 	return &pipeline.Metadata{Protocol: metadata.Protocol, SourceIP: metadata.SrcIp, DestinationIP: metadata.DstIp, SourcePort: metadata.SrcPort, DestinationPort: metadata.DstPort, Transport: metadata.Transport, Info: metadata.Info, Details: cloneMap(metadata.Details), Encoding: pipeline.MetadataProtobuf, Payload: payload}, nil
 }

@@ -25,7 +25,7 @@ func (h *Hunter) packetQueueSnapshot(observed *capture.PacketBufferSnapshot) *pa
 		q.ForwardingPayload = nil
 	} else if q.ForwardingPayload == nil || q.ForwardingPayload.OwnerEpoch != h.forwardingPayloadPool.OwnerEpoch() {
 		s := h.forwardingPayloadPool.ReservationSnapshot()
-		q.ForwardingPayload = &packetqueuetelemetry.ForwardingPayload{OwnerEpoch: s.OwnerEpoch, ReservedBytes: s.ReservedBytes, ByteLimit: s.Limit, BackingBytes: s.BackingBytes, CreditBytes: s.DiskCreditBytes, AllocationGroups: s.AllocationGroups}
+		q.ForwardingPayload = &packetqueuetelemetry.ForwardingPayload{OwnerEpoch: s.OwnerEpoch, ReservedBytes: s.ReservedBytes, ByteLimit: s.Limit, BackingBytes: s.BackingBytes, CreditBytes: s.DiskCreditBytes, AllocationGroups: s.AllocationGroups, MetadataBytes: &s.MetadataBytes}
 	}
 	if h.batchQueue != nil && h.batchQueueEpoch != "" {
 		q.BatchQueue = &packetqueuetelemetry.BatchQueue{OwnerEpoch: h.batchQueueEpoch, Len: uint64(len(h.batchQueue)), Capacity: uint64(cap(h.batchQueue))}

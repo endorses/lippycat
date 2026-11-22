@@ -1959,10 +1959,6 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 		return fmt.Errorf("forwarding manager not initialized")
 	}
 
-	encodedMetadata, err := grpcadapter.MetadataFromProto(metadata)
-	if err != nil {
-		return fmt.Errorf("normalize packet metadata: %w", err)
-	}
 	stages := pipeline.StageProvenance(0).With(pipeline.StageAnalyzed)
 	if len(directFilterIDs) > 0 || len(inheritedFilterIDs) > 0 {
 		stages = stages.With(pipeline.StageFiltered)
@@ -1973,7 +1969,10 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 	envelope.SetCaptureSelectionChecks(association, selectionCurrent)
 	envelope.CaptureSelectionProof = append([]byte(nil), proof...)
 	envelope.Stages = envelope.Stages | stages
-	envelope.Metadata = encodedMetadata
+	if err := grpcadapter.SetMetadataWithPool(envelope, metadata, h.forwardingPayloadPool); err != nil {
+		envelope.ReleaseLocalSelection()
+		return fmt.Errorf("normalize packet metadata: %w", err)
+	}
 	envelope.DirectMatchedFilterIDs = append([]string(nil), directFilterIDs...)
 	envelope.InheritedMatchedFilterIDs = append([]string(nil), inheritedFilterIDs...)
 	envelope.MatchedFilterIDs = stableFilterIDUnion(directFilterIDs, inheritedFilterIDs)

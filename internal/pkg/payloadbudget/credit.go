@@ -79,3 +79,6 @@ func (c *Credit) Close() {
 	close(p.changed)
 	p.changed = make(chan struct{})
 }
+
+// OwnedBy compares the immutable reservation owner without consuming credit.
+func (c *Credit) OwnedBy(pool *Pool) bool { return c != nil && c.pool == pool }

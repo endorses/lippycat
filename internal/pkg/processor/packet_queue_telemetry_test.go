@@ -96,7 +96,7 @@ func TestPacketQueueSnapshotsActualTLSHeartbeatAndBatchReportsRemainIndependent(
 		}
 	}
 	check(nil)
-	for _, snapshot := range []*data.PacketQueueTelemetry{{Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "current-zero"}}, {Version: 99, Capture: &data.CapturePacketQueues{OwnerEpoch: "future", RegularLen: 13}, InputPayload: &data.CaptureInputPayloadReservation{OwnerEpoch: "input", ReservedBytes: 17, RegularReservedBytes: 5}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "forward", ReservedBytes: 17, BackingBytes: 13, CreditBytes: 4}, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "batch", Len: 3, Capacity: 7}}} {
+	for _, snapshot := range []*data.PacketQueueTelemetry{{Version: 2, Capture: &data.CapturePacketQueues{OwnerEpoch: "metadata-capture"}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "metadata-pool", ReservedBytes: 12, ByteLimit: 100, BackingBytes: 3, CreditBytes: 2, MetadataBytes: proto.Uint64(7)}}, {Version: 1, Capture: &data.CapturePacketQueues{OwnerEpoch: "current-zero"}}, {Version: 99, Capture: &data.CapturePacketQueues{OwnerEpoch: "future", RegularLen: 13}, InputPayload: &data.CaptureInputPayloadReservation{OwnerEpoch: "input", ReservedBytes: 17, RegularReservedBytes: 5}, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "forward", ReservedBytes: 17, BackingBytes: 13, CreditBytes: 4}, BatchQueue: &data.PacketBatchQueue{OwnerEpoch: "batch", Len: 3, Capacity: 7}}} {
 		snapshot.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 7})
 		snapshot.Capture.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 8})
 		want := packetqueuetelemetry.Clone(snapshot)

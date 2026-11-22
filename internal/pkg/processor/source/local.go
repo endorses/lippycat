@@ -1801,10 +1801,10 @@ func (s *LocalSource) publishBatch() (completion func()) {
 }
 
 func (s *LocalSource) normalizeLocalPacket(packet *data.CapturedPacket) (*pipeline.PacketEnvelope, error) {
-	return grpcadapter.FromCapturedPacket(packet, pipeline.SourceProvenance{
+	return grpcadapter.FromCapturedPacketWithMetadata(packet, pipeline.SourceProvenance{
 		Kind:   pipeline.SourceLiveCapture,
 		NodeID: s.SourceID(),
-	})
+	}, s.setPacketMetadata)
 }
 
 // normalizeObservedLocalPacket retains local facts across the protobuf-backed

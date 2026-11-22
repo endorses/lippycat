@@ -590,7 +590,8 @@ message EmailMetadata {
 
 // BatchStats contains statistics about a hunter's capture
 // Source-owned queue observations, sampled without advancing capture, custody,
-// expiry or policy. Version 1; unknown versions are unavailable to interpreters.
+// expiry or policy. Version 2 adds metadata allowance; version 1 remains readable.
+// Unknown versions are unavailable to interpreters.
 // Absent submessages mean no measured owner, not an empty queue. Each owner has
 // an independent lifetime. These gauges are not cumulative loss/throughput,
 // process memory, receiver acceptance or flow-control inputs. Do not fleet-sum.
@@ -626,10 +627,12 @@ message CaptureInputPayloadReservation {
 }
 
 // Shared queue-owned packet/encoded-payload reservations through final release.
-// reserved_bytes = backing_bytes + credit_bytes in one pool-locked observation.
+// Version 1: reserved_bytes = backing_bytes + credit_bytes, metadata absent.
+// Version 2: reserved_bytes = backing_bytes + credit_bytes + metadata_bytes.
 // backing_bytes deduplicates overlapping backing intervals within this owner;
 // credit_bytes reserves disk replay/decode capacity before exact arrays exist.
-// Does not include arbitrary metadata objects, parser scratch, heap or RSS.
+// metadata_bytes is a conservative scalar-preparation/metadata allowance, not
+// measured object size. Does not describe arbitrary parser scratch, heap or RSS.
 message ForwardingPayloadReservation {
     string owner_epoch = 1;
     uint64 reserved_bytes = 2;
@@ -637,6 +640,8 @@ message ForwardingPayloadReservation {
     uint64 backing_bytes = 4;
     uint64 credit_bytes = 5;
     uint64 allocation_groups = 6;
+    // Version 2 requires presence, including a measured zero.
+    optional uint64 metadata_bytes = 7;
 }
 
 // Approximate instantaneous channel slots, in batches (not packet products).

@@ -53,7 +53,7 @@ func TestPacketQueueTelemetryNativeOwnersAndPublication(t *testing.T) {
 }
 
 func TestPacketQueueTelemetrySourceProjectionPreservesOriginalCustodyBytes(t *testing.T) {
-	q := &data.PacketQueueTelemetry{Version: 2, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "future-pool", ReservedBytes: 8, BackingBytes: 8}}
+	q := &data.PacketQueueTelemetry{Version: 99, ForwardingPayload: &data.ForwardingPayloadReservation{OwnerEpoch: "future-pool", ReservedBytes: 8, BackingBytes: 8}}
 	q.ProtoReflect().SetUnknown([]byte{0xa0, 6, 1})
 	q.ForwardingPayload.ProtoReflect().SetUnknown([]byte{0xa0, 6, 2})
 	original := &data.PacketBatch{HunterId: "edge", Sequence: 1, TimestampNs: 123, Stats: &data.BatchStats{CounterEpoch: "source", PacketQueues: q}}

@@ -114,11 +114,10 @@ func (h *Hunter) learnedCaptureEnvelope(info capture.PacketInfo) (*pipeline.Pack
 		}
 	}
 	if metadata != nil {
-		encoded, err := grpcadapter.MetadataFromProto(metadata)
+		err := grpcadapter.SetMetadataWithPool(envelope, metadata, h.forwardingPayloadPool)
 		if err != nil {
 			return nil, err
 		}
-		envelope.Metadata = encoded
 	}
 	envelope.MatchedFilterIDs = stableFilterIDUnion(envelope.DirectMatchedFilterIDs, envelope.InheritedMatchedFilterIDs)
 	envelope.CurrentCaptureSelection = func() bool { return h.learnedCaptureAllowed(envelope) }

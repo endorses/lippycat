@@ -3090,7 +3090,8 @@ func (x *EmailMetadata) GetContentType() string {
 
 // BatchStats contains statistics about a hunter's capture
 // Source-owned queue observations, sampled without advancing capture, custody,
-// expiry or policy. Version 1; unknown versions are unavailable to interpreters.
+// expiry or policy. Version 2 adds metadata allowance; version 1 remains readable.
+// Unknown versions are unavailable to interpreters.
 // Absent submessages mean no measured owner, not an empty queue. Each owner has
 // an independent lifetime. These gauges are not cumulative loss/throughput,
 // process memory, receiver acceptance or flow-control inputs. Do not fleet-sum.
@@ -3344,10 +3345,12 @@ func (x *CaptureInputPayloadReservation) GetRegularByteLimit() uint64 {
 }
 
 // Shared queue-owned packet/encoded-payload reservations through final release.
-// reserved_bytes = backing_bytes + credit_bytes in one pool-locked observation.
+// Version 1: reserved_bytes = backing_bytes + credit_bytes, metadata absent.
+// Version 2: reserved_bytes = backing_bytes + credit_bytes + metadata_bytes.
 // backing_bytes deduplicates overlapping backing intervals within this owner;
 // credit_bytes reserves disk replay/decode capacity before exact arrays exist.
-// Does not include arbitrary metadata objects, parser scratch, heap or RSS.
+// metadata_bytes is a conservative scalar-preparation/metadata allowance, not
+// measured object size. Does not describe arbitrary parser scratch, heap or RSS.
 type ForwardingPayloadReservation struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	OwnerEpoch       string                 `protobuf:"bytes,1,opt,name=owner_epoch,json=ownerEpoch,proto3" json:"owner_epoch,omitempty"`
@@ -3356,8 +3359,10 @@ type ForwardingPayloadReservation struct {
 	BackingBytes     uint64                 `protobuf:"varint,4,opt,name=backing_bytes,json=backingBytes,proto3" json:"backing_bytes,omitempty"`
 	CreditBytes      uint64                 `protobuf:"varint,5,opt,name=credit_bytes,json=creditBytes,proto3" json:"credit_bytes,omitempty"`
 	AllocationGroups uint64                 `protobuf:"varint,6,opt,name=allocation_groups,json=allocationGroups,proto3" json:"allocation_groups,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Version 2 requires presence, including a measured zero.
+	MetadataBytes *uint64 `protobuf:"varint,7,opt,name=metadata_bytes,json=metadataBytes,proto3,oneof" json:"metadata_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ForwardingPayloadReservation) Reset() {
@@ -3428,6 +3433,13 @@ func (x *ForwardingPayloadReservation) GetCreditBytes() uint64 {
 func (x *ForwardingPayloadReservation) GetAllocationGroups() uint64 {
 	if x != nil {
 		return x.AllocationGroups
+	}
+	return 0
+}
+
+func (x *ForwardingPayloadReservation) GetMetadataBytes() uint64 {
+	if x != nil && x.MetadataBytes != nil {
+		return *x.MetadataBytes
 	}
 	return 0
 }
@@ -5819,7 +5831,7 @@ const file_data_proto_rawDesc = "" +
 	"\n" +
 	"byte_limit\x18\x03 \x01(\x04R\tbyteLimit\x124\n" +
 	"\x16regular_reserved_bytes\x18\x04 \x01(\x04R\x14regularReservedBytes\x12,\n" +
-	"\x12regular_byte_limit\x18\x05 \x01(\x04R\x10regularByteLimit\"\xfa\x01\n" +
+	"\x12regular_byte_limit\x18\x05 \x01(\x04R\x10regularByteLimit\"\xb9\x02\n" +
 	"\x1cForwardingPayloadReservation\x12\x1f\n" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12%\n" +
@@ -5828,7 +5840,9 @@ const file_data_proto_rawDesc = "" +
 	"byte_limit\x18\x03 \x01(\x04R\tbyteLimit\x12#\n" +
 	"\rbacking_bytes\x18\x04 \x01(\x04R\fbackingBytes\x12!\n" +
 	"\fcredit_bytes\x18\x05 \x01(\x04R\vcreditBytes\x12+\n" +
-	"\x11allocation_groups\x18\x06 \x01(\x04R\x10allocationGroups\"a\n" +
+	"\x11allocation_groups\x18\x06 \x01(\x04R\x10allocationGroups\x12*\n" +
+	"\x0emetadata_bytes\x18\a \x01(\x04H\x00R\rmetadataBytes\x88\x01\x01B\x11\n" +
+	"\x0f_metadata_bytes\"a\n" +
 	"\x10PacketBatchQueue\x12\x1f\n" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
@@ -6201,6 +6215,7 @@ func file_data_proto_init() {
 		return
 	}
 	file_data_proto_msgTypes[14].OneofWrappers = []any{}
+	file_data_proto_msgTypes[23].OneofWrappers = []any{}
 	file_data_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

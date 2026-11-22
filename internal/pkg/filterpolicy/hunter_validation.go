@@ -3,6 +3,8 @@ package filterpolicy
 import (
 	"errors"
 	"strings"
+
+	"github.com/endorses/lippycat/internal/pkg/securestore"
 )
 
 // NormalizeHunter resolves the shared policy defaults and checks the existing
@@ -28,6 +30,11 @@ func NormalizeHunter(c Config) (Config, error) {
 	}
 	if c.Owner == "li" && c.Startup != "wait" {
 		return Config{}, errors.New("LI-owned capture requires startup wait for a fresh signed revision")
+	}
+	if c.StorageProtection == "encrypted" {
+		if err := securestore.ValidateKeyConfig(c.StorageKeys); err != nil {
+			return Config{}, err
+		}
 	}
 	return c, nil
 }

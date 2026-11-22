@@ -85,6 +85,7 @@ type Config struct {
 	Packets                packetforwarding.Config
 	FilterPolicy           filterpolicy.Config
 	EventAnalysis          *eventconfig.Config
+	IncludeHTTPHeaders     bool // Owned sensitive enrichment decision for this run.
 	MediaAdmission         *admissionintegration.Session
 	MediaRules             mediarules.Settings
 	VoIPInterfaceDomains   map[string]mediaadmission.DomainID
@@ -938,6 +939,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			OpenMediaRules:      h.openMediaRules,
 			InventoryEnabled:    h.config.EventAnalysis.Inventory.Enabled,
 			DNSNoticesEnabled:   h.config.EventAnalysis.EffectiveDNS().DetectTunneling,
+			IncludeHTTPHeaders:  h.config.IncludeHTTPHeaders,
 			SSHEnabled:          h.config.EventAnalysis.EffectiveSSH().Enabled,
 			RequiredEventKinds:  protoadapter.RequiredDNSNoticeKinds(nil, h.config.EventAnalysis.EffectiveDNS().DetectTunneling),
 			ProcessorAddr:       "", // Processors is the normalized source of truth.
@@ -1374,7 +1376,7 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 	policy := eventspool.SessionPolicy{
 		AnalysisFingerprint: h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint()))),
 		Version:             1, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID,
-		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers"), SemanticRevision: 1,
+		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, SemanticRevision: 1,
 	}
 	if h.config.EventDestination != (eventdest.Binding{}) {
 		policy.Version = 2
@@ -1404,7 +1406,7 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if err = dispatcher.Register(sink); err != nil {
 		return nil, nil, nil, err
 	}
-	runtimeConfig := eventanalysis.Config{OnCountersSaturated: h.statsCollector.MarkCountersSaturated, OnRetentionCountersSaturated: h.statsCollector.MarkCountersSaturated, OnAssociationCountersSaturated: h.statsCollector.MarkCountersSaturated, Policy: h.config.EventAnalysis, DetectorNodeID: h.config.HunterID, AnalysisEpoch: producer.SessionID(), Dispatcher: dispatcher, LiveExpiry: !h.IsOfflineCapture(), IncludeHTTPHeaders: viper.GetBool("logs.include_http_headers")}
+	runtimeConfig := eventanalysis.Config{OnCountersSaturated: h.statsCollector.MarkCountersSaturated, OnRetentionCountersSaturated: h.statsCollector.MarkCountersSaturated, OnAssociationCountersSaturated: h.statsCollector.MarkCountersSaturated, Policy: h.config.EventAnalysis, DetectorNodeID: h.config.HunterID, AnalysisEpoch: producer.SessionID(), Dispatcher: dispatcher, LiveExpiry: !h.IsOfflineCapture(), IncludeHTTPHeaders: h.config.IncludeHTTPHeaders}
 	if h.config.HTTPEvents != nil {
 		runtimeConfig.HTTP = h.config.HTTPEvents.parserConfig(h.httpEventSelector)
 		runtimeConfig.MaxReassemblyStreams = h.config.HTTPEvents.MaxSessions

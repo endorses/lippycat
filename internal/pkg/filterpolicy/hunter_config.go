@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/spf13/viper"
 )
 
@@ -132,6 +133,9 @@ func decodeHunterPolicy(source, target reflect.Value, path string) error {
 	case reflect.Slice:
 		if (source.Kind() != reflect.Slice && source.Kind() != reflect.Array) || (source.Kind() == reflect.Slice && source.IsNil()) {
 			return fmt.Errorf("%s must be a list", path)
+		}
+		if target.Type().Elem() == reflect.TypeFor[securestore.KeyRef]() && source.Len() > securestore.MaxPriorKeys {
+			return fmt.Errorf("%s supports at most four prior read keys", path)
 		}
 		if size := target.Type().Elem().Size(); size > 0 && uint64(source.Len()) > uint64(math.MaxInt)/uint64(size) {
 			return fmt.Errorf("%s list cannot be represented", path)

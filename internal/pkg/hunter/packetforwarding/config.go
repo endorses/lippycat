@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
@@ -41,7 +43,7 @@ func (c Config) Normalize() (Config, error) {
 		return Config{}, errors.New("packet delivery profile must be best_effort or reliable")
 	}
 	if c.DeliveryProfile == "best_effort" {
-		if c.AckScope != "" || c.DestinationID != "" || c.TrustedCert != "" || c.Spool.Directory != "" || c.Spool.Protection != "" || c.Spool.hasResourceLimits() {
+		if c.AckScope != "" || c.DestinationID != "" || c.TrustedCert != "" || c.Spool.Directory != "" || c.Spool.Protection != "" || c.Spool.hasResourceLimits() || c.Spool.ExhaustionPolicy != "" || c.Spool.hasKeys() {
 			return Config{}, errors.New("raw receipt and spool settings require reliable packet delivery")
 		}
 		return c, nil
@@ -52,18 +54,59 @@ func (c Config) Normalize() (Config, error) {
 	if c.AckScope != "receiver" && c.AckScope != "central" {
 		return Config{}, errors.New("packet ack scope must be receiver or central")
 	}
-	if c.DestinationID == "" || c.TrustedCert == "" {
+	if !validReceiptDestination(c.DestinationID) || !validPacketPath(c.TrustedCert) {
 		return Config{}, errors.New("reliable packets require destination_id and a pinned trusted receipt certificate")
-	}
-	if c.Spool.Directory == "" || c.Spool.Protection == "" {
-		return Config{}, errors.New("reliable packets require explicit spool directory and protection")
 	}
 	var err error
 	c.Spool, err = c.Spool.NormalizeResources()
 	if err != nil {
 		return Config{}, err
 	}
+	if err := c.validateStorageReferences(); err != nil {
+		return Config{}, err
+	}
+	c.Spool.Keys.Prior = append([]securestore.KeyRef(nil), c.Spool.Keys.Prior...)
 	return c, nil
+}
+
+func (c SpoolConfig) hasKeys() bool {
+	return c.Keys.Active.ID != "" || c.Keys.Active.File != "" || len(c.Keys.Prior) > 0 || c.Keys.LegacyID != ""
+}
+
+func validPacketPath(path string) bool {
+	return path != "" && strings.IndexByte(path, 0) < 0
+}
+
+// Receipt authorities already have this shape requirement in LoadVerifier.
+func validReceiptDestination(id string) bool {
+	return validPacketSource(id) && !strings.ContainsFunc(id, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+}
+
+// Match the persistent spool's existing bounded source/destination identity.
+func validPacketSource(id string) bool {
+	return id != "" && len(id) <= 256 && utf8.ValidString(id) && strings.IndexByte(id, 0) < 0
+}
+
+func (c Config) validateStorageReferences() error {
+	if !validPacketPath(c.Spool.Directory) || c.Spool.Protection == "" {
+		return errors.New("reliable packets require explicit spool directory and protection")
+	}
+	if c.Spool.Protection != packetspool.Private && c.Spool.Protection != packetspool.Encrypted {
+		return errors.New("packet spool protection must explicitly be private or encrypted")
+	}
+	if !validReceiptDestination(c.DestinationID) {
+		return errors.New("packet spool requires a bounded destination identity")
+	}
+	if c.Spool.Protection == packetspool.Private {
+		if c.Spool.hasKeys() {
+			return errors.New("private packet storage forbids encryption keys")
+		}
+		return nil
+	}
+	if err := securestore.ValidateKeyConfig(c.Spool.Keys); err != nil {
+		return fmt.Errorf("packet spool encryption references: %w", err)
+	}
+	return nil
 }
 
 func (c SpoolConfig) hasResourceLimits() bool {
@@ -90,6 +133,15 @@ func (c Config) SpoolConfig(source string) (packetspool.Config, error) {
 		return packetspool.Config{}, resourceErr
 	}
 	c.Spool = spool
+	if !validPacketSource(source) {
+		return packetspool.Config{}, errors.New("packet spool requires a bounded source identity")
+	}
+	if c.AckScope != packetspool.Receiver && c.AckScope != packetspool.Central {
+		return packetspool.Config{}, errors.New("packet spool ack scope must be receiver or central")
+	}
+	if err := c.validateStorageReferences(); err != nil {
+		return packetspool.Config{}, err
+	}
 	var keys *securestore.Keyring
 	if c.Spool.Protection == packetspool.Encrypted {
 		var err error
@@ -97,8 +149,6 @@ func (c Config) SpoolConfig(source string) (packetspool.Config, error) {
 		if err != nil {
 			return packetspool.Config{}, err
 		}
-	} else if c.Spool.Keys.Active.ID != "" || c.Spool.Keys.Active.File != "" || len(c.Spool.Keys.Prior) > 0 {
-		return packetspool.Config{}, errors.New("private packet storage forbids encryption keys")
 	}
 	config, err := (packetspool.Config{Directory: c.Spool.Directory, SourceID: source, DestinationID: c.DestinationID, AckScope: c.AckScope, Protection: c.Spool.Protection, Keys: keys, MaxBytes: c.Spool.MaxBytes, MaxRecordBytes: c.Spool.MaxRecordBytes, MaxReadBytes: c.Spool.MaxReadBytes, MaxAge: c.Spool.MaxAge, MaxRecords: c.Spool.MaxRecords, MaxLossRanges: c.Spool.MaxLossRanges, Policy: packetspool.ExhaustionPolicy(c.Spool.ExhaustionPolicy)}).Validate()
 	if err != nil {

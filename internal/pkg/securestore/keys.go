@@ -64,19 +64,46 @@ func ParseReadKey(value string) (KeyRef, error) {
 	return KeyRef{ID: id, File: path}, nil
 }
 
-func LoadKeyring(cfg KeyConfig) (*Keyring, error) {
+// ValidateKeyConfig validates references without reading any key material. It
+// applies the same ID, collection and legacy-selection rules as LoadKeyring.
+func ValidateKeyConfig(cfg KeyConfig) error {
 	if len(cfg.Prior) > MaxPriorKeys {
-		return nil, errors.New("at most four prior read keys are supported")
+		return errors.New("at most four prior read keys are supported")
+	}
+	var ids [MaxPriorKeys + 1]string
+	var references [MaxPriorKeys + 1]KeyRef
+	references[0] = cfg.Active
+	copy(references[1:], cfg.Prior)
+	refs := references[:1+len(cfg.Prior)]
+	for index, ref := range refs {
+		if !validKeyID(ref.ID) || ref.File == "" || strings.IndexByte(ref.File, 0) >= 0 {
+			return errors.New("encrypted storage requires a valid key ID and key file")
+		}
+		for _, prior := range ids[:index] {
+			if prior == ref.ID {
+				return errors.New("duplicate encryption key ID")
+			}
+		}
+		ids[index] = ref.ID
+	}
+	if cfg.LegacyID != "" {
+		for _, id := range ids[:len(refs)] {
+			if id == cfg.LegacyID {
+				return nil
+			}
+		}
+		return errors.New("legacy key ID is not configured")
+	}
+	return nil
+}
+
+func LoadKeyring(cfg KeyConfig) (*Keyring, error) {
+	if err := ValidateKeyConfig(cfg); err != nil {
+		return nil, err
 	}
 	refs := append([]KeyRef{cfg.Active}, cfg.Prior...)
 	r := &Keyring{keys: make(map[string]*key, len(refs))}
 	for i, ref := range refs {
-		if !validKeyID(ref.ID) || ref.File == "" {
-			return nil, errors.New("encrypted storage requires a valid key ID and key file")
-		}
-		if _, exists := r.keys[ref.ID]; exists {
-			return nil, errors.New("duplicate encryption key ID")
-		}
 		data, identity, err := ReadFileWithIdentity(ref.File, KeyBytes)
 		if err != nil {
 			return nil, fmt.Errorf("read encryption key: %w", err)
@@ -108,9 +135,6 @@ func LoadKeyring(cfg KeyConfig) (*Keyring, error) {
 	}
 	if cfg.LegacyID != "" {
 		r.legacy = r.keys[cfg.LegacyID]
-		if r.legacy == nil {
-			return nil, errors.New("legacy key ID is not configured")
-		}
 	}
 	return r, nil
 }

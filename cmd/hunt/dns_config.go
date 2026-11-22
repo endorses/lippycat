@@ -79,7 +79,11 @@ func resolveHunterDNSConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterDNSConf
 	if err != nil {
 		return result, err
 	}
-	result.DetectTunneling, err = hunterDNSTunnelingSetting.Resolve(v, flags)
+	if hunterCanonicalDNSNoticesProvided(v, flags) {
+		result.DetectTunneling, err = dnsNoticesSetting.Resolve(v, flags)
+	} else {
+		result.DetectTunneling, _, err = resolveHunterLegacyDNSNotices(v, flags)
+	}
 	if err != nil {
 		return result, err
 	}

@@ -118,7 +118,7 @@ func TestHunterFromViperEffectiveParentAndNullShapes(t *testing.T) {
 func TestHunterFromViperNativeAndNestedReferencesAreOwned(t *testing.T) {
 	input := pureHunterPolicy()
 	input.StorageProtection = "encrypted"
-	input.StorageKeys = securestore.KeyConfig{Active: securestore.KeyRef{ID: "active", File: "/not-opened/active"}, Prior: []securestore.KeyRef{{ID: "prior", File: "/not-opened/prior"}}, LegacyID: "legacy"}
+	input.StorageKeys = securestore.KeyConfig{Active: securestore.KeyRef{ID: "active", File: "/not-opened/active"}, Prior: []securestore.KeyRef{{ID: "prior", File: "/not-opened/prior"}}, LegacyID: "prior"}
 	got, err := readHunterPolicy(&input)
 	require.NoError(t, err)
 	want, err := filterpolicy.NormalizeHunter(input)
@@ -131,10 +131,10 @@ func TestHunterFromViperNativeAndNestedReferencesAreOwned(t *testing.T) {
 
 	values := hunterPolicyValues()
 	values["storage_protection"] = "encrypted"
-	values["storage_keys"] = map[string]any{"ACTIVE": &securestore.KeyRef{ID: "active", File: "/not-opened/active"}, "Prior": []*securestore.KeyRef{{ID: "prior", File: "/not-opened/prior"}}, "LegacyID": "legacy", "ignored": true}
+	values["storage_keys"] = map[string]any{"ACTIVE": &securestore.KeyRef{ID: "active", File: "/not-opened/active"}, "Prior": []*securestore.KeyRef{{ID: "prior", File: "/not-opened/prior"}}, "LegacyID": "prior", "ignored": true}
 	got, err = readHunterPolicy(values)
 	require.NoError(t, err)
-	require.Equal(t, "legacy", got.StorageKeys.LegacyID)
+	require.Equal(t, "prior", got.StorageKeys.LegacyID)
 	require.Equal(t, "prior", got.StorageKeys.Prior[0].ID)
 	for _, replicas := range []any{[]failover.Endpoint{{Address: "replica.example:55555"}}, []*failover.Endpoint{{Address: "replica.example:55555"}}, []any{map[string]any{"address": "replica.example:55555", "TLS_SERVER_NAME": "replica.example"}}} {
 		values := hunterPolicyValues()
@@ -191,10 +191,51 @@ func TestHunterFromViperSelectedYAMLTypedValuesAndPrivacy(t *testing.T) {
 	}
 	v := viper.New()
 	v.SetConfigType("yaml")
-	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  filter_policy:\n    mode: shared\n    domain: capture\n    authority: authority\n    trusted_cert: /not-opened/trust\n    state_file: /not-created/state\n    sync_interval: 2s\n    storage_protection: encrypted\n    storage_keys:\n      active: {id: active, file: /not-opened/key}\n      prior: [{id: prior, file: /not-opened/prior}]\n      legacyid: legacy\n")))
+	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  filter_policy:\n    mode: shared\n    domain: capture\n    authority: authority\n    trusted_cert: /not-opened/trust\n    state_file: /not-created/state\n    sync_interval: 2s\n    storage_protection: encrypted\n    storage_keys:\n      active: {id: active, file: /not-opened/key}\n      prior: [{id: prior, file: /not-opened/prior}]\n      legacyid: prior\n")))
 	got, err := filterpolicy.HunterFromViper(v, "hunter")
 	require.NoError(t, err)
 	want, err := filterpolicy.FromViper(v, "hunter")
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+}
+
+func TestHunterFromViperPriorBoundBeforeCopyAndSharedValidation(t *testing.T) {
+	for _, typed := range []bool{false, true} {
+		for _, count := range []int{securestore.MaxPriorKeys, securestore.MaxPriorKeys + 1} {
+			t.Run(fmt.Sprintf("typed=%t/count=%d", typed, count), func(t *testing.T) {
+				values := hunterPolicyValues()
+				values["storage_protection"] = "encrypted"
+				refs := make([]securestore.KeyRef, count)
+				objects := make([]any, count)
+				for index := range count {
+					refs[index] = securestore.KeyRef{ID: fmt.Sprintf("prior%d", index), File: "/not-opened/SECRET-prior"}
+					objects[index] = map[string]any{"id": refs[index].ID, "file": refs[index].File}
+				}
+				if typed {
+					values["storage_keys"] = securestore.KeyConfig{Active: securestore.KeyRef{ID: "active", File: "/not-opened/SECRET-active"}, Prior: refs}
+				} else {
+					values["storage_keys"] = map[string]any{"active": map[string]any{"id": "active", "file": "/not-opened/SECRET-active"}, "prior": objects}
+				}
+				got, err := readHunterPolicy(values)
+				if count == securestore.MaxPriorKeys {
+					require.NoError(t, err)
+					require.Len(t, got.StorageKeys.Prior, count)
+				} else {
+					require.ErrorContains(t, err, "hunter.filter_policy.storage_keys.prior supports at most four")
+					require.NotContains(t, err.Error(), "SECRET")
+				}
+			})
+		}
+	}
+	values := hunterPolicyValues()
+	values["storage_protection"] = "encrypted"
+	values["storage_keys"] = map[string]any{"active": map[string]any{"id": "active", "file": "/not-opened/SECRET-active"}, "prior": []any{map[string]any{"id": "SECRET/invalid", "file": "/not-opened/SECRET-prior"}}}
+	_, err := readHunterPolicy(values)
+	require.ErrorContains(t, err, "valid key ID")
+	require.NotContains(t, err.Error(), "SECRET")
+	// The existing key bound must not accidentally become a replica-list cap.
+	values = hunterPolicyValues()
+	values["replicas"] = make([]failover.Endpoint, securestore.MaxPriorKeys+1)
+	_, err = readHunterPolicy(values)
+	require.EqualError(t, err, "hunters cannot sign or replicate authority policy")
 }

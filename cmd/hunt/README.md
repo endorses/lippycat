@@ -1099,6 +1099,8 @@ In YAML files, the root `voip`, `events`, `packets`, and `filter_policy` mapping
 
 Each family section must be a mapping. Explicit `null` leaves inside it still undergo the setting's normal validation. These aliases add no environment-variable names and do not apply to `http`/`hunter.http` or `processor` settings. Explicit CLI flags still override documented environment variables, then normalized file settings, then defaults.
 
+Hunter raw-packet destination, receipt-certificate and spool text fields require strings; key references require typed objects and a list of prior keys. Nulls, scalar conversions and NUL-containing text fail before debug startup. Best-effort delivery rejects receipt/spool controls, including exhaustion policy and all key references. Reliable private storage forbids encryption references, including a legacy key ID; encrypted storage validates the active/prior IDs, paths, duplicates, four-prior-key bound and legacy membership before reading any key file. Existing limits and formats remain unchanged; certificate and key-material verification still occur during initialization.
+
 Hunter `filter_policy` values are checked before debug listeners, stores or capture open. Text fields require strings; `sync_interval` accepts a unit-bearing duration string or integer nanoseconds, with zero retaining the five-second shared-policy default. Nulls, booleans, fractional numbers and malformed nested key references are rejected without printing their values. Hunters reject authority signing keys and replicas, and LI-owned policy requires `startup: wait`. Certificate loading, stored-policy verification and capture authorization still occur during their existing initialization steps.
 
 Complementary sections can be split between the two spellings:
@@ -1219,6 +1221,8 @@ The canonical ID is `hunter.id` with `--id` (`-I`) or `LIPPYCAT_HUNTER_ID`. The 
 
 The root `events`/`packets` and `hunter.events`/`hunter.packets` mappings remain file aliases only; they add no environment-variable names.
 
+Hunter resolves `logs.include_http_headers` from `LIPPYCAT_LOGS_INCLUDE_HTTP_HEADERS`, YAML and the existing `false` default, accepting only native booleans or complete `true`/`false` strings. Explicit false overrides a lower-priority true value. The checked decision is shared by registration, retained event-session policy, analysis and packet forwarding; changing global settings after construction cannot enable enrichment for that run. Typed callers use `hunter.Config.IncludeHTTPHeaders`, which defaults to false.
+
 ### Common Boolean Settings
 
 The nine common hunter switches below resolve an explicitly changed CLI flag first, then the exact documented environment variable, the selected YAML file, and the default. A bare boolean flag means `true`; an explicit value such as `--inventory=false` overrides lower-priority sources. Native YAML booleans and full `true`/`false` strings are accepted case-insensitively, including `TrUe`. Whitespace, numeric values, abbreviated forms, `on`/`off`, `null`, collections and empty strings are rejected when selected; an explicitly empty environment value is invalid. A valid higher-priority value can override an invalid lower-priority leaf. These rules apply to the listed hunter switches.
@@ -1235,7 +1239,7 @@ The nine common hunter switches below resolve an explicitly changed CLI flag fir
 | `--inventory`                 | `events.inventory.enabled`          | `LIPPYCAT_EVENTS_INVENTORY_ENABLED`          | `true`  |
 | `--ssh-analysis`              | `events.ssh.enabled`                | `LIPPYCAT_EVENTS_SSH_ENABLED`                | `true`  |
 
-DNS notices retain a legacy fallback when the canonical CLI/environment/YAML setting is omitted: `dns.detect_tunneling` still applies, or a nonempty `processor.tunneling_command` enables detection if the legacy setting is also absent. Explicit canonical `false` overrides that fallback. The table’s `false` default applies when neither path enables detection; legacy protocol-local parsing is unchanged.
+DNS notices retain a legacy fallback when the canonical CLI/environment/YAML setting is omitted: `dns.detect_tunneling` or `LIPPYCAT_DNS_DETECT_TUNNELING` still applies, or a nonempty `processor.tunneling_command` enables detection if the legacy setting is also absent. The selected legacy value uses the same strict boolean rules on every hunter profile. Explicit canonical `false` overrides the fallback, including a malformed legacy value. Dedicated DNS retains its existing enabled default; other profiles remain disabled when neither path enables detection.
 
 The root `events` and `hunter.events` mappings remain YAML file aliases; they do not create additional environment names. Use the exact environment variable listed for each setting.
 

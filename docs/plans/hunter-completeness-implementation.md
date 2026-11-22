@@ -210,6 +210,8 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Strictly resolve publisher source mappings and call lifetimes before processor/tap debug, admission or persistent ownership; cache the complete checked candidate, preserve domain widths, effective-object precedence, defaults and existing mapping authority, and validate typed processor publication before resources open.
 - [x] Strictly decode all hunter filter-policy fields and nested key/replica types from the effective policy object; reuse pure hunter-role validation before preparation/debug/stores, preserve defaults and processor behavior, and refuse forbidden replica values without echoing them.
 - [x] Retain strict decimal results for all five shared RADIUS resource counts through CLI/environment/YAML resolution; preserve existing bounds and flag types, validate without constructing an owner, and consume one checked hunter candidate per execution before debug startup.
+- [x] Strictly decode the remaining raw-packet destination/receipt/spool fields without reinterpreting checked profile/resource controls; validate applicability, protection and complete key references before debug, preparation or store access, and enforce existing key-list bounds before copying.
+- [x] Resolve HTTP-header enrichment and selected legacy DNS-notice fallback strictly before startup; share the header decision across registration, retained event policy, analysis and forwarding, preserve canonical DNS precedence and dedicated defaults, and avoid later global rereads.
 - [x] Reject coercion and uint32 wrapping in hunter/tap observation-domain maps and matching RTP admission maps before startup; retain explicit zero, full-width valid identities, omitted/empty semantics and selected-file key-shape validation.
 - [x] Validate interface/backend selection and TLS roots/client certificate-key pairs early. Normalize the production boolean case-insensitively and reject insecure production combinations before activation.
 - [x] Resolve the role's `insecure`, hunter/watch `tls.skip_verify` and tap/processor `tls.client_auth` switches with strict boolean input and explicit-false precedence. Preserve compatible root `insecure` file fallback without letting generic getters mask the role's canonical setting.
@@ -297,6 +299,31 @@ other identity and duration controls retain their existing behavior. Pure typed
 normalization creates no correlation owner. Hunter caches the complete RADIUS
 candidate before debug setup, consumes it once at runtime, and clears it on failed
 preparation or debug startup so a later direct entry revalidates current settings.
+
+Remaining packet-field compatibility: retain effective parent-object selection,
+file aliases and existing key-reference spellings. Project only destination,
+receipt certificate, spool directory/protection/exhaustion and key references;
+already checked profiles and resource values remain authoritative, including
+higher-priority overrides of malformed lower leaves. Reject null, scalar/list
+coercions and NUL text without echoing values. Best-effort packets cannot use
+spool exhaustion or key references; private storage forbids all key references,
+including legacy IDs. Apply existing destination, resource, protection, key-ID,
+four-prior-key, duplicate and legacy-membership rules before key reads; leave
+material/inode/certificate checks in their resourceful owners. Encrypted Hunter
+policy reuses the same pure reference validator. Both decoders enforce the
+existing prior-key limit before allocating a copied list; replica lists do not
+inherit that cryptographic limit. Do not change formats, defaults or authority.
+
+The existing HTTP-header setting resolves canonical environment, selected YAML
+and false default without a new flag. Accept native booleans and complete
+true/false text only. Typed Hunter and connection callers provide the owned
+`IncludeHTTPHeaders` value explicitly; registration, retained policy, analysis
+and forwarding never resample the global switch. Preserve pending event-session
+compatibility checks rather than changing their saved enrichment policy. DNS
+notices select explicit canonical configuration first, then strictly parse the
+legacy switch and existing command fallback. Canonical false also overrides a
+malformed legacy value on dedicated DNS; dedicated omission remains enabled,
+while other profiles retain their no-fallback disabled default.
 
 ### Behavior settings to implement
 

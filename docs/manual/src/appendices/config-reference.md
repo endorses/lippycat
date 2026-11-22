@@ -233,6 +233,8 @@ stream schemas, hierarchy behavior, rotation, and privacy guidance.
 | `files.max_size`                  | integer  | `10485760`                                    | Maximum bytes analyzed or extracted per file.                              |
 | `files.total_size`                | integer  | `104857600`                                   | Maximum bytes extracted over the process lifetime.                         |
 
+Hunter resolves `logs.include_http_headers` from `LIPPYCAT_LOGS_INCLUDE_HTTP_HEADERS`, YAML and the existing `false` default, accepting only native booleans or complete `true`/`false` strings. Explicit false overrides a lower-priority true value. The checked decision is shared by registration, retained event-session policy, analysis and packet forwarding; changing global settings after construction cannot enable enrichment for that run. Typed callers use `hunter.Config.IncludeHTTPHeaders`, which defaults to false.
+
 ### Network Observation Settings {#network-observation-settings}
 
 These shared settings apply to hunter, processor/tap, sniff, local/offline TUI,
@@ -584,7 +586,7 @@ The nine common hunter switches below resolve an explicitly changed CLI flag fir
 | `--inventory`                 | `events.inventory.enabled`          | `LIPPYCAT_EVENTS_INVENTORY_ENABLED`          | `true`  |
 | `--ssh-analysis`              | `events.ssh.enabled`                | `LIPPYCAT_EVENTS_SSH_ENABLED`                | `true`  |
 
-DNS notices retain a legacy fallback when the canonical CLI/environment/YAML setting is omitted: `dns.detect_tunneling` still applies, or a nonempty `processor.tunneling_command` enables detection if the legacy setting is also absent. Explicit canonical `false` overrides that fallback. The table’s `false` default applies when neither path enables detection; legacy protocol-local parsing is unchanged.
+DNS notices retain a legacy fallback when the canonical CLI/environment/YAML setting is omitted: `dns.detect_tunneling` or `LIPPYCAT_DNS_DETECT_TUNNELING` still applies, or a nonempty `processor.tunneling_command` enables detection if the legacy setting is also absent. The selected legacy value uses the same strict boolean rules on every hunter profile. Explicit canonical `false` overrides the fallback, including a malformed legacy value. Dedicated DNS retains its existing enabled default; other profiles remain disabled when neither path enables detection.
 
 The root `events` and `hunter.events` mappings remain YAML file aliases; they do not create additional environment names. Use the exact environment variable listed for each setting.
 

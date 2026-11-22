@@ -121,3 +121,46 @@ func TestNormalizeHunterPolicyForbiddenReplicasNeverEchoValues(t *testing.T) {
 		require.NotContains(t, got.Error(), "SECRET")
 	}
 }
+
+func TestNormalizeHunterPolicyPreflightsAllEncryptedReferences(t *testing.T) {
+	base := pureHunterPolicy()
+	base.StorageProtection = "encrypted"
+	base.StorageKeys.Active = securestore.KeyRef{ID: "active", File: "/not-opened/SECRET-active"}
+	for _, test := range []struct {
+		name string
+		edit func(*securestore.KeyConfig)
+		want string
+	}{
+		{"active ID", func(c *securestore.KeyConfig) { c.Active.ID = "SECRET/invalid" }, "valid key ID"},
+		{"prior ID", func(c *securestore.KeyConfig) {
+			c.Prior = []securestore.KeyRef{{ID: "SECRET/invalid", File: "/not-opened/prior"}}
+		}, "valid key ID"},
+		{"prior file", func(c *securestore.KeyConfig) { c.Prior = []securestore.KeyRef{{ID: "prior"}} }, "valid key ID"},
+		{"duplicate active", func(c *securestore.KeyConfig) { c.Prior = []securestore.KeyRef{c.Active} }, "duplicate encryption key ID"},
+		{"duplicate prior", func(c *securestore.KeyConfig) {
+			c.Prior = []securestore.KeyRef{{ID: "prior", File: "/not-opened/one"}, {ID: "prior", File: "/not-opened/two"}}
+		}, "duplicate encryption key ID"},
+		{"legacy", func(c *securestore.KeyConfig) { c.LegacyID = "SECRET-unconfigured" }, "legacy key ID is not configured"},
+		{"five prior", func(c *securestore.KeyConfig) { c.Prior = make([]securestore.KeyRef, securestore.MaxPriorKeys+1) }, "four prior"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := base
+			test.edit(&input.StorageKeys)
+			_, err := filterpolicy.NormalizeHunter(input)
+			require.ErrorContains(t, err, test.want)
+			require.NotContains(t, err.Error(), "SECRET")
+			_, err = filterpolicy.Normalize(input)
+			require.NoError(t, err, "processor normalization's existing behavior stays unchanged")
+		})
+	}
+	for _, count := range []int{0, securestore.MaxPriorKeys} {
+		input := base
+		for index := range count {
+			input.StorageKeys.Prior = append(input.StorageKeys.Prior, securestore.KeyRef{ID: string(rune('a' + index)), File: "/not-opened/prior"})
+		}
+		input.StorageKeys.LegacyID = "active"
+		got, err := filterpolicy.NormalizeHunter(input)
+		require.NoError(t, err, "valid unopened references need no file access")
+		require.Equal(t, input.StorageKeys, got.StorageKeys)
+	}
+}

@@ -35,7 +35,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/version"
-	"github.com/spf13/viper"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -93,6 +92,7 @@ type Config struct {
 	// Filter capabilities advertised to processor
 	InventoryEnabled     bool
 	DNSNoticesEnabled    bool
+	IncludeHTTPHeaders   bool // Fixed sensitive enrichment declaration for this run.
 	SSHEnabled           bool
 	RADIUSIngress        bool     // Observation-aware capture and provenance transport are installed.
 	HTTPSelection        bool     // Concrete completed HTTP selection is installed; generic defaults remain false.
@@ -1007,7 +1007,7 @@ func (m *Manager) register() error {
 			RequestedMode:     requestedMode, EventApiMajors: []uint32{1},
 			EventKinds: protoadapter.SupportedKindIDs(m.config.InventoryEnabled), SemanticProfileRevision: 1,
 			StatefulAnalysisFeatures: features,
-			SensitiveEnrichment:      viper.GetBool("logs.include_http_headers"),
+			SensitiveEnrichment:      m.config.IncludeHTTPHeaders,
 			MaxSpoolBytes:            m.config.EventSpoolMaxBytes, MaxSpoolAgeSeconds: uint64(max(m.config.EventSpoolMaxAge/time.Second, 0)),
 			AllowPacketFallback: m.config.EventFallbackToPackets,
 		},

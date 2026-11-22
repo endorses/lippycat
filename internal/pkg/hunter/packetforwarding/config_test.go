@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/stretchr/testify/require"
 )
 
 func resourceTestConfig() Config {
-	return Config{DeliveryProfile: "reliable", DestinationID: "receiver", TrustedCert: "/not-read/receipt.pem", Spool: SpoolConfig{Directory: "/not-opened/raw", Protection: "encrypted"}}
+	return Config{DeliveryProfile: "reliable", DestinationID: "receiver", TrustedCert: "/not-read/receipt.pem", Spool: SpoolConfig{Directory: "/not-opened/raw", Protection: "encrypted", Keys: securestore.KeyConfig{Active: securestore.KeyRef{ID: "active", File: "/not-read/key"}}}}
 }
 func TestNormalizePacketResourcesIsPureAndPreservesDefaults(t *testing.T) {
 	config, err := resourceTestConfig().Normalize()
@@ -22,7 +23,7 @@ func TestNormalizePacketResourcesIsPureAndPreservesDefaults(t *testing.T) {
 	require.Equal(t, 4096, config.Spool.MaxLossRanges)
 	require.Zero(t, config.Spool.MaxBytes)
 	require.Zero(t, config.Spool.MaxAge)
-	// Neither the receipt nor the deliberately absent encryption key is opened.
+	// Neither the receipt nor the valid unopened encryption key reference is read.
 	config.Spool.MaxBytes = math.MaxUint64
 	config.Spool.MaxAge = time.Duration(math.MaxInt64)
 	again, err := config.Normalize()

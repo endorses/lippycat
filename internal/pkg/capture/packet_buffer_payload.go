@@ -2,6 +2,7 @@ package capture
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"sync"
 )
@@ -15,6 +16,7 @@ var errInputPayloadFull = errors.New("packet input payload byte allowance is ful
 // the merger's in-flight value. Output and downstream collectors are excluded.
 // Regular occupancy is a subset of total occupancy, not a second allocation.
 type inputPayloadPool struct {
+	ownerEpoch               string
 	mu                       sync.Mutex
 	totalLimit, regularLimit uint64
 	total, regular           uint64
@@ -32,7 +34,7 @@ func newInputPayloadPool(total uint64) *inputPayloadPool {
 	if total == 0 {
 		return nil
 	}
-	return &inputPayloadPool{totalLimit: total, regularLimit: total/4*3 + (total%4*3)/4, changed: make(chan struct{})}
+	return &inputPayloadPool{ownerEpoch: rand.Text(), totalLimit: total, regularLimit: total/4*3 + (total%4*3)/4, changed: make(chan struct{})}
 }
 func (p *inputPayloadPool) acquire(ctx context.Context, pb *PacketBuffer, n uint64, regular, blocking bool) (*inputPayloadLease, error) {
 	if p == nil || n == 0 {
@@ -119,14 +121,20 @@ func (pb *PacketBuffer) reserveInputPayload(ctx context.Context, pkt PacketInfo,
 func (pkt PacketInfo) releaseInputPayload() { pkt.inputPayload.release() }
 
 func (pb *PacketBuffer) applyInputPayloadSnapshot(s *PacketBufferSnapshot) {
-	forwarding := pb.forwardingPayload.Snapshot()
-	s.ForwardingPayloadBytes, s.ForwardingPayloadByteLimit = forwarding.Bytes, forwarding.Limit
+	forwarding := pb.forwardingPayload.ReservationSnapshot()
+	s.ForwardingPayloadAvailable = forwarding.OwnerEpoch != ""
+	s.ForwardingPayloadOwnerEpoch = forwarding.OwnerEpoch
+	s.ForwardingPayloadBytes, s.ForwardingPayloadByteLimit = forwarding.ReservedBytes, forwarding.Limit
+	s.ForwardingPayloadBackingBytes, s.ForwardingPayloadDiskCreditBytes = forwarding.BackingBytes, forwarding.DiskCreditBytes
+	s.ForwardingPayloadAllocationGroups = forwarding.AllocationGroups
 	p := pb.inputPayload
 	if p == nil {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	s.InputPayloadAvailable = p.ownerEpoch != ""
+	s.InputPayloadOwnerEpoch = p.ownerEpoch
 	s.InputPayloadBytes = p.total
 	s.RegularInputPayloadBytes = p.regular
 	s.InputPayloadByteLimit = p.totalLimit

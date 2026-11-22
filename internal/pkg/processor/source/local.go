@@ -15,6 +15,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -40,6 +41,7 @@ import (
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -295,7 +297,8 @@ type LocalSource struct {
 	batchSeq                 uint64
 
 	// Packet batch channel for processing
-	batches chan *PacketBatch
+	batches         chan *PacketBatch
+	batchQueueEpoch string
 
 	// Optional filtering
 	appFilter       ApplicationFilter
@@ -499,6 +502,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		config:                  cfg,
 		currentBatch:            make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize),
 		batches:                 make(chan *PacketBatch, cfg.BatchBuffer),
+		batchQueueEpoch:         rand.Text(),
 		stats:                   newLocalAtomicStats(),
 		callFilterCache:         newCallFilterCacheWithClock(cfg.CallFilterCacheSize, clock),
 		observationClock:        clock,
@@ -1699,6 +1703,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		Sequence:            s.batchSeq,
 		TimestampNs:         batchTime.UnixNano(),
 		Stats: &data.BatchStats{
+			PacketQueues: packetqueuetelemetry.Clone(counts.PacketQueues),
 			CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
 			QueueGaugesAvailable: &queueAvailable, BufferUsageAvailable: &usageAvailable, BufferUsage: usage,
 			TotalCaptured:                               counts.PacketsCaptured,

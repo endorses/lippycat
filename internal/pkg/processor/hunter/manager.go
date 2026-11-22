@@ -9,10 +9,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"google.golang.org/protobuf/proto"
@@ -40,6 +42,7 @@ type ConnectedHunter struct {
 	batchReportEpoch                            string
 	batchReportArrival                          time.Time
 	batchReport                                 *management.PacketBatchReport
+	PacketQueues                                *data.PacketQueueTelemetry
 	Fragments                                   *management.FragmentTelemetry // nil: unavailable in latest stats-bearing report.
 	lossReportVersion                           uint32
 	lossReportGeneration                        []byte
@@ -513,6 +516,10 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			if stats.EventLossStatus != nil {
 				hunter.EventLossStatus = proto.Clone(stats.EventLossStatus).(*management.EventLossStatus)
 			}
+			hunter.PacketQueues = nil
+			if stats.PacketQueues != nil {
+				hunter.PacketQueues = packetqueuetelemetry.Clone(stats.PacketQueues)
+			}
 			hunter.Fragments = nil
 			if stats.Fragments != nil {
 				hunter.Fragments = proto.Clone(stats.Fragments).(*management.FragmentTelemetry)
@@ -694,6 +701,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.EventLossStatus != nil {
 			snapshot.EventLossStatus = proto.Clone(hunter.EventLossStatus).(*management.EventLossStatus)
+		}
+		if hunter.PacketQueues != nil {
+			snapshot.PacketQueues = packetqueuetelemetry.Clone(hunter.PacketQueues)
 		}
 		if hunter.Fragments != nil {
 			snapshot.Fragments = proto.Clone(hunter.Fragments).(*management.FragmentTelemetry)

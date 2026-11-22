@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -223,8 +224,9 @@ type Hunter struct {
 	requestedFilterTypes []string
 
 	// Persistent batch queue (survives reconnections)
-	batchQueue     chan *pipeline.PacketBatch
-	batchQueueSize int
+	batchQueue      chan *pipeline.PacketBatch
+	batchQueueSize  int
+	batchQueueEpoch string
 
 	// Control
 	ctx                    context.Context
@@ -485,7 +487,9 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		captureManager:        captureManager,
 		batchQueue:            make(chan *pipeline.PacketBatch, batchQueueSize),
 		batchQueueSize:        batchQueueSize,
+		batchQueueEpoch:       rand.Text(),
 	}
+	h.statsCollector.SetPacketQueueProvider(h.packetQueueSnapshot)
 
 	if owner != nil {
 		if err := h.beginRun(); err != nil {

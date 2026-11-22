@@ -589,6 +589,65 @@ message EmailMetadata {
 }
 
 // BatchStats contains statistics about a hunter's capture
+// Source-owned queue observations, sampled without advancing capture, custody,
+// expiry or policy. Version 1; unknown versions are unavailable to interpreters.
+// Absent submessages mean no measured owner, not an empty queue. Each owner has
+// an independent lifetime. These gauges are not cumulative loss/throughput,
+// process memory, receiver acceptance or flow-control inputs. Do not fleet-sum.
+message PacketQueueTelemetry {
+    uint32 version = 1;
+    CapturePacketQueues capture = 2;
+    CaptureInputPayloadReservation input_payload = 3;
+    ForwardingPayloadReservation forwarding_payload = 4;
+    PacketBatchQueue batch_queue = 5;
+}
+
+// Approximate instantaneous packet slots; capacities are fixed for this owner.
+// Owner presence qualifies measured zero, including unbuffered zero capacity.
+message CapturePacketQueues {
+    string owner_epoch = 1;
+    uint64 regular_len = 2;
+    uint64 regular_capacity = 3;
+    uint64 sip_len = 4;
+    uint64 sip_capacity = 5;
+    uint64 output_len = 6;
+    uint64 output_capacity = 7;
+}
+
+// Per-record input reservations include pending admission and merger in-flight
+// work, excluding output/collectors. Regular is a subset, not additional bytes.
+// These bytes overlap forwarding_payload and are NOT allocation-deduplicated.
+message CaptureInputPayloadReservation {
+    string owner_epoch = 1;
+    uint64 reserved_bytes = 2;
+    uint64 byte_limit = 3;
+    uint64 regular_reserved_bytes = 4;
+    uint64 regular_byte_limit = 5;
+}
+
+// Shared queue-owned packet/encoded-payload reservations through final release.
+// reserved_bytes = backing_bytes + credit_bytes in one pool-locked observation.
+// backing_bytes deduplicates overlapping backing intervals within this owner;
+// credit_bytes reserves disk replay/decode capacity before exact arrays exist.
+// Does not include arbitrary metadata objects, parser scratch, heap or RSS.
+message ForwardingPayloadReservation {
+    string owner_epoch = 1;
+    uint64 reserved_bytes = 2;
+    uint64 byte_limit = 3;
+    uint64 backing_bytes = 4;
+    uint64 credit_bytes = 5;
+    uint64 allocation_groups = 6;
+}
+
+// Approximate instantaneous channel slots, in batches (not packet products).
+// Partial collector and sender-held work are outside this slot population;
+// their retained packet backing still consumes forwarding_payload.
+message PacketBatchQueue {
+    string owner_epoch = 1;
+    uint64 len = 2;
+    uint64 capacity = 3;
+}
+
 message BatchStats {
     // Total packets captured (before filtering)
     uint64 total_captured = 1;
@@ -678,6 +737,9 @@ message BatchStats {
     // loss, selection-product rejection, custody, receiver acceptance or health.
     // Absent means unavailable (including native handoff); zero is measured.
     optional uint64 observed_capture_boundary_refused_attempts = 24;
+    // Source observation at sealing, independent of receiver/heartbeat timing.
+    // Absent means this sender does not provide this diagnostic.
+    PacketQueueTelemetry packet_queues = 25;
 }
 
 // StreamControl messages from processor to hunter

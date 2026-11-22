@@ -475,6 +475,10 @@ message HunterStats {
     // loss, selection-product rejection, custody, receiver acceptance or health.
     // Absent means unavailable (including native handoff); zero is measured.
     optional uint64 observed_capture_boundary_refused_attempts = 56;
+    // Source-owned queue/reservation gauges at heartbeat sampling. Independent
+    // of receiver-owned carried BatchStats reports and cumulative counter_epoch.
+    // Absent means unavailable; no queue/pool may be inferred from legacy zeros.
+    lippycat.data.PacketQueueTelemetry packet_queues = 57;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

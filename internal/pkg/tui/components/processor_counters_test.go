@@ -69,6 +69,20 @@ func TestProcessorCountersActualZeroLocalViewsAndEpochReplacement(t *testing.T) 
 		s := NewStatisticsView()
 		s.SetSize(180, 80)
 		s.SetSubView(SubViewDistributed)
+		showCounter := func(label string) string {
+			// Per-owner sections can extend beyond the initial viewport. Scroll
+			// to the counter, then assert the actual bounded View below.
+			for line, text := range strings.Split(s.renderContent(), "\n") {
+				if strings.Contains(text, label) {
+					s.viewport.SetYOffset(line)
+					out := ansi.Strip(s.View())
+					require.LessOrEqual(t, strings.Count(out, "\n")+1, 80)
+					return out
+				}
+			}
+			t.Fatalf("counter section %q absent", label)
+			return ""
+		}
 		work := &management.PacketWorkCounters{Version: 1, CounterEpoch: "processor"}
 		receipt := &management.PacketReceiptCounters{Version: 1, CounterEpoch: "registration"}
 		var hunters []HunterInfo
@@ -81,7 +95,11 @@ func TestProcessorCountersActualZeroLocalViewsAndEpochReplacement(t *testing.T) 
 		work.CounterEpoch = "mutated"
 		receipt.CounterEpoch = "mutated"
 		s.PreparePresentation(true)
-		out := ansi.Strip(s.View())
+		label := "Processor packet work epoch:"
+		if receiptOnly {
+			label = "Packet receipt registration epoch:"
+		}
+		out := showCounter(label)
 		require.NotContains(t, out, "No statistics available yet")
 		if receiptOnly {
 			require.Contains(t, out, "Packet receipt registration epoch: registration")
@@ -100,7 +118,7 @@ func TestProcessorCountersActualZeroLocalViewsAndEpochReplacement(t *testing.T) 
 		}
 		s.UpdateDistributedStats(hunters, processors)
 		s.PreparePresentation(true)
-		out = ansi.Strip(s.View())
+		out = showCounter(label)
 		if receiptOnly {
 			require.Contains(t, out, "registration epoch: successor")
 			require.NotContains(t, out, "registration epoch: registration")

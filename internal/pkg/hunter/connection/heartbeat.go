@@ -263,7 +263,14 @@ func (m *Manager) heartbeatReport(owner heartbeatOwner, stamp int64) *management
 	if m.captureManager != nil {
 		observation = capture.ObserveBufferFor(m.statsCollector, m.captureManager.GetPacketBuffer)
 	}
-	stats := m.statsCollector.ToProto(activeFilters)
+	var stats *management.HunterStats
+	if sampled, ok := m.statsCollector.(interface {
+		ToProtoWithCapture(uint32, capture.PacketBufferSnapshot) *management.HunterStats
+	}); ok {
+		stats = sampled.ToProtoWithCapture(activeFilters, observation.Queue)
+	} else {
+		stats = m.statsCollector.ToProto(activeFilters)
+	}
 	if m.captureManager != nil {
 		applyCaptureBufferObservation(stats, observation)
 	}

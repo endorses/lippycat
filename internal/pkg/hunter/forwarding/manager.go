@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
 	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -889,6 +890,12 @@ func (m *Manager) SendBatch() {
 		})
 	}
 	captureSnapshot := captureObservation.Queue
+	var packetQueues *packetqueuetelemetry.Snapshot
+	if sampled, ok := m.statsCollector.(interface {
+		PacketQueueSnapshot(*capture.PacketBufferSnapshot) *packetqueuetelemetry.Snapshot
+	}); ok {
+		packetQueues = sampled.PacketQueueSnapshot(&captureSnapshot)
+	}
 	regularDrops, sipDrops := captureObservation.RegularDropped, captureObservation.SIPDropped
 	dropped, overflow := counterutil.Sum(regularDrops, sipDrops, batchDrops, retirementDiscards)
 	if overflow {
@@ -927,6 +934,7 @@ func (m *Manager) SendBatch() {
 		Packets:             m.currentBatch,
 		HasStats:            true,
 		Stats: pipeline.BatchStats{
+			PacketQueues:                                     packetQueues,
 			TotalCaptured:                                    captured,
 			FilteredMatched:                                  matched,
 			Dropped:                                          dropped,

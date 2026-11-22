@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/offline"
@@ -103,6 +104,7 @@ type ExportStatsMsg struct {
 
 // HunterContribution represents a hunter's contribution to overall traffic.
 type HunterContribution struct {
+	PacketQueues                                     *data.PacketQueueTelemetry
 	TCPDiagnostics                                   types.TCPDiagnostics
 	PacketReceiptCounters                            *management.PacketReceiptCounters
 	Fragments                                        *management.FragmentTelemetry
@@ -735,6 +737,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			EventLossStatus:           types.CloneEventLossStatus(hunter.EventLossStatus),
 			PacketReceiptCounters:     types.ClonePacketReceiptCounters(hunter.PacketReceiptCounters),
 			Fragments:                 types.CloneFragmentTelemetry(hunter.Fragments),
+			PacketQueues:              types.ClonePacketQueueTelemetry(hunter.PacketQueues),
 			Detector:                  types.CloneDetectorTelemetry(hunter.Detector),
 			StatsUnavailable:          hunter.StatsUnavailable,
 			SourceStatsReported:       hunter.SourceStatsReported,
@@ -2389,6 +2392,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n")
 	result.WriteString(s.renderHunterDetectorDiagnostics())
 	result.WriteString(s.renderHunterFragmentDiagnostics())
+	result.WriteString(s.renderHunterPacketQueues())
 	result.WriteString(s.renderHunterTCPDiagnostics())
 	result.WriteString(s.renderReceiverPacketBatchReports())
 	result.WriteString(s.renderProcessorCounters())

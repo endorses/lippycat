@@ -1243,6 +1243,7 @@ func (n *NodesView) renderContent() string {
 	content += n.renderForwardingCounters()
 	content += n.renderProtocolDiagnostics()
 	content += n.renderTCPDiagnostics()
+	content += n.renderPacketQueues()
 	content += n.renderSelectionRevalidation()
 	content += n.renderRuleStoreDiagnostics()
 	if detail := n.renderMediaAdmission(); detail != "" {
@@ -1400,6 +1401,7 @@ func (n *NodesView) handleMouseClick(msg tea.MouseMsg) tea.Cmd {
 // This is more efficient than rebuilding the entire processor list
 func (n *NodesView) AddHunter(processorAddr string, hunter HunterInfo) {
 	hunter.Fragments = types.CloneFragmentTelemetry(hunter.Fragments)
+	hunter.PacketQueues = types.ClonePacketQueueTelemetry(hunter.PacketQueues)
 	hunter.Detector = types.CloneDetectorTelemetry(hunter.Detector)
 	// Find the processor and add/update the hunter
 	found := false

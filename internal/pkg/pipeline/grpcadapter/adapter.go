@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -136,6 +137,7 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.SendErrorPacketProductsKnown = b.Stats.SendErrorPacketProducts != nil
 		out.Stats.ObservedCaptureBoundaryRefusedAttempts = b.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 		out.Stats.ObservedCaptureBoundaryRefusedAttemptsKnown = b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
+		out.Stats.PacketQueues = packetqueuetelemetry.FromProto(b.Stats.PacketQueues)
 	}
 	for i, p := range b.Packets {
 		e, err := decode(p, source)
@@ -172,6 +174,7 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		if b.Stats.QueueGaugesAvailableKnown {
 			out.Stats.QueueGaugesAvailable = proto.Bool(b.Stats.QueueGaugesAvailable)
 		}
+		out.Stats.PacketQueues = packetqueuetelemetry.ToProto(b.Stats.PacketQueues)
 		if b.Stats.BufferUsageAvailableKnown {
 			out.Stats.BufferUsageAvailable = proto.Bool(b.Stats.BufferUsageAvailable)
 		}

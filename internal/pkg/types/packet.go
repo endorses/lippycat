@@ -3,6 +3,7 @@ package types
 import (
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/sms"
@@ -506,6 +507,7 @@ type HunterInfo struct {
 	TCPReplacementDroppedBytes   uint64
 	PCAPWriter                   *management.PcapWriterTelemetry
 	PacketReceiptCounters        *management.PacketReceiptCounters
+	PacketQueues                 *data.PacketQueueTelemetry
 	Fragments                    *management.FragmentTelemetry        // nil: unavailable; capture epoch is independent from counter lifetime.
 	EventLossStatus              *management.EventLossStatus          // nil: unavailable, not an observed empty loss snapshot.
 	RawPackets                   *management.RawPacketStatus          // nil: unavailable, not an empty reliable queue.

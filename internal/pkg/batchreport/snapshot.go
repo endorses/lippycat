@@ -7,6 +7,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -20,6 +21,7 @@ func CloneStats(value *data.BatchStats) *data.BatchStats {
 		return nil
 	}
 	return &data.BatchStats{
+		PacketQueues:  packetqueuetelemetry.Clone(value.PacketQueues),
 		TotalCaptured: value.TotalCaptured, FilteredMatched: value.FilteredMatched, Dropped: value.Dropped,
 		BufferUsage:               value.BufferUsage,
 		CaptureBufferRegularDrops: value.CaptureBufferRegularDrops, CaptureBufferSipDrops: value.CaptureBufferSipDrops,

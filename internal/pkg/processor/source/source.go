@@ -17,12 +17,14 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
+	"google.golang.org/protobuf/proto"
 )
 
 // PacketSource abstracts the origin of packets for the processor.
@@ -173,6 +175,7 @@ func (b *PacketBatch) ReleaseForwardingPayloads() {
 
 // Stats contains packet source statistics.
 type Stats struct {
+	PacketQueues           *data.PacketQueueTelemetry
 	CounterEpoch           string
 	CountersSaturated      bool
 	CountersSaturatedKnown bool
@@ -503,6 +506,11 @@ func fromProtoBatchE(pb *data.PacketBatch, decode func(*data.PacketBatch) (*pipe
 	if err != nil {
 		return nil, fmt.Errorf("normalize gRPC packet batch: %w", err)
 	}
+	var stats *data.BatchStats
+	if pb.Stats != nil {
+		stats = proto.Clone(pb.Stats).(*data.BatchStats)
+		stats.PacketQueues = packetqueuetelemetry.Clone(pb.Stats.PacketQueues)
+	}
 
 	return &PacketBatch{
 		SourceID:            pb.HunterId,
@@ -512,7 +520,7 @@ func fromProtoBatchE(pb *data.PacketBatch, decode func(*data.PacketBatch) (*pipe
 		Envelopes:           normalized.Packets,
 		Sequence:            pb.Sequence,
 		TimestampNs:         pb.TimestampNs,
-		Stats:               pb.Stats,
+		Stats:               stats,
 	}, nil
 }
 
@@ -561,6 +569,7 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 	if b.Stats != nil {
 		normalized.HasStats = true
 		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
+		normalized.Stats.PacketQueues = packetqueuetelemetry.FromProto(b.Stats.PacketQueues)
 	}
 	pb, err := encode(normalized)
 	if err != nil {

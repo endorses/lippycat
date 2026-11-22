@@ -137,6 +137,7 @@ func ResetESPConfigCache() {
 }
 
 type PacketBuffer struct {
+	ownerEpoch        string // immutable diagnostic identity for this queue owner
 	forwardingPayload *payloadbudget.Pool
 
 	inputPayload      *inputPayloadPool
@@ -224,6 +225,7 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	pb := &PacketBuffer{
+		ownerEpoch:        rand.Text(),
 		inputPayload:      newInputPayloadPool(resolved.InputPayloadBytes),
 		forwardingPayload: config.ForwardingPayloadPool,
 		ch:                make(chan PacketInfo, resolved.RegularCapacity),
@@ -590,6 +592,7 @@ func (pb *PacketBuffer) GetDropped() int64 {
 // lengths are approximate under concurrent send/receive operations.
 func (pb *PacketBuffer) Snapshot() PacketBufferSnapshot {
 	snapshot := PacketBufferSnapshot{
+		OwnerEpoch:            pb.ownerEpoch,
 		RegularLength:         len(pb.ch),
 		RegularCapacity:       cap(pb.ch),
 		SIPLength:             len(pb.sipCh),

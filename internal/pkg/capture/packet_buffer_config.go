@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 )
 
@@ -66,6 +67,14 @@ func ResolvePacketBufferConfig(config PacketBufferConfig) (ResolvedPacketBufferC
 // PacketBufferSnapshot is one approximate instantaneous view of queue state
 // together with cumulative, monotonic accounting for one buffer lifetime.
 type PacketBufferSnapshot struct {
+	OwnerEpoch                        string
+	InputPayloadOwnerEpoch            string
+	ForwardingPayloadOwnerEpoch       string
+	InputPayloadAvailable             bool
+	ForwardingPayloadAvailable        bool
+	ForwardingPayloadBackingBytes     uint64
+	ForwardingPayloadDiskCreditBytes  uint64
+	ForwardingPayloadAllocationGroups uint64
 	// RetiredPacketProducts excludes markers, refusals before admission and downstream selected products.
 	RetiredPacketProducts                              int64
 	ForwardingPayloadBytes, ForwardingPayloadByteLimit uint64
@@ -85,6 +94,22 @@ type PacketBufferSnapshot struct {
 	SIPOrdered                                          int64
 	RegularDropped                                      int64
 	SIPDropped                                          int64
+}
+
+// PacketQueueSnapshot detaches only current diagnostic observations. Counter
+// accumulation and queue admission are independent of this conversion.
+func (s PacketBufferSnapshot) PacketQueueSnapshot() *packetqueuetelemetry.Snapshot {
+	q := &packetqueuetelemetry.Snapshot{Version: packetqueuetelemetry.Version}
+	if s.OwnerEpoch != "" {
+		q.Capture = &packetqueuetelemetry.Capture{OwnerEpoch: s.OwnerEpoch, RegularLen: uint64(s.RegularLength), RegularCapacity: uint64(s.RegularCapacity), SIPLen: uint64(s.SIPLength), SIPCapacity: uint64(s.SIPCapacity), OutputLen: uint64(s.OutputLength), OutputCapacity: uint64(s.OutputCapacity)}
+	}
+	if s.InputPayloadAvailable && s.InputPayloadOwnerEpoch != "" {
+		q.InputPayload = &packetqueuetelemetry.InputPayload{OwnerEpoch: s.InputPayloadOwnerEpoch, ReservedBytes: s.InputPayloadBytes, ByteLimit: s.InputPayloadByteLimit, RegularReservedBytes: s.RegularInputPayloadBytes, RegularByteLimit: s.RegularInputPayloadByteLimit}
+	}
+	if s.ForwardingPayloadAvailable && s.ForwardingPayloadOwnerEpoch != "" {
+		q.ForwardingPayload = &packetqueuetelemetry.ForwardingPayload{OwnerEpoch: s.ForwardingPayloadOwnerEpoch, ReservedBytes: s.ForwardingPayloadBytes, ByteLimit: s.ForwardingPayloadByteLimit, BackingBytes: s.ForwardingPayloadBackingBytes, CreditBytes: s.ForwardingPayloadDiskCreditBytes, AllocationGroups: s.ForwardingPayloadAllocationGroups}
+	}
+	return q
 }
 
 // TotalLength returns the compatibility aggregate occupancy.

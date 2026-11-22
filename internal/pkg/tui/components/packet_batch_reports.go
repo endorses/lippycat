@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/batchreport"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/tui/components/nodesview"
 )
 
@@ -109,6 +110,8 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 	} else {
 		lines = append(lines, fmt.Sprintf("Approximate buffer usage: %d%%", s.BufferUsage))
 	}
+	lines = append(lines, "Sender queue observations at batch creation (historical report, not current source queues):")
+	lines = append(lines, packetqueuetelemetry.Lines(s.PacketQueues)...)
 	return lines
 }
 

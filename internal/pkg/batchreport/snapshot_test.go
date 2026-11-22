@@ -28,6 +28,12 @@ func TestNewProjectsOnlyKnownStatisticsAndBatchHeader(t *testing.T) {
 			value = protoreflect.ValueOfBool(false)
 		case protoreflect.StringKind:
 			value = protoreflect.ValueOfString("source-counter-epoch")
+		case protoreflect.MessageKind:
+			require.Equal(t, protoreflect.Name("packet_queues"), field.Name(), "new statistics messages need an explicit projection contract")
+			require.Equal(t, protoreflect.FullName("lippycat.data.PacketQueueTelemetry"), field.Message().FullName())
+			queues := &data.PacketQueueTelemetry{}
+			populateQueueProjectionContract(t, queues.ProtoReflect())
+			value = protoreflect.ValueOfMessage(queues.ProtoReflect())
 		default:
 			t.Fatalf("new statistics field %s needs an explicit projection contract", field.Name())
 		}
@@ -38,6 +44,7 @@ func TestNewProjectsOnlyKnownStatisticsAndBatchHeader(t *testing.T) {
 	unknown := protowire.AppendTag(nil, 5000, protowire.BytesType)
 	unknown = protowire.AppendString(unknown, secret)
 	stats.ProtoReflect().SetUnknown(unknown)
+	walkQueueProjectionMessages(stats.PacketQueues.ProtoReflect(), func(message protoreflect.Message) { message.SetUnknown(unknown) })
 	batch := &data.PacketBatch{HunterId: "origin", ProducerSessionId: "producer-session", CaptureEpoch: "capture-epoch", Sequence: 17, TimestampNs: -123,
 		Stats: stats, SignedCapturePolicy: []byte(secret), Packets: []*data.CapturedPacket{{Data: []byte(secret)}},
 	}
@@ -52,8 +59,11 @@ func TestNewProjectsOnlyKnownStatisticsAndBatchHeader(t *testing.T) {
 	require.EqualValues(t, 17, report.BatchSequence)
 	require.EqualValues(t, -123, report.BatchCreatedNs)
 	require.Equal(t, arrival.UnixNano(), report.ReceivedAtNs)
-	require.True(t, proto.Equal(expected, report.Stats), "all known scalars and optional presence must survive")
+	require.True(t, proto.Equal(expected, report.Stats), "all known scalars, optional presence and nested queue fields must survive")
 	require.Empty(t, report.Stats.ProtoReflect().GetUnknown())
+	walkQueueProjectionMessages(report.Stats.PacketQueues.ProtoReflect(), func(message protoreflect.Message) {
+		require.Empty(t, message.GetUnknown(), "nested queue diagnostics cannot retain opaque payload")
+	})
 	wire, err := proto.Marshal(report)
 	require.NoError(t, err)
 	require.NotContains(t, string(wire), secret, "diagnostics never retain packets, proofs or opaque unknown payload")
@@ -65,6 +75,14 @@ func TestNewProjectsOnlyKnownStatisticsAndBatchHeader(t *testing.T) {
 	require.False(t, *report.Stats.QueueGaugesAvailable)
 	require.EqualValues(t, 16, *report.Stats.BatchQueueRefusedPacketProducts)
 	require.False(t, *report.Duplicate)
+	stats.PacketQueues.Capture.OwnerEpoch = "producer-reused"
+	stats.PacketQueues.InputPayload.ReservedBytes = 999
+	stats.PacketQueues.ForwardingPayload.CreditBytes = 999
+	stats.PacketQueues.BatchQueue.Len = 999
+	require.NotEqual(t, "producer-reused", report.Stats.PacketQueues.Capture.OwnerEpoch)
+	require.EqualValues(t, 2, report.Stats.PacketQueues.InputPayload.ReservedBytes)
+	require.EqualValues(t, 5, report.Stats.PacketQueues.ForwardingPayload.CreditBytes)
+	require.EqualValues(t, 2, report.Stats.PacketQueues.BatchQueue.Len)
 }
 
 func TestStatisticsAndReportProjectionPreservesAbsenceAndExplicitZero(t *testing.T) {
@@ -121,4 +139,43 @@ func TestManagementClonePreservesFutureFieldsButQualificationDoesNotGuess(t *tes
 		mutate(candidate)
 		require.False(t, ValidReport(candidate))
 	}
+}
+
+// Populate every known nested scalar so adding a field without extending the
+// diagnostic whitelist fails equality, while adding a new message/kind requires
+// an explicit contract here rather than silently accepting arbitrary content.
+func populateQueueProjectionContract(t *testing.T, message protoreflect.Message) {
+	t.Helper()
+	fields := message.Descriptor().Fields()
+	for i := 0; i < fields.Len(); i++ {
+		field := fields.Get(i)
+		require.False(t, field.IsList())
+		require.False(t, field.IsMap())
+		switch field.Kind() {
+		case protoreflect.Uint64Kind:
+			message.Set(field, protoreflect.ValueOfUint64(uint64(field.Number())))
+		case protoreflect.Uint32Kind:
+			message.Set(field, protoreflect.ValueOfUint32(uint32(field.Number())))
+		case protoreflect.StringKind:
+			message.Set(field, protoreflect.ValueOfString("queue-owner-"+string(message.Descriptor().Name())))
+		case protoreflect.MessageKind:
+			switch field.Message().FullName() {
+			case "lippycat.data.CapturePacketQueues", "lippycat.data.CaptureInputPayloadReservation", "lippycat.data.ForwardingPayloadReservation", "lippycat.data.PacketBatchQueue":
+				populateQueueProjectionContract(t, message.Mutable(field).Message())
+			default:
+				t.Fatalf("new queue message %s needs an explicit projection contract", field.Message().FullName())
+			}
+		default:
+			t.Fatalf("new queue field %s needs an explicit projection contract", field.FullName())
+		}
+	}
+}
+func walkQueueProjectionMessages(message protoreflect.Message, visit func(protoreflect.Message)) {
+	visit(message)
+	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		if field.Kind() == protoreflect.MessageKind {
+			walkQueueProjectionMessages(value.Message(), visit)
+		}
+		return true
+	})
 }

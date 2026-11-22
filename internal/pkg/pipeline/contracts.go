@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -238,6 +239,7 @@ type PacketBatch struct {
 }
 
 type BatchStats struct {
+	PacketQueues                              *packetqueuetelemetry.Snapshot
 	CounterEpoch                              string
 	CountersSaturated, CountersSaturatedKnown bool
 	TotalCaptured, FilteredMatched, Dropped   uint64

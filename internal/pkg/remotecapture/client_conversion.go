@@ -327,6 +327,7 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		MediaRules:                   types.CloneMediaRuleStatus(stats.MediaRules),
 		LearnedRules:                 types.CloneLearnedRuleStatus(stats.LearnedRules),
 		PCAPWriter:                   types.ClonePCAPWriterTelemetry(stats.PcapWriter),
+		PacketQueues:                 types.ClonePacketQueueTelemetry(stats.PacketQueues),
 		Fragments:                    types.CloneFragmentTelemetry(stats.Fragments),
 		Detector:                     types.CloneDetectorTelemetry(stats.Detector),
 		Hostname:                     h.Hostname,

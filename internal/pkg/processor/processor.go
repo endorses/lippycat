@@ -1451,6 +1451,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			TcpAcceptRejectedControls:                   stats.TCPAcceptRejectedControls,
 			TcpReplacementDroppedBytes:                  stats.TCPReplacementDroppedBytes,
 			TcpCounters:                                 processorcount.CloneMetadata(stats.TCPCounters),
+			PacketQueues:                                types.ClonePacketQueueTelemetry(stats.PacketQueues),
 			Fragments:                                   types.CloneFragmentTelemetry(stats.Fragments),
 			Detector:                                    detectortelemetry.Snapshot(p.detector),
 			PcapWriter:                                  pcapTelemetryProto(pcapStats),

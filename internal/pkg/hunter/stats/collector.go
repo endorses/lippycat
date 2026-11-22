@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detectortelemetry"
 	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
 	"github.com/endorses/lippycat/internal/pkg/tcpsipcount"
 	"google.golang.org/protobuf/proto"
@@ -35,6 +36,7 @@ type Collector struct {
 	tcpDiagnostics                              *tcpsipcount.Owner
 	tcpDiagnosticsProvider                      atomic.Value // func() tcpsipcount.Snapshot
 	fragmentProvider                            atomic.Value // func() *management.FragmentTelemetry
+	packetQueueProvider                         atomic.Value // func(*capture.PacketBufferSnapshot) *packetqueuetelemetry.Snapshot
 	rawProvider                                 atomic.Value // func() *management.RawPacketStatus
 	selectionProvider                           atomic.Value // func() *management.ProcessorSelectionStatus
 	admissionProvider                           atomic.Value // stores func() *management.MediaAdmissionStatus
@@ -244,6 +246,14 @@ func (c *Collector) GetAll() (captured, matched, forwarded, dropped, bufferBytes
 
 // ToProto converts statistics to protobuf HunterStats message
 func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
+	return c.toProto(activeFilters, nil)
+}
+
+func (c *Collector) ToProtoWithCapture(activeFilters uint32, snapshot capture.PacketBufferSnapshot) *management.HunterStats {
+	return c.toProto(activeFilters, &snapshot)
+}
+
+func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBufferSnapshot) *management.HunterStats {
 	metrics := c.GetSystemMetrics()
 
 	admission := disabledMediaAdmissionStatus()
@@ -287,6 +297,7 @@ func (c *Collector) ToProto(activeFilters uint32) *management.HunterStats {
 	sendErrors := counts.SendErrorPacketProducts
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
 	return &management.HunterStats{
+		PacketQueues:                                packetqueuetelemetry.ToProto(c.PacketQueueSnapshot(snapshot)),
 		TcpCounters:                                 tcpMetadata,
 		TcpEstablishedIdleRetentions:                tcp.EstablishedIdleRetentions,
 		TcpPreRearmDiscardedChunks:                  tcp.PreRearmDiscardedChunks,

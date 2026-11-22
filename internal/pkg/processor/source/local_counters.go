@@ -5,6 +5,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 )
 
 // localCounterSnapshot is shared by source status and batch publication. The
@@ -38,6 +39,7 @@ func (s *LocalSource) localCounterSnapshotWithQueue() (Stats, bool) {
 	st.CaptureBufferSIPCapacity = uint64(observed.SIPCapacity)
 	st.CaptureBufferOutputLen = uint64(observed.OutputLength)
 	st.CaptureBufferOutputCapacity = uint64(observed.OutputCapacity)
+	st.PacketQueues = packetqueuetelemetry.ToProto(s.packetQueueSnapshot(observed))
 	return st, buffer != nil
 }
 

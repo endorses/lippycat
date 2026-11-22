@@ -631,6 +631,19 @@ can overlap and must not be summed into an end-to-end loss estimate.
 - Buffer usage (occupied queue slots, not owned bytes)
 - Active filters count
 
+Optional `packet_queues` version 1 reports actual capture-lane packet slots,
+batch-channel slots and independently owned input/forwarding reservations.
+Owner presence and a nonempty epoch qualify measured zero; absent or unsupported
+owners are unavailable. Forwarding reserved bytes split into deduplicated backing
+intervals and disk replay credit. Input reservations overlap forwarding bytes,
+and the regular input share is a subset: never sum them into memory usage.
+Partial collector and sender-held work remain outside the channel-slot counts;
+their backing remains charged until release. These samples do not measure RSS,
+custody, health or flow control. Status, topology, JSON and remote views preserve
+heartbeat observations separately from immutable received-batch reports. See
+[remote monitoring](manual/src/part4-administration/watch-remote.md) for scope,
+availability and compatibility details.
+
 **Processor Monitoring:**
 
 - Tracks all connected hunters

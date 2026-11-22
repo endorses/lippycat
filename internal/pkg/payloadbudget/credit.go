@@ -29,6 +29,7 @@ func (p *Pool) TryCredit(bytes uint64) (*Credit, error) {
 		return nil, ErrFull
 	}
 	p.used += bytes
+	p.diskCredit += bytes
 	return &Credit{pool: p, remaining: bytes}, nil
 }
 func (c *Credit) Acquire(original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
@@ -58,6 +59,7 @@ func (c *Credit) AcquireWithMetadata(original *packetview.OriginalRecord, analys
 		return nil, ErrTooLarge
 	}
 	c.remaining -= needed
+	p.diskCredit -= needed
 	return p.commitGroups(groups), nil
 }
 func (c *Credit) Close() {
@@ -72,6 +74,7 @@ func (c *Credit) Close() {
 	}
 	c.closed = true
 	p.used -= c.remaining
+	p.diskCredit -= c.remaining
 	c.remaining = 0
 	close(p.changed)
 	p.changed = make(chan struct{})

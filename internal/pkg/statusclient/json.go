@@ -1,6 +1,7 @@
 package statusclient
 
 import (
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/output"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
@@ -60,6 +61,7 @@ type HunterJSON struct {
 type HunterStatsJSON struct {
 	TCPCounters                                 *management.DiagnosticCounterMetadata `json:"tcp_counters,omitempty"`
 	PCAPWriter                                  *management.PcapWriterTelemetry       `json:"pcap_writer,omitempty"`
+	PacketQueues                                *data.PacketQueueTelemetry            `json:"packet_queues,omitempty"`
 	Fragments                                   *management.FragmentTelemetry         `json:"fragments,omitempty"`
 	CounterEpoch                                string                                `json:"counter_epoch,omitempty"`
 	CountersSaturated                           *bool                                 `json:"counters_saturated,omitempty"`
@@ -283,6 +285,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			MediaRules:                types.CloneMediaRuleStatus(h.Stats.MediaRules),
 			LearnedRules:              types.CloneLearnedRuleStatus(h.Stats.LearnedRules),
 			RawPackets:                h.Stats.RawPackets,
+			PacketQueues:              types.ClonePacketQueueTelemetry(h.Stats.PacketQueues),
 			Fragments:                 types.CloneFragmentTelemetry(h.Stats.Fragments),
 			EventLossStatus:           types.CloneEventLossStatus(h.Stats.EventLossStatus),
 			ProcessorSelection:        h.Stats.ProcessorSelection,

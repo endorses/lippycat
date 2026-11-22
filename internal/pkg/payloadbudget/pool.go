@@ -5,6 +5,7 @@ package payloadbudget
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"sync"
 	"unsafe"
@@ -25,7 +26,9 @@ type allocationKey struct {
 
 type Pool struct {
 	mu          sync.Mutex
+	ownerEpoch  string // immutable diagnostic identity, never admission authority
 	limit, used uint64
+	diskCredit  uint64 // subset of used not yet transferred to retained arrays
 	allocations map[allocationKey]*allocation
 	tree        *allocation
 	nextSerial  uint64
@@ -42,13 +45,30 @@ type Lease struct {
 
 type Snapshot struct{ Bytes, Limit, Allocations uint64 }
 
+// OwnerEpoch is immutable after successful construction; reads do not create an
+// owner and the value never participates in admission or durable identity.
+func (p *Pool) OwnerEpoch() string {
+	if p == nil {
+		return ""
+	}
+	return p.ownerEpoch
+}
+
+// ReservationSnapshot separates unique retained array backing from conservative
+// disk replay credit. ReservedBytes is their exact sum under the pool lock.
+// Input-lane reservations overlap this owner and must never be added to it.
+type ReservationSnapshot struct {
+	OwnerEpoch                                                            string
+	ReservedBytes, BackingBytes, DiskCreditBytes, Limit, AllocationGroups uint64
+}
+
 // New returns nil for legacy unbounded callers. Production owners supply an
 // explicit positive limit and share the owner across their queue generations.
 func New(limit uint64) *Pool {
 	if limit == 0 {
 		return nil
 	}
-	return &Pool{limit: limit, allocations: make(map[allocationKey]*allocation), changed: make(chan struct{})}
+	return &Pool{ownerEpoch: rand.Text(), limit: limit, allocations: make(map[allocationKey]*allocation), changed: make(chan struct{})}
 }
 
 func payloadArrays(original *packetview.OriginalRecord, analysis []byte, extra, metadata []byte) ([4][]byte, uint8) {
@@ -164,12 +184,17 @@ func (l *Lease) Release() {
 	})
 }
 func (p *Pool) Snapshot() Snapshot {
+	s := p.ReservationSnapshot()
+	return Snapshot{s.ReservedBytes, s.Limit, s.AllocationGroups}
+}
+
+func (p *Pool) ReservationSnapshot() ReservationSnapshot {
 	if p == nil {
-		return Snapshot{}
+		return ReservationSnapshot{}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return Snapshot{p.used, p.limit, uint64(len(p.allocations))}
+	return ReservationSnapshot{OwnerEpoch: p.ownerEpoch, ReservedBytes: p.used, BackingBytes: p.used - p.diskCredit, DiskCreditBytes: p.diskCredit, Limit: p.limit, AllocationGroups: uint64(len(p.allocations))}
 }
 func (p *Pool) CloseAdmission() {
 	if p == nil {

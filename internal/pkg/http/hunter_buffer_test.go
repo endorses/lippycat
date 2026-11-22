@@ -164,6 +164,34 @@ func TestHTTPRetentionIndependentNonmatchPreservesSemanticCandidate(t *testing.T
 	require.NotNil(t, lease)
 	lease.Release()
 }
+
+func TestHTTPRetentionIndependentNonmatchPreservesOnlyReadyFinalizedCandidate(t *testing.T) {
+	for _, outcome := range []string{"accepted", "rejected", "incomplete"} {
+		t.Run(outcome, func(t *testing.T) {
+			s, h := retentionStore(t, &retentionProvider{mask: 2})
+			retentionAdd(t, s, h, "payload", 0)
+			if outcome != "incomplete" {
+				retentionComplete(t, s, h, 0, 7, outcome == "accepted")
+			}
+			s.End(h)
+			before := s.Stats()
+			lease, err := s.AcquireIndependent(h)
+			require.NoError(t, err)
+			require.Nil(t, lease, "no independent packet-local proof exists")
+			require.Equal(t, before, s.Stats(), "an unsuccessful probe cannot consume ready completed HTTP evidence")
+			lease, err = s.AcquireReady(h)
+			require.NoError(t, err)
+			if outcome == "accepted" {
+				require.NotNil(t, lease)
+				require.NotNil(t, lease.Selected().Forward)
+				lease.Release()
+			} else {
+				require.Nil(t, lease, "EOF never manufactures authority for rejected or incomplete originals")
+			}
+			require.Zero(t, s.Stats().RetainedPackets)
+		})
+	}
+}
 func TestHTTPRetentionIndependentContributionSurvivesEarlyRelease(t *testing.T) {
 	p := &retentionProvider{mask: 1}
 	s, h := retentionStore(t, p)

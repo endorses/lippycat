@@ -4690,3 +4690,101 @@ Implementation and regression evidence:
 This closes the scoped packet-field/key-reference and owned analysis-switch work. Broader all-setting resolution, diagnostics and integrated requirements remain open. The existing command-string fallback and other roles' analysis parsing are not reclassified as covered by strict hunter boolean decoding.
 
 Final `make test` passes all-tag packages and every dedicated LI package. Complete affected all+LI race suites pass across command configuration, Hunter and every Hunter subpackage, filter policy and secure storage; focused decoder, storage, policy and actual enrichment tests also pass three ordinary and LI race runs. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion pass. All 770 real CLI preflight probes pass across ordinary/LI binaries and all seven hunter profiles, including valid private/encrypted controls, malformed references, pre-copy bounds, canonical precedence and value-free early rejection. Manual validation passes all 47 checks with all 6,734 current messages translated in German and Catalan; all three editions build, and all three changed messages are checked in rendered HTML. The existing gettext/mdBook version warning remains nonfatal. Verification uses committed-schema overlays for unrelated API drafts; all 23 final Go input hashes remain unchanged through qualification.
+
+<a id="hc-capture-lifetime-continuity"></a>
+
+## Capture-lifetime analysis across actual transport replacement
+
+The full named-owner audit found a concrete distinction between retaining a native
+processor and retaining its analysis namespace. Hunter already kept its native
+processor, application detector, DNS analyzer and RADIUS owner outside replaceable
+packet streams. However, every new best-effort forwarding manager allocated a new
+capture-policy generation. Native DNS, TLS and mail deliberately include that
+generation in their framing/session keys. A transport-only reconnect therefore
+split an unfinished message even when the physical capture epoch, processor and
+policy were unchanged.
+
+The [run-owned capture-policy state](../../internal/pkg/hunter/forwarding/capture_policy_state.go)
+now preserves the generation across those replacements. It retains only a policy
+digest, generation and current producer token, with bounded in-flight operation
+ownership. A checked replacement waits for admitted mutations without holding a
+state or manager lock, and setup cancellation can end that wait. Superseded
+producers cannot admit, mutate or seal new work. Explicit capture-policy
+publication still invalidates earlier evidence before the callback; failed
+publication cannot restore an old generation. Ordinary matcher-only changes retain
+their existing predicate-lifetime revalidation. Reliable transport-only senders do
+not claim the capture producer token. [Hunter construction](../../internal/pkg/hunter/hunter.go)
+and [all packet forwarding configurations](../../internal/pkg/hunter/reliable_packets.go)
+use the same run owner.
+
+The new-epoch HTTP control exposed a second, independent ownership error in the
+[retained-original store](../../internal/pkg/http/hunter_ownership.go). A completed
+HTTP-only original could remain behind an older unfinished connection's global
+publication frontier after its own worker finalized. The later packet-local
+selection probe correctly found no independent proof, but then discarded that
+already ready semantic candidate before `AcquireReady` could use its completed
+HTTP evidence. The rollback now preserves a finalized original only when it is
+already ready; rejected or incomplete input cannot gain selection or be revived.
+[Accepted/rejected/incomplete store controls](../../internal/pkg/http/hunter_buffer_test.go)
+and [actual ordered publication behind an unfinished predecessor](../../internal/pkg/http/hunter_publication_test.go)
+fail before the fix and pass afterward. This corrects retained-original ownership,
+not the shutdown coordinator or capture authorization.
+
+A generation remains provenance rather than authorization. Signed policy, lease
+expiry, current selection, destination access, physical capture epochs and the
+existing shutdown fences still govern admission and final handoff. Real capture
+restart publishes a new physical epoch; native source keys prevent new input from
+borrowing prior framing or associations. Finite replay additionally joins the old
+pass and reconstructs native owners before admitting the next pass. Neither
+transport replacement nor a new analysis pass resets the run's cumulative source
+counter owner.
+
+The evidence spans the complete requirement rather than only the corrected native
+namespace:
+
+| Owner | Production boundary and assertion evidence |
+| --- | --- |
+| Shared native lifetime and producer fencing | [Capture protocol passes](../../internal/pkg/hunter/capture_protocol_pass.go) construct once and rearm only after joined finite-pass retirement. [Transport finalization](../../internal/pkg/hunter/http_forwarding.go) preserves native owners on connection-only cancellation; [connection cleanup](../../internal/pkg/hunter/connection/manager.go) joins and closes the forwarding owner. [Generation, superseded-owner, canceled setup, failed publication and actual packet-consumer tests](../../internal/pkg/hunter/forwarding/capture_policy_state_test.go) cover the new boundary; [retired mutation tests](../../internal/pkg/hunter/forwarding/retired_boundary_test.go) retain existing close semantics. |
+| DNS analysis, request/response association and split TCP | [Shared analyzer ownership and metadata publication](../../internal/pkg/hunter/dns_selection_hunter.go) borrow the capture analyzer; [native framing](../../internal/pkg/dns/packet_scope.go) keeps physical source and checked prefix separate from capture-policy generation. [Existing analyzer lifetime tests](../../internal/pkg/hunter/dns_capture_lifetime_test.go) assert cumulative evidence across replacement and fresh evidence after actual restart or exclusion-driven reopen. [New actual reconnect tests](../../internal/pkg/hunter/dns_reconnect_integration_test.go) exercise query/response timing and split TCP, with old-epoch negatives and fresh positive controls. The split-frame negative uses the supported live observation clock and ordinary configured idle expiry, driven by subsequent input, to settle the old predecessor before checking later originals. |
+| RADIUS correlation and diagnostics | [Hunter configuration](../../internal/pkg/hunter/reliable_packets.go) injects the same capture processor into best-effort and reliable producers; route retirement cannot close a borrowed owner. [Actual configured reconnect and restart](../../internal/pkg/hunter/capture_reconnect_integration_test.go) preserve the request instance, inherited evidence and counter epoch for the same source, then reject old association after restart. [Ambiguity, malformed input, capacity policy and exclusion reopen](../../internal/pkg/hunter/radius_capture_lifetime_test.go) retain their separate counter and resource semantics. |
+| SIP, call/media state and run counters | [Hunter call keys](../../internal/pkg/voip/hunter_call_scope.go) and [physical stream namespaces](../../internal/pkg/voip/voip_packet_processor.go) carry the immutable capture epoch; logical mirror grouping does not erase it. [Actual split SIP reassembly](../../internal/pkg/voip/hunter_live_stream_test.go) cannot join different epochs, and [call/endpoint lifetime tests](../../internal/pkg/voip/hunter_call_scope_test.go) preserve exact ownership. [Native pass rebuilds](../../cmd/hunt/capture_protocol_pass_test.go) replace the tracker, clock and reassembly owner; [RTP attribution](../../cmd/hunt/voip_attribution_test.go) and [TCP diagnostics](../../cmd/hunt/voip_tcp_diagnostics_test.go) retain their run epochs and cumulative counts across those rebuilds. |
+| SMTP, POP3, IMAP and TLS native state | [Mail session keys](../../internal/pkg/email/email_packet_processor.go) and [TLS framing keys](../../internal/pkg/tls/packet_stream.go) include physical source, checked prefix and capture-policy generation. [Eight actual reconnect/restart cases](../../internal/pkg/hunter/native_stream_reconnect_test.go) preserve unfinished TLS and mail through transport replacement, reject an old prefix/new-epoch suffix and accept fresh exchanges. Native finalization and delivery barriers assert exact selected originals, original bytes/timestamps, stable processor construction and released reservations. [Finite POP3](../../internal/pkg/hunter/pop3_finite_lifecycle_test.go) and [IMAP](../../internal/pkg/hunter/imap_finite_lifecycle_test.go) separately recreate completed native owners. |
+| HTTP native state | [Capture-owned HTTP setup and finalization](../../internal/pkg/hunter/http_forwarding.go) are separate from stream ownership. [Actual segmented HTTP reconnect tests](../../internal/pkg/hunter/http_reconnect_integration_test.go) cover retained prefix, stable factory/processor, actual restart and fresh positive controls with joined native EOF and delivery barriers. The finalized-ready original regression above also verifies the store and actual publication boundaries directly. |
+| Decoder, flow cache and SIP promotion | [Application detection](../../internal/pkg/hunter/application_filter.go) calls [source- and checked-prefix-scoped detector lookup](../../internal/pkg/detector/detector.go). The physical epoch is part of that namespace, independently of the stream owner. [Live cache/promotion isolation](../../internal/pkg/detector/live_scope_test.go), [file cache/reset isolation](../../internal/pkg/detector/native_scope_test.go) and [application analysis reset](../../internal/pkg/hunter/application_analysis_reset_test.go) cover retained classifications, shared limits and pass reset without policy renewal. Capture-owned IP fragment and ESP interpretation state is allocated by [actual capture initialization](../../internal/pkg/capture/capture.go), outside packet-stream construction. |
+| Shared tap path and actual replay boundaries | [LocalSource](../../internal/pkg/processor/source/local.go) owns capture analysis independently of upstream forwarding. [Joined replay rearm](../../internal/pkg/processor/source/offline_pass.go) resets source clocks, RADIUS, call-filter and SMS state; [tap runtime rearm](../../cmd/tap/runtime.go) resets application analysis and installs a fresh native pass before activation. [Replay ownership/identity tests](../../internal/pkg/processor/source/offline_pass_test.go), [stable source totals with fresh epochs](../../internal/pkg/processor/source/replay_pass_identity_test.go), [tap SIP routing](../../cmd/tap/voip_live_call_scope_test.go), [fresh call lifetime](../../cmd/tap/capture_protocol_pass_test.go), [mail rearm](../../cmd/tap/email_capture_test.go) and [RADIUS source/epoch isolation](../../internal/pkg/processor/source/radius_source_scope_test.go) exercise the meaningful shared path. Tap has no hunter packet-stream replacement to emulate. |
+
+The [new shared transport fixture](../../internal/pkg/hunter/capture_reconnect_fixture_test.go)
+uses default `RunConfigured`, actual native providers and authenticated management
+and data streams. It disconnects the real TCP connection and waits for the
+published replacement forwarding owner, while asserting unchanged processor,
+physical capture epoch and source counter epoch. Packet fixtures enter the actual
+activated capture buffer; this is not a live-interface or hardware capture claim.
+The TLS same-capture case fails against the preceding manager implementation with
+zero forwarded originals instead of two. Both DNS cases likewise fail their
+same-capture generation assertion against the preceding implementation. These
+behavioral baselines run the actual new transport regressions with the preceding
+production generation logic, rather than changing the expected result.
+
+Focused qualification passes the complete forwarding ordinary race suite three
+times (21.604s) and the focused LI policy/retirement races three times (1.089s).
+Both actual DNS cases pass normal (0.031s), ordinary race three times (1.312s) and
+LI race three times (1.303s). All eight TLS/SMTP/POP3/IMAP actual transport cases
+pass ordinary and LI races three times. Actual HTTP and RADIUS controls pass
+normal (0.054s); the complete HTTP package passes ordinary and LI races three
+times (2.095s/2.170s) after the finalized-ready fix.
+
+This source audit and the verified integration evidence supersede the earlier
+RADIUS-only scope statement. The full named capture-lifetime analysis requirement
+and its reconnect/new-epoch verification are complete. Other shutdown,
+blocked-stage, parser/resource and optional-kind matrices remain independent and
+open where marked. No wire/durable format, configured resource limit, default,
+authority or performance acceptance target changes.
+
+Final `make test` passes all-tag packages and every dedicated LI package,
+including Hunter (121.539s), integration (125.531s) and LI (48.053s). Complete
+Hunter and subpackage race suites pass three runs in ordinary and LI profiles
+(393.416s/399.198s). All supported non-CUDA role builds, test-package compilation,
+vet partitions and LI implementation exclusion pass. The twelve final Go input
+hashes remain unchanged through qualification, using committed-schema overlays
+for unrelated API drafts. No manual or operator configuration changes are needed
+for these continuity and retained-original corrections.

@@ -656,7 +656,11 @@ func (s *HunterBufferStore) acquire(session *HunterBufferSession, independent bo
 		if selected.Forward == nil && selected.ForwardRetained == nil {
 			if independent && r.payload > 0 {
 				s.mu.Lock()
-				if !session.failed && !session.finalized && !s.closed {
+				// A completed HTTP proof may wait behind an older connection's
+				// publication frontier until after this worker finalizes. A failed
+				// packet-local probe must leave that ready semantic candidate for
+				// AcquireReady, without reviving unfinished finalized evidence.
+				if !session.failed && (!session.finalized || s.originalReady(r)) && !s.closed {
 					for _, box := range lease.common {
 						s.snapshotRelease(session, box)
 					}

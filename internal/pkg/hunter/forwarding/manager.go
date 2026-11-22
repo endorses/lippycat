@@ -197,6 +197,9 @@ type Config struct {
 	CaptureAllowed           func(time.Time) bool
 	RequireCaptureProvenance bool
 	InitialCapturePolicy     []byte
+	// CapturePolicyState survives stream replacement. ExternalProducer senders
+	// never claim this capture producer owner.
+	CapturePolicyState *CapturePolicyState
 	// CaptureRADIUSProcessor is borrowed from the capture lifetime. A transport
 	// replacement must neither recreate nor close this owner. Nil keeps the
 	// standalone manager's existing ownership of a fresh capture processor.
@@ -240,10 +243,11 @@ type Clock = pacing.Clock
 
 // Manager handles packet batching and forwarding to processor
 type Manager struct {
-	initErr           error  // immutable constructor rejection; non-nil means terminal inert manager
-	captureGeneration uint64 // protected by batchMu; changes under processingMu
-	radiusProcessor   *radius.CaptureProcessor
-	config            Config
+	initErr            error  // immutable constructor rejection; non-nil means terminal inert manager
+	captureGeneration  uint64 // protected by batchMu; changes under processingMu
+	capturePolicyOwner *capturePolicyOwner
+	radiusProcessor    *radius.CaptureProcessor
+	config             Config
 
 	// Streaming
 	stream          data.DataService_StreamPacketsClient
@@ -339,22 +343,31 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		config.Clock = pacing.RealClock{}
 	}
 	m := &Manager{
-		config:            config,
-		currentBatch:      make([]*pipeline.PacketEnvelope, 0, config.BatchSize),
-		productionDone:    make(chan struct{}),
-		deliveryRequests:  make(chan deliveryRequest, 1),
-		deliveryDone:      make(chan struct{}),
-		statsCollector:    statsCollector,
-		packetBufferProv:  packetBufferProv,
-		connCtx:           connCtx,
-		batchQueue:        batchQueue, // Use provided persistent queue
-		flowChanged:       make(chan struct{}, 1),
-		clock:             config.Clock,
-		streamReady:       make(chan struct{}),
-		admissionReady:    make(chan struct{}),
-		pacer:             config.AdmissionLimiter,
-		capturePolicy:     append([]byte(nil), config.InitialCapturePolicy...),
-		captureGeneration: captureGenerations.Add(1),
+		config:           config,
+		currentBatch:     make([]*pipeline.PacketEnvelope, 0, config.BatchSize),
+		productionDone:   make(chan struct{}),
+		deliveryRequests: make(chan deliveryRequest, 1),
+		deliveryDone:     make(chan struct{}),
+		statsCollector:   statsCollector,
+		packetBufferProv: packetBufferProv,
+		connCtx:          connCtx,
+		batchQueue:       batchQueue, // Use provided persistent queue
+		flowChanged:      make(chan struct{}, 1),
+		clock:            config.Clock,
+		streamReady:      make(chan struct{}),
+		admissionReady:   make(chan struct{}),
+		pacer:            config.AdmissionLimiter,
+		capturePolicy:    append([]byte(nil), config.InitialCapturePolicy...),
+	}
+
+	if config.CapturePolicyState != nil && !config.ExternalProducer {
+		m.capturePolicyOwner = &capturePolicyOwner{}
+		m.captureGeneration, err = config.CapturePolicyState.bind(connCtx, m.capturePolicyOwner, config.InitialCapturePolicy)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		m.captureGeneration = captureGenerations.Add(1)
 	}
 
 	if m.pacer == nil {
@@ -654,6 +667,16 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					retired = true
 					return
 				}
+				releaseProducer, current := m.borrowCaptureProducer()
+				if !current {
+					m.statsCollector.IncrementDropped(1)
+					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
+						measured.IncrementCaptureQueueRetiredPacketProducts(1)
+					}
+					retired = true
+					return
+				}
+				defer releaseProducer()
 				if m.config.ProductionAllowed != nil && !m.config.ProductionAllowed() {
 					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
 						measured.IncrementCaptureQueueRetiredPacketProducts(1)
@@ -826,6 +849,11 @@ func (m *Manager) SendBatch() {
 	// complete seal through sink or memory/disk admission, not just detachment.
 	m.sealMu.Lock()
 	defer m.sealMu.Unlock()
+	releaseProducer, current := m.borrowCaptureProducer()
+	if !current {
+		return
+	}
+	defer releaseProducer()
 	m.batchMu.Lock()
 	if m.batchClosed {
 		m.batchMu.Unlock()
@@ -1035,19 +1063,34 @@ func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
 	if m.processingClosed() {
 		return ErrCaptureProvenance
 	}
+	releaseProducer, current := m.borrowCaptureProducer()
+	if !current {
+		return ErrCaptureProvenance
+	}
+	defer releaseProducer()
 	m.SendBatch()
 	// Invalidate delayed old callbacks before changing either matchers or token.
 	m.batchMu.Lock()
-	m.captureGeneration = captureGenerations.Add(1)
+	if m.config.CapturePolicyState != nil && !m.config.ExternalProducer {
+		m.captureGeneration = m.config.CapturePolicyState.advance()
+	} else {
+		m.captureGeneration = captureGenerations.Add(1)
+	}
 	m.batchMu.Unlock()
 	if err := apply(); err != nil {
 		if sharedfilter.IsPolicyPublished(err) {
+			if m.config.CapturePolicyState != nil && !m.config.ExternalProducer {
+				m.config.CapturePolicyState.published(encoded)
+			}
 			m.batchMu.Lock()
 			m.capturePolicy = append([]byte(nil), encoded...)
 			m.batchClosed = true
 			m.batchMu.Unlock()
 		}
 		return err
+	}
+	if m.config.CapturePolicyState != nil && !m.config.ExternalProducer {
+		m.config.CapturePolicyState.published(encoded)
 	}
 	m.batchMu.Lock()
 	m.capturePolicy = append([]byte(nil), encoded...)
@@ -1067,6 +1110,11 @@ func (m *Manager) ApplySelectionPolicy(apply func() error) error {
 	if m.processingClosed() {
 		return ErrCaptureProvenance
 	}
+	releaseProducer, current := m.borrowCaptureProducer()
+	if !current {
+		return ErrCaptureProvenance
+	}
+	defer releaseProducer()
 	m.SendBatch()
 	if apply == nil {
 		return nil
@@ -1089,6 +1137,11 @@ func (m *Manager) WithCaptureBoundary(apply func() error) error {
 	if m.processingClosed() {
 		return ErrCaptureProvenance
 	}
+	releaseProducer, current := m.borrowCaptureProducer()
+	if !current {
+		return ErrCaptureProvenance
+	}
+	defer releaseProducer()
 	return apply()
 }
 
@@ -1644,7 +1697,11 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		return false
 	}
 	m.batchMu.Lock()
-	if m.batchClosed || envelope == nil {
+	releaseProducer, current := m.borrowCaptureProducer()
+	if current {
+		defer releaseProducer()
+	}
+	if !current || m.batchClosed || envelope == nil {
 		m.batchMu.Unlock()
 		if envelope != nil {
 			m.statsCollector.IncrementDropped(1)
@@ -1690,6 +1747,10 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		return false, m.initErr
 	}
 	m.batchMu.Lock()
+	releaseProducer, current := m.borrowCaptureProducer()
+	if current {
+		defer releaseProducer()
+	}
 	accepted := false
 	defer func() {
 		m.batchMu.Unlock()
@@ -1700,7 +1761,7 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 	if envelope == nil {
 		return false, ErrCaptureProvenance
 	}
-	if m.batchClosed {
+	if !current || m.batchClosed {
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
@@ -1857,8 +1918,12 @@ func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bo
 	}
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
+	releaseProducer, current := m.borrowCaptureProducer()
+	if current {
+		defer releaseProducer()
+	}
 	m.batchMu.Lock()
-	valid := !m.batchClosed && (!m.config.RequireCaptureProvenance || generation != 0 && generation == m.captureGeneration && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now()))
+	valid := current && !m.batchClosed && (!m.config.RequireCaptureProvenance || generation != 0 && generation == m.captureGeneration && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now()))
 	m.batchMu.Unlock()
 	if !valid {
 		// Compatibility counter: one refused callback, not an inferred number

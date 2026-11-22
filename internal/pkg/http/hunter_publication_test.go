@@ -72,6 +72,32 @@ func TestHTTPHunterGlobalFrontierPinsEndedPublisher(t *testing.T) {
 	require.Zero(t, p.GetBufferStats().RetainedBytes)
 }
 
+func TestHTTPHunterFinalizedRemoteSelectionSurvivesIndependentProbeBehindFrontier(t *testing.T) {
+	provider := newHunterHTTPTestProvider()
+	p := hunterHTTPTestProcessor(t, provider, nil, hunterHTTPTestConfig())
+	a, b := publicationTestOwner(t, p, "unfinished"), publicationTestOwner(t, p, "completed")
+	// No local positive selector: actual publication first probes packet-local
+	// evidence, which deliberately does not select these HTTP-only originals.
+	b.filter = nil
+	publicationTestAdd(t, p, a, "old-prefix", 0)
+	first := publicationTestAdd(t, p, b, "new-head", 0)
+	last := publicationTestAdd(t, p, b, "new-tail", 8)
+	publicationTestResolve(t, p, b, 16, true)
+	b.EndHTTPStream()
+	require.Empty(t, provider.wire(), "the old unfinished original holds ordered publication")
+	p.store.mu.Lock()
+	finalized := b.session.finalized
+	p.store.mu.Unlock()
+	require.True(t, finalized)
+	// EOF settles the older unselected flow. Already completed and finalized
+	// HTTP originals must still reach their remote owner selection afterwards.
+	a.EndHTTPStream()
+	require.Equal(t, [][]byte{first, last}, provider.wire())
+	require.EqualValues(t, 2, p.GetBufferStats().ForwardedPackets)
+	p.Close()
+	require.Zero(t, p.GetBufferStats().RetainedBytes)
+}
+
 func TestHTTPHunterGlobalFrontierAdvancesOnTerminalOriginal(t *testing.T) {
 	for _, reason := range []string{"nonmatch", "abort", "EOF", "drop"} {
 		t.Run(reason, func(t *testing.T) {

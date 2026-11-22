@@ -196,6 +196,7 @@ type Hunter struct {
 	eventAnalysisDone        chan struct{}
 	eventAnalysisStarted     atomic.Bool // initial event policy has no analysis consumer before accepted event mode
 	packetPacer              *pacing.Limiter
+	packetCapturePolicy      *forwarding.CapturePolicyState
 	radiusProcessor          *radius.CaptureProcessor // capture-lifetime owner; transports borrow it
 	radiusCloseOnce          sync.Once
 	config                   Config
@@ -493,6 +494,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		requestedFilterTypes:  requestedFilterTypes,
 		radiusProcessor:       radiusProcessor,
 		packetPacer:           pacing.New(pacing.RealClock{}, config.SlowInterval),
+		packetCapturePolicy:   &forwarding.CapturePolicyState{},
 		config:                config,
 		detectorLimits:        detectorLimits,
 		statsCollector:        stats.New(),

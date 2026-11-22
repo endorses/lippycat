@@ -826,7 +826,7 @@ Reconnect/setup admission and accepted payload delivery currently share source c
 - [x] Include nested heartbeat/control readers and late callbacks in ownership/join tracking. Repeated stops share the original deadline and cannot restart drain.
 - [x] Return clean, incomplete-delivery, cleanup-failure and deadline-exceeded outcomes with unsettled responsibilities; preserve the original capture/auth/authority/durability error as the terminal cause.
 - [x] Define safe deadline handling for uncooperative owners: fence mutation and retain exclusive store ownership until workers cannot access it. Do not turn a timed-out join into permission for concurrent store close.
-- [ ] Keep packet-derived DNS/RADIUS/SIP/mail and decoder state owned by capture lifetime; reconnect replaces stream ownership without resetting correlation or metrics. Actual capture epoch changes reset the appropriate analysis state.
+- [x] Keep packet-derived DNS/RADIUS/SIP/mail and decoder state owned by capture lifetime; reconnect replaces stream ownership without resetting correlation or metrics. Actual capture epoch changes reset the appropriate analysis state.
 - [x] Preserve existing packet-mode DNS tunneling evidence across transport replacement and reset it on real capture-source boundaries; keep queued old DNS metadata parse-only after a gap.
 - [x] Preserve sticky failover, endpoint cooldown, stale-disconnect rejection and cancellation-before-generation-replacement behavior.
 
@@ -834,8 +834,22 @@ Verification:
 
 - [ ] Stop while capture, parsing, stream send/receive, spool commit or heartbeat is blocked; verify the defined result and no mutation after resource release.
 - [x] Cover repeated signals, early completion, drain expiry and total expiry with injected clocks and barriers rather than long sleeps.
-- [ ] Reconnect between a RADIUS/DNS request and response and within a segmented message; preserve correlation for the same capture lifetime and invalidate it for a new epoch.
+- [x] Reconnect between a RADIUS/DNS request and response and within a segmented message; preserve correlation for the same capture lifetime and invalidate it for a new epoch.
 - [x] Qualify the RADIUS request/response portion through the default configured run, real transport reconnect and actual capture restart, preserving request identity and cumulative counters only within the appropriate capture lifetime.
+
+The [capture-lifetime continuity audit and regressions](../research/hunter-completeness-coverage.md#hc-capture-lifetime-continuity)
+cover the complete named DNS/RADIUS/SIP/mail and decoder ownership paths, including
+native DNS/TLS/mail framing whose generation previously changed with each
+best-effort forwarding manager. The fix retains a run-owned capture-policy
+generation across transport-only replacement while preserving explicit policy
+invalidation and retired-producer fences. Actual authenticated reconnect and
+capture-restart controls now pass for DNS request/response, split DNS/TLS/mail and
+HTTP, alongside the existing RADIUS and scoped SIP/decoder evidence. The HTTP
+control also fixes preservation of finalized, semantically ready originals behind
+an older publication frontier. These two continuity requirements are complete;
+final project, complete ordinary/LI Hunter race and supported-build qualification
+pass as recorded in the linked report. Other shutdown and blocked-stage rows are
+independent of this audit.
 
 ## Phase 7 — Correct sender readiness, controls and pacing
 

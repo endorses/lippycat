@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -32,6 +33,9 @@ type Stream struct {
 	verifier              *packetreceipt.Verifier
 	mu                    sync.Mutex
 	expected              *data.PacketBatch
+	expectedCredit        *replayCredit
+	payloadPool           *payloadbudget.Pool
+	transportRetired      bool
 	losses                *data.ReliablePacketMessage
 	lossSnapshot          packetspool.LossCoverage
 	acked                 uint64
@@ -69,10 +73,21 @@ func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterfac
 	if len(sendAllowed) > 1 {
 		return nil, errors.New("raw transport accepts at most one send admission predicate")
 	}
-	var allowed func() bool
+	var options OpenOptions
 	if len(sendAllowed) == 1 {
-		allowed = sendAllowed[0]
+		options.SendAllowed = sendAllowed[0]
 	}
+	return OpenWithOptions(ctx, conn, spool, verifier, source, counters, options)
+}
+
+// OpenOptions binds process-local byte ownership and final send admission. A nil
+// pool retains the legacy unbudgeted embedding API.
+type OpenOptions struct {
+	ForwardingPayloadPool *payloadbudget.Pool
+	SendAllowed           func() bool
+}
+
+func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier, source pipeline.SourceKind, counters *DeliveryCounters, options OpenOptions) (*Stream, error) {
 	if counters != nil && counters.spool != spool {
 		return nil, errors.New("delivery counter spool owner mismatch")
 	}
@@ -97,7 +112,7 @@ func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterfac
 	if source == pipeline.SourcePCAPReplay || state.RetirementRequested {
 		retirementOffer = packetreceipt.SessionRetirementVersion
 	}
-	return &Stream{sendAllowed: allowed, retirementOffer: retirementOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	return &Stream{payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, retirementOffer: retirementOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
 }
 
 // sendMessage is the final local admission for every wire message, including
@@ -105,6 +120,12 @@ func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterfac
 // refusal never deletes spool custody or invents a receiver acknowledgement.
 // observe runs only for an actual admitted attempt, before the underlying Send.
 func (s *Stream) sendMessage(message *data.ReliablePacketMessage, observe func()) error {
+	s.mu.Lock()
+	retired := s.transportRetired
+	s.mu.Unlock()
+	if retired {
+		return context.Canceled
+	}
 	if s.sendAllowed != nil && !s.sendAllowed() {
 		return context.Canceled
 	}
@@ -123,6 +144,10 @@ func (s *Stream) boundedSend(timeout time.Duration, send func() error) error {
 }
 
 func (s *Stream) Send(batch *data.PacketBatch) error {
+	return s.sendWithCredit(batch, nil)
+}
+
+func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) error {
 	if err := packetwire.ValidateBatchLinkTypes(batch, s.RawLinkTypeBits()); err != nil {
 		return err
 	}
@@ -136,7 +161,7 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 		return errors.New("durable raw batch producer identity mismatch")
 	}
 	s.mu.Lock()
-	if s.retirementExpected || s.retired {
+	if s.transportRetired || s.retirementExpected || s.retired {
 		s.mu.Unlock()
 		return errors.New("raw data admission crossed session retirement")
 	}
@@ -151,7 +176,28 @@ func (s *Stream) Send(batch *data.PacketBatch) error {
 		s.mu.Unlock()
 		return err
 	}
+	var credit *replayCredit
+	if prepaid != nil {
+		credit = prepaid.retain()
+	} else if s.payloadPool != nil {
+		size := proto.Size(batch)
+		if size < 0 {
+			s.mu.Unlock()
+			return payloadbudget.ErrTooLarge
+		}
+		held, err := s.payloadPool.TryCredit(uint64(size))
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		credit = newReplayCredit(held)
+	}
+	previous := s.expectedCredit
 	s.expected = proto.Clone(batch).(*data.PacketBatch)
+	s.expectedCredit = credit
+	// Recv verifies under this same mutex, so replacing the expectation cannot
+	// release bytes still borrowed by receipt verification.
+	previous.release()
 	s.mu.Unlock()
 	return s.sendMessage(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: !s.historicalSource && batch.Sequence > s.backlogThrough}, func() { s.counters.batchAttempt(batch.Sequence, len(batch.Packets)) })
 }
@@ -166,6 +212,9 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.transportRetired {
+		return nil, context.Canceled
+	}
 	receipt := control.Receipt
 	// Scalar flow_control has no presence in protobuf. A present control owns
 	// its flow value (including zero/CONTINUE); a receipt-only envelope leaves
@@ -257,6 +306,8 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		s.acked = receipt.Sequence
 		s.lastBatchReceipt = proto.Clone(receipt).(*data.RawPacketReceipt)
 		s.expected = nil
+		s.expectedCredit.release()
+		s.expectedCredit = nil
 	} else {
 		if receipt.Retired || len(receipt.ContentSha256) != 0 {
 			return nil, errors.New("invalid durable raw loss receipt fields")
@@ -322,7 +373,15 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 	ticker := time.NewTicker(rawProgressInterval)
 	defer ticker.Stop()
 	var pending *data.PacketBatch
+	var pendingCredit *replayCredit
+	defer func() { pending = nil; pendingCredit.release() }()
 	for {
+		s.mu.Lock()
+		retired := s.transportRetired
+		s.mu.Unlock()
+		if retired {
+			return 0, context.Canceled
+		}
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
@@ -383,14 +442,39 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 		}
 		if pending != nil && !s.spool.Contains(pending.Sequence) {
 			pending = nil
+			pendingCredit.release()
+			pendingCredit = nil
 		}
 		if pending == nil {
-			batches, err := s.spool.BatchesAfter(0, 1)
+			var held *payloadbudget.Credit
+			candidate, err := s.spool.NextBatchAfterWithAdmission(0, func(encodedBytes uint64) error {
+				if s.payloadPool == nil {
+					return nil
+				}
+				if encodedBytes > ^uint64(0)/3 {
+					return payloadbudget.ErrTooLarge
+				}
+				var reserveErr error
+				held, reserveErr = s.payloadPool.TryCredit(3 * encodedBytes)
+				return reserveErr
+			})
+			if err != nil || candidate == nil {
+				held.Close()
+			}
+			if errors.Is(err, payloadbudget.ErrFull) {
+				select {
+				case <-ctx.Done():
+					return 0, ctx.Err()
+				case <-ticker.C:
+					continue
+				}
+			}
 			if err != nil {
 				return 0, err
 			}
-			if len(batches) > 0 {
-				pending = batches[0]
+			if candidate != nil {
+				pending = candidate
+				pendingCredit = newReplayCredit(held)
 			}
 		}
 		if pending != nil {
@@ -407,9 +491,11 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 			batch := pending
 			if !s.spool.Contains(batch.Sequence) {
 				pending = nil
+				pendingCredit.release()
+				pendingCredit = nil
 				continue
 			}
-			if err := s.boundedSend(receiptTimeout, func() error { return s.Send(batch) }); err != nil {
+			if err := s.boundedSend(receiptTimeout, func() error { return s.sendWithCredit(batch, pendingCredit) }); err != nil {
 				if errors.Is(err, packetspool.ErrDestinationBlocked) {
 					continue
 				}

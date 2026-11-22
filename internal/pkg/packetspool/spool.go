@@ -355,6 +355,40 @@ func (s *Spool) BatchesAfter(sequence uint64, limit int) ([]*data.PacketBatch, e
 	}
 	return result, nil
 }
+
+// NextBatchAfterWithAdmission returns the first retained batch after sequence.
+// Like BatchesAfter, it applies age retention before selecting a record and does
+// not retire a record merely because it was read. If a record is selected,
+// admit is called once with its committed encoded size before any file-read
+// allocation. A nil callback permits the read without external admission.
+//
+// The callback runs under the spool lock and must be nonblocking and must not
+// call back into the spool. The caller owns any reservation made by admit,
+// including releasing it on every error or nil-batch return. A successful read
+// transfers no custody; callers must still recheck Contains before sending.
+func (s *Spool) NextBatchAfterWithAdmission(sequence uint64, admit func(encodedBytes uint64) error) (*data.PacketBatch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(); err != nil {
+		return nil, err
+	}
+	if err := s.prune(); err != nil {
+		return nil, err
+	}
+	for _, r := range s.state.Records {
+		if r.Sequence <= sequence {
+			continue
+		}
+		if admit != nil {
+			if err := admit(r.Size); err != nil {
+				return nil, err
+			}
+		}
+		return s.readBatch(r)
+	}
+	return nil, nil
+}
+
 func (s *Spool) prune() error {
 	if err := s.cleanup(); err != nil {
 		return err

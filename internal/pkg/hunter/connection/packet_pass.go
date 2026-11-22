@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 )
 
@@ -19,6 +20,8 @@ type packetPass struct {
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
 	retry   sync.Once
+	stream  data.DataService_StreamPacketsClient // immutable after setup publication
+	retire  sync.Once
 }
 
 func (m *Manager) packetContext() context.Context {
@@ -35,6 +38,24 @@ func (m *Manager) packetPassSnapshot() *packetPass {
 	defer m.packetMu.Unlock()
 	return m.packetPass
 }
+
+// retirePacketPass runs only after both the sole sender and all pass receivers
+// have joined. CloseSend is merely a half-close and cannot retire retained receipt
+// validation payload. The captured pass prevents a late close reaching a successor.
+func (m *Manager) retirePacketPass(pass *packetPass) {
+	if pass == nil {
+		return
+	}
+	m.packetMu.Lock()
+	stream := pass.stream
+	m.packetMu.Unlock()
+	pass.retire.Do(func() {
+		if owner, ok := stream.(interface{ RetireAfterJoin() }); ok {
+			owner.RetireAfterJoin()
+		}
+	})
+}
+
 func (m *Manager) launchPacketWorker(run func()) bool {
 	pass := m.packetPassSnapshot()
 	if pass == nil {
@@ -147,6 +168,7 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	m.retirePacketPass(pass)
 	if err = old.Close(); err != nil {
 		return nil, fmt.Errorf("close prior packet pass: %w", err)
 	}
@@ -196,6 +218,7 @@ func (m *Manager) installPacketPass(ctx context.Context, requireAuthority bool) 
 		cancel()
 		if next != nil {
 			next.Wait()
+			m.retirePacketPass(nextPass)
 			err = errors.Join(err, next.Close())
 		}
 		return nil, err

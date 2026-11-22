@@ -92,6 +92,7 @@ func (m *Manager) retryRetiringPacketPass(previous *packetPass, generation uint6
 		return ctx.Err()
 	case <-joined:
 	}
+	m.retirePacketPass(previous)
 	// Cancel and join outside the policy gate: callbacks can pin their current
 	// forwarding owner. The gate protects only closing/installing owner pointers.
 	if err := m.lockPacketRetryPolicy(ctx); err != nil {
@@ -181,10 +182,14 @@ func (m *Manager) closeFailedPacketPass(previous *forwarding.Manager) error {
 	}
 	if candidate := m.GetForwardingManager(); candidate != nil && candidate != previous {
 		candidate.Wait()
+		m.retirePacketPass(attempted)
 		return candidate.Close()
 	}
-	if stream := m.GetStream(); stream != nil {
-		return stream.CloseSend()
+	// A failed readiness/setup attempt owns no sender. Its synchronous setup
+	// call has returned and canceled pass workers have joined above.
+	m.retirePacketPass(attempted)
+	if attempted != nil && attempted.stream != nil {
+		return attempted.stream.CloseSend()
 	}
 	return nil
 }

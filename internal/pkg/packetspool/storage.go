@@ -342,15 +342,22 @@ func (s *Spool) read(name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.decodeProtected(name, encoded, limit)
+}
+
+// decodeProtected authenticates and decodes the exact bytes already read. Batch
+// retrieval also verifies these bytes against the committed record digest.
+func (s *Spool) decodeProtected(name string, encoded []byte, limit int64) ([]byte, error) {
 	if s.config.Protection == Encrypted {
 		purpose := securestore.PacketSpoolState
 		if strings.HasSuffix(name, ".packetbatch") {
 			purpose = securestore.PacketSpoolBatch
 		}
-		encoded, err = s.config.Keys.Open(purpose, securestore.Binding{Store: s.usage.StoreID(), Object: name}, encoded, int(limit)+headerBytes)
+		plain, err := s.config.Keys.Open(purpose, securestore.Binding{Store: s.usage.StoreID(), Object: name}, encoded, int(limit)+headerBytes)
 		if err != nil {
 			return nil, err
 		}
+		encoded = plain
 	}
 	return unframe(encoded, limit)
 }
@@ -380,7 +387,9 @@ func (s *Spool) encodeState(next state) ([]byte, error) {
 }
 
 func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
-	encoded, err := s.dir.Read(recordName(r.Sequence), int64(s.config.MaxRecordBytes)+headerBytes+securestore.MaxHeaderBytes+securestore.MaxObjectIDBytes+64)
+	// The committed encoded size bounds the initial allocation, independently of
+	// the configured maximum and any subsequently enlarged or replaced file.
+	encoded, err := s.dir.Read(recordName(r.Sequence), int64(r.Size))
 	if err != nil {
 		return nil, fmt.Errorf("read committed packet batch %d: %w", r.Sequence, err)
 	}
@@ -388,7 +397,7 @@ func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
 	if uint64(len(encoded)) != r.Size || hex.EncodeToString(digest[:]) != r.Digest {
 		return nil, errors.New("packet spool record differs from committed checkpoint")
 	}
-	payload, err := s.read(recordName(r.Sequence), int64(s.config.MaxRecordBytes))
+	payload, err := s.decodeProtected(recordName(r.Sequence), encoded, int64(s.config.MaxRecordBytes))
 	if err != nil {
 		return nil, err
 	}

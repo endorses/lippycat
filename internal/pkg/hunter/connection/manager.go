@@ -535,16 +535,9 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			if err != nil {
 				m.forwardingPolicyMu.Unlock()
 				stop := m.recordAttemptFailure(endpoint.Address, err)
-				m.cleanup()
-				// A custom factory may return an owner together with an error.
-				// Its source and transport are canceled before joining and closing
-				// that unpublished owner; it never receives admission or policy.
-				if forwarder != nil {
-					forwarder.Wait()
-					if closeErr := forwarder.Close(); closeErr != nil {
-						logger.Error("Close refused forwarding manager", "error", closeErr, "processor", endpoint.Address)
-					}
-				}
+				// A checked factory may return an unpublished sender with its
+				// error. It must join before retiring this transport's payload.
+				m.cleanupWithForwarder(forwarder)
 				selector.Failed(index, time.Now())
 				logger.Warn("Forwarding manager construction failed", "processor", endpoint.Address, "error", err)
 				if stop {
@@ -1196,14 +1189,19 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	}
 	var stream data.DataService_StreamPacketsClient
 	var err error
+	lifetime := m.packetContext()
+	pass := m.packetPassSnapshot()
 	if m.config.OpenPacketStream != nil {
-		stream, err = m.config.OpenPacketStream(m.packetContext(), setup, dataConn)
+		stream, err = m.config.OpenPacketStream(lifetime, setup, dataConn)
 	} else {
-		stream, err = m.dataClient.StreamPackets(m.packetContext())
+		stream, err = m.dataClient.StreamPackets(lifetime)
 	}
 	if err != nil {
 		return fmt.Errorf("create packet stream: %w", err)
 	}
+	m.packetMu.Lock()
+	pass.stream = stream
+	m.packetMu.Unlock()
 	m.streamMu.Lock()
 	m.stream = stream
 	m.packetStreamOwner = &packetStreamOwner{}
@@ -1614,8 +1612,12 @@ func (m *Manager) monitorConnection() {
 	}
 }
 
-// cleanup closes connections
-func (m *Manager) cleanup() {
+// cleanup closes connections.
+func (m *Manager) cleanup() { m.cleanupWithForwarder(nil) }
+
+// cleanupWithForwarder also owns a checked factory's unpublished error result.
+// Passing it as cleanup input never publishes or admits that refused route.
+func (m *Manager) cleanupWithForwarder(unpublished *forwarding.Manager) {
 	m.finishSourceSetup()
 	m.sourceMu.Lock()
 	if m.sourceCancel != nil {
@@ -1640,7 +1642,6 @@ func (m *Manager) cleanup() {
 	// A finite replacement owns the payload fields until its canceled setup or
 	// sender join returns. Never close or clear those fields concurrently.
 	m.packetOperationMu.Lock()
-	defer m.packetOperationMu.Unlock()
 	// Closing management transport releases stream receivers, including partial setup.
 	if m.managementConn != nil {
 		if err := m.managementConn.Close(); err != nil {
@@ -1648,7 +1649,14 @@ func (m *Manager) cleanup() {
 		}
 		m.managementConn = nil
 	}
-	if m.forwardingManager != nil {
+	owners := [2]*forwarding.Manager{m.forwardingManager, unpublished}
+	if owners[1] == owners[0] {
+		owners[1] = nil
+	}
+	for _, owner := range owners {
+		if owner == nil {
+			continue
+		}
 		grace := m.forwardingExitGrace
 		if grace <= 0 {
 			grace = defaultForwardingExitGrace
@@ -1657,7 +1665,7 @@ func (m *Manager) cleanup() {
 		go func(manager *forwarding.Manager) {
 			manager.Wait()
 			close(senderDone)
-		}(m.forwardingManager)
+		}(owner)
 
 		select {
 		case <-senderDone:
@@ -1688,9 +1696,13 @@ func (m *Manager) cleanup() {
 	if joined != nil {
 		<-joined
 	}
+	// Initial bounded setup is a source worker and may finish publishing its
+	// exact pass during cancellation. All such workers are now joined; the
+	// operation lock excludes any successor until this owner is retired.
+	m.retirePacketPass(m.packetPassSnapshot())
 	m.forwardingPolicyMu.Lock()
-	if m.forwardingManager != nil {
-		if err := m.forwardingManager.Close(); err != nil {
+	if installed := owners[0]; installed != nil {
+		if err := installed.Close(); err != nil {
 			logger.Error("Close retired forwarding manager", "error", err, "processor", m.config.ProcessorAddr)
 		}
 	}
@@ -1717,7 +1729,14 @@ func (m *Manager) cleanup() {
 	m.stream = nil
 	m.packetStreamOwner = nil
 	m.streamMu.Unlock()
-
+	m.packetOperationMu.Unlock()
+	// Preserve the checked factory error-result cleanup boundary: caller-owned
+	// release hooks may reenter admission after this route has been cleared.
+	if refused := owners[1]; refused != nil {
+		if err := refused.Close(); err != nil {
+			logger.Error("Close refused forwarding manager", "error", err, "processor", m.config.ProcessorAddr)
+		}
+	}
 }
 
 func (m *Manager) forceCloseDataTransport() error {

@@ -272,6 +272,10 @@ type BatchStats struct {
 	// refused outside the classified ordinary selection-revalidation stage.
 	QueuedBoundaryRefusedPacketProducts      uint64
 	QueuedBoundaryRefusedPacketProductsKnown bool
+	// BestEffortHandedOffPacketProducts counts successful local whole-message
+	// Send products, not remote receipt/custody. Absence is not measured zero.
+	BestEffortHandedOffPacketProducts      uint64
+	BestEffortHandedOffPacketProductsKnown bool
 	// CaptureQueueRetiredPacketProducts counts abandoned queue-owned PacketInfo
 	// products before selection. It is independent of legacy drop aggregates.
 	CaptureQueueRetiredPacketProducts      uint64

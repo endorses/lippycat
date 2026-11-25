@@ -49,6 +49,12 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		} else {
 			result.WriteString("    Counter saturation: none reported\n")
 		}
+		handedOff := "unavailable"
+		if hunter.BestEffortHandedOffPacketProductsKnown {
+			handedOff = strconv.FormatUint(hunter.BestEffortHandedOffPacketProducts, 10)
+		}
+		result.WriteString("    Best-effort handed-off packet products: " + handedOff + "\n")
+		result.WriteString("    Successful local Send; nonadditive legacy forwarded subset, not receipt/custody.\n")
 		selectionRejected := "unavailable"
 		if hunter.SelectionRevalidationRejectedPacketProductsKnown {
 			selectionRejected = strconv.FormatUint(hunter.SelectionRevalidationRejectedPacketProducts, 10)

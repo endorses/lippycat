@@ -21,7 +21,13 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 	if !h.StatsUnavailable && (h.SourceStatsReported == nil || *h.SourceStatsReported) && h.QueuedBoundaryRefusedPacketProductsKnown {
 		count = fmt.Sprint(h.QueuedBoundaryRefusedPacketProducts)
 	}
+	handoff := "unavailable"
+	if !h.StatsUnavailable && (h.SourceStatsReported == nil || *h.SourceStatsReported) && h.BestEffortHandedOffPacketProductsKnown {
+		handoff = fmt.Sprint(h.BestEffortHandedOffPacketProducts)
+	}
 	lines := []string{
+		"Best-effort handed-off packet products: " + handoff,
+		"Successful local Send; not remote receipt/custody; legacy forwarded subset.",
 		"Queued-boundary refused packet products: " + count,
 		"Queued validation refusals outside ordinary selection revalidation.",
 		"Nonadditive legacy dropped subset; not unique packet loss or custody.",

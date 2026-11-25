@@ -138,7 +138,9 @@ type HunterContribution struct {
 	ObservedCaptureBoundaryRefusedAttempts           uint64
 	ObservedCaptureBoundaryRefusedAttemptsKnown      bool
 	QueuedBoundaryRefusedPacketProducts              uint64
+	BestEffortHandedOffPacketProducts                uint64
 	QueuedBoundaryRefusedPacketProductsKnown         bool
+	BestEffortHandedOffPacketProductsKnown           bool
 	BatchQueueRefusedPacketProducts                  uint64
 	CaptureQueueRetiredPacketProducts                uint64
 	BatchQueueRefusedPacketProductsKnown             bool
@@ -162,23 +164,27 @@ type HunterContribution struct {
 
 // ProcessorSummary represents aggregated stats for a processor.
 type ProcessorSummary struct {
-	ProtocolDiagnostics types.ProtocolDiagnostics
-	ForwardingCounters  *management.ForwardingCounters
-	PacketWorkCounters  *management.PacketWorkCounters
-	PacketBatchReports  *management.PacketBatchReportSet
-	Address             string
-	ProcessorID         string
-	Status              string // "healthy", "warning", "error", "disconnected"
-	HunterCount         int
-	TotalPackets        uint64
-	TotalDropped        uint64
-	AvgCPUPercent       float64
-	TotalMemoryRSS      uint64
-	TotalMemoryLimit    uint64
+	PacketTotalsAvailable bool
+	MemoryTotalsAvailable bool
+	ProtocolDiagnostics   types.ProtocolDiagnostics
+	ForwardingCounters    *management.ForwardingCounters
+	PacketWorkCounters    *management.PacketWorkCounters
+	PacketBatchReports    *management.PacketBatchReportSet
+	Address               string
+	ProcessorID           string
+	Status                string // "healthy", "warning", "error", "disconnected"
+	HunterCount           int
+	TotalPackets          uint64
+	TotalDropped          uint64
+	AvgCPUPercent         float64
+	TotalMemoryRSS        uint64
+	TotalMemoryLimit      uint64
 }
 
 // DistributedStats holds aggregated statistics from distributed nodes.
 type DistributedStats struct {
+	MemoryTotalsAvailable bool
+	SIPDemotionsAvailable bool
 	// Fleet overview
 	TotalProcessors   int
 	HealthyProcessors int
@@ -615,12 +621,14 @@ func (s *StatisticsView) prepareDistributedStats() {
 	ds.TotalPacketsForwarded = 0
 	ds.TotalPacketsDropped = 0
 	ds.TotalSIPDemotions = 0
+	ds.SIPDemotionsAvailable = true
 	ds.PacketTotalsAvailable = true
 	ds.OverallDropRateAvailable = false
 	ds.DropRateSources = 0
 	var rateCaptured, rateDropped uint64
 	rateTotalsValid := true
 	ds.FleetMemoryRSS = 0
+	ds.MemoryTotalsAvailable = true
 	ds.FleetMemoryLimit = 0
 
 	var totalCPU float64
@@ -662,13 +670,19 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		// Aggregate hunter stats for this processor
+		summary.PacketTotalsAvailable, summary.MemoryTotalsAvailable = true, true
+		var sumOK bool
 		var procCPU float64
 		var procCPUCount int
 		for _, hunter := range proc.Hunters {
-			summary.TotalPackets += hunter.PacketsCaptured
-			summary.TotalDropped += hunter.PacketsDropped
-			summary.TotalMemoryRSS += hunter.MemoryRSSBytes
-			summary.TotalMemoryLimit += hunter.MemoryLimitBytes
+			summary.TotalPackets, sumOK = checkedDiagnosticSum(summary.TotalPackets, hunter.PacketsCaptured)
+			summary.PacketTotalsAvailable = summary.PacketTotalsAvailable && sumOK
+			summary.TotalDropped, sumOK = checkedDiagnosticSum(summary.TotalDropped, hunter.PacketsDropped)
+			summary.PacketTotalsAvailable = summary.PacketTotalsAvailable && sumOK
+			summary.TotalMemoryRSS, sumOK = checkedDiagnosticSum(summary.TotalMemoryRSS, hunter.MemoryRSSBytes)
+			summary.MemoryTotalsAvailable = summary.MemoryTotalsAvailable && sumOK
+			summary.TotalMemoryLimit, sumOK = checkedDiagnosticSum(summary.TotalMemoryLimit, hunter.MemoryLimitBytes)
+			summary.MemoryTotalsAvailable = summary.MemoryTotalsAvailable && sumOK
 			if hunter.CPUPercent >= 0 {
 				procCPU += hunter.CPUPercent
 				procCPUCount++
@@ -692,9 +706,12 @@ func (s *StatisticsView) prepareDistributedStats() {
 		ds.PacketTotalsAvailable = ds.PacketTotalsAvailable && ok
 		ds.TotalPacketsDropped, ok = checkedDiagnosticSum(ds.TotalPacketsDropped, hunter.PacketsDropped)
 		ds.PacketTotalsAvailable = ds.PacketTotalsAvailable && ok
-		ds.TotalSIPDemotions += hunter.CaptureBufferSIPDemotions
-		ds.FleetMemoryRSS += hunter.MemoryRSSBytes
-		ds.FleetMemoryLimit += hunter.MemoryLimitBytes
+		ds.TotalSIPDemotions, ok = checkedDiagnosticSum(ds.TotalSIPDemotions, hunter.CaptureBufferSIPDemotions)
+		ds.SIPDemotionsAvailable = ds.SIPDemotionsAvailable && ok
+		ds.FleetMemoryRSS, ok = checkedDiagnosticSum(ds.FleetMemoryRSS, hunter.MemoryRSSBytes)
+		ds.MemoryTotalsAvailable = ds.MemoryTotalsAvailable && ok
+		ds.FleetMemoryLimit, ok = checkedDiagnosticSum(ds.FleetMemoryLimit, hunter.MemoryLimitBytes)
+		ds.MemoryTotalsAvailable = ds.MemoryTotalsAvailable && ok
 
 		if hunter.CPUPercent >= 0 {
 			totalCPU += hunter.CPUPercent
@@ -766,8 +783,10 @@ func (s *StatisticsView) prepareDistributedStats() {
 			SendErrorPacketProductsKnown:                     hunter.SendErrorPacketProductsKnown,
 			ObservedCaptureBoundaryRefusedAttempts:           hunter.ObservedCaptureBoundaryRefusedAttempts,
 			QueuedBoundaryRefusedPacketProducts:              hunter.QueuedBoundaryRefusedPacketProducts,
+			BestEffortHandedOffPacketProducts:                hunter.BestEffortHandedOffPacketProducts,
 			ObservedCaptureBoundaryRefusedAttemptsKnown:      hunter.ObservedCaptureBoundaryRefusedAttemptsKnown,
 			QueuedBoundaryRefusedPacketProductsKnown:         hunter.QueuedBoundaryRefusedPacketProductsKnown,
+			BestEffortHandedOffPacketProductsKnown:           hunter.BestEffortHandedOffPacketProductsKnown,
 			BatchQueueRefusedPacketProducts:                  hunter.BatchQueueRefusedPacketProducts,
 			CaptureQueueRetiredPacketProducts:                hunter.CaptureQueueRetiredPacketProducts,
 			BatchQueueRefusedPacketProductsKnown:             hunter.BatchQueueRefusedPacketProductsKnown,
@@ -805,7 +824,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 	if cpuCount > 0 {
 		ds.FleetCPUPercent = totalCPU / float64(cpuCount)
 	}
-	if ds.FleetMemoryLimit > 0 {
+	if ds.MemoryTotalsAvailable && ds.FleetMemoryLimit > 0 {
 		ds.FleetMemoryPercent = float64(ds.FleetMemoryRSS) / float64(ds.FleetMemoryLimit) * 100
 	}
 	if rateCaptured > 0 && rateTotalsValid && ds.PacketTotalsAvailable {
@@ -2341,39 +2360,50 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n")
 	var regularDrops, sipDrops, batchDrops uint64
 	var regularLen, regularCapacity, sipLen, sipCapacity, outputLen, outputCapacity uint64
+	regularOK, sipOK, batchOK, regularQueueOK, sipQueueOK, outputQueueOK := true, true, true, true, true, true
+	var ok bool
 	for _, hunter := range ds.HunterContributions {
-		regularDrops += hunter.CaptureBufferRegularDrops
-		sipDrops += hunter.CaptureBufferSIPDrops
-		batchDrops += hunter.BatchChannelDrops
-		regularLen += hunter.CaptureBufferRegularLen
-		regularCapacity += hunter.CaptureBufferRegularCapacity
-		sipLen += hunter.CaptureBufferSIPLen
-		sipCapacity += hunter.CaptureBufferSIPCapacity
-		outputLen += hunter.CaptureBufferOutputLen
-		outputCapacity += hunter.CaptureBufferOutputCapacity
+		regularDrops, ok = checkedDiagnosticSum(regularDrops, hunter.CaptureBufferRegularDrops)
+		regularOK = regularOK && ok
+		sipDrops, ok = checkedDiagnosticSum(sipDrops, hunter.CaptureBufferSIPDrops)
+		sipOK = sipOK && ok
+		batchDrops, ok = checkedDiagnosticSum(batchDrops, hunter.BatchChannelDrops)
+		batchOK = batchOK && ok
+		regularLen, ok = checkedDiagnosticSum(regularLen, hunter.CaptureBufferRegularLen)
+		regularQueueOK = regularQueueOK && ok
+		regularCapacity, ok = checkedDiagnosticSum(regularCapacity, hunter.CaptureBufferRegularCapacity)
+		regularQueueOK = regularQueueOK && ok
+		sipLen, ok = checkedDiagnosticSum(sipLen, hunter.CaptureBufferSIPLen)
+		sipQueueOK = sipQueueOK && ok
+		sipCapacity, ok = checkedDiagnosticSum(sipCapacity, hunter.CaptureBufferSIPCapacity)
+		sipQueueOK = sipQueueOK && ok
+		outputLen, ok = checkedDiagnosticSum(outputLen, hunter.CaptureBufferOutputLen)
+		outputQueueOK = outputQueueOK && ok
+		outputCapacity, ok = checkedDiagnosticSum(outputCapacity, hunter.CaptureBufferOutputCapacity)
+		outputQueueOK = outputQueueOK && ok
 	}
 	result.WriteString(labelStyle.Render("  Capture buffer: "))
-	result.WriteString(valueStyle.Render(fmt.Sprintf("regular %s, SIP %s", formatNumber64(int64(regularDrops)), formatNumber64(int64(sipDrops)))))
+	result.WriteString(valueStyle.Render(fmt.Sprintf("regular %s, SIP %s", diagnosticPacketCount(regularDrops, regularOK), diagnosticPacketCount(sipDrops, sipOK))))
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  Legacy processing/delivery: "))
-	result.WriteString(valueStyle.Render(formatNumber64(int64(batchDrops))))
+	result.WriteString(valueStyle.Render(diagnosticPacketCount(batchDrops, batchOK)))
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  Retirement discards: "))
 	result.WriteString(valueStyle.Render(s.retirementDiscardSummary()))
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  SIP priority pressure: "))
-	result.WriteString(valueStyle.Render(fmt.Sprintf("%s demotions (not loss)", formatNumber64(int64(ds.TotalSIPDemotions)))))
+	result.WriteString(valueStyle.Render(fmt.Sprintf("%s demotions (not loss)", diagnosticPacketCount(ds.TotalSIPDemotions, ds.SIPDemotionsAvailable))))
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  Capture queues: "))
 	result.WriteString(valueStyle.Render(fmt.Sprintf("regular %s/%s, SIP %s/%s, output %s/%s",
-		formatNumber64(int64(regularLen)), formatNumber64(int64(regularCapacity)),
-		formatNumber64(int64(sipLen)), formatNumber64(int64(sipCapacity)),
-		formatNumber64(int64(outputLen)), formatNumber64(int64(outputCapacity)))))
+		diagnosticPacketCount(regularLen, regularQueueOK), diagnosticPacketCount(regularCapacity, regularQueueOK),
+		diagnosticPacketCount(sipLen, sipQueueOK), diagnosticPacketCount(sipCapacity, sipQueueOK),
+		diagnosticPacketCount(outputLen, outputQueueOK), diagnosticPacketCount(outputCapacity, outputQueueOK))))
 	result.WriteString("\n")
 
 	result.WriteString(labelStyle.Render("Total Memory RSS:  "))
-	result.WriteString(valueStyle.Render(formatBytes(int64(ds.FleetMemoryRSS))))
-	if ds.FleetMemoryLimit > 0 {
+	result.WriteString(valueStyle.Render(diagnosticMemoryBytes(ds.FleetMemoryRSS, ds.MemoryTotalsAvailable)))
+	if ds.MemoryTotalsAvailable && ds.FleetMemoryLimit > 0 {
 		memColor := s.theme.SuccessColor
 		if ds.FleetMemoryPercent > 70 {
 			memColor = s.theme.WarningColor
@@ -2382,7 +2412,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 			memColor = s.theme.ErrorColor
 		}
 		memStyle := lipgloss.NewStyle().Foreground(memColor)
-		result.WriteString(memStyle.Render(fmt.Sprintf(" (%.1f%% of %s)", ds.FleetMemoryPercent, formatBytes(int64(ds.FleetMemoryLimit)))))
+		result.WriteString(memStyle.Render(fmt.Sprintf(" (%.1f%% of %s)", ds.FleetMemoryPercent, diagnosticMemoryBytes(ds.FleetMemoryLimit, ds.MemoryTotalsAvailable))))
 	}
 	result.WriteString("\n\n")
 
@@ -2448,7 +2478,7 @@ func (s *StatisticsView) renderFleetHealthSummary() string {
 	}
 
 	// Memory health
-	if ds.FleetMemoryPercent > 0 {
+	if ds.MemoryTotalsAvailable && ds.FleetMemoryPercent > 0 {
 		memLevel := HealthFromRatio(ds.FleetMemoryPercent/100, 0.7, 0.9, true)
 		items = append(items, struct {
 			Label string

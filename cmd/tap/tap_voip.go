@@ -212,6 +212,7 @@ func init() {
 }
 
 func runVoIPTap(cmd *cobra.Command, args []string) error {
+	defer clearTapMediaAdmission(cmd)
 	localConfig, err := tapVoIPCommandConfig(cmd)
 	if err != nil {
 		return err
@@ -235,7 +236,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	admissionConfig, err := cmdutil.ReadMediaAdmissionConfig(viper.GetViper(), "tap.voip.rtp_ebpf")
+	admissionConfig, err := tapMediaAdmissionConfig(cmd)
 	if err != nil {
 		return err
 	}

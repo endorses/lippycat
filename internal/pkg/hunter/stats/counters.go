@@ -35,6 +35,7 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
+		BestEffortHandedOffPacketProducts: c.bestEffortHandedOffPacketProducts.Load(), BestEffortHandedOffPacketProductsKnown: c.bestEffortHandedOffKnown,
 		CaptureQueueRetired:                    c.captureQueueRetired.Load(),
 		SelectionRevalidationRejected:          c.selectionRevalidationRejectedPacketProducts.Load(),
 		SendErrorPacketProducts:                c.sendErrorPacketProducts.Load(),

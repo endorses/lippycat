@@ -2095,8 +2095,11 @@ type HunterStats struct {
 	// Not unique loss, custody or receiver acceptance. Absent is unavailable;
 	// present zero is measured, including native sources with this capability.
 	QueuedBoundaryRefusedPacketProducts *uint64 `protobuf:"varint,58,opt,name=queued_boundary_refused_packet_products,json=queuedBoundaryRefusedPacketProducts,proto3,oneof" json:"queued_boundary_refused_packet_products,omitempty"`
-	unknownFields                       protoimpl.UnknownFields
-	sizeCache                           protoimpl.SizeCache
+	// Successful best-effort whole-message Send packet products, source-lifetime.
+	// Not remote receipt/custody; unavailable for native or reliable-only owners.
+	BestEffortHandedOffPacketProducts *uint64 `protobuf:"varint,59,opt,name=best_effort_handed_off_packet_products,json=bestEffortHandedOffPacketProducts,proto3,oneof" json:"best_effort_handed_off_packet_products,omitempty"`
+	unknownFields                     protoimpl.UnknownFields
+	sizeCache                         protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2531,6 +2534,13 @@ func (x *HunterStats) GetPacketQueues() *data.PacketQueueTelemetry {
 func (x *HunterStats) GetQueuedBoundaryRefusedPacketProducts() uint64 {
 	if x != nil && x.QueuedBoundaryRefusedPacketProducts != nil {
 		return *x.QueuedBoundaryRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetBestEffortHandedOffPacketProducts() uint64 {
+	if x != nil && x.BestEffortHandedOffPacketProducts != nil {
+		return *x.BestEffortHandedOffPacketProducts
 	}
 	return 0
 }
@@ -12772,7 +12782,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xa4\x1e\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xa7\x1f\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -12836,7 +12846,8 @@ const file_management_proto_rawDesc = "" +
 	"\x1asend_error_packet_products\x187 \x01(\x04H\x05R\x17sendErrorPacketProducts\x88\x01\x01\x12_\n" +
 	"*observed_capture_boundary_refused_attempts\x188 \x01(\x04H\x06R&observedCaptureBoundaryRefusedAttempts\x88\x01\x01\x12H\n" +
 	"\rpacket_queues\x189 \x01(\v2#.lippycat.data.PacketQueueTelemetryR\fpacketQueues\x12Y\n" +
-	"'queued_boundary_refused_packet_products\x18: \x01(\x04H\aR#queuedBoundaryRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"'queued_boundary_refused_packet_products\x18: \x01(\x04H\aR#queuedBoundaryRefusedPacketProducts\x88\x01\x01\x12V\n" +
+	"&best_effort_handed_off_packet_products\x18; \x01(\x04H\bR!bestEffortHandedOffPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -12844,7 +12855,8 @@ const file_management_proto_rawDesc = "" +
 	"0_selection_revalidation_rejected_packet_productsB\x1d\n" +
 	"\x1b_send_error_packet_productsB-\n" +
 	"+_observed_capture_boundary_refused_attemptsB*\n" +
-	"(_queued_boundary_refused_packet_products\"\x95\x02\n" +
+	"(_queued_boundary_refused_packet_productsB)\n" +
+	"'_best_effort_handed_off_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

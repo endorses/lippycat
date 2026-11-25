@@ -31,3 +31,14 @@ func diagnosticPacketCount(value uint64, available bool) string {
 	}
 	return formatNumber64(int64(value))
 }
+
+// Preserve unsigned byte samples; an unrepresentable sum is not a memory reading.
+func diagnosticMemoryBytes(value uint64, available bool) string {
+	if !available {
+		return "unavailable (aggregate overflow)"
+	}
+	if value > math.MaxInt64 {
+		return strconv.FormatUint(value, 10) + " B"
+	}
+	return formatBytes(int64(value))
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
@@ -109,6 +110,12 @@ func validateStorageState(version uint32, policy *SessionPolicy, access *destina
 // decodeStorageMetadata gives the access-bearing format a closed grammar. Legacy
 // formats retain their historical decoder but cannot hide an access extension.
 func decodeStorageMetadata(payload []byte, target any) error {
+	// Reject ambiguity before selecting a format. encoding/json otherwise takes
+	// the last duplicate value, including case-fold aliases, which could erase a
+	// persisted block or relabel a bound session during recovery.
+	if err := validateStorageFieldNames(payload); err != nil {
+		return err
+	}
 	var format struct {
 		Version           uint32          `json:"version"`
 		DestinationAccess json.RawMessage `json:"destination_access"`
@@ -128,6 +135,72 @@ func decodeStorageMetadata(payload []byte, target any) error {
 		return err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("event spool metadata has trailing JSON")
+	}
+	return nil
+}
+
+func validateStorageFieldNames(payload []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber() // Unknown legacy values need only valid JSON syntax, not float64 representability.
+	var value func() error
+	value = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, composite := token.(json.Delim)
+		if !composite {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := make(map[string]struct{})
+			for decoder.More() {
+				token, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := token.(string)
+				if !ok {
+					return errors.New("invalid event spool metadata field")
+				}
+				// Struct decoding matches Unicode simple-fold equivalents. Use
+				// the same equivalence, including escaped JSON field names.
+				name = strings.Map(func(r rune) rune {
+					minimum := r
+					for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+						minimum = min(minimum, next)
+					}
+					return minimum
+				}, name)
+				if _, duplicate := seen[name]; duplicate {
+					return errors.New("duplicate event spool metadata field")
+				}
+				seen[name] = struct{}{}
+				if err := value(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for decoder.More() {
+				if err := value(); err != nil {
+					return err
+				}
+			}
+		default:
+			return errors.New("invalid event spool metadata value")
+		}
+		_, err = decoder.Token()
+		return err
+	}
+	if err := value(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
 		if err != nil {
 			return err
 		}

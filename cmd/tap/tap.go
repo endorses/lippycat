@@ -70,6 +70,7 @@ Examples:
     --li-x1-tls-cert x1-server.crt --li-x1-tls-key x1-server.key \
     --li-delivery-tls-cert delivery.crt --li-delivery-tls-key delivery.key`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		clearTapMediaAdmission(cmd)
 		if cmd == voipTapCmd {
 			if err := prepareTapVoIPCommand(cmd); err != nil {
 				return err
@@ -152,10 +153,16 @@ Examples:
 		if err := prepareTapMediaRuleSettings(cmd); err != nil {
 			return err
 		}
+		if cmd.Name() == "voip" {
+			if err := prepareTapMediaAdmission(cmd); err != nil {
+				return err
+			}
+		}
 		if err := debugserver.StartPprofFromConfig(
 			cmdutil.GetStringConfig("tap.debug_listen", debugListen),
 			cmdutil.GetBoolConfig("tap.debug_allow_non_loopback", debugAllowNonLoopback),
 		); err != nil {
+			clearTapMediaAdmission(cmd)
 			return err
 		}
 		// Handle deprecated --tap-id flag migration to --id

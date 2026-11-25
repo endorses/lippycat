@@ -88,6 +88,7 @@ type ConnectedHunter struct {
 	SelectionRevalidationRejectedPacketProducts *uint64 // nil: peer did not report local selection diagnostics
 	ObservedCaptureBoundaryRefusedAttempts      *uint64 // nil: peer did not report observed-boundary attempts
 	QueuedBoundaryRefusedPacketProducts         *uint64 // nil: peer did not report queued-boundary refused products
+	BestEffortHandedOffPacketProducts           *uint64 // nil: peer did not report best-effort handed-off products
 	SendErrorPacketProducts                     *uint64 // nil: peer did not report RPC send diagnostics
 	BatchQueueRefusedPacketProducts             *uint64 // nil: legacy peer did not report this measurement
 	CaptureQueueRetiredPacketProducts           *uint64 // nil: legacy peer did not report this measurement
@@ -462,11 +463,15 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			}
 			hunter.ObservedCaptureBoundaryRefusedAttempts = nil
 			hunter.QueuedBoundaryRefusedPacketProducts = nil
+			hunter.BestEffortHandedOffPacketProducts = nil
 			if stats.ObservedCaptureBoundaryRefusedAttempts != nil {
 				hunter.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*stats.ObservedCaptureBoundaryRefusedAttempts)
 			}
 			if stats.QueuedBoundaryRefusedPacketProducts != nil {
 				hunter.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*stats.QueuedBoundaryRefusedPacketProducts)
+			}
+			if stats.BestEffortHandedOffPacketProducts != nil {
+				hunter.BestEffortHandedOffPacketProducts = proto.Uint64(*stats.BestEffortHandedOffPacketProducts)
 			}
 			hunter.SendErrorPacketProducts = nil
 			if stats.SendErrorPacketProducts != nil {
@@ -688,6 +693,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.QueuedBoundaryRefusedPacketProducts != nil {
 			snapshot.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*hunter.QueuedBoundaryRefusedPacketProducts)
+		}
+		if hunter.BestEffortHandedOffPacketProducts != nil {
+			snapshot.BestEffortHandedOffPacketProducts = proto.Uint64(*hunter.BestEffortHandedOffPacketProducts)
 		}
 		if hunter.SendErrorPacketProducts != nil {
 			snapshot.SendErrorPacketProducts = proto.Uint64(*hunter.SendErrorPacketProducts)

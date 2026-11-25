@@ -5,7 +5,6 @@ package admissionintegration
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/ebpfadmission"
@@ -13,7 +12,7 @@ import (
 )
 
 func newSession(ctx context.Context, config mediaadmission.Config, options ...SessionOptions) (*Session, error) {
-	if err := config.Validate(); err != nil {
+	if err := ValidateConfig(config); err != nil {
 		return nil, err
 	}
 	// Snapshot maps used by concurrent readers; callers retain their own config.
@@ -25,9 +24,6 @@ func newSession(ctx context.Context, config mediaadmission.Config, options ...Se
 	s := &Session{Config: config}
 	if !config.Enabled {
 		return s, nil
-	}
-	if config.EndpointCapacity > 1<<30 || config.ShadowEvidenceCapacity > 1<<24 {
-		return nil, fmt.Errorf("admission map/evidence capacity exceeds supported representation")
 	}
 	var err error
 	s.Metadata, err = mediaadmission.NewMetadataStore(config)
@@ -44,18 +40,12 @@ func newSession(ctx context.Context, config mediaadmission.Config, options ...Se
 	}
 	domains := uint32(1)
 	for _, domain := range config.Domains() {
-		if domain >= 4096 {
-			return nil, fmt.Errorf("admission domain must be below 4096")
-		}
 		if uint32(domain) >= domains {
 			domains = uint32(domain) + 1
 		}
 	}
 	evidence := uint32(4096)
 	evidenceTarget := uint64(config.ShadowEvidenceCapacity) * 512
-	if evidenceTarget > 1<<31 {
-		return nil, fmt.Errorf("admission evidence capacity exceeds ring-buffer representation")
-	}
 	for uint64(evidence) < evidenceTarget {
 		evidence *= 2
 	}

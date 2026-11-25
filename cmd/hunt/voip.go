@@ -107,6 +107,7 @@ func init() {
 }
 
 func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
+	defer clearHunterMediaAdmission(cmd)
 	common, err := resolveHunterCommonConfig(viper.GetViper(), hunterCommandFlags(cmd))
 	if err != nil {
 		return err
@@ -119,7 +120,7 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 	if _, err := resolveHunterPatternConfig(viper.GetViper(), hunterVoIPFlags); err != nil {
 		return err
 	}
-	admissionConfig, err := cmdutil.ReadMediaAdmissionConfig(viper.GetViper(), "hunter.voip.rtp_ebpf")
+	admissionConfig, err := hunterMediaAdmissionConfig(cmd)
 	if err != nil {
 		return err
 	}

@@ -414,6 +414,11 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 			m.senderHolding = registry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_SENDER, nil, &one)
 		}
 	}
+	if config.BatchSink == nil && config.DurableSendNext == nil {
+		if recorder, ok := statsCollector.(interface{ EnableBestEffortHandoffCounters() }); ok {
+			recorder.EnableBestEffortHandoffCounters()
+		}
+	}
 	// Start async batch sender goroutine
 	if config.BatchSink == nil {
 		m.senderWg.Add(1)
@@ -917,6 +922,8 @@ func (m *Manager) SendBatch() {
 	}
 	var captureRetired uint64
 	var sendErrors uint64
+	var handedOff uint64
+	var handedOffKnown bool
 	var observedRefusals uint64
 	observedStats, observedRefusalsKnown := m.statsCollector.(observedBoundaryRefusalStats)
 	if observedRefusalsKnown {
@@ -981,6 +988,8 @@ func (m *Manager) SendBatch() {
 		selectionRejected = snapshot.SelectionRevalidationRejected
 		queuedBoundaryRefused = snapshot.QueuedBoundaryRefusedPacketProducts
 		sendErrors = snapshot.SendErrorPacketProducts
+		handedOff = snapshot.BestEffortHandedOffPacketProducts
+		handedOffKnown = snapshot.BestEffortHandedOffPacketProductsKnown
 		observedRefusals = snapshot.ObservedCaptureBoundaryRefusedAttempts
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
 	}
@@ -1017,18 +1026,19 @@ func (m *Manager) SendBatch() {
 			QueuedBoundaryRefusedPacketProducts:              queuedBoundaryRefused,
 			QueuedBoundaryRefusedPacketProductsKnown:         queuedBoundaryRefusedKnown,
 			SendErrorPacketProducts:                          sendErrors,
-			SendErrorPacketProductsKnown:                     sendErrorsKnown,
-			ObservedCaptureBoundaryRefusedAttempts:           observedRefusals,
-			ObservedCaptureBoundaryRefusedAttemptsKnown:      observedRefusalsKnown,
-			QueueGaugesAvailable:                             queueAvailable,
-			QueueGaugesAvailableKnown:                        true,
-			BufferUsageAvailableKnown:                        true,
-			CaptureBufferRegularLen:                          uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferRegularCapacity:                     uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferSIPLen:                              uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferSIPCapacity:                         uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
-			CaptureBufferOutputLen:                           uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
-			CaptureBufferOutputCapacity:                      uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
+			BestEffortHandedOffPacketProducts:                handedOff, BestEffortHandedOffPacketProductsKnown: handedOffKnown,
+			SendErrorPacketProductsKnown:                sendErrorsKnown,
+			ObservedCaptureBoundaryRefusedAttempts:      observedRefusals,
+			ObservedCaptureBoundaryRefusedAttemptsKnown: observedRefusalsKnown,
+			QueueGaugesAvailable:                        queueAvailable,
+			QueueGaugesAvailableKnown:                   true,
+			BufferUsageAvailableKnown:                   true,
+			CaptureBufferRegularLen:                     uint64(captureSnapshot.RegularLength),   // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferRegularCapacity:                uint64(captureSnapshot.RegularCapacity), // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferSIPLen:                         uint64(captureSnapshot.SIPLength),       // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferSIPCapacity:                    uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
+			CaptureBufferOutputLen:                      uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
+			CaptureBufferOutputCapacity:                 uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
 		},
 	}
 
@@ -1462,7 +1472,11 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	}
 	m.consecutiveFailures.Store(0)
 	logger.Debug("Sent packet batch", "sequence", batch.Sequence, "packets", len(batch.Packets))
-	m.statsCollector.IncrementForwarded(uint64(len(batch.Packets)))
+	if recorder, ok := m.statsCollector.(interface{ RecordBestEffortHandedOffPacketProducts(uint64) }); ok {
+		recorder.RecordBestEffortHandedOffPacketProducts(sendProducts)
+	} else {
+		m.statsCollector.IncrementForwarded(uint64(len(batch.Packets)))
+	}
 	return true
 }
 

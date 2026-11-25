@@ -23,6 +23,8 @@ import (
 
 // Collector owns cumulative hunter counters with an explicit snapshot barrier.
 type Collector struct {
+	bestEffortHandedOffPacketProducts           atomic.Uint64
+	bestEffortHandedOffKnown                    bool
 	holdings                                    *packetqueuetelemetry.HoldingRegistry
 	counterEpoch                                string
 	counterSaturated                            atomic.Bool
@@ -316,6 +318,10 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	sendErrors := counts.SendErrorPacketProducts
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
 	queuedRefusals := counts.QueuedBoundaryRefusedPacketProducts
+	var handedOff *uint64
+	if counts.BestEffortHandedOffPacketProductsKnown {
+		handedOff = proto.Uint64(counts.BestEffortHandedOffPacketProducts)
+	}
 	return &management.HunterStats{
 		PacketQueues:                                packetqueuetelemetry.ToProto(c.PacketQueueSnapshot(snapshot)),
 		TcpCounters:                                 tcpMetadata,
@@ -346,6 +352,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		SendErrorPacketProducts:                     &sendErrors,
 		ObservedCaptureBoundaryRefusedAttempts:      &observedRefusals,
 		QueuedBoundaryRefusedPacketProducts:         &queuedRefusals,
+		BestEffortHandedOffPacketProducts:           handedOff,
 		BufferBytes:                                 c.bufferBytes.Load(),
 		ActiveFilters:                               activeFilters,
 		CpuPercent:                                  float32(metrics.CPUPercent),

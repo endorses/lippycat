@@ -283,6 +283,8 @@ capture. Media is captured only after selection and endpoint publication, so
 earlier RTP is not buffered. An explicitly configured RTP range still restricts
 learned endpoints. See [selective media capture with eBPF](../part5-advanced/voip.md#selective-media-capture-with-ebpf).
 
+VoIP RTP admission settings under `hunter.voip.rtp_ebpf` and `tap.voip.rtp_ebpf` are checked before debug listeners, stores or kernel setup, even when admission is disabled. Booleans accept only true/false; counts require positive integers or unsigned decimal text, and `shadow_sample_every` must fit uint32. Durations accept positive duration strings or integer nanoseconds. Nulls, fractional counts, overflow and invalid mode/policy names fail. Changed flags override the corresponding lower-priority leaf, including explicit false. Startup uses the checked, detached candidate. Existing defaults, enabled-session representation limits and interface-domain rules remain unchanged; mode or policy alone never enables admission.
+
 High-performance VoIP capture:
 
 <!-- i18n:skip -->

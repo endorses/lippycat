@@ -177,8 +177,10 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.SendErrorPacketProductsKnown = b.Stats.SendErrorPacketProducts != nil
 		out.Stats.ObservedCaptureBoundaryRefusedAttempts = b.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 		out.Stats.QueuedBoundaryRefusedPacketProducts = b.Stats.GetQueuedBoundaryRefusedPacketProducts()
+		out.Stats.BestEffortHandedOffPacketProducts = b.Stats.GetBestEffortHandedOffPacketProducts()
 		out.Stats.ObservedCaptureBoundaryRefusedAttemptsKnown = b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 		out.Stats.QueuedBoundaryRefusedPacketProductsKnown = b.Stats.QueuedBoundaryRefusedPacketProducts != nil
+		out.Stats.BestEffortHandedOffPacketProductsKnown = b.Stats.BestEffortHandedOffPacketProducts != nil
 		out.Stats.PacketQueues = packetqueuetelemetry.FromProto(b.Stats.PacketQueues)
 	}
 	for i, p := range b.Packets {
@@ -231,6 +233,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.QueuedBoundaryRefusedPacketProductsKnown {
 			out.Stats.QueuedBoundaryRefusedPacketProducts = proto.Uint64(b.Stats.QueuedBoundaryRefusedPacketProducts)
+		}
+		if b.Stats.BestEffortHandedOffPacketProductsKnown {
+			out.Stats.BestEffortHandedOffPacketProducts = proto.Uint64(b.Stats.BestEffortHandedOffPacketProducts)
 		}
 		if b.Stats.SendErrorPacketProductsKnown {
 			out.Stats.SendErrorPacketProducts = proto.Uint64(b.Stats.SendErrorPacketProducts)

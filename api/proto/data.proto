@@ -777,6 +777,9 @@ message BatchStats {
     // Not unique loss, custody or receiver acceptance. Absent is unavailable;
     // present zero is measured, including native sources with this capability.
     optional uint64 queued_boundary_refused_packet_products = 26;
+    // Successful best-effort whole-message Send packet products, source-lifetime.
+    // Not remote receipt/custody; unavailable for native or reliable-only owners.
+    optional uint64 best_effort_handed_off_packet_products = 27;
 }
 
 // StreamControl messages from processor to hunter

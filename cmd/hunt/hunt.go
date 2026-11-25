@@ -36,6 +36,7 @@ Example:
   lc hunt --processor 192.168.1.100:55555 --interface eth0
   lc hunt --processor processor:55555 --id edge-01`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		clearHunterMediaAdmission(cmd)
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 			return err
 		}
@@ -96,6 +97,11 @@ Example:
 		if err := hunter.ValidateMediaRuleConfig(config); err != nil {
 			return err
 		}
+		if cmd.Name() == "voip" {
+			if err := prepareHunterMediaAdmission(cmd); err != nil {
+				return err
+			}
+		}
 		if cmd == radiusHuntCmd {
 			if err := prepareHunterRADIUSConfig(cmd); err != nil {
 				return err
@@ -107,6 +113,7 @@ Example:
 		}
 		if err := debugserver.StartPprofFromConfig(common.DebugListen, booleans.value(debugAccessSetting)); err != nil {
 			clearHunterRADIUSConfig(cmd)
+			clearHunterMediaAdmission(cmd)
 			return err
 		}
 		if eventPolicyFlags != nil && eventPolicyFlags.Lookup("hunter-id") != nil && eventPolicyFlags.Changed("hunter-id") {

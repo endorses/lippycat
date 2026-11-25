@@ -63,8 +63,11 @@ func (s *Stream) RetireAfterJoin() {
 	}
 	s.transportRetired = true
 	s.expected = nil
+	s.observeExpected()
 	s.expectedCredit.release()
 	s.expectedCredit = nil
+	s.expectedHolding.Close()
+	s.pendingHolding.Close()
 	s.losses = nil
 	s.lastBatchReceipt = nil
 	s.lastLossReceipt = nil

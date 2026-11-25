@@ -149,9 +149,22 @@ func populateQueueProjectionContract(t *testing.T, message protoreflect.Message)
 	fields := message.Descriptor().Fields()
 	for i := 0; i < fields.Len(); i++ {
 		field := fields.Get(i)
-		require.False(t, field.IsList())
+		if field.IsList() {
+			require.Equal(t, protoreflect.Name("holdings"), field.Name())
+			require.Equal(t, protoreflect.FullName("lippycat.data.PacketHoldingObservation"), field.Message().FullName())
+			list := message.Mutable(field).List()
+			item := list.NewElement()
+			populateQueueProjectionContract(t, item.Message())
+			list.Append(item)
+			continue
+		}
 		require.False(t, field.IsMap())
 		switch field.Kind() {
+		case protoreflect.BoolKind:
+			message.Set(field, protoreflect.ValueOfBool(true))
+		case protoreflect.EnumKind:
+			require.Equal(t, protoreflect.FullName("lippycat.data.PacketHoldingKind"), field.Enum().FullName())
+			message.Set(field, protoreflect.ValueOfEnum(1))
 		case protoreflect.Uint64Kind:
 			message.Set(field, protoreflect.ValueOfUint64(uint64(field.Number())))
 		case protoreflect.Uint32Kind:
@@ -174,7 +187,14 @@ func walkQueueProjectionMessages(message protoreflect.Message, visit func(protor
 	visit(message)
 	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
 		if field.Kind() == protoreflect.MessageKind {
-			walkQueueProjectionMessages(value.Message(), visit)
+			if field.IsList() {
+				list := value.List()
+				for i := 0; i < list.Len(); i++ {
+					walkQueueProjectionMessages(list.Get(i).Message(), visit)
+				}
+			} else {
+				walkQueueProjectionMessages(value.Message(), visit)
+			}
 		}
 		return true
 	})

@@ -230,7 +230,9 @@ func credibleSIPMethod(method []byte) bool {
 // LocalSource captures packets from local network interfaces.
 // It implements the PacketSource interface for standalone capture mode.
 type LocalSource struct {
-	sipRetention *sipretention.Owner
+	holdingRegistry *packetqueuetelemetry.HoldingRegistry
+	stagingHolding  *packetqueuetelemetry.HoldingToken
+	sipRetention    *sipretention.Owner
 
 	sipRetentionErrorOnce sync.Once
 
@@ -501,6 +503,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		learnedBaseUnrestricted: cfg.BPFFilter == "",
 		config:                  cfg,
 		currentBatch:            make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize),
+		holdingRegistry:         packetqueuetelemetry.NewHoldingRegistry(),
 		batches:                 make(chan *PacketBatch, cfg.BatchBuffer),
 		batchQueueEpoch:         rand.Text(),
 		stats:                   newLocalAtomicStats(),
@@ -510,6 +513,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
 	}
+	s.initializeHoldings()
 	s.finitePayload = newFiniteRawPayloadGate(s.forwardingPayloadPool, s.sendBatch)
 	if len(cfg.OfflineFiles) != 0 {
 		s.currentReplayPass.Store(1)
@@ -774,6 +778,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		s.closeSMS()
 		s.callFilterCache.Clear()
 		s.radiusProcessor.Close()
+		s.stagingHolding.Close()
 		close(s.batches)
 		s.boundaryMu.Unlock()
 	}()
@@ -1646,12 +1651,19 @@ func (s *LocalSource) publishBatch() (completion func()) {
 	// Native lease callbacks can reenter source publication. Retire removed
 	// originals only after the finite publication lock has been released.
 	var retired []*pipeline.PacketEnvelope
+	var staged *packetqueuetelemetry.HoldingToken
 	defer func() {
-		if len(retired) == 0 {
+		previous := completion
+		if len(retired) == 0 && previous == nil {
+			staged.Close()
 			return
 		}
-		previous := completion
+		if previous == nil {
+			capacity, one := uint64(cap(retired)), uint64(1)
+			staged.Set(uint64(len(retired)), 1, &capacity, &one)
+		}
 		completion = func() {
+			defer staged.Close()
 			for _, envelope := range retired {
 				envelope.ReleaseForwardingPayload()
 			}
@@ -1701,6 +1713,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		SourceID:            s.SourceID(),
 		Envelopes:           s.currentBatch,
 		forwardingPayloads:  append([]*pipeline.PacketEnvelope(nil), s.currentBatch...),
+		beginHolding:        s.beginConsumerHolding,
 		Sequence:            s.batchSeq,
 		TimestampNs:         batchTime.UnixNano(),
 		Stats: &data.BatchStats{
@@ -1731,8 +1744,11 @@ func (s *LocalSource) publishBatch() (completion func()) {
 
 	policyChecks := s.currentBatchPolicyChecks
 	s.currentBatchPolicyChecks = nil
+	// Preserve the detached publication owner through queue admission or deferred cleanup.
+	staged = s.stagingHolding.Hold(uint64(len(s.currentBatch)), uint64(cap(s.currentBatch)))
 	// Reset batch
 	s.currentBatch = make([]*pipeline.PacketEnvelope, 0, s.config.BatchSize)
+	s.observeStaging()
 	s.currentBatchSignedCapturePolicy = nil
 	s.currentBatchAfterProcess = nil
 	s.batchMu.Unlock()

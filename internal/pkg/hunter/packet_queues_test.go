@@ -46,7 +46,10 @@ func TestPacketQueueTelemetryRunOwnersSurviveRouteAndNilCapture(t *testing.T) {
 	secondCancel()
 	second.Wait()
 	require.NoError(t, second.Close())
-	require.Equal(t, queued, h.GetStatsCollector().ToProto(0).PacketQueues, "transport generations do not own these queues")
+	after := h.GetStatsCollector().ToProto(0).PacketQueues
+	require.Equal(t, queued.ForwardingPayload, after.ForwardingPayload, "transport generations do not own the shared pool")
+	require.Equal(t, queued.BatchQueue, after.BatchQueue, "transport generations do not own the run channel")
+	require.Empty(t, after.Holdings, "joined route owners retire their stage contributions")
 	batch := <-h.batchQueue
 	sealed := packetqueuetelemetry.ToProto(batch.Stats.PacketQueues)
 	require.Equal(t, initial.BatchQueue.OwnerEpoch, sealed.BatchQueue.OwnerEpoch)

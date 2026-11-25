@@ -772,10 +772,10 @@ configuration increment. The broader structured rejection-reason row remains ope
 - [x] Publish bounded primary fragment rejection reasons with saturating totals in native shared-capture snapshots/session heartbeats and both local TUI families; preserve attempt/datagram/gauge units, raw-loss separation and existing admission order. Ordered-reader publication is qualified in the final offline fragment diagnostics update below.
 - [x] Reject explicit unlimited detector settings in bounded operation and retain separate flow/cache/SIP-pair pressure, expiry and eviction diagnostics.
 - [x] Refuse new general TCP connections at quota without flushing admitted streams; preserve existing bidirectional SIP quota behavior across shards without retaining refused native connections.
-- [ ] Consolidate TCP payload/metadata accounting, including application buffers, contributors and queued-page retention across the relevant shared owners.
-- [ ] Detect conflicting TCP overlaps before interpreting retained bytes; identical retransmissions remain nonduplicating. Stop affected semantic interpretation after an unrecoverable gap/conflict.
+- [x] Consolidate TCP payload/metadata accounting, including application buffers, contributors and queued-page retention across the relevant shared owners.
+- [x] Detect conflicting TCP overlaps before interpreting retained bytes; identical retransmissions remain nonduplicating. Stop affected semantic interpretation after an unrecoverable gap/conflict.
 - [x] Compare native queued/`KeepFrom` bytes before mutation or delivery; reject whole conflicting segments and fence affected semantic generations without refreshing failed traffic.
-- [ ] Extend conflict comparison to bytes retained by application parsers and worker queues, with explicit bounded ownership and release.
+- [x] Extend conflict comparison to bytes retained by application parsers and worker queues, with explicit bounded ownership and release.
 - [x] Add sequence-aware application preflight and general runtime ownership for incomplete per-direction framing buffers and copied TLS payloads, trimming consumed bytes without retaining history.
 - [x] Preserve pending HTTP/TLS header authority, SSH parser/probe and pending-banner bytes, and live/offline SIP framing through exact consumption and semantic handoff checkpoints.
 - [x] Track opt-in bidirectional capture reader ownership through queue, pump, parser consumption and atomic handler handoff; adopt it for CLI HTTP with bounded headers, serialized directional worker admission and joined shutdown.
@@ -795,12 +795,12 @@ Verification:
 - [x] Preserve existing SIP priority/demotion/predecessor tests and add deterministic promotion eviction, deadline expiry and scope-collision cases.
 - [x] Test duplicate versus conflicting IPv4/IPv6 fragments, alignment, atomic fragments, out-of-order completion and pressure without evicting existing work by default.
 - [x] Test new-connection rejection without collateral flush, shared bidirectional/sharded SIP quota, orphan controls, tuple replacement, ownership release and retry after capacity returns.
-- [ ] Test TCP identical/conflicting overlap and metadata exhaustion independently of payload exhaustion.
+- [x] Test TCP identical/conflicting overlap and metadata exhaustion independently of payload exhaustion.
 - [x] Test native retained overlap geometry, identical retransmission, SYN payload and sequence wrap, both-direction cleanup, failed-generation aging/replacement, semantic fences, reader closure, queue overflow and incomplete HTTP framing.
 - [x] Test parser/worker-held conflicting bytes and metadata exhaustion independently of payload exhaustion.
 - [x] Test general buffer/TLS conflicts after native release, whole-suffix rejection, identical retransmission, sequence wrap, consumed-prefix release, fragmented-input extent coalescing, opposite-direction isolation and shared framing-limit enforcement.
 - [x] Test pending HTTP/TLS headers, SSH framing/banners, SIP queue/read-ahead/message/replay/rearm ownership, publication/cancellation races, and offline copied buffers through conflict, commit, discard, gaps and fresh generations.
-- [ ] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
+- [x] Check ownership/loss accounting after parser error, cancellation, EOF, timeout and shutdown; use race checks for affected concurrent owners.
 
 ## Phase 6 — Unify shutdown and reconnect ownership
 
@@ -832,7 +832,7 @@ Reconnect/setup admission and accepted payload delivery currently share source c
 
 Verification:
 
-- [ ] Stop while capture, parsing, stream send/receive, spool commit or heartbeat is blocked; verify the defined result and no mutation after resource release.
+- [x] Stop while capture, parsing, stream send/receive, spool commit or heartbeat is blocked; verify the defined result and no mutation after resource release.
 - [x] Cover repeated signals, early completion, drain expiry and total expiry with injected clocks and barriers rather than long sleeps.
 - [x] Reconnect between a RADIUS/DNS request and response and within a segmented message; preserve correlation for the same capture lifetime and invalidate it for a new epoch.
 - [x] Qualify the RADIUS request/response portion through the default configured run, real transport reconnect and actual capture restart, preserving request identity and cumulative counters only within the appropriate capture lifetime.
@@ -942,17 +942,17 @@ Primary modules: [policy signatures](../../internal/pkg/filterpolicy),
 - [x] Define versioned canonical byte/signature vectors for policy, media grants and raw receipts, including the exact signed input/domain separation, ordering and unknown-field behavior.
 - [x] Validate bounded raw signed bytes before lossy typed decoding: duplicate singular/map/oneof fields, nonminimal encodings, nested lengths, recursion, field counts and unknown content.
 - [x] Enforce the policy envelope before allocation: 4 MiB, 10,000 filters, depth 32 and 100,000 traversed fields, with checked identifier/collection bounds. Retain stronger valid key/certificate checks.
-- [ ] Implement matching producer/verifier changes on hunter and processor, regenerate affected schemas with the project's tooling and explicitly negotiate/reject incompatible revisions.
-- [ ] Version receipt/media signature-input changes; never silently substitute a prefix or reinterpret a queued signed artifact under a different format.
-- [ ] Preserve pinned signer, authority/domain/owner/revision, destination, content digest, sequence and durable commit checks for all supported versions.
-- [ ] Keep verified reliable TLS/mTLS and the recorded TLS version policy intact across old/new wire negotiation; an encoding mismatch cannot trigger a security downgrade.
-- [ ] Define retained-data upgrade/replay and key rotation behavior, including records signed under a supported earlier format and unsupported downgrade.
+- [x] Implement matching producer/verifier changes on hunter and processor, regenerate affected schemas with the project's tooling and explicitly negotiate/reject incompatible revisions.
+- [x] Version receipt/media signature-input changes; never silently substitute a prefix or reinterpret a queued signed artifact under a different format.
+- [x] Preserve pinned signer, authority/domain/owner/revision, destination, content digest, sequence and durable commit checks for all supported versions.
+- [x] Keep verified reliable TLS/mTLS and the recorded TLS version policy intact across old/new wire negotiation; an encoding mismatch cannot trigger a security downgrade.
+- [x] Define retained-data upgrade/replay and key rotation behavior, including records signed under a supported earlier format and unsupported downgrade.
 
 Verification:
 
 - [x] Check golden bytes/signatures across both peers, supported algorithm/key profiles, malformed ambiguous encodings and exact size/depth/field boundaries.
-- [ ] Exercise old/new peer combinations with explicit acceptance or rejection, restart with earlier retained artifacts, key rotation and corruption/commit uncertainty.
-- [ ] Confirm no malformed wire control retires custody or weakens ordinary-versus-signed authority separation.
+- [x] Exercise old/new peer combinations with explicit acceptance or rejection, restart with earlier retained artifacts, key rotation and corruption/commit uncertainty.
+- [x] Confirm no malformed wire control retires custody or weakens ordinary-versus-signed authority separation.
 
 ## Phase 10 — Complete stream-aware protocol selection and integration
 
@@ -1548,7 +1548,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Classify observed-capture pre-callback gate refusals in attempt units, retaining paired legacy accounting, coherent source epochs and overflow, unavailable native/legacy presence, immutable batching and separate heartbeat/received-batch diagnostics through processor and remote consumers.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
 - [x] Account dequeued capture products refused by existing production/capture gates and publish terminal queued authority-boundary refusals separately from ordinary selection revalidation across hunter, tap and remote diagnostics; preserve gate order, exact release, source lifetime and original retained bytes.
-- [ ] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
+- [x] Publish actual slot occupancy/capacity and unique owned bytes from reservation owners. Distinguish absent queues and unavailable/zero-capacity samples in local diagnostics and compatible legacy fields.
 - [x] Publish owner-qualified capture-lane slots, input reservations, deduplicated forwarding backing/disk-credit reservations and persistent batch-channel slots through heartbeat, sealed batches, native tap, processor status/topology, JSON and source-scoped remote views; preserve availability, immutable signed bytes and overlapping scopes without inferred totals.
 - [x] Synchronize overflow-buffer sequence/stat snapshots with concurrent reads and writes so pending counts remain coherent without a data race.
 - [ ] Publish metric epoch, units, scope, availability and saturation where existing wire fields are insufficient. Use the controlled snapshot barrier to compare heartbeat/batch definitions.
@@ -15647,3 +15647,18 @@ Checklist accounting is 367 checked and 86 unchecked items. One existing require
 
 
 Final qualification passes full `make test`, including all-tag packages and every dedicated LI package, plus complete affected ordinary and LI race suites. Focused metadata core, native source and queue/consumer regressions pass three ordinary and LI race runs. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion pass. Existing finite-output fixtures now budget the full normalized representation; bounded SMS fixtures use the same shared SIP owner as actual tap composition while retaining their selection, replay and output assertions. Manual validation passes all 47 checks with all 6,739 current messages translated in German and Catalan; all three editions build, and the changed paragraphs are verified in rendered HTML. The existing gettext/mdBook version warning remains nonfatal. All 50 final Go source hashes remain unchanged through qualification, using committed-schema overlays for unrelated API drafts.
+
+
+## Execution update — TCP retention, blocked shutdown and complete queue holdings
+
+HTTP hunter readers now prepay their queue, pump, copied chunks and retained range metadata against the existing shared HTTP allowance. Directional claims survive until the last reference retires; framing retains its independent claim without charging copied payload twice. Actual packet-processing tests hold workers before reading and prove cross-source metadata-only refusal, reverse-direction refusal before worker allocation, generation fencing and exact final release. The [complete TCP owner audit](../research/hunter-completeness-coverage.md#hc-complete-tcp-retained-owners) traces native pages, generic and dedicated protocol parsers, contributors, worker queues and retained overlap comparisons. It completes the five existing TCP accounting, overlap and terminal-path verification requirements without introducing a global heap bound.
+
+Actual configured reliable runs now stop inside a blocked libpcap read and an actual spool manifest commit dependency. Before-drain controls join cleanly; after-total controls retain exclusive ownership until actual join, then recover the exact accepted custody boundary. The [blocked-operation evidence](../research/hunter-completeness-coverage.md#hc-actual-blocked-shutdown-operations), together with existing parser, send, receive and heartbeat barriers, completes that verification inventory. The internal filesystem wrapper preserves the constructor's same store and real securestore operations; no runtime configuration or default backend changes.
+
+[Signed retained-data qualification](../research/hunter-completeness-coverage.md#hc-signed-retained-compatibility) completes the seven existing wire compatibility requirements. Current production codecs and stores, frozen revision fixtures, real mTLS and restart tests verify supported acceptance, unsupported refusal, exact retained signatures, certificate renewal with the same key, changed signing-key refusal and explicit receipt-pin replacement. Operator documentation distinguishes receipt, capture-policy, transport and storage trust. These are current implementation and wire-fixture checks, without a claim to historical executable or cross-language testing.
+
+[Complete packet queue holdings](../research/hunter-completeness-coverage.md#hc-complete-packet-queue-holdings) adds five typed role observations for producer staging, dequeued sending, reliable pending replay, receipt verification and native consumption. Detached batches remain observed through blocked admission and release callbacks. Actual owners supply optional capacities and scalar reference counts; overlapping references are distinct from the existing deduplicated backing-byte reservation. Processor heartbeat/status/topology, historical batch reports, JSON and remote views preserve epochs and unavailable versus measured-zero observations. Older-descriptor tests preserve exact signed bytes. This completes the existing occupancy/capacity publication requirement without changing flow control or custody.
+
+Checklist accounting is 381 checked and 72 unchecked items. Fourteen existing requirements are newly complete; no scoped checkbox is added. Configured defaults, limits, dependencies, signing inputs, durable formats and delivery authority are unchanged. The queue telemetry schema is additive and version-qualified.
+
+Final qualification passes full `make test`, including all-tag packages and every dedicated LI package, plus complete affected ordinary and LI race suites. Focused changed ownership, shutdown, signing and queue suites pass repeated ordinary and LI race runs. A concurrent full-suite attempt encountered an integration-test localhost port collision; the isolated rerun passes unchanged source. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion pass; CUDA link builds are not qualified here. Manual validation passes all 47 checks with all 6,745 current messages translated in German and Catalan; all three editions build, and changed rendered guidance is checked. The existing gettext/mdBook version warning remains nonfatal. All 42 final Go source hashes and the queue schema remain unchanged through qualification, using committed-schema overlays for unrelated API drafts.

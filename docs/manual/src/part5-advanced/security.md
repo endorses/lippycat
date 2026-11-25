@@ -417,6 +417,14 @@ Lippycat does not currently implement CRL or OCSP checking. To revoke a compromi
 3. Generate a new certificate for the replacement node.
 4. If the CA key was compromised, regenerate the entire CA and re-issue all certificates.
 
+## Retained signing authorities {#retained-signing-authorities}
+
+Signed policy snapshots support protocol versions 1 and 2; capture media proofs retain their v2 signing input, and raw custody receipts retain v1. Incompatible versions, signing prefixes and ambiguous protected wire encodings are refused. Queued artifacts are verified in their original format, without truncation, re-signing or automatic migration. Media update v1 supports ordinary rules without selection grants. A format mismatch never makes reliable raw delivery fall back to unsigned acknowledgements or best effort.
+
+Renewing a currently valid policy certificate with the same public key preserves the original policy watermark and historical media-proof signatures. Replacing that signing key causes the single-pin verifier to refuse artifacts signed by the previous key; failed recovery leaves stored bytes intact. Preserve the original trust configuration and complete retained stores. Drain with compatible trust, or retain/quarantine the stores before replacing that authority. There is no automatic dual-key rollover or rollback utility. Certificate renewal never renews capture authorization or proof expiry.
+
+Receipt signing trust is configured separately from mTLS and capture-policy trust. Replacing a receipt signer requires deliberate matching receipt-pin configuration: a transport-trusted replacement cannot advance custody under the old pin. After explicit matching reconfiguration, a valid v1 receipt can acknowledge the unchanged recovered batch for the same destination, producer identity, sequence and digest. This neither re-signs capture proofs nor grants current capture authority. Storage-encryption key rotation is a separate operation.
+
 ## Production Mode {#production-mode}
 
 `LIPPYCAT_PRODUCTION` accepts `true` or `false` case-insensitively after trimming whitespace. Unset, empty, or whitespace-only values disable production mode; any other nonempty value stops startup without printing that value. Production mode blocks plaintext transport and skipped certificate verification. Processor and tap serving require mutual TLS, including client-certificate authentication; API keys do not replace that requirement.

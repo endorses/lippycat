@@ -23,6 +23,7 @@ import (
 
 // Collector owns cumulative hunter counters with an explicit snapshot barrier.
 type Collector struct {
+	holdings                                    *packetqueuetelemetry.HoldingRegistry
 	counterEpoch                                string
 	counterSaturated                            atomic.Bool
 	counterMu                                   sync.RWMutex
@@ -61,7 +62,7 @@ type Collector struct {
 
 // New creates a new statistics collector
 func New() *Collector {
-	c := &Collector{counterEpoch: rand.Text()}
+	c := &Collector{counterEpoch: rand.Text(), holdings: packetqueuetelemetry.NewHoldingRegistry()}
 	c.systemMetrics.Store(sysmetrics.Metrics{CPUPercent: -1})
 	return c
 }

@@ -32,7 +32,7 @@ func TestPacketQueuePresentationAvailabilityUnitsAndOwnerIsolation(t *testing.T)
 	for _, want := range []string{"slots approximate", "regular 0/0; SIP 0/0; output 0/0", "Input reserved bytes/limit: 0/0; regular subset 0/0 bytes", "may overlap; never add", "Forwarding reserved bytes/limit: 0/0 = backing union 0 + credit 0 bytes; allocation groups 0", "0/0 batches"} {
 		require.Contains(t, text, want)
 	}
-	for _, forbidden := range []string{"%", "NaN", "Inf", "unavailable"} {
+	for _, forbidden := range []string{"%", "NaN", "Inf"} {
 		require.NotContains(t, text, forbidden)
 	}
 	for _, owner := range []string{"capture", "input", "forward", "batch"} {
@@ -84,7 +84,7 @@ func TestPacketQueuePresentationAvailabilityUnitsAndOwnerIsolation(t *testing.T)
 				}
 				text := strings.Join(packetqueuetelemetry.Lines(q), "\n")
 				require.Contains(t, text, label+": unavailable")
-				require.Equal(t, 1, strings.Count(text, "unavailable"))
+				require.Equal(t, 1, strings.Count(strings.ReplaceAll(text, "Packet staging/sender holdings: unavailable", ""), "unavailable"))
 			})
 		}
 	}
@@ -93,7 +93,7 @@ func TestPacketQueuePresentationAvailabilityUnitsAndOwnerIsolation(t *testing.T)
 	max.InputPayload.RegularReservedBytes, max.InputPayload.RegularByteLimit = math.MaxUint64, math.MaxUint64
 	max.ForwardingPayload.ReservedBytes, max.ForwardingPayload.ByteLimit, max.ForwardingPayload.BackingBytes = math.MaxUint64, math.MaxUint64, math.MaxUint64
 	text = strings.Join(packetqueuetelemetry.Lines(max), "\n")
-	require.NotContains(t, text, "unavailable")
+	require.NotContains(t, strings.ReplaceAll(text, "Packet staging/sender holdings: unavailable", ""), "unavailable")
 	max.ForwardingPayload.CreditBytes = 1
 	text = strings.Join(packetqueuetelemetry.Lines(max), "\n")
 	require.Contains(t, text, "Forwarding payload reservation: unavailable")
@@ -124,7 +124,7 @@ func TestPacketQueueInvalidGaugesCannotQualifyOtherOwners(t *testing.T) {
 			test.mutate(q)
 			text := strings.Join(packetqueuetelemetry.Lines(q), "\n")
 			require.Contains(t, text, test.unavailable+": unavailable")
-			require.Equal(t, 1, strings.Count(text, "unavailable"))
+			require.Equal(t, 1, strings.Count(strings.ReplaceAll(text, "Packet staging/sender holdings: unavailable", ""), "unavailable"))
 		})
 	}
 }
@@ -301,4 +301,46 @@ func TestPacketQueueMetadataAllowanceActualViews(t *testing.T) {
 	n.selectedIndex = 0
 	n.PreparePresentation()
 	require.Contains(t, ansi.Strip(n.View()), "metadata allowance 7")
+}
+
+func TestPacketHoldingActualViewsDistinguishUnknownZeroAndRetiringOwners(t *testing.T) {
+	q := packetQueueFixture()
+	q.Version = 2
+	q.ForwardingPayload.MetadataBytes = proto.Uint64(0)
+	q.HoldingsAvailable = proto.Bool(true)
+	q.Holdings = []*data.PacketHoldingObservation{{Kind: 2, OwnerEpoch: "registry\n\x1b[31m", ActiveOwners: 2, Available: true, PacketProducts: 3, BatchSlots: 2, BatchCapacity: proto.Uint64(2)}}
+	s := NewStatisticsView()
+	s.SetSize(180, 300)
+	s.SetSubView(SubViewDistributed)
+	s.UpdateDistributedStats([]HunterInfo{{ID: "held-source", PacketQueues: q}}, nil)
+	s.PreparePresentation(true)
+	require.Contains(t, ansi.Strip(s.View()), "active owners 2")
+	require.Contains(t, ansi.Strip(s.View()), "held packet-product references/capacity: 3/unavailable; batch holdings/capacity: 2/2")
+	n := NewNodesView()
+	n.SetSize(180, 300)
+	n.SetHunters([]HunterInfo{{ID: "held-source", PacketQueues: q}})
+	n.selectedIndex = 0
+	n.PreparePresentation()
+	require.Contains(t, ansi.Strip(n.View()), "active owners 2")
+	for _, width := range []int{20, 40} {
+		n.SetSize(width, 5)
+		n.PreparePresentation()
+		n.viewport.GotoBottom()
+		require.LessOrEqual(t, strings.Count(n.View(), "\n")+1, 5)
+		for _, line := range strings.Split(n.View(), "\n") {
+			require.LessOrEqual(t, ansi.StringWidth(line), width)
+		}
+	}
+	s.UpdateDistributedStats([]HunterInfo{{ID: "held-source", PacketQueues: packetQueueFixture()}}, nil)
+	s.PreparePresentation(true)
+	require.Contains(t, ansi.Strip(s.View()), "Packet staging/sender holdings: unavailable")
+	require.NotContains(t, ansi.Strip(s.View()), "active owners 2")
+	q.Holdings[0].PacketProducts = 0
+	q.Holdings[0].PacketCapacity = proto.Uint64(0)
+	q.Holdings[0].BatchSlots = 0
+	s.UpdateDistributedStats([]HunterInfo{{ID: "held-source", PacketQueues: q}}, nil)
+	s.PreparePresentation(true)
+	require.Contains(t, ansi.Strip(s.View()), "held packet-product references/capacity: 0/0")
+	require.Zero(t, s.GetDistributedStats().TotalPacketsCaptured)
+	require.Zero(t, s.GetDistributedStats().TotalPacketsDropped)
 }

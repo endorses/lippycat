@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -284,9 +285,9 @@ func (g *hunterHTTPConnection) ObserveHTTPStream(sg reassembly.ScatterGather, _ 
 	index := httpHunterDirection(dir)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if int64(n) > math.MaxInt64-g.delivered[index] || !g.quota.Grow(n) {
+	if int64(n) > math.MaxInt64-g.delivered[index] {
 		g.fail("metadata_limit")
-		return fmt.Errorf("HTTP retained stream bytes exceed quota")
+		return fmt.Errorf("HTTP retained stream offset overflow")
 	}
 	at, valid := 0, true
 	coverage := reassembly.ForEachSequenceRange(sg, func(begin, end int, sequence reassembly.Sequence) {
@@ -304,14 +305,12 @@ func (g *hunterHTTPConnection) ObserveHTTPStream(sg reassembly.ScatterGather, _ 
 		at = end
 	})
 	if !coverage || !valid || at != n {
-		g.quota.Shrink(n)
 		g.fail("sequence_mapping")
 		return fmt.Errorf("HTTP native sequence mapping unavailable")
 	}
 	for record := g.mappings; record != nil; record = record.next {
 		if record.direction == index && !record.registered {
 			if err := g.register(record); err != nil {
-				g.quota.Shrink(n)
 				g.fail("original_mapping")
 				return err
 			}
@@ -319,6 +318,17 @@ func (g *hunterHTTPConnection) ObserveHTTPStream(sg reassembly.ScatterGather, _ 
 	}
 	g.delivered[index] += int64(n)
 	return nil
+}
+
+func (g *hunterHTTPConnection) NewHTTPReaderRetention(reassembly.TCPFlowDirection) capture.TCPReaderRetention {
+	// This claim outlives semantic comparison if a pipe write still owns the
+	// chunk. Reader storage charges payload and dynamic range descriptors here;
+	// ObserveHTTPStream must not charge those copied bytes a second time.
+	claim, err := g.processor.store.ReserveMetadata(g.session, 0)
+	if err != nil {
+		return nil
+	}
+	return claim
 }
 func (g *hunterHTTPConnection) releaseObserved() {
 	g.mu.Lock()
@@ -361,7 +371,6 @@ func (g *hunterHTTPConnection) ReleaseHTTPMessage(dir reassembly.TCPFlowDirectio
 	g.mu.Lock()
 	end = min(end, g.delivered[index])
 	if end > g.released[index] {
-		g.quota.Shrink(int(end - g.released[index]))
 		g.released[index] = end
 	}
 	g.mu.Unlock()

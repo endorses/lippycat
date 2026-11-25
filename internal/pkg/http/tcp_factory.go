@@ -149,7 +149,16 @@ func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, a
 	if source, ok := ac.(HTTPStreamObserverContext); ok {
 		native.observer = source.HTTPStreamObserver()
 	}
-	connection := capture.NewTCPStreamConnection(func(c *capture.TCPStreamConnection, direction reassembly.TCPFlowDirection) bool {
+	var retention func(reassembly.TCPFlowDirection) capture.TCPReaderRetention
+	var readerFailure func(string)
+	if provider, ok := native.observer.(HTTPReaderRetentionProvider); ok {
+		retention = provider.NewHTTPReaderRetention
+		readerFailure = func(string) {
+			native.control.Fail()
+			native.observer.FailHTTPStream()
+		}
+	}
+	connection := capture.NewTCPStreamConnectionWithRetention(func(c *capture.TCPStreamConnection, direction reassembly.TCPFlowDirection) bool {
 		f.admissionMu.Lock()
 		defer f.admissionMu.Unlock()
 		if atomic.LoadInt32(&f.closed) != 0 || f.ctx.Err() != nil || atomic.LoadInt64(&f.activeGoroutines) >= int64(f.maxGoroutines) {
@@ -199,7 +208,7 @@ func (f *httpStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, a
 			stream.run()
 		}()
 		return true
-	})
+	}, retention, readerFailure)
 	if connection == nil {
 		return nil
 	}

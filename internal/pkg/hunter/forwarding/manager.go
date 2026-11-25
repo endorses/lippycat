@@ -243,11 +243,12 @@ type Clock = pacing.Clock
 
 // Manager handles packet batching and forwarding to processor
 type Manager struct {
-	initErr            error  // immutable constructor rejection; non-nil means terminal inert manager
-	captureGeneration  uint64 // protected by batchMu; changes under processingMu
-	capturePolicyOwner *capturePolicyOwner
-	radiusProcessor    *radius.CaptureProcessor
-	config             Config
+	stagingHolding, senderHolding *packetqueuetelemetry.HoldingToken
+	initErr                       error  // immutable constructor rejection; non-nil means terminal inert manager
+	captureGeneration             uint64 // protected by batchMu; changes under processingMu
+	capturePolicyOwner            *capturePolicyOwner
+	radiusProcessor               *radius.CaptureProcessor
+	config                        Config
 
 	// Streaming
 	stream          data.DataService_StreamPacketsClient
@@ -402,6 +403,17 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		}
 	}
 
+	if provider, ok := statsCollector.(interface {
+		HoldingRegistry() *packetqueuetelemetry.HoldingRegistry
+	}); ok {
+		registry := provider.HoldingRegistry()
+		one := uint64(1)
+		capacity := uint64(cap(m.currentBatch))
+		m.stagingHolding = registry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_STAGING, &capacity, &one)
+		if config.BatchSink == nil && config.DurableSendNext == nil {
+			m.senderHolding = registry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_SENDER, nil, &one)
+		}
+	}
 	// Start async batch sender goroutine
 	if config.BatchSink == nil {
 		m.senderWg.Add(1)
@@ -884,8 +896,11 @@ func (m *Manager) SendBatch() {
 		}
 		kept = append(kept, envelope)
 	}
+	staged := m.stagingHolding.Hold(uint64(len(releases)), uint64(cap(releases)))
+	defer staged.Close()
 	clear(m.currentBatch[len(kept):])
 	m.currentBatch = kept
+	m.observeStaging()
 	if len(m.currentBatch) == 0 {
 		m.batchMu.Unlock()
 		releaseLocalSelections(releases)
@@ -1022,6 +1037,7 @@ func (m *Manager) SendBatch() {
 
 	// Reset batch
 	m.currentBatch = make([]*pipeline.PacketEnvelope, 0, m.config.BatchSize)
+	m.observeStaging()
 	m.batchMu.Unlock()
 	releaseLocalSelections(releases)
 	if m.config.BatchSink != nil {
@@ -1226,6 +1242,7 @@ func (m *Manager) recordBatchQueueRefusal(count uint64) {
 // batchSender goroutine sends batches from queue asynchronously
 func (m *Manager) batchSender() {
 	defer m.senderWg.Done()
+	defer m.senderHolding.Close()
 	defer close(m.deliveryDone)
 	defer m.senderStopped.Store(true)
 	defer m.closeStream()
@@ -1270,6 +1287,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 			// sendBatch settles every outcome itself: successful handoff or a
 			// counted whole-batch rejection/failure. Never retire it a second time.
 			pending = nil
+			m.observeSender(nil)
 			if !keepSending {
 				return
 			}
@@ -1318,6 +1336,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 
 		case batch := <-sendQueue:
 			pending = batch
+			m.observeSender(pending)
 			probeDisk = true
 
 		case <-diskQueue:
@@ -1344,6 +1363,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 			m.overflowMu.Unlock()
 			if batch != nil {
 				pending = batch
+				m.observeSender(pending)
 				probeDisk = true
 			} else if err == nil && delivery != nil && len(m.batchQueue) == 0 {
 				m.completeDelivery(delivery)
@@ -1385,6 +1405,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	}
 	clear(batch.Packets[len(kept):])
 	batch.Packets = kept
+	m.observeSender(batch)
 	m.processingMu.Unlock()
 	if hadPackets && len(batch.Packets) == 0 {
 		return true
@@ -1726,6 +1747,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		return false
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
+	m.observeStaging()
 	batchLen := len(m.currentBatch)
 	m.batchMu.Unlock()
 
@@ -1801,6 +1823,7 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		return false, err
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
+	m.observeStaging()
 	accepted = true
 	return len(m.currentBatch) >= m.config.BatchSize, nil
 }
@@ -1869,7 +1892,10 @@ func (m *Manager) Close() error {
 	}
 	m.batchMu.Lock()
 	pending := m.currentBatch
+	staged := m.stagingHolding.Hold(uint64(len(pending)), uint64(cap(pending)))
+	defer staged.Close()
 	m.currentBatch = nil
+	m.observeStaging()
 	m.batchMu.Unlock()
 	m.statsCollector.IncrementRetirementDiscards(uint64(len(pending)))
 	if m.diskBuffer != nil {
@@ -1888,6 +1914,7 @@ func (m *Manager) Close() error {
 	// Selection callbacks may reenter admission; release outside both fences.
 	releaseLocalSelections(pending)
 	releasePayloads(pending)
+	m.stagingHolding.Close()
 	if m.config.CaptureRADIUSProcessor == nil {
 		m.radiusProcessor.Close()
 	}

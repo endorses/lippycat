@@ -118,6 +118,11 @@ type PacketBatch struct {
 	AfterProcess []func()
 	// beforeProcess belongs only to the local source. It revalidates captured
 	// authority after queueing and is never accepted from or projected onto wire.
+	beginHolding             func(int) func()
+	endHolding               func()
+	holdingMu                sync.Mutex
+	holdingFinished          bool
+	afterProcessing          bool
 	beforeProcess            func(*PacketBatch)
 	beforeProcessOnce        sync.Once
 	forwardingPayloads       []*pipeline.PacketEnvelope
@@ -133,6 +138,7 @@ func (b *PacketBatch) RunBeforeProcess() {
 		return
 	}
 	b.beforeProcessOnce.Do(func() {
+		b.startHolding(len(b.Envelopes))
 		check := b.beforeProcess
 		b.beforeProcess = nil
 		if check != nil {
@@ -144,6 +150,10 @@ func (b *PacketBatch) RunBeforeProcess() {
 // RunAfterProcess runs and clears local lifecycle callbacks. Clearing first
 // makes retries or duplicate cleanup paths harmless.
 func (b *PacketBatch) RunAfterProcess() {
+	b.holdingMu.Lock()
+	b.afterProcessing = true
+	b.holdingMu.Unlock()
+	defer b.finishHolding()
 	b.ReleaseForwardingPayloads()
 	callbacks := b.AfterProcess
 	b.AfterProcess = nil
@@ -170,6 +180,7 @@ func (b *PacketBatch) ReleaseForwardingPayloads() {
 			packet.ReleaseForwardingPayload()
 		}
 		b.forwardingPayloads = nil
+		b.finishReleasedHolding()
 	})
 }
 
@@ -592,4 +603,55 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		return nil, fmt.Errorf("encode gRPC packet batch: %w", err)
 	}
 	return pb, nil
+}
+
+func (b *PacketBatch) startHolding(products int) {
+	b.holdingMu.Lock()
+	begin := b.beginHolding
+	b.beginHolding = nil
+	finished := b.holdingFinished
+	b.holdingMu.Unlock()
+	if begin == nil || finished {
+		return
+	}
+	end := begin(products)
+	b.holdingMu.Lock()
+	finished = b.holdingFinished
+	if !finished {
+		b.endHolding = end
+	}
+	b.holdingMu.Unlock()
+	if finished && end != nil {
+		end()
+	}
+}
+func (b *PacketBatch) finishReleasedHolding() {
+	b.holdingMu.Lock()
+	if b.afterProcessing {
+		b.holdingMu.Unlock()
+		return
+	}
+	end := b.detachHoldingLocked()
+	b.holdingMu.Unlock()
+	if end != nil {
+		end()
+	}
+}
+func (b *PacketBatch) detachHoldingLocked() func() {
+	if b.holdingFinished {
+		return nil
+	}
+	b.holdingFinished = true
+	end := b.endHolding
+	b.endHolding = nil
+	b.beginHolding = nil
+	return end
+}
+func (b *PacketBatch) finishHolding() {
+	b.holdingMu.Lock()
+	end := b.detachHoldingLocked()
+	b.holdingMu.Unlock()
+	if end != nil {
+		end()
+	}
 }

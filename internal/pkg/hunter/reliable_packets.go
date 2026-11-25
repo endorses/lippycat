@@ -109,7 +109,7 @@ func (h *Hunter) openReliablePacketStream(lifetime, setup context.Context, conn 
 	if h.captureManager != nil && h.captureManager.IsOffline() {
 		source = pipeline.SourcePCAPReplay
 	}
-	return packetforwarding.OpenWithOptions(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source, h.packetDelivery, packetforwarding.OpenOptions{ForwardingPayloadPool: h.forwardingPayloadPool, SendAllowed: h.shutdownPublicationAllowed})
+	return packetforwarding.OpenWithOptions(lifetime, conn, h.packetSpool, h.packetReceiptVerifier, source, h.packetDelivery, packetforwarding.OpenOptions{ForwardingPayloadPool: h.forwardingPayloadPool, SendAllowed: h.shutdownPublicationAllowed, HoldingRegistry: h.statsCollector.HoldingRegistry()})
 }
 
 func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Context, grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error) {

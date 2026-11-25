@@ -3,6 +3,7 @@
 package http
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
@@ -28,6 +29,15 @@ type HTTPStreamObserver interface {
 // The factory reads it only at connection creation, never from later packets.
 type HTTPStreamObserverContext interface {
 	HTTPStreamObserver() HTTPStreamObserver
+}
+
+// HTTPReaderRetentionProvider supplies independent directional reader claims
+// from the observer's existing aggregate allowance. Each claim includes copied
+// chunks and their comparison descriptors until the last reader/pump reference
+// ends. A nil claim refuses admission; observers without this interface retain
+// the legacy reader behavior.
+type HTTPReaderRetentionProvider interface {
+	NewHTTPReaderRetention(reassembly.TCPFlowDirection) capture.TCPReaderRetention
 }
 
 // HTTPRetainedOverlapObserver compares wire bytes whose original remains owned

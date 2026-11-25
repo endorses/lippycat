@@ -111,6 +111,7 @@ func (s *LocalSource) appendEnvelopeWithPolicyCheck(envelope *pipeline.PacketEnv
 	s.batchMu.Lock()
 	s.currentBatchSignedCapturePolicy = append([]byte(nil), policy...)
 	s.currentBatch = append(s.currentBatch, envelope)
+	s.observeStaging()
 	if check.evaluate != nil {
 		if s.currentBatchPolicyChecks == nil {
 			s.currentBatchPolicyChecks = make(map[*pipeline.PacketEnvelope]queuedPolicyCheck)

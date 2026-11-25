@@ -30,5 +30,8 @@ func (h *Hunter) packetQueueSnapshot(observed *capture.PacketBufferSnapshot) *pa
 	if h.batchQueue != nil && h.batchQueueEpoch != "" {
 		q.BatchQueue = &packetqueuetelemetry.BatchQueue{OwnerEpoch: h.batchQueueEpoch, Len: uint64(len(h.batchQueue)), Capacity: uint64(cap(h.batchQueue))}
 	}
+	q.Holdings, _ = h.statsCollector.HoldingRegistry().Snapshot()
+	available := h.statsCollector.HoldingRegistry() != nil
+	q.HoldingsAvailable = &available
 	return q
 }

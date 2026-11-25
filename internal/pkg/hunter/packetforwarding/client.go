@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
+	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -24,8 +25,9 @@ import (
 )
 
 type Stream struct {
-	backlogThrough   uint64
-	historicalSource bool
+	pendingHolding, expectedHolding *packetqueuetelemetry.HoldingToken
+	backlogThrough                  uint64
+	historicalSource                bool
 	data.ReliablePacketService_StreamReliablePacketsClient
 	spool                 *packetspool.Spool
 	counters              *DeliveryCounters
@@ -85,6 +87,7 @@ func OpenWithSourceAndCounters(ctx context.Context, conn grpc.ClientConnInterfac
 type OpenOptions struct {
 	ForwardingPayloadPool *payloadbudget.Pool
 	SendAllowed           func() bool
+	HoldingRegistry       *packetqueuetelemetry.HoldingRegistry
 }
 
 func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier, source pipeline.SourceKind, counters *DeliveryCounters, options OpenOptions) (*Stream, error) {
@@ -112,7 +115,10 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	if source == pipeline.SourcePCAPReplay || state.RetirementRequested {
 		retirementOffer = packetreceipt.SessionRetirementVersion
 	}
-	return &Stream{payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, retirementOffer: retirementOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	one := uint64(1)
+	pendingHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_REPLAY_PENDING, nil, &one)
+	expectedHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_RECEIPT_EXPECTED, nil, &one)
+	return &Stream{pendingHolding: pendingHolding, expectedHolding: expectedHolding, payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, retirementOffer: retirementOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
 }
 
 // sendMessage is the final local admission for every wire message, including
@@ -194,6 +200,7 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 	}
 	previous := s.expectedCredit
 	s.expected = proto.Clone(batch).(*data.PacketBatch)
+	s.observeExpected()
 	s.expectedCredit = credit
 	// Recv verifies under this same mutex, so replacing the expectation cannot
 	// release bytes still borrowed by receipt verification.
@@ -306,6 +313,7 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		s.acked = receipt.Sequence
 		s.lastBatchReceipt = proto.Clone(receipt).(*data.RawPacketReceipt)
 		s.expected = nil
+		s.observeExpected()
 		s.expectedCredit.release()
 		s.expectedCredit = nil
 	} else {
@@ -374,7 +382,7 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 	defer ticker.Stop()
 	var pending *data.PacketBatch
 	var pendingCredit *replayCredit
-	defer func() { pending = nil; pendingCredit.release() }()
+	defer func() { pending = nil; pendingCredit.release(); s.observePending(nil) }()
 	for {
 		s.mu.Lock()
 		retired := s.transportRetired
@@ -442,6 +450,7 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 		}
 		if pending != nil && !s.spool.Contains(pending.Sequence) {
 			pending = nil
+			s.observePending(nil)
 			pendingCredit.release()
 			pendingCredit = nil
 		}
@@ -474,6 +483,7 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 			}
 			if candidate != nil {
 				pending = candidate
+				s.observePending(pending)
 				pendingCredit = newReplayCredit(held)
 			}
 		}
@@ -491,6 +501,7 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 			batch := pending
 			if !s.spool.Contains(batch.Sequence) {
 				pending = nil
+				s.observePending(nil)
 				pendingCredit.release()
 				pendingCredit = nil
 				continue

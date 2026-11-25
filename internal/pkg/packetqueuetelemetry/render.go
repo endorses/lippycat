@@ -41,6 +41,7 @@ func Lines(value *data.PacketQueueTelemetry) []string {
 		lines = append(lines, "Batch queue owner epoch: "+displayEpoch(q.OwnerEpoch),
 			fmt.Sprintf("Approximate batch slots len/cap: %d/%d batches", q.Len, q.Capacity))
 	}
+	lines = append(lines, HoldingLines(value)...)
 	return lines
 }
 

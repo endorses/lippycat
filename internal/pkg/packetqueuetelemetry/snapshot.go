@@ -29,6 +29,8 @@ type BatchQueue struct {
 }
 type Snapshot struct {
 	Version           uint32
+	Holdings          []*Holding
+	HoldingsAvailable *bool
 	Capture           *Capture
 	InputPayload      *InputPayload
 	ForwardingPayload *ForwardingPayload
@@ -39,7 +41,21 @@ func ToProto(s *Snapshot) *data.PacketQueueTelemetry {
 	if s == nil {
 		return nil
 	}
-	v := &data.PacketQueueTelemetry{Version: s.Version}
+	v := &data.PacketQueueTelemetry{Version: s.Version, HoldingsAvailable: cloneBool(s.HoldingsAvailable)}
+	if !validHoldingShape(s.Holdings, func(h *Holding) (data.PacketHoldingKind, bool) {
+		if h == nil {
+			return 0, false
+		}
+		return h.Kind, true
+	}) {
+		v.HoldingsAvailable = boolPointer(false)
+	} else {
+		for _, h := range s.Holdings {
+			if h != nil {
+				v.Holdings = append(v.Holdings, &data.PacketHoldingObservation{Kind: h.Kind, OwnerEpoch: strings.Clone(h.OwnerEpoch), ActiveOwners: h.ActiveOwners, Available: h.Available, PacketProducts: h.PacketProducts, PacketCapacity: cloneUint64(h.PacketCapacity), BatchSlots: h.BatchSlots, BatchCapacity: cloneUint64(h.BatchCapacity)})
+			}
+		}
+	}
 	if q := s.Capture; q != nil {
 		v.Capture = &data.CapturePacketQueues{OwnerEpoch: strings.Clone(q.OwnerEpoch), RegularLen: q.RegularLen, RegularCapacity: q.RegularCapacity, SipLen: q.SIPLen, SipCapacity: q.SIPCapacity, OutputLen: q.OutputLen, OutputCapacity: q.OutputCapacity}
 	}
@@ -61,7 +77,21 @@ func FromProto(v *data.PacketQueueTelemetry) *Snapshot {
 	if v == nil {
 		return nil
 	}
-	s := &Snapshot{Version: v.Version}
+	s := &Snapshot{Version: v.Version, HoldingsAvailable: cloneBool(v.HoldingsAvailable)}
+	if !validHoldingShape(v.Holdings, func(h *data.PacketHoldingObservation) (data.PacketHoldingKind, bool) {
+		if h == nil {
+			return 0, false
+		}
+		return h.Kind, true
+	}) {
+		s.HoldingsAvailable = boolPointer(false)
+	} else {
+		for _, h := range v.Holdings {
+			if h != nil {
+				s.Holdings = append(s.Holdings, &Holding{Kind: h.Kind, OwnerEpoch: strings.Clone(h.OwnerEpoch), ActiveOwners: h.ActiveOwners, Available: h.Available, PacketProducts: h.PacketProducts, PacketCapacity: cloneUint64(h.PacketCapacity), BatchSlots: h.BatchSlots, BatchCapacity: cloneUint64(h.BatchCapacity)})
+			}
+		}
+	}
 	if q := v.Capture; q != nil {
 		s.Capture = &Capture{OwnerEpoch: strings.Clone(q.OwnerEpoch), RegularLen: q.RegularLen, RegularCapacity: q.RegularCapacity, SIPLen: q.SipLen, SIPCapacity: q.SipCapacity, OutputLen: q.OutputLen, OutputCapacity: q.OutputCapacity}
 	}
@@ -91,4 +121,27 @@ func cloneUint64(v *uint64) *uint64 {
 	}
 	out := *v
 	return &out
+}
+
+func cloneBool(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	return boolPointer(*v)
+}
+func boolPointer(v bool) *bool { return &v }
+
+func validHoldingShape[T any](holdings []T, kind func(T) (data.PacketHoldingKind, bool)) bool {
+	if len(holdings) > HoldingKinds {
+		return false
+	}
+	seen := [HoldingKinds]bool{}
+	for _, h := range holdings {
+		k, ok := kind(h)
+		if !ok || k < 1 || k > HoldingKinds || seen[int(k)-1] {
+			return false
+		}
+		seen[int(k)-1] = true
+	}
+	return true
 }

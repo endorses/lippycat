@@ -20,3 +20,11 @@ func (c *Collector) PacketQueueSnapshot(observed *capture.PacketBufferSnapshot) 
 	}
 	return nil
 }
+
+// HoldingRegistry observes this source run's actual active stage owners.
+func (c *Collector) HoldingRegistry() *packetqueuetelemetry.HoldingRegistry {
+	if c == nil {
+		return nil
+	}
+	return c.holdings
+}

@@ -4991,3 +4991,226 @@ policy, signing format, delivery authority or performance target is introduced.
 
 
 Final qualification passes full `make test`, including all-tag packages and every dedicated LI package, plus complete affected ordinary and LI race suites. Focused metadata core, native source and queue/consumer regressions pass three ordinary and LI race runs. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion pass. Existing finite-output fixtures now budget the full normalized representation; bounded SMS fixtures use the same shared SIP owner as actual tap composition while retaining their selection, replay and output assertions. Manual validation passes all 47 checks with all 6,739 current messages translated in German and Catalan; all three editions build, and the changed paragraphs are verified in rendered HTML. The existing gettext/mdBook version warning remains nonfatal. All 50 final Go source hashes remain unchanged through qualification, using committed-schema overlays for unrelated API drafts.
+
+
+<a id="hc-complete-tcp-retained-owners"></a>
+
+## TCP retained owners and conflict boundaries
+
+The complete TCP ownership review found one remaining packet-mode HTTP gap:
+copied reader payload was charged, but the dynamic chunk and comparison-range
+descriptors used the legacy reader without an aggregate claim. The
+[HTTP factory](../../internal/pkg/http/tcp_factory.go) now opts an attached
+[retention provider](../../internal/pkg/http/stream_observer.go) into the existing
+[tracked reader](../../internal/pkg/capture/tcpstream_retention.go).
+[The HTTP observer](../../internal/pkg/http/hunter_processor_stream.go) obtains
+independent directional claims from its existing shared HTTP store. The reader
+prepays fixed storage, chunks and replacement range arrays before allocating or
+copying. Its last pump, queued chunk and comparison references govern release;
+semantic invalidation alone cannot refund a blocked pipe write. The observer no
+longer charges the same copied payload through its framing claim. Parser/control
+workspace, raw originals, owner edges, selection proofs and normalized transport
+metadata retain their independent existing reservations.
+
+[Actual HTTP reader regressions](../../internal/pkg/http/hunter_reader_retention_test.go)
+hold directional workers before their first read. Two physical sources compete
+for the same aggregate allowance. Splitting a retained comparison range exhausts
+metadata without adding payload, fences only the affected generation and leaves
+the other source's original intact. The reverse-reader case refuses before a
+second worker or pipe is allocated. Releasing pressure cannot revive the failed
+generation; joined close returns every claim and original. Existing unconfigured
+observer/CLI reader behavior remains compatible; this does not introduce a new
+resource setting or a process-wide allocator bound.
+
+The audit follows the relevant hunter/tap owners across packet and event modes:
+
+| Population | Shared owner and evidence |
+| --- | --- |
+| Native pending/KeepFrom pages and saved contexts | [Native page preflight](../../internal/pkg/reassembly/page_retention.go) reserves before checkout/copy and refunds both directions on conflict, replacement and terminal flush. [Page tests](../../internal/pkg/reassembly/page_retention_test.go) exercise exact capacity, refusal without allocation, saved-page retirement and provisional-context rollback. Each protocol installs its existing owner rather than a new per-interface budget. |
+| Generic and dedicated event TCP | [Runtime-wide analysis ledger](../../internal/pkg/eventanalysis/analysis_retention.go) and the DNS/HTTP profile ledgers cover native descriptors, pages, framing buffers, contributor/context marks, sequence ranges and temporary replacement coexistence. [Generic tests](../../internal/pkg/eventanalysis/generic_retention_test.go), [HTTP tests](../../internal/pkg/eventanalysis/http_retention_test.go), [DNS tests](../../internal/pkg/eventanalysis/dns_retention_workspace_test.go), and the [metadata owner inventory](#hc-normalized-metadata-ownership) cover shared sources/directions, projections, parser internals, refusal and terminal refunds. |
+| DNS packet contributors and TCP messages | [Original graph](../../internal/pkg/dns/packet_graph.go) and [scope/framing owner](../../internal/pkg/dns/packet_scope.go) charge originals, attribution snapshots, message scopes, native pages and framing to the producer's shared allowance. [Packet tests](../../internal/pkg/dns/packet_processor_test.go), [scope tests](../../internal/pkg/dns/packet_scope_test.go) and [retained message tests](../../internal/pkg/dns/packet_message_scope_test.go) cover detached publication, physical siblings, refusal, cancellation and EOF. |
+| TLS packet contributors and retained handshake parsing | [Packet stream](../../internal/pkg/tls/packet_stream.go) and [original graph](../../internal/pkg/tls/packet_graph.go) charge sources, native pages, copied framing, handshake work and detached originals under the existing shared owner. [Packet tests](../../internal/pkg/tls/packet_processor_test.go) cover all split positions, coalescing, identical retransmission, held providers, independent siblings and final release. |
+| HTTP packet readers, application state and contributors | The correction above completes the dynamic reader population alongside [framing workspace](../../internal/pkg/http/hunter_reservation.go), [native pages](../../internal/pkg/http/hunter_workspace.go), and [original/selection graph](../../internal/pkg/http/hunter_ownership.go). [Workspace tests](../../internal/pkg/http/hunter_workspace_test.go), [publication tests](../../internal/pkg/http/hunter_publication_test.go) and [processor tests](../../internal/pkg/http/hunter_processor_test.go) retain original and callback ownership through refusal, cancellation and source finalization. |
+| Mail readers, transactions and originals | [Reader connection claims](../../internal/pkg/email/reader_connection.go), [standalone shared owner](../../internal/pkg/email/reader_resource.go) and [hunter page owner](../../internal/pkg/email/page_retention_hunter.go) enclose queued, pumped, parser, preview, literal, control and detached contributor lifetimes. [Reader tests](../../internal/pkg/email/reader_resource_test.go) and the [mail-page inventory](#hc-mail-page-budget) cover cross-protocol/directional competition, parser refusal, callbacks, EOF and joined shutdown. |
+| SIP workers, copied/replay input, parser metadata and contributors | [Shared SIP owner binding](../../internal/pkg/voip/sip_retention_hunter.go), [native/parser leases](../../internal/pkg/voip/sip_retention.go) and [drain ownership](../../internal/pkg/voip/tcp_drain_test.go) retain the configured producer-wide owner across factories/shards, both directions and final callbacks. [Retention tests](../../internal/pkg/voip/sip_retention_test.go) separate payload/metadata exhaustion, old/new growth, native pages, exact join and capacity retry. [SMS transfer evidence](#hc-normalized-metadata-ownership) covers future-input decisions without pinning the forwarding input allowance. |
+
+Conflict comparison follows the same retained lifetimes rather than keeping
+unbounded retransmission history. The [native assembler](../../internal/pkg/reassembly/tcpassembly.go)
+checks queued pages first, then the stream's current application/reader/original
+owner before Accept, trimming or delivery. A differing prefix rejects the entire
+segment, including its unseen suffix, and fences the semantic generation before
+retained references are discarded. Identical retransmissions do not duplicate
+application bytes. Opposite directions use separate sequence spaces, including
+SYN payload and wraparound. Released bytes supply no later authority or history.
+
+[General application comparisons](../../internal/pkg/eventanalysis/tcp_retained_integrity_test.go),
+[pending HTTP/TLS headers](../../internal/pkg/eventanalysis/tcp_pending_headers_test.go),
+[SSH parser state](../../internal/pkg/eventanalysis/ssh_retained_integrity_test.go),
+[tracked readers](../../internal/pkg/capture/tcpstream_ownership_test.go),
+[HTTP parser/worker handoffs](../../internal/pkg/http/tcp_reader_ownership_test.go)
+and [SIP retained workers](../../internal/pkg/voip/tcp_retained_test.go) verify
+comparison after native release, exact consumed-prefix retirement, bounded range
+replacement and handoff fencing. HTTP/mail original graphs additionally compare
+contributors retained after reader consumption. Unrecoverable gaps stop the
+affected interpretation; SIP's explicitly recoverable framing boundary discards
+the incomplete prefix before rearming and cannot rearm a conflicting generation.
+[General integrity tests](../../internal/pkg/eventanalysis/tcp_integrity_test.go)
+and [SIP gap tests](../../internal/pkg/voip/tcp_stream_rearm_test.go) qualify that
+distinction. Existing parser-error, cancellation, EOF, timeout and shutdown tests
+check remaining claims and separate refusal/nonmatch/selected-product outcomes.
+The independent packet/event delivery and final-loss counter requirements remain
+outside this TCP ownership conclusion.
+
+
+<a id="hc-signed-retained-compatibility"></a>
+
+## Signed retained data, peer revisions and signing-key changes
+
+Current signed-wire compatibility is now qualified end to end across the
+supported revisions; this increment does not introduce another signing format.
+Policy snapshots accept versions 1 and 2 with the established policy prefix and
+the protocol version inside the signed payload. Capture media proofs retain the
+v2 input; media update v1 supports ordinary rules only, without grants. Raw
+custody receipts retain v1, with explicit retirement negotiation at 0/1. Unsupported
+versions, different prefixes and ambiguous protected encodings fail closed.
+Validation-only changes do not require a new signed schema or regenerated signed
+artifact. The independent queue telemetry schema remains additive.
+
+[Retained-policy and proof tests](../../internal/pkg/filterpolicy/retained_signature_compatibility_test.go)
+exercise real policy State recovery for both policy versions and actual packet
+spool restart with retained v2 media proofs. Renewing a currently valid policy
+certificate with the same public key preserves the exact watermark, signature
+and original bytes. A changed signing key refuses old artifacts without rewriting
+them, and restoring compatible trust can still recover them. Historical proof
+verification is distinct from current rule installation, authorization and expiry;
+renewal cannot create new capture authority.
+
+[Recovered raw signer tests](../../internal/pkg/hunter/packetforwarding/retained_signer_integration_test.go)
+use real localhost mTLS, the production packetforwarding Stream and signed-wire
+codec, a restarted sender spool and the actual bounded receiver custody store.
+The fixture independently verifies negotiated TLS 1.3 and the verified transport
+chain. A transport-trusted replacement receipt signer cannot advance sender
+custody under the old receipt pin. Wrong keys, genuinely signed future receipt
+versions, a different signed prefix, raw duplicate fields, future controls and
+ordinary unsigned ACKs leave the exact recovered sender record intact. Deliberate
+matching receipt-pin configuration permits a valid receipt for that unchanged
+batch's destination, producer identity, sequence and digest; receiver retries
+retain one exact record, and sender retirement survives restart. The fixture
+uses the production stream/store boundaries; it is not an additional full
+Hunter.Start or Processor RPC fault-injection scenario.
+
+| Requirement | Current source and assertion evidence |
+| --- | --- |
+| Matching producers/verifiers and revision handling | [Frozen media-v1 peer and grant refusal](../../internal/pkg/hunter/media_rules_integration_test.go), [actual direct/central retirement negotiation](../../internal/pkg/processor/reliable_retirement_contract_test.go) and [signed-wire ingress](../../internal/pkg/signedwire/grpc_test.go) cover explicit supported acceptance and incompatible refusal on both roles. |
+| Canonical input and authority identity | [Policy/media vectors](../../internal/pkg/filterpolicy/signature_vectors_test.go), [supported signing profiles](../../internal/pkg/filterpolicy/signature_profiles_test.go), [receipt vectors](../../internal/pkg/packetreceipt/signature_vectors_test.go), and the verifiers preserve their established prefix/version, pinned signer, authority/domain/owner/revision, destination, digest and sequence contracts. |
+| Durable commit and uncertainty | [Sender checkpoint outcomes](../../internal/pkg/packetspool/ack_outcome_test.go) and [receiver publication failures](../../internal/pkg/packetreceipt/storage_test.go) retain actual committed/uncommitted/uncertain authority. The new network fixture does not replace these fault tests or treat ordinary transport ACKs as durable receipts. |
+| Malformed control atomicity | [Raw whole-control checks](../../internal/pkg/hunter/packetforwarding/controls_test.go), [restart atomicity](../../internal/pkg/hunter/packetforwarding/control_atomicity_test.go), [bounded wire validation](../../internal/pkg/signedwire/validate_test.go) and the new mTLS negatives refuse mutation before protected control acceptance. |
+| Restart and signing trust | The two new suites above distinguish policy-certificate renewal, changed signing keys and explicit receipt-pin replacement; [retained signed-envelope recovery](../../internal/pkg/packetreceipt/signed_envelope_recovery_test.go) and [retirement compatibility](../../internal/pkg/packetreceipt/retirement_compatibility_test.go) preserve stored artifacts and downgrade refusal. |
+| Transport security | [Reliable profile checks](../../internal/pkg/hunter/packetforwarding/config_test.go), the existing hunter/processor TLS tests and the new independently verified TLS 1.3 handshake preserve verified reliable transport. Ordinary-only media fallback reuses that connection; encoding mismatch cannot select plaintext, skipped verification, unsigned custody or best effort. |
+
+The [operator contract](../SECURITY.md#retained-signing-authorities) and all manual
+languages now distinguish the trust domains and explicitly state that no automatic
+dual-key rollover, re-signing, truncation, rollback utility or authority migration
+exists. Preserve compatible trust and complete retained stores, drain them with
+a compatible configuration, or retain/quarantine before replacing that authority.
+Storage-encryption key rotation is independent. This qualification exercises wire
+revision fixtures and current production implementations, not historical executable
+releases or cross-language implementations.
+
+
+<a id="hc-actual-blocked-shutdown-operations"></a>
+
+## Actual blocked capture reads and spool commits
+
+[Configured capture-read shutdown tests](../../internal/pkg/hunter/shutdown_capture_read_integration_test.go)
+now enter the default configured reliable hunter run and actual libpcap
+ReadPacketData. A PCAP FIFO holds pcap_next_ex waiting for another record; the
+fixture verifies that actual runtime stack rather than substituting a capture
+reader. An ordinary empty PCAP supplies initial policy readiness before the
+supported capture restart activates the FIFO. The same authenticated registration,
+producer identity and actual custody route remain in use. Releasing before the
+drain deadline joins cleanly. Passing the total deadline returns an explicitly
+unjoined owner while RunDone, cleanup and exclusive spool ownership remain held.
+After the FIFO is released, a real late valid record cannot advance recovered
+custody beyond the earlier exact sequence/receipt boundary.
+
+[Configured spool-commit shutdown tests](../../internal/pkg/hunter/shutdown_spool_commit_integration_test.go)
+exercise the default reliable producer's actual Enqueue: securestore first
+commits the immutable batch file, then the actual manifest Replace dependency is
+held. [The per-instance filesystem wrapper](../../internal/pkg/packetspool/file_operations.go)
+is a trusted internal Go dependency seam under the existing spool lock; no CLI
+option, default backend, durable format or authority behavior changes. The
+constructor's same Spool object and destination callbacks remain bound throughout.
+Releasing before drain executes the real Replace and settles the accepted
+originals. Releasing after total cannot permit early close, late send or invented
+custody: actual join and reopen retain the exact committed first batch with its
+original identity, sequence, bytes and timestamp, pending without a receipt.
+[Wrapper tests](../../internal/pkg/packetspool/file_operations_test.go) verify
+atomic refused setup, nil/typed-nil rejection and retained exclusive ownership.
+The fixture holds a real commit dependency; it does not claim a physical-device
+fsync failure experiment.
+
+Together with [existing actual parser, send, receive and heartbeat barriers](#hc-joined-shutdown-implementation),
+these tests complete the blocked-operation verification inventory. Both new
+paths include clean-before-drain and unjoined-after-total controls using the
+existing injected coordinator clock, followed by actual owner join and recovery
+assertions. A deadline result never authorizes concurrent store cleanup.
+
+
+<a id="hc-complete-packet-queue-holdings"></a>
+
+## Producer staging, sender and consumer holdings
+
+Packet queue observations now cover the actual collector and sender references
+in addition to capture lanes, input reservations, the shared forwarding pool and
+the persistent batch channel. [A fixed-role registry](../../internal/pkg/packetqueuetelemetry/holdings.go)
+contains only scalar contributions and no payload pointers or callbacks. Actual
+owner tokens register, replace and retire their own contributions under one
+short diagnostic lock. Registry epochs identify role aggregates across current,
+candidate and retiring owners, without resampling mutable connection pointers
+or taking producer locks from an in-lock batch sampler. Checked arithmetic can
+make a diagnostic role unavailable; it never changes admission or custody.
+
+| Role | Actual ownership boundary and regression evidence |
+| --- | --- |
+| Producer staging | [Forwarding collector](../../internal/pkg/hunter/forwarding/manager.go) observes its partial slice plus detached batches through selection-release callbacks, synchronous sinks, memory/disk admission and retiring cleanup. [Native publication](../../internal/pkg/processor/source/local.go) retains detached observations while a finite batch waits for channel admission or returned refusal cleanup. [Forwarding collector barriers](../../internal/pkg/hunter/forwarding/staging_retirement_test.go) and [native barriers](../../internal/pkg/processor/source/holdings_test.go) prove that a blocked sink, selected/filtered release, close or full finite channel cannot publish a false zero while references remain. |
+| Dequeued sender | The sole actual best-effort sender publishes pending memory/disk batches through final-selection trimming and blocked RPC return. Its token survives early cancellation and retires after the sender's pending reference is released. [Sender tests](../../internal/pkg/hunter/forwarding/holdings_test.go) use actual queue/dequeue/send barriers. |
+| Reliable replay pending | [The production reliable stream](../../internal/pkg/hunter/packetforwarding/client.go) observes its decoded local pending batch, including while actual Send blocks after an ACK has arrived. [Reliable owner tests](../../internal/pkg/hunter/packetforwarding/holdings_test.go) keep that population distinct from receipt verification and exact replay byte credit. |
+| Receipt verification | The same stream's existing mutex encloses its expected clone and observed contribution. A verified receipt releases it independently of a still-running send. Post-worker [transport retirement](../../internal/pkg/hunter/packetforwarding/replay_credit.go) retires final observations only after send/control joins. |
+| Native consumer | [PacketBatch lifecycle](../../internal/pkg/processor/source/source.go) begins the actual consumer observation at RunBeforeProcess and retains it through RunAfterProcess callbacks. A short separate lifecycle mutex and idempotent finish preserve it across concurrent payload release and callback completion; no diagnostic lock spans a consumer or release callback. Native blocked-consumer tests cover this boundary. |
+
+Capacities come from actual allocated slices or actual one-batch holdings;
+unknown bounds remain absent. Active owner counts and available capacities are
+checked aggregates of contributing instances. Explicit zero is measured zero,
+including an allocated empty owner. Counts describe held packet references and
+batch holdings: copies can overlap within and between roles, so they are not
+unique original-packet counts, losses or byte totals. The existing forwarding
+reservation remains the deduplicated backing, replay-credit and metadata
+allowance authority; independent input/SIP/parser budgets cannot be added to it.
+
+The additive version-2 fields use optional `holdings_available` to distinguish
+implemented-empty from unavailable/older reports. [Projection and render tests](../../internal/pkg/packetqueuetelemetry/holdings_test.go)
+preserve missing versus zero capacities, checked aggregate overflow, detached
+clones and constructor lifetimes. Nil, duplicate, unknown-role or over-bound
+lists make only this section unavailable without discarding existing queue
+owners; version 1 and unsupported versions cannot acquire new interpreted role
+semantics. Current and future known-field copies remain detached diagnostic
+projections, independently from retained signed originals.
+
+[Actual mTLS status/topology tests](../../internal/pkg/processor/packet_queue_telemetry_test.go)
+carry different older sealed-batch and newer heartbeat role snapshots through
+processor status, topology and compact/pretty JSON. Missing batch statistics
+preserve the prior report; explicit absent queue content clears it. [Native source/virtual-hunter tests](../../internal/pkg/processor/packet_holdings_test.go)
+and remote Nodes/Statistics tests preserve source scope,
+epochs, unavailability and detached values. [Exact older-descriptor receipt tests](../../internal/pkg/packetreceipt/packet_holdings_compatibility_test.go)
+retain unknown nested role fields and their original deterministic signed bytes;
+retrofitting observations into a signed artifact is refused. These tests do not
+claim execution of an older released binary. Telemetry never changes selection,
+health, rates, flow control, custody or durable formats.
+
+
+## Qualification of TCP retention, blocked shutdown, signed replay and queue holdings
+
+The four follow-ups above close fourteen existing plan requirements: five TCP accounting/overlap/terminal-path checks, actual blocked-operation shutdown verification, seven signed compatibility requirements and complete owner-sourced queue occupancy/capacity publication. Checklist accounting is 381 checked and 72 unchecked items. Independent configuration, loss-counter and remaining qualification requirements stay open. No new checkbox, dependency, configured default, operational cap or performance acceptance target is introduced. Signing inputs, durable formats and delivery authority remain unchanged; packet queue diagnostics use additive version-qualified fields.
+
+Full `make test` passes all-tag packages and every dedicated LI package. Complete affected ordinary and LI race suites pass, supplemented by repeated focused ownership, blocked-shutdown, signing and queue tests. A parallel full-suite attempt encountered a localhost integration-test port collision; the isolated rerun passes unchanged source. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion pass. CUDA link builds are not part of this qualification. Manual validation passes all 47 checks with all 6,745 current messages translated in German and Catalan; all three editions build, and changed rendered guidance is checked. The existing gettext/mdBook version warning remains nonfatal. All 42 final Go source hashes and the queue schema remain unchanged through final checks, using committed-schema overlays for unrelated API drafts.

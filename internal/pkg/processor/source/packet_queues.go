@@ -16,5 +16,8 @@ func (s *LocalSource) packetQueueSnapshot(observed capture.PacketBufferSnapshot)
 	if s.batches != nil && s.batchQueueEpoch != "" {
 		q.BatchQueue = &packetqueuetelemetry.BatchQueue{OwnerEpoch: s.batchQueueEpoch, Len: uint64(len(s.batches)), Capacity: uint64(cap(s.batches))}
 	}
+	q.Holdings, _ = s.holdingRegistry.Snapshot()
+	available := s.holdingRegistry != nil
+	q.HoldingsAvailable = &available
 	return q
 }

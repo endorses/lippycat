@@ -601,6 +601,32 @@ message PacketQueueTelemetry {
     CaptureInputPayloadReservation input_payload = 3;
     ForwardingPayloadReservation forwarding_payload = 4;
     PacketBatchQueue batch_queue = 5;
+    // Fixed typed role aggregates. Absent flag means an older/unavailable sampler.
+    repeated PacketHoldingObservation holdings = 6;
+    optional bool holdings_available = 7;
+}
+
+// References overlap across roles; shared forwarding reservations remain the
+// unique byte authority. Registry epoch spans current and retiring role owners.
+enum PacketHoldingKind {
+    PACKET_HOLDING_KIND_UNSPECIFIED = 0;
+    PACKET_HOLDING_KIND_STAGING = 1;
+    PACKET_HOLDING_KIND_SENDER = 2;
+    PACKET_HOLDING_KIND_REPLAY_PENDING = 3;
+    PACKET_HOLDING_KIND_RECEIPT_EXPECTED = 4;
+    PACKET_HOLDING_KIND_NATIVE_CONSUMER = 5;
+}
+message PacketHoldingObservation {
+    PacketHoldingKind kind = 1;
+    string owner_epoch = 2;
+    uint64 active_owners = 3;
+    bool available = 4;
+    // Held packet-product references; copies can overlap within/across roles.
+    uint64 packet_products = 5;
+    optional uint64 packet_capacity = 6;
+    // Role-held batch references, distinct from channel occupancy.
+    uint64 batch_slots = 7;
+    optional uint64 batch_capacity = 8;
 }
 
 // Approximate instantaneous packet slots; capacities are fixed for this owner.

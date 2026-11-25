@@ -108,6 +108,7 @@ func init() {
 
 func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 	defer clearHunterMediaAdmission(cmd)
+	defer clearHunterSMS(cmd)
 	common, err := resolveHunterCommonConfig(viper.GetViper(), hunterCommandFlags(cmd))
 	if err != nil {
 		return err
@@ -148,7 +149,7 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 			sipErrorMu.Unlock()
 		}
 	}()
-	streamConfig.SMS, err = smsconfig.ReadConfig(viper.GetViper(), "hunter.voip.sms")
+	streamConfig.SMS, err = hunterSMSConfig(cmd)
 	if err != nil {
 		return err
 	}

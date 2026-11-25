@@ -213,6 +213,7 @@ func init() {
 
 func runVoIPTap(cmd *cobra.Command, args []string) error {
 	defer clearTapMediaAdmission(cmd)
+	defer clearTapSMS(cmd)
 	localConfig, err := tapVoIPCommandConfig(cmd)
 	if err != nil {
 		return err
@@ -224,7 +225,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if err := validateTapOfflineCommand(cmd); err != nil {
 		return err
 	}
-	smsConfig, err := smsconfig.ReadConfig(viper.GetViper(), "tap.voip.sms")
+	smsConfig, err := tapSMSConfig(cmd)
 	if err != nil {
 		return err
 	}

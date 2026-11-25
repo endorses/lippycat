@@ -407,8 +407,8 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [x] Default hunter/tap application selection to deny and require explicit allow for unrestricted selection. Exclude capture-only BPF from application selection identities.
 - [x] Derive advertised filter capabilities from the installed capture/application path; preserve an explicitly empty catalog and reject active unsupported families before publication.
 - [x] Distinguish an absent authoritative policy from initialized empty policy. Make empty allow/deny explicit; selectors for a different protocol must not become an empty policy.
-- [ ] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication.
-- [ ] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
+- [x] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication.
+- [x] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
 - [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
 - [ ] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
 - [ ] Prevent newly enabled predicates from selecting previously retained bytes or earlier parts of a reconstructed message. Preserve capture-policy boundaries through asynchronous callbacks.
@@ -420,7 +420,7 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 Verification:
 
 - [ ] Revoke/change/remove/re-add predicates while work waits in each memory/disk/SIP/event/reliable stage; cover equivalent renewal, partial revocation and allow-deny-allow.
-- [ ] Fail the second rule, BPF compilation or capture installation and verify no mixed old/new policy or partially rolled-back matcher remains.
+- [x] Fail the second rule, BPF compilation or capture installation and verify no mixed old/new policy or partially rolled-back matcher remains.
 - [ ] Compare complete attribution sets across scalar/batch and advertised accelerated paths, including overlapping addresses/phones/fingerprints and malformed fields.
 - [ ] Test complete messages spanning publication boundaries and recovery of ordinary versus authenticated authority evidence.
 
@@ -1061,6 +1061,14 @@ Primary modules: [hunter source manager](../../internal/pkg/hunter/capture/manag
 [shared capture readers](../../internal/pkg/capture),
 [hunter configuration](../../cmd/hunt/config.go), and
 [protocol runtime](../../internal/pkg/eventanalysis).
+
+### External offline provenance compatibility decision
+
+Before enabling external sidecars, add independent `offline_provenance_version` 0/1 registration, stream readiness and subscriber contracts. Version 1 also requires original-view profile 1; packet-view or retirement negotiation alone never enables file facts. Registration and every relay intersect offers explicitly. File-required or already-prepared reliable senders refuse selected zero before source activation or payload handoff, preserving retained custody unchanged. Live/legacy traffic continues with zero; malformed, future and post-readiness renegotiation fail atomically.
+
+Prepare the existing sticky sender checkpoint version 3 and receiver custody version 2 before publishing or accepting sidecars. Preparation failure/uncertainty cannot signal readiness or release ownership. Existing valid legacy records in a prepared shared store retain their original live/legacy interpretation. Recovered sidecars use the committed storage profile and exact signed bytes, never a new peer's inferred authority. No receipt/media signing input or existing identity binding changes.
+
+Authenticated raw source/session/capture identity owns bounded receiver replay lifetimes across reconnect; claimed physical file epochs remain separate facts. Join accepted parser/call/LI/output tails before session retirement. File observations always remain historical and use their supplied capture high-water for analysis, without renewing authorization or credentials. Compatible monitoring consumers preserve exact facts; incompatible peers/outputs refuse explicitly without stripping sidecars or substituting legacy timestamps. Native tap uses the same local provenance and replay-owner semantics without loopback gRPC.
 
 - [x] Add ordered `hunter.offline.files` / repeated `--read-file`; selecting files suppresses omitted live `any`, while explicitly combining live sources and files fails.
 - [x] Reuse bounded PCAP/PCAPNG/GZIP readers, source order by default, no deduplication and one finite pass by default. Reject zero/unlimited repeats and explicitly unsupported timestamp sorting.
@@ -15678,3 +15686,11 @@ Checklist accounting is 385 checked and 68 unchecked items. Four existing requir
 
 
 Final qualification passes the full `make test` entrypoint, including all-tag packages and every dedicated LI package. Complete affected ordinary and LI race coverage passes; two timing-sensitive ordinary processor/native tests failed during parallel qualification and their complete packages pass sequentially on unchanged source. Full command-package race checks pass once per profile; repeating those full packages in one process exposed shared Viper fixture state, so the new admission regressions are repeated three times separately in both profiles. Focused destination, handoff and offline owner/lifecycle suites also pass repeated ordinary and LI race runs. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion pass; CUDA link builds are not qualified here. Manual validation passes all 47 checks with all 6,748 current messages translated in German and Catalan; all three editions build, and changed rendered guidance is checked. The existing gettext/mdBook version warning remains nonfatal. All 50 changed Go sources and both changed schemas remain unchanged through final checks, using committed-schema overlays for unrelated API drafts.
+
+## Execution update — strict SMS setup and complete policy publication audit
+
+[Complete SMS preflight](../research/hunter-completeness-coverage.md#hc-strict-sms-preflight) now validates all eight existing hunt/tap VoIP settings before debug listeners, stores or capture. Strict scalar/list/path decoding, owned one-shot candidates and once-read keyword files prevent coercion or configuration changes after preflight. Existing defaults, limits, environment names and Viper selection behavior remain intact. Full affected normal and ordinary/LI race checks pass; new SMS tests pass three race runs per profile. Broader phase-1 configuration and diagnostic requirements remain open; no narrower checkbox is added.
+
+The [whole publication audit](../research/hunter-completeness-coverage.md#hc-complete-policy-publication) traces current composed BPF, detached application/admission candidates, initial/snapshot/incremental publication, retained work and installation outcomes. Failures before commit preserve the previous policy; installation failure after commit leaves capture fenced with an explicit pending result. Actual libpcap/AF/source and matcher regressions verify that no mixed rollback revives old selecting lifetimes. Core and focused integration checks pass three ordinary and LI race runs. Three existing publication requirements are complete; separate reconstruction, queue, attribution and global invariants remain open.
+
+Checklist accounting is 388 checked and 65 unchecked items. No configured default, resource cap, dependency, signing input or delivery authority changes. The SMS manual guidance is translated in German and Catalan; all 47 manual checks pass, all 6,749 current messages are translated in both catalogs and all three editions build.

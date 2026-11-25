@@ -100,6 +100,8 @@ metadata. Limits must be positive; `max_segments` cannot exceed the protocol's
 retransmission. Capture replacement, reset, and shutdown release pending state.
 These defaults are storage controls, not throughput or latency guarantees.
 
+VoIP SMS settings under `hunter.voip.sms` and `tap.voip.sms` are validated before debug listeners, stores or capture setup, including supplied limits when keywords are disabled. The five count limits require positive native integers or unsigned decimal text; floats, signs, booleans, nulls and overflow are rejected. `max_segments` retains its 255-part maximum. `lifetime` requires a positive duration string or a native typed duration, not an untyped integer. Keywords require a string list or one CSV record; keyword files require a string path and valid UTF-8 content. Startup reads the file once and uses an owned, checked candidate. Explicit empty keyword flags or a YAML empty list can disable their keyword source; an empty file-path flag disables that file source. Existing defaults and environment names remain unchanged.
+
 TUI SMS content is additionally bounded by its call retention. Evicting packet
 bytes does not remove text from a retained call; clearing the capture removes
 the associated content and assembly context. SMS text is not added to logs,

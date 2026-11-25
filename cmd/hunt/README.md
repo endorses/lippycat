@@ -1441,6 +1441,8 @@ boundaries; selected contributing packets are retained until that decision.
 Ordinary calls and RTP keep their existing policies. Configuration and resource
 limits live under `hunter.voip.sms`; see [SMS-over-IMS](../../docs/SMS_OVER_IMS.md).
 
+All eight SMS settings are validated before debug listeners, stores or capture setup, even when keyword filtering is disabled. Counts require positive integers, lifetime requires duration text, and keyword values are not coerced. Keyword files are read once during preflight; startup consumes the checked values. See the linked configuration reference for accepted types and explicit empty overrides.
+
 ### DNS security notice authority
 
 `--dns-notices` enables bounded canonical DNS tunneling findings. With packet

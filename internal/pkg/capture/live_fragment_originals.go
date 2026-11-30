@@ -1,0 +1,94 @@
+package capture
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"math"
+
+	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+)
+
+func (options CaptureOptions) retainsLiveFragmentOriginals() bool {
+	return options.RetainFragmentOriginals && (options.ReassembleIPFragments || options.ReassembleIPFragmentsWhen != nil)
+}
+
+// Each live handle owns an arrival sequence. The policy owner supplies a
+// monotonic generation, with zero denoting a publication or unavailable owner.
+// Bracket individual backend reads, including separate attempts after timeout.
+type liveFragmentReader struct {
+	reader              capturePacketReader
+	current             func() uint64
+	link                layers.LinkType
+	handleIndex         uint32
+	budget              *fragmentOriginalBudget
+	detach              bool // Injected readers can reuse a frame on their next read.
+	generation, ordinal uint64
+	parserGeneration    uint64
+}
+
+func (r *liveFragmentReader) NextPacket() (gopacket.Packet, error) {
+	before := r.current()
+	packet, err := r.reader.NextPacket()
+	if err != nil || packet == nil {
+		return packet, err
+	}
+	if r.ordinal == math.MaxUint64 {
+		return nil, errors.New("live physical record ordinal exhausted")
+	}
+	r.ordinal++
+	r.generation = 0
+	if !isIPFragment(packet) {
+		return packet, nil
+	}
+	r.parserGeneration = CapturePolicyGeneration(packet)
+	if before != 0 && before == r.current() {
+		r.generation = before
+	}
+	if r.detach && r.generation != 0 {
+		owned := packetview.DecodeOuter(bytes.Clone(packet.Data()), r.link).Packet
+		*owned.Metadata() = *packet.Metadata()
+		packet = owned
+	}
+	return packet, nil
+}
+
+func (r *liveFragmentReader) observation(packet gopacket.Packet) *fragmentObservation {
+	ci := packet.Metadata().CaptureInfo
+	ci.AncillaryData = nil
+	return &fragmentObservation{
+		budget:         r.budget,
+		data:           packet.Data(),
+		liveGeneration: r.generation,
+		record: offline.FragmentContributor{
+			Capture: ci, LinkType: r.link, PhysicalOrdinal: r.ordinal - 1,
+			Context: offline.CaptureContext{TimestampMissing: ci.Timestamp.IsZero()},
+		},
+	}
+}
+
+// Even two handles on the same named interface keep independent arrival order.
+// The physical namespace already includes source, encapsulation and activation.
+func (r *liveFragmentReader) namespace(base string) string {
+	if r == nil {
+		return base
+	}
+	key := binary.BigEndian.AppendUint32([]byte(base), r.handleIndex)
+	key = binary.BigEndian.AppendUint64(key, r.generation)
+	return string(binary.BigEndian.AppendUint64(key, r.parserGeneration))
+}
+
+// Pending fragment admission transfers the packed extent to this reader until
+// the capture queue acquires its own lease or synchronous processing refuses it.
+func (o *fragmentObservation) releaseLiveGroup() {
+	if o == nil || o.liveHeld == 0 {
+		return
+	}
+	o.budget.mu.Lock()
+	o.budget.used -= o.liveHeld
+	o.budget.mu.Unlock()
+	o.liveHeld = 0
+}

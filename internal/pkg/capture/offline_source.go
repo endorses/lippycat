@@ -123,7 +123,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 	var acceptedHighWater offlineObservationClock
 	var originals *fragmentOriginalBudget
 	if options.RetainFragmentOriginals && options.ReassembleIPFragments {
-		originals = &fragmentOriginalBudget{limit: offlineMaxFragmentBytes}
+		originals = &fragmentOriginalBudget{limit: maxFragmentOriginalBytes}
 	}
 	abandonedPending := false
 	pacer := newOfflinePacer(ctx, options.OfflinePace)

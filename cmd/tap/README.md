@@ -560,6 +560,8 @@ event range as loss.
 
 When a selected file-replay packet contains a group of original IP fragments, local unified, per-call and rotating PCAP output writes those physical records in input order within the group. Each record keeps its bytes, timestamp, captured length and original length. Selection uses the reconstructed datagram. The original records share a bounded allowance across both IP versions in each pass. A group that cannot be represented in classic PCAP produces an explicit error.
 
+Live `tap voip` uses the same local PCAP behavior for selected IPv4 and IPv6 datagrams that it reconstructs from fragments. All live interfaces share one allowance for retaining fragments. A group can reach PCAP output only when the capture reader observed all its members on the same handle under the same policy generation and that generation is still current at handoff. A policy change can discard an incomplete or queued group. Kernel capture filters must admit the contributing fragments for reconstruction to complete.
+
 #### Unified PCAP
 
 - `-w, --write-file` - Write all received packets to one PCAP file

@@ -24,14 +24,28 @@ type FragmentRecord struct {
 // The fixed directory and the bytes share one immutable allocation, so queue
 // owners can account for the exact same extent during handoff.
 type FragmentOriginals struct {
-	data  []byte
-	count int
+	data           []byte
+	count          int
+	physicalPolicy uint64 // Process-local physical retention tag, outside the capture parser policy namespace.
 }
 
 // FragmentDirectoryEntryBytes is the space needed per contributor in Data.
 const FragmentDirectoryEntryBytes = 45
 
 func NewFragmentOriginals(records []FragmentRecord) (*FragmentOriginals, error) {
+	return packFragmentOriginals(records, 0)
+}
+
+// NewLiveFragmentOriginals binds the completed group to the source publication
+// shared by its admitted physical records. This tag is local to the source.
+func NewLiveFragmentOriginals(records []FragmentRecord, generation uint64) (*FragmentOriginals, error) {
+	if generation == 0 {
+		return nil, errors.New("live physical fragment generation unavailable")
+	}
+	return packFragmentOriginals(records, generation)
+}
+
+func packFragmentOriginals(records []FragmentRecord, generation uint64) (*FragmentOriginals, error) {
 	if len(records) == 0 || len(records) > math.MaxInt/FragmentDirectoryEntryBytes {
 		return nil, errors.New("invalid physical fragment count")
 	}
@@ -49,7 +63,7 @@ func NewFragmentOriginals(records []FragmentRecord) (*FragmentOriginals, error) 
 		}
 		size += len(r.Data)
 	}
-	g := &FragmentOriginals{data: make([]byte, size), count: len(records)}
+	g := &FragmentOriginals{data: make([]byte, size), count: len(records), physicalPolicy: generation}
 	pos := len(records) * FragmentDirectoryEntryBytes
 	for i, r := range records {
 		h := g.data[i*FragmentDirectoryEntryBytes:]
@@ -67,6 +81,15 @@ func NewFragmentOriginals(records []FragmentRecord) (*FragmentOriginals, error) 
 		pos += copy(g.data[pos:], r.Data)
 	}
 	return g, nil
+}
+
+// PhysicalPolicyGeneration identifies the live policy observed for the group.
+// Finite file groups have no live publisher and return zero.
+func (g *FragmentOriginals) PhysicalPolicyGeneration() uint64 {
+	if g == nil {
+		return 0
+	}
+	return g.physicalPolicy
 }
 
 func (g *FragmentOriginals) Len() int {

@@ -232,6 +232,12 @@ func (r *tapMediaRules) Close() error {
 	return nil
 }
 
+// FragmentPolicyGeneration fences records captured across a local media
+// publication, including removal and reinstallation of the same visible rule.
+func (r *tapMediaRules) FragmentPolicyGeneration() uint64 {
+	return r.store.Core().PublicationSequence()
+}
+
 func (r *tapMediaRules) ready(sequence uint64) bool {
 	state := r.store.Status()
 	return state.Ready && state.Sequence == sequence

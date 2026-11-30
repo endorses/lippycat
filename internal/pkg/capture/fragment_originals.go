@@ -46,10 +46,11 @@ func stampFragmentOriginals(p gopacket.Packet, g *packetview.FragmentOriginals) 
 	}
 }
 
-// A single pass reservation covers both address families and every scope.
-// The encoded destination and the immutable reader frame are both budgeted
-// before admission, including during the completion copy. The ordered source
-// hands off one finished group before it reads another logical packet.
+const maxFragmentOriginalBytes = offlineMaxFragmentBytes
+
+// A producer reserves reader frames and their packed destination across both
+// families and every scope. Concurrent live readers retain each completed
+// extent through capture-queue handoff.
 type fragmentOriginalBudget struct {
 	mu          sync.Mutex
 	limit, used int
@@ -67,6 +68,9 @@ func (o *fragmentObservation) reserve() bool {
 	}
 	// The directory doubles by explicit allocation. Three descriptor slots
 	// per live record cover old and new storage during a growth operation.
+	if cap(o.data) > o.budget.limit {
+		return false
+	}
 	charge := cap(o.data) + len(o.data) + packetview.FragmentDirectoryEntryBytes + 3*int(unsafe.Sizeof(packetview.FragmentRecord{}))
 	o.budget.mu.Lock()
 	defer o.budget.mu.Unlock()

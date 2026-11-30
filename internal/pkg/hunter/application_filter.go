@@ -292,6 +292,8 @@ func filteringToGPUPatternType(pt filtering.PatternType) gpuaccel.PatternType {
 func (af *ApplicationFilter) SetSourceID(sourceID string) error {
 	af.admissionMu.Lock()
 	defer af.admissionMu.Unlock()
+	af.mu.Lock()
+	defer af.mu.Unlock()
 	if strings.TrimSpace(sourceID) == "" {
 		return errors.New("application filter source identity is required")
 	}
@@ -323,6 +325,14 @@ func (af *ApplicationFilter) UpdateFilters(filters []*management.Filter) {
 // matcher, proof lifetime or admission observer can see a candidate mutation.
 func (af *ApplicationFilter) UpdateFiltersChecked(filters []*management.Filter) error {
 	return af.UpdateFiltersStateChecked(filters, true)
+}
+
+// FragmentPolicyGeneration identifies the local matcher publication used to
+// fence physical records waiting for IP reassembly in a live tap.
+func (af *ApplicationFilter) FragmentPolicyGeneration() uint64 {
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	return af.policyGeneration
 }
 
 // IsPolicyInitialized reports whether an authoritative policy has been published.

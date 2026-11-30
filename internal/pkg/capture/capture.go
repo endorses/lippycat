@@ -792,10 +792,14 @@ type CaptureOptions struct {
 	// FilterInstaller opts into coordinated socket-filter preparation. Nil uses classic libpcap filtering.
 	FilterInstaller         FilterInstaller
 	domainState             *captureDomainState
-	RetainFragmentOriginals bool // Finite source-order capture for a local physical output owner.
-	ReassembleIPFragments   bool
-	IPv4Defrag              IPv4DefragConfig
-	IPv6Defrag              IPv6DefragConfig
+	RetainFragmentOriginals bool // Preserve admitted physical fragments for a local output owner.
+	// PhysicalPolicyGeneration identifies the current live source policy. It must
+	// be monotonic and nonblocking. Zero makes an original ineligible for grouping.
+	PhysicalPolicyGeneration func() uint64
+	fragmentOriginalBudget   *fragmentOriginalBudget
+	ReassembleIPFragments    bool
+	IPv4Defrag               IPv4DefragConfig
+	IPv6Defrag               IPv6DefragConfig
 	// ReassembleIPFragmentsWhen overrides the static option for interactive
 	// sessions. The callback must be safe for concurrent capture workers.
 	ReassembleIPFragmentsWhen func() bool
@@ -995,6 +999,18 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	if onActivation != nil && sourceNodeID == "" {
 		return reportReady(nil, errors.New("capture activation observer requires a source node identity"))
+	}
+	if len(options) > 0 && options[len(options)-1].retainsLiveFragmentOriginals() {
+		option := &options[len(options)-1]
+		for _, source := range ifaces {
+			if !offlineCaptureSource(source) {
+				if option.PhysicalPolicyGeneration == nil {
+					return reportReady(nil, errors.New("retained live fragments require a physical policy generation"))
+				}
+				option.fragmentOriginalBudget = &fragmentOriginalBudget{limit: maxFragmentOriginalBytes}
+				break
+			}
+		}
 	}
 	sourceScopes, err := prepareObservationSources(ifaces, sourceNodeID, rand.Reader)
 	if err != nil {
@@ -1575,6 +1591,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		sourceScope = options[len(options)-1].sourceScope
 		espConfig = options[len(options)-1].ESPConfig
 	}
+	ownedReader := reader == nil
 	if reader == nil {
 		var dataSource gopacket.PacketDataSource = handle
 		if len(options) != 0 && options[len(options)-1].filePredicate != nil {
@@ -1588,6 +1605,21 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 	offlineInput := false
 	if source, ok := iface.(interface{ IsOffline() bool }); ok {
 		offlineInput = source.IsOffline()
+	}
+	var physical *liveFragmentReader
+	if !offlineInput && len(options) > 0 && options[len(options)-1].retainsLiveFragmentOriginals() {
+		option := options[len(options)-1]
+		if option.PhysicalPolicyGeneration == nil {
+			return errors.New("retained live fragments require a physical policy generation")
+		}
+		budget := option.fragmentOriginalBudget
+		if budget == nil {
+			// Direct single-reader entry; the production generation provisions
+			// one shared budget before starting any worker.
+			budget = &fragmentOriginalBudget{limit: maxFragmentOriginalBytes}
+		}
+		physical = &liveFragmentReader{reader: reader, current: option.PhysicalPolicyGeneration, link: sourceLinkType, handleIndex: option.sourceIndex, budget: budget, detach: !ownedReader}
+		reader = physical
 	}
 	var scopeESP *ttlCache[espAssociationKey, layers.IPProtocol]
 	var scopeFragments *ttlCache[espFragmentKey, ipv6FragInfo]
@@ -1723,7 +1755,11 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		}
 	}()
 
+	var observation *fragmentObservation
+	defer func() { observation.releaseLiveGroup() }()
 	for {
+		observation.releaseLiveGroup()
+		observation = nil
 		packet, readErr := nextCapturePacket(ctx, reader, iface.Name(), offlineInput)
 		if readErr != nil {
 			if len(options) > 0 && options[len(options)-1].OnRuntimeError != nil {
@@ -1773,16 +1809,23 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 				reassemble = option.ReassembleIPFragmentsWhen()
 			}
 		}
+		physicalEligible := physical == nil || physical.generation != 0
 		if fragmented {
 			if packet.Layer(layers.LayerTypeIPv4) != nil {
-				telemetry.observeFragment(iface.Name(), true, reassemble)
+				telemetry.observeFragment(iface.Name(), true, reassemble && physicalEligible)
 			} else if frag, ok := packet.Layer(layers.LayerTypeIPv6Fragment).(*layers.IPv6Fragment); ok {
-				telemetry.observeFragment(iface.Name(), false, reassemble && (atomic || frag.NextHeader != layers.IPProtocolESP))
+				telemetry.observeFragment(iface.Name(), false, reassemble && physicalEligible && (atomic || frag.NextHeader != layers.IPProtocolESP))
 			}
 		}
 		fragmentAt := packet.Metadata().Timestamp
 		if fragmented && reassemble && !offlineInput {
 			fragmentAt = buffer.liveObservationTime()
+		}
+		if physical != nil && fragmented && reassemble && (atomicFragment == nil || atomic || atomicFragment.NextHeader != layers.IPProtocolESP) {
+			if !physicalEligible {
+				continue
+			}
+			observation = physical.observation(packet)
 		}
 		if fragmented && !reassemble {
 			// Preserve even noninitial fragments: their service ports are unknown.
@@ -1806,7 +1849,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 					if namespaceErr != nil {
 						return namespaceErr
 					}
-					reassembledIP, err = defragmenter.DefragIPv4ScopedWithTimestamp(ip4, fragmentAt, namespace)
+					reassembledIP, err = defragmenter.defragIPv4(ip4, fragmentAt, physical.namespace(namespace), observation)
 					if err != nil {
 						logger.Debug("IPv4 defragmentation error",
 							"error", err,
@@ -1828,7 +1871,11 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 						"payload_len", len(reassembledIP.Payload))
 
 					// Rebuild packet from reassembled IP layer
-					packet = rebuildReassembledPacket(packet, reassembledIP, linkType)
+					rebuilt := rebuildReassembledPacket(packet, reassembledIP, linkType)
+					if observation != nil && (observation.group == nil || rebuilt == packet) {
+						continue
+					}
+					packet = rebuilt
 				}
 			}
 
@@ -1850,7 +1897,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 						if namespaceErr != nil {
 							return namespaceErr
 						}
-						reassembledIP6, err = v6defragmenter.DefragIPv6ScopedWithTimestamp(ip6, frag, fragmentAt, namespace)
+						reassembledIP6, err = v6defragmenter.defragIPv6(ip6, frag, fragmentAt, physical.namespace(namespace), observation)
 						if err != nil {
 							logger.Debug("IPv6 defragmentation error",
 								"error", err,
@@ -1871,7 +1918,11 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 							"dst", reassembledIP6.DstIP,
 							"payload_len", len(reassembledIP6.Payload))
 
-						packet = rebuildReassembledIPv6Packet(packet, reassembledIP6, linkType)
+						rebuilt := rebuildReassembledIPv6Packet(packet, reassembledIP6, linkType)
+						if observation != nil && (observation.group == nil || rebuilt == packet) {
+							continue
+						}
+						packet = rebuilt
 					}
 				}
 			}
@@ -1887,13 +1938,25 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 			packet, linkType, original = normalized, effectiveLink, record
 		}
 
+		var originals *packetview.FragmentOriginals
+		if observation != nil {
+			if observation.group == nil || physical.current() != observation.liveGeneration {
+				continue
+			}
+			originals = observation.group
+			stampFragmentOriginals(packet, originals)
+			if physical.parserGeneration != 0 {
+				StampCapturePolicy(packet, physical.parserGeneration)
+			}
+		}
 		stampLiveInterfaceIndex(packet, originalLiveIndex)
 		pktInfo := PacketInfo{
-			Original:         original,
-			ObservationScope: observationScope,
-			LinkType:         linkType,
-			Packet:           packet,
-			Interface:        filepath.Base(iface.Name()), // Use basename for display (removes path for PCAP files)
+			FragmentOriginals: originals,
+			Original:          original,
+			ObservationScope:  observationScope,
+			LinkType:          linkType,
+			Packet:            packet,
+			Interface:         filepath.Base(iface.Name()), // Use basename for display (removes path for PCAP files)
 		}
 		if offlineInput {
 			pktInfo.SourcePath = iface.Name()

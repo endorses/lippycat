@@ -1,0 +1,158 @@
+//go:build linux && (tap || all)
+
+package tap
+
+import (
+	"context"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
+	"github.com/stretchr/testify/require"
+	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+// Run with LIPPYCAT_TEST_KERNEL_VETH=1 and go test -exec 'unshare -n' in
+// a disposable privileged container. The managed store needs normal UID mappings.
+func TestTapVoIPLivePCAPWritesSelectedPhysicalFragments(t *testing.T) {
+	if os.Getenv("LIPPYCAT_TEST_KERNEL_VETH") != "1" {
+		t.Skip("requires opt-in isolated network namespace")
+	}
+	interfaces, err := net.Interfaces()
+	require.NoError(t, err)
+	for _, iface := range interfaces {
+		require.Contains(t, []string{"lo", "tunl0"}, iface.Name, "run in a fresh network namespace")
+		require.Zero(t, iface.Flags&net.FlagUp)
+	}
+	loopback, err := netlink.LinkByName("lo")
+	require.NoError(t, err)
+	require.NoError(t, netlink.LinkSetUp(loopback))
+	attrs := netlink.NewLinkAttrs()
+	attrs.Name = "lc-tap-frag"
+	rx := &netlink.Veth{LinkAttrs: attrs, PeerName: "lc-frag-send"}
+	require.NoError(t, netlink.LinkAdd(rx))
+	t.Cleanup(func() { require.NoError(t, netlink.LinkDel(rx)) })
+	receiver, err := netlink.LinkByName(attrs.Name)
+	require.NoError(t, err)
+	tx, err := netlink.LinkByName(rx.PeerName)
+	require.NoError(t, err)
+	require.NoError(t, netlink.LinkSetUp(receiver))
+	require.NoError(t, netlink.LinkSetUp(tx))
+
+	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, unix.Close(fd)) })
+	for name, ipv6 := range map[string]bool{"IPv4": false, "IPv6": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			out := filepath.Join(dir, "selected.pcap")
+			callDir := filepath.Join(dir, "calls")
+			stop := startTapVoIPLiveFragments(t, dir, attrs.Name, out, callDir)
+			accepted := sipFragmentFrames(t, ipv6, 42, "selected")
+			rejected := sipFragmentFrames(t, ipv6, 43, "excluded")
+			start := time.Now()
+			// Complete the rejected message before the selected one. The
+			// repeated tail appends no datagram content and needs no output.
+			for _, frame := range [][]byte{accepted[1], rejected[0], accepted[1], rejected[1], accepted[0]} {
+				copy(frame, receiver.Attrs().HardwareAddr)
+				copy(frame[6:], tx.Attrs().HardwareAddr)
+				require.NoError(t, unix.Sendto(fd, frame, 0, &unix.SockaddrLinklayer{Ifindex: tx.Attrs().Index}))
+			}
+			require.Eventually(t, func() bool {
+				stat, err := os.Stat(out)
+				return err == nil && stat.Size() >= int64(24+2*16+len(accepted[0])+len(accepted[1]))
+			}, 5*time.Second, 20*time.Millisecond, "tap did not write the selected fragments")
+			stop()
+
+			result, err := os.Open(out)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, result.Close()) }()
+			reader, err := pcapgo.NewReader(result)
+			require.NoError(t, err)
+			require.Equal(t, layers.LinkTypeEthernet, reader.LinkType())
+			var expected []fragmentCaptureRecord
+			for _, want := range [][]byte{accepted[1], accepted[0]} {
+				frame, info, err := reader.ReadPacketData()
+				require.NoError(t, err)
+				require.Equal(t, want, frame)
+				require.Equal(t, len(want), info.CaptureLength)
+				require.Equal(t, len(want), info.Length)
+				require.False(t, info.Timestamp.Before(start.Truncate(time.Microsecond)))
+				require.False(t, info.Timestamp.After(time.Now()))
+				expected = append(expected, fragmentCaptureRecord{frame: want, info: info})
+			}
+			require.False(t, expected[1].info.Timestamp.Before(expected[0].info.Timestamp))
+			_, _, err = reader.ReadPacketData()
+			require.ErrorIs(t, err, io.EOF)
+			checkTapFragmentPCAP(t, tapFragmentPCAPIn(t, callDir), expected)
+		})
+	}
+}
+
+func startTapVoIPLiveFragments(t *testing.T, dir, device, out, callDir string) func() {
+	t.Helper()
+	path := filepath.Join(dir, "filters", "managed.yaml")
+	store := filtering.NewYAMLPersistence()
+	require.NoError(t, store.Save(path, map[string]*management.Filter{
+		"selected": {Id: "selected", Type: management.FilterType_FILTER_SIP_USER, Enabled: true, Pattern: "selected", Revision: 1},
+	}))
+	require.NoError(t, store.Close())
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	address := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", tapVoIPReplayChild,
+		"voip", "--interface="+device, "--filter=ip or ip6", "--write-file="+out, "--per-call-pcap-dir="+callDir,
+		"--filter-file="+path, "--no-filter-policy=deny", "--listen="+address, "--insecure")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=false")
+	logPath := filepath.Join(dir, "tap.log")
+	log, err := os.Create(logPath)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, log.Close())
+		if t.Failed() {
+			contents, err := os.ReadFile(logPath)
+			require.NoError(t, err)
+			t.Logf("tap output:\n%s", contents)
+		}
+	})
+	cmd.Stdout, cmd.Stderr = log, log
+	require.NoError(t, cmd.Start())
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			signalErr := cmd.Process.Signal(syscall.SIGTERM)
+			waitErr := cmd.Wait()
+			require.NoError(t, signalErr)
+			require.NoError(t, waitErr)
+		}
+	}
+	t.Cleanup(stop)
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	client := management.NewManagementServiceClient(conn)
+	require.Eventually(t, func() bool {
+		query, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		status, err := client.GetHunterStatus(query, &management.StatusRequest{})
+		return err == nil && len(status.GetHunters()) == 1 && status.GetHunters()[0].GetStatus() == management.HunterStatus_STATUS_HEALTHY
+	}, 8*time.Second, 20*time.Millisecond, "live tap did not start")
+	return stop
+}

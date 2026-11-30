@@ -248,6 +248,7 @@ func credibleSIPMethod(method []byte) bool {
 // It implements the PacketSource interface for standalone capture mode.
 type LocalSource struct {
 	retainFragmentOriginals atomic.Bool
+	fragmentPolicy          fragmentPolicy
 
 	holdingRegistry *packetqueuetelemetry.HoldingRegistry
 	stagingHolding  *packetqueuetelemetry.HoldingToken
@@ -577,6 +578,11 @@ func (s *LocalSource) SetApplicationFilter(filter ApplicationFilter) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.appFilter = filter
+	if s.started {
+		if err := s.bindLiveFragmentPolicyLocked(); err != nil {
+			s.reportCaptureFault(err)
+		}
+	}
 }
 
 // SetSelectionPolicy sets the topology's call-selection inheritance policy.
@@ -967,20 +973,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, predica
 		devices = s.config.CaptureInterfaces()
 	}
 
-	// This callback must not enter source lifecycle locks: capture can report
-	// while startup/replacement is holding them and waiting for this owner.
-	reportFault := func(err error) {
-		if err == nil {
-			return
-		}
-		select {
-		case s.captureError <- err:
-		default:
-		}
-		if s.cancel != nil {
-			s.cancel()
-		}
-	}
+	retainFragments := s.retainFragmentOriginals.Load() && s.config.ProtocolMode == "voip"
 	started := false
 	var fragments *sourceFragmentOwner
 	var liveEpoch string
@@ -988,7 +981,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, predica
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, epoch: liveEpoch, compiler: compiler, err: err}
-	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault, OnOriginalRecord: s.stats.AddCaptured,
+	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, RetainFragmentOriginals: retainFragments, PhysicalPolicyGeneration: s.fragmentPolicy.current, OnRuntimeError: s.reportCaptureFault, OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureCompilerReady: func(lease *capture.CaptureCompilerLease) error {
 			compiler = lease
 			return nil
@@ -1004,7 +997,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, predica
 		return
 	} // Startup owner receives the checked, redacted cause.
 	if err != nil {
-		reportFault(err)
+		s.reportCaptureFault(err)
 		return
 	}
 	if ctx.Err() != nil {
@@ -1024,7 +1017,21 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, predica
 		// until the caller stops the source.
 		return
 	}
-	reportFault(errors.New("local capture stopped unexpectedly"))
+	s.reportCaptureFault(errors.New("local capture stopped unexpectedly"))
+}
+
+// Can be called while a source lifecycle operation is waiting for its reader.
+func (s *LocalSource) reportCaptureFault(err error) {
+	if err == nil {
+		return
+	}
+	select {
+	case s.captureError <- err:
+	default:
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
 }
 
 type captureStartResult struct {
@@ -1045,6 +1052,9 @@ func (s *LocalSource) startCaptureLocked(filter string, predicate *bpfutil.Predi
 		if err := s.retireLiveCaptureLocked(); err != nil {
 			return err
 		}
+	}
+	if err := s.bindLiveFragmentPolicyLocked(); err != nil {
+		return err
 	}
 	s.captureCtx, s.captureCancel = context.WithCancel(s.ctx)
 	s.captureDone = make(chan struct{})
@@ -1415,8 +1425,12 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 
 // processCapturedPacket owns one capture queue reference through synchronous processing.
 func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssembler TCPAssembler) {
+	if group := pktInfo.FragmentOriginals; group != nil && !s.IsFiniteReplay() && !s.fragmentPolicy.allows(group.PhysicalPolicyGeneration()) {
+		s.retireCaptureQueuePacket(pktInfo)
+		return
+	}
 	defer pktInfo.ReleaseForwardingPayload()
-	if len(s.config.OfflineFiles) > 0 {
+	if s.IsFiniteReplay() {
 		defer s.finitePayload.release()
 	}
 	if err := s.advanceSMSReplayObservation(pktInfo); err != nil {

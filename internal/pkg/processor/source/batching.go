@@ -67,6 +67,19 @@ func (s *LocalSource) appendEnvelopeWithPolicyCheck(envelope *pipeline.PacketEnv
 		}
 		return nil
 	}
+	if envelope.FragmentOriginals != nil && envelope.Source.Kind == pipeline.SourceLiveCapture {
+		original := check.evaluate
+		check.evaluate = func(packet *pipeline.PacketEnvelope) (bool, bool) {
+			if !s.fragmentPolicy.allows(packet.FragmentOriginals.PhysicalPolicyGeneration()) {
+				return false, false
+			}
+			if original == nil {
+				return true, false
+			}
+			allowed, refused := original(packet)
+			return allowed && s.fragmentPolicy.allows(packet.FragmentOriginals.PhysicalPolicyGeneration()), refused
+		}
+	}
 	err := envelope.ReserveForwardingPayload(s.forwardingPayloadPool)
 	if errors.Is(err, payloadbudget.ErrFull) && len(s.config.OfflineFiles) > 0 {
 		err = s.waitFiniteForwardingPayload(envelope)

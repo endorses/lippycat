@@ -334,6 +334,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 	// capture failures must fault the processor, not leave a serving empty node.
 	var localResult chan error
 	var localBatchesDone chan struct{}
+	var localProcessingErr error
 	if localSource, ok := p.packetSource.(*source.LocalSource); ok {
 		if err := p.waitSharedPolicy(p.ctx); err != nil {
 			return fmt.Errorf("wait for local capture policy: %w", err)
@@ -358,7 +359,7 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		go func() {
 			defer p.wg.Done()
 			defer close(localBatchesDone)
-			p.consumeLocalSourceBatches(localSource)
+			localProcessingErr = p.consumeLocalSourceBatches(localSource)
 		}()
 	}
 
@@ -383,13 +384,15 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		default:
 		}
 	}
-	return errors.Join(localErr, shutdownErr)
+	// Shutdown has joined the local source and its sole batch consumer.
+	return errors.Join(localErr, localProcessingErr, shutdownErr)
 }
 
 // consumeLocalSourceBatches hands the finite reader's final clock to analysis
 // only after its accepted processing prefix has drained. Live remote streams
 // sharing this runtime retain their independent lifecycle.
-func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
+func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) error {
+	var liveOutputErr error
 	receivedBoundary := false
 	for batch := range local.Batches() {
 		receivedAt := time.Now()
@@ -405,10 +408,23 @@ func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
 			receivedBoundary = true
 			continue
 		}
+		if !local.IsFiniteReplay() && hasFragmentOriginals(batch) {
+			// A live tap has no EOF pass marker to surface an acknowledged
+			// forensic write failure. Join the real cause through Start.
+			if err := p.processBatchChecked(batch); err != nil && liveOutputErr == nil {
+				if p.ctx == nil || p.ctx.Err() == nil || !errors.Is(err, p.ctx.Err()) {
+					liveOutputErr = fmt.Errorf("live tap fragment processing: %w", err)
+					if p.cancel != nil {
+						p.cancel()
+					}
+				}
+			}
+			continue
+		}
 		p.processBatch(batch)
 	}
 	if !local.IsFiniteReplay() || receivedBoundary {
-		return
+		return liveOutputErr
 	}
 	// RADIUS normalization is independent of optional event sinks. Final source
 	// progress is ordered after accepted normalization, including an excluded tail.
@@ -416,6 +432,7 @@ func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) {
 	if err := p.finishLocalReplayPass(context.Background(), local.SourceID(), at, known); err != nil {
 		logger.Error("Finalize local replay", "error", err)
 	}
+	return nil
 }
 
 // finishLocalReplayPass runs only at an ordered local control marker after

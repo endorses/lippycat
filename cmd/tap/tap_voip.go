@@ -568,6 +568,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	}
 
 	var remoteRules *tapMediaRules
+	var remoteResolver voip.RemoteMediaResolver
 	if policies.Media == voip.MediaProcessor {
 		ruleConfig := runtime.processor.MediaRuleConfiguration()
 		interfaceDomains, err = tapMediaDomains(ruleConfig, runtime.sourceConfig.Interfaces, interfaceDomains)
@@ -582,6 +583,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
+		remoteResolver = remoteRules
 		defer func() {
 			if err := remoteRules.Close(); err != nil {
 				logger.Error("Close tap media rules", "error", err)
@@ -591,7 +593,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if len(interfaceDomains) > 0 {
 		localSource.SetObservationDomains(interfaceDomains)
 	}
-	if err := localSource.SetCapturePolicies(policies, remoteRules); err != nil {
+	if err := localSource.SetCapturePolicies(policies, remoteResolver); err != nil {
 		return err
 	}
 	if err := configureTapLearnedRuntime(runtime.processor, localSource, remoteRules); err != nil {
@@ -624,7 +626,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	reassemblyShards := cmdutil.GetIntConfig("tap.voip.tcp_reassembly_shards", tcpReassemblyShards)
 	streamConfig.TCPDiagnostics = localSource.EnsureTCPDiagnostics()
 	runtime.capturePass = func(ctx context.Context) (tapCapturePass, error) {
-		return newTapVoIPCapturePass(ctx, localSource, voipProcConfig, streamConfig, reassemblyShards, admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{Policies: policies, Resolver: remoteRules, InterfaceDomains: interfaceDomains})
+		return newTapVoIPCapturePass(ctx, localSource, voipProcConfig, streamConfig, reassemblyShards, admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{Policies: policies, Resolver: remoteResolver, InterfaceDomains: interfaceDomains})
 	}
 
 	logger.Info("TCP SIP reassembly enabled for tap mode",

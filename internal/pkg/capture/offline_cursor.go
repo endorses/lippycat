@@ -35,12 +35,14 @@ type offlineESPContextBudgetKey struct{}
 // An indexed scan retains source locators. A finite source with physical output
 // retains immutable reader frames. Both follow the same fragment admission.
 type fragmentObservation struct {
-	record    offline.FragmentContributor
-	completed []offline.FragmentContributor
-	budget    *fragmentOriginalBudget
-	charge    int
-	data      []byte
-	group     *packetview.FragmentOriginals
+	record         offline.FragmentContributor
+	completed      []offline.FragmentContributor
+	budget         *fragmentOriginalBudget
+	charge         int
+	data           []byte
+	group          *packetview.FragmentOriginals
+	liveGeneration uint64
+	liveHeld       int
 }
 
 func (o *fragmentObservation) admit(records *[]offline.FragmentContributor, originals *pendingFragmentOriginals, fragments int, complete bool) error {
@@ -52,11 +54,17 @@ func (o *fragmentObservation) admit(records *[]offline.FragmentContributor, orig
 			if len(originals.records) != fragments {
 				return errors.New("incomplete physical fragment record group")
 			}
-			group, err := packetview.NewFragmentOriginals(originals.records)
-			if err != nil {
-				return err
+			var err error
+			if o.liveGeneration != 0 {
+				o.group, err = packetview.NewLiveFragmentOriginals(originals.records, o.liveGeneration)
+				if err == nil {
+					o.liveHeld = len(o.group.Data())
+					originals.charge -= o.liveHeld
+				}
+			} else {
+				o.group, err = packetview.NewFragmentOriginals(originals.records)
 			}
-			o.group = group
+			return err
 		}
 		return nil
 	}

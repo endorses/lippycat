@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
-	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
@@ -24,10 +23,7 @@ func hunterTLSProtocolPassFactory(config tlscapture.PacketProcessorConfig) hunte
 	config.Ports = slices.Clone(config.Ports)
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
 		pass := config
-		pass.ObservationClock = observationclock.NewLive(nil)
-		if h.IsOfflineCapture() {
-			pass.ObservationClock = observationclock.NewReplay()
-		}
+		pass.ObservationClock = h.CaptureProtocolClock()
 		processor, err := tlscapture.NewPacketProcessor(ctx, h, pass)
 		if err != nil {
 			return hunter.CaptureProtocolPass{}, err
@@ -39,10 +35,7 @@ func hunterTLSProtocolPassFactory(config tlscapture.PacketProcessorConfig) hunte
 func hunterDNSProtocolPassFactory(config dnscapture.PacketProcessorConfig) hunter.CaptureProtocolPassFactory {
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
 		pass := config
-		pass.ObservationClock = observationclock.NewLive(nil)
-		if h.IsOfflineCapture() {
-			pass.ObservationClock = observationclock.NewReplay()
-		}
+		pass.ObservationClock = h.CaptureProtocolClock()
 		processor, err := dnscapture.NewPacketProcessor(ctx, h, pass)
 		if err != nil {
 			return hunter.CaptureProtocolPass{}, err
@@ -55,6 +48,9 @@ func hunterEmailProtocolPassFactory(config hunterEmailConfig) hunter.CaptureProt
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
 		content := email.NewContentFilter(config.Content)
 		smtp := email.SMTPStreamFactoryConfig{MaxGoroutines: 1000, CleanupInterval: 30 * time.Second, ServerPorts: config.Ports, CaptureBody: config.CaptureBody, MaxBodySize: config.MaxBodySize}
+		if clock := h.CaptureProtocolClock(); clock != nil && !clock.Replay() {
+			smtp.LiveObservationNow = clock.Now
+		}
 		constructor := email.NewEmailPacketProcessorChecked
 		if config.Protocol == "pop3" {
 			constructor = email.NewPOP3PacketProcessorChecked
@@ -78,7 +74,7 @@ func hunterEmailProtocolPassFactory(config hunterEmailConfig) hunter.CaptureProt
 
 func hunterVoIPProtocolPassFactory(config hunter.Config, stream voip.Config, policies voip.CapturePolicies) hunter.CaptureProtocolPassFactory {
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
-		// Clocks and native correlation belong to this pass. The configured retention
+		// Native correlation belongs to this pass. The configured retention
 		// owner, authorization resolver and admission session remain run-owned.
 		pass := stream
 		if collector := h.GetStatsCollector(); collector != nil {
@@ -87,10 +83,7 @@ func hunterVoIPProtocolPassFactory(config hunter.Config, stream voip.Config, pol
 			// Literal test owners lack a run collector; retain local diagnostics only.
 			pass.TCPDiagnostics = tcpsipcount.New()
 		}
-		pass.ObservationClock = observationclock.NewLive(nil)
-		if h.IsOfflineCapture() {
-			pass.ObservationClock = observationclock.NewReplay()
-		}
+		pass.ObservationClock = h.CaptureProtocolClock()
 		if config.MediaAdmission != nil {
 			return newScopedVoIPProtocolPass(ctx, h, config.MediaAdmission.Config, config.Interfaces, pass, config.MediaAdmission, policies)
 		}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket"
@@ -55,6 +56,45 @@ func httpReplayAt(info capture.PacketInfo, physical, effective time.Time) captur
 	info.ObservationTime, info.ObservationTimeKnown = effective, true
 	return info
 }
+
+func TestHTTPHunterLiveSplitRequestExpiresAtObservedIdleDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		idle time.Duration
+		want bool
+	}{{"before", time.Minute - time.Nanosecond, true}, {"at deadline", time.Minute, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := time.Unix(1000, 0)
+			var elapsed atomic.Int64
+			clock := observationclock.NewLive(func() time.Time { return base.Add(time.Duration(elapsed.Load())) })
+			config := hunterHTTPTestConfig()
+			config.Reassembly.Clock = pipeline.WithObservationNow(config.Reassembly.Clock, clock.Now)
+			config.Reassembly.IdleTimeout = time.Minute
+			filter := NewContentFilter(ContentFilterConfig{HostPatterns: []string{"allowed.test"}})
+			provider := newHunterHTTPTestProvider()
+			processor := hunterHTTPTestProcessor(t, provider, filter, config)
+			prefix := "GET / HTTP/1.1\r\nHost: allowed."
+			first := hunterHTTPTestPacket(t, false, 100, true, prefix)
+			first.Packet.Metadata().Timestamp = base.Add(24 * time.Hour)
+			processor.ProcessPacket(first)
+			require.Positive(t, processor.GetBufferStats().RetainedPackets)
+
+			elapsed.Store(int64(tc.idle))
+			last := hunterHTTPTestPacket(t, false, uint32(101+len(prefix)), false, "test\r\n\r\n")
+			last.Packet.Metadata().Timestamp = base.Add(-time.Hour)
+			processor.ProcessPacket(last)
+			processor.FinishCapture()
+			if tc.want {
+				require.Equal(t, [][]byte{first.Packet.Data(), last.Packet.Data()}, provider.wire())
+			} else {
+				require.Empty(t, provider.wire())
+				require.Positive(t, processor.GetBufferStats().DroppedPackets)
+			}
+			require.Zero(t, processor.GetBufferStats().RetainedPackets)
+		})
+	}
+}
+
 func TestHTTPHunterReplayUsesEffectiveClockAndPhysicalControlTime(t *testing.T) {
 	for _, at := range []time.Time{{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)} {
 		t.Run(at.String(), func(t *testing.T) {

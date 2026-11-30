@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
@@ -31,6 +32,15 @@ type CaptureProtocolPass struct {
 // Its context owns native lifetime; bounded setup may cancel it before publication,
 // but a successful rearm does not retain the setup operation deadline.
 type CaptureProtocolPassFactory func(context.Context, *Hunter) (CaptureProtocolPass, error)
+
+// CaptureProtocolClock supplies the live clock shared with capture and
+// detection, or an independent replay clock for a newly constructed pass.
+func (h *Hunter) CaptureProtocolClock() *observationclock.Clock {
+	if h.IsOfflineCapture() {
+		return observationclock.NewReplay()
+	}
+	return h.packetStartupClock
+}
 
 type captureProtocolPassState struct {
 	mu        sync.Mutex

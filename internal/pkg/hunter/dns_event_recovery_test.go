@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,4 +186,27 @@ waitBoundary:
 			require.Nil(t, event.GetDns(), "replacement runtime cannot complete old DNS prefix")
 		}
 	}
+}
+
+func TestHunterEventDNSIdleExpiryUsesLiveObservationClock(t *testing.T) {
+	var elapsed atomic.Int64
+	cfg := dnsEventHunterConfig()
+	cfg.DNSEvents.Ports = []uint16{53}
+	cfg.EventSpoolDir = t.TempDir()
+	cfg.EventDeliveryProfile = "memory_only"
+	cfg.LiveObservationNow = func() time.Time { return time.Unix(10000+elapsed.Load(), 0) }
+	h, err := New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	h.PrepareRunContext(t.Context())
+	require.NoError(t, h.initializeEventForwarding())
+	t.Cleanup(func() { closeDNSEventPipeline(t, h) })
+
+	packet := dnsLifetimePacket(t, "clock.test", time.Unix(100, 0))
+	require.NoError(t, h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: cfg.HunterID}, packet))
+	require.EqualValues(t, 1, h.eventRuntime.Stats().DNSQueries.Entries)
+	elapsed.Store(3600)
+	// The worker wakes on its ordinary ticker. Only the injected elapsed time
+	// has crossed the correlation lifetime; no second packet drives expiry.
+	require.Eventually(t, func() bool { return h.eventRuntime.Stats().DNSQueries.Entries == 0 }, 5*time.Second, 20*time.Millisecond)
 }

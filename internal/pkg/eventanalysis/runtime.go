@@ -108,6 +108,9 @@ type Config struct {
 	// deterministic offline replay, where packet timestamps and EOF exclusively
 	// drive the capture clock.
 	LiveExpiry bool
+	// LiveExpiryNow measures local elapsed time for live retention. When absent
+	// the runtime uses Now. Packet and event timestamps keep their own source.
+	LiveExpiryNow func() time.Time
 	// LosslessDelivery waits for bounded dispatcher and sink queue space. It is
 	// intended for deterministic offline analysis only; live callers should
 	// retain the default non-blocking, drop-on-pressure behavior.
@@ -336,6 +339,13 @@ func New(cfg Config) (*Runtime, error) {
 	return r, nil
 }
 
+func (r *Runtime) liveExpiryNow() time.Time {
+	if r.cfg.LiveExpiryNow != nil {
+		return r.cfg.LiveExpiryNow()
+	}
+	return r.cfg.Now()
+}
+
 func (r *Runtime) runLiveExpiry() {
 	defer close(r.expiryDone)
 	ticker := time.NewTicker(r.cfg.ExpiryInterval)
@@ -343,7 +353,7 @@ func (r *Runtime) runLiveExpiry() {
 	for {
 		select {
 		case <-ticker.C:
-			r.expireIdle(r.cfg.Now())
+			r.expireIdle(r.liveExpiryNow())
 		case <-r.expiryStop:
 			return
 		}
@@ -1249,7 +1259,7 @@ func (r *Runtime) advanceWatermark(at time.Time) {
 		r.watermark = at
 		r.watermarkKnown = true
 		if r.cfg.LiveExpiry && r.domain == clockdomain.Live {
-			r.captureReceived = r.cfg.Now()
+			r.captureReceived = r.liveExpiryNow()
 			r.captureReceivedKnown = true
 		}
 	}

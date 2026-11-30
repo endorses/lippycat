@@ -74,6 +74,7 @@ func newEmailPacketProcessor(parent context.Context, forwarder EmailPacketForwar
 	if clock == nil {
 		return nil, fmt.Errorf("email clock is required")
 	}
+	clock = pipeline.WithObservationNow(clock, config.LiveObservationNow)
 	ctx, cancel := context.WithCancel(parent)
 	if reporter, ok := forwarder.(EmailLossReporter); ok {
 		store.SetLossHandler(reporter.RecordEmailLoss)

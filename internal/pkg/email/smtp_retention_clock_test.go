@@ -276,3 +276,48 @@ func TestSMTPFailedGenerationPhysicalTimeKnownness(t *testing.T) {
 		})
 	}
 }
+
+func TestSMTPPeriodicWakeUsesLiveObservationTimeWithoutNewPackets(t *testing.T) {
+	scheduler := &smtpRetentionTestClock{tickers: make(chan chan time.Time, 2)}
+	live := &processorMailClock{now: time.Unix(100, 0)}
+	forwarder := &processorMailForwarder{results: make(chan processorMailResult, 32)}
+	p, err := newEmailPacketProcessor(t.Context(), forwarder, nil, SMTPStreamFactoryConfig{HunterBuffer: MailBufferConfig{IdleTimeout: time.Minute}, LiveObservationNow: live.Now}, scheduler)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	info := mailStorePacket("retained")
+	p.ProcessPacket(info)
+	// This pending store entry has no TCP worker that could also retire it.
+	session := p.store.Open(MailSessionKey{Scope: mailScope(t, "idle-live"), Flow: "flow"}, live.Now())
+	require.NotNil(t, session)
+	require.True(t, p.store.Buffer(session, info, live.Now()))
+	require.Equal(t, 1, p.GetBufferStats().ActiveBuffers)
+	var tickers []chan time.Time
+	for len(tickers) < 2 {
+		select {
+		case ticker := <-scheduler.tickers:
+			tickers = append(tickers, ticker)
+		case <-time.After(time.Second):
+			t.Fatal("mail wakeup workers did not start")
+		}
+	}
+	wake := func() {
+		for _, ticker := range tickers {
+			// The second unbuffered tick joins processing of the first.
+			for range 2 {
+				select {
+				case ticker <- time.Unix(9000000, 0):
+				case <-time.After(time.Second):
+					t.Fatal("mail wakeup worker stopped")
+				}
+			}
+		}
+	}
+	live.advance(time.Minute - time.Nanosecond)
+	wake()
+	require.Equal(t, 1, p.GetBufferStats().ActiveBuffers)
+	live.advance(time.Nanosecond)
+	wake()
+	require.Zero(t, p.GetBufferStats().ActiveBuffers)
+	require.EqualValues(t, 1, p.GetBufferStats().ExpiredSessions)
+	require.Zero(t, scheduler.calls.Load(), "scheduler provides wakeups only")
+}

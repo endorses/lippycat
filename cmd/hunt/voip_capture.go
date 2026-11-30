@@ -50,7 +50,12 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 		key, err := tcp.CallCorrelationKey(source)
 		return err == nil && tracker.IsCallActiveScoped(rawID, key)
 	})
-	assembler := pipeline.NewReassemblyEngine(factory, pipeline.DefaultReassemblyConfig())
+	clock := tracker.ObservationClock()
+	reassembly := pipeline.DefaultReassemblyConfig()
+	if !clock.Replay() {
+		reassembly.Clock = pipeline.WithObservationNow(reassembly.Clock, clock.Now)
+	}
+	assembler := pipeline.NewReassemblyEngine(factory, reassembly)
 	processor := voip.NewVoIPPacketProcessorWithContext(ctx, tracker, forwarder, buffer)
 	processor.SetTCPHandler(tcp)
 	if err := processor.SetSIPRetention(config.SIPRetention); err != nil {
@@ -60,7 +65,6 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 		panic(err)
 	}
 
-	clock := tracker.ObservationClock()
 	if err := processor.SetSMSObservationClock(clock); err != nil {
 		panic(err)
 	}

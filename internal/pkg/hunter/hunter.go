@@ -1417,6 +1417,9 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 		return nil, nil, nil, err
 	}
 	runtimeConfig := eventanalysis.Config{OnCountersSaturated: h.statsCollector.MarkCountersSaturated, OnRetentionCountersSaturated: h.statsCollector.MarkCountersSaturated, OnAssociationCountersSaturated: h.statsCollector.MarkCountersSaturated, Policy: h.config.EventAnalysis, DetectorNodeID: h.config.HunterID, AnalysisEpoch: producer.SessionID(), Dispatcher: dispatcher, LiveExpiry: !h.IsOfflineCapture(), IncludeHTTPHeaders: h.config.IncludeHTTPHeaders}
+	if runtimeConfig.LiveExpiry && h.packetStartupClock != nil {
+		runtimeConfig.LiveExpiryNow = h.packetStartupClock.Now
+	}
 	if h.config.HTTPEvents != nil {
 		runtimeConfig.HTTP = h.config.HTTPEvents.parserConfig(h.httpEventSelector)
 		runtimeConfig.MaxReassemblyStreams = h.config.HTTPEvents.MaxSessions

@@ -293,7 +293,11 @@ func (c hunterHTTPConfig) applyForwardingConfig(config *hunter.Config) error {
 	}
 	config.HTTPEvents = nil
 	config.HTTPPacketProcessorFactory = func(ctx context.Context, h *hunter.Hunter) (*http.HTTPPacketProcessor, error) {
-		return http.NewHTTPPacketProcessor(ctx, h, http.NewContentFilter(c.Content), processor)
+		pass := processor
+		if clock := h.CaptureProtocolClock(); clock != nil && !clock.Replay() {
+			pass.Reassembly.Clock = pipeline.WithObservationNow(pass.Reassembly.Clock, clock.Now)
+		}
+		return http.NewHTTPPacketProcessor(ctx, h, http.NewContentFilter(c.Content), pass)
 	}
 	return nil
 }

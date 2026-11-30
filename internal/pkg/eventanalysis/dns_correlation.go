@@ -49,7 +49,7 @@ func (r *Runtime) advanceDNSCaptureClock(at time.Time) {
 		r.dnsCaptureWatermark = at
 		r.dnsCaptureKnown = true
 		if r.cfg.LiveExpiry && r.domain == clockdomain.Live {
-			r.dnsCaptureReceived = r.cfg.Now()
+			r.dnsCaptureReceived = r.liveExpiryNow()
 			r.dnsCaptureReceivedKnown = true
 		}
 	}

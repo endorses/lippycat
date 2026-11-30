@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
@@ -303,6 +305,28 @@ func TestHTTPHunterFramingBudgetRejectedDuringEarlyModeValidation(t *testing.T) 
 	v, command := hunterHTTPModeFixture(t)
 	require.NoError(t, command.Flags().Set(hunterHTTPBufferBytesSetting.Flag, "8"))
 	require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), "buffer_bytes")
+}
+
+func TestHTTPHunterPacketFactorySharesLiveIngressClock(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	config, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	packets := hunter.Config{ForwardMode: "packets", BufferSize: 16}
+	require.NoError(t, config.applyForwardingConfig(&packets))
+	base := time.Unix(1000, 0)
+	var elapsed atomic.Int64
+	h := liveProtocolPassHunter(t, func() time.Time { return base.Add(time.Duration(elapsed.Load())) })
+	processor, err := packets.HTTPPacketProcessorFactory(t.Context(), h)
+	require.NoError(t, err)
+	t.Cleanup(processor.Close)
+	info := retirementTCPPacket(t, 1, []byte("GET / HTTP/1.1\r\nHo"))
+	info.Packet.Metadata().Timestamp = base.Add(24 * time.Hour)
+	info.Packet.Metadata().Length = len(info.Packet.Data())
+	info.Packet.Metadata().CaptureLength = len(info.Packet.Data())
+	elapsed.Store(int64(time.Minute))
+	processor.ProcessPacket(info)
+	elapsed.Store(0)
+	require.Equal(t, base.Add(time.Minute), h.CaptureProtocolClock().Now())
 }
 
 func TestHTTPHunterMapsConfiguredEventRetentionAndRawProcessor(t *testing.T) {

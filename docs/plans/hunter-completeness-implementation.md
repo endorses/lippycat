@@ -16332,3 +16332,7 @@ Hunter startup now carries the selected kernel buffer size to every live handle.
 ### Verify VoIP ambiguity at the processor
 
 A finite hunter-to-processor capture now verifies that two dialogs claiming the same media endpoint preserve an independent IP match without assigning an arbitrary Call-ID. Both the processor subscription and the output PCAP are checked. Fork and endpoint-reuse qualification remain open. [Ambiguous RTP coverage](../research/hunter-completeness-coverage.md#ambiguous-rtp-with-an-independent-ip-match).
+
+### Share elapsed time across native hunter protocol passes
+
+Native DNS, TLS, HTTP, mail and VoIP processing now share the hunter’s live observation clock. Idle event expiry uses that clock as well. File replay still advances on input timestamps. Event retention on packet arrival requires separate verification across the stateful trackers. [Native protocol and event expiry checks](../research/hunter-completeness-coverage.md#live-hunter-clocks-at-native-protocol-boundaries).

@@ -38,6 +38,9 @@ type smtpStreamFactory struct {
 
 // SMTPStreamFactoryConfig holds configuration for the factory.
 type SMTPStreamFactoryConfig struct {
+	// LiveObservationNow supplies native hunter retention time. File passes use recorded progress.
+	LiveObservationNow func() time.Time
+
 	ReaderResources ReaderResourceConfig
 	HunterBuffer    MailBufferConfig // Hunter-owned raw session retention; unused by standalone readers.
 	MaxGoroutines   int

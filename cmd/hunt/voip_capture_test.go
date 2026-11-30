@@ -3,9 +3,11 @@
 package hunt
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -64,6 +67,46 @@ func testCaptureOwner(t *testing.T, parent context.Context, forwarder voip.Packe
 }
 func captureOwnerMessage(id string) []byte {
 	return []byte(fmt.Sprintf("INVITE sip:b@example.test SIP/2.0\r\nFrom: <sip:a@example.test>;tag=a\r\nTo: <sip:b@example.test>\r\nCall-ID: %s\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n", id))
+}
+
+func TestHunterVoIPLiveTCPExpiresSplitInviteOnRunClock(t *testing.T) {
+	idle := pipeline.DefaultReassemblyConfig().IdleTimeout
+	for _, tc := range []struct {
+		name string
+		idle time.Duration
+		want []string
+	}{{"before", idle - time.Nanosecond, []string{"split-invite"}}, {"at deadline", idle, nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := time.Unix(1000, 0)
+			var elapsed atomic.Int64
+			h := liveProtocolPassHunter(t, func() time.Time { return base.Add(time.Duration(elapsed.Load())) })
+			cfg := voip.WithSIPRetention(*voip.DefaultConfig())
+			cfg.ObservationClock = h.CaptureProtocolClock()
+			tracker := voip.NewCallTrackerWithConfig(&cfg)
+			t.Cleanup(tracker.Shutdown)
+			buffer := voip.NewBufferManagerWithObservationClock(time.Minute, 20, cfg.ObservationClock)
+			t.Cleanup(buffer.Close)
+			forwarder := &captureFinishForwarder{}
+			owner := newHunterVoIPCaptureOwner(t.Context(), tracker, forwarder, buffer, cfg)
+			t.Cleanup(func() { require.NoError(t, owner.Close()) })
+			owner.SetApplicationFilter(&admissionMatch{selected: true})
+			owner.start()
+			message := captureOwnerMessage("split-invite")
+			// Neither side contains a Call-ID header on its own.
+			split := bytes.Index(message, []byte("Call-ID:")) + len("Call-")
+			prefix, suffix := message[:split], message[split:]
+			first := retirementTCPPacket(t, 100, prefix)
+			first.Packet.Metadata().Timestamp = base.Add(24 * time.Hour)
+			owner.ProcessPacket(first)
+			elapsed.Store(int64(tc.idle))
+			second := retirementTCPPacket(t, 100+uint32(len(prefix)), suffix)
+			second.Packet.Metadata().Timestamp = base.Add(-time.Hour)
+			owner.ProcessPacket(second)
+			require.NoError(t, owner.FinishCapture(t.Context()))
+			ids, _ := forwarder.snapshot()
+			require.Equal(t, tc.want, ids)
+		})
+	}
 }
 
 func TestHunterVoIPCaptureFinishDrainsNativeAndSinksBeforeSeal(t *testing.T) {

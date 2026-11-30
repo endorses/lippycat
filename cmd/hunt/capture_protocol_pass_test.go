@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,84 @@ func protocolPassHunter(t *testing.T) *hunter.Hunter {
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	return h
 }
+
+func liveProtocolPassHunter(t *testing.T, now func() time.Time) *hunter.Hunter {
+	t.Helper()
+	h, err := hunter.New(hunter.Config{
+		HunterID: "live-protocol", ProcessorAddr: "processor:55555", Interfaces: []string{"eth0"},
+		ForwardMode: "events", EventDeliveryProfile: "memory_only", LiveObservationNow: now,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	return h
+}
+
+func TestLiveDNSAndTLSProtocolPassUseRunClockForIngressAndMaintenance(t *testing.T) {
+	dns := hunterDNSConfig{Ports: []uint16{53}, BufferBytes: 64 << 20, MaxSessions: 3}
+	tls := hunterTLSConfig{Ports: []int{443}}
+	for name, factory := range map[string]hunter.CaptureProtocolPassFactory{
+		"dns": hunterDNSProtocolPassFactory(dns.packetProcessorConfig()),
+		"tls": hunterTLSProtocolPassFactory(tls.packetProcessorConfig(64 << 20)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := time.Unix(1000, 0)
+			var elapsed atomic.Int64
+			h := liveProtocolPassHunter(t, func() time.Time { return base.Add(time.Duration(elapsed.Load())) })
+			pass, err := factory(t.Context(), h)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pass.Close()) })
+
+			// Only ingress sees this elapsed time before the injected source rewinds.
+			// The run's high-water therefore identifies the clock the pass actually used.
+			info := retirementTCPPacket(t, 1, nil)
+			info.Packet.Metadata().Timestamp = base.Add(24 * time.Hour)
+			elapsed.Store(int64(time.Minute))
+			pass.Processor.ProcessPacket(info)
+			elapsed.Store(0)
+			require.Equal(t, base.Add(time.Minute), h.CaptureProtocolClock().Now())
+
+			elapsed.Store(int64(2 * time.Minute))
+			require.NoError(t, pass.Processor.(interface{ AdvanceObservation() error }).AdvanceObservation())
+			elapsed.Store(0)
+			require.Equal(t, base.Add(2*time.Minute), h.CaptureProtocolClock().Now())
+		})
+	}
+}
+
+func TestLiveVoIPProtocolPassExpiresCallOnRunClock(t *testing.T) {
+	for _, name := range []string{"single", "scoped"} {
+		t.Run(name, func(t *testing.T) {
+			base := time.Unix(1000, 0)
+			var elapsed atomic.Int64
+			h := liveProtocolPassHunter(t, func() time.Time { return base.Add(time.Duration(elapsed.Load())) })
+			config := hunter.Config{Interfaces: []string{"eth0"}}
+			if name == "scoped" {
+				config.VoIPInterfaceDomains = map[string]mediaadmission.DomainID{"eth0": 1}
+			}
+			stream := voip.WithSIPRetention(*voip.DefaultConfig())
+			stream.CallExpirationTime = time.Hour
+			pass, err := hunterVoIPProtocolPassFactory(config, stream, voip.CapturePolicies{})(t.Context(), h)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pass.Close()) })
+			var owner *hunterVoIPCaptureOwner
+			if router, ok := pass.Processor.(*admissionHunterRouter); ok {
+				owner = router.domains[1].owner
+			} else {
+				owner = pass.Processor.(*hunterVoIPCaptureOwner)
+			}
+			require.Same(t, h.CaptureProtocolClock(), owner.observationClock)
+			physical := base.Add(24 * time.Hour)
+			call := owner.tracker.GetOrCreateCallAt("live-call", layers.LinkTypeEthernet, physical)
+			require.NotNil(t, call)
+			require.Equal(t, physical, call.Created)
+			elapsed.Store(int64(stream.CallExpirationTime - time.Nanosecond))
+			require.True(t, owner.tracker.IsCallActive("live-call"))
+			elapsed.Store(int64(stream.CallExpirationTime))
+			require.False(t, owner.tracker.IsCallActive("live-call"))
+		})
+	}
+}
+
 func TestVoIPProtocolPassFactoryRebuildsFinishedClockTrackerAndNativeWorkers(t *testing.T) {
 	for _, scoped := range []bool{false, true} {
 		name := "single"

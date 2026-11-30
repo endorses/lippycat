@@ -607,7 +607,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 	if err != nil {
 		return err
 	}
-	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || ready.Control.OfflineProvenanceVersion != 0 || ready.Control.FragmentOriginalsVersion != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
+	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || ready.Control.OfflineProvenanceVersion != 0 || ready.Control.FragmentOriginalsVersion != 0 || ready.Control.FragmentViewRecipeVersion != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
 		return status.Error(codes.FailedPrecondition, "invalid upstream reliable readiness")
 	}
 	if err := packetreceipt.ValidateSessionRetirementSelection(message.SessionRetirementVersion, ready.SessionRetirementVersion); err != nil {
@@ -725,7 +725,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 		if err != nil {
 			return err
 		}
-		if receipt == nil || len(receipt.ProtoReflect().GetUnknown()) != 0 || receipt.ProtocolVersion != packetreceipt.ProtocolVersion || len(receipt.LearnedEvidenceVersions) != 0 || receipt.RawLinkTypeBits != 0 || receipt.PacketViewProfile != 0 || receipt.OfflineProvenanceVersion != 0 || receipt.SessionRetirementVersion != 0 || receipt.Control != nil && (len(receipt.Control.ProtoReflect().GetUnknown()) != 0 || len(receipt.Control.LearnedEvidenceVersions) != 0 || receipt.Control.RawLinkTypeBits != 0 || receipt.Control.PacketViewProfile != 0 || receipt.Control.OfflineProvenanceVersion != 0 || receipt.Control.FragmentOriginalsVersion != 0) {
+		if receipt == nil || len(receipt.ProtoReflect().GetUnknown()) != 0 || receipt.ProtocolVersion != packetreceipt.ProtocolVersion || len(receipt.LearnedEvidenceVersions) != 0 || receipt.RawLinkTypeBits != 0 || receipt.PacketViewProfile != 0 || receipt.OfflineProvenanceVersion != 0 || receipt.SessionRetirementVersion != 0 || receipt.Control != nil && (len(receipt.Control.ProtoReflect().GetUnknown()) != 0 || len(receipt.Control.LearnedEvidenceVersions) != 0 || receipt.Control.RawLinkTypeBits != 0 || receipt.Control.PacketViewProfile != 0 || receipt.Control.OfflineProvenanceVersion != 0 || receipt.Control.FragmentOriginalsVersion != 0 || receipt.Control.FragmentViewRecipeVersion != 0) {
 			return status.Error(codes.FailedPrecondition, "upstream packet view negotiation changed after readiness")
 		}
 		if r := receipt.Receipt; r != nil {

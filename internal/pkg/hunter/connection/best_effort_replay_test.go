@@ -242,19 +242,28 @@ func bestEffortReplayTestPacket(t *testing.T) (*data.CapturedPacket, time.Time) 
 
 func TestFragmentReplayRequiresExactRegistrationAndEveryReadiness(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		opted    bool
-		selected uint32
-		ok       bool
-	}{{"unrequested", false, 1, false}, {"legacy", true, 0, false}, {"future", true, 2, false}, {"accepted", true, 1, true}} {
+		name             string
+		opted            bool
+		selected, recipe uint32
+		ok               bool
+	}{
+		{"unrequested groups", false, 1, 0, false},
+		{"unrequested recipe", false, 0, 1, false},
+		{"legacy", true, 0, 0, false},
+		{"future groups", true, 2, 0, false},
+		{"future recipe", true, 1, 2, false},
+		{"base peer", true, 1, 0, true},
+		{"recipe peer", true, 1, 1, true},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			m, client := newLegacyProcessorManager("packets", false)
 			m.config.VoIPMode = true
 			m.config.PreserveFragmentOriginals = test.opted
 			m.config.BestEffortReplayIdentity = func() (packetwire.BestEffortReplayIdentity, error) { return packetwire.BestEffortReplayIdentity{}, nil }
-			client.response = &management.RegistrationResponse{Accepted: true, AssignedId: m.config.HunterID, PacketViewProfile: 1, OfflineProvenanceVersion: 1, FragmentOriginalsVersion: test.selected, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
+			client.response = &management.RegistrationResponse{Accepted: true, AssignedId: m.config.HunterID, PacketViewProfile: 1, OfflineProvenanceVersion: 1, FragmentOriginalsVersion: test.selected, FragmentViewRecipeVersion: test.recipe, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
 			err := m.register()
 			require.Equal(t, test.opted, client.request.GetFragmentOriginalsVersion() == packetwire.FragmentOriginalsVersion)
+			require.Equal(t, test.opted, client.request.GetFragmentViewRecipeVersion() == packetwire.FragmentViewRecipeVersion)
 			if test.ok {
 				require.NoError(t, err)
 			} else {
@@ -266,8 +275,10 @@ func TestFragmentReplayRequiresExactRegistrationAndEveryReadiness(t *testing.T) 
 			m.config.PreserveFragmentOriginals = test.opted
 			if test.opted {
 				m.registration.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+				m.registration.FragmentViewRecipeVersion = min(test.recipe, packetwire.FragmentViewRecipeVersion)
 			}
 			sink.control.FragmentOriginalsVersion = test.selected
+			sink.control.FragmentViewRecipeVersion = test.recipe
 			err = m.startStreaming()
 			if !test.ok {
 				require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
@@ -278,20 +289,51 @@ func TestFragmentReplayRequiresExactRegistrationAndEveryReadiness(t *testing.T) 
 			require.NoError(t, err)
 			ready := m.stream.(*bestEffortReplayStream)
 			require.Equal(t, packetwire.FragmentOriginalsVersion, ready.FragmentOriginalsVersion())
-			sink.control = &data.StreamControl{FragmentOriginalsVersion: 1}
-			_, err = ready.Recv()
-			require.Error(t, err)
+			require.Equal(t, test.recipe, ready.FragmentViewRecipeVersion())
+			for _, late := range []*data.StreamControl{{FragmentOriginalsVersion: 1}, {FragmentViewRecipeVersion: 1}} {
+				sink.control = late
+				_, err = ready.Recv()
+				require.Error(t, err)
+			}
 			m.cancelPacketPass(m.packetPassSnapshot())
-			sink.control = &data.StreamControl{RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1}
+			// A replacement must echo the same registration regardless of whether
+			// it attempts to remove the selected recipe or add an unselected one.
+			sink.control = &data.StreamControl{RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1, FragmentOriginalsVersion: 1, FragmentViewRecipeVersion: 1 - test.recipe}
 			next, err := m.installPacketPass(t.Context(), false)
-			require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+			require.ErrorIs(t, err, packetwire.ErrFragmentViewRecipeUnsupported)
 			require.Nil(t, next)
-			require.Len(t, sink.sent, 2)
 			for _, probe := range sink.sent {
 				require.Empty(t, probe.Packets)
 			}
+			require.Len(t, sink.sent, 2)
+			sink.control = &data.StreamControl{RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1}
+			next, err = m.installPacketPass(t.Context(), false)
+			require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+			require.Nil(t, next)
+			require.Len(t, sink.sent, 3)
 		})
 	}
+}
+
+func TestLiveStreamRejectsUnsolicitedFragmentRecipe(t *testing.T) {
+	m, client := newLegacyProcessorManager("packets", false)
+	client.response = &management.RegistrationResponse{
+		Accepted: true, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
+		FragmentViewRecipeVersion: packetwire.FragmentViewRecipeVersion,
+	}
+	require.ErrorIs(t, m.register(), packetwire.ErrFragmentViewRecipeUnsupported)
+	require.Zero(t, client.request.GetFragmentViewRecipeVersion())
+	require.Nil(t, m.registration)
+
+	m, sink, _ := bestEffortReplayManager(t)
+	m.config.BestEffortReplayIdentity = nil
+	m.registration.OfflineProvenanceVersion = 0
+	sink.control.OfflineProvenanceVersion = 0
+	sink.control.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
+	require.ErrorIs(t, m.startStreaming(), packetwire.ErrFragmentViewRecipeUnsupported)
+	require.Nil(t, m.firstControl)
+	require.Len(t, sink.sent, 1)
+	require.Empty(t, sink.sent[0].Packets)
 }
 
 func TestFragmentReplaySizeIncludesPassIdentityBeforeSend(t *testing.T) {

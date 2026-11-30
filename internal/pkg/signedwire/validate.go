@@ -377,6 +377,12 @@ func collectionLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescr
 		if f.Name() == "records" {
 			return constants.MaxIPFragmentRecords
 		}
+	case "lippycat.data.PacketViewRecipe":
+		// Only reassembled-group recipes enter this protected subtree.
+		// The independent single-record codec supports deeper recipes.
+		if f.Name() == "steps" {
+			return 1
+		}
 	case "lippycat.data.RawPacketReceipt":
 		if f.Name() == "losses" {
 			return 65536

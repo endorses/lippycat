@@ -142,14 +142,19 @@ func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch
 	if peer, ok := stream.(interface{ FragmentOriginalsVersion() uint32 }); ok {
 		fragments = peer.FragmentOriginalsVersion()
 	}
-	encode := grpcadapter.ToPacketBatchWithOfflineProvenance
+	var recipeVersion uint32
+	if peer, ok := stream.(interface{ FragmentViewRecipeVersion() uint32 }); ok {
+		recipeVersion = peer.FragmentViewRecipeVersion()
+	}
+	var wire *data.PacketBatch
+	var err error
 	if preserveFragments {
 		if fragments != packetwire.FragmentOriginalsVersion {
 			return nil, packetwire.ErrFragmentOriginalsUnsupported
 		}
-		encode = grpcadapter.ToPacketBatchWithOfflineFragmentOriginals
+		wire, err = grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, recipeVersion)
 	} else {
-		if fragments != 0 {
+		if fragments != 0 || recipeVersion != 0 {
 			return nil, packetwire.ErrFragmentOriginalsUnsupported
 		}
 		for _, packet := range batch.Packets {
@@ -157,8 +162,8 @@ func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch
 				return nil, packetwire.ErrFragmentOriginalsUnsupported
 			}
 		}
+		wire, err = grpcadapter.ToPacketBatchWithOfflineProvenance(batch)
 	}
-	wire, err := encode(batch)
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +175,13 @@ func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch
 			return nil, fmt.Errorf("finite replay packet %d has no physical records for derived bytes: %w", i, packetwire.ErrFragmentOriginalsUnsupported)
 		}
 	}
+	view := packetwire.PeerPacketViewProfile(stream)
 	if preserveFragments {
-		return wire, packetwire.ValidateBatchWithOfflineFragmentOriginals(wire, packetwire.PeerPacketViewProfile(stream))
+		err = packetwire.ValidateBatchWithOfflineFragmentViews(wire, view, recipeVersion)
+	} else {
+		err = packetwire.ValidateBatchRepresentations(wire, view, version)
 	}
-	if err := packetwire.ValidateBatchRepresentations(wire, packetwire.PeerPacketViewProfile(stream), version); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return wire, nil

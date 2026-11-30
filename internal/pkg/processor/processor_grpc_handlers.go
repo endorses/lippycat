@@ -269,6 +269,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
+	if req.FragmentViewRecipeVersion != 0 && (req.FragmentViewRecipeVersion != packetwire.FragmentViewRecipeVersion || req.FragmentOriginalsVersion != packetwire.FragmentOriginalsVersion) {
+		return nil, status.Error(codes.InvalidArgument, "fragment view recipes require version 1 physical fragment originals")
+	}
 	if req.FragmentOriginalsVersion != 0 {
 		if req.FragmentOriginalsVersion != packetwire.FragmentOriginalsVersion || offline != packetwire.OfflineProvenanceVersion || mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			return nil, status.Error(codes.InvalidArgument, "physical fragment originals require version 1 and the file packet profile")
@@ -315,7 +318,8 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		EventKinds:              kinds,
 		SemanticProfileRevision: profileRevision,
 		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
-		FragmentOriginalsVersion: req.FragmentOriginalsVersion,
+		FragmentOriginalsVersion:  req.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion: req.FragmentViewRecipeVersion,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -344,10 +348,11 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
 		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		PacketViewProfile:          profile, OfflineProvenanceVersion: offline,
-		FragmentOriginalsVersion: req.FragmentOriginalsVersion,
-		Accepted:                 true,
-		AssignedId:               hunterID,
-		Filters:                  filters,
+		FragmentOriginalsVersion:  req.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion: req.FragmentViewRecipeVersion,
+		Accepted:                  true,
+		AssignedId:                hunterID,
+		Filters:                   filters,
 		Config: &management.ProcessorConfig{
 			BatchSize:            64,
 			BatchTimeoutMs:       constants.ProcessorBatchTimeoutMs,

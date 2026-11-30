@@ -7,6 +7,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -19,6 +20,13 @@ import (
 // selected finite best-effort boundary. Verify the relationship to the logical
 // packet before any group is published.
 func ToPacketBatchWithOfflineFragmentOriginals(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
+	return ToPacketBatchWithOfflineFragmentViews(batch, 0)
+}
+
+func ToPacketBatchWithOfflineFragmentViews(batch *pipeline.PacketBatch, recipeVersion uint32) (*data.PacketBatch, error) {
+	if recipeVersion > packetwire.FragmentViewRecipeVersion {
+		return nil, packetwire.ErrFragmentViewRecipeUnsupported
+	}
 	wire, err := toPacketBatch(batch, func(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
 		packet, err := ToCapturedPacketWithOfflineProvenance(envelope)
 		if err != nil {
@@ -34,8 +42,12 @@ func ToPacketBatchWithOfflineFragmentOriginals(batch *pipeline.PacketBatch) (*da
 		if err != nil {
 			return nil, err
 		}
-		if err := capture.VerifyFragmentOriginals(envelope.FragmentOriginals, packet.Data, &value.Packet); err != nil {
+		recipe, err := capture.DeriveFragmentRecipe(envelope.FragmentOriginals, packet.Data, &value.Packet)
+		if err != nil {
 			return nil, fmt.Errorf("encode physical fragment originals: %w", err)
+		}
+		if recipe != nil && recipeVersion != packetwire.FragmentViewRecipeVersion {
+			return nil, packetwire.ErrFragmentViewRecipeUnsupported
 		}
 		if packet.GetMetadata().GetRtp() != nil {
 			// RTP call annotations come from another packet. This profile
@@ -45,7 +57,7 @@ func ToPacketBatchWithOfflineFragmentOriginals(batch *pipeline.PacketBatch) (*da
 		if err := validateFragmentCallID(packet); err != nil {
 			return nil, err
 		}
-		packet.OfflineFragmentOriginals, err = packetwire.BorrowOfflineFragmentOriginals(packet, envelope.FragmentOriginals, value)
+		packet.OfflineFragmentOriginals, err = packetwire.BorrowOfflineFragmentOriginals(packet, envelope.FragmentOriginals, value, recipe)
 		if err != nil {
 			return nil, fmt.Errorf("encode physical fragment originals: %w", err)
 		}
@@ -69,7 +81,11 @@ func ToPacketBatchWithOfflineFragmentOriginals(batch *pipeline.PacketBatch) (*da
 // envelope and an immutable PCAP backing for each group. It supplies no source
 // trust, policy authority or durable custody.
 func FromPacketBatchWithOfflineFragmentOriginals(batch *data.PacketBatch) (*pipeline.PacketBatch, error) {
-	if err := packetwire.ValidateBatchWithOfflineFragmentOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+	return FromPacketBatchWithOfflineFragmentViews(batch, 0)
+}
+
+func FromPacketBatchWithOfflineFragmentViews(batch *data.PacketBatch, recipeVersion uint32) (*pipeline.PacketBatch, error) {
+	if err := packetwire.ValidateBatchWithOfflineFragmentViews(batch, packetwire.OriginalPacketViewProfile, recipeVersion); err != nil {
 		return nil, err
 	}
 	return fromPacketBatch(batch, func(packet *data.CapturedPacket, source pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
@@ -80,7 +96,12 @@ func FromPacketBatchWithOfflineFragmentOriginals(batch *data.PacketBatch) (*pipe
 		if err != nil {
 			return nil, err
 		}
-		if err := capture.VerifyFragmentOriginals(originals, packet.Data, &value.Packet); err != nil {
+		recipe, err := packetwire.OfflineFragmentViewRecipe(packet.OfflineFragmentOriginals, recipeVersion)
+		if err != nil {
+			return nil, err
+		}
+		path, err := capture.VerifyFragmentRecipeScope(originals, packet.Data, &value.Packet, recipe)
+		if err != nil {
 			return nil, fmt.Errorf("verify physical fragment originals: %w", err)
 		}
 		if err := validateFragmentCallID(packet); err != nil {
@@ -91,6 +112,16 @@ func FromPacketBatchWithOfflineFragmentOriginals(batch *data.PacketBatch) (*pipe
 			return nil, err
 		}
 		envelope.FragmentOriginals = originals
+		if path.Available() {
+			facts := envelope.Source.ObservationScope.Facts()
+			facts.Layers, facts.EncapsulationKnown = path.Encapsulation()
+			facts.IPVersion = path.IPVersion()
+			scope, err := observationscope.New(facts)
+			if err != nil {
+				return nil, fmt.Errorf("verified physical fragment path: %w", err)
+			}
+			envelope.Source.ObservationScope = scope
+		}
 		return envelope, nil
 	})
 }

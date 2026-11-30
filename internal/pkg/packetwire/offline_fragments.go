@@ -14,13 +14,22 @@ import (
 
 const FragmentOriginalsVersion uint32 = 1
 const OfflineFragmentOriginalsFieldNumber protowire.Number = 20
+const FragmentViewRecipeVersion uint32 = 1
 
 var ErrFragmentOriginalsUnsupported = errors.New("physical fragment originals require negotiated finite best-effort replay")
+var ErrFragmentViewRecipeUnsupported = fmt.Errorf("reassembled fragment view recipe is unavailable: %w", ErrFragmentOriginalsUnsupported)
 
 // ValidateBatchWithOfflineFragmentOriginals validates exact file envelopes and
 // the on-wire group framing. The receiver separately verifies reconstruction
 // before admitting any packet or crossing an output boundary.
 func ValidateBatchWithOfflineFragmentOriginals(batch *data.PacketBatch, view uint32) error {
+	return ValidateBatchWithOfflineFragmentViews(batch, view, 0)
+}
+
+func ValidateBatchWithOfflineFragmentViews(batch *data.PacketBatch, view, recipeVersion uint32) error {
+	if recipeVersion > FragmentViewRecipeVersion {
+		return ErrFragmentViewRecipeUnsupported
+	}
 	if proto.Size(batch) > constants.MaxGRPCMessageSize {
 		return errors.New("finite fragment replay batch exceeds the gRPC message limit")
 	}
@@ -35,6 +44,9 @@ func ValidateBatchWithOfflineFragmentOriginals(batch *data.PacketBatch, view uin
 			if err := validateOfflineFragmentHeader(packet); err != nil {
 				return fmt.Errorf("packet %d: %w", i, err)
 			}
+			if _, err := OfflineFragmentViewRecipe(packet.OfflineFragmentOriginals, recipeVersion); err != nil {
+				return fmt.Errorf("packet %d: %w", i, err)
+			}
 			for _, record := range packet.OfflineFragmentOriginals.Records {
 				if record == nil || len(record.ProtoReflect().GetUnknown()) != 0 || len(record.Data) == 0 || uint64(len(record.Data)) != uint64(record.GetCapture().GetCaptureLength()) {
 					return fmt.Errorf("packet %d: invalid physical fragment record", i)
@@ -43,6 +55,26 @@ func ValidateBatchWithOfflineFragmentOriginals(batch *data.PacketBatch, view uin
 		}
 	}
 	return nil
+}
+
+// OfflineFragmentViewRecipe validates the shape and permission for a recipe
+// attached to the whole reassembly. The caller still verifies the actual view
+// and its relationship to the physical group.
+func OfflineFragmentViewRecipe(group *data.OfflineFragmentOriginals, recipeVersion uint32) (*packetview.Recipe, error) {
+	if group.GetReassembledView() == nil {
+		return nil, nil
+	}
+	if recipeVersion != FragmentViewRecipeVersion {
+		return nil, ErrFragmentViewRecipeUnsupported
+	}
+	recipe, err := RecipeFromProto(group.ReassembledView)
+	if err != nil {
+		return nil, err
+	}
+	if len(recipe.Steps) != 1 || recipe.Steps[0].Kind != packetview.VXLAN {
+		return nil, errors.New("reassembled fragment view requires one VXLAN extraction")
+	}
+	return &recipe, nil
 }
 
 func validateOfflineFragmentHeader(packet *data.CapturedPacket) error {
@@ -66,7 +98,7 @@ func validateOfflineFragmentSelection(packet *data.CapturedPacket) error {
 // BorrowOfflineFragmentOriginals builds a sidecar after the caller has proved
 // reassembly. It borrows immutable frames so the encoder can check the entire
 // message size before copying any physical payload.
-func BorrowOfflineFragmentOriginals(packet *data.CapturedPacket, group *packetview.FragmentOriginals, value OfflineProvenance) (*data.OfflineFragmentOriginals, error) {
+func BorrowOfflineFragmentOriginals(packet *data.CapturedPacket, group *packetview.FragmentOriginals, value OfflineProvenance, recipe *packetview.Recipe) (*data.OfflineFragmentOriginals, error) {
 	if err := validateOfflineFragmentSelection(packet); err != nil {
 		return nil, err
 	}
@@ -74,6 +106,13 @@ func BorrowOfflineFragmentOriginals(packet *data.CapturedPacket, group *packetvi
 		return nil, errors.New("invalid physical fragment originals size")
 	}
 	out := &data.OfflineFragmentOriginals{Version: FragmentOriginalsVersion, Records: make([]*data.OfflineFragmentRecord, group.Len())}
+	if recipe != nil {
+		encoded, err := RecipeToProto(*recipe)
+		if err != nil {
+			return nil, err
+		}
+		out.ReassembledView = encoded
+	}
 	for i := range out.Records {
 		frame, _, ci, ordinal, known := group.Record(i)
 		if known && value.ObservationTimeKnown && ci.Timestamp.After(value.ObservationTime) {

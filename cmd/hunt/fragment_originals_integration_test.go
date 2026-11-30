@@ -20,17 +20,44 @@ import (
 
 func TestHuntVoIPFileReplayPreservesFragmentOriginalsAtProcessor(t *testing.T) {
 	const hunterID = "fragment-edge"
-	for name, ipv6 := range map[string]bool{"IPv4": false, "IPv6": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, inputKind := range []struct {
+		name  string
+		ipv6  bool
+		vxlan bool
+		link  layers.LinkType
+	}{
+		{"IPv4 Ethernet", false, false, layers.LinkTypeEthernet},
+		{"IPv6 Ethernet", true, false, layers.LinkTypeEthernet},
+		{"IPv4 Ethernet VXLAN", false, true, layers.LinkTypeEthernet},
+		{"IPv6 raw VXLAN", true, true, layers.LinkTypeRaw},
+	} {
+		t.Run(inputKind.name, func(t *testing.T) {
 			dir := t.TempDir()
 			input, output := filepath.Join(dir, "input.pcap"), filepath.Join(dir, "output.pcap")
 			cert, key := voipReplayCertificate(t, dir, hunterID)
-			accepted := eventfixture.SIPFragmentFrames(t, ipv6, 42, "selected")
-			rejected := eventfixture.SIPFragmentFrames(t, ipv6, 43, "excluded")
+			fragments := func(id uint16, user string) [2][]byte {
+				t.Helper()
+				if !inputKind.vxlan {
+					return eventfixture.SIPFragmentFrames(t, inputKind.ipv6, id, user)
+				}
+				invite := eventfixture.DialogMessage(user, user+"-fragmented", "INVITE sip:peer@example.invalid SIP/2.0", "", "z9hG4bK-"+user, "1 INVITE", "", eventfixture.AudioSDP("192.0.2.1", 10000))
+				inner, err := eventfixture.NetworkDatagram("192.0.2.1", "192.0.2.2", 5060, 5060, invite, time.Time{})
+				require.NoError(t, err)
+				body := append([]byte{0x08, 0, 0, 0, 0, 0, 7, 0}, inner.Packet.Data()...)
+				frames := eventfixture.UDPFragmentFrames(t, inputKind.ipv6, id, 4789, body)
+				if inputKind.link == layers.LinkTypeRaw {
+					for i, frame := range frames {
+						frames[i] = frame[14:]
+					}
+				}
+				return frames
+			}
+			accepted := fragments(42, "selected")
+			rejected := fragments(43, "excluded")
 			f, err := os.Create(input)
 			require.NoError(t, err)
 			w := pcapgo.NewWriterNanos(f)
-			require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
+			require.NoError(t, w.WriteFileHeader(65535, inputKind.link))
 			at := time.Unix(1_700_000_000, 421)
 			write := func(frame []byte, offset time.Duration, omittedPadding int) gopacket.CaptureInfo {
 				t.Helper()
@@ -68,7 +95,7 @@ func TestHuntVoIPFileReplayPreservesFragmentOriginalsAtProcessor(t *testing.T) {
 				defer func() { require.NoError(t, result.Close()) }()
 				reader, err := pcapgo.NewReader(result)
 				require.NoError(t, err)
-				require.Equal(t, layers.LinkTypeEthernet, reader.LinkType())
+				require.Equal(t, inputKind.link, reader.LinkType())
 				originals := []gopacket.CaptureInfo{tail, head}
 				for i := 0; ; i++ {
 					frame, info, err := reader.ReadPacketData()

@@ -76,8 +76,8 @@ func (s *PacketStream) Recv() (*data.StreamControl, error) {
 		return nil, s.widthErr
 	}
 	control, err := s.DataService_StreamPacketsClient.Recv()
-	if err == nil && (control == nil || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.OfflineProvenanceVersion != 0 || control.FragmentOriginalsVersion != 0) {
-		return nil, errors.New("raw link-type negotiation changed after readiness")
+	if err == nil && (control == nil || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.OfflineProvenanceVersion != 0 || control.FragmentOriginalsVersion != 0 || control.FragmentViewRecipeVersion != 0) {
+		return nil, errors.New("raw packet negotiation changed after readiness")
 	}
 	return control, err
 }

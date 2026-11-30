@@ -5,19 +5,24 @@ package forwarding
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 )
 
@@ -332,4 +337,79 @@ func TestFragmentReplayRequiresIndependentSelectionAfterRevalidation(t *testing.
 			}
 		})
 	}
+}
+
+type fragmentRecipeReplayStream struct {
+	finiteReplayStream
+	recipe uint32
+}
+
+func (*fragmentRecipeReplayStream) FragmentOriginalsVersion() uint32 {
+	return packetwire.FragmentOriginalsVersion
+}
+func (s *fragmentRecipeReplayStream) FragmentViewRecipeVersion() uint32 { return s.recipe }
+
+func TestFiniteReplayQueueEncodesGroupsForCurrentStream(t *testing.T) {
+	inner := sipPacketInfo(t).Packet.Data()
+	plain := eventfixture.SIPFragmentFrames(t, false, 1, "plain")
+	tunneled := eventfixture.UDPFragmentFrames(t, false, 2, 4789, append([]byte{8, 0, 0, 0, 0, 3, 0, 0}, inner...))
+	path := filepath.Join(t.TempDir(), "groups.pcap")
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	w := pcapgo.NewWriterNanos(file)
+	require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	frames := [][]byte{plain[1], plain[0], tunneled[1], tunneled[0]}
+	for i, frame := range frames {
+		ci := gopacket.CaptureInfo{Timestamp: time.Unix(1, int64(i)), CaptureLength: len(frame), Length: len(frame)}
+		require.NoError(t, w.WritePacket(ci, frame))
+	}
+	require.NoError(t, file.Close())
+	var packets []*pipeline.PacketEnvelope
+	options := capture.CaptureOptions{SourceNodeID: "edge", ReassembleIPFragments: true, RetainFragmentOriginals: true}
+	require.NoError(t, capture.RunOfflineSourceOrderStream(t.Context(), []string{path}, "", options, func(_ context.Context, in <-chan capture.PacketInfo) error {
+		for info := range in {
+			packets = append(packets, convertPacket(info, nil))
+		}
+		return nil
+	}))
+	require.Len(t, packets, 2)
+	require.Equal(t, inner, packets[1].Data)
+	basePeer := &fragmentRecipeReplayStream{finiteReplayStream: finiteReplayStream{version: packetwire.OfflineProvenanceVersion}}
+	recipePeer := &fragmentRecipeReplayStream{finiteReplayStream: finiteReplayStream{version: packetwire.OfflineProvenanceVersion}, recipe: packetwire.FragmentViewRecipeVersion}
+	plainBatch := &pipeline.PacketBatch{Packets: packets[:1]}
+	for _, peer := range []*fragmentRecipeReplayStream{basePeer, recipePeer} {
+		wire, err := encodeFiniteReplayBatch(true, plainBatch, peer)
+		require.NoError(t, err)
+		group := wire.Packets[0].GetOfflineFragmentOriginals()
+		require.Len(t, group.GetRecords(), 2)
+		require.Equal(t, frames[0], group.Records[0].Data)
+		require.Equal(t, frames[1], group.Records[1].Data)
+		require.Nil(t, group.GetReassembledView())
+	}
+	// A replacement selected only the base profile. The retained batch cannot
+	// go on that stream, and its refusal must not prevent a later plain batch.
+	q := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+	counts := &flowStats{}
+	sender, err := NewChecked(Config{PreserveFragmentOriginals: true, FiniteReplayQueue: q}, counts, nil, t.Context(), q.batches)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sender.Close()) })
+	basePeer.batches = make(chan *data.PacketBatch, 1)
+	sender.SetStream(basePeer)
+	require.True(t, sender.sendBatch(&pipeline.PacketBatch{Packets: packets}))
+	require.Empty(t, basePeer.batches)
+	require.True(t, q.Incomplete())
+	require.EqualValues(t, 2, counts.GetDropped())
+	require.True(t, sender.sendBatch(plainBatch))
+	require.Len(t, basePeer.batches, 1)
+	require.EqualValues(t, 1, counts.forwarded.Load())
+
+	wire, err := encodeFiniteReplayBatch(true, &pipeline.PacketBatch{Packets: packets}, recipePeer)
+	require.NoError(t, err)
+	require.Len(t, wire.Packets, 2)
+	require.Equal(t, inner, wire.Packets[1].Data)
+	group := wire.Packets[1].GetOfflineFragmentOriginals()
+	require.Len(t, group.GetReassembledView().GetSteps(), 1)
+	require.Len(t, group.GetRecords(), 2)
+	require.Equal(t, frames[2], group.Records[0].Data)
+	require.Equal(t, frames[3], group.Records[1].Data)
 }

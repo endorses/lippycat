@@ -27,4 +27,11 @@ func TestFragmentOriginalsWirePreflight(t *testing.T) {
 	require.NoError(t, Validate(encodeGroup(group), desc))
 	group = protowire.AppendBytes(protowire.AppendTag(group, 2, protowire.BytesType), nil)
 	require.Error(t, Validate(encodeGroup(group), desc))
+	recipe := protowire.AppendBytes(protowire.AppendTag(append([]byte(nil), version...), 2, protowire.BytesType), version)
+	withRecipe := func(recipe []byte) []byte {
+		return encodeGroup(protowire.AppendBytes(protowire.AppendTag(append([]byte(nil), version...), 3, protowire.BytesType), recipe))
+	}
+	require.NoError(t, Validate(withRecipe(recipe), desc))
+	recipe = protowire.AppendBytes(protowire.AppendTag(recipe, 2, protowire.BytesType), version)
+	require.Error(t, Validate(withRecipe(recipe), desc))
 }

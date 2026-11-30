@@ -72,7 +72,8 @@ type PacketBatch struct {
 	// neither authorizes file facts nor negotiates an external wire profile.
 	OfflineProvenanceVersion uint32
 	// FragmentOriginalsVersion is set only by negotiated finite packet ingress.
-	FragmentOriginalsVersion uint32
+	FragmentOriginalsVersion  uint32
+	FragmentViewRecipeVersion uint32
 	// ReplayPass is local finite-pass identity, never a remote or wire claim.
 	// Zero denotes live/remote input; finite passes are one-based.
 	ReplayPass uint32
@@ -545,9 +546,18 @@ func FromProtoBatchWithOfflineProvenanceE(pb *data.PacketBatch) (*PacketBatch, e
 // FromProtoBatchWithOfflineFragmentOriginalsE verifies the physical members
 // of finite replay datagrams under an explicitly selected receiver profile.
 func FromProtoBatchWithOfflineFragmentOriginalsE(pb *data.PacketBatch) (*PacketBatch, error) {
-	batch, err := fromFileProtoBatch(pb, grpcadapter.FromPacketBatchWithOfflineFragmentOriginals)
+	return FromProtoBatchWithOfflineFragmentViewsE(pb, 0)
+}
+
+// FromProtoBatchWithOfflineFragmentViewsE verifies reassembly and any selected
+// view recipe before handing its logical packet and physical members to sinks.
+func FromProtoBatchWithOfflineFragmentViewsE(pb *data.PacketBatch, recipeVersion uint32) (*PacketBatch, error) {
+	batch, err := fromFileProtoBatch(pb, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
+		return grpcadapter.FromPacketBatchWithOfflineFragmentViews(wire, recipeVersion)
+	})
 	if batch != nil {
 		batch.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+		batch.FragmentViewRecipeVersion = recipeVersion
 	}
 	return batch, err
 }
@@ -639,7 +649,9 @@ func (b *PacketBatch) ToFragmentTransportProtoBatchE() (*data.PacketBatch, error
 	if b == nil || b.FragmentOriginalsVersion != packetwire.FragmentOriginalsVersion || b.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
 		return nil, packetwire.ErrFragmentOriginalsUnsupported
 	}
-	return b.toProtoBatchE(grpcadapter.ToPacketBatchWithOfflineFragmentOriginals)
+	return b.toProtoBatchE(func(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
+		return grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, b.FragmentViewRecipeVersion)
+	})
 }
 
 // ToProcessingProtoBatchE projects immutable source envelopes for local processor

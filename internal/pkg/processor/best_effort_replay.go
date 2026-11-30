@@ -35,17 +35,18 @@ type bestEffortReplayReceiver struct {
 }
 
 type bestEffortReplayPass struct {
-	identity, previous       packetwire.BestEffortReplayIdentity
-	peer                     [sha256.Size]byte
-	fragmentOriginalsVersion uint32
-	attached                 bool // lease and retirement channels are protected by the receiver mutex
-	retired                  <-chan struct{}
-	released                 chan struct{}
-	last                     uint64
-	physicalEpoch            string
-	capture                  *preparedCallCapture
-	sealed, finished         bool
-	failed                   bool
+	identity, previous        packetwire.BestEffortReplayIdentity
+	peer                      [sha256.Size]byte
+	fragmentOriginalsVersion  uint32
+	fragmentViewRecipeVersion uint32
+	attached                  bool // lease and retirement channels are protected by the receiver mutex
+	retired                   <-chan struct{}
+	released                  chan struct{}
+	last                      uint64
+	physicalEpoch             string
+	capture                   *preparedCallCapture
+	sealed, finished          bool
+	failed                    bool
 }
 
 // replayAdmission pins short local changes to the registration that selected
@@ -68,7 +69,8 @@ func replayRegistrationError(ctx context.Context, err error) error {
 	return err
 }
 
-func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string, id packetwire.BestEffortReplayIdentity, certificate [sha256.Size]byte, fragmentOriginalsVersion uint32, retired <-chan struct{}, admit replayAdmission) (*bestEffortReplayPass, error) {
+func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string, id packetwire.BestEffortReplayIdentity, certificate [sha256.Size]byte, contract *hunter.PacketStreamContract, admit replayAdmission) (*bestEffortReplayPass, error) {
+	retired := contract.Retired()
 	owners := &p.bestEffortReplay
 	owners.mu.Lock()
 	defer owners.mu.Unlock()
@@ -112,7 +114,7 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 				if previous.peer != certificate {
 					return nil, status.Error(codes.PermissionDenied, "best-effort replay peer changed")
 				}
-				if previous.fragmentOriginalsVersion != fragmentOriginalsVersion {
+				if previous.fragmentOriginalsVersion != contract.FragmentOriginalsVersion() || previous.fragmentViewRecipeVersion != contract.FragmentViewRecipeVersion() {
 					return nil, status.Error(codes.FailedPrecondition, "best-effort replay physical fragment profile changed")
 				}
 				if previous.failed {
@@ -140,7 +142,7 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 			}
 			continue // A concurrent stream may have claimed the source during cleanup.
 		}
-		pass := &bestEffortReplayPass{identity: id, peer: certificate, fragmentOriginalsVersion: fragmentOriginalsVersion}
+		pass := &bestEffortReplayPass{identity: id, peer: certificate, fragmentOriginalsVersion: contract.FragmentOriginalsVersion(), fragmentViewRecipeVersion: contract.FragmentViewRecipeVersion()}
 		if err := admit(func() error {
 			pass.attachLocked(retired)
 			if previous != nil {
@@ -268,7 +270,7 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 		return err
 	}
 	admit := p.replayAdmission(ctx, hunterID, contract)
-	pass, err := p.attachBestEffortReplay(ctx, hunterID, id, sha256.Sum256(security.State.PeerCertificates[0].Raw), contract.FragmentOriginalsVersion(), contract.Retired(), admit)
+	pass, err := p.attachBestEffortReplay(ctx, hunterID, id, sha256.Sum256(security.State.PeerCertificates[0].Raw), contract, admit)
 	if err != nil {
 		return err
 	}
@@ -294,11 +296,12 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 	recv, send, stop := packetStreamIO(ctx, contract.Retired(), stream)
 	defer stop()
 	if err := send(&data.StreamControl{
-		FlowControl:              flowControl,
-		RawLinkTypeBits:          packetwire.WireLinkTypeSelection(contract.RawLinkTypeOffer(), contract.RawLinkTypeBits()),
-		PacketViewProfile:        contract.PacketViewProfile(),
-		OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
-		FragmentOriginalsVersion: pass.fragmentOriginalsVersion,
+		FlowControl:               flowControl,
+		RawLinkTypeBits:           packetwire.WireLinkTypeSelection(contract.RawLinkTypeOffer(), contract.RawLinkTypeBits()),
+		PacketViewProfile:         contract.PacketViewProfile(),
+		OfflineProvenanceVersion:  packetwire.OfflineProvenanceVersion,
+		FragmentOriginalsVersion:  pass.fragmentOriginalsVersion,
+		FragmentViewRecipeVersion: pass.fragmentViewRecipeVersion,
 	}); err != nil {
 		return err
 	}
@@ -392,7 +395,9 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID st
 	}
 	decode := source.FromProtoBatchWithOfflineProvenanceE
 	if pass.fragmentOriginalsVersion != 0 {
-		decode = source.FromProtoBatchWithOfflineFragmentOriginalsE
+		decode = func(wire *data.PacketBatch) (*source.PacketBatch, error) {
+			return source.FromProtoBatchWithOfflineFragmentViewsE(wire, pass.fragmentViewRecipeVersion)
+		}
 	} else if err := packetwire.ValidateBatchRepresentations(wire, contract.PacketViewProfile(), packetwire.OfflineProvenanceVersion); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -400,6 +405,9 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID st
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	batch, err := decode(wire)
+	if errors.Is(err, packetwire.ErrFragmentViewRecipeUnsupported) {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}

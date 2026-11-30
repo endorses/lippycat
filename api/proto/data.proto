@@ -866,6 +866,8 @@ message StreamControl {
     uint32 offline_provenance_version = 7;
     // Selected only at authenticated finite best-effort replay readiness.
     uint32 fragment_originals_version = 8;
+    // Optional verified reassembled-view recipe version at finite replay readiness.
+    uint32 fragment_view_recipe_version = 9;
 }
 
 // FlowControl signals
@@ -1133,6 +1135,9 @@ message OfflineFragmentOriginals {
     // The enclosing file argument, section, interface and original link type
     // apply to every physical record. Order is the source arrival order.
     repeated OfflineFragmentRecord records = 2;
+    // Applied to the reconstructed outer datagram, never one physical frame.
+    // Presence requires the independently negotiated fragment view recipe.
+    PacketViewRecipe reassembled_view = 3;
 }
 
 message OfflineFragmentRecord {

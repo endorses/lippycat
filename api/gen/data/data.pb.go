@@ -4184,8 +4184,10 @@ type StreamControl struct {
 	OfflineProvenanceVersion uint32 `protobuf:"varint,7,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
 	// Selected only at authenticated finite best-effort replay readiness.
 	FragmentOriginalsVersion uint32 `protobuf:"varint,8,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Optional verified reassembled-view recipe version at finite replay readiness.
+	FragmentViewRecipeVersion uint32 `protobuf:"varint,9,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *StreamControl) Reset() {
@@ -4270,6 +4272,13 @@ func (x *StreamControl) GetOfflineProvenanceVersion() uint32 {
 func (x *StreamControl) GetFragmentOriginalsVersion() uint32 {
 	if x != nil {
 		return x.FragmentOriginalsVersion
+	}
+	return 0
+}
+
+func (x *StreamControl) GetFragmentViewRecipeVersion() uint32 {
+	if x != nil {
+		return x.FragmentViewRecipeVersion
 	}
 	return 0
 }
@@ -5718,9 +5727,12 @@ type OfflineFragmentOriginals struct {
 	Version uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
 	// The enclosing file argument, section, interface and original link type
 	// apply to every physical record. Order is the source arrival order.
-	Records       []*OfflineFragmentRecord `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Records []*OfflineFragmentRecord `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	// Applied to the reconstructed outer datagram, never one physical frame.
+	// Presence requires the independently negotiated fragment view recipe.
+	ReassembledView *PacketViewRecipe `protobuf:"bytes,3,opt,name=reassembled_view,json=reassembledView,proto3" json:"reassembled_view,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *OfflineFragmentOriginals) Reset() {
@@ -5763,6 +5775,13 @@ func (x *OfflineFragmentOriginals) GetVersion() uint32 {
 func (x *OfflineFragmentOriginals) GetRecords() []*OfflineFragmentRecord {
 	if x != nil {
 		return x.Records
+	}
+	return nil
+}
+
+func (x *OfflineFragmentOriginals) GetReassembledView() *PacketViewRecipe {
+	if x != nil {
+		return x.ReassembledView
 	}
 	return nil
 }
@@ -6422,7 +6441,7 @@ const file_data_proto_rawDesc = "" +
 	"2_best_effort_disk_replay_discarded_packet_productsB4\n" +
 	"2_best_effort_disk_replay_discarded_unknown_recordsB-\n" +
 	"+_forwarding_payload_refused_packet_productsB.\n" +
-	",_forwarding_metadata_refused_packet_products\"\x9c\x03\n" +
+	",_forwarding_metadata_refused_packet_products\"\xdd\x03\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +
@@ -6431,7 +6450,8 @@ const file_data_proto_rawDesc = "" +
 	"\x12raw_link_type_bits\x18\x05 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\x12<\n" +
 	"\x1aoffline_provenance_version\x18\a \x01(\rR\x18offlineProvenanceVersion\x12<\n" +
-	"\x1afragment_originals_version\x18\b \x01(\rR\x18fragmentOriginalsVersion\"\xb4\x02\n" +
+	"\x1afragment_originals_version\x18\b \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
+	"\x1cfragment_view_recipe_version\x18\t \x01(\rR\x19fragmentViewRecipeVersion\"\xb4\x02\n" +
 	"\x10SubscribeRequest\x12\x1d\n" +
 	"\n" +
 	"hunter_ids\x18\x01 \x03(\tR\thunterIds\x12\x1d\n" +
@@ -6569,10 +6589,11 @@ const file_data_proto_rawDesc = "" +
 	"\x13effective_link_type\x18\v \x01(\rR\x11effectiveLinkType\x12L\n" +
 	"\x10observation_time\x18\f \x01(\v2!.lippycat.data.OfflineCaptureTimeR\x0fobservationTime\x12\x18\n" +
 	"\aderived\x18\r \x01(\bR\aderived\x12&\n" +
-	"\x0erepresentation\x18\x0e \x01(\rR\x0erepresentation\"t\n" +
+	"\x0erepresentation\x18\x0e \x01(\rR\x0erepresentation\"\xc0\x01\n" +
 	"\x18OfflineFragmentOriginals\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12>\n" +
-	"\arecords\x18\x02 \x03(\v2$.lippycat.data.OfflineFragmentRecordR\arecords\"\x93\x01\n" +
+	"\arecords\x18\x02 \x03(\v2$.lippycat.data.OfflineFragmentRecordR\arecords\x12J\n" +
+	"\x10reassembled_view\x18\x03 \x01(\v2\x1f.lippycat.data.PacketViewRecipeR\x0freassembledView\"\x93\x01\n" +
 	"\x15OfflineFragmentRecord\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12;\n" +
 	"\acapture\x18\x02 \x01(\v2!.lippycat.data.OfflineCaptureInfoR\acapture\x12)\n" +
@@ -6750,25 +6771,26 @@ var file_data_proto_depIdxs = []int32{
 	49, // 61: lippycat.data.OfflinePacketProvenance.effective_capture:type_name -> lippycat.data.OfflineCaptureInfo
 	48, // 62: lippycat.data.OfflinePacketProvenance.observation_time:type_name -> lippycat.data.OfflineCaptureTime
 	53, // 63: lippycat.data.OfflineFragmentOriginals.records:type_name -> lippycat.data.OfflineFragmentRecord
-	49, // 64: lippycat.data.OfflineFragmentRecord.capture:type_name -> lippycat.data.OfflineCaptureInfo
-	7,  // 65: lippycat.data.SMSMetadata.Assembly.status:type_name -> lippycat.data.SMSMetadata.AssemblyStatus
-	17, // 66: lippycat.data.DataService.StreamPackets:input_type -> lippycat.data.PacketBatch
-	37, // 67: lippycat.data.DataService.SubscribePackets:input_type -> lippycat.data.SubscribeRequest
-	37, // 68: lippycat.data.DataService.SubscribeCorrelatedCalls:input_type -> lippycat.data.SubscribeRequest
-	16, // 69: lippycat.data.RelayDataService.StreamRelayPackets:input_type -> lippycat.data.RelayPacketMessage
-	10, // 70: lippycat.data.ReliablePacketService.AuthenticateDestination:input_type -> lippycat.data.RawDestinationAuthRequest
-	13, // 71: lippycat.data.ReliablePacketService.StreamReliablePackets:input_type -> lippycat.data.ReliablePacketMessage
-	36, // 72: lippycat.data.DataService.StreamPackets:output_type -> lippycat.data.StreamControl
-	17, // 73: lippycat.data.DataService.SubscribePackets:output_type -> lippycat.data.PacketBatch
-	38, // 74: lippycat.data.DataService.SubscribeCorrelatedCalls:output_type -> lippycat.data.CorrelatedCallUpdate
-	36, // 75: lippycat.data.RelayDataService.StreamRelayPackets:output_type -> lippycat.data.StreamControl
-	11, // 76: lippycat.data.ReliablePacketService.AuthenticateDestination:output_type -> lippycat.data.RawDestinationAuthStatement
-	15, // 77: lippycat.data.ReliablePacketService.StreamReliablePackets:output_type -> lippycat.data.ReliablePacketControl
-	72, // [72:78] is the sub-list for method output_type
-	66, // [66:72] is the sub-list for method input_type
-	66, // [66:66] is the sub-list for extension type_name
-	66, // [66:66] is the sub-list for extension extendee
-	0,  // [0:66] is the sub-list for field type_name
+	46, // 64: lippycat.data.OfflineFragmentOriginals.reassembled_view:type_name -> lippycat.data.PacketViewRecipe
+	49, // 65: lippycat.data.OfflineFragmentRecord.capture:type_name -> lippycat.data.OfflineCaptureInfo
+	7,  // 66: lippycat.data.SMSMetadata.Assembly.status:type_name -> lippycat.data.SMSMetadata.AssemblyStatus
+	17, // 67: lippycat.data.DataService.StreamPackets:input_type -> lippycat.data.PacketBatch
+	37, // 68: lippycat.data.DataService.SubscribePackets:input_type -> lippycat.data.SubscribeRequest
+	37, // 69: lippycat.data.DataService.SubscribeCorrelatedCalls:input_type -> lippycat.data.SubscribeRequest
+	16, // 70: lippycat.data.RelayDataService.StreamRelayPackets:input_type -> lippycat.data.RelayPacketMessage
+	10, // 71: lippycat.data.ReliablePacketService.AuthenticateDestination:input_type -> lippycat.data.RawDestinationAuthRequest
+	13, // 72: lippycat.data.ReliablePacketService.StreamReliablePackets:input_type -> lippycat.data.ReliablePacketMessage
+	36, // 73: lippycat.data.DataService.StreamPackets:output_type -> lippycat.data.StreamControl
+	17, // 74: lippycat.data.DataService.SubscribePackets:output_type -> lippycat.data.PacketBatch
+	38, // 75: lippycat.data.DataService.SubscribeCorrelatedCalls:output_type -> lippycat.data.CorrelatedCallUpdate
+	36, // 76: lippycat.data.RelayDataService.StreamRelayPackets:output_type -> lippycat.data.StreamControl
+	11, // 77: lippycat.data.ReliablePacketService.AuthenticateDestination:output_type -> lippycat.data.RawDestinationAuthStatement
+	15, // 78: lippycat.data.ReliablePacketService.StreamReliablePackets:output_type -> lippycat.data.ReliablePacketControl
+	73, // [73:79] is the sub-list for method output_type
+	67, // [67:73] is the sub-list for method input_type
+	67, // [67:67] is the sub-list for extension type_name
+	67, // [67:67] is the sub-list for extension extendee
+	0,  // [0:67] is the sub-list for field type_name
 }
 
 func init() { file_data_proto_init() }

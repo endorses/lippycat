@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
@@ -72,6 +74,13 @@ func TestVerifyFragmentOriginalsFromFiniteCapture(t *testing.T) {
 					group := info.FragmentOriginalRecords()
 					require.Equal(t, 2, group.Len())
 					require.NoError(t, VerifyFragmentOriginals(group, info.Packet.Data(), info.Provenance))
+					recipe, err := DeriveFragmentRecipe(group, info.Packet.Data(), info.Provenance)
+					require.NoError(t, err)
+					require.Nil(t, recipe)
+					scope, err := VerifyFragmentRecipeScope(group, info.Packet.Data(), info.Provenance, nil)
+					require.NoError(t, err)
+					require.Equal(t, observationscope.Scope{}, scope)
+					require.Error(t, VerifyFragmentRecipe(group, info.Packet.Data(), info.Provenance, &packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{{Kind: packetview.VXLAN}}}))
 				}
 			})
 		}
@@ -181,6 +190,141 @@ func TestVerifyFragmentOriginalsRejectsCrossVLANAndNestedTunnel(t *testing.T) {
 	g, err := packetview.NewFragmentOriginals(r)
 	require.NoError(t, err)
 	require.Error(t, VerifyFragmentOriginals(g, info.Packet.Data(), info.Provenance))
+}
+
+func TestVerifyFragmentRecipeVXLANFromFiniteCapture(t *testing.T) {
+	want := &packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{{Kind: packetview.VXLAN}}}
+	for family, ip6 := range map[string]bool{"IPv4": false, "IPv6": true} {
+		for _, link := range []layers.LinkType{layers.LinkTypeRaw, layers.LinkTypeEthernet} {
+			t.Run(family+"/"+link.String(), func(t *testing.T) {
+				inner := multidomainUDP(t, layers.LinkTypeEthernet, 5060, "inner message")
+				if link == layers.LinkTypeEthernet {
+					tcp := orderedTCPPacket(t, false, 1, "ack", "inner TCP message")
+					inner = fragmentEthernet(t, tcp.Packet.Data(), false).Data()
+				}
+				inner = espCacheVLAN(t, inner, 102)
+				parts := udpFragmentFrames(t, ip6, 4789, append([]byte{8, 0, 0, 0, 0, 2, 1, 0}, inner...))
+				if link == layers.LinkTypeEthernet {
+					for i, part := range parts {
+						parts[i] = espCacheVLAN(t, fragmentEthernet(t, part, ip6).Data(), 101)
+					}
+				}
+				info := verificationReplay(t, [][]byte{parts[1], parts[0]}, link, false)
+				provenance := info.Provenance
+				group := info.FragmentOriginalRecords()
+				require.Equal(t, inner, info.Packet.Data())
+				require.Equal(t, link, provenance.OriginalLinkType)
+				require.Equal(t, layers.LinkTypeEthernet, provenance.EffectiveLinkType)
+				recipe, err := DeriveFragmentRecipe(group, inner, provenance)
+				require.NoError(t, err)
+				require.Equal(t, want, recipe)
+				require.NoError(t, VerifyFragmentRecipe(group, inner, provenance, recipe))
+				scope, err := VerifyFragmentRecipeScope(group, inner, provenance, recipe)
+				require.NoError(t, err)
+				version := uint8(observationscope.IPv4)
+				src, dst := "192.0.2.1:40000", "192.0.2.2:4789"
+				if ip6 {
+					version = observationscope.IPv6
+					src, dst = "[2001:db8::1]:40000", "[2001:db8::2]:4789"
+				}
+				var path []observationscope.Layer
+				if link == layers.LinkTypeEthernet {
+					outerTag, err := observationscope.NewVLANLayer(0x8100, 101)
+					require.NoError(t, err)
+					path = append(path, outerTag)
+				}
+				tunnel, err := observationscope.NewVXLANLayer(netip.MustParseAddrPort(src), netip.MustParseAddrPort(dst), 0x0201)
+				require.NoError(t, err)
+				innerTag, err := observationscope.NewVLANLayer(0x8100, 102)
+				require.NoError(t, err)
+				require.Equal(t, observationscope.Facts{IPVersion: version, EncapsulationKnown: true, Layers: append(path, tunnel, innerTag)}, scope.Facts())
+				require.Error(t, VerifyFragmentOriginals(group, inner, provenance))
+				for _, bad := range []*packetview.Recipe{
+					{}, {Version: packetview.Version}, {Version: 2, Steps: want.Steps},
+					{Version: packetview.Version, Steps: []packetview.Step{{Kind: packetview.VXLAN, Protocol: 17}}},
+					{Version: packetview.Version, Steps: []packetview.Step{{Kind: packetview.ESPNULL, Protocol: 17, InnerLength: 8}}},
+					{Version: packetview.Version, Steps: []packetview.Step{want.Steps[0], want.Steps[0]}},
+				} {
+					require.Error(t, VerifyFragmentRecipe(group, inner, provenance, bad))
+				}
+				changed := bytes.Clone(inner)
+				changed[0]++
+				require.Error(t, VerifyFragmentRecipe(group, changed, provenance, want))
+				wrong := *provenance
+				wrong.EffectiveLinkType = layers.LinkTypeRaw
+				require.Error(t, VerifyFragmentRecipe(group, inner, &wrong, want))
+				wrong = *provenance
+				wrong.EffectiveCapture.Length++
+				require.Error(t, VerifyFragmentRecipe(group, inner, &wrong, want))
+			})
+		}
+	}
+}
+
+func TestVerifyFragmentRecipeRejectsMalformedAndAdditionalViews(t *testing.T) {
+	inner := multidomainUDP(t, layers.LinkTypeEthernet, 5060, "inner")
+	outer := []byte{8, 0, 0, 0, 0, 2, 1, 0}
+	innerESP := buildESPNullIPv6Packet(42, buildMinimalTCPHeader(5060, 5060, []byte("inner")), 6, 2, 12)
+	tests := []struct {
+		name   string
+		change func([]byte) []byte
+	}{
+		{"reserved VXLAN bit", func(v []byte) []byte { v[0] |= 1; return v }},
+		{"reserved VXLAN byte", func(v []byte) []byte { v[7] = 1; return v }},
+		{"inner IPv4 zero length", func(v []byte) []byte { binary.BigEndian.PutUint16(v[8+14+2:], 0); return v }},
+		{"inner UDP zero length", func(v []byte) []byte { binary.BigEndian.PutUint16(v[8+14+20+4:], 0); return v }},
+		{"inner UDP ends early", func(v []byte) []byte { binary.BigEndian.PutUint16(v[8+14+20+4:], 8); return v }},
+		{"inner IPv4 fragmented", func(v []byte) []byte { v[8+14+6] |= 0x20; return v }},
+		{"nested VXLAN", func(v []byte) []byte { return append(v[:8], espCacheVXLAN(t, inner, 9, "198.51.100.1")...) }},
+		{"inner ESP", func(v []byte) []byte { return append(v[:8], innerESP...) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.change(append(bytes.Clone(outer), inner...))
+			parts := udpFragmentFrames(t, false, 4789, body)
+			info := verificationReplay(t, parts, layers.LinkTypeRaw, false)
+			_, err := DeriveFragmentRecipe(info.FragmentOriginalRecords(), info.Packet.Data(), info.Provenance)
+			require.Error(t, err)
+		})
+	}
+	// A UDP length shorter than the IP payload is clipped by gopacket. Even
+	// when the clipped inner frame is otherwise complete, reject the extra
+	// octet at the outer IP level.
+	parts := udpFragmentFrames(t, false, 4789, append(append(bytes.Clone(outer), inner...), 0xff))
+	binary.BigEndian.PutUint16(parts[0][20+4:], uint16(8+len(outer)+len(inner)))
+	info := verificationReplay(t, parts, layers.LinkTypeRaw, false)
+	require.Equal(t, inner, info.Packet.Data())
+	_, err := DeriveFragmentRecipe(info.FragmentOriginalRecords(), inner, info.Provenance)
+	require.Error(t, err)
+}
+
+func TestVerifyFragmentRecipeScopeBoundsWholeTunnelPath(t *testing.T) {
+	frame := multidomainUDP(t, layers.LinkTypeEthernet, 5060, "inner")
+	want := &packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{{Kind: packetview.VXLAN}}}
+	// Each separately decoded Ethernet frame fits. The outer tag and the
+	// tunnel also count against the bound on the complete physical path.
+	for _, tagCount := range []int{observationscope.MaxEncapsulationLayers - 2, observationscope.MaxEncapsulationLayers - 1} {
+		tags := make([]uint16, tagCount)
+		inner := espCacheVLAN(t, frame, tags...)
+		parts := udpFragmentFrames(t, false, 4789, append([]byte{8, 0, 0, 0, 0, 0, 7, 0}, inner...))
+		for i, part := range parts {
+			parts[i] = espCacheVLAN(t, fragmentEthernet(t, part, false).Data(), 101)
+		}
+		info := verificationReplay(t, parts, layers.LinkTypeEthernet, false)
+		require.Equal(t, inner, info.Packet.Data())
+		scope, err := VerifyFragmentRecipeScope(info.FragmentOriginalRecords(), inner, info.Provenance, want)
+		if tagCount+2 > observationscope.MaxEncapsulationLayers {
+			require.Error(t, err)
+			require.Equal(t, observationscope.Scope{}, scope)
+			_, err = DeriveFragmentRecipe(info.FragmentOriginalRecords(), inner, info.Provenance)
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+			path, known := scope.Encapsulation()
+			require.True(t, known)
+			require.Len(t, path, observationscope.MaxEncapsulationLayers)
+		}
+	}
 }
 
 func TestVerifyFragmentOriginalsAtomicIPv6AndBounds(t *testing.T) {

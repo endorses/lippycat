@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"slices"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
@@ -20,22 +22,145 @@ import (
 // independent of its fragment offsets and capture timestamps. File identity
 // and the enclosing transport/selection contract are checked by the caller.
 func VerifyFragmentOriginals(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) error {
-	if err := checkFragmentCompletionFacts(group, logical, provenance); err != nil {
-		return err
-	}
+	return VerifyFragmentRecipe(group, logical, provenance, nil)
+}
 
+// VerifyFragmentRecipe checks the claimed transformation, including its
+// absence, against the independently reconstructed physical datagram.
+func VerifyFragmentRecipe(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance, recipe *packetview.Recipe) error {
+	_, err := VerifyFragmentRecipeScope(group, logical, provenance, recipe)
+	return err
+}
+
+// VerifyFragmentRecipeScope returns the verified outer IP version and ordered
+// encapsulation path for a VXLAN group. Plain groups return an empty scope.
+// The capture source and its authority are established by the caller.
+func VerifyFragmentRecipeScope(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance, recipe *packetview.Recipe) (observationscope.Scope, error) {
+	if recipe != nil {
+		if err := recipe.Validate(); err != nil {
+			return observationscope.Scope{}, fmt.Errorf("invalid post-reassembly recipe: %w", err)
+		}
+	}
+	actual, scope, err := deriveFragmentRecipeScope(group, logical, provenance)
+	if err != nil {
+		return observationscope.Scope{}, err
+	}
+	if (recipe == nil) != (actual == nil) || actual != nil && !slices.Equal(recipe.Steps, actual.Steps) {
+		return observationscope.Scope{}, errors.New("post-reassembly recipe differs from physical datagram")
+	}
+	return scope, nil
+}
+
+// DeriveFragmentRecipe verifies finite file contributors and returns the
+// checked transformation from the reassembled datagram to the logical view.
+// A plain terminal UDP or TCP result has no recipe. One base VXLAN header may
+// expose an inner Ethernet frame carrying terminal UDP or TCP.
+func DeriveFragmentRecipe(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) (*packetview.Recipe, error) {
+	recipe, _, err := deriveFragmentRecipeScope(group, logical, provenance)
+	return recipe, err
+}
+
+func deriveFragmentRecipeScope(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) (*packetview.Recipe, observationscope.Scope, error) {
+	var scope observationscope.Scope
+	if err := checkFragmentCompletionFacts(group, logical, provenance); err != nil {
+		return nil, scope, err
+	}
+	rebuilt, err := reconstructPhysicalFragments(group, provenance)
+	if err != nil {
+		return nil, scope, err
+	}
+	recipe, err := verifiedFragmentView(rebuilt, logical, provenance)
+	if err != nil || recipe == nil {
+		return nil, scope, err
+	}
+	scope, ok := OriginalDataEncapsulation(rebuilt.Data(), provenance.OriginalLinkType, *recipe)
+	if !ok {
+		return nil, observationscope.Scope{}, errors.New("unrepresentable reassembled VXLAN encapsulation")
+	}
+	if rebuilt.NetworkLayer().LayerType() == layers.LayerTypeIPv4 {
+		return recipe, scope.WithOriginalIPv4(), nil
+	}
+	return recipe, scope.WithOriginalIPv6(), nil
+}
+
+func verifiedFragmentView(rebuilt gopacket.Packet, logical []byte, provenance *offline.PacketProvenance) (*packetview.Recipe, error) {
+	link := provenance.OriginalLinkType
+	var recipe *packetview.Recipe
+	var view packetview.View
+	if rebuilt.Layer(layers.LayerTypeVXLAN) != nil {
+		if !completeFragmentTransport(rebuilt) {
+			return nil, errors.New("inconsistent reassembled VXLAN transport length")
+		}
+		recipe = &packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{{Kind: packetview.VXLAN}}}
+		var err error
+		view, err = packetview.Apply(rebuilt.Data(), link, *recipe)
+		if err != nil {
+			return nil, fmt.Errorf("reassembled VXLAN: %w", err)
+		}
+	} else {
+		view = packetview.Decode(rebuilt.Data(), link)
+	}
+	if view.Status != packetview.Terminal || view.LinkType != provenance.EffectiveLinkType || !bytes.Equal(view.Packet.Data(), logical) {
+		return nil, errors.New("reassembled view differs from terminal logical record")
+	}
+	if recipe != nil && !completeFragmentTransport(view.Packet) {
+		return nil, errors.New("inconsistent inner IP or transport framing")
+	}
+	switch view.Packet.TransportLayer().(type) {
+	case *layers.TCP, *layers.UDP:
+		return recipe, nil
+	default:
+		return nil, errors.New("reassembled view has no terminal UDP or TCP transport")
+	}
+}
+
+// Decode tolerates zero IPv4/UDP lengths for offload and clips a UDP payload
+// to its declared length. A transformed group must prove the encapsulated
+// transport extent from its wire headers. Ethernet padding lies outside IP.
+func completeFragmentTransport(packet gopacket.Packet) bool {
+	if packet.Metadata().Truncated || packet.ErrorLayer() != nil || isIPFragment(packet) {
+		return false
+	}
+	switch ip := packet.NetworkLayer().(type) {
+	case *layers.IPv4:
+		if len(ip.Contents) < 20 || ip.Version != 4 || ip.Contents[2] == 0 && ip.Contents[3] == 0 {
+			return false
+		}
+	case *layers.IPv6:
+		if ip.Version != 6 || ip.Length == 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	udp, ok := packet.TransportLayer().(*layers.UDP)
+	if !ok {
+		_, tcp := packet.TransportLayer().(*layers.TCP)
+		return tcp
+	}
+	var previous gopacket.Layer
+	for _, layer := range packet.Layers() {
+		if layer == udp {
+			return previous != nil && udp.Length >= 8 && int(udp.Length) == len(previous.LayerPayload())
+		}
+		previous = layer
+	}
+	return false
+}
+
+func reconstructPhysicalFragments(group *packetview.FragmentOriginals, provenance *offline.PacketProvenance) (gopacket.Packet, error) {
 	// Limit each owner to one datagram. A second IP identity or tagged prefix
 	// cannot borrow fragments from the first. Use the supported native bounds
 	// independent of host Viper settings. Structural replay has no expiry clock:
 	// the peer's capture high-water and intervening records are not group data.
 	d4, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{MaxDatagrams: 1, MaxFragments: IPv4MaximumFragmentListLen, MaxFragmentsPerDatagram: IPv4MaximumFragmentListLen})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer d4.Close()
 	d6, err := NewIPv6DefragmenterWithConfig(IPv6DefragConfig{MaxDatagrams: 1, MaxFragments: IPv6MaximumFragmentListLen, MaxFragmentsPerDatagram: IPv6MaximumFragmentListLen})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer d6.Close()
 
@@ -45,40 +170,40 @@ func VerifyFragmentOriginals(group *packetview.FragmentOriginals, logical []byte
 	for i := 0; i < group.Len(); i++ {
 		data, link, ci, _, known := group.Record(i)
 		if !validFragmentCaptureInfo(ci, known, provenance.Context) {
-			return fmt.Errorf("physical fragment %d contradicts capture context", i)
+			return nil, fmt.Errorf("physical fragment %d contradicts capture context", i)
 		}
 		if provenance.Context.TimestampMissing && known && ci.Timestamp.After(provenance.EffectiveCapture.Timestamp) {
-			return errors.New("synthetic capture time precedes a physical contributor")
+			return nil, errors.New("synthetic capture time precedes a physical contributor")
 		}
 		input := packetview.DecodeOuter(data, link).Packet
 		input.Metadata().CaptureInfo = ci
 		network := input.NetworkLayer()
 		if network == nil {
-			return errors.New("fragment has no outer IP layer")
+			return nil, errors.New("fragment has no outer IP layer")
 		}
 		if _, ok := outerIPPrefix(input, link); !ok {
-			return errors.New("unsupported physical fragment link framing")
+			return nil, errors.New("unsupported physical fragment link framing")
 		}
 		index := cookedInterfaceIndex(input)
 		if i == 0 {
 			family, cookedIndex = network.LayerType(), index
 		} else if family != network.LayerType() || cookedIndex != index {
-			return errors.New("physical fragments change network family or interface")
+			return nil, errors.New("physical fragments change network family or interface")
 		}
 		namespace, err := fragmentNamespace(input, network, "")
 		if err != nil {
-			return fmt.Errorf("physical fragment %d namespace: %w", i, err)
+			return nil, fmt.Errorf("physical fragment %d namespace: %w", i, err)
 		}
 		var rebuilt gopacket.Packet
 		var retained int
 		switch ip := network.(type) {
 		case *layers.IPv4:
 			if !isIPv4Fragment(ip) || ip.Contents[2] == 0 && ip.Contents[3] == 0 {
-				return errors.New("expected a physical IPv4 fragment")
+				return nil, errors.New("expected a physical IPv4 fragment")
 			}
 			joined, err := d4.DefragIPv4ScopedWithTimestamp(ip, time.Time{}, namespace)
 			if err != nil {
-				return fmt.Errorf("physical IPv4 fragment %d: %w", i, err)
+				return nil, fmt.Errorf("physical IPv4 fragment %d: %w", i, err)
 			}
 			if joined != nil {
 				rebuilt = rebuildReassembledPacket(input, joined, link)
@@ -87,52 +212,43 @@ func VerifyFragmentOriginals(group *packetview.FragmentOriginals, logical []byte
 		case *layers.IPv6:
 			frag := outerIPv6FragmentLayer(input)
 			if frag == nil || frag.NextHeader == layers.IPProtocolESP || frag.FragmentOffset == 0 && !frag.MoreFragments && group.Len() != 1 {
-				return errors.New("expected a contributing outer IPv6 fragment")
+				return nil, errors.New("expected a contributing outer IPv6 fragment")
 			}
 			if i == 0 {
 				fragmentNext = frag.NextHeader
 			} else if frag.NextHeader != fragmentNext {
-				return errors.New("IPv6 fragment next headers disagree")
+				return nil, errors.New("IPv6 fragment next headers disagree")
 			}
 			joined, err := d6.DefragIPv6ScopedWithTimestamp(ip, frag, time.Time{}, namespace)
 			if err != nil {
-				return fmt.Errorf("physical IPv6 fragment %d: %w", i, err)
+				return nil, fmt.Errorf("physical IPv6 fragment %d: %w", i, err)
 			}
 			if joined != nil {
 				rebuilt = rebuildReassembledIPv6Packet(input, joined, link)
 			}
 			retained = d6.Snapshot().InFlightFragments
 		default:
-			return errors.New("unsupported fragment network layer")
+			return nil, errors.New("unsupported fragment network layer")
 		}
 		if rebuilt == nil {
 			if retained != i+1 {
-				return errors.New("physical fragment did not contribute to this datagram")
+				return nil, errors.New("physical fragment did not contribute to this datagram")
 			}
 			continue
 		}
-		if i != group.Len()-1 || rebuilt == input || !bytes.Equal(rebuilt.Data(), logical) {
-			return errors.New("fragment completion differs from logical record")
+		if i != group.Len()-1 || rebuilt == input {
+			return nil, errors.New("fragment group does not end at a single reassembly")
 		}
-		view := packetview.Decode(rebuilt.Data(), link)
-		if view.Status != packetview.Terminal {
-			return errors.New("unsupported reconstructed packet view")
-		}
-		switch view.Packet.TransportLayer().(type) {
-		case *layers.TCP, *layers.UDP:
-			return nil
-		default:
-			return errors.New("reassembled packet has no terminal UDP or TCP transport")
-		}
+		return rebuilt, nil
 	}
-	return errors.New("incomplete physical fragment group")
+	return nil, errors.New("incomplete physical fragment group")
 }
 
 func checkFragmentCompletionFacts(group *packetview.FragmentOriginals, logical []byte, source *offline.PacketProvenance) error {
 	if group.Len() == 0 || group.Len() > max(IPv4MaximumFragmentListLen, IPv6MaximumFragmentListLen) || len(group.Data()) > maxFragmentOriginalBytes {
 		return errors.New("invalid physical fragment group size")
 	}
-	if source == nil || !source.Derived || source.ViewRecipe != nil || source.OriginalLocator != (offline.Locator{}) || source.OriginalLinkType != source.EffectiveLinkType || uint32(source.OriginalLinkType) != source.Context.LinkType {
+	if source == nil || !source.Derived || source.ViewRecipe != nil || source.OriginalLocator != (offline.Locator{}) || uint32(source.OriginalLinkType) != source.Context.LinkType {
 		return errors.New("physical fragment group requires an outer IP reassembly")
 	}
 	_, link, last, ordinal, known := group.Record(group.Len() - 1)

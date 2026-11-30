@@ -119,12 +119,13 @@ func (m *Manager) packetStreamProbe(pinned *packetwire.BestEffortReplayIdentity)
 // labels on the outgoing message without mutating the owned packet batch.
 type bestEffortReplayStream struct {
 	*learnedwire.PacketStream
-	fragmentOriginalsVersion uint32
-	hunterID                 string
-	identity                 packetwire.BestEffortReplayIdentity
-	rpcCtx                   context.Context
-	abort                    context.CancelFunc
-	recvDone                 chan struct{}
+	fragmentOriginalsVersion  uint32
+	fragmentViewRecipeVersion uint32
+	hunterID                  string
+	identity                  packetwire.BestEffortReplayIdentity
+	rpcCtx                    context.Context
+	abort                     context.CancelFunc
+	recvDone                  chan struct{}
 
 	mu                  sync.Mutex
 	finishStarted       bool
@@ -136,6 +137,10 @@ type bestEffortReplayStream struct {
 }
 
 func (s *bestEffortReplayStream) FragmentOriginalsVersion() uint32 { return s.fragmentOriginalsVersion }
+
+func (s *bestEffortReplayStream) FragmentViewRecipeVersion() uint32 {
+	return s.fragmentViewRecipeVersion
+}
 
 func (*bestEffortReplayStream) OfflineProvenanceVersion() uint32 {
 	return packetwire.OfflineProvenanceVersion
@@ -162,7 +167,7 @@ func (s *bestEffortReplayStream) SendReplayBatch(batch *data.PacketBatch, admit 
 		return err
 	}
 	if s.fragmentOriginalsVersion == packetwire.FragmentOriginalsVersion {
-		if err := packetwire.ValidateBatchWithOfflineFragmentOriginals(wire, s.PacketViewProfile()); err != nil {
+		if err := packetwire.ValidateBatchWithOfflineFragmentViews(wire, s.PacketViewProfile(), s.fragmentViewRecipeVersion); err != nil {
 			return err
 		}
 	} else if err := packetwire.ValidateBatchRepresentations(wire, s.PacketViewProfile(), s.OfflineProvenanceVersion()); err != nil {

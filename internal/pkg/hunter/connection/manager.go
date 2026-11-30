@@ -1056,6 +1056,7 @@ func (m *Manager) register() error {
 
 	if m.config.PreserveFragmentOriginals {
 		req.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+		req.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
 	}
 	if err := m.lockRegistrationAdmission(m.registrationContext()); err != nil {
 		return err
@@ -1097,6 +1098,9 @@ func (m *Manager) register() error {
 	}
 	if resp.FragmentOriginalsVersion != req.FragmentOriginalsVersion {
 		return fmt.Errorf("registration fragment originals selection %d for offer %d: %w", resp.FragmentOriginalsVersion, req.FragmentOriginalsVersion, packetwire.ErrFragmentOriginalsUnsupported)
+	}
+	if resp.FragmentViewRecipeVersion > req.FragmentViewRecipeVersion {
+		return fmt.Errorf("registration fragment view recipe selection %d exceeds offer %d: %w", resp.FragmentViewRecipeVersion, req.FragmentViewRecipeVersion, packetwire.ErrFragmentViewRecipeUnsupported)
 	}
 	if resp.OfflineProvenanceVersion != 0 && resp.PacketViewProfile != packetwire.OriginalPacketViewProfile {
 		return errors.New("registration file provenance requires original packet views")
@@ -1342,6 +1346,9 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if control.FragmentOriginalsVersion != requiredFragments || m.registration.GetFragmentOriginalsVersion() != requiredFragments || requiredFragments != 0 && replay == nil {
 		return fmt.Errorf("packet readiness fragment originals selection: %w", packetwire.ErrFragmentOriginalsUnsupported)
 	}
+	if control.FragmentViewRecipeVersion != m.registration.GetFragmentViewRecipeVersion() || control.FragmentViewRecipeVersion > packetwire.FragmentViewRecipeVersion || control.FragmentViewRecipeVersion != 0 && requiredFragments == 0 {
+		return fmt.Errorf("packet readiness fragment view recipe selection: %w", packetwire.ErrFragmentViewRecipeUnsupported)
+	}
 	if replay != nil {
 		if control.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
 			return fmt.Errorf("best-effort replay readiness: %w", packetwire.ErrOfflineProvenanceUnsupported)
@@ -1364,7 +1371,13 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 		return err
 	}
 	if replay != nil {
-		owned := &bestEffortReplayStream{fragmentOriginalsVersion: control.FragmentOriginalsVersion, PacketStream: learnedwire.NewPacketStream(stream, nil, bits, profile), hunterID: m.config.HunterID, identity: *replay, rpcCtx: lifetime, abort: abortReplay, recvDone: make(chan struct{})}
+		owned := &bestEffortReplayStream{
+			PacketStream:              learnedwire.NewPacketStream(stream, nil, bits, profile),
+			fragmentOriginalsVersion:  control.FragmentOriginalsVersion,
+			fragmentViewRecipeVersion: control.FragmentViewRecipeVersion,
+			hunterID:                  m.config.HunterID, identity: *replay, rpcCtx: lifetime, abort: abortReplay,
+			recvDone: make(chan struct{}),
+		}
 		m.packetMu.Lock()
 		pass.stream = owned
 		pass.replayIdentity = replay

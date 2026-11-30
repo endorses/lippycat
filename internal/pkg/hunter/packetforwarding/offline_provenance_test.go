@@ -35,11 +35,12 @@ func offlineTransportPacket(t *testing.T) *data.CapturedPacket {
 func TestOfflineReadinessRequiresIndependentWholeSelection(t *testing.T) {
 	id := &data.RawPacketIdentity{SourceId: "hunter"}
 	for name, mutate := range map[string]func(*data.ReliablePacketControl){
-		"legacy":             func(c *data.ReliablePacketControl) { c.OfflineProvenanceVersion = 0 },
-		"future":             func(c *data.ReliablePacketControl) { c.OfflineProvenanceVersion = 2 },
-		"no original views":  func(c *data.ReliablePacketControl) { c.PacketViewProfile = 0 },
-		"no retirement":      func(c *data.ReliablePacketControl) { c.SessionRetirementVersion = 0 },
-		"nested negotiation": func(c *data.ReliablePacketControl) { c.Control.OfflineProvenanceVersion = 1 },
+		"legacy":                 func(c *data.ReliablePacketControl) { c.OfflineProvenanceVersion = 0 },
+		"future":                 func(c *data.ReliablePacketControl) { c.OfflineProvenanceVersion = 2 },
+		"no original views":      func(c *data.ReliablePacketControl) { c.PacketViewProfile = 0 },
+		"no retirement":          func(c *data.ReliablePacketControl) { c.SessionRetirementVersion = 0 },
+		"nested negotiation":     func(c *data.ReliablePacketControl) { c.Control.OfflineProvenanceVersion = 1 },
+		"finite fragment recipe": func(c *data.ReliablePacketControl) { c.Control.FragmentViewRecipeVersion = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := &data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, PacketViewProfile: 1, RawLinkTypeBits: 32, OfflineProvenanceVersion: 1, SessionRetirementVersion: 1, Control: &data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME}}

@@ -628,7 +628,11 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		normalized.Stats.BestEffortNoStreamPacketProducts = b.Stats.GetBestEffortNoStreamPacketProducts()
 		normalized.Stats.BestEffortNoStreamPacketProductsKnown = b.Stats.BestEffortNoStreamPacketProducts != nil
 		normalized.Stats.BestEffortEncodingErrorPacketProducts = b.Stats.GetBestEffortEncodingErrorPacketProducts()
+		normalized.Stats.BestEffortDiskReplayDiscardedPacketProducts = b.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
+		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecords = b.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 		normalized.Stats.BestEffortEncodingErrorPacketProductsKnown = b.Stats.BestEffortEncodingErrorPacketProducts != nil
+		normalized.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
+		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 		normalized.Stats.SelectedPacketProducts = b.Stats.GetSelectedPacketProducts()
 		normalized.Stats.RawDestinationRefusedPacketProductsKnown = b.Stats.RawDestinationRefusedPacketProducts != nil
 		normalized.Stats.SelectedPacketProductsKnown = b.Stats.SelectedPacketProducts != nil

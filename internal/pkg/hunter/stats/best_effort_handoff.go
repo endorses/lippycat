@@ -39,3 +39,21 @@ func (c *Collector) RecordBestEffortEncodingErrorPacketProducts(count uint64) {
 	counterutil.Add(&c.bestEffortEncodingErrorPacketProducts, count, &c.counterSaturated)
 	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
 }
+
+// EnableBestEffortDiskReplayCounters records that this source has composed a
+// best-effort sender with a disk reader. Its totals survive route replacement.
+func (c *Collector) EnableBestEffortDiskReplayCounters() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.bestEffortDiskReplayKnown = true
+}
+
+// RecordBestEffortDiskReplayDiscards counts the reader's terminal settlement.
+// Only known packet-product counts contribute to the legacy drop aggregate.
+func (c *Collector) RecordBestEffortDiskReplayDiscards(products, unknownRecords uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.diskReplayDiscardedPacketProducts, products, &c.counterSaturated)
+	counterutil.Add(&c.diskReplayDiscardedUnknownRecords, unknownRecords, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, products, &c.counterSaturated)
+}

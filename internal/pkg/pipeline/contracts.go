@@ -277,6 +277,12 @@ type BatchStats struct {
 	BestEffortNoStreamPacketProductsKnown      bool
 	BestEffortEncodingErrorPacketProducts      uint64
 	BestEffortEncodingErrorPacketProductsKnown bool
+	// Terminal disk replay settlements carry separate units for known products
+	// and records whose original product count is unknown.
+	BestEffortDiskReplayDiscardedPacketProducts      uint64
+	BestEffortDiskReplayDiscardedPacketProductsKnown bool
+	BestEffortDiskReplayDiscardedUnknownRecords      uint64
+	BestEffortDiskReplayDiscardedUnknownRecordsKnown bool
 	// ObservedCaptureBoundaryRefusedAttempts counts refused observed-boundary
 	// calls, not packet products. It is a nonadditive legacy dropped subset.
 	ObservedCaptureBoundaryRefusedAttempts      uint64

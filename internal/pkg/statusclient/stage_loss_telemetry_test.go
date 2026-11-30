@@ -105,6 +105,8 @@ func TestDiscardCauseJSONPreservesOptionalCountsWithoutIncrementingLegacyTotals(
 		{BestEffortNoStreamPacketProducts: proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(11)},
 		{BestEffortNoStreamPacketProducts: proto.Uint64(5)},
 		{BestEffortEncodingErrorPacketProducts: proto.Uint64(0)},
+		{BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(0), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(3)},
+		{BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(11)},
 		{ShutdownDiscardedPacketProducts: proto.Uint64(5), ManagerRetirementDiscardedPacketProducts: proto.Uint64(0)},
 	} {
 		wire, err := HunterToJSON(&management.ConnectedHunter{Stats: stats}, false)
@@ -114,6 +116,8 @@ func TestDiscardCauseJSONPreservesOptionalCountsWithoutIncrementingLegacyTotals(
 		}
 		require.NoError(t, json.Unmarshal(wire, &got))
 		for key, want := range map[string]*uint64{
+			"best_effort_disk_replay_discarded_packet_products": stats.BestEffortDiskReplayDiscardedPacketProducts,
+			"best_effort_disk_replay_discarded_unknown_records": stats.BestEffortDiskReplayDiscardedUnknownRecords,
 			"best_effort_no_stream_packet_products":             stats.BestEffortNoStreamPacketProducts,
 			"best_effort_encoding_error_packet_products":        stats.BestEffortEncodingErrorPacketProducts,
 			"shutdown_discarded_packet_products":                stats.ShutdownDiscardedPacketProducts,

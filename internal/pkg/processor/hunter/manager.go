@@ -128,6 +128,8 @@ type ConnectedHunter struct {
 	ForwardingRepresentationRefusedPacketProducts *uint64
 	BestEffortNoStreamPacketProducts              *uint64
 	BestEffortEncodingErrorPacketProducts         *uint64
+	BestEffortDiskReplayDiscardedPacketProducts   *uint64
+	BestEffortDiskReplayDiscardedUnknownRecords   *uint64
 }
 
 // ForwardingContract is the processor-authoritative transport contract
@@ -537,6 +539,8 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.ForwardingRepresentationRefusedPacketProducts = types.CloneOptionalUint64(stats.ForwardingRepresentationRefusedPacketProducts)
 			hunter.BestEffortNoStreamPacketProducts = types.CloneOptionalUint64(stats.BestEffortNoStreamPacketProducts)
 			hunter.BestEffortEncodingErrorPacketProducts = types.CloneOptionalUint64(stats.BestEffortEncodingErrorPacketProducts)
+			hunter.BestEffortDiskReplayDiscardedPacketProducts = types.CloneOptionalUint64(stats.BestEffortDiskReplayDiscardedPacketProducts)
+			hunter.BestEffortDiskReplayDiscardedUnknownRecords = types.CloneOptionalUint64(stats.BestEffortDiskReplayDiscardedUnknownRecords)
 			hunter.RetirementDiscards = nil
 			if stats.RetirementDiscards != nil {
 				hunter.RetirementDiscards = proto.Uint64(*stats.RetirementDiscards)
@@ -767,6 +771,8 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.ForwardingRepresentationRefusedPacketProducts = types.CloneOptionalUint64(hunter.ForwardingRepresentationRefusedPacketProducts)
 		snapshot.BestEffortNoStreamPacketProducts = types.CloneOptionalUint64(hunter.BestEffortNoStreamPacketProducts)
 		snapshot.BestEffortEncodingErrorPacketProducts = types.CloneOptionalUint64(hunter.BestEffortEncodingErrorPacketProducts)
+		snapshot.BestEffortDiskReplayDiscardedPacketProducts = types.CloneOptionalUint64(hunter.BestEffortDiskReplayDiscardedPacketProducts)
+		snapshot.BestEffortDiskReplayDiscardedUnknownRecords = types.CloneOptionalUint64(hunter.BestEffortDiskReplayDiscardedUnknownRecords)
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
 		}

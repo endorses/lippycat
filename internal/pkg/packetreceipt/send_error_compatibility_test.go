@@ -89,8 +89,8 @@ func TestSendErrorLegacySignedCustodyCompatibility(t *testing.T) {
 	}
 }
 
-func TestPreSendDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
-	legacy := legacyStatsDescriptor(t, "best_effort_no_stream_packet_products", "best_effort_encoding_error_packet_products")
+func TestBestEffortDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
+	legacy := legacyStatsDescriptor(t, "best_effort_no_stream_packet_products", "best_effort_encoding_error_packet_products", "best_effort_disk_replay_discarded_packet_products", "best_effort_disk_replay_discarded_unknown_records")
 	batchDescriptor := legacy.Messages().ByName("PacketBatch")
 	signer, verifier := receiptAuthority(t, "pre-send-drops")
 	message := custodyTestMessage(4)
@@ -98,6 +98,7 @@ func TestPreSendDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
 		CounterEpoch: "source", BatchChannelDrops: math.MaxUint64, CountersSaturated: proto.Bool(true),
 		ForwardingRepresentationRefusedPacketProducts: proto.Uint64(1),
 		BestEffortNoStreamPacketProducts:              proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(math.MaxUint64),
+		BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(math.MaxUint64), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(0),
 	}
 	digest, err := BatchDigest(message.Batch)
 	require.NoError(t, err)
@@ -120,6 +121,12 @@ func TestPreSendDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
 
 	changed := proto.Clone(restored).(*data.PacketBatch)
 	changed.Stats.BestEffortNoStreamPacketProducts = nil
+	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
+	changed = proto.Clone(restored).(*data.PacketBatch)
+	changed.Stats.BestEffortDiskReplayDiscardedPacketProducts = proto.Uint64(1)
+	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
+	changed = proto.Clone(restored).(*data.PacketBatch)
+	changed.Stats.BestEffortDiskReplayDiscardedUnknownRecords = nil
 	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
 	restored.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(0)
 	require.Error(t, verifier.Verify(receipt, message.Identity, restored))

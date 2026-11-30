@@ -185,6 +185,10 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.BestEffortNoStreamPacketProductsKnown = b.Stats.BestEffortNoStreamPacketProducts != nil
 		out.Stats.BestEffortEncodingErrorPacketProducts = b.Stats.GetBestEffortEncodingErrorPacketProducts()
 		out.Stats.BestEffortEncodingErrorPacketProductsKnown = b.Stats.BestEffortEncodingErrorPacketProducts != nil
+		out.Stats.BestEffortDiskReplayDiscardedPacketProducts = b.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
+		out.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
+		out.Stats.BestEffortDiskReplayDiscardedUnknownRecords = b.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
+		out.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 		out.Stats.ObservedCaptureBoundaryRefusedAttempts = b.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 		out.Stats.QueuedBoundaryRefusedPacketProducts = b.Stats.GetQueuedBoundaryRefusedPacketProducts()
 		out.Stats.BestEffortHandedOffPacketProducts = b.Stats.GetBestEffortHandedOffPacketProducts()
@@ -268,6 +272,12 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.BestEffortEncodingErrorPacketProductsKnown {
 			out.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(b.Stats.BestEffortEncodingErrorPacketProducts)
+		}
+		if b.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown {
+			out.Stats.BestEffortDiskReplayDiscardedPacketProducts = proto.Uint64(b.Stats.BestEffortDiskReplayDiscardedPacketProducts)
+		}
+		if b.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown {
+			out.Stats.BestEffortDiskReplayDiscardedUnknownRecords = proto.Uint64(b.Stats.BestEffortDiskReplayDiscardedUnknownRecords)
 		}
 		if b.Stats.SelectionRevalidationRejectedPacketProductsKnown {
 			out.Stats.SelectionRevalidationRejectedPacketProducts = proto.Uint64(b.Stats.SelectionRevalidationRejectedPacketProducts)

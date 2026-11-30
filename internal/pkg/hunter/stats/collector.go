@@ -29,6 +29,9 @@ type Collector struct {
 	bestEffortNoStreamPacketProducts            atomic.Uint64
 	bestEffortEncodingErrorPacketProducts       atomic.Uint64
 	bestEffortSenderKnown                       bool
+	bestEffortDiskReplayKnown                   bool
+	diskReplayDiscardedPacketProducts           atomic.Uint64
+	diskReplayDiscardedUnknownRecords           atomic.Uint64
 	rawDestinationRefusedPacketProducts         atomic.Uint64
 	rawDestinationRefusedKnown                  bool
 	selectedPacketProducts                      atomic.Uint64
@@ -389,6 +392,11 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	}
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
 	queuedRefusals := counts.QueuedBoundaryRefusedPacketProducts
+	var diskReplayProducts, diskReplayUnknown *uint64
+	if counts.BestEffortDiskReplayDiscardsKnown {
+		diskReplayProducts = proto.Uint64(counts.BestEffortDiskReplayDiscardedPacketProducts)
+		diskReplayUnknown = proto.Uint64(counts.BestEffortDiskReplayDiscardedUnknownRecords)
+	}
 	var noStream, encodingError *uint64
 	if counts.BestEffortPreSendDropsKnown {
 		noStream = proto.Uint64(counts.BestEffortNoStreamPacketProducts)
@@ -449,6 +457,8 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		QueuedBoundaryRefusedPacketProducts:         &queuedRefusals,
 		BestEffortNoStreamPacketProducts:            noStream,
 		BestEffortEncodingErrorPacketProducts:       encodingError,
+		BestEffortDiskReplayDiscardedPacketProducts: diskReplayProducts,
+		BestEffortDiskReplayDiscardedUnknownRecords: diskReplayUnknown,
 		BestEffortHandedOffPacketProducts:           handedOff,
 		RawDestinationRefusedPacketProducts:         rawDestinationRefused,
 		SelectedPacketProducts:                      selected,

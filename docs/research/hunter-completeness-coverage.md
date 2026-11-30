@@ -6546,3 +6546,9 @@ An explicitly empty canonical keylog setting clears a lower-priority YAML path f
 ### Effective SIP retention limits
 
 The effective configuration report now covers 68 settings. The SIP retention rows use the same typed resolver as capture startup and report separate payload and metadata byte limits shared across the producer’s SIP buffers. Tests verify both defaults, a selected YAML value, the environment override of a malformed lower-priority value, and preservation of the largest unsigned byte count in both capture modes. [Runtime resolver](../../internal/pkg/sipretentionconfig/config.go) and [command report](../../cmd/show/config_test.go).
+
+### Best-effort disk replay losses
+
+When a best-effort disk reader permanently discards a record before RPC, it counts known packet products and unknown-cardinality records separately. Known products continue to contribute to the legacy batch drop total. The record counter has its own units. A source reports measured zero once its replay reader is available. Temporarily deferred reads leave both counts unchanged. Closing a route uses the existing retirement accounting. [Sender tests](../../internal/pkg/hunter/forwarding/disk_retirement_test.go) and [source counter tests](../../internal/pkg/hunter/stats/best_effort_handoff_test.go).
+
+The processor keeps heartbeat and received batch reports separate, including their source counter epoch and saturation marker. Actual TLS and relay tests verify both counts through processor status and topology. CLI JSON and the remote Statistics and Nodes views preserve absent, zero and nonzero values without adding unknown record counts to packet totals. [Processor batch reports](../../internal/pkg/processor/packet_batch_reports_integration_test.go) and [JSON projection](../../internal/pkg/statusclient/stage_loss_telemetry_test.go).

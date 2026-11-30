@@ -23,12 +23,14 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			ShutdownDiscardedPacketProducts: proto.Uint64(0), ManagerRetirementDiscardedPacketProducts: proto.Uint64(3),
 			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(6),
 			BestEffortNoStreamPacketProducts:              proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(1),
+			BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(2), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(0),
 		}, 62, 12, 46},
 		{"batch", &data.BatchStats{
 			BatchChannelDrops: 7, RetirementDiscards: proto.Uint64(4),
 			ShutdownDiscardedPacketProducts: proto.Uint64(0), ManagerRetirementDiscardedPacketProducts: proto.Uint64(3),
 			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0),
 			BestEffortNoStreamPacketProducts:              proto.Uint64(2), BestEffortEncodingErrorPacketProducts: proto.Uint64(0),
+			BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(0), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(3),
 		}, 30, 7, 15},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,11 +62,11 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, proto.Unmarshal(payload, roundtrip.Interface()))
 			fields := roundtrip.Descriptor().Fields()
-			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew)))
-			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew+1)))
-			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew+2)))
-			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew+3)))
-			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew+4)))
+			for offset := range 7 {
+				field := fields.ByNumber(tc.firstNew + protoreflect.FieldNumber(offset))
+				require.True(t, field.HasPresence())
+				require.False(t, roundtrip.Has(field))
+			}
 		})
 	}
 }

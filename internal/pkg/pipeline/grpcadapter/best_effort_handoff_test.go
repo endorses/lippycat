@@ -53,3 +53,18 @@ func TestBestEffortPreSendCounterAvailability(t *testing.T) {
 		}
 	}
 }
+
+func TestDiskReplayDiscardsPreserveSeparateWirePresence(t *testing.T) {
+	for _, products := range []*uint64{nil, proto.Uint64(0), proto.Uint64(^uint64(0))} {
+		for _, records := range []*uint64{nil, proto.Uint64(0), proto.Uint64(7)} {
+			wire := &data.PacketBatch{Stats: &data.BatchStats{BestEffortDiskReplayDiscardedPacketProducts: products, BestEffortDiskReplayDiscardedUnknownRecords: records}}
+			batch, err := FromPacketBatch(wire)
+			require.NoError(t, err)
+			require.Equal(t, products != nil, batch.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown)
+			require.Equal(t, records != nil, batch.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown)
+			out, err := ToPacketBatch(batch)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(wire, out))
+		}
+	}
+}

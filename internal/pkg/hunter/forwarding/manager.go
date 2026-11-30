@@ -494,6 +494,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		}
 	}
 	if startSender && config.DurableSendNext == nil {
+		if recorder, ok := statsCollector.(interface{ EnableBestEffortDiskReplayCounters() }); ok && m.diskBuffer != nil {
+			recorder.EnableBestEffortDiskReplayCounters()
+		}
 		if recorder, ok := statsCollector.(interface{ EnableBestEffortHandoffCounters() }); ok {
 			recorder.EnableBestEffortHandoffCounters()
 		}
@@ -1138,6 +1141,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var sendErrors uint64
 	var noStream, encodingError uint64
 	var preSendDropsKnown bool
+	var diskReplayProducts, diskReplayUnknown uint64
+	var diskReplayKnown bool
 	var representationRefused uint64
 	var representationRefusedKnown bool
 	var handedOff uint64
@@ -1215,6 +1220,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		noStream = snapshot.BestEffortNoStreamPacketProducts
 		encodingError = snapshot.BestEffortEncodingErrorPacketProducts
 		preSendDropsKnown = snapshot.BestEffortPreSendDropsKnown
+		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
+		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
+		diskReplayKnown = snapshot.BestEffortDiskReplayDiscardsKnown
 		representationRefused = snapshot.ForwardingRepresentationRefusedPacketProducts
 		representationRefusedKnown = snapshot.ForwardingRepresentationRefusedPacketProductsKnown
 		handedOff = snapshot.BestEffortHandedOffPacketProducts
@@ -1274,6 +1282,10 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			BestEffortNoStreamPacketProductsKnown:            preSendDropsKnown,
 			BestEffortEncodingErrorPacketProducts:            encodingError,
 			BestEffortEncodingErrorPacketProductsKnown:       preSendDropsKnown,
+			BestEffortDiskReplayDiscardedPacketProducts:      diskReplayProducts,
+			BestEffortDiskReplayDiscardedPacketProductsKnown: diskReplayKnown,
+			BestEffortDiskReplayDiscardedUnknownRecords:      diskReplayUnknown,
+			BestEffortDiskReplayDiscardedUnknownRecordsKnown: diskReplayKnown,
 			SendErrorPacketProducts:                          sendErrors,
 			BestEffortHandedOffPacketProducts:                handedOff, BestEffortHandedOffPacketProductsKnown: handedOffKnown,
 			SendErrorPacketProductsKnown:                sendErrorsKnown,
@@ -1507,6 +1519,20 @@ func (m *Manager) shutdownCutoff() bool {
 	return m.config.ShutdownCutoff != nil && m.config.ShutdownCutoff()
 }
 
+func (m *Manager) recordDiskReplaySettlement(settled buffer.Settlement) {
+	if settled.PacketProducts == 0 && settled.UnknownRecords == 0 {
+		return
+	}
+	if measured, ok := m.statsCollector.(interface{ RecordBestEffortDiskReplayDiscards(uint64, uint64) }); ok {
+		measured.RecordBestEffortDiskReplayDiscards(settled.PacketProducts, settled.UnknownRecords)
+	} else {
+		m.statsCollector.IncrementDropped(settled.PacketProducts)
+	}
+	if settled.UnknownRecords != 0 {
+		logger.Warn("Discarded disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
+	}
+}
+
 func (m *Manager) recordCustodyDiscard(count uint64, shutdown bool) {
 	if measured, ok := m.statsCollector.(interface{ RecordCustodyDiscard(uint64, bool) }); ok {
 		measured.RecordCustodyDiscard(count, shutdown)
@@ -1699,10 +1725,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 			}
 			m.overflowMu.Lock()
 			batch, settled, err := m.readBudgetedDiskBatch()
-			m.statsCollector.IncrementDropped(settled.PacketProducts)
-			if settled.UnknownRecords != 0 {
-				logger.Warn("Discarded disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
-			}
+			m.recordDiskReplaySettlement(settled)
 			if errors.Is(err, buffer.ErrReadAdmissionDeferred) {
 				// Record and sidecar remain untouched; retry only after a later sender tick.
 			} else if err != nil {

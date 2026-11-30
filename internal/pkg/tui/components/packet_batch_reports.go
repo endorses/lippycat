@@ -101,6 +101,8 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Peer representation refused packet products: " + batchReportCount(s.ForwardingRepresentationRefusedPacketProducts),
 		"Best-effort discards without a stream (packet products): " + batchReportCount(s.BestEffortNoStreamPacketProducts),
 		"Best-effort encoding or validation discards (packet products): " + batchReportCount(s.BestEffortEncodingErrorPacketProducts),
+		"Best-effort disk replay discarded packet products: " + batchReportCount(s.BestEffortDiskReplayDiscardedPacketProducts),
+		"Best-effort disk replay discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskReplayDiscardedUnknownRecords),
 		"These discard counts can overlap legacy drop and retirement counters.",
 		"Selected retirement discards: " + batchReportCount(s.RetirementDiscards) + "; capture-queue retired products: " + batchReportCount(s.CaptureQueueRetiredPacketProducts),
 	}

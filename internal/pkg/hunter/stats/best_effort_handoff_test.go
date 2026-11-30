@@ -142,3 +142,49 @@ func TestBestEffortPreSendDropsShareSourceBarrierAndEpoch(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskReplayDiscardsAvailabilityCoherenceAndSaturation(t *testing.T) {
+	c := New()
+	c.EnableBestEffortHandoffCounters()
+	before := c.ToProto(0)
+	require.Nil(t, before.BestEffortDiskReplayDiscardedPacketProducts)
+	require.Nil(t, before.BestEffortDiskReplayDiscardedUnknownRecords)
+	c.EnableBestEffortDiskReplayCounters()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				c.RecordBestEffortDiskReplayDiscards(2, 1)
+			}
+		})
+	}
+	for range 100 {
+		s := c.CounterSnapshot()
+		require.True(t, s.BestEffortDiskReplayDiscardsKnown)
+		require.Equal(t, s.BestEffortDiskReplayDiscardedPacketProducts, s.PostCaptureDropped)
+		require.Equal(t, 2*s.BestEffortDiskReplayDiscardedUnknownRecords, s.PostCaptureDropped)
+	}
+	wg.Wait()
+	c.EnableBestEffortDiskReplayCounters()
+	after := c.ToProto(0)
+	require.Equal(t, before.CounterEpoch, after.CounterEpoch)
+	require.EqualValues(t, 800, after.BatchChannelDrops)
+	require.EqualValues(t, 400, after.GetBestEffortDiskReplayDiscardedUnknownRecords())
+	for _, unknown := range []bool{false, true} {
+		c := New()
+		c.EnableBestEffortDiskReplayCounters()
+		products, records := uint64(math.MaxUint64), uint64(0)
+		if unknown {
+			products, records = records, products
+		}
+		c.RecordBestEffortDiskReplayDiscards(products, records)
+		require.False(t, c.CounterSnapshot().Saturated)
+		c.RecordBestEffortDiskReplayDiscards(min(products, 1), min(records, 1))
+		c.RecordBestEffortDiskReplayDiscards(0, 0)
+		s := c.ToProto(0)
+		require.True(t, s.GetCountersSaturated())
+		require.Equal(t, products, s.GetBestEffortDiskReplayDiscardedPacketProducts())
+		require.Equal(t, products, s.BatchChannelDrops)
+		require.Equal(t, records, s.GetBestEffortDiskReplayDiscardedUnknownRecords())
+	}
+}

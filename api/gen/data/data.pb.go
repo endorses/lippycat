@@ -3833,8 +3833,16 @@ type BatchStats struct {
 	// or validation error before Send. Peer capability refusals are counted
 	// separately. Same lifetime, availability and legacy inclusion as above.
 	BestEffortEncodingErrorPacketProducts *uint64 `protobuf:"varint,34,opt,name=best_effort_encoding_error_packet_products,json=bestEffortEncodingErrorPacketProducts,proto3,oneof" json:"best_effort_encoding_error_packet_products,omitempty"`
-	unknownFields                         protoimpl.UnknownFields
-	sizeCache                             protoimpl.SizeCache
+	// Best-effort overflow records terminally discarded during sender replay
+	// before RPC. Known packet products already contribute to legacy drop totals.
+	// Unknown-cardinality records have separate units and never enter packet
+	// totals. Deferred reads and manager/shutdown cleanup are excluded. Both
+	// fields use the source counter epoch and saturation marker. An actual disk
+	// replay reader reports measured zero; absent means unavailable.
+	BestEffortDiskReplayDiscardedPacketProducts *uint64 `protobuf:"varint,35,opt,name=best_effort_disk_replay_discarded_packet_products,json=bestEffortDiskReplayDiscardedPacketProducts,proto3,oneof" json:"best_effort_disk_replay_discarded_packet_products,omitempty"`
+	BestEffortDiskReplayDiscardedUnknownRecords *uint64 `protobuf:"varint,36,opt,name=best_effort_disk_replay_discarded_unknown_records,json=bestEffortDiskReplayDiscardedUnknownRecords,proto3,oneof" json:"best_effort_disk_replay_discarded_unknown_records,omitempty"`
+	unknownFields                               protoimpl.UnknownFields
+	sizeCache                                   protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -4101,6 +4109,20 @@ func (x *BatchStats) GetBestEffortNoStreamPacketProducts() uint64 {
 func (x *BatchStats) GetBestEffortEncodingErrorPacketProducts() uint64 {
 	if x != nil && x.BestEffortEncodingErrorPacketProducts != nil {
 		return *x.BestEffortEncodingErrorPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetBestEffortDiskReplayDiscardedPacketProducts() uint64 {
+	if x != nil && x.BestEffortDiskReplayDiscardedPacketProducts != nil {
+		return *x.BestEffortDiskReplayDiscardedPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetBestEffortDiskReplayDiscardedUnknownRecords() uint64 {
+	if x != nil && x.BestEffortDiskReplayDiscardedUnknownRecords != nil {
+		return *x.BestEffortDiskReplayDiscardedUnknownRecords
 	}
 	return 0
 }
@@ -6178,7 +6200,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xee\x17\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xb4\x1a\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -6216,7 +6238,9 @@ const file_data_proto_rawDesc = "" +
 	",manager_retirement_discarded_packet_products\x18\x1f \x01(\x04H\x0eR(managerRetirementDiscardedPacketProducts\x88\x01\x01\x12m\n" +
 	"1forwarding_representation_refused_packet_products\x18  \x01(\x04H\x0fR-forwardingRepresentationRefusedPacketProducts\x88\x01\x01\x12T\n" +
 	"%best_effort_no_stream_packet_products\x18! \x01(\x04H\x10R bestEffortNoStreamPacketProducts\x88\x01\x01\x12^\n" +
-	"*best_effort_encoding_error_packet_products\x18\" \x01(\x04H\x11R%bestEffortEncodingErrorPacketProducts\x88\x01\x01B\x16\n" +
+	"*best_effort_encoding_error_packet_products\x18\" \x01(\x04H\x11R%bestEffortEncodingErrorPacketProducts\x88\x01\x01\x12k\n" +
+	"1best_effort_disk_replay_discarded_packet_products\x18# \x01(\x04H\x12R+bestEffortDiskReplayDiscardedPacketProducts\x88\x01\x01\x12k\n" +
+	"1best_effort_disk_replay_discarded_unknown_records\x18$ \x01(\x04H\x13R+bestEffortDiskReplayDiscardedUnknownRecords\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -6234,7 +6258,9 @@ const file_data_proto_rawDesc = "" +
 	"-_manager_retirement_discarded_packet_productsB4\n" +
 	"2_forwarding_representation_refused_packet_productsB(\n" +
 	"&_best_effort_no_stream_packet_productsB-\n" +
-	"+_best_effort_encoding_error_packet_products\"\xde\x02\n" +
+	"+_best_effort_encoding_error_packet_productsB4\n" +
+	"2_best_effort_disk_replay_discarded_packet_productsB4\n" +
+	"2_best_effort_disk_replay_discarded_unknown_records\"\xde\x02\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

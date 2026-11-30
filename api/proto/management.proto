@@ -557,6 +557,14 @@ message HunterStats {
     // or validation error before Send. Peer capability refusals are counted
     // separately. Same lifetime, availability and legacy inclusion as above.
     optional uint64 best_effort_encoding_error_packet_products = 66;
+    // Best-effort overflow records terminally discarded during sender replay
+    // before RPC. Known packet products already contribute to legacy drop totals.
+    // Unknown-cardinality records have separate units and never enter packet
+    // totals. Deferred reads and manager/shutdown cleanup are excluded. Both
+    // fields use the source counter epoch and saturation marker. An actual disk
+    // replay reader reports measured zero; absent means unavailable.
+    optional uint64 best_effort_disk_replay_discarded_packet_products = 67;
+    optional uint64 best_effort_disk_replay_discarded_unknown_records = 68;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

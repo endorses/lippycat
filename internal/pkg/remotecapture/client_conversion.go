@@ -414,9 +414,13 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		ForwardingRepresentationRefusedPacketProducts:      stats.GetForwardingRepresentationRefusedPacketProducts(),
 		BestEffortNoStreamPacketProducts:                   stats.GetBestEffortNoStreamPacketProducts(),
 		BestEffortEncodingErrorPacketProducts:              stats.GetBestEffortEncodingErrorPacketProducts(),
+		BestEffortDiskReplayDiscardedPacketProducts:        stats.GetBestEffortDiskReplayDiscardedPacketProducts(),
+		BestEffortDiskReplayDiscardedUnknownRecords:        stats.GetBestEffortDiskReplayDiscardedUnknownRecords(),
 		ForwardingRepresentationRefusedPacketProductsKnown: stats.ForwardingRepresentationRefusedPacketProducts != nil,
 		BestEffortNoStreamPacketProductsKnown:              stats.BestEffortNoStreamPacketProducts != nil,
 		BestEffortEncodingErrorPacketProductsKnown:         stats.BestEffortEncodingErrorPacketProducts != nil,
+		BestEffortDiskReplayDiscardedPacketProductsKnown:   stats.BestEffortDiskReplayDiscardedPacketProducts != nil,
+		BestEffortDiskReplayDiscardedUnknownRecordsKnown:   stats.BestEffortDiskReplayDiscardedUnknownRecords != nil,
 	}
 }
 

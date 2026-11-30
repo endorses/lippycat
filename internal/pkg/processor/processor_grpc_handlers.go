@@ -834,6 +834,8 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 				ForwardingRepresentationRefusedPacketProducts: types.CloneOptionalUint64(h.ForwardingRepresentationRefusedPacketProducts),
 				BestEffortNoStreamPacketProducts:              types.CloneOptionalUint64(h.BestEffortNoStreamPacketProducts),
 				BestEffortEncodingErrorPacketProducts:         types.CloneOptionalUint64(h.BestEffortEncodingErrorPacketProducts),
+				BestEffortDiskReplayDiscardedPacketProducts:   types.CloneOptionalUint64(h.BestEffortDiskReplayDiscardedPacketProducts),
+				BestEffortDiskReplayDiscardedUnknownRecords:   types.CloneOptionalUint64(h.BestEffortDiskReplayDiscardedUnknownRecords),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities, // Hunter capabilities (filter types, etc.)
@@ -1205,6 +1207,8 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 				ForwardingRepresentationRefusedPacketProducts: types.CloneOptionalUint64(h.ForwardingRepresentationRefusedPacketProducts),
 				BestEffortNoStreamPacketProducts:              types.CloneOptionalUint64(h.BestEffortNoStreamPacketProducts),
 				BestEffortEncodingErrorPacketProducts:         types.CloneOptionalUint64(h.BestEffortEncodingErrorPacketProducts),
+				BestEffortDiskReplayDiscardedPacketProducts:   types.CloneOptionalUint64(h.BestEffortDiskReplayDiscardedPacketProducts),
+				BestEffortDiskReplayDiscardedUnknownRecords:   types.CloneOptionalUint64(h.BestEffortDiskReplayDiscardedUnknownRecords),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities,

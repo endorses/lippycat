@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/stretchr/testify/require"
 )
@@ -37,6 +38,10 @@ func TestRouteCloseSettlesDiskProductsAndPreservesSharedMemory(t *testing.T) {
 	require.EqualValues(t, 7, collector.GetRetirementDiscards())
 	require.Zero(t, collector.ToProto(0).BatchChannelDrops)
 	require.Zero(t, collector.ToProto(0).GetBatchQueueRefusedPacketProducts())
+	require.NotNil(t, collector.ToProto(0).BestEffortDiskReplayDiscardedPacketProducts)
+	require.Zero(t, collector.ToProto(0).GetBestEffortDiskReplayDiscardedPacketProducts())
+	require.NotNil(t, collector.ToProto(0).BestEffortDiskReplayDiscardedUnknownRecords)
+	require.Zero(t, collector.ToProto(0).GetBestEffortDiskReplayDiscardedUnknownRecords())
 	require.Len(t, queue, 1)
 	require.Zero(t, manager.GetDiskBufferMetrics().PendingBatches)
 }
@@ -65,32 +70,62 @@ func TestRouteCloseReleasesSelectionOutsideAdmissionAndSealLocks(t *testing.T) {
 	require.NoError(t, manager.Close())
 }
 
-func TestDiskReadFailureSettlesGenericProductsOnce(t *testing.T) {
+func TestDiskReadFailureSettlesKnownProductsAndUnknownRecordsOnce(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "normalization", true: "corrupt_record"}[corrupt], func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			collector := stats.New()
 			dir := t.TempDir()
-			manager := New(Config{BatchSize: 1, BatchSink: func(*pipeline.PacketBatch) error { return nil }, DiskBufferEnabled: true, DiskBufferDir: dir, DiskBufferMaxSize: 1 << 20}, collector, nil, ctx, nil)
+			manager := New(Config{BatchSize: 1, DeferAdmission: true, DiskBufferEnabled: true, DiskBufferDir: dir, DiskBufferMaxSize: 1 << 20}, collector, nil, ctx, nil)
+			initial := collector.ToProto(0)
+			require.NotNil(t, initial.BestEffortDiskReplayDiscardedPacketProducts)
+			require.Zero(t, initial.GetBestEffortDiskReplayDiscardedPacketProducts())
+			require.NotNil(t, initial.BestEffortDiskReplayDiscardedUnknownRecords)
+			require.Zero(t, initial.GetBestEffortDiskReplayDiscardedUnknownRecords())
 			wire := &data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte("one")}, {Data: []byte("two"), CaptureSelectionProof: []byte("legacy"), LearnedCaptureEvidence: &learnedevidence.LearnedCaptureEvidence{}}}}
 			require.NoError(t, manager.diskBuffer.Write(wire))
 			if corrupt {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "batch-0000000000.pb"), []byte{0}, 0600))
 			}
+			// Unadmitted bytes have no trusted product count.
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "batch-0000000001.pb"), []byte{0}, 0600))
 			ticks := make(chan time.Time)
 			done := make(chan struct{})
 			go func() { defer close(done); manager.sendQueuedBatches(ticks) }()
 			ticks <- time.Now()
 			require.Eventually(t, func() bool { return collector.GetDropped() == 2 }, time.Second, time.Millisecond)
-			ticks <- time.Now() // The failed record cannot settle a second time.
+			ticks <- time.Now()
+			require.Eventually(t, func() bool { return collector.ToProto(0).GetBestEffortDiskReplayDiscardedUnknownRecords() == 1 }, time.Second, time.Millisecond)
+			ticks <- time.Now() // No further settlement on empty read or close.
 			cancel()
 			<-done
+			manager.Wait()
 			require.NoError(t, manager.Close())
 			require.NoError(t, manager.Close())
 			require.EqualValues(t, 2, collector.GetDropped())
 			require.Zero(t, collector.GetRetirementDiscards())
 			require.Zero(t, collector.ToProto(0).GetBatchQueueRefusedPacketProducts())
+			heartbeat := collector.ToProto(0)
+			require.EqualValues(t, 2, heartbeat.BatchChannelDrops)
+			require.EqualValues(t, 2, heartbeat.GetBestEffortDiskReplayDiscardedPacketProducts())
+			require.EqualValues(t, 1, heartbeat.GetBestEffortDiskReplayDiscardedUnknownRecords())
+			require.Zero(t, heartbeat.GetBestEffortEncodingErrorPacketProducts())
+			require.Zero(t, heartbeat.GetSendErrorPacketProducts())
+
+			// A replacement route's sealed batch snapshots the same collector.
+			var sealed *pipeline.PacketBatch
+			next := New(Config{BatchSize: 1, BatchSink: func(b *pipeline.PacketBatch) error { sealed = b; return nil }}, collector, nil, t.Context(), nil)
+			_, err := next.AddObservedPacket(packet())
+			require.NoError(t, err)
+			next.SendBatch()
+			require.NotNil(t, sealed)
+			require.True(t, sealed.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown)
+			require.True(t, sealed.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown)
+			require.Equal(t, heartbeat.GetBestEffortDiskReplayDiscardedPacketProducts(), sealed.Stats.BestEffortDiskReplayDiscardedPacketProducts)
+			require.Equal(t, heartbeat.GetBestEffortDiskReplayDiscardedUnknownRecords(), sealed.Stats.BestEffortDiskReplayDiscardedUnknownRecords)
+			require.Equal(t, initial.CounterEpoch, sealed.Stats.CounterEpoch)
+			require.NoError(t, next.Close())
 		})
 	}
 }
@@ -121,4 +156,57 @@ func TestRouteCloseJoinsDetachedBatchAdmission(t *testing.T) {
 	require.EqualValues(t, 1, manager.GetDiskBufferMetrics().TotalWrites)
 	require.Zero(t, collector.ToProto(0).GetBatchQueueRefusedPacketProducts())
 	require.NoError(t, manager.Close())
+}
+
+func TestDiskReplayDiscardsRequireTerminalRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	pool := payloadbudget.New(128)
+	collector := stats.New()
+	m := New(Config{DeferAdmission: true, ForwardingPayloadPool: pool, DiskBufferEnabled: true, DiskBufferDir: t.TempDir(), BatchSize: 1}, collector, nil, ctx, nil)
+	// The second record's conservative reservation can never fit even an empty pool.
+	for _, size := range []int{1, 128} {
+		require.NoError(t, m.diskBuffer.Write(&data.PacketBatch{Packets: []*data.CapturedPacket{{Data: make([]byte, size)}}}))
+	}
+	holder, err := pool.TryAcquire(nil, make([]byte, 128))
+	require.NoError(t, err)
+	defer holder.Release()
+	m.stream = &recordingStream{ctx: ctx, sent: make(chan struct{}, 1)}
+	ticks := make(chan time.Time)
+	done := make(chan struct{})
+	go func() { defer close(done); m.sendQueuedBatches(ticks) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		m.Wait()
+		require.NoError(t, m.Close())
+	})
+	tick := func() {
+		t.Helper()
+		select {
+		case ticks <- time.Now():
+		case <-time.After(time.Second):
+			t.Fatal("sender failed to process a disk tick")
+		}
+	}
+	tick()
+	tick() // Receiving this tick joins the previous read.
+	require.EqualValues(t, 2, m.GetDiskBufferMetrics().PendingBatches)
+	before := collector.ToProto(0)
+	require.EqualValues(t, 0, before.GetBestEffortDiskReplayDiscardedPacketProducts())
+	require.EqualValues(t, 0, before.GetBestEffortDiskReplayDiscardedUnknownRecords())
+
+	holder.Release()
+	// A tick already in flight may consume the first record after the credit
+	// returns. Extra empty reads exercise the same settlement boundary.
+	for range 4 {
+		tick()
+	}
+	after := collector.ToProto(0)
+	require.EqualValues(t, 1, after.GetBestEffortHandedOffPacketProducts())
+	require.EqualValues(t, 1, after.GetBestEffortDiskReplayDiscardedPacketProducts())
+	require.EqualValues(t, 1, after.BatchChannelDrops)
+	require.Zero(t, after.GetBestEffortDiskReplayDiscardedUnknownRecords())
+	require.Zero(t, after.GetBestEffortNoStreamPacketProducts())
+	require.Zero(t, after.GetRetirementDiscards())
+	require.Zero(t, m.GetDiskBufferMetrics().PendingBatches)
 }

@@ -76,6 +76,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	batch.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(11)
 	batch.Stats.BestEffortNoStreamPacketProducts = proto.Uint64(19)
 	batch.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(0)
+	batch.Stats.BestEffortDiskReplayDiscardedPacketProducts = proto.Uint64(7)
+	batch.Stats.BestEffortDiskReplayDiscardedUnknownRecords = proto.Uint64(0)
 	direct, err := data.NewDataServiceClient(directConn).StreamPackets(ctx)
 	require.NoError(t, err)
 	require.NoError(t, direct.Send(batch))
@@ -97,6 +99,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.Equal(t, proto.Uint64(11), first.Stats.ForwardingRepresentationRefusedPacketProducts)
 	require.Equal(t, proto.Uint64(19), first.Stats.BestEffortNoStreamPacketProducts)
 	require.Equal(t, proto.Uint64(0), first.Stats.BestEffortEncodingErrorPacketProducts)
+	require.Equal(t, proto.Uint64(7), first.Stats.BestEffortDiskReplayDiscardedPacketProducts)
+	require.Equal(t, proto.Uint64(0), first.Stats.BestEffortDiskReplayDiscardedUnknownRecords)
 	require.EqualValues(t, -123, first.BatchCreatedNs)
 	require.NotZero(t, first.ReceivedAtNs)
 	ownerEpoch := first.OwnerEpoch
@@ -108,6 +112,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 			PacketsCaptured: 900, CounterEpoch: "heartbeat-counter",
 			BestEffortNoStreamPacketProducts:              proto.Uint64(0),
 			BestEffortEncodingErrorPacketProducts:         proto.Uint64(13),
+			BestEffortDiskReplayDiscardedPacketProducts:   proto.Uint64(0),
+			BestEffortDiskReplayDiscardedUnknownRecords:   proto.Uint64(2),
 			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0),
 			ShutdownDiscardedPacketProducts:               proto.Uint64(0),
 			BestEffortHandedOffPacketProducts:             proto.Uint64(0),
@@ -136,6 +142,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Equal(t, proto.Uint64(0), stats.ForwardingRepresentationRefusedPacketProducts)
 		require.Equal(t, proto.Uint64(0), stats.BestEffortNoStreamPacketProducts)
 		require.Equal(t, proto.Uint64(13), stats.BestEffortEncodingErrorPacketProducts)
+		require.Equal(t, proto.Uint64(0), stats.BestEffortDiskReplayDiscardedPacketProducts)
+		require.Equal(t, proto.Uint64(2), stats.BestEffortDiskReplayDiscardedUnknownRecords)
 		require.Zero(t, stats.PacketsDropped)
 		require.Zero(t, stats.BatchChannelDrops)
 	}
@@ -151,6 +159,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.EqualValues(t, 77, stats.BatchChannelDrops)
 		require.Nil(t, stats.BestEffortNoStreamPacketProducts)
 		require.Nil(t, stats.BestEffortEncodingErrorPacketProducts)
+		require.Nil(t, stats.BestEffortDiskReplayDiscardedPacketProducts)
+		require.Nil(t, stats.BestEffortDiskReplayDiscardedUnknownRecords)
 	}
 	require.True(t, proto.Equal(reports, check()))
 	batch.Sequence, batch.TimestampNs, batch.Stats = 1, 1<<62, nil
@@ -170,6 +180,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	relayed.Stats.ManagerRetirementDiscardedPacketProducts = proto.Uint64(0)
 	relayed.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(0)
 	relayed.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(4)
+	relayed.Stats.BestEffortDiskReplayDiscardedUnknownRecords = proto.Uint64(3)
 	require.NoError(t, relay.Send(&data.RelayPacketMessage{ProtocolVersion: 1, RelayId: "relay", Batch: relayed}))
 	_, err = relay.Recv()
 	require.NoError(t, err)
@@ -183,6 +194,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.Equal(t, proto.Uint64(0), reports.Reports[1].Stats.ForwardingRepresentationRefusedPacketProducts)
 	require.Nil(t, reports.Reports[1].Stats.BestEffortNoStreamPacketProducts)
 	require.Equal(t, proto.Uint64(4), reports.Reports[1].Stats.BestEffortEncodingErrorPacketProducts)
+	require.Equal(t, proto.Uint64(3), reports.Reports[1].Stats.BestEffortDiskReplayDiscardedUnknownRecords)
+	require.Nil(t, reports.Reports[1].Stats.BestEffortDiskReplayDiscardedPacketProducts)
 	reliable, err := data.NewReliablePacketServiceClient(relayConn).StreamReliablePackets(ctx)
 	require.NoError(t, err)
 	id := &data.RawPacketIdentity{SourceId: "origin", ProducerSessionId: "durable-session", CaptureEpoch: "durable-capture", DestinationId: "central", AckScope: "central"}
@@ -208,6 +221,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Nil(t, report.Stats.ForwardingRepresentationRefusedPacketProducts)
 		require.Equal(t, proto.Uint64(0), report.Stats.BestEffortNoStreamPacketProducts)
 		require.Nil(t, report.Stats.BestEffortEncodingErrorPacketProducts)
+		require.Nil(t, report.Stats.BestEffortDiskReplayDiscardedPacketProducts)
+		require.Nil(t, report.Stats.BestEffortDiskReplayDiscardedUnknownRecords)
 		require.EqualValues(t, 73, report.Stats.TotalCaptured)
 		require.NotNil(t, report.Stats.SelectionRevalidationRejectedPacketProducts)
 		require.Zero(t, report.Stats.GetSelectionRevalidationRejectedPacketProducts())
@@ -280,9 +295,13 @@ func TestPacketBatchReportNativeLocalHandoffUsesActualActivation(t *testing.T) {
 	require.Nil(t, report.Stats.ForwardingRepresentationRefusedPacketProducts)
 	require.Nil(t, report.Stats.BestEffortNoStreamPacketProducts)
 	require.Nil(t, report.Stats.BestEffortEncodingErrorPacketProducts)
+	require.Nil(t, report.Stats.BestEffortDiskReplayDiscardedPacketProducts)
+	require.Nil(t, report.Stats.BestEffortDiskReplayDiscardedUnknownRecords)
 	nativeStats := p.SynthesizeVirtualHunter().Stats
 	require.Nil(t, nativeStats.BestEffortNoStreamPacketProducts)
 	require.Nil(t, nativeStats.BestEffortEncodingErrorPacketProducts)
+	require.Nil(t, nativeStats.BestEffortDiskReplayDiscardedPacketProducts)
+	require.Nil(t, nativeStats.BestEffortDiskReplayDiscardedUnknownRecords)
 	require.EqualValues(t, 3, report.Stats.TotalCaptured)
 	report.Stats.TotalCaptured = 999
 	require.EqualValues(t, 3, p.packetBatchReports().Reports[0].Stats.TotalCaptured)

@@ -41112,26 +41112,8 @@ msgstr ""
 "erfolgreiches STARTTLS können keine SMTP-Felder im Klartext erzeugen."
 
 #: src/part3-distributed/hunt.md:366
-msgid ""
-"Reliable SMTP packet forwarding preserves pending transactions across "
-"ordinary selector updates when capture restrictions stay unchanged. Retained "
-"originals still need an uninterrupted matching rule; removing and re-adding "
-"a rule cannot authorize its earlier bytes. BPF branch order and duplicate "
-"branches remain significant to capture-policy comparison. Changes to capture "
-"restrictions or signed capture authority retain the capture-generation "
-"boundary. Event forwarding and mixed learned/RADIUS capture retain their "
-"existing policy boundaries."
-msgstr ""
-"Die zuverlässige SMTP-Paketweiterleitung erhält ausstehende Transaktionen "
-"bei Änderungen gewöhnlicher Selektoren, solange die Erfassungsbeschränkungen "
-"unverändert bleiben. Gespeicherte Originale benötigen weiterhin eine "
-"ununterbrochen passende Regel; das Entfernen und erneute Hinzufügen einer "
-"Regel kann deren frühere Bytes nicht autorisieren. Reihenfolge und doppelte "
-"Zweige von BPF-Ausdrücken bleiben beim Vergleich der Erfassungsrichtlinie "
-"relevant. Änderungen der Erfassungsbeschränkungen oder der signierten "
-"Erfassungsberechtigung behalten die Grenze zwischen Erfassungsgenerationen "
-"bei. Ereignisweiterleitung und gemischte Learned-/RADIUS-Erfassung behalten "
-"ihre bestehenden Richtliniengrenzen bei."
+msgid "Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals require an uninterrupted matching rule. Changing the order of independently configured BPF alternatives or repeating one of them preserves the capture policy. Changing a restriction or signed capture authority starts a new capture generation. Event forwarding and mixed learned/RADIUS capture keep their existing policy boundaries."
+msgstr "Die zuverlässige SMTP-Paketweiterleitung erhält ausstehende Transaktionen bei Änderungen gewöhnlicher Selektoren, solange die Erfassungsbeschränkungen unverändert bleiben. Gespeicherte Originale benötigen eine durchgehend passende Regel. Eine geänderte Reihenfolge unabhängig konfigurierter BPF-Alternativen oder die Wiederholung einer Alternative lässt die Erfassungsrichtlinie unverändert. Bei einer Änderung einer Beschränkung oder der signierten Erfassungsberechtigung beginnt eine neue Erfassungsgeneration. Für die Ereignisweiterleitung und die gemischte Erfassung mit erlernten Regeln und RADIUS gelten weiterhin die bisherigen Richtliniengrenzen."
 
 #: src/part3-distributed/hunt.md:370
 msgid ""
@@ -45621,8 +45603,8 @@ msgid "Queued SIP signalling and RTP selected by an ordinary processor media rul
 msgstr "Für wartende SIP-Signalisierung und RTP-Pakete, die eine gewöhnliche Medienregel des Prozessors ausgewählt hat, muss diese Regel bis zur Übergabe aktiv bleiben. Wird dieselbe Auswahl verlängert, bleiben die wartenden Pakete gültig. Wird die Regel entfernt und unter derselben ID wiederhergestellt, endet die frühere Auswahl. Eine SIP-Nachricht mit einem weiterhin gültigen direkten Treffer kann mit der ID dieses Filters weitergegeben werden."
 
 #: src/part3-distributed/processor-failover.md:57
-msgid "Live hunter and tap capture currently pass the combined filter to libpcap. A `vlan` clause can change how a later clause reads the frame. For example, combining separate managed rules `vlan and udp` and `tcp` in that order can admit tagged TCP and miss plain TCP. This affects which frames reach live capture."
-msgstr "Bei der Live-Erfassung übergeben Hunter und Tap den zusammengesetzten Filter derzeit an libpcap. Eine `vlan`-Klausel kann ändern, wie eine nachfolgende Klausel den Frame liest. Werden beispielsweise die getrennten verwalteten Regeln `vlan and udp` und `tcp` in dieser Reihenfolge kombiniert, kann der Filter TCP mit VLAN-Tag durchlassen und TCP ohne Tag übersehen. Das beeinflusst, welche Frames die Live-Erfassung erreichen."
+msgid "On named Linux Ethernet and loopback interfaces, live hunter and tap install the capture filter in the kernel before enabling reception. Local restrictions and transport exclusions must all pass. With managed BPF alternatives, at least one must match the same original frame. An expression written as one rule keeps its own libpcap decoding order. A configuration that the kernel backend cannot enforce exactly fails before capture. This includes filtered live capture on the Linux `any` device, unsupported framing and combining a separate restrictive BPF policy with the optional eBPF media admission filter."
+msgstr "Bei der Live-Erfassung auf benannten Ethernet- und Loopback-Schnittstellen unter Linux installieren Hunter und Tap den Erfassungsfilter im Kernel, bevor sie den Empfang aktivieren. Alle lokalen Beschränkungen und Transportausschlüsse müssen erfüllt sein. Bei verwalteten BPF-Alternativen muss mindestens eine auf denselben ursprünglichen Frame zutreffen. Ein als einzelne Regel geschriebener Ausdruck behält seine eigene libpcap-Dekodierreihenfolge. Kann das Kernel-Backend eine Konfiguration nicht exakt durchsetzen, schlägt sie vor der Erfassung fehl. Das gilt unter anderem für die gefilterte Live-Erfassung auf dem Linux-Gerät `any`, für nicht unterstützte Rahmenformate und für die Kombination einer separaten einschränkenden BPF-Richtlinie mit dem optionalen eBPF-Zulassungsfilter für Medien."
 
 #: src/part3-distributed/tap.md:106
 msgid "In native tap, a reassembled TCP SIP message keeps the direct filters that matched it and the call that supplied any inherited filters. While the message waits, a replacement filter or a later call with the same Call-ID cannot select it. A direct filter that remains active can still release the message after the call expires."

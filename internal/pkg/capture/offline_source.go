@@ -44,7 +44,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 	if err != nil {
 		return err
 	}
-	if options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {
+	if options.LivePredicate != nil || options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {
 		return errors.New("offline source runner does not support live socket or dynamic capture options")
 	}
 	if options.OnCaptureActivation != nil && options.SourceNodeID == "" {

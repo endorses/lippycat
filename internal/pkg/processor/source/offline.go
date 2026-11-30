@@ -27,7 +27,7 @@ func (s *LocalSource) setOfflineBPFFilter(filter string, policyBoundary bool, pr
 	defer s.boundaryMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if filter == s.config.BPFFilter && predicate.Equal(s.offlinePredicate) {
+	if filter == s.config.BPFFilter && predicate.Equal(s.capturePredicate) {
 		return nil
 	}
 	if s.started || s.stopped || !policyBoundary {
@@ -37,7 +37,7 @@ func (s *LocalSource) setOfflineBPFFilter(filter string, policyBoundary bool, pr
 		return err
 	}
 	s.config.BPFFilter = filter
-	s.offlinePredicate = predicate.Clone()
+	s.capturePredicate = predicate.Clone()
 	s.learnedBaseUnrestricted = filter == ""
 	return nil
 }
@@ -66,7 +66,7 @@ func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter stri
 	if err == nil || sharedfilter.IsPolicyPublished(err) {
 		s.mu.Lock()
 		s.config.BPFFilter = filter
-		s.offlinePredicate = predicate.Clone()
+		s.capturePredicate = predicate.Clone()
 		s.learnedBaseUnrestricted = filter == ""
 		s.mu.Unlock()
 	}
@@ -185,34 +185,16 @@ func validateOfflinePredicate(filter string, predicate *bpfutil.Predicate, links
 	return nil
 }
 
-// SetCapturePredicate retains the managed clause boundaries for file replay.
-func (s *LocalSource) SetCapturePredicate(filter string, predicate *bpfutil.Predicate) error {
-	if s.IsFiniteReplay() {
-		return s.setOfflineBPFFilter(filter, true, predicate)
-	}
-	return s.SetBPFFilter(filter)
-}
-
-func (s *LocalSource) ValidateCapturePredicate(filter string, predicate *bpfutil.Predicate) error {
-	if s.IsFiniteReplay() && predicate != nil {
-		s.mu.Lock()
-		links := append([]layers.LinkType(nil), s.captureLinks...)
-		s.mu.Unlock()
-		return validateOfflinePredicate(filter, predicate, links)
-	}
-	return s.ValidateBPFFilter(filter)
-}
-
 func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, ready chan<- captureStartResult) {
 	buffer := s.packetBuffer.Load()
 	defer buffer.CloseInputs()
 	activated := false
 	var fragments *sourceFragmentOwner
-	if s.offlinePredicate != nil {
+	if s.capturePredicate != nil {
 		filter = ""
 	}
 	err := capture.RunOfflineSourceOrderStream(ctx, s.config.OfflineFiles, filter, capture.CaptureOptions{
-		OfflinePredicate:             s.offlinePredicate,
+		OfflinePredicate:             s.capturePredicate,
 		OfflineReaderLimits:          s.config.OfflineReaderLimits,
 		OnOfflineObservationComplete: s.recordFinalObservation,
 		OfflinePace:                  s.config.OfflinePace,

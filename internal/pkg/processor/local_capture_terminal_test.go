@@ -27,7 +27,9 @@ type processorTerminalCaptureFixture struct {
 	cause  error
 }
 
-func (*processorTerminalCaptureFixture) Name() string { return "tap-source" }
+func (*processorTerminalCaptureFixture) Name() string                  { return "tap-source" }
+func (f *processorTerminalCaptureFixture) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (f *processorTerminalCaptureFixture) SetHandle() error {
 	if f.cause != nil {
 		return f.cause

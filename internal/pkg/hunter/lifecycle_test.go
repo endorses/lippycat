@@ -78,6 +78,8 @@ type lifecycleCaptureInterface struct {
 func (i *lifecycleCaptureInterface) Name() string                  { return "lifecycle-source" }
 func (i *lifecycleCaptureInterface) IsOffline() bool               { return i.offline }
 func (i *lifecycleCaptureInterface) Handle() (*pcap.Handle, error) { return i.handle, nil }
+func (f *lifecycleCaptureInterface) SetCaptureFileHandle() error   { return f.SetHandle() }
+
 func (i *lifecycleCaptureInterface) SetHandle() (err error) {
 	i.handle, err = pcap.OpenOffline(i.path)
 	return err

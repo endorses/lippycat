@@ -38,7 +38,9 @@ type mixedTapInterface struct {
 	handle *pcap.Handle
 }
 
-func (i *mixedTapInterface) Name() string { return "capture0" }
+func (i *mixedTapInterface) Name() string                { return "capture0" }
+func (f *mixedTapInterface) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (i *mixedTapInterface) SetHandle() error {
 	var err error
 	i.handle, err = pcap.OpenOffline(fmt.Sprintf("/dev/fd/%d", i.reader.Fd()))

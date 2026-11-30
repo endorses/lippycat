@@ -30,6 +30,8 @@ type startupTestInterface struct {
 func (i *startupTestInterface) Name() string                  { return "startup-test" }
 func (i *startupTestInterface) Handle() (*pcap.Handle, error) { return i.handle, nil }
 func (i *startupTestInterface) IsOffline() bool               { return true }
+func (f *startupTestInterface) SetCaptureFileHandle() error   { return f.SetHandle() }
+
 func (i *startupTestInterface) SetHandle() error {
 	if i.entered != nil {
 		close(i.entered)

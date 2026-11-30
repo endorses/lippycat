@@ -12,6 +12,8 @@ Tap mode is ideal for single-machine deployments where you want the full power o
 - Supports upstream forwarding in hierarchical mode
 - No separate hunter/processor required
 
+Live capture with a BPF restriction requires a named Linux Ethernet or loopback interface that can install the complete policy in the kernel before receiving packets. Unsupported combinations return a startup or policy update error. [Live capture filtering](../../docs/manual/src/part3-distributed/processor-failover.md).
+
 ## Basic Usage
 
 TLS is enabled by default. Use `--insecure` for local testing without TLS.

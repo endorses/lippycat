@@ -630,7 +630,7 @@ EOF does not complete an unfinished DATA transaction or authorize it through
 message filters. Input corruption drains the accepted prefix and remains an
 error; original bytes and capture timestamps are preserved.
 
-Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals still need an uninterrupted matching rule; removing and re-adding a rule cannot authorize its earlier bytes. BPF branch order and duplicate branches remain significant to capture-policy comparison. Changes to capture restrictions or signed capture authority retain the capture-generation boundary. Event forwarding and mixed learned/RADIUS capture retain their existing policy boundaries.
+Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals require an uninterrupted matching rule. Changing the order of independently configured BPF alternatives or repeating one of them preserves the capture policy. Changing a restriction or signed capture authority starts a new capture generation. Event forwarding and mixed learned/RADIUS capture keep their existing policy boundaries.
 
 Native SMTP retention follows the supplied effective replay high-water,
 including known Go-zero and pre-year-one times. The private TCP expiry clock

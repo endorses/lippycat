@@ -66,7 +66,7 @@ unsupported rather than silently downgrade another mode.
 ## Invariants throughout implementation
 
 - [ ] Preserve original captured bytes, lengths, time and source identity; identify derived representations separately and count an original observation once.
-- [ ] Keep local and remote capture restrictions conjunctive, remote BPF branches disjunctive within that family, and application selection independent of capture admission.
+- [x] Keep local and remote capture restrictions conjunctive, remote BPF branches disjunctive within that family, and application selection independent of capture admission.
 - [ ] Make each selection decision use one effective immutable policy; neither scheduling hints nor media candidates grant output authority.
 - [ ] Never revive historical selection by reusing an ID, re-adding a predicate, changing an endpoint or relabeling a producer.
 - [ ] Preserve all directly matching IDs and distinguish inherited evidence; ambiguity must not assign arbitrary ownership or suppress an independent direct match.
@@ -436,7 +436,7 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [x] Default hunter/tap application selection to deny and require explicit allow for unrestricted selection. Exclude capture-only BPF from application selection identities.
 - [x] Derive advertised filter capabilities from the installed capture/application path; preserve an explicitly empty catalog and reject active unsupported families before publication.
 - [x] Distinguish an absent authoritative policy from initialized empty policy. Make empty allow/deny explicit; selectors for a different protocol must not become an empty policy.
-- [ ] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication. [File replay passes; live composition remains open](../research/hunter-completeness-coverage.md#independent-bpf-clauses-in-file-replay).
+- [x] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication. [File replay](../research/hunter-completeness-coverage.md#independent-bpf-clauses-in-file-replay) and [live kernel verification](../research/hunter-completeness-coverage.md#exact-kernel-filtering-on-live-hunter-and-tap-interfaces).
 - [x] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
 - [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
 - [x] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
@@ -16264,7 +16264,7 @@ Hunter and native tap check the uninterrupted lifetime of learned diagnostic bin
 
 ### Evaluate managed file capture predicates independently
 
-Hunter and tap file readers evaluate each managed BPF clause against the same physical record. VLAN decoding and truncation in one clause no longer affect its siblings or the local restriction. The live backend still requires separate qualification. [PCAP, PCAPNG and native output tests](../research/hunter-completeness-coverage.md#independent-bpf-clauses-in-file-replay).
+Hunter and tap file readers evaluate each managed BPF clause against the same physical record. VLAN decoding and truncation in one clause no longer affect its siblings or the local restriction. The live backend is covered by the separate kernel checks below. [PCAP, PCAPNG and native output tests](../research/hunter-completeness-coverage.md#independent-bpf-clauses-in-file-replay).
 
 ### Bind native tap DNS and RADIUS state to the active live handles
 
@@ -16279,3 +16279,8 @@ Hunter and tap now verify that mixed learned-media references and any call attri
 Hunter and native tap retain the local rule lifetime that selected a queued SIP message or RTP packet. Restoring an identical rule cannot release earlier traffic. A renewal and an independent surviving direct SIP filter keep their respective selections. [Rule replacement and handoff tests](../research/hunter-completeness-coverage.md#queued-sip-and-rtp-across-ordinary-media-rule-replacement).
 
 Default live tap TCP reassembly also retains the original direct selection and the exact local call lifetime until final consumption. The [parser and native handoff tests](../research/hunter-completeness-coverage.md#queued-sip-and-rtp-across-ordinary-media-rule-replacement) cover call reuse, expiry and direct selection after withdrawal.
+
+
+### Enforce independent filters before live capture
+
+The hunter and tap install exact filters on supported Linux interfaces before enabling reception. Unsupported configurations fail before capture. Independent managed alternatives can be reordered or repeated without changing admission. The [kernel and live-role regressions](../research/hunter-completeness-coverage.md#exact-kernel-filtering-on-live-hunter-and-tap-interfaces) cover initial startup, a first filter on an active source, rejected replacements, VLAN offload and actual output bytes. Together with finite-file and application-selection coverage, this closes both BPF composition requirements.

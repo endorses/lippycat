@@ -1,10 +1,15 @@
 package source
 
-import "context"
+import (
+	"context"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+)
 
 type confirmedCapture struct {
-	ctx  context.Context
-	done <-chan struct{}
+	ctx      context.Context
+	done     <-chan struct{}
+	compiler *capture.CaptureCompilerLease
 }
 
 // InitialCaptureReady closes after all initial sources activate and the local

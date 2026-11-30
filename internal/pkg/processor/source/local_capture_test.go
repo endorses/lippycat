@@ -22,7 +22,9 @@ type localCaptureFixture struct {
 	err    error
 }
 
-func (f *localCaptureFixture) Name() string { return "synthetic-capture" }
+func (f *localCaptureFixture) Name() string                { return "synthetic-capture" }
+func (f *localCaptureFixture) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (f *localCaptureFixture) SetHandle() error {
 	if f.err != nil {
 		return f.err

@@ -57,6 +57,9 @@ func (iface *liveInterface) promiscuousMode() bool {
 	return viper.GetViper().GetBool("promiscuous")
 }
 
+// SetKernelHandle opens a backend that cannot receive until its policy is installed.
+func (iface *liveInterface) SetKernelHandle() error { return iface.open(true) }
+
 // ConfigureSocketAdmission selects a drainable live ring and host timestamps.
 // It is called before handle activation only for explicitly enabled admission.
 func (iface *liveInterface) ConfigureSocketAdmission() error {
@@ -73,7 +76,9 @@ func (iface *liveInterface) ConfigureSnaplen(value int) error {
 	return nil
 }
 
-func (iface *liveInterface) SetHandle() error {
+func (iface *liveInterface) SetHandle() error { return iface.open(false) }
+
+func (iface *liveInterface) open(kernel bool) error {
 	timeout, err := iface.readTimeout()
 	if err != nil {
 		return err
@@ -99,6 +104,11 @@ func (iface *liveInterface) SetHandle() error {
 	bufferSize := viper.GetInt("pcap_buffer_size")
 	if bufferSize <= 0 {
 		bufferSize = DefaultPcapBufferSize
+	}
+
+	if kernel {
+		iface.handle, err = pcap.OpenKernelCapture(iface.Device, snapshotLen, promiscuous, timeout, bufferSize)
+		return err
 	}
 
 	// Use inactive handle to set buffer size before activation

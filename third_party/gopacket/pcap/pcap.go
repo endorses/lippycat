@@ -52,6 +52,8 @@ type Handle struct {
 	// Local supported socket-filter extension; protected by mu.
 	socketFilterOwned bool
 	classicFilterSet  bool
+	offline           bool
+	kernel            *kernelCapture
 	// cptr is the handle for the actual pcap C object.
 	cptr           pcapTPtr
 	timeout        time.Duration
@@ -192,6 +194,7 @@ func OpenOffline(file string) (handle *Handle, err error) {
 	if err != nil {
 		return
 	}
+	handle.offline = true
 	if pcapGetTstampPrecision(handle.cptr) == pcapTstampPrecisionNano {
 		handle.nanoSecsFactor = 1
 	} else {
@@ -209,6 +212,7 @@ func OpenOfflineFile(file *os.File) (handle *Handle, err error) {
 	if err != nil {
 		return
 	}
+	handle.offline = true
 	if pcapGetTstampPrecision(handle.cptr) == pcapTstampPrecisionNano {
 		handle.nanoSecsFactor = 1
 	} else {
@@ -216,6 +220,15 @@ func OpenOfflineFile(file *os.File) (handle *Handle, err error) {
 	}
 	return
 }
+
+// ErrKernelCaptureUnsupported identifies sources without a proven receive-disabled capture backend.
+var ErrKernelCaptureUnsupported = errors.New("pcap: exact kernel capture requires a named Linux Ethernet or loopback interface")
+
+// IsOffline identifies handles opened from a file or a file descriptor.
+func (p *Handle) IsOffline() bool { return p.offline }
+
+// IsKernelCapture identifies a capture socket created with reception disabled.
+func (p *Handle) IsKernelCapture() bool { return p.kernel != nil }
 
 // NextError is the return code from a call to Next.
 type NextError int32
@@ -252,6 +265,9 @@ const (
 // code associated with that packet.  If the packet is read successfully, the
 // returned error is nil.
 func (p *Handle) ReadPacketData() (data []byte, ci gopacket.CaptureInfo, err error) {
+	if p.kernel != nil {
+		return p.kernel.read()
+	}
 	p.mu.Lock()
 	err = p.getNextBufPtrLocked(&ci)
 	if err == nil {
@@ -364,6 +380,9 @@ func (p *Handle) getNextBufPtrLocked(ci *gopacket.CaptureInfo) error {
 //	// do everything you want with data1 here, copying bytes out of it if you'd like to keep them around.
 //	data2, _, _ := handle.ZeroCopyReadPacketData()  // invalidates bytes in data1
 func (p *Handle) ZeroCopyReadPacketData() (data []byte, ci gopacket.CaptureInfo, err error) {
+	if p.kernel != nil {
+		return p.kernel.read()
+	}
 	p.mu.Lock()
 	err = p.getNextBufPtrLocked(&ci)
 	if err == nil {
@@ -390,6 +409,10 @@ func (p *Handle) Close() {
 
 	atomic.StoreUint64(&p.stop, 1)
 
+	if p.kernel != nil {
+		p.kernel.close()
+	}
+
 	// wait for packet reader to stop
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -404,6 +427,9 @@ func (p *Handle) Error() error {
 
 // Stats returns statistics on the underlying pcap handle.
 func (p *Handle) Stats() (stat *Stats, err error) {
+	if p.kernel != nil {
+		return p.kernel.stats()
+	}
 	return p.pcapStats()
 }
 
@@ -493,7 +519,7 @@ func (p *Handle) SetBPFFilter(expr string) (err error) {
 	if !p.isOpen() {
 		return io.EOF
 	}
-	if p.socketFilterOwned {
+	if p.socketFilterOwned || p.kernel != nil {
 		return errors.New("pcap: classic filtering cannot replace an owned socket filter")
 	}
 	// Mark before calling libpcap: even failed installation can retain userspace state.
@@ -545,7 +571,7 @@ func (p *Handle) SetBPFInstructionFilter(bpfInstructions []BPFInstruction) (err 
 	if !p.isOpen() {
 		return io.EOF
 	}
-	if p.socketFilterOwned {
+	if p.socketFilterOwned || p.kernel != nil {
 		return errors.New("pcap: classic filtering cannot replace an owned socket filter")
 	}
 	// Mark before calling libpcap: even failed installation can retain userspace state.
@@ -662,6 +688,9 @@ func (p *Handle) LinkType() layers.LinkType {
 
 // SetLinkType calls pcap_set_datalink on the pcap handle.
 func (p *Handle) SetLinkType(dlt layers.LinkType) error {
+	if p.kernel != nil {
+		return errors.New("pcap: kernel capture framing is fixed by the interface")
+	}
 	return p.pcapSetDatalink(dlt)
 }
 
@@ -796,6 +825,9 @@ func (p *Handle) SnapLen() int {
 
 // Resolution returns the timestamp resolution of acquired timestamps before scaling to NanosecondTimestampResolution.
 func (p *Handle) Resolution() gopacket.TimestampResolution {
+	if p.kernel != nil {
+		return gopacket.TimestampResolutionNanosecond
+	}
 	if p.nanoSecsFactor == 1 {
 		return gopacket.TimestampResolutionMicrosecond
 	}

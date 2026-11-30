@@ -32,7 +32,9 @@ type liveOutputScopeInterface struct {
 	handle *pcap.Handle
 }
 
-func (i *liveOutputScopeInterface) Name() string { return i.name }
+func (i *liveOutputScopeInterface) Name() string                { return i.name }
+func (f *liveOutputScopeInterface) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (i *liveOutputScopeInterface) SetHandle() error {
 	var err error
 	i.handle, err = pcap.OpenOfflineFile(i.reader)

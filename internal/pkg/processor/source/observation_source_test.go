@@ -45,7 +45,7 @@ func TestTapCaptureSuppliesLocalSourceScopeBeforeObserver(t *testing.T) {
 	done := make(chan struct{})
 	ready := make(chan captureStartResult, 1)
 	s.wg.Add(1)
-	go s.capturePackets(ctx, "tcp", done, ready)
+	go s.capturePackets(ctx, "tcp", nil, done, ready)
 	require.NoError(t, (<-ready).err)
 	select {
 	case <-done:

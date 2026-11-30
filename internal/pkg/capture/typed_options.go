@@ -5,6 +5,7 @@ import "github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 // Clone detaches the optional typed scalar settings from the caller. Backend
 // interfaces and callbacks retain their existing ownership contracts.
 func (options CaptureOptions) Clone() CaptureOptions {
+	options.LivePredicate = options.LivePredicate.Clone()
 	options.OfflinePredicate = options.OfflinePredicate.Clone()
 	if options.OfflineReaderLimits != nil {
 		value := *options.OfflineReaderLimits

@@ -52,7 +52,9 @@ type phase9CaptureInterface struct {
 	handle *pcap.Handle
 }
 
-func (f *phase9CaptureInterface) Name() string { return "synthetic-injection-capture" }
+func (f *phase9CaptureInterface) Name() string                { return "synthetic-injection-capture" }
+func (f *phase9CaptureInterface) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (f *phase9CaptureInterface) SetHandle() error {
 	var err error
 	f.handle, err = pcap.OpenOffline(f.path)

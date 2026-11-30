@@ -118,7 +118,9 @@ type publicationFailedSource struct{}
 func (*publicationFailedSource) Name() string                  { return "publication-failed" }
 func (*publicationFailedSource) IsOffline() bool               { return false }
 func (*publicationFailedSource) Handle() (*pcap.Handle, error) { return nil, os.ErrPermission }
-func (*publicationFailedSource) SetHandle() error              { return os.ErrPermission }
+func (f *publicationFailedSource) SetCaptureFileHandle() error { return f.SetHandle() }
+
+func (*publicationFailedSource) SetHandle() error { return os.ErrPermission }
 
 type publicationContractOwner struct {
 	publicationCaptureOwner

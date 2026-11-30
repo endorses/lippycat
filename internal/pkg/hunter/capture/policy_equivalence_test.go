@@ -27,8 +27,8 @@ func TestCapturePolicyEquivalenceUsesEffectiveRestriction(t *testing.T) {
 	}{
 		{name: "application_only", before: []*management.Filter{email}, same: true},
 		{name: "same_ordered_branches", base: "tcp", before: []*management.Filter{bpf("one", "port 25"), bpf("two", "port 587")}, after: []*management.Filter{bpf("renamed", "port 25"), email, bpf("other", "port 587")}, same: true},
-		{name: "vlan_branch_order_changes_offsets", before: []*management.Filter{bpf("vlan", "vlan and udp"), bpf("tcp", "tcp")}, after: []*management.Filter{bpf("tcp", "tcp"), bpf("vlan", "vlan and udp")}},
-		{name: "duplicate_encapsulation_branch_changes_offsets", before: []*management.Filter{bpf("vlan", "vlan and udp"), bpf("tcp", "tcp")}, after: []*management.Filter{bpf("vlan", "vlan and udp"), bpf("duplicate", "vlan and udp"), bpf("tcp", "tcp")}},
+		{name: "independent_vlan_branches_reordered", same: true, before: []*management.Filter{bpf("vlan", "vlan and udp"), bpf("tcp", "tcp")}, after: []*management.Filter{bpf("tcp", "tcp"), bpf("vlan", "vlan and udp")}},
+		{name: "duplicate_encapsulation_clause", same: true, before: []*management.Filter{bpf("vlan", "vlan and udp"), bpf("tcp", "tcp")}, after: []*management.Filter{bpf("vlan", "vlan and udp"), bpf("duplicate", "vlan and udp"), bpf("tcp", "tcp")}},
 		{name: "changed_branch", before: []*management.Filter{bpf("one", "port 25")}, after: []*management.Filter{bpf("one", "port 587")}},
 		{name: "removed_branch", before: []*management.Filter{bpf("one", "port 25")}},
 		{name: "added_branch", after: []*management.Filter{bpf("one", "port 25")}},
@@ -54,9 +54,9 @@ func TestCapturePolicyEquivalenceUsesEffectiveRestriction(t *testing.T) {
 	}
 }
 
-func TestCapturePolicyComparisonPreservesLibpcapEncapsulationSemantics(t *testing.T) {
+func TestCapturePolicyComparisonKeepsIndependentEncapsulationClauses(t *testing.T) {
 	// Libpcap's vlan primitive changes the decoding offset of subsequent terms.
-	// These are distinct capture restrictions despite containing the same OR terms.
+	// Display expressions can therefore differ even when the managed clauses are equivalent.
 	m := New(Config{HunterID: "edge"}, context.Background())
 	vlan := &management.Filter{Id: "vlan", Enabled: true, Type: management.FilterType_FILTER_BPF, Pattern: "vlan and udp"}
 	tcp := &management.Filter{Id: "tcp", Enabled: true, Type: management.FilterType_FILTER_BPF, Pattern: "tcp"}
@@ -71,5 +71,5 @@ func TestCapturePolicyComparisonPreservesLibpcapEncapsulationSemantics(t *testin
 	}
 	require.False(t, compile(left).Matches(ci, packet))
 	require.True(t, compile(right).Matches(ci, packet))
-	require.False(t, m.CapturePolicyEquivalent(left, right))
+	require.True(t, m.CapturePolicyEquivalent(left, right))
 }

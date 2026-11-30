@@ -28,6 +28,8 @@ type healthOfflineCaptureDevice struct {
 func (*healthOfflineCaptureDevice) Name() string                    { return "activation-health-fixture" }
 func (*healthOfflineCaptureDevice) IsOffline() bool                 { return true }
 func (d *healthOfflineCaptureDevice) Handle() (*pcap.Handle, error) { return d.handle, nil }
+func (f *healthOfflineCaptureDevice) SetCaptureFileHandle() error   { return f.SetHandle() }
+
 func (d *healthOfflineCaptureDevice) SetHandle() error {
 	var err error
 	d.handle, err = pcap.OpenOffline(d.path)

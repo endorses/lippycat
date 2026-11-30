@@ -161,7 +161,7 @@ func (s *LocalSource) rearmOfflinePass(next uint32) error {
 	// successful activation commits it before any new record can be processed.
 	s.pendingReplayPass.Store(next)
 	s.mu.Lock()
-	err = s.startCaptureLocked(s.config.BPFFilter)
+	err = s.startCaptureLocked(s.config.BPFFilter, s.capturePredicate)
 	s.mu.Unlock()
 	if err != nil {
 		return err

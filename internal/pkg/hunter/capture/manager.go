@@ -252,6 +252,13 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 		return nil, "", fmt.Errorf("validate capture filters: %w", err)
 	}
 	expression := m.buildCombinedBPFFilter(effective)
+	var live *bpfutil.Predicate
+	if len(m.offlineFiles) == 0 {
+		live = m.liveCapturePredicate(effective)
+		if expression != "" && m.captureOptions.FilterInstaller != nil && m.captureInterfaces == nil {
+			return nil, "", capture.ErrKernelPolicyInstallerConflict
+		}
+	}
 	m.resultMu.Lock()
 	links := append([]layers.LinkType(nil), m.confirmedLinks...)
 	generation := m.activeGeneration
@@ -265,7 +272,7 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 		if compiler == nil {
 			return nil, "", capture.ErrCaptureCompilerExpired
 		}
-		_, compileErr := compiler.Compile(m.mainCtx, expression)
+		compileErr := compiler.ValidatePredicate(m.mainCtx, *live)
 		m.resultMu.Lock()
 		sameGeneration := m.activeGeneration == generation
 		current := sameGeneration && !generation.finished && generation.compiler == compiler
@@ -323,12 +330,12 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 			// The ordinary live provider uses these exact configured devices. Compile
 			// with their real lookupnet context without opening receiving sockets.
 			for _, name := range names {
-				if err := bpfutil.ValidateExpressionForDevice(expression, links, name); err != nil &&
+				if err := bpfutil.ValidateLivePredicate(live, links, name); err != nil &&
 					(!errors.Is(err, bpfutil.ErrLiveCaptureRequired) || errors.Is(err, bpfutil.ErrContextRequired)) {
 					return nil, "", fmt.Errorf("validate capture expression: %w", err)
 				}
 			}
-		} else if err := bpfutil.ValidateExpression(expression, links); err != nil &&
+		} else if err := bpfutil.ValidateLivePredicate(live, links, ""); err != nil &&
 			!errors.Is(err, bpfutil.ErrContextRequired) && !errors.Is(err, bpfutil.ErrLiveCaptureRequired) {
 			return nil, "", fmt.Errorf("validate capture expression: %w", err)
 		}
@@ -476,6 +483,10 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	m.resultMu.Unlock()
 	m.captureDone = generation.done
 	options := m.captureOptions.Clone()
+	predicate := m.liveCapturePredicate(effective)
+	if len(predicate.All)+len(predicate.Any) > 0 {
+		options.LivePredicate = predicate
+	}
 	callerCompilerReady := options.OnCaptureCompilerReady
 	options.OnCaptureCompilerReady = func(compiler *capture.CaptureCompilerLease) error {
 		return m.withAdmissionCommit(func() error {
@@ -935,14 +946,18 @@ func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
 	return m.buildCaptureBPFFilter(filters, exclusion)
 }
 
-// CapturePolicyEquivalent compares independent file clauses or the expression
-// installed on a live handle, including a consistent transport exclusion.
+// CapturePolicyEquivalent compares clauses applied to the original frame.
+// The transport exclusion is independent of the changing managed filters.
 func (m *Manager) CapturePolicyEquivalent(previous, current []*management.Filter) bool {
-	if len(m.offlineFiles) > 0 {
-		return m.offlineCapturePredicate(previous).Equal(m.offlineCapturePredicate(current))
+	return m.offlineCapturePredicate(previous).Equal(m.offlineCapturePredicate(current))
+}
+
+func (m *Manager) liveCapturePredicate(filters []*management.Filter) *bpfutil.Predicate {
+	predicate := m.offlineCapturePredicate(filters)
+	if exclusion := m.buildProcessorPortExclusionFilter(); exclusion != "" {
+		predicate.All = append(predicate.All, exclusion)
 	}
-	exclusion := m.buildProcessorPortExclusionFilter()
-	return m.buildCaptureBPFFilter(previous, exclusion) == m.buildCaptureBPFFilter(current, exclusion)
+	return predicate
 }
 
 func (m *Manager) remoteBPFPatterns(filters []*management.Filter) []string {

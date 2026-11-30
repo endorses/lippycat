@@ -46,7 +46,7 @@ type AppFilterUpdater interface {
 type LocalFilterPolicy struct {
 	BaseBPF            string
 	BPFExpression      string
-	OfflinePredicate   *bpfutil.Predicate
+	CapturePredicate   *bpfutil.Predicate
 	Filters            []*management.Filter
 	ApplicationFilters []*management.Filter
 }
@@ -100,7 +100,7 @@ func (t *LocalTarget) validateEquivalentApplicationPolicy(policy LocalFilterPoli
 		proposed = &snapshot
 	}
 	t.mu.RUnlock()
-	if proposed == nil || proposed.BaseBPF != policy.BaseBPF || proposed.BPFExpression != policy.BPFExpression || !proposed.OfflinePredicate.Equal(policy.OfflinePredicate) || !filterSlicesEqual(proposed.Filters, policy.Filters) || !filterSlicesEqual(proposed.ApplicationFilters, policy.ApplicationFilters) {
+	if proposed == nil || proposed.BaseBPF != policy.BaseBPF || proposed.BPFExpression != policy.BPFExpression || !proposed.CapturePredicate.Equal(policy.CapturePredicate) || !filterSlicesEqual(proposed.Filters, policy.Filters) || !filterSlicesEqual(proposed.ApplicationFilters, policy.ApplicationFilters) {
 		return nil, errors.New("local metadata publication is not owned by a pending target mutation")
 	}
 	if !initialized {
@@ -274,7 +274,7 @@ func validateTargetBPF(updater BPFUpdater, policy LocalFilterPolicy) error {
 	if validator, ok := updater.(interface {
 		ValidateCapturePredicate(string, *bpfutil.Predicate) error
 	}); ok {
-		return validator.ValidateCapturePredicate(policy.BPFExpression, policy.OfflinePredicate)
+		return validator.ValidateCapturePredicate(policy.BPFExpression, policy.CapturePredicate)
 	}
 	if validator, ok := updater.(interface{ ValidateBPFFilter(string) error }); ok {
 		return validator.ValidateBPFFilter(policy.BPFExpression)
@@ -523,7 +523,7 @@ func (t *LocalTarget) applyPreparedPolicy(policy LocalFilterPolicy, bpfUpdater B
 	t.mu.RLock()
 	if t.bpfUpdater == bpfUpdater {
 		lastAppliedBPF = t.lastAppliedBPF
-		hasAppliedBPF = t.hasAppliedBPF && policy.OfflinePredicate.Equal(t.effectivePolicy.OfflinePredicate)
+		hasAppliedBPF = t.hasAppliedBPF && policy.CapturePredicate.Equal(t.effectivePolicy.CapturePredicate)
 	} else {
 		bpfUpdater = t.bpfUpdater
 		hasAppliedBPF = false
@@ -536,7 +536,7 @@ func (t *LocalTarget) applyPreparedPolicy(policy LocalFilterPolicy, bpfUpdater B
 		if updater, ok := bpfUpdater.(interface {
 			SetCapturePredicate(string, *bpfutil.Predicate) error
 		}); ok {
-			err = updater.SetCapturePredicate(bpfExpr, policy.OfflinePredicate)
+			err = updater.SetCapturePredicate(bpfExpr, policy.CapturePredicate)
 		} else {
 			err = bpfUpdater.SetBPFFilter(bpfExpr)
 		}
@@ -710,7 +710,7 @@ func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management
 	sortFilters(appFilters)
 	var predicate *bpfutil.Predicate
 	useIPHints := len(ipHints) > 0 && len(ipHints) == len(appFilters)
-	if len(bpfFilters) > 0 || useIPHints {
+	if len(bpfFilters) > 0 || useIPHints || baseBPF != "" {
 		predicate = &bpfutil.Predicate{}
 		if baseBPF != "" {
 			predicate.All = append(predicate.All, baseBPF)
@@ -742,7 +742,7 @@ func (t *LocalTarget) buildPolicy(baseBPF string, filters map[string]*management
 			bpfExpr = exclusion
 		}
 	}
-	return LocalFilterPolicy{BaseBPF: baseBPF, BPFExpression: bpfExpr, OfflinePredicate: predicate, Filters: all, ApplicationFilters: appFilters}, nil
+	return LocalFilterPolicy{BaseBPF: baseBPF, BPFExpression: bpfExpr, CapturePredicate: predicate, Filters: all, ApplicationFilters: appFilters}, nil
 }
 
 // SetTransportExclusion changes transport suppression independently of policy
@@ -762,7 +762,11 @@ func (t *LocalTarget) SetTransportExclusion(exclusion string) error {
 		t.mu.Unlock()
 		return err
 	}
-	if transport, ok := updater.(interface{ SetTransportBPFFilter(string) error }); ok {
+	if transport, ok := updater.(interface {
+		SetTransportCapturePredicate(string, *bpfutil.Predicate) error
+	}); ok {
+		err = transport.SetTransportCapturePredicate(policy.BPFExpression, policy.CapturePredicate)
+	} else if transport, ok := updater.(interface{ SetTransportBPFFilter(string) error }); ok {
 		err = transport.SetTransportBPFFilter(policy.BPFExpression)
 	} else if updater != nil {
 		err = updater.SetBPFFilter(policy.BPFExpression)
@@ -783,7 +787,7 @@ func sortFilters(filters []*management.Filter) {
 }
 
 func effectivePoliciesEqual(a, b LocalFilterPolicy) bool {
-	if a.BPFExpression != b.BPFExpression || !a.OfflinePredicate.Equal(b.OfflinePredicate) || len(a.Filters) != len(b.Filters) {
+	if a.BPFExpression != b.BPFExpression || !a.CapturePredicate.Equal(b.CapturePredicate) || len(a.Filters) != len(b.Filters) {
 		return false
 	}
 	for i := range a.Filters {
@@ -839,7 +843,7 @@ func cloneFilterMap(filters map[string]*management.Filter) map[string]*managemen
 }
 
 func clonePolicy(policy LocalFilterPolicy) LocalFilterPolicy {
-	return LocalFilterPolicy{BaseBPF: policy.BaseBPF, BPFExpression: policy.BPFExpression, OfflinePredicate: policy.OfflinePredicate.Clone(),
+	return LocalFilterPolicy{BaseBPF: policy.BaseBPF, BPFExpression: policy.BPFExpression, CapturePredicate: policy.CapturePredicate.Clone(),
 		Filters: cloneFilterSlice(policy.Filters), ApplicationFilters: cloneFilterSlice(policy.ApplicationFilters)}
 }
 

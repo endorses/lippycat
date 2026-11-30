@@ -8,7 +8,10 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/bpfutil"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
 )
@@ -16,6 +19,10 @@ import (
 // ErrCaptureCompilerExpired identifies a compiler whose capture generation ended
 // or whose owner explicitly revoked its compilation capability.
 var ErrCaptureCompilerExpired = errors.New("capture compiler generation is no longer available")
+
+// ErrKernelPolicyInstallerConflict means a second socket filter owner cannot
+// preserve the exact capture predicate over the represented Ethernet frame.
+var ErrKernelPolicyInstallerConflict = errors.New("the socket admission backend cannot enforce a separate live capture filter")
 
 // CompiledCaptureSourceFilter is detached from its capture handle. Instructions
 // are compiled for this exact source's actual framing, snaplen and device context.
@@ -35,15 +42,17 @@ type CompiledCaptureFilters struct {
 }
 
 type captureCompilerSource struct {
-	index      uint32
-	name       string
-	link       layers.LinkType
-	snaplen    int
-	handle     *pcap.Handle
-	offline    bool
-	closed     *atomic.Bool
-	joined     *atomic.Bool
-	joinedDone <-chan struct{}
+	hasOtherInstaller bool
+	index             uint32
+	name              string
+	link              layers.LinkType
+	snaplen           int
+	handle            *pcap.Handle
+	canOpenKernel     bool
+	offline           bool
+	closed            *atomic.Bool
+	joined            *atomic.Bool
+	joinedDone        <-chan struct{}
 }
 
 // CaptureCompilerLease permits compilation on existing capture handles without
@@ -156,6 +165,65 @@ func (l *CaptureCompilerLease) Compile(ctx context.Context, expression string) (
 	if strings.IndexByte(expression, 0) >= 0 {
 		return CompiledCaptureFilters{}, errors.New("capture filter contains an invalid NUL byte")
 	}
+	return l.compile(ctx, func(source captureCompilerSource) ([]pcap.BPFInstruction, error) {
+		return source.compileExpression(expression)
+	})
+}
+
+func (source captureCompilerSource) compileExpression(expression string) ([]pcap.BPFInstruction, error) {
+	// A file or pipe read may already hold the handle mutex. The compiler
+	// needs only its known framing and snaplen in this case.
+	if source.offline {
+		return pcap.CompileBPFFilter(source.link, source.snaplen, expression)
+	}
+	return source.handle.CompileBPFFilter(expression)
+}
+
+// ValidatePredicate checks all clauses against each concrete source without
+// reading a packet or replacing the active filter.
+func (l *CaptureCompilerLease) ValidatePredicate(ctx context.Context, predicate bpfutil.Predicate) error {
+	_, err := l.compile(ctx, func(source captureCompilerSource) ([]pcap.BPFInstruction, error) {
+		if source.handle != nil && source.handle.IsOffline() || source.handle == nil && source.offline {
+			_, err := predicate.CompileOffline(source.link, source.snaplen)
+			return nil, err
+		}
+		if len(predicate.All) == 0 && len(predicate.Any) == 0 {
+			return nil, nil
+		}
+		if source.hasOtherInstaller {
+			return nil, ErrKernelPolicyInstallerConflict
+		}
+		handle := source.handle
+		if !handle.IsKernelCapture() {
+			// An unrestricted live generation can receive its first managed
+			// restriction. Probe the replacement backend with reception disabled.
+			if !source.canOpenKernel {
+				return nil, bpfutil.ErrLivePredicateUnsupported
+			}
+			probe, err := pcap.OpenKernelCapture(source.name, source.snaplen, false, time.Millisecond, pcaptypes.DefaultPcapBufferSize)
+			if err != nil {
+				return nil, err
+			}
+			defer probe.Close()
+			handle = probe
+		}
+		instructions, err := predicate.CompileLive(handle.CompileBPFFilter)
+		if err != nil {
+			return nil, err
+		}
+		instructions, err = bpfutil.ForRawEthernetKernel(instructions)
+		if err != nil {
+			return nil, err
+		}
+		return nil, handle.ValidateKernelBPFInstructionFilter(instructions)
+	})
+	return err
+}
+
+func (l *CaptureCompilerLease) compile(ctx context.Context, compileSource func(captureCompilerSource) ([]pcap.BPFInstruction, error)) (CompiledCaptureFilters, error) {
+	if err := l.check(ctx); err != nil {
+		return CompiledCaptureFilters{}, err
+	}
 	result := CompiledCaptureFilters{GenerationID: l.generation, Sources: make([]CompiledCaptureSourceFilter, 0, len(l.sources))}
 	for _, source := range l.sources {
 		if err := l.check(ctx); err != nil {
@@ -164,16 +232,7 @@ func (l *CaptureCompilerLease) Compile(ctx context.Context, expression string) (
 		if source.closed != nil && source.closed.Load() {
 			return CompiledCaptureFilters{}, errors.Join(ErrCaptureCompilerExpired, io.EOF)
 		}
-		var instructions []pcap.BPFInstruction
-		var err error
-		if source.offline {
-			// An offline cursor can block indefinitely waiting for its next pipe
-			// record while holding the handle read mutex. Its concrete framing and
-			// snaplen are already known, and it has no live device context to borrow.
-			instructions, err = pcap.CompileBPFFilter(source.link, source.snaplen, expression)
-		} else {
-			instructions, err = source.handle.CompileBPFFilter(expression)
-		}
+		instructions, err := compileSource(source)
 		if stateErr := l.check(ctx); stateErr != nil {
 			return CompiledCaptureFilters{}, stateErr
 		}
@@ -187,7 +246,13 @@ func (l *CaptureCompilerLease) Compile(ctx context.Context, expression string) (
 			if errors.Is(err, io.EOF) {
 				return CompiledCaptureFilters{}, errors.Join(ErrCaptureCompilerExpired, err)
 			}
-			return CompiledCaptureFilters{}, fmt.Errorf("compile capture filter for source %q: invalid expression for active source", source.name)
+			if errors.Is(err, ErrKernelPolicyInstallerConflict) {
+				return CompiledCaptureFilters{}, ErrKernelPolicyInstallerConflict
+			}
+			if errors.Is(err, bpfutil.ErrLivePredicateUnsupported) {
+				return CompiledCaptureFilters{}, fmt.Errorf("source %q: %w", source.name, bpfutil.ErrLivePredicateUnsupported)
+			}
+			return CompiledCaptureFilters{}, fmt.Errorf("compile capture filter for source %q: invalid or unsupported filter for active source", source.name)
 		}
 		result.Sources = append(result.Sources, CompiledCaptureSourceFilter{SourceIndex: source.index, SourceName: source.name, LinkType: source.link, Snaplen: source.snaplen, Instructions: append([]pcap.BPFInstruction(nil), instructions...)})
 	}

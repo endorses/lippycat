@@ -20,8 +20,10 @@ type localQueueCaptureInterface struct {
 	handle *pcap.Handle
 }
 
-func (*localQueueCaptureInterface) Name() string    { return "queue-capture" }
-func (*localQueueCaptureInterface) IsOffline() bool { return true }
+func (*localQueueCaptureInterface) Name() string                  { return "queue-capture" }
+func (*localQueueCaptureInterface) IsOffline() bool               { return true }
+func (f *localQueueCaptureInterface) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (i *localQueueCaptureInterface) SetHandle() error {
 	handle, err := pcap.OpenOffline(i.path)
 	i.mu.Lock()

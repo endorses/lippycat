@@ -26,6 +26,8 @@ type admissionRestartInterface struct {
 
 func (d *admissionRestartInterface) Name() string                  { return "admission-test" }
 func (d *admissionRestartInterface) Handle() (*pcap.Handle, error) { return d.handle, nil }
+func (f *admissionRestartInterface) SetCaptureFileHandle() error   { return f.SetHandle() }
+
 func (d *admissionRestartInterface) SetHandle() (err error) {
 	d.handle, err = pcap.OpenOffline(d.path)
 	return err

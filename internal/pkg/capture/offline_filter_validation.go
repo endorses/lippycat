@@ -32,7 +32,7 @@ func ValidateOfflineSourceFilters(ctx context.Context, paths []string, expressio
 	}
 	// Detached candidate inspection must not report a source runtime failure.
 	ctx = context.WithValue(ctx, offlineRuntimeErrorKey{}, func(error) {})
-	if options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {
+	if options.LivePredicate != nil || options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {
 		return errors.New("offline filter validation does not support live capture options")
 	}
 	if options.IPv4Defrag != (IPv4DefragConfig{}) {

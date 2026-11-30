@@ -304,7 +304,7 @@ type LocalSource struct {
 	boundaryMu         sync.Mutex
 	captureLinks       []layers.LinkType // Confirmed live link types, protected by mu.
 	captureError       chan error
-	offlinePredicate   *bpfutil.Predicate
+	capturePredicate   *bpfutil.Predicate
 	offlineErrorMu     sync.Mutex
 	offlineError       error
 	offlineCleanupMu   sync.Mutex
@@ -908,7 +908,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 
 	// All interface handles and filters must be ready before startup succeeds.
 	s.mu.Lock()
-	err = s.startCaptureLocked(s.config.BPFFilter)
+	err = s.startCaptureLocked(s.config.BPFFilter, s.capturePredicate)
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -939,7 +939,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 }
 
 // capturePackets starts the gopacket capture loop.
-func (s *LocalSource) capturePackets(ctx context.Context, filter string, done chan<- struct{}, ready chan<- captureStartResult) {
+func (s *LocalSource) capturePackets(ctx context.Context, filter string, predicate *bpfutil.Predicate, done chan<- struct{}, ready chan<- captureStartResult) {
 	defer s.wg.Done()
 	defer close(done)
 	if len(s.config.OfflineFiles) > 0 {
@@ -979,10 +979,15 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 	started := false
 	var fragments *sourceFragmentOwner
 	var liveEpoch string
+	var compiler *capture.CaptureCompilerLease
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
-		ready <- captureStartResult{links: links, epoch: liveEpoch, err: err}
-	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault, OnOriginalRecord: s.stats.AddCaptured,
+		ready <- captureStartResult{links: links, epoch: liveEpoch, compiler: compiler, err: err}
+	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault, OnOriginalRecord: s.stats.AddCaptured,
+		OnCaptureCompilerReady: func(lease *capture.CaptureCompilerLease) error {
+			compiler = lease
+			return nil
+		},
 		OnCaptureActivation: func(epoch string) error {
 			fragments = s.beginFragmentDiagnostics(epoch, fragmenttelemetry.ModeLive)
 			liveEpoch = epoch
@@ -1018,14 +1023,15 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 }
 
 type captureStartResult struct {
-	links []layers.LinkType
-	epoch string
-	err   error
+	compiler *capture.CaptureCompilerLease
+	links    []layers.LinkType
+	epoch    string
+	err      error
 }
 
 // startCaptureLocked requires mu and boundaryMu. Readiness includes every
 // configured interface; a failed replacement never starts a partial generation.
-func (s *LocalSource) startCaptureLocked(filter string) error {
+func (s *LocalSource) startCaptureLocked(filter string, predicate *bpfutil.Predicate) error {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return errors.New("local capture is stopping")
 	}
@@ -1039,7 +1045,7 @@ func (s *LocalSource) startCaptureLocked(filter string) error {
 	s.captureDone = make(chan struct{})
 	ready := make(chan captureStartResult, 1)
 	s.wg.Add(1)
-	go s.capturePackets(s.captureCtx, filter, s.captureDone, ready)
+	go s.capturePackets(s.captureCtx, filter, predicate.Clone(), s.captureDone, ready)
 	result := <-ready
 	if result.err == nil && result.epoch != "" && s.liveBoundary.Generation != 0 {
 		s.liveBoundary.Epoch = result.epoch
@@ -1057,7 +1063,8 @@ func (s *LocalSource) startCaptureLocked(filter string) error {
 	}
 	s.captureLinks = append([]layers.LinkType(nil), result.links...)
 	s.config.BPFFilter = filter
-	s.confirmedCapture.Store(&confirmedCapture{ctx: s.captureCtx, done: s.captureDone})
+	s.capturePredicate = predicate.Clone()
+	s.confirmedCapture.Store(&confirmedCapture{ctx: s.captureCtx, done: s.captureDone, compiler: result.compiler})
 	return nil
 }
 
@@ -1929,18 +1936,38 @@ func (s *LocalSource) GetProtocolMode() string {
 // SetBPFFilter updates the BPF filter. This requires restarting capture.
 // Returns nil on success, or an error if the filter update fails.
 func (s *LocalSource) SetBPFFilter(filter string) error {
-	return s.setBPFFilter(filter, true)
+	return s.setBPFFilter(filter, true, nil)
 }
 
 // SetTransportBPFFilter refreshes only self-traffic exclusions. A relay processor
 // DNS change does not create a new capture-policy authorization epoch.
 func (s *LocalSource) SetTransportBPFFilter(filter string) error {
-	return s.setBPFFilter(filter, false)
+	return s.setBPFFilter(filter, false, nil)
 }
 
-func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
+// SetCapturePredicate keeps the independent filters through replacement.
+func (s *LocalSource) SetCapturePredicate(filter string, predicate *bpfutil.Predicate) error {
+	return s.setBPFFilter(filter, true, predicate)
+}
+
+func (s *LocalSource) SetTransportCapturePredicate(filter string, predicate *bpfutil.Predicate) error {
+	return s.setBPFFilter(filter, false, predicate)
+}
+
+// A legacy scalar represents one operator-authored clause.
+func livePredicate(filter string, predicate *bpfutil.Predicate) *bpfutil.Predicate {
+	if predicate != nil {
+		return predicate
+	}
+	if filter == "" {
+		return nil
+	}
+	return &bpfutil.Predicate{All: []string{filter}}
+}
+
+func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool, predicate *bpfutil.Predicate) error {
 	if len(s.config.OfflineFiles) > 0 {
-		return s.setOfflineBPFFilter(filter, policyBoundary, nil)
+		return s.setOfflineBPFFilter(filter, policyBoundary, predicate)
 	}
 	s.boundaryMu.Lock()
 	defer s.boundaryMu.Unlock()
@@ -1961,7 +1988,7 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 	// observed to crash inside pcap_setfilter. Application-layer filter changes
 	// commonly arrive here without changing the effective BPF expression, so
 	// make equality a hard no-op at the capture-source boundary.
-	if filter == s.config.BPFFilter {
+	if filter == s.config.BPFFilter && livePredicate(filter, predicate).Equal(livePredicate(filter, s.capturePredicate)) {
 		select {
 		case <-s.captureDone:
 			// A failed replacement left no reader; identical desired text alone
@@ -1970,7 +1997,7 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 			return nil
 		}
 	}
-	if err := validateConfiguredLiveBPFFilter(filter, s.captureLinks, s.config.Interfaces, s.config.CaptureInterfaces != nil); err != nil {
+	if err := s.validateLivePredicateLocked(livePredicate(filter, predicate)); err != nil {
 		return err
 	}
 	if policyBoundary {
@@ -1980,6 +2007,7 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 	if !s.started {
 		// Not started yet, just update config
 		s.config.BPFFilter = filter
+		s.capturePredicate = predicate.Clone()
 		return nil
 	}
 
@@ -2013,7 +2041,7 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return errors.New("local capture is stopping")
 	}
-	return s.startCaptureLocked(filter)
+	return s.startCaptureLocked(filter, predicate)
 }
 
 // ValidateBPFFilter preflights confirmed link types and configured live-device
@@ -2021,24 +2049,40 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 // known, syntax valid for any catalog link is provisional. Live-only extensions
 // and injected-provider context remain subject to actual source installation.
 func (s *LocalSource) ValidateBPFFilter(filter string) error {
+	return s.ValidateCapturePredicate(filter, nil)
+}
+
+func (s *LocalSource) ValidateCapturePredicate(filter string, predicate *bpfutil.Predicate) error {
 	s.mu.Lock()
-	links := append([]layers.LinkType(nil), s.captureLinks...)
-	offline := len(s.config.OfflineFiles) > 0
-	interfaces := append([]string(nil), s.config.Interfaces...)
-	injected := s.config.CaptureInterfaces != nil
-	s.mu.Unlock()
-	if offline {
-		return validateLocalBPFFilter(filter, links)
+	defer s.mu.Unlock()
+	if len(s.config.OfflineFiles) > 0 {
+		return validateOfflinePredicate(filter, predicate, s.captureLinks)
 	}
-	return validateConfiguredLiveBPFFilter(filter, links, interfaces, injected)
+	return s.validateLivePredicateLocked(livePredicate(filter, predicate))
+}
+
+func (s *LocalSource) validateLivePredicateLocked(predicate *bpfutil.Predicate) error {
+	if predicate == nil {
+		return nil
+	}
+	if s.config.FilterInstaller != nil && s.config.CaptureInterfaces == nil && len(predicate.All)+len(predicate.Any) != 0 {
+		return capture.ErrKernelPolicyInstallerConflict
+	}
+	if active := s.confirmedCapture.Load(); active != nil && active.compiler != nil && s.CaptureReady() {
+		err := active.compiler.ValidatePredicate(active.ctx, *predicate)
+		if !active.compiler.AllSourcesJoined() {
+			return err
+		}
+	}
+	return validateConfiguredLivePredicate(predicate, s.captureLinks, s.config.Interfaces, s.config.CaptureInterfaces != nil)
 }
 
 func validateLocalBPFFilter(filter string, links []layers.LinkType) error {
 	return bpfutil.ValidateExpression(filter, links)
 }
 
-func validateLiveBPFFilter(filter string, links []layers.LinkType) error {
-	err := validateLocalBPFFilter(filter, links)
+func validateLivePredicate(predicate *bpfutil.Predicate, links []layers.LinkType) error {
+	err := bpfutil.ValidateLivePredicate(predicate, links, "")
 	if errors.Is(err, bpfutil.ErrContextRequired) || errors.Is(err, bpfutil.ErrLiveCaptureRequired) {
 		return nil
 	} // actual live handles supply resolver/netmask context
@@ -2049,9 +2093,9 @@ func validateLiveBPFFilter(filter string, links []layers.LinkType) error {
 // resolver/netmask context is authoritative for preflight. An injected provider
 // may supply offline or virtual sources; inspecting it here could activate or
 // consume them, and a display name cannot establish its libpcap device context.
-func validateConfiguredLiveBPFFilter(filter string, links []layers.LinkType, interfaces []string, injected bool) error {
+func validateConfiguredLivePredicate(predicate *bpfutil.Predicate, links []layers.LinkType, interfaces []string, injected bool) error {
 	if injected {
-		return validateLiveBPFFilter(filter, links)
+		return validateLivePredicate(predicate, links)
 	}
 	checked := false
 	for _, names := range interfaces {
@@ -2061,13 +2105,13 @@ func validateConfiguredLiveBPFFilter(filter string, links []layers.LinkType, int
 				continue
 			}
 			checked = true
-			if err := bpfutil.ValidateExpressionForDevice(filter, links, name); err != nil && (!errors.Is(err, bpfutil.ErrLiveCaptureRequired) || errors.Is(err, bpfutil.ErrContextRequired)) {
+			if err := bpfutil.ValidateLivePredicate(predicate, links, name); err != nil && (!errors.Is(err, bpfutil.ErrLiveCaptureRequired) || errors.Is(err, bpfutil.ErrContextRequired)) {
 				return err
 			}
 		}
 	}
 	if !checked {
-		return validateLiveBPFFilter(filter, links)
+		return validateLivePredicate(predicate, links)
 	}
 	return nil
 }
@@ -2096,7 +2140,7 @@ func (s *LocalSource) ApplyCapturePolicyBoundary(ctx context.Context, filter str
 		s.mu.Unlock()
 		return errors.New("local capture source is closed")
 	}
-	if err := validateConfiguredLiveBPFFilter(filter, s.captureLinks, s.config.Interfaces, s.config.CaptureInterfaces != nil); err != nil {
+	if err := s.validateLivePredicateLocked(livePredicate(filter, predicate)); err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -2106,6 +2150,7 @@ func (s *LocalSource) ApplyCapturePolicyBoundary(ctx context.Context, filter str
 		if err == nil || sharedfilter.IsPolicyPublished(err) {
 			s.mu.Lock()
 			s.config.BPFFilter = filter
+			s.capturePredicate = predicate.Clone()
 			s.mu.Unlock()
 		}
 		return err
@@ -2238,7 +2283,7 @@ injectionsDrained:
 		return fmt.Errorf("recreate packet buffer: %w", err)
 	}
 	s.replacePacketBuffer(packetBuffer, replacementBuffer)
-	if err := s.startCaptureLocked(filter); err != nil {
+	if err := s.startCaptureLocked(filter, predicate); err != nil {
 		replacementBuffer.Close()
 		return err
 	}

@@ -40,7 +40,7 @@ func TestLocalLiveReopenFencesQueuedRADIUSAndDNSByPhysicalEpoch(t *testing.T) {
 	start := func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.startCaptureLocked("udp")
+		return s.startCaptureLocked("udp", nil)
 	}
 	require.NoError(t, start())
 	waitTerminalCapture(t, active)

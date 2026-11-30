@@ -123,7 +123,9 @@ type gatedLearnedInterface struct {
 	open   func() (*pcap.Handle, error)
 }
 
-func (i *gatedLearnedInterface) Name() string { return "capture0" }
+func (i *gatedLearnedInterface) Name() string                { return "capture0" }
+func (f *gatedLearnedInterface) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (i *gatedLearnedInterface) SetHandle() error {
 	handle, err := i.open()
 	i.mu.Lock()

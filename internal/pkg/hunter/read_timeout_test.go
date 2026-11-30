@@ -62,6 +62,8 @@ func (s *timeoutOwnedSource) ConfigureReadTimeout(ms int) error {
 	s.requested = append(s.requested, ms)
 	return nil
 }
+func (f *timeoutOwnedSource) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (s *timeoutOwnedSource) SetHandle() error {
 	if err := s.lifecycleCaptureInterface.SetHandle(); err != nil {
 		return err

@@ -131,3 +131,60 @@ func provisionalLinkTypes() []layers.LinkType {
 	}
 	return links
 }
+
+// ValidateLivePredicate preflights the exact source program. All confirmed
+// links must work. With unknown framing, a provisional success suffices and
+// an otherwise valid but unproved composition defers to the actual handle.
+func ValidateLivePredicate(p *Predicate, links []layers.LinkType, device string) error {
+	if p == nil || len(p.All)+len(p.Any) == 0 {
+		return nil
+	}
+	compile := pcap.CompileBPFFilter
+	if device != "" {
+		compile = func(link layers.LinkType, snaplen int, clause string) ([]pcap.BPFInstruction, error) {
+			return pcap.CompileBPFFilterForDevice(device, link, snaplen, clause)
+		}
+	}
+	if len(p.All)+len(p.Any) == 1 {
+		var clause string
+		if len(p.All) == 1 {
+			clause = p.All[0]
+		} else {
+			clause = p.Any[0]
+		}
+		if strings.TrimSpace(clause) == "" {
+			return errors.New("empty capture predicate")
+		}
+		return validateExpression(clause, links, compile)
+	}
+	provisional := len(links) == 0
+	if provisional {
+		links = provisionalLinkTypes()
+	}
+	var contextErr error
+	var unproved bool
+	for _, link := range links {
+		_, err := p.CompileLive(func(clause string) ([]pcap.BPFInstruction, error) {
+			return compile(link, pcaptypes.MaxPcapSnapshotLen, clause)
+		})
+		switch {
+		case err == nil:
+			if provisional {
+				return nil
+			}
+		case errors.Is(err, ErrContextRequired), errors.Is(err, ErrLiveCaptureRequired):
+			contextErr = errors.Join(contextErr, err)
+		case !provisional:
+			return err
+		case errors.Is(err, ErrLivePredicateUnsupported):
+			unproved = true
+		}
+	}
+	if contextErr != nil {
+		return contextErr
+	}
+	if provisional && !unproved {
+		return errors.New("capture filter syntax is invalid")
+	}
+	return nil
+}

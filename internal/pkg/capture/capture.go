@@ -732,6 +732,9 @@ func (pb *PacketBuffer) CloseInputs() {
 // preserves original fragments so validation and packet sinks see captured bytes.
 // Dedicated VoIP capture opts into reassembly for SIP messages exceeding the MTU.
 type CaptureOptions struct {
+	// LivePredicate requires kernel admission on network sources.
+	LivePredicate *bpfutil.Predicate
+	filePredicate *bpfutil.OfflinePredicate
 	// OfflinePredicate supplies independently authored clauses for managed
 	// finite capture. The scalar filter argument must be empty when supplied.
 	OfflinePredicate *bpfutil.Predicate
@@ -1236,13 +1239,17 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 					}
 				}
 			}
-			err := pif.SetHandle()
+			err := openCaptureSource(pif, workerOptions[len(workerOptions)-1].LivePredicate, installer)
 			if err != nil {
 				if partial, _ := pif.Handle(); partial != nil {
 					partial.Close()
 				}
 				var mismatch *pcaptypes.SnaplenMismatchError
-				if errors.As(err, &mismatch) {
+				if errors.Is(err, pcap.ErrKernelCaptureUnsupported) {
+					failSource("open interface", err, pcap.ErrKernelCaptureUnsupported.Error())
+				} else if errors.Is(err, ErrKernelPolicyInstallerConflict) {
+					failSource("configure capture filter", err, ErrKernelPolicyInstallerConflict.Error())
+				} else if errors.As(err, &mismatch) {
 					failSource("activate snaplen", err, mismatch.Error())
 				} else {
 					failSource("open interface", err)
@@ -1300,7 +1307,11 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 					logger.Error("Close socket admission", "interface", pif.Name(), "error", failure)
 				}
 			}()
-			attachment, err = prepareCaptureFilter(ctx, handle, pif.Name(), filter, installer)
+			opt := &workerOptions[len(workerOptions)-1]
+			attachment, err = prepareCaptureFilter(ctx, handle, pif.Name(), filter, installer, opt)
+			if opt.LivePredicate != nil {
+				offlineSource = handle.IsOffline()
+			}
 			if err != nil {
 				// FilterInstaller promises safe diagnostics, while the classic
 				// compiler path already removes expressions and compiler text.
@@ -1308,7 +1319,8 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				return
 			}
 			telemetry.recordStartupDiscards(attachment)
-			startup <- startupResult{link: handle.LinkType(), attachment: attachment, compilerSource: captureCompilerSource{index: uint32(sourceIndex), name: pif.Name(), link: handle.LinkType(), snaplen: handle.SnapLen(), handle: handle, offline: offlineSource, closed: compilerClosed, joined: compilerJoined, joinedDone: compilerJoinedDone}}
+			_, canOpenKernel := pif.(interface{ SetKernelHandle() error })
+			startup <- startupResult{link: handle.LinkType(), attachment: attachment, compilerSource: captureCompilerSource{index: uint32(sourceIndex), name: pif.Name(), link: handle.LinkType(), snaplen: handle.SnapLen(), handle: handle, offline: offlineSource, canOpenKernel: canOpenKernel, hasOtherInstaller: installer != nil, closed: compilerClosed, joined: compilerJoined, joinedDone: compilerJoinedDone}}
 			select {
 			case <-startGate:
 				activated = true
@@ -1518,7 +1530,11 @@ func captureFromInterface(ctx context.Context, iface pcaptypes.PcapInterface, fi
 		handleMu.Unlock()
 		return
 	}
-	attachment, filterErr := prepareCaptureFilter(ctx, handle, iface.Name(), filter, captureFilterInstaller(options))
+	var opt *CaptureOptions
+	if len(options) != 0 {
+		opt = &options[len(options)-1]
+	}
+	attachment, filterErr := prepareCaptureFilter(ctx, handle, iface.Name(), filter, captureFilterInstaller(options), opt)
 	if filterErr == nil && attachment != nil {
 		filterErr = attachment.Activate()
 	}
@@ -1569,7 +1585,11 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		espConfig = options[len(options)-1].ESPConfig
 	}
 	if reader == nil {
-		reader = boundedSourceReader{source: handle, link: sourceLinkType}
+		var dataSource gopacket.PacketDataSource = handle
+		if len(options) != 0 && options[len(options)-1].filePredicate != nil {
+			dataSource = filteredFileSource{ctx, handle, options[len(options)-1].filePredicate}
+		}
+		reader = boundedSourceReader{source: dataSource, link: sourceLinkType}
 	}
 	if len(options) > 0 && options[len(options)-1].OnOriginalRecord != nil {
 		reader = originalRecordReader{reader: reader, observed: options[len(options)-1].OnOriginalRecord}

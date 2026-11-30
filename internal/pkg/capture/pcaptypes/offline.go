@@ -13,6 +13,9 @@ type offlineInterface struct {
 	handle *pcap.Handle
 }
 
+// SetCaptureFileHandle opens only file data for callers requiring proven source provenance.
+func (iface *offlineInterface) SetCaptureFileHandle() error { return iface.SetHandle() }
+
 func (iface *offlineInterface) SetHandle() error {
 	handle, err := pcap.OpenOffline(iface.Name())
 	iface.handle = handle

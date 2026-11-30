@@ -40949,26 +40949,8 @@ msgstr ""
 " produir camps SMTP en text clar."
 
 #: src/part3-distributed/hunt.md:366
-msgid ""
-"Reliable SMTP packet forwarding preserves pending transactions across "
-"ordinary selector updates when capture restrictions stay unchanged. Retained "
-"originals still need an uninterrupted matching rule; removing and re-adding "
-"a rule cannot authorize its earlier bytes. BPF branch order and duplicate "
-"branches remain significant to capture-policy comparison. Changes to capture "
-"restrictions or signed capture authority retain the capture-generation "
-"boundary. Event forwarding and mixed learned/RADIUS capture retain their "
-"existing policy boundaries."
-msgstr ""
-"El reenviament fiable de paquets SMTP preserva les transaccions pendents "
-"quan s’actualitzen selectors ordinaris si les restriccions de captura no "
-"canvien. Els originals retinguts continuen necessitant una regla coincident "
-"ininterrompuda; eliminar i tornar a afegir una regla no pot autoritzar-ne "
-"els bytes anteriors. L’ordre de les branques BPF i les branques duplicades "
-"continuen sent significatius en comparar la política de captura. Els canvis "
-"en les restriccions de captura o en l’autoritat de captura signada mantenen "
-"el límit de generació de captura. El reenviament d’esdeveniments i la "
-"captura mixta amb aprenentatge/RADIUS mantenen els límits de política "
-"existents."
+msgid "Reliable SMTP packet forwarding preserves pending transactions across ordinary selector updates when capture restrictions stay unchanged. Retained originals require an uninterrupted matching rule. Changing the order of independently configured BPF alternatives or repeating one of them preserves the capture policy. Changing a restriction or signed capture authority starts a new capture generation. Event forwarding and mixed learned/RADIUS capture keep their existing policy boundaries."
+msgstr "El reenviament fiable de paquets SMTP conserva les transaccions pendents quan s’actualitzen els selectors ordinaris si les restriccions de captura es mantenen. Els originals retinguts requereixen una regla que continuï coincidint sense interrupcions. Canviar l’ordre de les alternatives BPF configurades per separat o repetir-ne una conserva la política de captura. Canviar una restricció o l’autoritat de captura signada inicia una nova generació de captura. El reenviament d’esdeveniments i la captura mixta amb regles apreses i RADIUS mantenen els límits de política existents."
 
 #: src/part3-distributed/hunt.md:370
 msgid ""
@@ -45440,8 +45422,8 @@ msgid "Queued SIP signalling and RTP selected by an ordinary processor media rul
 msgstr "Perquè es puguin lliurar els missatges de senyalització SIP i els paquets RTP en cua seleccionats per una regla de mitjans ordinària del processador, la regla ha de continuar activa fins al lliurament. Si es renova la mateixa selecció, es conserven els paquets en cua. Suprimir la regla i restablir-la amb el mateix identificador posa fi a la selecció anterior. Un missatge SIP que encara coincideix directament amb un filtre es pot lliurar amb l’identificador d’aquest filtre."
 
 #: src/part3-distributed/processor-failover.md:57
-msgid "Live hunter and tap capture currently pass the combined filter to libpcap. A `vlan` clause can change how a later clause reads the frame. For example, combining separate managed rules `vlan and udp` and `tcp` in that order can admit tagged TCP and miss plain TCP. This affects which frames reach live capture."
-msgstr "En la captura en directe, el hunter i el tap passen actualment el filtre combinat a libpcap. Una clàusula `vlan` pot canviar com una clàusula posterior llegeix la trama. Per exemple, combinar les regles gestionades independents `vlan and udp` i `tcp` en aquest ordre pot admetre TCP amb etiqueta VLAN i ometre TCP sense etiqueta. Això afecta quines trames arriben a la captura en directe."
+msgid "On named Linux Ethernet and loopback interfaces, live hunter and tap install the capture filter in the kernel before enabling reception. Local restrictions and transport exclusions must all pass. With managed BPF alternatives, at least one must match the same original frame. An expression written as one rule keeps its own libpcap decoding order. A configuration that the kernel backend cannot enforce exactly fails before capture. This includes filtered live capture on the Linux `any` device, unsupported framing and combining a separate restrictive BPF policy with the optional eBPF media admission filter."
+msgstr "En les interfícies Ethernet i de bucle local amb nom de Linux, el hunter i el tap instal·len el filtre de captura en directe al nucli abans d’habilitar la recepció. La trama ha de complir totes les restriccions locals i les exclusions de transport. Si hi ha alternatives BPF gestionades, com a mínim una ha de coincidir amb la mateixa trama original. Una expressió escrita com una sola regla conserva el seu ordre de descodificació de libpcap. Si el mecanisme de captura del nucli no pot aplicar una configuració amb exactitud, la configuració falla abans de la captura. Això inclou la captura en directe filtrada al dispositiu `any` de Linux, els formats de trama no admesos i la combinació d’una política BPF restrictiva independent amb el filtre opcional d’admissió de mitjans eBPF."
 
 #: src/part3-distributed/tap.md:106
 msgid "In native tap, a reassembled TCP SIP message keeps the direct filters that matched it and the call that supplied any inherited filters. While the message waits, a replacement filter or a later call with the same Call-ID cannot select it. A direct filter that remains active can still release the message after the call expires."

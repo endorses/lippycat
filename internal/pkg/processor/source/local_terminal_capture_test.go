@@ -154,7 +154,9 @@ type terminalPipeFixture struct {
 	handle         *pcap.Handle
 }
 
-func (*terminalPipeFixture) Name() string { return "capture-pipe" }
+func (*terminalPipeFixture) Name() string                  { return "capture-pipe" }
+func (f *terminalPipeFixture) SetCaptureFileHandle() error { return f.SetHandle() }
+
 func (f *terminalPipeFixture) SetHandle() error {
 	var err error
 	f.handle, err = pcap.OpenOfflineFile(f.reader)

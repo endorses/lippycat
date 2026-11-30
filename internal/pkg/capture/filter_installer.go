@@ -31,7 +31,10 @@ func captureFilterInstaller(options []CaptureOptions) FilterInstaller {
 	return options[len(options)-1].FilterInstaller
 }
 
-func prepareCaptureFilter(ctx context.Context, handle *pcap.Handle, name, filter string, installer FilterInstaller) (PreparedFilter, error) {
+func prepareCaptureFilter(ctx context.Context, handle *pcap.Handle, name, filter string, installer FilterInstaller, options *CaptureOptions) (PreparedFilter, error) {
+	if options != nil && options.LivePredicate != nil {
+		return prepareExactFilter(ctx, handle, name, filter, installer, options)
+	}
 	if installer == nil {
 		if err := handle.SetBPFFilter(filter); err != nil {
 			// Classic compiler errors can include sensitive selectors.

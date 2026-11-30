@@ -122,6 +122,24 @@ func TestBufferReplacementRetainsFinalTailAndConcurrentObservationNeverRecounts(
 	require.EqualValues(t, 3, c.ObserveCaptureBuffer(read).RegularDropped)
 }
 
+func TestCaptureLossOverflowIncludesOnlyRefusedLanesAndExplicitLosses(t *testing.T) {
+	c := New()
+	c.IncrementCaptureLoss(math.MaxUint64 - 5)
+	c.captureMu.Lock()
+	c.observeBufferLocked(capture.BufferObservation{RegularDropped: 2, SIPDropped: 3, SIPDemoted: 4, RetiredPacketProducts: 6})
+	c.captureMu.Unlock()
+	snapshot := c.CounterSnapshot()
+	require.Equal(t, uint64(math.MaxUint64), snapshot.CaptureLoss)
+	require.False(t, snapshot.Saturated, "reaching the exact maximum is representable")
+	require.EqualValues(t, 5, snapshot.Dropped)
+	c.IncrementCaptureLoss(1)
+	report := c.ToProto(0)
+	require.Equal(t, uint64(math.MaxUint64), report.CaptureLosses)
+	require.True(t, report.GetCountersSaturated())
+	require.EqualValues(t, 4, report.CaptureBufferSipDemotions)
+	require.EqualValues(t, 6, report.GetCaptureQueueRetiredPacketProducts())
+}
+
 func TestCollectorSnapshotBarrierPreservesCausalCapturedMatchedCounts(t *testing.T) {
 	c := New()
 	var workers sync.WaitGroup

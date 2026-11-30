@@ -158,11 +158,10 @@ func TestCaptureLossStatsSampleBufferOverflowOnce(t *testing.T) {
 	for range 100 {
 		buffer.Send(capture.PacketInfo{})
 	}
-	previous := captureLossSample{}
-	hunter.updateCaptureLossStats(&previous)
+	hunter.observeCaptureQueue()
 	first := hunter.statsCollector.ToProto(0).GetCaptureLosses()
 	require.Positive(t, first)
-	hunter.updateCaptureLossStats(&previous)
+	hunter.observeCaptureQueue()
 	require.Equal(t, first, hunter.statsCollector.ToProto(0).GetCaptureLosses())
 }
 

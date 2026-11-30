@@ -1629,8 +1629,8 @@ retained storage formats, signature domains and configured limits remain valid.
 
 Verification:
 
-- [ ] Observe counters at controlled queue/send/receipt barriers, including queue full before dequeue, failed whole-message send, duplicate replay/ACK, event-only output and shutdown discard.
-- [ ] Replace routes/buffers, restart with retained work, saturate counters and compare heartbeat/batch snapshots without resets or double counting.
+- [x] Observe counters at controlled queue/send/receipt barriers, including queue full before dequeue, failed whole-message send, duplicate replay/ACK, event-only output and shutdown discard. [Queue, send, receipt and shutdown tests](../research/hunter-completeness-coverage.md#capture-loss-between-reports).
+- [x] Replace routes/buffers, restart with retained work, saturate counters and compare heartbeat/batch snapshots without resets or double counting. [Replacement and restart verification](../research/hunter-completeness-coverage.md#capture-loss-between-reports).
 - [x] Test unavailable/initial samples, fractional CPU quota, nested/changing memory limits and wall-clock changes.
 - [x] Keep a healthy heartbeat while injecting a fatal producer/storage/authority fault and verify health and terminal cause remain truthful.
 
@@ -16154,7 +16154,11 @@ using the committed event definitions.
 
 ### Reliable event ownership through rollback and producer replacement
 
-Reliable processor admission now fences ordinary acknowledgements, loss receipts and shutdown checkpoint/reset after an uncertain WAL rollback. Reopening the store establishes durability before dispatch. A blocked hunter event stream now validates its producer session under the spool lock before retention. The durable-ownership and single-generation invariants remain open pending broader receiver verification. [Recovery and replacement evidence](../research/hunter-completeness-coverage.md#event-custody-through-rollback-and-producer-replacement).
+Reliable processor admission now fences ordinary acknowledgements, loss receipts and shutdown checkpoint/reset after an uncertain WAL rollback. Reopening the store establishes durability before dispatch. A blocked hunter event stream now validates its producer session under the spool lock before retention. The single-generation invariant remains open because an ordinary receiver event stream still needs to retain its registration identity through final admission. [Recovery and replacement evidence](../research/hunter-completeness-coverage.md#event-custody-through-rollback-and-producer-replacement).
+
+### Capture loss between reports
+
+File-pass changes now retain capture-lane refusal and retirement counts even when a complete pass falls between periodic samples. Local disk overflow counters now saturate within a per-buffer epoch. The queue, send, receipt, shutdown and replacement verification items are complete. The broader accounting requirements remain open. [Counter evidence](../research/hunter-completeness-coverage.md#capture-loss-between-reports).
 
 ### Effective promiscuous capture and empty-selection policy
 

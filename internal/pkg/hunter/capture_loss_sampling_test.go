@@ -32,14 +32,56 @@ func fillSamplingDrops(buffer *capture.PacketBuffer, count int) {
 	}
 }
 
+func captureBufferLosses(buffer *capture.PacketBuffer) uint64 {
+	snapshot := buffer.Snapshot()
+	return uint64(snapshot.RegularDropped) + uint64(snapshot.SIPDropped)
+}
+
+// Each real reader reaches EOF between reports. Drive the input lanes before
+// activation so their pressure and retirement tails do not depend on timing.
+func TestOfflinePassReplacementAccountsForUnsampledCaptureQueues(t *testing.T) {
+	h := finitePolicyHunter(t, false)
+	h.statsCollector = stats.New()
+	require.NoError(t, h.captureManager.PrepareBuffer())
+	joined := make(chan struct{})
+	close(joined)
+	var refused, retired uint64
+	for pass := 0; pass < 3; pass++ {
+		buffer := h.captureManager.GetPacketBuffer()
+		fillSamplingDrops(buffer, 100)
+		require.NoError(t, h.captureManager.Start(nil))
+		owner := h.captureManager.Completion()
+		require.NoError(t, owner.Wait(t.Context()))
+		buffer.Close()
+		_, err := buffer.DiscardClosedOutput()
+		require.NoError(t, err)
+		tail := buffer.Snapshot()
+		require.Positive(t, tail.RegularDropped)
+		require.Positive(t, tail.RetiredPacketProducts)
+		refused += uint64(tail.RegularDropped)
+		retired += uint64(tail.RetiredPacketProducts)
+		if pass < 2 {
+			require.NoError(t, h.prepareNextOfflinePass(t.Context(), owner, joined))
+		}
+	}
+	// A heartbeat/batch sample of the last buffer must include all three.
+	h.statsCollector.ObserveCaptureBuffer(h.captureManager.GetPacketBuffer)
+	report := h.statsCollector.ToProto(0)
+	require.Equal(t, refused, report.CaptureBufferRegularDrops)
+	require.Equal(t, refused, report.CaptureLosses)
+	require.Equal(t, refused, report.PacketsDropped)
+	require.Equal(t, retired, report.GetCaptureQueueRetiredPacketProducts())
+	h.observeCaptureQueue()
+	require.Equal(t, refused, h.statsCollector.ToProto(0).CaptureLosses)
+}
+
 func TestCaptureLossSamplingAccountsForEachBufferLifetime(t *testing.T) {
 	for _, newCount := range []int{8, 300} {
 		t.Run(map[bool]string{true: "lower replacement", false: "higher replacement"}[newCount < 100], func(t *testing.T) {
 			first, second := samplingCaptureManager(t), samplingCaptureManager(t)
 			h := &Hunter{captureManager: first, statsCollector: stats.New()}
-			sample := captureLossSample{}
 			fillSamplingDrops(first.GetPacketBuffer(), 100)
-			h.updateCaptureLossStats(&sample)
+			h.observeCaptureQueue()
 			require.Positive(t, h.statsCollector.ToProto(0).CaptureLosses)
 			// Include drops after the old owner's last periodic sample as well.
 			fillSamplingDrops(first.GetPacketBuffer(), 17)
@@ -47,9 +89,9 @@ func TestCaptureLossSamplingAccountsForEachBufferLifetime(t *testing.T) {
 			oldTotal := captureBufferLosses(first.GetPacketBuffer())
 			newTotal := captureBufferLosses(second.GetPacketBuffer())
 			h.captureManager = second
-			h.updateCaptureLossStats(&sample)
+			h.observeCaptureQueue()
 			require.Equal(t, oldTotal+newTotal, h.statsCollector.ToProto(0).CaptureLosses)
-			h.updateCaptureLossStats(&sample)
+			h.observeCaptureQueue()
 			require.Equal(t, oldTotal+newTotal, h.statsCollector.ToProto(0).CaptureLosses, "same snapshot cannot add losses twice")
 		})
 	}
@@ -76,9 +118,8 @@ func TestCaptureLossFinalSampleWaitsForReadersWithoutPeriodicTick(t *testing.T) 
 	want := captureBufferLosses(manager.GetPacketBuffer())
 	require.Positive(t, want)
 	h := &Hunter{captureManager: manager, statsCollector: stats.New()}
-	sample := captureLossSample{}
 	finished := make(chan struct{})
-	go func() { h.joinCaptureAndSampleLosses(&sample); close(finished) }()
+	go func() { h.joinCaptureAndSampleLosses(); close(finished) }()
 	require.Zero(t, h.statsCollector.ToProto(0).CaptureLosses, "no periodic sample has run")
 	select {
 	case <-finished:
@@ -92,6 +133,6 @@ func TestCaptureLossFinalSampleWaitsForReadersWithoutPeriodicTick(t *testing.T) 
 		t.Fatal("final sampling did not join")
 	}
 	require.Equal(t, want, h.statsCollector.ToProto(0).CaptureLosses)
-	h.updateCaptureLossStats(&sample)
+	h.observeCaptureQueue()
 	require.Equal(t, want, h.statsCollector.ToProto(0).CaptureLosses, "final sample is not counted twice")
 }

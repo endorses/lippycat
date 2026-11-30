@@ -672,7 +672,6 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 		}
 	}
 	var controlWG sync.WaitGroup
-	var lastCaptureLosses captureLossSample
 	var runOwners sync.Once
 	joinRunOwners := func() {
 		runOwners.Do(func() {
@@ -687,7 +686,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 				runErr = errors.Join(runErr, err)
 			}
 			h.shutdownResponsibility("capture owner join")
-			h.joinCaptureAndSampleLosses(&lastCaptureLosses)
+			h.joinCaptureAndSampleLosses()
 			if err := h.recordShutdownCleanupError(h.closeMediaRules()); err != nil {
 				runErr = errors.Join(runErr, err)
 			}
@@ -881,7 +880,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 				return
 			case <-ticker.C:
 				h.statsCollector.SetSystemMetrics(metricsCollector.Get())
-				h.updateCaptureLossStats(&lastCaptureLosses)
+				h.observeCaptureQueue()
 				h.sampleEventQueueLosses()
 			}
 		}
@@ -1245,54 +1244,22 @@ func exhaustedRecoveryPublicationError(result eventspool.EnqueueResult, err erro
 	return err
 }
 
-// captureLossSample belongs to one sampler. Buffer identity separates reset
-// counters from the cumulative run-owned collector; the old owner stays reachable
-// until its final unsampled drops are accounted for during replacement.
-type captureLossSample struct {
-	buffer *capture.PacketBuffer
-	count  uint64
-}
-
-func captureBufferLosses(buffer *capture.PacketBuffer) uint64 {
-	snapshot := buffer.Snapshot()
-	return uint64(snapshot.RegularDropped) + uint64(snapshot.SIPDropped)
-}
-
-func (h *Hunter) updateCaptureLossStats(previous *captureLossSample) {
-	if h == nil || h.captureManager == nil || h.statsCollector == nil || previous == nil {
-		return
+// Sample from the current owner under the collector's observation lock. Heartbeat,
+// batch, maintenance and retirement all advance the same cumulative counts.
+func (h *Hunter) observeCaptureQueue() {
+	if h.statsCollector != nil && h.captureManager != nil {
+		h.statsCollector.ObserveCaptureBuffer(h.captureManager.GetPacketBuffer)
 	}
-	buffer := h.captureManager.GetPacketBuffer()
-	if previous.buffer != nil && previous.buffer != buffer {
-		current := captureBufferLosses(previous.buffer)
-		if current > previous.count {
-			h.statsCollector.IncrementCaptureLoss(current - previous.count)
-		}
-		previous.buffer = nil
-		previous.count = 0
-	}
-	if buffer == nil {
-		return
-	}
-	if previous.buffer != buffer {
-		previous.buffer = buffer
-		previous.count = 0
-	}
-	current := captureBufferLosses(buffer)
-	if current > previous.count {
-		h.statsCollector.IncrementCaptureLoss(current - previous.count)
-	}
-	previous.count = current
 }
 
 // Join readers after the periodic sampler has stopped, then capture the final
 // tail, including a run that ended before its first maintenance tick.
-func (h *Hunter) joinCaptureAndSampleLosses(previous *captureLossSample) {
+func (h *Hunter) joinCaptureAndSampleLosses() {
 	if err := h.captureManager.Quiesce(context.Background()); err != nil {
 		h.failTerminal(fmt.Errorf("join hunter capture ownership: %w", err))
 		logger.Error("Join hunter capture ownership", "error", err)
 	}
-	h.updateCaptureLossStats(previous)
+	h.observeCaptureQueue()
 }
 
 func (h *Hunter) initializeEventForwarding() error {

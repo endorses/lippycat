@@ -107,7 +107,7 @@ func (h *Hunter) advanceFiniteBestEffortReplay(ctx context.Context, previous *hu
 		if err := producer.Close(); err != nil {
 			return err
 		}
-		if err := h.captureManager.PrepareNextOfflinePass(ctx, previous, producer.ProductionDone()); err != nil {
+		if err := h.prepareNextOfflinePass(ctx, previous, producer.ProductionDone()); err != nil {
 			return err
 		}
 		if err := h.resetOfflineCaptureAnalysis(); err != nil {

@@ -49,6 +49,7 @@ func TestHeartbeatKeepsCoherentCountsWhenBatchObservesCaptureProgress(t *testing
 	<-sampledQueue
 	before := collector.CounterSnapshot()
 	require.EqualValues(t, 1, before.RegularDropped)
+	require.Equal(t, before.RegularDropped, before.CaptureLoss)
 	require.Equal(t, uint64(math.MaxUint64), before.Dropped)
 	require.False(t, before.Saturated)
 
@@ -81,6 +82,7 @@ func TestHeartbeatKeepsCoherentCountsWhenBatchObservesCaptureProgress(t *testing
 	heartbeat := <-report
 	require.Equal(t, wire.Stats.CounterEpoch, heartbeat.CounterEpoch)
 	require.Equal(t, wire.Stats.CaptureBufferRegularDrops, heartbeat.CaptureBufferRegularDrops)
+	require.Equal(t, wire.Stats.CaptureBufferRegularDrops+wire.Stats.CaptureBufferSipDrops, heartbeat.CaptureLosses)
 	require.Equal(t, wire.Stats.GetCaptureQueueRetiredPacketProducts(), heartbeat.GetCaptureQueueRetiredPacketProducts())
 	require.Equal(t, wire.Stats.Dropped, heartbeat.PacketsDropped)
 	require.Equal(t, wire.Stats.GetCountersSaturated(), heartbeat.GetCountersSaturated())
@@ -138,6 +140,7 @@ func TestRouteAndBufferReplacementShareHeartbeatBatchLifetimeAndSaturation(t *te
 		require.Equal(t, heartbeat.PacketsCaptured, restored.Stats.TotalCaptured)
 		require.Equal(t, heartbeat.PacketsMatched, restored.Stats.FilteredMatched)
 		require.Equal(t, heartbeat.CaptureBufferRegularDrops, restored.Stats.CaptureBufferRegularDrops)
+		require.Equal(t, restored.Stats.CaptureBufferRegularDrops+restored.Stats.CaptureBufferSIPDrops, heartbeat.CaptureLosses)
 		require.Equal(t, heartbeat.GetRetirementDiscards(), restored.Stats.RetirementDiscards)
 		require.True(t, restored.Stats.CaptureQueueRetiredPacketProductsKnown)
 		require.Equal(t, heartbeat.GetCaptureQueueRetiredPacketProducts(), restored.Stats.CaptureQueueRetiredPacketProducts)

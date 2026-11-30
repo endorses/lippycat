@@ -3,6 +3,7 @@
 package buffer
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"sync/atomic"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -43,11 +45,13 @@ type DiskOverflowBuffer struct {
 	accounted  map[uint64]bool                    // Files already settled, including failed writes.
 	openWriter func(string) (bufferWriter, error) // Instance-local file owner boundary.
 
-	// Metrics
-	totalWrites   atomic.Uint64 // Total batches written to disk
-	totalReads    atomic.Uint64 // Total batches read from disk
-	totalDropped  atomic.Uint64 // Total batches dropped (disk full)
-	peakDiskBytes atomic.Uint64 // Peak disk usage
+	// The batch counters and their overflow marker are protected by mu.
+	counterEpoch      string
+	countersSaturated bool
+	totalWrites       uint64        // Total batches written to disk
+	totalReads        uint64        // Total batches read from disk
+	totalDropped      uint64        // Total batches dropped (disk full)
+	peakDiskBytes     atomic.Uint64 // Peak disk usage
 }
 
 // Settlement counts custody discarded by an operation, never a transferred batch.
@@ -131,6 +135,7 @@ func New(config Config) (*DiskOverflowBuffer, error) {
 		admitted:         make(map[uint64]admittedRecord),
 		accounted:        make(map[uint64]bool),
 		openWriter:       openBufferWriter,
+		counterEpoch:     rand.Text(),
 	}, nil
 }
 
@@ -172,7 +177,7 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	needed := uint64(4) + uint64(len(pbData))
 	current := b.currentSize.Load()
 	if current > b.maxDiskBytes || needed > b.maxDiskBytes-current {
-		b.totalDropped.Add(1)
+		b.incrementBatchCounter(&b.totalDropped)
 		return fmt.Errorf("disk buffer full")
 	}
 	sequence := b.writeSequence
@@ -223,7 +228,7 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	}
 	b.admitted[sequence] = admittedRecord{packets: uint64(len(batch.Packets)), bytes: needed, selectionVersion: 1, payloadHash: sha256.Sum256(pbData), selection: owned}
 	newSize := b.currentSize.Add(needed)
-	b.totalWrites.Add(1)
+	b.incrementBatchCounter(&b.totalWrites)
 	if newSize > b.peakDiskBytes.Load() {
 		b.peakDiskBytes.Store(newSize)
 	}
@@ -386,7 +391,7 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 		}
 		return nil, settlement, fmt.Errorf("read buffer file %s: %w", filename, err)
 	}
-	b.totalReads.Add(1)
+	b.incrementBatchCounter(&b.totalReads)
 	if selection != nil && record.selectionVersion == 1 && len(record.selection) == len(batch.Packets) {
 		*selection = record.selection
 	}
@@ -438,27 +443,37 @@ func (b *DiskOverflowBuffer) CloseWithOutcome() (Settlement, error) {
 	return settlement, b.closeErr
 }
 
+// incrementBatchCounter runs under the same lock as the recorded disk operation.
+func (b *DiskOverflowBuffer) incrementBatchCounter(count *uint64) {
+	next, overflow := counterutil.Sum(*count, 1)
+	*count = next
+	b.countersSaturated = b.countersSaturated || overflow
+}
+
 // GetMetrics returns admitted custody gauges and lifetime batch counters.
 func (b *DiskOverflowBuffer) GetMetrics() DiskBufferMetrics {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return DiskBufferMetrics{
+		CounterEpoch: b.counterEpoch, CountersSaturated: b.countersSaturated,
 		CurrentBytes: b.currentSize.Load(), MaxBytes: b.maxDiskBytes,
-		TotalWrites: b.totalWrites.Load(), TotalReads: b.totalReads.Load(),
-		TotalDropped: b.totalDropped.Load(), PeakBytes: b.peakDiskBytes.Load(),
+		TotalWrites: b.totalWrites, TotalReads: b.totalReads,
+		TotalDropped: b.totalDropped, PeakBytes: b.peakDiskBytes.Load(),
 		PendingBatches: uint64(len(b.admitted)),
 	}
 }
 
 // DiskBufferMetrics contains disk buffer statistics
 type DiskBufferMetrics struct {
-	CurrentBytes   uint64 // Current bytes on disk
-	MaxBytes       uint64 // Maximum allowed bytes
-	TotalWrites    uint64 // Total batches written
-	TotalReads     uint64 // Total batches read
-	TotalDropped   uint64 // Total batches dropped (disk full)
-	PeakBytes      uint64 // Peak disk usage
-	PendingBatches uint64 // Number of batches waiting to be read
+	CounterEpoch      string // Identifies the buffer that owns TotalWrites, TotalReads and TotalDropped
+	CountersSaturated bool   // A batch counter exceeded its representable maximum during this epoch
+	CurrentBytes      uint64 // Current bytes on disk
+	MaxBytes          uint64 // Maximum allowed bytes
+	TotalWrites       uint64 // Total batches written
+	TotalReads        uint64 // Total batches read
+	TotalDropped      uint64 // Total batches dropped (disk full)
+	PeakBytes         uint64 // Peak disk usage
+	PendingBatches    uint64 // Number of batches waiting to be read
 }
 
 // Utilization returns disk buffer utilization as a percentage (0.0 to 1.0)

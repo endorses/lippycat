@@ -161,6 +161,14 @@ func (h *Hunter) publishFinalFiniteCapture(ctx context.Context, sourceErr error)
 	return sourceErr
 }
 
+// The reader and consumer have joined before the pass owner calls this method.
+// Sample the drained buffer while it is still addressable, even when the
+// entire pass finished between two periodic or transport reports.
+func (h *Hunter) prepareNextOfflinePass(ctx context.Context, previous *huntercapture.Completion, joined <-chan struct{}) error {
+	h.observeCaptureQueue()
+	return h.captureManager.PrepareNextOfflinePass(ctx, previous, joined)
+}
+
 // Every pass uses this Hunter and its original authenticated policy owners.
 // Only successfully joined source/native/output owners can reach this boundary.
 func (h *Hunter) advanceFiniteCapturePass(ctx context.Context, previous *huntercapture.Completion) error {
@@ -170,7 +178,7 @@ func (h *Hunter) advanceFiniteCapturePass(ctx context.Context, previous *hunterc
 		return err
 	}
 	if h.config.ForwardMode == "events" {
-		if err := h.captureManager.PrepareNextOfflinePass(ctx, previous, h.finiteEventPassDone()); err != nil {
+		if err := h.prepareNextOfflinePass(ctx, previous, h.finiteEventPassDone()); err != nil {
 			return err
 		}
 		if err := h.resetOfflineCaptureAnalysis(); err != nil {
@@ -214,7 +222,7 @@ func (h *Hunter) advanceFiniteCapturePass(ctx context.Context, previous *hunterc
 		if err := producer.Close(); err != nil {
 			return err
 		}
-		if err := h.captureManager.PrepareNextOfflinePass(ctx, previous, producer.ProductionDone()); err != nil {
+		if err := h.prepareNextOfflinePass(ctx, previous, producer.ProductionDone()); err != nil {
 			return err
 		}
 		if err := h.resetOfflineCaptureAnalysis(); err != nil {

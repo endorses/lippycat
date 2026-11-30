@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -192,6 +193,26 @@ func TestCheckedHunterBuilderValidatesEventSpoolAgeBeforeRuntime(t *testing.T) {
 	config, err = buildHunterConfigChecked(protocolHunterConfigSpec("generic", ""))
 	require.NoError(t, err)
 	require.Zero(t, config.EventSpoolMaxAge)
+	flags.String("forward-mode", "packets", "")
+	flags.String("event-delivery-profile", "reliable", "")
+	require.NoError(t, flags.Set("forward-mode", "events"))
+	require.NoError(t, flags.Set("event-delivery-profile", "memory-only"))
+	require.NoError(t, flags.Set("event-spool-max-age", "9223372036854775807ns"))
+	config, err = buildHunterConfigChecked(protocolHunterConfigSpec("generic", ""))
+	require.NoError(t, err)
+	resources, err := hunterconfig.Resolve(viper.GetViper(), flags)
+	require.NoError(t, err)
+	report, err := resources.Report("offline")
+	require.NoError(t, err)
+	for _, row := range report.Resources {
+		if row.Key == eventSpoolMaxAgeKey {
+			require.Equal(t, cmdutil.SourceFlag, row.Source)
+			require.Equal(t, config.EventSpoolMaxAge.String(), row.Requested)
+			require.Equal(t, int64(config.EventSpoolMaxAge), row.Effective)
+			return
+		}
+	}
+	t.Fatal("effective report omitted the configured event spool age")
 }
 
 func TestHunterEventSpoolAgeRegisteredEnvironmentBinding(t *testing.T) {

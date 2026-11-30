@@ -16177,3 +16177,7 @@ The effective configuration report now shows the hunter event spool byte limit a
 ### Bind reliable packet custody to the registration that opened the stream
 
 Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. Delayed first packet Opens and filter subscriptions remain open under the cross-route ownership item. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).
+
+### Show the configured event spool retention age
+
+`show config --effective` reports the duration requested at hunter startup, its source and its effective value in nanoseconds. The setting applies to live and offline event forwarding. Packet mode retains the requested value and marks the setting inactive. [Retention age verification](../research/hunter-completeness-coverage.md#effective-event-spool-retention-age).

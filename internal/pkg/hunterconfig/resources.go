@@ -56,6 +56,7 @@ type Resources struct {
 	Snaplen, KernelBufferBytes, ReadTimeoutMS, DiskMaxMB int
 	CapturePayloadBytes, ForwardingPayloadBytes          uint64
 	EventSpoolMaxBytes                                   uint64
+	EventSpoolMaxAge                                     time.Duration
 	forwardMode                                          string
 	DiskEnabled, Promiscuous                             bool
 	NoFilterPolicy                                       string
@@ -219,6 +220,10 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	r.EventSpoolMaxBytes, r.sources[EventSpoolBytesSetting.Key], err = EventSpoolBytesSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.EventSpoolMaxAge, r.sources[EventSpoolMaxAgeKey], err = ResolveEventSpoolMaxAge(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

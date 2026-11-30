@@ -27,7 +27,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", "LIPPYCAT_PCAP_BUFFER_SIZE", "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB",
 		"LIPPYCAT_PCAP_TIMEOUT_MS", "PCAP_TIMEOUT_MS", "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES",
 		"LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED",
-		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_FORWARD_MODE",
+		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
 		"LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", "LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS",
 		"LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", "LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS",
 		"LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV4_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV4_DEFRAG_STALE_AGE", "LIPPYCAT_IPV4_DEFRAG_SWEEP_INTERVAL",
@@ -66,8 +66,8 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.batch_timeout_ms": true, "hunter.batch_queue_size": true, "hunter.slow_interval_ms": true,
 		"hunter.capture.snaplen": true, "pcap_buffer_size": true, "pcap_timeout_ms": true,
 		"hunter.capture_payload_bytes": true, "hunter.forwarding_payload_bytes": true,
-		"hunter.events.spool.max_bytes": true,
-		"hunter.disk_buffer.enabled":    true, "hunter.disk_buffer.max_mb": true,
+		"hunter.events.spool.max_bytes": true, "hunter.events.spool.max_age": true,
+		"hunter.disk_buffer.enabled": true, "hunter.disk_buffer.max_mb": true,
 	}
 	for _, key := range []string{
 		"hunter.sip_priority.promotion_max_flows", "hunter.sip_priority.promotion_idle_timeout", "hunter.sip_priority.port_hints", "hunter.sip_priority.partial_prefix_hints", "hunter.sip_priority.cleartext_ports",
@@ -383,18 +383,19 @@ func TestShowConfigEffectivePreservesExactUint64ByteValues(t *testing.T) {
 	require.Equal(t, payload, viper.Get("hunter.capture_payload_bytes"))
 }
 
+func effectiveResourceRow(t *testing.T, key, source string) map[string]any {
+	t.Helper()
+	out, _, err := executeShowConfig(t, "--effective", "--source", source)
+	require.NoError(t, err)
+	_, rows := decodeShowResources(t, out)
+	return rows[key]
+}
+
 func TestShowConfigEffectiveEventSpoolBytes(t *testing.T) {
 	isolatedShowConfig(t)
 	const key = "hunter.events.spool.max_bytes"
 	const env = "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES"
-	rowFor := func(source string) map[string]any {
-		t.Helper()
-		out, _, err := executeShowConfig(t, "--effective", "--source", source)
-		require.NoError(t, err)
-		_, rows := decodeShowResources(t, out)
-		return rows[key]
-	}
-	row := rowFor("live")
+	row := effectiveResourceRow(t, key, "live")
 	require.Equal(t, map[string]any{
 		"key": key, "requested": json.Number("1073741824"), "effective": nil,
 		"requested_unit": "bytes", "unit": "bytes", "scope": "hunter_event_spool",
@@ -403,20 +404,20 @@ func TestShowConfigEffectiveEventSpoolBytes(t *testing.T) {
 
 	loadShowConfig(t, "hunter:\n  forward_mode: EVENTS\nevents:\n  spool:\n    max_bytes: 18446744073709551615\n")
 	for _, source := range []string{"live", "offline"} {
-		row = rowFor(source)
+		row = effectiveResourceRow(t, key, source)
 		require.Equal(t, "active", row["status"])
 		require.Equal(t, "viper", row["source"])
 		require.Equal(t, json.Number("18446744073709551615"), row["requested"])
 		require.Equal(t, row["requested"], row["effective"])
 	}
 	t.Setenv(env, "0")
-	row = rowFor("offline")
+	row = effectiveResourceRow(t, key, "offline")
 	require.Equal(t, "environment", row["source"])
 	require.Equal(t, json.Number("0"), row["requested"])
 	require.Equal(t, row["requested"], row["effective"], "zero is an active unlimited byte limit")
 
 	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "packets")
-	row = rowFor("live")
+	row = effectiveResourceRow(t, key, "live")
 	require.Equal(t, "inactive", row["status"])
 	require.Equal(t, json.Number("0"), row["requested"])
 	require.Nil(t, row["effective"])
@@ -426,6 +427,44 @@ func TestShowConfigEffectiveEventSpoolBytes(t *testing.T) {
 		require.ErrorContains(t, err, key)
 		require.Empty(t, out)
 		require.NotContains(t, stderr+err.Error(), invalid, "startup also validates unused event capacity")
+	}
+}
+
+func TestShowConfigEffectiveEventSpoolAge(t *testing.T) {
+	isolatedShowConfig(t)
+	const key = "hunter.events.spool.max_age"
+	const env = "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE"
+	row := effectiveResourceRow(t, key, "live")
+	require.Equal(t, map[string]any{
+		"key": key, "requested": "24h0m0s", "effective": nil,
+		"requested_unit": "Go_duration", "unit": "nanoseconds", "scope": "hunter_event_spool",
+		"status": "inactive", "source": "default",
+	}, row)
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+	row = effectiveResourceRow(t, key, "live")
+	require.Equal(t, json.Number("86400000000000"), row["effective"])
+	require.Equal(t, "active", row["status"])
+
+	loadShowConfig(t, "events:\n  spool:\n    max_age: 9223372036854775807ns\n")
+	t.Setenv("LIPPYCAT_EVENTS_SPOOL_MAX_AGE", "3m")
+	for _, source := range []string{"live", "offline"} {
+		row = effectiveResourceRow(t, key, source)
+		require.Equal(t, "viper", row["source"])
+		require.Equal(t, "2562047h47m16.854775807s", row["requested"])
+		require.Equal(t, json.Number("9223372036854775807"), row["effective"])
+	}
+	t.Setenv(env, "0.0s")
+	row = effectiveResourceRow(t, key, "offline")
+	require.Equal(t, "environment", row["source"])
+	require.Equal(t, "0s", row["requested"])
+	require.Equal(t, json.Number("0"), row["effective"], "zero keeps the age limit unlimited")
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "packets")
+	for _, invalid := range []string{"0.5ns", "-0s", "9223372036854775808ns", "PRIVATE_INVALID_DURATION"} {
+		t.Setenv(env, invalid)
+		out, stderr, err := executeShowConfig(t, "--effective")
+		require.ErrorContains(t, err, key)
+		require.Empty(t, out)
+		require.NotContains(t, stderr+err.Error(), invalid)
 	}
 }
 

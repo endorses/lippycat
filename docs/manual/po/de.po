@@ -45668,3 +45668,7 @@ msgstr "Beim Auflösen der Einstellungen für Live-Mitschnitte liest der Hunter 
 #: src/part3-distributed/hunt.md:164
 msgid "During live capture, native DNS, TLS, HTTP, mail and VoIP processing use the hunter’s elapsed time to age retained state. A delayed packet keeps its capture timestamp. Idle DNS event correlation uses elapsed time between observations even when no new packet arrives. Each file replay pass advances from the timestamps in its input."
 msgstr "Bei Live-Mitschnitten messen die nativen DNS-, TLS-, HTTP-, E-Mail- und VoIP-Module anhand der Uhr des Hunters, wann gespeicherte Zustände ablaufen. Ein verspätetes Paket behält seinen Erfassungszeitstempel. Für die DNS-Ereigniskorrelation zählt die seit der letzten Beobachtung verstrichene Zeit auch dann, wenn kein weiteres Paket eintrifft. Bei der Dateiwiedergabe folgt jeder Durchlauf den Zeitstempeln seiner Eingabe."
+
+#: src/part3-distributed/hunt.md:166
+msgid "During live capture, a completed SMTP message event carries the capture timestamp of the message’s final byte. A hardware timestamp jump on another flow cannot expire the partial message. The configured TCP idle timeout still applies if no more bytes arrive."
+msgstr "Bei der Live-Erfassung trägt das Ereignis für eine vollständige SMTP-Nachricht den Erfassungszeitstempel des letzten Bytes der Nachricht. Ein Sprung des Hardware-Zeitstempels in einem anderen Datenstrom lässt die unvollständige Nachricht nicht verfallen. Treffen keine weiteren Bytes ein, gilt weiterhin die konfigurierte TCP-Leerlauffrist."

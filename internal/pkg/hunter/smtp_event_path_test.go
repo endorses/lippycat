@@ -53,7 +53,8 @@ func TestSMTPActualHunterEventsRequireCapturedApproval(t *testing.T) {
 			require.NoError(t, err)
 			policy := eventconfig.Default()
 			policy.Inventory.Enabled = false
-			h, err := New(Config{CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "smtp-edge", ProcessorAddr: receiver.ListenAddr(), ForwardMode: "events", EventAnalysis: &policy, EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(), BufferSize: 128, BatchSize: 16, BatchTimeout: time.Millisecond,
+			elapsedNow := time.Now()
+			h, err := New(Config{LiveObservationNow: func() time.Time { return elapsedNow }, CaptureInterfaces: emptyPathCaptureInterfaces(t), HunterID: "smtp-edge", ProcessorAddr: receiver.ListenAddr(), ForwardMode: "events", EventAnalysis: &policy, EventDeliveryProfile: "memory_only", EventSpoolDir: t.TempDir(), BufferSize: 128, BatchSize: 16, BatchTimeout: time.Millisecond,
 				TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "allow", Failover: failover.Config{AttemptTimeout: time.Second, RetryInitial: 10 * time.Millisecond, RetryMax: 20 * time.Millisecond}})
 			require.NoError(t, err)
 			require.NoError(t, h.captureManager.PrepareBuffer())
@@ -65,7 +66,16 @@ func TestSMTPActualHunterEventsRequireCapturedApproval(t *testing.T) {
 			require.Eventually(t, func() bool { return h.statsCollector.ToProto(0).GetProcessorSelection().GetState() == "connected" }, 5*time.Second, time.Millisecond)
 			packets, err := eventfixture.SMTPExchange(approval, time.Now())
 			require.NoError(t, err)
+			var completion time.Time
 			for _, packet := range packets {
+				if tcp := packet.Packet.TransportLayer().(*layers.TCP); string(tcp.Payload) == ".\r\n" {
+					completion = packet.Packet.Metadata().Timestamp
+					// Different flow between the captured DATA and its terminator.
+					// Local elapsed time is unchanged despite the NIC time jump.
+					skew, err := eventfixture.NetworkDatagram("192.0.2.1", "192.0.2.2", 47000, 47001, []byte("clock"), completion.Add(24*time.Hour))
+					require.NoError(t, err)
+					require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, skew)))
+				}
 				require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
 			}
 			// A later DNS observation is a production queue barrier, so negative
@@ -91,6 +101,7 @@ func TestSMTPActualHunterEventsRequireCapturedApproval(t *testing.T) {
 						if event.Subject != "" {
 							messages++
 							require.Equal(t, "captured approval", event.Subject)
+							require.True(t, completion.Equal(event.Envelope().Timestamp))
 						}
 					case events.DNSEvent:
 						barrierSeen = barrierSeen || event.Query == "smtp-barrier.test"

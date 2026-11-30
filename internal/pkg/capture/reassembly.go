@@ -233,6 +233,15 @@ func (a *TCPAssembler) AssembleWithContext(netFlow gopacket.Flow, tcp *layers.TC
 	a.asm.AssembleWithContext(netFlow, tcp, ac)
 }
 
+// AssembleWithRetentionTime preserves per-byte physical capture facts while
+// recording an independent page and connection age. The caller owns scoped
+// expiry before admission when different timelines share this assembler.
+func (a *TCPAssembler) AssembleWithRetentionTime(netFlow gopacket.Flow, tcp *layers.TCP, ac reassembly.AssemblerContext, at time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asm.AssembleWithContextObserved(netFlow, tcp, ac, at)
+}
+
 // AssembleWithContextObserved expires idle state before live admission under
 // the selected assembler lock. Retention uses a monotonic observation frontier;
 // callbacks retain the original context, CaptureInfo and physical freshness.

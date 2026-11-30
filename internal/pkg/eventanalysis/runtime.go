@@ -43,6 +43,8 @@ import (
 
 // Source identifies the analysis authority and capture provenance for an input.
 type Source struct {
+	// elapsedTCP marks locally captured live input only, after provenance selection.
+	elapsedTCP bool
 	// ObservationScope is a supplied local capture fact, never an authorization
 	// or a replacement for the analysis runtime's current correlation keys.
 	ObservationScope observationscope.Scope
@@ -111,6 +113,9 @@ type Config struct {
 	// LiveExpiryNow measures local elapsed time for live retention. When absent
 	// the runtime uses Now. Packet and event timestamps keep their own source.
 	LiveExpiryNow func() time.Time
+	// NativeLiveTCPRetention uses the local elapsed clock for live native TCP
+	// bytes and parser generations. Transported and replay inputs keep capture time.
+	NativeLiveTCPRetention bool
 	// LosslessDelivery waits for bounded dispatcher and sink queue space. It is
 	// intended for deterministic offline analysis only; live callers should
 	// retain the default non-blocking, drop-on-pressure behavior.
@@ -195,6 +200,7 @@ type Runtime struct {
 	inventory            *inventory.Tracker
 	identity             *flowid.Cache
 	connections          *conntrack.Tracker
+	liveTCP              liveTCPRetention
 	tcpAssembler         *capture.TCPAssembler
 	activeTCPFlows       map[reassemblyFlowKey]*applicationStream
 	namespaceSource      reassemblySourceKey
@@ -648,6 +654,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		native = nativeInput[0]
 	}
 	if native != nil {
+		source.elapsedTCP = r.separateLiveTCP()
 		supplied, physicalKnown = native.supplied, native.physicalKnown
 		if supplied {
 			ts = native.at
@@ -1058,6 +1065,9 @@ func (r *Runtime) observationIdentityScope(source Source, env events.Envelope) (
 	if err != nil {
 		return flowid.Scope{}, err
 	}
+	if r.separateLiveTCP() && env.Flow.Protocol == flowid.ProtocolTCP {
+		namespace = r.tcpNamespace(source, namespace)
+	}
 	return identityScopeForNamespace(namespace), nil
 }
 
@@ -1066,14 +1076,13 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 	if err != nil {
 		return events.Envelope{}, err
 	}
-	namespace, namespaceErr := r.cachedSourceNamespace(effectiveAssociationSource(source, env))
+	identityScope, namespaceErr := r.observationIdentityScope(source, env)
 	if namespaceErr != nil {
 		// Unrepresentable source facts may still produce stateless observations,
 		// but cannot borrow identity from either cache or retained owners.
 		env.CommunityID, err = flowid.CommunityID(env.Flow, r.cfg.Flow.Seed)
 		return env, err
 	}
-	identityScope := identityScopeForNamespace(namespace)
 	identity, held, err := r.connections.LookupIdentity(env.Flow, r.domain, identityScope)
 	if err != nil {
 		return env, err
@@ -1090,7 +1099,7 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 		if err != nil {
 			return env, err
 		}
-		identity, held = r.nativeFlowIdentity(domainNamespace(r.domain, nativeNamespace), env.Flow, packet, ts)
+		identity, held = r.nativeFlowIdentity(r.tcpNamespace(source, nativeNamespace), env.Flow, packet, ts)
 	}
 	if held {
 		env.UID, env.CommunityID = identity.UID, identity.CommunityID
@@ -1270,6 +1279,7 @@ func (r *Runtime) advanceWatermark(at time.Time) {
 }
 
 func (r *Runtime) resetClocks() {
+	r.liveTCP = liveTCPRetention{}
 	r.preparedReplayOwner = preparedReplayOwner{}
 	r.preparedReplayFinished = false
 	r.nativeReplaySeen = false
@@ -1279,6 +1289,9 @@ func (r *Runtime) resetClocks() {
 }
 
 func (r *Runtime) resetSelectedClock() {
+	if r.domain == clockdomain.Live {
+		r.liveTCP = liveTCPRetention{}
+	}
 	r.watermarkKnown, r.expiryWatermarkKnown, r.nextExpiryKnown, r.dnsCaptureKnown = false, false, false, false
 	r.captureReceivedKnown, r.dnsCaptureReceivedKnown = false, false
 	r.watermark = time.Time{}
@@ -1296,6 +1309,9 @@ func (r *Runtime) expireIdle(now time.Time) {
 	}
 	restore := r.selectDomain(clockdomain.Live)
 	defer restore()
+	if r.separateLiveTCP() {
+		r.liveTCP.idle(now)
+	}
 	if r.dnsQueries != nil && r.dnsCaptureReceivedKnown {
 		elapsed := now.Sub(r.dnsCaptureReceived)
 		if elapsed < 0 {
@@ -1325,6 +1341,9 @@ func (r *Runtime) advanceObservation(at time.Time, supplied bool, native *native
 		}
 		supplied = true
 	}
+	if r.separateLiveTCP() {
+		r.liveTCP.observe(at, r.liveExpiryNow(), native != nil)
+	}
 	if supplied {
 		r.advanceDNSCaptureClock(at)
 	}
@@ -1332,6 +1351,10 @@ func (r *Runtime) advanceObservation(at time.Time, supplied bool, native *native
 }
 
 func (r *Runtime) expireTCP() {
+	if r.separateLiveTCP() {
+		r.expireLiveTCP()
+		return
+	}
 	if r.tcpAssembler != nil && r.expiryWatermarkKnown {
 		r.tcpAssembler.FlushCloseAtOrBeforeMatching(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout), r.matchesDomain())
 	}
@@ -1389,6 +1412,9 @@ func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
 	restore := r.selectDomain(domain)
 	defer restore()
 	if !r.closed {
+		if r.separateLiveTCP() {
+			r.liveTCP.observe(now, r.liveExpiryNow(), false)
+		}
 		r.advanceDNSCaptureClock(now)
 		r.expire(now)
 	}

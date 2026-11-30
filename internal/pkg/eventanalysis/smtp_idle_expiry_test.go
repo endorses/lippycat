@@ -144,3 +144,104 @@ func TestSMTPIdleBackwardContinuationCannotRecoverExpiredAuthority(t *testing.T)
 		})
 	}
 }
+
+func TestNativeLiveTCPRetentionSeparatesHardwareTimeFromIdleExpiry(t *testing.T) {
+	for _, path := range []string{"packet", "envelopes"} {
+		for _, deadline := range []string{"before", "preuse", "idle"} {
+			t.Run(path+"/"+deadline, func(t *testing.T) {
+				r, d, sink := testRuntime(t, 128)
+				t.Cleanup(func() { r.Close(); require.NoError(t, d.Close(context.Background())) })
+				now := time.Time{}
+				r.cfg.NativeLiveTCPRetention = true
+				r.cfg.LiveExpiry = true
+				r.cfg.LiveExpiryNow = func() time.Time { return now }
+				at := time.Unix(82000, 0)
+				source := Source{NodeID: "edge", CaptureSource: "physical", CaptureEpoch: "capture"}
+				prefix, seq := smtpIdlePrefix(t, at)
+				observeSMTPIdleInput(t, r, path, source, prefix)
+				owner := onlyApplicationStream(t, r)
+				require.NotEmpty(t, owner.smtpEvidence)
+				uid := owner.flowIdentity.UID
+				future := observationExpiryPacket(t, 41000, at.Add(24*time.Hour))
+				observeSMTPIdleInput(t, r, path, source, []capture.PacketInfo{future})
+				require.False(t, owner.completed, "unrelated capture timestamp cannot age the native owner")
+				now = now.Add(r.cfg.Connections.IdleTimeout)
+				if deadline == "before" {
+					now = now.Add(-time.Nanosecond)
+				}
+				if deadline == "idle" {
+					r.expireIdle(now)
+					require.True(t, owner.completed)
+					require.Zero(t, r.ReassemblyRetentionStats().Used)
+				}
+				end := at.Add(4 * time.Second)
+				tail := smtpParityPacket(t, false, seq, false, ".\r\n", end)
+				observeSMTPIdleInput(t, r, path, source, []capture.PacketInfo{tail})
+				messages := smtpIdleMessages(t, d, sink)
+				if deadline == "before" {
+					require.Len(t, messages, 1)
+					require.Equal(t, "expired", messages[0].Subject)
+					require.Equal(t, uid, messages[0].Envelope().UID)
+					require.True(t, end.Equal(messages[0].Envelope().Timestamp))
+				} else {
+					require.True(t, owner.completed)
+					require.Empty(t, owner.smtpEvidence)
+					require.Empty(t, messages)
+				}
+				r.EOF()
+				require.Zero(t, r.ReassemblyRetentionStats().Used)
+			})
+		}
+	}
+}
+
+func TestNativeLiveTCPRetentionMixedRuntimeUsesIndependentTCPClocks(t *testing.T) {
+	r, d, sink := testRuntime(t, 128)
+	t.Cleanup(func() { r.Close(); require.NoError(t, d.Close(context.Background())) })
+	now := time.Unix(10, 0)
+	r.cfg.NativeLiveTCPRetention = true
+	r.cfg.LiveExpiry = true
+	r.cfg.LiveExpiryNow = func() time.Time { return now }
+	at := time.Unix(90000, 0)
+	source := Source{NodeID: "edge", CaptureSource: "identical", CaptureEpoch: "capture"}
+	prefix, seq := smtpIdlePrefix(t, at)
+	for _, path := range []string{"packet", "captured batch", "packet replay"} {
+		observeSMTPIdleInput(t, r, path, source, prefix)
+	}
+	require.Len(t, r.activeTCPFlows, 3, "clock owners share capacity but cannot contribute to another stream")
+	identities := make(map[string]bool)
+	for _, owner := range r.activeTCPFlows {
+		require.NotEmpty(t, owner.flowIdentity.UID)
+		identities[owner.flowIdentity.UID] = true
+	}
+	require.Len(t, identities, 3, "the per-owner UID must also isolate the trackable TCP summary")
+	future := observationExpiryPacket(t, 41000, at.Add(24*time.Hour))
+	observeSMTPIdleInput(t, r, "packet", source, []capture.PacketInfo{future})
+	require.Len(t, r.activeTCPFlows, 3)
+	observeSMTPIdleInput(t, r, "captured batch", source, []capture.PacketInfo{future})
+	require.Len(t, r.activeTCPFlows, 2, "remote progress expires only the transported stream")
+	r.expireIdle(now.Add(r.cfg.Connections.IdleTimeout))
+	require.Len(t, r.activeTCPFlows, 1, "remote and local idle maintenance must leave paused replay intact")
+	tail := smtpParityPacket(t, false, seq, false, ".\r\n", at.Add(4*time.Second))
+	observeSMTPIdleInput(t, r, "packet replay", source, []capture.PacketInfo{tail})
+	require.Len(t, smtpIdleMessages(t, d, sink), 1)
+	r.EOF()
+	summaries := make(map[string]events.ConnEvent)
+	for _, event := range parserIdentityEvents(t, d, sink) {
+		if conn, ok := event.(events.ConnEvent); ok && conn.Envelope().Flow.Protocol == 6 {
+			summaries[conn.Envelope().UID] = conn
+		}
+	}
+	require.Len(t, summaries, 3)
+	for uid := range identities {
+		conn, found := summaries[uid]
+		require.True(t, found)
+		wantPackets := uint64(len(prefix))
+		if conn.Envelope().Provenance.InputFile != "" {
+			wantPackets++
+			require.Equal(t, "SMTP", conn.Service)
+		}
+		require.Equal(t, wantPackets, conn.OriginPackets+conn.ResponsePackets)
+	}
+	require.Zero(t, r.ReassemblyRetentionStats().Used)
+}

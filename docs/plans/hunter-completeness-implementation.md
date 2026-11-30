@@ -16336,3 +16336,5 @@ A finite hunter-to-processor capture now verifies that two dialogs claiming the 
 ### Share elapsed time across native hunter protocol passes
 
 Native DNS, TLS, HTTP, mail and VoIP processing now share the hunter’s live observation clock. Idle event expiry uses that clock as well. File replay still advances on input timestamps. Event retention on packet arrival requires separate verification across the stateful trackers. [Native protocol and event expiry checks](../research/hunter-completeness-coverage.md#live-hunter-clocks-at-native-protocol-boundaries).
+
+The hunter now times live TCP event reassembly from locally elapsed time. A processor regression checks delivery of an SMTP message across a hardware timestamp jump, including its final-byte timestamp. Transported and replayed TCP retain their own identities and expiry timelines. Clock ownership for other event trackers remains open. [TCP retention and mixed-input checks](../research/hunter-completeness-coverage.md#live-tcp-event-reassembly-across-a-hardware-clock-jump).

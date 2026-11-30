@@ -96,6 +96,8 @@ Hunter and tap application filtering and edge DNS tunneling analysis own their r
 
 During live capture, native DNS, TLS, HTTP, mail and VoIP processing use the hunter’s elapsed time to age retained state. A delayed packet keeps its capture timestamp. Idle DNS event correlation uses elapsed time between observations even when no new packet arrives. Each file replay pass advances from the timestamps in its input.
 
+During live capture, a completed SMTP message event carries the capture timestamp of the message’s final byte. A hardware timestamp jump on another flow cannot expire the partial message. The configured TCP idle timeout still applies if no more bytes arrive.
+
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
 
 File input keeps the selected delivery profile. Packet hunters default to best effort. Use verified mTLS with a client certificate for the hunter ID and a processor that supports file replay. The hunter keeps pending packets in memory and waits at EOF for the processor to finish accepted output. An uncertain send fails the pass. Reliable packet replay uses sender and receiver stores and waits for custody and loss coverage at the configured receipt scope. The active file capture policy stays fixed for the configured number of passes.

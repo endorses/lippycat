@@ -1333,6 +1333,9 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 		temporary := sourceContextReservation(source, protocolHint) + uint64(len(scope))
 		if r.domain.OwnedReplay() {
 			temporary += 4 * 8
+		} else if r.separateLiveTCP() {
+			// The live input-kind byte participates in each namespace encoding.
+			temporary += 4
 		}
 		if !r.framingRetention().reserve(temporary, "metadata") {
 			// No namespace may be allocated before this reservation. The exact
@@ -1357,7 +1360,7 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return
 	}
-	namespace = domainNamespace(r.domain, namespace)
+	namespace = r.tcpNamespace(source, namespace)
 	netFlow := packet.NetworkLayer().NetworkFlow()
 	portFlow := tcp.TransportFlow()
 	flowKey := canonicalReassemblyFlowKey(namespace, netFlow, portFlow)
@@ -1369,6 +1372,10 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 		if previous := r.activeTCPFlows[flowKey]; previous != nil && !r.tcpAssembler.MatchesCurrentGeneration(netFlow, tcp, context) {
 			previous.summarySuperseded = true
 		}
+	}
+	if source.elapsedTCP {
+		r.tcpAssembler.AssembleWithRetentionTime(netFlow, tcp, context, r.liveTCP.local)
+		return
 	}
 	r.tcpAssembler.AssembleWithContext(netFlow, tcp, context)
 }

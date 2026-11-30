@@ -45486,3 +45486,7 @@ msgstr "El hunter llegeix `LIPPYCAT_PROMISCUOUS` i `LIPPYCAT_PCAP_BUFFER_SIZE` q
 #: src/part3-distributed/hunt.md:164
 msgid "During live capture, native DNS, TLS, HTTP, mail and VoIP processing use the hunter’s elapsed time to age retained state. A delayed packet keeps its capture timestamp. Idle DNS event correlation uses elapsed time between observations even when no new packet arrives. Each file replay pass advances from the timestamps in its input."
 msgstr "Durant la captura en directe, els mòduls natius de DNS, TLS, HTTP, correu i VoIP fan servir el temps transcorregut al hunter per determinar quan caduca l’estat retingut. Un paquet que arriba amb retard conserva la marca de temps de captura. La correlació d’esdeveniments DNS també mesura el temps transcorregut des de l’última observació quan no arriba cap paquet nou. Cada passada de reproducció avança segons les marques de temps de l’entrada."
+
+#: src/part3-distributed/hunt.md:166
+msgid "During live capture, a completed SMTP message event carries the capture timestamp of the message’s final byte. A hardware timestamp jump on another flow cannot expire the partial message. The configured TCP idle timeout still applies if no more bytes arrive."
+msgstr "Durant la captura en directe, l’esdeveniment d’un missatge SMTP complet conserva la marca de temps de captura del darrer byte del missatge. Un salt de la marca de temps del maquinari en un altre flux no fa caducar el missatge parcial. Si no arriba cap altre byte, se segueix aplicant el temps d’inactivitat TCP configurat."

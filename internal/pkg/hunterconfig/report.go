@@ -87,6 +87,8 @@ func (r Resources) Report(source string) (Report, error) {
 	add(BatchTimeoutSetting.Key, int64(r.BatchTimeout/time.Millisecond), int64(r.BatchTimeout/time.Millisecond), "milliseconds", "milliseconds", "forwarding_batch", "", true)
 	add(BatchQueueSetting.Key, r.BatchQueueSize, queue, "batches", "batches", "capture_forwarding_queue", "", true)
 	add(SlowIntervalSetting.Key, int64(r.SlowInterval/time.Millisecond), int64(r.SlowInterval/time.Millisecond), "milliseconds", "milliseconds", "sender_slow_admission", "", true)
+	add(NoFilterPolicySetting.Key, r.NoFilterPolicy, r.NoFilterPolicy, "policy", "policy", "empty_application_selection", "", true)
+	add(PromiscuousSetting.Key, r.Promiscuous, r.Promiscuous, "boolean", "boolean", "per_live_capture_handle", "live", true)
 	add(SnaplenSetting.Key, r.Snaplen, r.Snaplen, "bytes", "bytes", "live_capture_backend", "live", true)
 	add(PCAPBufferSetting.Key, r.KernelBufferBytes, kernel, "bytes", "bytes", "per_live_capture_handle", "live", true)
 	add(ReadTimeoutSetting.Key, r.ReadTimeoutMS, int64(timeout/time.Millisecond), "milliseconds", "milliseconds", "per_live_capture_handle", "live", true)

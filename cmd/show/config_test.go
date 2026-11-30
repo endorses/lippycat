@@ -33,6 +33,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV6_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV6_DEFRAG_STALE_AGE",
 		"LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_READER_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_TEMP_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_FILES", "LIPPYCAT_HUNTER_OFFLINE_MAX_INTERFACES",
 		"LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", "LIPPYCAT_HUNTER_OFFLINE_PACE",
+		"LIPPYCAT_PROMISCUOUS", "LIPPYCAT_HUNTER_NO_FILTER_POLICY",
 	} {
 		if previous, found := os.LookupEnv(key); found {
 			require.NoError(t, os.Unsetenv(key))
@@ -72,6 +73,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"ipv6_defrag.max_datagrams", "ipv6_defrag.max_fragments", "ipv6_defrag.max_payload_bytes", "ipv6_defrag.max_fragments_per_datagram", "ipv6_defrag.stale_age",
 		"hunter.offline.max_packet_bytes", "hunter.offline.max_record_bytes", "hunter.offline.max_reader_bytes", "hunter.offline.max_temp_bytes", "hunter.offline.max_files", "hunter.offline.max_interfaces",
 		"hunter.offline.repeat_count", "hunter.offline.pace",
+		"promiscuous", "hunter.no_filter_policy",
 	} {
 		expected[key] = true
 	}
@@ -493,4 +495,55 @@ func TestShowConfigOutputFailureUsesRedactedCobraErrorPath(t *testing.T) {
 	err := command.Execute()
 	require.ErrorContains(t, err, "cannot write configuration diagnostics")
 	require.NotContains(t, stderr.String()+err.Error(), "PRIVATE_")
+}
+
+func TestShowConfigEffectivePromiscuousAndEmptySelection(t *testing.T) {
+	isolatedShowConfig(t)
+	check := func(mode string, policy string, policySource string, promisc bool, promiscSource string) {
+		t.Helper()
+		stdout, stderr, err := executeShowConfig(t, "--effective", "--source", mode)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		_, rows := decodeShowResources(t, stdout)
+		require.Equal(t, map[string]any{
+			"key": "hunter.no_filter_policy", "requested": policy, "effective": policy,
+			"requested_unit": "policy", "unit": "policy", "scope": "empty_application_selection",
+			"status": "active", "source": policySource,
+		}, rows["hunter.no_filter_policy"])
+		row := rows["promiscuous"]
+		require.Equal(t, promisc, row["requested"])
+		require.Equal(t, promiscSource, row["source"])
+		require.Equal(t, "boolean", row["requested_unit"])
+		require.Equal(t, "boolean", row["unit"])
+		require.Equal(t, "per_live_capture_handle", row["scope"])
+		if mode == "live" {
+			require.Equal(t, promisc, row["effective"])
+			require.Equal(t, "active", row["status"])
+			require.Equal(t, map[string]any{"availability": "unavailable", "reason": "capture_not_started"}, row["backend"])
+		} else {
+			require.Nil(t, row["effective"])
+			require.Equal(t, "inapplicable", row["status"])
+			require.Equal(t, map[string]any{"availability": "inapplicable", "reason": "offline_source"}, row["backend"])
+		}
+	}
+	check("live", "deny", "default", false, "default")
+	loadShowConfig(t, "promiscuous: true\nhunter:\n  no_filter_policy: allow\n")
+	check("live", "allow", "viper", true, "configuration")
+	check("offline", "allow", "viper", true, "configuration")
+	t.Setenv("LIPPYCAT_PROMISCUOUS", "false")
+	t.Setenv("LIPPYCAT_HUNTER_NO_FILTER_POLICY", "deny")
+	check("live", "deny", "environment", false, "environment")
+}
+
+func TestShowConfigEffectiveInvalidEmptySelectionAndPromiscuousAreRedacted(t *testing.T) {
+	for _, key := range []string{"hunter.no_filter_policy", "promiscuous"} {
+		t.Run(key, func(t *testing.T) {
+			isolatedShowConfig(t)
+			viper.Set(key, "PRIVATE_INVALID_VALUE")
+			stdout, stderr, err := executeShowConfig(t, "--effective")
+			require.ErrorContains(t, err, key)
+			require.Empty(t, stdout)
+			require.NotContains(t, stderr+err.Error(), "PRIVATE_INVALID_VALUE")
+		})
+	}
 }

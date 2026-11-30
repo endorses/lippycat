@@ -92,3 +92,33 @@ func TestHunterReplayEffectiveReportMatchesActualFlagCandidate(t *testing.T) {
 	}
 	require.Empty(t, values)
 }
+
+func TestHunterPromiscuousAndEmptySelectionEffectiveReportMatchesFlags(t *testing.T) {
+	v, flags := hunterBooleanFixture(t)
+	flags.String("no-filter-policy", "deny", "")
+	t.Setenv("LIPPYCAT_HUNTER_NO_FILTER_POLICY", "invalid")
+	t.Setenv("LIPPYCAT_PROMISCUOUS", "invalid")
+	require.NoError(t, flags.Parse([]string{"--no-filter-policy=allow", "--promisc=false"}))
+	previous, previousFlags := *viper.GetViper(), eventPolicyFlags
+	t.Cleanup(func() { *viper.GetViper() = previous; eventPolicyFlags = previousFlags })
+	*viper.GetViper() = *v
+	eventPolicyFlags = flags
+	config, err := buildHunterConfigChecked(genericHunterConfigSpec("udp"))
+	require.NoError(t, err)
+	require.NotNil(t, config.Promiscuous)
+	require.False(t, *config.Promiscuous)
+	require.Equal(t, "allow", config.NoFilterPolicy)
+	resources, err := hunterconfig.Resolve(v, flags)
+	require.NoError(t, err)
+	report, err := resources.Report("live")
+	require.NoError(t, err)
+	want := map[string]any{promiscSetting.Key: *config.Promiscuous, hunterconfig.NoFilterPolicySetting.Key: config.NoFilterPolicy}
+	for _, row := range report.Resources {
+		if value, ok := want[row.Key]; ok {
+			require.Equal(t, value, row.Effective)
+			require.Equal(t, cmdutil.SourceFlag, row.Source)
+			delete(want, row.Key)
+		}
+	}
+	require.Empty(t, want)
+}

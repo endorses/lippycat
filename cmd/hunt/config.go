@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/spf13/pflag"
@@ -203,7 +204,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		return hunter.Config{}, err
 	}
 	config.APIKey = key
-	config.NoFilterPolicy, err = resolveHunterNoFilterPolicy(viper.GetViper(), eventPolicyFlags)
+	config.NoFilterPolicy, _, err = hunterconfig.ResolveNoFilterPolicy(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
 		return hunter.Config{}, err
 	}

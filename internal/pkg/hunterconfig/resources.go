@@ -39,6 +39,7 @@ const LegacyReadTimeoutEnvironment = "PCAP_TIMEOUT_MS"
 
 var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
 var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
+var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
 var OfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
@@ -51,7 +52,8 @@ type Resources struct {
 	BatchTimeout, SlowInterval                           time.Duration
 	Snaplen, KernelBufferBytes, ReadTimeoutMS, DiskMaxMB int
 	CapturePayloadBytes, ForwardingPayloadBytes          uint64
-	DiskEnabled                                          bool
+	DiskEnabled, Promiscuous                             bool
+	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
 	Shutdown                                             huntershutdown.Limits
 	IPv4Defrag                                           capture.IPv4DefragConfig
@@ -196,6 +198,14 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	r.ForwardingPayloadBytes, r.sources[ForwardingPayloadSetting.Key], err = ResolveForwardingPayload(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.Promiscuous, r.sources[PromiscuousSetting.Key], err = PromiscuousSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.NoFilterPolicy, r.sources[NoFilterPolicySetting.Key], err = ResolveNoFilterPolicy(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

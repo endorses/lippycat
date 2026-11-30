@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/spf13/cobra"
@@ -267,7 +268,7 @@ func init() {
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &debugAllowNonLoopback, debugAccessSetting, "", "Allow pprof debug listener to bind non-loopback addresses")
 
 	// Filter policy configuration
-	HuntCmd.PersistentFlags().StringVar(&noFilterPolicy, "no-filter-policy", "deny", "Behavior when no filters are configured: 'allow' (match all) or 'deny' (match none)")
+	HuntCmd.PersistentFlags().StringVar(&noFilterPolicy, hunterconfig.NoFilterPolicySetting.Flag, hunterconfig.NoFilterPolicySetting.Default, "Behavior when no filters are configured: 'allow' (match all) or 'deny' (match none)")
 	HuntCmd.PersistentFlags().StringVar(&forwardMode, "forward-mode", "packets", "Upstream forwarding mode: packets or events")
 	HuntCmd.PersistentFlags().String("packet-delivery-profile", "best-effort", "Raw packet delivery profile: best-effort or reliable")
 	HuntCmd.PersistentFlags().String("packet-ack-scope", "", "Reliable raw receipt scope: receiver (default) or central")
@@ -313,8 +314,11 @@ func init() {
 	_ = viper.BindPFlag("hunter.tls.ca_file", HuntCmd.PersistentFlags().Lookup("tls-ca"))
 	_ = viper.BindPFlag("hunter.tls.skip_verify", HuntCmd.PersistentFlags().Lookup("tls-skip-verify"))
 	_ = viper.BindPFlag("hunter.insecure", HuntCmd.PersistentFlags().Lookup("insecure"))
-	_ = viper.BindPFlag("hunter.no_filter_policy", HuntCmd.PersistentFlags().Lookup("no-filter-policy"))
-	if err := viper.BindEnv("hunter.no_filter_policy", "LIPPYCAT_HUNTER_NO_FILTER_POLICY"); err != nil {
+	policySetting := hunterconfig.NoFilterPolicySetting
+	if err := viper.BindPFlag(policySetting.Key, HuntCmd.PersistentFlags().Lookup(policySetting.Flag)); err != nil {
+		panic(fmt.Errorf("bind hunter no-filter policy flag: %w", err))
+	}
+	if err := viper.BindEnv(policySetting.Key, policySetting.Environment); err != nil {
 		panic(fmt.Errorf("bind hunter no-filter policy environment: %w", err))
 	}
 	_ = viper.BindPFlag("hunter.forward_mode", HuntCmd.PersistentFlags().Lookup("forward-mode"))

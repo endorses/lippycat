@@ -16155,3 +16155,7 @@ using the committed event definitions.
 ### Reliable event ownership through rollback and producer replacement
 
 Reliable processor admission now fences ordinary acknowledgements, loss receipts and shutdown checkpoint/reset after an uncertain WAL rollback. Reopening the store establishes durability before dispatch. A blocked hunter event stream now validates its producer session under the spool lock before retention. The durable-ownership and single-generation invariants remain open pending broader receiver verification. [Recovery and replacement evidence](../research/hunter-completeness-coverage.md#event-custody-through-rollback-and-producer-replacement).
+
+### Effective promiscuous capture and empty-selection policy
+
+Effective configuration reports live promiscuous capture and the no-filter policy using startup provenance. The broader diagnostics requirement remains open. [CLI and startup comparison](../research/hunter-completeness-coverage.md#effective-promiscuous-capture-and-empty-selection-policy).

@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	promiscSetting            = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
+	promiscSetting            = hunterconfig.PromiscuousSetting
 	espNullSetting            = cmdutil.BoolSetting{Key: "esp_null", Flag: "esp-null", Environment: "LIPPYCAT_ESP_NULL"}
 	espHeuristicSetting       = cmdutil.BoolSetting{Key: "esp_heuristic", Flag: "esp-heuristic", Environment: "LIPPYCAT_ESP_HEURISTIC"}
 	diskEnabledSetting        = hunterconfig.DiskEnabledSetting

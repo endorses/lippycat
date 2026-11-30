@@ -1,6 +1,4 @@
-//go:build hunter || all
-
-package hunt
+package hunterconfig
 
 import (
 	"os"
@@ -25,7 +23,7 @@ func TestNoFilterPolicySourcesAndExplicitAllowMigration(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "policy.yaml")
 			require.NoError(t, os.WriteFile(path, []byte(yaml), 0600))
 			require.NoError(t, cmdutil.LoadConfigFile(v, path))
-			value, err := resolveHunterNoFilterPolicy(v, flags)
+			value, _, err := ResolveNoFilterPolicy(v, flags)
 			switch yaml {
 			case "{}\n", "hunter:\n  no_filter_policy: deny\n":
 				require.NoError(t, err)
@@ -37,14 +35,14 @@ func TestNoFilterPolicySourcesAndExplicitAllowMigration(t *testing.T) {
 				require.Error(t, err)
 			}
 			t.Setenv("LIPPYCAT_HUNTER_NO_FILTER_POLICY", "allow")
-			value, err = resolveHunterNoFilterPolicy(v, flags)
+			value, _, err = ResolveNoFilterPolicy(v, flags)
 			require.NoError(t, err)
 			require.Equal(t, "allow", value, "explicit valid environment overrides the lower-priority leaf")
 			t.Setenv("LIPPYCAT_HUNTER_NO_FILTER_POLICY", "invalid")
-			_, err = resolveHunterNoFilterPolicy(v, flags)
+			_, _, err = ResolveNoFilterPolicy(v, flags)
 			require.Error(t, err)
 			require.NoError(t, flags.Set("no-filter-policy", "deny"))
-			value, err = resolveHunterNoFilterPolicy(v, flags)
+			value, _, err = ResolveNoFilterPolicy(v, flags)
 			require.NoError(t, err)
 			require.Equal(t, "deny", value)
 		})

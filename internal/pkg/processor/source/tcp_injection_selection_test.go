@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -15,14 +16,74 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type liveTCPOriginalFilter struct {
+	queuedSelectionFilter
+	generation uint64
+}
+
+func (f *liveTCPOriginalFilter) FragmentPolicyGeneration() uint64 { return f.generation }
+
+func TestLiveTCPOriginalsRequireTheirPhysicalPublicationThroughDequeue(t *testing.T) {
+	for _, signalling := range []capturepolicy.SignallingPolicy{capturepolicy.SignallingMatched, capturepolicy.SignallingAll} {
+		for _, change := range []string{"current", "before injection", "before seal", "before dequeue"} {
+			t.Run(string(signalling)+"/"+change, func(t *testing.T) {
+				s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip", RetainLiveTCPOriginals: true, BatchSize: 10, BatchBuffer: 1})
+				s.ctx = t.Context()
+				t.Cleanup(s.radiusProcessor.Close)
+				filter := &liveTCPOriginalFilter{queuedSelectionFilter: queuedSelectionFilter{direct: true, active: capturepolicy.FilterSelectionProof{"first": {1}, "second": {2}}}}
+				s.SetApplicationFilter(filter)
+				require.NoError(t, s.SetCapturePolicies(capturepolicy.CapturePolicies{Signalling: signalling, Media: capturepolicy.MediaLocal}, nil))
+				require.NoError(t, s.bindLiveFragmentPolicyLocked())
+				generation := s.fragmentPolicy.current()
+				info := retentionTCPInjectionPacket(t)
+				record, err := packetview.NewOriginalRecord(info.Packet.Data(), info.LinkType, info.Packet.Metadata().CaptureInfo, packetview.Recipe{Version: packetview.Version})
+				require.NoError(t, err)
+				info.TCPOriginals = []*packetview.OriginalRecord{record}
+				_, _, direct := filter.MatchPacketWithSelectionProof(info.Packet)
+				if change == "before injection" {
+					filter.generation++
+				}
+				completed, released := 0, 0
+				s.processTCPInjection(InjectedPacket{
+					PacketInfo: info, TCPOriginalsGeneration: generation, LocalSIPSelected: true,
+					LocalSignalling: &LocalSignallingSelection{Direct: direct},
+					AfterProcess:    func() { completed++ }, ReleaseSIPResult: func() { released++ },
+				})
+				if change == "before seal" {
+					filter.generation++
+				}
+				s.sendBatch()
+				require.Len(t, s.batches, 1)
+				batch := <-s.batches
+				t.Cleanup(batch.RunAfterProcess)
+				if change == "before dequeue" {
+					filter.generation++
+				}
+				batch.RunBeforeProcess()
+				require.Len(t, batch.Envelopes, 1, "the ordinary SIP verdict still admits the reconstructed packet")
+				if change == "current" {
+					require.Equal(t, []*packetview.OriginalRecord{record}, batch.Envelopes[0].TCPOriginals)
+				} else {
+					require.Empty(t, batch.Envelopes[0].TCPOriginals)
+				}
+				batch.RunAfterProcess()
+				require.Equal(t, 1, completed)
+				require.Equal(t, 1, released)
+				require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+			})
+		}
+	}
+}
+
 func TestDefaultLiveTCPInjectionRequiresOriginalDirectOrCallSelection(t *testing.T) {
 	for _, scenario := range []string{"replaced before injection", "removed before consumer", "partial", "sticky", "later sticky ID", "expired call", "reused call", "reused call with direct"} {
 		t.Run(scenario, func(t *testing.T) {
-			s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip", BatchSize: 1, BatchBuffer: 1})
+			s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip", RetainLiveTCPOriginals: true, BatchSize: 1, BatchBuffer: 1})
 			s.ctx = t.Context()
 			t.Cleanup(s.radiusProcessor.Close)
-			filter := &queuedSelectionFilter{direct: true, active: capturepolicy.FilterSelectionProof{"first": {1}, "second": {2}}}
+			filter := &liveTCPOriginalFilter{queuedSelectionFilter: queuedSelectionFilter{direct: true, active: capturepolicy.FilterSelectionProof{"first": {1}, "second": {2}}}}
 			s.SetApplicationFilter(filter)
+			require.NoError(t, s.bindLiveFragmentPolicyLocked())
 			cfg := voipprocessor.DefaultConfig()
 			var seconds atomic.Int64
 			seconds.Store(100)
@@ -32,6 +93,9 @@ func TestDefaultLiveTCPInjectionRequiresOriginalDirectOrCallSelection(t *testing
 			t.Cleanup(proc.Close)
 			s.SetVoIPProcessor(voipprocessor.NewSourceAdapter(proc))
 			info := retentionTCPInjectionPacket(t)
+			record, err := packetview.NewOriginalRecord(info.Packet.Data(), info.LinkType, info.Packet.Metadata().CaptureInfo, packetview.Recipe{Version: packetview.Version})
+			require.NoError(t, err)
+			info.TCPOriginals = []*packetview.OriginalRecord{record}
 			event, err := sharedsip.Parse(info.Packet.TransportLayer().LayerPayload(), sharedsip.ParseOptions{})
 			require.NoError(t, err)
 			result := pipeline.SIPResultFromEvent(event, captureadapter.FromPacketInfo(info, pipeline.SourceLiveCapture))
@@ -53,7 +117,8 @@ func TestDefaultLiveTCPInjectionRequiresOriginalDirectOrCallSelection(t *testing
 				s.callFilterCache.Store("policy", cachedFilterIDs{proof: direct, filterIDs: []string{"first", "second"}, storedAt: s.ObservationClock().Now()})
 			}
 			completed := 0
-			s.processTCPInjection(InjectedPacket{PacketInfo: info, CallLifetime: lifetime, LocalSIPSelected: true, LocalSignalling: frozen, Metadata: meta, AfterProcess: func() { completed++ }})
+			s.processTCPInjection(InjectedPacket{PacketInfo: info, CallLifetime: lifetime, LocalSIPSelected: true, LocalSignalling: frozen, Metadata: meta,
+				TCPOriginalsGeneration: s.fragmentPolicy.current(), AfterProcess: func() { completed++ }})
 			if scenario == "replaced before injection" {
 				require.Empty(t, s.batches)
 				_, exists := s.callFilterCache.Load("policy")
@@ -81,10 +146,12 @@ func TestDefaultLiveTCPInjectionRequiresOriginalDirectOrCallSelection(t *testing
 					require.Len(t, batch.Envelopes, 1)
 					require.Equal(t, []string{"second"}, batch.Envelopes[0].DirectMatchedFilterIDs)
 					require.Empty(t, batch.Envelopes[0].InheritedMatchedFilterIDs)
+					require.Equal(t, []*packetview.OriginalRecord{record}, batch.Envelopes[0].TCPOriginals)
 				case "sticky":
 					require.Len(t, batch.Envelopes, 1)
 					require.Empty(t, batch.Envelopes[0].DirectMatchedFilterIDs)
 					require.Equal(t, []string{"first"}, batch.Envelopes[0].InheritedMatchedFilterIDs)
+					require.Empty(t, batch.Envelopes[0].TCPOriginals)
 				default:
 					require.Empty(t, batch.Envelopes)
 				}

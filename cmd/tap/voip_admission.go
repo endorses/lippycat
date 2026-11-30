@@ -69,7 +69,6 @@ func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource,
 	procConfig.ObservationClock = localSource.ProtocolObservationClock()
 	procConfig.FileCorrelationIsolation = localSource.IsFiniteReplay()
 	procConfig.LiveCorrelationIsolation = !localSource.IsFiniteReplay()
-	policies.RetainTCPOriginals = policies.RetainTCPOriginals && procConfig.FileCorrelationIsolation
 	routing, err := newTapVoIPRouting(procConfig, streamConfig, shards, session, grace, interfaces, policies)
 	if err != nil {
 		return tapCapturePass{}, err

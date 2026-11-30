@@ -59,9 +59,39 @@ func (s *LocalSource) liveTCPSelection(callID string, info capture.PacketInfo, l
 		envelope.DirectMatchedFilterIDs = composeFilterIDs(directIDs, nil)
 		envelope.InheritedMatchedFilterIDs = composeFilterIDs(inherited, nil)
 		envelope.MatchedFilterIDs = composeFilterIDs(directIDs, inherited)
+		if !direct && (!original.Unfiltered || filter != nil) {
+			envelope.TCPOriginals = nil
+		}
 		return policy.Select(callregistry.SelectionInput{
 			FilterConfigured: !original.Unfiltered || filter != nil,
 			DirectMatch:      direct, PreviouslySelected: len(inherited) != 0,
 		})
+	}
+}
+
+func (s *LocalSource) checkInjectedTCPOriginals(injected *InjectedPacket) {
+	if len(injected.PacketInfo.TCPOriginals) == 0 || s.IsFiniteReplay() {
+		return
+	}
+	if !s.config.RetainLiveTCPOriginals || !s.fragmentPolicy.allows(injected.TCPOriginalsGeneration) {
+		injected.PacketInfo.TCPOriginals = nil
+	}
+}
+
+// The logical SIP message keeps its ordinary release rules. A superseded
+// physical observation can no longer replace it in a PCAP sink.
+func (s *LocalSource) withTCPOriginalsCheck(injected InjectedPacket, check func(*pipeline.PacketEnvelope) bool) func(*pipeline.PacketEnvelope) bool {
+	if len(injected.PacketInfo.TCPOriginals) == 0 || s.IsFiniteReplay() {
+		return check
+	}
+	generation := injected.TCPOriginalsGeneration
+	return func(packet *pipeline.PacketEnvelope) bool {
+		if check != nil && !check(packet) {
+			return false
+		}
+		if !s.fragmentPolicy.allows(generation) {
+			packet.TCPOriginals = nil
+		}
+		return true
 	}
 }

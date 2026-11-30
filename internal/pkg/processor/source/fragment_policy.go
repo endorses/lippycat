@@ -24,14 +24,15 @@ type fragmentPolicyPublisher interface {
 
 // The caller owns LocalSource.mu. All production dynamic selection owners can
 // identify their current publication. An opaque embedding cannot establish that
-// one publication covered every member of a live physical fragment group.
+// one publication covered every member of a live physical record group.
 func (s *LocalSource) bindLiveFragmentPolicyLocked() error {
 	p := &s.fragmentPolicy
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.active = false
 	p.read = [3]func() uint64{}
-	if s.IsFiniteReplay() || s.config.ProtocolMode != "voip" || !s.retainFragmentOriginals.Load() {
+	if s.IsFiniteReplay() || s.config.ProtocolMode != "voip" ||
+		!s.retainFragmentOriginals.Load() && !s.config.RetainLiveTCPOriginals {
 		return nil
 	}
 	for i, owner := range []any{s.appFilter, s.remoteMediaResolver} {
@@ -41,7 +42,7 @@ func (s *LocalSource) bindLiveFragmentPolicyLocked() error {
 		publisher, ok := owner.(fragmentPolicyPublisher)
 		value := reflect.ValueOf(owner)
 		if !ok || value.Kind() == reflect.Pointer && value.IsNil() {
-			return errors.New("live fragment PCAP output requires an observable application and media policy generation")
+			return errors.New("live original PCAP output requires an observable application and media policy generation")
 		}
 		p.read[i] = publisher.FragmentPolicyGeneration
 	}
@@ -49,7 +50,7 @@ func (s *LocalSource) bindLiveFragmentPolicyLocked() error {
 		p.read[2] = s.learnedRuntime.Store.PublicationSequence
 	}
 	if p.generation == math.MaxUint64 {
-		return errors.New("live fragment policy generation exhausted")
+		return errors.New("live original PCAP policy generation exhausted")
 	}
 	p.generation++
 	p.observed = p.sampleLocked()

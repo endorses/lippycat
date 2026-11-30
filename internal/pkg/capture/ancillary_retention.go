@@ -54,6 +54,8 @@ func RetainedAncillarySize(items []any) (uint64, bool) {
 			n = uint64(unsafe.Sizeof(value))
 		case liveInterfaceIndex:
 			n = uint64(unsafe.Sizeof(value))
+		case liveTCPOriginalStamp:
+			n = value.retainedBytes()
 		default:
 			return 0, false
 		}

@@ -73,7 +73,7 @@ func (a *TapTCPAssembler) AssemblePacket(pktInfo capture.PacketInfo) bool {
 		logger.Error("Refused tap TCP capture scope", "error", err)
 		return false
 	}
-	if a.originalsOwner != nil && kind == pipeline.SourcePCAPReplay && a.supportsOriginalLink(pktInfo) {
+	if a.originalsOwner != nil && a.supportsOriginalLink(pktInfo) {
 		original, release, err := voip.RetainTCPOriginal(pktInfo, a.originalsOwner)
 		if release != nil {
 			defer release()
@@ -555,11 +555,14 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		}()
 	}
 
+	retainTCPOriginals := !config.LIEnabled && !config.LIHandover.Enabled && policies.Media == voip.MediaLocal &&
+		policies.Signalling != voip.SignallingNone && (config.WriteFile != "" || pcapWriterConfig != nil)
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("voip"), tapRuntimeHooks{
 		MediaRuleConfig:        &mediaRuleConfig,
 		ApplicationIPSelectors: admissionSession != nil,
 		ProcessorMedia:         policies.Media == voip.MediaProcessor,
 		ConfigureSourceConfig: func(cfg *source.LocalSourceConfig) {
+			cfg.RetainLiveTCPOriginals = retainTCPOriginals && len(cfg.OfflineFiles) == 0
 			if admissionSession != nil {
 				cfg.FilterInstaller = admissionSession.Installer()
 				cfg.AdmissionStatus = admissionSession
@@ -653,9 +656,6 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	localSource.SetSelectionPolicy(selectionPolicy)
 	reassemblyShards := cmdutil.GetIntConfig("tap.voip.tcp_reassembly_shards", tcpReassemblyShards)
 	streamConfig.TCPDiagnostics = localSource.EnsureTCPDiagnostics()
-	retainTCPOriginals := localSource.IsFiniteReplay() && !config.LIEnabled && !config.LIHandover.Enabled &&
-		policies.Media == voip.MediaLocal && policies.Signalling != voip.SignallingNone &&
-		(config.WriteFile != "" || pcapWriterConfig != nil)
 	runtime.capturePass = func(ctx context.Context) (tapCapturePass, error) {
 		return newTapVoIPCapturePass(ctx, localSource, voipProcConfig, streamConfig, reassemblyShards, admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{
 			Policies: policies, Resolver: remoteResolver, InterfaceDomains: interfaceDomains,

@@ -408,12 +408,12 @@ func (p *Processor) consumeLocalSourceBatches(local *source.LocalSource) error {
 			receivedBoundary = true
 			continue
 		}
-		if !local.IsFiniteReplay() && hasFragmentOriginals(batch) {
+		if !local.IsFiniteReplay() && hasNativePCAPOriginals(batch) {
 			// A live tap has no EOF pass marker to surface an acknowledged
 			// forensic write failure. Join the real cause through Start.
 			if err := p.processBatchChecked(batch); err != nil && liveOutputErr == nil {
 				if p.ctx == nil || p.ctx.Err() == nil || !errors.Is(err, p.ctx.Err()) {
-					liveOutputErr = fmt.Errorf("live tap fragment processing: %w", err)
+					liveOutputErr = fmt.Errorf("live tap original PCAP processing: %w", err)
 					if p.cancel != nil {
 						p.cancel()
 					}

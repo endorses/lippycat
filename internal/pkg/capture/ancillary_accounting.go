@@ -37,6 +37,8 @@ func AncillaryCaptureStampBytes(items []any) (uint64, bool) {
 			size = uint64(unsafe.Sizeof(stamp))
 		case liveInterfaceIndex:
 			size = uint64(unsafe.Sizeof(stamp))
+		case liveTCPOriginalStamp:
+			size = stamp.retainedBytes()
 		default:
 			continue
 		}

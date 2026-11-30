@@ -794,6 +794,10 @@ type CaptureOptions struct {
 	FilterInstaller         FilterInstaller
 	domainState             *captureDomainState
 	RetainFragmentOriginals bool // Preserve admitted physical fragments for a local output owner.
+	// RetainLiveTCPOriginals stamps eligible physical TCP observations when all
+	// live sources can share Ethernet framing in the local PCAP sinks.
+	RetainLiveTCPOriginals bool
+	liveTCPOriginalsReady  *bool // published with startGate after every source prepares
 	// PhysicalPolicyGeneration identifies the current live source policy. It must
 	// be monotonic and nonblocking. Zero makes an original ineligible for grouping.
 	PhysicalPolicyGeneration func() uint64
@@ -1000,6 +1004,9 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	if onActivation != nil && sourceNodeID == "" {
 		return reportReady(nil, errors.New("capture activation observer requires a source node identity"))
+	}
+	if len(options) > 0 && options[len(options)-1].RetainLiveTCPOriginals {
+		options[len(options)-1].liveTCPOriginalsReady = new(bool)
 	}
 	if len(options) > 0 && options[len(options)-1].retainsLiveFragmentOriginals() {
 		option := &options[len(options)-1]
@@ -1414,6 +1421,12 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		wg.Wait()
 		return reportReady(nil, startupErr)
 	}
+	if len(options) > 0 {
+		option := &options[len(options)-1]
+		if option.liveTCPOriginalsReady != nil {
+			*option.liveTCPOriginalsReady = option.PhysicalPolicyGeneration != nil && supportsLiveTCPOriginals(compilerSources, sourceScopes)
+		}
+	}
 	if onActivation != nil {
 		if err := onActivation(sourceScopes[0].CaptureEpoch()); err != nil {
 			cancelGeneration()
@@ -1607,20 +1620,29 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 	if source, ok := iface.(interface{ IsOffline() bool }); ok {
 		offlineInput = source.IsOffline()
 	}
-	var physical *liveFragmentReader
-	if !offlineInput && len(options) > 0 && options[len(options)-1].retainsLiveFragmentOriginals() {
+	var physical, tcpPhysical *livePhysicalReader
+	if !offlineInput && len(options) > 0 {
 		option := options[len(options)-1]
-		if option.PhysicalPolicyGeneration == nil {
+		retainFragments := option.retainsLiveFragmentOriginals()
+		retainTCP := option.retainsLiveTCPOriginals() && sourceLinkType == layers.LinkTypeEthernet
+		if retainFragments && option.PhysicalPolicyGeneration == nil {
 			return errors.New("retained live fragments require a physical policy generation")
 		}
-		budget := option.fragmentOriginalBudget
-		if budget == nil {
-			// Direct single-reader entry; the production generation provisions
-			// one shared budget before starting any worker.
-			budget = &fragmentOriginalBudget{limit: maxFragmentOriginalBytes}
+		if retainFragments || retainTCP {
+			prepared := &livePhysicalReader{reader: reader, current: option.PhysicalPolicyGeneration, link: sourceLinkType, handleIndex: option.sourceIndex, detach: !ownedReader, retainTCP: retainTCP}
+			if retainFragments {
+				prepared.budget = option.fragmentOriginalBudget
+				if prepared.budget == nil {
+					// The direct single-reader entry has no shared generation budget.
+					prepared.budget = &fragmentOriginalBudget{limit: maxFragmentOriginalBytes}
+				}
+				physical = prepared
+			}
+			if retainTCP {
+				tcpPhysical = prepared
+			}
+			reader = prepared
 		}
-		physical = &liveFragmentReader{reader: reader, current: option.PhysicalPolicyGeneration, link: sourceLinkType, handleIndex: option.sourceIndex, budget: budget, detach: !ownedReader}
-		reader = physical
 	}
 	var scopeESP *ttlCache[espAssociationKey, layers.IPProtocol]
 	var scopeFragments *ttlCache[espFragmentKey, ipv6FragInfo]
@@ -1972,6 +1994,9 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		}
 		if observationScope.Available() {
 			StampObservationScope(packet, observationScope)
+		}
+		if tcpPhysical != nil {
+			tcpPhysical.stampTCPOriginal(packet, original, observationScope)
 		}
 		observePacket(&pktInfo)
 		buffer.Send(pktInfo)

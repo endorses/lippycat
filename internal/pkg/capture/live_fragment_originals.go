@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
@@ -19,7 +20,7 @@ func (options CaptureOptions) retainsLiveFragmentOriginals() bool {
 // Each live handle owns an arrival sequence. The policy owner supplies a
 // monotonic generation, with zero denoting a publication or unavailable owner.
 // Bracket individual backend reads, including separate attempts after timeout.
-type liveFragmentReader struct {
+type livePhysicalReader struct {
 	reader              capturePacketReader
 	current             func() uint64
 	link                layers.LinkType
@@ -28,9 +29,11 @@ type liveFragmentReader struct {
 	detach              bool // Injected readers can reuse a frame on their next read.
 	generation, ordinal uint64
 	parserGeneration    uint64
+	retainTCP           bool
+	tcpTimestamp        time.Time
 }
 
-func (r *liveFragmentReader) NextPacket() (gopacket.Packet, error) {
+func (r *livePhysicalReader) NextPacket() (gopacket.Packet, error) {
 	before := r.current()
 	packet, err := r.reader.NextPacket()
 	if err != nil || packet == nil {
@@ -41,13 +44,28 @@ func (r *liveFragmentReader) NextPacket() (gopacket.Packet, error) {
 	}
 	r.ordinal++
 	r.generation = 0
-	if !isIPFragment(packet) {
-		return packet, nil
+	r.tcpTimestamp = time.Time{}
+	fragmented := isIPFragment(packet)
+	if fragmented {
+		if r.budget == nil {
+			return packet, nil
+		}
+	} else {
+		if !r.retainTCP {
+			return packet, nil
+		}
+		r.tcpTimestamp = liveTCPOriginalTimestamp(packet)
+		if r.tcpTimestamp.IsZero() {
+			return packet, nil
+		}
 	}
-	r.parserGeneration = CapturePolicyGeneration(packet)
 	if before != 0 && before == r.current() {
 		r.generation = before
 	}
+	if !fragmented {
+		return packet, nil
+	}
+	r.parserGeneration = CapturePolicyGeneration(packet)
 	if r.detach && r.generation != 0 {
 		owned := packetview.DecodeOuter(bytes.Clone(packet.Data()), r.link).Packet
 		*owned.Metadata() = *packet.Metadata()
@@ -56,7 +74,7 @@ func (r *liveFragmentReader) NextPacket() (gopacket.Packet, error) {
 	return packet, nil
 }
 
-func (r *liveFragmentReader) observation(packet gopacket.Packet) *fragmentObservation {
+func (r *livePhysicalReader) observation(packet gopacket.Packet) *fragmentObservation {
 	ci := packet.Metadata().CaptureInfo
 	ci.AncillaryData = nil
 	// An SLL2 header may supply the checked index instead of backend metadata.
@@ -79,7 +97,7 @@ func (r *liveFragmentReader) observation(packet gopacket.Packet) *fragmentObserv
 
 // Even two handles on the same named interface keep independent arrival order.
 // The physical namespace already includes source, encapsulation and activation.
-func (r *liveFragmentReader) namespace(base string) string {
+func (r *livePhysicalReader) namespace(base string) string {
 	if r == nil {
 		return base
 	}

@@ -317,10 +317,12 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 		}
 	}
 	info := captureadapter.ToPacketInfo(in.Result.Packet)
+	var originalsGeneration uint64
 	if originals != nil {
 		info.TCPOriginals = originals.Records()
+		originalsGeneration = originals.LiveCaptureGeneration()
 	}
-	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release}
+	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release, TCPOriginalsGeneration: originalsGeneration}
 	injected.LocalSignalling = attachment.localSignalling
 	if s.capturePolicy != nil && s.capturePolicy.policies.Media == MediaProcessor {
 		injected.RemoteSignallingEvaluated = true
@@ -552,8 +554,11 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, provenance.CapturePolicyGeneration)
 	pkt.Provenance = derivedVoIPPacketProvenance(provenance.PacketProvenance, pkt)
-	if provenance.Kind != pipeline.SourcePCAPReplay {
-		originals = nil
+	if originals != nil {
+		live := provenance.Kind == pipeline.SourceLiveCapture
+		if !live && provenance.Kind != pipeline.SourcePCAPReplay || live != (originals.LiveCaptureGeneration() != 0) {
+			originals = nil
+		}
 	}
 	if h.capturePolicy.policies != (CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}) {
 		return h.handlePolicySIP(pkt, event, msg, id, sharedsip.OptionsForEndpoints(at, src, dst), originals, parserLease, packetLease)
@@ -608,6 +613,9 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 		}
 		attachment.localSignalling = local
 		r.Attachment = attachment
+		if !local.Unfiltered {
+			direct = len(local.Direct) != 0
+		}
 	}
 	if originals != nil && (!direct || !h.hasDirectLocalSIP(input.Event)) {
 		originals = nil

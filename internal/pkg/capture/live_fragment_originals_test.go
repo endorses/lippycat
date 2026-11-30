@@ -112,7 +112,7 @@ func TestLiveFragmentObservationUsesCheckedCookedInterfaceIndex(t *testing.T) {
 	packet := gopacket.NewPacket(frame, layers.LinkTypeLinuxSLL2, gopacket.Default)
 	packet.Metadata().CaptureInfo = gopacket.CaptureInfo{CaptureLength: len(frame), Length: len(frame), InterfaceIndex: 2}
 	stampLiveInterfaceIndex(packet, cookedInterfaceIndex(packet))
-	reader := liveFragmentReader{link: layers.LinkTypeLinuxSLL2, ordinal: 1, generation: 1}
+	reader := livePhysicalReader{link: layers.LinkTypeLinuxSLL2, ordinal: 1, generation: 1}
 	observation := reader.observation(packet)
 	require.EqualValues(t, CaptureInterfaceIndex(packet), observation.record.Capture.InterfaceIndex)
 	require.EqualValues(t, 17, observation.record.Capture.InterfaceIndex)

@@ -21,16 +21,22 @@ import (
 // tcpOriginalMarker owns a full physical record from the input call through
 // native pages, queued parser spans, and any admitted message group.
 type tcpOriginalMarker struct {
-	inputRelease  sync.Once
-	refs          atomic.Int64
-	lease         *sipretention.Lease
-	record        *packetview.OriginalRecord
-	scope         observationscope.Scope
-	encapsulation observationscope.Scope
-	ordinal       uint64
-	generation    uint64
-	sequence      reassembly.Sequence
-	payload       int
+	inputRelease     sync.Once
+	refs             atomic.Int64
+	lease            *sipretention.Lease
+	record           *packetview.OriginalRecord
+	scope            observationscope.Scope
+	encapsulation    observationscope.Scope
+	observation      tcpOriginalObservation
+	parserGeneration uint64
+	sequence         reassembly.Sequence
+	payload          int
+}
+
+type tcpOriginalObservation struct {
+	ordinal        uint64
+	liveGeneration uint64 // Zero identifies a finite file record.
+	liveHandle     uint32
 }
 
 func (m *tcpOriginalMarker) releaseInput() {
@@ -71,46 +77,27 @@ func tcpOriginalFromCapture(info gopacket.CaptureInfo) *tcpOriginalMarker {
 	return original
 }
 
-// RetainTCPOriginal takes ownership of an eligible native finite-file TCP observation.
+// RetainTCPOriginal takes ownership of an eligible native TCP observation.
 // Append a non-nil marker to the assembler context's AncillaryData and release
 // the caller's ownership after the synchronous assembly call returns. An
 // observation that cannot supply an exact full original produces no marker.
 func RetainTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (marker any, release func(), err error) {
-	p, packet := info.Provenance, info.Packet
-	if p == nil || packet == nil || info.FragmentOriginalRecords() != nil ||
-		p.Derived || p.Contributors != (offline.Locator{}) || p.Context.TimestampMissing || p.SourcePath == "" ||
-		p.OriginalLinkType != info.LinkType || p.EffectiveLinkType != info.LinkType ||
-		packet.ErrorLayer() != nil || packet.Metadata().Truncated {
+	packet := info.Packet
+	if packet == nil || info.FragmentOriginalRecords() != nil || packet.ErrorLayer() != nil || packet.Metadata().Truncated {
 		return nil, nil, nil
 	}
-	data, ci := packet.Data(), p.OriginalCapture
-	effective := packet.Metadata().CaptureInfo
-	if ci.Timestamp.IsZero() || ci.CaptureLength != len(data) || ci.Length != len(data) ||
-		!sameTCPOriginalCapture(ci, effective) || !sameTCPOriginalCapture(ci, p.EffectiveCapture) {
+	data, ci := packet.Data(), packet.Metadata().CaptureInfo
+	if ci.Timestamp.IsZero() || ci.CaptureLength != len(data) || ci.Length != len(data) {
 		return nil, nil, nil
 	}
 	record := info.OriginalRecord()
-	if (record != nil || p.ViewRecipe != nil) && !checkedTCPIdentityRecord(record, p.ViewRecipe, info.LinkType, ci, data) {
-		return nil, nil, nil
-	}
 	scope := info.ObservationScope
 	stamped := capture.PacketObservationScope(packet)
 	if stamped.Available() && stamped != scope {
 		return nil, nil, nil
 	}
-	argument, argumentKnown := scope.FileArgumentIndex()
-	if scope.InputFile() != p.SourcePath || !argumentKnown || argument != p.SourceIndex {
-		return nil, nil, nil
-	}
-	switch p.Context.Format {
-	case offline.CaptureFormatPCAP:
-	case offline.CaptureFormatPCAPNG:
-		section, sk := scope.FileSectionID()
-		iface, ik := scope.FileInterfaceID()
-		if !sk || !ik || section != p.Context.SectionID || iface != p.Context.InterfaceID {
-			return nil, nil, nil
-		}
-	default:
+	observation, known := identifyTCPOriginal(info, record, ci, data)
+	if !known {
 		return nil, nil, nil
 	}
 	tcp := nativeOriginalTCP(packet)
@@ -142,11 +129,63 @@ func RetainTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (mark
 		sequence = sequence.Add(1)
 	}
 	original := &tcpOriginalMarker{
-		lease: claim, record: record, scope: scope, encapsulation: encapsulation, ordinal: p.PhysicalOrdinal,
-		generation: capture.CapturePolicyGeneration(packet), sequence: sequence, payload: len(tcp.Payload),
+		lease: claim, record: record, scope: scope, encapsulation: encapsulation, observation: observation,
+		parserGeneration: capture.CapturePolicyGeneration(packet), sequence: sequence, payload: len(tcp.Payload),
 	}
 	original.refs.Store(1)
 	return original, original.releaseInput, nil
+}
+
+func identifyTCPOriginal(info capture.PacketInfo, record *packetview.OriginalRecord, ci gopacket.CaptureInfo, raw []byte) (tcpOriginalObservation, bool) {
+	scope, p := info.ObservationScope, info.Provenance
+	if p == nil {
+		return identifyLiveTCPOriginal(info, record, ci, raw)
+	}
+	if p.Derived || p.Contributors != (offline.Locator{}) || p.Context.TimestampMissing || p.SourcePath == "" ||
+		p.OriginalLinkType != info.LinkType || p.EffectiveLinkType != info.LinkType ||
+		!sameTCPOriginalCapture(ci, p.OriginalCapture) || !sameTCPOriginalCapture(ci, p.EffectiveCapture) {
+		return tcpOriginalObservation{}, false
+	}
+	if record != nil || p.ViewRecipe != nil {
+		if p.ViewRecipe == nil || !isTCPIdentityRecipe(*p.ViewRecipe) ||
+			!checkedTCPIdentityRecord(record, info.LinkType, ci, raw) {
+			return tcpOriginalObservation{}, false
+		}
+	}
+	argument, argumentKnown := scope.FileArgumentIndex()
+	if scope.InputFile() != p.SourcePath || !argumentKnown || argument != p.SourceIndex {
+		return tcpOriginalObservation{}, false
+	}
+	switch p.Context.Format {
+	case offline.CaptureFormatPCAP:
+	case offline.CaptureFormatPCAPNG:
+		section, sk := scope.FileSectionID()
+		iface, ik := scope.FileInterfaceID()
+		if !sk || !ik || section != p.Context.SectionID || iface != p.Context.InterfaceID {
+			return tcpOriginalObservation{}, false
+		}
+	default:
+		return tcpOriginalObservation{}, false
+	}
+	return tcpOriginalObservation{ordinal: p.PhysicalOrdinal}, true
+}
+
+func identifyLiveTCPOriginal(info capture.PacketInfo, record *packetview.OriginalRecord, ci gopacket.CaptureInfo, raw []byte) (tcpOriginalObservation, bool) {
+	scope := info.ObservationScope
+	if info.LinkType != layers.LinkTypeEthernet || info.SourcePath != "" || scope.InputFile() != "" ||
+		scope.CaptureEpoch() == "" || scope.InterfaceName() == "" ||
+		capture.PacketObservationScope(info.Packet) != scope {
+		return tcpOriginalObservation{}, false
+	}
+	live, ok := capture.LiveTCPOriginalObservationForPacket(info.Packet)
+	if !ok || live.CaptureEpoch != scope.CaptureEpoch() || live.PolicyGeneration == 0 || !live.Timestamp.Equal(ci.Timestamp) ||
+		!checkedTCPIdentityRecord(record, info.LinkType, ci, raw) {
+		return tcpOriginalObservation{}, false
+	}
+	if handle, known := scope.LiveHandleIndex(); known && handle != live.HandleIndex {
+		return tcpOriginalObservation{}, false
+	}
+	return tcpOriginalObservation{ordinal: live.PhysicalOrdinal, liveGeneration: live.PolicyGeneration, liveHandle: live.HandleIndex}, true
 }
 
 func sameTCPOriginalCapture(a, b gopacket.CaptureInfo) bool {
@@ -154,13 +193,13 @@ func sameTCPOriginalCapture(a, b gopacket.CaptureInfo) bool {
 		a.InterfaceIndex == b.InterfaceIndex && a.Timestamp.Equal(b.Timestamp)
 }
 
-func checkedTCPIdentityRecord(record *packetview.OriginalRecord, recipe *packetview.Recipe, link layers.LinkType, ci gopacket.CaptureInfo, data []byte) bool {
-	if record == nil || recipe == nil || recipe.Version != packetview.Version || len(recipe.Steps) != 0 ||
-		record.LinkType() != link || !sameTCPOriginalCapture(ci, record.CaptureInfo()) || !bytes.Equal(data, record.Data()) {
-		return false
-	}
-	identity := record.Recipe()
-	return identity.Version == packetview.Version && len(identity.Steps) == 0
+func isTCPIdentityRecipe(recipe packetview.Recipe) bool {
+	return recipe.Version == packetview.Version && len(recipe.Steps) == 0
+}
+
+func checkedTCPIdentityRecord(record *packetview.OriginalRecord, link layers.LinkType, ci gopacket.CaptureInfo, data []byte) bool {
+	return record != nil && record.LinkType() == link && isTCPIdentityRecipe(record.Recipe()) &&
+		sameTCPOriginalCapture(ci, record.CaptureInfo()) && bytes.Equal(data, record.Data())
 }
 
 func nativeOriginalTCP(packet gopacket.Packet) *layers.TCP {
@@ -192,10 +231,11 @@ type TCPContributors struct {
 }
 
 type tcpOriginalGroup struct {
-	refs    atomic.Int64
-	lease   *sipretention.Lease
-	markers []*tcpOriginalMarker
-	records []*packetview.OriginalRecord
+	refs           atomic.Int64
+	lease          *sipretention.Lease
+	markers        []*tcpOriginalMarker
+	records        []*packetview.OriginalRecord
+	liveGeneration uint64
 }
 
 // Records returns borrowed records in physical capture order. The slice and
@@ -210,6 +250,20 @@ func (g *TCPContributors) Records() []*packetview.OriginalRecord {
 		return nil
 	}
 	return g.group.records
+}
+
+// LiveCaptureGeneration returns the physical policy publication shared by all
+// live contributors. Zero denotes a finite group or an unavailable handle.
+func (g *TCPContributors) LiveCaptureGeneration() uint64 {
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.group == nil {
+		return 0
+	}
+	return g.group.liveGeneration
 }
 
 // Retain creates independent result ownership using the same producer budget.
@@ -278,7 +332,10 @@ func visitExactTCPOriginals(spans []sipRetainedRange, begin, end int64, visit fu
 			if first == nil {
 				first = original
 			} else if first.scope != original.scope || first.encapsulation != original.encapsulation ||
-				first.generation != original.generation || first.record.LinkType() != original.record.LinkType() {
+				first.parserGeneration != original.parserGeneration ||
+				first.observation.liveGeneration != original.observation.liveGeneration ||
+				first.observation.liveHandle != original.observation.liveHandle ||
+				first.record.LinkType() != original.record.LinkType() {
 				return false
 			}
 			current, used = original, 0
@@ -312,16 +369,16 @@ func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TC
 	visitExactTCPOriginals(s.retained, begin, end, func(original *tcpOriginalMarker) { markers = append(markers, original) })
 	slices.SortFunc(markers, func(a, b *tcpOriginalMarker) int {
 		switch {
-		case a.ordinal < b.ordinal:
+		case a.observation.ordinal < b.observation.ordinal:
 			return -1
-		case a.ordinal > b.ordinal:
+		case a.observation.ordinal > b.observation.ordinal:
 			return 1
 		default:
 			return 0
 		}
 	})
 	for i := 1; i < len(markers); i++ {
-		if markers[i-1].ordinal == markers[i].ordinal {
+		if markers[i-1].observation.ordinal == markers[i].observation.ordinal {
 			claim.Release()
 			return nil, nil
 		}
@@ -331,7 +388,7 @@ func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TC
 		original.hold(1)
 		records[i] = original.record
 	}
-	group := &tcpOriginalGroup{lease: claim, markers: markers, records: records}
+	group := &tcpOriginalGroup{lease: claim, markers: markers, records: records, liveGeneration: markers[0].observation.liveGeneration}
 	group.refs.Store(1)
 	return &TCPContributors{group: group}, nil
 }

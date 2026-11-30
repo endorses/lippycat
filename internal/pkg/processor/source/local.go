@@ -92,6 +92,9 @@ type InjectedPacket struct {
 	// DirectSignallingProof records only predicates matched by the native
 	// parser on this SIP message. It shares the injected result's lifetime.
 	DirectSignallingProof capturepolicy.FilterSelectionProof
+	// TCPOriginalsGeneration belongs to the physical live contributors. Zero
+	// identifies a finite replay group or an injection without originals.
+	TCPOriginalsGeneration uint64
 
 	// ReleaseSIPResult ends buffer ownership on delivery or retirement without
 	// completing a call. AfterProcess is reserved for processed lifecycle work.
@@ -402,10 +405,12 @@ type LocalSourceConfig struct {
 	// capture generation. Embedders can provide virtual or deterministic sources;
 	// nil opens the configured live Interfaces. Set before constructing the source.
 	CaptureInterfaces func() []pcaptypes.PcapInterface
-	RADIUSPorts       []uint16
-	RADIUSScope       radius.CaptureScope
-	RADIUSCorrelation radius.CorrelatorConfig
-	RADIUSMatcher     radius.ObservationMatcher
+	// RetainLiveTCPOriginals enables local physical output for eligible live TCP SIP.
+	RetainLiveTCPOriginals bool
+	RADIUSPorts            []uint16
+	RADIUSScope            radius.CaptureScope
+	RADIUSCorrelation      radius.CorrelatorConfig
+	RADIUSMatcher          radius.ObservationMatcher
 	// Interfaces to capture from (e.g., "eth0", "eth0,eth1")
 	Interfaces []string
 
@@ -981,7 +986,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, predica
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, epoch: liveEpoch, compiler: compiler, err: err}
-	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, RetainFragmentOriginals: retainFragments, PhysicalPolicyGeneration: s.fragmentPolicy.current, OnRuntimeError: s.reportCaptureFault, OnOriginalRecord: s.stats.AddCaptured,
+	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, RetainFragmentOriginals: retainFragments, RetainLiveTCPOriginals: s.config.RetainLiveTCPOriginals && s.config.ProtocolMode == "voip", PhysicalPolicyGeneration: s.fragmentPolicy.current, OnRuntimeError: s.reportCaptureFault, OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureCompilerReady: func(lease *capture.CaptureCompilerLease) error {
 			compiler = lease
 			return nil
@@ -1240,9 +1245,11 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 		}
 		return
 	}
+	s.checkInjectedTCPOriginals(&injectedPkt)
 	if handled, packet := s.policyPacket(injectedPkt.PacketInfo, &injectedPkt); handled {
 		if packet != nil {
 			packet.releaseSIPResult = injectedPkt.ReleaseSIPResult
+			packet.check = s.withTCPOriginalsCheck(injectedPkt, packet.check)
 			releaseTransferred = true
 		}
 		s.appendPolicyPacket(packet, injectedPkt.AfterProcess)
@@ -1352,9 +1359,11 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 		}
 		// The SMS controller also invokes this same original proof check before
 		// releasing a retained message. It keeps its existing independent gates.
-		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, func(packet *pipeline.PacketEnvelope) bool { return apply(packet, false) })
+		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.withTCPOriginalsCheck(injectedPkt,
+			func(packet *pipeline.PacketEnvelope) bool { return apply(packet, false) }))
 	} else {
-		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime))
+		check := s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime)
+		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.withTCPOriginalsCheck(injectedPkt, check))
 	}
 }
 

@@ -140,6 +140,7 @@ func TestNativeTCPOriginalsFollowQueuedPagesAndExactMessageExtent(t *testing.T) 
 					require.Nil(t, result.originals)
 				} else {
 					require.Len(t, result.originals.Records(), 2)
+					require.Zero(t, result.originals.LiveCaptureGeneration())
 					for i, packet := range []capture.PacketInfo{tail, head} {
 						record := result.originals.Records()[i]
 						require.Equal(t, packet.Packet.Data(), record.Data())
@@ -240,6 +241,111 @@ func TestNativeTCPOriginalChecksStampedIdentityView(t *testing.T) {
 			}
 			require.Zero(t, owner.Snapshot().PayloadBytes)
 			require.Zero(t, owner.Snapshot().MetadataBytes)
+		})
+	}
+}
+
+func TestNativeLiveTCPOriginalRequiresReceiveTimeCaptureStamp(t *testing.T) {
+	info := tcpOriginalTestPacket(t, 0, 1, false, []byte("native TCP bytes"))
+	info.Provenance, info.SourcePath = nil, ""
+	scope, err := observationscope.New(observationscope.Facts{
+		NodeID: "tap", CaptureEpoch: "activation", InterfaceName: "eth0", LiveHandleIndexKnown: true,
+	})
+	require.NoError(t, err)
+	info.ObservationScope = scope
+	capture.StampObservationScope(info.Packet, scope)
+	capture.StampCapturePolicy(info.Packet, 7)
+	record, err := packetview.NewOriginalRecord(info.Packet.Data(), info.LinkType, info.Packet.Metadata().CaptureInfo, packetview.Recipe{Version: packetview.Version})
+	require.NoError(t, err)
+	capture.StampOriginalRecord(info.Packet, record)
+
+	owner := sipretention.New(0, 0)
+	marker, release, err := RetainTCPOriginal(info, owner)
+	require.NoError(t, err)
+	require.Nil(t, marker)
+	require.Nil(t, release)
+	require.Zero(t, owner.Snapshot().PayloadBytes)
+	require.Zero(t, owner.Snapshot().MetadataBytes)
+}
+
+func TestNativeLiveTCPOriginalGroupsRequireOneObservationAndPolicyPublication(t *testing.T) {
+	for _, mode := range []string{"same-publication", "different-handle", "different-publication", "different-parser-generation", "conflict"} {
+		t.Run(mode, func(t *testing.T) {
+			owner := sipretention.New(0, 0)
+			cfg := DefaultConfig()
+			cfg.SIPRetention = owner
+			handler := &tcpOriginalTestHandler{output: make(chan tcpOriginalTestDelivery, 4)}
+			factory := NewSipStreamFactoryWithConfig(t.Context(), handler, *cfg, nil).(*sipStreamFactory)
+			assembler := reassembly.NewAssembler(reassembly.NewStreamPool(factory))
+			assembler.PageRetention = factory.PageRetention()
+			assembler.RejectConflictingOverlaps = true
+			t.Cleanup(func() {
+				assembler.FlushAll()
+				require.NoError(t, factory.Shutdown())
+			})
+
+			feed := func(input capture.PacketInfo, markLive bool, generation, parserGeneration uint64, handle uint32) {
+				t.Helper()
+				ci := input.Packet.Metadata().CaptureInfo
+				if markLive {
+					item, release, err := RetainTCPOriginal(input, owner)
+					require.NoError(t, err)
+					require.NotNil(t, item)
+					defer release()
+					// The capture package mints live stamps. Exercise parser state
+					// after stamp validation with independently chosen generations.
+					marker := item.(*tcpOriginalMarker)
+					marker.observation.liveGeneration = generation
+					marker.observation.liveHandle = handle
+					marker.parserGeneration = parserGeneration
+					ci.AncillaryData = append(ci.AncillaryData, marker)
+				}
+				packet := input.Packet
+				assembler.AssembleWithContext(packet.NetworkLayer().NetworkFlow(), packet.TransportLayer().(*layers.TCP), tcpOriginalTestContext{ci})
+			}
+			const sequence, split, generation, handle = 100, 33, 7, 4
+			feed(tcpOriginalTestPacket(t, 0, sequence-1, true, nil), false, 0, 0, 0)
+			msg := []byte("OPTIONS sip:live@example.test SIP/2.0\r\nCall-ID: live\r\nContent-Length: 0\r\n\r\n")
+			tail := tcpOriginalTestPacket(t, 1, sequence+split, false, msg[split:])
+			feed(tail, true, generation, 0, handle)
+			headGeneration, headHandle, headParserGeneration := uint64(generation), uint32(handle), uint64(0)
+			switch mode {
+			case "different-handle":
+				headHandle++
+			case "different-publication":
+				headGeneration++
+			case "different-parser-generation":
+				headParserGeneration++
+			case "conflict":
+				badTail := bytes.Clone(msg[split:])
+				badTail[0] ^= 0xff
+				feed(tcpOriginalTestPacket(t, 2, sequence+split, false, badTail), true, generation, 0, handle)
+			}
+			head := tcpOriginalTestPacket(t, 3, sequence, false, msg[:split])
+			feed(head, true, headGeneration, headParserGeneration, headHandle)
+			assembler.FlushAll()
+			factory.streamWorkers.Wait()
+
+			if mode == "conflict" {
+				require.Empty(t, handler.output)
+			} else {
+				result := waitTCPOriginalDelivery(t, handler)
+				t.Cleanup(result.originals.Release)
+				require.Equal(t, "live", result.callID)
+				if mode == "same-publication" {
+					require.EqualValues(t, generation, result.originals.LiveCaptureGeneration())
+					require.Len(t, result.originals.Records(), 2)
+					require.Equal(t, tail.Packet.Data(), result.originals.Records()[0].Data())
+					require.Equal(t, head.Packet.Data(), result.originals.Records()[1].Data())
+				} else {
+					require.Nil(t, result.originals)
+				}
+				result.originals.Release()
+				require.Zero(t, result.originals.LiveCaptureGeneration())
+			}
+			require.Zero(t, owner.Snapshot().PayloadBytes)
+			require.Zero(t, owner.Snapshot().MetadataBytes)
+			require.Empty(t, handler.output)
 		})
 	}
 }

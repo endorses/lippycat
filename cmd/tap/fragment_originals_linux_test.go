@@ -3,6 +3,7 @@
 package tap
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -25,9 +26,15 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+type tapLiveVeth struct {
+	receiver, sender netlink.Link
+	fd               int
+}
+
 // Run with LIPPYCAT_TEST_KERNEL_VETH=1 and go test -exec 'unshare -n' in
 // a disposable privileged container. The managed store needs normal UID mappings.
-func TestTapVoIPLivePCAPWritesSelectedPhysicalFragments(t *testing.T) {
+func newTapLiveVeth(t *testing.T) tapLiveVeth {
+	t.Helper()
 	if os.Getenv("LIPPYCAT_TEST_KERNEL_VETH") != "1" {
 		t.Skip("requires opt-in isolated network namespace")
 	}
@@ -40,9 +47,10 @@ func TestTapVoIPLivePCAPWritesSelectedPhysicalFragments(t *testing.T) {
 	loopback, err := netlink.LinkByName("lo")
 	require.NoError(t, err)
 	require.NoError(t, netlink.LinkSetUp(loopback))
+	t.Cleanup(func() { require.NoError(t, netlink.LinkSetDown(loopback)) })
 	attrs := netlink.NewLinkAttrs()
-	attrs.Name = "lc-tap-frag"
-	rx := &netlink.Veth{LinkAttrs: attrs, PeerName: "lc-frag-send"}
+	attrs.Name = "lc-tap-rx"
+	rx := &netlink.Veth{LinkAttrs: attrs, PeerName: "lc-tap-tx"}
 	require.NoError(t, netlink.LinkAdd(rx))
 	t.Cleanup(func() { require.NoError(t, netlink.LinkDel(rx)) })
 	receiver, err := netlink.LinkByName(attrs.Name)
@@ -55,21 +63,31 @@ func TestTapVoIPLivePCAPWritesSelectedPhysicalFragments(t *testing.T) {
 	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, unix.Close(fd)) })
+	return tapLiveVeth{receiver: receiver, sender: tx, fd: fd}
+}
+
+func (v tapLiveVeth) send(t *testing.T, frame []byte) {
+	t.Helper()
+	copy(frame, v.receiver.Attrs().HardwareAddr)
+	copy(frame[6:], v.sender.Attrs().HardwareAddr)
+	require.NoError(t, unix.Sendto(v.fd, frame, 0, &unix.SockaddrLinklayer{Ifindex: v.sender.Attrs().Index}))
+}
+
+func TestTapVoIPLivePCAPWritesSelectedPhysicalFragments(t *testing.T) {
+	veth := newTapLiveVeth(t)
 	for name, ipv6 := range map[string]bool{"IPv4": false, "IPv6": true} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			out := filepath.Join(dir, "selected.pcap")
 			callDir := filepath.Join(dir, "calls")
-			stop := startTapVoIPLiveFragments(t, dir, attrs.Name, out, callDir)
+			stop := startTapVoIPLive(t, dir, veth.receiver.Attrs().Name, out, callDir)
 			accepted := eventfixture.SIPFragmentFrames(t, ipv6, 42, "selected")
 			rejected := eventfixture.SIPFragmentFrames(t, ipv6, 43, "excluded")
 			start := time.Now()
 			// Complete the rejected message before the selected one. The
 			// repeated tail appends no datagram content and needs no output.
 			for _, frame := range [][]byte{accepted[1], rejected[0], accepted[1], rejected[1], accepted[0]} {
-				copy(frame, receiver.Attrs().HardwareAddr)
-				copy(frame[6:], tx.Attrs().HardwareAddr)
-				require.NoError(t, unix.Sendto(fd, frame, 0, &unix.SockaddrLinklayer{Ifindex: tx.Attrs().Index}))
+				veth.send(t, frame)
 			}
 			require.Eventually(t, func() bool {
 				stat, err := os.Stat(out)
@@ -102,7 +120,63 @@ func TestTapVoIPLivePCAPWritesSelectedPhysicalFragments(t *testing.T) {
 	}
 }
 
-func startTapVoIPLiveFragments(t *testing.T, dir, device, out, callDir string) func() {
+func TestTapVoIPLivePCAPWritesWholeSelectedTCPSIPRecords(t *testing.T) {
+	veth := newTapLiveVeth(t)
+	dir := t.TempDir()
+	output, calls := filepath.Join(dir, "selected.pcap"), filepath.Join(dir, "calls")
+	stop := startTapVoIPLive(t, dir, veth.receiver.Attrs().Name, output, calls, "--sip-port=5060", "--sip-user=selected")
+
+	const callID = "live-original-tcp"
+	initial := tapLocalSIPMessage("selected", callID, "INVITE", "")
+	inherited := bytes.Replace(tapLocalSIPMessage("unknown", callID, "UPDATE", ""), []byte("CSeq: 1 UPDATE"), []byte("CSeq: 2 UPDATE"), 1)
+	selected := bytes.Replace(tapLocalSIPMessage("selected", callID, "UPDATE", ""), []byte("CSeq: 1 UPDATE"), []byte("CSeq: 3 UPDATE"), 1)
+	excluded := tapLocalSIPMessage("excluded", "excluded-neighbor", "INVITE", "")
+	coalesced := append(bytes.Clone(selected), excluded...)
+	cut := len(initial) / 2
+	seq := uint32(100)
+	var sent [][]byte
+	start := time.Now().Truncate(time.Microsecond)
+	for _, payload := range [][]byte{initial[:cut], initial[cut:], inherited, coalesced} {
+		packet := tapLocalSIPTCP(t, seq, payload, time.Time{})
+		frame := append([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x08, 0x00}, packet.Packet.Data()...)
+		seq += uint32(len(payload))
+		veth.send(t, frame)
+		sent = append(sent, frame)
+	}
+	// Do not stop while the admitted live traffic is still queued. The
+	// lower bound excludes the synthetic packets' Ethernet, IP and TCP headers.
+	minimum := int64(24 + 4*16 + len(sent[0]) + len(sent[1]) + len(inherited) + len(selected))
+	require.Eventually(t, func() bool {
+		stat, err := os.Stat(output)
+		return err == nil && stat.Size() >= minimum
+	}, 5*time.Second, 20*time.Millisecond, "tap did not write the whole-message records and two synthesized SIP packets")
+	stop()
+
+	out := tapLocalSIPReadOutput(t, output)
+	require.Equal(t, 4, len(out), "two whole contributors and two synthesized SIP packets")
+	expected := make([]fragmentCaptureRecord, len(out))
+	for i, frame := range out {
+		require.Equal(t, layers.LinkTypeEthernet, frame.link)
+		require.GreaterOrEqual(t, frame.ci.Timestamp.UnixNano(), start.UnixNano())
+		require.LessOrEqual(t, frame.ci.Timestamp.UnixNano(), time.Now().UnixNano())
+		if i != 0 {
+			require.False(t, frame.ci.Timestamp.Before(out[i-1].ci.Timestamp))
+		}
+		expected[i] = fragmentCaptureRecord{frame: frame.data, info: frame.ci}
+	}
+	for i, want := range sent[:2] {
+		require.Equal(t, want, out[i].data, "physical TCP record %d", i)
+		require.Equal(t, len(want), out[i].ci.CaptureLength)
+		require.Equal(t, len(want), out[i].ci.Length)
+	}
+	checkTapLocalSIPSynthetic(t, out[2:3], inherited, out[2].ci.Timestamp, layers.LinkTypeEthernet)
+	require.NotEqual(t, sent[2], out[2].data, "inherited admission must keep the reconstructed SIP view")
+	checkTapLocalSIPSynthetic(t, out[3:], selected, out[3].ci.Timestamp, layers.LinkTypeEthernet)
+	require.False(t, bytes.Contains(out[3].data, []byte("excluded-neighbor")))
+	checkTapFragmentPCAP(t, tapFragmentPCAPIn(t, calls), expected)
+}
+
+func startTapVoIPLive(t *testing.T, dir, device, out, callDir string, extra ...string) func() {
 	t.Helper()
 	path := filepath.Join(dir, "filters", "managed.yaml")
 	store := filtering.NewYAMLPersistence()
@@ -119,6 +193,7 @@ func startTapVoIPLiveFragments(t *testing.T, dir, device, out, callDir string) f
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", tapVoIPReplayChild,
 		"voip", "--interface="+device, "--filter=ip or ip6", "--write-file="+out, "--per-call-pcap-dir="+callDir,
 		"--filter-file="+path, "--no-filter-policy=deny", "--listen="+address, "--insecure")
+	cmd.Args = append(cmd.Args, extra...)
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=false")
 	logPath := filepath.Join(dir, "tap.log")

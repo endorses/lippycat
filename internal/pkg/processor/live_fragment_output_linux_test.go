@@ -60,7 +60,7 @@ func TestLiveFragmentUnifiedWriterFailureJoinsSource(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	err = p.Start(ctx)
-	require.ErrorContains(t, err, "live tap fragment processing")
+	require.ErrorContains(t, err, "live tap original PCAP processing")
 	require.ErrorIs(t, err, syscall.ENOSPC)
 	require.NoError(t, ctx.Err())
 	require.EqualValues(t, 4, local.Stats().PacketsCaptured)

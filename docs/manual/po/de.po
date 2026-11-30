@@ -45716,6 +45716,19 @@ msgid ""
 "reconstructed SIP message in either case."
 msgstr "Bei der Dateiwiedergabe mit `lc tap voip`, lokaler Medienauswahl sowie deaktiviertem LI und deaktivierter LI-Übergabe schreibt lippycat die ursprünglichen TCP-Datensätze in gemeinsame PCAP-Dateien und in PCAP-Dateien pro Anruf, wenn eine eigenständig ausgewählte SIP-Nachricht vollständig aus erfassten Segmenten besteht, die genau diese Nachricht enthalten. Dies gilt für geeignete Ethernet-Datensätze und für Raw IP aus einer einzigen klassischen PCAP-Eingabedatei. Klassisches PCAP verwendet pro Datei einen Link-Typ. Die Datensätze bleiben in der Erfassungsreihenfolge und behalten ihre Bytes, ihren Link-Typ, ihre Zeitstempel sowie die erfasste und die ursprüngliche Länge. Bei nicht unterstützter Rahmung, zusammengefassten Segmenten mit Bytes benachbarter Nachrichten, gekürzten Mitschnitten oder ausschließlich geerbter Auswahl enthält die PCAP-Datei ein erzeugtes Paket mit ausschließlich der ausgewählten SIP-Nachricht. Die Analyse verarbeitet in beiden Fällen eine rekonstruierte SIP-Nachricht."
 
+#: src/part3-distributed/tap.md:132
+msgid ""
+"Live `lc tap voip` also retains original TCP records in local unified and "
+"per-call PCAP when all configured sources support native Ethernet capture "
+"with kernel filtering, local media selection is active, and both LI and LI "
+"handover are disabled. The direct match must still be valid at handoff, and "
+"all complete TCP segments must come from the same capture handle in the "
+"current capture policy generation. If exact whole records are unavailable "
+"for an accepted SIP message, such as with coalesced segments, truncation, or "
+"inherited selection, PCAP writes a synthesized packet containing only the "
+"selected SIP message."
+msgstr "Bei Live-Mitschnitten behält `lc tap voip` auch ursprüngliche TCP-Datensätze in der lokalen gemeinsamen PCAP-Datei und den PCAP-Dateien pro Anruf bei, wenn alle konfigurierten Quellen native Ethernet-Erfassung mit Kernelfilterung unterstützen, die lokale Medienauswahl aktiv ist und sowohl LI als auch die LI-Übergabe deaktiviert sind. Der direkte Treffer muss bei der Übergabe noch gültig sein, und alle vollständigen TCP-Segmente müssen über dasselbe Erfassungshandle in der aktuellen Generation der Erfassungsrichtlinie erfasst worden sein. Stehen für eine akzeptierte SIP-Nachricht keine exakten vollständigen Datensätze zur Verfügung, etwa bei zusammengefassten Segmenten, gekürzten Mitschnitten oder geerbter Auswahl, schreibt PCAP ein erzeugtes Paket, das ausschließlich die ausgewählte SIP-Nachricht enthält."
+
 #: src/part3-distributed/tap.md
 msgid "Live `tap voip` uses the same local PCAP behavior for selected IPv4 and IPv6 datagrams that it reconstructs from fragments. All live interfaces share one allowance for retaining fragments. A group can reach PCAP output only when the capture reader observed all its members on the same handle under the same policy generation and that generation is still current at handoff. A policy change can discard an incomplete or queued group. Kernel capture filters must admit the contributing fragments for reconstruction to complete."
 msgstr "Bei Live-Mitschnitten verwendet `tap voip` dieselbe lokale PCAP-Ausgabe für ausgewählte IPv4- und IPv6-Datagramme, die es aus Fragmenten zusammensetzt. Für das Zwischenspeichern von Fragmenten gilt eine gemeinsame Obergrenze für alle Live-Schnittstellen. Eine Gruppe gelangt nur dann in die PCAP-Ausgabe, wenn der Erfassungsleser alle Mitglieder über dasselbe Handle und unter derselben Richtliniengeneration erfasst hat und diese Generation bei der Übergabe noch gilt. Ein Richtlinienwechsel kann zum Verwerfen einer unvollständigen oder eingereihten Gruppe führen. Für einen vollständigen Zusammenbau müssen die Erfassungsfilter des Kernels die beteiligten Fragmente zulassen."

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/api/gen/learnedevidence"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
@@ -14,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
 
 // SetLearnedRuntime installs the same typed runtime used by remote hunters.
@@ -88,14 +90,38 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 		}
 	}()
 	selected, err := captureadapter.Select(runtime, envelope)
-	if err != nil {
-		return s.independentLearnedFallback(info, filter)
+	overflow := errors.Is(err, core.ErrCapacity)
+	if err != nil && !overflow {
+		return nil, err
 	}
-	if !selected {
+	if !selected && !overflow {
 		return nil, nil
 	}
+	var directProof capturepolicy.FilterSelectionProof
+	if matcher, ok := filter.(capturepolicy.SelectionProofMatcher); ok {
+		if matched, _, proof := matcher.MatchPacketWithSelectionProof(info.Packet); matched && len(proof) > 0 {
+			directProof = capturepolicy.MergeProofs(nil, proof)
+		}
+	}
+	if overflow {
+		// No member of a truncated candidate set can establish call ownership.
+		// Only the original independent direct predicates may select these bytes.
+		envelope.CallLifecycleRejected = true
+		envelope.Metadata = nil
+		check := func(current *pipeline.PacketEnvelope) bool {
+			return !current.HasCaptureEvidence() && s.projectLearnedDirect(current, directProof)
+		}
+		if !check(envelope) {
+			return &policyCapture{}, nil
+		}
+		transferred = true
+		return &policyCapture{envelope: envelope, check: check}, nil
+	}
+	var media *capturepolicy.RemoteCallAssociation
 	if s.config.ProtocolMode == "voip" && remote != nil {
 		if association, ok := remote.ResolveMedia(info.Packet, info.Interface); ok {
+			captured := association.Clone()
+			media = &captured
 			if packet.Metadata == nil {
 				packet.Metadata = &data.PacketMetadata{}
 			}
@@ -105,15 +131,6 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 				return nil, err
 			}
 		}
-	}
-	if filter != nil {
-		if selected, ids := filter.MatchPacketWithIDs(info.Packet); selected {
-			envelope.DirectMatchedFilterIDs = composeFilterIDs(ids, nil)
-			envelope.MatchedFilterIDs = composeFilterIDs(ids, envelope.InheritedMatchedFilterIDs)
-		}
-	}
-	if len(envelope.MatchedFilterIDs) == 0 {
-		envelope.MatchedFilterIDs = composeFilterIDs(envelope.DirectMatchedFilterIDs, envelope.InheritedMatchedFilterIDs)
 	}
 	var capturedPolicy []byte
 	if policy != nil {
@@ -127,49 +144,74 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 		}
 		capturedPolicy = append([]byte(nil), capturedPolicy...)
 	}
+	protected := hasLearnedMediaProof(envelope.LearnedCaptureEvidence)
 	valid := func(current *pipeline.PacketEnvelope) bool {
-		if !captureadapter.ValidateCurrent(runtime.Store, current, s.SourceID()) {
+		if len(current.CaptureSelectionProof) != 0 || pipeline.ValidateCaptureEvidence(current) != nil || protected != hasLearnedMediaProof(current.LearnedCaptureEvidence) {
 			return false
 		}
-		for _, candidate := range current.LearnedCaptureEvidence.Candidates {
-			if len(candidate.GetLegacyMediaRule()) > 0 {
-				if policy == nil || len(capturedPolicy) == 0 {
-					return false
-				}
-				currentPolicy, err := policy()
-				if err != nil || !bytes.Equal(currentPolicy, capturedPolicy) {
-					return false
-				}
-				return proofValidator != nil && proofValidator(current)
+		if media != nil && !current.CallLifecycleRejected {
+			now, ok := remote.ResolveMedia(current.Packet(), current.Source.InterfaceName)
+			if !ok || !media.SameSelection(now) {
+				current.CallLifecycleRejected = true
+				current.InheritedMatchedFilterIDs = nil
+				current.Metadata = nil
 			}
 		}
-		return true
+		direct := s.projectLearnedDirect(current, directProof)
+		if !captureadapter.ValidateCurrent(runtime.Store, current, s.SourceID()) {
+			if protected || !direct {
+				return false
+			}
+			// Withdrawn ordinary diagnostics cannot lend call metadata or
+			// inherited IDs to an independently selected raw observation.
+			current.LearnedCaptureEvidence = nil
+			current.CallLifecycleRejected = true
+			current.InheritedMatchedFilterIDs = nil
+			current.MatchedFilterIDs = current.DirectMatchedFilterIDs
+			if media != nil {
+				current.Metadata = nil
+			}
+			return true
+		}
+		if !protected {
+			return true
+		}
+		if policy == nil || len(capturedPolicy) == 0 || proofValidator == nil {
+			return false
+		}
+		currentPolicy, err := policy()
+		return err == nil && bytes.Equal(currentPolicy, capturedPolicy) && proofValidator(current)
 	}
 	if !valid(envelope) {
-		return nil, nil
+		return &policyCapture{}, nil
 	}
 	// Keep the selected domain envelope and its immutable evidence. Routing it
 	// through CapturedPacket would narrow replay timestamps and lose local facts.
 	transferred = true
-	return &policyCapture{packet: packet, observed: info, envelope: envelope, check: valid, signedCapturePolicy: capturedPolicy}, nil
+	return &policyCapture{envelope: envelope, check: valid, signedCapturePolicy: capturedPolicy}, nil
 }
 
-func (s *LocalSource) independentLearnedFallback(info capture.PacketInfo, filter ApplicationFilter) (*policyCapture, error) {
-	if filter == nil {
-		return &policyCapture{check: func(*pipeline.PacketEnvelope) bool { return false }}, nil
+// projectLearnedDirect checks original predicate lifetimes against the current
+// application owner, both at sealing and again at the final local handoff.
+func (s *LocalSource) projectLearnedDirect(envelope *pipeline.PacketEnvelope, proof capturepolicy.FilterSelectionProof) bool {
+	s.mu.Lock()
+	matcher, ok := s.appFilter.(capturepolicy.SelectionProofMatcher)
+	s.mu.Unlock()
+	var selected bool
+	var ids []string
+	if ok && len(proof) > 0 {
+		selected, ids = matcher.CurrentSelection(proof)
 	}
-	matched, ids := filter.MatchPacketWithIDs(info.Packet)
-	if !matched {
-		return &policyCapture{check: func(*pipeline.PacketEnvelope) bool { return false }}, nil
+	envelope.DirectMatchedFilterIDs = composeFilterIDs(ids, nil)
+	envelope.MatchedFilterIDs = composeFilterIDs(ids, envelope.InheritedMatchedFilterIDs)
+	return selected
+}
+
+func hasLearnedMediaProof(evidence *learnedevidence.LearnedCaptureEvidence) bool {
+	for _, candidate := range evidence.GetCandidates() {
+		if len(candidate.GetLegacyMediaRule()) != 0 {
+			return true
+		}
 	}
-	packet, err := convertPacketInfoChecked(info)
-	if err != nil {
-		return nil, err
-	}
-	packet.DirectMatchedFilterIds = composeFilterIDs(ids, nil)
-	packet.MatchedFilterIds = composeFilterIDs(ids, nil)
-	return &policyCapture{packet: packet, observed: info, check: func(*pipeline.PacketEnvelope) bool {
-		matched, _ := filter.MatchPacketWithIDs(info.Packet)
-		return matched
-	}}, nil
+	return false
 }

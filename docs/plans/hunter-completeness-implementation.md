@@ -16245,3 +16245,7 @@ The processor sends registration and initial subscription snapshots in stable fi
 ### Count packet products refused by the peer representation before send
 
 The hunter counts the surviving products discarded when a best-effort batch cannot retain its link type, original view or replay provenance on the negotiated wire. Processor heartbeat status and received-batch reports expose the source count separately. Other pre-RPC failure causes and the broader final-loss item remain open. [Sender and processor verification](../research/hunter-completeness-coverage.md#best-effort-batches-refused-before-rpc).
+
+### Revalidate native tap direct attribution on learned media
+
+Tap now retains original ordinary predicate lifetimes alongside learned media selection and checks them at sealing and final local handoff. An overflowing candidate list cannot assign a call, and an independent surviving predicate can release the original packet. [Native handoff and signed-evidence checks](../research/hunter-completeness-coverage.md#ordinary-filter-continuity-for-learned-media-in-native-tap).

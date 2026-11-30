@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -81,7 +82,7 @@ func TestLearnedOverflowNeverFallsBackToLegacyLocalOwnership(t *testing.T) {
 			}
 			require.NoError(t, runtime.Store.ApplySnapshot(control, 1, bindings))
 			s := NewLocalSource(LocalSourceConfig{ProcessorID: "tap", ProtocolMode: "voip", Interfaces: []string{"media"}, BatchSize: 1, BatchTimeout: time.Hour})
-			s.SetApplicationFilter(&sourcePolicyFilter{direct: direct})
+			s.SetApplicationFilter(&queuedSelectionFilter{direct: direct, active: capturepolicy.FilterSelectionProof{"first": {1}}})
 			trap := &overflowTrapResolver{sourcePolicyResolver: sourcePolicyResolver{active: true, proof: capturepolicy.RemoteCallAssociation{CallID: "legacy-subset", InheritedFilterIDs: []string{"forbidden-inherited"}}}}
 			require.NoError(t, s.SetCapturePolicies(capturepolicy.CapturePolicies{Signalling: capturepolicy.SignallingNone, Media: capturepolicy.MediaProcessor}, trap))
 			require.NoError(t, s.SetLearnedRuntime(runtime, nil))
@@ -115,12 +116,77 @@ func TestLearnedOverflowNeverFallsBackToLegacyLocalOwnership(t *testing.T) {
 				require.Nil(t, envelope.LearnedCaptureEvidence)
 				require.Empty(t, envelope.CaptureSelectionProof)
 				require.Empty(t, envelope.InheritedMatchedFilterIDs)
-				require.Equal(t, []string{"local"}, envelope.DirectMatchedFilterIDs)
+				require.Equal(t, []string{"first"}, envelope.DirectMatchedFilterIDs)
+				batch.RunAfterProcess()
 			} else {
 				require.Empty(t, s.Batches())
 			}
 			require.Zero(t, trap.calls.Load(), "overflow must not consult a legacy resolver to recover a partial owner")
 			require.True(t, runtime.Store.Status().Ready)
+		})
+	}
+}
+
+// LearnedDirectHandoffFixture drives the native batching entrypoint. The
+// external-package regression installs the same matcher as the tap command.
+func LearnedDirectHandoffFixture(t *testing.T, at time.Time, bindings int, legacy bool) (*LocalSource, *core.Runtime, func(), []byte) {
+	t.Helper()
+	s := NewLocalSource(LocalSourceConfig{ProcessorID: "tap", Interfaces: []string{"policy.pcapng"}, BatchSize: 1, BatchBuffer: 1})
+	s.ctx = t.Context()
+	t.Cleanup(s.radiusProcessor.Close)
+	runtime := offlinePolicyRuntime(t, at, bindings, 1)
+	require.NoError(t, s.SetLearnedRuntime(runtime, nil))
+	if legacy {
+		s.SetApplicationFilter(&sourcePolicyFilter{direct: true})
+	}
+	bytes := finiteLocalFrame(t, 1)
+	return s, runtime, func() {
+		packet := gopacket.NewPacket(bytes, layers.LinkTypeEthernet, gopacket.Default)
+		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(bytes), Length: len(bytes)}
+		s.processCapturedPacket(capture.PacketInfo{Packet: packet, Interface: "policy.pcapng", LinkType: layers.LinkTypeEthernet}, nil)
+	}, bytes
+}
+
+func TestLearnedMediaProofCannotDowngradeToSurvivingDirectSelection(t *testing.T) {
+	for _, failure := range []string{"policy", "proof", "binding", "valid"} {
+		t.Run(failure, func(t *testing.T) {
+			at := time.Unix(1000, 0).UTC()
+			runtime := offlinePolicyRuntimeWithProof(t, at, 1, 1, []byte("original media artifact"))
+			s := NewLocalSource(LocalSourceConfig{ProcessorID: "tap", Interfaces: []string{"policy.pcapng"}, BatchSize: 1, BatchBuffer: 1})
+			s.ctx = t.Context()
+			t.Cleanup(s.radiusProcessor.Close)
+			s.SetApplicationFilter(&queuedSelectionFilter{direct: true, active: capturepolicy.FilterSelectionProof{"first": {1}}})
+			policy := []byte("original capture policy")
+			allowProof := true
+			require.NoError(t, s.SetLearnedRuntime(runtime, func(envelope *pipeline.PacketEnvelope) bool {
+				return allowProof && string(envelope.LearnedCaptureEvidence.GetCandidates()[0].GetLegacyMediaRule()) == "original media artifact"
+			}, func() ([]byte, error) { return policy, nil }))
+			raw := finiteLocalFrame(t, 1)
+			packet := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
+			packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(raw), Length: len(raw)}
+			s.processCapturedPacket(capture.PacketInfo{Packet: packet, Interface: "policy.pcapng", LinkType: layers.LinkTypeEthernet}, nil)
+			require.Len(t, s.Batches(), 1)
+			batch := <-s.Batches()
+			t.Cleanup(batch.RunAfterProcess)
+			switch failure {
+			case "policy":
+				policy = []byte("replacement policy")
+			case "proof":
+				allowProof = false
+			case "binding":
+				_, err := runtime.Store.StartSession("central", core.Session{ProcessorID: "central", Generation: 2})
+				require.NoError(t, err)
+			}
+			batch.RunBeforeProcess()
+			if failure == "valid" {
+				require.Len(t, batch.Envelopes, 1)
+				require.Equal(t, []string{"first"}, batch.Envelopes[0].DirectMatchedFilterIDs)
+				require.Equal(t, []byte("original media artifact"), batch.Envelopes[0].LearnedCaptureEvidence.GetCandidates()[0].GetLegacyMediaRule())
+			} else {
+				require.Empty(t, batch.Envelopes)
+			}
+			batch.RunAfterProcess()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 		})
 	}
 }

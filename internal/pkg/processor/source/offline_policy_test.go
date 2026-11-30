@@ -81,7 +81,16 @@ func (offlinePolicyClock) Elapsed() time.Duration { return 0 }
 
 func offlinePolicyRuntime(t *testing.T, at time.Time, bindings int, maxCandidates int) *core.Runtime {
 	t.Helper()
-	registry, err := core.NewRegistry(core.Adapter{ID: "diagnostic", Version: 1, Validate: func(core.Binding) error { return nil }, Authorize: func(core.Binding) error { return nil }})
+	return offlinePolicyRuntimeWithProof(t, at, bindings, maxCandidates, nil)
+}
+
+func offlinePolicyRuntimeWithProof(t *testing.T, at time.Time, bindings, maxCandidates int, proof []byte) *core.Runtime {
+	t.Helper()
+	adapterID := "diagnostic"
+	if len(proof) != 0 {
+		adapterID = "voip"
+	}
+	registry, err := core.NewRegistry(core.Adapter{ID: adapterID, Version: 1, Validate: func(core.Binding) error { return nil }, Authorize: func(core.Binding) error { return nil }})
 	require.NoError(t, err)
 	cfg := core.Config{ProcessorID: "central", HunterID: "tap-local", Domains: []core.DomainID{0}, MaxRules: 4, MaxBytes: 8192, MaxEndpoints: 4, MaxEndpointsPerRule: 1, MaxSubscribers: 2, SubscriptionBuffer: 2, MaxLifetime: time.Minute, Clock: offlinePolicyClock{at}, Registry: registry, SupportedProtocols: []core.Protocol{core.UDP}}
 	runtime, err := core.NewRuntime(cfg, map[string]core.DomainID{"policy.pcapng": 0}, maxCandidates, nil)
@@ -93,7 +102,7 @@ func offlinePolicyRuntime(t *testing.T, at time.Time, bindings int, maxCandidate
 	var rules []core.Binding
 	for i := 0; i < bindings; i++ {
 		id := string(rune('a' + i))
-		rules = append(rules, core.Binding{ID: id, Session: session, Revision: 1, AdapterID: "diagnostic", ContextVersion: 1, Subject: core.Subject{ID: id, Incarnation: "one"}, AttributionContext: "diagnostic", Intents: []core.IntentRef{{ID: id, Revision: 1}}, Scope: []core.Scope{{HunterID: "tap-local", Domain: 0}}, Selectors: []core.Selector{{Address: netip.MustParseAddr("192.0.2.2"), Port: 55000, Protocol: core.UDP}}, Context: []byte("diagnostic/v1"), NotBefore: at.Add(-time.Second), ExpiresAt: at.Add(30 * time.Second)})
+		rules = append(rules, core.Binding{ID: id, Session: session, Revision: 1, AdapterID: adapterID, Proof: proof, ContextVersion: 1, Subject: core.Subject{ID: id, Incarnation: "one"}, AttributionContext: "diagnostic", Intents: []core.IntentRef{{ID: id, Revision: 1}}, Scope: []core.Scope{{HunterID: "tap-local", Domain: 0}}, Selectors: []core.Selector{{Address: netip.MustParseAddr("192.0.2.2"), Port: 55000, Protocol: core.UDP}}, Context: []byte("diagnostic/v1"), NotBefore: at.Add(-time.Second), ExpiresAt: at.Add(30 * time.Second)})
 	}
 	require.NoError(t, runtime.Store.ApplySnapshot(control, 1, rules))
 	return runtime
@@ -128,7 +137,7 @@ func TestOfflineLearnedOverflowFallbackRetainsOriginalProvenance(t *testing.T) {
 	path := offlinePolicyFile(t, info, times...)
 	runtime := offlinePolicyRuntime(t, times[0], 2, 1)
 	s := NewLocalSource(LocalSourceConfig{ProcessorID: "tap", OfflineFiles: []string{path}, BatchSize: 100})
-	s.SetApplicationFilter(&sourcePolicyFilter{direct: true})
+	s.SetApplicationFilter(&queuedSelectionFilter{direct: true, active: capturepolicy.FilterSelectionProof{"first": {1}}})
 	require.NoError(t, s.SetLearnedRuntime(runtime, nil))
 	_, done := finiteLocalStart(t, s)
 	batches := finiteLocalCollect(t, s)
@@ -139,7 +148,7 @@ func TestOfflineLearnedOverflowFallbackRetainsOriginalProvenance(t *testing.T) {
 		for _, env := range batch.Envelopes {
 			require.Nil(t, env.LearnedCaptureEvidence)
 			require.Empty(t, env.CaptureSelectionProof)
-			require.Equal(t, []string{"local"}, env.DirectMatchedFilterIDs)
+			require.Equal(t, []string{"first"}, env.DirectMatchedFilterIDs)
 		}
 	}
 }

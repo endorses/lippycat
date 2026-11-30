@@ -91,13 +91,42 @@ Primary files: [assessment](../research/hunter-completeness-assessment.md),
 - [x] Inventory generic hunt and each protocol command, packet/event delivery modes, local/processor/shared policy ownership, supported backends/link formats and build tags.
 - [x] Record a capability matrix distinguishing implemented runtime behavior, command wiring, negotiated support and executed tests. Keep advanced SIP/media, SMS, ECH, RADIUS, SSH and DNS notices credited where already implemented.
 - [x] Identify consumers of shared capture/parser/policy APIs in tap, sniff, watch and processor so each change has an explicit integration owner.
-- [ ] Define upgrade behavior for changed defaults, ordinary queued selection proofs, legacy destination-less event spools, receipt/media signing inputs and producer identity. Record old/new peer and retained-data compatibility in this plan before changing a format.
-- [ ] Define reusable deterministic fixtures and observation barriers for configuration, publication, queue admission, actual send, durable receipt, final loss and shutdown. Reuse current test helpers and captures.
+- [x] Define upgrade behavior for changed defaults, ordinary queued selection proofs, legacy destination-less event spools, receipt/media signing inputs and producer identity. Record old/new peer and retained-data compatibility in this plan before changing a format.
+- [x] Define reusable deterministic fixtures and observation barriers for configuration, publication, queue admission, actual send, durable receipt, final loss and shutdown. Reuse current test helpers and captures.
 - [ ] Check the latest stable release of any dependency/tool actually added or updated during implementation; retain an older version only for a recorded compatibility reason. Inspect applicable CI notices without introducing unrelated upgrades.
 
 Exit evidence: the affected call sites and storage/wire transitions are named,
 with compatibility outcomes and a bounded test list for each. No whole-project
 rewrite is required to make progress.
+
+### Upgrade decisions and regression fixtures
+
+Use the decisions below when changing peers, moving retained stores or updating
+an operator configuration. The detailed decisions in later sections govern
+their individual format changes.
+
+| Upgrade boundary | Behavior and regression anchor |
+| --- | --- |
+| Changed defaults | Keep explicit supported values through upgrades. Unrestricted capture requires initialized empty policy and explicit `allow`. Pin prior valid snaplen, pacing and resource values explicitly when a deployment needs those values. Reject invalid or unsupported choices during preflight. [Capture and pacing defaults](#compatibility-decisions-for-the-capture-and-pacing-increment), [effective policy and records](#compatibility-decisions-for-effective-policy-and-capture-records), [resource-specific decisions](#phase-5--enforce-resource-envelopes-and-safe-reconstruction). |
+| Ordinary queued selection | In-process memory and best-effort overflow use original lifetime tokens. An equivalent continuous renewal can keep tokens. A revoked, missing or mismatched token cannot be reconstructed from current selection. Earlier overflow files are cleared at startup. Reliable committed records retain their exact content and separate custody contract. [Ordinary admission decisions](#ordinary-admission-and-retained-input-compatibility-decisions), [legacy claims regression](../../internal/pkg/hunter/forwarding/legacy_selection_test.go). |
+| Destination-less event backlog | A nonempty legacy store cannot acquire a binding from current routing. Preserve it for draining under its original deployment or keep the directory separately. An empty legacy store can adopt an explicit verified binding with a fresh producer identity. Older readers reject bound state. [Event binding decision](#authenticated-event-receiver-binding-compatibility-decision), [legacy and empty-store regressions](../../internal/pkg/hunter/eventspool/destination_test.go). |
+| Receipt and media signing | Check the exact canonical bytes and pinned authority for the selected version. Preserve version-zero receipt input and retain supported earlier signed artifacts under their original format. Unsupported formats refuse explicitly. Coordinate signing-key rollover with pinned verifiers and retained artifacts. [Signed-wire decisions](#phase-9--validate-signed-wire-bytes-and-coordinate-peer-compatibility), [canonical vectors](#signed-input-compatibility-vectors), [legacy receipt bytes](../../internal/pkg/packetreceipt/retirement_contract_test.go). |
+| Producer identity | Legacy omitted registration assignment keeps the requested hunter ID. An incompatible assignment fails before publication. Reconnection and existing retained work keep their bound identity. A new pass or permitted empty-store rebinding allocates a fresh identity at its defined boundary. [Assignment regression](../../internal/pkg/hunter/connection/identity_test.go), [event binding decision](#authenticated-event-receiver-binding-compatibility-decision), [sender retirement decision](#sender-retirement-compatibility-decision). |
+| Exact file provenance | Negotiate support independently of the packet-view version. Prepare the compatible durable format before file readiness. Legacy retained records keep their original meaning. Incompatible peers refuse before file handoff. Use the complete store directory with a compatible reader. [File provenance decision](#external-offline-provenance-compatibility-decision). |
+
+Use these existing fixtures at the same ownership boundaries for new regressions.
+An observation waits for a channel, a controlled clock or a committed store
+transition. Elapsed timeouts bound a failing test.
+
+| Boundary | Reusable control and observation |
+| --- | --- |
+| Configuration | Use actual command flags, selected YAML and isolated environment inputs. Inspect preflight refusal and the detached prepared candidate before the debug or activation callback. [SMS command fixture](../../cmd/hunt/sms_config_test.go). |
+| Policy publication | Use the recording application candidate and the owned boundary callback to distinguish prepare, reject, publish and cleanup. Check retained baseline and candidate ownership at each callback. [Candidate fixture](../../internal/pkg/hunter/filtering/application_candidate_test.go). |
+| Queue admission | Hold sender admission, preload actual memory slots and overflow files, and observe their counts and original sequences before releasing admission. [Queue and disk fixture](../../internal/pkg/hunter/forwarding/delivery_test.go). |
+| Actual send | Block the test stream inside the whole-message `Send` method with an entered/release channel. Check that an empty queue can still have an owned send, and inspect the forwarded or failure counter at return. [Send barrier](../../internal/pkg/hunter/forwarding/delivery_test.go), [send-error fixture](../../internal/pkg/hunter/forwarding/send_error_test.go). |
+| Durable receipt | Use the receipt authority and real custody store. Inject publication failure before and after the commit boundary, then inspect custody and the receipt outcome. [Custody publication fixture](../../internal/pkg/packetreceipt/storage_test.go), [raw receipt offer/history fixture](../../internal/pkg/hunter/packetforwarding/control_atomicity_test.go). |
+| Final loss | Snapshot an isolated event sink with count-only and exact loss together, then flush its final carrier and verify persisted coverage. For raw packets, keep a data candidate waiting while committing an independently signed loss receipt. [Event loss fixtures](../../internal/pkg/hunter/eventforwarding/loss_snapshot_test.go), [raw paused loss fixture](../../internal/pkg/hunter/packetforwarding/paused_loss_test.go). |
+| Shutdown | Hold an accepted owner, advance the manual clock to the drain and total boundaries, then release and observe actual join and custody close. [Shutdown owner fixture](../../internal/pkg/hunter/shutdown_test.go), [blocked native integration](../../internal/pkg/hunter/shutdown_native_integration_test.go). |
 
 ### Reconciled inventory and integration ownership
 
@@ -421,7 +450,7 @@ Verification:
 
 - [ ] Revoke/change/remove/re-add predicates while work waits in each memory/disk/SIP/event/reliable stage; cover equivalent renewal, partial revocation and allow-deny-allow.
 - [x] Fail the second rule, BPF compilation or capture installation and verify no mixed old/new policy or partially rolled-back matcher remains.
-- [ ] Compare complete attribution sets across scalar/batch and advertised accelerated paths, including overlapping addresses/phones/fingerprints and malformed fields.
+- [x] Compare complete attribution sets across scalar/batch and advertised accelerated paths, including overlapping addresses/phones/fingerprints and malformed fields.
 - [ ] Test complete messages spanning publication boundaries and recovery of ordinary versus authenticated authority evidence.
 
 ## Phase 4 — Make capture activation and packet provenance complete
@@ -506,7 +535,7 @@ Primary files: [hunter capture manager](../../internal/pkg/hunter/capture/manage
 - [x] Add cooked-v2 decoding, capture-host interface identity and correct fragment/ESP framing, then verify all consumers before advertising support.
 - [x] Replace fixed-order VXLAN/ESP-NULL packet replacement with bounded traversal. Preserve nonfragment original bytes/link type separately from verified analysis views and scoped transformation recipes; full fragment-contributor original preservation remains open in the cross-cutting contract.
 - [x] Define unsupported nesting/depth and malformed tunnel outcomes explicitly; opaque/unsupported content cannot gain a positive semantic match, while validated outer IP facts remain eligible for independent IP selection.
-- [ ] Integrate the same source readiness, identity and provenance behavior in tap and applicable shared consumers.
+- [x] Integrate the same source readiness, identity and provenance behavior in tap and applicable shared consumers.
 
 Verification:
 
@@ -874,7 +903,7 @@ Primary files: [connection setup](../../internal/pkg/hunter/connection/manager.g
 
 Verification:
 
-- [ ] Use preloaded memory/disk/spool backlog with initial PAUSE, delayed policy, rejected ingress and failed stream attachment; prove no premature send or dequeue loss.
+- [x] Use preloaded memory/disk/spool backlog with initial PAUSE, delayed policy, rejected ingress and failed stream attachment; prove no premature send or dequeue loss.
 - [x] Test valid field-presence variants and malformed combined controls atomically, including a valid receipt attached to invalid flow/error/ACK fields.
 - [x] Exercise out-of-history ACK, prior-stream ACK, duplicate receipt, wrong identity and restart with pending losses without unauthorized retirement.
 - [x] Check SLOW spacing after idle/control changes with an injected clock and verify loss-only progress during PAUSE.
@@ -1044,9 +1073,9 @@ exhaustion and LI qualification stays open in that plan.
 
 - [ ] Preserve existing negotiation and multipart machinery while applying common scope, conflict, lifetime and final-output checks.
 - [ ] Extend focused SIP tests into complete packet/event paths for forks, provisional/late offers, PRACK, UPDATE/re-INVITE, endpoint retirement/reuse and ambiguous ownership with surviving direct selection.
-- [ ] Verify complete-message SMS decoding/assembly, duplicate/conflicting multipart parts, contributor limits, expiry and selection revocation between parts without trusting supplied completion status.
-- [ ] Verify SSH direction/role/cleartext/HASSH handling and DNS notice scope, bounded evidence, detector generation and negotiated kinds through actual hunter/processor paths.
-- [ ] Keep unsupported-kind, analysis and transport loss visible without folding event counts into packet totals.
+- [x] Verify complete-message SMS decoding/assembly, duplicate/conflicting multipart parts, contributor limits, expiry and selection revocation between parts without trusting supplied completion status.
+- [x] Verify SSH direction/role/cleartext/HASSH handling and DNS notice scope, bounded evidence, detector generation and negotiated kinds through actual hunter/processor paths.
+- [x] Keep unsupported-kind, analysis and transport loss visible without folding event counts into packet totals.
 
 Verification:
 
@@ -1079,8 +1108,8 @@ Authenticated raw source/session/capture identity owns bounded receiver replay l
 - [x] Expose reader budgets and reconcile these proposed configurable defaults with shared-reader constraints: packet 1 MiB, decoded record 16 MiB, producer reader buffering 64 MiB, task-owned temporary storage 1 GiB, 1,024 file arguments and 4,096 aggregate active interface descriptors. Enforce checked `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes`; these are operational limits, not performance gates.
 - [x] Validate lengths, alignment, interfaces, endianness, timestamp resolution/offset/overflow, compressed trailers and concatenated members before accepting affected records.
 - [x] Select bounded PCAP/PCAPNG parsers after exactly one outer gzip layer for direct and registry-backed inputs; qualify concatenated stream members, checksum/size/trailer failures, trailing garbage, nested-compression rejection and indexed cleanup without a partial base.
-- [x] Validate classic PCAP fractional timestamp ranges, checked PCAPNG tick/offset conversion and nonzero interface snaplen before accepting records; preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snaplen must not trigger whole-file allocation.
-- [ ] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
+- [x] Validate classic PCAP fractional timestamp ranges and nonzero file-header snap length, checked PCAPNG tick/offset conversion and applicable per-interface snap lengths before accepting records. Preserve valid wide seconds/nanoseconds timestamps and prior streaming records on later input failure. File snap length must not trigger whole-file allocation.
+- [x] Preserve file argument/section/interface/record identity and original timestamps. Mark timestamp-less records synthetic using the current high-water time or zero before the first timed record.
 - [x] Prepare a closed internal offline-provenance codec with exact timestamp availability and explicit original/representative-derived semantics; retain legacy encoding and refuse sidecars at unsupported network, queue and durable recovery boundaries before processing, acknowledgment or retirement.
 - [x] Add explicit sticky internal sender-spool and receiver-custody format preparation before any offline sidecar publication; preserve legacy stores, custody identity and signatures, enforce closed preallocation validation, and qualify uncertain writes, restart and downgrade refusal without advertising external support.
 - [x] Preserve exact file facts through internal scoped-call carriers and explicit source decoding; distinguish file scopes from live/legacy analysis and retain supplied replay high-water without promoting transport identity or capture authority.
@@ -1129,6 +1158,27 @@ only where the existing equivalent-capture selection path already qualifies it;
 it cannot silently change the cursor's compiled BPF or event semantics.
 
 ## Phase 12 — Complete telemetry and health publication
+
+The optional `selected_packet_products` measures source-owned envelopes that
+survive seal-time selection, before best-effort, reliable or native queue
+admission. Its cumulative source epoch and saturation follow the same snapshot
+barrier in heartbeats and batches. Event-only producers and older peers leave it
+absent. Later replay, send, acknowledgement and consumer revalidation do not
+increment it. This additive field preserves existing wire numbers and retained
+signed batch bytes.
+
+Reliable raw destination policy refusals use an optional source collector
+counter in heartbeat and sealed batch statistics. The counter measures selected
+packet products refused before raw identity assignment by either the production
+gate or the spool's atomic destination gate. Count only the gate that disposes
+of the product. Capture admission attempts, storage faults, shutdown and
+revocation outside this gate, retention loss after assignment, and withheld
+offers for retained records have their own outcomes. The new diagnostic does
+not enter legacy drop totals, delivery counters, sequence allocation or loss
+coverage. A configured reliable raw owner publishes measured zero. Legacy,
+best-effort and native sources omit the field. Batch reports preserve the
+carried snapshot independently of the current heartbeat. The additive fields
+leave existing field numbers, signing algorithms and custody formats intact.
 
 Primary modules: [hunter statistics](../../internal/pkg/hunter/stats),
 [connection status](../../internal/pkg/hunter/connection/manager.go),
@@ -15694,3 +15744,348 @@ Final qualification passes the full `make test` entrypoint, including all-tag pa
 The [whole publication audit](../research/hunter-completeness-coverage.md#hc-complete-policy-publication) traces current composed BPF, detached application/admission candidates, initial/snapshot/incremental publication, retained work and installation outcomes. Failures before commit preserve the previous policy; installation failure after commit leaves capture fenced with an explicit pending result. Actual libpcap/AF/source and matcher regressions verify that no mixed rollback revives old selecting lifetimes. Core and focused integration checks pass three ordinary and LI race runs. Three existing publication requirements are complete; separate reconstruction, queue, attribution and global invariants remain open.
 
 Checklist accounting is 388 checked and 65 unchecked items. No configured default, resource cap, dependency, signing input or delivery authority changes. The SMS manual guidance is translated in German and Catalan; all 47 manual checks pass, all 6,749 current messages are translated in both catalogs and all three editions build.
+
+## Execution update — external file provenance and receiver replay owners
+
+The [external file follow-through](../research/hunter-completeness-coverage.md#hc-external-offline-provenance) implements independent negotiation, sticky storage preparation, exact retained/transmitted file facts and receiver replay lifetimes keyed by the authenticated full raw identity. Reconnect retains the same owner; authenticated retirement, joined consumers and signed receiver completion remain distinct from transport close. Shared runtime clocks isolate live traffic and unrelated file sessions without multiplying protocol limits. Modern monitoring, physical exports and HTTP/mail presentation retain file provenance and transformation facts; incompatible peers or classic-PCAP projections refuse explicitly.
+
+Review found and corrected three additional boundaries: malformed negotiation fields surviving protobuf as unknown data, historical LI observations renewing/finalizing shared logical evidence, and display conversion losing file facts before save or fallback parsing. The coverage record links concrete regressions and distinguishes passing current sandbox checks from earlier unchanged-source host qualification. The actual deferred-LI/signed-retirement and retained logical-deadline integrations are compiled but still need host execution; current securestore ancestor ownership and local socket restrictions prevent that execution here. Final required checks and the implementation commit remain pending. Checklist accounting stays at 388 checked and 65 unchecked items; broader offline, integration and global requirements remain open.
+
+The [final verification record](../research/hunter-offline-verification.json) records 105 unchanged Go/schema input hashes and every passed or unavailable check. Final supported non-CUDA build partitions, test compilation, vet and LI exclusion pass. Current display/export and runtime checks pass within their explicitly documented socket-fixture exclusions; focused ownership/control/registration checks pass with the race detector. Manual checks pass all 47 tests with complete German/Catalan coverage of 6,751 current messages, and all three editions build. Required host custody/LI and controlled-SSH execution remains pending. Formatting and staging were attempted, but `.git/index.lock` cannot be created on the current read-only Git mount, so the required implementation commit is also pending. No completion checkbox is inferred from these unavailable checks.
+
+## Execution update — upgrade evidence and backlog admission
+
+Phase 0 now links the upgrade behavior and reusable verification fixtures to
+their owning decisions and tests. The configuration, publication, send,
+registration identity, legacy selection and receipt encoding spot checks passed.
+The plan has 390 checked and 63 open items.
+
+Hunter forwarding publishes queue refusal and legacy drop totals from one
+counter transaction. Failed packet-pass setup tests verify that the successor
+can deliver shared memory backlog, initial PAUSE holds disk backlog, and a
+rejected forwarder accounts for its own disk retirement once. Focused ordinary
+and LI race checks pass. Reliable raw setup qualification requires host
+execution. The broader readiness, stage-accounting and accelerated attribution
+items remain open. [Follow-up coverage](../research/hunter-completeness-coverage.md#queue-refusal-snapshots-and-failed-packet-setup).
+
+## Execution update — batch attribution and raw destination refusals
+
+Scalar and batch matching produce the same ordered IDs under a single policy
+snapshot. The SIMD path supplies complete named results. CUDA and OpenCL
+configurations use exact CPU attribution because their batch result contracts
+cannot guarantee complete ID sets. Focused ordinary and race tests for
+`hunter`, `hunter li`, and `tap` pass. They cover actual SIMD execution,
+overlapping IPv4 and IPv6 addresses, phone selectors and TLS fingerprints,
+malformed inputs, bounded backend results, and concurrent policy replacement.
+This completes the Phase 3 attribution comparison. CUDA and OpenCL device
+execution was unavailable. [Attribution coverage](../research/hunter-completeness-coverage.md#complete-batch-attribution).
+
+The hunter reports sealed raw packet products refused by destination policy
+before sequence assignment. The optional source counter is visible in the
+processor's current status and historical received-batch reports, CLI JSON,
+and remote Nodes and Statistics. Focused source, signed wire compatibility,
+and projection race tests pass. The real spool refusal test compiles and
+stops during secure-store initialization because the sandbox uses a different
+ancestor owner. It still needs host execution, and the broader telemetry rows
+remain open. [Destination refusal coverage](../research/hunter-completeness-coverage.md#reliable-raw-destination-policy-refusal-diagnostics).
+
+Supported non-CUDA builds, test package compilation, vet and LI exclusion
+pass. All 47 manual checks pass with all 6,752 messages translated in German
+and Catalan. The English, German and Catalan editions build. Checks use an
+overlay of the committed versions of the two unrelated event API drafts.
+The implementation commit remains pending because the Git directory is
+read-only. The plan has 391 checked and 62 open items.
+
+## Execution update — file identity, failover configuration and event loss
+
+The actual reader-to-wire round trip proves that repeated file arguments,
+PCAPNG sections and interfaces, physical ordinals, captured bytes and original
+timestamps survive source-order replay. A filtered observation advances the
+synthetic timeline without replacing a backward physical timestamp. The
+codec now retains PCAPNG's unlimited interface marker under existing size
+bounds. Classic PCAP rejects zero snap length before activation. Processor
+and remote monitor events use the physical file interface when a derived
+analysis view carries a different one. The Phase 11 physical identity item is
+complete. [Physical file coverage](../research/hunter-completeness-coverage.md#physical-file-identity-across-replay-and-forwarding).
+
+Hunter failover resolves explicit flags, canonical environment variables and
+selected YAML in order. Retry counts use strict decimal parsing and preserve
+explicit zero. Required route validation runs before debug or store setup.
+The event connection manager's new retained-backlog regression verifies
+failed attachment, rejected ingress, pending policy cancellation, initial
+PAUSE and ordered retirement after RESUME and ACK. The broader configuration
+and raw backlog items remain open. [Configuration and readiness coverage](../research/hunter-completeness-coverage.md#hunter-failover-configuration-and-event-readiness).
+
+Event-only analysis refusals stay out of packet-drop totals. Hunter and relay
+queue refusals carry their exact dispatch ranges, and terminal delivery-path
+losses carry their transport reason. Existing durable carriers retain their
+original reason and bytes. Other stage accounting and integrated
+qualification remain open. [Loss coverage](../research/hunter-completeness-coverage.md#event-only-analysis-and-forwarding-loss-reasons).
+
+Complete capture, packet wire and both packet adapter suites pass under
+`all,li` with the race detector. Focused processor, remote monitor, failover, backlog and
+event loss checks pass repeated race runs. The supported non-CUDA build
+matrix, test package compilation, vet and LI exclusion pass. All 47 manual
+checks pass, German and Catalan each cover all 6,754 messages, and all three
+editions build. The protected store and loopback fixtures still require host
+execution. The Git directory remains read-only, so the required commit is
+pending. The plan has 392 checked and 61 open items.
+
+## Execution update — selection boundaries, multipart SMS and event loss
+
+Matcher-only publication now waits for the native consumer to process the
+packets already accepted by both capture lanes. The admission gate holds new
+inputs until publication returns. Real DNS packet and filter-manager tests
+cover complete and split frames, unchanged predicate lifetime, and selection
+after publication. Other retained owners and earlier capture boundaries remain
+open. [Native policy evidence](../research/hunter-completeness-coverage.md#native-policy-publication-and-accepted-ingress).
+
+Ordinary processor-selected RTP now keeps its original active rule lifetime
+through best-effort memory and disk queues. The sender resolves current
+authority and inherited IDs again at final admission. Real queue tests cover
+continuous renewal, unrelated updates, revocation, removal and re-addition,
+ambiguity, expiry and control reconnect. A separate local epoch prevents reuse
+after status sequence wrap. This adds no durable capture grant. The broader
+selection and disk-sidecar accounting rows remain open.
+[RTP queue evidence](../research/hunter-completeness-coverage.md#ordinary-rtp-selection-in-memory-and-disk-queues).
+
+Tap now uses the complete observed 3GPP body for SMS keyword and multipart
+selection. Supplied metadata cannot substitute standalone content or fill
+an absent observed `Call-ID`. Native hunter and tap tests cover duplicates,
+conflicts, contributor limits, expiry, same-ID rule replacement and untrusted
+completion claims. This completes Phase 10's multipart verification item.
+Conjunctive authority across completed groups after queue publication remains
+open. [SMS evidence](../research/hunter-completeness-coverage.md#native-sms-multipart-selection).
+
+The event sink distinguishes unsupported kinds, encoding failures and
+destination-policy omissions. The generic analysis profile now reports actual
+reassembly reservation refusals. Heartbeat and processor loss receipt tests
+verify the distinct populations and unchanged packet totals. This completes
+Phase 10's loss visibility item. [Loss evidence](../research/hunter-completeness-coverage.md#encoding-destination-policy-and-generic-analysis-outcomes).
+
+Focused ordinary and LI race checks pass across policy publication, queued
+RTP, native SMS, and event loss reporting. The complete capture, SMS,
+event codec and event loss core suites also pass with the race detector.
+The non-CUDA build matrix, test compilation, vet and LI exclusion pass.
+All 47 manual checks pass, with 6,756 translated messages in both German
+and Catalan. All three editions build. Protected-store and loopback
+integration checks still need host execution. The required commit is
+pending because the Git directory is read-only. The plan has 394 checked
+and 59 open items.
+
+## Execution update — tap readiness, replay expiry and selected products
+
+Tap now waits for coordinated local activation before publishing successful
+startup. Its virtual hunter reports active capture only for the confirmed
+reader generation and current policy. A two-source test proves no early
+reads, rollback and replacement, then verifies original frame bytes, lengths,
+nanosecond timestamps, names, the capture epoch and the SLL2 interface index.
+This completes the Phase 4 source parity item.
+[Tap readiness evidence](../research/hunter-completeness-coverage.md#tap-activation-and-physical-source-readiness).
+
+Native VoIP replay now retires idle SIP TCP on accepted observation progress
+before advancing call, media or SMS clocks. The tap PCAPNG fixture emits both
+matching SMS contributors before the UDP record that reaches the deadline.
+Hunter tests cover the inclusive deadline and backward time. This corrects one
+owner within the still-open all-protocol replay requirement.
+[VoIP expiry evidence](../research/hunter-completeness-coverage.md#native-sip-tcp-expiry-during-replay).
+
+The real hunter analysis and spool reach processor event ingestion through
+in-process gRPC. SSH role, direction, HASSH, cleartext fencing and negotiated
+omissions pass. DNS notice checks cover scoped bounded evidence, changed
+detector generations on the same reopened spool and rejection of required
+NOTICE missing from a peer's accepted kinds. This completes the Phase 10
+protocol verification item. [SSH and notice evidence](../research/hunter-completeness-coverage.md#ssh-and-dns-notice-verification-through-event-ingestion).
+
+`selected_packet_products` now measures sealed envelopes in hunter and tap
+before queue or custody admission. Current status, received batch reports,
+CLI JSON and the remote TUI preserve the source lifetime and absence versus
+measured zero. Native batches capture their seal-time refusals in the same
+snapshot. Later sender and consumer actions leave both observations frozen.
+Focused checks cover queue reflection, disk replay, saturation, sender/source
+boundaries and older-reader signed bytes. Broader stage accounting remains
+open. [Selected count evidence](../research/hunter-completeness-coverage.md#selected-packet-product-snapshots).
+
+Focused ordinary and LI race checks pass for tap readiness, native replay,
+SSH and DNS notices, and selected-product publication. The complete hunter
+collector and native source race suites pass. The forwarding race suite passes
+with one protected receipt-fixture test excluded. The non-CUDA build matrix,
+test compilation, vet and LI exclusion pass. All 47 manual checks pass, all
+6,759 messages have German and Catalan translations, and all three editions
+build. Protected-store and host network checks still need host execution.
+The implementation commit is pending because the Git directory is read-only.
+The plan has 396 checked and 57 open items.
+
+## Execution update — startup backlog, selection evidence and RADIUS configuration
+
+The hunter heartbeat now publishes capture drops, demotion and retirement
+using the collector's cumulative counter barrier. A controlled queue sample
+and concurrent sealed batch verify the same counter epoch, exact values and
+overflow transition. Queue gauges still come from the capture sample.
+[Heartbeat evidence](../research/hunter-completeness-coverage.md#coherent-capture-counters-in-hunter-heartbeats).
+
+The real connection manager now has qualification for startup with preloaded
+memory, disk and event spool backlog. Both orderings of initial flow and policy
+publication keep the packet queues intact and produce ordered exact delivery.
+Rejected setup and failed attachment checks pass. The reliable raw spool
+case needs host execution. [Startup evidence](../research/hunter-completeness-coverage.md#preloaded-backlog-behind-startup-policy-and-flow-control).
+
+A replacement hunter route revalidates original selection evidence in its
+inherited memory queue. Equivalent policy preserves its original matches,
+partial withdrawal trims the old IDs, and newly added or re-added predicates
+cannot grant historical selection. Durable restart checks remain open.
+[Route replacement evidence](../research/hunter-completeness-coverage.md#original-selection-across-a-forwarding-route-replacement).
+
+The shared ordinary RADIUS resolver now validates the remaining selector,
+scope, port, attribute and duration settings from their selected source. Hunt
+and tap use one checked candidate prepared before debug startup. Sniff performs
+shared validation before starting its capture path. The broader configuration
+rows remain open. [RADIUS evidence](../research/hunter-completeness-coverage.md#strict-ordinary-radius-configuration).
+
+Focused race checks pass for these changes, including the selected-product
+availability transition in the existing VoIP attribution regression. The
+non-CUDA build matrix, test compilation, vet and LI exclusion pass. All 47
+manual checks pass and all three editions build with 6,760 current messages
+translated in both German and Catalan. The full test command and separate LI
+suite encountered sandbox restrictions on loopback sockets and protected store
+ownership. The full run was stopped after a focused run reproduced the existing
+offline sniff golden test blocking on its undrained stdout pipe. The commit
+remains pending because the Git directory is read-only. The plan remains at
+396 checked and 57 open items.
+
+## Execution update — replay clock ownership and effective diagnostics
+
+Hunter forwarding advances native replay state before a newly observed record
+can take a separate selection path. Older callbacks finish with their
+original capture producer and authority. An actual TCP SIP deadline fixture
+verifies callback order ahead of learned UDP selection. Native expiry failure
+preserves the first cause and joins the accepted prefix.
+[Hunter replay evidence](../research/hunter-completeness-coverage.md#native-replay-expiry-before-selection).
+
+Shared ESP state now expires by file capture high-water, including when BPF
+filters the record that advances time. The earlier physical timestamp and
+original bytes remain intact. A paced tap cancellation test verifies the
+accepted prefix, physical capture count, pass identity and downstream
+reservations. Wider reconnect and replay qualification remain open.
+[Source replay evidence](../research/hunter-completeness-coverage.md#esp-replay-ageing-and-paced-source-cancellation).
+
+The effective configuration JSON includes six offline reader limits with
+their source, units, scope and applicability. Startup and diagnostics share
+strict limit and workspace validation. The view reports configured limits.
+Fleet Statistics uses available source samples and pairs finite memory limits
+with RSS from the same source. Hunter and topology JSON preserve RSS
+availability and limit state.
+[Configuration evidence](../research/hunter-completeness-coverage.md#effective-offline-reader-limits),
+[telemetry evidence](../research/hunter-completeness-coverage.md#resource-availability-in-fleet-statistics-and-cli-json).
+
+Focused ordinary and LI race regressions pass. The complete capture and local
+source race suites and the ordinary TUI component suite pass. The non-CUDA
+build matrix, test compilation, vet and LI exclusion pass. All 47 manual
+checks pass and all three editions build, with 6,762 current messages
+translated for both German and Catalan. The full suite still requires the
+offline sniff test and host-dependent checks recorded above. The Git directory
+remains read-only. The plan remains at 396 checked and 57 open items.
+
+## Execution update — finite packet transport gates and event replay reconnect
+
+The finite best-effort sender now has memory backpressure and exact file
+encoding. A route replacement preserves its unsent head, while a failed or
+uncertain actual handoff remains visible at completion. Explicit transport
+pass labels distinguish a file open from an ordinary zero-sequence probe.
+Registration and stream readiness validate the same version and original-view
+profile. The processor refuses file requests before receipt or analysis
+until it has a bounded historical owner and a joined EOF boundary. The
+public packet-profile gate remains in effect.
+[Packet transport evidence](../research/hunter-completeness-coverage.md#finite-best-effort-packet-replay-transport-preparation).
+
+The memory-only event test writes a real PCAP, seals the first pass, loses an
+acknowledgement after processor acceptance, and reconnects. The accepted
+batches retire without duplicate events. Rearming preserves the event session
+and sequence while renewing the physical capture epoch, and file timestamps
+and original capture totals remain exact. This adds a real reconnect check
+with sealed output pending. [Event reconnect evidence](../research/hunter-completeness-coverage.md#finite-event-replay-after-acknowledgement-loss).
+
+The focused ordinary and LI race checks pass for explicit negotiation,
+bounded replay queueing, processor refusal and event pass reconnection.
+The non-CUDA build matrix, test compilation, vet and LI exclusion pass.
+Host-dependent and full-suite qualification remain open. The Git directory is
+still read-only. The plan remains at 396 checked and 57 open items.
+
+## Execution update — historical replay ownership and confirmed EOF
+
+Best-effort file ingress can compose a bounded volatile historical analysis
+owner independent of reliable custody. A replacement stream reuses the same
+owner only under its original verified certificate and current registration.
+It rejects an already processed sequence and a changed physical epoch before
+receipt accounting. The receiver retains the current and immediately preceding
+pass identities per hunter. Stale detached owners join before their capacity
+is reused. Prepared replay reports rotating PCAP write failures.
+
+The receiver releases PAUSE when pressure clears and confirms EOF after the
+accepted work joins. The sender uses one intentional half-close and one
+terminal stream receiver. It preserves an incomplete result for unacknowledged
+work across disconnects and keeps a confirmed result on the exact active owner.
+Finite producer failures preserve the first cause after accepted work settles.
+The public path still requires hunter run integration and lossless shared
+payload backpressure. [Replay evidence](../research/hunter-completeness-coverage.md#best-effort-historical-receive-ownership-and-eof-confirmation).
+
+Focused processor, tap and hunter role tests and LI race checks pass for
+historical ownership, negotiated EOF and incomplete producer or transport
+outcomes. The non-CUDA build matrix, test compilation, vet and LI exclusion
+pass. Complete forwarding race checks pass with the known protected fixture
+excluded. Host-dependent and full-suite verification remain open. The changes
+are uncommitted because the Git directory is read-only. The plan remains at
+396 checked and 57 open items.
+
+## Execution update — run-owned best-effort file production
+
+The typed hunter prepares its file producer and transport identity before
+connection readiness. Sender replacement can retain the original registration,
+reader, pacing and authority. A new physical pass installs fresh transport
+labels after the preceding output settles. Processors with eligible verified
+ingress reserve the historical analysis scope during startup. Existing live
+call and correlation identities remain stable when file replay starts.
+
+The shared payload pool now backpressures ordinary raw file capture. Under
+pressure the producer publishes partial batches, waits outside its policy
+lock, and revalidates the original selection before continuing. Focused race
+tests use a real PCAP and verify exact original records, a paused queue,
+ordered delivery, final sender joins, and reservation release. Native parser
+and policy callbacks still need a detached publication boundary that can wait
+for pool capacity. The mail frontier already holds its original and selection
+proof through an ordered callback outside parser locks. DNS and TLS must keep
+their frontier at the same original until publication returns. SIP replay
+also joins earlier work while the next raw record is charged. These remaining
+paths keep the public CLI gate and the full best-effort replay row open.
+[File ownership and backpressure evidence](../research/hunter-completeness-coverage.md#run-owned-packet-replay-and-ordinary-raw-backpressure).
+
+Focused hunter, processor, forwarding and connection tests pass under the
+applicable role and LI race builds. The in-process reconnect test replaces
+the payload stream, confirms the earlier pass's EOF and opens a fresh pass
+on the same registration. Dedicated checks retain unattempted work and keep
+uncertain sends incomplete. The non-CUDA build matrix, test compilation,
+vet and LI exclusion pass. Additional loopback and store-dependent checks
+remain blocked by the sandbox. The Git directory is read-only, so these
+changes are uncommitted. The plan remains at 396 checked and 57 open items.
+
+## Execution update — verified startup backlog and native mail replay
+
+The Phase 7 startup-backlog check passed. Tests reopen the durable event spool
+after refused setup, verify its records and offer frontier, and deliver memory
+and disk backlog in order after the initial policy and flow gates open. The raw
+custody check passed on the host with protected storage.
+
+A real hunter and mTLS processor completed three file passes on one registration.
+Each EOF waited for the processor's event sink. The processor wrote all nine
+original records with exact bytes, lengths and nanosecond timestamps. A source
+name outside the client certificate was refused before the reader started.
+Native mail now waits outside parser locks when an ordered selected original
+needs forwarding capacity. The public best-effort packet profile for file input
+still awaits the remaining native protocols. The plan has 397 checked items and
+56 open. [Replay evidence](../research/hunter-completeness-coverage.md#native-mail-and-three-pass-network-replay).
+
+The host all-tag suite passed with one existing offline sniff golden test
+excluded. That test also timed out by itself on the host while its JSON writer
+waited on a full stdout pipe. The LI suite, non-CUDA build matrix, vet, LI
+exclusion, manual checks and all three manual builds passed. Verification used
+the committed event wire definitions through a Go overlay.

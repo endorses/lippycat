@@ -104,6 +104,11 @@ message ReliablePacketMessage {
     // consumers and configured output flush before signed session retirement.
     // Selection is fixed at readiness; this does not negotiate file provenance.
     uint32 session_retirement_version = 12;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    // Reliable version 1 also requires joined session retirement version 1.
+    uint32 offline_provenance_version = 13;
 }
 
 message RawPacketReceipt {
@@ -139,6 +144,10 @@ message ReliablePacketControl {
     uint32 packet_view_profile = 7;
     // Readiness selection only; never inferred from an intermediate relay.
     uint32 session_retirement_version = 8;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    uint32 offline_provenance_version = 9;
 }
 
 message RelayPacketMessage {
@@ -246,8 +255,9 @@ message CapturedPacket {
     // Presence selects original-byte profile 1, including a zero-step recipe.
     // Data/link/capture fields remain the physical original observation.
     PacketViewRecipe packet_view_recipe = 18;
-    // Preparatory local codec only. No external/durable profile accepts this
-    // field until explicit end-to-end negotiation and downgrade fences exist.
+    // Exact physical file facts, independent of original packet-view support.
+    // Requires offline provenance profile 1 and prepared durable readers.
+    // It supplies no live-capture or authorization authority.
     OfflinePacketProvenance offline_provenance = 19;
 }
 
@@ -780,6 +790,14 @@ message BatchStats {
     // Successful best-effort whole-message Send packet products, source-lifetime.
     // Not remote receipt/custody; unavailable for native or reliable-only owners.
     optional uint64 best_effort_handed_off_packet_products = 27;
+    // Reliable packet products refused locally at the raw destination gate
+    // before custody admission. Cumulative within the source counter epoch,
+    // with sticky saturation. Absent means unavailable; zero is measured.
+    optional uint64 raw_destination_refused_packet_products = 28;
+    // Cumulative source envelopes surviving seal-time selection, before queue
+    // or custody admission. Replay and sends do not increment it. Absent means
+    // unavailable, and a present zero is measured in the source counter epoch.
+    optional uint64 selected_packet_products = 29;
 }
 
 // StreamControl messages from processor to hunter
@@ -800,6 +818,10 @@ message StreamControl {
     // Original physical bytes plus a bounded typed transformation recipe.
     // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
     uint32 packet_view_profile = 6;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    uint32 offline_provenance_version = 7;
 }
 
 // FlowControl signals
@@ -840,6 +862,10 @@ message SubscribeRequest {
     // Original physical bytes plus a bounded typed transformation recipe.
     // 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
     uint32 packet_view_profile = 6;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    uint32 offline_provenance_version = 7;
 }
 
 // CorrelatedCallUpdate contains information about a call correlated across B2BUA boundaries

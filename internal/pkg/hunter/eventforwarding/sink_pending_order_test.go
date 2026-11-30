@@ -8,11 +8,60 @@ import (
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
+	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
+
+func TestSinkReportsDispatcherAndTerminalTransportLossSeparately(t *testing.T) {
+	producer, err := events.NewLiveProducer("node")
+	require.NoError(t, err)
+	var notices []lossNotification
+	client, err := New(Config{
+		SourceNodeID: producer.NodeID(), ProducerSessionID: producer.SessionID(),
+		OnLoss: func(kind eventsv1.LossKind, count uint64) {
+			notices = append(notices, lossNotification{kind: kind, count: count})
+		},
+	}, &eventspool.Spool{})
+	require.NoError(t, err)
+	sink, err := NewSink(client, 1, 1)
+	require.NoError(t, err)
+	first := producer.Assign(events.NewDNSEvent(events.Envelope{}))
+	second := producer.Assign(events.NewDNSEvent(events.Envelope{}))
+	third := producer.Assign(events.NewDNSEvent(events.Envelope{}))
+	sink.LockDropBoundary()
+	sink.HandleDroppedEventLocked(first, time.Time{})
+	sink.HandleDroppedEventLocked(second, time.Time{})
+	sink.UnlockDropBoundary()
+	sink.HandleFailedEvent(third)
+	require.Equal(t, []lossNotification{
+		{kind: eventsv1.LossKind_LOSS_KIND_DISPATCH, count: 1},
+		{kind: eventsv1.LossKind_LOSS_KIND_DISPATCH, count: 1},
+		{kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, count: 1},
+	}, notices)
+	require.Equal(t, []eventspool.LossKindSnapshot{
+		{Kind: eventsv1.LossKind_LOSS_KIND_DISPATCH, ExactEvents: 2, RangeUnits: 1},
+		{Kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, ExactEvents: 1, RangeUnits: 1},
+	}, sink.LossMetadataSnapshot().LocalPending)
+
+	carrier, err := protoadapter.ToProtoBatch(producer.NodeID(), producer.SessionID(), 1, nil,
+		&eventsv1.EventBatchStats{Losses: sink.pendingLosses}, 1)
+	require.NoError(t, err)
+	losses := carrier.GetStats().GetLosses()
+	require.Len(t, losses, 2)
+	require.EqualValues(t, 1, losses[0].GetEventSequenceRanges()[0].GetFirst())
+	require.EqualValues(t, 2, losses[0].GetEventSequenceRanges()[0].GetLast())
+	require.EqualValues(t, 3, losses[1].GetEventSequenceRanges()[0].GetFirst())
+	require.EqualValues(t, 3, losses[1].GetEventSequenceRanges()[0].GetLast())
+	encoded, digest, err := eventloss.Encode(carrier)
+	require.NoError(t, err)
+	decoded, err := eventloss.Decode(encoded, digest[:])
+	require.NoError(t, err)
+	require.True(t, proto.Equal(carrier, decoded))
+}
 
 func TestSinkPendingLossesPreserveReverseOrderCoverage(t *testing.T) {
 	sink := &Sink{}
@@ -50,11 +99,17 @@ func TestSinkUnsupportedEventRetainsEarlierQueueLoss(t *testing.T) {
 	require.NoError(t, sink.Flush(context.Background()))
 	batches := spool.Batches()
 	require.Len(t, batches, 1)
-	var count uint64
-	for _, loss := range batches[0].GetStats().GetLosses() {
-		count += loss.GetCount()
+	losses := batches[0].GetStats().GetLosses()
+	require.Len(t, losses, 2)
+	for i, kind := range []eventsv1.LossKind{eventsv1.LossKind_LOSS_KIND_DISPATCH, eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT} {
+		loss := losses[i]
+		require.Equal(t, kind, loss.GetKind())
+		require.EqualValues(t, 1, loss.GetCount())
+		require.Len(t, loss.GetEventSequenceRanges(), 1)
+		lostRange := loss.GetEventSequenceRanges()[0]
+		require.EqualValues(t, i+1, lostRange.GetFirst())
+		require.EqualValues(t, i+1, lostRange.GetLast())
 	}
-	require.Equal(t, uint64(2), count)
 }
 
 func TestSinkCarrierKeepsLocalLossesAndRecoveryBarrier(t *testing.T) {

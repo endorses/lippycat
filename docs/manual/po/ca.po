@@ -26341,6 +26341,21 @@ msgstr ""
 "20s`, `radius.transaction_timeout: 20s` i "
 "`LIPPYCAT_RADIUS_TRANSACTION_TIMEOUT=20s` seleccionen el mateix paràmetre."
 
+#: src/part5-advanced/radius.md:167
+msgid ""
+"Explicit empty values, including environment values, fail validation. "
+"Supplied selectors and scope values require nonempty strings. Additional "
+"ports accept comma-separated decimal values or a YAML list of integers or "
+"decimal strings. Durations require a positive value with units, such as "
+"`20s`. YAML nulls and fractional ports fail validation."
+msgstr ""
+"Els valors explícitament buits són invàlids. Això també s'aplica a les "
+"variables d'entorn. Els selectors i els àmbits indicats han de ser cadenes "
+"no buides. Els ports addicionals admeten valors decimals separats per comes "
+"o una llista YAML d'enters o de cadenes decimals. Les durades requereixen un "
+"valor positiu amb unitats, com ara `20s`. Els valors nuls de YAML i els ports "
+"amb part fraccionària són invàlids."
+
 #: src/part5-advanced/radius.md:155
 msgid "Default / accepted value"
 msgstr "Valor per defecte / admès"
@@ -31965,6 +31980,30 @@ msgstr ""
 "reenviament. Els límits del muntatge i dels paquets pendents es configuren a "
 "`hunter.voip.sms` o `tap.voip.sms`."
 
+#: src/part5-advanced/voip.md:13
+msgid ""
+"With keyword filtering enabled, tap decodes each complete observed 3GPP SMS "
+"body for keyword and multipart selection. Supplied decoded text and segment "
+"annotations cannot replace the body of that frame."
+msgstr ""
+"Amb el filtre per paraules clau activat, el tap descodifica el cos de cada "
+"SMS 3GPP complet observat per determinar les coincidències i la pertinença a "
+"un missatge multipart. El text descodificat i les anotacions de segments "
+"proporcionats no poden substituir el cos d’aquella trama."
+
+#: src/part5-advanced/voip.md:15
+msgid ""
+"During file replay, every accepted observation, including a non-TCP packet, "
+"can retire an idle SIP TCP stream. The resulting callbacks finish before the "
+"call, media and SMS clocks advance to the new observation. This preserves "
+"the earlier context of queued SIP completions at the idle deadline."
+msgstr ""
+"Durant la reproducció de fitxers, cada observació acceptada, inclosos els "
+"paquets que no són TCP, pot retirar un flux TCP de SIP inactiu. Les crides "
+"de retorn resultants acaben abans que els rellotges de trucades, mitjans i "
+"SMS avancin fins a la nova observació. Això conserva el context anterior "
+"dels missatges SIP pendents de completar en vèncer el termini d’inactivitat."
+
 #: src/part5-advanced/voip.md:5
 msgid "SIP Signaling Flow"
 msgstr "Flux de senyalització SIP"
@@ -35429,9 +35468,44 @@ msgstr ""
 "de selecció conserva el motiu de l’últim error d’establiment o de "
 "negociació fins al següent intent."
 
-#: src/part3-distributed/hunt.md:118
-msgid "An explicit CLI selector replaces configured selectors, including the other selector's YAML form. Simultaneous scalar and list selectors at the same priority are rejected. Lists must contain valid, unique `host:port` addresses. Endpoint objects support only `address` and optional `tls_server_name`; credentials and verification policy come from existing TLS configuration. A server-name override requires TLS."
-msgstr "Un selector CLI explícit substitueix els selectors configurats, inclosa la forma YAML de l’altre selector. Es rebutgen els selectors escalars i de llista simultanis amb la mateixa prioritat. Les llistes han de contenir adreces `host:port` vàlides i úniques. Els objectes de punt de connexió només admeten `address` i, opcionalment, `tls_server_name`; les credencials i la política de verificació provenen de la configuració TLS existent. La substitució del nom del servidor requereix TLS."
+#: src/part3-distributed/hunt.md:234
+msgid ""
+"The hunter chooses a processor from explicit CLI flags, then from "
+"`LIPPYCAT_HUNTER_PROCESSOR_ADDR` or `LIPPYCAT_HUNTER_PROCESSORS`, then from "
+"the selected YAML file. Choose either a scalar address or an ordered list at "
+"the highest supplied priority. The environment list uses comma-separated "
+"addresses. Lists must contain valid, unique `host:port` addresses. Endpoint "
+"objects support `address` and optional `tls_server_name`. Credentials and "
+"verification policy come from existing TLS configuration. A server-name "
+"override requires TLS."
+msgstr ""
+"El hunter tria un processador a partir de les opcions explícites de la CLI, "
+"després de `LIPPYCAT_HUNTER_PROCESSOR_ADDR` o `LIPPYCAT_HUNTER_PROCESSORS` "
+"i, finalment, del fitxer YAML seleccionat. En el nivell de prioritat més alt "
+"que contingui una configuració, trieu una sola adreça o una llista ordenada. "
+"La llista de la variable d’entorn fa servir adreces separades per comes. Les "
+"llistes han de contenir adreces `host:port` vàlides i úniques. Els objectes "
+"de punt de connexió admeten `address` i, opcionalment, `tls_server_name`. "
+"Les credencials i la política de verificació provenen de la configuració TLS "
+"existent. La substitució del nom del servidor requereix TLS."
+
+#: src/part3-distributed/hunt.md:236
+msgid ""
+"The retry settings read `LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL` and "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX` before YAML and defaults. Explicit "
+"timeout and reconnect-attempt flags take precedence. Reconnect attempts use "
+"decimal digits and preserve explicit `0`."
+msgstr ""
+"Els paràmetres de reintent llegeixen "
+"`LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL` i "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX` abans del fitxer YAML i dels valors "
+"predeterminats. Les opcions explícites del temps d’espera i del nombre de "
+"reintents de connexió tenen prioritat. El nombre de reintents de connexió fa "
+"servir dígits decimals i conserva el valor `0` explícit."
 
 #: src/part3-distributed/process.md:633 src/part3-distributed/tap.md:512
 msgid "Upstream Failover"
@@ -41140,6 +41214,20 @@ msgstr ""
 "i l’ús pot superar el 100%. Els errors de mostreig de CPU no descarten les "
 "mesures de memòria o de capacitat de CPU disponibles de manera independent."
 
+#: src/part4-administration/watch-remote.md:295
+msgid ""
+"Fleet Statistics shows how many hunters contributed to CPU and RSS "
+"summaries. Its finite memory pressure ratio uses only hunters with available "
+"RSS and a positive finite limit. RSS from unlimited hunters still "
+"contributes to the RSS total. A hunter with no usable resource sample "
+"contributes no value to these summaries."
+msgstr ""
+"Les estadístiques de la flota indiquen quants hunters han contribuït als "
+"resums de CPU i RSS. La proporció de pressió de memòria només inclou els "
+"hunters amb RSS disponible i un límit finit positiu. L'RSS dels hunters "
+"sense límit de memòria continua comptant en el total d'RSS. Els hunters "
+"sense cap mostra de recursos utilitzable no aporten cap valor a aquests resums."
+
 #: src/part5-advanced/tls.md:98
 msgid ""
 "TLS hello fields and fingerprints are published only after complete, "
@@ -41250,6 +41338,7 @@ msgstr "`--http-buffer-bytes` limita la retenció lògica agregada d’originals
 #: src/part5-advanced/http.md
 msgid "The concrete HTTP packet path supports remote `HTTP_HOST` and `HTTP_URL` selection. Remote URL patterns match the escaped origin path plus optional query, case-sensitively; absolute URL patterns are rejected. Generic packet hunters do not advertise these selectors. HTTP hunter event mode is rejected until capture-generation fencing and completed-message admission are integrated."
 msgstr "El camí concret de paquets HTTP admet la selecció remota `HTTP_HOST` i `HTTP_URL`. Els patrons d’URL remots coincideixen amb el camí d’origen escapat i la consulta opcional, distingint majúscules de minúscules; es rebutgen els patrons d’URL absoluts. Els caçadors genèrics de paquets no anuncien aquests selectors. El mode d’esdeveniments del caçador HTTP es rebutja fins que s’integrin el tancament de generacions de captura i l’admissió de missatges complets."
+
 #: src/part3-distributed/hunt.md
 msgid "In `hunt dns --forward-mode events`, domain selection runs after a complete UDP message or length-delimited TCP message has been reconstructed. All question names, answer owner names and CNAME targets participate in matching. Each completed message is selected independently, including messages sharing a TCP segment. Rejected DNS messages do not emit related tunneling notices. Connection and inventory observations remain independent of domain selection."
 msgstr "A `hunt dns --forward-mode events`, la selecció de dominis es fa després de reconstruir un missatge UDP complet o un missatge TCP delimitat per longitud. Tots els noms de les preguntes, els noms dels propietaris de les respostes i les destinacions CNAME participen en la coincidència. Cada missatge complet se selecciona independentment, inclosos els missatges que comparteixen un segment TCP. Els missatges DNS rebutjats no emeten avisos de túnel relacionats. Les observacions de connexió i d’inventari continuen sent independents de la selecció de dominis."
@@ -41789,6 +41878,18 @@ msgstr "La captura fiable de paquets durant una desconnexió requereix una polí
 msgid "Tap publishes its complete local filter policy, including an explicitly empty policy, before capture in ordinary mode or with shared-policy `startup: local`. Shared `startup: wait` cannot initialize selection from a provisional empty store; `wait` and `cached` require a verified snapshot. Merely configuring `--no-filter-policy allow` grants no initial authority. Only an initialized empty policy permits intentional broad capture with `allow`; an unavailable or invalid initial policy remains blocked. Active selectors for another protocol are not treated as an empty policy."
 msgstr "El tap publica la seva política local de filtres completa, inclosa una política explícitament buida, abans de capturar en mode ordinari o amb `startup: local` de política compartida. El mode compartit `startup: wait` no pot inicialitzar la selecció a partir d’un magatzem buit provisional; `wait` i `cached` requereixen una instantània verificada. Configurar només `--no-filter-policy allow` no atorga autoritat inicial. Només una política buida inicialitzada permet una captura àmplia intencionada amb `allow`; una política inicial no disponible o no vàlida continua bloquejada. Els selectors actius d’un altre protocol no es tracten com una política buida."
 
+#: src/part3-distributed/tap.md:98
+msgid ""
+"Tap reports successful startup after every configured local source has "
+"activated. The virtual hunter shows `WARNING` while capture is inactive or "
+"waiting for policy. It shows `HEALTHY` when the current capture generation "
+"is active and policy allows processing."
+msgstr ""
+"El tap informa que s’ha iniciat correctament quan s’han activat totes les "
+"fonts locals configurades. El hunter virtual mostra `WARNING` mentre la "
+"captura és inactiva o espera la política. Mostra `HEALTHY` quan la generació "
+"de captura actual és activa i la política permet el processament."
+
 # Published capture policy initialization and equivalent renewal.
 msgid "Equivalent policy renewals that change only revision metadata refresh the current matcher references, including RADIUS revisions, without restarting capture, TCP framing or event production. Selection proofs and call lifetimes survive these renewals. Changes to predicates, authority, group, scope or task generation still require a policy boundary; an actual policy replacement remains rejected during an active finite file pass."
 msgstr "Les renovacions equivalents de política que només canvien metadades de revisió actualitzen les referències actuals dels comparadors, incloses les revisions RADIUS, sense reiniciar la captura, l’emmarcament TCP ni la producció d’esdeveniments. Les proves de selecció i la vida de les trucades es conserven durant aquestes renovacions. Els canvis de predicats, autoritat, grup, àmbit o generació de tasca encara requereixen un límit de política; una substitució real de política continua rebutjada durant una passada finita de fitxers activa."
@@ -42285,6 +42386,20 @@ msgstr "`67108864`"
 msgid "Best-effort memory and disk queues retain the original local selecting lifetimes until final send admission. Revoked IDs are removed; a packet with no surviving original alternative is discarded. Equivalent renewals preserve selection, but removing and re-adding a rule cannot restore old evidence. Signed capture grants and the configured SIP-all source policy retain their separate authority checks. Reliable committed records keep their immutable receipt and replay contract."
 msgstr "Les cues de memòria i de disc sense garanties conserven les vigències originals dels selectors locals fins a l’admissió final d’enviament. S’eliminen els identificadors revocats; es descarta un paquet sense cap alternativa original vigent. Les renovacions equivalents conserven la selecció, però eliminar i tornar a afegir una regla no restaura les proves antigues. Les autoritzacions de captura signades i la política de font SIP-all configurada mantenen les seves comprovacions d’autoritat separades. Els registres confirmats del lliurament fiable mantenen el contracte immutable de rebuts i reproducció."
 
+#: src/part3-distributed/hunt.md:767
+msgid ""
+"Ordinary processor-selected RTP in either queue must still resolve to the "
+"same active media rule at send admission. Removal, expiry, an ambiguous "
+"match or a replaced processor control session can invalidate the queued "
+"selection. Its lifetime evidence stays with the hunter process."
+msgstr ""
+"L’RTP ordinari seleccionat pel processador en qualsevol de les dues cues ha "
+"de continuar coincidint amb la mateixa regla multimèdia activa quan s’admet "
+"per a l’enviament. La retirada, la caducitat, una coincidència ambigua o la "
+"substitució de la sessió de control del processador poden invalidar la "
+"selecció en cua. L’evidència de vigència de la regla es conserva al procés "
+"del hunter."
+
 msgid "The best-effort overflow buffer belongs to its current process owner. Startup discards earlier batch files; this buffer does not provide restart recovery. Replay requires the original local admission sidecar, bound to the exact stored bytes and packet count. Missing or changed ordinary selection evidence fails closed. Use the separate reliable packet or event stores for their documented restart guarantees."
 msgstr "El buffer de desbordament sense garanties pertany al seu procés propietari actual. En iniciar-se, es descarten els fitxers de lots anteriors; aquest buffer no ofereix recuperació després d’un reinici. La reproducció requereix les dades locals d’admissió originals, vinculades als bytes emmagatzemats exactes i al nombre de paquets. L’absència o la modificació de proves de selecció ordinària comporta el rebuig. Utilitzeu els magatzems fiables de paquets o d’esdeveniments separats per a les garanties de reinici que documenten."
 
@@ -42361,6 +42476,62 @@ msgstr "El filtratge d’aplicació i l’anàlisi local de túnels DNS de Hunte
 msgid "For source-order file analysis, timestamp-less PCAPNG records use the effective high-water time seen so far in the pass, or zero before any earlier observation. That initial synthetic zero also participates in the high-water timeline. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time."
 msgstr "En l’anàlisi de fitxers en l’ordre d’origen, els registres PCAPNG sense marca de temps utilitzen el temps efectiu màxim observat fins aleshores durant la passada, o zero si encara no hi ha cap observació anterior. Aquest zero sintètic inicial també participa en la línia temporal del màxim observat. Les marques de temps anteriors no fan retrocedir aquest rellotge d’anàlisi. Les metadades de captura originals conserven l’absència de marca de temps i el seu marcador de procedència explícit; aquesta síntesi no inventa una hora d’observació original."
 
+#: src/part3-distributed/hunt.md:156 src/part3-distributed/tap.md:155
+msgid ""
+"Reliable file hunters independently negotiate exact file provenance with "
+"every relay and the receiving processor. Original packet-view support alone "
+"is insufficient; older peers refuse readiness while retained custody stays "
+"intact. File argument, section, interface and record identity, original "
+"lengths, exact timestamps and explicit missing-time markers travel with the "
+"represented bytes. Authenticated source sessions own separate replay clocks "
+"and joined parser, call and output lifetimes across reconnects; they share "
+"existing aggregate resource limits. File observations remain historical and "
+"cannot renew authorization or shared logical LI evidence. An authenticated "
+"source retirement request, rather than a transport disconnect, ends the "
+"receiver’s file lifetime; the receiver signs completion after accepted "
+"output joins. Local tap keeps the equivalent native path without a loopback "
+"transport; its existing external-upstream restriction remains."
+msgstr ""
+"Els hunters fiables amb entrada de fitxer negocien independentment la "
+"procedència exacta del fitxer amb cada relay i el processador receptor. El "
+"suport de vistes de paquets originals per si sol és insuficient; els nodes "
+"antics rebutgen la disponibilitat mentre la custòdia retinguda es manté "
+"intacta. La identitat de l’argument de fitxer, la secció, la interfície i el "
+"registre, les longituds originals, les marques de temps exactes i els "
+"indicadors explícits d’absència de temps acompanyen els bytes representats. "
+"Les sessions d’origen autenticades tenen rellotges de reproducció separats i "
+"cicles de vida dels analitzadors, les trucades i les sortides que es "
+"finalitzen conjuntament, també entre reconnexions; comparteixen els límits "
+"agregats de recursos existents. Les observacions de fitxer continuen sent "
+"històriques i no poden renovar l’autorització ni l’evidència lògica LI "
+"compartida. Una petició autenticada de retirada de l’origen, en lloc d’una "
+"desconnexió del transport, acaba el cicle de vida del fitxer al receptor; "
+"aquest signa la finalització després que s’hagin completat les sortides "
+"acceptades. El tap local manté el camí natiu equivalent sense transport de "
+"bucle local; la restricció existent sobre upstreams externs es manté."
+
+#: src/part3-distributed/hunt.md:158 src/part3-distributed/tap.md:157
+msgid ""
+"Compatible remote monitors negotiate the file profile and retain physical "
+"file facts alongside the displayed analysis time. Replayed file progress "
+"cannot expire live monitoring state. Classic-PCAP exports preserve "
+"representable physical originals and truncation lengths; missing physical "
+"timestamps, representative derived products and dates outside that format’s "
+"range fail explicitly instead of becoming apparently original packets. "
+"Packet-view recipes preserve the physical bytes while selecting the decoded "
+"analysis view. Legacy packets keep their existing interpretation."
+msgstr ""
+"Els monitors remots compatibles negocien el perfil de fitxer i retenen els "
+"fets físics del fitxer juntament amb el temps d’anàlisi mostrat. El progrés "
+"de reproducció d’un fitxer no pot fer caducar l’estat de monitoratge en "
+"directe. Les exportacions PCAP clàssiques preserven els originals físics "
+"representables i les longituds de truncament; les marques de temps físiques "
+"absents, els productes derivats representatius i les dates fora del rang del "
+"format produeixen errors explícits en lloc de convertir-se en paquets "
+"aparentment originals. Les receptes de vista de paquet preserven els bytes "
+"físics mentre seleccionen la vista d’anàlisi descodificada. Els paquets "
+"antics mantenen la interpretació existent."
+
 msgid "SIP parser and handoff retention limits default to `67108864` and `16777216` bytes. Configure `voip.sip_retained_payload_bytes` and `voip.sip_retained_metadata_bytes`, or `LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES` and `LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES`. Environment values override YAML. Explicit values must be positive unsigned decimal integers; typed zero selects the defaults. The allowances are shared across capture domains, stream directions, shards and policy generations. Payload and metadata exhaustion are independent resource refusals; finite capture reports an error after draining accepted work. These settings are separate from stream counts, forwarding queues and the `voip.tcp_memory_limit` allocation alert and garbage collection threshold. They do not cap allocator overhead or process RSS. There are no dedicated CLI flags. SMS assembly and other protocol owners retain separate resource limits; these settings do not cap every capture allocation."
 msgstr "Els límits de retenció de l’analitzador i els traspassos SIP són de `67108864` i `16777216` bytes per defecte. Configureu `voip.sip_retained_payload_bytes` i `voip.sip_retained_metadata_bytes`, o `LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES` i `LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES`. Els valors d’entorn tenen prioritat sobre YAML. Els valors explícits han de ser enters decimals positius sense signe; el zero tipat selecciona els valors per defecte. Els contingents es comparteixen entre dominis de captura, direccions de flux, particions i generacions de polítiques. L’esgotament de càrrega útil i el de metadades són denegacions de recursos independents; la captura finita retorna un error després de buidar el treball acceptat. Aquests paràmetres són independents del nombre de fluxos, les cues de reenviament i el llindar d’avís d’assignació i recollida de memòria de `voip.tcp_memory_limit`. No limiten la sobrecàrrega de l’assignador ni l’RSS del procés. No hi ha opcions CLI dedicades. El muntatge SMS i els propietaris d’altres protocols conserven límits de recursos independents; aquests paràmetres no limiten totes les assignacions de captura."
 
@@ -42382,6 +42553,20 @@ msgstr "`show config` mostra un mapa JSON de la configuració local amb les cred
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "`show config --effective --source live` prints version 1 diagnostics for common hunter resources: requested and effective values, their units, source, scope and applicability. Use `--source offline` for file capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline."
 msgstr "`show config --effective --source live` mostra diagnòstics de versió 1 dels recursos comuns del caçador: valors sol·licitats i efectius, unitats, origen, àmbit i aplicabilitat. Feu servir `--source offline` per a la captura des de fitxers. La capacitat de disc desactivada és inactiva i els paràmetres de captura en viu no són aplicables fora de línia."
+
+#: src/part4-administration/cli-admin.md:355
+msgid ""
+"The offline view includes all six `hunter.offline.max_*` reader limits. It "
+"shows the temporary storage limit as inactive because hunter file replay "
+"streams in source order. The live view marks the reader limits inapplicable. "
+"The report displays configured limits without opening or printing input "
+"paths."
+msgstr ""
+"La vista fora de línia inclou els sis límits del lector de `hunter.offline.max_*`. "
+"El límit d'emmagatzematge temporal hi figura com a inactiu perquè el hunter "
+"llegeix els fitxers en l'ordre d'origen. La vista en directe indica que els "
+"límits del lector no són aplicables. L'informe mostra els límits configurats "
+"sense obrir ni imprimir els camins d'entrada."
 
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "The effective view uses the same strict common-resource resolver as hunter startup. It does not query a running hunter or open capture devices, stores or listeners. Backend measurements remain unavailable before capture starts. A `viper` source means the public configuration API cannot determine whether the selected value came from a file, a programmatic override or a registered default. Protocol-specific resources and other roles are outside this view."
@@ -42631,6 +42816,24 @@ msgstr "La lectura de fitxers manté el mode de reenviament i el perfil de lliur
 msgid "Explicit event mode supports `reliable` and `memory-only` delivery profiles for file input, with packet fallback disabled. EOF joins native protocol analysis and dispatcher sink admission, then waits for receiver acknowledgements of the sealed producer target. Reliable acknowledgements confirm durable receiver custody; memory-only acknowledgements confirm volatile receiver acceptance. A later corrupt record drains the accepted prefix and returns the source error. Cancellation preserves unacknowledged reliable custody. Completion still requires the final status acknowledgement. Original capture times and source identities remain unchanged; EOF does not invent a future analysis timestamp."
 msgstr "El mode d’esdeveniments explícit admet els perfils de lliurament `reliable` i `memory-only` per a la lectura de fitxers, amb el retorn a paquets desactivat. EOF espera l’anàlisi nativa de protocols i l’admissió al consumidor del distribuïdor, i després espera les confirmacions del receptor per a l’objectiu segellat del productor. Les confirmacions fiables acrediten custòdia duradora al receptor; les de només memòria acrediten acceptació volàtil al receptor. Un registre corrupte posterior drena el prefix acceptat i retorna l’error de l’origen. La cancel·lació conserva la custòdia fiable sense confirmar. La finalització continua requerint la confirmació de l’estat final. Les hores de captura i les identitats de l’origen originals es mantenen; EOF no inventa una marca de temps d’anàlisi futura."
 
+#: src/part3-distributed/hunt.md:170
+msgid ""
+"An assigned event rejected by the wire encoder, including a Go-zero "
+"(`time.Time{}`) timestamp, produces an exact transport loss. The existing "
+"event loss report distinguishes that failure from a kind unavailable to the "
+"peer and from an assigned event omitted by destination policy. Analysis "
+"refusals before an event receives an identity stay in the analysis counter. "
+"Each of these observations is separate from packet-drop totals."
+msgstr ""
+"Un esdeveniment amb identitat assignada que el codificador de transport "
+"rebutja, inclosa una marca de temps zero de Go (`time.Time{}`), genera una "
+"pèrdua de transport exacta. L’informe de pèrdues d’esdeveniments distingeix "
+"aquest error d’un tipus que l’altre node no admet i d’un esdeveniment "
+"assignat que s’omet per la política de destinació. Els rebuigs de l’anàlisi "
+"abans d’assignar una identitat a l’esdeveniment es mantenen al comptador "
+"d’anàlisi. Cadascuna d’aquestes observacions es compta separadament dels "
+"totals de paquets descartats."
+
 
 #: src/part3-distributed/hunt.md:141
 msgid "After source EOF, a finite hunter reports `WARNING` while accepted output drains, unless a source or terminal fault requires `ERROR`. Queued originals retain their capture epoch; EOF neither replaces their authority nor renews it. After readers, protocol finalizers and the selected delivery profile settle, clean EOF reports `STOPPING`; a source corruption error keeps `ERROR` precedence."
@@ -42651,10 +42854,6 @@ msgstr "El camp opcional `capture_queue_retired_packet_products` informa de prod
 msgid "The capture queue retirement line shows `capture_queue_retired_packet_products`, independently of selected forwarding retirement. Reported zero is measured; missing legacy values remain unavailable, with partial sums labeled accordingly. This counter is not added to reported drops. See [capture totals](operations.md#capture-totals) for its exact ownership boundary."
 msgstr "La línia de retirades de la cua de captura mostra `capture_queue_retired_packet_products`, independentment de les retirades del reenviament seleccionat. Un zero informat és mesurat; els valors antics absents continuen no disponibles i les sumes parcials s’etiqueten com a tals. Aquest comptador no s’afegeix als descartaments informats. Vegeu els [totals de captura](operations.md#capture-totals) per al límit exacte de propietat."
 
-#: src/part3-distributed/hunt.md
-msgid "The current event wire encoder cannot represent Go-zero (`time.Time{}`) event timestamps. It reports explicit event omissions instead of substituting another time. Native replay time and original packet metadata retain their existing meaning."
-msgstr "El codificador actual del protocol d’esdeveniments no pot representar marques de temps d’esdeveniment amb el valor zero de Go (`time.Time{}`). En registra omissions explícites en lloc de substituir-les per un altre instant. El temps de reproducció nadiu i les metadades dels paquets originals mantenen el seu significat."
-
 # Ordered file input.
 #: src/part3-distributed/hunt.md:119 src/part3-distributed/tap.md:114
 msgid "Up to 64 file arguments are read in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges."
@@ -42669,8 +42868,26 @@ msgid "Before another pass starts, accepted packets and native protocol output s
 msgstr "Abans de començar una altra passada, els paquets acceptats i la sortida nativa dels protocols es completen fins al límit seleccionat de processament local o custòdia del receptor. Es revaliden les entrades, l’anàlisi de captura i els rellotges de reproducció comencen de nou, i la regulació temporal configurada es reinicia amb la passada nova. Els comptadors acumulats, els filtres actuals i els terminis d’autorització continuen pertanyent a tota l’execució: la repetició no renova l’autoritat ni modifica les marques de temps originals. Un error de la font buida el prefix acceptat i acaba l’execució; un error de finalització impedeix la passada següent. Només l’última passada publica l’estat final de compleció."
 
 #: src/part3-distributed/hunt.md:125
-msgid "Each reliable raw hunter pass uses a fresh capture epoch and producer session on the same authenticated registration. The settled sender spool rotates atomically to checkpoint version 2 while retaining its immutable bootstrap identity. Older binaries reject a rotated version-2 spool; downgrade requires a separately initialized compatible store, not editing or rolling back its identity files."
-msgstr "Cada passada fiable de paquets crus del hunter utilitza una època de captura i una sessió del productor noves dins del mateix registre autenticat. La cua persistent del remitent, un cop completada, canvia atòmicament a la versió 2 del punt de control i conserva la identitat inicial immutable. Els binaris antics rebutgen una cua persistent convertida a la versió 2; per tornar a una versió anterior cal un magatzem compatible inicialitzat per separat, en lloc d’editar o revertir els fitxers d’identitat."
+msgid ""
+"Each reliable raw hunter pass uses a fresh capture epoch and producer "
+"session on the same authenticated registration. Exact file provenance "
+"requires sender checkpoint version 3 and receiver custody version 2, "
+"prepared durably before file data or readiness. Existing legacy records keep "
+"their original meaning. Older binaries reject these prepared stores; "
+"preserve the complete directories and recover with a compatible binary "
+"rather than editing versions or identity files. Existing version-2 epoch-"
+"rotation spools remain readable by current binaries."
+msgstr ""
+"Cada passada fiable de paquets en brut d’un hunter utilitza una època de "
+"captura i una sessió de productor noves sobre el mateix registre autenticat. "
+"La procedència exacta dels fitxers requereix la versió 3 del punt de control "
+"de l’emissor i la versió 2 de la custòdia del receptor, preparades de manera "
+"durable abans de les dades del fitxer o de la disponibilitat. Els registres "
+"antics existents mantenen el significat original. Els binaris antics "
+"rebutgen aquests magatzems preparats; conserveu els directoris complets i "
+"recupereu-los amb un binari compatible en lloc d’editar les versions o els "
+"fitxers d’identitat. Els binaris actuals continuen podent llegir els "
+"magatzems existents de versió 2 amb rotació d’èpoques."
 
 #: src/part3-distributed/hunt.md:133
 msgid "Only `hunter.offline.files`, `hunter.offline.pace` and `hunter.offline.repeat_count` are supported in the `hunter.offline` configuration subtree and `LIPPYCAT_HUNTER_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
@@ -42834,6 +43051,19 @@ msgstr "Descriptors d’interfície actius agregats entre els lectors oberts."
 msgid "Reader limits are shared across one native input operation or pass, independently of capture queues, fragment retention and protocol analysis budgets. Validation requires `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes` and enough reader space for the checked workspace. Before reading, the reader conservatively reserves two maximum records, two maximum packets, gzip/bufio and option buffers, and exact interface tables. Metadata-heavy PCAPNG can exhaust the aggregate reader limit before allocation; a later limit failure preserves and drains the accepted prefix."
 msgstr "Els límits dels lectors es comparteixen dins d’una operació d’entrada nativa o passada, independentment de les cues de captura, la retenció de fragments i els pressupostos d’anàlisi de protocols. La validació requereix `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes` i prou espai de lector per a l’espai de treball comprovat. Abans de llegir, el lector reserva conservadorament dos registres màxims, dos paquets màxims, memòries intermèdies gzip/bufio i d’opcions, i taules d’interfícies de mida exacta. Un PCAPNG amb moltes metadades pot esgotar el límit agregat del lector abans de l’assignació; un error de límit posterior conserva i buida el prefix acceptat."
 
+#: src/part3-distributed/hunt.md:148
+msgid ""
+"Classic PCAP requires a nonzero snap length in its file header. PCAPNG uses "
+"zero to indicate no per-interface cap. The reader still enforces its "
+"configured packet and record limits, and compatible forwarding preserves the "
+"original interface value."
+msgstr ""
+"El PCAP clàssic requereix que la longitud de captura de la capçalera del "
+"fitxer sigui diferent de zero. El PCAPNG fa servir el zero per indicar que "
+"la interfície no té cap límit propi. El lector continua aplicant els límits "
+"configurats de paquets i registres, i el reenviament compatible conserva el "
+"valor original de la interfície."
+
 #: src/part3-distributed/hunt.md:148 src/part3-distributed/tap.md:145
 msgid "Native source-order streaming, including gzip input, currently creates no temporary files; `max_temp_bytes` does not enable or force spooling. Shared indexed storage retains its stricter existing memory ledger and rejects a storage disk allowance above this temporary limit before work begins; the reader limit does not create an independent subledger."
 msgstr "La lectura nativa en flux i en ordre de font, inclosa l’entrada gzip, actualment no crea fitxers temporals; `max_temp_bytes` no activa ni força l’emmagatzematge intermedi en disc. L’emmagatzematge indexat compartit conserva la seva comptabilitat de memòria existent més estricta i rebutja una assignació de disc superior a aquest límit temporal abans de començar; el límit del lector no crea una comptabilitat secundària independent."
@@ -42963,6 +43193,7 @@ msgstr "LI admet entrades de fitxer de tap amb diverses passades. Cada passada t
 #: src/part3-distributed/tap.md:124
 msgid "Accepted LI output and deferred callbacks settle before the next pass starts. Task authorization, revocation, destination checks and original delivery deadlines remain in force. RADIUS requests and their uniquely associated replies share a CIN within a pass; a new capture epoch identifies a separate exchange without extending its original request lifetime. Repetition does not reactivate tasks or renew logical call evidence."
 msgstr "Les sortides LI acceptades i les crides de retorn diferides es completen abans de començar la passada següent. Es mantenen l’autorització de les tasques, la revocació, les comprovacions de destinació i els terminis originals de lliurament. Les peticions RADIUS i les respostes associades de manera unívoca comparteixen una CIN dins d’una passada; una nova època de captura identifica un intercanvi separat sense ampliar la vida original de la petició. La repetició no reactiva tasques ni renova les proves lògiques de trucada."
+
 #: src/part3-distributed/hunt.md:517
 msgid ""
 "POP3 packet mode (`--protocol pop3`, default port `110`) selects completed "
@@ -43767,6 +43998,46 @@ msgstr "En iniciar-se bloquejat, el Hunter manté la connexió de control i el m
 #: src/part3-distributed/hunt.md:250
 msgid "Bare RPC status errors, network failures and TLS failures do not persist a block. A denial must be a fresh signed decision for the exact source and destination, issued after source authentication. The current processor issues signed grants only; it does not yet issue signed denial decisions. A verified denial received from a compatible peer stops local production before durable block publication."
 msgstr "Els errors d’estat RPC per si sols, els errors de xarxa i els errors TLS no desen cap bloqueig. Una denegació ha de ser una decisió signada nova per a l’origen i la destinació exactes, emesa després d’autenticar l’origen. El processador actual només emet concessions signades; encara no emet decisions de denegació signades. Una denegació verificada rebuda d’un interlocutor compatible atura la producció local abans de publicar el bloqueig de manera durable."
+
+#: src/part3-distributed/hunt.md:260
+msgid ""
+"The `selected_packet_products` counter measures envelopes that survive "
+"selection when hunter or tap seals a packet batch, before queue or custody "
+"admission. The processor shows the current source count separately from "
+"received batch snapshots. Sending or replaying a sealed batch does not "
+"increment it. A present zero is measured. Event-only hunters and older peers "
+"can omit the field."
+msgstr ""
+"El comptador `selected_packet_products` mesura els embolcalls que superen la "
+"selecció quan el hunter o el tap segella un lot de paquets, abans de "
+"l’admissió a la cua o a la custòdia. El processador mostra el recompte "
+"actual de la font per separat de les instantànies dels lots rebuts. Enviar o "
+"reproduir un lot segellat no incrementa el comptador. Un zero present és un "
+"valor mesurat. Els hunters que només produeixen esdeveniments i els nodes "
+"antics poden ometre el camp."
+
+#: src/part3-distributed/hunt.md:262
+msgid ""
+"Reliable raw hunters report `raw_destination_refused_packet_products` as a "
+"cumulative source counter in heartbeat status and sealed batch statistics. "
+"It counts selected packet products that the destination policy refuses "
+"before raw sequence assignment. The processor carries heartbeat and received "
+"batch observations separately. The counter is independent of transport loss, "
+"retention loss and custody receipts. A reported zero means the reliable raw "
+"owner observed no refusals in its current lifetime. Older sources, best-"
+"effort delivery and local tap omit this diagnostic."
+msgstr ""
+"Els hunters amb lliurament fiable de paquets en brut publiquen "
+"`raw_destination_refused_packet_products` com a comptador acumulatiu per "
+"font a l’estat dels batecs i a les estadístiques dels lots tancats. Compta "
+"els productes de paquet seleccionats que la política de destinació rebutja "
+"abans d’assignar-los una seqüència de paquets en brut. El processador manté "
+"separades les observacions dels batecs i les dels lots rebuts. El comptador "
+"és independent de les pèrdues de transport, les pèrdues per retenció i els "
+"rebuts de custòdia. Un zero publicat indica que el responsable del "
+"lliurament fiable no ha observat cap rebuig durant el seu cicle de vida "
+"actual. Les fonts antigues, el lliurament de millor esforç i el tap local "
+"ometen aquest diagnòstic."
 
 #: src/part3-distributed/processor-failover.md:160
 msgid "Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling; explicit purge remains unavailable."

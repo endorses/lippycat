@@ -181,8 +181,22 @@ func (h *Hunter) closePacketDestinationProduction() {
 }
 
 func (h *Hunter) packetDestinationProductionAllowed() bool {
+	return h.packetDestinationProductionDecision() == packetProductionAllowed
+}
+
+type packetProductionDecision uint8
+
+const (
+	packetProductionAllowed packetProductionDecision = iota
+	packetProductionUnavailable
+	packetProductionDestinationRefused
+)
+
+// Inspect the existing gates once. Calling the same gate again to classify a
+// refusal could observe a different destination or shutdown state.
+func (h *Hunter) packetDestinationProductionDecision() packetProductionDecision {
 	if !h.shutdownPublicationAllowed() {
-		return false
+		return packetProductionUnavailable
 	}
 	owner := h.packetDestinationAccess
 	spool := h.packetSpool
@@ -190,24 +204,34 @@ func (h *Hunter) packetDestinationProductionAllowed() bool {
 		spool = owner.spool
 	}
 	if spool == nil {
-		return true
+		return packetProductionAllowed
 	}
 	state := spool.Status()
-	if state.Closed || state.DurabilityUncertain {
+	decision := h.packetDestinationStateDecision(state)
+	if decision == packetProductionUnavailable {
 		err := packetspool.ErrClosed
 		if state.DurabilityUncertain {
 			err = packetspool.ErrUncertain
 		}
 		h.failTerminal(fmt.Errorf("hunter packet destination production: %w", err))
-		return false
 	}
-	return h.packetDestinationStateAllowed(state)
+	return decision
 }
 
 // Status observation must not latch faults or mutate custody.
 func (h *Hunter) packetDestinationStateAllowed(state packetspool.Status) bool {
+	return h.packetDestinationStateDecision(state) == packetProductionAllowed
+}
+
+func (h *Hunter) packetDestinationStateDecision(state packetspool.Status) packetProductionDecision {
+	if state.Closed || state.DurabilityUncertain {
+		return packetProductionUnavailable
+	}
 	owner := h.packetDestinationAccess
-	return !state.Closed && !state.DurabilityUncertain && (owner == nil || !owner.denied.Load()) && state.DestinationAccess.Mode != destinationaccess.Blocked && !state.DestinationAccessPending
+	if owner != nil && owner.denied.Load() || state.DestinationAccess.Mode == destinationaccess.Blocked || state.DestinationAccessPending {
+		return packetProductionDestinationRefused
+	}
+	return packetProductionAllowed
 }
 
 func packetAccessPublicationError(err error) error {

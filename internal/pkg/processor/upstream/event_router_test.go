@@ -376,7 +376,8 @@ func TestEventRouterTransportInvalidThenValidBatchAdvancesThroughAck(t *testing.
 	invalid := routedDNS(node, session, 1).(events.DNSEvent)
 	invalid.Answers = make([]string, protoadapter.MaxCollectionEntries+1)
 	require.NoError(t, router.HandleEvent(context.Background(), invalid))
-	require.Equal(t, uint64(1), router.Losses().UnsupportedKind)
+	wantLosses := LossSnapshot{Transport: 1}
+	require.Equal(t, wantLosses, router.Losses())
 
 	require.NoError(t, router.HandleEvent(context.Background(), routedDNS(node, session, 2)))
 	router.mu.Lock()
@@ -386,12 +387,24 @@ func TestEventRouterTransportInvalidThenValidBatchAdvancesThroughAck(t *testing.
 	batches, err := route.spool.BatchesAfter(node, session, 0, 2)
 	require.NoError(t, err)
 	require.Len(t, batches, 1)
-	require.Equal(t, uint64(2), batches[0].GetEvents()[0].GetEventSequence())
-	require.Equal(t, eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, batches[0].GetStats().GetLosses()[0].GetKind())
-	require.Equal(t, uint64(1), batches[0].GetStats().GetLosses()[0].GetEventSequenceRanges()[0].GetFirst())
+	batch := batches[0]
+	require.EqualValues(t, 1, batch.GetBatchSequence())
+	require.Len(t, batch.GetEvents(), 1)
+	require.EqualValues(t, 2, batch.GetEvents()[0].GetEventSequence())
+	losses := batch.GetStats().GetLosses()
+	require.Len(t, losses, 1)
+	loss := losses[0]
+	require.Equal(t, eventsv1.LossKind_LOSS_KIND_TRANSPORT, loss.GetKind())
+	require.EqualValues(t, 1, loss.GetCount())
+	require.Equal(t, node, loss.GetSourceNodeId())
+	require.Equal(t, session, loss.GetProducerSessionId())
+	require.Len(t, loss.GetEventSequenceRanges(), 1)
+	require.EqualValues(t, 1, loss.GetEventSequenceRanges()[0].GetFirst())
+	require.EqualValues(t, 1, loss.GetEventSequenceRanges()[0].GetLast())
 
 	require.NoError(t, route.spool.Ack(node, session, 1))
 	require.False(t, router.HasPendingDurableBatches())
+	require.Equal(t, wantLosses, router.Losses())
 }
 
 func TestDrainAndRetireWaitsForAdmittedHandleBeforeFinalFlush(t *testing.T) {

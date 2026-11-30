@@ -579,7 +579,10 @@ func (p *Processor) initLIRuntime() {
 				defer stopCancel()
 				p.deliverLICorrelationSnapshot(snapshot, decision, processPacket)
 			}
-			if snapshot.packet.ReplayPass > 1 {
+			// Imported files are historical observations even on their first
+			// transport pass. They may reuse a retained logical decision, but
+			// cannot refresh its evidence, activity or expiry.
+			if snapshot.packet.ReplayPass > 1 || isRemotePreparedOwner(snapshot.packet.CaptureScope) {
 				err = p.liStorage.correlation.ResolveReplayObservationAsync(p.ctx, snapshot.packet, snapshot.bytes, deliver)
 			} else {
 				err = p.liStorage.correlation.ResolveAsync(p.ctx, snapshot.packet, identities, snapshot.bytes, deliver)

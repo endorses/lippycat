@@ -93,6 +93,10 @@ message HunterRegistration {
     // Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
     // Omit selections for legacy offer 0.
     uint32 packet_view_profile = 9;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    uint32 offline_provenance_version = 10;
 }
 
 enum ForwardingMode {
@@ -139,6 +143,10 @@ message ProcessorRegistration {
     // Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
     // Omit selections for legacy offer 0.
     uint32 packet_view_profile = 7;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    uint32 offline_provenance_version = 8;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -169,6 +177,10 @@ message ProcessorRegistrationResponse {
     // Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
     // Omit selections for legacy offer 0.
     uint32 packet_view_profile = 13;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    uint32 offline_provenance_version = 14;
 }
 
 // HunterCapabilities describes what a hunter can do
@@ -226,6 +238,10 @@ message RegistrationResponse {
     // Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
     // Omit selections for legacy offer 0.
     uint32 packet_view_profile = 16;
+    // Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+    // Offer/selection is immutable for this registration or stream; version 1
+    // also requires original packet-view profile 1. It grants no live authority.
+    uint32 offline_provenance_version = 17;
 }
 
 message EventLossReportRequest {
@@ -488,6 +504,14 @@ message HunterStats {
     // Successful best-effort whole-message Send packet products, source-lifetime.
     // Not remote receipt/custody; unavailable for native or reliable-only owners.
     optional uint64 best_effort_handed_off_packet_products = 59;
+    // Reliable packet products refused locally at the raw destination gate
+    // before custody admission. Cumulative within the source counter epoch,
+    // with sticky saturation. Absent means unavailable; zero is measured.
+    optional uint64 raw_destination_refused_packet_products = 60;
+    // Cumulative source envelopes surviving seal-time selection, before queue
+    // or custody admission. Replay and sends do not increment it. Absent means
+    // unavailable, and a present zero is measured in the source counter epoch.
+    optional uint64 selected_packet_products = 61;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

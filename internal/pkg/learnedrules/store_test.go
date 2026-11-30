@@ -2,6 +2,7 @@ package learnedrules
 
 import (
 	"errors"
+	"math"
 	"net/netip"
 	"os/exec"
 	"strings"
@@ -75,6 +76,39 @@ func TestIndependentRevisionsAndOwnedAtomicReplacement(t *testing.T) {
 	require.ErrorIs(t, s.ApplyDelta(control, 2, []Binding{next}, nil), ErrRevision)
 	require.NoError(t, s.ApplySnapshot(control, 2, []Binding{next}))
 	require.Equal(t, "activation-2", s.Match(testPacket(), 4).Bindings[0].Subject.Incarnation)
+}
+
+func TestLocalRuleSelectionNeverReusesAnExpiredEpoch(t *testing.T) {
+	store, control, clock := setup(t)
+	rule := binding(clock, "rule")
+	require.NoError(t, store.ApplySnapshot(control, 1, []Binding{rule}))
+	sequence := store.Status().Sequence
+	original, ok := store.CurrentSelectionToken(rule.ID, rule.Revision, sequence)
+	require.True(t, ok)
+	require.NotZero(t, original)
+
+	store.status.Sequence = math.MaxUint64
+	require.NoError(t, store.ApplyDelta(control, 2, nil, []string{rule.ID}))
+	require.NoError(t, store.ApplyDelta(control, 3, nil, nil))
+	require.NoError(t, store.ApplySnapshot(control, 4, []Binding{rule}))
+	require.Equal(t, sequence, store.Status().Sequence, "the published sequence has wrapped to the original value")
+	replacement, ok := store.CurrentSelectionToken(rule.ID, rule.Revision, sequence)
+	require.True(t, ok)
+	require.NotEqual(t, original, replacement, "identical rule bytes cannot recreate an earlier local token")
+
+	store.selectionEpoch = math.MaxUint64
+	rule.Revision++
+	rule.ExpiresAt = rule.ExpiresAt.Add(time.Second)
+	require.NoError(t, store.ApplyDelta(control, 5, []Binding{rule}, nil))
+	renewed, ok := store.CurrentSelectionToken(rule.ID, rule.Revision, store.Status().Sequence)
+	require.True(t, ok)
+	require.Equal(t, replacement, renewed)
+	require.NoError(t, store.ApplyDelta(control, 6, nil, []string{rule.ID}))
+	require.NoError(t, store.ApplySnapshot(control, 7, []Binding{rule}))
+	unavailable, ok := store.CurrentSelectionToken(rule.ID, rule.Revision, store.Status().Sequence)
+	require.False(t, ok)
+	require.Zero(t, unavailable)
+	require.Len(t, store.ActiveRules(), 1, "selection-token exhaustion leaves the existing rule publication contract intact")
 }
 
 func TestEndpointDirectionProtocolAndCandidateOverflow(t *testing.T) {

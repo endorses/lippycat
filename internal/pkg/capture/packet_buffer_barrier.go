@@ -36,7 +36,19 @@ func (pb *PacketBuffer) Drain(ctx context.Context) error {
 	return pb.drain(ctx, &packetDrainBarrier{ctx: ctx, emitted: make(chan struct{}), consumed: make(chan struct{})})
 }
 
+// WithDrainedInputs runs publish after every previously admitted packet has
+// reached the consumer under the prior policy. Admission stays closed until
+// publish returns. The callback must not wait for packet admission or closure.
+// Detached parser work keeps the selection snapshots it already acquired.
+func (pb *PacketBuffer) WithDrainedInputs(ctx context.Context, publish func() error) error {
+	return pb.drainBefore(ctx, &packetDrainBarrier{ctx: ctx, emitted: make(chan struct{}), consumed: make(chan struct{})}, publish)
+}
+
 func (pb *PacketBuffer) drain(ctx context.Context, barrier *packetDrainBarrier) error {
+	return pb.drainBefore(ctx, barrier, nil)
+}
+
+func (pb *PacketBuffer) drainBefore(ctx context.Context, barrier *packetDrainBarrier, publish func() error) error {
 	if pb.drainRequests == nil {
 		return errors.New("packet buffer has no drain control path")
 	}
@@ -51,8 +63,8 @@ func (pb *PacketBuffer) drain(ctx context.Context, barrier *packetDrainBarrier) 
 	pb.sendersWg.Add(1)
 	pb.sendersMu.Unlock()
 	var ack <-chan struct{}
-	// Join CloseInputs only until admission is released, not while waiting for
-	// the consumer, which may itself need to observe closed inputs to terminate.
+	// A plain drain releases admission before its consumer wait. A publisher
+	// holds admission throughout its wait, which the input fence can cancel.
 	emitErr := func() error {
 		defer pb.sendersWg.Done()
 		if err := pb.lockEnqueue(ctx); err != nil {
@@ -72,6 +84,15 @@ func (pb *PacketBuffer) drain(ctx context.Context, barrier *packetDrainBarrier) 
 		}
 		select {
 		case <-barrier.emitted:
+			if publish != nil {
+				if err := pb.waitDrain(ctx, barrier.consumed); err != nil {
+					return err
+				}
+				if err := pb.sendUnavailable(ctx); err != nil {
+					return err
+				}
+				return publish()
+			}
 			// Carry the acknowledgement to the outer consumer wait.
 			ack = barrier.consumed
 			return nil
@@ -83,9 +104,13 @@ func (pb *PacketBuffer) drain(ctx context.Context, barrier *packetDrainBarrier) 
 			return ErrPacketBufferClosed
 		}
 	}()
-	if emitErr != nil {
+	if emitErr != nil || publish != nil {
 		return emitErr
 	}
+	return pb.waitDrain(ctx, ack)
+}
+
+func (pb *PacketBuffer) waitDrain(ctx context.Context, ack <-chan struct{}) error {
 	select {
 	case <-ack:
 		return ctx.Err()

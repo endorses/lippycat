@@ -9,7 +9,10 @@ import (
 
 // ReleaseForwardingPayload ends this capture queue consumer's reference. Parser
 // retention is independently owned; forwarding admission acquires its own ref.
-func (p PacketInfo) ReleaseForwardingPayload() { p.forwardingPayload.Release() }
+func (p PacketInfo) ReleaseForwardingPayload() {
+	p.forwardingPayload.Release()
+	p.finiteForwardingPayload.release()
+}
 func (pb *PacketBuffer) reserveForwardingPayload(ctx context.Context, pkt PacketInfo, blocking bool) (PacketInfo, error) {
 	var data []byte
 	if pkt.Packet != nil {
@@ -18,6 +21,11 @@ func (pb *PacketBuffer) reserveForwardingPayload(ctx context.Context, pkt Packet
 	var extra []byte
 	if pkt.RADIUS != nil {
 		extra = pkt.RADIUS.Packet
+	}
+	if pb.finiteForwarding != nil {
+		lease, err := pb.reserveFiniteForwardingPayload(ctx, pkt.OriginalRecord(), data, extra, blocking)
+		pkt.finiteForwardingPayload = lease
+		return pkt, err
 	}
 	var err error
 	if blocking {

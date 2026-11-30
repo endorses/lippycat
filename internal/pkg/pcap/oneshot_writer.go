@@ -1,6 +1,7 @@
 package pcap
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -29,7 +30,7 @@ func NewOneShotWriter(config Config) (*OneShotWriter, error) {
 	}
 
 	// Apply defaults
-	if config.LinkType == 0 {
+	if config.LinkType == 0 && !config.LinkTypeKnown {
 		config.LinkType = DefaultConfig().LinkType
 	}
 	if config.Snaplen == 0 {
@@ -75,13 +76,14 @@ func (w *OneShotWriter) WritePacket(pkt types.PacketDisplay) error {
 
 	// Convert PacketDisplay to gopacket format
 	ci, rawData, err := PacketDisplayToGopacket(pkt)
-	if err != nil {
-		// Skip packets without raw data
-		logger.Debug("Skipping packet without raw data", "error", err)
+	if errors.Is(err, ErrNoRawData) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
 
-	if err := ValidateCaptureInfo(ci, rawData, w.config.Snaplen); err != nil {
+	if err := ValidatePacketDisplay(pkt, w.config); err != nil {
 		return err
 	}
 	// Write packet

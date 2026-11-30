@@ -195,14 +195,14 @@ func (e *ReassemblyEngine) flushOlder() {
 	}
 }
 
-// The native API compares strictly before its cutoff. Advance by one nanosecond
-// to retire replay state at its inclusive idle deadline without changing any
-// packet or callback timestamp.
 func (e *ReassemblyEngine) flushReplayOlder() {
 	if !e.captureTimeKnown {
 		return
 	}
-	e.flushOlderThan(e.latestCaptureTime.Add(-e.cfg.IdleTimeout).Add(time.Nanosecond))
+	cutoff := e.latestCaptureTime.Add(-e.cfg.IdleTimeout)
+	for _, shard := range e.shards {
+		shard.FlushCloseAtOrBeforeMatching(cutoff, nil)
+	}
 }
 
 // FlushOlderThan synchronously releases queued bytes and closes streams older
@@ -222,6 +222,17 @@ func (e *ReassemblyEngine) FlushOlderThan(cutoff time.Time) error {
 // The exclusive lifecycle gate excludes feed, aging and Close while the factory
 // drains. Parser callbacks must not reenter this engine's feed/lifecycle methods.
 func (e *ReassemblyEngine) DrainCapture(ctx context.Context) error {
+	return e.drainCapture(ctx, nil)
+}
+
+// DrainReplayObservation retires idle TCP state up to the capture high-water
+// even when the next source record never enters TCP reassembly. Callers advance
+// their downstream protocol clocks only after all resulting callbacks join.
+func (e *ReassemblyEngine) DrainReplayObservation(ctx context.Context, at time.Time) error {
+	return e.drainCapture(ctx, &at)
+}
+
+func (e *ReassemblyEngine) drainCapture(ctx context.Context, replayAt *time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -233,6 +244,14 @@ func (e *ReassemblyEngine) DrainCapture(ctx context.Context) error {
 	drain, ok := e.factory.(interface{ DrainCapture(context.Context) error })
 	if !ok {
 		return ErrReassemblyDrainUnsupported
+	}
+	if replayAt != nil {
+		// No other expiry or feed can hold agingMu under this exclusive gate.
+		e.captureTimeAging = true
+		if !e.captureTimeKnown || replayAt.After(e.latestCaptureTime) {
+			e.latestCaptureTime, e.captureTimeKnown = *replayAt, true
+		}
+		e.flushReplayOlder()
 	}
 	return drain.DrainCapture(ctx)
 }

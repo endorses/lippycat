@@ -14,7 +14,7 @@ import (
 
 var radiusTapCmd = &cobra.Command{Use: "radius", Short: "Standalone RADIUS capture with processor outputs", Long: "Capture visible RADIUS authentication/accounting UDP traffic. Ordinary capture needs no LI task. LI builds can independently enable X1-authorized format-11 X2 delivery.", RunE: func(cmd *cobra.Command, args []string) error {
 	logflags.Bind(TapCmd.PersistentFlags())
-	c, err := radiusconfig.Resolve(cmd, viper.GetViper())
+	c, err := radiusconfig.ResolvePrepared(cmd, viper.GetViper())
 	if err != nil {
 		return err
 	}

@@ -767,95 +767,90 @@ func (af *ApplicationFilter) matchPacket(packet gopacket.Packet, scope packetMat
 }
 
 func (af *ApplicationFilter) matchPacketLocked(packet gopacket.Packet, scope packetMatchScope, collectIDs bool) (bool, []string) {
-	hasDNSFilters := af.dnsMatcher != nil && af.dnsMatcher.HasFilters()
-	hasEmailFilters := af.emailMatcher != nil && af.emailMatcher.HasFilters()
-	hasTLSFilters := af.tlsMatcher != nil && af.tlsMatcher.HasFilters()
-	hasVoIPFilters := len(af.sipUsers) > 0 || len(af.sipURIs) > 0 || len(af.phoneNumbers) > 0
-	hasIMSIFilters := len(af.imsiFilters) > 0
-	hasIMEIFilters := len(af.imeiFilters) > 0
-	hasIPFilters := len(af.ipAddresses) > 0
-
 	// Only a published empty selecting policy can use the configured fallback.
 	if !af.hasSelectingPolicyLocked() {
 		return af.allowsUnfilteredLocked(), nil
 	}
 
-	var matchedFilterIDs []string
-	if hasIPFilters {
+	terminal := scope == packetMatchFull && packetview.StatusOf(packet) == packetview.Terminal
+	matched, ids := af.matchPacketFieldsLocked(packet, terminal, collectIDs)
+	if !terminal || (matched && !collectIDs) {
+		return matched, ids
+	}
+
+	headers, ok := af.packetSIPHeadersLocked(packet)
+	if !ok {
+		return matched, ids
+	}
+	if collectIDs {
+		ids = append(ids, af.matchIMSIIMEIHeadersWithIDs(headers)...)
+		ids = append(ids, af.matchSIPHeadersWithCPUAndReturnIDs(headers)...)
+		return len(ids) > 0, ids
+	}
+	if af.matchIMSIIMEIHeaders(headers) {
+		return true, nil
+	}
+	if af.enabled && af.gpuAccel != nil && (af.gpuACBuilt || af.gpuPhoneACBuilt || af.gpuSIPURIACBuilt) {
+		return af.matchSIPHeadersWithGPU(headers), nil
+	}
+	return af.matchSIPHeadersWithCPU(headers), nil
+}
+
+// matchPacketFieldsLocked evaluates packet predicates that do not use SIP
+// identities. Non-terminal packets and classified media only admit IP predicates.
+func (af *ApplicationFilter) matchPacketFieldsLocked(packet gopacket.Packet, terminal, collectIDs bool) (bool, []string) {
+	if packet == nil {
+		return false, nil
+	}
+	var ids []string
+	if len(af.ipAddresses) > 0 {
 		if collectIDs {
-			matchedFilterIDs = append(matchedFilterIDs, af.matchIPAddress(packet)...)
+			ids = af.matchIPAddress(packet)
 		} else if af.matchIPAddressBool(packet) {
 			return true, nil
 		}
 	}
-	if scope == packetMatchMedia || packetview.StatusOf(packet) != packetview.Terminal {
-		return len(matchedFilterIDs) > 0, matchedFilterIDs
+	if !terminal {
+		return len(ids) > 0, ids
 	}
-
-	if hasDNSFilters {
-		if matched, ids := af.matchDNSPacket(packet); matched {
+	if af.dnsMatcher != nil && af.dnsMatcher.HasFilters() {
+		if matched, dnsIDs := af.matchDNSPacket(packet); matched {
 			if !collectIDs {
 				return true, nil
 			}
-			matchedFilterIDs = append(matchedFilterIDs, ids...)
+			ids = append(ids, dnsIDs...)
 		}
 	}
-
-	// Check email packets
-	if hasEmailFilters {
-		if matched, ids := af.matchEmailPacket(packet); matched {
+	if af.emailMatcher != nil && af.emailMatcher.HasFilters() {
+		if matched, emailIDs := af.matchEmailPacket(packet); matched {
 			if !collectIDs {
 				return true, nil
 			}
-			matchedFilterIDs = append(matchedFilterIDs, ids...)
+			ids = append(ids, emailIDs...)
 		}
 	}
-
-	// Check TLS packets
-	if hasTLSFilters {
-		if matched, ids := af.matchTLSPacket(packet); matched {
+	if af.tlsMatcher != nil && af.tlsMatcher.HasFilters() {
+		if matched, tlsIDs := af.matchTLSPacket(packet); matched {
 			if !collectIDs {
 				return true, nil
 			}
-			matchedFilterIDs = append(matchedFilterIDs, ids...)
+			ids = append(ids, tlsIDs...)
 		}
 	}
+	return len(ids) > 0, ids
+}
 
-	// Check VoIP packets (including IMSI/IMEI which are in SIP headers)
-	if hasVoIPFilters || hasIMSIFilters || hasIMEIFilters {
-		if af.isSIPPacket(packet) {
-			// Get payload - use LayerContents() to get full message including headers
-			// Payload() only returns the body (e.g., SDP for SIP), missing critical info
-			appLayer := packet.ApplicationLayer()
-			if appLayer != nil {
-				payload := appLayer.LayerContents()
-				sipHeaders := extractSIPHeaders(payload)
-
-				// Check IMSI/IMEI first (separate from other VoIP filters)
-				if hasIMSIFilters || hasIMEIFilters {
-					if collectIDs {
-						matchedFilterIDs = append(matchedFilterIDs, af.matchIMSIIMEIHeadersWithIDs(sipHeaders)...)
-					} else if af.matchIMSIIMEIHeaders(sipHeaders) {
-						return true, nil
-					}
-				}
-
-				// Check other VoIP filters
-				if hasVoIPFilters {
-					// Use GPU if enabled and at least one GPU automaton is built
-					if collectIDs {
-						matchedFilterIDs = append(matchedFilterIDs, af.matchSIPHeadersWithCPUAndReturnIDs(sipHeaders)...)
-					} else if af.enabled && af.gpuAccel != nil && (af.gpuACBuilt || af.gpuPhoneACBuilt || af.gpuSIPURIACBuilt) {
-						return af.matchSIPHeadersWithGPU(sipHeaders), nil
-					} else {
-						return af.matchSIPHeadersWithCPU(sipHeaders), nil
-					}
-				}
-			}
+func (af *ApplicationFilter) packetSIPHeadersLocked(packet gopacket.Packet) (sipHeaders, bool) {
+	if packet == nil || (len(af.sipUsers) == 0 && len(af.sipURIs) == 0 && len(af.phoneNumbers) == 0 && len(af.imsiFilters) == 0 && len(af.imeiFilters) == 0) {
+		return sipHeaders{}, false
+	}
+	if af.isSIPPacket(packet) {
+		if appLayer := packet.ApplicationLayer(); appLayer != nil {
+			// LayerContents includes the SIP headers, unlike the application payload.
+			return extractSIPHeaders(appLayer.LayerContents()), true
 		}
 	}
-
-	return len(matchedFilterIDs) > 0, matchedFilterIDs
+	return sipHeaders{}, false
 }
 
 // MatchPacketWithIDs checks if a packet matches any filters and returns the matched filter IDs.
@@ -878,242 +873,19 @@ func (af *ApplicationFilter) matchWithCPUAndReturnIDs(payload []byte) []string {
 	return af.matchSIPHeadersWithCPUAndReturnIDs(extractSIPHeaders(payload))
 }
 
-func (af *ApplicationFilter) matchSIPHeadersWithCPUAndReturnIDs(sipHeaders sipHeaders) []string {
-	var matchedFilterIDs []string
-	seen := make(map[string]bool) // Deduplicate filter IDs
-
-	// Extract usernames for SIPUser and PhoneNumber matching.
-	// Cover all identity-bearing headers (From/To/P-Asserted-Identity/
-	// P-Preferred-Identity/P-Called-Party-ID/Request-URI) so the target matches
-	// whether it is the originator or the recipient of this message.
-	var usernames []string
-	if len(af.sipUsers) > 0 || len(af.phoneNumbers) > 0 {
-		usernames = make([]string, 0, 6)
-		for _, v := range sipHeaders.identityValues() {
-			if user := voip.ExtractUserFromHeaderBytes(v); user != "" {
-				usernames = append(usernames, user)
-			}
-		}
-	}
-
-	// Raw SIP user matching retains its own text and attribution lane.
-	if len(af.acPatterns) > 0 && len(usernames) > 0 {
-		for _, username := range usernames {
-			results := af.acMatcher.Match([]byte(username))
-			for _, result := range results {
-				if filterID, ok := af.acPatternToFilterID[result.PatternID]; ok && filterID != "" {
-					if !seen[filterID] {
-						seen[filterID] = true
-						matchedFilterIDs = append(matchedFilterIDs, filterID)
-					}
-				}
-			}
-		}
-	}
-
-	if len(af.phoneACPatterns) > 0 {
-		for _, username := range usernames {
-			digits := filtering.NormalizeObservedPhone(username)
-			if digits == "" {
-				continue
-			}
-			for _, result := range af.phoneACMatcher.Match([]byte(digits)) {
-				if id := af.phoneACPatternToFilterID[result.PatternID]; id != "" && !seen[id] {
-					seen[id] = true
-					matchedFilterIDs = append(matchedFilterIDs, id)
-				}
-			}
-		}
-	}
-	// Exact PhoneNumber matching: use PhoneNumberMatcher
-	if af.phoneMatcher.Size() > 0 && len(usernames) > 0 {
-		for _, username := range usernames {
-			for _, matchedPhone := range af.phoneMatcher.MatchAll(filtering.NormalizeObservedPhone(username)) {
-				for _, filterID := range af.phoneNumberToFilterID[matchedPhone] {
-					if filterID != "" && !seen[filterID] {
-						seen[filterID] = true
-						matchedFilterIDs = append(matchedFilterIDs, filterID)
-					}
-				}
-			}
-		}
-	}
-
-	// SIPURI matching: extract user@domain, use exact/contains matching
-	if len(af.sipURIs) > 0 {
-		sipURIValues := make([]string, 0, 6)
-		for _, v := range sipHeaders.identityValues() {
-			if uri := voip.ExtractURIFromHeaderBytes(v); uri != "" {
-				sipURIValues = append(sipURIValues, uri)
-			}
-		}
-
-		for _, uri := range sipURIValues {
-			results := af.sipURIMatcher.Match([]byte(uri))
-			for _, result := range results {
-				if filterID, ok := af.sipURIPatternToFilterID[result.PatternID]; ok && filterID != "" {
-					if !seen[filterID] {
-						seen[filterID] = true
-						matchedFilterIDs = append(matchedFilterIDs, filterID)
-					}
-				}
-			}
-		}
-	}
-
-	return matchedFilterIDs
+func (af *ApplicationFilter) matchSIPHeadersWithCPUAndReturnIDs(headers sipHeaders) []string {
+	matches := [1]sipIdentityMatch{af.sipIdentityInputs(headers)}
+	af.attributeSIPIdentities(matches[:], nil)
+	return matches[0].ids
 }
 
-// MatchBatch checks multiple packets using GPU acceleration
-// Uses Aho-Corasick automaton for O(n) username matching
+// MatchBatch returns the selection decisions for a single policy snapshot.
 func (af *ApplicationFilter) MatchBatch(packets []gopacket.Packet) []bool {
-	af.mu.RLock()
-	defer af.mu.RUnlock()
-
-	results := make([]bool, len(packets))
-
-	if !af.hasSelectingPolicyLocked() {
-		for i := range results {
-			results[i] = af.allowsUnfilteredLocked()
-		}
-		return results
+	matches := af.matchBatchWithIDs(packets)
+	results := make([]bool, len(matches))
+	for i, match := range matches {
+		results[i] = match.matched
 	}
-	hasVoIPFilters := len(af.sipUsers) > 0 || len(af.sipURIs) > 0 || len(af.phoneNumbers) > 0
-	hasOtherFilters := len(af.radiusFilters) > 0 || len(af.ipAddresses) > 0 || (af.dnsMatcher != nil && af.dnsMatcher.HasFilters()) || (af.emailMatcher != nil && af.emailMatcher.HasFilters()) || (af.tlsMatcher != nil && af.tlsMatcher.HasFilters()) || len(af.imsiFilters) > 0 || len(af.imeiFilters) > 0 || !hasVoIPFilters
-	// Completed-message selectors cannot be approximated by the SIP batch path.
-	hasOtherFilters = hasOtherFilters || len(af.httpSelectionRules) > 0 || len(af.mailSelectionRules) > 0
-	// The optimized batch path below is specific to SIP identity filters. Mixed
-	// filter families require the complete per-packet semantics.
-	if hasOtherFilters {
-		for i, packet := range packets {
-			results[i], _ = af.matchPacketLocked(packet, packetMatchFull, false)
-		}
-		return results
-	}
-
-	// Extract VoIP packets and payloads
-	voipPayloads := make([][]byte, 0, len(packets))
-	voipIndices := make([]int, 0, len(packets))
-
-	for i, packet := range packets {
-		if af.isSIPPacket(packet) {
-			if appLayer := packet.ApplicationLayer(); appLayer != nil {
-				// Use LayerContents() to get full message with headers
-				payload := appLayer.LayerContents()
-				voipPayloads = append(voipPayloads, payload)
-				voipIndices = append(voipIndices, i)
-			}
-		}
-	}
-
-	// Use GPU batch processing if enabled and at least one GPU automaton is built
-	if af.enabled && af.gpuAccel != nil && len(voipPayloads) > 1 && (af.gpuACBuilt || af.gpuPhoneACBuilt || af.gpuSIPURIACBuilt) {
-		backend := af.gpuAccel.Backend()
-		if backend != nil {
-			voipHeaders := make([]sipHeaders, len(voipPayloads))
-			for i, payload := range voipPayloads {
-				voipHeaders[i] = extractSIPHeaders(payload)
-			}
-			matchedPayloads := make(map[int]bool)
-
-			// Raw SIP user batch matching via GPU
-			if af.gpuACBuilt && (len(af.sipUsers) > 0 || len(af.phoneNumbers) > 0) {
-				allUsernames := make([][]byte, 0, len(voipPayloads)*3)
-				usernameToPacket := make([]int, 0, len(voipPayloads)*3)
-
-				for payloadIdx, sipHeaders := range voipHeaders {
-					for _, v := range sipHeaders.identityValues() {
-						if user := voip.ExtractUserFromHeaderBytes(v); user != "" {
-							allUsernames = append(allUsernames, []byte(user))
-							usernameToPacket = append(usernameToPacket, payloadIdx)
-						}
-					}
-				}
-
-				if len(allUsernames) > 0 {
-					gpuResults, err := backend.MatchWithAutomaton("default", allUsernames)
-					if err == nil {
-						for usernameIdx, patternIDs := range gpuResults {
-							if len(patternIDs) > 0 && usernameIdx < len(usernameToPacket) {
-								matchedPayloads[usernameToPacket[usernameIdx]] = true
-							}
-						}
-					}
-				}
-			}
-
-			if af.gpuPhoneACBuilt {
-				numbers := make([][]byte, 0, len(voipHeaders)*3)
-				numberToPacket := make([]int, 0, len(voipHeaders)*3)
-				for payloadIdx, headers := range voipHeaders {
-					if matchedPayloads[payloadIdx] {
-						continue
-					}
-					for _, value := range headers.identityValues() {
-						if number := filtering.NormalizeObservedPhone(voip.ExtractUserFromHeaderBytes(value)); number != "" {
-							numbers = append(numbers, []byte(number))
-							numberToPacket = append(numberToPacket, payloadIdx)
-						}
-					}
-				}
-				if len(numbers) > 0 {
-					gpuResults, err := backend.MatchWithAutomaton("phone", numbers)
-					if err == nil {
-						for i, ids := range gpuResults {
-							if len(ids) > 0 && i < len(numberToPacket) {
-								matchedPayloads[numberToPacket[i]] = true
-							}
-						}
-					}
-				}
-			}
-
-			// SIPURI batch matching via GPU
-			if af.gpuSIPURIACBuilt && len(af.sipURIs) > 0 {
-				allURIs := make([][]byte, 0, len(voipPayloads)*3)
-				uriToPacket := make([]int, 0, len(voipPayloads)*3)
-
-				for payloadIdx, sipHeaders := range voipHeaders {
-					// Skip already matched packets
-					if matchedPayloads[payloadIdx] {
-						continue
-					}
-					for _, v := range sipHeaders.identityValues() {
-						if uri := voip.ExtractURIFromHeaderBytes(v); uri != "" {
-							allURIs = append(allURIs, []byte(uri))
-							uriToPacket = append(uriToPacket, payloadIdx)
-						}
-					}
-				}
-
-				if len(allURIs) > 0 {
-					gpuResults, err := backend.MatchWithAutomaton("sipuri", allURIs)
-					if err == nil {
-						for uriIdx, patternIDs := range gpuResults {
-							if len(patternIDs) > 0 && uriIdx < len(uriToPacket) {
-								matchedPayloads[uriToPacket[uriIdx]] = true
-							}
-						}
-					}
-				}
-			}
-
-			// Map results back to packet indices
-			for payloadIdx, packetIdx := range voipIndices {
-				results[packetIdx] = matchedPayloads[payloadIdx]
-				if !results[packetIdx] {
-					results[packetIdx] = af.matchSIPHeadersWithCPU(voipHeaders[payloadIdx])
-				}
-			}
-			return results
-		}
-	}
-
-	// CPU fallback
-	for _, packetIdx := range voipIndices {
-		results[packetIdx], _ = af.matchPacketLocked(packets[packetIdx], packetMatchFull, false)
-	}
-
 	return results
 }
 

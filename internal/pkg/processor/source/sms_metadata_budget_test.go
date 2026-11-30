@@ -23,7 +23,7 @@ import (
 
 func localSMSBudgetMetadata(t *testing.T, envelope *pipeline.PacketEnvelope) *data.PacketMetadata {
 	t.Helper()
-	result, metadata, ok, err := localSMSResult(envelope)
+	result, metadata, ok, err := localSMSResult(envelope, false)
 	require.NoError(t, err)
 	require.True(t, ok)
 	metadata.Protocol = "SIP"

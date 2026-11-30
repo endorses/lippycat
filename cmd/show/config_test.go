@@ -31,6 +31,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", "LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS",
 		"LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV4_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV4_DEFRAG_STALE_AGE", "LIPPYCAT_IPV4_DEFRAG_SWEEP_INTERVAL",
 		"LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV6_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV6_DEFRAG_STALE_AGE",
+		"LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_READER_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_TEMP_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_FILES", "LIPPYCAT_HUNTER_OFFLINE_MAX_INTERFACES",
 	} {
 		if previous, found := os.LookupEnv(key); found {
 			require.NoError(t, os.Unsetenv(key))
@@ -68,6 +69,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.sip_priority.promotion_max_flows", "hunter.sip_priority.promotion_idle_timeout", "hunter.sip_priority.port_hints", "hunter.sip_priority.partial_prefix_hints", "hunter.sip_priority.cleartext_ports",
 		"ipv4_defrag.max_datagrams", "ipv4_defrag.max_fragments", "ipv4_defrag.max_payload_bytes", "ipv4_defrag.max_fragments_per_datagram", "ipv4_defrag.stale_age", "ipv4_defrag.sweep_interval",
 		"ipv6_defrag.max_datagrams", "ipv6_defrag.max_fragments", "ipv6_defrag.max_payload_bytes", "ipv6_defrag.max_fragments_per_datagram", "ipv6_defrag.stale_age",
+		"hunter.offline.max_packet_bytes", "hunter.offline.max_record_bytes", "hunter.offline.max_reader_bytes", "hunter.offline.max_temp_bytes", "hunter.offline.max_files", "hunter.offline.max_interfaces",
 	} {
 		expected[key] = true
 	}
@@ -90,6 +92,75 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		}
 	}
 	return report, rows
+}
+
+func TestShowConfigEffectiveOfflineReaderLimitsAndApplicability(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, `hunter:
+  offline:
+    files: [PRIVATE_INPUT_PATH_MUST_NOT_BE_OPENED]
+    max_packet_bytes: 1024
+    max_record_bytes: 32768
+    max_reader_bytes: 4194304
+    max_temp_bytes: 12345678
+    max_files: 25
+`)
+	t.Setenv("LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES", "2048")
+	t.Setenv("LIPPYCAT_HUNTER_OFFLINE_MAX_FILES", "12")
+	before := viper.AllSettings()
+	for _, source := range []string{"offline", "live"} {
+		stdout, stderr, err := executeShowConfig(t, "--effective", "--source", source)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		require.NotContains(t, stdout, "PRIVATE_INPUT_PATH_MUST_NOT_BE_OPENED")
+		report, rows := decodeShowResources(t, stdout)
+		require.Equal(t, source, report.Source)
+		for _, item := range []struct{ name, value, unit, scope, provenance string }{
+			{"max_packet_bytes", "2048", "bytes", "offline_captured_packet", "environment"},
+			{"max_record_bytes", "32768", "bytes", "offline_decoded_record", "viper"},
+			{"max_reader_bytes", "4194304", "bytes", "offline_reader_aggregate", "viper"},
+			{"max_temp_bytes", "12345678", "bytes", "offline_temporary_storage", "viper"},
+			{"max_files", "12", "arguments", "offline_file_arguments_per_pass", "environment"},
+			{"max_interfaces", "4096", "descriptors", "offline_active_interfaces_aggregate", "default"},
+		} {
+			row := rows["hunter.offline."+item.name]
+			require.Equal(t, json.Number(item.value), row["requested"], item.name)
+			require.Equal(t, item.unit, row["requested_unit"], item.name)
+			require.Equal(t, item.unit, row["unit"], item.name)
+			require.Equal(t, item.scope, row["scope"], item.name)
+			require.Equal(t, item.provenance, row["source"], item.name)
+			require.NotContains(t, row, "backend")
+			switch {
+			case source == "live":
+				require.Equal(t, "inapplicable", row["status"], item.name)
+				require.Nil(t, row["effective"])
+			case item.name == "max_temp_bytes":
+				require.Equal(t, "inactive", row["status"])
+				require.Nil(t, row["effective"])
+			default:
+				require.Equal(t, "active", row["status"], item.name)
+				require.Equal(t, json.Number(item.value), row["effective"], item.name)
+			}
+		}
+	}
+	require.Equal(t, before, viper.AllSettings())
+}
+
+func TestShowConfigEffectiveOfflineReaderRejectsInvalidSelectedValues(t *testing.T) {
+	for _, tc := range []struct{ value, reason string }{
+		{"PRIVATE_BAD_LIMIT", "hunter.offline.max_packet_bytes"},
+		{"16777216", "max_packet_bytes + 16 <= max_record_bytes"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			isolatedShowConfig(t)
+			loadShowConfig(t, "hunter:\n  offline:\n    files: [PRIVATE_FILE_NAME]\n    max_packet_bytes: 2048\n")
+			t.Setenv("LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES", tc.value)
+			stdout, stderr, err := executeShowConfig(t, "--effective", "--source", "offline")
+			require.ErrorContains(t, err, tc.reason)
+			require.Empty(t, stdout)
+			require.NotContains(t, err.Error()+stderr, "PRIVATE_")
+		})
+	}
 }
 
 func TestShowConfigEffectiveResolvesSelectedLayersSentinelsAndUnits(t *testing.T) {

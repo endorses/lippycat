@@ -320,6 +320,10 @@ func (h *Hunter) drainAcceptedWork() {
 	}
 	if mode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
 		err = h.drainAcceptedEvents(ctx)
+	} else if h.bestEffortReplay != nil {
+		if h.captureManager.Completion() != nil {
+			err = h.finishFiniteBestEffortReplay(ctx)
+		}
 	} else if h.packetSpool != nil {
 		// Dormant/recovered output has no new producer to seal. Its existing
 		// durable frontier is already fixed; an empty blocked spool is settled.

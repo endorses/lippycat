@@ -43,7 +43,7 @@ func TestReliableFileSourceCannotArmLiveMediaFromNewBatch(t *testing.T) {
 			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{clientPair}, RootCAs: pki.pool})))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
-			registration, err := management.NewManagementServiceClient(conn).RegisterHunter(ctx, &management.HunterRegistration{HunterId: id.SourceId})
+			registration, err := management.NewManagementServiceClient(conn).RegisterHunter(ctx, &management.HunterRegistration{HunterId: id.SourceId, PacketViewProfile: 1, OfflineProvenanceVersion: 1})
 			require.NoError(t, err)
 			require.True(t, registration.Accepted)
 			verifier, err := packetreceipt.LoadVerifier("central", certificate)

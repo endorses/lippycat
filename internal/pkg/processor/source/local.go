@@ -350,8 +350,10 @@ type LocalSource struct {
 	wg     sync.WaitGroup
 
 	// State
-	started bool
-	stopped bool
+	started             bool
+	stopped             bool
+	initialCaptureReady chan struct{}
+	confirmedCapture    atomic.Pointer[confirmedCapture]
 	// Resolved by Start before any owner goroutine; policy restarts reuse it.
 	detectionWorkers int
 	mu               sync.Mutex
@@ -512,6 +514,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		smsObservationClock:     smsClock,
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
+		initialCaptureReady:     make(chan struct{}),
 	}
 	s.initializeHoldings()
 	s.finitePayload = newFiniteRawPayloadGate(s.forwardingPayloadPool, s.sendBatch)
@@ -890,6 +893,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 		defer close(s.batchingDone)
 		s.batchingLoopWithWorkers(s.detectionWorkers)
 	}()
+	close(s.initialCaptureReady)
 	s.boundaryMu.Unlock()
 	startupLocked = false
 
@@ -1007,6 +1011,7 @@ func (s *LocalSource) startCaptureLocked(filter string) error {
 	}
 	s.captureLinks = append([]layers.LinkType(nil), result.links...)
 	s.config.BPFFilter = filter
+	s.confirmedCapture.Store(&confirmedCapture{ctx: s.captureCtx, done: s.captureDone})
 	return nil
 }
 
@@ -1690,19 +1695,6 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		envelope.Source.BatchSequence = s.batchSeq
 		envelope.Source.BatchTimestamp = batchTime
 	}
-	counts, queueAvailable := s.localCounterSnapshotWithQueue()
-	usage, usageAvailable := (pipeline.BatchStats{
-		CaptureBufferRegularLen: counts.CaptureBufferRegularLen, CaptureBufferRegularCapacity: counts.CaptureBufferRegularCapacity,
-		CaptureBufferSIPLen: counts.CaptureBufferSIPLen, CaptureBufferSIPCapacity: counts.CaptureBufferSIPCapacity,
-		CaptureBufferOutputLen: counts.CaptureBufferOutputLen, CaptureBufferOutputCapacity: counts.CaptureBufferOutputCapacity,
-	}).CaptureBufferUsage()
-	usageAvailable = queueAvailable && usageAvailable
-	retirementDiscards := counts.RetirementDiscards
-	captureQueueRetired := counts.CaptureQueueRetiredPacketProducts
-	batchQueueRefusedPacketProducts := counts.BatchQueueRefusedPacketProducts
-	selectionRevalidationRejected := counts.SelectionRevalidationRejectedPacketProducts
-	queuedBoundaryRefused := counts.QueuedBoundaryRefusedPacketProducts
-	saturated := counts.CountersSaturated
 	batch := &PacketBatch{
 		SignedCapturePolicy: append([]byte(nil), s.currentBatchSignedCapturePolicy...),
 		RADIUSSourceTrusted: true,
@@ -1716,30 +1708,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		beginHolding:        s.beginConsumerHolding,
 		Sequence:            s.batchSeq,
 		TimestampNs:         batchTime.UnixNano(),
-		Stats: &data.BatchStats{
-			PacketQueues: packetqueuetelemetry.Clone(counts.PacketQueues),
-			CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
-			QueueGaugesAvailable: &queueAvailable, BufferUsageAvailable: &usageAvailable, BufferUsage: usage,
-			TotalCaptured:                               counts.PacketsCaptured,
-			FilteredMatched:                             counts.PacketsForwarded,
-			Dropped:                                     counts.PacketsDropped,
-			CaptureBufferRegularDrops:                   counts.CaptureBufferRegularDrops,
-			CaptureBufferSipDrops:                       counts.CaptureBufferSIPDrops,
-			CaptureBufferSipDemotions:                   counts.CaptureBufferSIPDemotions,
-			BatchChannelDrops:                           counts.BatchChannelDrops,
-			BatchQueueRefusedPacketProducts:             &batchQueueRefusedPacketProducts,
-			SelectionRevalidationRejectedPacketProducts: &selectionRevalidationRejected,
-			QueuedBoundaryRefusedPacketProducts:         &queuedBoundaryRefused,
-			CaptureQueueRetiredPacketProducts:           &captureQueueRetired,
-			RetirementDiscards:                          &retirementDiscards,
-			CaptureBufferRegularLen:                     counts.CaptureBufferRegularLen,
-			CaptureBufferRegularCapacity:                counts.CaptureBufferRegularCapacity,
-			CaptureBufferSipLen:                         counts.CaptureBufferSIPLen,
-			CaptureBufferSipCapacity:                    counts.CaptureBufferSIPCapacity,
-			CaptureBufferOutputLen:                      counts.CaptureBufferOutputLen,
-			CaptureBufferOutputCapacity:                 counts.CaptureBufferOutputCapacity,
-		},
-		AfterProcess: s.currentBatchAfterProcess,
+		AfterProcess:        s.currentBatchAfterProcess,
 	}
 
 	policyChecks := s.currentBatchPolicyChecks
@@ -1790,6 +1759,9 @@ func (s *LocalSource) publishBatch() (completion func()) {
 			}
 		}
 	}
+
+	s.stats.add(&s.stats.selectedPacketProducts, uint64(len(batch.Envelopes)))
+	batch.Stats = s.localBatchStats()
 
 	if finite {
 		select {

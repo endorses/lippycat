@@ -1331,6 +1331,9 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 			}
 		}
 		temporary := sourceContextReservation(source, protocolHint) + uint64(len(scope))
+		if r.domain.OwnedReplay() {
+			temporary += 4 * 8
+		}
 		if !r.framingRetention().reserve(temporary, "metadata") {
 			// No namespace may be allocated before this reservation. The exact
 			// affected flow is therefore unknown: fence existing semantic

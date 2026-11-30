@@ -1,0 +1,151 @@
+//go:build hunter || all
+
+package forwarding
+
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFiniteRawPoolPressurePublishesPartialBatch(t *testing.T) {
+	for _, metadataPressure := range []bool{false, true} {
+		t.Run(map[bool]string{false: "raw_admission", true: "metadata_admission"}[metadataPressure], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				first, second := replayQueuePacket(t, 1), replayQueuePacket(t, 2)
+				firstInfo, secondInfo := captureadapter.ToPacketInfo(first), captureadapter.ToPacketInfo(second)
+				rawBytes := uint64(len(firstInfo.Packet.Data()))
+				metadata := protocolmeta.Enrich(firstInfo.Packet, nil, false)
+				metadataBytes, err := grpcadapter.MetadataReservationBytes(metadata)
+				require.NoError(t, err)
+				require.Positive(t, metadataBytes)
+				limit := rawBytes + metadataBytes
+				if metadataPressure {
+					limit += uint64(len(secondInfo.Packet.Data()))
+				}
+				pool := payloadbudget.New(limit)
+				buffer, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{
+					RegularCapacity: 2, InputPayloadBytes: limit, ForwardingPayloadPool: pool,
+					FiniteForwardingBackpressure: true,
+				})
+				require.NoError(t, err)
+				defer buffer.Close()
+				queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+				stats := &flowStats{}
+				producer, err := NewChecked(Config{BatchSize: 10, BatchTimeout: time.Hour, HunterID: "edge", FiniteReplayQueue: queue,
+					ForwardingPayloadPool: pool}, stats, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, producer.Close()) }()
+				sender, stream, stop := newFiniteReplaySender(t, queue, stats, packetwire.OfflineProvenanceVersion)
+				defer stop()
+				sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
+				sender.ReleaseAdmission()
+				started := time.Now()
+				var wg sync.WaitGroup
+				wg.Add(1)
+				go producer.ForwardPackets(&wg)
+				require.NoError(t, buffer.SendBlockingContext(t.Context(), firstInfo))
+				synctest.Wait()
+				require.EqualValues(t, 1, len(producer.currentBatch))
+				inputDone := make(chan error, 1)
+				go func() { inputDone <- buffer.SendBlockingContext(t.Context(), secondInfo) }()
+				synctest.Wait()
+				require.Len(t, queue.batches, 1, "pool pressure must seal the preceding partial batch")
+				require.Empty(t, stream.batches)
+				require.Zero(t, stats.GetDropped())
+				require.False(t, queue.Incomplete())
+				require.Len(t, inputDone, map[bool]int{false: 0, true: 1}[metadataPressure])
+				sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME})
+				require.NoError(t, <-inputDone)
+				buffer.CloseInputs()
+				wg.Wait()
+				require.NoError(t, sender.WaitDelivery(t.Context()))
+				requireReplayQueueBatch(t, <-stream.batches, 1, first)
+				requireReplayQueueBatch(t, <-stream.batches, 2, second)
+				require.Zero(t, time.Since(started), "progress must not depend on the batch timer")
+				require.Zero(t, stats.GetDropped())
+				require.Zero(t, pool.Snapshot().Bytes)
+			})
+		})
+	}
+}
+
+func TestFiniteRawPoolWaitRevalidatesAuthorityBeforePublishing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		packet := captureadapter.ToPacketInfo(replayQueuePacket(t, 1))
+		rawBytes := uint64(len(packet.Packet.Data()))
+		metadataBytes, err := grpcadapter.MetadataReservationBytes(protocolmeta.Enrich(packet.Packet, nil, false))
+		require.NoError(t, err)
+		pool := payloadbudget.New(rawBytes + metadataBytes)
+		occupied, err := pool.TryCredit(metadataBytes)
+		require.NoError(t, err)
+		defer occupied.Close()
+		buffer, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{
+			RegularCapacity: 2, InputPayloadBytes: rawBytes, ForwardingPayloadPool: pool,
+			FiniteForwardingBackpressure: true,
+		})
+		require.NoError(t, err)
+		defer buffer.Close()
+		allowed := atomic.Bool{}
+		allowed.Store(true)
+		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+		stats := &flowStats{}
+		producer, err := NewChecked(Config{BatchSize: 1, BatchTimeout: time.Hour, HunterID: "edge", FiniteReplayQueue: queue,
+			ForwardingPayloadPool: pool, CaptureAllowed: func(time.Time) bool { return allowed.Load() }},
+			stats, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, producer.Close()) }()
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go producer.ForwardPackets(&wg)
+		require.NoError(t, buffer.SendBlockingContext(t.Context(), packet))
+		synctest.Wait()
+		require.Zero(t, stats.GetDropped(), "the selected packet should be waiting for capacity")
+		require.NoError(t, producer.WithCaptureBoundary(func() error { allowed.Store(false); return nil }))
+		occupied.Close()
+		buffer.CloseInputs()
+		wg.Wait()
+		require.Empty(t, queue.batches)
+		require.False(t, queue.Incomplete(), "authority refusal is deliberate")
+		require.EqualValues(t, 1, stats.GetDropped())
+		require.Zero(t, pool.Snapshot().Bytes)
+	})
+}
+
+func TestFiniteRawSenderRevalidatesAuthorityAfterFlowPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+		stats := &flowStats{}
+		producer := newFiniteReplayProducer(t, t.Context(), queue, stats)
+		defer func() { require.NoError(t, producer.Close()) }()
+		sender, stream, stop := newFiniteReplaySender(t, queue, stats, packetwire.OfflineProvenanceVersion)
+		defer stop()
+		allowed := atomic.Bool{}
+		allowed.Store(true)
+		sender.config.CaptureAllowed = func(time.Time) bool { return allowed.Load() }
+		sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
+		sender.ReleaseAdmission()
+		require.True(t, producer.AddPacketToBatch(replayQueuePacket(t, 1)))
+		producer.SendBatch()
+		synctest.Wait()
+		require.Len(t, queue.batches, 1)
+		allowed.Store(false)
+		sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME})
+		require.NoError(t, sender.WaitDelivery(t.Context()))
+		require.Empty(t, stream.batches)
+		require.EqualValues(t, 1, stats.GetDropped())
+		require.False(t, queue.Incomplete(), "expired authority is a deliberate refusal")
+	})
+}

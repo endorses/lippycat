@@ -36,6 +36,35 @@ func TestHunterFiniteConfigClonesPathsAndNormalizesProfile(t *testing.T) {
 	require.Equal(t, "receiver", normalized.Packets.AckScope)
 }
 
+func TestBestEffortFileProfileKeepsTransportOptionsExplicit(t *testing.T) {
+	config := offlineHunterConfigFixture(t)
+	config.Packets = packetforwarding.Config{DeliveryProfile: "best-effort"}
+	config.TLSEnabled = true
+	config.TLSCertFile, config.TLSKeyFile = "cert.pem", "key.pem"
+	normalized, err := normalizeOfflineHunterConfig(config)
+	require.NoError(t, err)
+	require.Equal(t, "best_effort", normalized.Packets.DeliveryProfile)
+	require.Empty(t, normalized.Packets.AckScope)
+	require.Empty(t, normalized.Packets.Spool.Directory)
+	for _, scenario := range []struct {
+		name string
+		edit func(*Config)
+		err  string
+	}{
+		{"unverified TLS", func(c *Config) { c.TLSSkipVerify = true }, "verified mutual TLS"},
+		{"missing client key", func(c *Config) { c.TLSKeyFile = "" }, "verified mutual TLS"},
+		{"disk overflow", func(c *Config) { c.DiskBufferEnabled = true }, "disk overflow"},
+		{"durable spool", func(c *Config) { c.Packets.Spool.Directory = "must-not-open" }, "require reliable packet delivery"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			candidate := config
+			scenario.edit(&candidate)
+			_, err := normalizeOfflineHunterConfig(candidate)
+			require.ErrorContains(t, err, scenario.err)
+		})
+	}
+}
+
 func TestHunterFinitePassCountIsPositiveOfflineAndImmutable(t *testing.T) {
 	config := offlineHunterConfigFixture(t)
 	count := uint32(3)

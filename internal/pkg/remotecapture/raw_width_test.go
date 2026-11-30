@@ -26,6 +26,7 @@ func TestPacketSubscriptionAdvertisesFullWidth(t *testing.T) {
 		require.ErrorContains(t, client.StreamPacketsWithFilter(hunters), "test subscription stopped")
 		require.EqualValues(t, 32, sink.request.RawLinkTypeBits)
 		require.EqualValues(t, 1, sink.request.PacketViewProfile)
+		require.EqualValues(t, 1, sink.request.OfflineProvenanceVersion)
 		require.Equal(t, hunters != nil, sink.request.HasHunterFilter)
 		require.Equal(t, hunters, sink.request.HunterIds)
 		client.streamCancel()

@@ -199,7 +199,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	}
 	// The local profile is explicit. It is not a negotiated capability of packet
 	// subscribers or upstream peers, and must never be stripped for those sinks.
-	if batch.OfflineProvenanceVersion != 0 && (p.hasPacketSubscribers() || p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents()) {
+	if batch.OfflineProvenanceVersion != 0 && (p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents()) {
 		return packetwire.ErrOfflineProvenanceUnsupported
 	}
 	var preparedProjection *data.PacketBatch
@@ -341,6 +341,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	// Aggregate VoIP call state from packet metadata
 	callPackets := make([]*data.CapturedPacket, len(packets))
 	for index, packet := range packets {
+		// An ordinary wire Call-ID must not impersonate an internal replay
+		// or delivery key. Inspect enriched metadata as well as sender hints.
+		callScopes[index] = p.scopeLegacyLiveCallKey(callScopes[index], packet.GetMetadata().GetSip().GetCallId())
 		callPackets[index] = scopedCallPacket(packet, callScopes[index])
 	}
 	voipAllowed := make([]bool, len(packets))
@@ -540,6 +543,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			if len(packet.Data) > 0 {
 				writeErr := p.writeConsumerRotatingPacket(batch, index, packet)
 				if writeErr != nil {
+					if capture != nil {
+						return fmt.Errorf("write prepared rotating PCAP packet %d: %w", index, writeErr)
+					}
 					logger.Warn("Failed to write packet to auto-rotate PCAP", "error", writeErr)
 				}
 			}
@@ -553,7 +559,12 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			logger.Error("Failed to retain processed packet metadata", "error", err, "source_id", batch.SourceID, "sequence", batch.Sequence)
 			return fmt.Errorf("retain processed packet metadata: %w", err)
 		}
-		protoBatch, err = batch.ToProtoBatchE()
+		if batch.OfflineProvenanceVersion != 0 {
+			// Subscriber-specific negotiation is enforced at its final send.
+			protoBatch, err = batch.ToOfflineTransportProtoBatchE()
+		} else {
+			protoBatch, err = batch.ToProtoBatchE()
+		}
 		if err != nil {
 			logger.Error("Failed to encode processed packet batch", "error", err, "source_id", batch.SourceID, "sequence", batch.Sequence)
 			return fmt.Errorf("encode processed packet batch: %w", err)

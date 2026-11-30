@@ -86,11 +86,12 @@ func cleanupProcessorsCmd() tea.Cmd {
 
 // SaveCompleteMsg is sent when a save operation completes
 type SaveCompleteMsg struct {
-	Success      bool
-	Path         string
-	Error        error
-	PacketsSaved uint64
-	Streaming    bool // True if this was a streaming save stop
+	Success        bool
+	Path           string
+	Error          error
+	PacketsSaved   uint64
+	Streaming      bool // True if this was a streaming save stop
+	streamingState *streamingSaveState
 }
 
 // CaptureCompleteMsg is sent when offline capture finishes or fails.
@@ -108,6 +109,7 @@ type CaptureTelemetryMsg capture.Telemetry
 type Model struct {
 	packetMarks                  packetMarks
 	markedExports                *markedExportOwner
+	streamingSaves               *streamingSaveOwner
 	textSelection                *mouseTextSelection
 	modalDismissMouseDown        bool
 	offlineModalState            components.ModalState
@@ -325,6 +327,7 @@ func NewModel(bufferSize int, maxCalls int, interfaceName string, bpfFilter stri
 	m := Model{
 		offlineController:          newOfflineController(),
 		markedExports:              &markedExportOwner{},
+		streamingSaves:             &streamingSaveOwner{},
 		maxOfflineCalls:            maxCalls,
 		packetStore:                packetStore,
 		callStore:                  callStore,
@@ -420,6 +423,9 @@ func (m Model) Init() tea.Cmd {
 // Shutdown cleans up resources before quitting.
 // Call this before tea.Quit to ensure proper cleanup.
 func (m *Model) Shutdown() {
+	if err := m.closeStreamingSaves(); err != nil {
+		logger.Error("Close streaming save during shutdown", "error", err)
+	}
 	m.markedExports.close()
 	if m.packetStore != nil {
 		m.packetStore.CancelFilter()
@@ -534,6 +540,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Lifecycle messages bypass modal/settings routing so cleanup cannot stall.
 	switch value := msg.(type) {
+	case SaveCompleteMsg:
+		return m.handleSaveCompleteMsg(value)
+	case streamingSaveFailedMsg:
+		return m.handleStreamingSaveFailedMsg(value)
 	case offlineEventBrowseMsg:
 		return m.handleOfflineEventBrowse(value)
 	case offlineEventFilterMsg:
@@ -935,8 +945,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleFileSelectedMsg(msg)
 	case components.ConfirmDialogResult:
 		return m.handleConfirmDialogResult(msg)
-	case SaveCompleteMsg:
-		return m.handleSaveCompleteMsg(msg)
 	case components.FilterOperationResultMsg:
 		return m.handleFilterOperationResultMsg(msg)
 	case components.HelpContentLoadedMsg:

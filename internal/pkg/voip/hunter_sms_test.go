@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
@@ -241,4 +244,86 @@ func TestHunterSMSLegacyUDPIdentitySelection(t *testing.T) {
 	require.True(t, h.HandleUDPPacket(capture.PacketInfo{Packet: packet, Interface: "test0", LinkType: layers.LinkTypeEthernet}, packet.TransportLayer().(*layers.UDP)))
 	require.Eventually(t, func() bool { return forwarder.count() == 1 }, time.Second, time.Millisecond)
 	require.Equal(t, raw, forwarder.records[0].packet.TransportLayer().LayerPayload())
+}
+
+func TestHunterSMSMultipartValidationAcrossNativeTransports(t *testing.T) {
+	for _, scenario := range []string{"duplicate", "conflict", "contributor limit", "expiry", "replacement"} {
+		t.Run(scenario, func(t *testing.T) {
+			forwarder := &recordingHunterForwarder{}
+			buffers := NewBufferManager(time.Minute, 10)
+			tracker := TestCallTracker(t)
+			processor := NewVoIPPacketProcessor(tracker, forwarder, buffers)
+			tcp := NewHunterForwardHandler(tracker, forwarder, buffers)
+			processor.SetTCPHandler(tcp)
+			t.Cleanup(func() { processor.Close(); tcp.Close(); buffers.Close() })
+			retention := sipretention.New(8<<20, 8<<20)
+			require.NoError(t, processor.SetSIPRetention(retention))
+			filter := newLocalProofFilter()
+			processor.SetApplicationFilter(filter)
+			clock := observationclock.NewReplay()
+			at := time.Unix(100, 0)
+			clock.Advance(at)
+			require.NoError(t, processor.SetSMSObservationClock(clock))
+			config := smsflow.Config{Keywords: []string{"secret"}, Assembly: sms.Config{Lifetime: time.Minute}}
+			if scenario == "contributor limit" {
+				config.MaxPendingMessages = 1
+			}
+			require.NoError(t, processor.SetSMSConfig(config))
+			controller := processor.udpHandler.capturePolicy.sms
+			fixture := &udpSelectionHarness{t: t, ip: "192.0.2.1", peer: "198.51.100.2", family: "ipv4"}
+			sendFirst := func(text string) []byte {
+				raw := hunterSMS(t, "multipart-first", text, 1, 1)
+				packet := fixture.packet(5060, 5060, raw)
+				packet.Metadata().Timestamp = at
+				require.True(t, processor.udpHandler.HandleUDPPacket(capture.PacketInfo{Packet: packet, Interface: "test0", LinkType: layers.LinkTypeEthernet}, packet.TransportLayer().(*layers.UDP)))
+				require.NoError(t, processor.DrainSIP(t.Context()))
+				return raw
+			}
+			processor.SetSMSObservationDomain(7)
+			first := sendFirst("sec")
+			require.Equal(t, 1, controller.Stats().PendingMessages)
+			require.Zero(t, forwarder.count())
+			switch scenario {
+			case "duplicate":
+				sendFirst("sec")
+				require.EqualValues(t, 1, controller.Stats().Duplicates)
+				require.Equal(t, 1, controller.Stats().PendingMessages)
+			case "conflict":
+				sendFirst("other")
+				require.Positive(t, controller.Stats().Rejected)
+				require.Zero(t, controller.Stats().PendingMessages)
+			case "expiry":
+				at = at.Add(time.Minute)
+				clock.Advance(at)
+			case "replacement":
+				filter.revision.Store(2)
+			}
+			second := hunterSMS(t, "multipart-second", "ret", 2, 2)
+			nf, tf := hunterFlow(t)
+			require.True(t, tcp.HandleSIPMessageAt(second, "multipart-second", "192.0.2.1:5060", "198.51.100.2:5060", nf, tf, at.Add(time.Second)))
+			require.NoError(t, processor.DrainSIP(t.Context()))
+			if scenario == "duplicate" {
+				require.Equal(t, 2, forwarder.count())
+				for i, raw := range [][]byte{first, second} {
+					require.Equal(t, raw, forwarder.records[i].packet.TransportLayer().LayerPayload())
+					require.Equal(t, "secret", forwarder.records[i].meta.GetSip().GetSms().GetAssembly().GetText())
+				}
+			} else {
+				require.Zero(t, forwarder.count())
+				if scenario == "expiry" {
+					require.EqualValues(t, 1, controller.Stats().Expired)
+					require.Equal(t, 1, controller.Stats().PendingMessages, "late part starts a new group")
+				}
+				if scenario == "contributor limit" {
+					require.Positive(t, controller.Stats().ResourceLimited)
+				}
+			}
+			processor.Close()
+			tcp.Close()
+			buffers.Close()
+			tracker.Shutdown()
+			require.Zero(t, retention.Snapshot().PayloadBytes)
+			require.Zero(t, retention.Snapshot().MetadataBytes)
+		})
+	}
 }

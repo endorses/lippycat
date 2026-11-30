@@ -309,9 +309,7 @@ func (m *Model) processPendingPackets(packets []components.PacketDisplay) {
 		}
 
 		// Write to streaming save if active (must be synchronous)
-		if m.activeWriter != nil {
-			_ = m.activeWriter.WritePacket(pkt)
-		}
+		m.writeStreamingPacket(pkt)
 	}
 
 	// Update statistics view ONCE after processing entire batch

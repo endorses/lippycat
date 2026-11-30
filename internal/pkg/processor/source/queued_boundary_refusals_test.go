@@ -44,8 +44,15 @@ func TestLocalQueuedBoundaryRefusalSettlesOnce(t *testing.T) {
 			require.Len(t, batch.Envelopes, 1, "one surviving product remains deliverable")
 			require.Equal(t, 1, releases)
 			require.Equal(t, map[bool]int{false: 1, true: 2}[consumer], calls, "removed product never rechecked")
-			require.Zero(t, batch.Stats.GetQueuedBoundaryRefusedPacketProducts(), "sealed publication is never rewritten")
+			if consumer {
+				require.Zero(t, batch.Stats.GetQueuedBoundaryRefusedPacketProducts(), "consumer refusal cannot rewrite the sealed snapshot")
+				require.EqualValues(t, 2, batch.Stats.GetSelectedPacketProducts())
+			} else {
+				require.EqualValues(t, 1, batch.Stats.GetQueuedBoundaryRefusedPacketProducts(), "seal includes its own selection refusals")
+				require.EqualValues(t, 1, batch.Stats.GetSelectedPacketProducts())
+			}
 			st := s.Stats()
+			require.Equal(t, batch.Stats.GetSelectedPacketProducts(), st.SelectedPacketProducts, "consumer retry cannot manufacture another selection")
 			require.True(t, st.QueuedBoundaryRefusedPacketProductsKnown)
 			require.EqualValues(t, 1, st.QueuedBoundaryRefusedPacketProducts)
 			require.EqualValues(t, 1, st.BatchChannelDrops)
@@ -139,6 +146,11 @@ func TestLocalQueuedBoundaryRefusalExcludesOtherStages(t *testing.T) {
 			}
 			require.Equal(t, 1, released)
 			require.Zero(t, s.Stats().QueuedBoundaryRefusedPacketProducts)
+			if mode == "queue" || mode == "retirement" {
+				require.EqualValues(t, 1, s.Stats().SelectedPacketProducts)
+			} else {
+				require.Zero(t, s.Stats().SelectedPacketProducts)
+			}
 			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 		})
 	}

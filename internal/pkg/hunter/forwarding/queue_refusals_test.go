@@ -26,23 +26,37 @@ func TestActualQueueRefusalsDistinguishSuccessfulSpill(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			collector := hunterstats.New()
+			require.Nil(t, collector.ToProto(0).SelectedPacketProducts)
 			queue := make(chan *pipeline.PacketBatch, 1)
 			m := New(Config{BatchSize: 1, DeferAdmission: true, DiskBufferEnabled: tc.disk, DiskBufferDir: t.TempDir(), DiskBufferMaxSize: tc.limit}, collector, nil, ctx, queue)
 			t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+			require.NotNil(t, collector.ToProto(0).SelectedPacketProducts)
+			require.Zero(t, collector.ToProto(0).GetSelectedPacketProducts())
 			for range 3 {
 				require.True(t, m.AddPacketToBatch(packet()))
 				m.SendBatch()
 			}
 			require.Len(t, queue, 1)
 			heartbeat := collector.ToProto(0)
+			require.EqualValues(t, 3, heartbeat.GetSelectedPacketProducts())
+			require.Zero(t, heartbeat.GetBestEffortHandedOffPacketProducts())
 			require.Zero(t, heartbeat.GetSelectionRevalidationRejectedPacketProducts(), "queue admission failures are not selection revalidation")
 			require.Equal(t, tc.want, heartbeat.GetBatchQueueRefusedPacketProducts())
 			require.Equal(t, tc.want, heartbeat.BatchChannelDrops)
 			require.Equal(t, tc.want, heartbeat.PacketsDropped, "queue subset is included exactly once")
 			if tc.disk && tc.want == 0 {
 				require.EqualValues(t, 2, m.GetDiskBufferMetrics().PendingBatches)
+				replayed, settled, err := m.readBudgetedDiskBatch()
+				require.NoError(t, err)
+				require.Zero(t, settled.PacketProducts)
+				require.True(t, replayed.Stats.SelectedPacketProductsKnown)
+				require.EqualValues(t, 2, replayed.Stats.SelectedPacketProducts)
+				releasePayloads(replayed.Packets)
+				require.EqualValues(t, 3, collector.ToProto(0).GetSelectedPacketProducts())
 			}
 			first := <-queue
+			require.True(t, first.Stats.SelectedPacketProductsKnown)
+			require.EqualValues(t, 1, first.Stats.SelectedPacketProducts)
 			require.True(t, first.Stats.BatchQueueRefusedPacketProductsKnown)
 			require.Zero(t, first.Stats.BatchQueueRefusedPacketProducts, "published snapshot predates later refusals")
 			if !tc.disk || tc.want > 0 {
@@ -51,6 +65,89 @@ func TestActualQueueRefusalsDistinguishSuccessfulSpill(t *testing.T) {
 				next := <-queue
 				require.True(t, next.Stats.BatchQueueRefusedPacketProductsKnown)
 				require.Equal(t, tc.want, next.Stats.BatchQueueRefusedPacketProducts)
+				require.Equal(t, heartbeat.BatchChannelDrops, next.Stats.BatchChannelDrops)
+				require.Equal(t, heartbeat.PacketsDropped, next.Stats.Dropped)
+			}
+		})
+	}
+}
+
+func TestQueueRefusalHeartbeatsObserveBothCountersTogether(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	collector := hunterstats.New()
+	queue := make(chan *pipeline.PacketBatch, 1)
+	m := New(Config{BatchSize: 1, DeferAdmission: true}, collector, nil, ctx, queue)
+	t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+	require.True(t, m.AddPacketToBatch(packet()))
+	m.SendBatch()
+	require.Len(t, queue, 1)
+
+	const attempts = 512
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range attempts {
+			m.AddPacketToBatch(packet())
+			m.SendBatch()
+		}
+	}()
+
+	for {
+		stats := collector.ToProto(0)
+		if stats.GetBatchQueueRefusedPacketProducts() != stats.BatchChannelDrops {
+			<-done
+			t.Fatalf("heartbeat observed %d queue refusals and %d legacy drops", stats.GetBatchQueueRefusedPacketProducts(), stats.BatchChannelDrops)
+		}
+		select {
+		case <-done:
+			stats := collector.ToProto(0)
+			require.EqualValues(t, attempts, stats.GetBatchQueueRefusedPacketProducts())
+			require.EqualValues(t, attempts, stats.PacketsDropped)
+			return
+		default:
+		}
+	}
+}
+
+type readOnlyQueueRefusals struct {
+	flowStats
+	refused uint64
+}
+
+func (s *readOnlyQueueRefusals) GetBatchQueueRefusedPacketProducts() uint64 { return s.refused }
+
+type splitQueueRefusals struct{ readOnlyQueueRefusals }
+
+func (s *splitQueueRefusals) IncrementBatchQueueRefusedPacketProducts(count uint64) {
+	s.refused += count
+}
+
+func TestQueueRefusalLegacyCollectorAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		collector StatsCollector
+		known     bool
+	}{
+		{name: "read only", collector: &readOnlyQueueRefusals{refused: 9}},
+		{name: "split recorder", collector: &splitQueueRefusals{}, known: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			queue := make(chan *pipeline.PacketBatch, 1)
+			m := New(Config{BatchSize: 1, DeferAdmission: true}, tc.collector, nil, ctx, queue)
+			t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+			for range 2 {
+				require.True(t, m.AddPacketToBatch(packet()))
+				m.SendBatch()
+			}
+			<-queue
+			require.True(t, m.AddPacketToBatch(packet()))
+			m.SendBatch()
+			batch := <-queue
+			require.EqualValues(t, 1, batch.Stats.BatchChannelDrops)
+			require.Equal(t, tc.known, batch.Stats.BatchQueueRefusedPacketProductsKnown)
+			if tc.known {
+				require.EqualValues(t, 1, batch.Stats.BatchQueueRefusedPacketProducts)
 			}
 		})
 	}

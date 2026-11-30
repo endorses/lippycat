@@ -18,27 +18,28 @@ import (
 
 // HTTPRequest represents an aggregated HTTP request/response pair
 type HTTPRequest struct {
-	RequestID    string
-	Method       string
-	Path         string
-	Host         string
-	StatusCode   int
-	StatusReason string
-	ContentType  string
-	UserAgent    string
-	Server       string
-	RequestSize  int64
-	ResponseSize int64
-	ResponseTime int64 // RTT in milliseconds
-	Timestamp    time.Time
-	SrcIP        string
-	DstIP        string
-	SrcPort      string
-	DstPort      string
-	HasResponse  bool
-	Headers      map[string]string
-	QueryString  string
-	BodyPreview  string
+	presentationKey string
+	RequestID       string
+	Method          string
+	Path            string
+	Host            string
+	StatusCode      int
+	StatusReason    string
+	ContentType     string
+	UserAgent       string
+	Server          string
+	RequestSize     int64
+	ResponseSize    int64
+	ResponseTime    int64 // RTT in milliseconds
+	Timestamp       time.Time
+	SrcIP           string
+	DstIP           string
+	SrcPort         string
+	DstPort         string
+	HasResponse     bool
+	Headers         map[string]string
+	QueryString     string
+	BodyPreview     string
 }
 
 // retainedHTTPRequestHeap keeps the oldest request available for bounded ingestion
@@ -50,7 +51,10 @@ func (h retainedHTTPRequestHeap) Less(i, j int) bool {
 	if !h[i].Timestamp.Equal(h[j].Timestamp) {
 		return h[i].Timestamp.Before(h[j].Timestamp)
 	}
-	return h[i].RequestID < h[j].RequestID
+	if h[i].RequestID != h[j].RequestID {
+		return h[i].RequestID < h[j].RequestID
+	}
+	return h[i].presentationKey < h[j].presentationKey
 }
 func (h retainedHTTPRequestHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
 func (h *retainedHTTPRequestHeap) Push(value any) {
@@ -119,26 +123,28 @@ func (hv *HTTPView) UpdateFromPacket(pkt *types.PacketDisplay) {
 		requestID = fmt.Sprintf("%s:%s->%s:%s", pkt.DstIP, pkt.DstPort, pkt.SrcIP, pkt.SrcPort)
 	}
 
-	request, exists := hv.requestMap[requestID]
+	presentationKey := filePresentationKey(pkt, requestID)
+	request, exists := hv.requestMap[presentationKey]
 	if !exists && pkt.HTTPData.Type == "request" {
 		// New request
 		request = &HTTPRequest{
-			RequestID:   requestID,
-			Method:      pkt.HTTPData.Method,
-			Path:        pkt.HTTPData.Path,
-			Host:        pkt.HTTPData.Host,
-			UserAgent:   pkt.HTTPData.UserAgent,
-			ContentType: pkt.HTTPData.ContentType,
-			Timestamp:   pkt.Timestamp,
-			SrcIP:       pkt.SrcIP,
-			DstIP:       pkt.DstIP,
-			SrcPort:     pkt.SrcPort,
-			DstPort:     pkt.DstPort,
-			RequestSize: pkt.HTTPData.ContentLength,
-			QueryString: pkt.HTTPData.QueryString,
-			Headers:     maps.Clone(pkt.HTTPData.Headers),
+			presentationKey: presentationKey,
+			RequestID:       requestID,
+			Method:          pkt.HTTPData.Method,
+			Path:            pkt.HTTPData.Path,
+			Host:            pkt.HTTPData.Host,
+			UserAgent:       pkt.HTTPData.UserAgent,
+			ContentType:     pkt.HTTPData.ContentType,
+			Timestamp:       pkt.Timestamp,
+			SrcIP:           pkt.SrcIP,
+			DstIP:           pkt.DstIP,
+			SrcPort:         pkt.SrcPort,
+			DstPort:         pkt.DstPort,
+			RequestSize:     pkt.HTTPData.ContentLength,
+			QueryString:     pkt.HTTPData.QueryString,
+			Headers:         maps.Clone(pkt.HTTPData.Headers),
 		}
-		hv.requestMap[requestID] = request
+		hv.requestMap[presentationKey] = request
 	} else if exists && pkt.HTTPData.Type == "response" {
 		// Update with response data
 		request.StatusCode = pkt.HTTPData.StatusCode
@@ -156,21 +162,22 @@ func (hv *HTTPView) UpdateFromPacket(pkt *types.PacketDisplay) {
 	} else if !exists && pkt.HTTPData.Type == "response" {
 		// Response without request (late join or missed request)
 		request = &HTTPRequest{
-			RequestID:    requestID,
-			StatusCode:   pkt.HTTPData.StatusCode,
-			StatusReason: pkt.HTTPData.StatusReason,
-			ContentType:  pkt.HTTPData.ContentType,
-			Server:       pkt.HTTPData.Server,
-			ResponseSize: pkt.HTTPData.ContentLength,
-			Timestamp:    pkt.Timestamp,
-			SrcIP:        pkt.DstIP,   // Reversed for response
-			DstIP:        pkt.SrcIP,   // Reversed for response
-			SrcPort:      pkt.DstPort, // Reversed for response
-			DstPort:      pkt.SrcPort, // Reversed for response
-			HasResponse:  true,
-			BodyPreview:  pkt.HTTPData.BodyPreview,
+			presentationKey: presentationKey,
+			RequestID:       requestID,
+			StatusCode:      pkt.HTTPData.StatusCode,
+			StatusReason:    pkt.HTTPData.StatusReason,
+			ContentType:     pkt.HTTPData.ContentType,
+			Server:          pkt.HTTPData.Server,
+			ResponseSize:    pkt.HTTPData.ContentLength,
+			Timestamp:       pkt.Timestamp,
+			SrcIP:           pkt.DstIP,   // Reversed for response
+			DstIP:           pkt.SrcIP,   // Reversed for response
+			SrcPort:         pkt.DstPort, // Reversed for response
+			DstPort:         pkt.SrcPort, // Reversed for response
+			HasResponse:     true,
+			BodyPreview:     pkt.HTTPData.BodyPreview,
 		}
-		hv.requestMap[requestID] = request
+		hv.requestMap[presentationKey] = request
 	}
 
 	if request == nil || (exists && pkt.HTTPData.Type != "response") {
@@ -182,7 +189,7 @@ func (hv *HTTPView) UpdateFromPacket(pkt *types.PacketDisplay) {
 		const maxRequests = 1000
 		if len(hv.requestMap) > maxRequests {
 			oldest := heap.Pop(&hv.retained).(*HTTPRequest)
-			delete(hv.requestMap, oldest.RequestID)
+			delete(hv.requestMap, oldest.presentationKey)
 		}
 	}
 	hv.dirty = true
@@ -201,7 +208,7 @@ func (hv *HTTPView) PreparePresentation() {
 	}
 	selectedID := ""
 	if selected := hv.GetSelected(); selected != nil {
-		selectedID = selected.RequestID
+		selectedID = selected.presentationKey
 	}
 	hv.requests = make([]HTTPRequest, 0, len(hv.requestMap))
 	for _, r := range hv.requestMap {
@@ -215,12 +222,15 @@ func (hv *HTTPView) PreparePresentation() {
 		if !hv.requests[i].Timestamp.Equal(hv.requests[j].Timestamp) {
 			return hv.requests[i].Timestamp.Before(hv.requests[j].Timestamp)
 		}
-		return hv.requests[i].RequestID < hv.requests[j].RequestID
+		if hv.requests[i].RequestID != hv.requests[j].RequestID {
+			return hv.requests[i].RequestID < hv.requests[j].RequestID
+		}
+		return hv.requests[i].presentationKey < hv.requests[j].presentationKey
 	})
 
 	// Preserve inspection by request identity if following has been disabled.
 	for i := range hv.requests {
-		if hv.requests[i].RequestID == selectedID {
+		if hv.requests[i].presentationKey == selectedID {
 			hv.selected = i
 			break
 		}

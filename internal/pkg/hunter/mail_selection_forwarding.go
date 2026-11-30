@@ -19,18 +19,27 @@ import (
 // producer seals custody. Ordinary predicate lifetimes never become signed
 // capture artifacts or acquire authorization from transported metadata.
 func (p *MailPacketSelectionProvider) forwardSelectedEmailPacket(info capture.PacketInfo, metadata *data.PacketMetadata, selection mailPacketSelection, localGuard func() bool, release func()) error {
+	return p.publish(info, selectedMailMetadata(info, metadata, len(selection.owners), false), p.mailSelectionCheck(selection, localGuard), release)
+}
+
+func selectedMailMetadata(info capture.PacketInfo, metadata *data.PacketMetadata, ownerCount int, detached bool) *data.PacketMetadata {
 	protocol := "SMTP"
 	if metadata.GetProtocol() == "POP3" || metadata.GetProtocol() == "IMAP" {
 		protocol = metadata.GetProtocol()
 	}
 	// Singular completed metadata requires exactly one semantic owner. Raw IP
 	// selection without an owner and shared originals carry flow metadata only.
-	if len(selection.owners) != 1 {
+	if ownerCount != 1 {
 		metadata = &data.PacketMetadata{}
 	}
 	flow, _ := protocolmeta.EnrichForReassembly(info.Packet)
 	if flow != nil {
-		if metadata != nil {
+		if detached {
+			// The ordered native ticket owns this immutable email projection
+			// through normalization. Only the per-original flow needs its own
+			// descriptor, as other tickets can share the same email fields.
+			metadata = &data.PacketMetadata{Email: metadata.GetEmail()}
+		} else if metadata != nil {
 			metadata = proto.Clone(metadata).(*data.PacketMetadata)
 		} else {
 			metadata = &data.PacketMetadata{}
@@ -39,17 +48,23 @@ func (p *MailPacketSelectionProvider) forwardSelectedEmailPacket(info capture.Pa
 		metadata.SrcPort, metadata.DstPort, metadata.Transport = flow.SrcPort, flow.DstPort, flow.Transport
 		metadata.Protocol = protocol
 	}
-	return p.publish(info, metadata, func(env *pipeline.PacketEnvelope) bool {
-		env.LocalSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(selection.direct), Owners: make([]pipeline.SelectionTokenSet, len(selection.owners))}
-		for i, owner := range selection.owners {
-			env.LocalSelection.Owners[i] = pipeline.SelectionTokenSet(owner)
-		}
-		env.LocalSelection = env.LocalSelection.Clone()
-		if selection.unfiltered != ([32]byte{}) {
-			if env.LocalSelection.Direct == nil {
-				env.LocalSelection.Direct = make(pipeline.SelectionTokenSet)
+	return metadata
+}
+
+func (p *MailPacketSelectionProvider) mailSelectionCheck(selection mailPacketSelection, localGuard func() bool) func(*pipeline.PacketEnvelope) bool {
+	return func(env *pipeline.PacketEnvelope) bool {
+		if env.LocalSelection == nil {
+			env.LocalSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(selection.direct), Owners: make([]pipeline.SelectionTokenSet, len(selection.owners))}
+			for i, owner := range selection.owners {
+				env.LocalSelection.Owners[i] = pipeline.SelectionTokenSet(owner)
 			}
-			env.LocalSelection.Direct[unfilteredSelection] = selection.unfiltered
+			env.LocalSelection = env.LocalSelection.Clone()
+			if selection.unfiltered != ([32]byte{}) {
+				if env.LocalSelection.Direct == nil {
+					env.LocalSelection.Direct = make(pipeline.SelectionTokenSet)
+				}
+				env.LocalSelection.Direct[unfilteredSelection] = selection.unfiltered
+			}
 		}
 		if p.filter == nil || localGuard != nil && !localGuard() {
 			return false
@@ -67,7 +82,7 @@ func (p *MailPacketSelectionProvider) forwardSelectedEmailPacket(info capture.Pa
 		env.DirectMatchedFilterIDs = direct
 		env.InheritedMatchedFilterIDs = inherited
 		return true
-	}, release)
+	}
 }
 
 // Native mail uses captured grouped selection. Legacy fallback interfaces are

@@ -4,7 +4,6 @@ package hunt
 
 import (
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -12,9 +11,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/debugserver"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
-	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -99,6 +98,9 @@ Example:
 				"For TLS connections, provide a CA certificate: --tls-ca=/path/to/ca.crt\n" +
 				"Or skip verification (INSECURE - testing only): --tls-skip-verify\n" +
 				"Or disable TLS entirely (NOT RECOMMENDED): --insecure")
+		}
+		if len(config.Processors) == 0 {
+			return fmt.Errorf("processor address is required (use --processor or --processors)")
 		}
 		if err := hunter.ValidateMediaRuleConfig(config); err != nil {
 			return err
@@ -200,7 +202,9 @@ func init() {
 	}
 	// Processor selectors (persistent so subcommands inherit them).
 	HuntCmd.PersistentFlags().StringVarP(&processorAddr, "processor", "P", "", "Processor address (host:port)")
-	failover.Register(HuntCmd.PersistentFlags(), viper.GetViper(), "hunter")
+	if err := registerHunterFailoverFlags(viper.GetViper(), eventPolicyFlags); err != nil {
+		panic(err)
+	}
 
 	// Hunter configuration (persistent for subcommands)
 	// --id is the new flag, --hunter-id is deprecated
@@ -213,7 +217,7 @@ func init() {
 	var replayCount uint64
 	cmdutil.RegisterUint64CountFlag(HuntCmd.PersistentFlags(), &replayCount, hunterOfflinePassesSetting, "", "Total finite source-order file passes (positive integer; requires --read-file)")
 	cmdutil.WrapBoolFlag(HuntCmd.PersistentFlags().Lookup("replay-pace"), hunterOfflinePaceSetting)
-	HuntCmd.PersistentFlags().StringArrayVar(&offlineFiles, "read-file", nil, "Read a finite file pass in argument order (repeat for multiple inputs; requires reliable packets)")
+	HuntCmd.PersistentFlags().StringArrayVar(&offlineFiles, "read-file", nil, "Read capture files in argument order (repeatable). Packet mode requires reliable delivery")
 	HuntCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	HuntCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &promiscuous, promiscSetting, "p", "Enable promiscuous mode")
@@ -279,7 +283,6 @@ func init() {
 	HuntCmd.PersistentFlags().StringVar(&eventSpoolExhaustionPolicy, "event-spool-exhaustion-policy", "drop_oldest", "Event spool exhaustion policy: drop_oldest or drop_new")
 
 	// Bind to viper for config file support
-	_ = viper.BindPFlag("hunter.processor_addr", HuntCmd.PersistentFlags().Lookup("processor"))
 	_ = viper.BindPFlag("hunter.id", HuntCmd.PersistentFlags().Lookup("id"))
 	// Also bind to old key for backward compatibility with config files
 	_ = viper.BindPFlag("hunter.hunter_id", HuntCmd.PersistentFlags().Lookup("id"))

@@ -62,3 +62,6 @@ func (o *rawConsumerOwner) SealAndReady() bool {
 	o.sealed = true
 	return true
 }
+
+// Ready observes accepted deferred work without sealing child transfers.
+func (o *rawConsumerOwner) Ready() bool { o.mu.Lock(); defer o.mu.Unlock(); return o.active == 0 }

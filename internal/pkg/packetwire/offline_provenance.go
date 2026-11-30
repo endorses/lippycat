@@ -169,10 +169,10 @@ func OfflineProvenanceFromProto(value *data.OfflinePacketProvenance) (OfflinePro
 		return out, errors.New("invalid offline provenance version or fields")
 	}
 	c := value.Context
-	if c == nil || len(c.ProtoReflect().GetUnknown()) != 0 || c.Format < 1 || c.Format > 2 || c.ByteOrder < 1 || c.ByteOrder > 2 || c.Snaplen == 0 || c.TimestampResolutionBase != 2 && c.TimestampResolutionBase != 10 || c.TimestampResolutionBase == 2 && c.TimestampResolutionExponent > 63 || c.TimestampResolutionBase == 10 && c.TimestampResolutionExponent > 19 {
+	if c == nil || len(c.ProtoReflect().GetUnknown()) != 0 || c.Format < 1 || c.Format > 2 || c.ByteOrder < 1 || c.ByteOrder > 2 || c.TimestampResolutionBase != 2 && c.TimestampResolutionBase != 10 || c.TimestampResolutionBase == 2 && c.TimestampResolutionExponent > 63 || c.TimestampResolutionBase == 10 && c.TimestampResolutionExponent > 19 {
 		return out, errors.New("invalid offline capture context")
 	}
-	if c.Format == uint32(offline.CaptureFormatPCAP) && (c.SectionId != 0 || c.InterfaceId != 0 || c.TimestampMissing || c.TimestampOffset != 0 || c.TimestampResolutionBase != 10 || c.TimestampResolutionExponent != 6 && c.TimestampResolutionExponent != 9) {
+	if c.Format == uint32(offline.CaptureFormatPCAP) && (c.SectionId != 0 || c.InterfaceId != 0 || c.Snaplen == 0 || c.TimestampMissing || c.TimestampOffset != 0 || c.TimestampResolutionBase != 10 || c.TimestampResolutionExponent != 6 && c.TimestampResolutionExponent != 9) {
 		return out, errors.New("invalid classic PCAP capture context")
 	}
 	if c.LinkType != value.OriginalLinkType {
@@ -190,7 +190,9 @@ func OfflineProvenanceFromProto(value *data.OfflinePacketProvenance) (OfflinePro
 	if err != nil {
 		return out, err
 	}
-	if originalKnown == c.TimestampMissing || !effectiveKnown || uint32(original.InterfaceIndex) != c.InterfaceId || uint32(original.CaptureLength) > c.Snaplen {
+	// A zero PCAPNG snaplen declares no interface cap. Readers and wire
+	// admission still enforce their own packet and record bounds.
+	if originalKnown == c.TimestampMissing || !effectiveKnown || uint32(original.InterfaceIndex) != c.InterfaceId || c.Snaplen != 0 && uint32(original.CaptureLength) > c.Snaplen {
 		return out, errors.New("offline capture time or interface availability mismatch")
 	}
 	observation, known, err := exactTimeFromProto(value.ObservationTime)

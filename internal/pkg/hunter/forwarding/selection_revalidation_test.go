@@ -47,6 +47,36 @@ func selectedRevalidationPacket() *pipeline.PacketEnvelope {
 	return &pipeline.PacketEnvelope{Data: []byte{1}, LocalSelection: &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"withdrawn": {1}}}}
 }
 
+func TestOrdinaryRemoteMediaEvidenceCannotBypassAuthorityValidation(t *testing.T) {
+	for _, protected := range []bool{false, true} {
+		t.Run(map[bool]string{false: "missing resolver", true: "protected capture"}[protected], func(t *testing.T) {
+			collector := hunterstats.New()
+			config := Config{BatchSize: 8, RequireCaptureProvenance: protected,
+				CaptureAllowed:           func(time.Time) bool { return true },
+				ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true },
+				BatchSink: func(*pipeline.PacketBatch) error {
+					t.Fatal("ordinary token admitted without its authority owner")
+					return nil
+				},
+			}
+			if protected {
+				config.ValidateRemoteMedia = func(*pipeline.PacketEnvelope, [32]byte) ([]string, bool) {
+					t.Fatal("protected capture cannot interpret an ordinary remote media token")
+					return nil, false
+				}
+			}
+			manager := New(config, collector, nil, t.Context(), nil)
+			t.Cleanup(func() { require.NoError(t, manager.Close()) })
+			envelope := &pipeline.PacketEnvelope{Data: []byte{1}, Source: pipeline.SourceProvenance{CapturePolicyGeneration: manager.captureGeneration},
+				LocalSelection: &pipeline.LocalSelectionProof{RemoteMedia: [32]byte{1}}, MatchedFilterIDs: []string{"remote"}}
+			_, err := manager.AddObservedPacket(envelope)
+			require.ErrorIs(t, err, ErrCaptureProvenance)
+			manager.SendBatch()
+			require.EqualValues(t, 1, collector.GetDropped())
+		})
+	}
+}
+
 func TestQueuedSealRevalidationCountsOnlyClassifiedRefusalOnce(t *testing.T) {
 	for _, outcome := range []string{"callback", "continuing association callback", "ordinary proof", "opaque ordinary proof", "malformed callback", "artifact callback", "opaque callback", "remote callback", "mixed remote callback", "radius callback", "authority validator", "remote validator", "mixed remote validator", "source policy", "unsupported matcher", "legacy missing proof", "partial survives", "initial refusal", "close", "sink failure"} {
 		t.Run(outcome, func(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/captureconfig"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
@@ -39,6 +40,7 @@ const LegacyReadTimeoutEnvironment = "PCAP_TIMEOUT_MS"
 var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
 var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
+var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
 
 // Resources retains selected semantic requests. Runtime inheritance and unit
 // conversion are projected separately by Report, never mistaken for measurement.
@@ -52,6 +54,7 @@ type Resources struct {
 	Shutdown                                             huntershutdown.Limits
 	IPv4Defrag                                           capture.IPv4DefragConfig
 	IPv6Defrag                                           capture.IPv6DefragConfig
+	OfflineReader                                        capture.OfflineReaderLimits
 	sources                                              map[string]cmdutil.SettingSource
 }
 
@@ -219,6 +222,13 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		r.sources[key] = source
 	}
 	r.Shutdown, sources, err = ResolveShutdownLimitsWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range sources {
+		r.sources[key] = source
+	}
+	r.OfflineReader, sources, err = OfflineReaderSettings.ResolveLimits(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

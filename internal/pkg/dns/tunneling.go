@@ -86,7 +86,8 @@ type AlertConfig struct {
 
 // TunnelingDetector detects potential DNS tunneling attempts.
 type TunnelingDetector struct {
-	clocks        [2]tunnelingClock
+	clocks        [clockdomain.Count]tunnelingClock
+	ownedClocks   map[clockdomain.Domain]*tunnelingClock
 	touch         uint64
 	mu            sync.RWMutex
 	domainStats   map[tunnelingDomainKey]*domainStats
@@ -319,14 +320,14 @@ func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, sr
 	key := tunnelingDomainKey{clockDomain: domain, scope: scope, domain: baseDomain}
 	td.advanceClock(domain, observedAt)
 	stats, exists := td.domainStats[key]
-	if exists && td.expired(stats.LastSeen, td.clocks[domain].watermark) {
+	if exists && td.expired(stats.LastSeen, td.clock(domain).watermark) {
 		td.removeDomain(key)
 		exists = false
 	}
 	// An already-expired observation cannot recreate evidence, evict a fresh
 	// domain or revive debounce after retirement. Preserve each caller's strict
 	// or inclusive deadline contract through the same predicate used by expiry.
-	if td.expired(observedAt, td.clocks[domain].watermark) {
+	if td.expired(observedAt, td.clock(domain).watermark) {
 		metadata.TunnelingScore = 0
 		return TunnelingDecision{Domain: baseDomain, Entropy: entropy, Stale: true}
 	}
@@ -660,21 +661,22 @@ func IsSuspiciousName(name string) bool {
 // evictOldest preserves chronological ordering within each clock domain.
 // Across domains it compares monotonic touch ordinals, never capture dates.
 func (td *TunnelingDetector) evictOldest() {
-	var keys [2]tunnelingDomainKey
-	var values [2]*domainStats
+	keys := make(map[clockdomain.Domain]tunnelingDomainKey)
+	values := make(map[clockdomain.Domain]*domainStats)
 	for key, value := range td.domainStats {
 		old := values[key.clockDomain]
 		if old == nil || value.LastSeen.Before(old.LastSeen) || value.LastSeen.Equal(old.LastSeen) && key.less(keys[key.clockDomain]) {
 			keys[key.clockDomain], values[key.clockDomain] = key, value
 		}
 	}
-	selected := -1
+	var selected clockdomain.Domain
+	have := false
 	for domain, value := range values {
-		if value != nil && (selected < 0 || value.touched < values[selected].touched || value.touched == values[selected].touched && keys[domain].less(keys[selected])) {
-			selected = domain
+		if value != nil && (!have || value.touched < values[selected].touched || value.touched == values[selected].touched && keys[domain].less(keys[selected])) {
+			selected, have = domain, true
 		}
 	}
-	if selected >= 0 {
+	if have {
 		td.removeDomain(keys[selected])
 	}
 }
@@ -696,7 +698,7 @@ func (td *TunnelingDetector) nextTouch() {
 	td.touch++
 }
 func (td *TunnelingDetector) advanceClock(domain clockdomain.Domain, at time.Time) {
-	clock := &td.clocks[domain]
+	clock := td.clock(domain)
 	if !clock.known || at.After(clock.watermark) {
 		clock.watermark, clock.known = at, true
 	}
@@ -747,7 +749,7 @@ func (td *TunnelingDetector) ExpireDomain(domain clockdomain.Domain, at time.Tim
 
 	td.advanceClock(domain, at)
 	for k, v := range td.domainStats {
-		if k.clockDomain == domain && td.expired(v.LastSeen, td.clocks[domain].watermark) {
+		if k.clockDomain == domain && td.expired(v.LastSeen, td.clock(domain).watermark) {
 			td.removeDomain(k)
 		}
 	}
@@ -765,7 +767,11 @@ func (td *TunnelingDetector) ResetDomain(domain clockdomain.Domain) {
 			td.removeDomain(key)
 		}
 	}
-	td.clocks[domain] = tunnelingClock{}
+	if domain.OwnedReplay() {
+		delete(td.ownedClocks, domain)
+	} else {
+		td.clocks[domain] = tunnelingClock{}
+	}
 }
 func (td *TunnelingDetector) Reset() {
 	td.mu.Lock()
@@ -773,7 +779,8 @@ func (td *TunnelingDetector) Reset() {
 	clear(td.domainStats)
 	clear(td.srcIPs)
 	clear(td.lastAlerted)
-	td.clocks = [2]tunnelingClock{}
+	td.clocks = [clockdomain.Count]tunnelingClock{}
+	clear(td.ownedClocks)
 	td.touch = 0
 }
 
@@ -908,4 +915,19 @@ func (td *TunnelingDetector) GetSuspiciousDomains(threshold float64, limit int) 
 		limit = len(reports)
 	}
 	return reports[:limit]
+}
+
+func (td *TunnelingDetector) clock(domain clockdomain.Domain) *tunnelingClock {
+	if !domain.OwnedReplay() {
+		return &td.clocks[domain]
+	}
+	if td.ownedClocks == nil {
+		td.ownedClocks = make(map[clockdomain.Domain]*tunnelingClock)
+	}
+	c := td.ownedClocks[domain]
+	if c == nil {
+		c = &tunnelingClock{}
+		td.ownedClocks[domain] = c
+	}
+	return c
 }

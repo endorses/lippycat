@@ -86,6 +86,8 @@ func ToPacketInfo(e *pipeline.PacketEnvelope) capture.PacketInfo {
 	}
 	if e.Source.Kind == pipeline.SourcePCAPReplay {
 		info.SourceInterfaceID = e.Source.InterfaceIndex
+	} else if e.Source.PacketProvenance != nil {
+		info.SourceInterfaceID = e.Source.PacketProvenance.Context.InterfaceID
 	}
 	return info
 }

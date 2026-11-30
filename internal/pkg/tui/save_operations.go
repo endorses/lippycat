@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
-	"github.com/google/gopacket/layers"
 )
 
 // determineSaveMode returns the save mode (oneshot or streaming)
@@ -27,6 +27,9 @@ func (m *Model) determineSaveMode() string {
 
 // proceedWithSave starts the save operation for the given file path
 func (m *Model) proceedWithSave(filePath string) tea.Cmd {
+	if m.streamingSaves.busy() {
+		return m.markError(fmt.Errorf("streaming save is active or still closing"))
+	}
 	if len(m.packetMarks.records) > 0 {
 		return m.startMarkedPacketExport(filePath)
 	}
@@ -85,6 +88,9 @@ func (m *Model) startOneShotSave(filePath string) tea.Cmd {
 		return m.startOfflineExport(filePath)
 	}
 	return func() tea.Msg {
+		if m.streamingSaves.busy() {
+			return SaveCompleteMsg{Path: filePath, Error: fmt.Errorf("streaming save is active or still closing")}
+		}
 		// Get packets to save
 		packets := m.getPacketsToSave()
 
@@ -96,18 +102,13 @@ func (m *Model) startOneShotSave(filePath string) tea.Cmd {
 			}
 		}
 
-		// Get link type from first packet (default to Ethernet if not set)
-		linkType := layers.LinkTypeEthernet
-		if packets[0].LinkType != 0 {
-			linkType = packets[0].LinkType
+		config, err := residentSaveConfig(packets)
+		if err != nil {
+			return SaveCompleteMsg{Path: filePath, Error: err}
 		}
-
-		// Create one-shot writer
-		writer, err := pcap.NewOneShotWriter(pcap.Config{
-			FilePath: filePath,
-			LinkType: linkType,
-			Snaplen:  pcap.DefaultConfig().Snaplen,
-		})
+		config.FilePath = filePath
+		// Preflight all records before opening or replacing the destination.
+		writer, err := pcap.NewOneShotWriter(config)
 		if err != nil {
 			return SaveCompleteMsg{
 				Success: false,
@@ -153,20 +154,16 @@ func (m *Model) startStreamingSave(filePath string) tea.Cmd {
 	// Get filter function
 	filterFunc := m.getFilterFunction()
 
-	// Get link type from existing packets (default to Ethernet if not set)
-	linkType := layers.LinkTypeEthernet
 	packets := m.getPacketsToSave()
-	if len(packets) > 0 && packets[0].LinkType != 0 {
-		linkType = packets[0].LinkType
+	config, err := residentSaveConfig(packets)
+	if err != nil {
+		return func() tea.Msg { return SaveCompleteMsg{Path: filePath, Error: err} }
 	}
-
-	// Create streaming writer
-	writer, err := pcap.NewStreamingWriter(pcap.Config{
-		FilePath:     filePath,
-		LinkType:     linkType,
-		Snaplen:      pcap.DefaultConfig().Snaplen,
-		SyncInterval: 5 * time.Second,
-	}, filterFunc)
+	config.FilePath = filePath
+	config.SyncInterval = 5 * time.Second
+	state, err := m.ensureStreamingSaveOwner().start(filePath, func() (pcap.PcapWriter, error) {
+		return pcap.NewStreamingWriter(config, filterFunc)
+	})
 
 	if err != nil {
 		// Return error immediately
@@ -179,41 +176,22 @@ func (m *Model) startStreamingSave(filePath string) tea.Cmd {
 		}
 	}
 
-	// Store writer in model
+	// Store writer in model after its joining owner has accepted it.
+	writer := state.writer
 	m.activeWriter = writer
 	m.savePath = filePath
 	m.uiState.StreamingSave = true
 	m.uiState.Footer.SetStreamingSave(true) // Update footer hint
 	m.uiState.Header.SetStreamingSave(true) // Update header status
 
-	// Write existing packets in background to avoid blocking/dropping
-	// Channel buffer is 1000, so writing >1000 packets synchronously would drop packets
-	go func() {
-		for _, pkt := range packets {
-			// Block until packet can be written (don't drop buffered packets)
-			// This is OK because we're in a background goroutine
-			for {
-				err := writer.WritePacket(pkt)
-				if err == nil {
-					break // Success
-				}
-				// If writer is closed or context cancelled, stop trying
-				if err.Error() == "writer is closed" || err.Error() == "writer context cancelled" {
-					return
-				}
-				// If error is "buffer full", retry after short delay
-				time.Sleep(10 * time.Millisecond)
-			}
-		}
-	}()
+	// The joining owner includes the retained-packet feeder as well as file I/O.
+	go state.feed(packets)
 
-	// Show toast notification
-	return m.uiState.Toast.ShowWithKey(
+	toast := m.uiState.Toast.ShowWithKey(
 		fmt.Sprintf("Recording to %s...", filepath.Base(filePath)),
-		components.ToastInfo,
-		components.ToastDurationNormal, // Show for 3 seconds to notify user streaming has started
-		components.ToastKeyFileSave,
+		components.ToastInfo, components.ToastDurationNormal, components.ToastKeyFileSave,
 	)
+	return tea.Batch(toast, state.waitFailure)
 }
 
 // stopStreamingSave stops the active streaming save
@@ -222,28 +200,91 @@ func (m *Model) stopStreamingSave() tea.Cmd {
 		return nil
 	}
 
-	writer := m.activeWriter
+	state := m.retireStreamingSave()
 	path := m.savePath
 
-	// Close writer in goroutine
+	// Closing starts immediately; the command only delivers the joined result.
 	return func() tea.Msg {
-		count := writer.PacketCount()
-		err := writer.Close()
+		err := state.join()
+		count := state.writer.PacketCount()
 
 		if err != nil {
 			return SaveCompleteMsg{
-				Success:   false,
-				Path:      path,
-				Error:     fmt.Errorf("failed to close file: %w", err),
-				Streaming: true,
+				Success:        false,
+				Path:           path,
+				Error:          fmt.Errorf("failed to close file: %w", err),
+				Streaming:      true,
+				streamingState: state,
 			}
 		}
 
 		return SaveCompleteMsg{
-			Success:      true,
-			Path:         path,
-			PacketsSaved: uint64(count),
-			Streaming:    true,
+			Success:        true,
+			Path:           path,
+			PacketsSaved:   uint64(count),
+			Streaming:      true,
+			streamingState: state,
 		}
 	}
+}
+
+// residentSaveConfig checks retained records before the output is opened. The
+// source's captured bytes determine the required snaplen for known file data.
+func residentSaveConfig(packets []components.PacketDisplay) (pcap.Config, error) {
+	config := pcap.DefaultConfig()
+	if len(packets) > 0 {
+		first := packets[0]
+		if first.FileFacts != nil || first.Original != nil || first.LinkType != 0 {
+			config.LinkType = pcap.PacketDisplayLinkType(first)
+			config.LinkTypeKnown = true
+		}
+	}
+	for _, packet := range packets {
+		if packet.FileFacts != nil {
+			ci, _, err := pcap.PacketDisplayToGopacket(packet)
+			if err != nil {
+				return config, err
+			}
+			config.Snaplen = max(config.Snaplen, uint32(ci.CaptureLength))
+		}
+	}
+	for _, packet := range packets {
+		if err := pcap.ValidatePacketDisplay(packet, config); err != nil {
+			return config, err
+		}
+	}
+	return config, nil
+}
+
+// writeStreamingPacket reports terminal record errors on the current UI update.
+// A full asynchronous queue remains a transient drop, as on the live path.
+func (m *Model) writeStreamingPacket(packet components.PacketDisplay) {
+	if m.activeWriter == nil {
+		return
+	}
+	err := m.activeWriter.WritePacket(packet)
+	if err == nil || errors.Is(err, pcap.ErrWriteBufferFull) {
+		return
+	}
+	m.retireStreamingSave()
+	m.activeWriter = nil
+	m.savePath = ""
+	m.uiState.StreamingSave = false
+	m.uiState.Footer.SetStreamingSave(false)
+	m.uiState.Header.SetStreamingSave(false)
+	m.uiState.Toast.ShowWithKey(fmt.Sprintf("Recording stopped: %s", err), components.ToastError, 0, components.ToastKeyFileSave)
+	// The shared owner retains the writer until Shutdown or a mode switch joins it.
+}
+
+func (m Model) handleStreamingSaveFailedMsg(msg streamingSaveFailedMsg) (Model, tea.Cmd) {
+	if m.streamingSaves.current() != msg.state {
+		return m, nil
+	}
+	m.retireStreamingSave()
+	m.activeWriter = nil
+	m.savePath = ""
+	m.uiState.StreamingSave = false
+	m.uiState.Footer.SetStreamingSave(false)
+	m.uiState.Header.SetStreamingSave(false)
+	return m, m.uiState.Toast.ShowWithKey(fmt.Sprintf("Recording stopped: %s", msg.err), components.ToastError, 0, components.ToastKeyFileSave)
 }

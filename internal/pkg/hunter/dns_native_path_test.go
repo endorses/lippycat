@@ -14,6 +14,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
+	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
+	hunterfilter "github.com/endorses/lippycat/internal/pkg/hunter/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -35,25 +37,37 @@ type nativeDNSHarness struct {
 
 func nativeDNSPath(t *testing.T, rules ...*management.Filter) *nativeDNSHarness {
 	t.Helper()
+	return nativeDNSPathWithConsumer(t, nil, rules...)
+}
+
+func nativeDNSPathWithConsumer(t *testing.T, beforePacket func(), rules ...*management.Filter) *nativeDNSHarness {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	af, err := NewApplicationFilter(nil)
 	require.NoError(t, err)
-	require.NoError(t, af.UpdateFiltersChecked(rules))
-	f := &nativeDNSHarness{filter: af, cancel: cancel, t: t, buffer: capture.NewPacketBuffer(ctx, 64), processed: make(chan struct{}, 64)}
+	source := huntercapture.New(huntercapture.Config{HunterID: "dns-native", BufferSize: 64, SIPBufferSize: 32}, ctx)
+	filters := hunterfilter.New("dns-native", source, nil)
+	filters.SetApplicationFilterUpdater(af)
+	require.NoError(t, filters.SetInitialFilters(rules))
+	require.NoError(t, source.PrepareBuffer())
+	f := &nativeDNSHarness{filter: af, cancel: cancel, t: t, buffer: source.GetPacketBuffer(), processed: make(chan struct{}, 64)}
 	collector := stats.New()
-	manager := forwarding.New(forwarding.Config{HunterID: "dns-native", BatchSize: 100, BatchTimeout: time.Hour, RequireCaptureProvenance: true, CaptureAllowed: func(time.Time) bool { return true }, ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true }, InitialCapturePolicy: []byte("dns-native-authority"), BatchSink: func(b *pipeline.PacketBatch) error { f.batches = append(f.batches, b); return nil }}, collector, mailForwardingBufferProvider{f.buffer}, ctx, nil)
-	f.h = &Hunter{config: Config{HunterID: "dns-native"}, applicationFilter: af, packetProducer: manager, statsCollector: collector}
+	manager := forwarding.New(forwarding.Config{HunterID: "dns-native", BatchSize: 100, BatchTimeout: time.Hour, RequireCaptureProvenance: true, CaptureAllowed: filters.CaptureAllowed, ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true }, InitialCapturePolicy: []byte("dns-native-authority"), BatchSink: func(b *pipeline.PacketBatch) error { f.batches = append(f.batches, b); return nil }}, collector, source, ctx, nil)
+	f.h = &Hunter{config: Config{HunterID: "dns-native"}, ctx: ctx, applicationFilter: af, captureManager: source, filterManager: filters, packetProducer: manager, statsCollector: collector}
 	f.processor, err = dnscapture.NewPacketProcessor(ctx, f.h, dnscapture.PacketProcessorConfig{MaxBytes: 64 << 20, MaxSessions: 100000, Ports: []uint16{53}, MaxAge: 30 * time.Second, ObservationClock: observationclock.NewReplay()})
 	require.NoError(t, err)
+	processor := nativeDNSPathProcessor{PacketProcessor: f.processor, processed: f.processed, beforePacket: beforePacket}
+	f.h.SetPacketProcessor(processor)
+	filters.SetPolicyChangeCoordinator(f.h)
 	manager.SetApplicationFilter(af)
-	manager.SetPacketProcessor(nativeDNSPathProcessor{f.processor, f.processed})
+	manager.SetPacketProcessor(processor)
 	var workers sync.WaitGroup
 	workers.Add(1)
 	go manager.ForwardPackets(&workers)
 	t.Cleanup(func() {
 		cancel()
 		workers.Wait()
-		f.buffer.Close()
+		source.Stop()
 		f.processor.Close()
 		require.NoError(t, manager.Close())
 		require.Zero(t, f.processor.Stats().RetainedBytes)
@@ -193,6 +207,64 @@ func TestDNSNativeProducerPolicyCannotReviveOrSealRevokedProof(t *testing.T) {
 		})
 	}
 }
+
+func TestDNSNativePolicyPublicationProtectsBufferedAndSplitOriginals(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		selector string
+		selected bool
+	}{
+		{name: "new predicate cannot select older contribution", selector: "added.test"},
+		{name: "unchanged predicate retains selecting lifetime", selector: "stable.test", selected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			open := sync.OnceFunc(func() { close(release) })
+			before := sync.OnceFunc(func() {
+				close(started)
+				<-release
+			})
+			stable := dnsNativeRule("stable", "stable.test")
+			f := nativeDNSPathWithConsumer(t, before, stable)
+			t.Cleanup(open)
+			newFrame := nativeDNSFrame(t, "added.test")
+			pending := nativeDNSFrame(t, tc.selector)
+			split := len(pending) / 2
+			// Queue one complete new-only frame and a partial message before
+			// publication while the actual native processor holds the consumer.
+			originals := nativeDNSOriginals(t, newFrame, pending[:split], pending[split:], newFrame)
+			require.True(t, f.buffer.Send(originals[0]))
+			<-started
+			for _, packet := range originals[1:3] {
+				require.True(t, f.buffer.Send(packet))
+			}
+			added := dnsNativeRule("added", "added.test")
+			require.NoError(t, f.h.filterManager.SetInitialFilters([]*management.Filter{stable, added}))
+			publication := make(chan error, 1)
+			go func() { publication <- f.h.filterManager.ApplyPendingInitialE() }()
+			shutdownPolicyWaitBlocked(t, "(*PacketBuffer).waitDrain", "(*Hunter).ApplyApplicationPolicyChange")
+			open()
+			require.NoError(t, <-publication)
+			for range 3 {
+				<-f.processed
+			}
+			f.feed(originals[3:])
+			seen := f.output(t, originals)
+			require.NotNil(t, seen[4])
+			require.Equal(t, []string{"added"}, seen[4].InheritedMatchedFilterIDs)
+			if tc.selected {
+				require.Len(t, seen, 3)
+				for _, sequence := range []uint64{2, 3} {
+					require.NotNil(t, seen[sequence])
+					require.Equal(t, []string{"stable"}, seen[sequence].InheritedMatchedFilterIDs)
+				}
+			} else {
+				require.Len(t, seen, 1)
+			}
+		})
+	}
+}
+
 func TestDNSNativeProducerCancellationReleasesAcceptedOutputAndPartialState(t *testing.T) {
 	f := nativeDNSPath(t, dnsNativeRule("dns", "selected.test"))
 	frame := nativeDNSFrame(t, "selected.test")
@@ -207,12 +279,16 @@ func TestDNSNativeProducerCancellationReleasesAcceptedOutputAndPartialState(t *t
 }
 
 type nativeDNSPathProcessor struct {
-	processor *dnscapture.PacketProcessor
-	processed chan struct{}
+	*dnscapture.PacketProcessor
+	processed    chan struct{}
+	beforePacket func()
 }
 
 func (p nativeDNSPathProcessor) ProcessPacket(info capture.PacketInfo) bool {
-	p.processor.ProcessPacket(info)
+	if p.beforePacket != nil {
+		p.beforePacket()
+	}
+	p.PacketProcessor.ProcessPacket(info)
 	p.processed <- struct{}{}
 	return false
 }

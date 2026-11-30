@@ -438,11 +438,14 @@ func (m Model) handleConfirmDialogResult(msg components.ConfirmDialogResult) (Mo
 
 // handleSaveCompleteMsg handles save operation completion
 func (m Model) handleSaveCompleteMsg(msg SaveCompleteMsg) (Model, tea.Cmd) {
+	if msg.Streaming && msg.streamingState != nil && m.streamingSaves.current() != msg.streamingState {
+		return m, nil // An older stop must not overwrite a newer recording.
+	}
 	// An older streaming-stop completion must not release a running export.
 	m.uiState.SaveInProgress = m.exportRunning()
 
 	// If this was a streaming save completion, update UI
-	if msg.Streaming {
+	if msg.Streaming && m.activeWriter == nil {
 		m.uiState.Footer.SetStreamingSave(false)
 		m.uiState.Header.SetStreamingSave(false)
 	}

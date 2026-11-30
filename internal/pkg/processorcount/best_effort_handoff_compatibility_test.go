@@ -9,12 +9,22 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 func TestBestEffortHandoffLegacyReadersRetainHeartbeatAndReceivedBatchIndependently(t *testing.T) {
+	testStageCountersLegacyReaders(t, "best_effort_handed_off_packet_products", 27, 59)
+}
+
+func TestRawDestinationRefusalLegacyReadersRetainHeartbeatAndReceivedBatchIndependently(t *testing.T) {
+	testStageCountersLegacyReaders(t, "raw_destination_refused_packet_products", 28, 60)
+}
+
+func testStageCountersLegacyReaders(t *testing.T, fieldName string, batchNumber, hunterNumber int32) {
+	t.Helper()
 	dataDescription := protodesc.ToFileDescriptorProto(data.File_data_proto)
 	removeOptional := func(file *descriptorpb.FileDescriptorProto, messageName string, number int32) {
 		for _, message := range file.MessageType {
@@ -25,7 +35,7 @@ func TestBestEffortHandoffLegacyReadersRetainHeartbeatAndReceivedBatchIndependen
 				if field.GetNumber() != number {
 					continue
 				}
-				require.Equal(t, "best_effort_handed_off_packet_products", field.GetName())
+				require.Equal(t, fieldName, field.GetName())
 				require.True(t, field.GetProto3Optional())
 				require.NotNil(t, field.OneofIndex)
 				oneof := field.GetOneofIndex()
@@ -41,30 +51,36 @@ func TestBestEffortHandoffLegacyReadersRetainHeartbeatAndReceivedBatchIndependen
 		}
 		t.Fatalf("missing %s field %d", messageName, number)
 	}
-	removeOptional(dataDescription, "BatchStats", 27)
+	removeOptional(dataDescription, "BatchStats", batchNumber)
 	legacyData, err := protodesc.NewFile(dataDescription, protoregistry.GlobalFiles)
 	require.NoError(t, err)
 	registry := &protoregistry.Files{}
 	require.NoError(t, registry.RegisterFile(legacyData))
 	managementDescription := protodesc.ToFileDescriptorProto(management.File_management_proto)
-	removeOptional(managementDescription, "HunterStats", 59)
+	removeOptional(managementDescription, "HunterStats", hunterNumber)
 	legacy, err := protodesc.NewFile(managementDescription, registry)
 	require.NoError(t, err)
-	require.Nil(t, legacy.Messages().ByName("HunterStats").Fields().ByNumber(59))
-	require.Nil(t, legacyData.Messages().ByName("BatchStats").Fields().ByNumber(27))
+	require.Nil(t, legacy.Messages().ByName("HunterStats").Fields().ByNumber(protoreflect.FieldNumber(hunterNumber)))
+	require.Nil(t, legacyData.Messages().ByName("BatchStats").Fields().ByNumber(protoreflect.FieldNumber(batchNumber)))
 	require.NotNil(t, legacy.Messages().ByName("HunterStats").Fields().ByNumber(53))
 	require.NotNil(t, legacy.Messages().ByName("HunterStats").Fields().ByNumber(54))
 	require.NotNil(t, legacyData.Messages().ByName("BatchStats").Fields().ByNumber(22))
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		for _, saturated := range []*bool{nil, proto.Bool(false), proto.Bool(true)} {
 			stats := &management.HunterStats{CounterEpoch: "heartbeat-source", CountersSaturated: saturated,
-				BestEffortHandedOffPacketProducts: count, SelectionRevalidationRejectedPacketProducts: proto.Uint64(3), PacketsDropped: 13, BatchChannelDrops: 11,
+				SelectionRevalidationRejectedPacketProducts: proto.Uint64(3), PacketsDropped: 13, BatchChannelDrops: 11,
 				RetirementDiscards: proto.Uint64(2), BatchQueueRefusedPacketProducts: proto.Uint64(5),
 				TcpCounters: &management.DiagnosticCounterMetadata{Version: 1, CounterEpoch: "tcp", CountersSaturated: true}}
 			hunter := &management.ConnectedHunter{HunterId: "edge", Stats: stats}
-			reports := &management.PacketBatchReportSet{Version: 1, ReceiverId: "receiver", Reports: []*management.PacketBatchReport{{OwnerEpoch: "registration", PeerId: "edge", SourceId: "origin", BatchSequence: 7,
-				Stats: &data.BatchStats{CounterEpoch: "batch-source", CountersSaturated: proto.Bool(false), BestEffortHandedOffPacketProducts: proto.Uint64(17), Dropped: 19,
-					SelectionRevalidationRejectedPacketProducts: proto.Uint64(2), QueueGaugesAvailable: proto.Bool(false)}}}}
+			batchStats := &data.BatchStats{CounterEpoch: "batch-source", CountersSaturated: proto.Bool(false), Dropped: 19,
+				SelectionRevalidationRejectedPacketProducts: proto.Uint64(2), QueueGaugesAvailable: proto.Bool(false)}
+			hunterFields := stats.ProtoReflect().Descriptor().Fields()
+			batchFields := batchStats.ProtoReflect().Descriptor().Fields()
+			if count != nil {
+				stats.ProtoReflect().Set(hunterFields.ByNumber(protoreflect.FieldNumber(hunterNumber)), protoreflect.ValueOfUint64(*count))
+			}
+			batchStats.ProtoReflect().Set(batchFields.ByNumber(protoreflect.FieldNumber(batchNumber)), protoreflect.ValueOfUint64(17))
+			reports := &management.PacketBatchReportSet{Version: 1, ReceiverId: "receiver", Reports: []*management.PacketBatchReport{{OwnerEpoch: "registration", PeerId: "edge", SourceId: "origin", BatchSequence: 7, Stats: batchStats}}}
 			processor := &management.ProcessorNode{ProcessorId: "receiver", Hunters: []*management.ConnectedHunter{hunter}, PacketBatchReports: reports,
 				DownstreamProcessors: []*management.ProcessorNode{{ProcessorId: "child", Hunters: []*management.ConnectedHunter{hunter}}}}
 			for _, message := range []proto.Message{

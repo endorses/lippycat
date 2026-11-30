@@ -1,6 +1,7 @@
 package eventanalysis
 
 import (
+	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -33,12 +34,13 @@ func infoDomain(source Source, info capture.PacketInfo) clockdomain.Domain {
 }
 
 func domainNamespace(domain clockdomain.Domain, namespace string) string {
-	return string([]byte{byte(domain)}) + namespace
+	return domain.Prefix() + namespace
 }
 
 func (r *Runtime) matchesDomain() func(string) bool {
 	domain := r.domain
-	return func(namespace string) bool { return len(namespace) > 0 && namespace[0] == byte(domain) }
+	prefix := domain.Prefix()
+	return func(namespace string) bool { return strings.HasPrefix(namespace, prefix) }
 }
 
 // EOFDomain finalizes only one local clock domain. It does not stop the live

@@ -63,6 +63,7 @@ type ConnectedHunter struct {
 	Capabilities                                *management.HunterCapabilities // Filter capabilities advertised by hunter
 	RawLinkTypeBits                             uint32
 	PacketViewProfile                           uint32
+	OfflineProvenanceVersion                    uint32
 	RawLinkTypeOffer                            uint32
 	ForwardingMode                              management.ForwardingMode
 	EventAPIMajor                               uint32
@@ -89,6 +90,8 @@ type ConnectedHunter struct {
 	ObservedCaptureBoundaryRefusedAttempts      *uint64 // nil: peer did not report observed-boundary attempts
 	QueuedBoundaryRefusedPacketProducts         *uint64 // nil: peer did not report queued-boundary refused products
 	BestEffortHandedOffPacketProducts           *uint64 // nil: peer did not report best-effort handed-off products
+	RawDestinationRefusedPacketProducts         *uint64 // nil: peer did not report reliable raw destination refusals
+	SelectedPacketProducts                      *uint64 // nil: peer did not report selected products
 	SendErrorPacketProducts                     *uint64 // nil: peer did not report RPC send diagnostics
 	BatchQueueRefusedPacketProducts             *uint64 // nil: legacy peer did not report this measurement
 	CaptureQueueRetiredPacketProducts           *uint64 // nil: legacy peer did not report this measurement
@@ -128,6 +131,7 @@ type ForwardingContract struct {
 	HeartbeatGenerationVersion uint32
 	RawLinkTypeBits            uint32
 	PacketViewProfile          uint32
+	OfflineProvenanceVersion   uint32
 	RawLinkTypeOffer           uint32
 	Mode                       management.ForwardingMode
 	EventAPIMajor              uint32
@@ -145,6 +149,9 @@ type PacketStreamContract struct {
 func (c *PacketStreamContract) RawLinkTypeBits() uint32   { return c.hunter.RawLinkTypeBits }
 func (c *PacketStreamContract) RawLinkTypeOffer() uint32  { return c.hunter.RawLinkTypeOffer }
 func (c *PacketStreamContract) PacketViewProfile() uint32 { return c.hunter.PacketViewProfile }
+func (c *PacketStreamContract) OfflineProvenanceVersion() uint32 {
+	return c.hunter.OfflineProvenanceVersion
+}
 
 // Heartbeat registration identities are process-local and never projected into
 // public status snapshots. Legacy registrations have an empty identity.
@@ -310,26 +317,33 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, err
 	}
+	offline, err := packetwire.NormalizeOfflineProvenanceVersion(contract.OfflineProvenanceVersion)
+	if err != nil || offline != 0 && profile != packetwire.OriginalPacketViewProfile {
+		m.mu.Unlock()
+		return nil, false, fmt.Errorf("offline provenance requires a valid original packet view")
+	}
+
 	hunter := &ConnectedHunter{
 		batchReportEpoch:  rand.Text(),
 		heartbeatVersion:  contract.HeartbeatGenerationVersion,
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
-		heartbeatGeneration:     generation,
-		receivedAt:              received,
-		RawLinkTypeBits:         bits,
-		PacketViewProfile:       profile,
-		RawLinkTypeOffer:        contract.RawLinkTypeOffer,
-		ID:                      hunterID,
-		Hostname:                hostname,
-		Interfaces:              interfaces,
-		Capabilities:            capabilities,
-		ConnectedAt:             now,
-		LastHeartbeat:           now,                                    // Initialize to connection time so stale detection works
-		Status:                  management.HunterStatus_STATUS_WARNING, // Registration does not prove source readiness.
-		ForwardingMode:          contract.Mode,
-		EventAPIMajor:           contract.EventAPIMajor,
-		EventKinds:              append([]int32(nil), contract.EventKinds...),
-		SemanticProfileRevision: contract.SemanticProfileRevision,
+		heartbeatGeneration:      generation,
+		receivedAt:               received,
+		RawLinkTypeBits:          bits,
+		PacketViewProfile:        profile,
+		OfflineProvenanceVersion: offline,
+		RawLinkTypeOffer:         contract.RawLinkTypeOffer,
+		ID:                       hunterID,
+		Hostname:                 hostname,
+		Interfaces:               interfaces,
+		Capabilities:             capabilities,
+		ConnectedAt:              now,
+		LastHeartbeat:            now,                                    // Initialize to connection time so stale detection works
+		Status:                   management.HunterStatus_STATUS_WARNING, // Registration does not prove source readiness.
+		ForwardingMode:           contract.Mode,
+		EventAPIMajor:            contract.EventAPIMajor,
+		EventKinds:               append([]int32(nil), contract.EventKinds...),
+		SemanticProfileRevision:  contract.SemanticProfileRevision,
 	}
 	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		hunter.packetReceiptEpoch = rand.Text()
@@ -464,6 +478,11 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.ObservedCaptureBoundaryRefusedAttempts = nil
 			hunter.QueuedBoundaryRefusedPacketProducts = nil
 			hunter.BestEffortHandedOffPacketProducts = nil
+			hunter.RawDestinationRefusedPacketProducts = nil
+			hunter.SelectedPacketProducts = nil
+			if stats.SelectedPacketProducts != nil {
+				hunter.SelectedPacketProducts = proto.Uint64(*stats.SelectedPacketProducts)
+			}
 			if stats.ObservedCaptureBoundaryRefusedAttempts != nil {
 				hunter.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*stats.ObservedCaptureBoundaryRefusedAttempts)
 			}
@@ -472,6 +491,9 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			}
 			if stats.BestEffortHandedOffPacketProducts != nil {
 				hunter.BestEffortHandedOffPacketProducts = proto.Uint64(*stats.BestEffortHandedOffPacketProducts)
+			}
+			if stats.RawDestinationRefusedPacketProducts != nil {
+				hunter.RawDestinationRefusedPacketProducts = proto.Uint64(*stats.RawDestinationRefusedPacketProducts)
 			}
 			hunter.SendErrorPacketProducts = nil
 			if stats.SendErrorPacketProducts != nil {
@@ -673,6 +695,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 			continue
 		}
 		snapshot := *hunter
+		if hunter.SelectedPacketProducts != nil {
+			snapshot.SelectedPacketProducts = proto.Uint64(*hunter.SelectedPacketProducts)
+		}
 		snapshot.PacketReceiptCounters = receiptCountersLocked(hunter)
 		snapshot.packetReceiptEpoch = ""
 		snapshot.packetReceiptSaturated = false
@@ -696,6 +721,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.BestEffortHandedOffPacketProducts != nil {
 			snapshot.BestEffortHandedOffPacketProducts = proto.Uint64(*hunter.BestEffortHandedOffPacketProducts)
+		}
+		if hunter.RawDestinationRefusedPacketProducts != nil {
+			snapshot.RawDestinationRefusedPacketProducts = proto.Uint64(*hunter.RawDestinationRefusedPacketProducts)
 		}
 		if hunter.SendErrorPacketProducts != nil {
 			snapshot.SendErrorPacketProducts = proto.Uint64(*hunter.SendErrorPacketProducts)

@@ -176,6 +176,8 @@ func (p *EmailPacketProcessor) drainPublication() {
 		err := error(nil)
 		if closed || failed || p.ctx != nil && p.ctx.Err() != nil {
 			r.proof.Release()
+		} else if r.selected.ForwardDetached != nil {
+			err = r.selected.ForwardDetached(p.ctx, r.info, r.metadata, r.guard, r.proof.Release)
 		} else if r.selected.ForwardRetained != nil {
 			err = r.selected.ForwardRetained(r.info, r.metadata, r.guard, r.proof.Release)
 		} else if r.selected.Forward != nil {

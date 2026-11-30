@@ -62,6 +62,8 @@ type RemoteCallAssociation struct {
 	ToTag                 string
 	InheritedFilterIDs    []string
 	CaptureSelectionProof []byte
+	// MediaSelectionToken is the current resolver's ordinary media rule lifetime.
+	MediaSelectionToken [32]byte
 }
 
 // Clone owns the variable selection evidence retained by queued callbacks.
@@ -89,7 +91,7 @@ type RemoteMediaProofValidator interface {
 // SameSelection compares opaque authority without treating it as a local registry
 // capability. Signed media evidence must remain byte-identical while queued.
 func (a RemoteCallAssociation) SameSelection(b RemoteCallAssociation) bool {
-	return a.CallID == b.CallID && a.FromTag == b.FromTag && a.ToTag == b.ToTag && a.Lifetime == b.Lifetime && a.SelectionRevision == b.SelectionRevision && a.CapturePolicyRevision == b.CapturePolicyRevision && a.ProcessorID == b.ProcessorID && a.ControlGeneration == b.ControlGeneration && bytes.Equal(a.CaptureSelectionProof, b.CaptureSelectionProof)
+	return a.CallID == b.CallID && a.FromTag == b.FromTag && a.ToTag == b.ToTag && a.Lifetime == b.Lifetime && a.SelectionRevision == b.SelectionRevision && a.CapturePolicyRevision == b.CapturePolicyRevision && a.ProcessorID == b.ProcessorID && a.ControlGeneration == b.ControlGeneration && a.MediaSelectionToken == b.MediaSelectionToken && bytes.Equal(a.CaptureSelectionProof, b.CaptureSelectionProof)
 }
 
 // FilterSelectionProof freezes process-local predicate lifetimes at direct

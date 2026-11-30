@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"google.golang.org/protobuf/proto"
 )
@@ -34,7 +35,7 @@ func ValidIdentity(id *data.RawPacketIdentity) error {
 		return errors.New("raw packet identity is required")
 	}
 	for _, value := range []string{id.SourceId, id.ProducerSessionId, id.CaptureEpoch, id.DestinationId} {
-		if value == "" || len(value) > 256 || !utf8.ValidString(value) || strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		if value == "" || len(value) > packetwire.MaxTransportIdentifierBytes || !utf8.ValidString(value) || strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 			return errors.New("raw packet identity fields must be nonempty bounded identifiers")
 		}
 	}

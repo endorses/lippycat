@@ -10,7 +10,6 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
-	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/connection"
@@ -234,7 +233,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		// values can therefore only be omitted live defaults.
 		config.Interfaces, config.Promiscuous, config.Snaplen = nil, nil, 0
 	}
-	endpoints, selection, err := failover.Resolve(viper.GetViper(), eventPolicyFlags, "hunter", "hunter.processor_addr", "processor")
+	endpoints, selection, err := resolveHunterFailover(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
 		return hunter.Config{}, err
 	}

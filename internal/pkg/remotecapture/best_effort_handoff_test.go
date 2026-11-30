@@ -9,10 +9,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestBestEffortHandoffRemoteOptionalAvailability(t *testing.T) {
+func TestRawDestinationRefusalAndBestEffortHandoffRemoteOptionalAvailability(t *testing.T) {
 	c := &Client{addr: "receiver"}
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		h := &management.ConnectedHunter{Stats: &management.HunterStats{BestEffortHandedOffPacketProducts: count, SendErrorPacketProducts: proto.Uint64(3), CounterEpoch: "source", CountersSaturated: proto.Bool(true), PacketsDropped: 7}}
+		h.Stats.RawDestinationRefusedPacketProducts = count
+		h.Stats.SelectedPacketProducts = count
 		wire, err := proto.Marshal(h)
 		require.NoError(t, err)
 		var decoded management.ConnectedHunter
@@ -20,6 +22,10 @@ func TestBestEffortHandoffRemoteOptionalAvailability(t *testing.T) {
 		got := c.convertToHunterInfo(&decoded)
 		require.Equal(t, count != nil, got.BestEffortHandedOffPacketProductsKnown)
 		require.Equal(t, h.Stats.GetBestEffortHandedOffPacketProducts(), got.BestEffortHandedOffPacketProducts)
+		require.Equal(t, count != nil, got.RawDestinationRefusedPacketProductsKnown)
+		require.Equal(t, h.Stats.GetRawDestinationRefusedPacketProducts(), got.RawDestinationRefusedPacketProducts)
+		require.Equal(t, count != nil, got.SelectedPacketProductsKnown)
+		require.Equal(t, h.Stats.GetSelectedPacketProducts(), got.SelectedPacketProducts)
 		require.EqualValues(t, 3, got.SendErrorPacketProducts)
 		require.True(t, got.SendErrorPacketProductsKnown)
 		require.EqualValues(t, 7, got.PacketsDropped)
@@ -29,5 +35,7 @@ func TestBestEffortHandoffRemoteOptionalAvailability(t *testing.T) {
 	}
 	for _, h := range []*management.ConnectedHunter{{}, {Stats: &management.HunterStats{CounterEpoch: "native"}}} {
 		require.False(t, c.convertToHunterInfo(h).BestEffortHandedOffPacketProductsKnown)
+		require.False(t, c.convertToHunterInfo(h).RawDestinationRefusedPacketProductsKnown)
+		require.False(t, c.convertToHunterInfo(h).SelectedPacketProductsKnown)
 	}
 }

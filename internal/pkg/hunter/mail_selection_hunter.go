@@ -3,6 +3,8 @@
 package hunter
 
 import (
+	"context"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/email"
@@ -11,9 +13,15 @@ import (
 )
 
 func (h *Hunter) mailPacketSelectionProvider() *MailPacketSelectionProvider {
-	return NewMailPacketSelectionProvider(h.applicationFilter, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+	provider := NewMailPacketSelectionProvider(h.applicationFilter, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
 		return h.forwardRetainedPacket(info, metadata, guard, release)
 	}, h.RecordEmailLoss)
+	if h.bestEffortReplay != nil {
+		provider.publishDetached = func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+			return h.forwardRetainedPacketWithContext(ctx, info, metadata, guard, release)
+		}
+	}
+	return provider
 }
 func (h *Hunter) MailSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {
 	return (&MailPacketSelectionProvider{filter: h.applicationFilter}).MailSnapshotSelectionBudget(info, limit)

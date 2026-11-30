@@ -116,6 +116,7 @@ type Correlator struct {
 	entries          map[correlationKey]*correlationEntry
 	correlationClock // Legacy native tracker reads the Live watermark.
 	replayClock      correlationClock
+	ownedClocks      map[clockdomain.Domain]*correlationClock
 	stats            CorrelationStats
 	externalBytes    uint64
 	totalLimit       uint64
@@ -125,7 +126,18 @@ func (c *Correlator) clock(domain clockdomain.Domain) *correlationClock {
 	if domain == clockdomain.Replay {
 		return &c.replayClock
 	}
-	return &c.correlationClock
+	if domain == clockdomain.Live {
+		return &c.correlationClock
+	}
+	if c.ownedClocks == nil {
+		c.ownedClocks = make(map[clockdomain.Domain]*correlationClock)
+	}
+	clock := c.ownedClocks[domain]
+	if clock == nil {
+		clock = &correlationClock{}
+		c.ownedClocks[domain] = clock
+	}
+	return clock
 }
 
 func NormalizeCorrelationConfig(config CorrelationConfig) (CorrelationConfig, error) {
@@ -279,6 +291,7 @@ func (c *Correlator) Reset() {
 	clear(c.entries)
 	c.resetClock(clockdomain.Live)
 	c.resetClock(clockdomain.Replay)
+	clear(c.ownedClocks)
 	c.stats.Bytes = 0
 }
 func (c *Correlator) resetClock(domain clockdomain.Domain) {
@@ -301,6 +314,7 @@ func (c *Correlator) ResetDomain(domain clockdomain.Domain) {
 		}
 	}
 	c.resetClock(domain)
+	delete(c.ownedClocks, domain)
 }
 
 // ForgetScopeGeneration retires a TCP connection generation without disturbing
@@ -447,3 +461,8 @@ func (c *Correlator) releaseFraming(bytes uint64) {
 	c.externalBytes -= bytes
 }
 func (c *Correlator) framingBytes() uint64 { c.mu.Lock(); defer c.mu.Unlock(); return c.externalBytes }
+
+// ReplayClockRetentionBytes covers both query and tunneling clock descriptors.
+func ReplayClockRetentionBytes() uint64 {
+	return uint64(unsafe.Sizeof(correlationClock{}) + unsafe.Sizeof(tunnelingClock{}) + 2*(unsafe.Sizeof(clockdomain.Domain(0))+unsafe.Sizeof((*correlationClock)(nil))))
+}

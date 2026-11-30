@@ -91,6 +91,10 @@ Hunt/tap file input now defaults to `1024` sequential arguments instead of `64`,
 
 For source-order file analysis, timestamp-less PCAPNG records use the effective high-water time seen so far in the pass, or zero before any earlier observation. That initial synthetic zero also participates in the high-water timeline. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time.
 
+Reliable file hunters independently negotiate exact file provenance with every relay and the receiving processor. Original packet-view support alone is insufficient; older peers refuse readiness while retained custody stays intact. File argument, section, interface and record identity, original lengths, exact timestamps and explicit missing-time markers travel with the represented bytes. Authenticated source sessions own separate replay clocks and joined parser, call and output lifetimes across reconnects; they share existing aggregate resource limits. File observations remain historical and cannot renew authorization or shared logical LI evidence. An authenticated source retirement request, rather than a transport disconnect, ends the receiver’s file lifetime; the receiver signs completion after accepted output joins. Local tap keeps the equivalent native path without a loopback transport; its existing external-upstream restriction remains.
+
+Compatible remote monitors negotiate the file profile and retain physical file facts alongside the displayed analysis time. Replayed file progress cannot expire live monitoring state. Classic-PCAP exports preserve representable physical originals and truncation lengths; missing physical timestamps, representative derived products and dates outside that format’s range fail explicitly instead of becoming apparently original packets. Packet-view recipes preserve the physical bytes while selecting the decoded analysis view. Legacy packets keep their existing interpretation.
+
 Hunter and tap application filtering and edge DNS tunneling analysis own their retention clocks for the capture lifetime. Live capture uses monotonic current time; file input advances a capture-time high-water clock in processing order, including prior filtered records and the final valid observation at EOF. Backward timestamps cannot revive expired evidence, and replay starts no wall-clock cleanup worker for these owners. Reconnect retains capture state. Original packet timestamps and authorization expiry remain separate. Other protocol retention owners and processor enrichment are governed by their own policies.
 
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
@@ -173,6 +177,8 @@ additional log stream. The YAML off switch is `events.inventory.enabled: false`.
 Inventory CIDRs filter observed subjects, not capture or other analysis work.
 
 ## Commands
+
+Tap reports successful startup after every configured local source has activated. The virtual hunter shows `WARNING` while capture is inactive or waiting for policy and `HEALTHY` when the current generation is active and policy allows processing.
 
 ### `lc tap` - General Standalone Capture
 
@@ -1401,6 +1407,8 @@ keywords disable filtering and do not delay packet output. With filtering
 enabled, complete multipart text is matched across segment boundaries before
 eligible contributing packets are released. Configuration and resource limits
 live under `tap.voip.sms`; see [SMS-over-IMS](../../docs/SMS_OVER_IMS.md).
+
+With keyword filtering enabled, tap decodes each complete observed 3GPP SMS body for keyword and multipart selection. Supplied decoded text and segment annotations cannot replace the body of that frame.
 
 All eight SMS settings are validated before debug listeners, stores or capture setup, even when keyword filtering is disabled. Counts require positive integers, lifetime requires duration text, and keyword values are not coerced. Keyword files are read once during preflight; startup consumes the checked values. See the linked configuration reference for accepted types and explicit empty overrides.
 

@@ -126,6 +126,38 @@ func TestPreparedPacketEventsRecipeUsesEffectiveBytes(t *testing.T) {
 	require.True(t, proto.Equal(before, outer))
 }
 
+func TestPreparedPacketEventsUsePhysicalFileInterface(t *testing.T) {
+	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 16, SinkQueueSize: 16})
+	require.NoError(t, err)
+	p := &Processor{eventDispatcher: dispatcher}
+	sink := &collectingSink{}
+	require.NoError(t, p.RegisterEventSink(sink, events.KindDNS))
+	require.NoError(t, dispatcher.Start(t.Context()))
+	t.Cleanup(func() {
+		p.eventRuntime.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		require.NoError(t, dispatcher.Close(ctx))
+	})
+	at := time.Unix(100, 7)
+	base := preparedDNSPacket(t, at)
+	base.InterfaceIndex = 2
+	packet := withOfflineLICapture(t, base, at, at, false, true)
+	packet.OfflineProvenance.Context.SectionId = 1
+	packet.OfflineProvenance.EffectiveCapture.InterfaceIndex = 7
+	packet.InterfaceIndex = 7
+	batch := preparedEventBatch(t, packet)
+	require.NoError(t, p.emitPreparedProtocolEvents(batch, []*data.CapturedPacket{packet}))
+	observed := preparedDNSEvents(t, p, sink)
+	require.Len(t, observed, 1)
+	provenance := observed[0].Envelope().Provenance
+	require.EqualValues(t, 2, provenance.InterfaceIndex)
+	section, known := provenance.ObservationScope.FileSectionID()
+	require.True(t, known)
+	require.EqualValues(t, 1, section)
+	require.EqualValues(t, 7, batch.Envelopes[0].Packet().Metadata().InterfaceIndex)
+}
+
 func TestPreparedPacketEventsMixedLegacyAndDefaultFence(t *testing.T) {
 	p, sink := preparedEventProcessor(t)
 	at := time.Date(2500, 1, 1, 0, 0, 0, 7, time.UTC)

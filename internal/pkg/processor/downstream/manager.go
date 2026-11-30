@@ -33,15 +33,16 @@ type ProcessorInfo struct {
 	// mu protects all fields below from concurrent access
 	mu sync.Mutex
 
-	batchReportEpoch        string
-	batchReports            map[string]packetBatchReportCell
-	RawLinkTypeBits         uint32
-	PacketViewProfile       uint32
-	PacketGeneration        uint64
-	ForwardingMode          management.ForwardingMode
-	EventAPIMajor           uint32
-	EventKinds              []int32
-	SemanticProfileRevision uint32
+	batchReportEpoch         string
+	batchReports             map[string]packetBatchReportCell
+	RawLinkTypeBits          uint32
+	PacketViewProfile        uint32
+	OfflineProvenanceVersion uint32
+	PacketGeneration         uint64
+	ForwardingMode           management.ForwardingMode
+	EventAPIMajor            uint32
+	EventKinds               []int32
+	SemanticProfileRevision  uint32
 
 	// gRPC client for querying this downstream processor (protected by mu)
 	client management.ManagementServiceClient
@@ -66,6 +67,7 @@ type ForwardingContract struct {
 	LossReportPeerFingerprint []byte
 	RawLinkTypeBits           uint32
 	PacketViewProfile         uint32
+	OfflineProvenanceVersion  uint32
 	PacketGeneration          uint64
 	Mode                      management.ForwardingMode
 	EventAPIMajor             uint32
@@ -86,13 +88,14 @@ func (p *ProcessorInfo) GetForwardingContract() ForwardingContract {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return ForwardingContract{
-		RawLinkTypeBits:         p.RawLinkTypeBits,
-		PacketViewProfile:       p.PacketViewProfile,
-		PacketGeneration:        p.PacketGeneration,
-		Mode:                    p.ForwardingMode,
-		EventAPIMajor:           p.EventAPIMajor,
-		EventKinds:              append([]int32(nil), p.EventKinds...),
-		SemanticProfileRevision: p.SemanticProfileRevision,
+		RawLinkTypeBits:          p.RawLinkTypeBits,
+		PacketViewProfile:        p.PacketViewProfile,
+		OfflineProvenanceVersion: p.OfflineProvenanceVersion,
+		PacketGeneration:         p.PacketGeneration,
+		Mode:                     p.ForwardingMode,
+		EventAPIMajor:            p.EventAPIMajor,
+		EventKinds:               append([]int32(nil), p.EventKinds...),
+		SemanticProfileRevision:  p.SemanticProfileRevision,
 	}
 }
 
@@ -207,7 +210,13 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	if err != nil {
 		return err
 	}
+	offline, err := packetwire.NormalizeOfflineProvenanceVersion(contract.OfflineProvenanceVersion)
+	if err != nil || offline != 0 && profile != packetwire.OriginalPacketViewProfile {
+		return fmt.Errorf("offline provenance requires a valid original packet view")
+	}
+
 	contract.PacketViewProfile = profile
+	contract.OfflineProvenanceVersion = offline
 
 	// Check if already registered
 	if existing, exists := m.downstreams[processorID]; exists {
@@ -226,6 +235,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.lossReportPeerFingerprint = append([]byte(nil), contract.LossReportPeerFingerprint...)
 		existing.RawLinkTypeBits = contract.RawLinkTypeBits
 		existing.PacketViewProfile = contract.PacketViewProfile
+		existing.OfflineProvenanceVersion = contract.OfflineProvenanceVersion
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -295,20 +305,21 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	proc := &ProcessorInfo{
 		batchReportEpoch:  rand.Text(),
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
-		RawLinkTypeBits:         contract.RawLinkTypeBits,
-		PacketViewProfile:       contract.PacketViewProfile,
-		PacketGeneration:        1,
-		ProcessorID:             processorID,
-		ListenAddress:           listenAddress,
-		Version:                 version,
-		RegisteredAt:            now,
-		LastSeen:                now,
-		ForwardingMode:          contract.Mode,
-		EventAPIMajor:           contract.EventAPIMajor,
-		EventKinds:              append([]int32(nil), contract.EventKinds...),
-		SemanticProfileRevision: contract.SemanticProfileRevision,
-		client:                  client,
-		conn:                    conn,
+		RawLinkTypeBits:          contract.RawLinkTypeBits,
+		PacketViewProfile:        contract.PacketViewProfile,
+		OfflineProvenanceVersion: contract.OfflineProvenanceVersion,
+		PacketGeneration:         1,
+		ProcessorID:              processorID,
+		ListenAddress:            listenAddress,
+		Version:                  version,
+		RegisteredAt:             now,
+		LastSeen:                 now,
+		ForwardingMode:           contract.Mode,
+		EventAPIMajor:            contract.EventAPIMajor,
+		EventKinds:               append([]int32(nil), contract.EventKinds...),
+		SemanticProfileRevision:  contract.SemanticProfileRevision,
+		client:                   client,
+		conn:                     conn,
 	}
 
 	m.downstreams[processorID] = proc

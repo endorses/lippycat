@@ -53,8 +53,19 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		if hunter.BestEffortHandedOffPacketProductsKnown {
 			handedOff = strconv.FormatUint(hunter.BestEffortHandedOffPacketProducts, 10)
 		}
+		selected := "unavailable"
+		if hunter.SelectedPacketProductsKnown {
+			selected = strconv.FormatUint(hunter.SelectedPacketProducts, 10)
+		}
+		result.WriteString("    Selected packet products: " + selected + "\n")
 		result.WriteString("    Best-effort handed-off packet products: " + handedOff + "\n")
 		result.WriteString("    Successful local Send; nonadditive legacy forwarded subset, not receipt/custody.\n")
+		destinationRefusals := "unavailable"
+		if hunter.RawDestinationRefusedPacketProductsKnown {
+			destinationRefusals = strconv.FormatUint(hunter.RawDestinationRefusedPacketProducts, 10)
+		}
+		result.WriteString("    Raw destination refused packet products: " + destinationRefusals + "\n")
+		result.WriteString("    Reliable raw destination policy refusals before raw identity assignment.\n")
 		selectionRejected := "unavailable"
 		if hunter.SelectionRevalidationRejectedPacketProductsKnown {
 			selectionRejected = strconv.FormatUint(hunter.SelectionRevalidationRejectedPacketProducts, 10)

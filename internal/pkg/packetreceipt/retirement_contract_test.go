@@ -72,4 +72,8 @@ func TestSessionRetirementSelectionIsClosed(t *testing.T) {
 	require.True(t, canonicalRetirement(message))
 	message.SessionRetirementVersion = 1
 	require.False(t, canonicalRetirement(message), "retirement controls cannot renegotiate")
+	message.SessionRetirementVersion = 0
+	message.OfflineProvenanceVersion = 1
+	require.False(t, canonicalRetirement(message), "retirement cannot negotiate physical provenance")
+	require.Error(t, ValidateIngressShape(message))
 }

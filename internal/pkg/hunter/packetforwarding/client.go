@@ -45,6 +45,8 @@ type Stream struct {
 	lastBatchReceipt      *data.RawPacketReceipt
 	lastLossReceipt       *data.RawPacketReceipt
 	lastRetirementReceipt *data.RawPacketReceipt
+	offlineOffer          uint32
+	offlineVersion        uint32
 	retirementOffer       uint32
 	retirementVersion     uint32
 	retirementExpected    bool
@@ -97,6 +99,12 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	if source != pipeline.SourceLiveCapture && source != pipeline.SourcePCAPReplay {
 		return nil, errors.New("reliable raw transport requires an explicit live or file capture source")
 	}
+	if source == pipeline.SourcePCAPReplay {
+		if err := spool.PrepareOfflineProvenance(packetwire.OfflineProvenanceVersion); err != nil {
+			return nil, fmt.Errorf("prepare file packet storage: %w", err)
+		}
+	}
+	offlineOffer := spool.OfflineProvenanceVersion()
 	ctx, cancel := context.WithCancel(ctx)
 	stream, err := data.NewReliablePacketServiceClient(conn).StreamReliablePackets(ctx, grpc.MaxCallRecvMsgSize(1<<20))
 	if err != nil {
@@ -112,13 +120,13 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	}
 	state := spool.Status()
 	var retirementOffer uint32
-	if source == pipeline.SourcePCAPReplay || state.RetirementRequested {
+	if source == pipeline.SourcePCAPReplay || state.RetirementRequested || offlineOffer != 0 {
 		retirementOffer = packetreceipt.SessionRetirementVersion
 	}
 	one := uint64(1)
 	pendingHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_REPLAY_PENDING, nil, &one)
 	expectedHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_RECEIPT_EXPECTED, nil, &one)
-	return &Stream{pendingHolding: pendingHolding, expectedHolding: expectedHolding, payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, retirementOffer: retirementOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	return &Stream{pendingHolding: pendingHolding, expectedHolding: expectedHolding, payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, retirementOffer: retirementOffer, offlineOffer: offlineOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
 }
 
 // sendMessage is the final local admission for every wire message, including
@@ -157,11 +165,11 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 	if err := packetwire.ValidateBatchLinkTypes(batch, s.RawLinkTypeBits()); err != nil {
 		return err
 	}
-	if err := packetwire.ValidateBatchPacketViews(batch, s.PacketViewProfile()); err != nil {
+	if err := packetwire.ValidateBatchRepresentations(batch, s.PacketViewProfile(), s.OfflineProvenanceVersion()); err != nil {
 		return err
 	}
 	if batch.Sequence == 0 && len(batch.Packets) == 0 {
-		return s.sendMessage(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile, SessionRetirementVersion: s.retirementOffer}, nil)
+		return s.sendMessage(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile, SessionRetirementVersion: s.retirementOffer, OfflineProvenanceVersion: s.offlineOffer}, nil)
 	}
 	if batch.HunterId != s.identity.SourceId || batch.ProducerSessionId != s.identity.ProducerSessionId || batch.CaptureEpoch != s.identity.CaptureEpoch {
 		return errors.New("durable raw batch producer identity mismatch")
@@ -206,7 +214,7 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 	// release bytes still borrowed by receipt verification.
 	previous.release()
 	s.mu.Unlock()
-	return s.sendMessage(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: !s.historicalSource && batch.Sequence > s.backlogThrough}, func() { s.counters.batchAttempt(batch.Sequence, len(batch.Packets)) })
+	return s.sendMessage(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, Batch: batch, CurrentCapture: !s.historicalSource && !packetwire.HasOfflineProvenance(batch) && batch.Sequence > s.backlogThrough}, func() { s.counters.batchAttempt(batch.Sequence, len(batch.Packets)) })
 }
 
 func (s *Stream) Recv() (*data.StreamControl, error) {
@@ -233,11 +241,11 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if ctrl.AckSequence != 0 && (receipt == nil || ctrl.AckSequence != receipt.Sequence) {
 			return nil, errors.New("unsigned or inconsistent durable raw ACK")
 		}
-		if len(ctrl.LearnedEvidenceVersions) != 0 || ctrl.RawLinkTypeBits != 0 || ctrl.PacketViewProfile != 0 {
+		if len(ctrl.LearnedEvidenceVersions) != 0 || ctrl.RawLinkTypeBits != 0 || ctrl.PacketViewProfile != 0 || ctrl.OfflineProvenanceVersion != 0 {
 			return nil, errors.New("durable raw evidence negotiation must use envelope")
 		}
 	}
-	if s.ready && (len(control.LearnedEvidenceVersions) != 0 || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.SessionRetirementVersion != 0) {
+	if s.ready && (len(control.LearnedEvidenceVersions) != 0 || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.SessionRetirementVersion != 0 || control.OfflineProvenanceVersion != 0) {
 		return nil, errors.New("durable raw evidence negotiation changed after readiness")
 	}
 	result := &data.StreamControl{FlowControl: s.flow}
@@ -259,6 +267,16 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if err != nil {
 			return nil, err
 		}
+		offlineVersion, err := packetwire.ValidateOfflineProvenanceSelection(s.offlineOffer, control.OfflineProvenanceVersion)
+		if err != nil {
+			return nil, err
+		}
+		if offlineVersion != s.offlineOffer {
+			return nil, packetwire.ErrOfflineProvenanceUnsupported
+		}
+		if offlineVersion != 0 && (profile != packetwire.OriginalPacketViewProfile || control.SessionRetirementVersion != packetreceipt.SessionRetirementVersion) {
+			return nil, errors.New("file provenance requires original views and session retirement")
+		}
 		if receipt != nil {
 			if err := s.verifier.Verify(receipt, s.identity, nil); err != nil {
 				return nil, err
@@ -267,6 +285,8 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 				return nil, errors.New("invalid durable raw stream readiness")
 			}
 		}
+		s.offlineVersion = offlineVersion
+		result.OfflineProvenanceVersion = offlineVersion
 		s.packetViewProfile = profile
 		result.PacketViewProfile = profile
 		s.rawLinkTypeBits = bits
@@ -551,4 +571,11 @@ func (s *Stream) PacketViewProfile() uint32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.packetViewProfile
+}
+
+// OfflineProvenanceVersion is independent of original packet-view negotiation.
+func (s *Stream) OfflineProvenanceVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.offlineVersion
 }

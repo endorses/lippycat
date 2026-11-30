@@ -13,11 +13,13 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/endorses/lippycat/internal/testutil/manualclock"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -47,7 +49,7 @@ func TestRemoteRTPWithoutGrantArtifactKeepsOpaqueRefusalAtRealProducer(t *testin
 	owner := mediaRuleHunterFixture(t)
 	collector := stats.New()
 	handoffs := 0
-	manager := forwarding.New(forwarding.Config{HunterID: "edge", BatchSize: 8, BatchSink: func(*pipeline.PacketBatch) error { handoffs++; return nil }}, collector, nil, ctx, nil)
+	manager := forwarding.New(forwarding.Config{HunterID: "edge", BatchSize: 8, ValidateRemoteMedia: owner.remoteMediaSelectionCurrent, BatchSink: func(*pipeline.PacketBatch) error { handoffs++; return nil }}, collector, nil, ctx, nil)
 	t.Cleanup(func() { cancel(); manager.Wait(); require.NoError(t, manager.Close()) })
 	af, err := NewApplicationFilter(nil)
 	require.NoError(t, err)
@@ -82,7 +84,8 @@ func TestRemoteRTPWithoutGrantArtifactKeepsOpaqueRefusalAtRealProducer(t *testin
 	require.Equal(t, packet.Data(), forwarder.seen.Packet.Data())
 	require.Equal(t, captured, forwarder.seen.Packet.Metadata().Timestamp)
 	require.Empty(t, forwarder.proof)
-	require.Nil(t, forwarder.local, "the diagnostic carrier must not manufacture selection authority")
+	require.NotNil(t, forwarder.local)
+	require.Equal(t, association.MediaSelectionToken, forwarder.local.RemoteMedia)
 	require.Zero(t, collector.GetDropped())
 	// This changes exactly the real resolver that the captured continuing
 	// callback consults; the original queued packet remains otherwise unchanged.
@@ -92,6 +95,126 @@ func TestRemoteRTPWithoutGrantArtifactKeepsOpaqueRefusalAtRealProducer(t *testin
 	require.Zero(t, handoffs)
 	require.EqualValues(t, 1, collector.GetDropped())
 	require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts(), "opaque remote rule/session failure is generic-only")
+}
+
+type queuedMediaClock struct{ *manualclock.Clock }
+
+func (c queuedMediaClock) Elapsed() time.Duration { return c.Now().Sub(time.Unix(1, 0)) }
+
+func TestRemoteRTPOriginalRuleLifetimeAtQueuedHandoff(t *testing.T) {
+	for _, tier := range []string{"memory", "disk"} {
+		for _, update := range []string{"unchanged", "renewed", "unrelated", "withdrawn", "re-added", "attribution changed", "ambiguous", "expired", "reconnected"} {
+			t.Run(tier+"/"+update, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				owner := mediaRuleHunterFixture(t)
+				runtime := owner.mediaRules
+				require.NoError(t, runtime.store.Close())
+				clock := queuedMediaClock{manualclock.New()}
+				config := runtime.settings.StoreConfig("receiver", "edge", []mediaadmission.DomainID{0}, nil)
+				config.Clock = clock
+				store, err := mediarules.New(config)
+				require.NoError(t, err)
+				runtime.store = store
+				rule := currentMediaRule()
+				rule.NotBefore, rule.ExpiresAt = clock.Now().Add(-time.Second), clock.Now().Add(time.Minute)
+				control, err := store.StartSession("receiver", rule.Session)
+				require.NoError(t, err)
+				require.NoError(t, store.ApplySnapshot(control, 1, []mediarules.Rule{rule}))
+
+				collector := stats.New()
+				queue := make(chan *pipeline.PacketBatch, 1)
+				forwardingConfig := forwarding.Config{HunterID: "edge", BatchSize: 8, DeferAdmission: true, ValidateRemoteMedia: owner.remoteMediaSelectionCurrent}
+				if tier == "disk" {
+					queue = make(chan *pipeline.PacketBatch)
+					forwardingConfig.DiskBufferEnabled = true
+					forwardingConfig.DiskBufferDir = t.TempDir()
+					forwardingConfig.DiskBufferMaxSize = 1 << 20
+				}
+				manager := forwarding.New(forwardingConfig, collector, nil, ctx, queue)
+				t.Cleanup(func() { cancel(); manager.Wait(); require.NoError(t, manager.Close()) })
+				filter, err := NewApplicationFilter(nil)
+				require.NoError(t, err)
+				t.Cleanup(filter.Close)
+				manager.SetApplicationFilter(filter)
+				owner.packetProducer, owner.statsCollector, owner.applicationFilter = manager, collector, filter
+				forwarder := &diagnosticRTPForwarder{owner: owner}
+				tracker := voip.NewCallTracker()
+				t.Cleanup(tracker.Shutdown)
+				buffers := voip.NewBufferManager(time.Minute, 8)
+				t.Cleanup(buffers.Close)
+				handler := voip.NewUDPPacketHandler(tracker, forwarder, buffers)
+				t.Cleanup(handler.Close)
+				require.NoError(t, handler.SetCapturePolicies(voip.CapturePolicies{Signalling: voip.SignallingNone, Media: voip.MediaProcessor}, runtime))
+				packet := mediaRuleTestPacket(t)
+				packet.Metadata().Timestamp = clock.Now()
+				info := capture.PacketInfo{Packet: packet, Interface: "first", LinkType: layers.LinkTypeRaw}
+				require.True(t, handler.HandleUDPPacket(info, packet.TransportLayer().(*layers.UDP)))
+				require.NoError(t, forwarder.err)
+				require.NotNil(t, forwarder.local)
+				require.NotZero(t, forwarder.local.RemoteMedia)
+				manager.SendBatch()
+				require.Zero(t, collector.GetDropped(), "the original rule is current when the packet enters the queue")
+
+				switch update {
+				case "renewed":
+					rule.Revision = 2
+					rule.ExpiresAt = rule.ExpiresAt.Add(time.Second)
+					require.NoError(t, store.ApplyDelta(control, 2, []mediarules.Rule{rule}, nil))
+				case "unrelated", "ambiguous":
+					other := currentMediaRule()
+					other.ID, other.Call.CallID, other.Revision = "other", "other-call", 2
+					other.NotBefore, other.ExpiresAt = rule.NotBefore, rule.ExpiresAt
+					if update == "unrelated" {
+						other.Endpoints[0].Key.Port++
+					}
+					require.NoError(t, store.ApplyDelta(control, 2, []mediarules.Rule{other}, nil))
+				case "withdrawn", "re-added":
+					require.NoError(t, store.ApplyDelta(control, 2, nil, []string{rule.ID}))
+					if update == "re-added" {
+						// A complete snapshot can reuse the exact former rule revision.
+						require.NoError(t, store.ApplySnapshot(control, 3, []mediarules.Rule{rule}))
+					}
+				case "attribution changed":
+					rule.Revision = 2
+					rule.Call.FilterIDs = []string{"replacement"}
+					require.NoError(t, store.ApplyDelta(control, 2, []mediarules.Rule{rule}, nil))
+				case "expired":
+					clock.Advance(time.Minute)
+				case "reconnected":
+					control, err = store.StartSession("receiver", rule.Session)
+					require.NoError(t, err)
+					require.NoError(t, store.ApplySnapshot(control, 1, []mediarules.Rule{rule}))
+				}
+				stream := &queuedSelectionStream{ctx: ctx, sent: make(chan *data.PacketBatch, 1)}
+				manager.SetStream(stream)
+				manager.ReleaseAdmission()
+				wait, stop := context.WithTimeout(ctx, 5*time.Second)
+				defer stop()
+				require.NoError(t, manager.WaitDelivery(wait))
+				if update == "unchanged" || update == "renewed" || update == "unrelated" {
+					require.Len(t, stream.sent, 1)
+					batch := <-stream.sent
+					require.Len(t, batch.Packets, 1)
+					actual := batch.Packets[0]
+					require.Equal(t, packet.Data(), actual.Data)
+					require.Equal(t, packet.Metadata().Timestamp.UnixNano(), actual.TimestampNs)
+					require.Equal(t, "call", actual.GetMetadata().GetSip().GetCallId())
+					require.Equal(t, []string{"selected"}, actual.MatchedFilterIds)
+					require.Equal(t, []string{"selected"}, actual.InheritedMatchedFilterIds)
+					require.Empty(t, actual.DirectMatchedFilterIds)
+					require.Empty(t, actual.CaptureSelectionProof)
+					require.Nil(t, actual.LearnedCaptureEvidence)
+					require.Zero(t, collector.GetDropped())
+				} else {
+					require.Empty(t, stream.sent)
+					require.EqualValues(t, 1, collector.GetDropped())
+					require.EqualValues(t, 1, collector.GetQueuedBoundaryRefusedPacketProducts())
+				}
+				require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts())
+			})
+		}
+	}
 }
 
 func TestOpaqueSelectionClassificationIsLocalAcrossConversionAndWire(t *testing.T) {

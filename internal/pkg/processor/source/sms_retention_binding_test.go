@@ -36,7 +36,7 @@ func TestLocalSMSRetentionProductionTransportMultipart(t *testing.T) {
 				if transport == "udp" {
 					input <- smsSourceInfo(envelope)
 				} else {
-					result, _, _, err := localSMSResult(envelope)
+					result, _, _, err := localSMSResult(envelope, false)
 					require.NoError(t, err)
 					injections <- InjectedPacket{PacketInfo: smsTCPInfo(t, envelope), Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: result.CallID, Method: "MESSAGE", CseqMethod: "MESSAGE", CseqNumber: result.CSeqNumber, ViaBranch: result.ViaBranch, Sms: grpcadapter.ToProtoSMS(result.SMS)}}, SIPRetentionOwner: owner}
 				}

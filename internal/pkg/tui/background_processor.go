@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -80,7 +81,13 @@ func (bp *BackgroundProcessor) Submit(packet components.PacketDisplay, linkType 
 
 func (bp *BackgroundProcessor) SubmitBatch(packets []components.PacketDisplay, linkType layers.LinkType) {
 	for i := range packets {
-		bp.Submit(packets[i], linkType)
+		packetLink := packets[i].LinkType
+		// Legacy callers can omit link metadata. File facts make NULL (zero)
+		// an explicitly supplied link type rather than an absent value.
+		if packetLink == 0 && packets[i].FileFacts == nil {
+			packetLink = linkType
+		}
+		bp.Submit(packets[i], packetLink)
 	}
 }
 
@@ -126,17 +133,29 @@ func (bp *BackgroundProcessor) publish(msg tea.Msg) {
 
 func (bp *BackgroundProcessor) processPacket(item backgroundPacket) {
 	packet := item.packet
+	raw, link := packet.RawData, item.linkType
+	needsRaw := packet.Protocol == "DNS" && packet.DNSData == nil || packet.Protocol == "HTTP" && packet.HTTPData == nil
+	if needsRaw && len(raw) > 0 && packet.ViewRecipe != nil {
+		view, err := packetview.Apply(raw, link, *packet.ViewRecipe)
+		if err != nil || view.Status != packetview.Terminal {
+			// A refused/opaque view cannot authorize parsing the physical
+			// outer packet as the claimed effective application protocol.
+			raw = nil
+		} else {
+			raw, link = view.Packet.Data(), view.LinkType
+		}
+	}
 	switch packet.Protocol {
 	case "DNS":
-		if packet.DNSData == nil && len(packet.RawData) > 0 {
-			packet.DNSData = parseDNSFromRawData(packet.RawData, item.linkType)
+		if packet.DNSData == nil && len(raw) > 0 {
+			packet.DNSData = parseDNSFromRawData(raw, link)
 		}
 		if packet.DNSData != nil {
 			bp.publish(DNSPacketResultMsg{item.generation, packet})
 		}
 	case "HTTP":
-		if packet.HTTPData == nil && len(packet.RawData) > 0 {
-			packet.HTTPData = parseHTTPFromRawData(packet.RawData, item.linkType)
+		if packet.HTTPData == nil && len(raw) > 0 {
+			packet.HTTPData = parseHTTPFromRawData(raw, link)
 		}
 		if packet.HTTPData != nil {
 			bp.publish(HTTPPacketResultMsg{item.generation, packet})
@@ -152,6 +171,20 @@ func (bp *BackgroundProcessor) processPacket(item backgroundPacket) {
 
 func cloneBackgroundPacket(packet types.PacketDisplay) types.PacketDisplay {
 	packet.RawData = append([]byte(nil), packet.RawData...)
+	if packet.ViewRecipe != nil {
+		recipe := packet.ViewRecipe.Clone()
+		packet.ViewRecipe = &recipe
+	}
+	if packet.FileFacts != nil {
+		facts := *packet.FileFacts
+		if facts.ViewRecipe != nil {
+			recipe := facts.ViewRecipe.Clone()
+			facts.ViewRecipe = &recipe
+		}
+		facts.OriginalCapture.AncillaryData = nil
+		facts.EffectiveCapture.AncillaryData = nil
+		packet.FileFacts = &facts
+	}
 	if packet.DNSData != nil {
 		metadata := *packet.DNSData
 		metadata.Answers = append([]types.DNSAnswer(nil), metadata.Answers...)

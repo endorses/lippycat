@@ -56,16 +56,28 @@ func SetMetadataWithPool(env *pipeline.PacketEnvelope, metadata *data.PacketMeta
 	if err != nil {
 		return err
 	}
-	return env.ReplacePreparedMetadata(pool, bytes, func() (*pipeline.Metadata, error) {
-		if metadata == nil {
-			return nil, nil
-		}
-		payload, err := marshalMetadata(metadata)
-		if err != nil {
-			return nil, err
-		}
-		return metadataSummary(metadata, payload), nil
-	})
+	return env.ReplacePreparedMetadata(pool, bytes, func() (*pipeline.Metadata, error) { return prepareMetadata(metadata) })
+}
+
+// ReservePacketWithMetadata admits original backing and metadata atomically
+// before allocating the normalized representation.
+func ReservePacketWithMetadata(env *pipeline.PacketEnvelope, metadata *data.PacketMetadata, pool *payloadbudget.Pool) error {
+	bytes, err := MetadataReservationBytes(metadata)
+	if err != nil {
+		return err
+	}
+	return env.ReserveForwardingPayloadAndMetadata(pool, bytes, func() (*pipeline.Metadata, error) { return prepareMetadata(metadata) })
+}
+
+func prepareMetadata(metadata *data.PacketMetadata) (*pipeline.Metadata, error) {
+	if metadata == nil {
+		return nil, nil
+	}
+	payload, err := marshalMetadata(metadata)
+	if err != nil {
+		return nil, err
+	}
+	return metadataSummary(metadata, payload), nil
 }
 
 func metadataSummary(metadata *data.PacketMetadata, payload []byte) *pipeline.Metadata {

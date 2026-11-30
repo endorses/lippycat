@@ -92,7 +92,7 @@ func TestReliableRetirementWaitsConsumersWithoutBlockingOtherSessions(t *testing
 	require.NotNil(t, control)
 	require.True(t, control.Receipt.Retired)
 	require.NoError(t, verifier.Verify(control.Receipt, id, nil))
-	callID := batch.Packets[0].Metadata.Sip.CallId
+	callID := scopedCallKey("live", batch.Packets[0].Metadata.Sip.CallId)
 	require.False(t, p.callLifecycle.IsFinalized(callID), "transport retirement cannot terminate shared live call state")
 	call, ok := p.callAggregator.GetCall(callID)
 	require.True(t, ok)

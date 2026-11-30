@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
@@ -71,14 +72,15 @@ type inventoryClock struct {
 // and expires against a monotonic capture-time watermark. Suppressed duplicate
 // observations never extend retention. Call Reset at producer session boundaries.
 type Tracker struct {
-	mu         sync.Mutex
-	cfg        eventconfig.Inventory
-	prefixes   []netip.Prefix
-	entries    map[key]*entry
-	scopes     map[[32]byte]*scopeState
-	head, tail *entry
-	clocks     [clockdomain.Count]inventoryClock
-	stats      Stats
+	mu          sync.Mutex
+	cfg         eventconfig.Inventory
+	prefixes    []netip.Prefix
+	entries     map[key]*entry
+	scopes      map[[32]byte]*scopeState
+	head, tail  *entry
+	clocks      [clockdomain.Count]inventoryClock
+	ownedClocks map[clockdomain.Domain]*inventoryClock
+	stats       Stats
 }
 
 func New(config eventconfig.Inventory) (*Tracker, error) {
@@ -250,14 +252,14 @@ func (t *Tracker) remove(e *entry) {
 }
 
 func (t *Tracker) advance(domain clockdomain.Domain, at time.Time) {
-	c := &t.clocks[domain]
+	c := t.clock(domain)
 	if !c.captureReady || at.After(c.watermark) {
 		c.watermark, c.captureReady = at, true
 	}
 	t.expireIdle(domain, at)
 }
 func (t *Tracker) expireIdle(domain clockdomain.Domain, at time.Time) {
-	c := &t.clocks[domain]
+	c := t.clock(domain)
 	if !c.expiryReady || at.After(c.expiry) {
 		c.expiry, c.expiryReady = at, true
 	}
@@ -308,7 +310,11 @@ func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
 		}
 		e = next
 	}
-	t.clocks[domain] = inventoryClock{}
+	if domain.OwnedReplay() {
+		delete(t.ownedClocks, domain)
+	} else {
+		t.clocks[domain] = inventoryClock{}
+	}
 }
 
 func (t *Tracker) admit(k key, at time.Time) bool {
@@ -391,7 +397,7 @@ func (t *Tracker) observe(domain clockdomain.Domain, scopeID [32]byte, qualified
 		t.stats.Unqualified++
 		return nil
 	}
-	clock := t.clocks[domain]
+	clock := t.clock(domain)
 	if clock.captureReady && at.Before(clock.watermark) || clock.expiryReady && !at.After(clock.expiry.Add(-t.cfg.Retention)) {
 		t.stats.Late++
 		return nil
@@ -458,4 +464,25 @@ func (t *Tracker) Reset() {
 	clear(t.scopes)
 	t.head, t.tail = nil, nil
 	t.clocks = [clockdomain.Count]inventoryClock{}
+	clear(t.ownedClocks)
+}
+
+func (t *Tracker) clock(domain clockdomain.Domain) *inventoryClock {
+	if !domain.OwnedReplay() {
+		return &t.clocks[domain]
+	}
+	if t.ownedClocks == nil {
+		t.ownedClocks = make(map[clockdomain.Domain]*inventoryClock)
+	}
+	c := t.ownedClocks[domain]
+	if c == nil {
+		c = &inventoryClock{}
+		t.ownedClocks[domain] = c
+	}
+	return c
+}
+
+// ReplayClockRetentionBytes is the logical descriptor cost of one owned clock.
+func ReplayClockRetentionBytes() uint64 {
+	return uint64(unsafe.Sizeof(inventoryClock{}) + unsafe.Sizeof(clockdomain.Domain(0)) + unsafe.Sizeof((*inventoryClock)(nil)))
 }

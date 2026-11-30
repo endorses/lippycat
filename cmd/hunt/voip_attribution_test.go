@@ -82,6 +82,10 @@ func TestVoIPProtocolPassAttributionRetainsRunCountersAcrossRebuild(t *testing.T
 				// history, overwrite this run's count, or install a second recorder.
 				manager, err := forwarding.NewChecked(forwarding.Config{BatchSink: func(*pipeline.PacketBatch) error { return nil }}, collector, nil, t.Context(), nil)
 				require.NoError(t, err)
+				// A packet producer makes the selection count available, even
+				// before it seals any packet products.
+				after.SelectedPacketProductsKnown = true
+				require.Equal(t, after, collector.CounterSnapshot())
 				manager.SetPacketProcessor(pass.Processor)
 				manager.SetPacketProcessor(pass.Processor)
 				require.Equal(t, after, collector.CounterSnapshot())

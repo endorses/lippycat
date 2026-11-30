@@ -89,6 +89,8 @@ type HunterStatsJSON struct {
 	ObservedCaptureBoundaryRefusedAttempts      *uint64                               `json:"observed_capture_boundary_refused_attempts,omitempty"`
 	QueuedBoundaryRefusedPacketProducts         *uint64                               `json:"queued_boundary_refused_packet_products,omitempty"`
 	BestEffortHandedOffPacketProducts           *uint64                               `json:"best_effort_handed_off_packet_products,omitempty"`
+	RawDestinationRefusedPacketProducts         *uint64                               `json:"raw_destination_refused_packet_products,omitempty"`
+	SelectedPacketProducts                      *uint64                               `json:"selected_packet_products,omitempty"`
 	BatchQueueRefusedPacketProducts             *uint64                               `json:"batch_queue_refused_packet_products,omitempty"`
 	CaptureQueueRetiredPacketProducts           *uint64                               `json:"capture_queue_retired_packet_products,omitempty"`
 	RetirementDiscards                          *uint64                               `json:"retirement_discards,omitempty"`
@@ -105,7 +107,9 @@ type HunterStatsJSON struct {
 	CPUCapacityCores                            float64                               `json:"cpu_capacity_cores,omitempty"`
 	MetricsSampleTimeNS                         int64                                 `json:"metrics_sample_time_ns,omitempty"`
 	MemoryRSSBytes                              uint64                                `json:"memory_rss_bytes"`
+	MemoryRSSAvailable                          bool                                  `json:"memory_rss_available"`
 	MemoryLimitBytes                            uint64                                `json:"memory_limit_bytes,omitempty"`
+	MemoryLimitState                            management.MemoryLimitState           `json:"memory_limit_state"`
 	RTPOwnershipUnresolved                      uint64                                `json:"rtp_ownership_unresolved"`
 	RTPOwnershipAmbiguous                       uint64                                `json:"rtp_ownership_ambiguous"`
 	IdentityInheritanceSuppressed               uint64                                `json:"identity_inheritance_suppressed"`
@@ -313,6 +317,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.Stats.ObservedCaptureBoundaryRefusedAttempts),
 			QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.QueuedBoundaryRefusedPacketProducts),
 			BestEffortHandedOffPacketProducts:           types.CloneOptionalUint64(h.Stats.BestEffortHandedOffPacketProducts),
+			RawDestinationRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.RawDestinationRefusedPacketProducts),
+			SelectedPacketProducts:                      types.CloneOptionalUint64(h.Stats.SelectedPacketProducts),
 			BatchQueueRefusedPacketProducts:             h.Stats.BatchQueueRefusedPacketProducts,
 			CaptureQueueRetiredPacketProducts:           h.Stats.CaptureQueueRetiredPacketProducts,
 			RetirementDiscards:                          h.Stats.RetirementDiscards,
@@ -328,7 +334,9 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			CPUCapacityCores:                            h.Stats.CpuCapacityCores,
 			MetricsSampleTimeNS:                         h.Stats.MetricsSampleTimeNs,
 			MemoryRSSBytes:                              h.Stats.MemoryRssBytes,
+			MemoryRSSAvailable:                          h.Stats.MemoryRssAvailable,
 			MemoryLimitBytes:                            h.Stats.MemoryLimitBytes,
+			MemoryLimitState:                            h.Stats.MemoryLimitState,
 			RTPOwnershipUnresolved:                      h.Stats.RtpOwnershipUnresolved,
 			RTPOwnershipAmbiguous:                       h.Stats.RtpOwnershipAmbiguous,
 			IdentityInheritanceSuppressed:               h.Stats.IdentityInheritanceSuppressed,

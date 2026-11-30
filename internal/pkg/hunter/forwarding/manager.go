@@ -5,6 +5,7 @@ package forwarding
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"sync"
@@ -39,6 +40,10 @@ import (
 // to buffer and filter packets based on call state.
 type PacketProcessor interface {
 	ProcessPacket(pktInfo capture.PacketInfo) bool
+}
+
+type replayObservationProcessor interface {
+	AdvanceReplayObservation(time.Time) error
 }
 
 // CaptureFilterTypeProvider declares the selecting families implemented by a
@@ -123,6 +128,11 @@ type rtpAttributionStatsSink interface {
 // batchQueueRefusalStats is optional for compatibility with collectors that do
 // not measure this stage. Unknown must not be published as a measured zero.
 type batchQueueRefusalStats interface {
+	RecordBatchQueueRefusedPacketProducts(uint64)
+	GetBatchQueueRefusedPacketProducts() uint64
+}
+
+type legacyBatchQueueRefusalStats interface {
 	IncrementBatchQueueRefusedPacketProducts(uint64)
 	GetBatchQueueRefusedPacketProducts() uint64
 }
@@ -168,6 +178,9 @@ type Config struct {
 	// ValidateRemoteSignalling consults the one current capture-policy owner;
 	// the per-packet argument contains frozen original dialog selection only.
 	ValidateRemoteSignalling func(*pipeline.PacketEnvelope, *pipeline.RemoteSignallingSelection) bool
+	// ValidateRemoteMedia re-resolves an ordinary media rule for the original
+	// packet and returns that rule's inherited attribution only if still current.
+	ValidateRemoteMedia func(*pipeline.PacketEnvelope, [32]byte) ([]string, bool)
 	// LearnedCapture proposes independently authorized selections before ordinary
 	// packet filters; nil results continue the ordinary path.
 	LearnedCapture func(capture.PacketInfo) (*pipeline.PacketEnvelope, error)
@@ -181,6 +194,9 @@ type Config struct {
 	BatchSink func(*pipeline.PacketBatch) error
 	// ExternalProducer prevents connection generations consuming capture twice.
 	ExternalProducer bool
+	// FiniteReplayQueue separates a run-owned, bounded capture producer from its
+	// replaceable best-effort senders. ExternalProducer selects the sender role.
+	FiniteReplayQueue *FiniteReplayQueue
 	// DurableSendNext sends bounded retained work and waits for verified custody.
 	// The durable receipt owner accounts delivery at commitment, independently
 	// of this waiter returning successfully.
@@ -188,8 +204,11 @@ type Config struct {
 	// FinishCapture joins capture-owned protocol workers before the final seal.
 	// A false argument denotes transport cancellation; the owner decides whether
 	// its capture lifetime has actually ended (reconnect alone must preserve it).
-	FinishCapture     func(sourceEnded bool)
-	ProductionAllowed func() bool
+	FinishCapture func(sourceEnded bool)
+	// ReplayObservationFailed latches a native analysis failure before the
+	// forwarding worker joins the protocol owner and seals its accepted tail.
+	ReplayObservationFailed func(error)
+	ProductionAllowed       func() bool
 	// SendAllowed is an optional final handoff gate, independent of capture
 	// production. It must be passive and nonblocking; false retires pending
 	// best-effort work without attempting an RPC or deleting reliable custody.
@@ -260,9 +279,13 @@ type Manager struct {
 
 	// sealMu preserves detach-to-custody ordering across concurrent flushes.
 	// Selection releases run outside batchMu, but within this sealing boundary.
-	sealMu       sync.Mutex
+	sealMu       batchSeal
 	closeErr     error // sealMu; retained cleanup outcome for repeated Close
 	closeSettled bool  // sealMu; distinct from the processing/admission fence
+
+	// Native replay progress joins callbacks that need processingMu. Policy
+	// publication and Close take this outer lock before acquiring processingMu.
+	replayObservationMu sync.Mutex
 
 	// Batching
 	batchMu       sync.Mutex
@@ -282,6 +305,7 @@ type Manager struct {
 	deliveryRequests   chan deliveryRequest
 	deliveryDone       chan struct{}
 	deliveryIncomplete atomic.Bool // this sender observed an unsuccessful/uncertain handoff
+	replayFinished     atomic.Bool // this sender received processor confirmation for its finite pass
 
 	// Disk overflow buffer (optional)
 	diskBuffer  *buffer.DiskOverflowBuffer
@@ -340,6 +364,15 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	if err != nil {
 		return nil, err
 	}
+	if queue := config.FiniteReplayQueue; queue != nil {
+		if config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled {
+			return nil, errors.New("best-effort finite replay requires a memory-only queue")
+		}
+		if queue.batches != batchQueue || cap(batchQueue) == 0 {
+			return nil, errors.New("best-effort finite replay requires its bounded run-owned batch channel")
+		}
+	}
+	startSender := config.BatchSink == nil && (config.FiniteReplayQueue == nil || config.ExternalProducer)
 	if config.Clock == nil {
 		config.Clock = pacing.RealClock{}
 	}
@@ -410,17 +443,22 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		one := uint64(1)
 		capacity := uint64(cap(m.currentBatch))
 		m.stagingHolding = registry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_STAGING, &capacity, &one)
-		if config.BatchSink == nil && config.DurableSendNext == nil {
+		if startSender && config.DurableSendNext == nil {
 			m.senderHolding = registry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_SENDER, nil, &one)
 		}
 	}
-	if config.BatchSink == nil && config.DurableSendNext == nil {
+	if startSender && config.DurableSendNext == nil {
 		if recorder, ok := statsCollector.(interface{ EnableBestEffortHandoffCounters() }); ok {
 			recorder.EnableBestEffortHandoffCounters()
 		}
 	}
+	if !config.ExternalProducer && config.DurableSendNext == nil {
+		if recorder, ok := statsCollector.(interface{ EnableSelectionCounters() }); ok {
+			recorder.EnableSelectionCounters()
+		}
+	}
 	// Start async batch sender goroutine
-	if config.BatchSink == nil {
+	if startSender {
 		m.senderWg.Add(1)
 		if config.DurableSendNext != nil {
 			go m.durableSender()
@@ -639,16 +677,16 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 		"batch_timeout", m.config.BatchTimeout)
 
 	for {
+		buffer := m.packetBufferProv.GetPacketBuffer()
 		select {
 		case <-m.connCtx.Done():
-			// Join capture-owned parsers before sealing their final contributions.
-			if m.config.FinishCapture != nil {
-				m.config.FinishCapture(false)
-			}
-			m.SendBatch()
+			m.finishCapture(false)
 			return
 
-		case pktInfo, ok := <-m.packetBufferProv.GetPacketBuffer().Receive():
+		case <-buffer.FiniteForwardingPressure():
+			m.SendBatch()
+
+		case pktInfo, ok := <-buffer.Receive():
 			if !ok {
 				if owner, ok := m.packetBufferProv.(interface{ FinalObservationTime() (time.Time, bool) }); ok {
 					if at, known := owner.FinalObservationTime(); known {
@@ -659,10 +697,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					}
 				}
 				// Channel closed: the source itself has finished, not just transport.
-				if m.config.FinishCapture != nil {
-					m.config.FinishCapture(true)
-				}
-				m.SendBatch()
+				m.finishCapture(true)
 				return
 			}
 			if pktInfo.RunDrainBarrier() {
@@ -670,8 +705,22 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 			}
 
 			retired := false
+			var replayErr error
 			func() {
 				defer pktInfo.ReleaseForwardingPayload()
+				var pending *pipeline.PacketEnvelope
+				var pendingMetadata *data.PacketMetadata
+				defer func() {
+					if pending != nil {
+						m.admitFiniteRaw(buffer, pending, pendingMetadata)
+					}
+				}()
+				observer, observesReplay := m.packetProcessor.(replayObservationProcessor)
+				advanceReplay := observesReplay && pktInfo.ObservationTimeKnown && capture.ExpiryClockDomain(pktInfo) == clockdomain.Replay
+				if advanceReplay {
+					m.replayObservationMu.Lock()
+					defer m.replayObservationMu.Unlock()
+				}
 				m.processingMu.Lock()
 				defer m.processingMu.Unlock()
 				if m.processingClosed() {
@@ -694,11 +743,16 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					return
 				}
 				defer releaseProducer()
-				if m.config.ProductionAllowed != nil && !m.config.ProductionAllowed() {
-					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
-						measured.IncrementCaptureQueueRetiredPacketProducts(1)
-					}
+				if !m.allowProduction() {
 					return
+				}
+				if advanceReplay {
+					// Let older callbacks complete with their original policy while
+					// retaining the capture producer through the whole observation.
+					replayErr = m.advanceNativeReplayObservation(observer, pktInfo.ObservationTime)
+					if replayErr != nil || !m.allowProduction() {
+						return
+					}
 				}
 				// Replay admission time is stamped per accepted record; live clocks
 				// ignore this value and sample their own monotonic now.
@@ -720,6 +774,9 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				if m.config.LearnedCapture != nil {
 					envelope, err := m.config.LearnedCapture(pktInfo)
 					if err != nil {
+						if errors.Is(err, payloadbudget.ErrFull) || errors.Is(err, payloadbudget.ErrTooLarge) || errors.Is(err, payloadbudget.ErrClosed) {
+							m.markFiniteReplayProductionIncomplete(fmt.Errorf("prepare learned packet payload: %w", err))
+						}
 						m.statsCollector.IncrementDropped(1)
 						logger.Debug("Learned packet selection rejected", "error", err)
 						return
@@ -829,9 +886,14 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 						metadata.Dns = grpcadapter.DNSMetadataToProto(dnsMetadata)
 					}
 				}
+				if m.config.FiniteReplayQueue != nil {
+					pending, pendingMetadata = envelope, metadata
+					return
+				}
 				if metadata != nil {
 					err := grpcadapter.SetMetadataWithPool(envelope, metadata, m.config.ForwardingPayloadPool)
 					if err != nil {
+						m.markFiniteReplayProductionIncomplete(fmt.Errorf("normalize observed packet metadata: %w", err))
 						logger.Error("Failed to normalize packet metadata", "error", err)
 						m.statsCollector.IncrementDropped(1)
 						return
@@ -844,6 +906,15 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					m.SendBatch()
 				}
 			}()
+			if replayErr != nil {
+				err := fmt.Errorf("advance native replay observation: %w", replayErr)
+				logger.Error("Advance native replay observation", "error", err)
+				if m.config.ReplayObservationFailed != nil {
+					m.config.ReplayObservationFailed(err)
+				}
+				m.finishCapture(false)
+				return
+			}
 			if retired {
 				return
 			}
@@ -855,25 +926,57 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 	}
 }
 
+// advanceNativeReplayObservation runs inside the replay and capture-producer
+// barriers but releases ordinary packet processing admission to older callbacks.
+func (m *Manager) advanceNativeReplayObservation(observer replayObservationProcessor, at time.Time) error {
+	m.processingMu.Unlock()
+	defer m.processingMu.Lock()
+	return observer.AdvanceReplayObservation(at)
+}
+
+func (m *Manager) allowProduction() bool {
+	if m.config.ProductionAllowed == nil || m.config.ProductionAllowed() {
+		return true
+	}
+	if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
+		measured.IncrementCaptureQueueRetiredPacketProducts(1)
+	}
+	return false
+}
+
+func (m *Manager) finishCapture(sourceEnded bool) {
+	if m.config.FinishCapture != nil {
+		m.config.FinishCapture(sourceEnded)
+	}
+	m.SendBatch()
+}
+
 // SendBatch queues the current batch for async sending
 func (m *Manager) SendBatch() {
+	_ = m.sealBatch(nil)
+}
+
+func (m *Manager) sealBatch(ctx context.Context) error {
 	if m.initErr != nil {
-		return
+		return m.initErr
 	}
 	// A later timer/parser flush must not overtake an earlier batch while its
 	// final selection reservations are released outside batchMu. Serialize the
 	// complete seal through sink or memory/disk admission, not just detachment.
-	m.sealMu.Lock()
+	locked, err := m.lockBatchSeal(ctx)
+	if err != nil || !locked {
+		return err
+	}
 	defer m.sealMu.Unlock()
 	releaseProducer, current := m.borrowCaptureProducer()
 	if !current {
-		return
+		return nil
 	}
 	defer releaseProducer()
 	m.batchMu.Lock()
 	if m.batchClosed {
 		m.batchMu.Unlock()
-		return
+		return nil
 	}
 	// Preserve every original reference before in-place compaction. Releases
 	// run outside batchMu and before any batch sink, including rejected packets.
@@ -885,7 +988,7 @@ func (m *Manager) SendBatch() {
 			// Artifact authority is opaque, so proof-bearing or malformed
 			// evidence remains an unclassified validation failure.
 			local := envelope.LocalSelection
-			m.recordQueuedRevalidationRefusal(!envelope.SelectionRevalidationOpaque && !envelope.HasCaptureEvidence() && envelope.RADIUS == nil && (local == nil || local.RemoteSignalling == nil) && pipeline.ValidateCaptureEvidence(envelope) == nil)
+			m.recordQueuedRevalidationRefusal(!envelope.SelectionRevalidationOpaque && !envelope.HasCaptureEvidence() && envelope.RADIUS == nil && (local == nil || local.RemoteSignalling == nil && local.RemoteMedia == ([32]byte{})) && pipeline.ValidateCaptureEvidence(envelope) == nil)
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -909,21 +1012,31 @@ func (m *Manager) SendBatch() {
 	if len(m.currentBatch) == 0 {
 		m.batchMu.Unlock()
 		releaseLocalSelections(releases)
-		return
+		return nil
+	}
+	if recorder, ok := m.statsCollector.(interface{ RecordSelectedPacketProducts(uint64) }); ok {
+		recorder.RecordSelectedPacketProducts(uint64(len(m.currentBatch)))
 	}
 
 	// Snapshot every cumulative local loss stage for the data-plane batch stats.
 	// The compatible aggregate must match the management heartbeat semantics.
 	batchDrops, retirementDiscards := m.statsCollector.GetDropCounts()
 	var queueRefused uint64
-	queueStats, queueRefusedKnown := m.statsCollector.(batchQueueRefusalStats)
-	if queueRefusedKnown {
-		queueRefused = queueStats.GetBatchQueueRefusedPacketProducts()
+	var queueRefusedKnown bool
+	switch measured := m.statsCollector.(type) {
+	case batchQueueRefusalStats:
+		queueRefused, queueRefusedKnown = measured.GetBatchQueueRefusedPacketProducts(), true
+	case legacyBatchQueueRefusalStats:
+		queueRefused, queueRefusedKnown = measured.GetBatchQueueRefusedPacketProducts(), true
 	}
 	var captureRetired uint64
 	var sendErrors uint64
 	var handedOff uint64
 	var handedOffKnown bool
+	var rawDestinationRefused uint64
+	var rawDestinationRefusedKnown bool
+	var selected uint64
+	var selectedKnown bool
 	var observedRefusals uint64
 	observedStats, observedRefusalsKnown := m.statsCollector.(observedBoundaryRefusalStats)
 	if observedRefusalsKnown {
@@ -990,6 +1103,9 @@ func (m *Manager) SendBatch() {
 		sendErrors = snapshot.SendErrorPacketProducts
 		handedOff = snapshot.BestEffortHandedOffPacketProducts
 		handedOffKnown = snapshot.BestEffortHandedOffPacketProductsKnown
+		rawDestinationRefused = snapshot.RawDestinationRefusedPacketProducts
+		rawDestinationRefusedKnown = snapshot.RawDestinationRefusedPacketProductsKnown
+		selected, selectedKnown = snapshot.SelectedPacketProducts, snapshot.SelectedPacketProductsKnown
 		observedRefusals = snapshot.ObservedCaptureBoundaryRefusedAttempts
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
 	}
@@ -1025,6 +1141,10 @@ func (m *Manager) SendBatch() {
 			SelectionRevalidationRejectedPacketProductsKnown: selectionRejectedKnown,
 			QueuedBoundaryRefusedPacketProducts:              queuedBoundaryRefused,
 			QueuedBoundaryRefusedPacketProductsKnown:         queuedBoundaryRefusedKnown,
+			RawDestinationRefusedPacketProducts:              rawDestinationRefused,
+			RawDestinationRefusedPacketProductsKnown:         rawDestinationRefusedKnown,
+			SelectedPacketProducts:                           selected,
+			SelectedPacketProductsKnown:                      selectedKnown,
 			SendErrorPacketProducts:                          sendErrors,
 			BestEffortHandedOffPacketProducts:                handedOff, BestEffortHandedOffPacketProductsKnown: handedOffKnown,
 			SendErrorPacketProductsKnown:                sendErrorsKnown,
@@ -1055,7 +1175,16 @@ func (m *Manager) SendBatch() {
 		if err := m.config.BatchSink(batch); err != nil {
 			logger.Error("Failed to retain raw packet batch", "sequence", batch.Sequence, "error", err)
 		}
-		return
+		return nil
+	}
+	if queue := m.config.FiniteReplayQueue; queue != nil {
+		if !queue.enqueue(m.connCtx, batch) {
+			m.markDeliveryIncomplete()
+			m.statsCollector.IncrementRetirementDiscards(uint64(len(batch.Packets)))
+			releasePayloads(batch.Packets)
+			return m.connCtx.Err()
+		}
+		return nil
 	}
 
 	// Serialize admission across the memory and disk tiers. Once a batch spills
@@ -1065,7 +1194,7 @@ func (m *Manager) SendBatch() {
 	defer m.overflowMu.Unlock()
 	if m.diskBacklog {
 		m.writeBatchToDisk(batch)
-		return
+		return nil
 	}
 
 	// Queue batch for async sending (non-blocking).
@@ -1075,6 +1204,7 @@ func (m *Manager) SendBatch() {
 	default:
 		m.writeBatchToDisk(batch)
 	}
+	return nil
 }
 
 // ApplyCapturePolicy seals the old batch before installing matchers and the new
@@ -1083,6 +1213,8 @@ func (m *Manager) ApplyCapturePolicy(encoded []byte, apply func() error) error {
 	if m.initErr != nil {
 		return m.initErr
 	}
+	m.replayObservationMu.Lock()
+	defer m.replayObservationMu.Unlock()
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
 	if m.processingClosed() {
@@ -1130,6 +1262,8 @@ func (m *Manager) ApplySelectionPolicy(apply func() error) error {
 	if m.initErr != nil {
 		return m.initErr
 	}
+	m.replayObservationMu.Lock()
+	defer m.replayObservationMu.Unlock()
 	m.processingMu.Lock()
 	defer m.processingMu.Unlock()
 	if m.processingClosed() {
@@ -1243,8 +1377,12 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 // recordBatchQueueRefusal records the precise stage without adding it twice to
 // the inclusive legacy aggregate.
 func (m *Manager) recordBatchQueueRefusal(count uint64) {
-	m.statsCollector.IncrementDropped(count)
 	if measured, ok := m.statsCollector.(batchQueueRefusalStats); ok {
+		measured.RecordBatchQueueRefusedPacketProducts(count)
+		return
+	}
+	m.statsCollector.IncrementDropped(count)
+	if measured, ok := m.statsCollector.(legacyBatchQueueRefusalStats); ok {
 		measured.IncrementBatchQueueRefusedPacketProducts(count)
 	}
 }
@@ -1252,12 +1390,28 @@ func (m *Manager) recordBatchQueueRefusal(count uint64) {
 // batchSender goroutine sends batches from queue asynchronously
 func (m *Manager) batchSender() {
 	defer m.senderWg.Done()
-	defer m.senderHolding.Close()
+	replay := m.config.FiniteReplayQueue
+	var ownsReplay bool
+	defer func() {
+		if ownsReplay {
+			replay.sending.Store(false)
+		}
+	}()
+	defer func() { m.senderHolding.Close() }()
 	defer close(m.deliveryDone)
 	defer m.senderStopped.Store(true)
 	defer m.closeStream()
 	if !m.waitAdmission() {
 		return
+	}
+	if replay != nil {
+		ownsReplay = replay.sending.CompareAndSwap(false, true)
+		if !ownsReplay {
+			logger.Error("Finite replay already has an active packet sender")
+			m.deliveryIncomplete.Store(true)
+			m.signalDisconnect()
+			return
+		}
 	}
 
 	// Create ticker for checking disk buffer (only if enabled)
@@ -1275,15 +1429,24 @@ func (m *Manager) batchSender() {
 // the same loop be exercised at exact dequeue/control boundaries in tests.
 func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 	var pending *pipeline.PacketBatch
+	replay := m.config.FiniteReplayQueue
+	if replay != nil {
+		pending = replay.takePending()
+		m.observeSender(pending)
+	}
 	var delivery *deliveryRequest
 	probeDisk := false
 	ready := make(chan time.Time)
 	close(ready)
 	defer func() {
-		// Dequeue transfers one batch out of the persistent memory/disk queue
-		// into this sender's ownership. Cancellation before send admission
-		// abandons those selected products, not the successor's queued work.
+		// The sole sender owns a dequeued batch until it attempts handoff.
+		// Finite replay preserves an unsent head for its joined successor.
 		if pending != nil {
+			if replay != nil {
+				replay.preservePending(pending, m.senderHolding)
+				m.senderHolding = nil
+				return
+			}
 			m.statsCollector.IncrementRetirementDiscards(uint64(len(pending.Packets)))
 			releasePayloads(pending.Packets)
 		}
@@ -1291,6 +1454,9 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 	for {
 		if pending != nil {
 			if err := m.waitDataAdmission(m.connCtx); err != nil {
+				return
+			}
+			if replay != nil && m.connCtx.Err() != nil {
 				return
 			}
 			keepSending := m.sendBatch(pending)
@@ -1308,6 +1474,9 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				delivery = nil
 			} else if len(m.batchQueue) == 0 && m.diskBuffer == nil {
 				m.completeDelivery(delivery)
+				if delivery.finishReplay {
+					return
+				}
 				delivery = nil
 			}
 		}
@@ -1345,6 +1514,9 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 			probeDisk = true
 
 		case batch := <-sendQueue:
+			if replay != nil {
+				replay.notifyDequeue()
+			}
 			pending = batch
 			m.observeSender(pending)
 			probeDisk = true
@@ -1385,14 +1557,15 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 
 // sendBatch is called only by batchSender, the sole Send/CloseSend owner.
 func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
-	defer releasePayloads(append([]*pipeline.PacketEnvelope(nil), batch.Packets...))
+	ownedPayloads := append([]*pipeline.PacketEnvelope(nil), batch.Packets...)
+	defer func() { releasePayloads(ownedPayloads) }()
 	// Get stream
 	m.streamMu.Lock()
 	stream := m.stream
 	m.streamMu.Unlock()
 
 	if stream == nil {
-		m.deliveryIncomplete.Store(true)
+		m.markDeliveryIncomplete()
 		logger.Warn("Stream not available, dropping batch",
 			"sequence", batch.Sequence)
 		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
@@ -1405,7 +1578,13 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	m.processingMu.Lock()
 	hadPackets := len(batch.Packets) != 0
 	kept := batch.Packets[:0]
+	captureAllowed := m.config.FiniteReplayQueue == nil || m.config.CaptureAllowed == nil || m.config.CaptureAllowed(time.Now())
 	for _, envelope := range batch.Packets {
+		if !captureAllowed {
+			m.recordQueuedRevalidationRefusal(false)
+			envelope.ReleaseForwardingPayload()
+			continue
+		}
 		if decision := m.localSelectionDecision(envelope); decision != localSelectionAdmitted {
 			m.recordQueuedRevalidationRefusal(decision == localSelectionRejected)
 			envelope.ReleaseForwardingPayload()
@@ -1421,15 +1600,21 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		return true
 	}
 
-	wireBatch, err := grpcadapter.ToPacketBatch(batch)
+	var wireBatch *data.PacketBatch
+	var err error
+	if m.config.FiniteReplayQueue != nil {
+		wireBatch, err = encodeFiniteReplayBatch(batch, stream)
+	} else {
+		wireBatch, err = grpcadapter.ToPacketBatch(batch)
+	}
 	if err == nil {
 		err = packetwire.ValidateBatchLinkTypes(wireBatch, packetwire.PeerLinkTypeBits(stream))
 	}
-	if err == nil {
+	if err == nil && m.config.FiniteReplayQueue == nil {
 		err = packetwire.ValidateBatchPacketViews(wireBatch, packetwire.PeerPacketViewProfile(stream))
 	}
-	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) {
-		m.deliveryIncomplete.Store(true)
+	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) {
+		m.markDeliveryIncomplete()
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
 		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
 		// Best-effort rejection is local to this batch. The stream remains
@@ -1440,7 +1625,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	// merely before a pacing wait or dequeue. A delayed cancellation observer
 	// must not admit another RPC. A send already admitted retains its owner.
 	if err == nil && m.config.SendAllowed != nil && !m.config.SendAllowed() {
-		m.deliveryIncomplete.Store(true)
+		m.markDeliveryIncomplete()
 		m.statsCollector.IncrementRetirementDiscards(uint64(len(batch.Packets)))
 		return false
 	}
@@ -1452,14 +1637,28 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	var sendAttempted bool
 	var sendProducts uint64
 	if err == nil {
-		m.pacer.Admit()
 		sendAttempted = true
 		sendProducts = uint64(len(wireBatch.Packets))
-		err = stream.Send(wireBatch)
+		if sender, ok := stream.(interface {
+			SendReplayBatch(*data.PacketBatch, func()) error
+		}); m.config.FiniteReplayQueue != nil && ok {
+			err = sender.SendReplayBatch(wireBatch, m.pacer.Admit)
+		} else {
+			m.pacer.Admit()
+			err = stream.Send(wireBatch)
+		}
 	}
 	timer.Stop()
+	if replay := m.config.FiniteReplayQueue; replay != nil && errors.Is(err, ErrReplayTransportRetired) {
+		// Selection refusals were already released. Transfer the surviving
+		// payloads and their holding token without counting an RPC attempt.
+		replay.preservePending(batch, m.senderHolding)
+		m.senderHolding = nil
+		ownedPayloads = nil
+		return false
+	}
 	if err != nil {
-		m.deliveryIncomplete.Store(true)
+		m.markDeliveryIncomplete()
 		logger.Error("Failed to send batch", "error", err, "sequence", batch.Sequence,
 			"timed_out", timedOut.Load())
 		if measured, ok := m.statsCollector.(sendErrorStats); sendAttempted && ok {
@@ -1502,26 +1701,28 @@ func (m *Manager) localSelectionDecision(envelope *pipeline.PacketEnvelope) loca
 	if pipeline.ValidateCaptureEvidence(envelope) != nil {
 		return localSelectionInvalid
 	}
+	local := envelope.LocalSelection
+	remoteMedia := local != nil && local.RemoteMedia != ([32]byte{})
 	// A manager without an application matcher retains its existing explicit
 	// pass-through contract. Production hunters install the initialized-policy
 	// owner even for empty/absent policy; this never bypasses that owner's deny.
-	if m.applicationFilter == nil {
+	if m.applicationFilter == nil && !remoteMedia {
 		return selectionValidationDecision(m.validCaptureEvidence(envelope))
 	}
 	// Signed capture artifacts have their independent authority validator;
 	// ordinary local evidence is neither a replacement nor a server grant.
-	if envelope.LocalSelection == nil {
+	if local == nil {
 		return selectionValidationDecision((len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil) && m.validCaptureEvidence(envelope))
 	}
-	selected := len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil || envelope.LocalSelection.SourcePolicy != ([32]byte{}) && envelope.LocalSelection.SourcePolicy == m.config.SignallingSelectionToken
+	selected := len(envelope.CaptureSelectionProof) != 0 || envelope.LearnedCaptureEvidence != nil || local.SourcePolicy != ([32]byte{}) && local.SourcePolicy == m.config.SignallingSelectionToken
 	var direct, inherited []string
 	ordinaryRevalidation := false
 	if matcher, ok := m.applicationFilter.(localSelectionMatcher); ok {
-		ordinaryRevalidation = len(envelope.LocalSelection.Direct) != 0
-		for _, owner := range envelope.LocalSelection.Owners {
+		ordinaryRevalidation = len(local.Direct) != 0
+		for _, owner := range local.Owners {
 			ordinaryRevalidation = ordinaryRevalidation || len(owner) != 0
 		}
-		ordinary, directIDs, inheritedIDs := matcher.CurrentLocalSelection(envelope.LocalSelection)
+		ordinary, directIDs, inheritedIDs := matcher.CurrentLocalSelection(local)
 		selected = selected || ordinary
 		direct, inherited = directIDs, inheritedIDs
 	}
@@ -1533,17 +1734,25 @@ func (m *Manager) localSelectionDecision(envelope *pipeline.PacketEnvelope) loca
 		sort.Strings(inherited)
 		inherited = slices.Compact(inherited)
 	}
-	if remote := envelope.LocalSelection.RemoteSignalling; remote != nil && m.config.ValidateRemoteSignalling != nil && m.config.ValidateRemoteSignalling(envelope, remote) {
+	if remote := local.RemoteSignalling; remote != nil && m.config.ValidateRemoteSignalling != nil && m.config.ValidateRemoteSignalling(envelope, remote) {
 		selected = true
 		inherited = append(inherited, remote.InheritedFilterIDs...)
 		sort.Strings(inherited)
 		inherited = slices.Compact(inherited)
 	}
+	if remoteMedia && !m.config.RequireCaptureProvenance && !envelope.HasCaptureEvidence() && m.config.ValidateRemoteMedia != nil {
+		if ids, valid := m.config.ValidateRemoteMedia(envelope, local.RemoteMedia); valid {
+			selected = true
+			inherited = append(inherited, ids...)
+			sort.Strings(inherited)
+			inherited = slices.Compact(inherited)
+		}
+	}
 	selected = m.trimRADIUSSelection(envelope) || selected
 	if !selected {
 		// A failed remote or association alternative has an opaque authority
 		// reason. Even mixed ordinary proofs cannot classify that whole refusal.
-		if ordinaryRevalidation && !envelope.SelectionRevalidationOpaque && envelope.LocalSelection.RemoteSignalling == nil && envelope.RADIUS == nil {
+		if ordinaryRevalidation && !envelope.SelectionRevalidationOpaque && local.RemoteSignalling == nil && !remoteMedia && envelope.RADIUS == nil {
 			return localSelectionRejected
 		}
 		return localSelectionInvalid
@@ -1687,6 +1896,9 @@ func (m *Manager) closeStream() {
 	m.streamMu.Unlock()
 	if stream != nil {
 		if err := stream.CloseSend(); err != nil {
+			if m.config.FiniteReplayQueue != nil {
+				m.markDeliveryIncomplete()
+			}
 			logger.Error("Failed to close packet stream", "error", err)
 		}
 	}
@@ -1754,6 +1966,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 	}
 	envelope.SetCaptureSelectionChecks(envelope.CurrentCaptureAssociation, envelope.CurrentCaptureSelection)
 	if err := envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool); err != nil {
+		m.markFiniteReplayProductionIncomplete(fmt.Errorf("reserve selected packet payload: %w", err))
 		m.batchMu.Unlock()
 		m.statsCollector.IncrementDropped(1)
 		envelope.ReleaseLocalSelection()
@@ -1779,8 +1992,31 @@ var ErrCaptureProvenance = errors.New("packet capture authority is expired or be
 // already inside that boundary, while asynchronous TCP/buffer callbacks are not.
 // batchMu linearizes both paths with policy replacement without lock recursion.
 func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, error) {
+	return m.AddObservedPacketWithPreparation(envelope, nil)
+}
+
+// AddObservedPacketWithPreparation attaches native metadata to a selected
+// original. Finite replay prepares it after validating current authority so a
+// resource error cannot turn an intentional stale-policy refusal into loss.
+// Preparation must not wait for capacity or reenter the producer. Ordinary
+// callers retain the historical preparation order.
+func (m *Manager) AddObservedPacketWithPreparation(envelope *pipeline.PacketEnvelope, prepare func() error) (bool, error) {
+	return m.tryAddObservedPacket(envelope, prepare, nil, false)
+}
+
+// A retrying raw producer still owns its metadata and original after ErrFull.
+// Native callbacks cannot wait while they hold their parser or policy boundary.
+func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepare, reserve func() error, retrying bool) (full bool, err error) {
+	if prepare != nil && m.config.FiniteReplayQueue == nil {
+		if err := prepare(); err != nil {
+			envelope.ReleaseLocalSelection()
+			envelope.ReleasePreparedMetadata()
+			return false, err
+		}
+		prepare = nil
+	}
 	if m.initErr != nil {
-		if envelope != nil {
+		if !retrying {
 			envelope.ReleaseLocalSelection()
 			envelope.ReleasePreparedMetadata()
 		}
@@ -1791,10 +2027,9 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 	if current {
 		defer releaseProducer()
 	}
-	accepted := false
 	defer func() {
 		m.batchMu.Unlock()
-		if !accepted {
+		if err != nil && !retrying {
 			envelope.ReleaseLocalSelection()
 			envelope.ReleasePreparedMetadata()
 		}
@@ -1809,9 +2044,14 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 	if m.config.ObservationDomain != nil && !envelope.Source.ObservationDomainKnown {
 		envelope.Source.ObservationDomain, envelope.Source.ObservationDomainKnown = m.config.ObservationDomain(envelope.Source.InterfaceName)
 	}
-	if m.config.RequireCaptureProvenance && (envelope.Source.CapturePolicyGeneration == 0 || envelope.Source.CapturePolicyGeneration != m.captureGeneration || m.config.CaptureAllowed == nil || !m.config.CaptureAllowed(time.Now())) {
-		m.statsCollector.IncrementDropped(1)
-		return false, ErrCaptureProvenance
+	requireObservedGeneration := m.requiresObservedGeneration()
+	if requireObservedGeneration || retrying {
+		generation := envelope.Source.CapturePolicyGeneration
+		allowed := m.config.CaptureAllowed
+		if generation == 0 || generation != m.captureGeneration || allowed == nil && requireObservedGeneration || allowed != nil && !allowed(time.Now()) {
+			m.statsCollector.IncrementDropped(1)
+			return false, ErrCaptureProvenance
+		}
 	}
 	if envelope.CurrentCaptureAssociation != nil && !envelope.CurrentCaptureAssociation() {
 		m.statsCollector.IncrementDropped(1)
@@ -1832,13 +2072,28 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 		m.statsCollector.IncrementDropped(1)
 		return false, ErrCaptureProvenance
 	}
-	if err := envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool); err != nil {
-		m.statsCollector.IncrementDropped(1)
-		return false, err
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			if !retrying {
+				m.markFiniteReplayProductionIncomplete(err)
+			}
+			return false, err
+		}
+	}
+	if reserve == nil {
+		reserve = func() error { return envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool) }
+	}
+	if err := reserve(); err != nil {
+		failure := fmt.Errorf("reserve selected packet payload: %w", err)
+		if !retrying {
+			m.markFiniteReplayProductionIncomplete(failure)
+			m.statsCollector.IncrementDropped(1)
+			return false, err
+		}
+		return false, failure
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
 	m.observeStaging()
-	accepted = true
 	return len(m.currentBatch) >= m.config.BatchSize, nil
 }
 
@@ -1890,11 +2145,13 @@ func (m *Manager) Close() error {
 	// Join authorized protocol mutations and fence further work first. Never
 	// retain processingMu while waiting for sealMu: a detached batch's release
 	// hook may need the processing boundary before it can finish sealing.
+	m.replayObservationMu.Lock()
 	m.processingMu.Lock()
 	m.batchMu.Lock()
 	m.batchClosed = true
 	m.batchMu.Unlock()
 	m.processingMu.Unlock()
+	m.replayObservationMu.Unlock()
 
 	// Join detach-to-admission before settling custody. A batch already detached
 	// by SendBatch must reach its queue or sink before disk cleanup.
@@ -1969,7 +2226,7 @@ func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bo
 		defer releaseProducer()
 	}
 	m.batchMu.Lock()
-	valid := current && !m.batchClosed && (!m.config.RequireCaptureProvenance || generation != 0 && generation == m.captureGeneration && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now()))
+	valid := current && !m.batchClosed && (!m.requiresObservedGeneration() || generation != 0 && generation == m.captureGeneration && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now()))
 	m.batchMu.Unlock()
 	if !valid {
 		// Compatibility counter: one refused callback, not an inferred number
@@ -1982,6 +2239,12 @@ func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bo
 		return false
 	}
 	return apply()
+}
+
+func (m *Manager) requiresObservedGeneration() bool {
+	// A physical replay pass owns its observed callbacks even when ordinary
+	// packet selection has no signed capture provenance requirement.
+	return m.config.RequireCaptureProvenance || m.config.FiniteReplayQueue != nil && m.capturePolicyOwner != nil
 }
 
 // validCaptureEvidence separates schema validity from authoritative selection.

@@ -142,7 +142,7 @@ func TestSMSLocalSourceRetainedSelectionResetAndExpiry(t *testing.T) {
 func TestSMSLocalSourcePrefersSuppliedMetadata(t *testing.T) {
 	s := smsSource(t, nil)
 	envelope := smsSourcePacket(t, "supplied", "raw", 0)
-	result, metadata, ok, err := localSMSResult(envelope)
+	result, metadata, ok, err := localSMSResult(envelope, false)
 	require.NoError(t, err)
 	require.True(t, ok)
 	result.SMS.Text = "upstream decoded"
@@ -220,7 +220,7 @@ func TestSMSLocalSourceInjectedReassemblyRetainsCallbacks(t *testing.T) {
 		info := smsTCPInfo(t, envelope)
 		// The injection contract carries a synthesized complete transport packet.
 		// Attach explicit metadata as the TCP reassembly adapter normally does.
-		result, _, _, err := localSMSResult(envelope)
+		result, _, _, err := localSMSResult(envelope, false)
 		require.NoError(t, err)
 		injections <- InjectedPacket{PacketInfo: info, Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: result.CallID, Method: "MESSAGE", CseqMethod: "MESSAGE", CseqNumber: result.CSeqNumber, ViaBranch: result.ViaBranch, Sms: grpcadapter.ToProtoSMS(result.SMS)}}, AfterProcess: func() { completed.Add(1) }}
 		if part == 0 {
@@ -322,6 +322,143 @@ func TestSMSLocalSourceRetainedSameIDRuleReplacement(t *testing.T) {
 	require.Empty(t, s.currentBatch, "same-ID replacement cannot relabel held content")
 	require.Equal(t, 2, completed)
 	require.Zero(t, s.SMSStats().PendingMessages)
+}
+
+func TestSMSLocalSourceMultipartValidationAcrossNativeTransports(t *testing.T) {
+	for _, scenario := range []string{"duplicate", "conflict", "contributor limit", "expiry", "replacement", "supplied completion", "supplied standalone interpretation", "supplied identity"} {
+		t.Run(scenario, func(t *testing.T) {
+			s := smsSource(t, []string{"hello"})
+			t.Cleanup(s.radiusProcessor.Close)
+			s.ctx = t.Context()
+			owner := sipretention.New(8<<20, 8<<20)
+			require.NoError(t, s.SetSIPRetention(owner))
+			filter := &sourceProofFilter{sourcePolicyFilter: sourcePolicyFilter{direct: true}, epoch: 1, target: "alice"}
+			s.SetApplicationFilter(filter)
+			now := time.Unix(1000, 0)
+			require.NoError(t, s.SetObservationClock(observationclock.NewLive(func() time.Time { return now })))
+			config := smsflow.Config{Keywords: []string{"hello"}, Assembly: sms.Config{Lifetime: time.Minute}}
+			if scenario == "contributor limit" {
+				config.MaxPendingMessages = 1
+			}
+			require.NoError(t, s.SetSMSConfig(config))
+			sendFirst := func(text string) []byte {
+				info := smsSourceInfo(smsSourcePacket(t, "multipart-first", text, 1))
+				info.Packet.Metadata().Timestamp = now
+				s.processCapturedPacket(info, nil)
+				return info.Packet.Data()
+			}
+			callID := "multipart-second"
+			if scenario == "supplied identity" {
+				callID = ""
+			}
+			second := smsSourcePacket(t, callID, "lo", 2)
+			interpretation, _, ok, err := localSMSResult(second, false)
+			require.NoError(t, err)
+			require.True(t, ok)
+			if scenario == "supplied completion" {
+				interpretation.SMS.Assembly = sms.AssemblyInfo{ID: "claimed", Status: sms.AssemblyComplete, Text: "hello", Received: []uint8{1, 2}}
+			}
+			if scenario == "supplied standalone interpretation" || scenario == "supplied identity" {
+				interpretation.SMS.Concat = nil
+				interpretation.SMS.Text = "hello"
+			}
+			if scenario == "supplied identity" {
+				interpretation.CallID = "unobserved"
+			}
+			completed := 0
+			sendSecond := func() []byte {
+				second.CaptureTime = now
+				info := smsTCPInfo(t, second)
+				s.processTCPInjection(InjectedPacket{PacketInfo: info, Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
+					CallId: interpretation.CallID, Method: "MESSAGE", CseqMethod: "MESSAGE", CseqNumber: interpretation.CSeqNumber, ViaBranch: interpretation.ViaBranch, Sms: grpcadapter.ToProtoSMS(interpretation.SMS),
+				}}, SIPRetentionOwner: owner, AfterProcess: func() { completed++ }})
+				return info.Packet.Data()
+			}
+			if scenario == "supplied completion" || scenario == "supplied standalone interpretation" || scenario == "supplied identity" {
+				sendSecond()
+				require.Equal(t, 1, s.SMSStats().PendingMessages)
+				require.Empty(t, s.currentBatch, "supplied completion cannot bypass local contributor checks")
+				require.Zero(t, completed)
+				s.closeSMS()
+				require.Equal(t, 1, completed)
+			} else {
+				firstBytes := sendFirst("hel")
+				require.Equal(t, 1, s.SMSStats().PendingMessages)
+				switch scenario {
+				case "duplicate":
+					sendFirst("hel")
+					require.EqualValues(t, 1, s.SMSStats().Duplicates)
+					require.Equal(t, 1, s.SMSStats().PendingMessages)
+				case "conflict":
+					sendFirst("other")
+					require.Positive(t, s.SMSStats().Rejected)
+					require.Zero(t, s.SMSStats().PendingMessages)
+				case "expiry":
+					now = now.Add(time.Minute)
+				case "replacement":
+					filter.epoch = 2
+				}
+				require.Empty(t, s.currentBatch)
+				now = now.Add(time.Nanosecond)
+				secondBytes := sendSecond()
+				if scenario == "duplicate" {
+					batch := smsBatch(t, s)
+					t.Cleanup(batch.RunAfterProcess)
+					batch.RunBeforeProcess()
+					require.Len(t, batch.Envelopes, 2)
+					wire, err := batch.ToProtoBatchE()
+					require.NoError(t, err)
+					for i, raw := range [][]byte{firstBytes, secondBytes} {
+						require.Equal(t, raw, wire.Packets[i].Data)
+						require.Equal(t, "hello", wire.Packets[i].GetMetadata().GetSip().GetSms().GetAssembly().GetText())
+					}
+					require.Zero(t, completed)
+					batch.RunAfterProcess()
+				} else {
+					require.Empty(t, s.currentBatch)
+					if scenario == "expiry" {
+						require.EqualValues(t, 1, s.SMSStats().Expired)
+						require.Equal(t, 1, s.SMSStats().PendingMessages)
+					}
+					if scenario == "contributor limit" {
+						require.Positive(t, s.SMSStats().ResourceLimited)
+					}
+				}
+				s.closeSMS()
+				require.Equal(t, 1, completed)
+			}
+			require.Zero(t, owner.Snapshot().PayloadBytes)
+			require.Zero(t, owner.Snapshot().MetadataBytes)
+		})
+	}
+}
+
+func TestLocalSMSObservedBodyPreservesMissingCallIdentity(t *testing.T) {
+	envelope := smsSourcePacket(t, "", "lo", 2)
+	observed, metadata, ok, err := localSMSResult(envelope, false)
+	require.NoError(t, err)
+	require.True(t, ok)
+	for _, status := range []sms.AssemblyStatus{sms.AssemblyComplete, sms.AssemblyConflict, sms.AssemblyExpired, sms.AssemblyResourceLimited} {
+		metadata.Sip = &data.SIPMetadata{Method: "MESSAGE", CallId: "unobserved", CseqNumber: 4, ViaBranch: "unobserved-branch", Sms: grpcadapter.ToProtoSMS(&sms.Message{
+			Text: "hello", Status: sms.StatusDecoded, Assembly: sms.AssemblyInfo{Status: status},
+		})}
+		envelope.Metadata, err = grpcadapter.MetadataFromProto(metadata)
+		require.NoError(t, err)
+		result, published, ok, err := localSMSResult(envelope, true)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Empty(t, result.CallID)
+		require.Equal(t, observed.CSeqNumber, result.CSeqNumber)
+		require.Equal(t, observed.ViaBranch, result.ViaBranch)
+		require.Equal(t, observed.Body, result.Body)
+		require.Equal(t, "lo", result.SMS.Text)
+		require.Equal(t, observed.SMS.Concat, result.SMS.Concat)
+		require.Nil(t, published.Sip, "publication must reconstruct the observed transaction identity")
+		if status == sms.AssemblyComplete {
+			status = observed.SMS.Assembly.Status
+		}
+		require.Equal(t, status, result.SMS.Assembly.Status)
+	}
 }
 
 func TestSMSLocalSourceWorkerExpiresIdleRetainedPackets(t *testing.T) {
@@ -476,7 +613,7 @@ func TestSMSLocalSourceUDPDatagramRejectsTrailingMessageWhenFiltering(t *testing
 func TestSMSLocalSourceFilterAcceptsSuppliedMetadataWithoutRawFrame(t *testing.T) {
 	s := smsSource(t, []string{"hello"})
 	envelope := smsSourcePacket(t, "supplied", "hello", 0)
-	result, metadata, ok, err := localSMSResult(envelope)
+	result, metadata, ok, err := localSMSResult(envelope, false)
 	require.NoError(t, err)
 	require.True(t, ok)
 	metadata.Sip = &data.SIPMetadata{CallId: result.CallID, Method: "MESSAGE", CseqMethod: "MESSAGE", Sms: grpcadapter.ToProtoSMS(result.SMS)}

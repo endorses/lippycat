@@ -51,7 +51,12 @@ type EventRouter struct {
 	// Drop callbacks never acquire mu or perform spool I/O. In particular,
 	// newRoute and a slow durable enqueue cannot block dispatcher admission.
 	dropMu       sync.Mutex
-	pendingDrops map[eventRouteKey]*eventsv1.EventLoss
+	pendingDrops map[eventRouteKey][]eventDropRange
+}
+
+type eventDropRange struct {
+	first, last uint64
+	kind        eventsv1.LossKind
 }
 
 type terminalRouteError struct{ error }
@@ -62,6 +67,10 @@ func (e *terminalRouteError) Unwrap() error         { return e.error }
 func (r *EventRouter) LockDropBoundary()   { r.dropMu.Lock() }
 func (r *EventRouter) UnlockDropBoundary() { r.dropMu.Unlock() }
 func (r *EventRouter) HandleDroppedEventLocked(event events.Event, _ time.Time) {
+	r.recordDroppedEventLocked(event, eventsv1.LossKind_LOSS_KIND_DISPATCH)
+}
+
+func (r *EventRouter) recordDroppedEventLocked(event events.Event, kind eventsv1.LossKind) {
 	if event == nil || !r.manager.ForwardingEvents() {
 		return
 	}
@@ -70,54 +79,66 @@ func (r *EventRouter) HandleDroppedEventLocked(event events.Event, _ time.Time) 
 		return
 	}
 	key := eventRouteKey{env.NodeID, env.ProducerSessionID}
-	if r.pendingDrops == nil {
-		r.pendingDrops = make(map[eventRouteKey]*eventsv1.EventLoss)
-	}
-	loss := r.pendingDrops[key]
-	if loss == nil {
-		loss = &eventsv1.EventLoss{Kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, SourceNodeId: env.NodeID, ProducerSessionId: env.ProducerSessionID}
-		r.pendingDrops[key] = loss
-	}
-	// Notifications may arrive out of order. Keep only exact disjoint ranges,
-	// so sustained contiguous drops need constant memory.
+	// The ranges are disjoint across kinds. Preserve the first observed cause
+	// for an already recorded identity and compact consecutive drops of one kind.
+	ranges := r.pendingDrops[key]
 	sequence := env.EventSequence
-	i := sort.Search(len(loss.EventSequenceRanges), func(i int) bool { return loss.EventSequenceRanges[i].Last >= sequence })
-	if i < len(loss.EventSequenceRanges) && loss.EventSequenceRanges[i].First <= sequence {
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].last >= sequence })
+	if i < len(ranges) && ranges[i].first <= sequence {
 		return
 	}
-	if i > 0 && loss.EventSequenceRanges[i-1].Last == sequence-1 {
-		loss.EventSequenceRanges[i-1].Last = sequence
-		if i < len(loss.EventSequenceRanges) && sequence != ^uint64(0) && loss.EventSequenceRanges[i].First == sequence+1 {
-			loss.EventSequenceRanges[i-1].Last = loss.EventSequenceRanges[i].Last
-			loss.EventSequenceRanges = append(loss.EventSequenceRanges[:i], loss.EventSequenceRanges[i+1:]...)
+	joinsEarlier := i > 0 && ranges[i-1].kind == kind && ranges[i-1].last == sequence-1
+	joinsLater := i < len(ranges) && ranges[i].kind == kind && sequence != ^uint64(0) && ranges[i].first == sequence+1
+	switch {
+	case joinsEarlier:
+		ranges[i-1].last = sequence
+		if joinsLater {
+			ranges[i-1].last = ranges[i].last
+			ranges = append(ranges[:i], ranges[i+1:]...)
 		}
-	} else if i < len(loss.EventSequenceRanges) && sequence != ^uint64(0) && loss.EventSequenceRanges[i].First == sequence+1 {
-		loss.EventSequenceRanges[i].First = sequence
-	} else {
-		loss.EventSequenceRanges = append(loss.EventSequenceRanges, nil)
-		copy(loss.EventSequenceRanges[i+1:], loss.EventSequenceRanges[i:])
-		loss.EventSequenceRanges[i] = &eventsv1.SequenceRange{First: sequence, Last: sequence}
+	case joinsLater:
+		ranges[i].first = sequence
+	default:
+		ranges = append(ranges, eventDropRange{})
+		copy(ranges[i+1:], ranges[i:])
+		ranges[i] = eventDropRange{first: sequence, last: sequence, kind: kind}
 	}
-	loss.Count++
-	r.recordLoss(eventsv1.LossKind_LOSS_KIND_TRANSPORT, 1)
+	if r.pendingDrops == nil {
+		r.pendingDrops = make(map[eventRouteKey][]eventDropRange)
+	}
+	r.pendingDrops[key] = ranges
+	r.recordLoss(kind, 1)
 }
 
 func (r *EventRouter) HandleFailedEvent(event events.Event) {
 	r.dropMu.Lock()
 	defer r.dropMu.Unlock()
-	r.HandleDroppedEventLocked(event, time.Time{})
+	r.recordDroppedEventLocked(event, eventsv1.LossKind_LOSS_KIND_TRANSPORT)
 }
 
 // Called under mu, after successful route creation. Ownership remains local
 // on creation failure and moves to the sink before any event or final flush.
 func (r *EventRouter) adoptDrops(key eventRouteKey, route *eventRoute) {
 	r.dropMu.Lock()
-	loss := r.pendingDrops[key]
+	ranges := r.pendingDrops[key]
 	delete(r.pendingDrops, key)
 	r.dropMu.Unlock()
-	if loss != nil {
-		route.sink.HandleDroppedLosses(loss)
+	if len(ranges) == 0 {
+		return
 	}
+	byKind := make(map[eventsv1.LossKind]*eventsv1.EventLoss, 2)
+	losses := make([]*eventsv1.EventLoss, 0, 2)
+	for _, lost := range ranges {
+		loss := byKind[lost.kind]
+		if loss == nil {
+			loss = &eventsv1.EventLoss{Kind: lost.kind, SourceNodeId: key.nodeID, ProducerSessionId: key.sessionID}
+			byKind[lost.kind] = loss
+			losses = append(losses, loss)
+		}
+		loss.EventSequenceRanges = append(loss.EventSequenceRanges, &eventsv1.SequenceRange{First: lost.first, Last: lost.last})
+		loss.Count += lost.last - lost.first + 1
+	}
+	route.sink.HandleDroppedLosses(losses...)
 }
 
 // LossSnapshot contains one coherent event-boundary diagnostic observation.

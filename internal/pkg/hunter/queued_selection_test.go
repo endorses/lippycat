@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/endorses/lippycat/internal/testutil/manualclock"
+	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -341,5 +343,127 @@ func TestOrdinaryQueueFinalAdmissionUsesOriginalLifetimes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestHunterReplacementRevalidatesQueuedOriginalSelection(t *testing.T) {
+	original := &management.Filter{Id: "original", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10"}
+	survivor := proto.Clone(original).(*management.Filter)
+	survivor.Id = "survivor"
+	renewal := proto.Clone(original).(*management.Filter)
+	renewal.Revision = 2
+	renewal.Description = "updated description"
+	added := proto.Clone(original).(*management.Filter)
+	added.Id = "added"
+
+	for _, tc := range []struct {
+		name        string
+		policy      [][]*management.Filter
+		retainedIDs []string
+		freshIDs    []string
+	}{
+		{"equivalent", [][]*management.Filter{{renewal, survivor}}, []string{"original", "survivor"}, []string{"original", "survivor"}},
+		{"partial", [][]*management.Filter{{survivor, added}}, []string{"survivor"}, []string{"added", "survivor"}},
+		{"remove and re-add", [][]*management.Filter{nil, {original, survivor}}, nil, []string{"original", "survivor"}},
+		{"new predicate", [][]*management.Filter{{added}}, nil, []string{"added"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := New(Config{HunterID: "selection-replacement", ProcessorAddr: "127.0.0.1:55555", Interfaces: []string{"eth0"}, BufferSize: 16, BatchSize: 1, BatchTimeout: time.Hour})
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				h.captureManager.Stop()
+				require.NoError(t, h.Close())
+			})
+			af, err := NewApplicationFilter(nil)
+			require.NoError(t, err)
+			t.Cleanup(af.Close)
+			h.applicationFilter = af
+			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{original, survivor}))
+			require.NoError(t, h.captureManager.PrepareBuffer())
+			input := h.captureManager.GetPacketBuffer()
+
+			makeRoute := func() (*forwarding.Manager, *queuedSelectionStream, func()) {
+				ctx, cancel := context.WithCancel(t.Context())
+				t.Cleanup(cancel)
+				stream := &queuedSelectionStream{ctx: ctx, sent: make(chan *data.PacketBatch, 2)}
+				manager, err := h.CreateForwardingManagerChecked(ctx, stream)
+				require.NoError(t, err)
+				manager.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
+				var worker sync.WaitGroup
+				worker.Add(1)
+				go manager.ForwardPackets(&worker)
+				retire := sync.OnceFunc(func() {
+					cancel()
+					worker.Wait()
+					manager.Wait()
+					require.NoError(t, manager.Close())
+				})
+				t.Cleanup(retire)
+				return manager, stream, retire
+			}
+			receive := func(stream *queuedSelectionStream, want capture.PacketInfo, ids []string) {
+				t.Helper()
+				select {
+				case batch := <-stream.sent:
+					require.Len(t, batch.Packets, 1)
+					require.Empty(t, batch.SignedCapturePolicy)
+					pkt := batch.Packets[0]
+					require.Equal(t, want.Packet.Data(), pkt.Data)
+					require.Equal(t, want.Packet.Metadata().Timestamp.UnixNano(), pkt.TimestampNs)
+					require.Equal(t, want.Interface, pkt.InterfaceName)
+					require.Equal(t, ids, pkt.MatchedFilterIds)
+					require.Equal(t, ids, pkt.DirectMatchedFilterIds)
+					require.Empty(t, pkt.InheritedMatchedFilterIds)
+					require.Empty(t, pkt.CaptureSelectionProof)
+					require.Nil(t, pkt.LearnedCaptureEvidence)
+				case <-time.After(2 * time.Second):
+					t.Fatal("queued selection did not reach the replacement stream")
+				}
+			}
+			inputPacket := func(payload string, at time.Time) capture.PacketInfo {
+				pkt := mediaScopePacket(t, false, []byte(payload))
+				pkt.Metadata().Timestamp = at
+				return capture.PacketInfo{Packet: pkt, LinkType: layers.LinkTypeRaw, Interface: "eth0"}
+			}
+			drain := func() {
+				t.Helper()
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				require.NoError(t, input.Drain(ctx))
+			}
+
+			first, oldStream, retireFirst := makeRoute()
+			first.ReleaseAdmission()
+			now := time.Now()
+			retained := inputPacket("retained original", now)
+			require.True(t, input.Send(retained))
+			drain()
+			require.Len(t, h.batchQueue, 1)
+			retireFirst()
+			require.Len(t, h.batchQueue, 1, "the retired route cannot remove shared memory custody")
+			require.Empty(t, oldStream.sent)
+
+			next, newStream, _ := makeRoute()
+			for _, policy := range tc.policy {
+				require.NoError(t, next.ApplySelectionPolicy(func() error { return af.UpdateFiltersChecked(policy) }))
+			}
+			next.ReleaseAdmission()
+			fresh := inputPacket("fresh original", now.Add(time.Millisecond))
+			require.True(t, input.Send(fresh))
+			drain()
+			require.Len(t, h.batchQueue, 2, "initial PAUSE retains both original products")
+			require.Empty(t, newStream.sent)
+			next.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME})
+			var rejected uint64
+			if tc.retainedIDs != nil {
+				receive(newStream, retained, tc.retainedIDs)
+			} else {
+				rejected = 1
+			}
+			receive(newStream, fresh, tc.freshIDs)
+			require.Equal(t, rejected, h.statsCollector.GetSelectionRevalidationRejectedPacketProducts())
+			require.Zero(t, h.statsCollector.GetRetirementDiscards())
+			require.Empty(t, newStream.sent)
+		})
 	}
 }

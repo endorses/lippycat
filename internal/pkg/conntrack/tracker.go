@@ -595,7 +595,7 @@ func (f *flow) state() string {
 func (t *Tracker) shardFor(k trackerKey) *shard {
 	var h maphash.Hash
 	h.SetSeed(t.seed)
-	h.WriteByte(byte(k.ClockDomain))
+	h.WriteString(k.ClockDomain.Prefix())
 	if k.IdentityScopeKnown {
 		h.WriteByte(1)
 		h.Write(k.IdentityScope[:])
@@ -639,12 +639,16 @@ func (t *Tracker) evictOldest() (events.ConnEvent, bool) {
 		shard *shard
 		found bool
 	}
-	var choices [clockdomain.Count]choice
+	choices := make(map[clockdomain.Domain]*choice)
 	for i := range t.shards {
 		s := &t.shards[i]
 		s.Lock()
 		for _, f := range s.flows {
-			c := &choices[f.key.ClockDomain]
+			c := choices[f.key.ClockDomain]
+			if c == nil {
+				c = &choice{}
+				choices[f.key.ClockDomain] = c
+			}
 			if !c.found || f.last.Before(c.at) || (f.last.Equal(c.at) && trackerKeyLess(f.key, c.key)) {
 				*c = choice{key: f.key, at: f.last, touch: f.touch, shard: s, found: true}
 			}
@@ -654,7 +658,7 @@ func (t *Tracker) evictOldest() (events.ConnEvent, bool) {
 	var candidate choice
 	for _, c := range choices {
 		if c.found && (!candidate.found || c.touch < candidate.touch || (c.touch == candidate.touch && trackerKeyLess(c.key, candidate.key))) {
-			candidate = c
+			candidate = *c
 		}
 	}
 	if !candidate.found {

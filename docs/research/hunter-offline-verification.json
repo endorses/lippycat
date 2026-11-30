@@ -1,0 +1,260 @@
+{
+  "date": "2026-11-26",
+  "branch": "main",
+  "baseline_commit": "a16f5f0cd7cedb00dba076d8ceea14c2c6368018",
+  "status": "awaiting_host_qualification_and_commit",
+  "scope": "Exact file provenance negotiation, durable readers, receiver replay ownership, LI isolation, monitoring and physical export.",
+  "source_manifest_sha256": "0ee078904aec351b1f6185da5dc6b40510dcece9fdee1535b251157759fb7dfa",
+  "source_sha256": {
+    "api/gen/data/data.pb.go": "1e764d1437a9c93544cea77442638c18783e97a67f1aa003dec2dfea3ad485ad",
+    "api/gen/management/management.pb.go": "8ee803f53eed58aac72ac3c6419f74228068a6d8f70f1fa23e64711df7a257f1",
+    "api/proto/data.proto": "f57289a70182183b277e49432b74761144f56495ae562eb356e190cd51643edd",
+    "api/proto/management.proto": "1cb5e45a5bb96d06662c6bf35cb77fdcebb8a34d72eab2705db6ff1fa2909e89",
+    "internal/pkg/capture/converter_shared.go": "5c982712fb12f9bd6ccac8f19be251b1863cbbe1c9c39c4f3af2342faa09d6c7",
+    "internal/pkg/capture/file_packet_facts.go": "51f9579d33cb0204a511fde30bca2fdcc585808e41397270e2c474d33b5878fd",
+    "internal/pkg/capture/file_packet_facts_test.go": "b123bd1c3ee2d1c8475b826af881d61b0700c48b37d38ecf25d7bd58ba753cf1",
+    "internal/pkg/clockdomain/domain.go": "26687cbfe8fe6345e9d42cd6211b01c81ffb6b3fab53666eb0e11527ad5053f8",
+    "internal/pkg/clockdomain/domain_test.go": "07909b994d13da7561ca8c2d2b7bdbb18a1a96ad7274bc2a85e40873a9a90713",
+    "internal/pkg/conntrack/tracker.go": "cc3fa9b8f3306229d4634da2d241d4e53130e3cce4b88ca49a383010726ce6ec",
+    "internal/pkg/dhcp/association.go": "853090efd2978b83a2a8daff4176f53676c800bd7a3f0a69f4c832ffe865203e",
+    "internal/pkg/dhcp/owned_clock_test.go": "02e7fe413d2a711062c9f5b38dc0ceb6a3eb39534be620b5bb003e0ad0d289e2",
+    "internal/pkg/dns/correlation.go": "e1126057718f62a05ec9b999cebc97d45e4cfe663062c5909712f82a405cac15",
+    "internal/pkg/dns/tunneling.go": "dbd36b1169589cbd25f8de60a2be63284e9115f6cced931c9c86d0eb6786419d",
+    "internal/pkg/eventanalysis/clock_domain.go": "26d31b815702385ce9588741654250622a5124da89f8ea1030f538e18af83ec5",
+    "internal/pkg/eventanalysis/prepared_sessions.go": "0d3d6c520ca495bcb302751502b4403ef5ae8c6f6399e8743b9cd0d3f2b1f15f",
+    "internal/pkg/eventanalysis/prepared_sessions_test.go": "9aaa2e0c7912ce1234a0a6e4db41bb2d6c1ed35a4c77eb5dc96dd881d58221f9",
+    "internal/pkg/eventanalysis/runtime.go": "cd5ef8d73a6128ebca7e1409e56530bbeaf07cfa95f280756c65b568927bb14b",
+    "internal/pkg/eventanalysis/tcp_reassembly.go": "62843118d5924a91ae86baa9644fe50087b741f00f5d8470983510707f359725",
+    "internal/pkg/hunter/connection/manager.go": "a8339195caf91d43107d6a675b8b9a375b95e0f38e0945aadbe69a3c8f440524",
+    "internal/pkg/hunter/connection/offline_provenance_test.go": "c4c936e04b8e311ba345b6ca96c177ade481dc57ce5ba59709ad08d3c7ebf463",
+    "internal/pkg/hunter/offline_retention_test.go": "d0770e2b9e3e9a4cfa4837a37046246de0533f0b2828effeaeec4935ec2965fe",
+    "internal/pkg/hunter/packetforwarding/client.go": "0c2437622b55a29a644c8f1a9d9b0d22178484946e8c98ee40620775e92bc399",
+    "internal/pkg/hunter/packetforwarding/offline_provenance_test.go": "85f3d307d21084999a3ca79d8daa09068f1e33480b5f007171481ea2c705e606",
+    "internal/pkg/hunter/packetforwarding/retirement_test.go": "4cbe60505a215f5693b437ed85f8b3011fb2f68c0fc8bc6b79d9da9f7c575e31",
+    "internal/pkg/hunter/reliable_packets.go": "2711f0d3b01bf0460f01335da26df1929fc5c3abadb68fd6cabc03c07dfdfa7d",
+    "internal/pkg/inventory/owned_clock_test.go": "a711aa0728b97be50f28472038c0da99b14201f4009f4f4b5f7d4f436cc62608",
+    "internal/pkg/inventory/tracker.go": "8ef1e2b34ce93836a3fc6ba03a9ba3333dc0b720db6877c9d91023232f38373d",
+    "internal/pkg/learnedrules/wire/raw.go": "66f7d4aebd200b630fd3ad9681129b28da048af75bff455d9f0d43030b1fa130",
+    "internal/pkg/ntp/association.go": "02de94457f3278391e65bb5feefe4a5c819feee8ac9911749738e59f21e15761",
+    "internal/pkg/ntp/owned_clock_test.go": "24436d1a77300277d625d477c63b7331bddd591d1623378380c2db57ff5f2039",
+    "internal/pkg/packetreceipt/ingress_validation.go": "a9ec45e7cbabbbfb854cb37188c8db21ce07b436b4059d2b5484feeb244711db",
+    "internal/pkg/packetreceipt/ingress_validation_test.go": "5876c1a13343bf8854b12c36b592b4de35aa5866c405e59fbd772e269fbccc97",
+    "internal/pkg/packetreceipt/retirement.go": "0cb275d93604574a443cdd5c90723390c2a0a059794b090137118ea797b4d493",
+    "internal/pkg/packetreceipt/retirement_contract_test.go": "a9b1e1562eccb276fc07f946f0d1236c85b87a0eae2c96af45f21d44846182aa",
+    "internal/pkg/packetreceipt/store.go": "ef4972bb8b771d8e8b1e0a73555c22f071e2933b7abe287533b20742bd142f73",
+    "internal/pkg/packetwire/offline_negotiation.go": "2f50edf988d472c5ad96368d05e962de463a4b00c9970bf8b7069377f82ce995",
+    "internal/pkg/packetwire/offline_negotiation_test.go": "7a7878696c0ef662ebe251a7c2f896c2c55f0b3ce8c043460f5a715f6d7eb93d",
+    "internal/pkg/pcap/file_record_test.go": "cd61a9532bd7e284c28bebcc4610b5100b5f96c34dd0418d7422de8973b0f3f2",
+    "internal/pkg/pcap/oneshot_writer.go": "1b44b994b6fcdde0e057b4a5ea49357ac76ff85540a88d54251643acdc27a911",
+    "internal/pkg/pcap/streaming_writer.go": "968b10df8bfd2176e35e6a16eaf38e4b0f88de26a042d43c587136554f08f97b",
+    "internal/pkg/pcap/writer.go": "3e55d1382d2f986dc2354c2e1843767196ede4329b8cab405d9a900749a99cd5",
+    "internal/pkg/pipeline/grpcadapter/offline_provenance.go": "2e2e9954bcebbdacf6c96d172255524f1fe88ef0847c817140b205dc0d163d6c",
+    "internal/pkg/processor/custody_consumers.go": "5ae3a336020c68777f40573dc5feac9e33ec4e12bbbe211588fe9b2ed5d71e0b",
+    "internal/pkg/processor/downstream/manager.go": "25fe3e7e9e8e0e15bf6e77b77137ba5e5b725d89e2fde25ea073f9701b57509e",
+    "internal/pkg/processor/hunter/manager.go": "2476edfff8d5f7238a820374ea62570d436b735ae076bba93262214dbafc01a0",
+    "internal/pkg/processor/offline_control_shape_test.go": "af01b67baf465688b3b69c9b833df7c3a5928b12d6d2fe95a27f565214801280",
+    "internal/pkg/processor/offline_li_logical_test.go": "916211ea69e62ba2624e667f482707a268c3b1f72914c9e220734d12431471c4",
+    "internal/pkg/processor/offline_li_retirement_test.go": "229f0fe5ba58e70d31a98cf96588b2422b1b5b413498e5a0359ec325d29752e1",
+    "internal/pkg/processor/offline_transport.go": "1fab594faa7f2143dfbb67159684182fe851493483257096086e37b9be3598a9",
+    "internal/pkg/processor/offline_transport_li_test.go": "8e34a212522cf21f5c93742189639ca408ff05d9ca68e5d85e8d8d58c1ffeb33",
+    "internal/pkg/processor/offline_transport_test.go": "67d30c7bd8c23d49f8eda6e47cae9e3c123462666d5887c640421e30c25f89ff",
+    "internal/pkg/processor/prepared_call_capture.go": "2c930af48c5f9725085598b836ba12d8f25005bff83429407ea06928228a5748",
+    "internal/pkg/processor/prepared_li_stub.go": "eab0c39efdb2728c63864ffb5ddd73f22f73af7402b1ae8ed2bc6bd26e6a7aa6",
+    "internal/pkg/processor/prepared_packet_events.go": "278758af0144616c087b349ea2bd2f908c99c746d37cdf4e76b2f09c26911252",
+    "internal/pkg/processor/prepared_processing_test.go": "24dbb5efc0685c9bcdbb52fd1d11135e35e37bab7090ef756ff77f41b1e1bb70",
+    "internal/pkg/processor/processor.go": "7fe31d26422183ed12c0b96e1b8794d6bc15a6531103cc452f1bc687a8dccfe4",
+    "internal/pkg/processor/processor_grpc_handlers.go": "84b53939f114ca4a636fbf2cdb8ea3dd1ee7c148336ee03595c7ad40e4e5bfa4",
+    "internal/pkg/processor/processor_li.go": "657955807590530224bf2454c4a82fe9b5b5a00888ad8abd19a6dbc61704008f",
+    "internal/pkg/processor/processor_li_capture.go": "4ef1b0eb90257960ef46ef0179adeb9b345d90f8338a639bad760cd1f17fe61e",
+    "internal/pkg/processor/processor_packet_pipeline.go": "6955afe0cbeecb48d0cdd325c8cc829d7b05cddafc068a25951ddd8b85e65e49",
+    "internal/pkg/processor/reliable_packet_view_profile_test.go": "d217d62daee1befd9b15d021f7563f96260577aab2302985059bd5f3df0cfe96",
+    "internal/pkg/processor/reliable_packets.go": "816b96e4e1548388c8bf1f7c23d52b4713bae96674e49149d44169979311aa8f",
+    "internal/pkg/processor/reliable_replay_source_test.go": "c2e560688dde84fe92e4c5d9e967c3a7809867a90f2b730647c7fe81a0a5f5ed",
+    "internal/pkg/processor/reliable_retirement.go": "67dc88d8b9882045c790a568151c6a52c40aa971b23e76dfaa22e993266cdccd",
+    "internal/pkg/processor/reliable_retirement_test.go": "4603106fb6bd6956c60a763284ac5a419b6f9f1eeca157947929f795915fe0c1",
+    "internal/pkg/processor/replay_call_analysis.go": "e9ca9929ab72268db5ba43f1683e2ce4e0e267951cb319fd381f719ff2403d0f",
+    "internal/pkg/processor/source/source.go": "d765d35c3ccc448b417e3eced67466285b6b21599778cc5fead15e7daf15e227",
+    "internal/pkg/processor/upstream/manager.go": "7672463cab26227c799a42fb394fb8120f7688801e72d1d87b0758c241336b84",
+    "internal/pkg/processor/upstream/offline_control_shape_test.go": "502166ab4a189f17d48ebd54116aa994f6ce6f7a8dcba02efc70a2041db8e2fd",
+    "internal/pkg/processor/upstream/reliable_packets.go": "dec771dcc61b20f90caca242589ae7fefb8086102f257ed19aff1175572eb8c2",
+    "internal/pkg/radius/capture_processor.go": "0e995ba4f3a47b19eafff0c4fb80ce1696eecba93aa8f5bbe1a21148f8087d61",
+    "internal/pkg/radius/correlator.go": "4e3d8e4c059e101ef4e4e6a4b1923692e153dcc58249520357fc75012fa05583",
+    "internal/pkg/radius/native_clock_test.go": "e513f07da135e232f83dfe047226811cf01e7b8a57157f7b72505d6a714431c2",
+    "internal/pkg/remotecapture/client_conversion.go": "6cf514619a5dc4d473a130714b2c89d24c09d65befc667be29fc65abfa17244c",
+    "internal/pkg/remotecapture/client_packet_events.go": "e164cde54f61cc5ba1dfbca3b20bbf2b597cd19cce4ca8ae2a8d49d8899a5876",
+    "internal/pkg/remotecapture/client_streaming.go": "c707b98470f6b1fce790736c135e7889a01d2d32d2f9774766504f6dbeac770b",
+    "internal/pkg/remotecapture/file_display_export_test.go": "5202315cb45260aa24b8a756e00e22c9b7310e39aed76163e58fda794ec6f2c2",
+    "internal/pkg/remotecapture/offline_analysis_owners_test.go": "87808b209bc62c00566b0e3d9c69ea652862b81484cfe39ea303f80842492dc2",
+    "internal/pkg/remotecapture/offline_subscription_test.go": "3c188a408658f8ecf0f6ccd3791235cd3cda8e4a5bd6b1eb87d56906b791a0bf",
+    "internal/pkg/remotecapture/offline_time_test.go": "d94c122a1981bc1650c9833a8aa3ed46a996875813bff1b3fea28e89bfdeeada",
+    "internal/pkg/remotecapture/raw_width_test.go": "d6fd205388979f790fbecae4b546e833bfeb200e74bf97dac017659ba8751728",
+    "internal/pkg/tui/background_file_packet_test.go": "f3c1430b97bb886ddc1d218d6a1ad31c113ced143ef9374ebd244675460b73fc",
+    "internal/pkg/tui/background_processor.go": "3d998f6ed6d83880fa6c2c0afc1a983890785d37d6dcdc7ff2a97c8afd203334",
+    "internal/pkg/tui/bridge.go": "02317271ef506685613243ac955dd7a43ff7ea9ae5ce67a2791ec88dcb625b2d",
+    "internal/pkg/tui/capture_events.go": "3bf1e4949f538b93f4b2d0500d555c7f94d833b2063ef429630eb93fd3eaea5f",
+    "internal/pkg/tui/capture_lifecycle.go": "095d703ecaf110bfc42c0937c7cff521b0fd124678973c622af31d429eb2d04f",
+    "internal/pkg/tui/components/emailview.go": "dab3d64e0353d4fc3b585807d750b4476c078e0ffc76f7c7497a0d88fc373c54",
+    "internal/pkg/tui/components/file_packet_owner.go": "5ff3feb62841ca19b80993b36137bbbf6b6a3ce8ac61d7ec37180514b30608ea",
+    "internal/pkg/tui/components/file_protocol_owner_test.go": "4e18151e97c9148c0dea522213f6aeff83132bdb273bd8f76e23032859b1ba92",
+    "internal/pkg/tui/components/httpview.go": "e7f3f855ecbafcc46f0cb8a097f9f98e7e2ed95e818668222d3b1add35d73378",
+    "internal/pkg/tui/components/protocol_presentation_test.go": "8be6bea1b1001241b27a7abfe7a25657f08b808df219a8b350a17eec65b01b7a",
+    "internal/pkg/tui/file_packet_export_test.go": "9e8db57b912a24a22b1eab3a2a5d3414ffcb47346bac7733d71fc7b73b745548",
+    "internal/pkg/tui/helpers.go": "7b4e402f0934abe62102c48bdc480ff0478c05b4e5887506059dcfad0c780975",
+    "internal/pkg/tui/model.go": "dff712b3e85a63f3856cb82ce172664970ee89ce324dd8b6de7e2dc05e054c36",
+    "internal/pkg/tui/offline_export.go": "7c407c07de46ff325e1fb261b7d5c621f505e59095ec302ce3261c7ea540aeb1",
+    "internal/pkg/tui/offline_lifecycle.go": "79d6c644ed68b5f41e5e5967b1421dd62cd92d8c6b0eacaeab4b1a990fbbd042",
+    "internal/pkg/tui/offline_materializer.go": "f69a3cbdfc47ca29663f93af3dbe6ac2d2ff269d043c1e5b2575a29d28b75f2e",
+    "internal/pkg/tui/packet_marks.go": "6dc7577f6efca12b60ce99f476c66c70d4fcc22cecaa63a4e8068aa08a976865",
+    "internal/pkg/tui/save_operations.go": "0548e424d2beea3911962a2484dfb705187ca0879790e7b832cea0331d6c25a3",
+    "internal/pkg/tui/streaming_save_owner.go": "d62c70eb6e7fdeb2f79cb06144df190d8c0fb329df675fe8df3ae905ffbf4543",
+    "internal/pkg/tui/streaming_save_owner_test.go": "fb0996f0e7e29009ad9d24f09f2eab4d7e3a3d6f2822ba1877e3549b7bff3d66",
+    "internal/pkg/tui/update_handlers.go": "ecc8a4b958266c4cc86826eeea642146dc90b33ef579ca6834317dd0e4bc370d",
+    "internal/pkg/types/file_packet.go": "3484bf3355a7e6fdf6b922335edc8b8f25194b1fee9182ced804c010221b37d3",
+    "internal/pkg/types/packet.go": "5f696896ebf650b2ce56bbfc7330447ce766bbfc9cb54646192d5782c2be1d80"
+  },
+  "checks": [
+    {
+      "name": "Supported non-CUDA role builds, test compilation, vet partitions and LI exclusion",
+      "command": "make build-matrix verify-no-li",
+      "status": "passed",
+      "source": "final source snapshot"
+    },
+    {
+      "name": "Closed raw ingress, relay control and malformed-open refusal",
+      "command": "go test -race -tags all -count=3 ./internal/pkg/packetreceipt ./internal/pkg/processor/upstream ./internal/pkg/processor -run 'TestValidateIngressShape|TestReliableRelay(UnknownControl|WrongWire)|TestReliableOfflineMalformedOpen'",
+      "status": "passed"
+    },
+    {
+      "name": "Closed control LI partition",
+      "profile": "all,li",
+      "repeat": 3,
+      "status": "passed"
+    },
+    {
+      "name": "Independent registration and best-effort refusal",
+      "profile": [
+        "all",
+        "all,li"
+      ],
+      "repeat": 3,
+      "race": true,
+      "status": "passed"
+    },
+    {
+      "name": "Display, physical export, native parity, marks, streaming ownership and lifecycle regressions",
+      "packages": [
+        "pcap",
+        "capture",
+        "remotecapture",
+        "tui"
+      ],
+      "profile": "all",
+      "repeat": 3,
+      "race": true,
+      "status": "passed",
+      "scope": "Focused affected regressions; not the complete repository test entrypoint."
+    },
+    {
+      "name": "Affected ordinary display/export packages",
+      "packages": [
+        "pcap",
+        "capture",
+        "remotecapture",
+        "tui"
+      ],
+      "status": "passed_with_environment_exclusions",
+      "excluded_tests": [
+        "TestSSHCompleteOfflineHistoryPublishesFromSharedRuntime",
+        "TestSSHRemoteTypedStreamReachesEventsAndReportsLegacyOmission"
+      ],
+      "reason": "Sandbox denies the controlled SSH fixtures local TCP listeners."
+    },
+    {
+      "name": "Clock, identity and protocol tracker packages",
+      "packages": [
+        "clockdomain",
+        "flowid",
+        "conntrack",
+        "dns",
+        "dhcp",
+        "ntp",
+        "inventory",
+        "radius"
+      ],
+      "race": true,
+      "profile": "all",
+      "status": "passed"
+    },
+    {
+      "name": "Current shared event runtime",
+      "race": true,
+      "profile": [
+        "all",
+        "all,li"
+      ],
+      "status": "passed_with_environment_exclusions",
+      "excluded_tests": "TestSSHCanonical* and TestRuntimeOwnedCountersActualSSHAndGauges",
+      "reason": "All observed failures in the complete runtime attempt were denied controlled SSH listeners; these executions exclude them explicitly."
+    },
+    {
+      "name": "LI nonrenewing production dispatch and native/remote finalization distinction",
+      "tests": [
+        "TestRemotePreparedLICorrelationDoesNotAllocateEvidence",
+        "TestLILogicalFinalizationDistinguishesRemoteAndNativePasses"
+      ],
+      "profile": "all,li",
+      "race": true,
+      "status": "passed"
+    },
+    {
+      "name": "Actual LI reorder consumer and signed retirement integration",
+      "test": "TestReliableOfflineRetirementJoinsActualLIReorderConsumer",
+      "profile": "all,li",
+      "status": "compiled_not_executed",
+      "normal_and_race_compilation": true,
+      "reason": "Execution fails during existing encrypted test-policy initialization: securestore ancestor directory has unexpected owner; no stream or consumer gate ran."
+    },
+    {
+      "name": "Retained LI logical evidence and publication deadlines",
+      "test": "TestRemotePreparedLILogicalObservationDoesNotRenew",
+      "profile": "all,li",
+      "status": "compiled_not_executed",
+      "reason": "Same securestore fixture initialization constraint."
+    },
+    {
+      "name": "English and translated manuals",
+      "command": "make manual-check manual",
+      "status": "passed",
+      "manual_tests": 47,
+      "current_messages": 6751,
+      "complete_translations": [
+        "de",
+        "ca"
+      ],
+      "built_editions": [
+        "en",
+        "de",
+        "ca"
+      ],
+      "notice": "Existing nonfatal mdBook/Gettext build-version warning remains.",
+      "rendered_guidance_checked": [
+        "hunt and tap chapters in en",
+        "hunt and tap chapters in de",
+        "hunt and tap chapters in ca"
+      ]
+    }
+  ],
+  "qualification_notes": [
+    "Tests use the committed unrelated event bindings through a Go overlay; user API drafts are preserved and excluded from this increment.",
+    "Earlier mTLS receiver/relay and complete ordinary/LI clock-owner checks passed on recorded pre-review snapshots. They do not replace host execution of subsequent control, LI and display corrections.",
+    "Current sandbox root/temporary ancestors have uid 65534, causing securestore ownership checks to refuse correctly. No ownership check was weakened.",
+    "Git staging was attempted after formatting and source verification. It failed creating .git/index.lock because the Git directory is mounted read-only. The index remains unchanged."
+  ],
+  "remaining_required_work": [
+    "Run make test in the authorized host environment without sandbox socket or protected-store restrictions.",
+    "Execute the compiled actual deferred-LI/signed-retirement and retained logical-deadline integrations with all,li tags and race checks.",
+    "Requalify affected receiver/hunter/connection and complete controlled SSH runtime/TUI suites on final source.",
+    "Commit the implementation and updated plan on main once Git writes are available; do not include unrelated API drafts.",
+    "Complete the remaining implementation-plan requirements; this record marks no broad requirement complete."
+  ]
+}

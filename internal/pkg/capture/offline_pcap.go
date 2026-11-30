@@ -58,16 +58,20 @@ func newOfflinePCAPReader(reader io.Reader) (*offlinePCAPReader, error) {
 	if minor := r.order.Uint16(header[6:8]); minor != 4 {
 		return nil, fmt.Errorf("unknown PCAP minor version %d", minor)
 	}
+	snaplen := r.order.Uint32(header[16:20])
+	if snaplen == 0 {
+		return nil, fmt.Errorf("classic PCAP snap length must be nonzero")
+	}
 	linkType := r.order.Uint32(header[20:24]) & 0xffff
 	r.linkType = layers.LinkType(linkType)
-	r.context = offline.CaptureContext{Format: offline.CaptureFormatPCAP, ByteOrder: offline.CaptureLittleEndian, LinkType: linkType, Snaplen: r.order.Uint32(header[16:20]), TimestampResolutionBase: 10, TimestampResolutionExponent: 6}
+	r.context = offline.CaptureContext{Format: offline.CaptureFormatPCAP, ByteOrder: offline.CaptureLittleEndian, LinkType: linkType, Snaplen: snaplen, TimestampResolutionBase: 10, TimestampResolutionExponent: 6}
 	if r.order == binary.BigEndian {
 		r.context.ByteOrder = offline.CaptureBigEndian
 	}
 	if r.factor == 1 {
 		r.context.TimestampResolutionExponent = 9
 	}
-	r.snaplen = min(r.order.Uint32(header[16:20]), offlineMaxPacketBytes)
+	r.snaplen = min(snaplen, offlineMaxPacketBytes)
 	return r, nil
 }
 

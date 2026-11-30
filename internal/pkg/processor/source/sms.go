@@ -128,7 +128,10 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 		}
 		return
 	}
-	result, metadata, ok, err := localSMSResult(envelope)
+	s.smsMu.Lock()
+	requireObservedBody := s.smsFiltering
+	s.smsMu.Unlock()
+	result, metadata, ok, err := localSMSResult(envelope, requireObservedBody)
 	if err != nil {
 		logger.Error("Decode local SMS metadata", "error", err)
 	}
@@ -290,7 +293,7 @@ func transferLocalSMSMetadata(envelope *pipeline.PacketEnvelope) error {
 	})
 }
 
-func localSMSResult(envelope *pipeline.PacketEnvelope) (pipeline.SIPResult, *data.PacketMetadata, bool, error) {
+func localSMSResult(envelope *pipeline.PacketEnvelope, requireObservedBody bool) (pipeline.SIPResult, *data.PacketMetadata, bool, error) {
 	if packetview.StatusOf(envelope.Packet()) != packetview.Terminal {
 		return pipeline.SIPResult{}, nil, false, nil
 	}
@@ -308,11 +311,33 @@ func localSMSResult(envelope *pipeline.PacketEnvelope) (pipeline.SIPResult, *dat
 	if transport := packet.TransportLayer(); transport != nil {
 		event, err := sharedsip.Parse(transport.LayerPayload(), sharedsip.ParseOptions{Timestamp: envelope.CaptureTime})
 		if err == nil {
+			observeBody := requireObservedBody && event.Method == "MESSAGE"
 			var supplied *sms.Message
-			if metadata.Sip != nil && metadata.Sip.Sms != nil {
-				supplied = grpcadapter.FromProtoSMS(metadata.Sip.Sms)
+			if !observeBody {
+				supplied = grpcadapter.FromProtoSMS(metadata.GetSip().GetSms())
 			}
 			result = pipeline.SIPResultFromEventWithSMS(event, envelope, supplied)
+			if observeBody && result.SMS != nil {
+				// Positive keyword decisions use the observed body when the full
+				// 3GPP frame is available. Cached interpretation cannot substitute
+				// text or remove the observed concatenation header from a segment.
+				// Read negative status without copying a second interpretation
+				// alongside the raw decode.
+				switch metadata.GetSip().GetSms().GetAssembly().GetStatus() {
+				case data.SMSMetadata_ASSEMBLY_STATUS_CONFLICT:
+					result.SMS.Assembly.Status = sms.AssemblyConflict
+				case data.SMSMetadata_ASSEMBLY_STATUS_EXPIRED:
+					result.SMS.Assembly.Status = sms.AssemblyExpired
+				case data.SMSMetadata_ASSEMBLY_STATUS_RESOURCE_LIMITED:
+					result.SMS.Assembly.Status = sms.AssemblyResourceLimited
+				}
+				// An empty observed Call-ID does not permit the metadata-only
+				// fallback to replace the observed transaction or its body.
+				if result.CallID == "" {
+					metadata.Sip = nil
+				}
+				return result, metadata, true, nil
+			}
 		}
 	}
 	if m := metadata.Sip; m != nil {

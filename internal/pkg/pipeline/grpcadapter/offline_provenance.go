@@ -11,9 +11,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
 
-// ToCapturedPacketWithOfflineProvenance is an explicit preparatory adapter. It
-// does not negotiate or enable this representation on any production transport.
-// Callers must establish sidecar support separately before publishing its result.
+// ToCapturedPacketWithOfflineProvenance preserves exact physical file facts.
+// Callers must independently negotiate transport support and prepare durable
+// readers before publishing its result. The adapter supplies no authority.
 func ToCapturedPacketWithOfflineProvenance(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
 	if envelope == nil || envelope.Source.PacketProvenance == nil {
 		return nil, fmt.Errorf("encode offline provenance: native file provenance is required")

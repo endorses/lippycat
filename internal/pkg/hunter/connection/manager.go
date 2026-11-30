@@ -81,14 +81,18 @@ type Config struct {
 	OnEndpoint       func(context.Context, failover.Endpoint) error
 	OpenMediaRules   func(lifetimeCtx, setupCtx context.Context, conn grpc.ClientConnInterface) (func() error, error)
 	OpenPacketStream func(lifetimeCtx, setupCtx context.Context, conn grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error)
-	HunterID         string
-	APIKey           string // Optional processor credential; never include in diagnostics.
-	Interfaces       []string
-	BufferSize       int
-	BatchSize        int
-	BatchTimeout     time.Duration
-	SlowInterval     time.Duration
-	VoIPMode         bool // Determines filter capabilities advertised to processor (legacy)
+	// BestEffortReplayIdentity requires explicit file provenance on the ordinary
+	// packet stream. The producer supplies the current pass's transport labels,
+	// which this stream keeps fixed once it opens.
+	BestEffortReplayIdentity func() (packetwire.BestEffortReplayIdentity, error)
+	HunterID                 string
+	APIKey                   string // Optional processor credential; never include in diagnostics.
+	Interfaces               []string
+	BufferSize               int
+	BatchSize                int
+	BatchTimeout             time.Duration
+	SlowInterval             time.Duration
+	VoIPMode                 bool // Determines filter capabilities advertised to processor (legacy)
 	// Filter capabilities advertised to processor
 	InventoryEnabled     bool
 	DNSNoticesEnabled    bool
@@ -238,8 +242,8 @@ type Manager struct {
 	sourceJoined       chan struct{}
 	forwardingPolicyMu sync.Mutex // pins a forwarding generation across policy/source boundaries
 
-	// Test seams for the bounded sender shutdown path. Production uses the
-	// defaults below.
+	// Transport test seams. Production uses the default dialer and shutdown path.
+	dialClient func(string, ...grpc.DialOption) (*grpc.ClientConn, error)
 	// Test clock, set before workers start; nil preserves the production ticker.
 	heartbeatTicks      <-chan time.Time
 	forwardingExitGrace time.Duration
@@ -394,9 +398,14 @@ func (m *Manager) markGenerationDisconnected(generation uint64) {
 		return
 	}
 
-	// A sealed sender can recover only its payload stream. Losing the shared
-	// registration/control owner ends this invocation; reopening registration
-	// would give already completed capture a fresh authority lifetime.
+	// A pinned replay or sealed sender can recover only its payload stream.
+	// Reopening the registration would give its capture a fresh authority lifetime.
+	if !m.setupFenced() && m.hasReadyBestEffortReplay() {
+		m.reconnecting = true
+		m.reconnectMu.Unlock()
+		m.publishTerminal(errors.New("authenticated registration lost during best-effort replay"))
+		return
+	}
 	if !m.setupFenced() && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
 		m.reconnecting = true
 		m.reconnectMu.Unlock()
@@ -468,8 +477,8 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			<-m.ctx.Done()
 			return
 		}
-		if m.hadReadyRegistration.Load() && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
-			m.publishTerminal(errors.New("sealed packet retirement cannot renew its registration"))
+		if err := m.packetRegistrationRenewalError(); err != nil {
+			m.publishTerminal(err)
 			return
 		}
 		endpoint, index, wait := selector.Next(time.Now())
@@ -641,9 +650,14 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			m.cleanup()
 			continue
 		}
+		var replayForwarder *forwarding.Manager
 		if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 			forwarder := m.GetForwardingManager()
-			forwarder.ReleaseAdmission()
+			if m.config.BestEffortReplayIdentity == nil {
+				forwarder.ReleaseAdmission()
+			} else {
+				replayForwarder = forwarder
+			}
 		}
 		selector.Connected(index)
 		m.reconnectAttempts = 0
@@ -660,8 +674,13 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.status.Reason = "registration and ingress ready"
 		m.status.LastConnected = time.Now()
 		m.statusMu.Unlock()
-		m.publishAcceptedMode()
 		m.hadReadyRegistration.Store(true)
+		if replayForwarder != nil {
+			// A payload attempt must see the fence against renewing this
+			// registration, even if the disconnect races ready publication.
+			replayForwarder.ReleaseAdmission()
+		}
+		m.publishAcceptedMode()
 		m.monitorConnection()
 		m.cleanup()
 		m.statusMu.Lock()
@@ -874,10 +893,14 @@ func (m *Manager) connectToProcessor() error {
 	if err != nil {
 		return err
 	}
+	dial := grpc.NewClient
+	if m.dialClient != nil {
+		dial = m.dialClient
+	}
 	logger.Info("Connecting to processor", "addr", m.endpointAddress())
 
 	// Connect data channel
-	dataConn, err := grpc.NewClient(m.endpointAddress(), append(opts, signedwire.ClientOption())...)
+	dataConn, err := dial(m.endpointAddress(), append(opts, signedwire.ClientOption())...)
 	if err != nil {
 		return fmt.Errorf("failed to dial processor data: %w", err)
 	}
@@ -888,7 +911,7 @@ func (m *Manager) connectToProcessor() error {
 	m.clientsMu.Unlock()
 
 	// Connect management channel (same address for now, different service)
-	mgmtConn, err := grpc.NewClient(m.endpointAddress(), append(opts, signedwire.ClientOption())...)
+	mgmtConn, err := dial(m.endpointAddress(), append(opts, signedwire.ClientOption())...)
 	if err != nil {
 		if closeErr := dataConn.Close(); closeErr != nil {
 			logger.Error("Failed to close data connection during error cleanup", "error", closeErr, "processor", m.config.ProcessorAddr)
@@ -939,6 +962,9 @@ func (m *Manager) registrationContext() context.Context {
 func (m *Manager) register() error {
 	if m.setupFenced() {
 		return ErrConnectionDraining
+	}
+	if m.config.BestEffortReplayIdentity != nil && (m.config.OpenPacketStream != nil || m.config.ForwardMode == "events") {
+		return errors.New("best-effort replay requires ordinary packet transport")
 	}
 	m.packetMu.Lock()
 	if m.packetPass != nil {
@@ -991,6 +1017,7 @@ func (m *Manager) register() error {
 		HeartbeatGenerationVersion: heartbeat.Version,
 		RawLinkTypeBits:            packetwire.FullLinkTypeBits,
 		PacketViewProfile:          packetwire.OriginalPacketViewProfile,
+		OfflineProvenanceVersion:   packetwire.OfflineProvenanceVersion,
 		HunterId:                   m.config.HunterID,
 		Hostname:                   hostname,
 		Interfaces:                 m.config.Interfaces,
@@ -1020,9 +1047,9 @@ func (m *Manager) register() error {
 		m.registrationAdmissionMu.Unlock()
 		return ErrConnectionDraining
 	}
-	if m.hadReadyRegistration.Load() && m.config.PacketPassRetryAllowed != nil && m.config.PacketPassRetryAllowed() {
+	if err := m.packetRegistrationRenewalError(); err != nil {
 		m.registrationAdmissionMu.Unlock()
-		return errors.New("sealed packet retirement cannot renew its registration")
+		return err
 	}
 	resp, err := m.mgmtClient.RegisterHunter(m.registrationContext(), req)
 	m.registrationAdmissionMu.Unlock()
@@ -1045,6 +1072,15 @@ func (m *Manager) register() error {
 	if _, err := packetwire.ValidatePacketViewSelection(packetwire.OriginalPacketViewProfile, resp.PacketViewProfile); err != nil {
 		return fmt.Errorf("registration packet view selection: %w", err)
 	}
+	if _, err := packetwire.ValidateOfflineProvenanceSelection(packetwire.OfflineProvenanceVersion, resp.OfflineProvenanceVersion); err != nil {
+		return fmt.Errorf("registration file provenance selection: %w", err)
+	}
+	if resp.OfflineProvenanceVersion != 0 && resp.PacketViewProfile != packetwire.OriginalPacketViewProfile {
+		return errors.New("registration file provenance requires original packet views")
+	}
+	if m.config.BestEffortReplayIdentity != nil && resp.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
+		return fmt.Errorf("best-effort replay registration: %w", packetwire.ErrOfflineProvenanceUnsupported)
+	}
 	if err := eventloss.ValidateSelection(resp.GetLossReportVersion(), resp.GetLossReportGeneration()); err != nil {
 		return fmt.Errorf("registration loss reporting selection: %w", err)
 	}
@@ -1056,6 +1092,9 @@ func (m *Manager) register() error {
 	accepted := resp.GetAcceptedForwardingMode()
 	if accepted == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 		accepted = management.ForwardingMode_FORWARDING_MODE_PACKETS
+	}
+	if m.config.BestEffortReplayIdentity != nil && accepted != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+		return errors.New("best-effort replay requires a packet-mode registration")
 	}
 	if resp.GetLossReportVersion() != 0 && accepted != management.ForwardingMode_FORWARDING_MODE_EVENTS {
 		return errors.New("registration selected independent loss reporting without event forwarding")
@@ -1103,7 +1142,7 @@ func (m *Manager) register() error {
 	m.heartbeatGeneration = append([]byte(nil), resp.GetHeartbeatGeneration()...)
 	// Direct register calls in compatibility tests have no setup transaction.
 	// Production publishes only after bounded ingress readiness and policy setup.
-	if m.setupCtx == nil && !m.config.RetainedOutputOnly {
+	if m.setupCtx == nil && !m.config.RetainedOutputOnly && m.config.BestEffortReplayIdentity == nil {
 		if err := m.filterManager.SetInitialFilters(resp.Filters); err != nil {
 			return fmt.Errorf("apply initial processor filters: %w", err)
 		}
@@ -1187,10 +1226,28 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if err := setup.Err(); err != nil {
 		return err
 	}
-	var stream data.DataService_StreamPacketsClient
-	var err error
 	lifetime := m.packetContext()
 	pass := m.packetPassSnapshot()
+	m.packetMu.Lock()
+	identity := pass.replayIdentity
+	m.packetMu.Unlock()
+	probe, replay, err := m.packetStreamProbe(identity)
+	if err != nil {
+		return err
+	}
+	var stream data.DataService_StreamPacketsClient
+	var abortReplay context.CancelFunc
+	replayReady := false
+	if replay != nil {
+		// Cancel an interrupted replay RPC independently so its control
+		// worker can still retire the parent packet pass on transport failure.
+		lifetime, abortReplay = context.WithCancel(lifetime)
+		defer func() {
+			if !replayReady {
+				abortReplay()
+			}
+		}()
+	}
 	if m.config.OpenPacketStream != nil {
 		stream, err = m.config.OpenPacketStream(lifetime, setup, dataConn)
 	} else {
@@ -1210,7 +1267,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if err != nil {
 		return err
 	}
-	if err := stream.Send(&data.PacketBatch{HunterId: m.config.HunterID, TimestampNs: time.Now().UnixNano(), LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}}); err != nil {
+	if err := stream.Send(probe); err != nil {
 		return fmt.Errorf("probe packet ingress: %w", err)
 	}
 	control, err := stream.Recv()
@@ -1238,13 +1295,40 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if m.config.OpenPacketStream == nil && profile != m.registration.GetPacketViewProfile() {
 		return errors.New("packet readiness changed registration packet view selection")
 	}
-	if m.config.OpenPacketStream == nil {
+	if _, err := packetwire.ValidateOfflineProvenanceSelection(m.registration.GetOfflineProvenanceVersion(), control.OfflineProvenanceVersion); err != nil {
+		return fmt.Errorf("packet readiness file provenance selection: %w", err)
+	}
+	if replay != nil {
+		if control.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
+			return fmt.Errorf("best-effort replay readiness: %w", packetwire.ErrOfflineProvenanceUnsupported)
+		}
+		if err := validateBestEffortReplayControl(control); err != nil {
+			return err
+		}
+		if control.AckSequence != 0 {
+			return errors.New("best-effort replay readiness must acknowledge only the empty probe")
+		}
+	} else if control.OfflineProvenanceVersion != 0 && (m.config.OpenPacketStream == nil || profile != packetwire.OriginalPacketViewProfile) {
+		return errors.New("file provenance requires negotiated replay transport and original packet views")
+	}
+	if replay == nil && m.config.OpenPacketStream == nil {
 		m.streamMu.Lock()
 		m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits, profile)
 		m.streamMu.Unlock()
 	}
 	if err := m.authenticatePacketAccess(setup, access); err != nil {
 		return err
+	}
+	if replay != nil {
+		owned := &bestEffortReplayStream{PacketStream: learnedwire.NewPacketStream(stream, nil, bits, profile), hunterID: m.config.HunterID, identity: *replay, rpcCtx: lifetime, abort: abortReplay, recvDone: make(chan struct{})}
+		m.packetMu.Lock()
+		pass.stream = owned
+		pass.replayIdentity = replay
+		m.packetMu.Unlock()
+		m.streamMu.Lock()
+		m.stream = owned
+		m.streamMu.Unlock()
+		replayReady = true
 	}
 	m.firstControl = control
 	return nil
@@ -1447,6 +1531,9 @@ func (m *Manager) handleStreamControl() {
 
 		ctrl, err := stream.Recv()
 		if err == io.EOF {
+			if replay, ok := stream.(*bestEffortReplayStream); ok && replay.replayEOFConfirmed() {
+				return
+			}
 			logger.Info("Stream closed by processor")
 			m.markPacketPassDisconnected(pass, generation)
 			return
@@ -1878,22 +1965,25 @@ func applyCaptureBufferStats(stats *management.HunterStats, buffer *capture.Pack
 }
 
 func applyCaptureBufferObservation(stats *management.HunterStats, observation capture.BufferObservation) {
-	snapshot := observation.Queue
+	applyCaptureBufferGauges(stats, observation.Queue)
 	stats.CaptureQueueRetiredPacketProducts = proto.Uint64(observation.RetiredPacketProducts)
 	stats.CaptureBufferRegularDrops = observation.RegularDropped
 	stats.CaptureBufferSipDrops = observation.SIPDropped
 	stats.CaptureBufferSipDemotions = observation.SIPDemoted
+	var overflow bool
+	stats.PacketsDropped, overflow = counterutil.Sum(stats.CaptureBufferRegularDrops, stats.CaptureBufferSipDrops, stats.BatchChannelDrops, stats.GetRetirementDiscards())
+	if overflow || observation.Saturated {
+		stats.CountersSaturated = proto.Bool(true)
+	}
+}
+
+func applyCaptureBufferGauges(stats *management.HunterStats, snapshot capture.PacketBufferSnapshot) {
 	stats.CaptureBufferRegularLen = uint64(snapshot.RegularLength)        // #nosec G115 -- channel lengths cannot be negative
 	stats.CaptureBufferRegularCapacity = uint64(snapshot.RegularCapacity) // #nosec G115 -- channel capacities cannot be negative
 	stats.CaptureBufferSipLen = uint64(snapshot.SIPLength)                // #nosec G115 -- channel lengths cannot be negative
 	stats.CaptureBufferSipCapacity = uint64(snapshot.SIPCapacity)         // #nosec G115 -- channel capacities cannot be negative
 	stats.CaptureBufferOutputLen = uint64(snapshot.OutputLength)          // #nosec G115 -- channel lengths cannot be negative
 	stats.CaptureBufferOutputCapacity = uint64(snapshot.OutputCapacity)   // #nosec G115 -- channel capacities cannot be negative
-	var overflow bool
-	stats.PacketsDropped, overflow = counterutil.Sum(stats.CaptureBufferRegularDrops, stats.CaptureBufferSipDrops, stats.BatchChannelDrops, stats.GetRetirementDiscards())
-	if overflow || observation.Saturated {
-		stats.CountersSaturated = proto.Bool(true)
-	}
 }
 
 // publishTerminal preserves a run-owned connection failure before waking any

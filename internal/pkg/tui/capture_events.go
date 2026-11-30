@@ -178,9 +178,7 @@ func (m Model) handlePacketBatchMsg(msg PacketBatchMsg) (Model, tea.Cmd) {
 			}
 
 			// Write to streaming save if active (must be synchronous)
-			if m.activeWriter != nil {
-				_ = m.activeWriter.WritePacket(pkt)
-			}
+			m.writeStreamingPacket(pkt)
 		}
 
 		// Update statistics view ONCE after processing entire batch
@@ -244,9 +242,7 @@ func (m Model) handlePacketMsg(msg PacketMsg) (Model, tea.Cmd) {
 		m.updateBridgeStats()
 
 		// Write to streaming save if active (must be synchronous)
-		if m.activeWriter != nil {
-			_ = m.activeWriter.WritePacket(packet)
-		}
+		m.writeStreamingPacket(packet)
 
 		// Submit for non-critical background processing
 		if m.backgroundProcessor != nil {
@@ -922,9 +918,13 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.ObservedCaptureBoundaryRefusedAttempts = hunter.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 		hunterInfo.QueuedBoundaryRefusedPacketProducts = hunter.Stats.GetQueuedBoundaryRefusedPacketProducts()
 		hunterInfo.BestEffortHandedOffPacketProducts = hunter.Stats.GetBestEffortHandedOffPacketProducts()
+		hunterInfo.RawDestinationRefusedPacketProducts = hunter.Stats.GetRawDestinationRefusedPacketProducts()
+		hunterInfo.SelectedPacketProducts = hunter.Stats.GetSelectedPacketProducts()
 		hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = hunter.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 		hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = hunter.Stats.QueuedBoundaryRefusedPacketProducts != nil
 		hunterInfo.BestEffortHandedOffPacketProductsKnown = hunter.Stats.BestEffortHandedOffPacketProducts != nil
+		hunterInfo.RawDestinationRefusedPacketProductsKnown = hunter.Stats.RawDestinationRefusedPacketProducts != nil
+		hunterInfo.SelectedPacketProductsKnown = hunter.Stats.SelectedPacketProducts != nil
 		hunterInfo.BatchQueueRefusedPacketProducts = hunter.Stats.GetBatchQueueRefusedPacketProducts()
 		hunterInfo.CaptureQueueRetiredPacketProducts = hunter.Stats.GetCaptureQueueRetiredPacketProducts()
 		hunterInfo.BatchQueueRefusedPacketProductsKnown = hunter.Stats.BatchQueueRefusedPacketProducts != nil
@@ -1093,9 +1093,13 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 				hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
 				hunterInfo.BestEffortHandedOffPacketProducts = h.Stats.GetBestEffortHandedOffPacketProducts()
+				hunterInfo.RawDestinationRefusedPacketProducts = h.Stats.GetRawDestinationRefusedPacketProducts()
+				hunterInfo.SelectedPacketProducts = h.Stats.GetSelectedPacketProducts()
 				hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 				hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil
 				hunterInfo.BestEffortHandedOffPacketProductsKnown = h.Stats.BestEffortHandedOffPacketProducts != nil
+				hunterInfo.RawDestinationRefusedPacketProductsKnown = h.Stats.RawDestinationRefusedPacketProducts != nil
+				hunterInfo.SelectedPacketProductsKnown = h.Stats.SelectedPacketProducts != nil
 				hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
 				hunterInfo.CaptureQueueRetiredPacketProducts = h.Stats.GetCaptureQueueRetiredPacketProducts()
 				hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil
@@ -1265,9 +1269,13 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 			hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
 			hunterInfo.BestEffortHandedOffPacketProducts = h.Stats.GetBestEffortHandedOffPacketProducts()
+			hunterInfo.RawDestinationRefusedPacketProducts = h.Stats.GetRawDestinationRefusedPacketProducts()
+			hunterInfo.SelectedPacketProducts = h.Stats.GetSelectedPacketProducts()
 			hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 			hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil
 			hunterInfo.BestEffortHandedOffPacketProductsKnown = h.Stats.BestEffortHandedOffPacketProducts != nil
+			hunterInfo.RawDestinationRefusedPacketProductsKnown = h.Stats.RawDestinationRefusedPacketProducts != nil
+			hunterInfo.SelectedPacketProductsKnown = h.Stats.SelectedPacketProducts != nil
 			hunterInfo.BatchQueueRefusedPacketProducts = h.Stats.GetBatchQueueRefusedPacketProducts()
 			hunterInfo.CaptureQueueRetiredPacketProducts = h.Stats.GetCaptureQueueRetiredPacketProducts()
 			hunterInfo.BatchQueueRefusedPacketProductsKnown = h.Stats.BatchQueueRefusedPacketProducts != nil

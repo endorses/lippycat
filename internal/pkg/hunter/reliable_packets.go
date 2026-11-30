@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
@@ -85,6 +86,17 @@ func (h *Hunter) configureReliablePackets() error {
 			return err
 		}
 	}
+	if h.IsOfflineCapture() {
+		if err := spool.PrepareOfflineProvenance(packetwire.OfflineProvenanceVersion); err != nil {
+			if h.packetSpool == nil {
+				if closeErr := spool.Close(); closeErr != nil {
+					logger.Error("Close packet spool after file provenance preparation failure", "error", closeErr)
+					return errors.Join(err, closeErr)
+				}
+			}
+			return err
+		}
+	}
 	delivery, err := packetforwarding.NewDeliveryCountersWithForwarded(spool, func(count uint64) {
 		h.statsCollector.IncrementForwarded(count)
 		counterutil.AddWithMarker(&h.packetReplay, count, h.statsCollector.MarkCountersSaturated)
@@ -99,6 +111,7 @@ func (h *Hunter) configureReliablePackets() error {
 		return err
 	}
 	h.packetSpool, h.packetReceiptVerifier, h.packetDelivery = spool, verifier, delivery
+	h.statsCollector.EnableRawDestinationRefusalCounters()
 	return nil
 }
 
@@ -120,9 +133,12 @@ func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Con
 }
 
 func (h *Hunter) retainPacketBatch(batch *pipeline.PacketBatch) error {
-	if !h.packetDestinationProductionAllowed() {
+	if decision := h.packetDestinationProductionDecision(); decision != packetProductionAllowed {
 		// Unassigned work refused by access policy is not a transport loss and
 		// must not consume a raw sequence or fault the independent control lane.
+		if decision == packetProductionDestinationRefused {
+			h.recordRawDestinationRefusal(batch)
+		}
 		return h.terminalError()
 	}
 	return h.retainAdmittedPacketBatch(batch)
@@ -131,13 +147,27 @@ func (h *Hunter) retainPacketBatch(batch *pipeline.PacketBatch) error {
 // retainAdmittedPacketBatch owns storage errors after local production admission.
 // Storage still enforces its atomic destination gate before assigning identity.
 func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
-	wire, err := grpcadapter.ToPacketBatch(batch)
+	encode := grpcadapter.ToPacketBatch
+	if h.packetSpool.OfflineProvenanceVersion() == packetwire.OfflineProvenanceVersion {
+		encode = grpcadapter.ToPacketBatchWithOfflineProvenance
+	}
+	// Preserve supplied file facts even when an embedding caller has not
+	// prepared storage. The spool then refuses the representation atomically;
+	// legacy encoding must never silently strip it.
+	for _, envelope := range batch.Packets {
+		if envelope != nil && (envelope.Source.PacketProvenance != nil || envelope.Source.OfflineRepresentation != 0) {
+			encode = grpcadapter.ToPacketBatchWithOfflineProvenance
+			break
+		}
+	}
+	wire, err := encode(batch)
 	if err != nil {
 		h.failTerminal(fmt.Errorf("encode retained raw packet batch: %w", err))
 		return err
 	}
 	result, err := h.packetSpool.Enqueue(wire)
 	if errors.Is(err, packetspool.ErrDestinationBlocked) {
+		h.recordRawDestinationRefusal(batch)
 		return nil
 	}
 	if err != nil && !result.Committed {
@@ -150,6 +180,12 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 		h.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
 	}
 	return err
+}
+
+func (h *Hunter) recordRawDestinationRefusal(batch *pipeline.PacketBatch) {
+	if batch != nil && h.statsCollector != nil {
+		h.statsCollector.RecordRawDestinationRefusedPacketProducts(uint64(len(batch.Packets)))
+	}
 }
 
 func (h *Hunter) startReliablePacketProducer() error {
@@ -282,7 +318,7 @@ func (h *Hunter) closeResources() error {
 }
 
 func (h *Hunter) packetForwardingConfig() forwarding.Config {
-	return forwarding.Config{CapturePolicyState: h.packetCapturePolicy, SendAllowed: h.shutdownPublicationAllowed, ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
+	return forwarding.Config{CapturePolicyState: h.packetCapturePolicy, SendAllowed: h.shutdownPublicationAllowed, ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, ValidateRemoteMedia: h.remoteMediaSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, ReplayObservationFailed: h.failPolicyBoundary, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
 }
 
 // ApplyCaptureSnapshotWithHistoricalReplay preserves the event producer boundary

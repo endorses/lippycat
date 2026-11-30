@@ -1,5 +1,7 @@
 package payloadbudget
 
+import "github.com/endorses/lippycat/internal/pkg/packetview"
+
 // MetadataCredit reserves a logical normalization allowance before encoding or
 // cloning. Encoded bytes transfer atomically to ordinary array backing; the
 // remaining summary/string/descriptor allowance stays distinct until Close.
@@ -28,6 +30,42 @@ func (p *Pool) TryMetadataCredit(bytes uint64) (*MetadataCredit, error) {
 	p.used += bytes
 	p.metadataBytes += bytes
 	return &MetadataCredit{pool: p, remaining: bytes}, nil
+}
+
+// TryAcquirePacketAndMetadata reserves packet backing and normalization in one
+// attempt. A refused attempt leaves both allowances available to other work.
+func (p *Pool) TryAcquirePacketAndMetadata(original *packetview.OriginalRecord, analysis, extra []byte, bytes uint64) (*Lease, *MetadataCredit, error) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	arrays, count := payloadArrays(original, analysis, extra, nil)
+	raw, err := UnionBytes(arrays[:count]...)
+	if err != nil {
+		return nil, nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, nil, ErrClosed
+	}
+	if raw > p.limit || bytes > p.limit-raw {
+		return nil, nil, ErrTooLarge
+	}
+	groups, needed, err := p.planArrays(arrays, count)
+	if err != nil {
+		return nil, nil, err
+	}
+	available := p.limit - p.used
+	if needed > available || bytes > available-needed {
+		return nil, nil, ErrFull
+	}
+	p.used += needed + bytes
+	p.metadataBytes += bytes
+	lease := p.commitGroups(groups)
+	if bytes == 0 {
+		return lease, nil, nil
+	}
+	return lease, &MetadataCredit{pool: p, remaining: bytes}, nil
 }
 
 // AcquirePayload transfers only the new retained array union from this credit.

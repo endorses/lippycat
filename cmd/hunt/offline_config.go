@@ -6,14 +6,14 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
-	"github.com/endorses/lippycat/internal/pkg/captureconfig"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
-var hunterOfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
+var hunterOfflineReaderSettings = hunterconfig.OfflineReaderSettings
 
 var hunterOfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
 

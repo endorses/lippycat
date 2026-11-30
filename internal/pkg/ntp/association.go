@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
@@ -79,6 +80,7 @@ type Associator struct {
 	cfg                    Config
 	entries                map[[32]byte]associationEntry
 	clocks                 [clockdomain.Count]associationClock
+	ownedClocks            map[clockdomain.Domain]*associationClock
 	recency                uint64
 	stats                  Stats
 	observeCounterOverflow func() // Immutable; called once under mu, nonblocking and non-reentrant.
@@ -132,14 +134,14 @@ func associationKey(scope string, client, server netip.AddrPort, raw uint64) [32
 }
 
 func (a *Associator) advance(domain clockdomain.Domain, at time.Time) {
-	c := &a.clocks[domain]
+	c := a.clock(domain)
 	if !c.captureReady || at.After(c.watermark) {
 		c.watermark, c.captureReady = at, true
 	}
 	a.expireIdle(domain, at)
 }
 func (a *Associator) expireIdle(domain clockdomain.Domain, at time.Time) {
-	c := &a.clocks[domain]
+	c := a.clock(domain)
 	if !c.expiryReady || at.After(c.expiry) {
 		c.expiry, c.expiryReady = at, true
 	}
@@ -180,7 +182,11 @@ func (a *Associator) ResetDomain(domain clockdomain.Domain) {
 			delete(a.entries, key)
 		}
 	}
-	a.clocks[domain] = associationClock{}
+	if domain.OwnedReplay() {
+		delete(a.ownedClocks, domain)
+	} else {
+		a.clocks[domain] = associationClock{}
+	}
 }
 
 func (a *Associator) Observe(scope string, src, dst netip.AddrPort, at time.Time, o *Observation) Association {
@@ -200,7 +206,7 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 	if known {
 		a.advance(domain, at)
 	}
-	clock := a.clocks[domain]
+	clock := a.clock(domain)
 	if o == nil || o.Mode != 3 && o.Mode != 4 {
 		return Association{Status: AssociationNotApplicable}
 	}
@@ -222,10 +228,8 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 	}
 	key := associationKey(scope, client, server, raw)
 	if domain != clockdomain.Live {
-		var input [33]byte
-		input[0] = byte(domain)
-		copy(input[1:], key[:])
-		key = sha256.Sum256(input[:])
+		input := append([]byte(domain.Prefix()), key[:]...)
+		key = sha256.Sum256(input)
 	}
 	entry, found := a.entries[key]
 	if o.Mode == 4 {
@@ -283,6 +287,7 @@ func (a *Associator) Reset() {
 	defer a.mu.Unlock()
 	clear(a.entries)
 	a.clocks = [clockdomain.Count]associationClock{}
+	clear(a.ownedClocks)
 }
 
 func associationEndpoint(ep netip.AddrPort) bool {
@@ -293,13 +298,13 @@ func associationEndpoint(ep netip.AddrPort) bool {
 // Preserve each domain's oldest-first policy; global pressure arbitrates those
 // candidates by logical admission order instead of incomparable capture dates.
 func (a *Associator) evict() {
-	var candidates [clockdomain.Count][32]byte
-	var entries [clockdomain.Count]associationEntry
-	var found [clockdomain.Count]bool
+	candidates := make(map[clockdomain.Domain][32]byte)
+	entries := make(map[clockdomain.Domain]associationEntry)
+	found := make(map[clockdomain.Domain]bool)
 	for k, e := range a.entries {
 		d := e.domain
 		old := entries[d]
-		if !found[d] || e.first.Before(old.first) || e.first.Equal(old.first) && string(k[:]) < string(candidates[d][:]) {
+		if !found[d] || e.first.Before(old.first) || e.first.Equal(old.first) && keyLess(k, candidates[d]) {
 			candidates[d], entries[d], found[d] = k, e, true
 		}
 	}
@@ -315,4 +320,26 @@ func (a *Associator) evict() {
 		delete(a.entries, oldest)
 		a.incrementCounter(&a.stats.Evicted)
 	}
+}
+
+func (a *Associator) clock(domain clockdomain.Domain) *associationClock {
+	if !domain.OwnedReplay() {
+		return &a.clocks[domain]
+	}
+	if a.ownedClocks == nil {
+		a.ownedClocks = make(map[clockdomain.Domain]*associationClock)
+	}
+	c := a.ownedClocks[domain]
+	if c == nil {
+		c = &associationClock{}
+		a.ownedClocks[domain] = c
+	}
+	return c
+}
+
+func keyLess(a, b [32]byte) bool { return string(a[:]) < string(b[:]) }
+
+// ReplayClockRetentionBytes is the logical descriptor cost of one owned clock.
+func ReplayClockRetentionBytes() uint64 {
+	return uint64(unsafe.Sizeof(associationClock{}) + unsafe.Sizeof(clockdomain.Domain(0)) + unsafe.Sizeof((*associationClock)(nil)))
 }

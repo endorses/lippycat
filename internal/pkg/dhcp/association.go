@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
@@ -97,6 +98,7 @@ type Tracker struct {
 	config                   Config
 	entries                  map[key]entry
 	clocks                   [clockdomain.Count]trackerClock
+	ownedClocks              map[clockdomain.Domain]*trackerClock
 	recency                  uint64
 	sequence                 uint64
 	stats                    Stats
@@ -134,6 +136,7 @@ func (t *Tracker) Reset() {
 	defer t.mu.Unlock()
 	clear(t.entries)
 	t.clocks = [clockdomain.Count]trackerClock{}
+	clear(t.ownedClocks)
 	t.stats.Entries = 0
 	t.stats.Bytes = 0
 }
@@ -152,7 +155,7 @@ func (t *Tracker) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
 	t.advance(domain, at)
 }
 func (t *Tracker) advance(domain clockdomain.Domain, at time.Time) {
-	c := &t.clocks[domain]
+	c := t.clock(domain)
 	if !c.captureReady || at.After(c.watermark) {
 		c.watermark, c.captureReady = at, true
 	}
@@ -167,7 +170,7 @@ func (t *Tracker) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
 	t.expireIdle(domain, at)
 }
 func (t *Tracker) expireIdle(domain clockdomain.Domain, at time.Time) {
-	c := &t.clocks[domain]
+	c := t.clock(domain)
 	if !c.expiryReady || at.After(c.expiry) {
 		c.expiry, c.expiryReady = at, true
 	}
@@ -186,7 +189,11 @@ func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
 			t.stats.Bytes -= EntryBytes
 		}
 	}
-	t.clocks[domain] = trackerClock{}
+	if domain.OwnedReplay() {
+		delete(t.ownedClocks, domain)
+	} else {
+		t.clocks[domain] = trackerClock{}
+	}
 }
 
 // Observe never suppresses a message; capacity and correlation loss are solely
@@ -204,7 +211,7 @@ func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.advance(domain, at)
-	clock := t.clocks[domain]
+	clock := t.clock(domain)
 	if m == nil || m.Partial || m.Truncated || m.Role() == RoleUnknown || scope == "" {
 		return Association{Status: AssociationNotApplicable}
 	}
@@ -259,7 +266,7 @@ func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time
 		e := entry{recency: t.recency, key: k, hardware: hardware, hasHardware: len(m.HardwareAddress) > 0, messageType: m.MessageType, server: m.ServerIdentifier, last: at, sequence: t.sequence}
 		h := sha256.New()
 		if domain != clockdomain.Live {
-			h.Write([]byte{byte(domain)})
+			h.Write([]byte(domain.Prefix()))
 		}
 		h.Write(k.scope[:])
 		h.Write(k.identity[:])
@@ -322,7 +329,7 @@ func association(status AssociationStatus, e entry, server netip.Addr) Associati
 }
 
 func (t *Tracker) expire(domain clockdomain.Domain) {
-	clock := t.clocks[domain]
+	clock := t.clock(domain)
 	if !clock.expiryReady {
 		return
 	}
@@ -340,8 +347,8 @@ func (t *Tracker) expire(domain clockdomain.Domain) {
 // Each clock's oldest candidate preserves its timestamp policy. Cross-domain
 // pressure compares logical recency, never incomparable capture dates.
 func (t *Tracker) evict() {
-	var candidates [clockdomain.Count]entry
-	var found [clockdomain.Count]bool
+	candidates := make(map[clockdomain.Domain]entry)
+	found := make(map[clockdomain.Domain]bool)
 	for _, e := range t.entries {
 		d := e.key.domain
 		old := candidates[d]
@@ -362,4 +369,24 @@ func (t *Tracker) evict() {
 		t.stats.Bytes -= EntryBytes
 		t.addCounter(&t.stats.Evicted, 1)
 	}
+}
+
+func (t *Tracker) clock(domain clockdomain.Domain) *trackerClock {
+	if !domain.OwnedReplay() {
+		return &t.clocks[domain]
+	}
+	if t.ownedClocks == nil {
+		t.ownedClocks = make(map[clockdomain.Domain]*trackerClock)
+	}
+	c := t.ownedClocks[domain]
+	if c == nil {
+		c = &trackerClock{}
+		t.ownedClocks[domain] = c
+	}
+	return c
+}
+
+// ReplayClockRetentionBytes is the logical descriptor cost of one owned clock.
+func ReplayClockRetentionBytes() uint64 {
+	return uint64(unsafe.Sizeof(trackerClock{}) + unsafe.Sizeof(clockdomain.Domain(0)) + unsafe.Sizeof((*trackerClock)(nil)))
 }

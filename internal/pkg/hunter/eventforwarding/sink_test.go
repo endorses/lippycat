@@ -84,13 +84,11 @@ func TestSinkRetainsTransportInvalidEventAndContinues(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, spool.Close()) })
 	producer, err := events.NewLiveProducer("hunter-a")
 	require.NoError(t, err)
-	var unsupported uint64
+	var notices []lossNotification
 	client, err := New(Config{
 		SourceNodeID: "hunter-a", ProducerSessionID: producer.SessionID(),
 		OnLoss: func(kind eventsv1.LossKind, count uint64) {
-			if kind == eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT {
-				unsupported += count
-			}
+			notices = append(notices, lossNotification{kind: kind, count: count})
 		},
 	}, spool)
 	require.NoError(t, err)
@@ -103,7 +101,7 @@ func TestSinkRetainsTransportInvalidEventAndContinues(t *testing.T) {
 	invalid := events.NewDNSEvent(envelope)
 	invalid.Answers = make([]string, 4097)
 	require.NoError(t, sink.HandleEvent(context.Background(), producer.Assign(invalid)))
-	require.Equal(t, uint64(1), unsupported)
+	require.Equal(t, []lossNotification{{kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, count: 1}}, notices)
 	require.True(t, spool.HasPendingLosses())
 
 	valid := events.NewDNSEvent(envelope)
@@ -113,7 +111,7 @@ func TestSinkRetainsTransportInvalidEventAndContinues(t *testing.T) {
 	require.Len(t, batches, 1)
 	require.Equal(t, uint64(2), batches[0].GetEvents()[0].GetEventSequence())
 	require.Len(t, batches[0].GetStats().GetLosses(), 1)
-	require.Equal(t, eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, batches[0].GetStats().GetLosses()[0].GetKind())
+	require.Equal(t, eventsv1.LossKind_LOSS_KIND_TRANSPORT, batches[0].GetStats().GetLosses()[0].GetKind())
 	require.Equal(t, uint64(1), batches[0].GetStats().GetLosses()[0].GetEventSequenceRanges()[0].GetFirst())
 	require.False(t, spool.HasPendingLosses())
 }
@@ -428,12 +426,28 @@ func TestDispatcherStopsForwardingAfterFatalSpoolErrorAndRetainsQueuedRanges(t *
 	require.Eventually(t, func() bool { return dispatcher.Stats().SinkErrors == 1 }, time.Second, time.Millisecond)
 	require.False(t, dispatcher.Enqueue(third), "terminal forwarding failure must stop new dispatcher admission")
 	require.ErrorIs(t, dispatcher.Stop(context.Background()), eventspool.ErrClosed)
+	require.EqualValues(t, 1, dispatcher.Stats().Dropped)
+	require.Zero(t, dispatcher.Stats().SinkDropped)
 
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 	require.ErrorIs(t, sink.failed, eventspool.ErrClosed)
-	require.Len(t, sink.pendingLosses, 1)
-	require.Equal(t, uint64(3), sink.pendingLosses[0].GetCount())
-	require.Equal(t, uint64(1), sink.pendingLosses[0].GetEventSequenceRanges()[0].GetFirst())
-	require.Equal(t, uint64(3), sink.pendingLosses[0].GetEventSequenceRanges()[0].GetLast())
+	require.Len(t, sink.pendingLosses, 2)
+	for i, want := range []struct {
+		kind        eventsv1.LossKind
+		first, last uint64
+	}{
+		{eventsv1.LossKind_LOSS_KIND_DISPATCH, 3, 3},
+		{eventsv1.LossKind_LOSS_KIND_TRANSPORT, 1, 2},
+	} {
+		loss := sink.pendingLosses[i]
+		require.Equal(t, want.kind, loss.GetKind())
+		require.Equal(t, "hunter-a", loss.GetSourceNodeId())
+		require.Equal(t, producer.SessionID(), loss.GetProducerSessionId())
+		require.Equal(t, want.last-want.first+1, loss.GetCount())
+		rangeSet := loss.GetEventSequenceRanges()
+		require.Len(t, rangeSet, 1)
+		require.Equal(t, want.first, rangeSet[0].GetFirst())
+		require.Equal(t, want.last, rangeSet[0].GetLast())
+	}
 }

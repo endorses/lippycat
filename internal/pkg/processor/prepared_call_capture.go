@@ -18,15 +18,23 @@ import (
 )
 
 type preparedCallIdentity struct{ node, session, transport, physical string }
+type bestEffortPreparedKey struct {
+	node      string
+	transport packetwire.BestEffortReplayIdentity
+}
 
-// preparedCallCapture owns one explicitly joined file pass. A Processor admits
-// one such owner for its lifetime; retiring a pass does not rotate its event
-// timeline or permit reuse of retained call generations. Its handle, rather
-// than packet claims, admits call output. This internal preparation does not
-// negotiate any ingress or downstream profile.
+// preparedCallCapture owns one explicitly joined file pass. Private local
+// preparation retains its single-owner contract; authenticated reliable ingress
+// has one bounded owner per full raw session identity. Physical file facts
+// select nested analysis clocks, never transport or authorization ownership.
 type preparedCallCapture struct {
 	mu                                     sync.Mutex
 	processor                              *Processor
+	external                               bool
+	sessionKey                             currentPacketKey
+	bestEffort                             bestEffortPreparedKey
+	admitLI                                func() (func(), error)
+	joinLI                                 func(context.Context) error
 	identity                               preparedCallIdentity
 	scope                                  string
 	eventScope                             observationscope.Scope
@@ -66,6 +74,59 @@ func preparedCallFacts(batch *source.PacketBatch) (preparedCallIdentity, observa
 }
 
 func (p *Processor) beginPreparedCallCapture(batch *source.PacketBatch) (*preparedCallCapture, error) {
+	return p.beginPreparedCallCaptureForSession(batch, nil)
+}
+
+func (p *Processor) beginPreparedCallCaptureForSession(batch *source.PacketBatch, rawIdentity *data.RawPacketIdentity) (*preparedCallCapture, error) {
+	return p.beginPreparedCallCaptureOwned(batch, rawIdentity, nil)
+}
+
+func (p *Processor) beginPreparedCallCaptureForBestEffort(batch *source.PacketBatch, transport packetwire.BestEffortReplayIdentity) (*preparedCallCapture, error) {
+	return p.beginPreparedCallCaptureOwned(batch, nil, &transport)
+}
+
+func (key bestEffortPreparedKey) validate(batch *source.PacketBatch) error {
+	if batch == nil || batch.SourceID != key.node || batch.ProducerSessionID != key.transport.ProducerSessionID || batch.CaptureEpoch != key.transport.CaptureEpoch || !batch.HistoricalReplay || len(batch.Envelopes) == 0 {
+		return errors.New("best-effort replay requires historical file data from the prepared transport owner")
+	}
+	for _, envelope := range batch.Envelopes {
+		if envelope == nil || envelope.Source.PacketProvenance == nil {
+			return errors.New("best-effort replay requires physical provenance for every packet")
+		}
+	}
+	return nil
+}
+
+// prepareBestEffortCallScopes freezes the common call namespace before a peer
+// may receive replay readiness. It cannot re-key a live legacy call owner.
+func (p *Processor) prepareBestEffortCallScopes() error {
+	return p.prepareBestEffortCallScopesWithLiveKeys(false)
+}
+
+// A distributed processor that can accept replay reserves its internal call
+// key space before ingress. Ordinary live keys still use their original form.
+func (p *Processor) prepareBestEffortReplayStartup() error {
+	_, distributed := p.packetSource.(*source.GRPCSource)
+	if !distributed || !p.config.TLSEnabled || !p.config.TLSClientAuth ||
+		(p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents()) {
+		return nil
+	}
+	return p.prepareBestEffortCallScopesWithLiveKeys(true)
+}
+
+func (p *Processor) prepareBestEffortCallScopesWithLiveKeys(preserveLegacyLiveKeys bool) error {
+	p.callCompositionMu.Lock()
+	defer p.callCompositionMu.Unlock()
+	if p.preparedCallsClosing || p.callAggregator == nil || p.sessionOutputManager == nil {
+		return errors.New("best-effort replay analysis is unavailable")
+	}
+	if err := p.checkPreparedCallScopesLocked(); err != nil {
+		return err
+	}
+	return p.enablePreparedCallScopesLocked(preserveLegacyLiveKeys)
+}
+
+func (p *Processor) beginPreparedCallCaptureOwned(batch *source.PacketBatch, rawIdentity *data.RawPacketIdentity, bestEffort *packetwire.BestEffortReplayIdentity) (*preparedCallCapture, error) {
 	identity, scope, err := preparedCallFacts(batch)
 	if err != nil {
 		return nil, err
@@ -77,45 +138,92 @@ func (p *Processor) beginPreparedCallCapture(batch *source.PacketBatch) (*prepar
 	if _, err := validatePreparedPacketFacts(batch, projection.Packets); err != nil {
 		return nil, err
 	}
+	var sessionKey currentPacketKey
+	var bestEffortKey bestEffortPreparedKey
+	external := rawIdentity != nil || bestEffort != nil
+	parts := []string{identity.node, identity.session, identity.transport, identity.physical}
+	if rawIdentity != nil {
+		if err := packetreceipt.ValidIdentity(rawIdentity); err != nil {
+			return nil, err
+		}
+		if rawIdentity.SourceId != identity.node || rawIdentity.ProducerSessionId != identity.session || rawIdentity.CaptureEpoch != identity.transport {
+			return nil, errors.New("file replay transport owner mismatch")
+		}
+		sessionKey = captureRecordKey(rawIdentity, 0)
+		parts = []string{rawIdentity.SourceId, rawIdentity.ProducerSessionId, rawIdentity.CaptureEpoch, rawIdentity.DestinationId, rawIdentity.AckScope}
+	} else if bestEffort != nil {
+		if _, err := bestEffort.OpenBatch(identity.node); err != nil {
+			return nil, err
+		}
+		bestEffortKey = bestEffortPreparedKey{node: identity.node, transport: *bestEffort}
+		if err := bestEffortKey.validate(batch); err != nil {
+			return nil, err
+		}
+		// Distinct from the five fields of a durable session owner.
+		parts = []string{identity.node, identity.session, identity.transport, "best-effort"}
+	}
 	var key []byte
-	for _, part := range []string{identity.node, identity.session, identity.transport, identity.physical} {
+	for _, part := range parts {
 		key = binary.BigEndian.AppendUint64(key, uint64(len(part)))
 		key = append(key, part...)
 	}
-	owner := "replay/prepared-v1/" + base64.RawURLEncoding.EncodeToString(key)
+	prefix := "replay/prepared-v1/"
+	if bestEffort != nil {
+		prefix = bestEffortPreparedOwnerPrefix
+	} else if external {
+		prefix = remotePreparedOwnerPrefix
+	}
+	owner := prefix + base64.RawURLEncoding.EncodeToString(key)
 	p.callCompositionMu.Lock()
 	defer p.callCompositionMu.Unlock()
-	if p.preparedCallsClosing || p.preparedCallScopes.Load() || p.preparedCalls != nil {
+	if rawIdentity != nil {
+		if existing := p.preparedSessions[sessionKey]; existing != nil {
+			if existing.identity != identity {
+				return nil, errors.New("file replay physical identity changed within transport session")
+			}
+			return existing, nil
+		}
+		if p.packetCustody == nil || len(p.preparedSessions) >= p.packetCustody.store.SessionLimit() {
+			return nil, errors.New("file replay session capacity unavailable")
+		}
+	} else if bestEffort != nil {
+		if existing := p.preparedBestEffort[bestEffortKey]; existing != nil {
+			if existing.identity != identity {
+				return nil, errors.New("file replay physical identity changed within transport session")
+			}
+			return existing, nil
+		}
+		// Best-effort ownership shares the existing bounded call-analysis clocks
+		// and remains independent of whether durable custody is configured.
+		if p.callAggregator == nil || p.sessionOutputManager == nil {
+			return nil, errors.New("best-effort replay analysis is unavailable")
+		}
+	}
+	if p.preparedCallsClosing || !external && (p.preparedCallScopes.Load() || p.preparedCalls != nil) {
 		return nil, errors.New("prepared call capture admission is closed or already owned")
 	}
-	if !p.preparedCallScopes.Load() {
-		if p.callProcessingStarted || p.callAggregator != nil && len(p.callAggregator.GetCalls()) != 0 || p.callCorrelator != nil && len(p.callCorrelator.GetCorrelatedCalls()) != 0 {
-			return nil, errors.New("prepare call identity before packet processing starts")
-		}
-		if p.callLifecycle != nil {
-			p.callLifecycle.mu.Lock()
-			busy := len(p.callLifecycle.active) != 0 || len(p.callLifecycle.finalizing) != 0 || len(p.callLifecycle.tombstones) != 0
-			p.callLifecycle.mu.Unlock()
-			if busy {
-				return nil, errors.New("prepare call identity before lifecycle admission")
-			}
-		}
+	if err := p.checkPreparedCallScopesLocked(); err != nil {
+		return nil, err
 	}
-	if p.correlatedCallSubscribers.Load() != 0 {
+	if !external && p.correlatedCallSubscribers.Load() != 0 {
 		return nil, errors.New("prepared file call status has no negotiated external profile")
 	}
 	// Imported passes do not yet supply the logical LI replay identity and
 	// joined delivery callbacks used by the native repeated-capture path.
-	if p.config.LIEnabled || p.isLIEnabled() {
+	if !external && (p.config.LIEnabled || p.isLIEnabled()) {
 		return nil, errors.New("prepared file calls require joined LI delivery ownership")
 	}
-	if err := p.checkPreparedProtocolEvents(batch, projection.Packets); err != nil {
+	var eventOwner string
+	if external {
+		eventOwner = owner
+	}
+	if err := p.checkPreparedProtocolEvents(batch, projection.Packets, eventOwner); err != nil {
 		return nil, err
 	}
 	if p.callAggregator != nil && !p.callAggregator.BeginCaptureAnalysis(owner) {
 		return nil, errors.New("prepared call clock capacity unavailable")
 	}
-	if err := p.sessionOutputManager.SetCallIDDisplay(displayScopedCallID); err != nil {
+	if err := p.enablePreparedCallScopesLocked(false); err != nil {
 		if p.callAggregator != nil {
 			p.callAggregator.FinishCaptureAnalysis(owner)
 		}
@@ -124,10 +232,56 @@ func (p *Processor) beginPreparedCallCapture(batch *source.PacketBatch) (*prepar
 	if p.callCorrelator != nil {
 		p.callCorrelator.BeginCaptureAnalysis(owner)
 	}
-	capture := &preparedCallCapture{processor: p, identity: identity, scope: owner, eventScope: scope}
-	p.preparedCalls = capture
-	p.preparedCallScopes.Store(true)
+	capture := &preparedCallCapture{processor: p, identity: identity, scope: owner, eventScope: scope, external: external, sessionKey: sessionKey, bestEffort: bestEffortKey}
+	if bestEffort != nil {
+		if p.preparedBestEffort == nil {
+			p.preparedBestEffort = make(map[bestEffortPreparedKey]*preparedCallCapture)
+		}
+		p.preparedBestEffort[bestEffortKey] = capture
+	} else if rawIdentity == nil {
+		p.preparedCalls = capture
+		p.preparedCallsPrivate = true
+	} else {
+		if p.preparedSessions == nil {
+			p.preparedSessions = make(map[currentPacketKey]*preparedCallCapture)
+		}
+		p.preparedSessions[sessionKey] = capture
+		p.preparedExternalCalls = true
+	}
+	if external {
+		p.initializePreparedLI(capture)
+	}
 	return capture, nil
+}
+
+func (p *Processor) checkPreparedCallScopesLocked() error {
+	if p.preparedCallScopes.Load() {
+		return nil
+	}
+	if p.callProcessingStarted || p.callAggregator != nil && len(p.callAggregator.GetCalls()) != 0 || p.callCorrelator != nil && len(p.callCorrelator.GetCorrelatedCalls()) != 0 {
+		return errors.New("prepare call identity before packet processing starts")
+	}
+	if p.callLifecycle != nil {
+		p.callLifecycle.mu.Lock()
+		busy := len(p.callLifecycle.active) != 0 || len(p.callLifecycle.finalizing) != 0 || len(p.callLifecycle.tombstones) != 0
+		p.callLifecycle.mu.Unlock()
+		if busy {
+			return errors.New("prepare call identity before lifecycle admission")
+		}
+	}
+	return nil
+}
+
+func (p *Processor) enablePreparedCallScopesLocked(preserveLegacyLiveKeys bool) error {
+	if p.preparedCallScopes.Load() {
+		return nil
+	}
+	if err := p.sessionOutputManager.SetCallIDDisplay(displayScopedCallID); err != nil {
+		return err
+	}
+	p.preparedLegacyLiveKeys.Store(preserveLegacyLiveKeys)
+	p.preparedCallScopes.Store(true)
+	return nil
 }
 
 func (p *Processor) admitPreparedCallBatch(batch *source.PacketBatch, capture *preparedCallCapture) (func(), error) {
@@ -138,13 +292,18 @@ func (p *Processor) admitPreparedCallBatch(batch *source.PacketBatch, capture *p
 	}
 	batch.CallAnalysisOwner = ""
 	if capture == nil {
-		if p.preparedCallScopes.Load() && (batch.OfflineProvenanceVersion != 0 || batch.HistoricalReplay) {
+		if p.preparedCallScopes.Load() && batch.OfflineProvenanceVersion != 0 || p.preparedCallsPrivate && batch.HistoricalReplay {
 			return nil, errors.New("file processing requires the active prepared call capture")
 		}
 		return nil, nil
 	}
-	if p.preparedCallsClosing || p.preparedCalls != capture {
+	if p.preparedCallsClosing || !p.ownsPreparedCaptureLocked(capture) {
 		return nil, errors.New("prepared call capture is not active")
+	}
+	if capture.bestEffort.node != "" {
+		if err := capture.bestEffort.validate(batch); err != nil {
+			return nil, err
+		}
 	}
 	identity, _, err := preparedCallFacts(batch)
 	if err != nil {
@@ -161,6 +320,9 @@ func (p *Processor) admitPreparedCallBatch(batch *source.PacketBatch, capture *p
 	capture.inflight++
 	p.preparedCallsWG.Add(1)
 	batch.CallAnalysisOwner = capture.scope
+	if capture.external {
+		batch.ReplayPass = 1
+	}
 	return func() {
 		batch.CallAnalysisOwner = ""
 		capture.mu.Lock()
@@ -209,7 +371,7 @@ func (capture *preparedCallCapture) Finish(ctx context.Context) error {
 		p.callCompositionMu.Unlock()
 		return nil
 	}
-	if capture.abandoned || p.preparedCallsClosing || p.preparedCalls != capture {
+	if capture.abandoned || p.preparedCallsClosing || !p.ownsPreparedCaptureLocked(capture) {
 		capture.mu.Unlock()
 		p.callCompositionMu.Unlock()
 		return ErrCallLifecycleShutdown
@@ -230,8 +392,15 @@ func (capture *preparedCallCapture) Finish(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := p.finishLICapturePass(ctx, scope); err != nil {
-		return err
+	if capture.external && capture.joinLI != nil {
+		if err := capture.joinLI(ctx); err != nil {
+			return err
+		}
+	}
+	if !capture.external {
+		if err := p.finishLICapturePass(ctx, scope); err != nil {
+			return err
+		}
 	}
 	if err := p.sessionOutputManager.FinishCaptureScope(scope); err != nil {
 		return err
@@ -243,7 +412,12 @@ func (capture *preparedCallCapture) Finish(ctx context.Context) error {
 	}
 	p.eventAnalysisMu.RLock()
 	if p.eventRuntime != nil {
-		err := p.eventRuntime.FinishPreparedCapture(eventScope)
+		var err error
+		if capture.external {
+			err = p.eventRuntime.FinishPreparedCaptureForOwner(scope)
+		} else {
+			err = p.eventRuntime.FinishPreparedCapture(eventScope)
+		}
 		p.eventAnalysisMu.RUnlock()
 		if err != nil {
 			return err
@@ -285,7 +459,11 @@ func (capture *preparedCallCapture) Finish(ctx context.Context) error {
 	p.radiusMu.Unlock()
 	p.retireCallAnalysisScope(scope)
 	p.callCompositionMu.Lock()
-	if p.preparedCalls == capture {
+	if capture.bestEffort.node != "" {
+		delete(p.preparedBestEffort, capture.bestEffort)
+	} else if capture.external {
+		delete(p.preparedSessions, capture.sessionKey)
+	} else if p.preparedCalls == capture {
 		p.preparedCalls = nil
 	}
 	capture.mu.Lock()
@@ -300,7 +478,7 @@ func (p *Processor) sealPreparedCallAdmission() {
 	p.callCompositionMu.Lock()
 	defer p.callCompositionMu.Unlock()
 	p.preparedCallsClosing = true
-	if capture := p.preparedCalls; capture != nil {
+	for _, capture := range p.preparedCaptureOwnersLocked() {
 		capture.mu.Lock()
 		capture.sealed = true
 		capture.mu.Unlock()
@@ -313,7 +491,7 @@ func (p *Processor) abandonPreparedCalls() {
 	p.preparedCallsWG.Wait()
 	p.callCompositionMu.Lock()
 	defer p.callCompositionMu.Unlock()
-	if capture := p.preparedCalls; capture != nil {
+	for _, capture := range p.preparedCaptureOwnersLocked() {
 		capture.mu.Lock()
 		p.retireCallAnalysisScope(capture.scope)
 		capture.processor, capture.abandoned = nil, true
@@ -321,4 +499,43 @@ func (p *Processor) abandonPreparedCalls() {
 		capture.mu.Unlock()
 		p.preparedCalls = nil
 	}
+	clear(p.preparedSessions)
+	clear(p.preparedBestEffort)
+}
+
+func (p *Processor) ownsPreparedCaptureLocked(c *preparedCallCapture) bool {
+	if c.bestEffort.node != "" {
+		return p.preparedBestEffort[c.bestEffort] == c
+	}
+	if c.external {
+		return p.preparedSessions[c.sessionKey] == c
+	}
+	return p.preparedCalls == c
+}
+func (p *Processor) preparedCaptureOwnersLocked() []*preparedCallCapture {
+	owners := make([]*preparedCallCapture, 0, len(p.preparedSessions)+len(p.preparedBestEffort)+1)
+	if p.preparedCalls != nil {
+		owners = append(owners, p.preparedCalls)
+	}
+	for _, capture := range p.preparedSessions {
+		owners = append(owners, capture)
+	}
+	for _, capture := range p.preparedBestEffort {
+		owners = append(owners, capture)
+	}
+	return owners
+}
+
+func (p *Processor) preparedExternalCaptureForScopeLocked(scope string) *preparedCallCapture {
+	for _, capture := range p.preparedSessions {
+		if capture.scope == scope {
+			return capture
+		}
+	}
+	for _, capture := range p.preparedBestEffort {
+		if capture.scope == scope {
+			return capture
+		}
+	}
+	return nil
 }

@@ -138,6 +138,12 @@ which overrides YAML, which overrides defaults. For example,
 `--radius-transaction-timeout 20s`, `radius.transaction_timeout: 20s` and
 `LIPPYCAT_RADIUS_TRANSACTION_TIMEOUT=20s` select the same setting.
 
+Explicit empty values, including environment values, fail validation. Supplied
+selectors and scope values require nonempty strings. Additional ports accept
+comma-separated decimal values or a YAML list of integers or decimal strings.
+Durations require a positive value with units, such as `20s`. YAML nulls and
+fractional ports fail validation.
+
 | Flag                            | YAML key below `radius` | Default / accepted value                                                  |
 | ------------------------------- | ----------------------- | ------------------------------------------------------------------------- |
 | `--radius-port`                 | `ports`                 | Additional UDP ports, 1–65535; 1812/1813 always included                  |

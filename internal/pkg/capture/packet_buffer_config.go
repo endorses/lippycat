@@ -16,6 +16,9 @@ const defaultOverflowSummaryInterval = time.Minute
 // A zero SIPCapacity or OutputCapacity selects the regular lane capacity.
 type PacketBufferConfig struct {
 	ForwardingPayloadPool *payloadbudget.Pool
+	// FiniteForwardingBackpressure keeps one raw lease through processing so
+	// read-ahead cannot exhaust the workspace needed to publish that record.
+	FiniteForwardingBackpressure bool
 
 	// InputPayloadBytes bounds retained input data; zero preserves legacy unbounded admission.
 	InputPayloadBytes uint64

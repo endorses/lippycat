@@ -188,7 +188,7 @@ func (m Model) openOffline(msg OpenOfflineDatasetMsg) (Model, tea.Cmd) {
 	if m.offlineSession != nil {
 		m.installOfflineSettings(m.offlineInstalled)
 	}
-	writer := m.activeWriter
+	writer := m.retireStreamingSave()
 	liveAggregator, oldAggregator := m.liveCallAggregator, m.offlineCallAggregator
 	m.activeWriter = nil
 	m.liveCallAggregator = nil
@@ -228,7 +228,7 @@ func (m Model) openOffline(msg OpenOfflineDatasetMsg) (Model, tea.Cmd) {
 			oldAggregator.Stop()
 		}
 		if writer != nil {
-			if err := writer.Close(); err != nil {
+			if err := writer.join(); err != nil {
 				return offlineOpenCompleteMsg{generation: g, err: fmt.Errorf("close streaming capture: %w", err)}
 			}
 		}

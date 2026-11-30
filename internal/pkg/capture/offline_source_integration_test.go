@@ -2,6 +2,7 @@ package capture
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -277,6 +278,78 @@ func TestOfflineSourceOrderFreezesTypedConfiguration(t *testing.T) {
 	require.Len(t, got, 4)
 	for _, packet := range got {
 		require.NotNil(t, packet.Packet.Layer(layers.LayerTypeTCP))
+	}
+}
+
+func TestOfflineSourceOrderExpiresESPContextAtCaptureHighWater(t *testing.T) {
+	const spi = 0x7213ff
+	const fragmentID = 42
+	sip := []byte("INVITE sip:bob@example.com SIP/2.0\r\nContent-Length: 0\r\n\r\n")
+	body := []byte{0, 0x72, 0x13, 0xff, 1, 2, 3, 4, 5, 6, 7, 8}
+	firstFragmentPayload := binary.BigEndian.AppendUint64(nil, uint64(spi)<<32)
+	firstFragmentPayload = append(firstFragmentPayload, buildMinimalUDPHeader(5060, 5090, sip)...)
+	scope := espCacheTestScope(t, nil)
+	base := time.Unix(100, 0).UTC()
+	for _, scenario := range []struct {
+		name                string
+		first, continuation []byte
+		ttl                 time.Duration
+		transport           gopacket.LayerType
+	}{
+		{
+			name:         "SPI association",
+			first:        buildESPNullIPv6Packet(spi, buildMinimalTCPHeader(5060, 5060, sip), 6, 2, 12),
+			continuation: buildESPNullIPv6Packet(spi, buildMinimalTCPHeader(5060, 5060, body), 59, 2, 12),
+			ttl:          5 * time.Minute,
+			transport:    layers.LayerTypeTCP,
+		},
+		{
+			name:         "fragment context",
+			first:        espCacheFragmentPacket(t, firstFragmentPayload, 0, fragmentID, scope).Data(),
+			continuation: espCacheFragmentPacket(t, body, 8, fragmentID, scope).Data(),
+			ttl:          30 * time.Second,
+			transport:    layers.LayerTypeUDP,
+		},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			// The excluded record advances expiry, while a following continuation
+			// retains its original, earlier physical timestamp and frame bytes.
+			fresh := base.Add(scenario.ttl - time.Nanosecond)
+			high := base.Add(scenario.ttl + time.Nanosecond)
+			backwards := base.Add(time.Second)
+			ipv4Ethernet := binary.BigEndian.AppendUint16(make([]byte, 12), uint16(layers.EthernetTypeIPv4))
+			excluded := append(ipv4Ethernet, serializeSafetyIPv4(t, securityFragment(0, false, "excluded"))...)
+			path := filepath.Join(t.TempDir(), "esp.pcap")
+			file, err := os.Create(path)
+			require.NoError(t, err)
+			writer := pcapgo.NewWriterNanos(file)
+			require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
+			for _, record := range []safetyRecord{{scenario.first, base}, {scenario.continuation, fresh}, {excluded, high}, {scenario.continuation, backwards}} {
+				require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: record.time, CaptureLength: len(record.data), Length: len(record.data)}, record.data))
+			}
+			require.NoError(t, file.Close())
+			config := &OfflineESPConfig{Enabled: true, ICVSize: 12}
+			var got []PacketInfo
+			var final time.Time
+			var observed int
+			require.NoError(t, RunOfflineSourceOrderStream(t.Context(), []string{path}, "ip6", CaptureOptions{
+				ReassembleIPFragments:        true,
+				ESPConfig:                    config,
+				OnOriginalRecord:             func() { observed++ },
+				OnOfflineObservationComplete: func(at time.Time, _ bool) { final = at },
+			}, sourceIntegrationCollect(&got)))
+			require.Equal(t, 4, observed)
+			require.Len(t, got, 3)
+			require.NotNil(t, got[0].Packet.Layer(scenario.transport))
+			require.NotNil(t, got[1].Packet.Layer(scenario.transport), "fresh continuation still uses confirmed context")
+			require.Equal(t, fresh, got[1].ObservationTime)
+			require.Nil(t, got[2].Packet.Layer(scenario.transport), "the older timestamp cannot restore expired ESP evidence")
+			require.Equal(t, scenario.continuation, got[2].Packet.Data())
+			require.Equal(t, backwards, got[2].Packet.Metadata().Timestamp)
+			require.Equal(t, backwards, got[2].Provenance.OriginalCapture.Timestamp)
+			require.Equal(t, high, got[2].ObservationTime)
+			require.Equal(t, high, final)
+		})
 	}
 }
 

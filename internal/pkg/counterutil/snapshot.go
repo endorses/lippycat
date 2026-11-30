@@ -4,6 +4,7 @@ package counterutil
 // counts are original records, matched/forwarded/retirement/refusal counts are
 // packet products. Send-error products describe uncertain attempted handoffs,
 // not unique remote loss. Observed-boundary refusals count calls, not products.
+// Raw destination refusals count selected products before custody admission.
 // The five loss-kind fields retain their existing stage-specific units and
 // must not be added to packet totals. Byte
 // and slot gauges, detector counters and independent raw-custody epochs are not
@@ -11,6 +12,10 @@ package counterutil
 type Snapshot struct {
 	BestEffortHandedOffPacketProducts                                        uint64
 	BestEffortHandedOffPacketProductsKnown                                   bool
+	RawDestinationRefusedPacketProducts                                      uint64
+	SelectedPacketProducts                                                   uint64
+	RawDestinationRefusedPacketProductsKnown                                 bool
+	SelectedPacketProductsKnown                                              bool
 	CaptureQueueRetired                                                      uint64
 	SelectionRevalidationRejected                                            uint64
 	SendErrorPacketProducts                                                  uint64

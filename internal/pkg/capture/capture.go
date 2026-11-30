@@ -28,7 +28,8 @@ import (
 )
 
 type PacketInfo struct {
-	forwardingPayload *payloadbudget.Lease
+	forwardingPayload       *payloadbudget.Lease
+	finiteForwardingPayload *finiteForwardingLease
 
 	// SelectionRevalidationOpaque suppresses deliberate-selection diagnostics
 	// when a local callback can fail opaque authority validation. It grants no
@@ -139,6 +140,7 @@ func ResetESPConfigCache() {
 type PacketBuffer struct {
 	ownerEpoch        string // immutable diagnostic identity for this queue owner
 	forwardingPayload *payloadbudget.Pool
+	finiteForwarding  *finiteForwardingGate
 
 	inputPayload      *inputPayloadPool
 	ch                chan PacketInfo
@@ -239,6 +241,9 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 		closed:            0,
 		sipFlows:          sipFlows,
 		now:               now,
+	}
+	if config.FiniteForwardingBackpressure && config.ForwardingPayloadPool != nil {
+		pb.finiteForwarding = &finiteForwardingGate{pressure: make(chan struct{}, 1)}
 	}
 	pb.overflowGate = newOverflowSummaryGate(summaryInterval, now, emit)
 

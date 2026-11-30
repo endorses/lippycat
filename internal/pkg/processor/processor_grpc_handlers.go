@@ -90,6 +90,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			logger.Debug("Stream ended", "error", err, "hunter_id", hunterID)
 			return err
 		}
+		if batch == nil {
+			return status.Error(codes.InvalidArgument, "packet batch is required")
+		}
 
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted; packet processing blocked")
@@ -113,6 +116,23 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return status.Error(codes.InvalidArgument, "packet stream hunter ID changed")
 		} else if !p.hunterManager.ValidatePacketStream(hunterID, forwardingContract) {
 			return status.Error(codes.FailedPrecondition, "packet stream registration was replaced")
+		}
+
+		replayIdentity, replayOpen, err := packetwire.ParseBestEffortReplayOpen(batch)
+		if err != nil {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+		if replayOpen {
+			if !first {
+				return status.Error(codes.FailedPrecondition, "replay must be selected at packet stream open")
+			}
+			if !radiusStreamSourceTrusted(stream.Context(), hunterID) {
+				return status.Error(codes.Unauthenticated, "best-effort replay source must match verified client certificate")
+			}
+			if forwardingContract.OfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || forwardingContract.PacketViewProfile() != packetwire.OriginalPacketViewProfile {
+				return status.Error(codes.FailedPrecondition, "best-effort replay requires registered offline provenance and original packet views")
+			}
+			return p.streamBestEffortReplay(stream, hunterID, forwardingContract, replayIdentity)
 		}
 
 		if err := packetwire.ValidateBatchLinkTypes(batch, forwardingContract.RawLinkTypeBits()); err != nil {
@@ -202,6 +222,11 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	offline, err := packetwire.NegotiateOfflineProvenanceVersion(req.OfflineProvenanceVersion, packetwire.OfflineProvenanceVersion)
+	if err != nil || offline != 0 && profile != packetwire.OriginalPacketViewProfile {
+		return nil, status.Error(codes.InvalidArgument, "offline provenance requires original packet view")
+	}
+
 	mode, apiMajor, kinds, profileRevision, notice, err := p.negotiateEventForwarding(req.EventForwarding)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
@@ -225,7 +250,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		EventAPIMajor:           apiMajor,
 		EventKinds:              kinds,
 		SemanticProfileRevision: profileRevision,
-		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits, PacketViewProfile: profile,
+		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -249,10 +274,10 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		HeartbeatGenerationVersion: registered.HeartbeatGenerationVersion(),
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
 		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
-		PacketViewProfile:          profile,
-		Accepted:                   true,
-		AssignedId:                 hunterID,
-		Filters:                    filters,
+		PacketViewProfile:          profile, OfflineProvenanceVersion: offline,
+		Accepted:   true,
+		AssignedId: hunterID,
+		Filters:    filters,
 		Config: &management.ProcessorConfig{
 			BatchSize:            64,
 			BatchTimeoutMs:       constants.ProcessorBatchTimeoutMs,
@@ -670,6 +695,8 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 				ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.ObservedCaptureBoundaryRefusedAttempts),
 				QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.QueuedBoundaryRefusedPacketProducts),
 				BestEffortHandedOffPacketProducts:           types.CloneOptionalUint64(h.BestEffortHandedOffPacketProducts),
+				RawDestinationRefusedPacketProducts:         types.CloneOptionalUint64(h.RawDestinationRefusedPacketProducts),
+				SelectedPacketProducts:                      types.CloneOptionalUint64(h.SelectedPacketProducts),
 				SelectionRevalidationRejectedPacketProducts: types.CloneOptionalUint64(h.SelectionRevalidationRejectedPacketProducts),
 				CaptureQueueRetiredPacketProducts:           h.CaptureQueueRetiredPacketProducts,
 				RetirementDiscards:                          h.RetirementDiscards,
@@ -817,6 +844,11 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	offline, err := packetwire.NegotiateOfflineProvenanceVersion(req.OfflineProvenanceVersion, packetwire.OfflineProvenanceVersion)
+	if err != nil || offline != 0 && profile != packetwire.OriginalPacketViewProfile {
+		return nil, status.Error(codes.InvalidArgument, "offline provenance requires original packet view")
+	}
+
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
 	if negotiationErr != nil {
 		return nil, status.Error(codes.FailedPrecondition, negotiationErr.Error())
@@ -870,7 +902,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	}
 	err = p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
-		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile,
+		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -966,9 +998,9 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		Accepted:            true,
 		UpstreamProcessorId: p.config.ProcessorID,
 		LossReportVersion:   lossVersion, LossReportGeneration: lossGeneration,
-		RawRelayVersion:        1,
-		RawLinkTypeBits:        packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
-		PacketViewProfile:      profile,
+		RawRelayVersion:   1,
+		RawLinkTypeBits:   packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
+		PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 		AcceptedForwardingMode: mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }
@@ -1015,6 +1047,8 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 				ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.ObservedCaptureBoundaryRefusedAttempts),
 				QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.QueuedBoundaryRefusedPacketProducts),
 				BestEffortHandedOffPacketProducts:           types.CloneOptionalUint64(h.BestEffortHandedOffPacketProducts),
+				RawDestinationRefusedPacketProducts:         types.CloneOptionalUint64(h.RawDestinationRefusedPacketProducts),
+				SelectedPacketProducts:                      types.CloneOptionalUint64(h.SelectedPacketProducts),
 				SelectionRevalidationRejectedPacketProducts: types.CloneOptionalUint64(h.SelectionRevalidationRejectedPacketProducts),
 				CaptureQueueRetiredPacketProducts:           h.CaptureQueueRetiredPacketProducts,
 				RetirementDiscards:                          h.RetirementDiscards,
@@ -1574,6 +1608,11 @@ func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.Dat
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
+	offline, err := packetwire.NegotiateOfflineProvenanceVersion(req.OfflineProvenanceVersion, packetwire.OfflineProvenanceVersion)
+	if err != nil || offline != 0 && profile != packetwire.OriginalPacketViewProfile {
+		return status.Error(codes.InvalidArgument, "offline provenance requires original packet view")
+	}
+
 	clientID := req.ClientId
 	if clientID == "" {
 		nextID := p.subscriberManager.NextID()
@@ -1682,7 +1721,7 @@ func (p *Processor) SubscribePackets(req *data.SubscribeRequest, stream data.Dat
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 
-			if err := packetwire.ValidateBatchPacketViews(batch, profile); err != nil {
+			if err := packetwire.ValidateBatchRepresentations(batch, profile, offline); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 
@@ -1710,7 +1749,7 @@ func (p *Processor) SubscribeCorrelatedCalls(req *data.SubscribeRequest, stream 
 		return nil
 	}
 	p.callCompositionMu.Lock()
-	if p.preparedCallScopes.Load() {
+	if p.preparedCallsPrivate || p.preparedExternalCalls {
 		p.callCompositionMu.Unlock()
 		return status.Error(codes.FailedPrecondition, "prepared file call status has no negotiated external profile")
 	}
@@ -1729,7 +1768,10 @@ func (p *Processor) SubscribeCorrelatedCalls(req *data.SubscribeRequest, stream 
 	defer ticker.Stop()
 
 	// Send initial snapshot of all correlated calls
-	calls := p.callCorrelator.GetCorrelatedCalls()
+	calls, err := p.correlatedCallSnapshot()
+	if err != nil {
+		return err
+	}
 	for _, call := range calls {
 		update := correlatedCallToProto(call)
 		if err := stream.Send(update); err != nil {
@@ -1748,7 +1790,10 @@ func (p *Processor) SubscribeCorrelatedCalls(req *data.SubscribeRequest, stream 
 			return nil
 		case <-ticker.C:
 			// Send updated state for all active calls
-			calls := p.callCorrelator.GetCorrelatedCalls()
+			calls, err := p.correlatedCallSnapshot()
+			if err != nil {
+				return err
+			}
 			for _, call := range calls {
 				update := correlatedCallToProto(call)
 				if err := stream.Send(update); err != nil {
@@ -1758,6 +1803,19 @@ func (p *Processor) SubscribeCorrelatedCalls(req *data.SubscribeRequest, stream 
 			}
 		}
 	}
+}
+
+// Snapshot admission shares the file-owner publication barrier. Private and
+// reliable file composition retain their existing refusal. The ordinary live
+// view excludes best-effort file owners, whose exact times have no legacy wire
+// representation.
+func (p *Processor) correlatedCallSnapshot() ([]*CorrelatedCall, error) {
+	p.callCompositionMu.Lock()
+	defer p.callCompositionMu.Unlock()
+	if p.preparedCallsPrivate || p.preparedExternalCalls {
+		return nil, status.Error(codes.FailedPrecondition, "prepared file call status has no negotiated external profile")
+	}
+	return p.callCorrelator.getCorrelatedCalls(true), nil
 }
 
 // Helper functions

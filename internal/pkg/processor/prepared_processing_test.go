@@ -157,17 +157,12 @@ func TestPreparedCustodyRestartProcessesExactEventsAndPhysicalPCAP(t *testing.T)
 }
 
 func TestPreparedCustodyRefusalRetainsPendingWithoutPacketOutput(t *testing.T) {
-	for _, mode := range []string{"call lifecycle", "packet subscriber", "unknown event progress", "wide PCAP timestamp"} {
+	for _, mode := range []string{"unknown event progress", "wide PCAP timestamp"} {
 		t.Run(mode, func(t *testing.T) {
 			store, _ := preparedCustodyStore(t)
 			require.NoError(t, store.PrepareOfflineProvenance(1))
 			p, sink := preparedEventProcessor(t)
 			packet := preparedDNSPacket(t, time.Unix(10, 0))
-			if mode == "call lifecycle" {
-				packet.Metadata = &data.PacketMetadata{Protocol: "SIP", Sip: &data.SIPMetadata{CallId: "unowned", Method: "INVITE"}}
-			} else if mode == "packet subscriber" {
-				p.subscriberManager.Add("legacy-observer")
-			}
 			at := time.Unix(10, 0)
 			if mode == "wide PCAP timestamp" {
 				at = time.Date(2500, 1, 1, 0, 0, 0, 7, time.UTC)

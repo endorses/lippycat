@@ -296,7 +296,7 @@ func (c *Correlator) advanceOwner(domain clockdomain.Domain, owner *ReplayOwner,
 // AdvanceDomain advances only one explicit source clock, including known Go-zero.
 // Callers may supply source progress even when no RADIUS candidate is selected.
 func (c *Correlator) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !nativeClockDomain(domain) {
 		return
 	}
 	c.mu.Lock()
@@ -312,7 +312,7 @@ func (c *Correlator) ResetDomain(domain clockdomain.Domain) { c.resetDomain(doma
 // retaining the sibling counters and the sole shared resource gauges.
 func (c *Correlator) ResetDomainStats(domain clockdomain.Domain) { c.resetDomain(domain, true) }
 func (c *Correlator) resetDomain(domain clockdomain.Domain, resetStats bool) {
-	if !domain.Valid() {
+	if !nativeClockDomain(domain) {
 		return
 	}
 	c.mu.Lock()
@@ -365,7 +365,7 @@ func (c *Correlator) ProcessUnclockedDomain(domain clockdomain.Domain, input *Ob
 	return c.processDomain(domain, input, time.Time{}, true, false)
 }
 func (c *Correlator) processDomain(domain clockdomain.Domain, input *Observation, at time.Time, explicit, known bool) *Observation {
-	if !domain.Valid() {
+	if !nativeClockDomain(domain) {
 		return nil
 	}
 	c.mu.Lock()
@@ -720,7 +720,7 @@ func ownReferences(refs []AttributionReference) []AttributionReference {
 // DomainStats returns only cumulative counters for one capture epoch. Shared
 // resource gauges are deliberately absent; Stats is their sole aggregate view.
 func (c *Correlator) DomainStats(domain clockdomain.Domain) CorrelatorStats {
-	if !domain.Valid() {
+	if !nativeClockDomain(domain) {
 		return CorrelatorStats{}
 	}
 	c.mu.Lock()
@@ -749,4 +749,11 @@ func addCounters(s *CorrelatorStats, counters CorrelatorStats) {
 	s.Collisions += counters.Collisions
 	s.Expirations += counters.Expirations
 	s.CapacityLosses += counters.CapacityLosses
+}
+
+// RADIUS has its own byte-accounted ReplayOwner API. The legacy Domain methods
+// intentionally retain their two native clock slots; generic runtime tokens do
+// not bypass that owner's admission/retirement contract.
+func nativeClockDomain(domain clockdomain.Domain) bool {
+	return domain == clockdomain.Live || domain == clockdomain.Replay
 }

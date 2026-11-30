@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -176,9 +177,58 @@ func TestBlockedEventSinkRetainsExactOmissionAndCanEnable(t *testing.T) {
 	require.Len(t, batches, 1)
 	require.Len(t, batches[0].Events, 1)
 	require.EqualValues(t, 2, batches[0].FirstEventSequence)
+	require.Equal(t, eventsv1.LossKind_LOSS_KIND_POLICY_OMISSION, batches[0].Stats.Losses[0].Kind)
 	require.EqualValues(t, 1, batches[0].Stats.Losses[0].EventSequenceRanges[0].First)
 	require.EqualValues(t, 1, batches[0].Stats.Losses[0].EventSequenceRanges[0].Last)
 	require.NoError(t, protoadapter.ValidateBatch(batches[0]))
+}
+
+func TestBlockedEventSinkPersistsPolicyOmissionWithoutAssigningBatch(t *testing.T) {
+	binding := eventdest.Binding{DestinationID: "receiver", AuthoritySPKIFingerprint: strings.Repeat("a", 64)}
+	config := eventspool.Config{Directory: t.TempDir(), DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint}
+	spool, err := eventspool.Open(config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.Close()) })
+	producer, err := events.NewLiveProducer("sensor")
+	require.NoError(t, err)
+	policy := eventspool.SessionPolicy{Version: 2, DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint,
+		SourceNodeID: "sensor", ProducerSessionID: producer.SessionID(), DeliveryProfile: "reliable", SemanticRevision: 1}
+	require.NoError(t, spool.BindSessionPolicy(policy))
+	var notices []lossNotification
+	client, err := New(Config{SourceNodeID: policy.SourceNodeID, ProducerSessionID: policy.ProducerSessionID, Destination: binding,
+		OnLoss: func(kind eventsv1.LossKind, count uint64) {
+			notices = append(notices, lossNotification{kind: kind, count: count})
+		}}, spool)
+	require.NoError(t, err)
+	sink, err := NewSink(client, 1, 1)
+	require.NoError(t, err)
+	require.NoError(t, spool.BlockDestination(destinationaccess.ReasonOperatorBlock))
+	require.NoError(t, sink.HandleEvent(t.Context(), negotiatedNTP(producer)))
+
+	require.Equal(t, []lossNotification{{kind: eventsv1.LossKind_LOSS_KIND_POLICY_OMISSION, count: 1}}, notices)
+	require.False(t, client.LossMetadataSnapshot().Terminal)
+	require.EqualValues(t, 1, sink.nextBatchSequence)
+	require.Empty(t, spool.Batches())
+	want := []eventspool.LossKindSnapshot{{Kind: eventsv1.LossKind_LOSS_KIND_POLICY_OMISSION, ExactEvents: 1, RangeUnits: 1}}
+	require.Equal(t, want, spool.LossMetadataSnapshot().Pending)
+	require.NoError(t, spool.Close())
+	recovered, err := eventspool.Open(config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, recovered.Close()) })
+	require.Equal(t, want, recovered.LossMetadataSnapshot().Pending)
+	require.Equal(t, destinationaccess.Blocked, recovered.Status().DestinationAccess.Mode)
+	_, err = recovered.FlushPendingLosses(policy.SourceNodeID, policy.ProducerSessionID, 1, 1)
+	require.NoError(t, err)
+	carriers := recovered.Batches()
+	require.Len(t, carriers, 1)
+	require.Empty(t, carriers[0].GetEvents())
+	require.NoError(t, protoadapter.ValidateBatch(carriers[0]))
+	losses := carriers[0].GetStats().GetLosses()
+	require.Len(t, losses, 1)
+	require.Equal(t, eventsv1.LossKind_LOSS_KIND_POLICY_OMISSION, losses[0].GetKind())
+	require.Len(t, losses[0].GetEventSequenceRanges(), 1)
+	require.EqualValues(t, 1, losses[0].GetEventSequenceRanges()[0].GetFirst())
+	require.EqualValues(t, 1, losses[0].GetEventSequenceRanges()[0].GetLast())
 }
 
 func TestIdleEventBlockWakesRetentionWithoutNewEnqueue(t *testing.T) {

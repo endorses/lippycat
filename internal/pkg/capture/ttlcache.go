@@ -17,20 +17,26 @@ type ttlCache[K comparable, V any] struct {
 	mu      sync.RWMutex
 	entries map[K]ttlEntry[V]
 	ttl     time.Duration
+	now     func() time.Time
 }
 
 // newTTLCache creates a cache where entries expire after the given TTL.
 func newTTLCache[K comparable, V any](ttl time.Duration) *ttlCache[K, V] {
+	return newTTLCacheWithClock[K, V](ttl, time.Now)
+}
+
+func newTTLCacheWithClock[K comparable, V any](ttl time.Duration, now func() time.Time) *ttlCache[K, V] {
 	return &ttlCache[K, V]{
 		entries: make(map[K]ttlEntry[V]),
 		ttl:     ttl,
+		now:     now,
 	}
 }
 
 // Store adds or updates an entry.
 func (c *ttlCache[K, V]) Store(key K, value V) {
 	c.mu.Lock()
-	c.entries[key] = ttlEntry[V]{value: value, timestamp: time.Now()}
+	c.entries[key] = ttlEntry[V]{value: value, timestamp: c.now()}
 	c.mu.Unlock()
 }
 
@@ -43,7 +49,7 @@ func (c *ttlCache[K, V]) Load(key K) (V, bool) {
 		var zero V
 		return zero, false
 	}
-	if time.Since(entry.timestamp) > c.ttl {
+	if c.now().Sub(entry.timestamp) > c.ttl {
 		var zero V
 		return zero, false
 	}
@@ -54,7 +60,7 @@ func (c *ttlCache[K, V]) Load(key K) (V, bool) {
 func (c *ttlCache[K, V]) Sweep() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now()
+	now := c.now()
 	removed := 0
 	for k, e := range c.entries {
 		if now.Sub(e.timestamp) > c.ttl {

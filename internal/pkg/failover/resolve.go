@@ -46,7 +46,7 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet, prefix, legacyKey, legacyFlag
 		var addresses []string
 		addresses, err = flags.GetStringSlice("processors")
 		if err == nil {
-			endpoints, err = parseEndpoints(addresses)
+			endpoints, err = ParseEndpoints(addresses)
 		}
 	default:
 		scalarSet := configured(v, legacyKey)
@@ -63,7 +63,7 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet, prefix, legacyKey, legacyFlag
 			}
 		}
 		if listSet {
-			endpoints, err = parseEndpoints(v.Get(listKey))
+			endpoints, err = ParseEndpoints(v.Get(listKey))
 		}
 	}
 	if err != nil {
@@ -105,7 +105,9 @@ func configured(v *viper.Viper, key string) bool {
 	}
 }
 
-func parseEndpoints(raw any) ([]Endpoint, error) {
+// ParseEndpoints decodes a configured list. Call NormalizeEndpoints before
+// using the addresses and TLS identities for connection setup.
+func ParseEndpoints(raw any) ([]Endpoint, error) {
 	var values []any
 	switch value := raw.(type) {
 	case []string:

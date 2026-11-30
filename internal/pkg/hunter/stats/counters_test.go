@@ -38,7 +38,7 @@ func TestCollectorCumulativeCountersAndAggregateSaturateWithLifetime(t *testing.
 				c.IncrementRetirementDiscards(2)
 			case "refused":
 				c.batchQueueRefusedPacketProducts.Store(math.MaxUint64 - 1)
-				c.IncrementBatchQueueRefusedPacketProducts(2)
+				c.RecordBatchQueueRefusedPacketProducts(2)
 			case "capture":
 				c.captureLosses.Store(math.MaxUint64 - 1)
 				c.IncrementCaptureLoss(2)

@@ -76,6 +76,7 @@ type connection struct {
 	rawLinkTypeBits      uint32
 	packetViewProfile    uint32
 	registrationProfile  uint32
+	registrationOffline  uint32
 	registrationBits     uint32
 	queue                chan *data.PacketBatch
 	ctx                  context.Context
@@ -339,6 +340,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var lossReportGeneration []byte
 	registeredBits := packetwire.LegacyLinkTypeBits
 	var registeredProfile uint32
+	var registeredOffline uint32
 
 	// Register this processor with upstream
 	if m.config.ProcessorID != "" && m.config.ListenAddress != "" {
@@ -353,11 +355,11 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		allowFallback := m.config.EventFallbackToPackets && !m.modeNegotiated.Load()
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, &management.ProcessorRegistration{
 			RawLinkTypeBits:   packetwire.FullLinkTypeBits,
-			PacketViewProfile: packetwire.OriginalPacketViewProfile,
-			ProcessorId:       m.config.ProcessorID,
-			ListenAddress:     m.config.ListenAddress,
-			Version:           "dev", // TODO: Use actual version
-			EventForwarding:   &management.EventForwardingCapabilities{LossReportVersion: eventloss.Version, RequestedMode: requestedMode, EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true), SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(), AllowPacketFallback: allowFallback},
+			PacketViewProfile: packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+			ProcessorId:     m.config.ProcessorID,
+			ListenAddress:   m.config.ListenAddress,
+			Version:         "dev", // TODO: Use actual version
+			EventForwarding: &management.EventForwardingCapabilities{LossReportVersion: eventloss.Version, RequestedMode: requestedMode, EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true), SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(), AllowPacketFallback: allowFallback},
 		})
 		if err != nil {
 			return fmt.Errorf("failed to register with upstream processor: %w", err)
@@ -369,6 +371,10 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registeredProfile, err = packetwire.ValidatePacketViewSelection(packetwire.OriginalPacketViewProfile, regResp.GetPacketViewProfile())
 		if err != nil {
 			return fmt.Errorf("upstream registration packet view selection: %w", err)
+		}
+		registeredOffline, err = packetwire.ValidateOfflineProvenanceSelection(packetwire.OfflineProvenanceVersion, regResp.OfflineProvenanceVersion)
+		if err != nil || registeredOffline != 0 && registeredProfile != packetwire.OriginalPacketViewProfile {
+			return fmt.Errorf("upstream offline provenance selection invalid")
 		}
 		if !regResp.Accepted {
 			return fmt.Errorf("upstream processor rejected registration: %s", regResp.Error)
@@ -422,7 +428,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	// attempt deadline. Stop its cancellation hook before committing the generation.
 	generationCtx, generationCancel := context.WithCancel(m.ctx)
 	stopAttempt := context.AfterFunc(attemptCtx, generationCancel)
-	generation := &connection{lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient, registrationBits: registeredBits, registrationProfile: registeredProfile, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
+	generation := &connection{lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient, registrationBits: registeredBits, registrationProfile: registeredProfile, registrationOffline: registeredOffline, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
 	if effectiveMode != "events" {
 		var stream upstreamStream
 		var err error

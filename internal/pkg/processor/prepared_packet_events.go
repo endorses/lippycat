@@ -122,12 +122,12 @@ func (p *Processor) preparePreparedProtocolEvents(batch *source.PacketBatch, pac
 	if err != nil {
 		return err
 	}
-	return p.prepareEventTimelineLocked(prepared)
+	return p.prepareEventTimelineForOwnerLocked(prepared, batch.CallAnalysisOwner)
 }
 
 // checkPreparedProtocolEvents checks constructor compatibility without claiming
 // a timeline. Processing must still prepare the runtime before packet output.
-func (p *Processor) checkPreparedProtocolEvents(batch *source.PacketBatch, packets []*data.CapturedPacket) error {
+func (p *Processor) checkPreparedProtocolEvents(batch *source.PacketBatch, packets []*data.CapturedPacket, owners ...string) error {
 	p.eventAnalysisMu.RLock()
 	defer p.eventAnalysisMu.RUnlock()
 	if p.eventRuntime == nil || !p.wantsEventAnalysisLocked() {
@@ -143,15 +143,24 @@ func (p *Processor) checkPreparedProtocolEvents(batch *source.PacketBatch, packe
 			infos = append(infos, input.info)
 		}
 	}
+	if len(owners) > 0 && owners[0] != "" {
+		return p.eventRuntime.CheckPreparedPacketsForOwner(owners[0], infos)
+	}
 	return p.eventRuntime.CheckPreparedPackets(infos)
 }
 
 func (p *Processor) prepareEventTimelineLocked(prepared []preparedPacketEvent) error {
+	return p.prepareEventTimelineForOwnerLocked(prepared, "")
+}
+func (p *Processor) prepareEventTimelineForOwnerLocked(prepared []preparedPacketEvent, owner string) error {
 	var infos []capture.PacketInfo
 	for _, input := range prepared {
 		if input.file {
 			infos = append(infos, input.info)
 		}
+	}
+	if isRemotePreparedOwner(owner) {
+		return p.eventRuntime.PreparePacketsForOwner(owner, infos)
 	}
 	return p.eventRuntime.PreparePackets(infos)
 }
@@ -166,7 +175,7 @@ func (p *Processor) emitPreparedProtocolEvents(batch *source.PacketBatch, packet
 	if err != nil {
 		return err
 	}
-	if err := p.prepareEventTimelineLocked(prepared); err != nil {
+	if err := p.prepareEventTimelineForOwnerLocked(prepared, batch.CallAnalysisOwner); err != nil {
 		return err
 	}
 	producer, provenance := p.eventSource(batch.SourceID)
@@ -183,8 +192,12 @@ func (p *Processor) emitPreparedProtocolEvents(batch *source.PacketBatch, packet
 			current := base
 			current.CaptureEpoch = input.ObservationScope.CaptureEpoch()
 			current.InputFile, current.ObservationScope = input.SourcePath, input.ObservationScope
-			current.InterfaceName, current.InterfaceIndex = packet.InterfaceName, packet.InterfaceIndex
-			err = p.eventRuntime.ObservePreparedPacket(current, input)
+			current.InterfaceName, current.InterfaceIndex = input.Interface, input.SourceInterfaceID
+			if isRemotePreparedOwner(batch.CallAnalysisOwner) {
+				err = p.eventRuntime.ObservePreparedPacketForOwner(batch.CallAnalysisOwner, current, input)
+			} else {
+				err = p.eventRuntime.ObservePreparedPacket(current, input)
+			}
 			accepted = err == nil
 		} else {
 			var results []bool

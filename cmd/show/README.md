@@ -173,6 +173,8 @@ lc show hunter --id edge-01 -P localhost:55555 --insecure
 
 ### Topology
 
+Hunter and topology JSON publish `memory_rss_available` and `memory_limit_state` with the existing memory byte fields. `memory_limit_state` uses `0` for unavailable, `1` for unlimited, and `2` for finite. The availability flag distinguishes measured zero RSS from a missing observation.
+
 Show the complete distributed topology.
 
 ```bash
@@ -229,6 +231,8 @@ lc show config --effective --source offline
 ```
 
 `show config --effective --source live` prints version 1 diagnostics for common hunter resources: requested and effective values, their units, source, scope and applicability. Use `--source offline` for file capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
+
+The offline view includes all six `hunter.offline.max_*` reader limits. It shows the temporary storage limit as inactive because hunter file replay streams in source order. The live view marks the reader limits inapplicable. The report displays configured limits without opening or printing input paths.
 
 The view also includes existing SIP scheduling and IP fragment reconstruction settings. SIP promotion capacity counts bidirectional flows; promotion idle time and fragment stale ages are shown as Go duration strings and effective nanoseconds. Cleartext SIP ports retain their requested decimal strings, while effective ports are normalized and deduplicated; they are inactive when port hints are disabled. The `ipv4_defrag` ceilings apply to each IPv4 reassembler, while `ipv6_defrag` ceilings apply to the shared IPv6 pool; each family also has a separate per-datagram fragment cap. IPv4 sweep intervals and both families’ reconstruction limits apply to live and offline capture. The source label identifies the selected configuration layer with the same precedence as startup. These are configured limits and scheduling settings, not measurements of allocated memory, retained fragments or a running capture backend.
 

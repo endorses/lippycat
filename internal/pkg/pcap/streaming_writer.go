@@ -2,6 +2,7 @@ package pcap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -21,19 +22,25 @@ type FilterFunc func(types.PacketDisplay) bool
 // Writes packets in background goroutine with periodic sync to disk
 // Best for: Live capture, remote capture, long-running saves
 type StreamingWriter struct {
-	config       Config
-	file         *os.File
-	writer       *pcapgo.Writer
-	packetChan   chan types.PacketDisplay
-	filterFunc   FilterFunc
-	ctx          context.Context
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup
-	mu           sync.Mutex
-	closed       atomic.Bool
-	syncTicker   *time.Ticker
-	packetCount  int64
-	droppedCount int64
+	config         Config
+	file           *os.File
+	writer         *pcapgo.Writer
+	packetChan     chan types.PacketDisplay
+	filterFunc     FilterFunc
+	ctx            context.Context
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
+	mu             sync.Mutex
+	admissionMu    sync.Mutex // Serializes admission with channel closure, independently of file I/O.
+	closed         bool
+	closeDone      chan struct{}
+	closeErr       error
+	syncTicker     *time.Ticker
+	errorMu        sync.Mutex
+	admissionError error // Rejected records stop admission without discarding the queued prefix.
+	recordError    error // I/O or queued-record failure stops further writes.
+	packetCount    int64
+	droppedCount   int64
 }
 
 // NewStreamingWriter creates a new streaming PCAP writer
@@ -44,7 +51,7 @@ func NewStreamingWriter(config Config, filterFunc FilterFunc) (*StreamingWriter,
 	}
 
 	// Apply defaults
-	if config.LinkType == 0 {
+	if config.LinkType == 0 && !config.LinkTypeKnown {
 		config.LinkType = DefaultConfig().LinkType
 	}
 	if config.Snaplen == 0 {
@@ -76,6 +83,7 @@ func NewStreamingWriter(config Config, filterFunc FilterFunc) (*StreamingWriter,
 
 	w := &StreamingWriter{
 		config:     config,
+		closeDone:  make(chan struct{}),
 		file:       file,
 		writer:     pcapWriter,
 		packetChan: make(chan types.PacketDisplay, config.BufferSize),
@@ -100,11 +108,23 @@ func NewStreamingWriter(config Config, filterFunc FilterFunc) (*StreamingWriter,
 	return w, nil
 }
 
+// ErrWriteBufferFull reports a transient asynchronous queue overflow.
+var ErrWriteBufferFull = errors.New("write buffer full, packet dropped")
+
 // WritePacket writes a packet to the PCAP file (non-blocking)
 // Packets are queued and written asynchronously by background goroutine
 func (w *StreamingWriter) WritePacket(pkt types.PacketDisplay) error {
-	if w.closed.Load() {
+	w.admissionMu.Lock()
+	defer w.admissionMu.Unlock()
+	if w.closed {
 		return fmt.Errorf("writer is closed")
+	}
+
+	w.errorMu.Lock()
+	terminal := errors.Join(w.admissionError, w.recordError)
+	w.errorMu.Unlock()
+	if terminal != nil {
+		return terminal
 	}
 
 	// Apply filter if set
@@ -112,11 +132,15 @@ func (w *StreamingWriter) WritePacket(pkt types.PacketDisplay) error {
 		return nil // Packet filtered out
 	}
 
-	ci, rawData, err := PacketDisplayToGopacket(pkt)
-	if err == nil {
-		if err := ValidateCaptureInfo(ci, rawData, w.config.Snaplen); err != nil {
-			return err
+	if err := ValidatePacketDisplay(pkt, w.config); err != nil {
+		if pkt.FileFacts != nil {
+			w.errorMu.Lock()
+			if w.admissionError == nil {
+				w.admissionError = err
+			}
+			w.errorMu.Unlock()
 		}
+		return err
 	}
 	select {
 	case w.packetChan <- pkt:
@@ -131,7 +155,7 @@ func (w *StreamingWriter) WritePacket(pkt types.PacketDisplay) error {
 				"total_dropped", dropped,
 				"file", w.config.FilePath)
 		}
-		return fmt.Errorf("write buffer full, packet dropped")
+		return ErrWriteBufferFull
 	}
 }
 
@@ -176,19 +200,33 @@ func (w *StreamingWriter) writeLoop() {
 }
 
 // writePacketToFile writes a single packet to the file
-func (w *StreamingWriter) writePacketToFile(pkt types.PacketDisplay) error {
+func (w *StreamingWriter) writePacketToFile(pkt types.PacketDisplay) (err error) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	defer func() {
+		w.errorMu.Lock()
+		if err != nil && w.recordError == nil {
+			w.recordError = err
+		}
+		w.errorMu.Unlock()
+		w.mu.Unlock()
+	}()
+	w.errorMu.Lock()
+	terminal := w.recordError
+	w.errorMu.Unlock()
+	if terminal != nil {
+		return terminal
+	}
 
 	// Convert PacketDisplay to gopacket format
 	ci, rawData, err := PacketDisplayToGopacket(pkt)
-	if err != nil {
-		// Skip packets without raw data
-		logger.Debug("Skipping packet without raw data", "error", err)
+	if errors.Is(err, ErrNoRawData) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
 
-	if err := ValidateCaptureInfo(ci, rawData, w.config.Snaplen); err != nil {
+	if err := ValidatePacketDisplay(pkt, w.config); err != nil {
 		return err
 	}
 	// Write packet
@@ -222,17 +260,27 @@ func (w *StreamingWriter) drainPackets() {
 
 // Close closes the writer and flushes all pending packets
 func (w *StreamingWriter) Close() error {
-	if w.closed.Swap(true) {
-		return nil // Already closed
+	w.admissionMu.Lock()
+	if w.closed {
+		done := w.closeDone
+		w.admissionMu.Unlock()
+		<-done
+		return w.closeErr
 	}
-
-	logger.Info("Closing streaming PCAP writer", "file", w.config.FilePath)
-
-	// Cancel context to stop write loop
+	w.closed = true
 	w.cancel()
-
-	// Close packet channel
 	close(w.packetChan)
+	w.admissionMu.Unlock()
+
+	// Every caller observes actual queue drain and file closure, including
+	// callers that arrive while another Close is already joining the worker.
+	w.closeErr = w.closeFile()
+	close(w.closeDone)
+	return w.closeErr
+}
+
+func (w *StreamingWriter) closeFile() error {
+	logger.Info("Closing streaming PCAP writer", "file", w.config.FilePath)
 
 	// Wait for write loop to finish
 	w.wg.Wait()
@@ -261,7 +309,9 @@ func (w *StreamingWriter) Close() error {
 		"packets", w.packetCount,
 		"dropped", w.droppedCount)
 
-	return nil
+	w.errorMu.Lock()
+	defer w.errorMu.Unlock()
+	return errors.Join(w.admissionError, w.recordError)
 }
 
 // PacketCount returns the number of packets written

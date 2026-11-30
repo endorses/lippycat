@@ -57,7 +57,7 @@ func TestLossCallbacksCanObserveOwnSnapshotAfterAdmissionLocksRelease(t *testing
 	}
 	require.Equal(t, []lossNotification{
 		{kind: eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, count: 1},
-		{kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, count: 1},
+		{kind: eventsv1.LossKind_LOSS_KIND_DISPATCH, count: 1},
 		{kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, count: 1},
 	}, notices, "deferring notifications must preserve exact callback order and units")
 	require.Equal(t, []bool{true, true, true}, kindLockReleased)

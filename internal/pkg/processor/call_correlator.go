@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -503,11 +504,18 @@ func (cc *CallCorrelator) updateCallState(call *CorrelatedCall, method string, r
 
 // GetCorrelatedCalls returns all correlated calls
 func (cc *CallCorrelator) GetCorrelatedCalls() []*CorrelatedCall {
+	return cc.getCorrelatedCalls(false)
+}
+
+func (cc *CallCorrelator) getCorrelatedCalls(legacyProjection bool) []*CorrelatedCall {
 	cc.mu.RLock()
 	defer cc.mu.RUnlock()
 
 	calls := make([]*CorrelatedCall, 0, len(cc.calls))
 	for _, call := range cc.calls {
+		if legacyProjection && strings.HasPrefix(call.analysisOwner, bestEffortPreparedOwnerPrefix) {
+			continue
+		}
 		// Create a deep copy to avoid race conditions
 		callCopy := cc.copyCall(call)
 		calls = append(calls, callCopy)

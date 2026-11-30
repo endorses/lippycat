@@ -36,6 +36,8 @@ func CloneStats(value *data.BatchStats) *data.BatchStats {
 		ObservedCaptureBoundaryRefusedAttempts:      copyOptional(value.ObservedCaptureBoundaryRefusedAttempts),
 		QueuedBoundaryRefusedPacketProducts:         copyOptional(value.QueuedBoundaryRefusedPacketProducts),
 		BestEffortHandedOffPacketProducts:           copyOptional(value.BestEffortHandedOffPacketProducts),
+		RawDestinationRefusedPacketProducts:         copyOptional(value.RawDestinationRefusedPacketProducts),
+		SelectedPacketProducts:                      copyOptional(value.SelectedPacketProducts),
 		SendErrorPacketProducts:                     copyOptional(value.SendErrorPacketProducts),
 		QueueGaugesAvailable:                        copyOptional(value.QueueGaugesAvailable), BufferUsageAvailable: copyOptional(value.BufferUsageAvailable),
 	}

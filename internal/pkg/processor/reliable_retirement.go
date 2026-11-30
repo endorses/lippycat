@@ -56,6 +56,20 @@ func (p *Processor) settleRawRetirements(ctx context.Context) error {
 	}
 	var ready []*data.RawPacketIdentity
 	for _, id := range pending {
+		p.callCompositionMu.Lock()
+		capture := p.preparedSessions[captureRecordKey(id, 0)]
+		p.callCompositionMu.Unlock()
+		runtime.currentMu.Lock()
+		currentOwner := runtime.consumers[captureRecordKey(id, 0)]
+		runtime.currentMu.Unlock()
+		if capture != nil && currentOwner != nil && !currentOwner.Ready() {
+			continue
+		}
+		if capture != nil {
+			if err := capture.Finish(ctx); err != nil {
+				return fmt.Errorf("finish remote file capture: %w", err)
+			}
+		}
 		runtime.currentMu.Lock()
 		owner := runtime.consumers[captureRecordKey(id, 0)]
 		runtime.currentMu.Unlock()

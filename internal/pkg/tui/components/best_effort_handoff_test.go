@@ -12,13 +12,17 @@ import (
 	"testing"
 )
 
-func TestBestEffortHandoffActualViewsAndIndependentTotals(t *testing.T) {
+func TestRawDestinationRefusalAndBestEffortHandoffViewsKeepTotalsIndependent(t *testing.T) {
 	for _, value := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		h := HunterInfo{ID: "edge", CounterEpoch: "run", PacketsCaptured: 20, PacketsDropped: 2, PacketsForwarded: 9}
 		want := "unavailable"
 		if value != nil {
 			h.BestEffortHandedOffPacketProductsKnown = true
 			h.BestEffortHandedOffPacketProducts = *value
+			h.RawDestinationRefusedPacketProductsKnown = true
+			h.RawDestinationRefusedPacketProducts = *value
+			h.SelectedPacketProductsKnown = true
+			h.SelectedPacketProducts = *value
 			want = fmt.Sprint(*value)
 		}
 		s := NewStatisticsView()
@@ -27,6 +31,9 @@ func TestBestEffortHandoffActualViewsAndIndependentTotals(t *testing.T) {
 		s.UpdateDistributedStats([]HunterInfo{h}, nil)
 		s.PreparePresentation(true)
 		require.Contains(t, ansi.Strip(s.View()), "Best-effort handed-off packet products: "+want)
+		require.Contains(t, ansi.Strip(s.View()), "Raw destination refused packet products: "+want)
+		require.Contains(t, ansi.Strip(s.View()), "Selected packet products: "+want)
+		require.EqualValues(t, 2, s.GetDistributedStats().TotalPacketsDropped)
 		require.EqualValues(t, 9, s.GetDistributedStats().TotalPacketsForwarded)
 		require.Equal(t, 10.0, s.GetDistributedStats().OverallDropRate)
 		n := NewNodesView()
@@ -35,10 +42,16 @@ func TestBestEffortHandoffActualViewsAndIndependentTotals(t *testing.T) {
 		n.selectedIndex = 0
 		n.PreparePresentation()
 		require.Contains(t, ansi.Strip(n.View()), "Best-effort handed-off packet products: "+want)
+		require.Contains(t, ansi.Strip(n.View()), "Raw destination refused packet products: "+want)
+		require.Contains(t, ansi.Strip(n.View()), "Selected packet products: "+want)
 		h.BestEffortHandedOffPacketProductsKnown = false
+		h.RawDestinationRefusedPacketProductsKnown = false
+		h.SelectedPacketProductsKnown = false
 		s.UpdateDistributedStats([]HunterInfo{h}, nil)
 		s.PreparePresentation(true)
 		require.Contains(t, ansi.Strip(s.View()), "Best-effort handed-off packet products: unavailable")
+		require.Contains(t, ansi.Strip(s.View()), "Raw destination refused packet products: unavailable")
+		require.Contains(t, ansi.Strip(s.View()), "Selected packet products: unavailable")
 		n.SetSize(20, 5)
 		n.PreparePresentation()
 		require.LessOrEqual(t, len(strings.Split(n.View(), "\n")), 5)

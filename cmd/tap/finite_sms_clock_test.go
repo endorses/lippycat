@@ -135,12 +135,21 @@ type finiteSMSClockOutput struct {
 
 func TestTapFiniteNativeSMSAssemblyUsesOrderedReplayClock(t *testing.T) {
 	for _, tc := range []struct {
-		name                     string
-		missing, gap, unfinished bool
-	}{{"physical zero and incomplete tail", false, false, true}, {"untimed first record", true, false, true}, {"native EOF releases queued gap before final expiry", false, true, false}} {
+		name                                  string
+		missing, gap, unfinished, acceptedUDP bool
+	}{
+		{name: "physical zero and incomplete tail", unfinished: true},
+		{name: "untimed first record", missing: true, unfinished: true},
+		{name: "native EOF releases queued gap before final expiry", gap: true},
+		{name: "accepted UDP expires queued SIP TCP before native EOF", gap: true, acceptedUDP: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			routing := finiteTestRouting(t)
-			local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "finite-sms", OfflineFiles: []string{finiteSMSClockFile(t, tc.missing, tc.gap, tc.unfinished)}, BPFFilter: "tcp", ProtocolMode: "voip", BatchSize: 100, BatchTimeout: time.Hour, BufferSize: 4, BatchBuffer: 1})
+			bpf := "tcp"
+			if tc.acceptedUDP {
+				bpf = "tcp or udp"
+			}
+			local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "finite-sms", OfflineFiles: []string{finiteSMSClockFile(t, tc.missing, tc.gap, tc.unfinished)}, BPFFilter: bpf, ProtocolMode: "voip", BatchSize: 100, BatchTimeout: time.Hour, BufferSize: 4, BatchBuffer: 1})
 			require.NoError(t, local.SetSIPRetention(routing.retention))
 			require.NoError(t, local.SetSMSConfig(smsflow.Config{Keywords: []string{"hello"}, Assembly: sms.Config{Lifetime: time.Minute}}))
 			owner := &finiteSMSClockRouting{tapVoIPRouting: routing, local: local}
@@ -182,15 +191,25 @@ func TestTapFiniteNativeSMSAssemblyUsesOrderedReplayClock(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("native SMS output did not close")
 			}
-			require.Len(t, got, 2, "keyword split across ordered native messages must release both original messages")
-			for i, item := range got {
+			expectedOutputs := 2
+			if tc.acceptedUDP {
+				expectedOutputs++
+			}
+			require.Len(t, got, expectedOutputs, "keyword split across ordered native messages must release both original messages")
+			for i, item := range got[:2] {
 				require.Equal(t, fmt.Sprintf("sms-%s", []string{"first", "second"}[i]), item.metadata.GetSip().GetCallId())
 				require.Equal(t, "hello", item.metadata.GetSip().GetSms().GetAssembly().GetText())
 				require.Equal(t, data.SMSMetadata_ASSEMBLY_STATUS_COMPLETE, item.metadata.GetSip().GetSms().GetAssembly().GetStatus())
 				require.True(t, time.Time{}.Add(time.Duration(i)*time.Second).Equal(item.at))
 				require.Equal(t, i == 0 && tc.missing, item.missing)
 			}
-			require.Equal(t, 1, owner.beforeEOF.PendingMessages, "incomplete group must remain until ordered native EOF; excluded future record cannot age earlier callbacks")
+			if tc.acceptedUDP {
+				require.Zero(t, owner.beforeEOF.PendingMessages, "accepted UDP must retire TCP input and join its SMS callback before EOF")
+				require.True(t, got[2].at.Equal(time.Time{}.Add(time.Hour)), "the ordinary UDP original follows both completed SMS packets")
+				require.Nil(t, got[2].metadata.GetSip().GetSms())
+			} else {
+				require.Equal(t, 1, owner.beforeEOF.PendingMessages, "incomplete group must remain until ordered native EOF; excluded future record cannot age earlier callbacks")
+			}
 			final, known := local.FinalObservation()
 			require.True(t, known)
 			require.True(t, time.Time{}.Add(time.Hour).Equal(final))

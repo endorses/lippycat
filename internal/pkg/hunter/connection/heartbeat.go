@@ -268,11 +268,16 @@ func (m *Manager) heartbeatReport(owner heartbeatOwner, stamp int64) *management
 		ToProtoWithCapture(uint32, capture.PacketBufferSnapshot) *management.HunterStats
 	}); ok {
 		stats = sampled.ToProtoWithCapture(activeFilters, observation.Queue)
+		if m.captureManager != nil {
+			// The collector already published cumulative capture counters from
+			// its barrier. Only apply the queue gauges from the earlier sample.
+			applyCaptureBufferGauges(stats, observation.Queue)
+		}
 	} else {
 		stats = m.statsCollector.ToProto(activeFilters)
-	}
-	if m.captureManager != nil {
-		applyCaptureBufferObservation(stats, observation)
+		if m.captureManager != nil {
+			applyCaptureBufferObservation(stats, observation)
+		}
 	}
 	report := &management.HunterHeartbeat{HunterId: owner.hunterID, HeartbeatGeneration: owner.token, TimestampNs: stamp, Status: m.calculateStatus(), Stats: stats}
 	logger.Debug("Sending heartbeat",

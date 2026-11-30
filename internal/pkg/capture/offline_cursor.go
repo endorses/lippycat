@@ -68,6 +68,7 @@ type offlineCursor struct {
 	closed             bool
 	spiCache           *ttlCache[espAssociationKey, layers.IPProtocol]
 	fragCache          *ttlCache[espFragmentKey, ipv6FragInfo]
+	espClock           offlineObservationClock
 	fragmentEstimate   int
 	espConfig          OfflineESPConfig
 }
@@ -120,8 +121,7 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 			err = fmt.Errorf("offline source %q: %w", c.path, errors.Join(err, closeOfflineCursor(c)))
 		}
 	}()
-	c.spiCache = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
-	c.fragCache = newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)
+	c.resetESPCaches()
 	var input io.Reader
 	compressed := false
 	if cfg, ok := ctx.Value(offlineBackingsKey{}).(offlineBackingsConfig); ok && cfg.registry != nil {
@@ -444,6 +444,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				clock = c.highWater.high
 			}
 		}
+		if !c.espClock.seen || clock.After(c.espClock.high) {
+			c.espClock = offlineObservationClock{high: clock, seen: true}
+		}
 		c.ip4.AdvanceTime(clock)
 		c.ip6.AdvanceTime(clock)
 		// Provenance is explicit: every transform defaults to derived backing,
@@ -642,6 +645,14 @@ func (c *offlineCursor) checkFragments() error {
 	return nil
 }
 
+func (c *offlineCursor) resetESPCaches() {
+	// Continuous cursor progress ages associations even when the next frame is
+	// excluded by BPF or carries an earlier physical timestamp.
+	now := func() time.Time { return c.espClock.high }
+	c.spiCache = newTTLCacheWithClock[espAssociationKey, layers.IPProtocol](5*time.Minute, now)
+	c.fragCache = newTTLCacheWithClock[espFragmentKey, ipv6FragInfo](30*time.Second, now)
+}
+
 // selectRecordDomain keeps packet decoding and native fragment state within the
 // physical section/interface. All IPv4 keys and IPv6 scopes share their original
 // aggregate owner limits; an interface never creates another resource allowance.
@@ -654,8 +665,7 @@ func (c *offlineCursor) selectRecordDomain(info offline.CaptureContext) error {
 			domain.Close()
 		}
 		if c.sectionKnown {
-			c.spiCache = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
-			c.fragCache = newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)
+			c.resetESPCaches()
 			c.fragmentEstimate = 0
 			c.bpfByLink = make(map[layers.LinkType]*pcap.BPF)
 		}

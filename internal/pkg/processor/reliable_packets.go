@@ -92,14 +92,7 @@ func (p *Processor) initPacketCustody() error {
 // decodePending selects only the store's committed durable format, never a
 // capability inferred from packet contents or a new network peer's claims.
 func (runtime *packetCustody) decodePending(batch *data.PacketBatch) (*source.PacketBatch, error) {
-	switch runtime.store.OfflineProvenanceVersion() {
-	case 0:
-		return source.FromProtoBatchE(batch)
-	case packetwire.OfflineProvenanceVersion:
-		return source.FromProtoBatchWithOfflineProvenanceE(batch)
-	default:
-		return nil, packetwire.ErrOfflineProvenanceUnsupported
-	}
+	return decodeTransportBatch(batch, runtime.store.OfflineProvenanceVersion())
 }
 
 func (p *Processor) startPacketCustody(ctx context.Context) {
@@ -172,7 +165,17 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 							}
 						}
 					}
-					if err := p.processBatchChecked(batch); err != nil {
+					var processErr error
+					if batch.OfflineProvenanceVersion != 0 {
+						var capture *preparedCallCapture
+						capture, processErr = p.beginPreparedCallCaptureForSession(batch, item.Identity)
+						if processErr == nil {
+							processErr = capture.ProcessBatch(batch)
+						}
+					} else {
+						processErr = p.processBatchChecked(batch)
+					}
+					if err := processErr; err != nil {
 						logger.Error("Accepted raw packet processing refused", "error", err)
 						p.blockFilterProcessing()
 						return
@@ -249,7 +252,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if err != nil {
 		return err
 	}
-	if open.ProtocolVersion != packetreceipt.ProtocolVersion || packetreceipt.ValidIdentity(open.Identity) != nil || open.Batch != nil || len(open.Losses) > 0 || open.LossGeneration != 0 || open.RetireSession {
+	if open == nil || len(open.ProtoReflect().GetUnknown()) != 0 || open.CurrentCapture || open.ProtocolVersion != packetreceipt.ProtocolVersion || packetreceipt.ValidIdentity(open.Identity) != nil || open.Batch != nil || len(open.Losses) > 0 || open.LossGeneration != 0 || open.RetireSession {
 		return status.Error(codes.InvalidArgument, "reliable raw stream requires version 1 identity open")
 	}
 	if _, err := packetwire.NormalizeLinkTypeBits(open.RawLinkTypeBits); err != nil {
@@ -265,6 +268,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	id := open.Identity
 	registeredBits := packetwire.LegacyLinkTypeBits
 	var registeredProfile uint32
+	var registeredOffline uint32
 	var contract *hunter.PacketStreamContract
 	var relayGeneration uint64
 	var relayRegistration *downstream.ProcessorInfo
@@ -280,6 +284,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		}
 		registeredBits = contract.RawLinkTypeBits()
 		registeredProfile = contract.PacketViewProfile()
+		registeredOffline = contract.OfflineProvenanceVersion()
 	} else if !p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId) {
 		return status.Error(codes.PermissionDenied, "reliable raw relay origin delegation rejected")
 	} else {
@@ -297,6 +302,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		relayGeneration = relayContract.PacketGeneration
 		registeredBits = relayContract.RawLinkTypeBits
 		registeredProfile = relayContract.PacketViewProfile
+		registeredOffline = relayContract.OfflineProvenanceVersion
 		if err := p.downstreamManager.WithPacketStreamRegistration(stream.Context(), open.RelayId, relayReceiptContract, func() error { return nil }); err != nil {
 			if errors.Is(err, downstream.ErrPacketStreamRegistration) {
 				return status.Error(codes.FailedPrecondition, "raw relay registration replaced")
@@ -311,6 +317,10 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	profile, err := packetwire.NegotiatePacketViewProfile(open.PacketViewProfile, registeredProfile, packetwire.OriginalPacketViewProfile)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	offline, err := packetwire.NegotiateOfflineProvenanceVersion(open.OfflineProvenanceVersion, registeredOffline, packetwire.OfflineProvenanceVersion)
+	if err != nil || offline != 0 && (profile != packetwire.OriginalPacketViewProfile || retirementVersion == 0) {
+		return status.Error(codes.InvalidArgument, "offline provenance requires original packet view and session retirement")
 	}
 	validateGeneration := func() bool {
 		if contract != nil {
@@ -345,15 +355,15 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return // Loss and retirement controls are not packet batches.
 		}
 		if contract != nil {
-			reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), id.SourceId, contract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, id.SourceId, receivedAt, reportBatchReplay(current), duplicate), receivedAt))
+			reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), id.SourceId, contract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, id.SourceId, receivedAt, reportBatchReplay(current && !hasOfflinePacketFacts(batch)), duplicate), receivedAt))
 			return
 		}
-		reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(stream.Context(), open.RelayId, relayReceiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, open.RelayId, receivedAt, reportBatchReplay(current), duplicate), receivedAt))
+		reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(stream.Context(), open.RelayId, relayReceiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, open.RelayId, receivedAt, reportBatchReplay(current && !hasOfflinePacketFacts(batch)), duplicate), receivedAt))
 	}
 	// Central scope traverses relays without claiming local custody. Only the
 	// configured destination can sign the receipt that retires origin data.
 	if id.AckScope == "central" && (p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId) {
-		return p.proxyReliablePacketsWithReport(stream, open, validateGeneration, recordReceipt, recordReport, bits, profile)
+		return p.proxyReliablePacketsWithReport(stream, open, validateGeneration, recordReceipt, recordReport, bits, profile, offline)
 	}
 	if p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId {
 		return status.Error(codes.FailedPrecondition, "requested durable raw destination unavailable")
@@ -361,12 +371,17 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if p.upstreamManager != nil && p.upstreamManager.Configured() {
 		return status.Error(codes.FailedPrecondition, "receiver custody with an external upstream requires retained upstream delivery; use central scope")
 	}
+	if offline != 0 {
+		if err := p.packetCustody.store.PrepareOfflineProvenance(offline); err != nil {
+			return status.Error(codes.FailedPrecondition, "prepare offline custody format failed")
+		}
+	}
 	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
 	ready := &data.RawPacketReceipt{Identity: proto.Clone(id).(*data.RawPacketIdentity)}
 	if err := p.packetCustody.signer.Sign(ready); err != nil {
 		return status.Error(codes.Internal, "raw receipt signing unavailable")
 	}
-	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
+	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, OfflineProvenanceVersion: offline, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
 		return err
 	}
 	for {
@@ -378,7 +393,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.SessionRetirementVersion != 0 {
+		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 || message.SessionRetirementVersion != 0 {
 			return status.Error(codes.InvalidArgument, "reliable raw stream contract changed")
 		}
 		if !validateGeneration() {
@@ -394,7 +409,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
-			if err := packetwire.ValidateBatchPacketViews(message.Batch, profile); err != nil {
+			if err := packetwire.ValidateBatchRepresentations(message.Batch, profile, offline); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 			if err := learnedwire.ValidateBatchEvidence(message.Batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
@@ -403,13 +418,13 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			if err := p.validateLICapturePolicy(message.Batch); err != nil {
 				return status.Error(codes.PermissionDenied, err.Error())
 			}
-			if _, err := source.FromProtoBatchE(message.Batch); err != nil {
+			if _, err := decodeTransportBatch(message.Batch, offline); err != nil {
 				return status.Error(codes.InvalidArgument, "invalid raw packet batch")
 			}
 		}
 		p.packetCustody.currentMu.Lock()
 		receipt, duplicate, err := p.packetCustody.store.Accept(message)
-		if err == nil && !duplicate && message.Batch != nil && message.CurrentCapture && len(p.packetCustody.current) < p.config.PacketCustody.Store.MaxRecords {
+		if err == nil && !duplicate && message.Batch != nil && message.CurrentCapture && !hasOfflinePacketFacts(message.Batch) && len(p.packetCustody.current) < p.config.PacketCustody.Store.MaxRecords {
 			p.packetCustody.current[captureRecordKey(id, message.Batch.Sequence)] = true
 		}
 		p.packetCustody.currentMu.Unlock()
@@ -499,6 +514,10 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 	if len(limits) > 1 {
 		profileLimit = limits[1]
 	}
+	var offlineLimit uint32
+	if len(limits) > 2 {
+		offlineLimit = limits[2]
+	}
 	if p.upstreamManager == nil {
 		return status.Error(codes.FailedPrecondition, "central receipt route unavailable")
 	}
@@ -515,6 +534,7 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 	message.RelayId = p.config.ProcessorID
 	message.RawLinkTypeBits = packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, limit)
 	message.PacketViewProfile = profileLimit
+	message.OfflineProvenanceVersion = offlineLimit
 	if err := upstream.Send(message); err != nil {
 		return err
 	}
@@ -522,7 +542,7 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 	if err != nil {
 		return err
 	}
-	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
+	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || ready.Control.OfflineProvenanceVersion != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
 		return status.Error(codes.FailedPrecondition, "invalid upstream reliable readiness")
 	}
 	if err := packetreceipt.ValidateSessionRetirementSelection(message.SessionRetirementVersion, ready.SessionRetirementVersion); err != nil {
@@ -548,9 +568,18 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
+	offline, err := packetwire.ValidateOfflineProvenanceSelection(message.OfflineProvenanceVersion, ready.OfflineProvenanceVersion)
+	if err != nil {
+		return status.Error(codes.FailedPrecondition, "invalid upstream offline provenance selection")
+	}
+	offline, err = packetwire.NegotiateOfflineProvenanceVersion(offline, offlineLimit, packetwire.PeerOfflineProvenanceVersion(upstream))
+	if err != nil || offline != 0 && (profile != packetwire.OriginalPacketViewProfile || retirementVersion == 0) {
+		return status.Error(codes.FailedPrecondition, "invalid upstream offline provenance contract")
+	}
 	ready = proto.Clone(ready).(*data.ReliablePacketControl)
 	ready.RawLinkTypeBits = packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits)
 	ready.PacketViewProfile = profile
+	ready.OfflineProvenanceVersion = offline
 	learnedEvidenceVersions := learnedwire.AcceptEvidenceVersions(ready.LearnedEvidenceVersions)
 	if len(learnedwire.AcceptEvidenceVersions(open.LearnedEvidenceVersions)) == 0 {
 		learnedEvidenceVersions = nil
@@ -568,7 +597,7 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 		if err != nil {
 			return err
 		}
-		if message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.SessionRetirementVersion != 0 {
+		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 || message.SessionRetirementVersion != 0 {
 			return status.Error(codes.InvalidArgument, "raw relay stream contract changed")
 		}
 		if !validateGeneration() {
@@ -584,13 +613,13 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
-			if err := packetwire.ValidateBatchPacketViews(message.Batch, profile); err != nil {
+			if err := packetwire.ValidateBatchRepresentations(message.Batch, profile, offline); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
 			if err := learnedwire.ValidateBatchEvidence(message.Batch, learnedEvidenceVersions); err != nil {
 				return status.Errorf(codes.FailedPrecondition, "central relay evidence contract: %v", err)
 			}
-			if _, err := source.FromProtoBatchE(message.Batch); err != nil {
+			if _, err := decodeTransportBatch(message.Batch, offline); err != nil {
 				return status.Error(codes.InvalidArgument, "invalid relayed raw packet batch")
 			}
 		}
@@ -606,6 +635,9 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 		}
 		message = proto.Clone(message).(*data.ReliablePacketMessage)
 		message.RelayId = p.config.ProcessorID
+		if hasOfflinePacketFacts(message.Batch) {
+			message.CurrentCapture = false
+		}
 		if err := upstream.Send(message); err != nil {
 			return err
 		}
@@ -613,7 +645,7 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 		if err != nil {
 			return err
 		}
-		if receipt == nil || receipt.PacketViewProfile != 0 || receipt.SessionRetirementVersion != 0 || receipt.Control != nil && receipt.Control.PacketViewProfile != 0 {
+		if receipt == nil || len(receipt.ProtoReflect().GetUnknown()) != 0 || receipt.ProtocolVersion != packetreceipt.ProtocolVersion || len(receipt.LearnedEvidenceVersions) != 0 || receipt.RawLinkTypeBits != 0 || receipt.PacketViewProfile != 0 || receipt.OfflineProvenanceVersion != 0 || receipt.SessionRetirementVersion != 0 || receipt.Control != nil && (len(receipt.Control.ProtoReflect().GetUnknown()) != 0 || len(receipt.Control.LearnedEvidenceVersions) != 0 || receipt.Control.RawLinkTypeBits != 0 || receipt.Control.PacketViewProfile != 0 || receipt.Control.OfflineProvenanceVersion != 0) {
 			return status.Error(codes.FailedPrecondition, "upstream packet view negotiation changed after readiness")
 		}
 		if r := receipt.Receipt; r != nil {

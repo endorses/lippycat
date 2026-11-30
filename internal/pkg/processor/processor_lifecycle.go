@@ -86,6 +86,9 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 	if err != nil {
 		return err
 	}
+	if err := p.prepareBestEffortReplayStartup(); err != nil {
+		return fmt.Errorf("configure best-effort replay call identity: %w", err)
+	}
 
 	if err := p.prepareLIStorage(); err != nil {
 		return fmt.Errorf("prepare LI storage: %w", err)
@@ -523,6 +526,7 @@ func (p *Processor) registerGRPCServices(registrar grpc.ServiceRegistrar) {
 // Safe to call multiple times — only the first call performs cleanup.
 func (p *Processor) Shutdown() error {
 	p.shutdownOnce.Do(func() {
+		p.bestEffortReplay.close()
 		p.sealPreparedCallAdmission()
 		logger.Info("Shutting down processor")
 

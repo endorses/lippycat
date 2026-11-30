@@ -50,6 +50,9 @@ func materializeOfflinePacket(ctx context.Context, raw []byte, summary offline.S
 // offlineOriginalDetail binds export bytes to their physical backing while the
 // packet's classification and stateful metadata remain the analysis result.
 func offlineOriginalDetail(detail *offline.Detail, info capture.PacketInfo) offline.PacketProvenance {
+	// Indexed storage owns these facts in its separate provenance registry. Do
+	// not retain an unencoded duplicate in the compact writer's detail queue.
+	detail.Packet.FileFacts = nil
 	var provenance offline.PacketProvenance
 	if info.Provenance != nil {
 		provenance = *info.Provenance

@@ -63,38 +63,51 @@ func (s OfflineReaderSettings) RegisterFlags(flags *pflag.FlagSet) {
 }
 
 func (s OfflineReaderSettings) ResolveFiles(v *viper.Viper, flags *pflag.FlagSet, source cmdutil.OfflineSourceSettings) ([]string, *capture.OfflineReaderLimits, error) {
+	limits, _, err := s.ResolveLimits(v, flags)
+	if err != nil {
+		return nil, nil, err
+	}
+	settings := s.SourceSettings()
+	source.MaxFiles = int(limits.MaxFiles)
+	source.Options = append(append([]cmdutil.SourceSetting(nil), source.Options...), settings...)
+	files, err := source.Resolve(v, flags)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(files) == 0 {
+		for _, setting := range settings {
+			if setting.IsExplicit(v, flags) {
+				return nil, nil, fmt.Errorf("%s reader limits require offline files", s.Prefix)
+			}
+		}
+		return nil, nil, nil
+	}
+	return files, &limits, nil
+}
+
+// ResolveLimits validates the selected numeric settings independently of the
+// file list. Local diagnostics use this path without reading any input paths.
+func (s OfflineReaderSettings) ResolveLimits(v *viper.Viper, flags *pflag.FlagSet) (capture.OfflineReaderLimits, map[string]cmdutil.SettingSource, error) {
 	settings := s.Settings()
 	values := make([]uint64, len(settings))
-	explicit := false
+	sources := make(map[string]cmdutil.SettingSource, len(settings))
 	for index, setting := range settings {
-		value, err := setting.Resolve(v, flags)
+		value, source, err := setting.ResolveWithSource(v, flags)
 		if err != nil {
-			return nil, nil, err
+			return capture.OfflineReaderLimits{}, nil, err
 		}
 		values[index] = value
-		explicit = explicit || (cmdutil.SourceSetting{Key: setting.Key, Flag: setting.Flag, Environment: setting.Environment}).IsExplicit(v, flags)
+		sources[setting.Key] = source
 	}
 	if values[4] > math.MaxUint32 || values[5] > math.MaxUint32 {
-		return nil, nil, fmt.Errorf("%s file and interface limits exceed the unsigned 32-bit range", s.Prefix)
+		return capture.OfflineReaderLimits{}, nil, fmt.Errorf("%s file and interface limits exceed the unsigned 32-bit range", s.Prefix)
 	}
 	limits, err := (capture.OfflineReaderLimits{
 		MaxPacketBytes: values[0], MaxRecordBytes: values[1], MaxReaderBytes: values[2], MaxTempBytes: values[3],
 		MaxFiles: uint32(values[4]), MaxInterfaces: uint32(values[5]),
 	}).Resolve()
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s reader limits: %w", s.Prefix, err)
+		return capture.OfflineReaderLimits{}, nil, fmt.Errorf("%s reader limits: %w", s.Prefix, err)
 	}
-	source.MaxFiles = int(limits.MaxFiles)
-	source.Options = append(append([]cmdutil.SourceSetting(nil), source.Options...), s.SourceSettings()...)
-	files, err := source.Resolve(v, flags)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(files) == 0 {
-		if explicit {
-			return nil, nil, fmt.Errorf("%s reader limits require offline files", s.Prefix)
-		}
-		return nil, nil, nil
-	}
-	return files, &limits, nil
+	return limits, sources, nil
 }

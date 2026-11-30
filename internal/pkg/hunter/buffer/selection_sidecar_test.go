@@ -19,7 +19,7 @@ func TestSelectionSidecarOwnsValuesWithoutChangingDiskFrame(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, b.Close()) })
 	batch := products(2)
 	token := [32]byte{7}
-	proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"selected": token}, Owners: []pipeline.SelectionTokenSet{{"owner": token}}}
+	proof := &pipeline.LocalSelectionProof{RemoteMedia: token, Direct: pipeline.SelectionTokenSet{"selected": token}, Owners: []pipeline.SelectionTokenSet{{"owner": token}}}
 	require.NoError(t, b.WriteWithSelection(batch, []*pipeline.LocalSelectionProof{proof, nil}))
 	wire, err := proto.Marshal(batch)
 	require.NoError(t, err)
@@ -29,12 +29,14 @@ func TestSelectionSidecarOwnsValuesWithoutChangingDiskFrame(t *testing.T) {
 	require.Equal(t, wire, file[4:], "existing exact protobuf frame is unchanged")
 	proof.Direct["selected"] = [32]byte{9}
 	proof.Owners[0]["owner"] = [32]byte{9}
+	proof.RemoteMedia = [32]byte{9}
 	got, selection, settled, err := b.ReadWithSelection()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(batch, got))
 	require.Equal(t, Settlement{}, settled)
 	require.Equal(t, token, selection[0].Direct["selected"])
 	require.Equal(t, token, selection[0].Owners[0]["owner"])
+	require.Equal(t, token, selection[0].RemoteMedia)
 	require.Nil(t, selection[1])
 }
 

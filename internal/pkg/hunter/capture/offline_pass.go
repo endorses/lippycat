@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	corecapture "github.com/endorses/lippycat/internal/pkg/capture"
 )
 
 // PrepareNextOfflinePass permits one explicit subsequent Start. The run owner
@@ -64,7 +62,7 @@ func (m *Manager) PrepareNextOfflinePass(ctx context.Context, previous *Completi
 	}
 	// Allocate before retiring the old owner so configuration/allocation failure
 	// leaves its completion, epoch and buffer untouched.
-	next, err := corecapture.NewPacketBufferWithConfig(m.mainCtx, corecapture.PacketBufferConfig{RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority, InputPayloadBytes: m.capturePayloadBytes, ForwardingPayloadPool: m.forwardingPayloadPool})
+	next, err := m.newPacketBuffer()
 	if err != nil {
 		return fmt.Errorf("create next offline packet buffer: %w", err)
 	}

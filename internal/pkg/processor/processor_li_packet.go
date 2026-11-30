@@ -59,6 +59,7 @@ func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, p
 			logger.Warn("LI packet call namespace rejected", "error", err)
 			return
 		}
+		scope = p.scopeLegacyLiveCallKey(scope, pkt.Metadata.Sip.CallId)
 		if scope != "" {
 			display.CaptureCallKey = scopedCallKey(scope, pkt.Metadata.Sip.CallId)
 		}

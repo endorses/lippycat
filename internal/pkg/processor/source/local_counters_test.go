@@ -43,6 +43,9 @@ func TestNativeCounterEpochCanonicalStatusBatchAndForeignAbsence(t *testing.T) {
 	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("packet")}, nil, nil, nil)
 	batch := <-s.Batches()
 	st := s.Stats()
+	require.True(t, st.SelectedPacketProductsKnown)
+	require.EqualValues(t, 1, st.SelectedPacketProducts)
+	require.Equal(t, st.SelectedPacketProducts, batch.Stats.GetSelectedPacketProducts())
 	require.NotEmpty(t, st.CounterEpoch)
 	require.True(t, st.CountersSaturatedKnown)
 	require.False(t, st.CountersSaturated)
@@ -70,6 +73,7 @@ func TestNativeCounterEpochCanonicalStatusBatchAndForeignAbsence(t *testing.T) {
 	require.True(t, remote.Push(&data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte{1}}}}))
 	require.Empty(t, remote.Stats().CounterEpoch)
 	require.False(t, remote.Stats().CountersSaturatedKnown)
+	require.False(t, remote.Stats().SelectedPacketProductsKnown)
 }
 
 func TestNativeCountersAndDerivedSumSaturateSticky(t *testing.T) {

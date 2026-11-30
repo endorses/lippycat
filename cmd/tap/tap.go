@@ -24,6 +24,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
+	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -73,6 +74,7 @@ Examples:
 		defer func() {
 			if runErr != nil {
 				clearTapSMS(cmd)
+				radiusconfig.ClearPrepared(cmd)
 			}
 		}()
 		clearTapMediaAdmission(cmd)
@@ -164,6 +166,11 @@ Examples:
 				return err
 			}
 			if err := prepareTapSMS(cmd); err != nil {
+				return err
+			}
+		}
+		if protocol.Name == "radius" {
+			if err := radiusconfig.Prepare(cmd, viper.GetViper()); err != nil {
 				return err
 			}
 		}

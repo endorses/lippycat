@@ -11,7 +11,16 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 )
 
-const scopedCallPrefix = "lc-call-scope:v1:"
+const (
+	scopedCallPrefix       = "lc-call-scope:v1:"
+	liReplayDeliveryPrefix = "lc-li-capture:v1:"
+	liLiveDeliveryPrefix   = "lc-li-live:v1:"
+)
+
+func needsLegacyLiveCallKeyEscape(id string) bool {
+	return strings.HasPrefix(id, scopedCallPrefix) || strings.HasPrefix(id, "rtp-"+scopedCallPrefix) ||
+		strings.HasPrefix(id, liReplayDeliveryPrefix) || strings.HasPrefix(id, liLiveDeliveryPrefix)
+}
 
 func validCallScope(scope string) bool {
 	if strings.HasPrefix(scope, liveCallScopePrefix) {
@@ -25,9 +34,8 @@ func validCallScope(scope string) bool {
 	return scope == "live" || strings.HasPrefix(scope, "replay/") && len(scope) > len("replay/")
 }
 
-// scopedCallKey is an internal identity. Every call in a scoped composition,
-// including live input, must pass through this codec; raw peer text is never
-// interpreted as an already-scoped identity.
+// scopedCallKey encodes an original wire ID in its assigned analysis scope.
+// Wire IDs using a reserved prefix also pass through this codec.
 func scopedCallKey(scope, original string) string {
 	prefix := scopedCallPrefix
 	if strings.HasPrefix(original, "rtp-") {

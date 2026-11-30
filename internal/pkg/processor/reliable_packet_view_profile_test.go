@@ -56,6 +56,9 @@ func TestCentralReliablePacketViewIntersectsReadinessAndPreservesCustody(t *test
 				address := serveRelayTestProcessor(t, central, pair, pki.pool, grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 					if req, ok := req.(*management.ProcessorRegistration); ok {
 						req.PacketViewProfile = route.registered
+						if route.registered == 0 {
+							req.OfflineProvenanceVersion = 0
+						}
 					}
 					return handler(ctx, req)
 				}), grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {

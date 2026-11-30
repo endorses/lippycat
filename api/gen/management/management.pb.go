@@ -831,8 +831,12 @@ type HunterRegistration struct {
 	// Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
 	// Omit selections for legacy offer 0.
 	PacketViewProfile uint32 `protobuf:"varint,9,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,10,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *HunterRegistration) Reset() {
@@ -924,6 +928,13 @@ func (x *HunterRegistration) GetHeartbeatGenerationVersion() uint32 {
 func (x *HunterRegistration) GetPacketViewProfile() uint32 {
 	if x != nil {
 		return x.PacketViewProfile
+	}
+	return 0
+}
+
+func (x *HunterRegistration) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
 	}
 	return 0
 }
@@ -1067,8 +1078,12 @@ type ProcessorRegistration struct {
 	// Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
 	// Omit selections for legacy offer 0.
 	PacketViewProfile uint32 `protobuf:"varint,7,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,8,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ProcessorRegistration) Reset() {
@@ -1150,6 +1165,13 @@ func (x *ProcessorRegistration) GetPacketViewProfile() uint32 {
 	return 0
 }
 
+func (x *ProcessorRegistration) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
+	}
+	return 0
+}
+
 // ProcessorRegistrationResponse from upstream after processor registration
 type ProcessorRegistrationResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1177,8 +1199,12 @@ type ProcessorRegistrationResponse struct {
 	// Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
 	// Omit selections for legacy offer 0.
 	PacketViewProfile uint32 `protobuf:"varint,13,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,14,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ProcessorRegistrationResponse) Reset() {
@@ -1302,6 +1328,13 @@ func (x *ProcessorRegistrationResponse) GetPacketViewProfile() uint32 {
 	return 0
 }
 
+func (x *ProcessorRegistrationResponse) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
+	}
+	return 0
+}
+
 // HunterCapabilities describes what a hunter can do
 type HunterCapabilities struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1416,8 +1449,12 @@ type RegistrationResponse struct {
 	// Raw packet representation offer/selection: 0 legacy, 1 original+recipe.
 	// Omit selections for legacy offer 0.
 	PacketViewProfile uint32 `protobuf:"varint,16,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,17,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *RegistrationResponse) Reset() {
@@ -1558,6 +1595,13 @@ func (x *RegistrationResponse) GetLossReportGeneration() []byte {
 func (x *RegistrationResponse) GetPacketViewProfile() uint32 {
 	if x != nil {
 		return x.PacketViewProfile
+	}
+	return 0
+}
+
+func (x *RegistrationResponse) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
 	}
 	return 0
 }
@@ -2098,8 +2142,16 @@ type HunterStats struct {
 	// Successful best-effort whole-message Send packet products, source-lifetime.
 	// Not remote receipt/custody; unavailable for native or reliable-only owners.
 	BestEffortHandedOffPacketProducts *uint64 `protobuf:"varint,59,opt,name=best_effort_handed_off_packet_products,json=bestEffortHandedOffPacketProducts,proto3,oneof" json:"best_effort_handed_off_packet_products,omitempty"`
-	unknownFields                     protoimpl.UnknownFields
-	sizeCache                         protoimpl.SizeCache
+	// Reliable packet products refused locally at the raw destination gate
+	// before custody admission. Cumulative within the source counter epoch,
+	// with sticky saturation. Absent means unavailable; zero is measured.
+	RawDestinationRefusedPacketProducts *uint64 `protobuf:"varint,60,opt,name=raw_destination_refused_packet_products,json=rawDestinationRefusedPacketProducts,proto3,oneof" json:"raw_destination_refused_packet_products,omitempty"`
+	// Cumulative source envelopes surviving seal-time selection, before queue
+	// or custody admission. Replay and sends do not increment it. Absent means
+	// unavailable, and a present zero is measured in the source counter epoch.
+	SelectedPacketProducts *uint64 `protobuf:"varint,61,opt,name=selected_packet_products,json=selectedPacketProducts,proto3,oneof" json:"selected_packet_products,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2541,6 +2593,20 @@ func (x *HunterStats) GetQueuedBoundaryRefusedPacketProducts() uint64 {
 func (x *HunterStats) GetBestEffortHandedOffPacketProducts() uint64 {
 	if x != nil && x.BestEffortHandedOffPacketProducts != nil {
 		return *x.BestEffortHandedOffPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetRawDestinationRefusedPacketProducts() uint64 {
+	if x != nil && x.RawDestinationRefusedPacketProducts != nil {
+		return *x.RawDestinationRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetSelectedPacketProducts() uint64 {
+	if x != nil && x.SelectedPacketProducts != nil {
+		return *x.SelectedPacketProducts
 	}
 	return 0
 }
@@ -12677,7 +12743,7 @@ var File_management_proto protoreflect.FileDescriptor
 const file_management_proto_rawDesc = "" +
 	"\n" +
 	"\x10management.proto\x12\x13lippycat.management\x1a\n" +
-	"data.proto\"\xd0\x03\n" +
+	"data.proto\"\x8e\x04\n" +
 	"\x12HunterRegistration\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1e\n" +
@@ -12689,7 +12755,9 @@ const file_management_proto_rawDesc = "" +
 	"\x10event_forwarding\x18\x06 \x01(\v20.lippycat.management.EventForwardingCapabilitiesR\x0feventForwarding\x12+\n" +
 	"\x12raw_link_type_bits\x18\a \x01(\rR\x0frawLinkTypeBits\x12@\n" +
 	"\x1cheartbeat_generation_version\x18\b \x01(\rR\x1aheartbeatGenerationVersion\x12.\n" +
-	"\x13packet_view_profile\x18\t \x01(\rR\x11packetViewProfile\"\xa0\x04\n" +
+	"\x13packet_view_profile\x18\t \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1aoffline_provenance_version\x18\n" +
+	" \x01(\rR\x18offlineProvenanceVersion\"\xa0\x04\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +
@@ -12702,7 +12770,7 @@ const file_management_proto_rawDesc = "" +
 	"\x15max_spool_age_seconds\x18\b \x01(\x04R\x12maxSpoolAgeSeconds\x122\n" +
 	"\x15allow_packet_fallback\x18\t \x01(\bR\x13allowPacketFallback\x12.\n" +
 	"\x13loss_report_version\x18\n" +
-	" \x01(\rR\x11lossReportVersion\"\xdc\x02\n" +
+	" \x01(\rR\x11lossReportVersion\"\x9a\x03\n" +
 	"\x15ProcessorRegistration\x12!\n" +
 	"\fprocessor_id\x18\x01 \x01(\tR\vprocessorId\x12%\n" +
 	"\x0elisten_address\x18\x02 \x01(\tR\rlistenAddress\x12\x18\n" +
@@ -12710,7 +12778,8 @@ const file_management_proto_rawDesc = "" +
 	"\x0eupstream_chain\x18\x04 \x03(\tR\rupstreamChain\x12[\n" +
 	"\x10event_forwarding\x18\x05 \x01(\v20.lippycat.management.EventForwardingCapabilitiesR\x0feventForwarding\x12+\n" +
 	"\x12raw_link_type_bits\x18\x06 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
-	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\"\xb8\x05\n" +
+	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1aoffline_provenance_version\x18\b \x01(\rR\x18offlineProvenanceVersion\"\xf6\x05\n" +
 	"\x1dProcessorRegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x122\n" +
@@ -12725,13 +12794,14 @@ const file_management_proto_rawDesc = "" +
 	" \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13loss_report_version\x18\v \x01(\rR\x11lossReportVersion\x124\n" +
 	"\x16loss_report_generation\x18\f \x01(\fR\x14lossReportGeneration\x12.\n" +
-	"\x13packet_view_profile\x18\r \x01(\rR\x11packetViewProfile\"\xd5\x01\n" +
+	"\x13packet_view_profile\x18\r \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1aoffline_provenance_version\x18\x0e \x01(\rR\x18offlineProvenanceVersion\"\xd5\x01\n" +
 	"\x12HunterCapabilities\x12!\n" +
 	"\ffilter_types\x18\x01 \x03(\tR\vfilterTypes\x12&\n" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +
 	"\x10gpu_acceleration\x18\x03 \x01(\bR\x0fgpuAcceleration\x12\x15\n" +
 	"\x06af_xdp\x18\x04 \x01(\bR\x05afXdp\x122\n" +
-	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\xda\x06\n" +
+	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\x98\a\n" +
 	"\x14RegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1f\n" +
@@ -12750,7 +12820,8 @@ const file_management_proto_rawDesc = "" +
 	"\x14heartbeat_generation\x18\r \x01(\fR\x13heartbeatGeneration\x12.\n" +
 	"\x13loss_report_version\x18\x0e \x01(\rR\x11lossReportVersion\x124\n" +
 	"\x16loss_report_generation\x18\x0f \x01(\fR\x14lossReportGeneration\x12.\n" +
-	"\x13packet_view_profile\x18\x10 \x01(\rR\x11packetViewProfile\"\xff\x02\n" +
+	"\x13packet_view_profile\x18\x10 \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1aoffline_provenance_version\x18\x11 \x01(\rR\x18offlineProvenanceVersion\"\xff\x02\n" +
 	"\x16EventLossReportRequest\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esender_node_id\x18\x02 \x01(\tR\fsenderNodeId\x127\n" +
@@ -12782,7 +12853,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xa7\x1f\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x8a!\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -12847,7 +12918,10 @@ const file_management_proto_rawDesc = "" +
 	"*observed_capture_boundary_refused_attempts\x188 \x01(\x04H\x06R&observedCaptureBoundaryRefusedAttempts\x88\x01\x01\x12H\n" +
 	"\rpacket_queues\x189 \x01(\v2#.lippycat.data.PacketQueueTelemetryR\fpacketQueues\x12Y\n" +
 	"'queued_boundary_refused_packet_products\x18: \x01(\x04H\aR#queuedBoundaryRefusedPacketProducts\x88\x01\x01\x12V\n" +
-	"&best_effort_handed_off_packet_products\x18; \x01(\x04H\bR!bestEffortHandedOffPacketProducts\x88\x01\x01B\x16\n" +
+	"&best_effort_handed_off_packet_products\x18; \x01(\x04H\bR!bestEffortHandedOffPacketProducts\x88\x01\x01\x12Y\n" +
+	"'raw_destination_refused_packet_products\x18< \x01(\x04H\tR#rawDestinationRefusedPacketProducts\x88\x01\x01\x12=\n" +
+	"\x18selected_packet_products\x18= \x01(\x04H\n" +
+	"R\x16selectedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -12856,7 +12930,9 @@ const file_management_proto_rawDesc = "" +
 	"\x1b_send_error_packet_productsB-\n" +
 	"+_observed_capture_boundary_refused_attemptsB*\n" +
 	"(_queued_boundary_refused_packet_productsB)\n" +
-	"'_best_effort_handed_off_packet_products\"\x95\x02\n" +
+	"'_best_effort_handed_off_packet_productsB*\n" +
+	"(_raw_destination_refused_packet_productsB\x1b\n" +
+	"\x19_selected_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

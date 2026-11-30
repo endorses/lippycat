@@ -55,11 +55,20 @@ func (s CountSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (i
 			return s.Default, SourceDefault, nil
 		}
 	}
-	value, err := parseDecimalCount(raw, s.Signed)
+	value, err := s.Parse(raw)
 	if err != nil {
-		return 0, source, s.invalid()
+		return 0, source, err
 	}
 	return value, source, nil
+}
+
+// Parse validates a count already selected from a configuration source.
+func (s CountSetting) Parse(raw any) (int, error) {
+	value, err := parseDecimalCount(raw, s.Signed)
+	if err != nil {
+		return 0, s.invalid()
+	}
+	return value, nil
 }
 
 func (s CountSetting) invalid() error {
@@ -111,9 +120,9 @@ type decimalCountFlag struct {
 func (f *decimalCountFlag) String() string { return strconv.Itoa(*f.target) }
 func (f *decimalCountFlag) Type() string   { return "int" }
 func (f *decimalCountFlag) Set(text string) error {
-	value, err := parseDecimalCount(text, f.setting.Signed)
+	value, err := f.setting.Parse(text)
 	if err != nil {
-		return f.setting.invalid()
+		return err
 	}
 	*f.target = value
 	return nil

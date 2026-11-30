@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -36,6 +37,10 @@ func (h *Hunter) forwardRetainedPacket(info capture.PacketInfo, metadata *data.P
 	if len(release) > 0 {
 		releaseSelection = release[0]
 	}
+	return h.forwardRetainedPacketWithContext(nil, info, metadata, selection, releaseSelection)
+}
+
+func (h *Hunter) forwardRetainedPacketWithContext(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, selection func(*pipeline.PacketEnvelope) bool, releaseSelection func()) error {
 	transferred := false
 	defer func() {
 		if !transferred && releaseSelection != nil {
@@ -45,10 +50,7 @@ func (h *Hunter) forwardRetainedPacket(info capture.PacketInfo, metadata *data.P
 	if info.Packet == nil {
 		return fmt.Errorf("cannot forward nil retained packet")
 	}
-	manager := h.reliablePacketProducer()
-	if manager == nil && h.connectionManager != nil {
-		manager = h.connectionManager.GetForwardingManager()
-	}
+	manager := h.packetProducerForCallback()
 	if manager == nil {
 		return fmt.Errorf("forwarding manager not initialized")
 	}
@@ -63,11 +65,6 @@ func (h *Hunter) forwardRetainedPacket(info capture.PacketInfo, metadata *data.P
 	env := captureadapter.FromPacketInfo(info, kind)
 	env.Source.NodeID = h.config.HunterID
 	env.Stages = env.Stages.With(pipeline.StageAnalyzed)
-	var err error
-	err = grpcadapter.SetMetadataWithPool(env, metadata, h.forwardingPayloadPool)
-	if err != nil {
-		return fmt.Errorf("normalize retained packet metadata: %w", err)
-	}
 	env.Source.ObservationDomain, env.Source.ObservationDomainKnown = scope.ObservationDomain()
 	if !env.Source.ObservationDomainKnown {
 		env.Source.ObservationDomain, env.Source.ObservationDomainKnown = h.captureObservationDomain(info.Interface)
@@ -77,7 +74,15 @@ func (h *Hunter) forwardRetainedPacket(info capture.PacketInfo, metadata *data.P
 	}
 	env.ReleaseCaptureSelection = releaseSelection
 	transferred = true
-	full, err := manager.AddObservedPacket(env)
+	if ctx != nil {
+		return manager.PublishDetachedRetainedPacket(ctx, env, metadata)
+	}
+	full, err := manager.AddObservedPacketWithPreparation(env, func() error {
+		if err := grpcadapter.SetMetadataWithPool(env, metadata, h.forwardingPayloadPool); err != nil {
+			return fmt.Errorf("normalize retained packet metadata: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}

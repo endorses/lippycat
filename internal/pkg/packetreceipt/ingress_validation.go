@@ -11,11 +11,11 @@ import (
 // does not inspect storage limits, history, authorization or destination state.
 // Transport negotiation and packet decoding remain the ingress owner's checks.
 func ValidateIngressShape(message *data.ReliablePacketMessage) error {
-	if message == nil || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil {
+	if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil {
 		return errors.New("invalid raw custody identity")
 	}
-	if message.SessionRetirementVersion != 0 {
-		return errors.New("raw session retirement negotiation is open-only")
+	if message.SessionRetirementVersion != 0 || message.OfflineProvenanceVersion != 0 {
+		return errors.New("raw session negotiation is open-only")
 	}
 	if message.RetireSession && !canonicalRetirement(message) {
 		return errors.New("invalid raw retirement envelope")

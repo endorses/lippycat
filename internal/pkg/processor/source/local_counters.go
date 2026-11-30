@@ -3,9 +3,12 @@ package source
 import (
 	"sync/atomic"
 
+	"github.com/endorses/lippycat/api/gen/data"
+
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
 
 // localCounterSnapshot is shared by source status and batch publication. The
@@ -26,6 +29,8 @@ func (s *LocalSource) localCounterSnapshotWithQueue() (Stats, bool) {
 	buffer := s.packetBuffer.Load()
 	observed := s.observeCaptureLocked(buffer)
 	st := s.stats.snapshotLocked()
+	st.SelectedPacketProducts = s.stats.selectedPacketProducts.Load()
+	st.SelectedPacketProductsKnown = true
 	st.CaptureQueueRetiredPacketProducts = s.stats.captureQueueRetired.Load()
 	st.CaptureQueueRetiredPacketProductsKnown = true
 	st.CaptureBufferRegularDrops = s.stats.captureRegular.Load()
@@ -91,5 +96,46 @@ func (s *LocalSource) retireCaptureQueuePacket(pkt capture.PacketInfo) {
 	pkt.ReleaseForwardingPayload()
 	if !pkt.IsDrainBarrier() {
 		s.stats.add(&s.stats.captureQueueRetired, 1)
+	}
+}
+
+func (s *LocalSource) localBatchStats() *data.BatchStats {
+	counts, queueAvailable := s.localCounterSnapshotWithQueue()
+	usage, usageAvailable := (pipeline.BatchStats{
+		CaptureBufferRegularLen: counts.CaptureBufferRegularLen, CaptureBufferRegularCapacity: counts.CaptureBufferRegularCapacity,
+		CaptureBufferSIPLen: counts.CaptureBufferSIPLen, CaptureBufferSIPCapacity: counts.CaptureBufferSIPCapacity,
+		CaptureBufferOutputLen: counts.CaptureBufferOutputLen, CaptureBufferOutputCapacity: counts.CaptureBufferOutputCapacity,
+	}).CaptureBufferUsage()
+	usageAvailable = queueAvailable && usageAvailable
+	retirementDiscards := counts.RetirementDiscards
+	captureQueueRetired := counts.CaptureQueueRetiredPacketProducts
+	batchQueueRefusedPacketProducts := counts.BatchQueueRefusedPacketProducts
+	selectionRevalidationRejected := counts.SelectionRevalidationRejectedPacketProducts
+	queuedBoundaryRefused := counts.QueuedBoundaryRefusedPacketProducts
+	saturated := counts.CountersSaturated
+	selectedPacketProducts := counts.SelectedPacketProducts
+	return &data.BatchStats{
+		PacketQueues: packetqueuetelemetry.Clone(counts.PacketQueues),
+		CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
+		QueueGaugesAvailable: &queueAvailable, BufferUsageAvailable: &usageAvailable, BufferUsage: usage,
+		TotalCaptured:                               counts.PacketsCaptured,
+		FilteredMatched:                             counts.PacketsForwarded,
+		Dropped:                                     counts.PacketsDropped,
+		SelectedPacketProducts:                      &selectedPacketProducts,
+		CaptureBufferRegularDrops:                   counts.CaptureBufferRegularDrops,
+		CaptureBufferSipDrops:                       counts.CaptureBufferSIPDrops,
+		CaptureBufferSipDemotions:                   counts.CaptureBufferSIPDemotions,
+		BatchChannelDrops:                           counts.BatchChannelDrops,
+		BatchQueueRefusedPacketProducts:             &batchQueueRefusedPacketProducts,
+		SelectionRevalidationRejectedPacketProducts: &selectionRevalidationRejected,
+		QueuedBoundaryRefusedPacketProducts:         &queuedBoundaryRefused,
+		CaptureQueueRetiredPacketProducts:           &captureQueueRetired,
+		RetirementDiscards:                          &retirementDiscards,
+		CaptureBufferRegularLen:                     counts.CaptureBufferRegularLen,
+		CaptureBufferRegularCapacity:                counts.CaptureBufferRegularCapacity,
+		CaptureBufferSipLen:                         counts.CaptureBufferSIPLen,
+		CaptureBufferSipCapacity:                    counts.CaptureBufferSIPCapacity,
+		CaptureBufferOutputLen:                      counts.CaptureBufferOutputLen,
+		CaptureBufferOutputCapacity:                 counts.CaptureBufferOutputCapacity,
 	}
 }

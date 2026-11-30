@@ -144,22 +144,25 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 	if blocked {
 		return s.retainBlockedEventLocked(event)
 	}
-	stats := &eventsv1.EventBatchStats{Losses: cloneLosses(s.pendingLosses)}
-	batch, err := protoadapter.ToProtoBatch(env.NodeID, env.ProducerSessionID, s.nextBatchSequence, []events.Event{event}, stats, s.semanticProfileRevision)
-	if err == nil {
-		kind, ok := protoadapter.WireKind(event.Kind())
-		if !ok || !s.client.supportsKindLocked(kind) {
-			err = fmt.Errorf("event kind %s is unsupported by negotiated peer", event.Kind())
+	var batch *eventsv1.ProtocolEventBatch
+	var omission eventsv1.LossKind
+	kind, known := protoadapter.WireKind(event.Kind())
+	if !known || !s.client.supportsKindLocked(kind) {
+		omission = eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT
+	} else {
+		var err error
+		stats := &eventsv1.EventBatchStats{Losses: cloneLosses(s.pendingLosses)}
+		batch, err = protoadapter.ToProtoBatch(env.NodeID, env.ProducerSessionID, s.nextBatchSequence, []events.Event{event}, stats, s.semanticProfileRevision)
+		if err != nil {
+			omission = eventsv1.LossKind_LOSS_KIND_TRANSPORT
 		}
 	}
-	if err != nil {
-		// Identity was validated above, so any remaining encoding failure means
-		// this assigned event cannot be represented by the transport contract.
-		// Retain its exact sequence as an omission instead of returning an
-		// ordinary sink error that the dispatcher would log and then forget.
-		s.queueLossNotification(eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, 1)
+	if omission != eventsv1.LossKind_LOSS_KIND_UNSPECIFIED {
+		// Preserve the assigned sequence when the peer lacks the kind or the
+		// transport encoder refuses a supported event.
+		s.queueLossNotification(omission, 1)
 		loss := &eventsv1.EventLoss{
-			Kind: eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT, Count: 1,
+			Kind: omission, Count: 1,
 			SourceNodeId: env.NodeID, ProducerSessionId: env.ProducerSessionID,
 			EventSequenceRanges: []*eventsv1.SequenceRange{{First: env.EventSequence, Last: env.EventSequence}},
 		}
@@ -233,7 +236,7 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 			}
 			return s.failLocked(flushErr)
 		}
-		err = s.applyEnqueueResult(result, enqueueErr)
+		err := s.applyEnqueueResult(result, enqueueErr)
 		if err != nil {
 			if !result.Stored && result.Rejection == eventspool.RejectionNone {
 				s.retainFailedEventLocked(event)
@@ -255,7 +258,7 @@ func (s *Sink) HandleEvent(_ context.Context, event events.Event) error {
 // A dispatcher may have assigned an event before access was blocked. Retain its
 // exact omission without poisoning this sink's later authenticated re-enable.
 func (s *Sink) retainBlockedEventLocked(event events.Event) error {
-	s.retainFailedEventLocked(event)
+	s.retainLostEventLocked(event, eventsv1.LossKind_LOSS_KIND_POLICY_OMISSION)
 	retention, err := s.client.retainLosses(s.pendingLosses)
 	if retention.Committed {
 		s.pendingLosses = nil
@@ -306,6 +309,10 @@ func (s *Sink) failLocked(err error) error {
 }
 
 func (s *Sink) retainFailedEventLocked(event events.Event) {
+	s.retainLostEventLocked(event, eventsv1.LossKind_LOSS_KIND_TRANSPORT)
+}
+
+func (s *Sink) retainLostEventLocked(event events.Event, kind eventsv1.LossKind) {
 	if event == nil {
 		return
 	}
@@ -313,9 +320,9 @@ func (s *Sink) retainFailedEventLocked(event events.Event) {
 	if env.NodeID != s.client.config.SourceNodeID || env.ProducerSessionID != s.client.config.ProducerSessionID || env.EventSequence == 0 {
 		return
 	}
-	s.queueLossNotification(eventsv1.LossKind_LOSS_KIND_TRANSPORT, 1)
+	s.queueLossNotification(kind, 1)
 	s.appendPendingLossLocked(&eventsv1.EventLoss{
-		Kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, Count: 1,
+		Kind: kind, Count: 1,
 		SourceNodeId: env.NodeID, ProducerSessionId: env.ProducerSessionID,
 		EventSequenceRanges: []*eventsv1.SequenceRange{{First: env.EventSequence, Last: env.EventSequence}},
 	})
@@ -454,7 +461,7 @@ func countOnlyLoss(loss *eventsv1.EventLoss) uint64 {
 func (s *Sink) LockDropBoundary()   { s.lockOperation() }
 func (s *Sink) UnlockDropBoundary() { s.unlockOperation() }
 func (s *Sink) HandleDroppedEventLocked(event events.Event, _ time.Time) {
-	s.retainFailedEventLocked(event)
+	s.retainLostEventLocked(event, eventsv1.LossKind_LOSS_KIND_DISPATCH)
 }
 func (s *Sink) HandleFailedEvent(event events.Event) {
 	s.lockOperation()
@@ -462,12 +469,13 @@ func (s *Sink) HandleFailedEvent(event events.Event) {
 	s.retainFailedEventLocked(event)
 }
 
-// HandleDroppedLosses adopts compact queue-loss coverage from a routing sink.
+// HandleDroppedLosses adopts all compact loss coverage from a routing sink
+// together so a concurrent flush cannot observe only some kinds.
 // The router already accounts for these losses when it observes the drop.
-func (s *Sink) HandleDroppedLosses(loss *eventsv1.EventLoss) {
+func (s *Sink) HandleDroppedLosses(losses ...*eventsv1.EventLoss) {
 	s.lockOperation()
 	defer s.unlockOperation()
-	s.appendPendingLossLocked(loss)
+	s.appendPendingLossesLocked(losses)
 }
 
 func (s *Sink) applyEnqueueResult(result eventspool.EnqueueResult, err error) error {

@@ -126,6 +126,7 @@ func TestBestEffortHandoffWaitsForActualSuccessAndSurvivesReplacement(t *testing
 	}
 	after := c.ToProto(0)
 	require.EqualValues(t, 4, after.GetBestEffortHandedOffPacketProducts())
+	require.Zero(t, after.GetSelectedPacketProducts(), "transmitting already-formed batches must not increment the producer counter")
 	require.EqualValues(t, 4, after.PacketsForwarded)
 	require.Equal(t, before.CounterEpoch, after.CounterEpoch)
 	require.Zero(t, before.GetBestEffortHandedOffPacketProducts())

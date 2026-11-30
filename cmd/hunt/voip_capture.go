@@ -173,7 +173,7 @@ func (o *hunterVoIPCaptureOwner) advanceReplayObservationLocked(at time.Time) er
 	if o.observationKnown && !at.After(o.observationHigh) {
 		return nil
 	}
-	if err := o.assembler.DrainCapture(o.ctx); err != nil {
+	if err := o.assembler.DrainReplayObservation(o.ctx, at); err != nil {
 		return err
 	}
 	if err := o.VoIPPacketProcessor.DrainSIP(o.ctx); err != nil {

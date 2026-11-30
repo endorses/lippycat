@@ -92,6 +92,8 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Send-error packet products: " + batchReportCount(s.SendErrorPacketProducts) + " (uncertain RPC outcomes; nonadditive, not unique packet loss)",
 		"Observed-capture boundary refused attempts: " + batchReportCount(s.ObservedCaptureBoundaryRefusedAttempts) + " (pre-callback lifetime/policy checks; repeated probes count separately)",
 		"Best-effort handed-off packet products: " + batchReportCount(s.BestEffortHandedOffPacketProducts) + " (successful local Send; legacy forwarded subset, not receipt/custody)",
+		"Raw destination refused packet products: " + batchReportCount(s.RawDestinationRefusedPacketProducts) + " (reliable raw destination policy before raw identity assignment)",
+		"Selected packet products: " + batchReportCount(s.SelectedPacketProducts),
 		"Queued-boundary refused packet products: " + batchReportCount(s.QueuedBoundaryRefusedPacketProducts) + " (queued validation outside ordinary selection revalidation; nonadditive legacy dropped subset)",
 		"Boundary refusal attempts are nonadditive with legacy drops, not packet products or unique packet loss.",
 		"Selected retirement discards: " + batchReportCount(s.RetirementDiscards) + "; capture-queue retired products: " + batchReportCount(s.CaptureQueueRetiredPacketProducts),

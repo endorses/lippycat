@@ -64,6 +64,8 @@ type Manager struct {
 	processorPeers        map[string][]netip.Addr
 	resolveProcessor      func(context.Context, string) ([]netip.Addr, error)
 
+	finiteForwardingBackpressure bool
+
 	// Packet buffer (shared with forwarding)
 	bufferMu     sync.RWMutex // publishes replacements to concurrent telemetry readers
 	packetBuffer *capture.PacketBuffer
@@ -138,6 +140,10 @@ type Config struct {
 	ProcessorAddr         string // Processor address (for automatic port exclusion)
 	Processors            []failover.Endpoint
 	ResolveProcessor      func(context.Context, string) ([]netip.Addr, error)
+
+	// FiniteForwardingBackpressure limits read-ahead for file replay on the
+	// shared forwarding pool. The forwarding consumer must service its pressure.
+	FiniteForwardingBackpressure bool
 }
 
 // New creates a new capture manager
@@ -168,6 +174,8 @@ func New(config Config, mainCtx context.Context) *Manager {
 		mainCtx:               mainCtx,
 		processorPeers:        make(map[string][]netip.Addr),
 		resolveProcessor:      config.ResolveProcessor,
+
+		finiteForwardingBackpressure: config.FiniteForwardingBackpressure,
 	}
 	if m.resolveProcessor == nil {
 		m.resolveProcessor = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -343,6 +351,14 @@ func (m *Manager) PrepareBuffer() error {
 	return m.prepareBuffer()
 }
 
+func (m *Manager) newPacketBuffer() (*capture.PacketBuffer, error) {
+	return capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{
+		RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority,
+		InputPayloadBytes: m.capturePayloadBytes, ForwardingPayloadPool: m.forwardingPayloadPool,
+		FiniteForwardingBackpressure: m.finiteForwardingBackpressure,
+	})
+}
+
 func (m *Manager) prepareBuffer() error {
 	if err := m.checkAdmission(); err != nil {
 		return err
@@ -356,7 +372,7 @@ func (m *Manager) prepareBuffer() error {
 	if m.packetBuffer != nil {
 		return nil
 	}
-	buffer, err := capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority, InputPayloadBytes: m.capturePayloadBytes, ForwardingPayloadPool: m.forwardingPayloadPool})
+	buffer, err := m.newPacketBuffer()
 	if err != nil {
 		return fmt.Errorf("create packet buffer: %w", err)
 	}

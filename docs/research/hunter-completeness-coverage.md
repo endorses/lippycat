@@ -5321,3 +5321,624 @@ The existing implementation covers the three open candidate/composition/publicat
 | Shared tap behavior | [Transactional media selection](../../internal/pkg/mediaadmission/selector_policy_test.go) restores the prior desired state on later-domain failure and reports restoration failure. [Local source publication](../../internal/pkg/processor/source/native_processor_test.go) and [initial source configuration](../../internal/pkg/processor/source/initial_policy_config_test.go) preflight, join old native work and preserve prior configuration on rejection. |
 
 Complete filtering, hunter filtering/capture, media-admission and admission-integration packages pass three ordinary and LI race runs. Focused actual hunter and native-source preparation/publication/installation tests also pass three ordinary and LI race runs. These checks complete the existing BPF composition, whole-candidate publication and second-rule/BPF/installation failure requirements. Separate queued-selection, protocol reconstruction, attribution and global invariants remain open.
+
+<a id="hc-external-offline-provenance"></a>
+
+## External file provenance, replay ownership and export follow-through
+
+The current working implementation adds an independent file-provenance version to hunter/processor registration, reliable stream readiness and packet subscriptions. Packet-view negotiation alone still refuses file facts. Reliable senders prepare checkpoint version 3 before emitting file records; receiving custody prepares version 2 before readiness. Preparation preserves immutable destination/session binding and existing signatures, and the existing uncertainty/downgrade fences remain. Legacy records in a prepared store retain their ordinary interpretation. Actual sidecars are historical regardless of a claimed current-capture flag or reconnect sequence freshness.
+
+[Sender regressions](../../internal/pkg/hunter/packetforwarding/offline_provenance_test.go), [registration checks](../../internal/pkg/hunter/connection/offline_provenance_test.go), [actual retention](../../internal/pkg/hunter/offline_retention_test.go) and [combined representation validation](../../internal/pkg/packetwire/offline_negotiation_test.go) cover independent offers, missing/future selections, atomic readiness refusal, preparation before transport, unchanged retained bytes across refusal/reopen and exact wide physical timestamps. The receiver's [mTLS custody and relay tests](../../internal/pkg/processor/offline_transport_test.go) exercise exact facts through reconnect, compatible subscribers, explicit legacy refusal, original call isolation, signed receipts and joined retirement. Their earlier host executions passed on the recorded receiver snapshot. Subsequent malformed-control and LI isolation corrections require the remaining host qualification below; those earlier results are not presented as a final full-suite pass.
+
+[Owner-aware analysis](../../internal/pkg/eventanalysis/prepared_sessions.go) keeps one runtime and one set of shared protocol trackers, assemblers and limits. Opaque local clock tokens distinguish authenticated transport owners and nested physical passes. Descriptor reservations consume an existing analysis metadata allowance before binding; failed whole-batch preparation rolls back only new descriptors. Scoped EOF closes only its own protocol state and releases clocks after actual retirement. Native Live/Replay identity prefixes remain unchanged. [Runtime regressions](../../internal/pkg/eventanalysis/prepared_sessions_test.go), tracker clock tests and the existing complete runtime/trackers pass repeated ordinary and LI race checks on their unchanged source snapshot. RADIUS retains its native two-domain gate and separate bounded replay-owner API.
+
+[Closed control regressions](../../internal/pkg/processor/offline_control_shape_test.go) and [relay tests](../../internal/pkg/processor/upstream/offline_control_shape_test.go) reproduce wrong-wire negotiation shadows through actual protobuf decoding and reject unknown operation/control fields before readiness, mutation or forwarding. The same established-operation refusal belongs to [pure ingress validation](../../internal/pkg/packetreceipt/ingress_validation_test.go) and durable custody. Focused ordinary and LI race checks pass. This changes closed control validation, not the signed packet/receipt bytes or retained batch representation.
+
+[Historical LI regressions](../../internal/pkg/processor/offline_li_logical_test.go) distinguish imported files from native first passes. Imported observations use lookup-only logical correlation; protocol completion, timeout and EOF cannot refresh or terminalize shared live logical evidence. Native first-pass learning and later-pass nonrenewal remain independent. Sandbox-compatible production-dispatch and finalization regressions pass with the race detector. The retained-record publication/deadline integration compiles but its securestore fixture cannot initialize in the current sandbox. The [actual LI reorder retirement integration](../../internal/pkg/processor/offline_li_retirement_test.go) also compiles normally and with the race detector; it holds a real deferred LI consumer while testing sibling progress and signed retirement, and remains execution-unqualified for the same fixture constraint.
+
+[Remote subscriptions](../../internal/pkg/remotecapture/offline_subscription_test.go) preserve exact file facts without advancing the legacy live call/SMS clock. Display facts retain physical source/context, explicit missing-time and original/representative representation separately from analysis time and transport identity. [Physical PCAP writers](../../internal/pkg/pcap/file_record_test.go) and [resident save paths](../../internal/pkg/tui/file_packet_export_test.go) preserve original captured/wire lengths and known NULL framing, reject unrepresentable physical records before losing provenance, and preserve accepted streaming prefixes on later refusal. [HTTP/mail presentation ownership](../../internal/pkg/tui/components/file_protocol_owner_test.go) separates source sessions, file arguments, sections and interfaces from live state. [Recipe-aware fallback](../../internal/pkg/tui/background_file_packet_test.go) analyzes the effective view while retaining original bytes and per-packet framing. Optional serialized file recipes also preserve reconstruction facts in the existing sniff JSON path.
+
+Current execution limitations are environmental, not waived correctness requirements. The sandbox maps root/temporary ancestors to an unexpected filesystem owner, so securestore correctly refuses protected test stores; local socket binds are also denied. Full custody/LI network execution and the complete required test entrypoint must run in the authorized host environment before this increment is treated as fully qualified. Supported non-CUDA role builds, test-package compilation, vet partitions and LI implementation exclusion have passed an initial check; final source qualification and commit remain pending. No broad offline checklist row is marked complete from these partial checks.
+
+The [final verification record](hunter-offline-verification.json) preserves hashes for all 105 changed Go/schema inputs, exact check scopes and outstanding work. Final non-CUDA build/test-compilation/vet partitions and LI implementation exclusion pass on that unchanged snapshot. Affected ordinary display/export checks pass with only the two documented controlled-SSH listener exclusions; focused export, mark, fallback and joined streaming-owner checks pass three race runs. Current tracker packages pass race checks, and the complete shared runtime passes ordinary and LI race checks with its denied controlled-SSH fixtures excluded explicitly. All 47 manual checks pass; all 6,751 current messages are translated in German and Catalan and all three editions build. The existing mdBook/Gettext version notice remains nonfatal.
+
+Git staging was attempted only after formatting and snapshot verification. It failed creating `.git/index.lock` because `.git` is mounted read-only; no files were staged or committed. The implementation, documentation and plan remain in the worktree. Host-only checks and commit are required follow-through, not waived gates, and this update leaves the broad checklist rows open.
+
+## Queue refusal snapshots and failed packet setup
+
+The forwarding owner now records final queue refusals and their inclusion in
+the legacy drop total under a single source snapshot barrier. A full memory
+queue could previously produce a heartbeat with one legacy drop and zero queue
+refusals for that same product. The concurrent regression reproduces that
+sequence on the prior source and passes with the paired update. Memory and disk
+refusal checks compare batch and heartbeat counts, including a successful spill
+that reports no refusal. Older split collectors still record both counters.
+Collectors without a stage recorder keep queue refusal availability unknown.
+[Forwarding regressions](../../internal/pkg/hunter/forwarding/queue_refusals_test.go).
+
+The checked packet-pass setup regression covers an attachment failure, a
+rejected readiness probe and a failed forwarding factory with a disk spill.
+No rejected route sends a packet payload. The succeeding route retains the
+shared memory batch, receives PAUSE at readiness and sends the original memory
+and new overflow bytes in order after RESUME. The joined failed factory accounts
+for its route-local overflow once as a retirement discard. The broader sender
+row still needs reliable raw custody qualification for the blocked setup cases.
+[Backlog setup regression](../../internal/pkg/hunter/connection/backlog_setup_test.go).
+
+Focused control and backlog race tests passed with `all` and `all,li`. The
+full hunter stats and forwarding race suites pass with the durable-admission
+fixture excluded. That fixture and the separately attempted raw PAUSE spool
+fixture stop at secure-store setup because the sandbox exposes an unexpected
+ancestor owner. The broader stage-accounting row remains open. The existing
+legacy drop field still covers multiple stages, and destination policy denial
+after sealing needs its own accounting.
+
+## Attribution verification boundary before the batch change
+
+The earlier scalar proof path returned complete IDs through its CPU matchers.
+The batch predicate produced boolean decisions and had no production caller.
+Accelerated SIP batch matching reduced named automaton results to boolean hits.
+The CUDA matcher bounds returned pattern vectors to sixteen IDs per input.
+The earlier socket-free scalar, boolean batch and backend tests passed with
+`all,li` and the race detector. The next section records the batch change.
+[Application matcher](../../internal/pkg/hunter/application_filter.go),
+[CUDA result boundary](../../internal/pkg/gpuaccel/gpu_cuda_backend_impl.go).
+
+## Complete batch attribution
+
+The batch matcher now evaluates all applicable packet fields and SIP identity
+lanes against one held policy snapshot. The existing boolean API projects the
+internal attribution result. The scalar path, including selection proof
+creation, uses the same field logic and ordered SIP attribution with CPU
+enumeration. Existing exact phone suffix matches continue to contribute
+independently of wildcard phone, user and URI results. Packet-view restrictions
+apply before any application-layer match. Policy replacement and accelerator
+retirement wait for the batch snapshot to finish.
+
+The complete SIMD backend supplies named match vectors. The mapper falls back
+to the CPU lane when the backend errors, returns the wrong shape or names an
+invalid pattern ID. A backend with an unqualified or capped result contract
+uses the full CPU set, including CUDA and OpenCL configurations. Fixtures
+compare ordered scalar and batch IDs on actual SIMD execution, verify all
+overlapping addresses, phone rules and JA3, JA3S and JA4 fingerprints, and
+exercise malformed and opaque views, capped results, and concurrent policy
+replacement. The bounded-result fixture presents sixteen of twenty matches
+to demonstrate why this path needs complete enumeration. CUDA device execution
+and OpenCL device execution were unavailable. The focused ordinary hunter run
+and race runs for `hunter`, `hunter li`, and `tap` pass. The supported non-CUDA
+build matrix, test compilation, vet and LI exclusion also pass.
+[Batch matching](../../internal/pkg/hunter/application_filter_batch.go),
+[attribution regressions](../../internal/pkg/hunter/application_filter_batch_test.go).
+
+## Reliable raw destination policy refusal diagnostics
+
+A sealed selected product refused by the hunter's live destination policy
+check or the spool's atomic destination check is now counted once at that
+specific disposition boundary. The gate classifies its existing state
+observation without reading it again. Closed or uncertain storage still
+follows the fault path. The counter lives in the reliable raw source epoch.
+It uses sticky saturation and enters neither the legacy drop aggregate nor
+the capture, handoff, receipt, raw sequence or durable loss coverage totals.
+Heartbeat and sealed batch snapshots carry distinct observations.
+[Production check](../../internal/pkg/hunter/packet_destination_access.go),
+[durable admission boundary](../../internal/pkg/hunter/reliable_packets.go),
+[source counter](../../internal/pkg/hunter/stats/raw_destination_refusals.go).
+
+The processor preserves optional presence, measured zero, and independent
+heartbeat and received-batch snapshots through status and topology. The
+same field reaches CLI JSON and source-scoped remote Nodes and Statistics.
+Current code verifies a signed fixed fixture from before the field addition.
+An older typed descriptor also preserves the new presence and values in
+unknown bytes through reserialization, retaining the signed batch digest.
+[Status projection](../../internal/pkg/processor/raw_destination_refusal_telemetry_test.go),
+[signed compatibility](../../internal/pkg/packetreceipt/raw_destination_refusals_compatibility_test.go).
+
+Focused ordinary and LI race tests passed for the source counters, sealed
+batch adapter, wire checks, and status and remote projections. The real
+spool gate regression compiles and stopped during secure-store initialization
+under the sandbox ancestor ownership check. It still needs host execution.
+The broader stage-accounting and end-to-end host qualification rows remain
+open. The prior offline verification record names its earlier source
+snapshot. The new fields and their source, processor and display projections
+extend eleven of those files and keep the earlier record as historical
+qualification.
+[Destination gate regressions](../../internal/pkg/hunter/raw_destination_refusals_test.go).
+
+## Physical file identity across replay and forwarding
+
+The file-to-wire regression reads two PCAPNG sections with multiple interfaces,
+a repeated argument, a filtered physical record and a truncated capture with
+its original length intact. It marshals and decodes the actual packet batch
+and checks file argument, section, interface, physical ordinal, emitted
+sequence, exact bytes, lengths and nanosecond timestamps. Timestamp-less
+records keep explicit physical absence and use synthetic zero or the pass
+high-water for analysis. The excluded later timestamp advances high-water
+without changing the backward packet's timestamp. The enclosing transport
+epoch remains distinct from the capture epoch.
+[File-to-wire regression](../../internal/pkg/pipeline/grpcadapter/offline_file_roundtrip_test.go),
+[source-order tests](../../internal/pkg/capture/offline_source_integration_test.go),
+[synthetic time tests](../../internal/pkg/capture/offline_synthetic_time_test.go).
+
+The reader and wire codec now preserve the PCAPNG zero snap length marker
+while enforcing their independent size bounds. Classic PCAP rejects a zero
+snap length during header validation. This follows the file-format distinction.
+The processor and remote monitor derive file event interface attribution from
+the physical file context. The analysis view keeps its own interface metadata.
+The remote path also passes the complete local record projection to analysis,
+including the original byte owner when a checked recipe supplies one.
+[PCAPNG format](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06),
+[classic PCAP format](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcap-09),
+[processor event regression](../../internal/pkg/processor/prepared_packet_events_test.go),
+[monitor event regression](../../internal/pkg/remotecapture/offline_time_test.go).
+
+## Hunter failover configuration and event readiness
+
+Hunter routing selects the highest supplied layer of CLI flags, canonical
+environment variables and the selected YAML file. Scalar and list selectors
+at that layer are mutually exclusive. Each retry field uses its own precedence,
+with strict decimal counts, explicit zero and positive durations with units.
+Malformed or missing route configuration fails before debug or store setup.
+The CLI tests cover ordered normalized endpoints, typed YAML, null, empty
+environment, decimal text and invalid duration/count combinations. Existing
+tap and processor route controls pass.
+[Configuration](../../cmd/hunt/failover_config.go),
+[Cobra coverage](../../cmd/hunt/failover_config_test.go).
+
+The actual event connection manager and retained spool now have a regression
+for failed attachment, rejected ingress and cancellation while policy is
+pending. The stored batches keep their original identities and bytes. An
+independent loss carrier arrives during initial PAUSE, then RESUME delivers
+the two batches and ordered ACK retires them. Ordinary and LI race runs pass.
+The preloaded raw spool/PAUSE test stopped at the signing fixture's secure-store
+ancestor ownership check. Actual socket-dependent policy and raw setup
+qualification remain open.
+[Event backlog regression](../../internal/pkg/hunter/connection/event_backlog_setup_test.go).
+
+## Event-only analysis and forwarding loss reasons
+
+Missing or failing event-only analysis increments the existing analysis
+diagnostic without increasing the legacy packet-drop or batch-channel total.
+At the hunter sink and upstream relay, dispatcher and sink queue refusals
+retain exact event ranges with the existing dispatch reason. Terminal
+delivery-path failures use the transport reason. The relay preserves the
+first reason for duplicate pending identities and moves both reason groups to
+the sink under one operation lock. Earlier loss ranges travel with the earlier
+carrier even when the queue and terminal callbacks arrive out of order.
+[Hunter admission](../../internal/pkg/hunter/event_capture_admission_test.go),
+[sink callback and wire coverage](../../internal/pkg/hunter/eventforwarding/loss_callback_snapshot_test.go),
+[relay custody coverage](../../internal/pkg/processor/upstream/event_router_drops_test.go).
+
+Retained older carriers preserve their bytes and original reason. New carriers
+reuse the same exact range validation and independently count unsupported
+kinds. Focused ordinary and LI race tests pass through the source, relay and
+persistent event spool. The protected bound-relay and loopback TLS fixtures
+still require host execution. Destination-block and generic event-encoding
+failure classifications were still open at that point.
+
+### Encoding, destination policy and generic analysis outcomes
+
+The sink now checks the event kind against the negotiated catalog before
+encoding. An unsupported kind retains its exact range as unsupported. A
+supported event refused by the wire codec retains its exact range as transport
+loss, including a Go-zero timestamp. The existing destination checks retain
+assigned blocked events as policy omissions without allocating a batch or
+advancing custody. A bound spool regression reopens the blocked store and
+verifies the exact omission in its loss-only carrier. Older retained carriers
+keep the reason and bytes already committed.
+[Sink admission](../../internal/pkg/hunter/eventforwarding/sink.go),
+[encoding tests](../../internal/pkg/hunter/eventforwarding/sink_test.go),
+[destination tests](../../internal/pkg/hunter/eventforwarding/destination_access_test.go).
+
+The generic event profile now publishes actual reassembly reservation
+refusals in the analysis counter. The heartbeat test exercises a real
+analysis failure, a negotiated unsupported kind and a supported event
+rejected by the encoder. Each increments its own field. Only the two
+already-assigned events contribute exact ranges. Both legacy packet-drop
+fields stay zero. The processor's in-memory loss-report receipt test confirms
+that repeated carriers do not add counts, that queue and policy reasons
+remain separate, and that reporting leaves ordinary custody untouched.
+Existing CLI JSON and remote Statistics checks preserve those fields and
+render the stage populations independently. This completes the Phase 10
+loss visibility item. The full telemetry lifecycle remains open.
+[Generic analysis admission](../../internal/pkg/hunter/event_capture_admission_test.go),
+[source heartbeat](../../internal/pkg/hunter/event_loss_status_test.go),
+[processor loss report](../../internal/pkg/processor/event_loss_store_test.go).
+
+## Native policy publication and accepted ingress
+
+The matcher-only publication path now takes the capture buffer's existing
+admission gate and sends a control marker behind both lanes. The active
+consumer acknowledges it after processing the accepted predecessors. Admission
+remains fenced through publication, and detached reconstruction retains the
+selection snapshots acquired from its original contributors. The existing
+route or run context and policy timeout govern the wait. Input fencing wakes
+a waiting publisher. Event publication and strict capture replacement still
+use their own drain and retirement paths.
+
+An actual native DNS test drives the policy manager and packet producer. It
+covers an accepted complete frame and split frame under the prior policy, a
+split stream with a surviving original predicate, and a wholly new frame
+under the new policy. The existing source-buffer tests exercise marker order,
+queue admission and cancellation. Capture before source-buffer admission and
+other retained evidence owners remain outside this qualification.
+[Source admission barrier](../../internal/pkg/capture/packet_buffer_barrier.go),
+[native DNS verification](../../internal/pkg/hunter/dns_native_path_test.go).
+
+## Ordinary RTP selection in memory and disk queues
+
+An ordinary processor media rule now supplies a process-local uninterrupted
+lifetime token. The hunter resolves the original RTP again before sealing and
+at final best-effort send admission. It retains inherited IDs only when the
+currently resolved rule has the original token. The rule store keeps that token
+through continuous equivalent renewals and unrelated publications. Revocation,
+expiry, a changed rule or control-session replacement prevents the old product
+from borrowing new authority. Ambiguous current resolution also refuses the
+inherited selection. The selection epoch cannot reuse a value when the status
+sequence wraps. It fails closed for new lifetimes at exhaustion.
+
+Actual memory and disk queue tests exercise original bytes, matching IDs,
+continuous renewals, unrelated changes, deletion and re-addition, expiry,
+ambiguity and replaced control. The token stays in the hunter's local proof or
+disk sidecar. Signed grants and committed reliable replay use their existing
+verifiers. The token has fixed size and uses the existing bounded sidecar
+population. Explicit disk-sidecar metadata charging remains open, as does the
+broader cross-authority lifetime inventory.
+[Rule lifetime](../../internal/pkg/learnedrules/store.go),
+[sender revalidation](../../internal/pkg/hunter/forwarding/manager.go),
+[queue regression](../../internal/pkg/hunter/remote_selection_diagnostics_test.go),
+[protected capture control](../../internal/pkg/hunter/forwarding/selection_revalidation_test.go).
+
+## Native SMS multipart selection
+
+With keyword filtering enabled, local tap decodes the complete observed 3GPP
+body before interpreting multipart structure or matching text. The supplied
+positive interpretation cannot replace the observed segment, including when
+the observed `Call-ID` is empty. Negative conflict, expiry and resource-limit
+states are still read from the supplied metadata. The raw branch keeps the
+existing reservation by reading the status enum and skipping a second decoded
+copy.
+
+Native hunter UDP and completed TCP delivery and tap's local capture and TCP
+injection now verify duplicate and conflicting parts, contributor limits,
+expiry, and same-ID predicate revocation between parts. The successful case
+compares the contributing bytes, resulting assembly and final resource
+release. Tap's direct regression also refuses supplied completion and
+standalone interpretations for an incomplete observed part. Finite tap tests
+exercise the actual replay clock and command path under the race detector.
+This completes the Phase 10 multipart verification item. Selection
+dependencies across the already-published products of one completed group
+remain part of the broader queued lifetime work.
+[Hunter SMS verification](../../internal/pkg/voip/hunter_sms_test.go),
+[tap SMS verification](../../internal/pkg/processor/source/sms_test.go),
+[tap SMS admission](../../internal/pkg/processor/source/sms.go).
+
+## Tap activation and physical source readiness
+
+Tap publishes successful startup after its local source has coordinated
+activation and started the batch consumer. The virtual hunter shows healthy
+only while the confirmed capture generation is active and current policy
+permits processing. Cancellation, joined EOF, and replacement invalidate
+readiness independently of the last observed capture telemetry.
+
+The two-source production-path fixture blocks the second activation with
+records already available and observes no reads or advertised readiness. It
+checks rollback, successful replacement, exact Ethernet and SLL2 bytes,
+different captured and wire lengths, submicrosecond timestamps, distinct
+names, shared capture epoch and a known cooked interface index of 37 through
+native tap batches. Existing shared capture and processor paths qualify file
+and transformed representations. This closes the Phase 4 tap parity item.
+[Activation state](../../internal/pkg/processor/source/local_readiness.go),
+[two-source regression](../../internal/pkg/processor/source/local_readiness_test.go),
+[tap startup](../../cmd/tap/runtime.go).
+
+## Native SIP TCP expiry during replay
+
+Accepted records advance idle SIP TCP retirement even when they do not enter
+the SIP assembler. Old TCP completions drain before advancing the native call,
+media and SMS clocks. The actual tap PCAPNG test releases both original SMS
+contributors before the UDP record that reaches the idle deadline. Hunter
+coverage observes one nanosecond before the deadline, at the deadline, and
+across a backward observation while keeping the pass clock monotonic. Both
+fixtures reproduced the failure using the earlier drain-only wiring. The
+broader all-protocol expiry and pass-reset item remains open.
+[Shared assembler](../../internal/pkg/pipeline/reassembly.go),
+[hunter VoIP capture](../../cmd/hunt/voip_capture.go),
+[tap observation order](../../internal/pkg/processor/source/sms_observation_clock.go).
+
+## SSH and DNS notice verification through event ingestion
+
+The production hunter analysis, dispatcher and spool feed real processor event
+ingestion through in-process gRPC. SSH fixtures verify endpoints and role
+orientation with SYNACK-first order, distinct directional HASSH, unknown-role
+suppression, and the cleartext boundary at NEWKEYS. Optional unsupported SSH
+loss retains its assigned range. DNS fixtures verify scoped bounded evidence
+and a fresh detector generation after a policy change on the same settled
+spool. Hunter registration also rejects a peer that omits required NOTICE
+support. Five LI race runs pass. The host listener and authenticated network
+path remain part of integration qualification. This closes the scoped Phase 10
+SSH and DNS notice verification item.
+[Hunter and processor event path](../../internal/pkg/hunter/protocol_event_spool_path_test.go),
+[required notice registration](../../internal/pkg/hunter/connection/dns_notice_registration_test.go).
+
+## Selected packet product snapshots
+
+Hunter and tap count envelopes that survive seal-time selection, before queue
+or custody admission. Normalization failures and seal-time revocations never
+enter this count. An already-sealed product can later be refused by the queue,
+revalidated at handoff or retired. Sending, replay, receipt and consumer retry
+do not create another selection. Native batch snapshots now observe their own
+seal-time refusals together with the selected count, and later consumer
+revalidation cannot rewrite a published snapshot.
+
+Heartbeat, topology, received batch reports, CLI JSON and remote Nodes and
+Statistics keep the cumulative source counter and availability. Older peers
+and event-only hunters omit it. The exact maximum and sticky saturation stay
+distinct. Legacy signed fixtures still verify with the field absent. Older
+typed readers preserve new selected count bytes, including explicit zero,
+through deterministic reserialization. Other stage-accounting and telemetry
+lifecycle requirements remain open.
+[Hunter seal and queue tests](../../internal/pkg/hunter/forwarding/queue_refusals_test.go),
+[native seal and consumer tests](../../internal/pkg/processor/source/queued_boundary_refusals_test.go),
+[processor projection](../../internal/pkg/processor/raw_destination_refusal_telemetry_test.go),
+[signed wire compatibility](../../internal/pkg/packetreceipt/raw_destination_refusals_compatibility_test.go).
+
+## Coherent capture counters in hunter heartbeats
+
+The run-owned collector now supplies heartbeat capture-drop, demotion and
+capture-queue retirement counts from the same barrier as the aggregate,
+epoch and saturation marker. The earlier capture sample still supplies queue
+gauges. Legacy collectors retain their per-buffer projection. A controlled
+test pauses a heartbeat after its queue sample and seals a batch after a
+second capture drop and explicit queue retirement. The previous path reports
+one capture drop where the same collector's sealed batch reports two. The
+fixed path preserves the batch's cumulative counts and transitions from exact
+maximum to saturated overflow. Hunter and LI race tests also cover buffer
+replacement and legacy gauges. Wider telemetry qualification remains open.
+[Heartbeat publication](../../internal/pkg/hunter/connection/heartbeat.go),
+[heartbeat and sealed-batch regression](../../internal/pkg/hunter/connection/counter_snapshot_test.go).
+
+## Preloaded backlog behind startup policy and flow control
+
+The real hunter connection manager attaches to an in-process gRPC processor
+with one packet batch in memory and one already spilled to disk. Both orderings
+of policy publication and RESUME hold the two batches until both conditions
+allow sending. The processor receives the original batch payloads in order and
+the collector records zero drops. The same startup path verifies delayed policy
+for a retained event spool. Focused checks for failed attachment, rejected
+ingress, factory failure and the event loss carrier pass five race runs in both
+hunter and all/LI builds. Releasing admission before pending policy publication
+reproduces premature backlog transfer. The host raw custody test passed five race-enabled runs. After refused
+attachment, the durable event test closes and reopens the spool and verifies
+both original records and the offer frontier before releasing the route.
+[Memory and disk startup](../../internal/pkg/hunter/connection/packet_backlog_policy_test.go),
+[pending policy for packet and event startup](../../internal/pkg/hunter/connection/admission_test.go),
+[failed event setup](../../internal/pkg/hunter/connection/event_backlog_setup_test.go).
+
+## Original selection across a forwarding route replacement
+
+A paused hunter captures and seals original packets into its shared memory
+queue. The old route joins and closes before the replacement resumes. The
+replacement delivers exact originals for equivalent policy and surviving
+original matches, trims withdrawn IDs, and rejects packets whose only matches
+were revoked or newly added. Fresh traffic verifies progress under the new
+policy using its own selection evidence. The new regression passes with the
+disk-sidecar lifetime, tamper and pre-custody tests in five LI race runs.
+Reopened reliable-store qualification remains open.
+[Route replacement and original wire bytes](../../internal/pkg/hunter/queued_selection_test.go).
+
+## Strict ordinary RADIUS configuration
+
+The shared resolver selects changed flags, exact environment values, native
+selected-file values and defaults in priority order. Empty supplied values,
+null leaves, fractional ports and malformed durations fail with the selected
+setting's name. Ports keep decimal comma-list and typed YAML support. Duration
+parsing retains the checked value and its unit. Hunt and tap prepare the same
+per-execution candidate before their debug listener and consume it once in the
+runtime entry point. Sniff already resolves the same settings before creating
+capture and output owners. Other Phase 1 settings and effective diagnostics
+remain open.
+[Shared resolver](../../internal/pkg/radiusconfig/input.go),
+[typed source checks](../../internal/pkg/radiusconfig/input_test.go),
+[hunter preflight](../../cmd/hunt/radius_config_test.go),
+[tap preflight](../../cmd/tap/radius_config_test.go).
+
+## Native replay expiry before selection
+
+Hunter forwarding advances its native replay owner before an accepted record
+can take the learned-selection or protocol fast path. An in-flight observation
+holds the capture producer while releasing the packet-processing mutex for
+older callbacks that must reenter it. Policy publication and capture retirement
+join this boundary. Authority remains on its original clock. If native expiry
+fails, the hunter reports the original cause, joins finalization and seals the
+accepted prefix. The actual SIP regression leaves an INVITE behind a TCP gap,
+then proves that a later learned-selected UDP record retires the SIP state and
+delivers its checked callback first. The forwarding regression additionally
+checks denied production, expiry of authority and a genuine zero timestamp.
+The focused ordinary hunter tests pass five times and the LI race tests pass
+eight times. The all-owner replay item remains open.
+[Forwarding boundary](../../internal/pkg/hunter/forwarding/manager.go),
+[guarded native SIP callback](../../cmd/hunt/voip_replay_clock_test.go),
+[failure and accepted prefix](../../internal/pkg/hunter/forwarding/native_replay_observation_test.go).
+
+## ESP replay ageing and paced source cancellation
+
+The shared ordered file cursor ages ESP SPI and IPv6 fragment associations by
+capture high-water. A nanosecond PCAP fixture advances time with a BPF-excluded
+record and follows it with an earlier physical observation. Old associations
+stay expired while the exact original timestamp and frame are preserved.
+Live readers retain their wall-clock cache behaviour. A native local source
+test cancels during a replay pacing gap between two physical observations.
+One historical product remains published. The accepted-prefix time and pass
+epoch remain intact, a second pass does not start, and the downstream consumer
+retains the reservation until it releases the product. Complete capture and
+local source race suites pass under LI. Active hunter reconnect and complete
+multi-profile verification remain open.
+[ESP replay regression](../../internal/pkg/capture/offline_source_integration_test.go),
+[paced source cancellation](../../internal/pkg/processor/source/offline_pacing_cancellation_test.go).
+
+## Effective offline reader limits
+
+The version 1 effective-resource JSON view includes all six offline reader
+limits. The diagnostic and hunter startup paths use the same strict numeric
+resolver and workspace validation. Each row carries its selected value,
+provenance, unit and scope. Live views mark the limits inapplicable. The offline
+view shows the temporary storage limit as inactive for native source-order
+streaming. Tests verify YAML and environment priority, default provenance,
+relationship errors and exact integer output while leaving the configuration
+unchanged and omitting private input paths. The ordinary CLI packages and
+focused hunter, tap and shared resolver races pass. Other configuration
+diagnostic requirements remain open.
+[Resource projection](../../internal/pkg/hunterconfig/report.go),
+[runtime and diagnostic validation](../../internal/pkg/captureconfig/offline_reader.go),
+[show command regression](../../cmd/show/config_test.go).
+
+## Resource availability in fleet statistics and CLI JSON
+
+Hunter and topology JSON now expose RSS availability and the memory-limit
+state alongside byte counts. Fleet CPU and RSS report coverage over usable
+hunter samples. Memory pressure uses pairs of available RSS and positive finite
+limits. Unlimited hunters still contribute their RSS to the total. Coverage
+exercises measured zero, explicit unavailability, finite zero, future states,
+overflow and compatible legacy observations. The full TUI component suite and
+ten focused LI race repetitions pass, and status client race checks pass with
+the three TCP-loopback cases excluded. Other telemetry stage and lifecycle
+requirements remain open.
+[Fleet metric aggregation](../../internal/pkg/tui/components/statistics_resources.go),
+[JSON availability](../../internal/pkg/statusclient/resource_telemetry_test.go).
+
+## Finite best-effort packet replay transport preparation
+
+The finite sender queue keeps one run-owned bounded memory channel. A paused
+sender backpressures sealed production when it fills. A joined replacement
+can resume an unattempted head before later batches. An unsuccessful or
+uncertain actual send remains incomplete across route replacement. The sender
+preserves exact original file sidecars on a negotiated original-view stream
+and rejects downgrade. The finite queue uses memory while the existing disk
+overflow store lacks file-sidecar custody.
+
+The sender proposes the file profile with an explicit payload-free,
+sequence-zero request carrying the transport pass identifiers. Both
+registration and readiness must select file provenance and original views.
+The stream pins those labels independently from the physical record facts and
+rejects late negotiation. An ordinary probe still receives legacy file
+provenance selection zero. The processor rejects malformed, late, unauthorized
+or unsupported file requests before receipt accounting and packet processing.
+The probe preserves existing field numbers and signed custody bytes.
+[Finite queue and sender tests](../../internal/pkg/hunter/forwarding/finite_replay_queue_test.go),
+[canonical packet transport shape](../../internal/pkg/packetwire/best_effort_offline.go),
+[hunter readiness](../../internal/pkg/hunter/connection/best_effort_replay_test.go),
+[processor refusal before receipt](../../internal/pkg/processor/best_effort_replay_stream_test.go).
+
+## Finite event replay after acknowledgement loss
+
+A nanosecond PCAP drives two actual hunter capture passes through the event
+analyzer, sender and processor ingress. The processor accepts the first batch,
+then the test interrupts its acknowledgement. The joined sender leaves the
+exact sealed bytes pending and the first capture epoch intact. Reconnecting to
+the same receiver settles the pass without duplicate output. Production then
+starts the next pass with a new capture epoch, exact backward physical
+timestamps, fresh flow identity, and increasing event sequence under the same
+run-owned producer session. Capture accounting counts physical records once
+per pass and reservations settle. This covers reconnect with sealed output
+pending for the memory-only event profile. Active-reader reconnect and reliable
+host qualification remain open.
+[File replay and processor ingress](../../internal/pkg/hunter/offline_event_reconnect_test.go).
+
+## Best-effort historical receive ownership and EOF confirmation
+
+A verified processor replay stream pins the current packet registration, the
+file pass labels and the client certificate. The bounded volatile receiver
+keeps one pass per hunter and remembers its immediately preceding retired
+identity. A replacement stream for the current pass must present the same
+certificate. An already processed sequence or changed physical capture epoch
+is refused before receipt accounting. A detached stale owner's accepted
+outputs join before its slot can be reused. Historical packet reports use the
+same exact file representations and the processor's historical analysis path.
+Reliable custody keeps its own identities and store.
+
+An intentional client half-close confirms EOF after call, PCAP, event and
+applicable LI work joins. Normal reconnect teardown cancels the stream. A
+lost acknowledgement to a successfully submitted batch leaves the run
+incomplete when the old transport stops. The sender validates the offered and
+acknowledged frontier and retains confirmed EOF for the same active owner.
+The receiver can send RESUME after pressure clears while a paused producer
+has no data in flight. The in-process gRPC test holds a call finalizer and
+observes terminal success only after release. Additional tests cover lost
+acknowledgement, reused or mismatched identity, competing attachments,
+retired capacity and isolation from ordinary streams.
+
+Finite producer admission now reports the first retained-payload or metadata
+failure after the accepted prefix settles. Native callbacks check current
+selection before preparing finite replay metadata. The ordinary capture
+path retains its existing admission. Prepared replay also reports rotating
+PCAP write failure through checked ingress. Processors require the prepared
+call namespace and a compatible configured output before selecting readiness.
+Native payload backpressure and broader replay history qualification remain
+open. The public best-effort file gate stays in effect.
+[Receiver and lifecycle](../../internal/pkg/processor/best_effort_replay.go),
+[actual ingress and joined EOF tests](../../internal/pkg/processor/best_effort_replay_stream_test.go),
+[prepared analysis and output tests](../../internal/pkg/processor/prepared_best_effort_test.go),
+[sender EOF and handoff tests](../../internal/pkg/hunter/connection/best_effort_replay_eof_test.go),
+[ordered sender settlement](../../internal/pkg/hunter/forwarding/delivery.go),
+[producer failure tests](../../internal/pkg/hunter/forwarding/finite_replay_production_failure_test.go),
+[native metadata tests](../../internal/pkg/hunter/finite_replay_metadata_failure_test.go).
+
+## Run-owned packet replay and ordinary raw backpressure
+
+The typed hunter starts a separate producer for each finite best-effort packet
+pass. The producer owns the reader's output queue and transport labels. A
+payload reconnect can replace the sender within the same registration while
+preserving the reader, capture authority and pacing. A batch that never
+reached the RPC stays ahead of later batches on a safe replacement. A sent
+batch with an uncertain acknowledgement or a lost terminal response leaves
+the run incomplete. Another physical pass starts with fresh transport labels
+and a new capture-policy generation after the previous source, producer and
+receiver finish. The new pass inherits the run's existing authority and
+deadlines. A delayed callback from the previous generation cannot mutate
+native parser state or stage an output for the new pass. Typed configuration
+requires verified mutual TLS and a memory queue for this profile.
+
+Ordinary file selection pauses on transient pressure in the shared forwarding
+payload pool. One raw record at a time holds a reservation in that pool, and
+the producer flushes accepted partial batches before waiting. It checks
+the original selection and capture authority again after waking. A real PCAP
+fixture exercises the paused sender and explicit EOF barrier and compares
+the original bytes, backward nanosecond timestamps and physical capture epoch.
+An impossible record and metadata reservation remains an explicit production
+failure. A native callback inside a parser or policy transaction can still
+encounter a transient allocation failure. The public CLI keeps its packet
+profile gate until native callbacks can wait outside their locks for payload
+and queue capacity, then revalidate before publishing deferred products.
+
+Eligible processors reserve the historical analysis namespace before network
+ingress. Ordinary live call identities and correlation hashes remain stable
+when historical input starts. History uses scoped identities, and the legacy
+watch view continues serving ordinary live calls. A processor that sends
+packets to an upstream processor still refuses this replay profile. The
+in-process receiver regression verifies that EOF waits for accepted output
+and settles only the matching owner.
+
+[Run-owned producer](../../internal/pkg/hunter/offline_best_effort.go),
+[real file fixture](../../internal/pkg/hunter/offline_best_effort_test.go),
+[shared-buffer backpressure](../../internal/pkg/hunter/forwarding/finite_raw_payload_test.go),
+[native callback generation checks](../../internal/pkg/hunter/forwarding/capture_policy_state_test.go),
+[payload reconnect and EOF](../../internal/pkg/hunter/connection/best_effort_replay_eof_test.go),
+[processor composition and live identity](../../internal/pkg/processor/best_effort_replay_startup_test.go).
+
+## Native mail and three-pass network replay
+
+The native mail publisher keeps the selected original at the head of its ordered
+queue while it waits outside parser locks. It reserves packet and metadata
+capacity together and revalidates selection after waking. The SMTP fixture uses
+a paused sender and a 640-byte forwarding pool. It delivered file records 3, 4
+and 5 in order, retained the matched subject, and released every reservation.
+The parser and mail store continue to enforce their configured limits.
+[SMTP replay fixture](../../internal/pkg/hunter/finite_best_effort_mail_test.go).
+
+An integration test starts the hunter and processor over verified mutual TLS.
+It holds and releases a real processor event sink at each EOF and reads the PCAP
+before processor shutdown. Three passes produced nine exact records with
+independent pass identities on one registration. A hunter presenting a valid
+certificate for a different source was refused before capture. The test passed
+three race-enabled host runs.
+[Hunter and processor integration](../../internal/pkg/hunter/offline_best_effort_integration_test.go).

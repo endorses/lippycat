@@ -181,12 +181,12 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "fa8e6efbc962922936e759101921adc0d2114ee9ed209c508a80fbf81fde53b3",
-		"dns":   "67009ef48c662f76e248ff521274efa4c9a34d46b589abff54d48dc437606e29",
-		"http":  "102f3404c7bae9808062119e7c244ec0709ecfc266103f0d1f3c47091044f318",
-		"tls":   "5012f893b067b181941cdfeb67a89c66e09f4434a1e84ba90b8c10ee4cdf484c",
-		"email": "0585047c3dee1fbe5dd15ffcde24bd78d1f2072abc26bffac51ca8e9e0a5d958",
-		"voip":  "44aa6c6ec9df6550c3ed76e7b0a82455ae763f2d7c8631e382c83439f2cb5544",
+		"hunt":  "a78b46fbfa5006b75327cc910ca3ad2837e359955e942d531421330074778c19",
+		"dns":   "e729a70f81cdd152b9f2a6ce5471611f8c135073f263b60c9f8a7c667424c498",
+		"http":  "7a922705ba4b4adbccb2110a602dca7f3eb4de560e3de2595d2e81a2c01ce404",
+		"tls":   "ae4b8aaf0b26a1e4f493c223ac3039c256b8fd4fd21f7594cb948b703210f9bb",
+		"email": "c6f763fbe85aa87afd9a280c9bb7ec316fc02a7cfa00c85cc0d4ed2a0baa4437",
+		"voip":  "b1f8502caff5d2dbe18152c628be56cb78ec76acc5624746741692c483013a18",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {
@@ -197,6 +197,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			t.Cleanup(func() { cmd.SetOut(originalOut) })
 			require.NoError(t, cmd.Help())
 			require.Contains(t, output.String(), "--read-file stringArray")
+			require.Contains(t, output.String(), "Packet mode requires reliable delivery")
 			require.Contains(t, output.String(), "--replay-count uint ")
 			require.Contains(t, output.String(), "--event-destination-access string")
 			require.Contains(t, output.String(), "--destination-access string")

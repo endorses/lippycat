@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"sort"
@@ -26,9 +27,10 @@ type MailPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pi
 // MailPacketSelectionProvider retains captured predicate lifetimes for native
 // completed-message selection. The native processor owns local content filters.
 type MailPacketSelectionProvider struct {
-	filter  *ApplicationFilter
-	publish MailPacketPublisher
-	report  func(string, uint64)
+	filter          *ApplicationFilter
+	publish         MailPacketPublisher
+	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+	report          func(string, uint64)
 }
 
 // NewMailPacketSelectionProvider borrows the matcher and publisher for one run.
@@ -254,7 +256,7 @@ const mailProofEntryBytes = int(unsafe.Sizeof(mailSelectionIdentity{}))
 // Hunter compatibility wrappers may create a provider and publisher capture for
 // this retained proof. Charge those fixed descriptors conservatively even when
 // tap supplies a run-owned provider; never retain them outside the proof budget.
-const mailGroupedSelectionBytes = int(unsafe.Sizeof(MailPacketSelectionProvider{})) + int(unsafe.Sizeof((*ApplicationFilter)(nil))) + int(unsafe.Sizeof(mailPacketSelection{})) + int(unsafe.Sizeof((*MailPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(email.MailSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+const mailGroupedSelectionBytes = int(unsafe.Sizeof(MailPacketSelectionProvider{})) + int(unsafe.Sizeof((*ApplicationFilter)(nil))) + int(unsafe.Sizeof(mailPacketSelection{})) + int(unsafe.Sizeof((*MailPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(email.MailSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil))) + int(unsafe.Sizeof((func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
 
 // mailGroupedBaseBudget charges the shared retained representation and both
 // the map-valued owner slice elements and their logical map headers.
@@ -388,9 +390,16 @@ func (p *MailPacketSelectionProvider) SelectMailOriginalOwners(snapshot email.Ma
 	retained := func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool, release func()) error {
 		return p.forwardSelectedEmailPacket(info, metadata, selection, localGuard, release)
 	}
-	return email.MailSelectedContribution{Bytes: total, ForwardRetained: retained, Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
+	result := email.MailSelectedContribution{Bytes: total, ForwardRetained: retained, Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
 		return retained(info, metadata, localGuard, nil)
-	}}, nil
+	}}
+	if p.publishDetached != nil {
+		result.ForwardDetached = func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool, release func()) error {
+			metadata = selectedMailMetadata(info, metadata, len(selection.owners), true)
+			return p.publishDetached(ctx, info, metadata, p.mailSelectionCheck(selection, localGuard), release)
+		}
+	}
+	return result, nil
 }
 
 var _ email.MailGroupedSelectionProvider = (*MailPacketSelectionProvider)(nil)

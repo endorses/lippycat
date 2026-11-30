@@ -175,10 +175,14 @@ func TestRemotePreparedPacketEventsPreserveExactFileFacts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			analysis, handler := newMonitoringAnalysis(t)
 			packet := remoteOfflinePacket(t, monitoringDNSPacket(t), at, at, false)
+			packet.OfflineProvenance.Derived = true
+			packet.OfflineProvenance.Representation = uint32(packetwire.OfflineDerivedRepresentative)
+			packet.OfflineProvenance.Context.InterfaceId = 2
+			packet.OfflineProvenance.OriginalCapture.InterfaceIndex = 2
+			packet.OfflineProvenance.EffectiveCapture.InterfaceIndex = 7
+			packet.InterfaceIndex = 7
 			batch := &data.PacketBatch{HunterId: "hunter", ProducerSessionId: "session", CaptureEpoch: "transport", Packets: []*data.CapturedPacket{packet}, MonitorEventAnalysis: data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_CLIENT_REQUIRED}
-			require.ErrorIs(t, analysis.observe(batch), packetwire.ErrOfflineProvenanceUnsupported)
-			require.Nil(t, analysis.runtime, "the default monitoring path refuses before creating analysis state")
-			require.NoError(t, analysis.observePrepared(batch))
+			require.NoError(t, analysis.observe(batch))
 			flushMonitoringAnalysis(t, analysis)
 			var observed *events.DNSEvent
 			for _, delivered := range handler.EventBatches {
@@ -193,6 +197,7 @@ func TestRemotePreparedPacketEventsPreserveExactFileFacts(t *testing.T) {
 			envelope := observed.Envelope()
 			require.True(t, envelope.Timestamp.Equal(at))
 			require.Equal(t, "same.pcapng", envelope.Provenance.InputFile)
+			require.EqualValues(t, 2, envelope.Provenance.InterfaceIndex)
 			require.Equal(t, "file-pass", envelope.Provenance.ObservationScope.CaptureEpoch())
 			index, known := envelope.Provenance.ObservationScope.FileArgumentIndex()
 			require.True(t, known)

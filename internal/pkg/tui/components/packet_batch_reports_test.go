@@ -22,14 +22,19 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	require.Contains(t, strings.Join(packetBatchReportLines(&management.PacketBatchReportSet{Version: 1, ReceiverId: "r"}), "\n"), "No received batch reports")
 	require.Contains(t, strings.Join(packetBatchReportLines(&management.PacketBatchReportSet{Version: 99, ReceiverId: "r"}), "\n"), "unavailable")
 	report := receiverReportFixture()
+	zero := uint64(0)
+	report.Reports[0].Stats.RawDestinationRefusedPacketProducts = &zero
 	text := strings.Join(packetBatchReportLines(report), "\n")
+	require.Contains(t, text, "Raw destination refused packet products: 0")
 	for _, want := range []string{"Last received batch report", "receiver receiver", "relay peer relay", "Ingress owner epoch: owner", "Source origin unsafe", "Producer session: session", "Capture epoch: capture", "batch sequence 5", "1970-01-01T00:00:01Z", "1970-01-01T00:00:02Z", "historical", "duplicate: true", "counter epoch: collector", "saturated lower-bound counts: true", "Captured packets 100", "legacy dropped aggregate 3", "queue-refused subset 0 (not additive)", "SIP demotions 0 (not loss)", "regular 0/0", "buffer usage: 0%"} {
 		require.Contains(t, text, want)
 	}
 	require.NotContains(t, text, "origin\nunsafe")
 	report.Reports[0].Stats.QueueGaugesAvailable = nil
 	report.Reports[0].Stats.BufferUsageAvailable = nil
+	report.Reports[0].Stats.RawDestinationRefusedPacketProducts = nil
 	text = strings.Join(packetBatchReportLines(report), "\n")
+	require.Contains(t, text, "Raw destination refused packet products: unavailable")
 	require.Contains(t, text, "queue gauges: availability unknown")
 	require.Contains(t, text, "buffer usage: availability unknown")
 	no := false

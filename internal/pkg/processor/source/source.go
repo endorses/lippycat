@@ -216,6 +216,8 @@ type Stats struct {
 	// batch publication queue. It is a subset of the legacy aggregate above.
 	BatchQueueRefusedPacketProducts      uint64
 	BatchQueueRefusedPacketProductsKnown bool
+	SelectedPacketProducts               uint64
+	SelectedPacketProductsKnown          bool
 	// SelectionRevalidationRejectedPacketProducts counts already-queued selected
 	// products refused by their captured selection check. It is a classified
 	// subset of BatchChannelDrops, not an additional loss stage to sum.
@@ -320,6 +322,7 @@ type AtomicStats struct {
 	packetsForwarded                            atomic.Uint64
 	packetsDropped                              atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
+	selectedPacketProducts                      atomic.Uint64
 	queuedBoundaryRefusedPacketProducts         atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
 	retirementDiscards                          atomic.Uint64
@@ -571,6 +574,19 @@ func (b *PacketBatch) ToProtoBatchE() (*data.PacketBatch, error) {
 	return b.toProtoBatchE(grpcadapter.ToPacketBatch)
 }
 
+// ToOfflineTransportProtoBatchE preserves file facts for outputs whose peer has
+// explicitly negotiated the offline provenance profile. Callers must validate
+// each peer selection; ordinary ToProtoBatchE remains fail-closed.
+func (b *PacketBatch) ToOfflineTransportProtoBatchE() (*data.PacketBatch, error) {
+	if b == nil {
+		return nil, nil
+	}
+	if b.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
+		return nil, packetwire.ErrOfflineProvenanceUnsupported
+	}
+	return b.toProtoBatchE(grpcadapter.ToPacketBatchWithOfflineProvenance)
+}
+
 // ToProcessingProtoBatchE projects immutable source envelopes for local processor
 // consumers using the explicitly selected profile. It does not enable transport.
 func (b *PacketBatch) ToProcessingProtoBatchE() (*data.PacketBatch, error) {
@@ -596,6 +612,10 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 	if b.Stats != nil {
 		normalized.HasStats = true
 		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, QueuedBoundaryRefusedPacketProducts: b.Stats.GetQueuedBoundaryRefusedPacketProducts(), QueuedBoundaryRefusedPacketProductsKnown: b.Stats.QueuedBoundaryRefusedPacketProducts != nil, BestEffortHandedOffPacketProducts: b.Stats.GetBestEffortHandedOffPacketProducts(), BestEffortHandedOffPacketProductsKnown: b.Stats.BestEffortHandedOffPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
+		normalized.Stats.RawDestinationRefusedPacketProducts = b.Stats.GetRawDestinationRefusedPacketProducts()
+		normalized.Stats.SelectedPacketProducts = b.Stats.GetSelectedPacketProducts()
+		normalized.Stats.RawDestinationRefusedPacketProductsKnown = b.Stats.RawDestinationRefusedPacketProducts != nil
+		normalized.Stats.SelectedPacketProductsKnown = b.Stats.SelectedPacketProducts != nil
 		normalized.Stats.PacketQueues = packetqueuetelemetry.FromProto(b.Stats.PacketQueues)
 	}
 	pb, err := encode(normalized)

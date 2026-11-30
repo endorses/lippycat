@@ -59,6 +59,45 @@ func TestCapturePolicyStateSurvivesTransportReplacement(t *testing.T) {
 	require.NotEqual(t, standaloneA.captureGeneration, standaloneB.captureGeneration)
 }
 
+func TestObservedFiniteReplayCallbacksStayWithTheirPhysicalPass(t *testing.T) {
+	batches := make(chan *pipeline.PacketBatch, 1)
+	queue := NewFiniteReplayQueue(batches)
+	var allowed atomic.Bool
+	allowed.Store(true)
+	newProducer := func() *Manager {
+		m, err := NewChecked(Config{BatchSize: 1, InitialCapturePolicy: []byte("policy"),
+			CapturePolicyState: &CapturePolicyState{}, FiniteReplayQueue: queue,
+			CaptureAllowed: func(time.Time) bool { return allowed.Load() }}, stats.New(), nil, t.Context(), batches)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, m.Close()) })
+		return m
+	}
+	old, current := newProducer(), newProducer()
+	require.NoError(t, old.Close())
+	require.NotEqual(t, old.captureGeneration, current.captureGeneration)
+	require.False(t, current.WithObservedCaptureBoundary(old.captureGeneration, func() bool {
+		t.Fatal("previous pass mutated parser state")
+		return true
+	}))
+	require.True(t, current.WithObservedCaptureBoundary(current.captureGeneration, func() bool { return true }))
+	var prepared int
+	add := func(generation uint64) (bool, error) {
+		return current.AddObservedPacketWithPreparation(&pipeline.PacketEnvelope{
+			Source: pipeline.SourceProvenance{CapturePolicyGeneration: generation},
+		}, func() error { prepared++; return nil })
+	}
+	_, err := add(old.captureGeneration)
+	require.ErrorIs(t, err, ErrCaptureProvenance)
+	full, err := add(current.captureGeneration)
+	require.NoError(t, err)
+	require.True(t, full)
+	allowed.Store(false)
+	_, err = add(current.captureGeneration)
+	require.ErrorIs(t, err, ErrCaptureProvenance)
+	require.Equal(t, 1, prepared)
+	require.False(t, queue.Incomplete())
+}
+
 func TestCapturePolicyStateSupersededProducerCannotMutateOrSeal(t *testing.T) {
 	state := &CapturePolicyState{}
 	first := captureStateManager(t, state, "policy", false)

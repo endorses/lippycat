@@ -46,10 +46,11 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 	// Subscribe to packet stream using the new SubscribePackets RPC
 	// ClientId is omitted - processor will auto-generate a unique ID
 	req := &data.SubscribeRequest{
-		RawLinkTypeBits:   packetwire.FullLinkTypeBits,
-		PacketViewProfile: packetwire.OriginalPacketViewProfile,
-		HunterIds:         hunterIDs,        // Filter by specific hunters
-		HasHunterFilter:   hunterIDs != nil, // Set flag to distinguish nil from []
+		RawLinkTypeBits:          packetwire.FullLinkTypeBits,
+		PacketViewProfile:        packetwire.OriginalPacketViewProfile,
+		OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+		HunterIds:                hunterIDs,        // Filter by specific hunters
+		HasHunterFilter:          hunterIDs != nil, // Set flag to distinguish nil from []
 	}
 
 	stream, err := c.dataClient.SubscribePackets(streamCtx, req)
@@ -99,7 +100,7 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 					return
 				}
 
-				if err := packetwire.ValidateBatchPacketViews(batch, packetwire.OriginalPacketViewProfile); err != nil {
+				if err := packetwire.ValidateBatchRepresentations(batch, packetwire.OriginalPacketViewProfile, packetwire.OfflineProvenanceVersion); err != nil {
 					if c.handler != nil {
 						c.handler.OnDisconnect(c.addr, err)
 					}
@@ -122,10 +123,22 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 							logger.Warn("Refused invalid remote packet", "hunter_id", batch.HunterId, "error", err)
 							continue
 						}
+						if display.FileFacts != nil {
+							display.FileFacts.SourceNodeID = batch.HunterId
+							display.FileFacts.ProducerSessionID = batch.ProducerSessionId
+							display.FileFacts.TransportCaptureEpoch = batch.CaptureEpoch
+						}
+						displays = append(displays, display)
+						// Exact file facts are display/analysis input, not a
+						// clock or lifecycle grant for the legacy live call
+						// cache. Its checked mutators deliberately refuse file
+						// packets until they have an explicit scoped owner.
+						if pkt.OfflineProvenance != nil {
+							continue
+						}
 						c.callsMu.Lock()
 						c.expireSMSLocked(display.Timestamp)
 						c.callsMu.Unlock()
-						displays = append(displays, display)
 
 						// Update call state from VoIP metadata
 						if pkt.Metadata != nil {

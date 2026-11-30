@@ -139,8 +139,12 @@ type HunterContribution struct {
 	ObservedCaptureBoundaryRefusedAttemptsKnown      bool
 	QueuedBoundaryRefusedPacketProducts              uint64
 	BestEffortHandedOffPacketProducts                uint64
+	RawDestinationRefusedPacketProducts              uint64
+	SelectedPacketProducts                           uint64
 	QueuedBoundaryRefusedPacketProductsKnown         bool
 	BestEffortHandedOffPacketProductsKnown           bool
+	RawDestinationRefusedPacketProductsKnown         bool
+	SelectedPacketProductsKnown                      bool
 	BatchQueueRefusedPacketProducts                  uint64
 	CaptureQueueRetiredPacketProducts                uint64
 	BatchQueueRefusedPacketProductsKnown             bool
@@ -204,10 +208,14 @@ type DistributedStats struct {
 	PacketTotalsAvailable    bool
 
 	// Resource usage
-	FleetCPUPercent    float64 // Average CPU across all hunters
-	FleetMemoryRSS     uint64  // Sum of memory RSS across all hunters
-	FleetMemoryLimit   uint64  // Sum of memory limits across all hunters
-	FleetMemoryPercent float64 // Overall memory usage percentage
+	FleetCPUPercent              float64 // Average process CPU across sources with usable readings
+	FleetCPUSources              int
+	FleetMemoryRSS               uint64 // Sum of available RSS readings
+	FleetMemorySources           int
+	FleetMemoryLimit             uint64  // Sum of positive finite limits with matching RSS readings
+	FleetMemoryPercent           float64 // Memory pressure across matching RSS/limit pairs
+	FleetMemoryPressureAvailable bool
+	FleetFiniteMemorySources     int
 
 	// Per-hunter contributions (sorted by packets captured, descending)
 	HunterContributions []HunterContribution
@@ -627,12 +635,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 	ds.DropRateSources = 0
 	var rateCaptured, rateDropped uint64
 	rateTotalsValid := true
-	ds.FleetMemoryRSS = 0
-	ds.MemoryTotalsAvailable = true
-	ds.FleetMemoryLimit = 0
-
-	var totalCPU float64
-	var cpuCount int
+	var fleetResources hunterResourceTotals
 
 	// Aggregate processor summaries
 	ds.ProcessorSummaries = make([]ProcessorSummary, 0, len(processors))
@@ -670,26 +673,21 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		// Aggregate hunter stats for this processor
-		summary.PacketTotalsAvailable, summary.MemoryTotalsAvailable = true, true
+		summary.PacketTotalsAvailable = true
 		var sumOK bool
-		var procCPU float64
-		var procCPUCount int
+		var resources hunterResourceTotals
 		for _, hunter := range proc.Hunters {
 			summary.TotalPackets, sumOK = checkedDiagnosticSum(summary.TotalPackets, hunter.PacketsCaptured)
 			summary.PacketTotalsAvailable = summary.PacketTotalsAvailable && sumOK
 			summary.TotalDropped, sumOK = checkedDiagnosticSum(summary.TotalDropped, hunter.PacketsDropped)
 			summary.PacketTotalsAvailable = summary.PacketTotalsAvailable && sumOK
-			summary.TotalMemoryRSS, sumOK = checkedDiagnosticSum(summary.TotalMemoryRSS, hunter.MemoryRSSBytes)
-			summary.MemoryTotalsAvailable = summary.MemoryTotalsAvailable && sumOK
-			summary.TotalMemoryLimit, sumOK = checkedDiagnosticSum(summary.TotalMemoryLimit, hunter.MemoryLimitBytes)
-			summary.MemoryTotalsAvailable = summary.MemoryTotalsAvailable && sumOK
-			if hunter.CPUPercent >= 0 {
-				procCPU += hunter.CPUPercent
-				procCPUCount++
-			}
+			resources.add(hunter)
 		}
-		if procCPUCount > 0 {
-			summary.AvgCPUPercent = procCPU / float64(procCPUCount)
+		summary.AvgCPUPercent = resources.cpuAverage
+		summary.TotalMemoryRSS = resources.rss
+		summary.MemoryTotalsAvailable = resources.hasRSS()
+		if resources.hasMemoryPressure() {
+			summary.TotalMemoryLimit = resources.finiteLimit
 		}
 
 		ds.ProcessorSummaries = append(ds.ProcessorSummaries, summary)
@@ -708,15 +706,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 		ds.PacketTotalsAvailable = ds.PacketTotalsAvailable && ok
 		ds.TotalSIPDemotions, ok = checkedDiagnosticSum(ds.TotalSIPDemotions, hunter.CaptureBufferSIPDemotions)
 		ds.SIPDemotionsAvailable = ds.SIPDemotionsAvailable && ok
-		ds.FleetMemoryRSS, ok = checkedDiagnosticSum(ds.FleetMemoryRSS, hunter.MemoryRSSBytes)
-		ds.MemoryTotalsAvailable = ds.MemoryTotalsAvailable && ok
-		ds.FleetMemoryLimit, ok = checkedDiagnosticSum(ds.FleetMemoryLimit, hunter.MemoryLimitBytes)
-		ds.MemoryTotalsAvailable = ds.MemoryTotalsAvailable && ok
-
-		if hunter.CPUPercent >= 0 {
-			totalCPU += hunter.CPUPercent
-			cpuCount++
-		}
+		fleetResources.add(hunter)
 
 		// Count by status
 		var statusStr string
@@ -784,9 +774,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 			ObservedCaptureBoundaryRefusedAttempts:           hunter.ObservedCaptureBoundaryRefusedAttempts,
 			QueuedBoundaryRefusedPacketProducts:              hunter.QueuedBoundaryRefusedPacketProducts,
 			BestEffortHandedOffPacketProducts:                hunter.BestEffortHandedOffPacketProducts,
+			RawDestinationRefusedPacketProducts:              hunter.RawDestinationRefusedPacketProducts,
+			SelectedPacketProducts:                           hunter.SelectedPacketProducts,
 			ObservedCaptureBoundaryRefusedAttemptsKnown:      hunter.ObservedCaptureBoundaryRefusedAttemptsKnown,
 			QueuedBoundaryRefusedPacketProductsKnown:         hunter.QueuedBoundaryRefusedPacketProductsKnown,
 			BestEffortHandedOffPacketProductsKnown:           hunter.BestEffortHandedOffPacketProductsKnown,
+			RawDestinationRefusedPacketProductsKnown:         hunter.RawDestinationRefusedPacketProductsKnown,
+			SelectedPacketProductsKnown:                      hunter.SelectedPacketProductsKnown,
 			BatchQueueRefusedPacketProducts:                  hunter.BatchQueueRefusedPacketProducts,
 			CaptureQueueRetiredPacketProducts:                hunter.CaptureQueueRetiredPacketProducts,
 			BatchQueueRefusedPacketProductsKnown:             hunter.BatchQueueRefusedPacketProductsKnown,
@@ -821,11 +815,16 @@ func (s *StatisticsView) prepareDistributedStats() {
 	})
 
 	// Calculate fleet averages
-	if cpuCount > 0 {
-		ds.FleetCPUPercent = totalCPU / float64(cpuCount)
-	}
-	if ds.MemoryTotalsAvailable && ds.FleetMemoryLimit > 0 {
-		ds.FleetMemoryPercent = float64(ds.FleetMemoryRSS) / float64(ds.FleetMemoryLimit) * 100
+	ds.FleetCPUPercent = fleetResources.cpuAverage
+	ds.FleetCPUSources = fleetResources.cpuSamples
+	ds.FleetMemoryRSS = fleetResources.rss
+	ds.FleetMemorySources = fleetResources.rssSamples
+	ds.FleetFiniteMemorySources = fleetResources.finiteSamples
+	ds.MemoryTotalsAvailable = fleetResources.hasRSS()
+	ds.FleetMemoryPressureAvailable = fleetResources.hasMemoryPressure()
+	if ds.FleetMemoryPressureAvailable {
+		ds.FleetMemoryLimit = fleetResources.finiteLimit
+		ds.FleetMemoryPercent = float64(fleetResources.finiteRSS) / float64(fleetResources.finiteLimit) * 100
 	}
 	if rateCaptured > 0 && rateTotalsValid && ds.PacketTotalsAvailable {
 		ds.OverallDropRate = float64(rateDropped) / float64(rateCaptured) * 100
@@ -2341,7 +2340,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n\n")
 
 	result.WriteString(labelStyle.Render("Avg CPU Usage:     "))
-	if ds.FleetCPUPercent >= 0 {
+	if ds.FleetCPUSources > 0 {
 		cpuColor := s.theme.SuccessColor
 		if ds.FleetCPUPercent > 25 {
 			cpuColor = s.theme.CautionColor
@@ -2354,6 +2353,9 @@ func (s *StatisticsView) renderDistributedSubView() string {
 		}
 		cpuStyle := lipgloss.NewStyle().Foreground(cpuColor)
 		result.WriteString(cpuStyle.Render(fmt.Sprintf("%.1f%%", ds.FleetCPUPercent)))
+		if ds.FleetCPUSources < ds.TotalHunters {
+			result.WriteString(fmt.Sprintf(" (%d/%d sources reported CPU)", ds.FleetCPUSources, ds.TotalHunters))
+		}
 	} else {
 		result.WriteString(dimStyle.Render("N/A"))
 	}
@@ -2402,8 +2404,17 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n")
 
 	result.WriteString(labelStyle.Render("Total Memory RSS:  "))
-	result.WriteString(valueStyle.Render(diagnosticMemoryBytes(ds.FleetMemoryRSS, ds.MemoryTotalsAvailable)))
-	if ds.MemoryTotalsAvailable && ds.FleetMemoryLimit > 0 {
+	if ds.FleetMemorySources == 0 {
+		result.WriteString(dimStyle.Render("unavailable"))
+	} else {
+		result.WriteString(valueStyle.Render(diagnosticMemoryBytes(ds.FleetMemoryRSS, ds.MemoryTotalsAvailable)))
+		if ds.MemoryTotalsAvailable && ds.FleetMemorySources < ds.TotalHunters {
+			result.WriteString(fmt.Sprintf(" (%d/%d sources reported RSS)", ds.FleetMemorySources, ds.TotalHunters))
+		}
+	}
+	result.WriteString("\n")
+	result.WriteString(labelStyle.Render("Finite memory pressure: "))
+	if ds.FleetMemoryPressureAvailable {
 		memColor := s.theme.SuccessColor
 		if ds.FleetMemoryPercent > 70 {
 			memColor = s.theme.WarningColor
@@ -2412,7 +2423,10 @@ func (s *StatisticsView) renderDistributedSubView() string {
 			memColor = s.theme.ErrorColor
 		}
 		memStyle := lipgloss.NewStyle().Foreground(memColor)
-		result.WriteString(memStyle.Render(fmt.Sprintf(" (%.1f%% of %s)", ds.FleetMemoryPercent, diagnosticMemoryBytes(ds.FleetMemoryLimit, ds.MemoryTotalsAvailable))))
+		result.WriteString(memStyle.Render(fmt.Sprintf("%.1f%% of %s", ds.FleetMemoryPercent, diagnosticMemoryBytes(ds.FleetMemoryLimit, true))))
+		result.WriteString(fmt.Sprintf(" (%d/%d sources with usable limits)", ds.FleetFiniteMemorySources, ds.TotalHunters))
+	} else {
+		result.WriteString(dimStyle.Render("unavailable"))
 	}
 	result.WriteString("\n\n")
 
@@ -2469,7 +2483,7 @@ func (s *StatisticsView) renderFleetHealthSummary() string {
 	}{"Drop pressure", dropLevel})
 
 	// CPU health
-	if ds.FleetCPUPercent >= 0 {
+	if ds.FleetCPUSources > 0 {
 		cpuLevel := HealthFromRatio(ds.FleetCPUPercent/100, 0.7, 0.9, true)
 		items = append(items, struct {
 			Label string
@@ -2478,12 +2492,12 @@ func (s *StatisticsView) renderFleetHealthSummary() string {
 	}
 
 	// Memory health
-	if ds.MemoryTotalsAvailable && ds.FleetMemoryPercent > 0 {
+	if ds.FleetMemoryPressureAvailable {
 		memLevel := HealthFromRatio(ds.FleetMemoryPercent/100, 0.7, 0.9, true)
 		items = append(items, struct {
 			Label string
 			Level HealthLevel
-		}{"Memory", memLevel})
+		}{"Finite memory", memLevel})
 	}
 
 	// Hunter health ratio
@@ -3254,7 +3268,7 @@ func (s *StatisticsView) buildHealthContent(contentWidth int) string {
 			rightLines = append(rightLines, hi.RenderWithLabel("Drop pressure", dropLevel))
 
 			// CPU health
-			if ds.FleetCPUPercent >= 0 {
+			if ds.FleetCPUSources > 0 {
 				cpuLevel := HealthFromRatio(ds.FleetCPUPercent/100, 0.7, 0.9, true)
 				rightLines = append(rightLines, hi.RenderWithLabel("CPU", cpuLevel))
 			}

@@ -3,6 +3,7 @@
 package email
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"unsafe"
@@ -79,6 +80,9 @@ type MailSelectedContribution struct {
 	// it exactly once after rejection, sealing or discard, outside its batching
 	// lock. Release must not reenter capture-policy mutation.
 	ForwardRetained func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
+	// ForwardDetached is only for the ordered publication owner after it has
+	// released native locks. Inputs remain retained for the entire call.
+	ForwardDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
 }
 
 type mailLocalFilterLifetime struct{ marker byte }

@@ -35,6 +35,9 @@ type offlineExportCompleteMsg struct {
 }
 
 func (m *Model) exportRunning() bool {
+	if m.streamingSaves.retiring() {
+		return true
+	}
 	if markedExportActive(m.markedExports.current()) {
 		return true
 	}

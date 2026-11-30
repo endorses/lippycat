@@ -42,6 +42,35 @@ func (p *PacketEnvelope) ReplacePreparedMetadata(pool *payloadbudget.Pool, bytes
 	if err != nil {
 		return err
 	}
+	return p.installPreparedMetadata(pool, credit, bytes, build)
+}
+
+// ReserveForwardingPayloadAndMetadata admits an independently retained original
+// together with the metadata it needs. A failed attempt can be retried without
+// carrying any reservation for the attempted representation.
+func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadata(pool *payloadbudget.Pool, bytes uint64, build func() (*Metadata, error)) error {
+	if p == nil || build == nil {
+		return fmt.Errorf("prepare packet metadata: nil envelope or builder")
+	}
+	p.forwardingPayloadMu.Lock()
+	defer p.forwardingPayloadMu.Unlock()
+	if p.forwardingPayloadClaimed || p.forwardingPayloadReleased || p.preparedMetadataReleased || p.Metadata != nil {
+		return fmt.Errorf("packet envelope already has forwarding payload or metadata")
+	}
+	lease, credit, err := pool.TryAcquirePacketAndMetadata(p.Original, p.Data, p.forwardingExtraPayload(), bytes)
+	if err != nil {
+		return err
+	}
+	if err := p.installPreparedMetadata(pool, credit, bytes, build); err != nil {
+		lease.Release()
+		return err
+	}
+	p.forwardingPayload, p.forwardingPayloadClaimed = lease, true
+	return nil
+}
+
+// Caller owns the forwarding payload lock and transfers the credit on entry.
+func (p *PacketEnvelope) installPreparedMetadata(pool *payloadbudget.Pool, credit *payloadbudget.MetadataCredit, bytes uint64, build func() (*Metadata, error)) error {
 	next, err := build()
 	if err != nil {
 		credit.Close()

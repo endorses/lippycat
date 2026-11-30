@@ -120,6 +120,8 @@ func TestLocalTerminalCaptureNormalOfflineEOFRetainsQueuedPackets(t *testing.T) 
 		t.Fatal("normal EOF discarded the captured packet before batching")
 	}
 	waitTerminalCapture(t, s.captureDone)
+	waitTerminalCapture(t, s.InitialCaptureReady())
+	require.False(t, s.CaptureReady(), "joined EOF is inactive while queued output drains")
 	select {
 	case err := <-done:
 		t.Fatalf("clean reader EOF ended external buffer ownership: %v", err)
@@ -204,8 +206,11 @@ func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- s.Start(ctx) }()
 	waitTerminalCapture(t, active)
+	waitTerminalCapture(t, s.InitialCaptureReady())
+	require.True(t, s.CaptureReady())
 	require.NoError(t, s.SetBPFFilter("udp"))
 	waitTerminalCapture(t, active)
+	require.True(t, s.CaptureReady(), "successful replacement confirms a fresh generation")
 	select {
 	case err := <-done:
 		t.Fatalf("restart incorrectly completed source: %v", err)

@@ -38,7 +38,6 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		return
 	}
 	if h.eventRuntime == nil {
-		h.statsCollector.IncrementDropped(1)
 		h.statsCollector.IncrementAnalysisLoss(1)
 		return
 	}
@@ -56,23 +55,16 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		}
 		h.statsCollector.IncrementMatched()
 	}
-	boundedHTTP := h.config.HTTPEvents != nil && h.config.HTTPEvents.MaxRetainedBytes > 0
-	boundedDNS := h.config.DNSEvents != nil && h.config.DNSEvents.MaxRetainedBytes > 0
-	boundedTLS := h.config.TLSEvents != nil
 	outcome, err := h.eventRuntime.ObservePacketWithOutcome(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info)
-	var refused uint64
-	if boundedHTTP || boundedDNS || boundedTLS {
-		// Refused analysis reservations are not missing kernel packets, messages or
-		// fabricated event sequence ranges. The concrete profiles are exclusive.
-		refused = outcome.RetentionRefusals
-		h.statsCollector.IncrementAnalysisLoss(refused)
-		if outcome.RetentionRefusalsSaturated {
-			h.statsCollector.MarkCountersSaturated()
-		}
+	// Count refusals of actual analysis reservations wherever the runtime
+	// observes them, including generic reassembly. No event identity was lost
+	// at this boundary, and one observation can encounter multiple refusals.
+	h.statsCollector.IncrementAnalysisLoss(outcome.RetentionRefusals)
+	if outcome.RetentionRefusalsSaturated {
+		h.statsCollector.MarkCountersSaturated()
 	}
 	if err != nil {
-		h.statsCollector.IncrementDropped(1)
-		if refused == 0 {
+		if outcome.RetentionRefusals == 0 {
 			h.statsCollector.IncrementAnalysisLoss(1)
 		}
 		logger.Debug("Hunter event analysis skipped packet", "error", err)

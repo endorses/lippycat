@@ -830,6 +830,11 @@ type ReliablePacketMessage struct {
 	// consumers and configured output flush before signed session retirement.
 	// Selection is fixed at readiness; this does not negotiate file provenance.
 	SessionRetirementVersion uint32 `protobuf:"varint,12,opt,name=session_retirement_version,json=sessionRetirementVersion,proto3" json:"session_retirement_version,omitempty"`
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	// Reliable version 1 also requires joined session retirement version 1.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,13,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -944,6 +949,13 @@ func (x *ReliablePacketMessage) GetPacketViewProfile() uint32 {
 func (x *ReliablePacketMessage) GetSessionRetirementVersion() uint32 {
 	if x != nil {
 		return x.SessionRetirementVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketMessage) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
 	}
 	return 0
 }
@@ -1085,6 +1097,10 @@ type ReliablePacketControl struct {
 	PacketViewProfile uint32 `protobuf:"varint,7,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
 	// Readiness selection only; never inferred from an intermediate relay.
 	SessionRetirementVersion uint32 `protobuf:"varint,8,opt,name=session_retirement_version,json=sessionRetirementVersion,proto3" json:"session_retirement_version,omitempty"`
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,9,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -1171,6 +1187,13 @@ func (x *ReliablePacketControl) GetPacketViewProfile() uint32 {
 func (x *ReliablePacketControl) GetSessionRetirementVersion() uint32 {
 	if x != nil {
 		return x.SessionRetirementVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketControl) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
 	}
 	return 0
 }
@@ -1440,8 +1463,9 @@ type CapturedPacket struct {
 	// Presence selects original-byte profile 1, including a zero-step recipe.
 	// Data/link/capture fields remain the physical original observation.
 	PacketViewRecipe *PacketViewRecipe `protobuf:"bytes,18,opt,name=packet_view_recipe,json=packetViewRecipe,proto3" json:"packet_view_recipe,omitempty"`
-	// Preparatory local codec only. No external/durable profile accepts this
-	// field until explicit end-to-end negotiation and downgrade fences exist.
+	// Exact physical file facts, independent of original packet-view support.
+	// Requires offline provenance profile 1 and prepared durable readers.
+	// It supplies no live-capture or authorization authority.
 	OfflineProvenance *OfflinePacketProvenance `protobuf:"bytes,19,opt,name=offline_provenance,json=offlineProvenance,proto3" json:"offline_provenance,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -3780,8 +3804,16 @@ type BatchStats struct {
 	// Successful best-effort whole-message Send packet products, source-lifetime.
 	// Not remote receipt/custody; unavailable for native or reliable-only owners.
 	BestEffortHandedOffPacketProducts *uint64 `protobuf:"varint,27,opt,name=best_effort_handed_off_packet_products,json=bestEffortHandedOffPacketProducts,proto3,oneof" json:"best_effort_handed_off_packet_products,omitempty"`
-	unknownFields                     protoimpl.UnknownFields
-	sizeCache                         protoimpl.SizeCache
+	// Reliable packet products refused locally at the raw destination gate
+	// before custody admission. Cumulative within the source counter epoch,
+	// with sticky saturation. Absent means unavailable; zero is measured.
+	RawDestinationRefusedPacketProducts *uint64 `protobuf:"varint,28,opt,name=raw_destination_refused_packet_products,json=rawDestinationRefusedPacketProducts,proto3,oneof" json:"raw_destination_refused_packet_products,omitempty"`
+	// Cumulative source envelopes surviving seal-time selection, before queue
+	// or custody admission. Replay and sends do not increment it. Absent means
+	// unavailable, and a present zero is measured in the source counter epoch.
+	SelectedPacketProducts *uint64 `protobuf:"varint,29,opt,name=selected_packet_products,json=selectedPacketProducts,proto3,oneof" json:"selected_packet_products,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -4003,6 +4035,20 @@ func (x *BatchStats) GetBestEffortHandedOffPacketProducts() uint64 {
 	return 0
 }
 
+func (x *BatchStats) GetRawDestinationRefusedPacketProducts() uint64 {
+	if x != nil && x.RawDestinationRefusedPacketProducts != nil {
+		return *x.RawDestinationRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetSelectedPacketProducts() uint64 {
+	if x != nil && x.SelectedPacketProducts != nil {
+		return *x.SelectedPacketProducts
+	}
+	return 0
+}
+
 // StreamControl messages from processor to hunter
 type StreamControl struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4020,8 +4066,12 @@ type StreamControl struct {
 	// Original physical bytes plus a bounded typed transformation recipe.
 	// 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
 	PacketViewProfile uint32 `protobuf:"varint,6,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,7,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *StreamControl) Reset() {
@@ -4096,6 +4146,13 @@ func (x *StreamControl) GetPacketViewProfile() uint32 {
 	return 0
 }
 
+func (x *StreamControl) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
+	}
+	return 0
+}
+
 // SubscribeRequest for monitoring clients to subscribe to packet stream
 type SubscribeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4117,8 +4174,12 @@ type SubscribeRequest struct {
 	// Original physical bytes plus a bounded typed transformation recipe.
 	// 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
 	PacketViewProfile uint32 `protobuf:"varint,6,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Independent exact file provenance contract: 0 legacy, 1 checked sidecar.
+	// Offer/selection is immutable for this registration or stream; version 1
+	// also requires original packet-view profile 1. It grants no live authority.
+	OfflineProvenanceVersion uint32 `protobuf:"varint,7,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *SubscribeRequest) Reset() {
@@ -4189,6 +4250,13 @@ func (x *SubscribeRequest) GetRawLinkTypeBits() uint32 {
 func (x *SubscribeRequest) GetPacketViewProfile() uint32 {
 	if x != nil {
 		return x.PacketViewProfile
+	}
+	return 0
+}
+
+func (x *SubscribeRequest) GetOfflineProvenanceVersion() uint32 {
+	if x != nil {
+		return x.OfflineProvenanceVersion
 	}
 	return 0
 }
@@ -5697,7 +5765,7 @@ const file_data_proto_rawDesc = "" +
 	"\tsignature\x18\x06 \x01(\fR\tsignature\">\n" +
 	"\x12RawPacketLossRange\x12\x14\n" +
 	"\x05first\x18\x01 \x01(\x04R\x05first\x12\x12\n" +
-	"\x04last\x18\x02 \x01(\x04R\x04last\"\xd8\x04\n" +
+	"\x04last\x18\x02 \x01(\x04R\x04last\"\x96\x05\n" +
 	"\x15ReliablePacketMessage\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x19\n" +
@@ -5711,7 +5779,8 @@ const file_data_proto_rawDesc = "" +
 	"\x12raw_link_type_bits\x18\n" +
 	" \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13packet_view_profile\x18\v \x01(\rR\x11packetViewProfile\x12<\n" +
-	"\x1asession_retirement_version\x18\f \x01(\rR\x18sessionRetirementVersion\"\xbb\x03\n" +
+	"\x1asession_retirement_version\x18\f \x01(\rR\x18sessionRetirementVersion\x12<\n" +
+	"\x1aoffline_provenance_version\x18\r \x01(\rR\x18offlineProvenanceVersion\"\xbb\x03\n" +
 	"\x10RawPacketReceipt\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x1a\n" +
@@ -5723,7 +5792,7 @@ const file_data_proto_rawDesc = "" +
 	"\fauthority_id\x18\b \x01(\tR\vauthorityId\x12\x1c\n" +
 	"\tsignature\x18\t \x01(\fR\tsignature\x12<\n" +
 	"\x1asession_retirement_version\x18\n" +
-	" \x01(\rR\x18sessionRetirementVersion\"\xca\x03\n" +
+	" \x01(\rR\x18sessionRetirementVersion\"\x88\x04\n" +
 	"\x15ReliablePacketControl\x126\n" +
 	"\acontrol\x18\x01 \x01(\v2\x1c.lippycat.data.StreamControlR\acontrol\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x12<\n" +
@@ -5732,7 +5801,8 @@ const file_data_proto_rawDesc = "" +
 	"\x19learned_evidence_versions\x18\x05 \x03(\rR\x17learnedEvidenceVersions\x12+\n" +
 	"\x12raw_link_type_bits\x18\x06 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\x12<\n" +
-	"\x1asession_retirement_version\x18\b \x01(\rR\x18sessionRetirementVersion\"\xa5\x02\n" +
+	"\x1asession_retirement_version\x18\b \x01(\rR\x18sessionRetirementVersion\x12<\n" +
+	"\x1aoffline_provenance_version\x18\t \x01(\rR\x18offlineProvenanceVersion\"\xa5\x02\n" +
 	"\x12RelayPacketMessage\x12\x19\n" +
 	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x120\n" +
@@ -6052,7 +6122,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xc8\x10\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xab\x12\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -6083,7 +6153,9 @@ const file_data_proto_rawDesc = "" +
 	"\rpacket_queues\x18\x19 \x01(\v2#.lippycat.data.PacketQueueTelemetryR\fpacketQueues\x12Y\n" +
 	"'queued_boundary_refused_packet_products\x18\x1a \x01(\x04H\tR#queuedBoundaryRefusedPacketProducts\x88\x01\x01\x12V\n" +
 	"&best_effort_handed_off_packet_products\x18\x1b \x01(\x04H\n" +
-	"R!bestEffortHandedOffPacketProducts\x88\x01\x01B\x16\n" +
+	"R!bestEffortHandedOffPacketProducts\x88\x01\x01\x12Y\n" +
+	"'raw_destination_refused_packet_products\x18\x1c \x01(\x04H\vR#rawDestinationRefusedPacketProducts\x88\x01\x01\x12=\n" +
+	"\x18selected_packet_products\x18\x1d \x01(\x04H\fR\x16selectedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -6094,14 +6166,17 @@ const file_data_proto_rawDesc = "" +
 	"\x1b_send_error_packet_productsB-\n" +
 	"+_observed_capture_boundary_refused_attemptsB*\n" +
 	"(_queued_boundary_refused_packet_productsB)\n" +
-	"'_best_effort_handed_off_packet_products\"\xa0\x02\n" +
+	"'_best_effort_handed_off_packet_productsB*\n" +
+	"(_raw_destination_refused_packet_productsB\x1b\n" +
+	"\x19_selected_packet_products\"\xde\x02\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12:\n" +
 	"\x19learned_evidence_versions\x18\x04 \x03(\rR\x17learnedEvidenceVersions\x12+\n" +
 	"\x12raw_link_type_bits\x18\x05 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
-	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\"\xf6\x01\n" +
+	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1aoffline_provenance_version\x18\a \x01(\rR\x18offlineProvenanceVersion\"\xb4\x02\n" +
 	"\x10SubscribeRequest\x12\x1d\n" +
 	"\n" +
 	"hunter_ids\x18\x01 \x03(\tR\thunterIds\x12\x1d\n" +
@@ -6110,7 +6185,8 @@ const file_data_proto_rawDesc = "" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12*\n" +
 	"\x11has_hunter_filter\x18\x04 \x01(\bR\x0fhasHunterFilter\x12+\n" +
 	"\x12raw_link_type_bits\x18\x05 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
-	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\"\x9a\x02\n" +
+	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\x12<\n" +
+	"\x1aoffline_provenance_version\x18\a \x01(\rR\x18offlineProvenanceVersion\"\x9a\x02\n" +
 	"\x14CorrelatedCallUpdate\x12%\n" +
 	"\x0ecorrelation_id\x18\x01 \x01(\tR\rcorrelationId\x12\x19\n" +
 	"\btag_pair\x18\x02 \x03(\tR\atagPair\x12\x1b\n" +

@@ -17,19 +17,20 @@ import (
 
 // EmailSession represents aggregated email session statistics
 type EmailSession struct {
-	SessionID     string
-	MailFrom      string
-	RcptTo        []string
-	Subject       string
-	MessageCount  int64
-	CommandCount  int64
-	ResponseCount int64
-	Encrypted     bool
-	AuthMethod    string
-	ServerBanner  string
-	ClientHelo    string
-	LastSeen      time.Time
-	MessageSize   int
+	presentationKey string
+	SessionID       string
+	MailFrom        string
+	RcptTo          []string
+	Subject         string
+	MessageCount    int64
+	CommandCount    int64
+	ResponseCount   int64
+	Encrypted       bool
+	AuthMethod      string
+	ServerBanner    string
+	ClientHelo      string
+	LastSeen        time.Time
+	MessageSize     int
 }
 
 // EmailView displays aggregated email sessions
@@ -80,13 +81,15 @@ func (ev *EmailView) UpdateFromPacket(pkt *types.PacketDisplay) {
 		sessionID = fmt.Sprintf("%s-%s", pkt.SrcIP, pkt.DstIP)
 	}
 
-	session, exists := ev.sessionMap[sessionID]
+	presentationKey := filePresentationKey(pkt, sessionID)
+	session, exists := ev.sessionMap[presentationKey]
 	if !exists {
 		session = &EmailSession{
-			SessionID: sessionID,
-			RcptTo:    make([]string, 0),
+			presentationKey: presentationKey,
+			SessionID:       sessionID,
+			RcptTo:          make([]string, 0),
 		}
-		ev.sessionMap[sessionID] = session
+		ev.sessionMap[presentationKey] = session
 	}
 
 	// Update session from packet metadata
@@ -154,7 +157,7 @@ func (ev *EmailView) PreparePresentation() {
 	}
 	selectedID := ""
 	if selected := ev.GetSelected(); selected != nil {
-		selectedID = selected.SessionID
+		selectedID = selected.presentationKey
 	}
 	ev.sessions = make([]EmailSession, 0, len(ev.sessionMap))
 	for _, s := range ev.sessionMap {
@@ -168,12 +171,15 @@ func (ev *EmailView) PreparePresentation() {
 		if !ev.sessions[i].LastSeen.Equal(ev.sessions[j].LastSeen) {
 			return ev.sessions[i].LastSeen.After(ev.sessions[j].LastSeen)
 		}
-		return ev.sessions[i].SessionID < ev.sessions[j].SessionID
+		if ev.sessions[i].SessionID != ev.sessions[j].SessionID {
+			return ev.sessions[i].SessionID < ev.sessions[j].SessionID
+		}
+		return ev.sessions[i].presentationKey < ev.sessions[j].presentationKey
 	})
 
 	// Keep the selected session stable when activity changes the sort order.
 	for i := range ev.sessions {
-		if ev.sessions[i].SessionID == selectedID {
+		if ev.sessions[i].presentationKey == selectedID {
 			ev.selected = i
 			break
 		}

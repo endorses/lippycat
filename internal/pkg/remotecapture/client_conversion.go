@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
@@ -36,8 +37,8 @@ func (c *Client) convertToPacketDisplay(pkt *data.CapturedPacket, hunterID strin
 	return display
 }
 
-// convertToPacketDisplayE is an internal exact-facts conversion. Stream admission
-// still refuses offline sidecars until a transport profile is negotiated.
+// convertToPacketDisplayE preserves exact file facts after independently
+// negotiated stream admission. It does not confer local capture authority.
 func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID string) (types.PacketDisplay, error) {
 	ts, err := packetwire.PacketAnalysisTime(pkt)
 	if err != nil {
@@ -54,13 +55,26 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 	// Parse packet using gopacket with correct link type
 	packet := gopacket.NewPacket(pkt.Data, linkType, gopacket.Default)
 	analysisLinkType := linkType
+	var fileFacts *types.FilePacketFacts
+	var viewRecipe *packetview.Recipe
 	if pkt.OfflineProvenance != nil {
 		var err error
-		packet, _, err = packetwire.AnalysisPacketWithOfflineProvenance(pkt)
+		var provenance packetwire.OfflineProvenance
+		packet, provenance, err = packetwire.AnalysisPacketWithOfflineProvenance(pkt)
 		if err != nil {
 			return types.PacketDisplay{}, fmt.Errorf("remote packet view: %w", err)
 		}
-		analysisLinkType = layers.LinkType(pkt.OfflineProvenance.EffectiveLinkType)
+		if provenance.Packet.ViewRecipe != nil {
+			recipe := provenance.Packet.ViewRecipe.Clone()
+			viewRecipe = &recipe
+		}
+		fileFacts = capture.FilePacketFacts(&provenance.Packet, provenance.Representation == packetwire.OfflineOriginal)
+		fileFacts.CaptureEpoch = provenance.CaptureEpoch
+		fileFacts.SourceNodeID = hunterID
+		fileFacts.ObservationTime = provenance.ObservationTime
+		fileFacts.ObservationTimeKnown = provenance.ObservationTimeKnown
+		fileFacts.Representation = types.FilePacketRepresentation(provenance.Representation)
+		analysisLinkType = provenance.Packet.EffectiveLinkType
 	}
 
 	// Use shared extraction logic for basic fields
@@ -280,6 +294,8 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 	}
 
 	return types.PacketDisplay{
+		FileFacts:              fileFacts,
+		ViewRecipe:             viewRecipe,
 		ObservationDomain:      pkt.ObservationDomain,
 		ObservationDomainKnown: pkt.ObservationDomainKnown,
 		Timestamp:              ts,
@@ -289,7 +305,7 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 		DstPort:                dstPort,
 		Protocol:               protocol,
 		Transport:              fields.Transport,
-		Length:                 int(pkt.CaptureLength),
+		Length:                 int(pkt.OriginalLength),
 		Info:                   info,
 		RawData:                pkt.Data,
 		NodeID:                 hunterID,  // Set node ID from batch
@@ -359,9 +375,13 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		ObservedCaptureBoundaryRefusedAttempts:           stats.GetObservedCaptureBoundaryRefusedAttempts(),
 		QueuedBoundaryRefusedPacketProducts:              stats.GetQueuedBoundaryRefusedPacketProducts(),
 		BestEffortHandedOffPacketProducts:                stats.GetBestEffortHandedOffPacketProducts(),
+		RawDestinationRefusedPacketProducts:              stats.GetRawDestinationRefusedPacketProducts(),
+		SelectedPacketProducts:                           stats.GetSelectedPacketProducts(),
 		ObservedCaptureBoundaryRefusedAttemptsKnown:      stats.ObservedCaptureBoundaryRefusedAttempts != nil,
 		QueuedBoundaryRefusedPacketProductsKnown:         stats.QueuedBoundaryRefusedPacketProducts != nil,
 		BestEffortHandedOffPacketProductsKnown:           stats.BestEffortHandedOffPacketProducts != nil,
+		RawDestinationRefusedPacketProductsKnown:         stats.RawDestinationRefusedPacketProducts != nil,
+		SelectedPacketProductsKnown:                      stats.SelectedPacketProducts != nil,
 		BatchQueueRefusedPacketProducts:                  stats.GetBatchQueueRefusedPacketProducts(),
 		CaptureQueueRetiredPacketProducts:                stats.GetCaptureQueueRetiredPacketProducts(),
 		BatchQueueRefusedPacketProductsKnown:             stats.BatchQueueRefusedPacketProducts != nil,

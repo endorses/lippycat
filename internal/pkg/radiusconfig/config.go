@@ -3,6 +3,7 @@ package radiusconfig
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -23,8 +24,8 @@ type Config struct {
 	Matcher     radius.ObservationMatcher
 }
 
-// RegisterFlags binds the same radius YAML and environment namespace for every command.
-// Binding happens again at execution so the active command wins in all-command builds.
+// RegisterFlags provides the same ordinary RADIUS options in every capture role.
+// Resolve binds the active command so the shared namespace uses its flags.
 func RegisterFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.String("radius-port", "1812,1813", "RADIUS UDP ports; 1812 and 1813 are always included")
@@ -44,6 +45,21 @@ func RegisterFlags(cmd *cobra.Command) {
 	f.Duration("radius-transaction-timeout", 30*time.Second, "Transaction retention (1s–5m)")
 	f.Duration("radius-quiet-guard", 30*time.Second, "State loss guard; must be at least transaction timeout")
 	f.Duration("radius-cleanup-interval", time.Second, "Association cleanup interval")
+	for _, name := range []string{"transaction-timeout", "quiet-guard", "cleanup-interval"} {
+		key, flag, _ := radiusSettingNames(name)
+		option := f.Lookup(flag)
+		option.Value = &radiusDurationFlag{Value: option.Value, key: key}
+	}
+	cmd.SetFlagErrorFunc(func(command *cobra.Command, err error) error {
+		var durationErr *radiusDurationError
+		if errors.As(err, &durationErr) {
+			return durationErr
+		}
+		if parent := command.Parent(); parent != nil {
+			return parent.FlagErrorFunc()(command, err)
+		}
+		return err
+	})
 	for _, item := range []struct {
 		name  string
 		value int
@@ -61,40 +77,41 @@ func RegisterFlags(cmd *cobra.Command) {
 
 func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 	var c Config
+	flags := cmd.Flags()
 	keys := []string{"port", "username", "mac", "mac-profile", "attribute", "line-profile", "line-id", "operator-scope", "profile-revision", "protocol-scope", "transaction-timeout", "quiet-guard", "cleanup-interval", "max-candidates", "max-per-key", "max-suppression-keys", "candidate-bytes", "total-bytes"}
 	for _, name := range keys {
-		key := strings.ReplaceAll(name, "-", "_")
-		if name == "port" {
-			key = "ports"
-		}
-		if err := v.BindPFlag("radius."+key, cmd.Flags().Lookup("radius-"+name)); err != nil {
+		key, flag, environment := radiusSettingNames(name)
+		if err := v.BindPFlag(key, flags.Lookup(flag)); err != nil {
 			return c, err
 		}
-		if err := v.BindEnv("radius."+key, "LIPPYCAT_RADIUS_"+strings.ToUpper(key)); err != nil {
+		if err := v.BindEnv(key, environment); err != nil {
 			return c, err
 		}
 	}
-	// Reject coercions that could silently remove an identity or truncate a bound.
-	for _, name := range []string{"username", "mac", "mac_profile", "line_profile", "line_id", "operator_scope", "profile_revision", "protocol_scope"} {
-		value := v.Get("radius." + name)
-		text, ok := value.(string)
-		if !ok {
-			return c, fmt.Errorf("radius.%s must be a string", name)
+	var username, mac, macProfile, profile, line, protocolScope string
+	for _, setting := range []struct {
+		name string
+		dst  *string
+	}{
+		{"username", &username}, {"mac", &mac}, {"mac-profile", &macProfile},
+		{"line-profile", &profile}, {"line-id", &line}, {"protocol-scope", &protocolScope},
+		{"operator-scope", &c.Scope.OperatorScope}, {"profile-revision", &c.Scope.ProfileRevision},
+	} {
+		text, err := radiusText(v, flags, setting.name)
+		if err != nil {
+			return Config{}, err
 		}
-		flagName := "radius-" + strings.ReplaceAll(name, "_", "-")
-		if text == "" && (cmd.Flags().Changed(flagName) || v.InConfig("radius."+name)) {
-			return c, fmt.Errorf("radius.%s must not be empty when supplied", name)
-		}
+		*setting.dst = text
 	}
-	var counts radius.CorrelatorConfig
+	correlation := &c.Correlation
 	for _, item := range []struct {
 		name string
 		def  int
 		dst  *int
 	}{
-		{"max-candidates", 65536, &counts.MaxCandidates}, {"max-per-key", 4, &counts.MaxPerKey}, {"max-suppression-keys", 65536, &counts.MaxSuppressionKeys},
+		{"max-candidates", 65536, &correlation.MaxCandidates}, {"max-per-key", 4, &correlation.MaxPerKey}, {"max-suppression-keys", 65536, &correlation.MaxSuppressionKeys},
 	} {
-		value, err := radiusCountSetting(item.name, item.def).Resolve(v, cmd.Flags())
+		value, err := radiusCountSetting(item.name, item.def).Resolve(v, flags)
 		if err != nil {
 			return c, err
 		}
@@ -105,13 +122,14 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 		def  uint64
 		dst  *int64
 	}{
-		{"candidate-bytes", 64 << 20, &counts.CandidateBytes}, {"total-bytes", 96 << 20, &counts.TotalBytes},
+		{"candidate-bytes", 64 << 20, &correlation.CandidateBytes}, {"total-bytes", 96 << 20, &correlation.TotalBytes},
 	} {
-		setting := cmdutil.Uint64Setting{Key: "radius." + strings.ReplaceAll(item.name, "-", "_"), Flag: "radius-" + item.name, Environment: "LIPPYCAT_RADIUS_" + strings.ToUpper(strings.ReplaceAll(item.name, "-", "_")), Default: item.def}
+		key, flag, environment := radiusSettingNames(item.name)
+		setting := cmdutil.Uint64Setting{Key: key, Flag: flag, Environment: environment, Default: item.def}
 		// A programmatic parent object can carry an explicit nil leaf even
 		// without selected-file metadata. Do not let bound flag defaults hide
 		// it; explicit flag/environment selections still take precedence.
-		if !cmd.Flags().Changed(setting.Flag) {
+		if !flags.Changed(setting.Flag) {
 			if _, present := os.LookupEnv(setting.Environment); !present {
 				if parent, ok := v.Get("radius").(map[string]any); ok {
 					if raw, present := parent[strings.ReplaceAll(item.name, "-", "_")]; present && raw == nil {
@@ -120,7 +138,7 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 				}
 			}
 		}
-		value, err := setting.Resolve(v, cmd.Flags())
+		value, err := setting.Resolve(v, flags)
 		if err != nil {
 			return c, err
 		}
@@ -129,48 +147,28 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 		}
 		*item.dst = int64(value)
 	}
-	for _, name := range []string{"transaction_timeout", "quiet_guard", "cleanup_interval"} {
-		switch value := v.Get("radius." + name).(type) {
-		case time.Duration:
-		case string:
-			if _, err := time.ParseDuration(value); err != nil {
-				return c, fmt.Errorf("radius.%s: %w", name, err)
-			}
-		default:
-			return c, fmt.Errorf("radius.%s requires a duration with units", name)
+	for _, setting := range []struct {
+		name string
+		dst  *time.Duration
+	}{{"transaction-timeout", &correlation.Lifetime}, {"quiet-guard", &correlation.QuietGuard}, {"cleanup-interval", &correlation.CleanupInterval}} {
+		duration, err := radiusDuration(v, flags, setting.name)
+		if err != nil {
+			return Config{}, err
 		}
+		*setting.dst = duration
 	}
-	if v.GetString("radius.protocol_scope") != "auth-accounting-udp" {
+	if protocolScope != "auth-accounting-udp" {
 		return c, fmt.Errorf("unsupported RADIUS protocol scope; only auth-accounting-udp is supported")
 	}
-	portText := v.GetString("radius.ports")
-	if values, ok := v.Get("radius.ports").([]string); ok {
-		portText = strings.Join(values, ",")
+	ports, err := radiusPorts(v, flags)
+	if err != nil {
+		return Config{}, err
 	}
-	// YAML sequences and environment comma lists both map to the same port set.
-	if values, ok := v.Get("radius.ports").([]interface{}); ok {
-		var ss []string
-		for _, value := range values {
-			ss = append(ss, fmt.Sprint(value))
-		}
-		portText = strings.Join(ss, ",")
-	}
-	for _, token := range strings.Split(portText, ",") {
-		p, err := strconv.ParseUint(strings.TrimSpace(token), 10, 16)
-		if err != nil || p == 0 {
-			return c, fmt.Errorf("invalid RADIUS port %q", token)
-		}
-		c.Ports = append(c.Ports, uint16(p))
-	}
-	c.Scope = radius.CaptureScope{OperatorScope: v.GetString("radius.operator_scope"), ProfileRevision: v.GetString("radius.profile_revision")}
+	c.Ports = ports
 	if strings.TrimSpace(c.Scope.OperatorScope) == "" || strings.TrimSpace(c.Scope.ProfileRevision) == "" {
 		return c, fmt.Errorf("RADIUS operator scope and profile revision must be nonempty")
 	}
-	c.Correlation = counts
-	c.Correlation.Lifetime = v.GetDuration("radius.transaction_timeout")
-	c.Correlation.QuietGuard = v.GetDuration("radius.quiet_guard")
-	c.Correlation.CleanupInterval = v.GetDuration("radius.cleanup_interval")
-	if c.Correlation.Lifetime <= 0 || c.Correlation.QuietGuard <= 0 || c.Correlation.CleanupInterval <= 0 || c.Correlation.MaxCandidates <= 0 || c.Correlation.MaxPerKey <= 0 || c.Correlation.MaxSuppressionKeys <= 0 || c.Correlation.CandidateBytes <= 0 || c.Correlation.TotalBytes <= 0 {
+	if correlation.MaxCandidates <= 0 || correlation.MaxPerKey <= 0 || correlation.MaxSuppressionKeys <= 0 || correlation.CandidateBytes <= 0 || correlation.TotalBytes <= 0 {
 		return c, fmt.Errorf("RADIUS transaction limits must be positive")
 	}
 	normalized, err := radius.NormalizeCorrelatorConfig(c.Correlation)
@@ -179,27 +177,29 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 	}
 	c.Correlation = normalized
 	var criteria []radius.PredicateSpec
-	if username := v.GetString("radius.username"); username != "" {
+	if username != "" {
 		criteria = append(criteria, radius.PredicateSpec{Kind: radius.PredicateUserName, Value: username})
 	}
-	mac, macProfile := v.GetString("radius.mac"), v.GetString("radius.mac_profile")
 	if macProfile != "" && macProfile != radius.MACProfileUppercaseHyphen {
-		return c, fmt.Errorf("unsupported RADIUS MAC profile %q", macProfile)
+		return c, fmt.Errorf("unsupported radius.mac_profile")
 	}
 	if mac != "" {
 		criteria = append(criteria, radius.PredicateSpec{Kind: radius.PredicateMAC, Value: mac, MACProfile: macProfile})
 	}
-	attributes, err := attributeValues(v.Get("radius.attribute"))
+	rawAttributes, supplied, err := radiusInput(v, flags, "attribute")
+	if err != nil {
+		return Config{}, err
+	}
+	attributes, err := attributeValues(rawAttributes)
 	if err != nil {
 		return c, err
 	}
-	if len(attributes) == 0 && (cmd.Flags().Changed("radius-attribute") || v.InConfig("radius.attribute")) {
+	if len(attributes) == 0 && supplied {
 		return c, fmt.Errorf("radius.attribute must not be empty when supplied")
 	}
 	for _, avp := range attributes {
 		criteria = append(criteria, radius.PredicateSpec{Kind: radius.PredicateAttribute, Value: avp})
 	}
-	profile, line := v.GetString("radius.line_profile"), v.GetString("radius.line_id")
 	if (profile == "") != (line == "") {
 		return c, fmt.Errorf("RADIUS line profile and resolved line ID must be supplied together")
 	}
@@ -217,7 +217,7 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 			}
 			raw = append([]byte{26, byte(len(line) + 8), 0, 0, 13, 233, 1, byte(len(line) + 2)}, []byte(line)...)
 		default:
-			return c, fmt.Errorf("unsupported RADIUS line profile %q; inventory resolution belongs upstream", profile)
+			return c, fmt.Errorf("unsupported radius.line_profile; inventory resolution belongs upstream")
 		}
 		criteria = append(criteria, radius.PredicateSpec{Kind: radius.PredicateAttribute, Value: hex.EncodeToString(raw)})
 	}

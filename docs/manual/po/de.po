@@ -25100,6 +25100,21 @@ msgstr ""
 "transaction-timeout 20s`, `radius.transaction_timeout: 20s` und "
 "`LIPPYCAT_RADIUS_TRANSACTION_TIMEOUT=20s` dieselbe Einstellung."
 
+#: src/part5-advanced/radius.md:167
+msgid ""
+"Explicit empty values, including environment values, fail validation. "
+"Supplied selectors and scope values require nonempty strings. Additional "
+"ports accept comma-separated decimal values or a YAML list of integers or "
+"decimal strings. Durations require a positive value with units, such as "
+"`20s`. YAML nulls and fractional ports fail validation."
+msgstr ""
+"Explizit leere Werte sind ungültig. Das gilt auch für Umgebungsvariablen. "
+"Angegebene Selektoren und Geltungsbereiche erfordern nichtleere Zeichenketten. "
+"Für zusätzliche Ports sind kommagetrennte Dezimalwerte oder eine YAML-Liste "
+"aus Ganzzahlen oder dezimalen Zeichenketten zulässig. Zeitdauern erfordern "
+"einen positiven Wert mit Einheit, zum Beispiel `20s`. YAML-Nullwerte und "
+"Ports mit Nachkommastellen sind ungültig."
+
 #: src/part5-advanced/radius.md:155
 msgid "Default / accepted value"
 msgstr "Standardwert / zulässiger Wert"
@@ -30432,6 +30447,30 @@ msgstr ""
 "Zusammensetzen und ausstehende Pakete werden unter `hunter.voip.sms` oder "
 "`tap.voip.sms` konfiguriert."
 
+#: src/part5-advanced/voip.md:13
+msgid ""
+"With keyword filtering enabled, tap decodes each complete observed 3GPP SMS "
+"body for keyword and multipart selection. Supplied decoded text and segment "
+"annotations cannot replace the body of that frame."
+msgstr ""
+"Bei aktivierter Stichwortfilterung decodiert Tap den Inhalt jeder "
+"vollständig beobachteten 3GPP-SMS für die Stichwortsuche und die Auswahl "
+"mehrteiliger Nachrichten. Mitgelieferter decodierter Text und Segmentangaben "
+"können den Inhalt dieses Frames nicht ersetzen."
+
+#: src/part5-advanced/voip.md:15
+msgid ""
+"During file replay, every accepted observation, including a non-TCP packet, "
+"can retire an idle SIP TCP stream. The resulting callbacks finish before the "
+"call, media and SMS clocks advance to the new observation. This preserves "
+"the earlier context of queued SIP completions at the idle deadline."
+msgstr ""
+"Bei der Dateiwiedergabe kann jede angenommene Beobachtung, einschließlich "
+"eines Pakets ohne TCP, einen inaktiven SIP-TCP-Strom beenden. Die daraus "
+"folgenden Rückrufe werden abgeschlossen, bevor die Uhren für Anrufe, Medien "
+"und SMS zur neuen Beobachtung weiterlaufen. So behalten ausstehende SIP-"
+"Abschlüsse beim Erreichen der Inaktivitätsfrist ihren früheren Kontext."
+
 #: src/part5-advanced/voip.md:5
 msgid "SIP Signaling Flow"
 msgstr "SIP-Signalisierungsablauf"
@@ -35508,9 +35547,46 @@ msgstr ""
 "Ursache des letzten Einrichtungs- oder Aushandlungsfehlers bis zum "
 "nächsten Versuch erhalten."
 
-#: src/part3-distributed/hunt.md:118
-msgid "An explicit CLI selector replaces configured selectors, including the other selector's YAML form. Simultaneous scalar and list selectors at the same priority are rejected. Lists must contain valid, unique `host:port` addresses. Endpoint objects support only `address` and optional `tls_server_name`; credentials and verification policy come from existing TLS configuration. A server-name override requires TLS."
-msgstr "Eine ausdrücklich angegebene CLI-Auswahl ersetzt konfigurierte Auswahlen, einschließlich der YAML-Form der jeweils anderen Auswahl. Gleichzeitige Einzel- und Listenauswahlen mit derselben Priorität werden abgewiesen. Listen müssen gültige, eindeutige `host:port`-Adressen enthalten. Endpunktobjekte unterstützen nur `address` und optional `tls_server_name`; Zugangsdaten und Prüfregeln stammen aus der vorhandenen TLS-Konfiguration. Ein abweichender Servername erfordert TLS."
+#: src/part3-distributed/hunt.md:234
+msgid ""
+"The hunter chooses a processor from explicit CLI flags, then from "
+"`LIPPYCAT_HUNTER_PROCESSOR_ADDR` or `LIPPYCAT_HUNTER_PROCESSORS`, then from "
+"the selected YAML file. Choose either a scalar address or an ordered list at "
+"the highest supplied priority. The environment list uses comma-separated "
+"addresses. Lists must contain valid, unique `host:port` addresses. Endpoint "
+"objects support `address` and optional `tls_server_name`. Credentials and "
+"verification policy come from existing TLS configuration. A server-name "
+"override requires TLS."
+msgstr ""
+"Der Hunter wählt den Prozessor zuerst anhand ausdrücklich gesetzter CLI-"
+"Optionen, dann anhand von `LIPPYCAT_HUNTER_PROCESSOR_ADDR` oder "
+"`LIPPYCAT_HUNTER_PROCESSORS` und schließlich anhand der ausgewählten YAML-"
+"Datei. Geben Sie auf der höchsten verwendeten Prioritätsstufe entweder eine "
+"einzelne Adresse oder eine geordnete Liste an. In der Umgebungsvariable "
+"werden die Adressen der Liste durch Kommas getrennt. Listen müssen gültige, "
+"eindeutige `host:port`-Adressen enthalten. Endpunktobjekte unterstützen "
+"`address` und optional `tls_server_name`. Zugangsdaten und Prüfregeln "
+"stammen aus der vorhandenen TLS-Konfiguration. Ein abweichender Servername "
+"erfordert TLS."
+
+#: src/part3-distributed/hunt.md:236
+msgid ""
+"The retry settings read `LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL` and "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX` before YAML and defaults. Explicit "
+"timeout and reconnect-attempt flags take precedence. Reconnect attempts use "
+"decimal digits and preserve explicit `0`."
+msgstr ""
+"Die Einstellungen für Wiederholungsversuche lesen "
+"`LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS`, "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL` und "
+"`LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX` vor der YAML-Datei und den "
+"Standardwerten. Ausdrücklich gesetzte CLI-Optionen für das Zeitlimit und die "
+"Anzahl der Wiederverbindungsversuche haben Vorrang. Die Anzahl der "
+"Wiederverbindungsversuche wird dezimal gelesen. Eine ausdrücklich angegebene "
+"`0` bleibt erhalten."
 
 #: src/part3-distributed/process.md:633 src/part3-distributed/tap.md:512
 msgid "Upstream Failover"
@@ -41299,6 +41375,21 @@ msgstr ""
 "100% überschreiten. Fehler bei der CPU-Messung verwerfen keine unabhängig "
 "verfügbaren Messwerte für Speicher oder CPU-Kapazität."
 
+#: src/part4-administration/watch-remote.md:295
+msgid ""
+"Fleet Statistics shows how many hunters contributed to CPU and RSS "
+"summaries. Its finite memory pressure ratio uses only hunters with available "
+"RSS and a positive finite limit. RSS from unlimited hunters still "
+"contributes to the RSS total. A hunter with no usable resource sample "
+"contributes no value to these summaries."
+msgstr ""
+"Die Flottenstatistik zeigt, wie viele Hunter zu den Zusammenfassungen für "
+"CPU und RSS beigetragen haben. Das Verhältnis für die Speicherauslastung "
+"berücksichtigt nur Hunter mit verfügbarem RSS und einem positiven, endlichen "
+"Limit. RSS-Werte von Huntern ohne Speicherlimit fließen weiterhin in die "
+"RSS-Summe ein. Hunter ohne verwendbare Ressourcenmesswerte gehen nicht in "
+"diese Zusammenfassungen ein."
+
 #: src/part5-advanced/tls.md:98
 msgid ""
 "TLS hello fields and fingerprints are published only after complete, "
@@ -41411,6 +41502,7 @@ msgstr "`--http-buffer-bytes` begrenzt die gesamte logische Aufbewahrung von Ori
 #: src/part5-advanced/http.md
 msgid "The concrete HTTP packet path supports remote `HTTP_HOST` and `HTTP_URL` selection. Remote URL patterns match the escaped origin path plus optional query, case-sensitively; absolute URL patterns are rejected. Generic packet hunters do not advertise these selectors. HTTP hunter event mode is rejected until capture-generation fencing and completed-message admission are integrated."
 msgstr "Der konkrete HTTP-Paketpfad unterstützt die entfernte Auswahl mit `HTTP_HOST` und `HTTP_URL`. Entfernte URL-Muster prüfen den maskierten Ursprungspfad und die optionale Abfrage unter Beachtung der Groß- und Kleinschreibung; absolute URL-Muster werden abgelehnt. Generische Paket-Hunter kündigen diese Selektoren nicht an. Der Ereignismodus des HTTP-Hunters wird abgelehnt, bis die Abgrenzung von Erfassungsgenerationen und die Zulassung vollständiger Nachrichten integriert sind."
+
 #: src/part3-distributed/hunt.md
 msgid "In `hunt dns --forward-mode events`, domain selection runs after a complete UDP message or length-delimited TCP message has been reconstructed. All question names, answer owner names and CNAME targets participate in matching. Each completed message is selected independently, including messages sharing a TCP segment. Rejected DNS messages do not emit related tunneling notices. Connection and inventory observations remain independent of domain selection."
 msgstr "Bei `hunt dns --forward-mode events` erfolgt die Domänenauswahl nach der Rekonstruktion einer vollständigen UDP-Nachricht oder einer längenbegrenzten TCP-Nachricht. Alle Fragenamen, Namen der Antwortinhaber und CNAME-Ziele werden beim Abgleich berücksichtigt. Jede vollständige Nachricht wird unabhängig ausgewählt, auch wenn mehrere Nachrichten dasselbe TCP-Segment teilen. Abgelehnte DNS-Nachrichten erzeugen keine zugehörigen Tunneling-Meldungen. Verbindungs- und Inventarbeobachtungen bleiben von der Domänenauswahl unabhängig."
@@ -41953,6 +42045,19 @@ msgstr "Zuverlässige Paketerfassung während einer Trennung erfordert eine zuvo
 msgid "Tap publishes its complete local filter policy, including an explicitly empty policy, before capture in ordinary mode or with shared-policy `startup: local`. Shared `startup: wait` cannot initialize selection from a provisional empty store; `wait` and `cached` require a verified snapshot. Merely configuring `--no-filter-policy allow` grants no initial authority. Only an initialized empty policy permits intentional broad capture with `allow`; an unavailable or invalid initial policy remains blocked. Active selectors for another protocol are not treated as an empty policy."
 msgstr "Tap veröffentlicht seine vollständige lokale Filterrichtlinie einschließlich einer ausdrücklich leeren Richtlinie vor der Erfassung im gewöhnlichen Modus oder mit `startup: local` für gemeinsame Richtlinien. Das gemeinsame `startup: wait` kann die Auswahl nicht aus einem vorläufig leeren Speicher initialisieren; `wait` und `cached` erfordern einen verifizierten Snapshot. Allein das Konfigurieren von `--no-filter-policy allow` erteilt keine anfängliche Berechtigung. Nur eine initialisierte leere Richtlinie erlaubt mit `allow` absichtlich breite Paketerfassung; eine nicht verfügbare oder ungültige Anfangsrichtlinie bleibt gesperrt. Aktive Selektoren für ein anderes Protokoll werden nicht als leere Richtlinie behandelt."
 
+#: src/part3-distributed/tap.md:98
+msgid ""
+"Tap reports successful startup after every configured local source has "
+"activated. The virtual hunter shows `WARNING` while capture is inactive or "
+"waiting for policy. It shows `HEALTHY` when the current capture generation "
+"is active and policy allows processing."
+msgstr ""
+"Tap meldet den erfolgreichen Start, sobald alle konfigurierten lokalen "
+"Quellen aktiviert sind. Der virtuelle Hunter zeigt `WARNING`, solange die "
+"Erfassung inaktiv ist oder auf die Richtlinie wartet. Er zeigt `HEALTHY`, "
+"wenn die aktuelle Erfassungsgeneration aktiv ist und die Richtlinie die "
+"Verarbeitung erlaubt."
+
 # Published capture policy initialization and equivalent renewal.
 msgid "Equivalent policy renewals that change only revision metadata refresh the current matcher references, including RADIUS revisions, without restarting capture, TCP framing or event production. Selection proofs and call lifetimes survive these renewals. Changes to predicates, authority, group, scope or task generation still require a policy boundary; an actual policy replacement remains rejected during an active finite file pass."
 msgstr "Gleichwertige Richtlinienerneuerungen, die nur Revisionsmetadaten ändern, aktualisieren die aktuellen Matcher-Referenzen einschließlich RADIUS-Revisionen, ohne Paketerfassung, TCP-Rahmenbildung oder Ereignisproduktion neu zu starten. Auswahlbelege und Anruflebensdauern bleiben bei diesen Erneuerungen erhalten. Änderungen an Prädikaten, Berechtigung, Gruppe, Geltungsbereich oder Aufgabengeneration erfordern weiterhin eine Richtliniengrenze; ein tatsächlicher Richtlinienaustausch bleibt während eines aktiven endlichen Dateidurchlaufs abgelehnt."
@@ -42454,6 +42559,19 @@ msgstr "`67108864`"
 msgid "Best-effort memory and disk queues retain the original local selecting lifetimes until final send admission. Revoked IDs are removed; a packet with no surviving original alternative is discarded. Equivalent renewals preserve selection, but removing and re-adding a rule cannot restore old evidence. Signed capture grants and the configured SIP-all source policy retain their separate authority checks. Reliable committed records keep their immutable receipt and replay contract."
 msgstr "Best-Effort-Speicher- und Festplattenwarteschlangen bewahren die ursprünglichen lokalen Selektorlaufzeiten bis zur endgültigen Sendezulassung. Widerrufene IDs werden entfernt; ein Paket ohne fortbestehende ursprüngliche Alternative wird verworfen. Gleichwertige Erneuerungen erhalten die Auswahl, aber das Entfernen und erneute Hinzufügen einer Regel stellt alte Nachweise nicht wieder her. Signierte Erfassungsfreigaben und die konfigurierte SIP-all-Quellrichtlinie behalten ihre getrennten Berechtigungsprüfungen. Zuverlässig übernommene Datensätze behalten ihren unveränderlichen Quittungs- und Wiederholungsvertrag."
 
+#: src/part3-distributed/hunt.md:767
+msgid ""
+"Ordinary processor-selected RTP in either queue must still resolve to the "
+"same active media rule at send admission. Removal, expiry, an ambiguous "
+"match or a replaced processor control session can invalidate the queued "
+"selection. Its lifetime evidence stays with the hunter process."
+msgstr ""
+"Reguläres, vom Prozessor ausgewähltes RTP in beiden Warteschlangen muss bei "
+"der Sendezulassung weiterhin derselben aktiven Medienregel entsprechen. "
+"Entfernen oder Ablauf der Regel, eine mehrdeutige Übereinstimmung oder eine "
+"ersetzte Prozessor-Steuersitzung können die Auswahl in der Warteschlange "
+"ungültig machen. Der Nachweis der Regelgültigkeit bleibt im Hunter-Prozess."
+
 msgid "The best-effort overflow buffer belongs to its current process owner. Startup discards earlier batch files; this buffer does not provide restart recovery. Replay requires the original local admission sidecar, bound to the exact stored bytes and packet count. Missing or changed ordinary selection evidence fails closed. Use the separate reliable packet or event stores for their documented restart guarantees."
 msgstr "Der Best-Effort-Überlaufpuffer gehört seinem aktuellen Prozesseigentümer. Beim Start werden ältere Stapeldateien verworfen; dieser Puffer bietet keine Wiederherstellung nach einem Neustart. Die Wiederholung erfordert die ursprünglichen lokalen Zulassungsdaten, gebunden an die exakten gespeicherten Bytes und die Paketanzahl. Fehlende oder geänderte gewöhnliche Auswahlnachweise führen zur Ablehnung. Verwenden Sie die getrennten zuverlässigen Paket- oder Ereignisspeicher für deren dokumentierte Neustartgarantien."
 
@@ -42530,6 +42648,62 @@ msgstr "Anwendungsfilterung und lokale DNS-Tunnelerkennung von Hunter und Tap be
 msgid "For source-order file analysis, timestamp-less PCAPNG records use the effective high-water time seen so far in the pass, or zero before any earlier observation. That initial synthetic zero also participates in the high-water timeline. Backward timestamps do not lower that analysis clock. Original capture metadata retains the missing timestamp and its explicit provenance marker; this synthesis does not invent an original observation time."
 msgstr "Bei der Dateianalyse in Quellreihenfolge verwenden PCAPNG-Datensätze ohne Zeitstempel den bisher höchsten effektiven Zeitwert des Durchlaufs oder null, wenn noch keine Beobachtung vorliegt. Diese anfängliche synthetische Null nimmt ebenfalls an der monotonen Zeitlinie teil. Rückläufige Zeitstempel setzen diese Analyseuhr nicht zurück. Die ursprünglichen Erfassungsmetadaten bewahren den fehlenden Zeitstempel und seine ausdrückliche Herkunftsmarkierung; diese Ergänzung erfindet keinen ursprünglichen Beobachtungszeitpunkt."
 
+#: src/part3-distributed/hunt.md:156 src/part3-distributed/tap.md:155
+msgid ""
+"Reliable file hunters independently negotiate exact file provenance with "
+"every relay and the receiving processor. Original packet-view support alone "
+"is insufficient; older peers refuse readiness while retained custody stays "
+"intact. File argument, section, interface and record identity, original "
+"lengths, exact timestamps and explicit missing-time markers travel with the "
+"represented bytes. Authenticated source sessions own separate replay clocks "
+"and joined parser, call and output lifetimes across reconnects; they share "
+"existing aggregate resource limits. File observations remain historical and "
+"cannot renew authorization or shared logical LI evidence. An authenticated "
+"source retirement request, rather than a transport disconnect, ends the "
+"receiver’s file lifetime; the receiver signs completion after accepted "
+"output joins. Local tap keeps the equivalent native path without a loopback "
+"transport; its existing external-upstream restriction remains."
+msgstr ""
+"Zuverlässige Datei-Hunter handeln exakte Dateiprovenienz unabhängig mit "
+"jedem Relay und dem empfangenden Prozessor aus. Unterstützung für "
+"ursprüngliche Paketansichten allein reicht nicht aus; ältere Gegenstellen "
+"verweigern Bereitschaft, während zurückgehaltene Verwahrung unverändert "
+"bleibt. Dateiargument-, Abschnitts-, Schnittstellen- und Datensatzidentität, "
+"ursprüngliche Längen, exakte Zeitstempel und explizite Kennzeichnungen "
+"fehlender Zeit reisen mit den dargestellten Bytes. Authentifizierte "
+"Quellsitzungen besitzen über Neuverbindungen hinweg getrennte "
+"Wiedergabeuhren sowie gemeinsam abgeschlossene Parser-, Anruf- und "
+"Ausgabelebensdauern; sie teilen vorhandene aggregierte Ressourcengrenzen. "
+"Dateibeobachtungen bleiben historisch und können weder Autorisierung noch "
+"gemeinsam genutzte logische LI-Evidenz erneuern. Eine authentifizierte "
+"Anforderung zur Quellbeendigung statt einer Transporttrennung beendet die "
+"Dateilebensdauer beim Empfänger; dieser signiert den Abschluss, nachdem "
+"angenommene Ausgaben vollständig abgeschlossen sind. Lokales Tap behält den "
+"gleichwertigen nativen Pfad ohne Loopback-Transport; seine vorhandene "
+"Einschränkung für externe Upstreams bleibt bestehen."
+
+#: src/part3-distributed/hunt.md:158 src/part3-distributed/tap.md:157
+msgid ""
+"Compatible remote monitors negotiate the file profile and retain physical "
+"file facts alongside the displayed analysis time. Replayed file progress "
+"cannot expire live monitoring state. Classic-PCAP exports preserve "
+"representable physical originals and truncation lengths; missing physical "
+"timestamps, representative derived products and dates outside that format’s "
+"range fail explicitly instead of becoming apparently original packets. "
+"Packet-view recipes preserve the physical bytes while selecting the decoded "
+"analysis view. Legacy packets keep their existing interpretation."
+msgstr ""
+"Kompatible entfernte Monitore handeln das Dateiprofil aus und behalten "
+"physische Dateifakten neben der angezeigten Analysezeit. "
+"Wiedergabefortschritt einer Datei kann keinen Live-Monitoring-Zustand "
+"ablaufen lassen. Exporte als klassisches PCAP bewahren darstellbare "
+"physische Originale und Abschneidelängen; fehlende physische Zeitstempel, "
+"repräsentative abgeleitete Produkte und Daten außerhalb des Formatbereichs "
+"führen zu einem expliziten Fehler, statt scheinbar ursprüngliche Pakete zu "
+"werden. Paketansichtsrezepte bewahren die physischen Bytes und wählen "
+"gleichzeitig die dekodierte Analyseansicht. Ältere Pakete behalten ihre "
+"vorhandene Interpretation."
+
 msgid "SIP parser and handoff retention limits default to `67108864` and `16777216` bytes. Configure `voip.sip_retained_payload_bytes` and `voip.sip_retained_metadata_bytes`, or `LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES` and `LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES`. Environment values override YAML. Explicit values must be positive unsigned decimal integers; typed zero selects the defaults. The allowances are shared across capture domains, stream directions, shards and policy generations. Payload and metadata exhaustion are independent resource refusals; finite capture reports an error after draining accepted work. These settings are separate from stream counts, forwarding queues and the `voip.tcp_memory_limit` allocation alert and garbage collection threshold. They do not cap allocator overhead or process RSS. There are no dedicated CLI flags. SMS assembly and other protocol owners retain separate resource limits; these settings do not cap every capture allocation."
 msgstr "Die Aufbewahrungsgrenzen für SIP-Parser und Übergaben betragen standardmäßig `67108864` und `16777216` Bytes. Konfigurieren Sie `voip.sip_retained_payload_bytes` und `voip.sip_retained_metadata_bytes` oder `LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES` und `LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES`. Umgebungswerte haben Vorrang vor YAML. Explizite Werte müssen positive vorzeichenlose Dezimalzahlen sein; typisierte Null wählt die Standardwerte. Die Kontingente werden über Erfassungsdomänen, Stromrichtungen, Shards und Richtliniengenerationen hinweg geteilt. Die Erschöpfung von Nutzdaten oder Metadaten führt zu unabhängigen Ressourcenverweigerungen; eine endliche Erfassung meldet nach dem Abarbeiten akzeptierter Arbeit einen Fehler. Diese Einstellungen sind unabhängig von der Stromanzahl, Weiterleitungswarteschlangen und dem Schwellenwert für Speicherwarnungen und Garbage Collection `voip.tcp_memory_limit`. Sie begrenzen weder den Verwaltungsaufwand des Allokators noch das Prozess-RSS. Es gibt keine eigenen CLI-Flags. Die SMS-Zusammensetzung und andere Protokollbesitzer behalten separate Ressourcengrenzen; diese Einstellungen begrenzen nicht jede Speicherzuweisung der Erfassung."
 
@@ -42551,6 +42725,20 @@ msgstr "`show config` gibt die lokalen Einstellungen als JSON-Objekt aus und ers
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "`show config --effective --source live` prints version 1 diagnostics for common hunter resources: requested and effective values, their units, source, scope and applicability. Use `--source offline` for file capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline."
 msgstr "`show config --effective --source live` gibt Diagnosen der Version 1 für allgemeine Hunter-Ressourcen aus: angeforderte und wirksame Werte, ihre Einheiten, Herkunft, Geltungsbereiche und Anwendbarkeit. Verwenden Sie `--source offline` für die Erfassung aus Dateien. Deaktivierte Festplattenkapazität ist inaktiv; Einstellungen für die Live-Erfassung sind offline nicht anwendbar."
+
+#: src/part4-administration/cli-admin.md:355
+msgid ""
+"The offline view includes all six `hunter.offline.max_*` reader limits. It "
+"shows the temporary storage limit as inactive because hunter file replay "
+"streams in source order. The live view marks the reader limits inapplicable. "
+"The report displays configured limits without opening or printing input "
+"paths."
+msgstr ""
+"Die Offline-Ansicht zeigt alle sechs Leserlimits aus `hunter.offline.max_*`. "
+"Das Limit für temporären Speicher ist inaktiv, da der Hunter die Dateien in "
+"der angegebenen Reihenfolge einliest. In der Live-Ansicht sind die Leserlimits "
+"als nicht anwendbar gekennzeichnet. Der Bericht zeigt die konfigurierten "
+"Limits, ohne Eingabepfade zu öffnen oder auszugeben."
 
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "The effective view uses the same strict common-resource resolver as hunter startup. It does not query a running hunter or open capture devices, stores or listeners. Backend measurements remain unavailable before capture starts. A `viper` source means the public configuration API cannot determine whether the selected value came from a file, a programmatic override or a registered default. Protocol-specific resources and other roles are outside this view."
@@ -42801,6 +42989,24 @@ msgstr "Dateieingaben behalten den konfigurierten Weiterleitungsmodus und das Zu
 msgid "Explicit event mode supports `reliable` and `memory-only` delivery profiles for file input, with packet fallback disabled. EOF joins native protocol analysis and dispatcher sink admission, then waits for receiver acknowledgements of the sealed producer target. Reliable acknowledgements confirm durable receiver custody; memory-only acknowledgements confirm volatile receiver acceptance. A later corrupt record drains the accepted prefix and returns the source error. Cancellation preserves unacknowledged reliable custody. Completion still requires the final status acknowledgement. Original capture times and source identities remain unchanged; EOF does not invent a future analysis timestamp."
 msgstr "Der ausdrücklich gewählte Ereignismodus unterstützt die Zustellprofile `reliable` und `memory-only` für Dateieingaben, bei deaktiviertem Paketfallback. EOF wartet auf die native Protokollanalyse und die Annahme durch die Dispatcher-Senke, anschließend auf Empfängerquittungen für das versiegelte Produzentenziel. Zuverlässige Quittungen bestätigen dauerhafte Verwahrung beim Empfänger; reine Speicherquittungen bestätigen flüchtige Annahme beim Empfänger. Bei einem späteren beschädigten Datensatz wird das angenommene Präfix abgearbeitet und der Quellfehler zurückgegeben. Ein Abbruch bewahrt unquittierte zuverlässige Verwahrung. Der Abschluss erfordert weiterhin die abschließende Statusquittung. Ursprüngliche Erfassungszeiten und Quellidentitäten bleiben unverändert; EOF erfindet keinen zukünftigen Analysezeitstempel."
 
+#: src/part3-distributed/hunt.md:170
+msgid ""
+"An assigned event rejected by the wire encoder, including a Go-zero "
+"(`time.Time{}`) timestamp, produces an exact transport loss. The existing "
+"event loss report distinguishes that failure from a kind unavailable to the "
+"peer and from an assigned event omitted by destination policy. Analysis "
+"refusals before an event receives an identity stay in the analysis counter. "
+"Each of these observations is separate from packet-drop totals."
+msgstr ""
+"Ein Ereignis mit zugewiesener Identität, das der Transportencoder "
+"zurückweist, etwa wegen eines Go-Nullzeitstempels (`time.Time{}`), erzeugt "
+"einen exakt erfassten Transportverlust. Der Bericht über Ereignisverluste "
+"unterscheidet diesen Fehler von einem Ereignistyp, den die Gegenstelle nicht "
+"unterstützt, und von einem zugewiesenen Ereignis, das aufgrund der "
+"Zielrichtlinie ausgelassen wird. Analyseablehnungen vor der Zuweisung einer "
+"Ereignisidentität verbleiben im Analysezähler. Diese Beobachtungen werden "
+"getrennt von den Summen verworfener Pakete gezählt."
+
 
 #: src/part3-distributed/hunt.md:141
 msgid "After source EOF, a finite hunter reports `WARNING` while accepted output drains, unless a source or terminal fault requires `ERROR`. Queued originals retain their capture epoch; EOF neither replaces their authority nor renews it. After readers, protocol finalizers and the selected delivery profile settle, clean EOF reports `STOPPING`; a source corruption error keeps `ERROR` precedence."
@@ -42821,10 +43027,6 @@ msgstr "Das optionale `capture_queue_retired_packet_products` meldet vor der Aus
 msgid "The capture queue retirement line shows `capture_queue_retired_packet_products`, independently of selected forwarding retirement. Reported zero is measured; missing legacy values remain unavailable, with partial sums labeled accordingly. This counter is not added to reported drops. See [capture totals](operations.md#capture-totals) for its exact ownership boundary."
 msgstr "Die Zeile für verworfene Erfassungswarteschlangenprodukte zeigt `capture_queue_retired_packet_products` unabhängig von Verwerfungen ausgewählter Weiterleitung. Eine gemeldete Null ist gemessen; fehlende Altwerte bleiben nicht verfügbar, und Teilsummen werden entsprechend gekennzeichnet. Dieser Zähler wird nicht zu gemeldeten Verwerfungen addiert. Die genaue Besitzgrenze steht unter [Erfassungssummen](operations.md#capture-totals)."
 
-#: src/part3-distributed/hunt.md
-msgid "The current event wire encoder cannot represent Go-zero (`time.Time{}`) event timestamps. It reports explicit event omissions instead of substituting another time. Native replay time and original packet metadata retain their existing meaning."
-msgstr "Der aktuelle Encoder des Ereignisprotokolls kann Ereigniszeitstempel mit dem Go-Nullwert (`time.Time{}`) nicht darstellen. Er meldet explizite Ereignisauslassungen, statt eine andere Zeit einzusetzen. Die native Wiedergabezeit und die Metadaten der ursprünglichen Pakete behalten ihre bisherige Bedeutung."
-
 # Ordered file input.
 #: src/part3-distributed/hunt.md:119 src/part3-distributed/tap.md:114
 msgid "Up to 64 file arguments are read in the supplied order on each pass, including repeated paths; timestamps do not reorder records. Supported PCAP, PCAPNG and gzip inputs use bounded readers and cancellable backpressure. By default, one unpaced pass runs without live-capture privileges."
@@ -42839,8 +43041,26 @@ msgid "Before another pass starts, accepted packets and native protocol output s
 msgstr "Bevor ein weiterer Durchlauf beginnt, werden angenommene Pakete und native Protokollausgaben bis zur gewählten Grenze der lokalen Verarbeitung oder der bestätigten Übernahme durch den Empfänger abgeschlossen. Eingaben werden erneut geprüft, Erfassungsanalyse und Wiedergabeuhren beginnen neu, und eine konfigurierte Zeitsteuerung startet mit dem neuen Durchlauf. Kumulative Zähler, aktuelle Filter und Berechtigungsfristen gehören weiterhin zum gesamten Lauf: Eine Wiederholung erneuert weder Berechtigungen noch verändert sie ursprüngliche Zeitstempel. Ein Quellfehler arbeitet das angenommene Präfix ab und beendet den Lauf; ein Abschlussfehler verhindert den nächsten Durchlauf. Nur der letzte Durchlauf veröffentlicht den endgültigen Abschlussstatus."
 
 #: src/part3-distributed/hunt.md:125
-msgid "Each reliable raw hunter pass uses a fresh capture epoch and producer session on the same authenticated registration. The settled sender spool rotates atomically to checkpoint version 2 while retaining its immutable bootstrap identity. Older binaries reject a rotated version-2 spool; downgrade requires a separately initialized compatible store, not editing or rolling back its identity files."
-msgstr "Jeder zuverlässige Raw-Packet-Durchlauf des Hunters verwendet eine neue Erfassungsepoche und Produzentensitzung innerhalb derselben authentifizierten Registrierung. Der abgearbeitete Sender-Spool wechselt atomar zur Checkpoint-Version 2 und behält seine unveränderliche ursprüngliche Identität. Ältere Binärdateien lehnen einen auf Version 2 umgestellten Spool ab; ein Downgrade erfordert einen separat initialisierten kompatiblen Speicher, statt dessen Identitätsdateien zu bearbeiten oder zurückzusetzen."
+msgid ""
+"Each reliable raw hunter pass uses a fresh capture epoch and producer "
+"session on the same authenticated registration. Exact file provenance "
+"requires sender checkpoint version 3 and receiver custody version 2, "
+"prepared durably before file data or readiness. Existing legacy records keep "
+"their original meaning. Older binaries reject these prepared stores; "
+"preserve the complete directories and recover with a compatible binary "
+"rather than editing versions or identity files. Existing version-2 epoch-"
+"rotation spools remain readable by current binaries."
+msgstr ""
+"Jeder zuverlässige Rohpaket-Durchlauf eines Hunters verwendet eine neue "
+"Erfassungsepoche und Produzentensitzung auf derselben authentifizierten "
+"Registrierung. Exakte Dateiprovenienz erfordert Sender-Checkpoint-Version 3 "
+"und Empfänger-Verwahrungsversion 2, die vor Dateidaten oder Bereitschaft "
+"dauerhaft vorbereitet werden. Vorhandene ältere Datensätze behalten ihre "
+"ursprüngliche Bedeutung. Ältere Binärdateien lehnen diese vorbereiteten "
+"Speicher ab; bewahren Sie die vollständigen Verzeichnisse auf und stellen "
+"Sie sie mit einer kompatiblen Binärdatei wieder her, statt Versionen oder "
+"Identitätsdateien zu bearbeiten. Vorhandene Speicher mit Epochenrotation in "
+"Version 2 bleiben für aktuelle Binärdateien lesbar."
 
 #: src/part3-distributed/hunt.md:133
 msgid "Only `hunter.offline.files`, `hunter.offline.pace` and `hunter.offline.repeat_count` are supported in the `hunter.offline` configuration subtree and `LIPPYCAT_HUNTER_OFFLINE_*` environment namespace. Other options, including timestamp ordering, fail before runtime setup even when their value is zero, false, null or empty. Repeating `--read-file` adds another file argument; it does not enable an unlimited replay loop."
@@ -43004,6 +43224,19 @@ msgstr "Gemeinsame aktive Schnittstellendeskriptoren aller offenen Leser."
 msgid "Reader limits are shared across one native input operation or pass, independently of capture queues, fragment retention and protocol analysis budgets. Validation requires `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes` and enough reader space for the checked workspace. Before reading, the reader conservatively reserves two maximum records, two maximum packets, gzip/bufio and option buffers, and exact interface tables. Metadata-heavy PCAPNG can exhaust the aggregate reader limit before allocation; a later limit failure preserves and drains the accepted prefix."
 msgstr "Die Lesergrenzen werden innerhalb eines nativen Eingabevorgangs oder Durchlaufs gemeinsam genutzt, unabhängig von Erfassungswarteschlangen, Fragmentaufbewahrung und Protokollanalysebudgets. Die Validierung erfordert `max_packet_bytes + 16 <= max_record_bytes <= max_reader_bytes` und genügend Leserspeicher für den geprüften Arbeitsbereich. Vor dem Lesen reserviert der Leser konservativ zwei maximale Datensätze, zwei maximale Pakete, gzip/bufio- und Optionspuffer sowie exakt dimensionierte Schnittstellentabellen. Metadatenreiche PCAPNG-Dateien können die gemeinsame Lesergrenze vor der Speicherzuweisung ausschöpfen; ein späterer Grenzfehler erhält das angenommene Präfix und arbeitet es ab."
 
+#: src/part3-distributed/hunt.md:148
+msgid ""
+"Classic PCAP requires a nonzero snap length in its file header. PCAPNG uses "
+"zero to indicate no per-interface cap. The reader still enforces its "
+"configured packet and record limits, and compatible forwarding preserves the "
+"original interface value."
+msgstr ""
+"Klassisches PCAP erfordert im Dateikopf eine von null verschiedene Snap-"
+"Länge. Bei PCAPNG steht null für eine Schnittstelle ohne eigene Obergrenze. "
+"Der Leser setzt weiterhin seine konfigurierten Paket- und Datensatzgrenzen "
+"durch. Bei kompatibler Weiterleitung bleibt der ursprüngliche "
+"Schnittstellenwert erhalten."
+
 #: src/part3-distributed/hunt.md:148 src/part3-distributed/tap.md:145
 msgid "Native source-order streaming, including gzip input, currently creates no temporary files; `max_temp_bytes` does not enable or force spooling. Shared indexed storage retains its stricter existing memory ledger and rejects a storage disk allowance above this temporary limit before work begins; the reader limit does not create an independent subledger."
 msgstr "Natives Streaming in Quellreihenfolge, einschließlich gzip-Eingaben, erstellt derzeit keine temporären Dateien; `max_temp_bytes` aktiviert oder erzwingt kein Spooling. Der gemeinsam genutzte indizierte Speicher behält seine strengere bestehende Speicherbilanz bei und lehnt ein Festplattenbudget des Speichers oberhalb dieser temporären Grenze vor Arbeitsbeginn ab; die Lesergrenze erstellt keine unabhängige Teilbilanz."
@@ -43133,6 +43366,7 @@ msgstr "LI unterstützt wiederholte Tap-Dateieingaben. Jeder Durchlauf besitzt e
 #: src/part3-distributed/tap.md:124
 msgid "Accepted LI output and deferred callbacks settle before the next pass starts. Task authorization, revocation, destination checks and original delivery deadlines remain in force. RADIUS requests and their uniquely associated replies share a CIN within a pass; a new capture epoch identifies a separate exchange without extending its original request lifetime. Repetition does not reactivate tasks or renew logical call evidence."
 msgstr "Angenommene LI-Ausgaben und zurückgestellte Rückrufe werden vor dem nächsten Durchlauf abgearbeitet. Aufgabenberechtigung, Widerruf, Zielprüfungen und ursprüngliche Übermittlungsfristen bleiben wirksam. RADIUS-Anfragen und ihre eindeutig zugeordneten Antworten teilen innerhalb eines Durchlaufs eine CIN; eine neue Erfassungsepoche kennzeichnet einen getrennten Austausch, ohne dessen ursprüngliche Anfragelaufzeit zu verlängern. Wiederholungen reaktivieren keine Aufgaben und erneuern keine logischen Anrufnachweise."
+
 #: src/part3-distributed/hunt.md:517
 msgid ""
 "POP3 packet mode (`--protocol pop3`, default port `110`) selects completed "
@@ -43939,6 +44173,45 @@ msgstr "Bei gesperrtem Start betreibt der Hunter seine Steuerverbindung und Aufb
 #: src/part3-distributed/hunt.md:250
 msgid "Bare RPC status errors, network failures and TLS failures do not persist a block. A denial must be a fresh signed decision for the exact source and destination, issued after source authentication. The current processor issues signed grants only; it does not yet issue signed denial decisions. A verified denial received from a compatible peer stops local production before durable block publication."
 msgstr "Reine RPC-Statusfehler sowie Netzwerk- und TLS-Fehler speichern keine Sperre. Eine Ablehnung muss eine frische signierte Entscheidung für die exakte Quelle und das exakte Ziel sein, die nach der Quellauthentifizierung ausgestellt wurde. Der aktuelle Prozessor stellt nur signierte Freigaben aus; signierte Ablehnungen stellt er noch nicht aus. Eine von einem kompatiblen Peer empfangene verifizierte Ablehnung stoppt die lokale Produktion vor der dauerhaften Veröffentlichung der Sperre."
+
+#: src/part3-distributed/hunt.md:260
+msgid ""
+"The `selected_packet_products` counter measures envelopes that survive "
+"selection when hunter or tap seals a packet batch, before queue or custody "
+"admission. The processor shows the current source count separately from "
+"received batch snapshots. Sending or replaying a sealed batch does not "
+"increment it. A present zero is measured. Event-only hunters and older peers "
+"can omit the field."
+msgstr ""
+"Der Zähler `selected_packet_products` erfasst Paketumschläge, die beim "
+"Abschließen eines Paketstapels durch Hunter oder Tap die Auswahl bestehen, "
+"bevor sie in die Warteschlange oder Verwahrung gelangen. Der Prozessor zeigt "
+"den aktuellen Quellwert getrennt von den Momentaufnahmen empfangener Stapel "
+"an. Das Senden oder Wiedergeben eines abgeschlossenen Stapels erhöht den "
+"Zähler nicht. Eine vorhandene Null ist ein Messwert. Hunter im reinen "
+"Ereignismodus und ältere Gegenstellen können das Feld weglassen."
+
+#: src/part3-distributed/hunt.md:262
+msgid ""
+"Reliable raw hunters report `raw_destination_refused_packet_products` as a "
+"cumulative source counter in heartbeat status and sealed batch statistics. "
+"It counts selected packet products that the destination policy refuses "
+"before raw sequence assignment. The processor carries heartbeat and received "
+"batch observations separately. The counter is independent of transport loss, "
+"retention loss and custody receipts. A reported zero means the reliable raw "
+"owner observed no refusals in its current lifetime. Older sources, best-"
+"effort delivery and local tap omit this diagnostic."
+msgstr ""
+"Hunter mit zuverlässiger Rohpaketierung melden "
+"`raw_destination_refused_packet_products` als kumulativen Zähler pro Quelle "
+"im Heartbeat-Status und in der Statistik abgeschlossener Batches. Er zählt "
+"ausgewählte Paketprodukte, die die Zielrichtlinie vor der Vergabe einer "
+"Rohpaket-Sequenznummer ablehnt. Der Prozessor führt Heartbeat-Daten und "
+"Beobachtungen empfangener Batches getrennt. Der Zähler ist unabhängig von "
+"Transportverlusten, Aufbewahrungsverlusten und Verwahrungsquittungen. Eine "
+"gemeldete Null bedeutet, dass die zuständige Komponente während ihrer "
+"aktuellen Laufzeit keine Ablehnungen beobachtet hat. Ältere Quellen, Best-"
+"Effort-Übertragung und lokales Tap lassen diese Diagnose aus."
 
 #: src/part3-distributed/processor-failover.md:160
 msgid "Hunter event forwarding supports [Event destination access](hunt.md#event-destination-access). Reliable raw hunters support [Raw packet destination access](hunt.md#raw-packet-destination-access), including a fresh signed challenge before enabling a saved block. A signed readiness receipt alone cannot clear it. Blocked custody retains receipt and retention handling; explicit purge remains unavailable."

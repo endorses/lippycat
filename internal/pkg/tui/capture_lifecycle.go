@@ -40,9 +40,9 @@ func (m Model) handleRestartCaptureMsg(msg components.RestartCaptureMsg) (Model,
 	m.uiState.DetailsPanel.SetPacket(nil)
 
 	// Stop any active streaming save before switching modes
-	if m.activeWriter != nil {
-		// Close writer synchronously (must complete before mode switch)
-		if err := m.activeWriter.Close(); err != nil {
+	if m.activeWriter != nil || m.streamingSaves.retiring() {
+		// Join active and retiring writers before switching capture owners.
+		if err := m.retireStreamingSave().join(); err != nil {
 			// Log error but continue with mode switch
 			logger.Warn("Failed to close streaming writer during mode switch",
 				"error", err,

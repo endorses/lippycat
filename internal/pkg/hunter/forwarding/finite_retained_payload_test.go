@@ -1,0 +1,149 @@
+//go:build hunter || all
+
+package forwarding
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/stretchr/testify/require"
+)
+
+func TestDetachedFiniteRetainedPublicationFlushesAndWaitsWithoutPartialCharge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, second := replayQueuePacket(t, 1), replayQueuePacket(t, 2)
+		metadata := &data.PacketMetadata{Protocol: "SMTP", Email: &data.EmailMetadata{Subject: "detached mail"}}
+		metadataBytes, err := grpcadapter.MetadataReservationBytes(metadata)
+		require.NoError(t, err)
+		productBytes := uint64(len(first.Data)) + metadataBytes
+		pool := payloadbudget.New(productBytes)
+		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+		stats := &flowStats{}
+		producer, err := NewChecked(Config{BatchSize: 10, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, stats, nil, t.Context(), queue.batches)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, producer.Close()) }()
+		first.Source.CapturePolicyGeneration = producer.captureGeneration
+		second.Source.CapturePolicyGeneration = producer.captureGeneration
+		sender, stream, stop := newFiniteReplaySender(t, queue, stats, packetwire.OfflineProvenanceVersion)
+		defer stop()
+		sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
+		sender.ReleaseAdmission()
+		started := time.Now()
+		require.NoError(t, producer.PublishDetachedRetainedPacket(t.Context(), first, metadata))
+		result := make(chan error, 1)
+		go func() { result <- producer.PublishDetachedRetainedPacket(t.Context(), second, metadata) }()
+		synctest.Wait()
+		require.Empty(t, result)
+		require.Len(t, queue.batches, 1)
+		require.Empty(t, stream.batches)
+		require.Equal(t, productBytes, pool.Snapshot().Bytes)
+		require.Nil(t, second.Metadata)
+		require.Zero(t, second.PreparedMetadataReservationBytes())
+		require.NoError(t, producer.WithCaptureBoundary(func() error { return nil }))
+		sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME})
+		require.NoError(t, <-result)
+		producer.SendBatch()
+		require.NoError(t, sender.WaitDelivery(t.Context()))
+		for i, expected := range []*pipeline.PacketEnvelope{first, second} {
+			batch := <-stream.batches
+			requireReplayQueueBatch(t, batch, uint64(i+1), expected)
+			require.Equal(t, "detached mail", batch.GetPackets()[0].GetMetadata().GetEmail().GetSubject())
+		}
+		require.Zero(t, time.Since(started))
+		require.Zero(t, stats.GetDropped())
+		require.Zero(t, pool.Snapshot().Bytes)
+	})
+}
+
+func TestDetachedFiniteRetainedCancellationPreservesAcceptedPrefix(t *testing.T) {
+	for _, sealing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "route_capacity", true: "another_seal"}[sealing], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				first, second, third := replayQueuePacket(t, 1), replayQueuePacket(t, 2), replayQueuePacket(t, 3)
+				pool := payloadbudget.New(uint64(len(first.Data) + len(second.Data)))
+				queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+				stats := &flowStats{}
+				producer, err := NewChecked(Config{BatchSize: 10, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, stats, nil, t.Context(), queue.batches)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, producer.Close()) }()
+				sender, stream, stop := newFiniteReplaySender(t, queue, stats, packetwire.OfflineProvenanceVersion)
+				defer stop()
+				sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
+				sender.ReleaseAdmission()
+				for _, packet := range []*pipeline.PacketEnvelope{first, second, third} {
+					packet.Source.CapturePolicyGeneration = producer.captureGeneration
+				}
+				require.NoError(t, producer.PublishDetachedRetainedPacket(t.Context(), first, nil))
+				producer.SendBatch()
+				require.NoError(t, producer.PublishDetachedRetainedPacket(t.Context(), second, nil))
+				sealed := make(chan struct{})
+				if sealing {
+					go func() { producer.SendBatch(); close(sealed) }()
+					synctest.Wait()
+					require.Empty(t, sealed)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				released := &atomic.Int64{}
+				third.ReleaseCaptureSelection = func() { released.Add(1) }
+				result := make(chan error, 1)
+				go func() { result <- producer.PublishDetachedRetainedPacket(ctx, third, nil) }()
+				synctest.Wait()
+				require.Empty(t, result)
+				cancel()
+				require.ErrorIs(t, <-result, context.Canceled)
+				require.EqualValues(t, 1, released.Load())
+				require.Len(t, queue.batches, 1)
+				require.EqualValues(t, len(first.Data)+len(second.Data), pool.Snapshot().Bytes)
+				sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME})
+				if sealing {
+					<-sealed
+				} else {
+					producer.SendBatch()
+				}
+				err = sender.WaitDelivery(t.Context())
+				require.ErrorIs(t, err, ErrDeliveryIncomplete)
+				require.ErrorIs(t, err, context.Canceled)
+				requireReplayQueueBatch(t, <-stream.batches, 1, first)
+				requireReplayQueueBatch(t, <-stream.batches, 2, second)
+				require.Zero(t, pool.Snapshot().Bytes)
+			})
+		})
+	}
+}
+
+func TestDetachedFiniteRetainedWaitRechecksAuthority(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		candidate := replayQueuePacket(t, 1)
+		pool := payloadbudget.New(uint64(len(candidate.Data)))
+		occupied, err := pool.TryCredit(uint64(len(candidate.Data)))
+		require.NoError(t, err)
+		defer occupied.Close()
+		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+		producer, err := NewChecked(Config{BatchSize: 1, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, &flowStats{}, nil, t.Context(), queue.batches)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, producer.Close()) }()
+		candidate.Source.CapturePolicyGeneration = producer.captureGeneration
+		allowed := &atomic.Bool{}
+		allowed.Store(true)
+		candidate.CurrentCaptureSelection = allowed.Load
+		result := make(chan error, 1)
+		go func() { result <- producer.PublishDetachedRetainedPacket(t.Context(), candidate, nil) }()
+		synctest.Wait()
+		require.Empty(t, result)
+		allowed.Store(false)
+		occupied.Close()
+		require.ErrorIs(t, <-result, ErrCaptureProvenance)
+		require.Empty(t, queue.batches)
+		require.False(t, queue.Incomplete())
+		require.Zero(t, pool.Snapshot().Bytes)
+	})
+}

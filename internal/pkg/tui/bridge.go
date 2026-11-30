@@ -1492,9 +1492,37 @@ func convertEnvelopeWithRawOwnership(env *pipeline.PacketEnvelope, tracker *Call
 		LinkType:  env.LinkType,
 	}
 
+	if provenance := env.Source.PacketProvenance; provenance != nil {
+		display.FileFacts = capture.FilePacketFacts(provenance, env.Original != nil)
+		display.FileFacts.CaptureEpoch = env.Source.ObservationScope.CaptureEpoch()
+		display.FileFacts.SourceNodeID = env.Source.NodeID
+		if display.FileFacts.SourceNodeID == "" {
+			display.FileFacts.SourceNodeID = env.Source.ObservationScope.NodeID()
+		}
+		display.FileFacts.ProducerSessionID = env.Source.ProducerSessionID
+		if display.FileFacts.ProducerSessionID == "" {
+			display.FileFacts.ProducerSessionID = env.Source.ObservationScope.ProducerSessionID()
+		}
+		if env.Source.Kind == pipeline.SourceGRPC {
+			display.FileFacts.TransportCaptureEpoch = env.Source.CaptureEpoch
+		}
+		if !env.Source.ObservationScope.Available() && env.Source.Kind == pipeline.SourcePCAPReplay {
+			display.FileFacts.CaptureEpoch = env.Source.CaptureEpoch
+		}
+		display.FileFacts.ObservationTime = env.Source.ObservationTime
+		display.FileFacts.ObservationTimeKnown = env.Source.ObservationTimeKnown
+		if env.Source.OfflineRepresentation != 0 {
+			display.FileFacts.Representation = types.FilePacketRepresentation(env.Source.OfflineRepresentation)
+		}
+	}
+
 	if original := env.Original; original != nil {
 		recipe := original.Recipe()
 		display.ViewRecipe = &recipe
+		if display.FileFacts != nil {
+			factRecipe := recipe.Clone()
+			display.FileFacts.ViewRecipe = &factRecipe
+		}
 		display.RawData = original.Data()
 		if copyRaw {
 			display.RawData = append([]byte(nil), display.RawData...)

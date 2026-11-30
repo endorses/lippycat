@@ -28,11 +28,18 @@ func (s *LocalSource) advanceSMSReplayObservation(info capture.PacketInfo) error
 		ctx = context.Background()
 	}
 	if assembler != nil {
-		drainer, ok := assembler.(interface{ DrainCapture(context.Context) error })
-		if !ok {
+		var err error
+		switch drainer := assembler.(type) {
+		case interface {
+			DrainReplayObservation(context.Context, time.Time) error
+		}:
+			err = drainer.DrainReplayObservation(ctx, info.ObservationTime)
+		case interface{ DrainCapture(context.Context) error }:
+			err = drainer.DrainCapture(ctx)
+		default:
 			return errors.New("finite SMS reassembly requires ordered observation drain")
 		}
-		if err := drainer.DrainCapture(ctx); err != nil {
+		if err != nil {
 			return err
 		}
 	}

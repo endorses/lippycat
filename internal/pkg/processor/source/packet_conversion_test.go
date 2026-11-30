@@ -48,7 +48,7 @@ func TestOpaqueLocalSMSCannotUseSuppliedMetadata(t *testing.T) {
 	env := pipeline.NewDecodedPacketEnvelope(view.Packet, view.LinkType)
 	env.Metadata, err = grpcadapter.MetadataFromProto(&data.PacketMetadata{Protocol: "SIP", Sip: &data.SIPMetadata{Method: "MESSAGE", CallId: "forged"}})
 	require.NoError(t, err)
-	_, _, selected, err := localSMSResult(env)
+	_, _, selected, err := localSMSResult(env, false)
 	require.NoError(t, err)
 	require.False(t, selected)
 }

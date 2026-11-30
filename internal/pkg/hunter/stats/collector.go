@@ -25,6 +25,10 @@ import (
 type Collector struct {
 	bestEffortHandedOffPacketProducts           atomic.Uint64
 	bestEffortHandedOffKnown                    bool
+	rawDestinationRefusedPacketProducts         atomic.Uint64
+	rawDestinationRefusedKnown                  bool
+	selectedPacketProducts                      atomic.Uint64
+	selectedPacketProductsKnown                 bool
 	holdings                                    *packetqueuetelemetry.HoldingRegistry
 	counterEpoch                                string
 	counterSaturated                            atomic.Bool
@@ -91,12 +95,14 @@ func (c *Collector) IncrementDropped(count uint64) {
 	c.add(&c.packetsDropped, count)
 }
 
-// IncrementBatchQueueRefusedPacketProducts counts packet products refused by
-// final memory/disk queue admission. It is a subset of the legacy dropped
-// aggregate; callers must record that aggregate separately. Saturation prevents
-// a long-lived source from wrapping its cumulative queue count.
-func (c *Collector) IncrementBatchQueueRefusedPacketProducts(count uint64) {
-	c.add(&c.batchQueueRefusedPacketProducts, count)
+// RecordBatchQueueRefusedPacketProducts counts packet products refused by final
+// memory/disk queue admission. Update the legacy aggregate and its subset
+// within the same source snapshot barrier.
+func (c *Collector) RecordBatchQueueRefusedPacketProducts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
+	counterutil.Add(&c.batchQueueRefusedPacketProducts, count, &c.counterSaturated)
 }
 
 func (c *Collector) GetBatchQueueRefusedPacketProducts() uint64 {
@@ -322,6 +328,14 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	if counts.BestEffortHandedOffPacketProductsKnown {
 		handedOff = proto.Uint64(counts.BestEffortHandedOffPacketProducts)
 	}
+	var rawDestinationRefused *uint64
+	if counts.RawDestinationRefusedPacketProductsKnown {
+		rawDestinationRefused = proto.Uint64(counts.RawDestinationRefusedPacketProducts)
+	}
+	var selected *uint64
+	if counts.SelectedPacketProductsKnown {
+		selected = proto.Uint64(counts.SelectedPacketProducts)
+	}
 	return &management.HunterStats{
 		PacketQueues:                                packetqueuetelemetry.ToProto(c.PacketQueueSnapshot(snapshot)),
 		TcpCounters:                                 tcpMetadata,
@@ -353,6 +367,8 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		ObservedCaptureBoundaryRefusedAttempts:      &observedRefusals,
 		QueuedBoundaryRefusedPacketProducts:         &queuedRefusals,
 		BestEffortHandedOffPacketProducts:           handedOff,
+		RawDestinationRefusedPacketProducts:         rawDestinationRefused,
+		SelectedPacketProducts:                      selected,
 		BufferBytes:                                 c.bufferBytes.Load(),
 		ActiveFilters:                               activeFilters,
 		CpuPercent:                                  float32(metrics.CPUPercent),

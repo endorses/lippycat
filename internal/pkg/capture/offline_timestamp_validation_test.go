@@ -66,6 +66,18 @@ func TestOfflinePCAPFractionValidation(t *testing.T) {
 	}
 }
 
+func TestOfflinePCAPRefusesZeroSnaplenAtHeader(t *testing.T) {
+	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+		header := make([]byte, 24)
+		order.PutUint32(header, 0xa1b2c3d4)
+		order.PutUint16(header[4:], 2)
+		order.PutUint16(header[6:], 4)
+		reader, err := newOfflinePCAPReader(bytes.NewReader(header))
+		require.Nil(t, reader)
+		require.ErrorContains(t, err, "PCAP snap length must be nonzero")
+	}
+}
+
 func TestOfflineNGTimestampArithmetic(t *testing.T) {
 	const maxSeconds = int64(math.MaxInt64 - 62135596800)
 	for _, tc := range []struct {

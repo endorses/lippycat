@@ -18,7 +18,7 @@ var ErrRetirementPending = errors.New("raw custody retirement awaits consumer se
 var ErrSessionSealed = errors.New("raw custody session is sealed for retirement")
 
 func canonicalRetirement(message *data.ReliablePacketMessage) bool {
-	return message.Batch == nil && len(message.Losses) == 0 && message.LossGeneration == 0 && !message.CurrentCapture && len(message.LearnedEvidenceVersions) == 0 && message.RawLinkTypeBits == 0 && message.PacketViewProfile == 0 && message.SessionRetirementVersion == 0 && len(message.ProtoReflect().GetUnknown()) == 0
+	return message.Batch == nil && len(message.Losses) == 0 && message.LossGeneration == 0 && !message.CurrentCapture && len(message.LearnedEvidenceVersions) == 0 && message.RawLinkTypeBits == 0 && message.PacketViewProfile == 0 && message.SessionRetirementVersion == 0 && message.OfflineProvenanceVersion == 0 && len(message.ProtoReflect().GetUnknown()) == 0
 }
 func sessionProcessed(session *custodySession) bool {
 	for _, record := range session.Records {

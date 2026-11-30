@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/mediarules/admissionadapter"
 	"github.com/endorses/lippycat/internal/pkg/mediarules/wire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/voip"
@@ -220,11 +221,30 @@ func (r *hunterMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (v
 		for _, ref := range rule.Call.SelectionGrants {
 			association.InheritedFilterIDs = append(association.InheritedFilterIDs, ref.ID)
 		}
+	} else if r.capturePolicyCurrent == nil {
+		// Ordinary media retains only the verified resolver's uninterrupted
+		// local rule lifetime, never a substitute for a signed media grant.
+		token, valid := r.store.Core().CurrentSelectionToken(rule.ID, rule.Revision, sequence)
+		if !valid {
+			return voip.RemoteCallAssociation{}, false
+		}
+		association.MediaSelectionToken = token
 	}
 	if r.store.Status().Sequence != sequence || !r.ready() {
 		return voip.RemoteCallAssociation{}, false
 	}
 	return association, true
+}
+
+func (h *Hunter) remoteMediaSelectionCurrent(envelope *pipeline.PacketEnvelope, token [32]byte) ([]string, bool) {
+	if h.mediaRules == nil || envelope == nil || token == ([32]byte{}) {
+		return nil, false
+	}
+	current, valid := h.mediaRules.ResolveMedia(envelope.Packet(), envelope.Source.InterfaceName)
+	if !valid || current.MediaSelectionToken != token || len(current.CaptureSelectionProof) != 0 {
+		return nil, false
+	}
+	return current.InheritedFilterIDs, true
 }
 
 func (r *hunterMediaRules) ResolveSignalling(event sharedsip.Event, packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {

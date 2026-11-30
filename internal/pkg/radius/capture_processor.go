@@ -89,7 +89,7 @@ func (p *CaptureProcessor) ProcessUnclockedDomain(domain clockdomain.Domain, pac
 	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, false, namespace...)
 }
 func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, explicit, known bool, namespace ...AssociationNamespace) *Observation {
-	if p == nil || packet == nil || !domain.Valid() {
+	if p == nil || packet == nil || !nativeClockDomain(domain) {
 		return nil
 	}
 	p.mu.Lock()
@@ -281,7 +281,7 @@ func (m combinedMatcher) RADIUSEvidenceCurrent(r AttributionReference) bool {
 
 // AdvanceDomain advances a source clock independently of protocol selection.
 func (p *CaptureProcessor) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
-	if p == nil || !domain.Valid() {
+	if p == nil || !nativeClockDomain(domain) {
 		return
 	}
 	p.mu.Lock()
@@ -294,7 +294,7 @@ func (p *CaptureProcessor) ResetDomain(domain clockdomain.Domain) error {
 	if p == nil {
 		return nil
 	}
-	if !domain.Valid() {
+	if !nativeClockDomain(domain) {
 		return fmt.Errorf("invalid RADIUS clock domain")
 	}
 	p.mu.Lock()

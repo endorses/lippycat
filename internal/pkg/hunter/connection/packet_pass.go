@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 )
 
 // packetPass owns only payload work. Registration, heartbeat, policy and media
@@ -22,6 +23,8 @@ type packetPass struct {
 	retry   sync.Once
 	stream  data.DataService_StreamPacketsClient // immutable after setup publication
 	retire  sync.Once
+	// Pinned only by payload recovery. New passes resolve their own identity.
+	replayIdentity *packetwire.BestEffortReplayIdentity
 }
 
 func (m *Manager) packetContext() context.Context {
@@ -193,6 +196,10 @@ func (m *Manager) ReplacePacketPass(ctx context.Context, settle func(context.Con
 
 // installPacketPass requires packetOperationMu and forwardingPolicyMu.
 func (m *Manager) installPacketPass(ctx context.Context, requireAuthority bool) (next *forwarding.Manager, err error) {
+	return m.installPacketPassForIdentity(ctx, requireAuthority, nil)
+}
+
+func (m *Manager) installPacketPassForIdentity(ctx context.Context, requireAuthority bool, replayIdentity *packetwire.BestEffortReplayIdentity) (next *forwarding.Manager, err error) {
 	if m.setupFenced() {
 		return nil, ErrConnectionDraining
 	}
@@ -201,7 +208,7 @@ func (m *Manager) installPacketPass(ctx context.Context, requireAuthority bool) 
 		return nil, sourceCtx.Err()
 	}
 	nextCtx, cancel := context.WithCancel(sourceCtx)
-	nextPass := &packetPass{ctx: nextCtx, cancel: cancel}
+	nextPass := &packetPass{ctx: nextCtx, cancel: cancel, replayIdentity: replayIdentity}
 	m.packetMu.Lock()
 	m.packetPass = nextPass
 	m.packetMu.Unlock()

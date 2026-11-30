@@ -17,6 +17,9 @@ func (h *Hunter) ForwardingPayloadSnapshot() payloadbudget.Snapshot {
 // Connection retirement intentionally preserves the shared queue for successors.
 func (h *Hunter) closeForwardingPayloads() {
 	h.forwardingPayloadPool.CloseAdmission()
+	if h.bestEffortReplay != nil {
+		h.statsCollector.IncrementRetirementDiscards(h.bestEffortReplay.queue.DiscardPending())
+	}
 drain:
 	for {
 		select {

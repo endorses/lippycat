@@ -34,7 +34,7 @@ func liCaptureCallKey(packet *types.PacketDisplay, admission *CallAdmission) str
 // encoders continue to use the original Call-ID, including the retained v1 store.
 func (p *Processor) liDeliveryCallKey(captureKey string) string {
 	local, finite := p.packetSource.(*source.LocalSource)
-	if !finite || !local.IsFiniteReplay() {
+	if (!finite || !local.IsFiniteReplay()) && !p.preparedCallScopes.Load() {
 		return captureKey
 	}
 	scope, _, ok := splitScopedCallKey(captureKey)
@@ -42,9 +42,9 @@ func (p *Processor) liDeliveryCallKey(captureKey string) string {
 		return captureKey
 	}
 	digest := sha256.Sum256([]byte("lippycat/li-capture-delivery/v1\x00" + captureKey))
-	prefix := "lc-li-capture:v1:"
+	prefix := liReplayDeliveryPrefix
 	if scope == "live" {
-		prefix = "lc-li-live:v1:"
+		prefix = liLiveDeliveryPrefix
 	}
 	return prefix + hex.EncodeToString(digest[:])
 }
@@ -57,6 +57,13 @@ func (p *Processor) finalizeLILogicalCall(event CallFinalizationEvent) {
 		return
 	}
 	id := event.CallID
+	if scope, _, scoped := splitScopedCallKey(id); scoped && isRemotePreparedOwner(callScopeOwner(scope)) {
+		// Protocol completion in an imported file retires only that physical
+		// observation. It cannot terminalize a shared live logical decision.
+		return
+	} else if scope, original, scoped := splitScopedCallKey(id); scoped && scope == "live" && p.preparedCallScopes.Load() {
+		id = original
+	}
 	if local, ok := p.packetSource.(*source.LocalSource); ok && local.IsFiniteReplay() {
 		scope, original, scoped := splitScopedCallKey(id)
 		if scoped {
@@ -144,7 +151,18 @@ func (p *Processor) admitLICaptureCallback(packet *types.PacketDisplay) (func(),
 	releaseCapture := func() {}
 	if packet != nil && packet.ReplayPass != 0 && p.liStorage != nil && strings.HasPrefix(packet.CaptureScope, "replay/") {
 		var err error
-		releaseCapture, err = p.liStorage.captureCallbacks.admit(packet.CaptureScope)
+		if isRemotePreparedOwner(packet.CaptureScope) {
+			p.callCompositionMu.Lock()
+			capture := p.preparedExternalCaptureForScopeLocked(packet.CaptureScope)
+			if capture == nil || capture.admitLI == nil {
+				err = errors.New("remote replay callback owner unavailable")
+			} else {
+				releaseCapture, err = capture.admitLI()
+			}
+			p.callCompositionMu.Unlock()
+		} else {
+			releaseCapture, err = p.liStorage.captureCallbacks.admit(packet.CaptureScope)
+		}
 		if err != nil {
 			releaseDeferred()
 			return nil, err
@@ -170,16 +188,16 @@ func (p *Processor) finishLICapturePass(ctx context.Context, scope string) error
 	return p.liStorage.captureCallbacks.join(ctx, scope)
 }
 
-// Compact identities are trusted only inside the finite local composition.
-// Raw packet Call-IDs are encoded before entering this private namespace.
+// A finite composition or prepared receiver reserves compact identities. Both
+// escape raw packet Call-IDs before using this private namespace.
 func (p *Processor) isLIReplayDeliveryKey(key string) bool {
 	local, ok := p.packetSource.(*source.LocalSource)
-	return ok && local.IsFiniteReplay() && strings.HasPrefix(key, "lc-li-capture:v1:")
+	return (ok && local.IsFiniteReplay() || p.preparedCallScopes.Load()) && strings.HasPrefix(key, liReplayDeliveryPrefix)
 }
 
 func (p *Processor) isLIReplayCaptureKey(key string) bool {
 	local, ok := p.packetSource.(*source.LocalSource)
-	if !ok || !local.IsFiniteReplay() {
+	if (!ok || !local.IsFiniteReplay()) && !p.preparedCallScopes.Load() {
 		return false
 	}
 	scope, _, scoped := splitScopedCallKey(key)
@@ -190,7 +208,7 @@ func (p *Processor) isLIReplayCaptureKey(key string) bool {
 // delivery key using the existing bounded registry rather than a second index.
 func (p *Processor) admitLIDeliveryCall(key string, generation uint64) (*CallAdmission, error) {
 	local, finite := p.packetSource.(*source.LocalSource)
-	if !finite || !local.IsFiniteReplay() || !strings.HasPrefix(key, "lc-li-live:v1:") {
+	if (!finite || !local.IsFiniteReplay()) && !p.preparedCallScopes.Load() || !strings.HasPrefix(key, liLiveDeliveryPrefix) {
 		return p.callLifecycle.AdmitGeneration(key, generation)
 	}
 	p.callLifecycle.mu.Lock()
@@ -206,4 +224,19 @@ func (p *Processor) admitLIDeliveryCall(key string, generation uint64) (*CallAdm
 		return nil, &FinalizedCallError{CallID: key}
 	}
 	return p.callLifecycle.AdmitGeneration(original, generation)
+}
+
+func (p *Processor) initializePreparedLI(capture *preparedCallCapture) {
+	tracker := &liCaptureCallbacks{}
+	scope := capture.scope
+	capture.admitLI = func() (func(), error) { return tracker.admit(scope) }
+	capture.joinLI = func(ctx context.Context) error {
+		p.replayFailureMu.Lock()
+		failure := p.replayFailure
+		p.replayFailureMu.Unlock()
+		if failure != nil {
+			return failure
+		}
+		return tracker.join(ctx, scope)
+	}
 }

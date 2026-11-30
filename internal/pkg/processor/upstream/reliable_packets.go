@@ -26,7 +26,7 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (data.ReliablePa
 		cancel()
 		return nil, err
 	}
-	return &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: stream, registrationBits: generation.registrationBits, registrationProfile: generation.registrationProfile, cleanup: func() { stop(); cancel() }}, nil
+	return &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: stream, registrationBits: generation.registrationBits, registrationProfile: generation.registrationProfile, registrationOffline: generation.registrationOffline, cleanup: func() { stop(); cancel() }}, nil
 }
 
 type reliableGenerationStream struct {
@@ -36,6 +36,9 @@ type reliableGenerationStream struct {
 	selected            uint32
 	registrationBits    uint32
 	registrationProfile uint32
+	registrationOffline uint32
+	offeredOffline      uint32
+	selectedOffline     uint32
 	offeredProfile      uint32
 	selectedProfile     uint32
 	opened              bool
@@ -47,7 +50,11 @@ type reliableGenerationStream struct {
 func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) error {
 	s.mu.Lock()
 	if message != nil {
-		if s.opened && (message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0) {
+		if len(message.ProtoReflect().GetUnknown()) != 0 {
+			s.mu.Unlock()
+			return errors.New("unknown reliable relay control fields")
+		}
+		if s.opened && (message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0) {
 			s.mu.Unlock()
 			return errors.New("reliable relay raw link-type offer changed")
 		}
@@ -60,6 +67,11 @@ func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) err
 				s.mu.Unlock()
 				return err
 			}
+			if _, err := packetwire.NormalizeOfflineProvenanceVersion(message.OfflineProvenanceVersion); err != nil || message.OfflineProvenanceVersion != 0 && message.PacketViewProfile != packetwire.OriginalPacketViewProfile {
+				s.mu.Unlock()
+				return errors.New("invalid offline provenance offer")
+			}
+			s.offeredOffline = message.OfflineProvenanceVersion
 			s.offeredProfile = message.PacketViewProfile
 			s.offered = message.RawLinkTypeBits
 			s.opened = true
@@ -68,7 +80,7 @@ func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) err
 			s.mu.Unlock()
 			return err
 		}
-		if err := packetwire.ValidateBatchPacketViews(message.Batch, s.selectedProfile); err != nil {
+		if err := packetwire.ValidateBatchRepresentations(message.Batch, s.selectedProfile, s.selectedOffline); err != nil {
 			s.mu.Unlock()
 			return err
 		}
@@ -99,11 +111,11 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 	if err == nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if message == nil || message.Control != nil && (message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0) {
+		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.Control != nil && (len(message.Control.ProtoReflect().GetUnknown()) != 0 || message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0 || message.Control.OfflineProvenanceVersion != 0) {
 			return nil, errors.New("invalid reliable relay width control")
 		}
 		if s.ready {
-			if message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
+			if message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 {
 				return nil, errors.New("reliable relay width changed after readiness")
 			}
 		} else {
@@ -121,6 +133,17 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 			if _, profileErr = packetwire.ValidatePacketViewSelection(s.registrationProfile, profile); profileErr != nil {
 				return nil, profileErr
 			}
+			offline, offlineErr := packetwire.ValidateOfflineProvenanceSelection(s.offeredOffline, message.OfflineProvenanceVersion)
+			if offlineErr != nil {
+				return nil, offlineErr
+			}
+			if _, offlineErr = packetwire.ValidateOfflineProvenanceSelection(s.registrationOffline, offline); offlineErr != nil {
+				return nil, offlineErr
+			}
+			if offline != 0 && profile != packetwire.OriginalPacketViewProfile {
+				return nil, errors.New("offline provenance requires original packet view")
+			}
+			s.selectedOffline = offline
 			s.selectedProfile = profile
 			s.selected = bits
 			s.ready = true
@@ -133,4 +156,10 @@ func (s *reliableGenerationStream) PacketViewProfile() uint32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.selectedProfile
+}
+
+func (s *reliableGenerationStream) OfflineProvenanceVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selectedOffline
 }

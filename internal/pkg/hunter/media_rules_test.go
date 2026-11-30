@@ -86,6 +86,8 @@ func TestHunterMediaResolverRequiresCurrentExactDomainEndpointAndDialog(t *testi
 	require.NoError(t, r.store.ApplySnapshot(control, 1, []mediarules.Rule{rule}))
 	association, matched := r.ResolveMedia(packet, "first")
 	require.True(t, matched)
+	require.NotZero(t, association.MediaSelectionToken)
+	association.MediaSelectionToken = [32]byte{}
 	require.Equal(t, voip.RemoteCallAssociation{CallID: "call", Lifetime: rule.Call.Lifetime, SelectionRevision: rule.Call.SelectionRevision, ProcessorID: rule.Session.ProcessorID, ControlGeneration: rule.Session.Generation, InheritedFilterIDs: []string{"selected"}}, association)
 	_, matched = r.ResolveMedia(packet, "other")
 	require.False(t, matched)
@@ -176,6 +178,7 @@ func TestHunterGrantResolverRequiresTypedPermissionAndPreservesExactProof(t *tes
 	}
 	association, ok := r.ResolveMedia(packet, "first")
 	require.True(t, ok)
+	require.Zero(t, association.MediaSelectionToken, "signed evidence has an independent validator")
 	require.Equal(t, []string{"opaque"}, association.InheritedFilterIDs)
 	decoded := &management.MediaRule{}
 	require.NoError(t, proto.Unmarshal(association.CaptureSelectionProof, decoded))

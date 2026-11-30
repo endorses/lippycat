@@ -24,14 +24,17 @@ func (p *Processor) rawCallScope(batch *source.PacketBatch) string {
 	if batch.CallAnalysisOwner != "" {
 		return batch.CallAnalysisOwner
 	}
-	if p.preparedCallScopes.Load() {
-		return "live"
-	}
 	local, ok := p.packetSource.(*source.LocalSource)
 	if !ok {
+		if p.preparedCallScopes.Load() && !p.preparedLegacyLiveKeys.Load() {
+			return "live"
+		}
 		return ""
 	}
 	if !local.IsFiniteReplay() {
+		if p.preparedCallScopes.Load() {
+			return "live"
+		}
 		if native := local.GetVoIPProcessor(); native != nil && native.LiveCorrelationIsolationEnabled() {
 			return "live"
 		}
@@ -41,6 +44,15 @@ func (p *Processor) rawCallScope(batch *source.PacketBatch) string {
 		return "replay/" + batch.CaptureEpoch
 	}
 	return "live"
+}
+
+// Preserve established live keys while fencing wire Call-IDs that could
+// otherwise impersonate internal replay or delivery keys.
+func (p *Processor) scopeLegacyLiveCallKey(scope, callID string) string {
+	if scope == "" && p.preparedLegacyLiveKeys.Load() && needsLegacyLiveCallKeyEscape(callID) {
+		return "live"
+	}
+	return scope
 }
 
 func (p *Processor) callPacketScope(batch *source.PacketBatch, index int) (string, string, error) {

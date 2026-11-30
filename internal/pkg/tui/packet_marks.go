@@ -4,10 +4,12 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"sort"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/endorses/lippycat/internal/pkg/tui/components"
 	"github.com/spf13/viper"
 )
@@ -121,15 +123,20 @@ func (m *Model) addPacketMarks(packets []components.PacketDisplay, replace bool)
 		if p.CaptureID == 0 {
 			return fmt.Errorf("packet is not loaded yet")
 		}
-		if m.offlineSession == nil && len(p.RawData) == 0 {
-			return fmt.Errorf("packet bytes are unavailable; cannot mark it for export")
+		var raw offline.RawRecord
+		if m.offlineSession == nil {
+			var err error
+			raw, err = residentPacketRecord(p)
+			if err != nil {
+				return err
+			}
 		}
 		count++
 		if count > m.packetMarks.maxPackets {
 			return fmt.Errorf("marked packet limit reached (%d); save and clear marks before adding more", m.packetMarks.maxPackets)
 		}
 		if m.offlineSession == nil {
-			size := uint64(len(p.RawData))
+			size := uint64(len(raw.RawData))
 			if size > m.packetMarks.maxBytes || bytes > m.packetMarks.maxBytes-size {
 				return fmt.Errorf("marked packet byte limit reached (%d bytes); clear marks before adding more", m.packetMarks.maxBytes)
 			}
@@ -143,10 +150,12 @@ func (m *Model) addPacketMarks(packets []components.PacketDisplay, replace bool)
 		}
 		r := offline.RawRecord{ID: offline.PacketID(p.CaptureID - 1)}
 		if m.offlineSession == nil {
-			r.Timestamp, r.LinkType = p.Timestamp, p.LinkType
-			r.CapturedLength = uint32(len(p.RawData))
-			r.OriginalLength = uint32(max(p.Length, len(p.RawData)))
-			r.RawData = append([]byte(nil), p.RawData...)
+			var err error
+			r, err = residentPacketRecord(p)
+			if err != nil {
+				return err
+			}
+			r.RawData = append([]byte(nil), r.RawData...)
 		}
 		next[p.CaptureID] = r
 	}
@@ -245,4 +254,19 @@ func (m Model) handleUnmarkAllPackets() (Model, tea.Cmd) {
 	}
 	cmd := m.uiState.Toast.Show(fmt.Sprintf("Unmarked %d packets", count), components.ToastInfo, components.ToastDurationShort)
 	return m, cmd
+}
+
+// residentPacketRecord validates physical exportability before provenance is
+// reduced to the raw-record selection snapshot.
+func residentPacketRecord(p components.PacketDisplay) (offline.RawRecord, error) {
+	ci, raw, err := pcap.PacketDisplayToGopacket(p)
+	if err != nil {
+		return offline.RawRecord{}, fmt.Errorf("cannot mark packet for PCAP export: %w", err)
+	}
+	if err := pcap.ValidateCaptureInfo(ci, raw, math.MaxUint32); err != nil {
+		return offline.RawRecord{}, fmt.Errorf("cannot mark packet for PCAP export: %w", err)
+	}
+	return offline.RawRecord{ID: offline.PacketID(p.CaptureID - 1), Timestamp: ci.Timestamp,
+		LinkType: pcap.PacketDisplayLinkType(p), CapturedLength: uint32(ci.CaptureLength),
+		OriginalLength: uint32(ci.Length), RawData: raw}, nil
 }

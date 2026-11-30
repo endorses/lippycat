@@ -74,8 +74,16 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 		if err != nil {
 			return Config{}, fmt.Errorf("finite packet delivery configuration: %w", err)
 		}
-		if packets.DeliveryProfile != "reliable" {
-			return Config{}, errors.New("finite hunter packet input requires reliable packet delivery")
+		if packets.DeliveryProfile == "best_effort" {
+			if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
+				return Config{}, errors.New("best-effort file replay requires verified mutual TLS")
+			}
+			if config.DiskBufferEnabled {
+				return Config{}, errors.New("best-effort file replay uses a memory queue and does not support disk overflow")
+			}
+			if config.LearnedRuntime != nil || len(config.LearnedAdapters) != 0 {
+				return Config{}, errors.New("best-effort file replay does not negotiate learned packet evidence")
+			}
 		}
 		config.Packets = packets
 	default:

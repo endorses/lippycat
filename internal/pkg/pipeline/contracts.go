@@ -276,6 +276,13 @@ type BatchStats struct {
 	// Send products, not remote receipt/custody. Absence is not measured zero.
 	BestEffortHandedOffPacketProducts      uint64
 	BestEffortHandedOffPacketProductsKnown bool
+	// RawDestinationRefusedPacketProducts counts selected products refused by
+	// the reliable raw destination gate before custody admission.
+	RawDestinationRefusedPacketProducts      uint64
+	RawDestinationRefusedPacketProductsKnown bool
+	// SelectedPacketProducts counts sealed source products before queue admission.
+	SelectedPacketProducts      uint64
+	SelectedPacketProductsKnown bool
 	// CaptureQueueRetiredPacketProducts counts abandoned queue-owned PacketInfo
 	// products before selection. It is independent of legacy drop aggregates.
 	CaptureQueueRetiredPacketProducts      uint64

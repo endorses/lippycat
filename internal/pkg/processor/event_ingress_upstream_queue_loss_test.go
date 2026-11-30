@@ -5,6 +5,7 @@ package processor
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/stretchr/testify/require"
-	"strings"
 )
 
 func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
@@ -64,11 +64,13 @@ func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
 			observer.LockDropBoundary()
 			observer.HandleDroppedEventLocked(assigned[2], time.Now())
 			observer.UnlockDropBoundary()
+			wantLosses := upstream.LossSnapshot{Queue: 1}
+			require.Equal(t, wantLosses, router.Losses())
 			for _, index := range []int{0, 1, 3} {
 				require.NoError(t, router.HandleEvent(ctx, assigned[index]))
 			}
 			require.NoError(t, router.Flush(ctx))
-			require.Equal(t, uint64(1), router.Losses().Transport)
+			require.Equal(t, wantLosses, router.Losses())
 			require.NoError(t, router.Close(ctx))
 
 			// Reopen the real route spool to verify that exact coverage survives
@@ -96,7 +98,10 @@ func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
 					received = append(received, event.EventSequence)
 				}
 				for _, loss := range batch.GetStats().GetLosses() {
-					require.Equal(t, eventsv1.LossKind_LOSS_KIND_TRANSPORT, loss.Kind)
+					require.Equal(t, eventsv1.LossKind_LOSS_KIND_DISPATCH, loss.Kind)
+					require.EqualValues(t, 1, loss.GetCount())
+					require.Equal(t, open.SourceNodeId, loss.GetSourceNodeId())
+					require.Equal(t, open.ProducerSessionId, loss.GetProducerSessionId())
 					losses = append(losses, loss.EventSequenceRanges...)
 				}
 				control, err := ingress.admit(ctx, key, open, nil, batch)
@@ -110,6 +115,7 @@ func TestEventIngressAcceptsUpstreamQueueLossBeforeRouteCreation(t *testing.T) {
 			require.Equal(t, uint64(3), losses[0].First)
 			require.Equal(t, uint64(3), losses[0].Last)
 			require.False(t, spool.HasPending())
+			require.Equal(t, wantLosses, router.Losses())
 			require.Equal(t, uint64(4), ingress.sessions[key].event)
 			require.Eventually(t, func() bool { return broadcaster.Stats().Published == 3 }, time.Second, time.Millisecond)
 		})

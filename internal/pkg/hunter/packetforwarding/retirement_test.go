@@ -194,6 +194,8 @@ func TestRawRetirementReadinessRequiresSelectionBeforePublication(t *testing.T) 
 			require.False(t, s.ready)
 			require.Zero(t, s.retirementVersion)
 			legacy.control.SessionRetirementVersion = want
+			legacy.control.PacketViewProfile = 1
+			legacy.control.OfflineProvenanceVersion = 1
 			_, err = s.Recv()
 			require.NoError(t, err)
 			require.True(t, s.ready)

@@ -36,14 +36,17 @@ func TestValidateIngressShapeAcceptsExistingOperationsWithoutMutation(t *testing
 func TestValidateIngressShapeRejectsMalformedOperationsWithoutMutation(t *testing.T) {
 	require.Error(t, ValidateIngressShape(nil))
 	for name, mutate := range map[string]func(*data.ReliablePacketMessage){
-		"version":           func(m *data.ReliablePacketMessage) { m.ProtocolVersion++ },
-		"missing identity":  func(m *data.ReliablePacketMessage) { m.Identity = nil },
-		"invalid identity":  func(m *data.ReliablePacketMessage) { m.Identity.SourceId = "" },
-		"open-only version": func(m *data.ReliablePacketMessage) { m.SessionRetirementVersion = 1 },
-		"source":            func(m *data.ReliablePacketMessage) { m.Batch.HunterId = "other" },
-		"session":           func(m *data.ReliablePacketMessage) { m.Batch.ProducerSessionId = "other" },
-		"capture":           func(m *data.ReliablePacketMessage) { m.Batch.CaptureEpoch = "other" },
-		"zero sequence":     func(m *data.ReliablePacketMessage) { m.Batch.Sequence = 0 },
+		"version":                  func(m *data.ReliablePacketMessage) { m.ProtocolVersion++ },
+		"missing identity":         func(m *data.ReliablePacketMessage) { m.Identity = nil },
+		"invalid identity":         func(m *data.ReliablePacketMessage) { m.Identity.SourceId = "" },
+		"open-only version":        func(m *data.ReliablePacketMessage) { m.SessionRetirementVersion = 1 },
+		"open-only file profile":   func(m *data.ReliablePacketMessage) { m.OfflineProvenanceVersion = 1 },
+		"file profile wire shadow": func(m *data.ReliablePacketMessage) { m.ProtoReflect().SetUnknown([]byte{0x6a, 0x00}) },
+		"unknown operation field":  func(m *data.ReliablePacketMessage) { m.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01}) },
+		"source":                   func(m *data.ReliablePacketMessage) { m.Batch.HunterId = "other" },
+		"session":                  func(m *data.ReliablePacketMessage) { m.Batch.ProducerSessionId = "other" },
+		"capture":                  func(m *data.ReliablePacketMessage) { m.Batch.CaptureEpoch = "other" },
+		"zero sequence":            func(m *data.ReliablePacketMessage) { m.Batch.Sequence = 0 },
 		"batch and losses": func(m *data.ReliablePacketMessage) {
 			m.Losses, m.LossGeneration = []*data.RawPacketLossRange{{First: 1, Last: 1}}, 1
 		},

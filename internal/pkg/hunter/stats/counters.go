@@ -31,17 +31,37 @@ func (c *Collector) CounterMetadata() (string, bool) {
 
 func (c *Collector) MarkCountersSaturated() { c.counterSaturated.Store(true) }
 
+// EnableSelectionCounters marks a packet producer available for this source.
+func (c *Collector) EnableSelectionCounters() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.selectedPacketProductsKnown = true
+}
+
+// RecordSelectedPacketProducts counts products in one newly sealed batch.
+func (c *Collector) RecordSelectedPacketProducts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	if c.selectedPacketProductsKnown {
+		counterutil.Add(&c.selectedPacketProducts, count, &c.counterSaturated)
+	}
+}
+
 func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
 		BestEffortHandedOffPacketProducts: c.bestEffortHandedOffPacketProducts.Load(), BestEffortHandedOffPacketProductsKnown: c.bestEffortHandedOffKnown,
-		CaptureQueueRetired:                    c.captureQueueRetired.Load(),
-		SelectionRevalidationRejected:          c.selectionRevalidationRejectedPacketProducts.Load(),
-		SendErrorPacketProducts:                c.sendErrorPacketProducts.Load(),
-		ObservedCaptureBoundaryRefusedAttempts: c.observedCaptureBoundaryRefusedAttempts.Load(),
-		QueuedBoundaryRefusedPacketProducts:    c.queuedBoundaryRefusedPacketProducts.Load(),
-		Captured:                               c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
+		RawDestinationRefusedPacketProducts:      c.rawDestinationRefusedPacketProducts.Load(),
+		RawDestinationRefusedPacketProductsKnown: c.rawDestinationRefusedKnown,
+		SelectedPacketProducts:                   c.selectedPacketProducts.Load(),
+		SelectedPacketProductsKnown:              c.selectedPacketProductsKnown,
+		CaptureQueueRetired:                      c.captureQueueRetired.Load(),
+		SelectionRevalidationRejected:            c.selectionRevalidationRejectedPacketProducts.Load(),
+		SendErrorPacketProducts:                  c.sendErrorPacketProducts.Load(),
+		ObservedCaptureBoundaryRefusedAttempts:   c.observedCaptureBoundaryRefusedAttempts.Load(),
+		QueuedBoundaryRefusedPacketProducts:      c.queuedBoundaryRefusedPacketProducts.Load(),
+		Captured:                                 c.packetsCaptured.Load(), Matched: c.packetsMatched.Load(), Forwarded: c.packetsForwarded.Load(),
 		PostCaptureDropped: c.packetsDropped.Load(), Retirement: c.retirementDiscards.Load(), QueueRefusals: c.batchQueueRefusedPacketProducts.Load(),
 		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),
 		CaptureLoss: c.captureLosses.Load(), AnalysisLoss: c.analysisLosses.Load(), QueueLoss: c.queueLosses.Load(), UnsupportedKindLoss: c.unsupportedKindLosses.Load(), TransportLoss: c.transportLosses.Load(),

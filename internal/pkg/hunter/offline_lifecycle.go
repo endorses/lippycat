@@ -18,8 +18,8 @@ func (h *Hunter) validateFiniteProcessor() error {
 	if !h.captureManager.IsOffline() {
 		return nil
 	}
-	if h.config.ForwardMode != "events" && h.packetSpool == nil {
-		return errors.New("finite capture requires a reliable packet lifetime producer")
+	if h.config.ForwardMode != "events" && h.packetSpool == nil && h.bestEffortReplay == nil {
+		return errors.New("finite capture requires a packet lifetime producer")
 	}
 	if h.packetProcessor != nil && h.packetProcessor != h.ownedHTTPProcessor {
 		if _, ok := h.packetProcessor.(interface{ FinishCapture(context.Context) error }); !ok {
@@ -124,6 +124,10 @@ func (h *Hunter) settleFiniteCapturePass(ctx context.Context, completion *hunter
 		if err := h.completeFiniteEventOutput(ctx); err != nil {
 			return sourceErr, err
 		}
+	} else if h.bestEffortReplay != nil {
+		if err := h.finishFiniteBestEffortReplay(ctx); err != nil {
+			return sourceErr, fmt.Errorf("finish best-effort file replay: %w", err)
+		}
 	} else {
 		target, err := h.waitReliablePacketProduction(ctx)
 		if err != nil {
@@ -184,6 +188,9 @@ func (h *Hunter) advanceFiniteCapturePass(ctx context.Context, previous *hunterc
 		h.wg.Add(1)
 		go func() { defer h.wg.Done(); h.analyzeEvents() }()
 		return nil
+	}
+	if h.bestEffortReplay != nil {
+		return h.advanceFiniteBestEffortReplay(ctx, previous)
 	}
 	producer := h.reliablePacketProducer()
 	if producer == nil {

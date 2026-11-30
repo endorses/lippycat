@@ -12,9 +12,11 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	policyfixture "github.com/endorses/lippycat/internal/pkg/filterpolicy/testutil"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
@@ -145,6 +147,52 @@ func TestEventAdmissionRequiresKnownConsistentOwnedCaptureIdentity(t *testing.T)
 	current.ObservationScope = observationscope.Scope{}
 	h.analyzeEventPacket(current)
 	require.EqualValues(t, 1, probe.calls.Load(), "capture stamp supplies identity when the explicit carrier is absent")
+}
+
+func TestEventAdmissionReportsAnalysisFailureSeparatelyFromPacketDrops(t *testing.T) {
+	h, probe := eventCaptureAdmissionHunter(t)
+	info := eventEpochInfo(t, h, h.captureManager.ActiveCaptureEpoch(), h.config.HunterID, "GET / HTTP/1.1\r\n\r\n", 100)
+	runtime := h.eventRuntime
+	h.eventRuntime = nil
+	h.analyzeEventPacket(info)
+	require.Zero(t, probe.calls.Load())
+	first := h.statsCollector.ToProto(0)
+	require.EqualValues(t, 1, first.GetAnalysisLosses())
+	require.Zero(t, first.GetPacketsDropped())
+	require.Zero(t, first.GetBatchChannelDrops())
+
+	runtime.Close()
+	h.eventRuntime = runtime
+	h.analyzeEventPacket(info)
+	require.EqualValues(t, 1, probe.calls.Load(), "the second observation reaches analysis")
+	second := h.statsCollector.ToProto(0)
+	require.EqualValues(t, 2, second.GetAnalysisLosses())
+	require.Zero(t, second.GetPacketsDropped())
+	require.Zero(t, second.GetBatchChannelDrops())
+}
+
+func TestEventAdmissionReportsGenericReassemblyReservationRefusal(t *testing.T) {
+	h, probe := eventCaptureAdmissionHunter(t)
+	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 8})
+	require.NoError(t, err)
+	require.NoError(t, dispatcher.Start(h.ctx))
+	t.Cleanup(func() { require.NoError(t, dispatcher.Close(context.Background())) })
+	policy := eventconfig.Default()
+	policy.Reassembly = &eventconfig.ReassemblyPolicy{MaxRetainedBytes: 1}
+	runtime, err := eventanalysis.New(eventanalysis.Config{Dispatcher: dispatcher, Policy: &policy})
+	require.NoError(t, err)
+	t.Cleanup(runtime.Close)
+	h.eventRuntime = runtime
+	packets, err := eventfixture.SMTPExchange("354 proceed\r\n", time.Unix(100, 0))
+	require.NoError(t, err)
+	h.analyzeEventPacket(eventFixtureInActiveCapture(t, h, packets[0]))
+
+	require.EqualValues(t, 1, probe.calls.Load())
+	require.EqualValues(t, 1, runtime.ReassemblyRetentionStats().Rejected)
+	status := h.statsCollector.ToProto(0)
+	require.EqualValues(t, 1, status.GetAnalysisLosses())
+	require.Zero(t, status.GetPacketsDropped())
+	require.Zero(t, status.GetBatchChannelDrops())
 }
 
 func TestEventAdmissionPhysicalEpochDoesNotGrantCaptureAuthority(t *testing.T) {

@@ -292,6 +292,8 @@ Linux memory samples refresh RSS, cgroup membership and applicable visible ances
 
 Linux CPU samples use the process clock tick rate reported by the kernel. The first sample, failed reads and counter regressions report unavailable CPU rather than zero; sampling resumes after a fresh baseline and a valid elapsed interval. A measured zero remains valid, and usage can exceed 100%. CPU sampling failures do not discard independently available memory or CPU capacity measurements.
 
+Fleet Statistics shows how many hunters contributed to CPU and RSS summaries. Its finite memory pressure ratio uses only hunters with available RSS and a positive finite limit. RSS from unlimited hunters still contributes to the RSS total. A hunter with no usable resource sample contributes no value to these summaries.
+
 Both metrics share the validated percentage thresholds
 `watch.nodes_resources.elevated` (default 70) and `watch.nodes_resources.high`
 (default 90). Values must be finite and satisfy 0 < elevated < high <= 100;

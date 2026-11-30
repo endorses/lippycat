@@ -172,10 +172,11 @@ type Runtime struct {
 	preparedReplayOwner           preparedReplayOwner
 	preparedReplayFinished        bool
 	nativeReplaySeen              bool
+	preparedSessions              map[[32]byte]*preparedSession
 	runtimeClock
-	clocks               [clockdomain.Count]runtimeClock
+	clocks               map[clockdomain.Domain]runtimeClock
 	domain               clockdomain.Domain
-	domainGeneration     [clockdomain.Count]uint64
+	domainGeneration     map[clockdomain.Domain]uint64
 	mu                   sync.Mutex
 	httpRetention        *httpRetentionBudget
 	dnsRetention         *analysisRetentionBudget
@@ -495,7 +496,7 @@ func (r *Runtime) ObservePacketWithOutcome(source Source, info capture.PacketInf
 	return outcome, err
 }
 
-func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, prepared bool) error {
+func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, prepared bool, preparedDomain ...clockdomain.Domain) error {
 	if r.closed {
 		return fmt.Errorf("event analysis runtime is closed")
 	}
@@ -528,6 +529,9 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		return prefixErr
 	}
 	domain := infoDomain(source, info)
+	if prepared && len(preparedDomain) == 1 {
+		domain = preparedDomain[0]
+	}
 	if domain == clockdomain.Replay && !prepared {
 		if err := r.admitNativeReplay(); err != nil {
 			return err
@@ -1259,7 +1263,8 @@ func (r *Runtime) resetClocks() {
 	r.preparedReplayOwner = preparedReplayOwner{}
 	r.preparedReplayFinished = false
 	r.nativeReplaySeen = false
-	r.clocks = [clockdomain.Count]runtimeClock{}
+	r.clocks = make(map[clockdomain.Domain]runtimeClock)
+	r.domainGeneration = make(map[clockdomain.Domain]uint64)
 	r.runtimeClock = runtimeClock{}
 }
 
@@ -1395,6 +1400,9 @@ func (r *Runtime) EOF() {
 		r.eofSelectedDomain(false)
 		restore()
 	}
+	for key := range r.preparedSessions {
+		r.finishPreparedSessionLocked(key)
+	}
 	if r.preparedReplayOwner == (preparedReplayOwner{}) {
 		r.httpRequireSYN, r.dnsRequireSYN, r.reassemblyRequireSYN = false, false, false
 	}
@@ -1403,7 +1411,7 @@ func (r *Runtime) Reset() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.notifyCounterObserversLocked()
-	if r.preparedReplayOwner != (preparedReplayOwner{}) {
+	if r.preparedReplayOwner != (preparedReplayOwner{}) || len(r.preparedSessions) != 0 {
 		return fmt.Errorf("prepared replay ownership requires runtime close before reset")
 	}
 	if r.closed {
@@ -1430,6 +1438,9 @@ func (r *Runtime) Close() {
 	}
 	for _, ev := range r.connections.Close() {
 		r.emitConnection(ev)
+	}
+	for key := range r.preparedSessions {
+		r.finishPreparedSessionLocked(key)
 	}
 	if r.dnsTunneling != nil {
 		r.dnsTunneling.Stop()

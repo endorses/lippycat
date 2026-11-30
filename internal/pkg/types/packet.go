@@ -13,6 +13,9 @@ import (
 // PacketDisplay represents a packet for display purposes.
 // This type is shared between capture, remote capture, and TUI components.
 type PacketDisplay struct {
+	// FileFacts describes immutable physical provenance, never local authority.
+	FileFacts *FilePacketFacts `json:",omitempty" offline:"-"`
+
 	// DeferredConsumerAdmission is a local custody lease factory. It conveys no
 	// capture selection, replay classification, or authorization.
 	DeferredConsumerAdmission func() (func(), error) `json:"-" yaml:"-" offline:"-"`
@@ -545,8 +548,12 @@ type HunterInfo struct {
 	ObservedCaptureBoundaryRefusedAttemptsKnown      bool
 	QueuedBoundaryRefusedPacketProducts              uint64
 	BestEffortHandedOffPacketProducts                uint64
+	RawDestinationRefusedPacketProducts              uint64
+	SelectedPacketProducts                           uint64
 	QueuedBoundaryRefusedPacketProductsKnown         bool
 	BestEffortHandedOffPacketProductsKnown           bool
+	RawDestinationRefusedPacketProductsKnown         bool
+	SelectedPacketProductsKnown                      bool
 	BatchQueueRefusedPacketProducts                  uint64
 	CaptureQueueRetiredPacketProducts                uint64
 	BatchQueueRefusedPacketProductsKnown             bool

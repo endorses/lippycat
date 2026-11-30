@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -24,11 +25,12 @@ import (
 // delegate Events-view analysis to the monitoring client; authoritative remote
 // events continue to arrive independently through SubscribeEvents.
 type packetEventAnalysis struct {
-	client     *Client
-	ctx        context.Context
-	generation uint64
-	runtime    *eventanalysis.Runtime
-	dispatcher *events.Dispatcher
+	client      *Client
+	ctx         context.Context
+	generation  uint64
+	replayOwner string
+	runtime     *eventanalysis.Runtime
+	dispatcher  *events.Dispatcher
 }
 
 func (a *packetEventAnalysis) active() bool {
@@ -61,19 +63,20 @@ func (a *packetEventAnalysis) start() error {
 		runtime.Close()
 		return fmt.Errorf("start monitoring event dispatcher: %w", err)
 	}
+	a.replayOwner = epoch.SessionID()
 	a.runtime, a.dispatcher = runtime, dispatcher
 	return nil
 }
 
 func (a *packetEventAnalysis) observe(batch *data.PacketBatch) error {
-	if err := packetwire.RejectOfflineProvenanceBatch(batch); err != nil {
+	if err := packetwire.ValidateBatchRepresentations(batch, packetwire.OriginalPacketViewProfile, packetwire.OfflineProvenanceVersion); err != nil {
 		return err
 	}
 	return a.observePrepared(batch)
 }
 
-// observePrepared is an internal exact-facts consumer, not transport admission.
-// The public subscription path continues to reject all offline sidecars.
+// observePrepared consumes the exact facts already checked at the subscription
+// boundary. It never replaces original bytes or grants capture authority.
 func (a *packetEventAnalysis) observePrepared(batch *data.PacketBatch) error {
 	if batch == nil || len(batch.Packets) == 0 || batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_CLIENT_REQUIRED || !a.active() {
 		return nil
@@ -117,14 +120,13 @@ func (a *packetEventAnalysis) observePrepared(batch *data.PacketBatch) error {
 				recordError(err)
 				continue
 			}
+			info := captureadapter.ToPacketInfo(envelope)
 			packetSource := source
-			packetSource.CaptureEpoch = envelope.Source.ObservationScope.CaptureEpoch()
-			packetSource.ObservationScope = envelope.Source.ObservationScope
-			packetSource.InputFile = envelope.Source.InputFile
-			packetSource.InterfaceName, packetSource.InterfaceIndex = raw.InterfaceName, raw.InterfaceIndex
-			if err := a.runtime.ObservePacket(packetSource, capture.PacketInfo{Packet: envelope.Packet(), LinkType: envelope.LinkType, Interface: raw.InterfaceName,
-				SourcePath: envelope.Source.InputFile, SourceIndex: envelope.Source.ArgumentIndex, Provenance: envelope.Source.PacketProvenance,
-				ObservationScope: envelope.Source.ObservationScope, ObservationTime: envelope.Source.ObservationTime, ObservationTimeKnown: envelope.Source.ObservationTimeKnown}); err != nil {
+			packetSource.CaptureEpoch = info.ObservationScope.CaptureEpoch()
+			packetSource.ObservationScope = info.ObservationScope
+			packetSource.InputFile = info.SourcePath
+			packetSource.InterfaceName, packetSource.InterfaceIndex = info.Interface, info.SourceInterfaceID
+			if err := a.runtime.ObservePreparedPacketForOwner(a.replayOwner, packetSource, info); err != nil {
 				recordError(err)
 			}
 			continue

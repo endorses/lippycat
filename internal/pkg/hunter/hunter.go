@@ -191,6 +191,7 @@ type Hunter struct {
 	packetStartupClock       *observationclock.Clock
 	packetDelivery           *packetforwarding.DeliveryCounters
 	packetReceiptVerifier    *packetreceipt.Verifier
+	bestEffortReplay         *finiteBestEffortReplay
 	packetProducer           *forwarding.Manager
 	packetProducerMu         sync.RWMutex
 	eventAnalysisDone        chan struct{}
@@ -457,28 +458,29 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	forwardingPayloadPool := payloadbudget.New(config.ForwardingPayloadBytes)
 	var h *Hunter
 	captureManager := huntercapture.New(huntercapture.Config{
-		AdmissionAllowed:      func() bool { return h == nil || h.packetDestinationProductionAllowed() },
-		HunterID:              config.HunterID,
-		OfflineFiles:          config.OfflineFiles,
-		OfflinePace:           config.OfflinePace,
-		OfflineReaderLimits:   config.OfflineReaderLimits,
-		Snaplen:               config.Snaplen,
-		Promiscuous:           config.Promiscuous,
-		ReadTimeoutMS:         config.ReadTimeoutMS,
-		ESPConfig:             config.ESPConfig,
-		ReassembleIPFragments: config.VoIPMode,
-		CaptureInterfaces:     config.CaptureInterfaces,
-		FilterInstaller:       admissionInstaller,
-		RADIUSPorts:           config.RADIUSPorts,
-		Interfaces:            config.Interfaces,
-		BaseFilter:            config.BPFFilter,
-		BufferSize:            config.BufferSize,
-		CapturePayloadBytes:   config.CapturePayloadBytes,
-		ForwardingPayloadPool: forwardingPayloadPool,
-		SIPBufferSize:         config.SIPBufferSize,
-		SIPPriority:           config.SIPPriority,
-		ProcessorAddr:         config.ProcessorAddr,
-		Processors:            append([]failover.Endpoint(nil), config.Processors...),
+		AdmissionAllowed:             func() bool { return h == nil || h.packetDestinationProductionAllowed() },
+		FiniteForwardingBackpressure: len(config.OfflineFiles) > 0 && config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort",
+		HunterID:                     config.HunterID,
+		OfflineFiles:                 config.OfflineFiles,
+		OfflinePace:                  config.OfflinePace,
+		OfflineReaderLimits:          config.OfflineReaderLimits,
+		Snaplen:                      config.Snaplen,
+		Promiscuous:                  config.Promiscuous,
+		ReadTimeoutMS:                config.ReadTimeoutMS,
+		ESPConfig:                    config.ESPConfig,
+		ReassembleIPFragments:        config.VoIPMode,
+		CaptureInterfaces:            config.CaptureInterfaces,
+		FilterInstaller:              admissionInstaller,
+		RADIUSPorts:                  config.RADIUSPorts,
+		Interfaces:                   config.Interfaces,
+		BaseFilter:                   config.BPFFilter,
+		BufferSize:                   config.BufferSize,
+		CapturePayloadBytes:          config.CapturePayloadBytes,
+		ForwardingPayloadPool:        forwardingPayloadPool,
+		SIPBufferSize:                config.SIPBufferSize,
+		SIPPriority:                  config.SIPPriority,
+		ProcessorAddr:                config.ProcessorAddr,
+		Processors:                   append([]failover.Endpoint(nil), config.Processors...),
 	}, ctx)
 
 	// Determine batch queue size (default or configured)
@@ -502,6 +504,9 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		batchQueue:            make(chan *pipeline.PacketBatch, batchQueueSize),
 		batchQueueSize:        batchQueueSize,
 		batchQueueEpoch:       rand.Text(),
+	}
+	if len(config.OfflineFiles) != 0 && config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort" {
+		h.bestEffortReplay = &finiteBestEffortReplay{queue: forwarding.NewFiniteReplayQueue(h.batchQueue)}
 	}
 	h.statsCollector.SetPacketQueueProvider(h.packetQueueSnapshot)
 
@@ -883,8 +888,8 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 
 	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
 	if !recoveringPackets && !blockedPackets {
-		if err := h.startReliablePacketProducer(); err != nil {
-			return h.startError(fmt.Errorf("start reliable raw producer: %w", err))
+		if err := h.startPacketProducer(); err != nil {
+			return h.startError(err)
 		}
 		if h.packetSpool != nil {
 			h.packetProductionPrepared.Store(true)
@@ -917,12 +922,13 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
-			HasTerminalFault:       h.hasTerminalFault,
-			HasSourceFault:         h.hasFiniteSourceFault,
-			CaptureActivated:       h.captureReadyForStatus,
-			CaptureCompleted:       h.finiteCaptureCompleted.Load,
-			PacketPassRetryTimeout: h.config.SendTimeout,
-			RetainedOutputOnly:     recoveringPackets,
+			HasTerminalFault:         h.hasTerminalFault,
+			HasSourceFault:           h.hasFiniteSourceFault,
+			CaptureActivated:         h.captureReadyForStatus,
+			CaptureCompleted:         h.finiteCaptureCompleted.Load,
+			PacketPassRetryTimeout:   h.config.SendTimeout,
+			RetainedOutputOnly:       recoveringPackets,
+			BestEffortReplayIdentity: h.bestEffortReplayOffer(),
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
 					return false
@@ -1494,8 +1500,18 @@ func (h *Hunter) ApplyApplicationPolicyChange(hotReload, restartCapture, startRe
 	if h.config.ForwardMode == "events" || h.config.LearnedRuntime != nil || h.mediaRules != nil || h.config.RADIUSOnly || h.config.RADIUSMatcher != nil || !qualified || !continuity.PreservesSelectionLifetimes() {
 		return h.ApplyPolicyChangeWithHistoricalReplay(restartCapture, startReplay)
 	}
-	return h.withPolicyProducer(func(_ context.Context, producer *forwarding.Manager) error {
-		return producer.ApplySelectionPolicy(hotReload)
+	return h.withPolicyProducer(func(parent context.Context, producer *forwarding.Manager) error {
+		publish := func() error { return producer.ApplySelectionPolicy(hotReload) }
+		if h.captureManager == nil {
+			return publish()
+		}
+		buffer := h.captureManager.GetPacketBuffer()
+		if buffer == nil {
+			return publish()
+		}
+		ctx, cancel := h.rawPolicyBoundaryContext(parent)
+		defer cancel()
+		return buffer.WithDrainedInputs(ctx, publish)
 	}, hotReload)
 }
 
@@ -1731,14 +1747,7 @@ func (h *Hunter) drainRawPolicySource(parent context.Context) error {
 	if h.captureManager == nil {
 		return nil
 	}
-	timeout := h.config.Failover.AttemptTimeout
-	if timeout == 0 {
-		timeout = 30 * time.Second // existing analysis-policy boundary bound
-	}
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := h.rawPolicyBoundaryContext(parent)
 	defer cancel()
 	if err := h.captureManager.Quiesce(ctx); err != nil {
 		h.failPolicyBoundary(err)
@@ -1751,6 +1760,17 @@ func (h *Hunter) drainRawPolicySource(parent context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (h *Hunter) rawPolicyBoundaryContext(parent context.Context) (context.Context, context.CancelFunc) {
+	timeout := h.config.Failover.AttemptTimeout
+	if timeout == 0 {
+		timeout = 30 * time.Second // existing analysis-policy boundary bound
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, timeout)
 }
 
 // withPolicyProducer snapshots one route owner for the entire operation. A
@@ -1813,6 +1833,10 @@ func (h *Hunter) CreateForwardingManagerChecked(connCtx context.Context, stream 
 			h.failTerminal(err)
 			return nil, err
 		}
+	}
+	if h.bestEffortReplay != nil {
+		config.ExternalProducer = true
+		config.FiniteReplayQueue = h.bestEffortReplay.queue
 	}
 	config.DeferAdmission = true
 	fwdMgr, err := forwarding.NewChecked(
@@ -1947,14 +1971,7 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 		return fmt.Errorf("cannot forward nil packet")
 	}
 
-	if h.connectionManager == nil && h.reliablePacketProducer() == nil {
-		return fmt.Errorf("connection manager not initialized")
-	}
-
-	forwardingManager := h.reliablePacketProducer()
-	if forwardingManager == nil {
-		forwardingManager = h.connectionManager.GetForwardingManager()
-	}
+	forwardingManager := h.packetProducerForCallback()
 	if forwardingManager == nil {
 		return fmt.Errorf("forwarding manager not initialized")
 	}
@@ -1969,10 +1986,6 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 	envelope.SetCaptureSelectionChecks(association, selectionCurrent)
 	envelope.CaptureSelectionProof = append([]byte(nil), proof...)
 	envelope.Stages = envelope.Stages | stages
-	if err := grpcadapter.SetMetadataWithPool(envelope, metadata, h.forwardingPayloadPool); err != nil {
-		envelope.ReleaseLocalSelection()
-		return fmt.Errorf("normalize packet metadata: %w", err)
-	}
 	envelope.DirectMatchedFilterIDs = append([]string(nil), directFilterIDs...)
 	envelope.InheritedMatchedFilterIDs = append([]string(nil), inheritedFilterIDs...)
 	envelope.MatchedFilterIDs = stableFilterIDUnion(directFilterIDs, inheritedFilterIDs)
@@ -1982,7 +1995,12 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 	}
 
 	// Add to current batch and send if full
-	full, err := forwardingManager.AddObservedPacket(envelope)
+	full, err := forwardingManager.AddObservedPacketWithPreparation(envelope, func() error {
+		if err := grpcadapter.SetMetadataWithPool(envelope, metadata, h.forwardingPayloadPool); err != nil {
+			return fmt.Errorf("normalize packet metadata: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -2014,12 +2032,17 @@ func (h *Hunter) GetStatsValues() (captured, matched, forwarded, dropped, buffer
 // WithObservedCaptureBoundary retains the capture generation across asynchronous
 // protocol parsing before it can mutate sticky selection or media associations.
 func (h *Hunter) WithObservedCaptureBoundary(generation uint64, apply func() bool) bool {
-	producer := h.reliablePacketProducer()
-	if producer == nil && h.connectionManager != nil {
-		producer = h.connectionManager.GetForwardingManager()
-	}
+	producer := h.packetProducerForCallback()
 	if producer == nil {
 		return false
 	}
 	return producer.WithObservedCaptureBoundary(generation, apply)
+}
+
+func (h *Hunter) packetProducerForCallback() *forwarding.Manager {
+	producer := h.reliablePacketProducer()
+	if producer != nil || h.bestEffortReplay != nil || h.connectionManager == nil {
+		return producer
+	}
+	return h.connectionManager.GetForwardingManager()
 }

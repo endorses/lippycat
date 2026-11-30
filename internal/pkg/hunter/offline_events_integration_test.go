@@ -38,11 +38,14 @@ import (
 // is held: receiver admission and sender custody remain production behavior.
 type finiteEventGate struct {
 	eventsv1.UnimplementedEventServiceServer
-	client  eventsv1.EventServiceClient
-	block   bool
-	entered chan struct{}
-	once    sync.Once
-	binding eventdest.Binding
+	client        eventsv1.EventServiceClient
+	block         bool
+	entered       chan struct{}
+	once          sync.Once
+	binding       eventdest.Binding
+	recordBatches atomic.Bool
+	batchesMu     sync.Mutex
+	batches       []*eventsv1.ProtocolEventBatch
 }
 
 func (g *finiteEventGate) StreamEvents(stream eventsv1.EventService_StreamEventsServer) error {
@@ -81,6 +84,11 @@ func (g *finiteEventGate) StreamEvents(stream eventsv1.EventService_StreamEvents
 			if err != nil {
 				result <- err
 				return
+			}
+			if batch := message.GetBatch(); batch != nil && g.recordBatches.Load() {
+				g.batchesMu.Lock()
+				g.batches = append(g.batches, batch)
+				g.batchesMu.Unlock()
 			}
 			if err = peer.Send(message); err != nil {
 				result <- err
@@ -529,6 +537,7 @@ func TestFiniteHunterEventsSettleUnrepresentableZeroTimeAsExplicitLoss(t *testin
 			t.Run(profile+map[bool]string{false: "/known-zero", true: "/untimed"}[missing], func(t *testing.T) {
 				packets := finiteNTPPackets(t)
 				f := newFiniteEventFixture(t, profile, packets, false, false, false)
+				f.gate.recordBatches.Store(true)
 				require.NoError(t, os.WriteFile(f.path, finiteEventNGTimes(packets, missing), 0600))
 				probe := &finiteEventTimeProbe{}
 				f.h.SetPacketProcessor(probe)
@@ -549,12 +558,39 @@ func TestFiniteHunterEventsSettleUnrepresentableZeroTimeAsExplicitLoss(t *testin
 				require.EqualValues(t, 2, stats.Observed)
 				require.Zero(t, stats.Invalid)
 				require.Positive(t, stats.Emitted)
-				require.Equal(t, stats.Emitted, f.h.statsCollector.ToProto(0).GetUnsupportedKindLosses())
+				require.Equal(t, stats.Emitted, counters.GetTransportLosses())
+				require.Zero(t, counters.GetUnsupportedKindLosses())
+				require.Zero(t, counters.GetQueueLosses())
 				snapshot := f.h.eventSpool.CompletionSnapshot()
 				require.Equal(t, stats.Emitted, snapshot.LastEventSequence)
 				require.Equal(t, snapshot.LastBatchSequence, snapshot.RetiredBatchSequence)
 				require.Zero(t, snapshot.Status.PendingRecords)
 				require.Zero(t, snapshot.Status.PendingLosses)
+				f.gate.batchesMu.Lock()
+				defer f.gate.batchesMu.Unlock()
+				coverage := make(map[uint64]bool, stats.Emitted)
+				for _, batch := range f.gate.batches {
+					require.Empty(t, batch.GetEvents())
+					require.Equal(t, f.h.config.HunterID, batch.GetSourceNodeId())
+					for _, loss := range batch.GetStats().GetLosses() {
+						require.Equal(t, eventsv1.LossKind_LOSS_KIND_TRANSPORT, loss.GetKind())
+						require.Equal(t, batch.GetSourceNodeId(), loss.GetSourceNodeId())
+						require.Equal(t, batch.GetProducerSessionId(), loss.GetProducerSessionId())
+						var count uint64
+						for _, interval := range loss.GetEventSequenceRanges() {
+							require.Positive(t, interval.GetFirst())
+							require.LessOrEqual(t, interval.GetFirst(), interval.GetLast())
+							require.LessOrEqual(t, interval.GetLast(), stats.Emitted)
+							for sequence := interval.GetFirst(); sequence <= interval.GetLast(); sequence++ {
+								require.False(t, coverage[sequence])
+								coverage[sequence] = true
+								count++
+							}
+						}
+						require.Equal(t, count, loss.GetCount())
+					}
+				}
+				require.Len(t, coverage, int(stats.Emitted))
 				select {
 				case event := <-f.receiver.sink.received:
 					t.Fatalf("unrepresentable zero-origin flow was relabeled into wire output: %+v", event)

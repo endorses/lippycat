@@ -126,3 +126,41 @@ func TestEventLossStatusUnknownKindsAreUnavailableInsteadOfSilentlyEmpty(t *test
 	require.False(t, validLossStatusKinds([]eventspool.LossKindSnapshot{{Kind: 99, CountOnly: 3}}))
 	require.False(t, validLossStatusKinds([]eventspool.LossKindSnapshot{{Kind: 1}, {Kind: 1}}))
 }
+
+func TestEventAnalysisAndForwardingLossesReachDistinctHeartbeatCounters(t *testing.T) {
+	h, _ := eventCaptureAdmissionHunter(t)
+	h.eventRuntime.Close()
+	info := eventEpochInfo(t, h, h.captureManager.ActiveCaptureEpoch(), h.config.HunterID, "GET / HTTP/1.1\r\n\r\n", 100)
+	h.analyzeEventPacket(info)
+
+	spool, err := eventspool.Open(eventspool.Config{Directory: t.TempDir()})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.Close()) })
+	producer, err := events.NewLiveProducer(h.config.HunterID)
+	require.NoError(t, err)
+	h.eventForwarder, err = h.newEventForwarder(spool, producer.SessionID())
+	require.NoError(t, err)
+	h.statsCollector.SetEventLossProvider(h.eventLossStatus)
+	sink, err := eventforwarding.NewSink(h.eventForwarder, 1, 1)
+	require.NoError(t, err)
+	require.NoError(t, sink.SetAcceptedKinds([]eventsv1.EventKind{eventsv1.EventKind_EVENT_KIND_DNS}))
+	// Negotiation excludes NTP; DNS is supported but Go zero fails encoding.
+	require.NoError(t, sink.HandleEvent(t.Context(), producer.Assign(events.NewNTPEvent(events.Envelope{Timestamp: time.Unix(1, 0)}))))
+	require.NoError(t, sink.HandleEvent(t.Context(), producer.Assign(events.NewDNSEvent(events.Envelope{}))))
+
+	heartbeat := h.statsCollector.ToProto(0)
+	require.EqualValues(t, 1, heartbeat.GetAnalysisLosses())
+	require.EqualValues(t, 1, heartbeat.GetUnsupportedKindLosses())
+	require.EqualValues(t, 1, heartbeat.GetTransportLosses())
+	require.Zero(t, heartbeat.GetPacketsDropped())
+	require.Zero(t, heartbeat.GetBatchChannelDrops())
+	pending := heartbeat.GetEventLossStatus().GetProducer().GetSpool().GetPending()
+	counts := make(map[eventsv1.LossKind]uint64, len(pending))
+	for _, loss := range pending {
+		counts[eventsv1.LossKind(loss.GetKind())] = loss.GetExactEvents()
+	}
+	require.Equal(t, map[eventsv1.LossKind]uint64{
+		eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT: 1,
+		eventsv1.LossKind_LOSS_KIND_TRANSPORT:         1,
+	}, counts, "analysis attempts assign no event sequence")
+}

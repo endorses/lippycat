@@ -310,7 +310,7 @@ func PayloadTypeToCodec(pt uint8) string {
 // and additional metadata from PacketInfo.
 func FieldsToPacketDisplay(fields PacketFields, pktInfo PacketInfo) types.PacketDisplay {
 	pkt := pktInfo.Packet
-	return types.PacketDisplay{
+	display := types.PacketDisplay{
 		Timestamp: pkt.Metadata().Timestamp,
 		SrcIP:     fields.SrcIP,
 		DstIP:     fields.DstIP,
@@ -325,4 +325,32 @@ func FieldsToPacketDisplay(fields PacketFields, pktInfo PacketInfo) types.Packet
 		LinkType:  pktInfo.LinkType,
 		NodeID:    "Local",
 	}
+	if pktInfo.Provenance != nil {
+		display.FileFacts = FilePacketFacts(pktInfo.Provenance, pktInfo.OriginalRecord() != nil)
+		display.Original = pktInfo.OriginalRecord()
+		raw := pkt.Data()
+		if display.Original != nil {
+			raw = display.Original.Data()
+			recipe := display.Original.Recipe()
+			display.ViewRecipe = &recipe
+			if display.FileFacts != nil {
+				factRecipe := recipe.Clone()
+				display.FileFacts.ViewRecipe = &factRecipe
+			}
+			display.Timestamp = display.Original.CaptureInfo().Timestamp
+			display.Length = display.Original.CaptureInfo().Length
+			display.LinkType = display.Original.LinkType()
+		}
+		display.RawData = append([]byte(nil), raw...)
+		scope := pktInfo.ObservationScope
+		if !scope.Available() {
+			scope = PacketObservationScope(pkt)
+		}
+		display.FileFacts.CaptureEpoch = scope.CaptureEpoch()
+		display.FileFacts.SourceNodeID = scope.NodeID()
+		display.FileFacts.ProducerSessionID = scope.ProducerSessionID()
+		display.FileFacts.ObservationTime = pktInfo.ObservationTime
+		display.FileFacts.ObservationTimeKnown = pktInfo.ObservationTimeKnown
+	}
+	return display
 }

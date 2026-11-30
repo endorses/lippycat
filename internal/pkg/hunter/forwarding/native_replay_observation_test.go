@@ -1,0 +1,174 @@
+//go:build hunter || all
+
+package forwarding
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/stretchr/testify/require"
+)
+
+type replayObservationProbe struct {
+	advance func(time.Time) error
+	process func(capture.PacketInfo) bool
+}
+
+func (p replayObservationProbe) AdvanceReplayObservation(at time.Time) error { return p.advance(at) }
+func (p replayObservationProbe) ProcessPacket(info capture.PacketInfo) bool  { return p.process(info) }
+
+func TestNativeReplayObservationPrecedesShortCircuitSelection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	buffer := capture.NewPacketBuffer(ctx, 4)
+	t.Cleanup(buffer.Close)
+	base := time.Time{}
+	learningTime := base.Add(time.Minute)
+	closedAuthorityTime := learningTime.Add(time.Minute)
+	closedProductionTime := closedAuthorityTime.Add(time.Minute)
+	var advancingAt, progressAtSelection time.Time
+	var advanced, processed []time.Time
+	var generation uint64
+	var previousCallback, expiredCallback bool
+	var production, authority atomic.Bool
+	production.Store(true)
+	authority.Store(true)
+	state := &CapturePolicyState{}
+	var manager *Manager
+	manager = New(Config{
+		BatchSink:                func(*pipeline.PacketBatch) error { return nil },
+		CapturePolicyState:       state,
+		InitialCapturePolicy:     []byte("initial"),
+		RequireCaptureProvenance: true,
+		ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true },
+		ProductionAllowed:        production.Load,
+		CaptureAllowed:           func(time.Time) bool { return authority.Load() },
+		LearnedCapture: func(info capture.PacketInfo) (*pipeline.PacketEnvelope, error) {
+			if info.ObservationTime.Equal(learningTime) {
+				progressAtSelection = advancingAt
+				return convertPacket(info, nil), nil
+			}
+			return nil, nil
+		},
+	}, &flowStats{}, testPacketBufferProvider{buffer}, ctx, nil)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	manager.SetPacketProcessor(replayObservationProbe{
+		advance: func(at time.Time) error {
+			advancingAt = at
+			advanced = append(advanced, at)
+			if at.Equal(learningTime) {
+				// TCP analysis may wait for this asynchronous callback before
+				// advancing its clock. The callback owns the prior generation.
+				callback := make(chan bool, 1)
+				go func() {
+					callback <- manager.WithObservedCaptureBoundary(generation, func() bool { return true })
+				}()
+				select {
+				case previousCallback = <-callback:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			if at.Equal(closedAuthorityTime) {
+				expiredCallback = manager.WithObservedCaptureBoundary(generation, func() bool { return true })
+			}
+			return nil
+		},
+		process: func(info capture.PacketInfo) bool {
+			generation = capture.CapturePolicyGeneration(info.Packet)
+			processed = append(processed, info.ObservationTime)
+			return false
+		},
+	})
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go manager.ForwardPackets(&workers)
+	observe := func(at time.Time) {
+		t.Helper()
+		info := sipPacketInfo(t)
+		info.ObservationTime, info.ObservationTimeKnown = at, true
+		info.SourcePath = "replay.pcap"
+		require.True(t, buffer.Send(info))
+		require.NoError(t, buffer.Drain(ctx))
+	}
+	observe(base)
+	observe(learningTime)
+	authority.Store(false)
+	observe(closedAuthorityTime)
+	production.Store(false)
+	observe(closedProductionTime)
+	buffer.CloseInputs()
+	workers.Wait()
+	require.Equal(t, []time.Time{base, learningTime, closedAuthorityTime}, advanced)
+	require.Equal(t, []time.Time{base}, processed)
+	require.Equal(t, learningTime, progressAtSelection)
+	require.True(t, previousCallback, "the previous observation settled before learned selection")
+	require.False(t, expiredCallback, "analysis progress cannot admit a callback after authority expires")
+	require.NotZero(t, generation)
+	require.Equal(t, generation, manager.captureGeneration, "progress cannot renew capture authority")
+}
+
+func TestNativeReplayObservationFailureFinalizesTheAcceptedPrefix(t *testing.T) {
+	buffer := capture.NewPacketBuffer(t.Context(), 4)
+	t.Cleanup(buffer.Close)
+	base := time.Unix(100, 0)
+	firstError := errors.New("native replay retention unavailable")
+	var observed []time.Time
+	var operations []string
+	var reported error
+	var sourceEnded bool
+	var sealed *pipeline.PacketBatch
+	manager := New(Config{
+		BatchSize:    10,
+		BatchTimeout: time.Hour,
+		BatchSink: func(batch *pipeline.PacketBatch) error {
+			operations = append(operations, "seal")
+			sealed = batch
+			return nil
+		},
+		ReplayObservationFailed: func(err error) {
+			operations = append(operations, "fault")
+			reported = err
+		},
+		FinishCapture: func(ended bool) {
+			operations = append(operations, "finish")
+			sourceEnded = ended
+		},
+	}, &flowStats{}, testPacketBufferProvider{buffer}, t.Context(), nil)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	manager.SetPacketProcessor(replayObservationProbe{
+		advance: func(at time.Time) error {
+			if at.After(base) {
+				return firstError
+			}
+			return nil
+		},
+		process: func(info capture.PacketInfo) bool {
+			observed = append(observed, info.ObservationTime)
+			return true
+		},
+	})
+	for i := range 3 {
+		info := sipPacketInfo(t)
+		info.SourcePath = "replay.pcap"
+		info.ObservationTime, info.ObservationTimeKnown = base.Add(time.Duration(i)*time.Second), true
+		require.True(t, buffer.Send(info))
+	}
+	buffer.CloseInputs()
+	var workers sync.WaitGroup
+	workers.Add(1)
+	manager.ForwardPackets(&workers)
+	workers.Wait()
+	require.ErrorIs(t, reported, firstError)
+	require.Equal(t, []string{"fault", "finish", "seal"}, operations)
+	require.False(t, sourceEnded)
+	require.Equal(t, []time.Time{base}, observed)
+	require.NotNil(t, sealed)
+	require.Len(t, sealed.Packets, 1)
+}

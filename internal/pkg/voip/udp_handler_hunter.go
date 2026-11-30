@@ -544,10 +544,14 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 		// Processor rule/session validation is opaque even when an ordinary
 		// remote association has no serialized selection-grant artifact.
 		pkt.SelectionRevalidationOpaque = true
-		h.forwardRTPPacketWithProof(association.CallID, pkt, layer, nil, association.InheritedFilterIDs, association.CaptureSelectionProof, func() bool {
+		var local *pipeline.LocalSelectionProof
+		if association.MediaSelectionToken != ([32]byte{}) && len(association.CaptureSelectionProof) == 0 {
+			local = &pipeline.LocalSelectionProof{RemoteMedia: association.MediaSelectionToken}
+		}
+		h.forwardRTPPacketWithProofAndLocal(association.CallID, pkt, layer, nil, association.InheritedFilterIDs, association.CaptureSelectionProof, func() bool {
 			current, valid := h.capturePolicy.remote.ResolveMedia(packet, interfaceName)
 			return valid && association.SameSelection(current)
-		})
+		}, local)
 		return true
 	}
 	dstPort := strconv.Itoa(int(layer.DstPort))

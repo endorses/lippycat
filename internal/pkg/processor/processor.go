@@ -293,23 +293,29 @@ type StructuredLogConfig struct {
 
 // Processor represents a processor node
 type Processor struct {
-	callCompositionMu     sync.Mutex
-	callProcessingStarted bool
-	preparedCallScopes    atomic.Bool
-	preparedCalls         *preparedCallCapture
-	preparedCallsClosing  bool
-	preparedCallsWG       sync.WaitGroup
-	mediaControl          *processorMediaControl
-	learnedControl        *processorLearnedControl
-	packetDuplicates      *packetdedup.Detector
-	liHandoverCancel      context.CancelFunc
-	liHandoverWG          sync.WaitGroup
-	packetCustody         *packetCustody
-	sharedPolicy          *processorPolicy
-	sdpDiagnostics        *processorSDPDiagnostics
-	radiusMu              sync.Mutex
-	radiusCapture         *radius.CaptureProcessor
-	config                Config
+	callCompositionMu      sync.Mutex
+	callProcessingStarted  bool
+	preparedCallScopes     atomic.Bool
+	preparedLegacyLiveKeys atomic.Bool
+	preparedCalls          *preparedCallCapture
+	preparedCallsPrivate   bool
+	preparedExternalCalls  bool
+	preparedSessions       map[currentPacketKey]*preparedCallCapture
+	preparedBestEffort     map[bestEffortPreparedKey]*preparedCallCapture
+	preparedCallsClosing   bool
+	preparedCallsWG        sync.WaitGroup
+	mediaControl           *processorMediaControl
+	learnedControl         *processorLearnedControl
+	packetDuplicates       *packetdedup.Detector
+	liHandoverCancel       context.CancelFunc
+	liHandoverWG           sync.WaitGroup
+	packetCustody          *packetCustody
+	bestEffortReplay       bestEffortReplayReceiver
+	sharedPolicy           *processorPolicy
+	sdpDiagnostics         *processorSDPDiagnostics
+	radiusMu               sync.Mutex
+	radiusCapture          *radius.CaptureProcessor
+	config                 Config
 
 	enrichmentOwnerSequence atomic.Uint64
 	// Protocol detector (for centralized detection)
@@ -761,6 +767,12 @@ func New(config Config) (_ *Processor, constructorErr error) {
 		return nil, fmt.Errorf("failed to initialize session output manager: %w", err)
 	}
 	p.sessionOutputManager = manager
+	if p.packetCustody != nil {
+		if err := manager.SetCallIDDisplay(displayScopedCallID); err != nil {
+			return nil, fmt.Errorf("configure reliable replay call identity: %w", err)
+		}
+		p.preparedCallScopes.Store(true)
+	}
 	p.callLifecycle = manager.lifecycle
 	if monitor, ok := manager.monitor.(*CallCompletionMonitor); ok {
 		logger.Info("Call completion monitor configured",
@@ -1410,11 +1422,15 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 	}
 	pcapStats := p.sessionOutputManager.Telemetry()
 
+	status := management.HunterStatus_STATUS_WARNING
+	if localSource.CaptureReady() && !p.filterProcessingBlocked() {
+		status = management.HunterStatus_STATUS_HEALTHY
+	}
 	return &management.ConnectedHunter{
 		HunterId:             p.config.ProcessorID + "-local",
 		SourceStatsReported:  proto.Bool(true),
 		Hostname:             hostname,
-		Status:               management.HunterStatus_STATUS_HEALTHY,
+		Status:               status,
 		ConnectedDurationSec: durationSec,
 		LastHeartbeatNs:      time.Now().UnixNano(),
 		Stats: &management.HunterStats{RtpEbpf: admissiontelemetry.ToProtoPointer(stats.MediaAdmission),
@@ -1429,6 +1445,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			CaptureBufferSipDemotions:                   stats.CaptureBufferSIPDemotions,
 			BatchChannelDrops:                           stats.BatchChannelDrops,
 			BatchQueueRefusedPacketProducts:             proto.Uint64(stats.BatchQueueRefusedPacketProducts),
+			SelectedPacketProducts:                      proto.Uint64(stats.SelectedPacketProducts),
 			CaptureQueueRetiredPacketProducts:           proto.Uint64(stats.CaptureQueueRetiredPacketProducts),
 			SelectionRevalidationRejectedPacketProducts: selectionRevalidationRejected,
 			QueuedBoundaryRefusedPacketProducts:         queuedBoundaryRefused,

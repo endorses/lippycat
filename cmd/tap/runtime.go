@@ -412,11 +412,11 @@ func (r *tapRuntime) runWithContext(parent context.Context, nodeName string, con
 	if r.startHook != nil {
 		r.startHook(ctx)
 	}
-	logger.Info(nodeName+" started successfully", "listen", config.ListenAddr, "mode", r.mode)
 	var err error
 	select {
 	case err = <-result:
-	case <-ctx.Done():
+	case <-r.localSource.InitialCaptureReady():
+		logger.Info(nodeName+" started successfully", "listen", config.ListenAddr, "mode", r.mode)
 		err = <-result
 	}
 	if err != nil {

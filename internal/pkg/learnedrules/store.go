@@ -2,6 +2,8 @@ package learnedrules
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sort"
@@ -12,10 +14,11 @@ import (
 )
 
 type entry struct {
-	rule       Binding
-	start, end time.Duration
-	active     bool
-	bytes      int
+	rule           Binding
+	start, end     time.Duration
+	selectionEpoch uint64
+	active         bool
+	bytes          int
 }
 
 type Store struct {
@@ -27,9 +30,12 @@ type Store struct {
 	lastTick    time.Duration
 	control     Control
 	nextControl uint64
-	rules       map[string]entry
-	subscribers map[*Subscription]struct{}
-	status      Status
+	// selectionEpoch is local authority evidence. It saturates independently
+	// from the published sequence so a wrapped diagnostic cannot reuse a token.
+	selectionEpoch uint64
+	rules          map[string]entry
+	subscribers    map[*Subscription]struct{}
+	status         Status
 	// Reconnect may repeat a snapshot at the same watermark, but cannot roll
 	// back a still-current remote control generation.
 	snapshotFloor Revision
@@ -235,6 +241,9 @@ func (s *Store) prepareLocked(rules []Binding, revision Revision) (map[string]en
 	now, tick := s.effectiveTimeLocked()
 	next := make(map[string]entry, len(rules))
 	bytes, endpoints := 0, 0
+	// Zero means no new ordinary token is available. Previously minted
+	// continuous rules can still renew if this process exhausts the epoch.
+	nextSelectionEpoch := s.selectionEpoch + 1
 	for _, rule := range rules {
 		if err := s.validateRule(rule, revision, now); err != nil {
 			return nil, fmt.Errorf("learned binding %q: %w", rule.ID, err)
@@ -277,9 +286,41 @@ func (s *Store) prepareLocked(rules []Binding, revision Revision) (map[string]en
 				start = old.start
 			}
 		}
-		next[rule.ID] = entry{rule: cloneRule(rule), start: start, end: end, active: start <= tick && tick < end, bytes: size}
+		active := start <= tick && tick < end
+		selectionEpoch := nextSelectionEpoch
+		if old, exists := s.rules[rule.ID]; s.status.Ready && exists && active && old.activeAt(now, tick, s.config.ClockUncertainty) {
+			prior := old.rule
+			prior.Revision, prior.NotBefore, prior.ExpiresAt = rule.Revision, rule.NotBefore, rule.ExpiresAt
+			if equalRule(prior, rule) {
+				selectionEpoch = old.selectionEpoch
+			}
+		}
+		next[rule.ID] = entry{rule: cloneRule(rule), start: start, end: end, selectionEpoch: selectionEpoch, active: active, bytes: size}
 	}
+	s.selectionEpoch = max(s.selectionEpoch, nextSelectionEpoch)
 	return next, nil
+}
+
+func (e entry) activeAt(now time.Time, tick, uncertainty time.Duration) bool {
+	return tick >= e.start && tick < e.end && !now.Before(e.rule.NotBefore.Add(uncertainty)) && now.Before(e.rule.ExpiresAt.Add(-uncertainty))
+}
+
+// CurrentSelectionToken identifies the uninterrupted local lifetime of a rule
+// already resolved from this publication. It grants no selection on its own.
+// Rule replacement and expiry are independent of the remote rule's revision.
+func (s *Store) CurrentSelectionToken(id string, revision Revision, sequence uint64) ([32]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, exists := s.rules[id]
+	if s.closed || !s.status.Ready || s.status.Sequence != sequence || !exists || e.rule.Revision != revision || e.selectionEpoch == 0 {
+		return [32]byte{}, false
+	}
+	now, tick := s.effectiveTimeLocked()
+	if !e.activeAt(now, tick, s.config.ClockUncertainty) {
+		return [32]byte{}, false
+	}
+	owner := binary.BigEndian.AppendUint64([]byte(s.status.CounterEpoch), e.selectionEpoch)
+	return sha256.Sum256(append(owner, id...)), true
 }
 
 // Sweep performs bounded expiry/activation reconciliation. The owner should call
@@ -345,7 +386,7 @@ func (s *Store) activeLocked() []Binding {
 	now, tick := s.effectiveTimeLocked()
 	var active []Binding
 	for _, value := range s.rules {
-		if tick >= value.start && tick < value.end && !now.Before(value.rule.NotBefore.Add(s.config.ClockUncertainty)) && now.Before(value.rule.ExpiresAt.Add(-s.config.ClockUncertainty)) {
+		if value.activeAt(now, tick, s.config.ClockUncertainty) {
 			active = append(active, cloneRule(value.rule))
 		}
 	}

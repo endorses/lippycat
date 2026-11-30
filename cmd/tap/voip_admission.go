@@ -440,13 +440,29 @@ func tapCancellationOnly(err error) bool {
 // DrainCapture orders protocol progress after all earlier callbacks and SMS
 // ingestion. It neither closes native streams nor completes partial messages.
 func (r *tapVoIPRouting) DrainCapture(ctx context.Context) error {
+	return r.drainCapture(ctx, nil)
+}
+
+// DrainReplayObservation joins idle TCP retirement and its resulting callbacks
+// before the source publishes observation progress to the call and SMS owners.
+func (r *tapVoIPRouting) DrainReplayObservation(ctx context.Context, at time.Time) error {
+	return r.drainCapture(ctx, &at)
+}
+
+func (r *tapVoIPRouting) drainCapture(ctx context.Context, replayAt *time.Time) error {
 	r.transitionMu.Lock()
 	defer r.transitionMu.Unlock()
 	if r.finishing || r.abortRequested.Load() {
 		return errors.New("tap capture is stopping")
 	}
 	for _, engine := range r.engines {
-		if err := engine.DrainCapture(ctx); err != nil {
+		var err error
+		if replayAt != nil {
+			err = engine.DrainReplayObservation(ctx, *replayAt)
+		} else {
+			err = engine.DrainCapture(ctx)
+		}
+		if err != nil {
 			return err
 		}
 	}

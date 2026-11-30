@@ -231,11 +231,11 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 	if err := s.ready(); err != nil {
 		return nil, false, err
 	}
-	if message == nil || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil || message.Identity.DestinationId != s.config.DestinationID {
+	if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil || message.Identity.DestinationId != s.config.DestinationID {
 		return nil, false, errors.New("invalid raw custody identity")
 	}
-	if message.SessionRetirementVersion != 0 {
-		return nil, false, errors.New("raw session retirement negotiation is open-only")
+	if message.SessionRetirementVersion != 0 || message.OfflineProvenanceVersion != 0 {
+		return nil, false, errors.New("raw session negotiation is open-only")
 	}
 	if message.RetireSession && !canonicalRetirement(message) {
 		return nil, false, errors.New("invalid raw retirement envelope")

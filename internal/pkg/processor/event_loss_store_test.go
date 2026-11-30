@@ -65,6 +65,34 @@ func TestSparseLossReceiptDoesNotAdvanceOrdinaryCustody(t *testing.T) {
 		})
 	}
 }
+
+func TestSparseLossReceiptProjectsEventStageReasonsIndependently(t *testing.T) {
+	i := sparseTestIngress(t, "memory_only", "", 1<<20)
+	kinds := []eventsv1.LossKind{
+		eventsv1.LossKind_LOSS_KIND_TRANSPORT,
+		eventsv1.LossKind_LOSS_KIND_UNSUPPORTED_EVENT,
+		eventsv1.LossKind_LOSS_KIND_DISPATCH,
+		eventsv1.LossKind_LOSS_KIND_POLICY_OMISSION,
+	}
+	for index, kind := range kinds {
+		carrier := sparseLossCarrier(t, uint64(index+1))
+		carrier.Stats.Losses[0].Kind = kind
+		putSparse(t, i, carrier)
+		putSparse(t, i, carrier)
+	}
+	p := &Processor{eventIngress: i}
+	status := p.eventLossReportStatus()
+	require.EqualValues(t, len(kinds), status.GetUniqueReports())
+	require.EqualValues(t, 1, status.GetTransportLosses())
+	require.EqualValues(t, 1, status.GetUnsupportedKindLosses())
+	require.EqualValues(t, 1, status.GetQueueLosses())
+	require.EqualValues(t, 1, status.GetPolicyOmissionLosses())
+	require.Zero(t, status.GetAnalysisLosses(), "producer analysis attempts do not manufacture receiver loss ranges")
+	require.Empty(t, i.sessions)
+	require.Empty(t, i.delivered)
+	require.Zero(t, p.packetsReceived.Load())
+}
+
 func TestSparseLossReceiptsRecoverAndFenceOwnership(t *testing.T) {
 	dir := t.TempDir()
 	i := sparseTestIngress(t, "reliable", dir, 1<<20)

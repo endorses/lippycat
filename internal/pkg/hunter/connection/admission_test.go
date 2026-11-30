@@ -29,8 +29,9 @@ func TestBacklogAdmissionWaitsForPendingPolicy(t *testing.T) {
 	for _, eventMode := range []bool{false, true} {
 		t.Run(map[bool]string{false: "packets", true: "events"}[eventMode], func(t *testing.T) {
 			peer := &candidateProcessor{eventMode: eventMode, packetBatches: make(chan *data.PacketBatch, 1), batches: make(chan *eventsv1.ProtocolEventBatch, 1)}
-			address := startCandidate(t, peer)
-			cfg := failoverTestConfig(address)
+			dial := backlogPeerDialer(t, peer)
+			cfg := failoverTestConfig("processor:55555")
+			cfg.Failover.AttemptTimeout = 3 * time.Second
 			if eventMode {
 				cfg.ForwardMode = "events"
 			}
@@ -39,6 +40,7 @@ func TestBacklogAdmissionWaitsForPendingPolicy(t *testing.T) {
 			queue := make(chan *pipeline.PacketBatch, 1)
 			queue <- &pipeline.PacketBatch{Sequence: 1, Packets: []*pipeline.PacketEnvelope{{Data: []byte{1}}}}
 			manager := New(cfg, &mockStatsCollector{}, filters, nil, &queuedForwardingFactory{queue: queue}, nil)
+			manager.dialClient = dial
 			if eventMode {
 				client := testEventClient(t)
 				result, err := client.Enqueue(&eventsv1.ProtocolEventBatch{SourceNodeId: "handover-hunter", ProducerSessionId: "capture-session", BatchSequence: 1, SemanticProfileRevision: 1, Stats: &eventsv1.EventBatchStats{Losses: []*eventsv1.EventLoss{{Kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, Count: 1, SourceNodeId: "handover-hunter", ProducerSessionId: "capture-session", EventSequenceRanges: []*eventsv1.SequenceRange{{First: 1, Last: 1}}}}}})
@@ -100,8 +102,8 @@ func TestBacklogAdmissionWaitsForPendingPolicy(t *testing.T) {
 
 func TestEventAdmissionRejectsReplacedProducerCapturedByStream(t *testing.T) {
 	peer := &candidateProcessor{eventMode: true, batches: make(chan *eventsv1.ProtocolEventBatch, 1)}
-	address := startCandidate(t, peer)
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	dial := backlogPeerDialer(t, peer)
+	conn, err := dial("processor:55555", grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	manager := New(Config{HunterID: "handover-hunter"}, nil, nil, nil, nil, nil)

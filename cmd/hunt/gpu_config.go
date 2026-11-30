@@ -8,11 +8,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-func resolveGPUConfig(v *viper.Viper, flags *pflag.FlagSet) (GPUConfig, error) {
-	config, err := cmdutil.ResolveGPUSelection(v, flags, "hunter")
-	return GPUConfig(config), err
-}
-
-func explicitGPUConfig(v *viper.Viper, flags *pflag.FlagSet) bool {
-	return cmdutil.GPUSelectionExplicit(v, flags, "hunter")
+func resolveGPUConfig(v *viper.Viper, flags *pflag.FlagSet) (GPUConfig, bool, error) {
+	config, explicit, err := cmdutil.ResolveGPUSelection(v, flags, "hunter")
+	return GPUConfig(config), explicit, err
 }

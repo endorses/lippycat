@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	hunterstats "github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/stretchr/testify/require"
 )
@@ -124,6 +125,7 @@ func TestNativeReplayObservationFailureFinalizesTheAcceptedPrefix(t *testing.T) 
 	var reported error
 	var sourceEnded bool
 	var sealed *pipeline.PacketBatch
+	collector := hunterstats.New()
 	manager := New(Config{
 		BatchSize:    10,
 		BatchTimeout: time.Hour,
@@ -140,7 +142,7 @@ func TestNativeReplayObservationFailureFinalizesTheAcceptedPrefix(t *testing.T) 
 			operations = append(operations, "finish")
 			sourceEnded = ended
 		},
-	}, &flowStats{}, testPacketBufferProvider{buffer}, t.Context(), nil)
+	}, collector, testPacketBufferProvider{buffer}, t.Context(), nil)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 	manager.SetPacketProcessor(replayObservationProbe{
 		advance: func(at time.Time) error {
@@ -171,6 +173,14 @@ func TestNativeReplayObservationFailureFinalizesTheAcceptedPrefix(t *testing.T) 
 	require.Equal(t, []time.Time{base}, observed)
 	require.NotNil(t, sealed)
 	require.Len(t, sealed.Packets, 1)
+	report := collector.ToProto(0)
+	require.EqualValues(t, 1, report.GetCaptureQueueRetiredPacketProducts(), "only the second input was dequeued and retired")
+	require.True(t, sealed.Stats.CaptureQueueRetiredPacketProductsKnown)
+	require.Equal(t, report.GetCaptureQueueRetiredPacketProducts(), sealed.Stats.CaptureQueueRetiredPacketProducts)
+	require.Equal(t, report.CounterEpoch, sealed.Stats.CounterEpoch)
+	require.Zero(t, sealed.Stats.Dropped)
+	require.Zero(t, sealed.Stats.BatchChannelDrops)
+	require.Zero(t, sealed.Stats.RetirementDiscards)
 }
 
 type finiteObservationProbe struct {
@@ -243,4 +253,63 @@ func TestFiniteNativePublicationFencesRecordAcrossUnlockedDrain(t *testing.T) {
 	}
 	workers.Wait()
 	require.Equal(t, []string{"observation", "observation", "packet"}, order)
+}
+
+type failingFiniteClock struct {
+	*finiteObservationProbe
+	prepareErr, commitErr, publicationErr error
+}
+
+func (p failingFiniteClock) PrepareFiniteReplayObservation(context.Context, time.Time) error {
+	return p.prepareErr
+}
+func (p failingFiniteClock) CommitFiniteReplayObservation(time.Time) error { return p.commitErr }
+func (p failingFiniteClock) FinitePublicationError() error                 { return p.publicationErr }
+
+func TestFiniteRawReplayRetirementCountsOnlyUnprocessedInputs(t *testing.T) {
+	fault := errors.New("native replay publisher failed")
+	for _, stage := range []string{"advance", "prepare", "commit", "publication"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			buffer := capture.NewPacketBuffer(ctx, 1)
+			t.Cleanup(buffer.Close)
+			queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+			collector := hunterstats.New()
+			var reported error
+			manager, err := NewChecked(Config{FiniteReplayQueue: queue, ReplayObservationFailed: func(err error) { reported = err }}, collector, testPacketBufferProvider{buffer}, ctx, queue.batches)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, manager.Close()) })
+			var processed int
+			owner := &finiteObservationProbe{drain: func(context.Context) {}}
+			owner.advance = func(time.Time) error { return fault }
+			owner.process = func(capture.PacketInfo) bool { processed++; return false }
+			switch stage {
+			case "advance":
+				manager.SetPacketProcessor(owner)
+			case "prepare":
+				manager.SetPacketProcessor(failingFiniteClock{finiteObservationProbe: owner, prepareErr: fault})
+			case "commit":
+				manager.SetPacketProcessor(failingFiniteClock{finiteObservationProbe: owner, commitErr: fault})
+			case "publication":
+				manager.SetPacketProcessor(failingFiniteClock{finiteObservationProbe: owner, publicationErr: fault})
+			}
+			info := sipPacketInfo(t)
+			info.ObservationTime, info.ObservationTimeKnown, info.SourcePath = time.Unix(100, 0), true, "input.pcap"
+			require.True(t, buffer.Send(info))
+			buffer.CloseInputs()
+			var workers sync.WaitGroup
+			workers.Add(1)
+			manager.ForwardPackets(&workers)
+			require.ErrorIs(t, reported, fault)
+			if stage == "publication" {
+				require.Equal(t, 1, processed)
+				require.Zero(t, collector.GetCaptureQueueRetiredPacketProducts())
+			} else {
+				require.Zero(t, processed)
+				require.EqualValues(t, 1, collector.GetCaptureQueueRetiredPacketProducts())
+			}
+			require.Zero(t, collector.GetDropped())
+		})
+	}
 }

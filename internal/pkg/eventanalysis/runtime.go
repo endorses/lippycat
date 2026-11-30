@@ -114,9 +114,9 @@ type Config struct {
 	// LiveExpiryNow measures local elapsed time for live retention. When absent
 	// the runtime uses Now. Packet and event timestamps keep their own source.
 	LiveExpiryNow func() time.Time
-	// NativeLiveTCPRetention binds native TCP reassembly and connection/identity
-	// retention to local elapsed time. Transported and replay inputs use their
-	// capture timelines.
+	// NativeLiveTCPRetention binds native TCP reassembly, flow identity, connection
+	// summaries, DNS queries and DNS notice retention to local elapsed time.
+	// Transported and replay inputs retain their capture timelines.
 	NativeLiveTCPRetention bool
 	// LosslessDelivery waits for bounded dispatcher and sink queue space. It is
 	// intended for deterministic offline analysis only; live callers should
@@ -871,11 +871,11 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 					completedDNS.timestampKnown = physicalKnown
 					metadata.Dns = completedDNS.metadata
 				} else if r.dnsQueries != nil && (hint == "dns" || r.isDNSPort(uint16(udp.SrcPort)) || r.isDNSPort(uint16(udp.DstPort))) {
-					r.taintDNSPayload(env, udp.Payload, 0, connObservation.AnalysisScope)
+					r.taintDNSPayload(dnsRetentionDomain(r.domain, source.nativeLive), env, udp.Payload, 0, connObservation.AnalysisScope)
 				}
 			}
 		}
-		r.emitCompletedMetadata(env, metadata, nil, completedDNS, false, r.associationScope(source, env))
+		r.emitNativeMetadata(dnsRetentionDomain(r.domain, source.nativeLive), env, metadata, nil, completedDNS, false, nil, r.associationScope(source, env))
 	}
 	return ts, nil
 }
@@ -1169,10 +1169,10 @@ func (r *Runtime) emitMetadataWithCompletedHTTP(env events.Envelope, meta *data.
 	r.emitCompletedMetadata(env, meta, completed, nil, false, scope...)
 }
 func (r *Runtime) emitCompletedMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS bool, scope ...string) {
-	r.emitNativeMetadata(env, meta, completed, completedDNS, nativeTLS, nil, scope...)
+	r.emitNativeMetadata(r.domain, env, meta, completed, completedDNS, nativeTLS, nil, scope...)
 }
 
-func (r *Runtime) emitNativeMetadata(env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS bool, completedSMTP *types.EmailMetadata, scope ...string) {
+func (r *Runtime) emitNativeMetadata(dnsDomain clockdomain.Domain, env events.Envelope, meta *data.PacketMetadata, completed *types.HTTPMetadata, completedDNS *completedDNSMessage, nativeTLS bool, completedSMTP *types.EmailMetadata, scope ...string) {
 	if r.cfg.SMTP != nil && !r.selectCompletedSMTP(env, completedSMTP) {
 		return
 	}
@@ -1183,11 +1183,11 @@ func (r *Runtime) emitNativeMetadata(env events.Envelope, meta *data.PacketMetad
 		return
 	}
 	if meta.Dns != nil {
-		r.observeDNSCorrelation(env, meta.Dns, completedDNS, scope)
+		r.observeDNSCorrelation(dnsDomain, env, meta.Dns, completedDNS, scope)
 	}
 	if meta.Dns != nil && r.selectCompletedDNS(env, completedDNS) {
 		r.emit(MapDNS(env, meta.Dns))
-		r.observeDNSNotice(env, meta.Dns, scope)
+		r.observeDNSNotice(dnsDomain, env, meta.Dns, scope)
 	}
 	// A dedicated DNS profile cannot acquire output rights from transported or
 	// guessed metadata for another application. Connection/inventory observation
@@ -1365,7 +1365,7 @@ func (r *Runtime) advanceObservation(at time.Time, supplied bool, native *native
 	if r.separateLiveRetention() {
 		r.liveFlowClocks.observe(at, r.liveExpiryNow(), native != nil)
 	}
-	if supplied {
+	if supplied && !(r.separateLiveRetention() && native != nil) {
 		r.advanceDNSCaptureClock(at)
 	}
 	r.expire(at)
@@ -1407,9 +1407,7 @@ func (r *Runtime) expireState(now time.Time, idle bool) {
 		r.dhcp.ExpireIdleDomain(r.domain, now)
 		r.ntp.ExpireIdleDomain(r.domain, now)
 	}
-	if r.dnsTunneling != nil {
-		r.dnsTunneling.ExpireDomain(r.domain, r.expiryWatermark)
-	}
+	r.expireDNS()
 	r.expireTCP()
 	frontiers := [3]clockdomain.Frontier{{Domain: r.domain, Now: now}}
 	active := frontiers[:1]
@@ -1445,9 +1443,10 @@ func (r *Runtime) ExpireDomain(now time.Time, domain clockdomain.Domain) {
 	defer restore()
 	if !r.closed {
 		if r.separateLiveRetention() {
-			r.liveFlowClocks.observe(now, r.liveExpiryNow(), false)
+			r.liveFlowClocks.observe(now, r.liveExpiryNow(), true)
+		} else {
+			r.advanceDNSCaptureClock(now)
 		}
-		r.advanceDNSCaptureClock(now)
 		r.expire(now)
 	}
 }

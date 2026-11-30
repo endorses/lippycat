@@ -6,12 +6,13 @@ import (
 	"sort"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
-func (r *Runtime) observeDNSNotice(env events.Envelope, metadata *data.DNSMetadata, scopes []string) {
+func (r *Runtime) observeDNSNotice(domain clockdomain.Domain, env events.Envelope, metadata *data.DNSMetadata, scopes []string) {
 	if r.dnsTunneling == nil || (r.cfg.DNSNoticeAuthority != nil && !r.cfg.DNSNoticeAuthority()) {
 		return
 	}
@@ -27,7 +28,13 @@ func (r *Runtime) observeDNSNotice(env events.Envelope, metadata *data.DNSMetada
 			return
 		}
 	}
-	decision := r.dnsTunneling.AnalyzeScopedDomainAt(&types.DNSMetadata{QueryName: metadata.QueryName, QueryType: metadata.QueryType, IsResponse: metadata.IsResponse}, env.NodeID, env.Flow.SourceAddress.String(), env.Timestamp, scope, r.domain)
+	// Only detector retention and debounce consume this clock. Emitted notice and
+	// evidence timestamps come from the physical observation below.
+	retentionAt := env.Timestamp
+	if domain == clockdomain.NativeLiveFlow {
+		retentionAt = r.liveFlowClocks.local
+	}
+	decision := r.dnsTunneling.AnalyzeScopedDomainAt(&types.DNSMetadata{QueryName: metadata.QueryName, QueryType: metadata.QueryType, IsResponse: metadata.IsResponse}, env.NodeID, env.Flow.SourceAddress.String(), retentionAt, scope, domain)
 	if decision.Suppressed {
 		r.addOwnedCounter(&r.stats.DNSSuppressed, 1)
 	}

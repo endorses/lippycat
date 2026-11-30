@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net/netip"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	dnsparser "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
@@ -17,7 +18,7 @@ func (r *Runtime) releaseDNSMessage(message *completedDNSMessage) {
 
 // A fully framed message that cannot be projected still constitutes possible ID
 // reuse. Taint that ownership without allocating a projection or inventing RTT.
-func (r *Runtime) taintDNSPayload(env events.Envelope, payload []byte, generation uint64, scope string) {
+func (r *Runtime) taintDNSPayload(domain clockdomain.Domain, env events.Envelope, payload []byte, generation uint64, scope string) {
 	if r.dnsQueries == nil || scope == "" {
 		return
 	}
@@ -26,7 +27,7 @@ func (r *Runtime) taintDNSPayload(env events.Envelope, payload []byte, generatio
 		return
 	}
 	r.dnsQueries.ObserveUnclocked(dnsparser.CorrelationInput{
-		Domain: r.domain, Scope: scope, Transport: env.Flow.Protocol,
+		Domain: domain, Scope: scope, Transport: env.Flow.Protocol,
 		Source:      netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort),
 		Destination: netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort),
 		Generation:  generation, ID: binary.BigEndian.Uint16(payload[:2]), Opcode: payload[2] >> 3 & 15,
@@ -55,5 +56,5 @@ func (s *applicationStream) taintDNSPayload(mark reassemblyMark, payload []byte)
 	}
 	env := events.Envelope{NodeID: node, Flow: events.FlowTuple{Protocol: 6, SourceAddress: source, DestinationAddress: destination, SourcePort: flowPort(s.tcpFlow.Src()), DestinationPort: flowPort(s.tcpFlow.Dst())}}
 	scope := s.runtime.associationScope(mark.ctx.source, env)
-	s.runtime.taintDNSPayload(env, payload, owner.dnsGeneration, scope)
+	s.runtime.taintDNSPayload(dnsRetentionDomain(mark.ctx.domain, mark.ctx.source.nativeLive), env, payload, owner.dnsGeneration, scope)
 }

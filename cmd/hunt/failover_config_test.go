@@ -237,3 +237,43 @@ func TestHunterFailoverRejectsMissingOrInvalidBeforeDebug(t *testing.T) {
 		})
 	}
 }
+
+func TestHunterFailoverIgnoresDottedEnvironmentAtCommandPreflight(t *testing.T) {
+	for _, scenario := range []string{"file scalar", "file list", "no destination"} {
+		t.Run(scenario, func(t *testing.T) {
+			clearHunterFailoverEnvironment(t)
+			f := newHunterPreflightFixture(t, "generic")
+			require.NoError(t, registerHunterFailoverFlags(viper.GetViper(), eventPolicyFlags))
+			if scenario != "file scalar" {
+				delete(f.settings["hunter"].(map[string]any), "processor_addr")
+			}
+			address := "127.0.0.1:1"
+			if scenario == "file list" {
+				address = "127.0.0.1:2"
+				setHunterPreflightLeaf(f.settings, "hunter.processors", []string{address})
+			}
+			setHunterPreflightLeaf(f.settings, "hunter.failover.retry_max", "5s")
+			f.load(t)
+			viper.AutomaticEnv()
+			for _, key := range []string{"hunter.processor_addr", "hunter.processors", "hunter.failover.attempt_timeout", "hunter.failover.retry_initial", "hunter.failover.retry_max", "hunter.failover.reconnect_attempts"} {
+				t.Setenv(strings.ToUpper(key), "PRIVATE-alias")
+				t.Setenv("LIPPYCAT_"+strings.ToUpper(key), "PRIVATE-alias")
+				t.Setenv(strings.ToUpper(strings.ReplaceAll(key, ".", "_")), "PRIVATE-alias")
+			}
+			f.command.SetArgs(nil)
+			err := f.command.Execute()
+			if scenario == "no destination" {
+				require.ErrorContains(t, err, "processor address is required")
+				require.Zero(t, f.runtimeEntered)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, []failover.Endpoint{{Address: address}}, f.effective.Processors)
+				want := failover.DefaultConfig()
+				want.RetryMax = 5 * time.Second
+				require.Equal(t, want, f.effective.Failover)
+				require.Equal(t, 1, f.runtimeEntered)
+			}
+			f.assertNoStores(t)
+		})
+	}
+}

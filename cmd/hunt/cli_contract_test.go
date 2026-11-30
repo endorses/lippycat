@@ -32,7 +32,7 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"sip-priority-port-hints": "false", "sip-priority-partial-prefix-hints": "false", "sip-priority-cleartext-ports": "[5060]",
 		"shutdown-drain-timeout-ms": "5000", "shutdown-timeout-ms": "10000",
 		"batch-queue-size": "1000", "batch-size": "64", "batch-timeout": "100",
-		"buffer-size": "10000", "debug-allow-non-loopback": "false", "debug-listen": "",
+		"buffer-size": "10000", "capture-payload-bytes": "67108864", "debug-allow-non-loopback": "false", "debug-listen": "",
 		"disk-buffer": "false", "disk-buffer-dir": "/var/tmp/lippycat-buffer", "disk-buffer-max-mb": "1024",
 		"esp-heuristic": "false", "esp-icv-size": "-1", "esp-null": "false", "filter": "",
 		"destination-access":       "enabled",
@@ -205,13 +205,13 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 		command        *cobra.Command
 		ordinary, cuda string
 	}{
-		{HuntCmd, "ebe08e7fb1d61208823d8c34affb68b0f570c00816c8d15d068c48a272e5b6ee", "f8e90d55968b083f2a4024f1f6c1338176f0768dd78e9d79897ee07c6a7dc214"},
-		{dnsHuntCmd, "7ca8c8c5bda40bf4e593c115a8bebf0057d25b78eed1a7686034096338cf9ecd", "9b77a6d43a7222bed6e5340a9c59e4f4812b487a9c0c1a52c80c67eb8ccd60a1"},
-		{emailHuntCmd, "9f140f7894525d405556d0d6a644655e5fe57d5d7c6ed8f716db35d19bd70f7b", "cf041a00dde43e2a959a34713c9ce429728dd3358aea6f43947b5e2ed5f1c2c1"},
-		{httpHuntCmd, "b2d4770a6cd7f7f5d15a0f227152dd5b519c9602a60aa72126cbed67cce3ba87", "c25704f348413fbb73099a6b1dc16d2b483f20e7aa148f1d75132b180752f5b9"},
-		{radiusHuntCmd, "0ac93fd15f2f507861303ba1c484c5a92420c787a50f2dc39d6240d650a0b6b9", "b00666c537786b6f775fd583c4cb53f149cd3625755894afa2bda35793b7ae22"},
-		{tlsHuntCmd, "4ed9cf46bf1d9b8f021a4da28217f188a7c4709e4f0d1b797cb2114770345513", "f4ba3e6fbcc9ecbf0ad07a3733c12daada76d4d93d2cd410eee5f944a1d54c8f"},
-		{voipHuntCmd, "4f648ee0b8630668d882793ed32eb9ccd89e09f5ba5c590ab53e42d94b434407", "4cebbdba223a2870669d517cf2ee2e09b397e23405cd0a8c4f8ccc34d2696cab"},
+		{HuntCmd, "e4c38fbeda13c3e6097da273904ad3d3544b12c56372fd4e5be4a798117e73f7", "ed2c51d6653cf9b742f7222af95799eb222189a0a3cac9e89c34bb02950fb4df"},
+		{dnsHuntCmd, "77800905503af31781744ab958e3fe59dd0b16c6ed1bee1dd4ce0b86574a8e3d", "31599ea0a99b7417812e0a761e2ad25d7dd9f0cb958b4ad26b0c679c434255cf"},
+		{emailHuntCmd, "20e9b98d40aae904af714e6acb3157028623b486e5c6b9ecb6fd7a4842274289", "10142d5a3a07ef8d46eaf5f86a23a5e29a2c5deabe10400784e3b991f2d08c0f"},
+		{httpHuntCmd, "722495a93edb3c0ec9756e63cd02e24971e10fc58e4ea8ce928e356e5f1398f9", "888912685afb12b6c16529498721bf54a3a395da3fde724f8a9c5aeba6c290e1"},
+		{radiusHuntCmd, "ca4f69e6aa0dc584af843c5aac00ab8ef6aaa1654346a92533c6138235a7b05d", "7dc00a8267ca2fcc93ca17be1e64254baea13a53593105c72c825f11f30f3b25"},
+		{tlsHuntCmd, "c1462c834ea78ecb1a315243bb12ffe7fd16ee1808b6b15c6698dac98b852e6d", "558c3be1c3ddd2006bf2926da13ef87e4941fdefbdbb8d87bc341b93be676847"},
+		{voipHuntCmd, "5064f02cff4a1d6635a0435a23e8b006a9b29f224186d2e9aee791aa81fbf5a0", "bfdb727371842a37cbfa109c90be7999f109f54910cb12243b630a900e344054"},
 	}
 	for _, tc := range cases {
 		cmd := tc.command
@@ -224,6 +224,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			require.Contains(t, output.String(), "--read-file stringArray")
 			require.Contains(t, output.String(), "Packet replay requires verified mutual TLS")
 			require.Contains(t, output.String(), "--replay-count uint ")
+			require.Contains(t, output.String(), "--capture-payload-bytes uint ")
 			require.Contains(t, output.String(), "--event-destination-access string")
 			require.Contains(t, output.String(), "--destination-access string")
 			if cmd == voipHuntCmd {

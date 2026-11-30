@@ -30,11 +30,17 @@ type inputPayloadLease struct {
 	once    sync.Once
 }
 
+// RegularInputPayloadLimit returns the regular lane's share of a capture buffer's
+// configured byte allowance, rounded down without overflowing uint64.
+func RegularInputPayloadLimit(total uint64) uint64 {
+	return total/4*3 + (total%4*3)/4
+}
+
 func newInputPayloadPool(total uint64) *inputPayloadPool {
 	if total == 0 {
 		return nil
 	}
-	return &inputPayloadPool{ownerEpoch: rand.Text(), totalLimit: total, regularLimit: total/4*3 + (total%4*3)/4, changed: make(chan struct{})}
+	return &inputPayloadPool{ownerEpoch: rand.Text(), totalLimit: total, regularLimit: RegularInputPayloadLimit(total), changed: make(chan struct{})}
 }
 func (p *inputPayloadPool) acquire(ctx context.Context, pb *PacketBuffer, n uint64, regular, blocking bool) (*inputPayloadLease, error) {
 	if p == nil || n == 0 {

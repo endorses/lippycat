@@ -15,6 +15,6 @@ func resolveHunterCapturePayload(v *viper.Viper) (uint64, error) {
 	if err := v.BindEnv(hunterCapturePayloadSetting.Key, hunterCapturePayloadSetting.Environment); err != nil {
 		return 0, fmt.Errorf("bind capture payload budget: %w", err)
 	}
-	value, _, err := hunterconfig.ResolveCapturePayload(v)
+	value, _, err := hunterconfig.ResolveCapturePayload(v, eventPolicyFlags)
 	return value, err
 }

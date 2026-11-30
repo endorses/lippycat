@@ -107,8 +107,12 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		for _, field := range []string{"requested_unit", "unit", "scope", "status", "source"} {
 			require.NotEmpty(t, row[field])
 		}
-		for key := range row {
-			require.Contains(t, []string{"key", "requested", "effective", "requested_unit", "unit", "scope", "status", "source", "backend"}, key)
+		fields := []string{"key", "requested", "effective", "requested_unit", "unit", "scope", "status", "source", "backend"}
+		if key == "hunter.capture_payload_bytes" {
+			fields = append(fields, "regular_input_payload_limit_bytes")
+		}
+		for field := range row {
+			require.Contains(t, fields, field)
 		}
 	}
 	return report, rows
@@ -397,6 +401,24 @@ func TestShowConfigEffectivePreservesExactUint64ByteValues(t *testing.T) {
 	require.Equal(t, payload, viper.Get("hunter.capture_payload_bytes"))
 }
 
+func TestShowConfigRegularInputPayloadLimitBeforeCapture(t *testing.T) {
+	for _, tc := range []struct{ total, regular string }{
+		{"1", "0"}, {"7", "5"}, {"18446744073709551615", "13835058055282163711"},
+	} {
+		t.Run(tc.total, func(t *testing.T) {
+			loadShowConfig(t, "")
+			t.Setenv("LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", tc.total)
+			for _, source := range []string{"live", "offline"} {
+				out, _, err := executeShowConfig(t, "--effective", "--source", source)
+				require.NoError(t, err)
+				_, rows := decodeShowResources(t, out)
+				require.Equal(t, json.Number(tc.regular), rows["hunter.capture_payload_bytes"]["regular_input_payload_limit_bytes"])
+				require.NotContains(t, rows["hunter.forwarding_payload_bytes"], "regular_input_payload_limit_bytes")
+			}
+		})
+	}
+}
+
 func effectiveResourceRow(t *testing.T, key, source string) map[string]any {
 	t.Helper()
 	out, _, err := executeShowConfig(t, "--effective", "--source", source)
@@ -680,6 +702,30 @@ func TestShowConfigEffectivePromiscuousAndEmptySelection(t *testing.T) {
 	t.Setenv("LIPPYCAT_PROMISCUOUS", "false")
 	t.Setenv("LIPPYCAT_HUNTER_NO_FILTER_POLICY", "deny")
 	check("live", "deny", "environment", false, "environment")
+}
+
+func TestShowConfigEffectiveBatchSizeUsesOnlyCanonicalEnvironment(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.BATCH_SIZE", "79")
+	t.Setenv("LIPPYCAT_HUNTER.BATCH_SIZE", "80")
+	t.Setenv("HUNTER_BATCH_SIZE", "81")
+	check := func(value, source string) {
+		t.Helper()
+		out, stderr, err := executeShowConfig(t, "--effective", "--source", "live")
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		_, rows := decodeShowResources(t, out)
+		row := rows["hunter.batch_size"]
+		require.Equal(t, json.Number(value), row["requested"])
+		require.Equal(t, json.Number(value), row["effective"])
+		require.Equal(t, source, row["source"])
+	}
+	check("64", "default")
+	loadShowConfig(t, "hunter:\n  batch_size: 32\n")
+	check("32", "viper")
+	t.Setenv("LIPPYCAT_HUNTER_BATCH_SIZE", "40")
+	check("40", "environment")
 }
 
 func TestShowConfigEffectiveLiveCaptureSettingsIgnoreBareEnvironment(t *testing.T) {

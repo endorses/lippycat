@@ -1638,12 +1638,12 @@ Verification:
 
 - [x] Maintain a public coverage ledger linking each assessment finding to its implementation, focused tests and result. Mark unsupported/not-run distinctly from passed and record source/schema/storage revisions. See the [32-finding ledger](../research/hunter-completeness-coverage.md), reviewed at `1d007cb7`; individual regression pointers are not represented as newly executed tests.
 - [ ] Qualify generic and protocol hunters in best-effort packets and supported event/reliable profiles, with processor-owned/shared policy, enabled/blocked destinations and single/sticky-failover routes as applicable.
-- [ ] Exercise source activation, policy change, scope collision, resource exhaustion, malformed control, restart recovery, signed-wire compatibility and bounded shutdown in integrated scenarios. Use subprocess crash tests only where needed for actual durability boundaries.
-- [ ] Verify local tap parity and targeted sniff/watch/processor regressions for changed shared APIs. Validate all relevant `all`, `hunter`, `processor`, `tap`, `cli`, `tui` and LI combinations; run CUDA-specific checks only where the dependency/toolchain is available.
-- [ ] Run focused Go tests with the applicable build tags and race checks for ownership changes. Run `make test` for the required all-tag suite and LI package suite, `make build-matrix` for affected build partitions, and `make verify-no-li` for LI exclusion. Ask before tests requiring execution outside the sandbox or live capture privileges; do not report those checks as passed when unavailable.
+- [x] Exercise source activation, policy change, scope collision, resource exhaustion, malformed control, restart recovery, signed-wire compatibility and bounded shutdown in integrated scenarios. Use subprocess crash tests only where needed for actual durability boundaries.
+- [x] Verify local tap parity and targeted sniff/watch/processor regressions for changed shared APIs. Validate all relevant `all`, `hunter`, `processor`, `tap`, `cli`, `tui` and LI combinations; run CUDA-specific checks only where the dependency/toolchain is available.
+- [x] Run focused Go tests with the applicable build tags and race checks for ownership changes. Run `make test` for the required all-tag suite and LI package suite, `make build-matrix` for affected build partitions, and `make verify-no-li` for LI exclusion. Ask before tests requiring execution outside the sandbox or live capture privileges; do not report those checks as passed when unavailable.
 - [ ] Update command references, effective configuration, defaults, failure/health meanings, destination unblock/purge procedures, storage/wire migration and explicit unsupported-mode errors alongside each implemented behavior.
-- [ ] Update affected English manual content and every configured translation in `docs/manual/languages.json`; review changed fuzzy entries and preserve examples/links/heading IDs. Run `make manual-check` and `make manual` for every edition.
-- [ ] Format files before staging and commit each verified implementation increment together with checked plan tasks and evidence. Record any remaining blocked checks and their concrete cause without marking their tasks complete.
+- [x] Update affected English manual content and every configured translation in `docs/manual/languages.json`; review changed fuzzy entries and preserve examples/links/heading IDs. Run `make manual-check` and `make manual` for every edition.
+- [x] Format files before staging and commit each verified implementation increment together with checked plan tasks and evidence. Record any remaining blocked checks and their concrete cause without marking their tasks complete.
 
 Each deliverable is ready when its behavior and failure transitions are observed
 through the real command/transport boundary, its migration behavior is explicit,
@@ -8077,7 +8077,7 @@ The retained-input increment adds a configurable 67,108,864-byte default to
 hunter/tap capture owners using `hunter.capture_payload_bytes` and
 `tap.capture_payload_bytes`. Explicit command environment/file values must be
 positive decimal counts; zero-filled typed owner configuration selects the
-default. There is no new flag. Shared low-level capture callers that supply no
+default. The role commands now also accept `--capture-payload-bytes`. Shared low-level capture callers that supply no
 byte limit retain legacy behavior. One pool covers both input lanes and the
 merger's current in-flight record across every interface in that capture owner;
 regular-lane input can retain at most floor(3/4 of the total), while the priority
@@ -16354,3 +16354,11 @@ Local tap now produces connection summaries for selected RTP in the same replay 
 The buffered SIP TCP stream limit now uses strict decimal parsing and the documented hunter configuration precedence. [Coverage](../research/hunter-completeness-coverage.md#strict-hunter-tcp-sip-stream-limits).
 
 The negotiated-media command fixtures now cover packet and event forwarding on hunter and local PCAP and connection logs on tap. UDP event forwarding requires the original datagrams and exclusive event delivery. TCP segmentation and retention of all contributing originals remain open. [Receiver and tap evidence](../research/hunter-completeness-coverage.md#negotiated-udp-voip-at-the-event-receiver).
+
+SIP promotion and predecessor ordering now distinguish physical interfaces and ordered VLAN/tunnel paths on identical TCP tuples. DNS event correlation and notice retention now distinguish local elapsed time from transported and replay progress. DHCP, NTP and inventory retention still need that clock separation. [SIP queue evidence](../research/hunter-completeness-coverage.md#sip-priority-across-capture-interfaces-and-encapsulation) and [DNS event evidence](../research/hunter-completeness-coverage.md#local-clocks-for-dns-event-correlation-and-notices).
+
+The processor now receives the existing capture-queue retirement count when the hunter abandons a dequeued file input before analysis during a replay boundary failure. Hunter and tap VoIP acceleration settings and hunter failover controls now honor their documented environment sources. [Retirement at the receiver](../research/hunter-completeness-coverage.md#replay-retirement-before-protocol-processing) and [configuration checks](../research/hunter-completeness-coverage.md#gpu-selection-and-processor-failover-configuration-sources).
+
+The capture-input byte budget can now be set with an explicit hunter or tap flag. The effective hunter configuration also reports the derived regular-lane limit before capture starts. Eight existing hunter count settings use only their documented environment names. [Budget, precedence and command evidence](../research/hunter-completeness-coverage.md#capture-input-byte-limits-at-command-startup).
+
+The integration fixtures cover activation, policy change, scope collision, resource exhaustion, malformed control, restart, signed custody and shutdown. The role and manual checks cover the implemented tree and apply again to future changes. Qualification across every applicable delivery profile and route remains open. [Integrated scenarios](../research/hunter-completeness-coverage.md#integrated-activation-recovery-and-shutdown-checks) and [role and publication checks](../research/hunter-completeness-coverage.md#role-builds-and-manual-verification).

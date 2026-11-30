@@ -64,6 +64,34 @@ func TestCheckedGPUConfigReachesSupportedRuntimeAndRejectsOtherProtocols(t *test
 	require.NotContains(t, err.Error(), "debug")
 }
 
+func TestHunterEnvironmentOnlyGPUSelectionReachesRuntime(t *testing.T) {
+	previous, previousFlags := *viper.GetViper(), eventPolicyFlags
+	t.Cleanup(func() { *viper.GetViper() = previous; eventPolicyFlags = previousFlags })
+	viper.Reset()
+	viper.AutomaticEnv()
+	eventPolicyFlags = pflag.NewFlagSet("selection", pflag.ContinueOnError)
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_FILTER_ENABLED", "true")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_FILTER_GPU_BACKEND", "cpu-simd")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_FILTER_GPU_BATCH_SIZE", "012")
+	for _, protocol := range []string{"generic", "voip"} {
+		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""))
+		require.NoError(t, err)
+		require.True(t, config.EnableVoIPFilter)
+		require.Equal(t, "cpu-simd", config.GPUBackend)
+		require.Equal(t, 12, config.GPUBatchSize)
+	}
+	for _, protocol := range []string{"dns", "tls", "http", "email", "radius"} {
+		_, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""))
+		require.ErrorContains(t, err, "unsupported by the selected protocol")
+	}
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_FILTER_GPU_BATCH_SIZE", "PRIVATE-malformed")
+	viper.Set("hunter.debug_listen", "0.0.0.0:0")
+	err := HuntCmd.PersistentPreRunE(HuntCmd, nil)
+	require.ErrorContains(t, err, "gpu_batch_size")
+	require.NotContains(t, err.Error(), "PRIVATE")
+	require.NotContains(t, err.Error(), "debug")
+}
+
 func TestGPUFlagOverridesFileWithoutChangingOtherSelectedLeaves(t *testing.T) {
 	v := viper.New()
 	flags := pflag.NewFlagSet("selection", pflag.ContinueOnError)
@@ -72,8 +100,9 @@ func TestGPUFlagOverridesFileWithoutChangingOtherSelectedLeaves(t *testing.T) {
 	v.Set("hunter.voip_filter.gpu_backend", "file-invalid")
 	v.Set("hunter.voip_filter.gpu_batch_size", 23)
 	require.NoError(t, flags.Set("gpu-backend", "cpu-simd"))
-	config, err := resolveGPUConfig(v, flags)
+	config, explicit, err := resolveGPUConfig(v, flags)
 	require.NoError(t, err)
+	require.True(t, explicit)
 	require.True(t, config.EnableVoIPFilter)
 	require.Equal(t, "cpu-simd", config.GPUBackend)
 	require.Equal(t, 23, config.GPUBatchSize)

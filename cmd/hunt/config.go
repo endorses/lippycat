@@ -148,7 +148,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	gpu, err := resolveGPUConfig(viper.GetViper(), eventPolicyFlags)
+	gpu, explicitGPU, err := resolveGPUConfig(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
 		return hunter.Config{}, err
 	}
@@ -174,10 +174,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	if !spec.useGPUFlag && explicitGPUConfig(viper.GetViper(), eventPolicyFlags) {
+	if !spec.useGPUFlag && explicitGPU {
 		return hunter.Config{}, fmt.Errorf("hunter.voip_filter settings are unsupported by the selected protocol")
 	}
-	if spec.useGPUFlag && (consumesGPUConfig || explicitGPUConfig(viper.GetViper(), eventPolicyFlags)) {
+	if spec.useGPUFlag && (consumesGPUConfig || explicitGPU) {
 		config.GPUBackend, config.GPUBatchSize = gpu.GPUBackend, gpu.GPUBatchSize
 		if !spec.enableVoIPFilter {
 			config.EnableVoIPFilter = gpu.EnableVoIPFilter

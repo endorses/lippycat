@@ -10,13 +10,13 @@ import (
 	"github.com/spf13/viper"
 )
 
-var tapCapturePayloadSetting = cmdutil.Uint64Setting{Key: "tap.capture_payload_bytes", Environment: "LIPPYCAT_TAP_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
+var tapCapturePayloadSetting = cmdutil.Uint64Setting{Key: "tap.capture_payload_bytes", Flag: "capture-payload-bytes", Environment: "LIPPYCAT_TAP_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
 
 func resolveTapCapturePayload(v *viper.Viper) (uint64, error) {
 	if err := v.BindEnv(tapCapturePayloadSetting.Key, tapCapturePayloadSetting.Environment); err != nil {
 		return 0, fmt.Errorf("bind capture payload budget: %w", err)
 	}
-	value, err := tapCapturePayloadSetting.Resolve(v, nil)
+	value, err := tapCapturePayloadSetting.Resolve(v, filterStoreFlags)
 	if err != nil {
 		return 0, err
 	}

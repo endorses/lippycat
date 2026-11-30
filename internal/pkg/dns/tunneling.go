@@ -294,7 +294,7 @@ func (td *TunnelingDetector) AnalyzeScopedDomainAt(metadata *types.DNSMetadata, 
 	return td.analyzeAt(metadata, hunterID, srcIP, observedAt, false, scope, domain)
 }
 func (td *TunnelingDetector) analyzeAt(metadata *types.DNSMetadata, hunterID, srcIP string, observedAt time.Time, legacyCallback bool, scope string, domain clockdomain.Domain) TunnelingDecision {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return TunnelingDecision{}
 	}
 	if metadata == nil || metadata.QueryName == "" {
@@ -738,7 +738,7 @@ func (td *TunnelingDetector) Expire(at time.Time) { td.ExpireDomain(clockdomain.
 
 // ExpireDomain advances only the supplied clock, leaving the other domain intact.
 func (td *TunnelingDetector) ExpireDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	td.mu.Lock()
@@ -757,7 +757,7 @@ func (td *TunnelingDetector) ExpireDomain(domain clockdomain.Domain, at time.Tim
 
 // ResetDomain discards one clock domain without changing global diagnostic counters.
 func (td *TunnelingDetector) ResetDomain(domain clockdomain.Domain) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	td.mu.Lock()
@@ -767,7 +767,7 @@ func (td *TunnelingDetector) ResetDomain(domain clockdomain.Domain) {
 			td.removeDomain(key)
 		}
 	}
-	if domain.OwnedReplay() {
+	if domain >= clockdomain.Count {
 		delete(td.ownedClocks, domain)
 	} else {
 		td.clocks[domain] = tunnelingClock{}
@@ -918,7 +918,7 @@ func (td *TunnelingDetector) GetSuspiciousDomains(threshold float64, limit int) 
 }
 
 func (td *TunnelingDetector) clock(domain clockdomain.Domain) *tunnelingClock {
-	if !domain.OwnedReplay() {
+	if domain < clockdomain.Count {
 		return &td.clocks[domain]
 	}
 	if td.ownedClocks == nil {

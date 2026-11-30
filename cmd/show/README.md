@@ -238,6 +238,8 @@ lc show config --effective --source offline
 
 The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
 
+For `hunter.capture_payload_bytes`, `regular_input_payload_limit_bytes` shows how much of the configured pool regular input can occupy. A one-byte pool reports zero for regular input. The SIP priority lane can use the full pool. Both limits are available before capture starts.
+
 The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs.
 
 The effective hunter report shows which source set `LIPPYCAT_PRODUCTION`, `hunter.insecure` and `hunter.tls.skip_verify`. Use `LIPPYCAT_HUNTER_INSECURE` and `LIPPYCAT_HUNTER_TLS_SKIP_VERIFY` for environment overrides. With plaintext transport, certificate verification has a null effective value. Conflicting transport settings cause an error before capture.

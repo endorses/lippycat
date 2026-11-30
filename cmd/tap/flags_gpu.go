@@ -18,9 +18,7 @@ const consumesGPUConfig = true
 
 // RegisterGPUFlags adds GPU-related flags to the command.
 func RegisterGPUFlags(cmd *cobra.Command) {
-	cmd.PersistentFlags().BoolVar(&enableVoIPFilter, "enable-voip-filter", false, "Enable GPU-accelerated VoIP filtering")
-	cmd.PersistentFlags().StringVarP(&gpuBackend, "gpu-backend", "g", "auto", "GPU backend: 'auto', 'cuda', 'opencl', 'cpu-simd'")
-	cmd.PersistentFlags().IntVar(&gpuBatchSize, "gpu-batch-size", 100, "Batch size for GPU processing")
+	cmdutil.RegisterGPUSelectionFlags(cmd, "tap", &enableVoIPFilter, &gpuBackend, &gpuBatchSize)
 }
 
 // BindGPUViperFlags binds GPU flags to viper for config file support.

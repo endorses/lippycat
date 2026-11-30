@@ -30,6 +30,9 @@ func (s CountSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (int, error)
 // SourceViper preserves uncertainty for programmatic Viper defaults/overrides.
 func (s CountSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (int, SettingSource, error) {
 	lookup := environmentLookup(v, s.EnvironmentPrefix)
+	if s.EnvironmentPrefix != "" {
+		lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	}
 	source := fallbackSettingSource(lookup, s.Key)
 	var raw any
 	if flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag) {
@@ -46,7 +49,7 @@ func (s CountSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (i
 		// default. Inspect a nested setting's containing object first.
 		path := strings.Split(s.Key, ".")
 		if len(path) > 1 {
-			if section, ok := v.Get(strings.Join(path[:len(path)-1], ".")).(map[string]any); ok {
+			if section, ok := lookup.Get(strings.Join(path[:len(path)-1], ".")).(map[string]any); ok {
 				if value, present := section[path[len(path)-1]]; present && value == nil {
 					return 0, source, s.invalid()
 				}

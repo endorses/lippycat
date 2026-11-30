@@ -783,6 +783,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					drainCtx := context.WithValue(m.connCtx, finiteRawHolderKey{}, buffer)
 					if clock != nil {
 						if replayErr = clock.PrepareFiniteReplayObservation(drainCtx, pktInfo.ObservationTime); replayErr != nil {
+							m.countCaptureQueueRetirement()
 							return
 						}
 					} else {
@@ -817,6 +818,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				}
 				if observedGeneration != 0 && clock != nil {
 					if replayErr = clock.CommitFiniteReplayObservation(pktInfo.ObservationTime); replayErr != nil {
+						m.countCaptureQueueRetirement()
 						return
 					}
 				}
@@ -834,9 +836,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				m.advanceObservation(pktInfo.ObservationTime)
 				m.radiusProcessor.AdvanceCaptureObservation(capture.ExpiryClockDomain(pktInfo), pktInfo.ObservationTime, pktInfo.ObservationTimeKnown)
 				if m.config.CaptureAllowed != nil && !m.config.CaptureAllowed(time.Now()) {
-					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
-						measured.IncrementCaptureQueueRetiredPacketProducts(1)
-					}
+					m.countCaptureQueueRetirement()
 					return
 				}
 				m.batchMu.Lock()
@@ -1002,6 +1002,12 @@ func (m *Manager) recordRetiredCaptureProduct() {
 		return
 	}
 	m.statsCollector.IncrementDropped(1)
+	m.countCaptureQueueRetirement()
+}
+
+// countCaptureQueueRetirement records one dequeued input that did not reach
+// protocol selection, independently of drops from a later publication.
+func (m *Manager) countCaptureQueueRetirement() {
 	if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
 		measured.IncrementCaptureQueueRetiredPacketProducts(1)
 	}
@@ -1012,16 +1018,18 @@ func (m *Manager) recordRetiredCaptureProduct() {
 func (m *Manager) advanceNativeReplayObservation(observer replayObservationProcessor, at time.Time) error {
 	m.processingMu.Unlock()
 	defer m.processingMu.Lock()
-	return observer.AdvanceReplayObservation(at)
+	err := observer.AdvanceReplayObservation(at)
+	if err != nil {
+		m.countCaptureQueueRetirement()
+	}
+	return err
 }
 
 func (m *Manager) allowProduction() bool {
 	if m.config.ProductionAllowed == nil || m.config.ProductionAllowed() {
 		return true
 	}
-	if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
-		measured.IncrementCaptureQueueRetiredPacketProducts(1)
-	}
+	m.countCaptureQueueRetirement()
 	return false
 }
 

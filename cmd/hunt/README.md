@@ -232,6 +232,8 @@ Kernel receive/drop statistics and the processor's received-packet total have se
 
 On best-effort route cancellation, the packet envelopes in an already dequeued batch waiting for send admission contribute once to `retirement_discards`. Batches in the shared memory queue remain available to a successor route. A failed RPC send already counted as a delivery drop is not counted again as retirement. This does not reset selection authority or discard reliable custody records.
 
+During file replay, a failure finishing the previous input can prevent the hunter from processing the next packet it has already dequeued. The hunter counts that packet once in `capture_queue_retired_packet_products`. A failure publishing work after the packet entered analysis does not increment this counter. The processor exposes the source counter in hunter status and topology.
+
 ## Raw packet destination access
 
 Use `--destination-access enabled|blocked`, YAML `hunter.destination_access`, or `LIPPYCAT_HUNTER_DESTINATION_ACCESS` to control the reliable raw-packet destination. Explicit flags override the exact environment variable, then the selected configuration file, then the `enabled` default. Only the strings `enabled` and `blocked` are accepted; empty, differently cased, whitespace-padded and non-string values are rejected.
@@ -498,7 +500,7 @@ Every hunter command rejects explicit `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` and `voi
 
 ### Retained capture input bytes
 
-Hunter and tap each default to one `67108864`-byte retained capture input pool, shared across every configured source in that buffer generation. Set YAML `hunter.capture_payload_bytes` or `tap.capture_payload_bytes`, or the corresponding exact environment variable `LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES` or `LIPPYCAT_TAP_CAPTURE_PAYLOAD_BYTES`. Environment overrides YAML; values must be positive unsigned decimal byte counts within the unsigned 64-bit range. Explicit zero, negative, malformed and wrongly typed values are rejected before debug listeners, capture or stores. There is no dedicated CLI flag. Zero in typed hunter/tap embedding configuration selects the default; a standalone shared packet buffer retains its legacy unbounded-byte behavior when its byte limit is omitted.
+Hunter and tap each have a shared capture input budget of `67108864` bytes by default. Set it with `--capture-payload-bytes`, the role’s environment variable (`LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES` or `LIPPYCAT_TAP_CAPTURE_PAYLOAD_BYTES`), or YAML (`hunter.capture_payload_bytes` or `tap.capture_payload_bytes`), in that order of precedence. Enter a positive unsigned 64-bit decimal byte count. Invalid values stop startup before capture or storage opens. In the typed hunter and tap configuration, zero selects the default. A standalone shared packet buffer keeps its legacy unbounded behavior when the byte limit is omitted.
 
 A hunter also owns one `67108864`-byte forwarding queue payload pool across capture and connection generations. Configure positive YAML `hunter.forwarding_payload_bytes` or `LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES`; environment wins, explicit zero is rejected, and typed zero selects the default. This pool covers queued capture input, merger/output, collector, incomplete batch, reconnect-persistent memory queue and sender ownership. Original, analysis and full-packet RADIUS byte arrays, plus encoded queued metadata payloads, count toward this pool; shared or overlapping arrays count once while queue owners overlap. Independently bounded protocol buffers, parsed metadata object graphs, serialization/encryption scratch and durable storage remain separate; this setting does not cap process RSS. The existing capture-input limit and its regular/SIP share still apply.
 
@@ -1054,6 +1056,8 @@ cleartext ports; the default set is `5060`, excluding TLS port `5061`.
 within one packet; it does not combine packet payloads. An explicit empty
 `--sip-priority-cleartext-ports ''` or YAML list `[]` disables port matches.
 
+SIP priority and TCP queue ordering use the capture interface and the ordered VLAN and tunnel path. Two mirrored interfaces can share scheduling state when they have the same explicit observation domain and path. A SIP start on another VLAN cannot promote a continuation or hold it behind an unrelated handshake.
+
 These settings use changed CLI flags, then their exact environment variables,
 then YAML, then defaults. The YAML keys are under `hunter.sip_priority`:
 
@@ -1119,6 +1123,8 @@ lc hunt --processor processor:55555 \
 ### GPU Acceleration
 
 GPU flags require a CUDA build. Generic and VoIP hunters in every build also accept `hunter.voip_filter.enabled`, `hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` in the configuration file; `cpu-simd` works without CUDA. Other protocol subcommands reject explicit `hunter.voip_filter` settings.
+
+For generic and VoIP capture, use the environment prefix `LIPPYCAT_HUNTER_VOIP_FILTER_` or `LIPPYCAT_TAP_VOIP_FILTER_` with `ENABLED`, `GPU_BACKEND` or `GPU_BATCH_SIZE`. An explicit CUDA flag takes precedence over the environment, followed by the configuration file and the default. Use `true` or `false` for enablement and unsigned decimal digits for the batch size. For example, `010` selects ten and `0` overrides a file value.
 
 Backend names must be `auto`, `cuda`, `opencl` or `cpu-simd`. Invalid names and malformed settings fail before debug listeners, stores or capture start. Valid but unavailable backends retain CPU fallback. Interface names and TLS roots and certificate-key pairs are checked early; device availability remains a capture activation check.
 

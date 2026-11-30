@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 )
@@ -21,15 +22,16 @@ type Backend struct {
 	Reason       string `json:"reason"`
 }
 type Resource struct {
-	Key           string                `json:"key"`
-	Requested     any                   `json:"requested"`
-	RequestedUnit string                `json:"requested_unit"`
-	Effective     any                   `json:"effective"`
-	Unit          string                `json:"unit"`
-	Scope         string                `json:"scope"`
-	Status        string                `json:"status"`
-	Source        cmdutil.SettingSource `json:"source"`
-	Backend       *Backend              `json:"backend,omitempty"`
+	Key                           string                `json:"key"`
+	Requested                     any                   `json:"requested"`
+	RequestedUnit                 string                `json:"requested_unit"`
+	Effective                     any                   `json:"effective"`
+	Unit                          string                `json:"unit"`
+	Scope                         string                `json:"scope"`
+	Status                        string                `json:"status"`
+	Source                        cmdutil.SettingSource `json:"source"`
+	RegularInputPayloadLimitBytes *uint64               `json:"regular_input_payload_limit_bytes,omitempty"`
+	Backend                       *Backend              `json:"backend,omitempty"`
 }
 
 func (r Resources) Report(source string) (Report, error) {
@@ -40,7 +42,7 @@ func (r Resources) Report(source string) (Report, error) {
 		return Report{}, err
 	}
 	report := Report{Version: 1, Role: "hunter", Source: source}
-	add := func(key string, requested, effective any, requestedUnit, unit, scope, requiredSource string, active bool) {
+	add := func(key string, requested, effective any, requestedUnit, unit, scope, requiredSource string, active bool) *Resource {
 		status := "active"
 		if !active {
 			status = "inactive"
@@ -63,6 +65,7 @@ func (r Resources) Report(source string) (Report, error) {
 			}
 		}
 		report.Resources = append(report.Resources, item)
+		return &report.Resources[len(report.Resources)-1]
 	}
 	sip := r.SIPBufferSize
 	if sip == 0 {
@@ -99,7 +102,9 @@ func (r Resources) Report(source string) (Report, error) {
 	add(SnaplenSetting.Key, r.Snaplen, r.Snaplen, "bytes", "bytes", "live_capture_backend", "live", true)
 	add(PCAPBufferSetting.Key, r.KernelBufferBytes, kernel, "bytes", "bytes", "per_live_capture_handle", "live", true)
 	add(ReadTimeoutSetting.Key, r.ReadTimeoutMS, int64(timeout/time.Millisecond), "milliseconds", "milliseconds", "per_live_capture_handle", "live", true)
-	add(CapturePayloadSetting.Key, r.CapturePayloadBytes, r.CapturePayloadBytes, "bytes", "bytes", "source_admission_lanes_merger_inflight", "", true)
+	capturePayload := add(CapturePayloadSetting.Key, r.CapturePayloadBytes, r.CapturePayloadBytes, "bytes", "bytes", "source_admission_lanes_merger_inflight", "", true)
+	regularLimit := capture.RegularInputPayloadLimit(r.CapturePayloadBytes)
+	capturePayload.RegularInputPayloadLimitBytes = &regularLimit
 	add(ForwardingPayloadSetting.Key, r.ForwardingPayloadBytes, r.ForwardingPayloadBytes, "bytes", "bytes", "queue_batch_sender_payload", "", true)
 	add("LIPPYCAT_PRODUCTION", r.transport.Production, r.transport.Production, "boolean", "boolean", "hunter_transport_policy", "", true)
 	add("hunter.insecure", r.transport.Insecure, r.transport.Insecure, "boolean", "boolean", "hunter_processor_transport", "", true)

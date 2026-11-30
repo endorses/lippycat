@@ -185,19 +185,24 @@ func (c *Correlator) advanceDomain(domain clockdomain.Domain, now time.Time) {
 }
 func (c *Correlator) Advance(now time.Time) { c.AdvanceDomain(clockdomain.Live, now) }
 func (c *Correlator) AdvanceDomain(domain clockdomain.Domain, now time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.advanceDomain(domain, now)
 }
-func (c *Correlator) Observe(input CorrelationInput) CorrelationResult { return c.observe(input, true) }
+
+// Observe retains native live requests against their externally advanced clock.
+// The physical query and response timestamps still determine their order and RTT.
+func (c *Correlator) Observe(input CorrelationInput) CorrelationResult {
+	return c.observe(input, input.Domain != clockdomain.NativeLiveFlow)
+}
 func (c *Correlator) observe(input CorrelationInput, advance bool) CorrelationResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var result CorrelationResult
-	if !input.Domain.Valid() {
+	if !input.Domain.ValidRetention() {
 		c.stats.Invalid++
 		return result
 	}
@@ -302,7 +307,7 @@ func (c *Correlator) resetClock(domain clockdomain.Domain) {
 
 // ResetDomain retires only one clock domain; global counters and framing custody remain.
 func (c *Correlator) ResetDomain(domain clockdomain.Domain) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	c.mu.Lock()
@@ -323,7 +328,7 @@ func (c *Correlator) ForgetScopeGeneration(scope string, generation uint64) {
 	c.ForgetScopeGenerationDomain(clockdomain.Live, scope, generation)
 }
 func (c *Correlator) ForgetScopeGenerationDomain(domain clockdomain.Domain, scope string, generation uint64) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	c.mu.Lock()
@@ -359,7 +364,7 @@ func (c *Correlator) ForgetGeneration(generation uint64) {
 	c.ForgetGenerationDomain(clockdomain.Live, generation)
 }
 func (c *Correlator) ForgetGenerationDomain(domain clockdomain.Domain, generation uint64) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	if generation == 0 {

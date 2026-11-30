@@ -10,9 +10,16 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
 
+func dnsRetentionDomain(domain clockdomain.Domain, nativeLive bool) clockdomain.Domain {
+	if nativeLive {
+		return clockdomain.NativeLiveFlow
+	}
+	return domain
+}
+
 // Correlation observes validated questions before output predicates run. Packet
 // metadata cannot assert association, and association never grants selection.
-func (r *Runtime) observeDNSCorrelation(env events.Envelope, metadata *data.DNSMetadata, completed *completedDNSMessage, scopes []string) {
+func (r *Runtime) observeDNSCorrelation(domain clockdomain.Domain, env events.Envelope, metadata *data.DNSMetadata, completed *completedDNSMessage, scopes []string) {
 	if r.dnsQueries == nil {
 		return
 	}
@@ -26,7 +33,7 @@ func (r *Runtime) observeDNSCorrelation(env events.Envelope, metadata *data.DNSM
 		observedAt = time.Time{}
 	}
 	result := r.dnsQueries.Observe(dnsparser.CorrelationInput{
-		Domain: r.domain, Scope: scopes[0], Transport: env.Flow.Protocol,
+		Domain: domain, Scope: scopes[0], Transport: env.Flow.Protocol,
 		Source:      netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort),
 		Destination: netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort),
 		Generation:  completed.generation, ID: uint16(metadata.TransactionId), Opcode: completed.opcode,
@@ -56,8 +63,30 @@ func (r *Runtime) advanceDNSCaptureClock(at time.Time) {
 	r.dnsQueries.AdvanceDomain(r.domain, at)
 }
 
+// Elapsed live retention is shared by native TCP/UDP observations. Remote
+// queries advance only when a capture timestamp was supplied;
+// remote detector evidence can also use its existing arrival-time fallback.
+func (r *Runtime) expireDNS() {
+	if r.separateLiveRetention() {
+		if r.liveFlowClocks.localKnown {
+			if r.dnsQueries != nil {
+				r.dnsQueries.AdvanceDomain(clockdomain.NativeLiveFlow, r.liveFlowClocks.local)
+			}
+			if r.dnsTunneling != nil {
+				r.dnsTunneling.ExpireDomain(clockdomain.NativeLiveFlow, r.liveFlowClocks.local)
+			}
+		}
+		if r.dnsTunneling != nil && r.liveFlowClocks.remoteKnown {
+			r.dnsTunneling.ExpireDomain(clockdomain.Live, r.liveFlowClocks.remoteExpiry)
+		}
+	} else if r.dnsTunneling != nil {
+		r.dnsTunneling.ExpireDomain(r.domain, r.expiryWatermark)
+	}
+}
+
 func (s *applicationStream) forgetDNSQueries() {
 	if s.runtime.dnsQueries != nil && s.dnsGeneration != 0 {
-		s.runtime.dnsQueries.ForgetGenerationDomain(s.domain, s.dnsGeneration)
+		domain := dnsRetentionDomain(s.domain, s.nativeLive)
+		s.runtime.dnsQueries.ForgetGenerationDomain(domain, s.dnsGeneration)
 	}
 }

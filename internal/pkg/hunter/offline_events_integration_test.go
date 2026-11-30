@@ -211,6 +211,73 @@ func finiteNTPPackets(t *testing.T) []capture.PacketInfo {
 	return packets[3:]
 }
 
+// A native publisher can fail while draining a preceding observation or after
+// consuming the current original. Only the former abandons a dequeued input.
+type failingFiniteVoIPPublisher struct {
+	faultAt   string
+	fault     error
+	processed int
+}
+
+func (p *failingFiniteVoIPPublisher) FinishCapture(context.Context) error { return nil }
+
+func (p *failingFiniteVoIPPublisher) failAt(stage string) error {
+	if stage == p.faultAt {
+		return p.fault
+	}
+	return nil
+}
+func (p *failingFiniteVoIPPublisher) SetFinitePublication(bool) {}
+func (p *failingFiniteVoIPPublisher) PrepareFiniteReplayObservation(context.Context, time.Time) error {
+	return p.failAt("prepare")
+}
+func (p *failingFiniteVoIPPublisher) CommitFiniteReplayObservation(time.Time) error {
+	return p.failAt("commit")
+}
+func (p *failingFiniteVoIPPublisher) DrainFinitePublication(context.Context) {}
+func (p *failingFiniteVoIPPublisher) FinitePublicationError() error          { return p.failAt("publication") }
+func (p *failingFiniteVoIPPublisher) ProcessPacket(capture.PacketInfo) bool {
+	p.processed++
+	return false
+}
+
+func TestFiniteVoIPEventsReportReplayRetirementToProcessor(t *testing.T) {
+	rtp, err := eventfixture.NetworkDatagram("192.0.2.1", "192.0.2.2", 14000, 23000,
+		[]byte{0x80, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 7}, time.Unix(1700000000, 0))
+	require.NoError(t, err)
+	for _, stage := range []string{"prepare", "commit", "publication"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newFiniteEventFixture(t, "memory_only", []capture.PacketInfo{rtp}, false, false, false, func(c *Config) { c.VoIPMode, c.VoIPEventUDPOnly = true, true })
+			publisher := &failingFiniteVoIPPublisher{faultAt: stage, fault: errors.New("native replay publisher failed")}
+			f.h.SetPacketProcessor(publisher)
+			_, _, done := runFiniteHunter(t, f.h)
+			require.ErrorIs(t, finiteHunterResult(t, done), publisher.fault)
+			wantRetired := uint64(1)
+			wantProcessed := 0
+			if stage == "publication" {
+				wantRetired = 0
+				wantProcessed = 1
+			}
+			require.Equal(t, wantProcessed, publisher.processed)
+			status, err := f.receiver.client.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: f.h.config.HunterID})
+			require.NoError(t, err)
+			topology, err := f.receiver.client.GetTopology(t.Context(), &management.TopologyRequest{})
+			require.NoError(t, err)
+			require.Len(t, status.Hunters, 1)
+			require.Len(t, topology.Processor.Hunters, 1)
+			for _, stats := range []*management.HunterStats{status.Hunters[0].Stats, topology.Processor.Hunters[0].Stats} {
+				require.NotNil(t, stats)
+				require.NotNil(t, stats.CaptureQueueRetiredPacketProducts)
+				require.Equal(t, wantRetired, stats.GetCaptureQueueRetiredPacketProducts())
+				require.Equal(t, f.h.statsCollector.ToProto(0).CounterEpoch, stats.CounterEpoch)
+				require.Zero(t, stats.BatchChannelDrops)
+				require.Zero(t, stats.PacketsDropped)
+				require.Zero(t, stats.GetRetirementDiscards())
+			}
+		})
+	}
+}
+
 func TestFiniteHunterEventsDrainRealEOFAndCorruptPrefix(t *testing.T) {
 	for _, profile := range []string{"reliable", "memory_only"} {
 		for _, corrupt := range []bool{false, true} {

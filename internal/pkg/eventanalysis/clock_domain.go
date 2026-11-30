@@ -80,12 +80,18 @@ func (r *Runtime) eofSelectedDomain(clearIdentity bool) {
 	}
 	if r.dnsTunneling != nil {
 		r.dnsTunneling.ResetDomain(r.domain)
+		if r.separateLiveRetention() {
+			r.dnsTunneling.ResetDomain(clockdomain.NativeLiveFlow)
+		}
 	}
 	r.dhcp.ResetDomain(r.domain)
 	r.ntp.ResetDomain(r.domain)
 	r.inventory.ResetDomain(r.domain)
 	if r.dnsQueries != nil {
 		r.dnsQueries.ResetDomain(r.domain)
+		if r.separateLiveRetention() {
+			r.dnsQueries.ResetDomain(clockdomain.NativeLiveFlow)
+		}
 	}
 	r.resetSelectedClock()
 	r.domainGeneration[r.domain]++

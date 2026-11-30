@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/gopacket"
 	"github.com/stretchr/testify/require"
 )
 
@@ -187,9 +188,7 @@ func TestPacketBufferContextPreservesMixedSenderTCPOrder(t *testing.T) {
 	syn := orderedTCPPacket(t, false, 100, "syn", "")
 	sip := orderedTCPPacket(t, false, 101, "ack", "INVITE sip:a@example.test SIP/2.0\r\nContent-Length: 0\r\n\r\n")
 	priority := testUDPPacketInfo("OPTIONS sip:other@example.test SIP/2.0\r\n")
-	syn.Interface = "syn"
-	sip.Interface = "sip"
-	priority.Interface = "priority"
+	syn.Interface, sip.Interface = "eth0", "eth0"
 	require.True(t, pb.Send(syn))
 	require.NoError(t, pb.SendBlockingContext(t.Context(), sip))
 	require.True(t, pb.SendBlocking(priority))
@@ -198,12 +197,12 @@ func TestPacketBufferContextPreservesMixedSenderTCPOrder(t *testing.T) {
 	pb.CloseInputs()
 	pb.mergerWg.Add(1)
 	go pb.mergeChannels()
-	var got []string
+	var got []gopacket.Packet
 	for packet := range pb.Receive() {
-		got = append(got, packet.Interface)
+		got = append(got, packet.Packet)
 	}
 	pb.mergerWg.Wait()
-	require.Equal(t, []string{"priority", "syn", "sip"}, got)
+	require.Equal(t, []gopacket.Packet{priority.Packet, syn.Packet, sip.Packet}, got)
 	require.Empty(t, pb.tcpRegular)
 }
 

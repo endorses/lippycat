@@ -1406,8 +1406,14 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 	if h.config.EventAnalysis != nil {
 		analysis = h.config.EventAnalysis.Clone()
 	}
+	base := analysis.Fingerprint()
+	dns := analysis.EffectiveDNS()
+	if !h.IsOfflineCapture() && h.config.TLSEvents == nil && h.config.SMTPEvents == nil && (dns.QueryCorrelation != nil || dns.DetectTunneling) {
+		// Physical-time and elapsed-time DNS evidence cannot share a live producer.
+		base = "native-live-dns-expiry-v1:" + base
+	}
 	policy := eventspool.SessionPolicy{
-		AnalysisFingerprint: h.voipEventAnalysisFingerprint(h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint()))))),
+		AnalysisFingerprint: h.voipEventAnalysisFingerprint(h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(base))))),
 		Version:             1, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID,
 		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, SemanticRevision: 1,
 	}

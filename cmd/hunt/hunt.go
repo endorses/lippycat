@@ -236,6 +236,8 @@ func init() {
 	}
 
 	// Performance tuning (persistent for subcommands)
+	var capturePayloadBytes uint64
+	cmdutil.RegisterUint64CountFlag(HuntCmd.PersistentFlags(), &capturePayloadBytes, hunterCapturePayloadSetting, "", "Retained capture input bytes shared across all sources (positive decimal)")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &bufferSize, bufferSetting, "b", "Packet buffer size")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &sipBufferSize, sipSetting, "", "SIP priority buffer size (0 = match packet buffer size)")
 	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &batchSize, batchSetting, "", "Packets per batch sent to processor")

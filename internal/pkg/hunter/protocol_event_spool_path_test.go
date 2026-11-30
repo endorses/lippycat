@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"net"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,11 +60,17 @@ func newProtocolSpoolReceiver(t *testing.T) protocolSpoolReceiver {
 	return protocolSpoolReceiver{client: eventsv1.NewEventServiceClient(conn), dispatcher: dispatcher, delivered: delivered}
 }
 
-func (r protocolSpoolReceiver) observe(t *testing.T, policy *eventconfig.Config, spoolDir string, kinds []eventsv1.EventKind, inputs []capture.PacketInfo, checkSpool func(*Hunter)) ([]events.Event, string) {
+func (r protocolSpoolReceiver) observe(t *testing.T, policy *eventconfig.Config, spoolDir string, kinds []eventsv1.EventKind, inputs []capture.PacketInfo, checkSpool func(*Hunter), elapsed ...time.Duration) ([]events.Event, string) {
 	t.Helper()
-	h, err := New(Config{HunterID: "protocol-edge", ProcessorAddr: "127.0.0.1:55555", BufferSize: 128,
+	cfg := Config{HunterID: "protocol-edge", ProcessorAddr: "127.0.0.1:55555", BufferSize: 128,
 		CaptureInterfaces: emptyPathCaptureInterfaces(t), Interfaces: []string{"fixture"}, NoFilterPolicy: "allow",
-		ForwardMode: "events", EventDeliveryProfile: "memory_only", EventSpoolDir: spoolDir, EventAnalysis: policy})
+		ForwardMode: "events", EventDeliveryProfile: "memory_only", EventSpoolDir: spoolDir, EventAnalysis: policy}
+	var clock atomic.Int64
+	if len(elapsed) != 0 {
+		require.Len(t, elapsed, len(inputs))
+		cfg.LiveObservationNow = func() time.Time { return eventfixture.BaseTime.Add(time.Duration(clock.Load())) }
+	}
+	h, err := New(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	h.ctx, h.cancel = context.WithCancel(t.Context())
@@ -107,7 +114,15 @@ func (r protocolSpoolReceiver) observe(t *testing.T, policy *eventconfig.Config,
 		t.Fatal("processor did not accept event ingress")
 	}
 	buffer := h.captureManager.GetPacketBuffer()
-	for _, input := range inputs {
+	for index, input := range inputs {
+		if len(elapsed) != 0 {
+			// The consumer must finish the previous native observation before its
+			// source clock can advance to this input's scheduled arrival.
+			if index != 0 {
+				require.NoError(t, buffer.Drain(ctx))
+			}
+			clock.Store(int64(elapsed[index]))
+		}
 		require.True(t, buffer.Send(eventFixtureInActiveCapture(t, h, input)))
 	}
 	require.NoError(t, buffer.Drain(ctx))
@@ -291,6 +306,12 @@ func TestSSHSpoolPathPreservesDirectionalRolesAndNegotiatedOmissions(t *testing.
 }
 
 func TestDNSNoticeSpoolPathPreservesScopedBoundedEvidenceAndGeneration(t *testing.T) {
+	t.Run("past hardware clock", func(t *testing.T) { testDNSNoticeSpoolPath(t, eventfixture.BaseTime.Add(-24*time.Hour)) })
+	t.Run("future hardware clock", func(t *testing.T) { testDNSNoticeSpoolPath(t, eventfixture.BaseTime.Add(24*time.Hour)) })
+}
+
+func testDNSNoticeSpoolPath(t *testing.T, at time.Time) {
+	t.Helper()
 	policy := dnsNoticeHunterPolicy()
 	policy.Inventory.Enabled = false
 	policy.DNS.Detector.MaxTrackedSubdomains = 1
@@ -305,12 +326,11 @@ func TestDNSNoticeSpoolPathPreservesScopedBoundedEvidenceAndGeneration(t *testin
 		packet.Interface = iface
 		return packet
 	}
-	at := time.Now().UTC()
 	inputs := []capture.PacketInfo{
 		query("scope-a", "192.0.2.10", "one", at),
 		query("scope-b", "192.0.2.10", "one", at.Add(time.Second)),
-		query("scope-a", "192.0.2.11", "two", at.Add(2*time.Second)),
-		query("scope-a", "192.0.2.11", "three", at.Add(61*time.Second)),
+		query("scope-a", "192.0.2.11", "two", at.Add(time.Hour)),
+		query("scope-a", "192.0.2.11", "three", at.Add(2*time.Second)),
 	}
 	receiver := newProtocolSpoolReceiver(t)
 	kinds := protoadapter.SupportedKinds(false)
@@ -318,7 +338,7 @@ func TestDNSNoticeSpoolPathPreservesScopedBoundedEvidenceAndGeneration(t *testin
 	var delivered []events.Event
 	var session string
 	require.True(t, t.Run("initial policy", func(t *testing.T) {
-		delivered, session = receiver.observe(t, policy, spoolDir, kinds, inputs, nil)
+		delivered, session = receiver.observe(t, policy, spoolDir, kinds, inputs, nil, 0, time.Second, policy.DNS.Debounce-time.Nanosecond, policy.DNS.Debounce)
 	}))
 	var findings []events.NoticeEvent
 	for _, event := range delivered {
@@ -340,6 +360,7 @@ func TestDNSNoticeSpoolPathPreservesScopedBoundedEvidenceAndGeneration(t *testin
 		require.True(t, notice.Envelope().Timestamp.Equal(notice.Evidence[0].Timestamp))
 	}
 	first, sibling, later := findings[0], findings[1], findings[2]
+	require.True(t, later.Envelope().Timestamp.Equal(inputs[3].Packet.Metadata().Timestamp))
 	require.Equal(t, "scope-a", first.Envelope().Provenance.InterfaceName)
 	require.Equal(t, "scope-b", sibling.Envelope().Provenance.InterfaceName)
 	require.Equal(t, "scope-a", later.Envelope().Provenance.InterfaceName)
@@ -356,7 +377,7 @@ func TestDNSNoticeSpoolPathPreservesScopedBoundedEvidenceAndGeneration(t *testin
 	t.Run("changed policy", func(t *testing.T) {
 		nextPolicy := policy.Clone()
 		nextPolicy.DNS.Debounce += time.Second
-		restarted, newSession := receiver.observe(t, &nextPolicy, spoolDir, kinds, []capture.PacketInfo{query("scope-a", "192.0.2.10", "one", at)}, nil)
+		restarted, newSession := receiver.observe(t, &nextPolicy, spoolDir, kinds, []capture.PacketInfo{query("scope-a", "192.0.2.10", "one", at)}, nil, 0)
 		require.NotEqual(t, session, newSession)
 		var fresh []events.NoticeEvent
 		for _, event := range restarted {

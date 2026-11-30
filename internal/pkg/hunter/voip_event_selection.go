@@ -107,11 +107,12 @@ func (h *Hunter) processVoIPEventInput(info capture.PacketInfo) {
 	// callback has joined. This includes parked RTP as well as SIP workers.
 	if owner, ok := h.packetProcessor.(finiteVoIPEventPublisher); ok && h.IsOfflineCapture() {
 		if info.ObservationTimeKnown {
-			if err := owner.PrepareFiniteReplayObservation(h.ctx, info.ObservationTime); err != nil {
-				h.failPolicyBoundary(err)
-				return
+			err := owner.PrepareFiniteReplayObservation(h.ctx, info.ObservationTime)
+			if err == nil {
+				err = owner.CommitFiniteReplayObservation(info.ObservationTime)
 			}
-			if err := owner.CommitFiniteReplayObservation(info.ObservationTime); err != nil {
+			if err != nil {
+				h.statsCollector.IncrementCaptureQueueRetiredPacketProducts(1)
 				h.failPolicyBoundary(err)
 				return
 			}

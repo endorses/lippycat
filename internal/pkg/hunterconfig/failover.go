@@ -81,15 +81,29 @@ func failoverValue(v *viper.Viper, flags *pflag.FlagSet, key, flag string) (any,
 	if value, present := os.LookupEnv(environment); present {
 		return value, cmdutil.SourceEnvironment, nil
 	}
-	value, present, err := cmdutil.SelectedNativeSetting(v, key)
-	if err != nil || present && value == nil {
-		return nil, cmdutil.SourceViper, fmt.Errorf("%s must have a non-null value in a configuration object", key)
-	}
-	if present {
-		return value, cmdutil.SourceViper, nil
-	}
-	if v.IsSet(key) {
-		return v.Get(key), cmdutil.SourceViper, nil
+	value, present, err := SelectedFailoverValue(v, key)
+	if present || err != nil {
+		return value, cmdutil.SourceViper, err
 	}
 	return nil, cmdutil.SourceDefault, nil
+}
+
+// SelectedFailoverValue reads endpoint or timing settings after the caller
+// checks explicit flags and the canonical environment, preserving native file
+// types and programmatic Viper values.
+func SelectedFailoverValue(v *viper.Viper, key string) (any, bool, error) {
+	lookup := *v
+	lookup.SetEnvPrefix("LIPPYCAT")
+	lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	value, present, err := cmdutil.SelectedNativeSetting(&lookup, key)
+	if err != nil || present && value == nil || cmdutil.SelectedConfigExplicitlyNull(v, key) {
+		return nil, false, fmt.Errorf("%s must have a non-null value in a configuration object", key)
+	}
+	if present {
+		return value, true, nil
+	}
+	if lookup.IsSet(key) {
+		return lookup.Get(key), true, nil
+	}
+	return nil, false, nil
 }

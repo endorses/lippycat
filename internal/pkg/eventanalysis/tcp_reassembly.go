@@ -113,11 +113,13 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 	ci := ac.GetCaptureInfo()
 	var flowKey reassemblyFlowKey
 	var identity flowid.Identity
+	var nativeLive bool
 	if len(ci.AncillaryData) != 0 {
 		if ctx, ok := ci.AncillaryData[0].(reassemblyContext); ok {
 			netFlow, tcpFlow = ctx.netFlow, ctx.tcpFlow
 			flowKey = ctx.flowKey
 			identity = ctx.identity
+			nativeLive = ctx.source.nativeLive
 		}
 	}
 	// Runtime serializes assembler callbacks under its mutex. Reserve only
@@ -162,7 +164,7 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 		f.runtime.nextDNSGeneration++
 		dnsGeneration = f.runtime.nextDNSGeneration
 	}
-	stream := &applicationStream{domain: f.runtime.domain, flowIdentity: identity, dnsGeneration: dnsGeneration, retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
+	stream := &applicationStream{domain: f.runtime.domain, nativeLive: nativeLive, flowIdentity: identity, dnsGeneration: dnsGeneration, retainedWorkspace: reservation, runtime: f.runtime, netFlow: netFlow, tcpFlow: tcpFlow, flowKey: flowKey, partial: tcp == nil || !tcp.SYN}
 	if tcp != nil && tcp.SYN {
 		stream.smtpRoleKnown = true
 		stream.smtpFirstIsServer = tcp.ACK
@@ -179,6 +181,7 @@ type applicationStream struct {
 	// A replacement generation may retain the same cache UID. Its predecessor
 	// can still emit protocol products, but no longer labels the current summary.
 	summarySuperseded bool
+	nativeLive        bool
 	smtpRetentionState
 	smtpApplicationRetention
 	tlsFramer     tlsparser.StreamFramer[reassemblyMark]
@@ -1245,7 +1248,7 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 			}
 		}
 	}
-	s.runtime.emitNativeMetadata(env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
+	s.runtime.emitNativeMetadata(dnsRetentionDomain(ctx.domain, ctx.source.nativeLive), env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
 	s.partial = false
 }
 

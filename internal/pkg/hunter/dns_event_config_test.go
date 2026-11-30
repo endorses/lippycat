@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"testing"
 
+	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/stretchr/testify/require"
 )
@@ -105,4 +106,24 @@ func TestDNSEventRetentionValidationProjectionAndLegacyFingerprint(t *testing.T)
 	require.NotEqual(t, legacy.dnsEventAnalysisFingerprint("base"), h.dnsEventAnalysisFingerprint("base"))
 	cfg.DNSEvents.MaxRetainedBytes = 1
 	require.Equal(t, uint64(64<<20), h.config.DNSEvents.MaxRetainedBytes)
+}
+
+func TestEventDNSFingerprintSeparatesOnlyLiveRetention(t *testing.T) {
+	for _, notices := range []bool{false, true} {
+		policy := eventconfig.Default()
+		cfg := policy.EffectiveDNS()
+		if notices {
+			cfg.DetectTunneling = true
+		} else {
+			limits := dns.DefaultCorrelationConfig()
+			cfg.QueryCorrelation = &limits
+		}
+		policy.DNS = &cfg
+		h := &Hunter{config: Config{EventAnalysis: &policy}}
+		require.NotEqual(t, policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
+		h.config.OfflineFiles = []string{"recording.pcap"}
+		require.Equal(t, policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
+		h.config.DNSEvents = dnsEventConfigFixture()
+		require.Equal(t, h.dnsEventAnalysisFingerprint(policy.Fingerprint()), h.eventSessionPolicy("session").AnalysisFingerprint)
+	}
 }

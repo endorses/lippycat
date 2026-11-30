@@ -88,11 +88,11 @@ func resolveHunterProcessorSelectors(v *viper.Viper, flags *pflag.FlagSet) ([]fa
 			scalar, scalarSet = scalarEnv, scalarPresent
 			list, listSet = strings.Split(listEnv, ","), listPresent
 		} else {
-			scalar, scalarSet, err = selectedHunterFailoverValue(v, hunterProcessorKey)
+			scalar, scalarSet, err = hunterconfig.SelectedFailoverValue(v, hunterProcessorKey)
 			if err != nil {
 				return nil, err
 			}
-			list, listSet, err = selectedHunterFailoverValue(v, hunterProcessorsKey)
+			list, listSet, err = hunterconfig.SelectedFailoverValue(v, hunterProcessorsKey)
 			if err != nil {
 				return nil, err
 			}
@@ -116,18 +116,4 @@ func resolveHunterProcessorSelectors(v *viper.Viper, flags *pflag.FlagSet) ([]fa
 		return failover.NormalizeEndpoints("", endpoints)
 	}
 	return nil, nil
-}
-
-func selectedHunterFailoverValue(v *viper.Viper, key string) (any, bool, error) {
-	value, present, err := cmdutil.SelectedNativeSetting(v, key)
-	if err != nil || present && value == nil {
-		return nil, false, fmt.Errorf("%s must have a non-null value in a configuration object", key)
-	}
-	if present {
-		return value, true, nil
-	}
-	if v.IsSet(key) {
-		return v.Get(key), true, nil
-	}
-	return nil, false, nil
 }

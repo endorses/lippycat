@@ -573,6 +573,7 @@ lc tap [flags]
 | ------------------- | ----- | -------- | ------- | ---------------------------------------------------------- |
 | `--buffer-size`     | `-b`  | int      | `10000` | Internal packet buffer size                                |
 | `--sip-buffer-size` |       | int      | `0`     | SIP priority size; 0 automatically matches `--buffer-size` |
+| `--capture-payload-bytes` | | uint64 | `67108864` | Shared byte limit for retained capture input |
 | `--batch-size`      |       | int      | `100`   | Packets per batch                                          |
 | `--batch-timeout`   |       | duration | `100ms` | Maximum batch wait time                                    |
 
@@ -788,6 +789,7 @@ lc hunt [flags]
 | `--promisc`                       | `-p`  | bool     | `false`                         | Enable promiscuous mode                                            |
 | `--buffer-size`                   | `-b`  | int      | `10000`                         | Internal packet buffer size                                        |
 | `--sip-buffer-size`               |       | int      | `0`                             | SIP priority size; 0 automatically matches `--buffer-size`         |
+| `--capture-payload-bytes` | | uint64 | `67108864` | Shared byte limit for retained capture input |
 | `--batch-size`                    |       | int      | `64`                            | Packets per batch                                                  |
 | `--batch-timeout`                 |       | int      | `100`                           | Maximum batch wait time in milliseconds                            |
 | `--slow-interval-ms`              |       | int      | `100`                           | Minimum SLOW data admission spacing in milliseconds                |

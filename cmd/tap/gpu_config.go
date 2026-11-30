@@ -12,11 +12,10 @@ import (
 )
 
 func resolveTapGPUConfig(protocol protocolcatalog.Spec) (GPUConfig, error) {
-	selection, err := cmdutil.ResolveGPUSelection(viper.GetViper(), filterStoreFlags, "tap")
+	selection, explicit, err := cmdutil.ResolveGPUSelection(viper.GetViper(), filterStoreFlags, "tap")
 	if err != nil {
 		return GPUConfig{}, err
 	}
-	explicit := cmdutil.GPUSelectionExplicit(viper.GetViper(), filterStoreFlags, "tap")
 	if explicit && !protocol.Hunter.UseGPUConfig {
 		return GPUConfig{}, fmt.Errorf("tap.voip_filter settings are unsupported by the selected protocol")
 	}

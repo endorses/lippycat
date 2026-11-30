@@ -125,69 +125,79 @@ func TestTapProtocolsComeFromSharedCatalog(t *testing.T) {
 }
 
 type tapProtocolContract struct {
-	cmd      *cobra.Command
-	short    string
-	flags    map[string]string
-	bindings map[string]string
-	helpHash string
+	cmd                        *cobra.Command
+	short                      string
+	flags                      map[string]string
+	bindings                   map[string]string
+	ordinary, cuda, li, liCUDA string
 }
 
 func TestTapProtocolCLIContracts(t *testing.T) {
 	contracts := map[string]tapProtocolContract{
 		"dns": {
 			cmd: dnsTapCmd, short: "Standalone DNS capture with full processor capabilities",
-			helpHash: "95b73d2a2ab45746927b708f58fc6075cd7ba040f4b8efde7df8414e4ad601ba",
+			ordinary: "7da18cebbcd766e5b6c83530197f6f3e78a6a7f961584fe2998c543dd7fd5bac",
+			cuda:     "01df2e00e2735be7fb87de1fe576fe5220cdc2c8c51bd175aec07c915a6945ff",
+			li:       "a6e5becb704c316bb638c146d677d82779af42cce8436bd0ffec4d9ed744c95f",
+			liCUDA:   "15c99d2d62304428847fb4c48cd29dd0e1663bf7a9f1d731219157273bd92107",
 			flags:    tapFlagDefaults("detect-tunneling", "true", "dns-port", "53", "domain", "", "domains-file", "", "tunneling-command", "", "tunneling-debounce", "5m", "tunneling-threshold", "0.7", "udp-only", "false"),
 			bindings: tapBindings("detect-tunneling", "dns.detect_tunneling", "dns-port", "tap.dns.ports", "domain", "tap.dns.domain_pattern", "domains-file", "tap.dns.domains_file", "tunneling-command", "processor.tunneling_command", "tunneling-debounce", "processor.tunneling_debounce", "tunneling-threshold", "processor.tunneling_threshold", "udp-only", "tap.dns.udp_only"),
 		},
 		"http": {
 			cmd: httpTapCmd, short: "Standalone HTTP capture with full processor capabilities",
-			helpHash: "d6feeb14d2420f9b14ab5ebad4b161dfc035969934d8b018e47166596bb514a9",
+			ordinary: "5cd6d2d33a5a45eee9cf3f88bf593c31e9ade1104cc992e584f2865b88ac4e44",
+			cuda:     "17fae2528a5e0f2cd4ee441b9ddfafe85fdb8e0cf3156b13e44c38d8b52c74ff",
+			li:       "27d243531bc6555e6661d897acf6ea3702abbfb16e63a8cf354c010b8cb4b978",
+			liCUDA:   "1e0a26dbb8de96ab126ec7e538cbc823914e83c45dec28503eec0cb74cab4c30",
 			flags:    tapFlagDefaults("capture-body", "false", "content-type", "", "content-types-file", "", "host", "", "hosts-file", "", "http-port", "80,8080,8000,3000,8888", "http-buffer-bytes", "67108864", "http-max-sessions", "1000", "http-max-header-bytes", "1048576", "keywords-file", "", "max-body-size", "65536", "method", "", "path", "", "paths-file", "", "status", "", "tls-keylog", "", "tls-keylog-pipe", "", "user-agent", "", "user-agents-file", ""),
 			bindings: tapBindings("capture-body", "tap.http.capture_body", "content-type", "tap.http.content_type_pattern", "content-types-file", "tap.http.content_types_file", "host", "tap.http.host_pattern", "hosts-file", "tap.http.hosts_file", "http-port", "tap.http.ports", "http-buffer-bytes", "tap.http.buffer_bytes", "http-max-sessions", "tap.http.max_sessions", "http-max-header-bytes", "tap.http.max_header_bytes", "keywords-file", "tap.http.keywords_file", "max-body-size", "tap.http.max_body_size", "method", "tap.http.methods", "path", "tap.http.path_pattern", "paths-file", "tap.http.paths_file", "status", "tap.http.status_codes", "tls-keylog", "tap.http.tls_keylog", "tls-keylog-pipe", "tap.http.tls_keylog_pipe", "user-agent", "tap.http.user_agent_pattern", "user-agents-file", "tap.http.user_agents_file"),
 		},
 		"tls": {
 			cmd: tlsTapCmd, short: "Standalone TLS capture with full processor capabilities",
-			helpHash: "d20d1c4f6d937a1003b8fb004268a2b14b3456c5658aceaeef3d9e18ce91a097",
+			ordinary: "67ec69faa6dfbd038746e0ae0bfae35912e16204222ff635e46bc1ba5b208ab2",
+			cuda:     "224871d29de5af4e7f3bbaac5c03cb5191bf892a713d7b1201068a9d87da5400",
+			li:       "b2e00a5080d2d6001b773669e0ef4c59cf2397973c10dae138e0d2892b5f49af",
+			liCUDA:   "c7d9f9ca11feb359eea273b79e71200af820d28c2492ba8385eb382ebc6f4f22",
 			flags:    tapFlagDefaults("sni", "", "sni-file", "", "tls-port", "443"),
 			bindings: tapBindings("sni", "tap.tls.sni_pattern", "sni-file", "tap.tls.sni_file", "tls-port", "tap.tls.ports"),
 		},
 		"email": {
 			cmd: emailTapCmd, short: "Standalone email capture with full processor capabilities",
-			helpHash: "7b338efbf4b0066d43e55c6f098f055255eef7724295eaf5b6bcfe7a3a9a1cc9",
+			ordinary: "35e0ea206492d268b4d369b3fdf010cbec7bf0aa208bb17222437ba7e7cb23b1",
+			cuda:     "b29ce253e231c2d5e73a5fd31ffa74d9edf957d9007d9ba08b6e7f336fd12f2a",
+			li:       "9c029643c7313806d50434e579fd0c0670a0db3d49cdede6ffe3d9f8847034f6",
+			liCUDA:   "07260da31d048191c1d4c290ab57adca8da808531c871dcd7d77916f91019325",
 			flags:    tapFlagDefaults("address", "", "addresses-file", "", "capture-body", "false", "command", "", "imap-port", "143", "keywords-file", "", "mailbox", "", "max-body-size", "65536", "pop3-port", "110", "protocol", "all", "recipient", "", "recipients-file", "", "sender", "", "senders-file", "", "smtp-port", "25,587", "subject", "", "subjects-file", ""),
 			bindings: tapBindings("address", "tap.email.address_pattern", "addresses-file", "tap.email.addresses_file", "capture-body", "tap.email.capture_body", "command", "tap.email.command_pattern", "imap-port", "tap.email.imap_ports", "keywords-file", "tap.email.keywords_file", "mailbox", "tap.email.mailbox_pattern", "max-body-size", "tap.email.max_body_size", "pop3-port", "tap.email.pop3_ports", "protocol", "tap.email.protocol", "recipient", "tap.email.recipient_pattern", "recipients-file", "tap.email.recipients_file", "sender", "tap.email.sender_pattern", "senders-file", "tap.email.senders_file", "smtp-port", "tap.email.smtp_ports", "subject", "tap.email.subject_pattern", "subjects-file", "tap.email.subjects_file"),
 		},
 		"voip": {
 			cmd: voipTapCmd, short: "Standalone VoIP capture with full processor capabilities",
-			helpHash: "395c0156e76b7424a5c742e59ec85d1453f6b0fb1a2f0565873f6f2d6fe22d96",
+			ordinary: "988d7b21a598ed9f3f76ea3340857d6e55ca42de3a6cc948fea5aeba24799243",
+			cuda:     "018f3c0e2c97101013a461b60ebc061e745ec3529ccfd674a15282acf0d56bf4",
+			li:       "1a3db95f227037e6af2f67ea84b2f93ec3edf23219e2278c8b43fd86a398d983",
+			liCUDA:   "fb794e24601bfb873d96ff10615d824c80b6149b14d052409ff35eec0c3bb1c8",
 			flags:    tapFlagDefaults("sms-keywords", "[]", "sms-keywords-file", "", "signalling-policy", "matched", "media-policy", "local", "rtp-ebpf", "false", "rtp-ebpf-mode", "enforce", "rtp-ebpf-failure-policy", "open", "rtp-ebpf-shadow-sample-every", "1", "pattern-algorithm", "auto", "pattern-buffer-mb", "64", "pcap-closed-call-ttl", "1h0m0s", "pcap-grace-period", "5s", "per-call-pcap", "false", "per-call-pcap-dir", "./pcaps", "per-call-pcap-max-idle", "10m0s", "per-call-pcap-max-writers", "0", "per-call-pcap-pattern", "{timestamp}_{callid}.pcap", "rtp-port-range", "", "sip-port", "", "sip-retry-window", "2m0s", "sip-user", "", "sipuser", "", "tcp-max-streams", "0", "tcp-performance-mode", "balanced", "tcp-reassembly-shards", "1", "tcp-sip-idle-timeout", "0s", "udp-only", "false"),
 			bindings: tapBindings("sms-keywords", "tap.voip.sms.keywords", "sms-keywords-file", "tap.voip.sms.keywords_file", "signalling-policy", "tap.voip.signalling_policy", "media-policy", "tap.voip.media_policy", "rtp-ebpf", "tap.voip.rtp_ebpf.enabled", "rtp-ebpf-mode", "tap.voip.rtp_ebpf.mode", "rtp-ebpf-failure-policy", "tap.voip.rtp_ebpf.failure_policy", "rtp-ebpf-shadow-sample-every", "tap.voip.rtp_ebpf.shadow_sample_every", "pattern-algorithm", "tap.voip.pattern_algorithm", "pattern-buffer-mb", "tap.voip.pattern_buffer_mb", "pcap-closed-call-ttl", "tap.per_call_pcap.closed_call_ttl", "pcap-grace-period", "tap.per_call_pcap.grace_period", "per-call-pcap", "tap.per_call_pcap.enabled", "per-call-pcap-dir", "tap.per_call_pcap.output_dir", "per-call-pcap-max-idle", "tap.per_call_pcap.max_idle", "per-call-pcap-max-writers", "tap.per_call_pcap.max_writers", "per-call-pcap-pattern", "tap.per_call_pcap.file_pattern", "rtp-port-range", "tap.voip.rtp_port_ranges", "sip-port", "tap.voip.sip_ports", "sip-retry-window", "tap.voip.sip_retry_window", "sip-user", "tap.voip.sip_user", "tcp-max-streams", "voip.max_streams", "tcp-performance-mode", "tap.voip.tcp_performance_mode", "tcp-reassembly-shards", "tap.voip.tcp_reassembly_shards", "tcp-sip-idle-timeout", "voip.tcp_sip_idle_timeout", "udp-only", "tap.voip.udp_only"),
 		},
 	}
 
-	// LI builds include inherited delivery flags in protocol help. Keep separate
-	// complete-help snapshots so non-LI help remains an independent contract.
-	if TapCmd.PersistentFlags().Lookup("li-enabled") != nil {
-		liHashes := map[string]string{
-			"dns":   "aec271edcbbb9b850883447bd9019abed473e7076c0f6bbfd8e1ff73ba846c93",
-			"http":  "43f9f075124c4de61ed24ed724bd93fe402174d05f479e1a333c11c232a82eaa",
-			"tls":   "d3d218373f4691aa9f1d77296554970193da7db81f06c1478af5959b04a4116e",
-			"email": "31786169d8a2edeca03fe7c7780429d27ecb72e224170fdcf7a1b0bc6c0f8a8a",
-			"voip":  "907969175d93a8fa14f57664a727dc3b2300f6eeb482c6d3583475996dcc070d",
-		}
-		for name, hash := range liHashes {
-			contract := contracts[name]
-			contract.helpHash = hash
-			contracts[name] = contract
-		}
-	}
-
+	// The inherited CUDA selection options and LI delivery options each have
+	// an independent command surface.
+	li := TapCmd.PersistentFlags().Lookup("li-enabled") != nil
 	for name, contract := range contracts {
 		t.Run(name, func(t *testing.T) {
 			require.Equal(t, name, contract.cmd.Use)
 			require.Equal(t, contract.short, contract.cmd.Short)
-			require.Equal(t, contract.helpHash, tapHelpHash(t, contract.cmd))
+			want := contract.ordinary
+			switch {
+			case li && consumesGPUConfig:
+				want = contract.liCUDA
+			case li:
+				want = contract.li
+			case consumesGPUConfig:
+				want = contract.cuda
+			}
+			require.Equal(t, want, tapHelpHash(t, contract.cmd))
 			require.Equal(t, contract.flags, tapCommandFlagDefaults(contract.cmd))
 			for flagName, key := range contract.bindings {
 				assertTapViperBinding(t, contract.cmd, flagName, key)

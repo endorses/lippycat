@@ -1047,6 +1047,8 @@ These keys are available in CUDA builds.
 | `tap.voip_filter.gpu_backend`    | string  | `"auto"` | GPU backend: `"auto"`, `"cuda"`, `"opencl"`, or `"cpu-simd"`. |
 | `tap.voip_filter.gpu_batch_size` | integer | `100`    | Batch size for GPU filter processing.                         |
 
+For generic and VoIP capture, use the environment prefix `LIPPYCAT_HUNTER_VOIP_FILTER_` or `LIPPYCAT_TAP_VOIP_FILTER_` with `ENABLED`, `GPU_BACKEND` or `GPU_BATCH_SIZE`. An explicit CUDA flag takes precedence over the environment, followed by the configuration file and the default. Use `true` or `false` for enablement and unsigned decimal digits for the batch size. For example, `010` selects ten and `0` overrides a file value.
+
 #### Tap Email {#tap-email-configuration}
 
 Dedicated `tap email` resolves explicit flags, then the exact environment variables below, then the selected `tap.email.*` YAML keys, then defaults. Each selector and selected pattern file is loaded into an immutable configuration snapshot before startup; no global `email.*` setting is changed. Empty local selectors clear only their own source. Selected files must contain at least one valid pattern.

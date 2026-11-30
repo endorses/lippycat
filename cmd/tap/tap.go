@@ -329,6 +329,8 @@ func init() {
 	_ = viper.BindEnv("tap.offline.files", "LIPPYCAT_TAP_OFFLINE_FILES")
 	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &snaplen, tapSnaplenSetting, "", "Captured bytes per packet (1..1048576; unsupported requests fail)")
 	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &pcapBufferSize, tapKernelBufferSetting, "", "Kernel pcap buffer size in bytes (default 16MB, increase for high-traffic interfaces)")
+	var capturePayloadBytes uint64
+	cmdutil.RegisterUint64CountFlag(TapCmd.PersistentFlags(), &capturePayloadBytes, tapCapturePayloadSetting, "", "Retained capture input bytes shared across all sources (positive decimal)")
 	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &bufferSize, tapBufferSetting, "b", "Packet buffer size")
 	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &sipBufferSize, tapSIPSetting, "", "SIP priority buffer size (0 = match packet buffer size)")
 	cmdutil.RegisterCountFlag(TapCmd.PersistentFlags(), &batchSize, tapBatchSetting, "", "Packets per batch")

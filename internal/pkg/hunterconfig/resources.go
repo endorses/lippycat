@@ -25,22 +25,22 @@ import (
 )
 
 var (
-	SnaplenSetting      = cmdutil.CountSetting{Key: "hunter.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", Default: pcaptypes.DefaultPcapSnapshotLen}
-	BufferSetting       = cmdutil.CountSetting{Key: "hunter.buffer_size", Flag: "buffer-size", Environment: "LIPPYCAT_HUNTER_BUFFER_SIZE", Default: 10000}
-	SIPSetting          = cmdutil.CountSetting{Key: "hunter.sip_buffer_size", Flag: "sip-buffer-size", Environment: "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE"}
-	BatchSetting        = cmdutil.CountSetting{Key: "hunter.batch_size", Flag: "batch-size", Environment: "LIPPYCAT_HUNTER_BATCH_SIZE", Default: 64}
-	BatchTimeoutSetting = cmdutil.CountSetting{Key: "hunter.batch_timeout_ms", Flag: "batch-timeout", Environment: "LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS", Default: 100}
-	BatchQueueSetting   = cmdutil.CountSetting{Key: "hunter.batch_queue_size", Flag: "batch-queue-size", Environment: "LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE", Default: 1000}
-	SlowIntervalSetting = cmdutil.CountSetting{Key: "hunter.slow_interval_ms", Flag: "slow-interval-ms", Environment: "LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", Default: 100}
+	SnaplenSetting      = cmdutil.CountSetting{Key: "hunter.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", EnvironmentPrefix: "LIPPYCAT", Default: pcaptypes.DefaultPcapSnapshotLen}
+	BufferSetting       = cmdutil.CountSetting{Key: "hunter.buffer_size", Flag: "buffer-size", Environment: "LIPPYCAT_HUNTER_BUFFER_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: 10000}
+	SIPSetting          = cmdutil.CountSetting{Key: "hunter.sip_buffer_size", Flag: "sip-buffer-size", Environment: "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE", EnvironmentPrefix: "LIPPYCAT"}
+	BatchSetting        = cmdutil.CountSetting{Key: "hunter.batch_size", Flag: "batch-size", Environment: "LIPPYCAT_HUNTER_BATCH_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: 64}
+	BatchTimeoutSetting = cmdutil.CountSetting{Key: "hunter.batch_timeout_ms", Flag: "batch-timeout", Environment: "LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS", EnvironmentPrefix: "LIPPYCAT", Default: 100}
+	BatchQueueSetting   = cmdutil.CountSetting{Key: "hunter.batch_queue_size", Flag: "batch-queue-size", Environment: "LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: 1000}
+	SlowIntervalSetting = cmdutil.CountSetting{Key: "hunter.slow_interval_ms", Flag: "slow-interval-ms", Environment: "LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", EnvironmentPrefix: "LIPPYCAT", Default: 100}
 	PCAPBufferSetting   = cmdutil.CountSetting{Key: "pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: pcaptypes.DefaultPcapBufferSize, Signed: true}
-	DiskBufferSetting   = cmdutil.CountSetting{Key: "hunter.disk_buffer.max_mb", Flag: "disk-buffer-max-mb", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB", Default: 1024}
+	DiskBufferSetting   = cmdutil.CountSetting{Key: "hunter.disk_buffer.max_mb", Flag: "disk-buffer-max-mb", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB", EnvironmentPrefix: "LIPPYCAT", Default: 1024}
 )
 
 var ReadTimeoutSetting = cmdutil.CountSetting{Key: "pcap_timeout_ms", Environment: "LIPPYCAT_PCAP_TIMEOUT_MS", Default: pcaptypes.DefaultPcapReadTimeoutMS}
 
 const LegacyReadTimeoutEnvironment = "PCAP_TIMEOUT_MS"
 
-var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
+var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Flag: "capture-payload-bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
 var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
 var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max_bytes", Flag: "event-spool-max-bytes", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", Default: 1 << 30}
 var EventSpoolExhaustionPolicySetting = cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", Default: "drop_oldest"}
@@ -186,8 +186,8 @@ func ResolveReadTimeout(v *viper.Viper) (int, cmdutil.SettingSource, error) {
 	}
 	return value, source, nil
 }
-func resolvePayload(v *viper.Viper, s cmdutil.Uint64Setting, description string) (uint64, cmdutil.SettingSource, error) {
-	value, source, err := s.ResolveWithSource(v, nil)
+func resolvePayload(v *viper.Viper, flags *pflag.FlagSet, s cmdutil.Uint64Setting, description string) (uint64, cmdutil.SettingSource, error) {
+	value, source, err := s.ResolveWithSource(v, flags)
 	if err != nil {
 		return 0, source, err
 	}
@@ -196,11 +196,11 @@ func resolvePayload(v *viper.Viper, s cmdutil.Uint64Setting, description string)
 	}
 	return value, source, nil
 }
-func ResolveCapturePayload(v *viper.Viper) (uint64, cmdutil.SettingSource, error) {
-	return resolvePayload(v, CapturePayloadSetting, "retained input")
+func ResolveCapturePayload(v *viper.Viper, flags *pflag.FlagSet) (uint64, cmdutil.SettingSource, error) {
+	return resolvePayload(v, flags, CapturePayloadSetting, "retained input")
 }
 func ResolveForwardingPayload(v *viper.Viper) (uint64, cmdutil.SettingSource, error) {
-	return resolvePayload(v, ForwardingPayloadSetting, "retained queue payload")
+	return resolvePayload(v, nil, ForwardingPayloadSetting, "retained queue payload")
 }
 
 func NormalizeForwardMode(value string) (string, error) {
@@ -248,7 +248,7 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	if err != nil {
 		return Resources{}, err
 	}
-	r.CapturePayloadBytes, r.sources[CapturePayloadSetting.Key], err = ResolveCapturePayload(v)
+	r.CapturePayloadBytes, r.sources[CapturePayloadSetting.Key], err = ResolveCapturePayload(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

@@ -31,6 +31,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "changed VoIP selection pending", change: "changed VoIP", reject: true},
 		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
 		{name: "generic to VoIP pending", change: "generic to VoIP", reject: true},
+		{name: "previous live DNS clock pending", change: "DNS clock", reject: true},
+		{name: "previous live DNS clock drained", change: "DNS clock", drained: true, rotate: true},
 		{name: "previous analysis revision pending", change: "revision", reject: true},
 		{name: "previous analysis revision drained", change: "revision", drained: true, rotate: true},
 		{name: "equivalent CIDRs pending", inventory: true, change: "equivalent"},
@@ -52,6 +54,11 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			dir := t.TempDir()
 			old := eventconfig.Default()
 			old.Inventory.Enabled = tc.inventory
+			if tc.change == "DNS clock" {
+				dns := old.EffectiveDNS()
+				dns.DetectTunneling = true
+				old.DNS = &dns
+			}
 			if tc.inventory {
 				old.Inventory.LocalCIDRs = []string{"192.0.2.0/24", "2001:db8::/32"}
 			}
@@ -62,6 +69,9 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			h, err := New(eventFixtureConfig(t, config))
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
+			if tc.change == "DNS clock" {
+				policy.AnalysisFingerprint = old.Fingerprint()
+			}
 			if tc.change == "revision" {
 				// This default policy has no reorderable CIDRs; Clone supplies the same
 				// normalized DNS/SSH defaults serialized by the previous revision.

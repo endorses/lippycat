@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -32,7 +33,7 @@ type tcpSIPEndpoint struct {
 }
 
 type tcpSIPFlowKey struct {
-	scope                      observationscope.Scope
+	scope, prefix              observationscope.Scope
 	legacyFile                 bool
 	inputPath                  string
 	inputIndex, inputInterface uint32
@@ -276,15 +277,92 @@ func makePacketTCPSIPFlowKey(info PacketInfo, tcp *layers.TCP) (tcpSIPFlowKey, i
 	if info.Packet == nil {
 		return tcpSIPFlowKey{}, 0, false
 	}
-	scope := packetSchedulingScope(info)
-	key, direction, ok := makeScopedTCPSIPFlowKey(scope, info.Packet.NetworkLayer(), tcp)
-	if ok && (info.SourcePath != "" || info.Provenance != nil) {
+	scope := PacketObservationScope(info.Packet)
+	if info.ObservationScope.Available() {
+		if scope.Available() && scope != info.ObservationScope {
+			return tcpSIPFlowKey{}, 0, false
+		}
+		scope = info.ObservationScope
+	}
+	prefix, network, ok := espPacketPrefix(info.Packet, tcp)
+	if !ok {
+		return tcpSIPFlowKey{}, 0, false
+	}
+	prefix, ok = sipSchedulingPrefix(info, prefix)
+	if !ok || (info.NativeEncapsulationScope.Available() && info.NativeEncapsulationScope != prefix) {
+		return tcpSIPFlowKey{}, 0, false
+	}
+	file := info.SourcePath != "" || info.Provenance != nil
+	if _, shared := scope.ObservationDomain(); !file && scope.InputFile() == "" && !shared {
+		index := CaptureInterfaceIndex(info.Packet)
+		knownIndex, known := scope.InterfaceIndex()
+		if known && index != 0 && knownIndex != index {
+			return tcpSIPFlowKey{}, 0, false
+		}
+		if (scope.InterfaceName() == "" && info.Interface != "") || (!known && index != 0) {
+			facts := scope.Facts()
+			if facts.InterfaceName == "" {
+				facts.InterfaceName = info.Interface
+			}
+			if !known && index != 0 {
+				facts.InterfaceIndex, facts.InterfaceIndexKnown = index, true
+			}
+			var err error
+			scope, err = observationscope.New(facts)
+			if err != nil {
+				return tcpSIPFlowKey{}, 0, false
+			}
+		}
+	}
+	key, direction, ok := makeScopedTCPSIPFlowKey(scope, network, tcp)
+	if !ok {
+		return key, direction, false
+	}
+	key.prefix = prefix
+	if file {
 		key.legacyFile = true
 		key.inputPath = info.SourcePath
 		key.inputIndex = info.SourceIndex
 		key.inputInterface = info.SourceInterfaceID
 	}
-	return key, direction, ok
+	return key, direction, true
+}
+
+// A restored single-frame view may retain its original without the stripped
+// path stamp. Prove the path against the effective bytes before reusing a TCP
+// promotion or its regular-lane predecessor.
+func sipSchedulingPrefix(info PacketInfo, visible observationscope.Scope) (observationscope.Scope, bool) {
+	stamped := HasPacketEncapsulationStamp(info.Packet)
+	original := info.OriginalRecord()
+	if original == nil {
+		if info.Provenance != nil && (info.Provenance.ViewRecipe != nil || (info.Provenance.Derived && !stamped)) {
+			return observationscope.Scope{}, false
+		}
+		return visible, true
+	}
+	recipe := original.Recipe()
+	if other := OriginalRecordForPacket(info.Packet); other != nil && other != original {
+		otherRecipe := other.Recipe()
+		if other.LinkType() != original.LinkType() || otherRecipe.Version != recipe.Version || !slices.Equal(otherRecipe.Steps, recipe.Steps) || !bytes.Equal(other.Data(), original.Data()) {
+			return observationscope.Scope{}, false
+		}
+	}
+	if info.Provenance != nil && info.Provenance.ViewRecipe != nil {
+		claimed := info.Provenance.ViewRecipe
+		if claimed.Version != recipe.Version || !slices.Equal(claimed.Steps, recipe.Steps) {
+			return observationscope.Scope{}, false
+		}
+	}
+	if len(recipe.Steps) == 0 && !stamped {
+		// Plain original-backed TCP frames already expose the entire path.
+		return visible, original.LinkType() == info.LinkType && bytes.Equal(original.Data(), info.Packet.Data()) && (info.Provenance == nil || !info.Provenance.Derived)
+	}
+	view, err := packetview.Apply(original.Data(), original.LinkType(), recipe)
+	if err != nil || view.Status != packetview.Terminal || view.LinkType != info.LinkType || !bytes.Equal(view.Packet.Data(), info.Packet.Data()) {
+		return observationscope.Scope{}, false
+	}
+	full, known := OriginalPacketEncapsulation(original)
+	return full, known && (!stamped || visible == full)
 }
 
 func makeScopedTCPSIPFlowKey(scope observationscope.Scope, network gopacket.NetworkLayer, tcp *layers.TCP) (tcpSIPFlowKey, int, bool) {
@@ -292,17 +370,19 @@ func makeScopedTCPSIPFlowKey(scope observationscope.Scope, network gopacket.Netw
 	if !ok {
 		return key, direction, false
 	}
-	facts := scope.Facts()
-	// Physical mirror interfaces share correlation within their explicitly
-	// supplied domain. File identities remain separate observation namespaces.
-	facts.InterfaceName = ""
-	facts.InterfaceIndex = 0
-	facts.InterfaceIndexKnown = false
-	projected, err := observationscope.New(facts)
-	if err != nil {
-		return tcpSIPFlowKey{}, 0, false
+	// Only an explicit observation domain groups physical mirror interfaces.
+	if _, shared := scope.ObservationDomain(); shared {
+		facts := scope.Facts()
+		facts.InterfaceName = ""
+		facts.InterfaceIndex = 0
+		facts.InterfaceIndexKnown = false
+		var err error
+		scope, err = observationscope.New(facts)
+		if err != nil {
+			return tcpSIPFlowKey{}, 0, false
+		}
 	}
-	key.scope = projected
+	key.scope = scope
 	return key, direction, true
 }
 

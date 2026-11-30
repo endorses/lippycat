@@ -40,6 +40,14 @@ func resourceFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 
 func TestHunterResourceResolutionAcrossEverySource(t *testing.T) {
 	v, flags := resourceFixture(t)
+	v.AutomaticEnv()
+	for _, setting := range resourceSettings() {
+		bare := strings.ToUpper(setting.Key)
+		t.Setenv(bare, "invalid")
+		if strings.Contains(bare, ".") {
+			t.Setenv("LIPPYCAT_"+bare, "invalid")
+		}
+	}
 	require.NoError(t, v.ReadConfig(strings.NewReader(`
 pcap_buffer_size: -1
 hunter:

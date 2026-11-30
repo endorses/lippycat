@@ -70,7 +70,7 @@ unsupported rather than silently downgrade another mode.
 - [ ] Make each selection decision use one effective immutable policy; neither scheduling hints nor media candidates grant output authority.
 - [ ] Never revive historical selection by reusing an ID, re-adding a predicate, changing an endpoint or relabeling a producer.
 - [ ] Preserve all directly matching IDs and distinguish inherited evidence; ambiguity must not assign arbitrary ownership or suppress an independent direct match.
-- [ ] Keep durable identity/content checks, commit-before-retirement, exact loss coverage, exclusive ownership and uncertainty barriers intact.
+- [x] Keep durable identity/content checks, commit-before-retirement, exact loss coverage, exclusive ownership and uncertainty barriers intact. [Raw and event custody, signed receipts and journal recovery](../research/hunter-completeness-coverage.md#durable-custody-across-restart-and-uncertain-writes).
 - [ ] Keep all enabled state finite within its declared scope; workers, interfaces and observation domains share producer-wide reservations where limits are aggregate.
 - [ ] Retire each queue/payload reservation exactly once and keep policy rejection, kernel loss, packet loss and event loss distinguishable.
 - [x] Maintain one active sender/control generation per route; cancelled or stale owners cannot mutate a replacement or outlive store ownership.

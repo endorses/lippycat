@@ -18,6 +18,6 @@ docker run --rm --privileged \
   "$toolchain_image" bash -euo pipefail -c '
     go build -tags all -o /tmp/lc .
     go test -count=1 -v ./internal/pkg/capture/ebpfadmission ./internal/pkg/capture/admissionintegration
-    LIPPYCAT_TEST_KERNEL_VETH=1 go test -tags all -count=1 -v -exec "unshare -n" ./cmd/tap ./cmd/hunt -run "^Test(TapVoIPLivePCAPWritesSelectedPhysicalFragments|HuntVoIP(Reliable)?LiveFragmentsReachCentralPCAP|HuntVoIPReliableLiveFragmentRelay(PreservesCentralCustody|DenialKeepsPendingSpool))$"
+    LIPPYCAT_TEST_KERNEL_VETH=1 go test -tags all -count=1 -v -exec "unshare -n" ./cmd/tap ./cmd/hunt -run "^Test(TapVoIPLivePCAPWritesSelectedPhysicalFragments|HuntVoIP(Reliable)?LiveFragmentsReachCentralPCAP|HuntVoIPReliableLiveFragmentRelay(PreservesCentralCustody|DenialKeepsPendingSpool)|HuntVoIPBestEffortLiveFragmentRelay(PreservesCentralPCAP|DenialKeepsCaptureClosed))$"
     go test -tags all -count=1 -v ./test -run "^TestVoIPEBPF" -timeout 12m
   '

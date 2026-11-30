@@ -61,6 +61,7 @@ func TestCentralReliablePacketViewIntersectsReadinessAndPreservesCustody(t *test
 							req.FragmentOriginalsVersion = 0
 							req.FragmentViewRecipeVersion = 0
 							req.LiveFragmentOriginalsVersion = 0
+							req.BestEffortLiveFragmentOriginalsVersion = 0
 						}
 					}
 					return handler(ctx, req)

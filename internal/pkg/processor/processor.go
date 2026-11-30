@@ -317,6 +317,8 @@ type Processor struct {
 	radiusCapture          *radius.CaptureProcessor
 	config                 Config
 
+	liveFragmentRelayStreams liveFragmentRelayAdmission
+
 	enrichmentOwnerSequence atomic.Uint64
 	// Protocol detector (for centralized detection)
 	detector *detector.ScopedSet

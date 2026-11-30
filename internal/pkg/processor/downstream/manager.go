@@ -39,6 +39,8 @@ type ProcessorInfo struct {
 	// mu protects all fields below from concurrent access
 	mu sync.Mutex
 
+	bestEffortLiveFragmentOriginalsVersion uint32
+
 	batchReportEpoch             string
 	batchReports                 map[string]packetBatchReportCell
 	RawLinkTypeBits              uint32
@@ -87,6 +89,8 @@ type ForwardingContract struct {
 	EventAPIMajor                uint32
 	EventKinds                   []int32
 	SemanticProfileRevision      uint32
+
+	BestEffortLiveFragmentOriginalsVersion uint32
 }
 
 // Registration publishes fresh per-product credentials and retires operations
@@ -131,6 +135,8 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		EventAPIMajor:                p.EventAPIMajor,
 		EventKinds:                   append([]int32(nil), p.EventKinds...),
 		SemanticProfileRevision:      p.SemanticProfileRevision,
+
+		BestEffortLiveFragmentOriginalsVersion: p.bestEffortLiveFragmentOriginalsVersion,
 	}
 }
 
@@ -257,10 +263,12 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
 		return errors.New("physical fragment relay requires an authenticated file packet registration")
 	}
-	if contract.LiveFragmentOriginalsVersion != 0 && (contract.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
-		profile != packetwire.OriginalPacketViewProfile || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
-		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
-		return errors.New("live physical fragment relay requires a supported version, original packet view, and authenticated packet registration")
+	for _, liveVersion := range [...]uint32{contract.LiveFragmentOriginalsVersion, contract.BestEffortLiveFragmentOriginalsVersion} {
+		if liveVersion != 0 && (liveVersion != packetwire.LiveFragmentOriginalsVersion ||
+			profile != packetwire.OriginalPacketViewProfile || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+			len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
+			return errors.New("live physical fragment relay requires a supported version, original packet view, and authenticated packet registration")
+		}
 	}
 
 	contract.PacketViewProfile = profile
@@ -302,6 +310,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.FragmentOriginalsVersion = contract.FragmentOriginalsVersion
 		existing.FragmentViewRecipeVersion = contract.FragmentViewRecipeVersion
 		existing.LiveFragmentOriginalsVersion = contract.LiveFragmentOriginalsVersion
+		existing.bestEffortLiveFragmentOriginalsVersion = contract.BestEffortLiveFragmentOriginalsVersion
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -377,6 +386,8 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		SemanticProfileRevision:      contract.SemanticProfileRevision,
 		client:                       client,
 		conn:                         conn,
+
+		bestEffortLiveFragmentOriginalsVersion: contract.BestEffortLiveFragmentOriginalsVersion,
 	}
 
 	proc.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)

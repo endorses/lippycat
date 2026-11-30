@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sync"
 	"time"
 
@@ -363,7 +362,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return status.Error(codes.FailedPrecondition, "reliable physical fragment offer differs from the registered versions")
 		}
 	} else {
-		if !p.reliableRelayAuthorized(ctx, open.RelayId, id.SourceId) {
+		if !p.relayOriginAuthorized(ctx, open.RelayId, id.SourceId) {
 			return status.Error(codes.PermissionDenied, "reliable raw relay origin delegation rejected")
 		}
 		var relayContract downstream.ForwardingContract
@@ -532,7 +531,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if !validateGeneration() {
 			return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw source registration replaced")
 		}
-		if open.RelayId != "" && !p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId) {
+		if open.RelayId != "" && !p.relayOriginAuthorized(stream.Context(), open.RelayId, id.SourceId) {
 			return status.Error(codes.PermissionDenied, "raw origin delegation revoked")
 		}
 		if p.filterProcessingBlocked() {
@@ -680,11 +679,6 @@ func (p *Processor) acceptRawCustody(ctx context.Context, message *data.Reliable
 		return nil
 	})
 	return receipt, duplicate, err
-}
-
-// Registration ownership is checked separately by the exact stream contract.
-func (p *Processor) reliableRelayAuthorized(ctx context.Context, relayID, origin string) bool {
-	return radiusStreamSourceTrusted(ctx, relayID) && slices.Contains(p.config.RelayOrigins[relayID], origin)
 }
 
 func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, recordReport func(*data.PacketBatch, time.Time, bool, *bool), retired <-chan struct{}, bits, profile, offline uint32) error {
@@ -840,7 +834,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 		if !validateGeneration() {
 			return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw source registration replaced")
 		}
-		if open.RelayId != "" && !p.reliableRelayAuthorized(stream.Context(), open.RelayId, open.Identity.SourceId) {
+		if open.RelayId != "" && !p.relayOriginAuthorized(stream.Context(), open.RelayId, open.Identity.SourceId) {
 			return status.Error(codes.PermissionDenied, "raw relay delegation revoked")
 		}
 		if err := packetreceipt.ValidateIngressShape(message); err != nil {

@@ -207,3 +207,63 @@ func TestPacketOpenPinsLiveFragmentVersionWithoutFileProvenance(t *testing.T) {
 	require.Zero(t, pinned.FragmentOriginalsVersion)
 	require.Zero(t, pinned.FragmentViewRecipeVersion)
 }
+
+func TestPacketOpenPinsIndependentBestEffortLiveFragmentVersion(t *testing.T) {
+	m := NewManager(true, "", "", "", false, "")
+	t.Cleanup(func() { m.Shutdown(time.Second) })
+	const relay = "relay"
+	const address = "127.0.0.1:1"
+	contract := ForwardingContract{
+		Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+		BestEffortLiveFragmentOriginalsVersion: packetwire.LiveFragmentOriginalsVersion,
+		PacketStreamGeneration:                 bytes.Repeat([]byte{1}, streamregistration.GenerationSize),
+		LossReportPeerFingerprint:              bytes.Repeat([]byte{2}, 32),
+	}
+	for _, invalid := range []struct {
+		name   string
+		change func(*ForwardingContract)
+	}{
+		{"unsupported version", func(c *ForwardingContract) { c.BestEffortLiveFragmentOriginalsVersion++ }},
+		{"legacy packet view", func(c *ForwardingContract) { c.PacketViewProfile = 0 }},
+		{"event mode", func(c *ForwardingContract) { c.Mode = management.ForwardingMode_FORWARDING_MODE_EVENTS }},
+		{"legacy packet stream", func(c *ForwardingContract) { c.PacketStreamGeneration = nil }},
+		{"unverified peer", func(c *ForwardingContract) { c.LossReportPeerFingerprint = nil }},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			candidate := contract
+			invalid.change(&candidate)
+			require.Error(t, m.Register(relay, address, "invalid", candidate))
+			require.Nil(t, m.Get(relay))
+		})
+	}
+	open := func(generation []byte) context.Context {
+		md, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(t.Context(), generation))
+		return metadata.NewIncomingContext(t.Context(), md)
+	}
+	require.NoError(t, m.Register(relay, address, "best effort", contract))
+	firstOpen := open(contract.PacketStreamGeneration)
+	_, _, err := m.PinPacketOpen(firstOpen, relay, bytes.Repeat([]byte{3}, 32))
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	first, pinned, err := m.PinPacketOpen(firstOpen, relay, contract.LossReportPeerFingerprint)
+	require.NoError(t, err)
+	require.Equal(t, packetwire.LiveFragmentOriginalsVersion, pinned.BestEffortLiveFragmentOriginalsVersion)
+	require.Zero(t, pinned.LiveFragmentOriginalsVersion)
+	require.Zero(t, pinned.OfflineProvenanceVersion)
+
+	replacement := contract
+	replacement.PacketStreamGeneration = bytes.Repeat([]byte{4}, streamregistration.GenerationSize)
+	replacement.BestEffortLiveFragmentOriginalsVersion = 0
+	replacement.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+	require.NoError(t, m.Register(relay, address, "reliable", replacement))
+	select {
+	case <-first.Retired():
+	default:
+		t.Fatal("replacement left the best-effort registration active")
+	}
+	_, _, err = m.PinPacketOpen(firstOpen, relay, contract.LossReportPeerFingerprint)
+	require.Equal(t, codes.Aborted, status.Code(err))
+	_, updated, err := m.PinPacketOpen(open(replacement.PacketStreamGeneration), relay, replacement.LossReportPeerFingerprint)
+	require.NoError(t, err)
+	require.Zero(t, updated.BestEffortLiveFragmentOriginalsVersion)
+	require.Equal(t, packetwire.LiveFragmentOriginalsVersion, updated.LiveFragmentOriginalsVersion)
+}

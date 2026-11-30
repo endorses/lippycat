@@ -81,6 +81,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 	var forwardingContract *hunter.PacketStreamContract
 	var learnedEvidenceVersions []uint32
 	var liveFragments uint32
+	var liveBits uint32
+	var liveRelay upstream.LiveFragmentRelay
+	liveCtx := ctx
 	first := true
 	recv, send := stream.Recv, stream.Send
 
@@ -95,6 +98,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		receivedAt := time.Now()
 		if err != nil {
 			logger.Debug("Stream ended", "error", err, "hunter_id", hunterID)
+			if liveRelay != nil && liveCtx.Err() != nil {
+				return liveFragmentRelayError(liveCtx, err)
+			}
 			return err
 		}
 		if batch == nil {
@@ -121,8 +127,8 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if liveFragments != 0 && (!versioned || !radiusStreamSourceTrusted(ctx, hunterID)) {
 				return status.Error(codes.Unauthenticated, "live physical fragments require the verified packet registration peer")
 			}
-			if liveFragments != 0 && !p.supportsLiveFragmentIngress() {
-				return status.Error(codes.FailedPrecondition, "best-effort live physical fragments require ordinary local packet output")
+			if liveFragments != 0 && !p.supportsBestEffortLiveFragmentRoute() {
+				return status.Error(codes.FailedPrecondition, packetwire.ErrLiveFragmentOriginalsUnsupported.Error())
 			}
 			if liveFragments == 0 && radiusStreamSourceTrusted(ctx, hunterID) {
 				learnedEvidenceVersions = p.acceptLearnedEvidenceVersions(batch.LearnedEvidenceVersions)
@@ -159,8 +165,26 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if !proto.Equal(batch, probe) {
 				return status.Error(codes.InvalidArgument, "versioned packet stream requires a payload-free readiness open")
 			}
+			liveBits = forwardingContract.RawLinkTypeBits()
+			if liveFragments != 0 {
+				var closeRelay func()
+				liveRelay, liveCtx, closeRelay, err = p.openLiveFragmentRelay(ctx, hunterID, forwardingContract.Retired())
+				if err != nil {
+					return err
+				}
+				defer closeRelay()
+				if liveRelay != nil {
+					liveBits, err = packetwire.NegotiateLinkTypeBits(liveBits, liveRelay.RawLinkTypeBits())
+					if err != nil {
+						return status.Error(codes.FailedPrecondition, err.Error())
+					}
+				}
+				if !p.hunterManager.ValidatePacketStream(hunterID, forwardingContract) {
+					return packetRegistrationRetired(ctx)
+				}
+			}
 			ready := &data.StreamControl{
-				RawLinkTypeBits:   packetwire.WireLinkTypeSelection(forwardingContract.RawLinkTypeOffer(), forwardingContract.RawLinkTypeBits()),
+				RawLinkTypeBits:   packetwire.WireLinkTypeSelection(forwardingContract.RawLinkTypeOffer(), liveBits),
 				PacketViewProfile: forwardingContract.PacketViewProfile(), LearnedEvidenceVersions: learnedEvidenceVersions,
 				LiveFragmentOriginalsVersion: liveFragments, FlowControl: p.flowController.Determine(),
 			}
@@ -168,7 +192,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 				return err
 			}
 			var stop func()
-			recv, send, stop = packetStreamIO(ctx, forwardingContract.Retired(), stream)
+			recv, send, stop = packetStreamIO(liveCtx, forwardingContract.Retired(), stream)
 			defer stop()
 			if err := send(ready); err != nil {
 				return err
@@ -180,16 +204,20 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return status.Error(codes.InvalidArgument, "packet stream readiness open repeated")
 		}
 
-		if err := packetwire.ValidateBatchLinkTypes(batch, forwardingContract.RawLinkTypeBits()); err != nil {
+		bits := forwardingContract.RawLinkTypeBits()
+		if liveFragments != 0 {
+			bits = liveBits
+		}
+		if err := packetwire.ValidateBatchLinkTypes(batch, bits); err != nil {
 			return status.Error(codes.FailedPrecondition, err.Error())
 		}
 
 		var internalBatch *source.PacketBatch
 		if liveFragments != 0 {
-			if !p.supportsLiveFragmentIngress() {
+			if liveRelay == nil && !p.supportsLiveFragmentIngress() {
 				return status.Error(codes.FailedPrecondition, "best-effort live physical fragments require ordinary local packet output")
 			}
-			internalBatch, err = p.decodeLiveFragmentIngress(batch, forwardingContract.RawLinkTypeBits())
+			internalBatch, err = p.decodeLiveFragmentIngress(batch, bits)
 			if err != nil {
 				return err
 			}
@@ -220,6 +248,16 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return status.FromContextError(err).Err()
 		}
 		reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), hunterID, forwardingContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, hunterID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, nil), receivedAt))
+		if liveRelay != nil {
+			flow, err := forwardLiveFragmentBatch(liveCtx, liveRelay, batch)
+			if err != nil {
+				return err
+			}
+			if err := send(&data.StreamControl{AckSequence: batch.Sequence, FlowControl: flow}); err != nil {
+				return liveFragmentRelayError(liveCtx, err)
+			}
+			continue
+		}
 		if internalBatch.HasLiveTransportFragments() {
 			if err := p.processBatchChecked(internalBatch); err != nil {
 				return status.Errorf(codes.FailedPrecondition, "process live physical fragment batch: %v", err)
@@ -1018,9 +1056,11 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if req.FragmentOriginalsVersion != 0 && (offline != packetwire.OfflineProvenanceVersion || req.PacketStreamRegistrationVersion != streamregistration.Version) {
 		return nil, status.Error(codes.InvalidArgument, "physical fragment relay requires exact file provenance and versioned packet registration")
 	}
-	if req.LiveFragmentOriginalsVersion != 0 && (req.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
-		profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
-		return nil, status.Error(codes.InvalidArgument, "live physical fragment relay requires a supported version, original packet view, and versioned packet registration")
+	for _, liveOffer := range [...]uint32{req.LiveFragmentOriginalsVersion, req.BestEffortLiveFragmentOriginalsVersion} {
+		if liveOffer != 0 && (liveOffer != packetwire.LiveFragmentOriginalsVersion ||
+			profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
+			return nil, status.Error(codes.InvalidArgument, "live physical fragment relay requires a supported version, original packet view, and versioned packet registration")
+		}
 	}
 
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
@@ -1079,14 +1119,17 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		return nil, err
 	}
 	peer := lossPeerFingerprint(ctx)
-	fragmentRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0) &&
+	fragmentRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.BestEffortLiveFragmentOriginalsVersion != 0) &&
 		packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId)
-	var fragments, recipe, liveFragments uint32
+	var fragments, recipe, liveFragments, bestEffortLiveFragments uint32
 	if req.FragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsReliableFragmentCustody() {
 		fragments, recipe = req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion
 	}
 	if req.LiveFragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsReliableLiveFragmentRoute() {
 		liveFragments = req.LiveFragmentOriginalsVersion
+	}
+	if req.BestEffortLiveFragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsBestEffortLiveFragmentRoute() {
+		bestEffortLiveFragments = req.BestEffortLiveFragmentOriginalsVersion
 	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
@@ -1098,7 +1141,8 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		EventStreamGeneration:  streamGeneration,
 		Mode:                   mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
-		LiveFragmentOriginalsVersion: liveFragments,
+		LiveFragmentOriginalsVersion:           liveFragments,
+		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1201,8 +1245,9 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		RawLinkTypeBits:   packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
-		LiveFragmentOriginalsVersion: liveFragments,
-		AcceptedForwardingMode:       mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
+		LiveFragmentOriginalsVersion:           liveFragments,
+		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
+		AcceptedForwardingMode:                 mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }
 

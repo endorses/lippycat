@@ -3,8 +3,11 @@ package upstream
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -23,17 +27,20 @@ import (
 type packetRegistrationService struct {
 	candidateService
 	data.UnimplementedReliablePacketServiceServer
-	expected           []byte
-	omitRelayHeader    bool
-	omitReliableHeader bool
-	offer              atomic.Uint32
-	liveOffer          atomic.Uint32
-	reliablePayloads   atomic.Int64
+	expected            []byte
+	omitRelayHeader     bool
+	omitReliableHeader  bool
+	offer               atomic.Uint32
+	liveOffer           atomic.Uint32
+	bestEffortLiveOffer atomic.Uint32
+	reliablePayloads    atomic.Int64
+	relayHandler        func(data.RelayDataService_StreamRelayPacketsServer) error
 }
 
 func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
 	s.offer.Store(req.PacketStreamRegistrationVersion)
 	s.liveOffer.Store(req.LiveFragmentOriginalsVersion)
+	s.bestEffortLiveOffer.Store(req.BestEffortLiveFragmentOriginalsVersion)
 	return s.candidateService.RegisterProcessor(ctx, req)
 }
 
@@ -80,12 +87,34 @@ func (s *packetRegistrationService) StreamRelayPackets(stream data.RelayDataServ
 			return err
 		}
 	}
+	if s.relayHandler != nil {
+		return s.relayHandler(stream)
+	}
 	return s.candidateService.StreamRelayPackets(stream)
 }
 
 func startPacketRegistrationService(t *testing.T, service *packetRegistrationService) *Manager {
 	t.Helper()
 	return startPacketRegistrationServiceWithConfig(t, service, Config{ProcessorID: "relay", ListenAddress: "localhost:55555", Failover: failover.Config{AttemptTimeout: 3 * time.Second}})
+}
+
+func startAuthenticatedPacketRegistrationService(t *testing.T, service *packetRegistrationService, timeout time.Duration) *Manager {
+	t.Helper()
+	security := eventDestinationConfig(t)
+	config := Config{
+		ProcessorID: "relay", ListenAddress: "localhost:55555", TLSEnabled: true,
+		TLSCAFile: security.TLSCAFile, TLSCertFile: security.TLSCertFile, TLSKeyFile: security.TLSKeyFile,
+		Failover: failover.Config{AttemptTimeout: timeout},
+	}
+	pair, err := tls.LoadX509KeyPair(config.TLSCertFile, config.TLSKeyFile)
+	require.NoError(t, err)
+	payload, err := os.ReadFile(config.TLSCAFile)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(payload))
+	return startPacketRegistrationServiceWithConfig(t, service, config, grpc.Creds(credentials.NewTLS(&tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert,
+	})))
 }
 
 func startPacketRegistrationServiceWithConfig(t *testing.T, service *packetRegistrationService, config Config, opts ...grpc.ServerOption) *Manager {

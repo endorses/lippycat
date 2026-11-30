@@ -1265,8 +1265,11 @@ type RelayPacketMessage struct {
 	// Original physical bytes plus a bounded typed transformation recipe.
 	// 0 is legacy; 1 is original+recipe. Frozen at stream readiness.
 	PacketViewProfile uint32 `protobuf:"varint,6,opt,name=packet_view_profile,json=packetViewProfile,proto3" json:"packet_view_profile,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Payload-free open for an origin-scoped best-effort live fragment stream.
+	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,7,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
+	LiveFragmentOrigin           string `protobuf:"bytes,8,opt,name=live_fragment_origin,json=liveFragmentOrigin,proto3" json:"live_fragment_origin,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *RelayPacketMessage) Reset() {
@@ -1339,6 +1342,20 @@ func (x *RelayPacketMessage) GetPacketViewProfile() uint32 {
 		return x.PacketViewProfile
 	}
 	return 0
+}
+
+func (x *RelayPacketMessage) GetLiveFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.LiveFragmentOriginalsVersion
+	}
+	return 0
+}
+
+func (x *RelayPacketMessage) GetLiveFragmentOrigin() string {
+	if x != nil {
+		return x.LiveFragmentOrigin
+	}
+	return ""
 }
 
 // PacketBatch contains multiple packets captured by a hunter
@@ -6234,14 +6251,16 @@ const file_data_proto_rawDesc = "" +
 	"\x1afragment_originals_version\x18\n" +
 	" \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\v \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
-	"\x1flive_fragment_originals_version\x18\f \x01(\rR\x1cliveFragmentOriginalsVersion\"\xa5\x02\n" +
+	"\x1flive_fragment_originals_version\x18\f \x01(\rR\x1cliveFragmentOriginalsVersion\"\x9e\x03\n" +
 	"\x12RelayPacketMessage\x12\x19\n" +
 	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x120\n" +
 	"\x05batch\x18\x03 \x01(\v2\x1a.lippycat.data.PacketBatchR\x05batch\x12:\n" +
 	"\x19learned_evidence_versions\x18\x04 \x03(\rR\x17learnedEvidenceVersions\x12+\n" +
 	"\x12raw_link_type_bits\x18\x05 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
-	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\"\xf3\x03\n" +
+	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\x12E\n" +
+	"\x1flive_fragment_originals_version\x18\a \x01(\rR\x1cliveFragmentOriginalsVersion\x120\n" +
+	"\x14live_fragment_origin\x18\b \x01(\tR\x12liveFragmentOrigin\"\xf3\x03\n" +
 	"\vPacketBatch\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12!\n" +

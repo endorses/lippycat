@@ -26,6 +26,14 @@ func (p *Processor) supportsReliableLiveFragmentRoute() bool {
 	if p.supportsReliableLiveFragmentIngress() {
 		return true
 	}
+	return p.supportsLiveFragmentPacketRelay()
+}
+
+func (p *Processor) supportsBestEffortLiveFragmentRoute() bool {
+	return p.supportsLiveFragmentIngress() || p.supportsLiveFragmentPacketRelay()
+}
+
+func (p *Processor) supportsLiveFragmentPacketRelay() bool {
 	return !p.config.LIEnabled && p.supportsReliableFragmentCustody() && p.upstreamManager != nil &&
 		p.upstreamManager.Configured() && !p.upstreamManager.ForwardingEvents() &&
 		p.config.TLSEnabled && p.config.TLSCertFile != "" && p.config.TLSKeyFile != ""
@@ -51,8 +59,8 @@ func (p *Processor) checkLiveFragmentRegistration(ctx context.Context, req *mana
 		if !p.supportsReliableLiveFragmentRoute() {
 			return status.Error(codes.FailedPrecondition, "reliable live physical fragments require local custody or a compatible central receipt route")
 		}
-	} else if !p.supportsLiveFragmentIngress() {
-		return status.Error(codes.FailedPrecondition, "live physical fragment ingress requires ordinary local packet output")
+	} else if !p.supportsBestEffortLiveFragmentRoute() {
+		return status.Error(codes.FailedPrecondition, "live physical fragment ingress requires ordinary local output or a compatible packet relay")
 	}
 	return nil
 }

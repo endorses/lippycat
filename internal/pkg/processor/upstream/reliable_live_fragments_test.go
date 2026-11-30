@@ -2,9 +2,6 @@ package upstream
 
 import (
 	"bytes"
-	"crypto/tls"
-	"crypto/x509"
-	"os"
 	"testing"
 	"time"
 
@@ -13,8 +10,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
@@ -37,22 +32,12 @@ func TestReliableRelayLiveFragmentRegistration(t *testing.T) {
 				Accepted: true, RawRelayVersion: 1, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS, PacketStreamRegistrationVersion: streamregistration.Version, PacketStreamGeneration: token,
 				PacketViewProfile: test.view, LiveFragmentOriginalsVersion: test.version,
 			}}}
-			config := Config{ProcessorID: "relay", ListenAddress: "localhost:55555"}
-			var opts []grpc.ServerOption
+			var manager *Manager
 			if test.authenticated {
-				security := eventDestinationConfig(t)
-				config.TLSEnabled = true
-				config.TLSCAFile, config.TLSCertFile, config.TLSKeyFile = security.TLSCAFile, security.TLSCertFile, security.TLSKeyFile
-				pair, err := tls.LoadX509KeyPair(config.TLSCertFile, config.TLSKeyFile)
-				require.NoError(t, err)
-				payload, err := os.ReadFile(config.TLSCAFile)
-				require.NoError(t, err)
-				roots := x509.NewCertPool()
-				require.True(t, roots.AppendCertsFromPEM(payload))
-				opts = append(opts, grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert})))
+				manager = startAuthenticatedPacketRegistrationService(t, service, 3*time.Second)
+			} else {
+				manager = startPacketRegistrationService(t, service)
 			}
-			config.Failover.AttemptTimeout = 3 * time.Second
-			manager := startPacketRegistrationServiceWithConfig(t, service, config, opts...)
 			err := manager.connectAndRegister()
 			require.Equal(t, test.expected, service.liveOffer.Load())
 			if !test.accepted {

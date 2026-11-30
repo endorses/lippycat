@@ -26,6 +26,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
@@ -40,6 +41,14 @@ func TestHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T) {
 
 func TestHuntVoIPReliableLiveFragmentsReachCentralPCAP(t *testing.T) {
 	testHuntVoIPLiveFragmentsReachCentralPCAP(t, true, 0)
+}
+
+func TestHuntVoIPBestEffortLiveFragmentRelayPreservesCentralPCAP(t *testing.T) {
+	for _, relays := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d relays", relays), func(t *testing.T) {
+			testHuntVoIPLiveFragmentsReachCentralPCAP(t, false, relays)
+		})
+	}
 }
 
 func TestHuntVoIPReliableLiveFragmentRelayPreservesCentralCustody(t *testing.T) {
@@ -92,6 +101,9 @@ func testHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T, reliable bool, rela
 	config.WriteFile = output
 	config.PcapWriterConfig = processor.DefaultPcapWriterConfig()
 	config.PcapWriterConfig.Enabled, config.PcapWriterConfig.OutputDir = true, calls
+	if relayCount != 0 {
+		config.RelayOrigins = map[string][]string{relayIDs[0]: {hunterID}}
+	}
 	var spoolConfig packetspool.Config
 	extra := []string{"--tls-ca=" + trust}
 	var retained []relayFragmentFrame
@@ -102,7 +114,6 @@ func testHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T, reliable bool, rela
 		} else {
 			spoolConfig = initializeCentralFragmentOrigin(t, dir, hunterID, centralID, centralIdentity.cert)
 			config.PacketCustody = terminalFragmentStore(t, dir, centralID, centralIdentity)
-			config.RelayOrigins = map[string][]string{relayIDs[0]: {hunterID}}
 			extra = append(extra, "--packet-ack-scope=central")
 			input := filepath.Join(dir, "retained.pcap")
 			frames := eventfixture.SIPFragmentFrames(t, false, 39, "retained")
@@ -140,7 +151,9 @@ func testHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T, reliable bool, rela
 		relays = append(relays, relay)
 		ingress = relay
 	}
-	stop := startLiveFragmentHunter(t, dir, attrs.Name, ingress.ListenAddr(), hunterID, hunterIdentity.cert, hunterIdentity.key, extra...)
+	stop := startLiveFragmentHunter(t, dir, attrs.Name, ingress.ListenAddr(), hunterID, hunterIdentity.cert, hunterIdentity.key, func(err error) {
+		assert.NoError(t, err)
+	}, extra...)
 	require.Eventually(t, func() bool {
 		status, err := ingress.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: hunterID})
 		if err != nil || len(status.GetHunters()) != 1 || status.Hunters[0].Status != management.HunterStatus_STATUS_HEALTHY {
@@ -194,19 +207,27 @@ func testHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T, reliable bool, rela
 		require.NotNil(t, counts)
 		require.Equal(t, wantProducts, counts.GetCheckpointedPacketProducts())
 		require.Zero(t, counts.GetDuplicatePacketProducts())
-		if relayCount != 0 {
-			reports := status.GetProcessorStats().GetPacketBatchReports().GetReports()
-			require.Len(t, reports, 1)
-			require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, reports[0].GetIngress())
+	}
+	if relayCount != 0 {
+		status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+		require.NoError(t, err)
+		reports := status.GetProcessorStats().GetPacketBatchReports().GetReports()
+		require.Len(t, reports, 1)
+		require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, reports[0].GetIngress())
+		require.Equal(t, relayIDs[0], reports[0].GetPeerId())
+		require.Equal(t, hunterID, reports[0].GetSourceId())
+		if reliable {
 			require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, reports[0].GetReplay())
-			require.Equal(t, relayIDs[0], reports[0].GetPeerId())
-			require.Equal(t, hunterID, reports[0].GetSourceId())
-			for _, relay := range relays {
-				status, err := relay.GetHunterStatus(t.Context(), &management.StatusRequest{})
-				require.NoError(t, err)
-				require.Nil(t, status.GetProcessorStats().GetRawPackets().GetReceiver())
-				require.Zero(t, relay.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
-			}
+		} else {
+			require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, reports[0].GetReplay())
+			require.Nil(t, reports[0].Duplicate)
+			require.Nil(t, status.GetProcessorStats().GetRawPackets().GetReceiver())
+		}
+		for _, relay := range relays {
+			status, err := relay.GetHunterStatus(t.Context(), &management.StatusRequest{})
+			require.NoError(t, err)
+			require.Nil(t, status.GetProcessorStats().GetRawPackets().GetReceiver())
+			require.Zero(t, relay.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
 		}
 	}
 	stop()
@@ -269,6 +290,49 @@ func testHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T, reliable bool, rela
 		expectedCalls = append(expectedCalls, actual[i:i+2])
 	}
 	require.ElementsMatch(t, expectedCalls, perCall)
+}
+
+func TestHuntVoIPBestEffortLiveFragmentRelayDenialKeepsCaptureClosed(t *testing.T) {
+	if os.Getenv("LIPPYCAT_TEST_KERNEL_VETH") == "1" {
+		enableLiveFragmentLoopback(t)
+	}
+	const hunterID, relayID, centralID = "live-fragment-edge", "live-fragment-relay", "live-fragment-central"
+	dir := t.TempDir()
+	trust, identities := fragmentRelayTrust(t, hunterID, relayID, centralID)
+	config := fragmentRelayNodeConfig(dir, trust, centralID, identities[centralID])
+	config.RelayOrigins = map[string][]string{relayID: {"another-origin"}}
+	central, err := processor.New(config)
+	require.NoError(t, err)
+	startVoIPReplayProcessor(t, central)
+	relayConfig := fragmentRelayNodeConfig(dir, trust, relayID, identities[relayID])
+	relayConfig.UpstreamAddr = central.ListenAddr()
+	relay, err := processor.New(relayConfig)
+	require.NoError(t, err)
+	startVoIPReplayProcessor(t, relay)
+
+	hunter := identities[hunterID]
+	stop := startLiveFragmentHunter(t, dir, "lo", relay.ListenAddr(), hunterID, hunter.cert, hunter.key, func(err error) {
+		assert.Error(t, err)
+	}, "--tls-ca="+trust, "--packet-delivery-profile=best-effort")
+	const denied = "relay is not delegated this capture origin"
+	const starting = "Starting packet capture"
+	logFile := filepath.Join(dir, "hunter.log")
+	require.Eventually(t, func() bool {
+		log, err := os.ReadFile(logFile)
+		return err == nil && (strings.Contains(string(log), denied) || strings.Contains(string(log), starting))
+	}, 12*time.Second, 25*time.Millisecond, "hunter did not receive the terminal delegation refusal")
+	stop()
+	log, err := os.ReadFile(logFile)
+	require.NoError(t, err)
+	require.Contains(t, string(log), denied)
+	require.NotContains(t, string(log), starting)
+	require.Contains(t, string(log), "best-effort delivery incomplete")
+	for _, p := range []*processor.Processor{relay, central} {
+		status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+		require.NoError(t, err)
+		require.Empty(t, status.GetProcessorStats().GetPacketBatchReports().GetReports())
+		require.Zero(t, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+	}
 }
 
 func TestHuntVoIPReliableLiveFragmentRelayDenialKeepsPendingSpool(t *testing.T) {
@@ -408,7 +472,7 @@ func seedReliableLiveFragment(t *testing.T, config packetspool.Config, input, ca
 	return assigned[0]
 }
 
-func startLiveFragmentHunter(t *testing.T, dir, device, processor, hunterID, cert, key string, extra ...string) func() {
+func startLiveFragmentHunter(t *testing.T, dir, device, processor, hunterID, cert, key string, checkStop func(error), extra ...string) func() {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -430,9 +494,7 @@ func startLiveFragmentHunter(t *testing.T, dir, device, processor, hunterID, cer
 		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 			t.Errorf("signal hunter: %v", err)
 		}
-		if err := cmd.Wait(); err != nil {
-			t.Errorf("join hunter: %v", err)
-		}
+		checkStop(cmd.Wait())
 	})
 	t.Cleanup(stop)
 	return stop

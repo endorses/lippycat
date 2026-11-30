@@ -72,22 +72,23 @@ type upstreamStream interface {
 // connection owns all outbound operations for exactly one stream generation.
 // In particular, only sender calls Send and CloseSend.
 type connection struct {
-	packetStreamGeneration    []byte
-	eventStreamGeneration     []byte
-	lossReportGeneration      []byte
-	lossReportClient          management.ManagementServiceClient
-	stream                    upstreamStream
-	rawLinkTypeBits           uint32
-	packetViewProfile         uint32
-	registrationProfile       uint32
-	registrationOffline       uint32
-	registrationBits          uint32
-	registrationFragments     uint32
-	registrationRecipe        uint32
-	registrationLiveFragments uint32
-	queue                     chan *data.PacketBatch
-	ctx                       context.Context
-	cancel                    context.CancelFunc
+	packetStreamGeneration              []byte
+	eventStreamGeneration               []byte
+	lossReportGeneration                []byte
+	lossReportClient                    management.ManagementServiceClient
+	stream                              upstreamStream
+	rawLinkTypeBits                     uint32
+	packetViewProfile                   uint32
+	registrationProfile                 uint32
+	registrationOffline                 uint32
+	registrationBits                    uint32
+	registrationFragments               uint32
+	registrationRecipe                  uint32
+	registrationLiveFragments           uint32
+	registrationBestEffortLiveFragments uint32
+	queue                               chan *data.PacketBatch
+	ctx                                 context.Context
+	cancel                              context.CancelFunc
 
 	accepting      atomic.Bool
 	inFlight       atomic.Int64
@@ -351,7 +352,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	registeredBits := packetwire.LegacyLinkTypeBits
 	var registeredProfile uint32
 	var registeredOffline uint32
-	var registeredFragments, registeredRecipe, registeredLiveFragments uint32
+	var registeredFragments, registeredRecipe, registeredLiveFragments, registeredBestEffortLiveFragments uint32
 
 	// Register this processor with upstream
 	if m.config.ProcessorID != "" && m.config.ListenAddress != "" {
@@ -382,6 +383,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			request.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
 			request.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
 			request.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+			request.BestEffortLiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
 		}
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, request)
 		if err != nil {
@@ -419,6 +421,10 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registeredLiveFragments = regResp.GetLiveFragmentOriginalsVersion()
 		if registeredLiveFragments != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version || registeredLiveFragments != request.LiveFragmentOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
 			return fmt.Errorf("upstream live fragment custody registration lacks its authenticated live profile: %w", packetwire.ErrLiveFragmentOriginalsUnsupported)
+		}
+		registeredBestEffortLiveFragments = regResp.GetBestEffortLiveFragmentOriginalsVersion()
+		if registeredBestEffortLiveFragments != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version || registeredBestEffortLiveFragments != request.BestEffortLiveFragmentOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
+			return fmt.Errorf("upstream best-effort fragment registration lacks its authenticated live profile: %w", packetwire.ErrLiveFragmentOriginalsUnsupported)
 		}
 		packetStreamGeneration = append([]byte(nil), regResp.GetPacketStreamGeneration()...)
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
@@ -477,8 +483,9 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		eventStreamGeneration:  eventStreamGeneration, lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient,
 		registrationBits: registeredBits, registrationProfile: registeredProfile, registrationOffline: registeredOffline,
 		registrationFragments: registeredFragments, registrationRecipe: registeredRecipe,
-		registrationLiveFragments: registeredLiveFragments,
-		queue:                     make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
+		registrationLiveFragments:           registeredLiveFragments,
+		registrationBestEffortLiveFragments: registeredBestEffortLiveFragments,
+		queue:                               make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
 	}
 	if effectiveMode != "events" {
 		packetCtx := streamregistration.Packet.WithGeneration(generationCtx, packetStreamGeneration)
@@ -901,14 +908,18 @@ func (m *Manager) sendBatches(generation *connection) {
 			}
 			generation.inFlight.Add(-1)
 			m.consecutiveFailures.Store(0)
-			if m.config.RecordPacketHandoff != nil {
-				m.config.RecordPacketHandoff(uint64(len(batch.Packets)))
-			} else if m.packetsForwarded != nil {
-				counterutil.AddWithMarker(m.packetsForwarded, uint64(len(batch.Packets)), func() {})
-			}
+			m.recordPacketHandoff(uint64(len(batch.Packets)))
 			logger.Debug("Forwarded batch to upstream", "hunter_id", batch.HunterId,
 				"sequence", batch.Sequence, "packets", len(batch.Packets))
 		}
+	}
+}
+
+func (m *Manager) recordPacketHandoff(packets uint64) {
+	if m.config.RecordPacketHandoff != nil {
+		m.config.RecordPacketHandoff(packets)
+	} else if m.packetsForwarded != nil {
+		counterutil.AddWithMarker(m.packetsForwarded, packets, func() {})
 	}
 }
 

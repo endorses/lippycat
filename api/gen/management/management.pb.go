@@ -1165,8 +1165,10 @@ type ProcessorRegistration struct {
 	FragmentViewRecipeVersion uint32 `protobuf:"varint,11,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
 	// Independent capability for original live fragments in reliable custody.
 	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,12,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// Independent capability for origin-scoped best-effort live fragment relay.
+	BestEffortLiveFragmentOriginalsVersion uint32 `protobuf:"varint,13,opt,name=best_effort_live_fragment_originals_version,json=bestEffortLiveFragmentOriginalsVersion,proto3" json:"best_effort_live_fragment_originals_version,omitempty"`
+	unknownFields                          protoimpl.UnknownFields
+	sizeCache                              protoimpl.SizeCache
 }
 
 func (x *ProcessorRegistration) Reset() {
@@ -1283,6 +1285,13 @@ func (x *ProcessorRegistration) GetLiveFragmentOriginalsVersion() uint32 {
 	return 0
 }
 
+func (x *ProcessorRegistration) GetBestEffortLiveFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.BestEffortLiveFragmentOriginalsVersion
+	}
+	return 0
+}
+
 // ProcessorRegistrationResponse from upstream after processor registration
 type ProcessorRegistrationResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1326,8 +1335,10 @@ type ProcessorRegistrationResponse struct {
 	FragmentViewRecipeVersion uint32 `protobuf:"varint,20,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
 	// Frozen for reliable packet streams until this registration is replaced.
 	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,21,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// Frozen for best-effort live fragment streams on this registration.
+	BestEffortLiveFragmentOriginalsVersion uint32 `protobuf:"varint,22,opt,name=best_effort_live_fragment_originals_version,json=bestEffortLiveFragmentOriginalsVersion,proto3" json:"best_effort_live_fragment_originals_version,omitempty"`
+	unknownFields                          protoimpl.UnknownFields
+	sizeCache                              protoimpl.SizeCache
 }
 
 func (x *ProcessorRegistrationResponse) Reset() {
@@ -1503,6 +1514,13 @@ func (x *ProcessorRegistrationResponse) GetFragmentViewRecipeVersion() uint32 {
 func (x *ProcessorRegistrationResponse) GetLiveFragmentOriginalsVersion() uint32 {
 	if x != nil {
 		return x.LiveFragmentOriginalsVersion
+	}
+	return 0
+}
+
+func (x *ProcessorRegistrationResponse) GetBestEffortLiveFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.BestEffortLiveFragmentOriginalsVersion
 	}
 	return 0
 }
@@ -13403,7 +13421,7 @@ const file_management_proto_rawDesc = "" +
 	"\x15allow_packet_fallback\x18\t \x01(\bR\x13allowPacketFallback\x12.\n" +
 	"\x13loss_report_version\x18\n" +
 	" \x01(\rR\x11lossReportVersion\x12I\n" +
-	"!event_stream_registration_version\x18\v \x01(\rR\x1eeventStreamRegistrationVersion\"\xad\x05\n" +
+	"!event_stream_registration_version\x18\v \x01(\rR\x1eeventStreamRegistrationVersion\"\x8a\x06\n" +
 	"\x15ProcessorRegistration\x12!\n" +
 	"\fprocessor_id\x18\x01 \x01(\tR\vprocessorId\x12%\n" +
 	"\x0elisten_address\x18\x02 \x01(\tR\rlistenAddress\x12\x18\n" +
@@ -13417,7 +13435,9 @@ const file_management_proto_rawDesc = "" +
 	"\x1afragment_originals_version\x18\n" +
 	" \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\v \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
-	"\x1flive_fragment_originals_version\x18\f \x01(\rR\x1cliveFragmentOriginalsVersion\"\xc6\t\n" +
+	"\x1flive_fragment_originals_version\x18\f \x01(\rR\x1cliveFragmentOriginalsVersion\x12[\n" +
+	"+best_effort_live_fragment_originals_version\x18\r \x01(\rR&bestEffortLiveFragmentOriginalsVersion\"\xa3\n" +
+	"\n" +
 	"\x1dProcessorRegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x122\n" +
@@ -13440,7 +13460,8 @@ const file_management_proto_rawDesc = "" +
 	"\x18packet_stream_generation\x18\x12 \x01(\fR\x16packetStreamGeneration\x12<\n" +
 	"\x1afragment_originals_version\x18\x13 \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\x14 \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
-	"\x1flive_fragment_originals_version\x18\x15 \x01(\rR\x1cliveFragmentOriginalsVersion\"\xd5\x01\n" +
+	"\x1flive_fragment_originals_version\x18\x15 \x01(\rR\x1cliveFragmentOriginalsVersion\x12[\n" +
+	"+best_effort_live_fragment_originals_version\x18\x16 \x01(\rR&bestEffortLiveFragmentOriginalsVersion\"\xd5\x01\n" +
 	"\x12HunterCapabilities\x12!\n" +
 	"\ffilter_types\x18\x01 \x03(\tR\vfilterTypes\x12&\n" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +

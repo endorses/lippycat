@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -119,6 +120,21 @@ func TestHunterEventSpoolBytesPrecedenceAndImmutableSelectedFile(t *testing.T) {
 	got, err = flags.GetUint64(eventSpoolBytesSetting.Flag)
 	require.NoError(t, err)
 	require.EqualValues(t, 10, got, "text digits are decimal before normalization")
+	flags.String("forward-mode", "packets", "")
+	require.NoError(t, flags.Set("forward-mode", "Events"))
+	resources, err := hunterconfig.Resolve(v, flags)
+	require.NoError(t, err)
+	report, err := resources.Report("offline")
+	require.NoError(t, err)
+	for _, row := range report.Resources {
+		if row.Key == eventSpoolBytesSetting.Key {
+			require.Equal(t, cmdutil.SourceFlag, row.Source)
+			require.Equal(t, got, row.Requested)
+			require.Equal(t, got, row.Effective)
+			return
+		}
+	}
+	t.Fatal("effective report omitted the configured event spool byte limit")
 }
 
 func TestCheckedHunterBuilderRejectsSpoolBytesBeforeStartup(t *testing.T) {

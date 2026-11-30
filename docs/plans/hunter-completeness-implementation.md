@@ -16169,3 +16169,7 @@ Effective configuration reports live promiscuous capture and the no-filter polic
 Hunter and relay streams negotiate an independent registration generation. Updated receivers pin the peer and event profile through local admission and WAL sync, including duplicate decisions. They retire idle, queued and delayed streams after re-registration. Peers using version 0 retain their existing wire format and an updated receiver pins them when Open arrives. The receiver tests cover direct, relayed and overlapping streams in memory and reliable profiles. [Registration ownership evidence](../research/hunter-completeness-coverage.md#registration-ownership-on-ordinary-event-streams).
 
 Relay registration also waits for local admissions using the previous set of event kinds. Retiring a route joins its event sender and control receiver. A cancelled sender waiting to access a spool cannot offer, acknowledge or expire retained events. The cross-route ownership item remains open for packet and filter-control handovers. [Relay and spool regressions](../research/hunter-completeness-coverage.md#registration-ownership-on-ordinary-event-streams).
+
+### Show the configured event spool byte limit
+
+The effective configuration report now shows the hunter event spool byte limit and its source for live and offline input. Packet mode keeps the requested value visible and marks the limit inactive. [Configuration and CLI tests](../research/hunter-completeness-coverage.md#effective-event-spool-byte-limit).

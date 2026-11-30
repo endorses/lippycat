@@ -1268,6 +1268,8 @@ The version 1 report from `show config --effective --source live` includes reque
 
 The `promiscuous` row shows whether the hunter requests promiscuous mode on each live capture handle. Its effective value is null for offline input. For both sources, `hunter.no_filter_policy` shows how the hunter handles a published policy with no applicable selectors. The default `deny` selects no packets. An explicit `allow` selects packets within the other capture and forwarding restrictions.
 
+For live and offline input, `hunter.events.spool.max_bytes` reports the limit on logical pending bytes in the hunter event spool. The default is `1073741824` bytes (1 GiB). An explicit `0` removes the total byte limit. With event forwarding configured, the row is `active` for both reliable and memory-only delivery. With packet forwarding configured, the row is `inactive`. It keeps the requested value and its source and shows a null effective value. The report uses the configured mode before negotiation.
+
 The effective view uses the same strict common-resource resolver as hunter startup. It does not query a running hunter or open capture devices, stores or listeners. Backend measurements remain unavailable before capture starts. A `viper` source means the public configuration API cannot determine whether the selected value came from a file, a programmatic override or a registered default. Protocol-specific resources and other roles are outside this view.
 
 If configuration cannot be serialized safely, the command fails without printing its values.

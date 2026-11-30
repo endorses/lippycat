@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -39,6 +40,8 @@ const LegacyReadTimeoutEnvironment = "PCAP_TIMEOUT_MS"
 
 var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
 var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
+var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max_bytes", Flag: "event-spool-max-bytes", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", Default: 1 << 30}
+var ForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", Default: "packets"}
 var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
@@ -52,6 +55,8 @@ type Resources struct {
 	BatchTimeout, SlowInterval                           time.Duration
 	Snaplen, KernelBufferBytes, ReadTimeoutMS, DiskMaxMB int
 	CapturePayloadBytes, ForwardingPayloadBytes          uint64
+	EventSpoolMaxBytes                                   uint64
+	forwardMode                                          string
 	DiskEnabled, Promiscuous                             bool
 	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
@@ -184,6 +189,18 @@ func ResolveCapturePayload(v *viper.Viper) (uint64, cmdutil.SettingSource, error
 func ResolveForwardingPayload(v *viper.Viper) (uint64, cmdutil.SettingSource, error) {
 	return resolvePayload(v, ForwardingPayloadSetting, "retained queue payload")
 }
+
+func NormalizeForwardMode(value string) (string, error) {
+	switch strings.ToLower(value) {
+	case "", "packets":
+		return "packets", nil
+	case "events":
+		return "events", nil
+	default:
+		return "", fmt.Errorf("%s has an unsupported value", ForwardModeSetting.Key)
+	}
+}
+
 func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r, err := ResolveCounts(v, flags)
 	if err != nil {
@@ -198,6 +215,18 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	r.ForwardingPayloadBytes, r.sources[ForwardingPayloadSetting.Key], err = ResolveForwardingPayload(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.EventSpoolMaxBytes, r.sources[EventSpoolBytesSetting.Key], err = EventSpoolBytesSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	mode, err := ForwardModeSetting.Resolve(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.forwardMode, err = NormalizeForwardMode(mode)
 	if err != nil {
 		return Resources{}, err
 	}

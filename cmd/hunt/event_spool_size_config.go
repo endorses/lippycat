@@ -7,17 +7,13 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
-var eventSpoolBytesSetting = cmdutil.Uint64Setting{
-	Key:         "hunter.events.spool.max_bytes",
-	Flag:        "event-spool-max-bytes",
-	Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES",
-	Default:     1 << 30,
-}
+var eventSpoolBytesSetting = hunterconfig.EventSpoolBytesSetting
 
 // pflag's outer error normally repeats the rejected spelling. Keep the typed,
 // key-only diagnostic while preserving other Cobra/security flag behavior.

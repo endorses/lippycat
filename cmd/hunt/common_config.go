@@ -50,7 +50,7 @@ type hunterCommonStringField struct {
 	destination *string
 }
 
-var hunterForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", Default: "packets"}
+var hunterForwardModeSetting = hunterconfig.ForwardModeSetting
 
 var hunterInterfacesSetting = cmdutil.StringListSetting{
 	Key: "hunter.interfaces", Flag: "interface", Environment: "LIPPYCAT_HUNTER_INTERFACES", Default: []string{"any"},
@@ -173,13 +173,13 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	}
 	// Empty profiles retain the established defaults. Whitespace is meaningful;
 	// only the existing case and profile hyphen normalization is applied.
-	c.ForwardMode = strings.ToLower(c.ForwardMode)
+	c.ForwardMode, err = hunterconfig.NormalizeForwardMode(c.ForwardMode)
+	if err != nil {
+		return hunterCommonConfig{}, err
+	}
 	c.EventDeliveryProfile = strings.ReplaceAll(strings.ToLower(c.EventDeliveryProfile), "-", "_")
 	c.EventSpoolExhaustionPolicy = strings.ToLower(c.EventSpoolExhaustionPolicy)
 	c.PacketDeliveryProfile = strings.ReplaceAll(strings.ToLower(c.PacketDeliveryProfile), "-", "_")
-	if c.ForwardMode == "" {
-		c.ForwardMode = "packets"
-	}
 	if c.EventDeliveryProfile == "" {
 		c.EventDeliveryProfile = "reliable"
 	}
@@ -193,7 +193,6 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 		key, value string
 		allowed    []string
 	}{
-		{"hunter.forward_mode", c.ForwardMode, []string{"packets", "events"}},
 		{"hunter.events.delivery_profile", c.EventDeliveryProfile, []string{"reliable", "memory_only"}},
 		{"hunter.events.spool.exhaustion_policy", c.EventSpoolExhaustionPolicy, []string{"drop_oldest", "drop_new"}},
 		{"hunter.packets.delivery_profile", c.PacketDeliveryProfile, []string{"best_effort", "reliable"}},

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
@@ -21,11 +22,12 @@ type CallBuffer struct {
 	rtpRetention         []*sipretention.Lease
 	mu                   sync.RWMutex
 	callID               string
-	sipPackets           []BufferedSIPPacket // Buffered SIP packets and their single-parse results
-	rtpPackets           []gopacket.Packet   // Buffered RTP packets
-	metadata             *CallMetadata       // Extracted SIP headers
-	filterChecked        bool                // Whether filter match was evaluated
-	matched              bool                // Whether call matches filter
+	pendingOwner         callregistry.Lifetime // Registry lifetime when this pre-decision buffer was opened.
+	sipPackets           []BufferedSIPPacket   // Buffered SIP packets and their single-parse results
+	rtpPackets           []gopacket.Packet     // Buffered RTP packets
+	metadata             *CallMetadata         // Extracted SIP headers
+	filterChecked        bool                  // Whether filter match was evaluated
+	matched              bool                  // Whether call matches filter
 	createdAt            time.Time
 	rtpPortLimit         int
 	rtpPorts             []string        // RTP ports for this call

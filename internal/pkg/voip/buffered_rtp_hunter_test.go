@@ -5,20 +5,163 @@ package voip
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
+
+type pendingRTPMatcher struct {
+	active atomic.Pointer[capturepolicy.FilterSelectionProof]
+}
+
+func (*pendingRTPMatcher) MatchPacket(gopacket.Packet) bool { return true }
+
+func (m *pendingRTPMatcher) MatchPacketWithSelectionProof(gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof) {
+	proof := *m.active.Load()
+	valid, ids := m.CurrentSelection(proof)
+	return valid, ids, proof
+}
+
+func (m *pendingRTPMatcher) CurrentSelection(proof capturepolicy.FilterSelectionProof) (bool, []string) {
+	var ids []string
+	for id, token := range proof {
+		if current, ok := (*m.active.Load())[id]; ok && current == token {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return len(ids) != 0, ids
+}
+
+func TestLiveBufferedRTPRequiresOriginalOwnerAndContinuousSelection(t *testing.T) {
+	original := capturepolicy.FilterSelectionProof{"identity": {1}, "survivor": {2}}
+	replaced := capturepolicy.FilterSelectionProof{"identity": {3}}
+	overlap := capturepolicy.FilterSelectionProof{"new": {4}, "survivor": {2}}
+	for _, tc := range []struct {
+		name                    string
+		original, published     capturepolicy.FilterSelectionProof
+		observation, decision   uint64
+		reuseBefore, reuseAfter bool
+		wantInherited           []string
+	}{
+		{"first decision within generation", nil, replaced, 1, 1, false, false, []string{"identity"}},
+		{"first decision in new generation", nil, replaced, 1, 2, false, false, nil},
+		{"unstamped pending decision", nil, replaced, 0, 0, false, false, nil},
+		{"removed and readded identity", original, replaced, 1, 2, false, false, nil},
+		{"only original surviving identity", original, overlap, 1, 2, false, false, []string{"survivor"}},
+		{"call and endpoint reused before media", original, original, 1, 1, true, false, nil},
+		{"call and endpoint reused after media", original, original, 1, 1, false, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const callID = "policy-call"
+			sdp := "v=0\r\nc=IN IP4 192.168.1.200\r\nm=audio 45000 RTP/AVP 0\r\n"
+			owner := sipretention.New(1<<20, 1<<20)
+			buffer := NewBufferManager(time.Minute, 4)
+			require.NoError(t, buffer.SetSIPRetention(owner))
+			t.Cleanup(buffer.Close)
+			tracker := TestCallTracker(t)
+			forwarder := &localProofForwarder{localRecords: make(chan localProofRecord, 4)}
+			handler := NewUDPPacketHandler(tracker, forwarder, buffer)
+			t.Cleanup(handler.Close)
+			filter := &pendingRTPMatcher{}
+			filter.active.Store(&tc.original)
+			handler.SetApplicationFilter(filter)
+			require.NotNil(t, tracker.GetOrCreateCallScopedAt(callID, "", layers.LinkTypeEthernet, time.Now()))
+			tracker.ExtractPortFromSDP(sdp, callID)
+			require.False(t, buffer.AddSIPPacket(callID, nil, &CallMetadata{CallID: callID, SDPBody: sdp}, "eth0", layers.LinkTypeEthernet))
+			if len(tc.original) != 0 {
+				buffer.StoreMatchedSelection(callID, nil, tc.original)
+			}
+			send := func(packet gopacket.Packet, generation uint64) bool {
+				capture.StampCapturePolicy(packet, generation)
+				info := capture.PacketInfo{Packet: packet, Interface: "eth0", LinkType: layers.LinkTypeEthernet}
+				return handler.HandleUDPPacket(info, packet.TransportLayer().(*layers.UDP))
+			}
+			reuseCall := func() {
+				tracker.registry.Remove(callID, callregistry.EndCompleted)
+				tracker.registry.Upsert(callregistry.Call{CallID: callID})
+				require.True(t, tracker.registry.TryAssociateEndpoint(callID, "192.168.1.200:45000"))
+			}
+			if tc.reuseBefore {
+				reuseCall()
+			}
+			rtp := createUDPPacket(30000, 45000, []byte{0x80, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1})
+			require.False(t, send(rtp, tc.observation))
+			if tc.reuseBefore {
+				require.Empty(t, buffer.buffers[callID].rtpPackets)
+			} else {
+				require.Len(t, buffer.buffers[callID].rtpPackets, 1)
+			}
+			if tc.reuseAfter {
+				reuseCall()
+			}
+			filter.active.Store(&tc.published)
+			require.True(t, send(createUDPPacket(5060, 5060, policySIPMessage("INVITE", "alice", "a")), tc.decision))
+			handler.orchestrator.Close()
+			close(forwarder.localRecords)
+			var media []localProofRecord
+			for entry := range forwarder.localRecords {
+				if entry.info.Packet.TransportLayer().(*layers.UDP).DstPort == 45000 {
+					media = append(media, entry)
+				}
+			}
+			if len(tc.wantInherited) == 0 {
+				require.Empty(t, media)
+			} else {
+				require.Len(t, media, 1)
+				record := media[0]
+				require.Same(t, rtp, record.info.Packet)
+				require.Empty(t, record.direct)
+				require.Equal(t, tc.wantInherited, record.inherited)
+				require.Empty(t, record.local.Direct)
+				require.Len(t, record.local.Owners, 1)
+				require.NotContains(t, record.local.Owners[0], "new")
+				require.True(t, record.current())
+				empty := capturepolicy.FilterSelectionProof{}
+				filter.active.Store(&empty)
+				require.False(t, record.current())
+			}
+			buffer.Close()
+			require.Zero(t, owner.Snapshot().PayloadBytes)
+			require.Zero(t, owner.Snapshot().MetadataBytes)
+		})
+	}
+}
+
+func TestLiveBufferedRTPReservesOriginalEvidenceBeforeRetention(t *testing.T) {
+	info := capture.PacketInfo{Packet: createUDPPacket(30000, 45000, []byte("media"))}
+	packetCost, err := packetBufferCost(info.Packet)
+	require.NoError(t, err)
+	owner := sipretention.New(4096, packetCost.Metadata+1024)
+	buffer := &CallBuffer{sipRetention: owner}
+	defer buffer.releaseRetention()
+	live := &retainedLiveRTPPacket{
+		Packet: info.Packet, generation: 1,
+		proof: capturepolicy.FilterSelectionProof{strings.Repeat("x", 4096): {1}},
+	}
+	require.ErrorIs(t, buffer.addRetainedRTPObservation(info, live.resolution, live), sipretention.ErrMetadataFull)
+	require.Empty(t, buffer.rtpPackets)
+	require.Zero(t, owner.Snapshot().PayloadBytes)
+	require.Zero(t, owner.Snapshot().MetadataBytes)
+	live.proof = nil
+	require.NoError(t, buffer.addRetainedRTPObservation(info, live.resolution, live))
+	require.Len(t, buffer.rtpPackets, 1)
+}
 
 type bufferedRTPForwarded struct {
 	info     capture.PacketInfo
@@ -98,7 +241,7 @@ func TestFiniteBufferedRTPKeepsExactOriginalsAndRetentionThroughPublication(t *t
 			processor.ProcessPacket(info)
 		}
 		require.Len(t, buffer.buffers[callID].rtpPackets, 2)
-		require.True(t, handler.forwardSelectedBuffer(callID))
+		require.True(t, handler.forwardSelectedBuffer(callID, 0))
 		require.Empty(t, forwarder.offered)
 		require.False(t, processor.RetainsFiniteInput(), "buffered RTP is already owned by the native retention lease")
 

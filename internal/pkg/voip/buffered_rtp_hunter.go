@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
@@ -40,7 +41,7 @@ func (work *bufferedRTPPublication) release() {
 	}
 }
 
-func (h *UDPPacketHandler) forwardSelectedBuffer(callID string) bool {
+func (h *UDPPacketHandler) forwardSelectedBuffer(callID string, decisionGeneration uint64) bool {
 	// Analyze already selected this call using direct or retained evidence.
 	matched := func(*CallMetadata) bool { return true }
 	h.finiteRTP.mu.Lock()
@@ -48,7 +49,7 @@ func (h *UDPPacketHandler) forwardSelectedBuffer(callID string) bool {
 	h.finiteRTP.mu.Unlock()
 	if !finite {
 		return h.bufferMgr.CheckFilterWithCallback(callID, matched, func(id string, packets []gopacket.Packet, metadata *CallMetadata, iface string, link layers.LinkType) {
-			h.forwardBufferedPackets(id, packets, h.takeAnalyses(id), metadata, iface, link)
+			h.forwardBufferedPackets(id, packets, h.takeAnalyses(id), metadata, iface, link, decisionGeneration)
 			h.tracker.ExtractPortFromSDP(metadata.SDPBody, id)
 		})
 	}
@@ -62,6 +63,42 @@ func (h *UDPPacketHandler) forwardSelectedBuffer(callID string) bool {
 		h.tracker.ExtractPortFromSDP(metadata.SDPBody, id)
 		h.parkBufferedRTP(id, rtp, release)
 	})
+}
+
+// A packet waiting for its first call decision may inherit signalling learned
+// in the same capture generation. Once it has call evidence, only those original
+// alternatives may qualify it, even when the same live call learns new ones.
+func (bm *BufferManager) bufferedMediaSelection(resolution callregistry.MediaResolution, source, destination string, live *retainedLiveRTPPacket, decisionGeneration uint64) ([]string, *pipeline.LocalSelectionProof, func() bool) {
+	bm.mu.Lock()
+	defer bm.mu.Unlock()
+	bm.expireLocked()
+	callID := mediaResolutionKey(resolution)
+	proof := bm.selectionProofs[callID]
+	if live != nil {
+		if live.resolution != resolution {
+			return nil, nil, nil
+		}
+		if len(live.proof) != 0 {
+			proof = live.proof
+		} else if live.generation != decisionGeneration || (live.generation == 0 && bm.selectionMatcher != nil) {
+			return nil, nil, nil
+		}
+	}
+	var ids []string
+	if bm.selectionMatcher != nil {
+		var valid bool
+		valid, ids = bm.selectionMatcher.CurrentSelection(proof)
+		if !valid {
+			return nil, nil, nil
+		}
+	} else {
+		ids = append([]string(nil), bm.matchedIDs[callID]...)
+	}
+	var local *pipeline.LocalSelectionProof
+	if len(proof) != 0 {
+		local = &pipeline.LocalSelectionProof{Owners: []pipeline.SelectionTokenSet{pipeline.SelectionTokenSet(proof)}}
+	}
+	return ids, local, bm.mediaSelectionCheck(resolution, source, destination, proof)
 }
 
 func (h *UDPPacketHandler) parkBufferedRTP(callID string, packets []gopacket.Packet, release func()) {

@@ -440,11 +440,11 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [x] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
 - [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
 - [x] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
-- [ ] Prevent newly enabled predicates from selecting previously retained bytes or earlier parts of a reconstructed message. Preserve capture-policy boundaries through asynchronous callbacks.
+- [x] Prevent newly enabled predicates from selecting previously retained bytes or earlier parts of a reconstructed message. Preserve capture-policy boundaries through asynchronous callbacks.
 - [x] Return all matching IDs for overlapping CIDRs, duplicate exact addresses, normalized phones/fingerprints and mixed families. Keep direct and inherited attribution distinct and deduplicated.
 - [x] Consolidate ASCII normalization and validation: SIP contains/prefix/suffix and escaped literal stars; whole-field domain/HTTP/email glob semantics; terminal-dot/host authority handling; phone schemes, international prefixes and punctuation; JA3/JA3S versus JA4 case rules.
 - [x] Reject invalid patterns/escapes instead of reinterpretation, and preserve explicitly defined compound RADIUS AND semantics within ordinary selector OR composition.
-- [ ] Integrate applicable policy/lifetime checks with local tap publication, SIP/media/SMS buffers and processor-granted media; preserve independent direct selection under ambiguous inherited ownership.
+- [x] Integrate applicable policy/lifetime checks with local tap publication, SIP/media/SMS buffers and processor-granted media; preserve independent direct selection under ambiguous inherited ownership.
 
 Verification:
 

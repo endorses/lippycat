@@ -409,6 +409,8 @@ release behavior changes.
 
 A live `hunt voip` parser can finish a TCP SIP message before its selection callback runs. If the capture policy is replaced in that interval, the hunter discards the delayed message before it can match a new rule or register a media endpoint. A transport reconnect that preserves the capture generation can still deliver the callback.
 
+Live RTP waiting for a call decision retains the call lifetime and any selection evidence already available. If signalling first selects the call later, the RTP can inherit that decision within the same capture generation. A reused Call-ID or endpoint cannot transfer an earlier dialog’s matches to the new dialog. An independent direct match on the RTP packet can still select it.
+
 VoIP hunter with TLS:
 
 <!-- i18n:skip -->

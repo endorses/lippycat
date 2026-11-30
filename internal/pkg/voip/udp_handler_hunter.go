@@ -60,9 +60,14 @@ type UDPPacketHandler struct {
 }
 
 type bufferedSIPAnalysis struct {
-	result       sipflow.ProcessResult
-	at           time.Time
-	keyRetention *sipretention.Lease
+	result sipflow.ProcessResult
+	at     time.Time
+	key    *bufferedSIPKey
+}
+
+type bufferedSIPKey struct {
+	owner     callregistry.Lifetime
+	retention *sipretention.Lease
 }
 
 type packetLevelFilterWithIDs interface {
@@ -160,7 +165,7 @@ func (h *UDPPacketHandler) deleteAnalysisKeyLocked(key string) {
 	entries := h.bufferedSIP[key]
 	delete(h.bufferedSIP, key)
 	if len(entries) > 0 {
-		entries[0].keyRetention.Release()
+		entries[0].key.retention.Release()
 	}
 }
 
@@ -194,6 +199,14 @@ func (h *UDPPacketHandler) cacheAnalysis(callID string, result sipflow.ProcessRe
 		}
 	}
 	entries := h.bufferedSIP[callID]
+	call, _ := h.tracker.registry.Call(callID)
+	if len(entries) > 0 && entries[0].key.owner != call.Lifetime {
+		for _, entry := range entries {
+			entry.result.Discard()
+		}
+		h.deleteAnalysisKeyLocked(callID)
+		entries = nil
+	}
 	if len(entries) >= h.bufferMgr.maxSize {
 		for _, entry := range entries {
 			entry.result.Discard()
@@ -202,9 +215,9 @@ func (h *UDPPacketHandler) cacheAnalysis(callID string, result sipflow.ProcessRe
 		evicted = append(evicted, callID)
 		entries = nil
 	}
-	var keyRetention *sipretention.Lease
+	var key *bufferedSIPKey
 	if len(entries) == 0 {
-		cost := 2*uint64(len(callID)) + uint64(2*unsafe.Sizeof("")+unsafe.Sizeof((*sipretention.Lease)(nil)))
+		cost := 2*uint64(len(callID)) + uint64(2*unsafe.Sizeof("")+unsafe.Sizeof(key)+unsafe.Sizeof(bufferedSIPKey{}))
 		lease, err := h.sipRetention.TryReserve(0, cost)
 		if err != nil {
 			h.analysisMu.Unlock()
@@ -215,12 +228,12 @@ func (h *UDPPacketHandler) cacheAnalysis(callID string, result sipflow.ProcessRe
 			h.tracker.reportSIPRetentionError(err)
 			return false
 		}
-		keyRetention = lease
+		key = &bufferedSIPKey{owner: call.Lifetime, retention: lease}
 	}
 	// A map overwrite may replace its stored string header. Always detach the
 	// incoming key; the claim covers old/new key backing during replacement.
 	callID = strings.Clone(callID)
-	h.bufferedSIP[callID] = append(entries, bufferedSIPAnalysis{result: result, at: now, keyRetention: keyRetention})
+	h.bufferedSIP[callID] = append(entries, bufferedSIPAnalysis{result: result, at: now, key: key})
 	h.analysisMu.Unlock()
 	// Never acquire BufferManager.mu while holding analysisMu: its match
 	// callback takes the locks in the opposite order when draining analyses.
@@ -235,7 +248,8 @@ func (h *UDPPacketHandler) takeAnalyses(callID string) []sipflow.ProcessResult {
 	defer h.analysisMu.Unlock()
 	entries := h.bufferedSIP[callID]
 	h.deleteAnalysisKeyLocked(callID)
-	if len(entries) > 0 && !h.tracker.ObservationClock().Now().Before(entries[0].at.Add(h.bufferMgr.maxAge)) {
+	call, _ := h.tracker.registry.Call(callID)
+	if len(entries) > 0 && (entries[0].key.owner != call.Lifetime || !h.tracker.ObservationClock().Now().Before(entries[0].at.Add(h.bufferMgr.maxAge))) {
 		for _, entry := range entries {
 			entry.result.Discard()
 		}
@@ -473,7 +487,7 @@ func (h *UDPPacketHandler) handleSIPPacket(pkt capture.PacketInfo, layer *layers
 		// Make the exact SDP endpoints visible to the shared authoritative
 		// resolver before any media can be stamped or forwarded.
 		h.tracker.ExtractPortFromSDP(metadata.SDPBody, callID)
-		matched := h.forwardSelectedBuffer(callID)
+		matched := h.forwardSelectedBuffer(callID, capture.CapturePolicyGeneration(packet))
 
 		if matched {
 			logger.Info("UDP SIP call matched filter, packets forwarded",
@@ -609,7 +623,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 	}
 
 	// Buffer only after the same resolved call owns one of these exact endpoints.
-	shouldForward, accepted, inheritedFilterIDs := h.bufferMgr.addResolvedRTPObservation(resolution, sourceEndpoint, destinationEndpoint, pkt)
+	shouldForward, accepted, inheritedFilterIDs := h.bufferMgr.addResolvedRTPObservation(resolution, sourceEndpoint, destinationEndpoint, pkt, true)
 	if !accepted {
 		return false
 	}
@@ -627,7 +641,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 }
 
 // forwardBufferedPackets forwards all buffered packets for a matched call
-func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopacket.Packet, analyses []sipflow.ProcessResult, metadata *CallMetadata, interfaceName string, linkType layers.LinkType) {
+func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopacket.Packet, analyses []sipflow.ProcessResult, metadata *CallMetadata, interfaceName string, linkType layers.LinkType, decisionGeneration uint64) {
 	rawCallID, scope := callID, ""
 	if metadata != nil {
 		if metadata.CallID != "" {
@@ -658,16 +672,6 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 			}
 			continue
 		}
-		if h.admission != nil {
-			resolution := h.tracker.ResolveMediaPacketScoped(pkt, scope)
-			if resolution.Status == callregistry.MediaResolved && mediaResolutionKey(resolution) == callID {
-				h.admission.RecordAttributedMediaScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime)
-				if completeCorrelationPacket(pkt) {
-					h.admission.RecordAttributedPacketScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime, pkt.Data())
-				}
-			}
-		}
-
 		resolution := h.tracker.ResolveMediaPacketScoped(pkt, scope)
 		if resolution.Status != callregistry.MediaResolved || mediaResolutionKey(resolution) != callID {
 			continue
@@ -676,20 +680,28 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 		udp := pkt.TransportLayer().(*layers.UDP)
 		source := hunterEndpointKey(net.JoinHostPort(network.Src().String(), strconv.Itoa(int(udp.SrcPort))), scope)
 		destination := hunterEndpointKey(net.JoinHostPort(network.Dst().String(), strconv.Itoa(int(udp.DstPort))), scope)
-		current := h.bufferMgr.MediaSelectionCheck(resolution, source, destination)
-		if !current() {
-			continue
-		}
-		local := &pipeline.PacketEnvelope{}
-		freezeHunterLocalSelection(local, h.bufferMgr, callID, nil)
+		live, _ := pkt.(*retainedLiveRTPPacket)
 		info := capture.PacketInfo{Packet: pkt, Interface: interfaceName, LinkType: linkType}
+		if live != nil {
+			info.Packet = live.Packet
+		}
 		if retained, ok := pkt.(*retainedFileRTPPacket); ok {
 			if retained.resolution != resolution {
 				continue
 			}
 			info = retained.info
 		}
-		if err := forwardPacketInfoWithSelectionChecks(h.forwarder, info, packetMetadata, nil, h.bufferMgr.MatchedFilterIDsForResolution(resolution, source, destination), nil, current, nil, local.LocalSelection); err != nil {
+		ids, local, current := h.bufferMgr.bufferedMediaSelection(resolution, source, destination, live, decisionGeneration)
+		if current == nil || !current() {
+			continue
+		}
+		if h.admission != nil {
+			h.admission.RecordAttributedMediaScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime)
+			if completeCorrelationPacket(pkt) {
+				h.admission.RecordAttributedPacketScope(resolution.CallID, resolution.CorrelationKey, resolution.Lifetime, pkt.Data())
+			}
+		}
+		if err := forwardPacketInfoWithSelectionChecks(h.forwarder, info, packetMetadata, nil, ids, nil, current, nil, local); err != nil {
 			logger.Error("Failed to forward buffered UDP packet",
 				"call_id", SanitizeCallIDForLogging(rawCallID),
 				"error", err)

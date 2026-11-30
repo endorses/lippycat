@@ -81,6 +81,9 @@ func forwardPacketInfoWithLocalSelection(forwarder PacketForwarder, info capture
 func (bm *BufferManager) frozenSelectionProof(callID string) capturepolicy.FilterSelectionProof {
 	bm.mu.RLock()
 	defer bm.mu.RUnlock()
+	if bm.retiredCallOwnerLocked(callID) {
+		return nil
+	}
 	return capturepolicy.MergeProofs(nil, bm.selectionProofs[callID])
 }
 

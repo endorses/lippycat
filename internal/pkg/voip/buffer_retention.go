@@ -278,15 +278,24 @@ func (cb *CallBuffer) addRetainedSIP(packet gopacket.Packet, result pipeline.SIP
 	return nil
 }
 func (cb *CallBuffer) addRetainedRTP(packet gopacket.Packet) error {
-	return cb.addRetainedRTPObservation(capture.PacketInfo{Packet: packet}, callregistry.MediaResolution{})
+	return cb.addRetainedRTPObservation(capture.PacketInfo{Packet: packet}, callregistry.MediaResolution{}, nil)
 }
 
-func (cb *CallBuffer) addRetainedRTPObservation(info capture.PacketInfo, resolution callregistry.MediaResolution) error {
+func (cb *CallBuffer) addRetainedRTPObservation(info capture.PacketInfo, resolution callregistry.MediaResolution, live *retainedLiveRTPPacket) error {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 	cost, err := bufferedRTPRetentionCost(info, resolution)
 	if err != nil {
 		return err
+	}
+	if live != nil {
+		evidence, err := live.retentionCost()
+		if err != nil {
+			return err
+		}
+		if err := cost.Add(evidence); err != nil {
+			return err
+		}
 	}
 	lease, err := cb.sipRetention.TryReserve(cost.Payload, cost.Metadata)
 	if err != nil {
@@ -313,7 +322,11 @@ func (cb *CallBuffer) addRetainedRTPObservation(info capture.PacketInfo, resolut
 		cb.rtpCapacityRetention.Release()
 		cb.rtpCapacityRetention = replacement
 	}
-	cb.rtpPackets = append(cb.rtpPackets, retainRTPPacketInfo(info, resolution))
+	packet := retainRTPPacketInfo(info, resolution)
+	if live != nil {
+		packet = live
+	}
+	cb.rtpPackets = append(cb.rtpPackets, packet)
 	cb.rtpRetention = append(cb.rtpRetention, lease)
 	return nil
 }
@@ -450,10 +463,17 @@ func (bm *BufferManager) markCallMatchedOwned(callID string, metadata *CallMetad
 }
 
 func (bm *BufferManager) newBuffer(callID string) *CallBuffer {
+	var buffer *CallBuffer
 	if bm.sipRetention == nil {
-		buffer := NewCallBuffer(callID, bm.sdpEndpointLimit)
-		buffer.createdAt = bm.observationClock.Now()
-		return buffer
+		buffer = NewCallBuffer(callID, bm.sdpEndpointLimit)
+	} else {
+		buffer = &CallBuffer{callID: strings.Clone(callID), rtpPortLimit: bm.sdpEndpointLimit, rtpPorts: make([]string, 0, bm.sdpEndpointLimit), sipRetention: bm.sipRetention}
 	}
-	return &CallBuffer{callID: strings.Clone(callID), rtpPortLimit: bm.sdpEndpointLimit, rtpPorts: make([]string, 0, bm.sdpEndpointLimit), createdAt: bm.observationClock.Now(), sipRetention: bm.sipRetention}
+	buffer.createdAt = bm.observationClock.Now()
+	if bm.registry != nil {
+		if call, ok := bm.registry.Call(callID); ok {
+			buffer.pendingOwner = call.Lifetime
+		}
+	}
+	return buffer
 }

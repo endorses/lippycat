@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
 )
 
@@ -18,6 +19,31 @@ type retainedFileRTPPacket struct {
 	gopacket.Packet
 	info       capture.PacketInfo
 	resolution callregistry.MediaResolution
+}
+
+// Live RTP can arrive before signalling completes selection. StoreMatchedSelection
+// publishes a new map for each observation, so a retained reference can never
+// acquire a predicate added to the call later.
+type retainedLiveRTPPacket struct {
+	gopacket.Packet
+	resolution callregistry.MediaResolution
+	generation uint64
+	proof      capturepolicy.FilterSelectionProof
+}
+
+func (p *retainedLiveRTPPacket) retentionCost() (sipflow.RetentionCost, error) {
+	cost := sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(*p))}
+	for _, key := range []string{p.resolution.CallID, p.resolution.CorrelationKey, p.resolution.PrivateCallKey} {
+		if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(len(key))}); err != nil {
+			return cost, err
+		}
+	}
+	for id := range p.proof {
+		if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(id)) + uint64(len(id)) + 32}); err != nil {
+			return cost, err
+		}
+	}
+	return cost, nil
 }
 
 func retainRTPPacketInfo(info capture.PacketInfo, resolution callregistry.MediaResolution) gopacket.Packet {

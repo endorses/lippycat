@@ -444,10 +444,27 @@ func (bm *BufferManager) MatchedFilterIDs(callID string) []string {
 	bm.mu.Lock()
 	bm.expireLocked()
 	defer bm.mu.Unlock()
-	if _, matched := bm.matchedCalls[callID]; matched && !bm.matchedValidLocked(callID) {
+	if _, matched := bm.matchedCalls[callID]; (matched && !bm.matchedValidLocked(callID)) || bm.retiredCallOwnerLocked(callID) {
 		return nil
 	}
 	return bm.currentFilterIDsLocked(callID)
+}
+
+// An unfinished call can already own SIP evidence before its first SDP match.
+// A later call under the same key must not read or merge that earlier evidence.
+func (bm *BufferManager) retiredCallOwnerLocked(callID string) bool {
+	if bm.registry == nil {
+		return false
+	}
+	owner := bm.matchedLifetimes[callID]
+	if buffer := bm.buffers[callID]; owner == (callregistry.Lifetime{}) && buffer != nil {
+		owner = buffer.pendingOwner
+	}
+	if owner == (callregistry.Lifetime{}) {
+		return false
+	}
+	call, ok := bm.registry.Call(callID)
+	return !ok || call.Lifetime != owner
 }
 
 func stableFilterIDs(filterIDs []string) []string {
@@ -687,7 +704,7 @@ func (bm *BufferManager) matchedValidLocked(callID string) bool {
 	return ok && call.Lifetime == bm.matchedLifetimes[callID]
 }
 func (bm *BufferManager) discardStaleMatchLocked(callID string) {
-	if _, ok := bm.matchedCalls[callID]; ok && !bm.matchedValidLocked(callID) {
+	if _, ok := bm.matchedCalls[callID]; (ok && !bm.matchedValidLocked(callID)) || bm.retiredCallOwnerLocked(callID) {
 		delete(bm.matchedCalls, callID)
 		delete(bm.matchedLifetimes, callID)
 		delete(bm.matchedIDs, callID)
@@ -720,10 +737,10 @@ func (bm *BufferManager) currentResolutionLocked(resolution callregistry.MediaRe
 // storage expires. No packet payloads or endpoint copies are retained for this
 // path: the live registry and the original selection lifetime authorize it.
 func (bm *BufferManager) AddResolvedRTPPacket(resolution callregistry.MediaResolution, source, destination string, packet gopacket.Packet) (forward, accepted bool, filterIDs []string) {
-	return bm.addResolvedRTPObservation(resolution, source, destination, capture.PacketInfo{Packet: packet})
+	return bm.addResolvedRTPObservation(resolution, source, destination, capture.PacketInfo{Packet: packet}, false)
 }
 
-func (bm *BufferManager) addResolvedRTPObservation(resolution callregistry.MediaResolution, source, destination string, info capture.PacketInfo) (forward, accepted bool, filterIDs []string) {
+func (bm *BufferManager) addResolvedRTPObservation(resolution callregistry.MediaResolution, source, destination string, info capture.PacketInfo, pinLiveSelection bool) (forward, accepted bool, filterIDs []string) {
 	bm.mu.Lock()
 	bm.expireLocked()
 	defer bm.mu.Unlock()
@@ -741,7 +758,17 @@ func (bm *BufferManager) addResolvedRTPObservation(resolution callregistry.Media
 	if buffer == nil || (!buffer.IsRTPPort(source) && !buffer.IsRTPPort(destination)) {
 		return false, false, nil
 	}
-	if err := buffer.addRetainedRTPObservation(info, resolution); err != nil {
+	var live *retainedLiveRTPPacket
+	if pinLiveSelection && info.Provenance == nil {
+		if buffer.pendingOwner != resolution.Lifetime {
+			return false, false, nil
+		}
+		live = &retainedLiveRTPPacket{
+			Packet: info.Packet, resolution: resolution, generation: capture.CapturePolicyGeneration(info.Packet),
+			proof: bm.selectionProofs[mediaResolutionKey(resolution)],
+		}
+	}
+	if err := buffer.addRetainedRTPObservation(info, resolution, live); err != nil {
 		bm.mu.Unlock()
 		bm.retentionError(err)
 		bm.mu.Lock()
@@ -798,7 +825,7 @@ func (bm *BufferManager) SelectionProofCurrent(callID string) bool {
 	bm.mu.Lock()
 	bm.expireLocked()
 	defer bm.mu.Unlock()
-	return bm.selectionCurrentLocked(callID)
+	return !bm.retiredCallOwnerLocked(callID) && bm.selectionCurrentLocked(callID)
 }
 
 // SIPSelectionCheck freezes inherited selection definitions and call lifetime
@@ -848,6 +875,10 @@ func (bm *BufferManager) MediaSelectionCheck(resolution callregistry.MediaResolu
 	bm.expireLocked()
 	proof := capturepolicy.MergeProofs(nil, bm.selectionProofs[mediaResolutionKey(resolution)])
 	bm.mu.Unlock()
+	return bm.mediaSelectionCheck(resolution, source, destination, proof)
+}
+
+func (bm *BufferManager) mediaSelectionCheck(resolution callregistry.MediaResolution, source, destination string, proof capturepolicy.FilterSelectionProof) func() bool {
 	return func() bool {
 		bm.mu.Lock()
 		bm.expireLocked()

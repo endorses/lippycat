@@ -975,7 +975,7 @@ func TestEventIngressHistoricalLossDoesNotCoverNewHole(t *testing.T) {
 }
 
 func hasEventRegistration(p *Processor, open *eventsv1.EventIngressOpen) bool {
-	_, err := p.pinEventRegistration(context.Background(), open)
+	_, _, err := p.pinEventRegistration(context.Background(), open)
 	return err == nil
 }
 

@@ -9,7 +9,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 )
 
 // Stage confirmation only after the Open has passed route-specific readiness.
@@ -33,77 +32,16 @@ func packetStreamIO[M, C any](ctx context.Context, retired <-chan struct{}, stre
 	if retired == nil {
 		return stream.Recv, stream.Send, func() {}
 	}
-	type result struct {
-		message *M
-		err     error
-	}
-	requests := make(chan *C) // nil requests a Recv, otherwise send this immutable control
-	results := make(chan result)
-	stop := make(chan struct{})
-	go func() {
-		for {
-			var control *C
-			select {
-			case <-stop:
-				return
-			case <-ctx.Done():
-				return
-			case <-retired:
-				return
-			case control = <-requests:
-			}
-			var r result
-			if control == nil {
-				r.message, r.err = stream.Recv()
-			} else {
-				r.err = stream.Send(control)
-			}
-			select {
-			case <-stop:
-				return
-			case <-ctx.Done():
-				return
-			case <-retired:
-				return
-			case results <- r:
-			}
+	call, stop := registrationIO(ctx, retired, packetRegistrationRetired(ctx), func(control *C) (*M, error) {
+		if control == nil {
+			return stream.Recv()
 		}
-	}()
-	call := func(control *C) (*M, error) {
-		// Avoid starting another gRPC operation on an already retired stream.
-		select {
-		case <-retired:
-			return nil, packetRegistrationRetired(ctx)
-		default:
-		}
-		select {
-		case <-ctx.Done():
-			return nil, status.FromContextError(ctx.Err()).Err()
-		case <-retired:
-			return nil, packetRegistrationRetired(ctx)
-		case requests <- control:
-		}
-		select {
-		case <-ctx.Done():
-			return nil, status.FromContextError(ctx.Err()).Err()
-		case <-retired:
-			return nil, packetRegistrationRetired(ctx)
-		case r := <-results:
-			if err := ctx.Err(); err != nil {
-				return nil, status.FromContextError(err).Err()
-			}
-			select {
-			case <-retired:
-				return nil, packetRegistrationRetired(ctx)
-			default:
-				return r.message, r.err
-			}
-		}
-	}
+		return nil, stream.Send(control)
+	})
 	return func() (*M, error) { return call(nil) }, func(control *C) error {
 		_, err := call(control)
 		return err
-	}, func() { close(stop) }
+	}, stop
 }
 
 func packetRegistrationRetired(ctx context.Context) error {

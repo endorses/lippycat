@@ -28,7 +28,7 @@ func TestPinEventRegistrationValidatesDetachedContract(t *testing.T) {
 	contract.EventKinds[0]++
 	contract.LossReportPeerFingerprint[0]++
 	for range 2 {
-		guard, err := m.PinEventRegistration(t.Context(), "edge", func(c ForwardingContract) error {
+		guard, _, err := m.PinEventRegistration(t.Context(), "edge", func(c ForwardingContract) error {
 			require.Equal(t, management.ForwardingMode_FORWARDING_MODE_EVENTS, c.Mode)
 			require.EqualValues(t, 1, c.EventAPIMajor)
 			require.EqualValues(t, 2, c.SemanticProfileRevision)
@@ -48,13 +48,13 @@ func TestPinEventRegistrationValidatesDetachedContract(t *testing.T) {
 	require.Nil(t, m.GetAll("edge")[0].streamRegistration)
 
 	deny := status.Error(codes.PermissionDenied, "peer mismatch")
-	guard, err := m.PinEventRegistration(t.Context(), "edge", func(ForwardingContract) error { return deny })
+	guard, _, err := m.PinEventRegistration(t.Context(), "edge", func(ForwardingContract) error { return deny })
 	require.Nil(t, guard)
 	require.ErrorIs(t, err, deny)
 	_, _, err = m.Register("packet-edge", "host", nil, nil)
 	require.NoError(t, err)
 	for _, id := range []string{"packet-edge", "absent"} {
-		guard, err = m.PinEventRegistration(t.Context(), id, func(ForwardingContract) error { t.Fatal("validation ran on unavailable registration"); return nil })
+		guard, _, err = m.PinEventRegistration(t.Context(), id, func(ForwardingContract) error { t.Fatal("validation ran on unavailable registration"); return nil })
 		require.Nil(t, guard)
 		require.Equal(t, codes.PermissionDenied, status.Code(err))
 	}
@@ -68,7 +68,7 @@ func TestEventRegistrationHoldsThroughAdmissionAndRejectsRetiredOwner(t *testing
 			registered, _, err := m.Register("edge", "first", nil, nil, contract)
 			require.NoError(t, err)
 			check := func(ForwardingContract) error { return nil }
-			guard, err := m.PinEventRegistration(t.Context(), "edge", check)
+			guard, _, err := m.PinEventRegistration(t.Context(), "edge", check)
 			require.NoError(t, err)
 			m.UpdateHeartbeat("edge", 0, management.HunterStatus_STATUS_ERROR, nil)
 			open, release := make(chan struct{}), make(chan struct{})
@@ -124,7 +124,7 @@ func TestEventRegistrationHoldsThroughAdmissionAndRejectsRetiredOwner(t *testing
 			calls := 0
 			run := func() error { calls++; return nil }
 			require.Equal(t, codes.Aborted, status.Code(guard(t.Context(), run)))
-			current, err := m.PinEventRegistration(t.Context(), "edge", check)
+			current, _, err := m.PinEventRegistration(t.Context(), "edge", check)
 			require.NoError(t, err)
 			cancel()
 			require.Equal(t, codes.Canceled, status.Code(current(ctx, run)))

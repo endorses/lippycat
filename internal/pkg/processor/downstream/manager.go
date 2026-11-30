@@ -24,7 +24,7 @@ import (
 // ProcessorInfo holds information about a downstream processor
 type ProcessorInfo struct {
 	packetStreamGeneration    []byte
-	packetStreamRetired       chan struct{}
+	streamRetired             chan struct{}
 	eventStreamGeneration     []byte
 	lossReportVersion         uint32
 	lossReportGeneration      []byte
@@ -79,6 +79,20 @@ type ForwardingContract struct {
 	EventAPIMajor             uint32
 	EventKinds                []int32
 	SemanticProfileRevision   uint32
+}
+
+// Registration publishes fresh per-product credentials and retires operations
+// of the previous generation under the processor record lock.
+func (p *ProcessorInfo) setStreamGenerationsLocked(packet, event []byte) {
+	if p.streamRetired != nil {
+		close(p.streamRetired)
+		p.streamRetired = nil
+	}
+	p.packetStreamGeneration = append([]byte(nil), packet...)
+	p.eventStreamGeneration = append([]byte(nil), event...)
+	if len(packet) != 0 || len(event) != 0 {
+		p.streamRetired = make(chan struct{})
+	}
 }
 
 // GetClient returns the gRPC management client in a thread-safe manner.
@@ -252,8 +266,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.Version = version
 		existing.mu.Lock()
 		existing.PacketGeneration++
-		existing.setPacketStreamGenerationLocked(contract.PacketStreamGeneration)
-		existing.eventStreamGeneration = append([]byte(nil), contract.EventStreamGeneration...)
+		existing.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)
 		existing.batchReportEpoch = rand.Text()
 		existing.batchReports = nil
 		existing.lossReportVersion = contract.LossReportVersion
@@ -316,9 +329,9 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	client := management.NewManagementServiceClient(conn)
 
 	proc := &ProcessorInfo{
-		eventStreamGeneration: append([]byte(nil), contract.EventStreamGeneration...),
-		batchReportEpoch:      rand.Text(),
-		lossReportVersion:     contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
+
+		batchReportEpoch:  rand.Text(),
+		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		RawLinkTypeBits:          contract.RawLinkTypeBits,
 		PacketViewProfile:        contract.PacketViewProfile,
 		OfflineProvenanceVersion: contract.OfflineProvenanceVersion,
@@ -336,7 +349,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		conn:                     conn,
 	}
 
-	proc.setPacketStreamGenerationLocked(contract.PacketStreamGeneration)
+	proc.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)
 	m.downstreams[processorID] = proc
 
 	// Automatically subscribe to topology updates from this downstream processor
@@ -360,7 +373,7 @@ func (m *Manager) Unregister(processorID string) {
 
 		// Cancel topology subscription (protected by proc.mu)
 		proc.mu.Lock()
-		proc.setPacketStreamGenerationLocked(nil)
+		proc.setStreamGenerationsLocked(nil, nil)
 		if proc.TopologyCancel != nil {
 			proc.TopologyCancel()
 		}
@@ -794,7 +807,7 @@ func (m *Manager) Shutdown(timeout time.Duration) {
 
 		// Cancel topology subscription (protected by proc.mu)
 		proc.mu.Lock()
-		proc.setPacketStreamGenerationLocked(nil)
+		proc.setStreamGenerationsLocked(nil, nil)
 		if proc.TopologyCancel != nil {
 			proc.TopologyCancel()
 		}
@@ -1155,7 +1168,7 @@ func (m *Manager) Close() {
 	for _, proc := range m.downstreams {
 		// Cancel topology subscription (protected by proc.mu)
 		proc.mu.Lock()
-		proc.setPacketStreamGenerationLocked(nil)
+		proc.setStreamGenerationsLocked(nil, nil)
 		if proc.TopologyCancel != nil {
 			proc.TopologyCancel()
 		}

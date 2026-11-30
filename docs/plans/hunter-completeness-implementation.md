@@ -73,7 +73,7 @@ unsupported rather than silently downgrade another mode.
 - [ ] Keep durable identity/content checks, commit-before-retirement, exact loss coverage, exclusive ownership and uncertainty barriers intact.
 - [ ] Keep all enabled state finite within its declared scope; workers, interfaces and observation domains share producer-wide reservations where limits are aggregate.
 - [ ] Retire each queue/payload reservation exactly once and keep policy rejection, kernel loss, packet loss and event loss distinguishable.
-- [ ] Maintain one active sender/control generation per route; cancelled or stale owners cannot mutate a replacement or outlive store ownership.
+- [x] Maintain one active sender/control generation per route; cancelled or stale owners cannot mutate a replacement or outlive store ownership.
 - [ ] Preserve tap parity and build-tag isolation; optional LI, CUDA and live privileges must not become prerequisites for ordinary operation.
 
 These checklist items are verified during the affected phases and at integration;
@@ -16199,3 +16199,9 @@ The management API was regenerated with protoc 36.2 and protoc-gen-go 1.36.12. T
 ### Show the event spool exhaustion policy
 
 The effective configuration report shows the requested spelling, source and normalized event spool policy. It reports applicability for live and offline sources in reliable, memory-only and packet modes. [Configuration verification](../research/hunter-completeness-coverage.md#effective-event-spool-exhaustion-policy).
+
+### Retire blocked event and filter controls
+
+Versioned event and filter streams now exit on replacement even when the peer stops reading a control. A durable event retried after its acknowledgement was interrupted returns the original acceptance without another write-ahead log append. An interrupted filter subscription can fetch the current snapshot on its replacement. Combined with packet and proxy handover, sender teardown and local store shutdown tests, this closes the route-generation invariant. Version-zero compatibility retains its delayed-Open limitation. [Handover evidence](../research/hunter-completeness-coverage.md#event-and-filter-control-writes-during-registration-replacement).
+
+Checklist accounting is 404 checked and 49 open. Among the open telemetry items are terminal receiver counter epochs and overflow, packet-product loss attribution and separate discard accounting for shutdown. [Telemetry evidence](../research/hunter-completeness-coverage.md#open-telemetry-accounting-work).

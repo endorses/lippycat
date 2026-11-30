@@ -63,18 +63,18 @@ func (m *Manager) withStreamRegistration(ctx context.Context, id string, h *Conn
 // PinEventRegistration validates an Open against the current hunter and returns
 // a guard for subsequent local admission. Callbacks must not mutate registrations
 // or perform network I/O. The manager's map lock is released before invoking them.
-func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate func(ForwardingContract) error) (func(context.Context, func() error) error, error) {
+func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate func(ForwardingContract) error) (func(context.Context, func() error) error, <-chan struct{}, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, status.FromContextError(err).Err()
+		return nil, nil, status.FromContextError(err).Err()
 	}
 	if validate == nil {
-		return nil, status.Error(codes.Internal, "event registration validator missing")
+		return nil, nil, status.Error(codes.Internal, "event registration validator missing")
 	}
 	m.mu.RLock()
 	h := m.hunters[id]
 	if h == nil || h.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_EVENTS || h.streamRegistration == nil {
 		m.mu.RUnlock()
-		return nil, eventregistration.Unavailable(ctx)
+		return nil, nil, eventregistration.Unavailable(ctx)
 	}
 	owner := h.streamRegistration
 	contract := ForwardingContract{
@@ -99,7 +99,11 @@ func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate 
 		return err
 	}
 	if err := withOwner(ctx, func() error { return validate(contract) }); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return withOwner, nil
+	var done <-chan struct{}
+	if len(owner.eventGeneration) != 0 {
+		done = owner.retired
+	}
+	return withOwner, done, nil
 }

@@ -359,7 +359,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		eventGeneration:  append([]byte(nil), contract.EventStreamGeneration...),
 		filterGeneration: append([]byte(nil), contract.FilterSubscriptionGeneration...),
 	}
-	if len(hunter.streamRegistration.filterGeneration) > 0 || len(hunter.streamRegistration.packetGeneration) > 0 {
+	if len(hunter.streamRegistration.filterGeneration) > 0 || len(hunter.streamRegistration.packetGeneration) > 0 || len(hunter.streamRegistration.eventGeneration) > 0 {
 		hunter.streamRegistration.retired = make(chan struct{})
 	}
 	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {

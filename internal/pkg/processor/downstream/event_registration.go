@@ -11,29 +11,33 @@ import (
 
 // PinEventRegistration binds stream admission to the relay record and its current
 // registration. The callbacks must not reenter the manager or perform network I/O.
-func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate func(ForwardingContract) error) (func(context.Context, func() error) error, error) {
+func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate func(ForwardingContract) error) (func(context.Context, func() error) error, <-chan struct{}, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, status.FromContextError(err).Err()
+		return nil, nil, status.FromContextError(err).Err()
 	}
 	if validate == nil {
-		return nil, status.Error(codes.Internal, "missing relay event registration validation")
+		return nil, nil, status.Error(codes.Internal, "missing relay event registration validation")
 	}
 	relay := m.lockRegisteredRelay(id)
 	if relay == nil {
-		return nil, eventregistration.Unavailable(ctx)
+		return nil, nil, eventregistration.Unavailable(ctx)
 	}
 	defer relay.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, status.FromContextError(err).Err()
+		return nil, nil, status.FromContextError(err).Err()
 	}
 	if relay.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_EVENTS {
-		return nil, eventregistration.Unavailable(ctx)
+		return nil, nil, eventregistration.Unavailable(ctx)
 	}
 	contract := relay.forwardingContractLocked()
 	contract.LossReportPeerFingerprint = append([]byte(nil), relay.lossReportPeerFingerprint...)
 	contract.EventStreamGeneration = append([]byte(nil), relay.eventStreamGeneration...)
 	if err := validate(contract); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	var done <-chan struct{}
+	if len(relay.eventStreamGeneration) != 0 {
+		done = relay.streamRetired
 	}
 	generation := relay.PacketGeneration
 	return func(ctx context.Context, admit func() error) error {
@@ -54,7 +58,7 @@ func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate 
 			return status.Error(codes.Aborted, "relay event registration was replaced or removed")
 		}
 		return admit()
-	}, nil
+	}, done, nil
 }
 
 // Registration replacement and every removal take the record lock under m.mu.

@@ -17,12 +17,12 @@ import (
 
 type eventStreamOwner func(context.Context, func() error) error
 
-func (p *Processor) pinEventRegistration(ctx context.Context, open *eventsv1.EventIngressOpen) (eventStreamOwner, error) {
+func (p *Processor) pinEventRegistration(ctx context.Context, open *eventsv1.EventIngressOpen) (eventStreamOwner, <-chan struct{}, error) {
 	if p.filterProcessingBlocked() {
-		return nil, status.Error(codes.Unavailable, "filter policy is faulted")
+		return nil, nil, status.Error(codes.Unavailable, "filter policy is faulted")
 	}
 	if open == nil {
-		return nil, status.Error(codes.InvalidArgument, "event stream open is required")
+		return nil, nil, status.Error(codes.InvalidArgument, "event stream open is required")
 	}
 	peer := lossPeerFingerprint(ctx)
 	validate := func(major, revision uint32, kinds []int32, fingerprint, generation []byte) error {
@@ -48,7 +48,7 @@ func (p *Processor) pinEventRegistration(ctx context.Context, open *eventsv1.Eve
 		})
 	}
 	if p.downstreamManager == nil {
-		return nil, status.Error(codes.PermissionDenied, "event relay is unavailable")
+		return nil, nil, status.Error(codes.PermissionDenied, "event relay is unavailable")
 	}
 	return p.downstreamManager.PinEventRegistration(ctx, open.RelayNodeId, func(c downstream.ForwardingContract) error {
 		if err := validate(c.EventAPIMajor, c.SemanticProfileRevision, c.EventKinds, c.LossReportPeerFingerprint, c.EventStreamGeneration); err != nil {

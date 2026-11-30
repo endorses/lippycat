@@ -682,19 +682,25 @@ func (p *Processor) SubscribeFilters(req *management.FilterRequest, stream manag
 	}()
 
 	retired := owner.Retired()
-	if retired != nil {
-		if err := owner.Check(); err != nil {
-			return err
+	// A nil update requests the negotiated confirmation before any snapshot or
+	// update. Only transport calls run on the worker when retirement is enabled.
+	write, stop := registrationSend(ctx, retired, hunter.ErrFilterSubscriptionRetired, func(update *management.FilterUpdate) error {
+		if update == nil {
+			return stream.SendHeader(filterregistration.Confirmation())
 		}
-		if err := stream.SendHeader(filterregistration.Confirmation()); err != nil {
-			return err
-		}
-	}
+		return stream.Send(update)
+	})
+	defer stop()
 	send := func(update *management.FilterUpdate) error {
 		if err := owner.Check(); err != nil {
 			return err
 		}
-		return stream.Send(update)
+		return write(update)
+	}
+	if retired != nil {
+		if err := send(nil); err != nil {
+			return err
+		}
 	}
 
 	// Send current filters immediately

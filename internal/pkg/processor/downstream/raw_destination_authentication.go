@@ -22,17 +22,6 @@ type PacketStreamContract struct {
 // registration even if a later registration reuses the same processor record.
 func (c *PacketStreamContract) Retired() <-chan struct{} { return c.retired }
 
-func (p *ProcessorInfo) setPacketStreamGenerationLocked(generation []byte) {
-	if p.packetStreamRetired != nil {
-		close(p.packetStreamRetired)
-		p.packetStreamRetired = nil
-	}
-	p.packetStreamGeneration = append([]byte(nil), generation...)
-	if len(generation) != 0 {
-		p.packetStreamRetired = make(chan struct{})
-	}
-}
-
 // ErrPacketStreamRegistration means the relay registration was removed, replaced
 // or is not packet mode. It does not authorize a signed origin denial.
 var ErrPacketStreamRegistration = errors.New("raw authentication requires the current relay packet registration")
@@ -115,5 +104,5 @@ func (m *Manager) PinPacketOpen(ctx context.Context, id string, peerLeaf []byte)
 	if err := streamregistration.Packet.ValidatePeer(ctx, relay.packetStreamGeneration, relay.lossReportPeerFingerprint, peerLeaf); err != nil {
 		return nil, ForwardingContract{}, err
 	}
-	return &PacketStreamContract{processor: relay, generation: relay.PacketGeneration, retired: relay.packetStreamRetired}, relay.forwardingContractLocked(), nil
+	return &PacketStreamContract{processor: relay, generation: relay.PacketGeneration, retired: relay.streamRetired}, relay.forwardingContractLocked(), nil
 }

@@ -18,7 +18,7 @@ func TestPinRelayEventRegistrationValidatesDetachedContract(t *testing.T) {
 	m := NewManager(true, "", "", "", false, "")
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	accept := func(ForwardingContract) error { return nil }
-	_, err := m.PinEventRegistration(t.Context(), "relay", accept)
+	_, _, err := m.PinEventRegistration(t.Context(), "relay", accept)
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
 	contract := ForwardingContract{Mode: management.ForwardingMode_FORWARDING_MODE_EVENTS, EventAPIMajor: 1,
 		EventKinds: []int32{2}, SemanticProfileRevision: 1, LossReportPeerFingerprint: []byte("leaf"), EventStreamGeneration: []byte("generation")}
@@ -30,7 +30,7 @@ func TestPinRelayEventRegistrationValidatesDetachedContract(t *testing.T) {
 	require.Empty(t, info.GetForwardingContract().EventStreamGeneration)
 	require.Empty(t, info.GetForwardingContract().LossReportPeerFingerprint)
 	reject := status.Error(codes.PermissionDenied, "wrong event profile")
-	guard, err := m.PinEventRegistration(t.Context(), "relay", func(c ForwardingContract) error {
+	guard, _, err := m.PinEventRegistration(t.Context(), "relay", func(c ForwardingContract) error {
 		require.EqualValues(t, 1, c.EventAPIMajor)
 		require.EqualValues(t, 1, c.SemanticProfileRevision)
 		require.Equal(t, []int32{2}, c.EventKinds)
@@ -43,7 +43,7 @@ func TestPinRelayEventRegistrationValidatesDetachedContract(t *testing.T) {
 	})
 	require.Nil(t, guard)
 	require.ErrorIs(t, err, reject)
-	guard, err = m.PinEventRegistration(t.Context(), "relay", func(c ForwardingContract) error {
+	guard, _, err = m.PinEventRegistration(t.Context(), "relay", func(c ForwardingContract) error {
 		require.Equal(t, []int32{2}, c.EventKinds)
 		require.Equal(t, []byte("leaf"), c.LossReportPeerFingerprint)
 		require.Equal(t, []byte("generation"), c.EventStreamGeneration)
@@ -54,7 +54,7 @@ func TestPinRelayEventRegistrationValidatesDetachedContract(t *testing.T) {
 	cancel()
 	failIfCalled := func() error { t.Fatal("unexpected callback"); return nil }
 	require.Equal(t, codes.Canceled, status.Code(guard(canceled, failIfCalled)))
-	_, err = m.PinEventRegistration(canceled, "relay", accept)
+	_, _, err = m.PinEventRegistration(canceled, "relay", accept)
 	require.Equal(t, codes.Canceled, status.Code(err))
 	writeErr := errors.New("local append failed")
 	require.ErrorIs(t, guard(t.Context(), func() error {
@@ -74,7 +74,7 @@ func TestPinRelayEventRegistrationValidatesDetachedContract(t *testing.T) {
 	require.Equal(t, info.GetForwardingContract().PacketGeneration, m.Get("relay").GetForwardingContract().PacketGeneration)
 	require.Equal(t, codes.Aborted, status.Code(guard(t.Context(), failIfCalled)))
 	require.NoError(t, m.Register("relay", "127.0.0.1:1", "packet-mode"))
-	_, err = m.PinEventRegistration(t.Context(), "relay", accept)
+	_, _, err = m.PinEventRegistration(t.Context(), "relay", accept)
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
 }
 
@@ -84,7 +84,7 @@ func TestPinnedRelayEventCommitCompletesBeforeReregistration(t *testing.T) {
 	contract := ForwardingContract{Mode: management.ForwardingMode_FORWARDING_MODE_EVENTS, EventAPIMajor: 1}
 	require.NoError(t, m.Register("relay", "127.0.0.1:1", "initial", contract))
 	info := m.Get("relay")
-	guard, err := m.PinEventRegistration(t.Context(), "relay", func(ForwardingContract) error { return nil })
+	guard, _, err := m.PinEventRegistration(t.Context(), "relay", func(ForwardingContract) error { return nil })
 	require.NoError(t, err)
 	entered, release := make(chan struct{}), make(chan struct{})
 	resume := sync.OnceFunc(func() { close(release) })
@@ -123,7 +123,7 @@ func TestPinnedRelayEventCommitCompletesBeforeReregistration(t *testing.T) {
 	info.mu.Lock()
 	info.PacketGeneration = math.MaxUint64
 	info.mu.Unlock()
-	last, err := m.PinEventRegistration(t.Context(), "relay", func(ForwardingContract) error { return nil })
+	last, _, err := m.PinEventRegistration(t.Context(), "relay", func(ForwardingContract) error { return nil })
 	require.NoError(t, err)
 	require.ErrorContains(t, m.Register("relay", "127.0.0.1:1", "exhausted", contract), "generation exhausted")
 	require.NoError(t, last(t.Context(), func() error { return nil }))

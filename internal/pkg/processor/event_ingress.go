@@ -80,7 +80,7 @@ type eventIngress struct {
 	retryRunning      bool
 	closed            bool
 	stopRetryOnce     sync.Once
-	pinRegistration   func(context.Context, *eventsv1.EventIngressOpen) (eventStreamOwner, error)
+	pinRegistration   func(context.Context, *eventsv1.EventIngressOpen) (eventStreamOwner, <-chan struct{}, error)
 	processingBlocked func() bool
 	flowControl       func() int32
 }
@@ -200,16 +200,20 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 		return status.Error(codes.FailedPrecondition, "producer profile has no event kinds")
 	}
 	var owner eventStreamOwner
+	var retired <-chan struct{}
 	if s.ingress.pinRegistration != nil {
-		owner, err = s.ingress.pinRegistration(stream.Context(), open)
+		owner, retired, err = s.ingress.pinRegistration(stream.Context(), open)
 		if err != nil {
 			return err
 		}
 	} else if err := eventregistration.ValidateOpen(stream.Context(), nil); err != nil {
 		return err
 	}
+	retiredErr := status.Error(codes.Aborted, "event producer registration retired")
+	send, stopSend := registrationSend(stream.Context(), retired, retiredErr, stream.Send)
+	defer stopSend()
 	lastFlow := s.ingress.currentFlowControl()
-	if err := stream.Send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED, AcceptedProfile: s.ingress.profile, FlowControl: lastFlow}); err != nil {
+	if err := send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED, AcceptedProfile: s.ingress.profile, FlowControl: lastFlow}); err != nil {
 		return err
 	}
 	key := ingressKey(open.SourceNodeId, open.ProducerSessionId)
@@ -242,6 +246,8 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 	for {
 		var msg *eventsv1.EventIngressMessage
 		select {
+		case <-retired:
+			return retiredErr
 		case result := <-received:
 			if result.err != nil {
 				return result.err
@@ -250,14 +256,14 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 		case <-stream.Context().Done():
 			return stream.Context().Err()
 		case <-ticker.C:
-			if owner != nil {
+			if retired == nil && owner != nil {
 				if err := owner(stream.Context(), func() error { return nil }); err != nil {
 					return err
 				}
 			}
 			flow := s.ingress.currentFlowControl()
 			if flow != lastFlow {
-				if err := stream.Send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_FLOW, FlowControl: flow}); err != nil {
+				if err := send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_FLOW, FlowControl: flow}); err != nil {
 					return err
 				}
 				lastFlow = flow
@@ -272,7 +278,7 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 		if err != nil {
 			return err
 		}
-		if err := stream.Send(ctrl); err != nil {
+		if err := send(ctrl); err != nil {
 			return err
 		}
 		lastFlow = ctrl.FlowControl

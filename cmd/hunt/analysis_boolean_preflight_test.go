@@ -36,6 +36,25 @@ func TestHunterAnalysisBooleansAllProfilesRejectBeforeDebug(t *testing.T) {
 	}
 }
 
+func TestHunterDNSHookFallbackRejectsBeforeDebug(t *testing.T) {
+	for _, protocol := range []string{"generic", "dns"} {
+		t.Run(protocol, func(t *testing.T) {
+			t.Setenv(hunterDNSTunnelingSetting.Environment, "")
+			require.NoError(t, os.Unsetenv(hunterDNSTunnelingSetting.Environment))
+			f := newHunterPreflightFixture(t, protocol)
+			setHunterPreflightLeaf(f.settings, "processor.tunneling_command", []any{"PRIVATE-hook"})
+			setHunterPreflightLeaf(f.settings, "hunter.debug_listen", "PRIVATE-invalid-debug-address")
+			f.load(t)
+			f.command.SetArgs(nil)
+			err := f.command.Execute()
+			require.ErrorContains(t, err, "processor.tunneling_command")
+			require.NotContains(t, err.Error(), "PRIVATE")
+			require.Zero(t, f.runtimeEntered)
+			f.assertNoStores(t)
+		})
+	}
+}
+
 func TestHunterAnalysisBooleanAllProfilesOwnedProjectionAndPrecedence(t *testing.T) {
 	for _, protocol := range []string{"generic", "voip", "dns", "http", "tls", "email", "radius"} {
 		t.Run(protocol, func(t *testing.T) {

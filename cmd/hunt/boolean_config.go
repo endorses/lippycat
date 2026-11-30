@@ -26,6 +26,7 @@ var (
 	dnsNoticesSetting         = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES"}
 	inventorySetting          = cmdutil.BoolSetting{Key: "events.inventory.enabled", Flag: "inventory", Environment: "LIPPYCAT_EVENTS_INVENTORY_ENABLED", Default: true}
 	sshSetting                = cmdutil.BoolSetting{Key: "events.ssh.enabled", Flag: "ssh-analysis", Environment: "LIPPYCAT_EVENTS_SSH_ENABLED", Default: true}
+	dnsTunnelingHookSetting   = cmdutil.StringSetting{Key: "processor.tunneling_command"}
 	includeHTTPHeadersSetting = cmdutil.BoolSetting{Key: "logs.include_http_headers", Environment: "LIPPYCAT_LOGS_INCLUDE_HTTP_HEADERS"}
 )
 
@@ -97,13 +98,15 @@ func resolveHunterBooleans(v *viper.Viper, flags *pflag.FlagSet) (hunterBooleans
 		if err != nil {
 			return hunterBooleans{}, err
 		}
-		if source != cmdutil.SourceDefault {
-			values.values[dnsNoticesSetting.Key] = legacy
-			values.dnsNoticesProvided = true
-		} else if v.GetString("processor.tunneling_command") != "" {
-			values.values[dnsNoticesSetting.Key] = true
-			values.dnsNoticesProvided = true
+		if source == cmdutil.SourceDefault {
+			command, err := dnsTunnelingHookSetting.Resolve(v, nil)
+			if err != nil {
+				return hunterBooleans{}, err
+			}
+			legacy = command != ""
 		}
+		values.values[dnsNoticesSetting.Key] = legacy
+		values.dnsNoticesProvided = source != cmdutil.SourceDefault || legacy
 	}
 	return values, nil
 }

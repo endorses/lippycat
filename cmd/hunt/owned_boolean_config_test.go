@@ -119,6 +119,45 @@ func TestHunterLegacyDNSBooleanStrictPresenceAndPrecedence(t *testing.T) {
 	require.False(t, values.value(dnsNoticesSetting))
 }
 
+func TestHunterDNSHookFallbackValidatesOnlySelectedString(t *testing.T) {
+	const key = "processor.tunneling_command"
+	for _, raw := range []string{"null", "false", "0", "1.5", "[PRIVATE-command]", "{PRIVATE: command}"} {
+		t.Run(raw, func(t *testing.T) {
+			v, flags := ownedBooleanFixture(t)
+			loadEventSpoolAgeYAML(t, v, hunterSettingYAML(key, raw))
+			_, err := resolveHunterBooleans(v, flags)
+			require.ErrorContains(t, err, key)
+			require.NotContains(t, err.Error(), "PRIVATE")
+			t.Setenv(hunterDNSTunnelingSetting.Environment, "false")
+			values, err := resolveHunterBooleans(v, flags)
+			require.NoError(t, err)
+			require.True(t, values.dnsNoticesProvided)
+			require.False(t, values.value(dnsNoticesSetting))
+			t.Setenv(hunterDNSTunnelingSetting.Environment, "PRIVATE-invalid")
+			t.Setenv(dnsNoticesSetting.Environment, "false")
+			values, err = resolveHunterBooleans(v, flags)
+			require.NoError(t, err)
+			require.True(t, values.dnsNoticesProvided)
+			require.False(t, values.value(dnsNoticesSetting))
+		})
+	}
+	for _, tc := range []struct {
+		raw     string
+		enabled bool
+	}{
+		{"''", false},
+		{"'false'", true},
+		{"'echo PRIVATE-command'", true},
+	} {
+		v, flags := ownedBooleanFixture(t)
+		loadEventSpoolAgeYAML(t, v, hunterSettingYAML(key, tc.raw))
+		values, err := resolveHunterBooleans(v, flags)
+		require.NoError(t, err)
+		require.Equal(t, tc.enabled, values.dnsNoticesProvided)
+		require.Equal(t, tc.enabled, values.value(dnsNoticesSetting))
+	}
+}
+
 func TestDedicatedDNSCanonicalFalseSkipsMalformedLegacy(t *testing.T) {
 	for _, source := range []string{"flag", "environment", "file"} {
 		t.Run(source, func(t *testing.T) {

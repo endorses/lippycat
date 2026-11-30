@@ -24,6 +24,17 @@ func ToPacketBatchWithOfflineFragmentOriginals(batch *pipeline.PacketBatch) (*da
 }
 
 func ToPacketBatchWithOfflineFragmentViews(batch *pipeline.PacketBatch, recipeVersion uint32) (*data.PacketBatch, error) {
+	return toPacketBatchWithFragmentViews(batch, recipeVersion, true)
+}
+
+// ToPacketBatchWithDurableFragmentViews preserves an older derived record when
+// projecting it alongside an independently verified group for a downstream
+// capability check. New exact source capture still uses the stricter encoder.
+func ToPacketBatchWithDurableFragmentViews(batch *pipeline.PacketBatch, recipeVersion uint32) (*data.PacketBatch, error) {
+	return toPacketBatchWithFragmentViews(batch, recipeVersion, false)
+}
+
+func toPacketBatchWithFragmentViews(batch *pipeline.PacketBatch, recipeVersion uint32, requireGroups bool) (*data.PacketBatch, error) {
 	if recipeVersion > packetwire.FragmentViewRecipeVersion {
 		return nil, packetwire.ErrFragmentViewRecipeUnsupported
 	}
@@ -33,7 +44,7 @@ func ToPacketBatchWithOfflineFragmentViews(batch *pipeline.PacketBatch, recipeVe
 			return nil, err
 		}
 		if envelope.FragmentOriginals == nil {
-			if packet.GetOfflineProvenance().GetRepresentation() == uint32(packetwire.OfflineDerivedRepresentative) {
+			if requireGroups && packet.GetOfflineProvenance().GetRepresentation() == uint32(packetwire.OfflineDerivedRepresentative) {
 				return nil, fmt.Errorf("derived file datagram has no physical fragment originals")
 			}
 			return packet, nil
@@ -88,6 +99,19 @@ func FromPacketBatchWithOfflineFragmentViews(batch *data.PacketBatch, recipeVers
 	if err := packetwire.ValidateBatchWithOfflineFragmentViews(batch, packetwire.OriginalPacketViewProfile, recipeVersion); err != nil {
 		return nil, err
 	}
+	return fromPacketBatchWithFragmentViews(batch, recipeVersion)
+}
+
+// FromPacketBatchWithDurableFragmentViews verifies the physical groups while
+// preserving previously retained records that used a legacy derived view.
+func FromPacketBatchWithDurableFragmentViews(batch *data.PacketBatch, recipeVersion uint32) (*pipeline.PacketBatch, error) {
+	if err := packetwire.ValidateBatchWithDurableFragmentViews(batch, packetwire.OriginalPacketViewProfile, recipeVersion); err != nil {
+		return nil, err
+	}
+	return fromPacketBatchWithFragmentViews(batch, recipeVersion)
+}
+
+func fromPacketBatchWithFragmentViews(batch *data.PacketBatch, recipeVersion uint32) (*pipeline.PacketBatch, error) {
 	return fromPacketBatch(batch, func(packet *data.CapturedPacket, source pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
 		if packet.GetOfflineFragmentOriginals() == nil {
 			return FromCapturedPacketWithOfflineProvenance(packet, source)

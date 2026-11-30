@@ -66,6 +66,7 @@ type custodySession struct {
 type custodyState struct {
 	Version                  int                        `json:"version"`
 	OfflineProvenanceVersion uint32                     `json:"offline_provenance_version,omitempty"`
+	FragmentOriginalsVersion uint32                     `json:"fragment_originals_version,omitempty"`
 	StoreID                  string                     `json:"store_id"`
 	Protection               string                     `json:"protection"`
 	Destination              string                     `json:"destination"`
@@ -101,7 +102,7 @@ func sessionKey(id *data.RawPacketIdentity) (string, error) {
 }
 
 func (s *Store) validateState() error {
-	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
+	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
 		return errors.New("raw custody checkpoint identity or bounds rejected")
 	}
 	count := 0
@@ -139,13 +140,13 @@ func (s *Store) validateState() error {
 			}
 			if !record.Processed {
 				batch := &data.PacketBatch{}
-				if err := validateBatchWireProfile(record.Payload, s.config.MaxRecordBytes, s.state.OfflineProvenanceVersion); err != nil {
+				if err := s.validatePayloadWire(record.Payload); err != nil {
 					return err
 				}
 				if err := (proto.UnmarshalOptions{RecursionLimit: 32}).Unmarshal(record.Payload, batch); err != nil {
 					return errors.New("corrupt accepted raw payload")
 				}
-				if err := packetwire.ValidateOfflineProvenanceBatch(batch, s.state.OfflineProvenanceVersion); err != nil {
+				if err := s.validatePayloadBatch(batch); err != nil {
 					return err
 				}
 				hash, err := BatchDigest(batch)
@@ -182,8 +183,17 @@ func batchMatches(id *data.RawPacketIdentity, b *data.PacketBatch) bool {
 	return b != nil && b.HunterId == id.SourceId && b.ProducerSessionId == id.ProducerSessionId && b.CaptureEpoch == id.CaptureEpoch && b.Sequence > 0
 }
 
+func (s *Store) validatePayloadWire(encoded []byte) error {
+	return validateBatchWireProfile(encoded, s.config.MaxRecordBytes, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion)
+}
+
+func (s *Store) validatePayloadBatch(batch *data.PacketBatch) error {
+	return packetwire.ValidateDurableOfflineBatch(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion)
+}
+
 func (s *Store) clone() custodyState {
-	state := custodyState{Version: s.state.Version, OfflineProvenanceVersion: s.state.OfflineProvenanceVersion, StoreID: s.state.StoreID, Protection: s.state.Protection, Destination: s.state.Destination, Sessions: make(map[string]*custodySession, len(s.state.Sessions))}
+	state := s.state
+	state.Sessions = make(map[string]*custodySession, len(s.state.Sessions))
 	for key, session := range s.state.Sessions {
 		copy := *session
 		copy.Records = append([]acceptedRecord(nil), session.Records...)
@@ -234,7 +244,7 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 	if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil || message.Identity.DestinationId != s.config.DestinationID {
 		return nil, false, errors.New("invalid raw custody identity")
 	}
-	if message.SessionRetirementVersion != 0 || message.OfflineProvenanceVersion != 0 {
+	if hasOpenOnlyNegotiation(message) {
 		return nil, false, errors.New("raw session negotiation is open-only")
 	}
 	if message.RetireSession && !canonicalRetirement(message) {
@@ -279,10 +289,10 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 		if len(encoded) > s.config.MaxRecordBytes {
 			return nil, false, errors.New("raw payload record limit exceeded")
 		}
-		if err := validateBatchWireProfile(encoded, s.config.MaxRecordBytes, s.state.OfflineProvenanceVersion); err != nil {
+		if err := s.validatePayloadWire(encoded); err != nil {
 			return nil, false, err
 		}
-		if err := packetwire.ValidateOfflineProvenanceBatch(message.Batch, s.state.OfflineProvenanceVersion); err != nil {
+		if err := s.validatePayloadBatch(message.Batch); err != nil {
 			return nil, false, err
 		}
 		digest, err := BatchDigest(message.Batch)
@@ -368,7 +378,7 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 		receipt.Losses = message.Losses
 	} else if message.RetireSession {
 		session.RetirementRequested = true
-		next.Version = 3
+		next.Version = max(next.Version, 3)
 		outcome, err := s.commitOutcome(next)
 		if err != nil {
 			return nil, false, &securestore.CommitError{Op: "request raw custody retirement", Outcome: outcome, Err: err}
@@ -418,13 +428,13 @@ func (s *Store) Pending(limit int) ([]Pending, error) {
 		for _, record := range session.Records {
 			if !record.Processed {
 				batch := &data.PacketBatch{}
-				if err := validateBatchWireProfile(record.Payload, s.config.MaxRecordBytes, s.state.OfflineProvenanceVersion); err != nil {
+				if err := s.validatePayloadWire(record.Payload); err != nil {
 					return nil, err
 				}
 				if err := (proto.UnmarshalOptions{RecursionLimit: 32}).Unmarshal(record.Payload, batch); err != nil {
 					return nil, err
 				}
-				if err := packetwire.ValidateOfflineProvenanceBatch(batch, s.state.OfflineProvenanceVersion); err != nil {
+				if err := s.validatePayloadBatch(batch); err != nil {
 					return nil, err
 				}
 				result = append(result, Pending{proto.Clone(session.Identity).(*data.RawPacketIdentity), batch, time.Unix(0, record.AcceptedNS)})

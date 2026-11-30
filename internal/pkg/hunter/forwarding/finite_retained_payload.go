@@ -62,7 +62,7 @@ func (m *Manager) advanceFinitePublisher(observer replayObservationProcessor, at
 // its input and metadata through this call. The ordered native caller must hold
 // no parser or policy locks. Each attempt rechecks the original authority.
 func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
-	if m.config.FiniteReplayQueue == nil {
+	if !m.usesFinitePublication() {
 		full, err := m.AddObservedPacketWithPreparation(envelope, func() error {
 			if err := grpcadapter.SetMetadataWithPool(envelope, metadata, m.config.ForwardingPayloadPool); err != nil {
 				return fmt.Errorf("normalize retained packet metadata: %w", err)

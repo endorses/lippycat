@@ -8,6 +8,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/google/gopacket"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
@@ -16,7 +17,7 @@ const FragmentOriginalsVersion uint32 = 1
 const OfflineFragmentOriginalsFieldNumber protowire.Number = 20
 const FragmentViewRecipeVersion uint32 = 1
 
-var ErrFragmentOriginalsUnsupported = errors.New("physical fragment originals require negotiated finite best-effort replay")
+var ErrFragmentOriginalsUnsupported = errors.New("physical fragment originals require a compatible finite replay profile")
 var ErrFragmentViewRecipeUnsupported = fmt.Errorf("reassembled fragment view recipe is unavailable: %w", ErrFragmentOriginalsUnsupported)
 
 // ValidateBatchWithOfflineFragmentOriginals validates exact file envelopes and
@@ -27,6 +28,16 @@ func ValidateBatchWithOfflineFragmentOriginals(batch *data.PacketBatch, view uin
 }
 
 func ValidateBatchWithOfflineFragmentViews(batch *data.PacketBatch, view, recipeVersion uint32) error {
+	return validateBatchWithOfflineFragmentViews(batch, view, recipeVersion, true)
+}
+
+// ValidateBatchWithDurableFragmentViews preserves previously retained derived
+// records through a prepared reliable stream and validates any attached group.
+func ValidateBatchWithDurableFragmentViews(batch *data.PacketBatch, view, recipeVersion uint32) error {
+	return validateBatchWithOfflineFragmentViews(batch, view, recipeVersion, false)
+}
+
+func validateBatchWithOfflineFragmentViews(batch *data.PacketBatch, view, recipeVersion uint32, requireGroups bool) error {
 	if recipeVersion > FragmentViewRecipeVersion {
 		return ErrFragmentViewRecipeUnsupported
 	}
@@ -36,25 +47,50 @@ func ValidateBatchWithOfflineFragmentViews(batch *data.PacketBatch, view, recipe
 	if err := validateBatchRepresentations(batch, view, OfflineProvenanceVersion, true); err != nil {
 		return err
 	}
+	if err := validateOfflineFragmentHeaders(batch, recipeVersion, requireGroups); err != nil {
+		return err
+	}
+	return validateFragmentRecordLengths(batch)
+}
+
+func validateOfflineFragmentHeaders(batch *data.PacketBatch, recipeVersion uint32, requireGroups bool) error {
 	for i, packet := range batch.GetPackets() {
-		if packet.GetOfflineFragmentOriginals() == nil && packet.GetOfflineProvenance().GetRepresentation() == uint32(OfflineDerivedRepresentative) {
-			return fmt.Errorf("packet %d: derived file datagram has no physical fragment originals", i)
+		if packet.GetOfflineFragmentOriginals() == nil {
+			if requireGroups && packet.GetOfflineProvenance().GetRepresentation() == uint32(OfflineDerivedRepresentative) {
+				return fmt.Errorf("packet %d: derived file datagram has no physical fragment originals", i)
+			}
+			continue
 		}
-		if packet.GetOfflineFragmentOriginals() != nil {
-			if err := validateOfflineFragmentHeader(packet); err != nil {
+		if err := validateOfflineFragmentHeader(packet); err != nil {
+			return fmt.Errorf("packet %d: %w", i, err)
+		}
+		if _, err := OfflineFragmentViewRecipe(packet.OfflineFragmentOriginals, recipeVersion); err != nil {
+			return fmt.Errorf("packet %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func validateFragmentRecordLengths(batch *data.PacketBatch) error {
+	for i, packet := range batch.GetPackets() {
+		for _, record := range packet.GetOfflineFragmentOriginals().GetRecords() {
+			if _, _, err := validateFragmentRecord(record); err != nil {
 				return fmt.Errorf("packet %d: %w", i, err)
-			}
-			if _, err := OfflineFragmentViewRecipe(packet.OfflineFragmentOriginals, recipeVersion); err != nil {
-				return fmt.Errorf("packet %d: %w", i, err)
-			}
-			for _, record := range packet.OfflineFragmentOriginals.Records {
-				if record == nil || len(record.ProtoReflect().GetUnknown()) != 0 || len(record.Data) == 0 || uint64(len(record.Data)) != uint64(record.GetCapture().GetCaptureLength()) {
-					return fmt.Errorf("packet %d: invalid physical fragment record", i)
-				}
 			}
 		}
 	}
 	return nil
+}
+
+func validateFragmentRecord(record *data.OfflineFragmentRecord) (gopacket.CaptureInfo, bool, error) {
+	if record == nil || len(record.ProtoReflect().GetUnknown()) != 0 || len(record.Data) == 0 {
+		return gopacket.CaptureInfo{}, false, errors.New("invalid physical fragment record")
+	}
+	ci, known, err := infoFromProto(record.Capture)
+	if err != nil || len(record.Data) != ci.CaptureLength {
+		return gopacket.CaptureInfo{}, false, errors.New("invalid physical fragment capture information")
+	}
+	return ci, known, nil
 }
 
 // OfflineFragmentViewRecipe validates the shape and permission for a recipe
@@ -143,14 +179,14 @@ func DecodeOfflineFragmentOriginals(packet *data.CapturedPacket) (OfflineProvena
 	records := make([]packetview.FragmentRecord, len(packet.OfflineFragmentOriginals.Records))
 	payload := 0
 	for i, record := range packet.OfflineFragmentOriginals.Records {
-		if record == nil || len(record.ProtoReflect().GetUnknown()) != 0 || len(record.Data) == 0 || len(record.Data) > constants.MaxGRPCMessageSize-payload {
-			return OfflineProvenance{}, nil, errors.New("invalid or oversized physical fragment record")
-		}
-		payload += len(record.Data)
-		ci, known, err := infoFromProto(record.Capture)
+		ci, known, err := validateFragmentRecord(record)
 		if err != nil {
 			return OfflineProvenance{}, nil, err
 		}
+		if len(record.Data) > constants.MaxGRPCMessageSize-payload {
+			return OfflineProvenance{}, nil, errors.New("oversized physical fragment records")
+		}
+		payload += len(record.Data)
 		if known && value.ObservationTimeKnown && ci.Timestamp.After(value.ObservationTime) {
 			return OfflineProvenance{}, nil, errors.New("physical fragment time exceeds the capture high-water")
 		}

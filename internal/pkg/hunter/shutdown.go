@@ -334,6 +334,9 @@ func (h *Hunter) drainAcceptedWork() {
 		if err == nil {
 			err = h.waitReliablePacketDelivery(ctx, target)
 		}
+		if producer := h.reliablePacketProducer(); producer != nil {
+			err = errors.Join(err, producer.ReliableFiniteProductionError())
+		}
 	} else {
 		err = forwarding.ErrDeliveryIncomplete
 		if route != nil {

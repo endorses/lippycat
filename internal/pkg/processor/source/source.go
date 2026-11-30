@@ -71,7 +71,8 @@ type PacketBatch struct {
 	// OfflineProvenanceVersion selects a local processing projection only. It
 	// neither authorizes file facts nor negotiates an external wire profile.
 	OfflineProvenanceVersion uint32
-	// FragmentOriginalsVersion is set only by negotiated finite packet ingress.
+	// FragmentOriginalsVersion is set by negotiated finite packet ingress or
+	// verified recovery from a store prepared for physical fragment groups.
 	FragmentOriginalsVersion  uint32
 	FragmentViewRecipeVersion uint32
 	// ReplayPass is local finite-pass identity, never a remote or wire claim.
@@ -552,9 +553,21 @@ func FromProtoBatchWithOfflineFragmentOriginalsE(pb *data.PacketBatch) (*PacketB
 // FromProtoBatchWithOfflineFragmentViewsE verifies reassembly and any selected
 // view recipe before handing its logical packet and physical members to sinks.
 func FromProtoBatchWithOfflineFragmentViewsE(pb *data.PacketBatch, recipeVersion uint32) (*PacketBatch, error) {
-	batch, err := fromFileProtoBatch(pb, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
+	return fromFragmentProtoBatch(pb, recipeVersion, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
 		return grpcadapter.FromPacketBatchWithOfflineFragmentViews(wire, recipeVersion)
 	})
+}
+
+// FromProtoBatchWithDurableFragmentViewsE verifies physical groups while
+// preserving ordinary records that were committed before groups were supported.
+func FromProtoBatchWithDurableFragmentViewsE(pb *data.PacketBatch, recipeVersion uint32) (*PacketBatch, error) {
+	return fromFragmentProtoBatch(pb, recipeVersion, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
+		return grpcadapter.FromPacketBatchWithDurableFragmentViews(wire, recipeVersion)
+	})
+}
+
+func fromFragmentProtoBatch(pb *data.PacketBatch, recipeVersion uint32, decode func(*data.PacketBatch) (*pipeline.PacketBatch, error)) (*PacketBatch, error) {
+	batch, err := fromFileProtoBatch(pb, decode)
 	if batch != nil {
 		batch.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
 		batch.FragmentViewRecipeVersion = recipeVersion
@@ -650,7 +663,9 @@ func (b *PacketBatch) ToFragmentTransportProtoBatchE() (*data.PacketBatch, error
 		return nil, packetwire.ErrFragmentOriginalsUnsupported
 	}
 	return b.toProtoBatchE(func(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
-		return grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, b.FragmentViewRecipeVersion)
+		// A recovered durable batch may also carry an older representative
+		// record. Only real physical groups need the subscriber's capability.
+		return grpcadapter.ToPacketBatchWithDurableFragmentViews(batch, b.FragmentViewRecipeVersion)
 	})
 }
 

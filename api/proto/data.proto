@@ -109,6 +109,11 @@ message ReliablePacketMessage {
     // also requires original packet-view profile 1. It grants no live authority.
     // Reliable version 1 also requires joined session retirement version 1.
     uint32 offline_provenance_version = 13;
+    // Payload-free open only. Both selections are required to stay fixed for
+    // this stream. Original groups require exact file provenance and verified
+    // reconstruction before custody. The recipe capability is independent.
+    uint32 fragment_originals_version = 14;
+    uint32 fragment_view_recipe_version = 15;
 }
 
 message RawPacketReceipt {
@@ -148,6 +153,9 @@ message ReliablePacketControl {
     // Offer/selection is immutable for this registration or stream; version 1
     // also requires original packet-view profile 1. It grants no live authority.
     uint32 offline_provenance_version = 9;
+    // Readiness only. A route may select only capabilities it can preserve.
+    uint32 fragment_originals_version = 10;
+    uint32 fragment_view_recipe_version = 11;
 }
 
 message RelayPacketMessage {

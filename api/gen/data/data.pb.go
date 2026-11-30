@@ -835,8 +835,13 @@ type ReliablePacketMessage struct {
 	// also requires original packet-view profile 1. It grants no live authority.
 	// Reliable version 1 also requires joined session retirement version 1.
 	OfflineProvenanceVersion uint32 `protobuf:"varint,13,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Payload-free open only. Both selections are required to stay fixed for
+	// this stream. Original groups require exact file provenance and verified
+	// reconstruction before custody. The recipe capability is independent.
+	FragmentOriginalsVersion  uint32 `protobuf:"varint,14,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
+	FragmentViewRecipeVersion uint32 `protobuf:"varint,15,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ReliablePacketMessage) Reset() {
@@ -956,6 +961,20 @@ func (x *ReliablePacketMessage) GetSessionRetirementVersion() uint32 {
 func (x *ReliablePacketMessage) GetOfflineProvenanceVersion() uint32 {
 	if x != nil {
 		return x.OfflineProvenanceVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketMessage) GetFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.FragmentOriginalsVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketMessage) GetFragmentViewRecipeVersion() uint32 {
+	if x != nil {
+		return x.FragmentViewRecipeVersion
 	}
 	return 0
 }
@@ -1101,8 +1120,11 @@ type ReliablePacketControl struct {
 	// Offer/selection is immutable for this registration or stream; version 1
 	// also requires original packet-view profile 1. It grants no live authority.
 	OfflineProvenanceVersion uint32 `protobuf:"varint,9,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Readiness only. A route may select only capabilities it can preserve.
+	FragmentOriginalsVersion  uint32 `protobuf:"varint,10,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
+	FragmentViewRecipeVersion uint32 `protobuf:"varint,11,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ReliablePacketControl) Reset() {
@@ -1194,6 +1216,20 @@ func (x *ReliablePacketControl) GetSessionRetirementVersion() uint32 {
 func (x *ReliablePacketControl) GetOfflineProvenanceVersion() uint32 {
 	if x != nil {
 		return x.OfflineProvenanceVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketControl) GetFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.FragmentOriginalsVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketControl) GetFragmentViewRecipeVersion() uint32 {
+	if x != nil {
+		return x.FragmentViewRecipeVersion
 	}
 	return 0
 }
@@ -6019,7 +6055,7 @@ const file_data_proto_rawDesc = "" +
 	"\tsignature\x18\x06 \x01(\fR\tsignature\">\n" +
 	"\x12RawPacketLossRange\x12\x14\n" +
 	"\x05first\x18\x01 \x01(\x04R\x05first\x12\x12\n" +
-	"\x04last\x18\x02 \x01(\x04R\x04last\"\x96\x05\n" +
+	"\x04last\x18\x02 \x01(\x04R\x04last\"\x95\x06\n" +
 	"\x15ReliablePacketMessage\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x19\n" +
@@ -6034,7 +6070,9 @@ const file_data_proto_rawDesc = "" +
 	" \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13packet_view_profile\x18\v \x01(\rR\x11packetViewProfile\x12<\n" +
 	"\x1asession_retirement_version\x18\f \x01(\rR\x18sessionRetirementVersion\x12<\n" +
-	"\x1aoffline_provenance_version\x18\r \x01(\rR\x18offlineProvenanceVersion\"\xbb\x03\n" +
+	"\x1aoffline_provenance_version\x18\r \x01(\rR\x18offlineProvenanceVersion\x12<\n" +
+	"\x1afragment_originals_version\x18\x0e \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
+	"\x1cfragment_view_recipe_version\x18\x0f \x01(\rR\x19fragmentViewRecipeVersion\"\xbb\x03\n" +
 	"\x10RawPacketReceipt\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x1a\n" +
@@ -6046,7 +6084,7 @@ const file_data_proto_rawDesc = "" +
 	"\fauthority_id\x18\b \x01(\tR\vauthorityId\x12\x1c\n" +
 	"\tsignature\x18\t \x01(\fR\tsignature\x12<\n" +
 	"\x1asession_retirement_version\x18\n" +
-	" \x01(\rR\x18sessionRetirementVersion\"\x88\x04\n" +
+	" \x01(\rR\x18sessionRetirementVersion\"\x87\x05\n" +
 	"\x15ReliablePacketControl\x126\n" +
 	"\acontrol\x18\x01 \x01(\v2\x1c.lippycat.data.StreamControlR\acontrol\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x12<\n" +
@@ -6056,7 +6094,10 @@ const file_data_proto_rawDesc = "" +
 	"\x12raw_link_type_bits\x18\x06 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\x12<\n" +
 	"\x1asession_retirement_version\x18\b \x01(\rR\x18sessionRetirementVersion\x12<\n" +
-	"\x1aoffline_provenance_version\x18\t \x01(\rR\x18offlineProvenanceVersion\"\xa5\x02\n" +
+	"\x1aoffline_provenance_version\x18\t \x01(\rR\x18offlineProvenanceVersion\x12<\n" +
+	"\x1afragment_originals_version\x18\n" +
+	" \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
+	"\x1cfragment_view_recipe_version\x18\v \x01(\rR\x19fragmentViewRecipeVersion\"\xa5\x02\n" +
 	"\x12RelayPacketMessage\x12\x19\n" +
 	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x120\n" +

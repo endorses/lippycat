@@ -500,7 +500,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	var h *Hunter
 	// Preferential service of the SIP lane may otherwise move an offer or
 	// a successor call ahead of earlier RTP on the finite source.
-	orderedFileSelection := len(config.OfflineFiles) > 0 && (config.ForwardMode == "events" && config.VoIPMode || config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort")
+	orderedFileSelection := len(config.OfflineFiles) > 0 && (config.PreserveFragmentOriginals || config.ForwardMode == "events" && config.VoIPMode || config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort")
 	captureManager := huntercapture.New(huntercapture.Config{
 		AdmissionAllowed:             func() bool { return h == nil || h.packetDestinationProductionAllowed() },
 		FiniteForwardingBackpressure: orderedFileSelection,
@@ -983,7 +983,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			PacketPassRetryTimeout:    h.config.SendTimeout,
 			RetainedOutputOnly:        recoveringPackets,
 			BestEffortReplayIdentity:  h.bestEffortReplayOffer(),
-			PreserveFragmentOriginals: h.config.PreserveFragmentOriginals,
+			PreserveFragmentOriginals: h.config.PreserveFragmentOriginals || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
 					return false

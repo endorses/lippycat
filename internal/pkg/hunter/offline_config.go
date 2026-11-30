@@ -99,8 +99,13 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 // ValidateOfflinePacketDelivery checks the resolved transport before the
 // command starts a debug listener or the hunter opens its capture resources.
 func ValidateOfflinePacketDelivery(config Config) error {
-	if config.PreserveFragmentOriginals && (!config.VoIPMode || len(config.OfflineFiles) == 0 || config.ForwardMode != "" && config.ForwardMode != "packets" || config.Packets.DeliveryProfile != "best_effort") {
-		return errors.New("preserve-fragment-originals requires finite hunt voip best-effort packet replay")
+	if config.PreserveFragmentOriginals {
+		if !config.VoIPMode || len(config.OfflineFiles) == 0 || config.ForwardMode != "" && config.ForwardMode != "packets" {
+			return errors.New("preserve-fragment-originals requires finite hunt voip packet replay")
+		}
+		if config.FilterPolicy.Owner == "li" || config.LearnedRuntime != nil || len(config.LearnedAdapters) != 0 {
+			return errors.New("preserve-fragment-originals does not support learned or LI capture authority")
+		}
 	}
 	if len(config.OfflineFiles) == 0 || config.ForwardMode == "events" || config.Packets.DeliveryProfile != "best_effort" {
 		return nil

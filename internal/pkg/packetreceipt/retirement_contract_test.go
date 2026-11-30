@@ -76,4 +76,12 @@ func TestSessionRetirementSelectionIsClosed(t *testing.T) {
 	message.OfflineProvenanceVersion = 1
 	require.False(t, canonicalRetirement(message), "retirement cannot negotiate physical provenance")
 	require.Error(t, ValidateIngressShape(message))
+	message.OfflineProvenanceVersion = 0
+	message.FragmentOriginalsVersion = 1
+	require.False(t, canonicalRetirement(message), "retirement cannot negotiate fragment originals")
+	require.Error(t, ValidateIngressShape(message))
+	message.FragmentOriginalsVersion = 0
+	message.FragmentViewRecipeVersion = 1
+	require.False(t, canonicalRetirement(message), "retirement cannot negotiate a fragment view recipe")
+	require.Error(t, ValidateIngressShape(message))
 }

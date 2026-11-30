@@ -30,7 +30,7 @@ func (s *Spool) SealForRetirement(ctx context.Context, id Identity, targetLastSe
 		return nil
 	}
 	next := cloneState(s.state)
-	next.Version, next.RetirementRequested = 4, true
+	next.Version, next.RetirementRequested = max(next.Version, retirementCheckpointVersion), true
 	return s.commitMetadata(next, "seal packet spool retirement")
 }
 

@@ -3,6 +3,7 @@
 package hunt
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +11,10 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
@@ -19,7 +24,18 @@ import (
 )
 
 func TestHuntVoIPFileReplayPreservesFragmentOriginalsAtProcessor(t *testing.T) {
+	testHuntVoIPFragmentOriginals(t, false)
+}
+
+func TestHuntVoIPReliableFileReplayPreservesFragmentOriginalsAtProcessor(t *testing.T) {
+	testHuntVoIPFragmentOriginals(t, true)
+}
+
+func testHuntVoIPFragmentOriginals(t *testing.T, reliable bool) {
+	t.Helper()
 	const hunterID = "fragment-edge"
+	const processorID = "voip-file-receiver"
+	const passes = 2
 	for _, inputKind := range []struct {
 		name  string
 		ipv6  bool
@@ -74,20 +90,53 @@ func TestHuntVoIPFileReplayPreservesFragmentOriginalsAtProcessor(t *testing.T) {
 			pcap := processor.DefaultPcapWriterConfig()
 			pcap.Enabled = true
 			pcap.OutputDir = filepath.Join(dir, "calls")
-			p, err := processor.New(processor.Config{
-				ProcessorID: "voip-file-receiver", ListenAddr: "127.0.0.1:0", WriteFile: output, PcapWriterConfig: pcap,
+			config := processor.Config{
+				ProcessorID: processorID, ListenAddr: "127.0.0.1:0", WriteFile: output, PcapWriterConfig: pcap,
 				FilterFile: filepath.Join(dir, "filters", "filters.yaml"),
 				TLSEnabled: true, TLSClientAuth: true, TLSCAFile: cert, TLSCertFile: cert, TLSKeyFile: key,
-			})
+			}
+			args := []string{"--preserve-fragment-originals", "--sip-port=", "--rtp-port-range="}
+			var spoolConfig packetspool.Config
+			if reliable {
+				spoolConfig = configureReliableFragmentReplay(t, &config, dir, hunterID, cert, key)
+				args = append(args, "--packet-delivery-profile=reliable")
+			}
+			p, err := processor.New(config)
 			require.NoError(t, err)
 			join := startVoIPReplayProcessor(t, p,
 				&management.Filter{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true})
 			// Port-specific kernel predicates may omit later fragments. This
 			// input uses the full Ethernet capture before SIP selection.
-			runVoIPFileReplay(t, hunterID, p.ListenAddr(), input, cert, key, 2,
-				"--preserve-fragment-originals", "--sip-port=", "--rtp-port-range=")
-			require.EqualValues(t, 2, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+			runVoIPFileReplay(t, hunterID, p.ListenAddr(), input, cert, key, passes, args...)
+			require.EqualValues(t, passes, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+			if reliable {
+				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: hunterID})
+				require.NoError(t, err)
+				counts := status.GetProcessorStats().GetRawPackets().GetReceiver()
+				require.NotNil(t, counts)
+				require.EqualValues(t, passes, counts.GetCheckpointedPacketProducts())
+				require.Zero(t, counts.GetDuplicatePacketProducts())
+			}
 			join()
+			if reliable {
+				spool, err := packetspool.Open(spoolConfig)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, spool.Close()) })
+				status := spool.Status()
+				require.Equal(t, packetwire.FragmentOriginalsVersion, spool.FragmentOriginalsVersion())
+				require.EqualValues(t, 1, status.LastSequence)
+				require.EqualValues(t, 1, status.AckedSequence, "one signed batch receipt covers the final pass's selected datagram")
+				require.True(t, status.RetirementConfirmed)
+				require.Zero(t, status.PendingRecords)
+				store, err := packetreceipt.Open(config.PacketCustody.Store)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				require.Equal(t, packetwire.FragmentOriginalsVersion, store.FragmentOriginalsVersion())
+				stats := store.Stats()
+				require.Equal(t, passes, stats.HistoryRecords, "one durable record per verified datagram")
+				require.Equal(t, passes, stats.Sessions, "each completed pass owns a distinct session")
+				require.Zero(t, stats.PendingRecords)
+			}
 			readGroups := func(path string) int {
 				t.Helper()
 				result, err := os.Open(path)
@@ -111,19 +160,53 @@ func TestHuntVoIPFileReplayPreservesFragmentOriginalsAtProcessor(t *testing.T) {
 					require.True(t, ci.Timestamp.Equal(info.Timestamp))
 				}
 			}
-			require.Equal(t, 2, readGroups(output))
+			require.Equal(t, passes, readGroups(output))
 			calls, err := filepath.Glob(filepath.Join(pcap.OutputDir, "*.pcap"))
 			require.NoError(t, err)
 			callGroups := 0
 			for _, path := range calls {
 				callGroups += readGroups(path)
 			}
-			require.Equal(t, 2, callGroups)
+			require.Equal(t, passes, callGroups)
 		})
 	}
 }
 
+func reliableFragmentReplaySpool(t *testing.T, dir, hunterID, processorID, cert string) packetspool.Config {
+	t.Helper()
+	delivery := packetforwarding.Config{DeliveryProfile: "reliable", AckScope: "receiver", DestinationID: processorID, TrustedCert: cert,
+		Spool: packetforwarding.SpoolConfig{Directory: filepath.Join(dir, "spool"), Protection: "private"}}
+	spoolConfig, err := delivery.SpoolConfig(hunterID)
+	require.NoError(t, err)
+	require.NoError(t, packetspool.Initialize(spoolConfig))
+	path := filepath.Join(dir, "hunter.yaml")
+	config := fmt.Sprintf("hunter:\n  packets:\n    destination_id: %q\n    trusted_cert: %q\n    spool:\n      dir: %q\n      protection: private\n",
+		processorID, cert, spoolConfig.Directory)
+	require.NoError(t, os.WriteFile(path, []byte(config), 0600))
+	t.Setenv(voipReplayConfigEnvironment, path)
+	return spoolConfig
+}
+
+func configureReliableFragmentReplay(t *testing.T, config *processor.Config, dir, hunterID, cert, key string) packetspool.Config {
+	t.Helper()
+	spoolConfig := reliableFragmentReplaySpool(t, dir, hunterID, config.ProcessorID, cert)
+	store := packetreceipt.StoreConfig{Directory: filepath.Join(dir, "custody"), DestinationID: config.ProcessorID, Protection: "private",
+		MaxBytes: 1 << 20, MaxRecordBytes: 64 << 10, MaxSessions: 4, MaxRecords: 8, MaxLossRanges: 4}
+	require.NoError(t, packetreceipt.Initialize(store))
+	config.PacketCustody = processor.PacketCustodyConfig{Enabled: true, Store: store, AuthorityID: config.ProcessorID, SigningCertificate: cert, SigningKey: key}
+	return spoolConfig
+}
+
 func TestHuntVoIPFragmentGroupKeepsItsIndependentRTPSelection(t *testing.T) {
+	testHuntVoIPFragmentGroupRTPSelection(t, false)
+}
+
+func TestHuntVoIPReliableFragmentGroupKeepsItsIndependentRTPSelection(t *testing.T) {
+	testHuntVoIPFragmentGroupRTPSelection(t, true)
+}
+
+func testHuntVoIPFragmentGroupRTPSelection(t *testing.T, reliable bool) {
+	t.Helper()
 	const hunterID = "fragment-rtp-edge"
 	dir := t.TempDir()
 	input := filepath.Join(dir, "media.pcap")
@@ -156,8 +239,20 @@ func TestHuntVoIPFragmentGroupKeepsItsIndependentRTPSelection(t *testing.T) {
 			if independent {
 				filters = append(filters, &management.Filter{Id: "media-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.2", Enabled: true})
 			}
-			p := newVoIPReplayReceiver(t, receiverDir, output, certificate, key, filters...)
-			log, err := executeVoIPFileReplay(t, hunterID, p.ListenAddr(), input, certificate, key, 1, "--preserve-fragment-originals", "--sip-port=", "--rtp-port-range=")
+			config := processor.Config{
+				ProcessorID: "voip-file-receiver", ListenAddr: "127.0.0.1:0", WriteFile: output,
+				FilterFile: filepath.Join(receiverDir, "filters", "filters.yaml"),
+				TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key,
+			}
+			args := []string{"--preserve-fragment-originals", "--sip-port=", "--rtp-port-range="}
+			if reliable {
+				configureReliableFragmentReplay(t, &config, receiverDir, hunterID, certificate, key)
+				args = append(args, "--packet-delivery-profile=reliable")
+			}
+			p, err := processor.New(config)
+			require.NoError(t, err)
+			startVoIPReplayProcessor(t, p, filters...)
+			log, err := executeVoIPFileReplay(t, hunterID, p.ListenAddr(), input, certificate, key, 1, args...)
 			wantFrames, wantProducts := frames, 2
 			if independent {
 				require.NoError(t, err, "%s", log)

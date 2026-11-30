@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -27,6 +28,20 @@ func TestReliableRelayUnknownControlFieldsRefuseBeforeState(t *testing.T) {
 			require.Zero(t, stream.selectedOffline)
 			require.True(t, proto.Equal(before, control))
 		}
+	}
+}
+
+func TestReliableRelayRefusesPhysicalFragmentNegotiation(t *testing.T) {
+	for _, versions := range [][2]uint32{{1, 0}, {0, 1}, {1, 1}} {
+		sink := &widthReliableSink{control: &data.ReliablePacketControl{FragmentOriginalsVersion: versions[0], FragmentViewRecipeVersion: versions[1]}}
+		stream := &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: sink}
+		message := &data.ReliablePacketMessage{FragmentOriginalsVersion: versions[0], FragmentViewRecipeVersion: versions[1]}
+		require.ErrorIs(t, stream.Send(message), packetwire.ErrFragmentOriginalsUnsupported)
+		require.Empty(t, sink.sent)
+		require.False(t, stream.opened)
+		_, err := stream.Recv()
+		require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+		require.False(t, stream.ready)
 	}
 }
 

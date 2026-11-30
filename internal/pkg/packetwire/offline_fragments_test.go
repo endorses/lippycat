@@ -48,3 +48,24 @@ func TestOfflineFragmentOriginalsBoundsAndAttribution(t *testing.T) {
 	packet.InheritedMatchedFilterIds = []string{"inherited"}
 	require.ErrorContains(t, validateOfflineFragmentHeader(packet), "inherited selection")
 }
+
+func TestDurableFragmentWireBoundsBeforeDecode(t *testing.T) {
+	packetTag := protowire.AppendTag(nil, OfflineFragmentOriginalsFieldNumber, protowire.BytesType)
+	encode := func(packet []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(nil, 4, protowire.BytesType), packet)
+	}
+	version := protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 1)
+	group := append([]byte(nil), version...)
+	for range constants.MaxIPFragmentRecords {
+		group = protowire.AppendBytes(protowire.AppendTag(group, 2, protowire.BytesType), nil)
+	}
+	packet := protowire.AppendBytes(append([]byte(nil), packetTag...), group)
+	require.NoError(t, ValidateDurableOfflineBatchWire(encode(packet), OfflineProvenanceVersion, FragmentOriginalsVersion))
+	require.ErrorIs(t, ValidateDurableOfflineBatchWire(encode(packet), 0, FragmentOriginalsVersion), ErrFragmentOriginalsUnsupported)
+	require.ErrorIs(t, ValidateDurableOfflineBatchWire(encode(packet), OfflineProvenanceVersion, 0), ErrFragmentOriginalsUnsupported)
+	doubled := protowire.AppendBytes(append(packet, packetTag...), version)
+	require.ErrorContains(t, ValidateDurableOfflineBatchWire(encode(doubled), OfflineProvenanceVersion, FragmentOriginalsVersion), "duplicate")
+	group = protowire.AppendBytes(protowire.AppendTag(group, 2, protowire.BytesType), nil)
+	tooMany := protowire.AppendBytes(packetTag, group)
+	require.Error(t, ValidateDurableOfflineBatchWire(encode(tooMany), OfflineProvenanceVersion, FragmentOriginalsVersion))
+}

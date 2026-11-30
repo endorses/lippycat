@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 )
 
@@ -16,27 +17,30 @@ import (
 // initialization anchor must still match the separately protected identity file.
 // Version 3 adds the sticky provenance profile without requiring epoch rotation.
 // Version 4 adds durable sender retirement; it supports either provenance profile.
+// Version 5 adds physical fragment groups and requires exact file provenance.
 func (s *Spool) validCheckpointIdentity(next state) bool {
-	if !s.matches(next.Identity) {
+	if !s.matches(next.Identity) || !validCheckpointProfile(next) {
 		return false
 	}
-	if next.Version == 3 || next.Version == 4 {
-		if next.Version == 3 && next.OfflineProvenanceVersion != 1 || next.Version == 4 && next.OfflineProvenanceVersion > 1 {
-			return false
-		}
-		if next.EpochGeneration == 0 {
-			return next.Identity == s.originIdentity && next.OriginIdentity == nil
-		}
-		return next.OriginIdentity != nil && *next.OriginIdentity == s.originIdentity && next.Identity.SessionID != s.originIdentity.SessionID
+	if next.EpochGeneration == 0 {
+		return next.Version != 2 && next.Identity == s.originIdentity && next.OriginIdentity == nil
 	}
-	if next.OfflineProvenanceVersion != 0 {
+	return next.Version != 1 && next.OriginIdentity != nil && *next.OriginIdentity == s.originIdentity && next.Identity.SessionID != s.originIdentity.SessionID
+}
+
+func validCheckpointProfile(next state) bool {
+	if next.Version != fragmentOriginalsCheckpointVersion && next.FragmentOriginalsVersion != 0 {
 		return false
 	}
 	switch next.Version {
-	case 1:
-		return next.Identity == s.originIdentity && next.OriginIdentity == nil && next.EpochGeneration == 0
-	case 2:
-		return next.OriginIdentity != nil && *next.OriginIdentity == s.originIdentity && next.EpochGeneration > 0 && next.Identity.SessionID != s.originIdentity.SessionID
+	case 1, 2:
+		return next.OfflineProvenanceVersion == 0
+	case offlineProvenanceCheckpointVersion:
+		return next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion
+	case retirementCheckpointVersion:
+		return next.OfflineProvenanceVersion <= packetwire.OfflineProvenanceVersion
+	case fragmentOriginalsCheckpointVersion:
+		return next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion && next.FragmentOriginalsVersion == packetwire.FragmentOriginalsVersion
 	default:
 		return false
 	}
@@ -55,8 +59,9 @@ func (s *Spool) validCheckpointIdentity(next state) bool {
 // Version 2 is published by one atomic checkpoint replacement; identity.packetspool
 // remains the immutable bootstrap anchor. Legacy stores remain v1 until rotation;
 // prepared stores retain their provenance fence through every rotation. Once
-// sender retirement has been selected (v4), each new rotation requires a
-// confirmed retirement and preserves that format with fresh retirement flags.
+// sender retirement or fragment originals have been selected (v4 or v5), each
+// new rotation requires a confirmed retirement and preserves both the format
+// and the fragment profile with fresh retirement flags.
 // Old binaries reject v2. An uncertain result freezes mutation until reopen;
 // recovery observes exactly the old or new checkpoint, never a mixed identity.
 // A committed error may already expose the new Identity; OutcomeOf reports it.
@@ -84,7 +89,7 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 	if len(s.state.Records) != 0 || len(s.state.Losses) != 0 || s.state.AckedSequence != s.state.LastSequence {
 		return ErrEpochPending
 	}
-	if s.state.Version == 4 && !s.state.RetirementConfirmed && newEpoch != s.state.Identity.CaptureEpoch {
+	if s.state.Version >= retirementCheckpointVersion && !s.state.RetirementConfirmed && newEpoch != s.state.Identity.CaptureEpoch {
 		return ErrRetirementPending
 	}
 	if !validID(newEpoch) || s.config.CaptureEpoch != "" && newEpoch != s.config.CaptureEpoch {
@@ -107,12 +112,14 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 	if session == s.state.Identity.SessionID || session == s.originIdentity.SessionID {
 		return errors.New("packet spool producer session collision")
 	}
-	next := state{Version: 2, Identity: s.state.Identity, LossVersion: s.state.LossVersion, LossProducts: s.state.LossProducts, EpochGeneration: s.state.EpochGeneration + 1}
-	if s.state.OfflineProvenanceVersion != 0 {
-		next.Version, next.OfflineProvenanceVersion = 3, s.state.OfflineProvenanceVersion
-	}
-	if s.state.Version == 4 {
-		next.Version = 4
+	next := state{
+		Version:                  max(s.state.Version, 2),
+		Identity:                 s.state.Identity,
+		LossVersion:              s.state.LossVersion,
+		LossProducts:             s.state.LossProducts,
+		EpochGeneration:          s.state.EpochGeneration + 1,
+		OfflineProvenanceVersion: s.state.OfflineProvenanceVersion,
+		FragmentOriginalsVersion: s.state.FragmentOriginalsVersion,
 	}
 	if s.state.DestinationAccess != nil {
 		access := *s.state.DestinationAccess

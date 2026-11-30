@@ -22,17 +22,23 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
 const voipReplayChild = "hunt-voip-replay-test-child"
+const voipReplayConfigEnvironment = "LIPPYCAT_TEST_HUNT_VOIP_REPLAY_CONFIG"
 
 func TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS(t *testing.T) {
 	if separator := slices.Index(os.Args, "--"); separator >= 0 && separator+1 < len(os.Args) && os.Args[separator+1] == voipReplayChild {
+		if path := os.Getenv(voipReplayConfigEnvironment); path != "" {
+			require.NoError(t, cmdutil.LoadConfigFile(viper.GetViper(), path))
+		}
 		HuntCmd.SetArgs(os.Args[separator+2:])
 		require.NoError(t, HuntCmd.Execute())
 		return
@@ -162,6 +168,13 @@ func executeVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, 
 	// lifetime of the subprocess if finite replay fails to exit.
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
+	command := voipFileReplayCommand(ctx, hunterID, address, input, certificate, key, passes, extra...)
+	log, err := command.CombinedOutput()
+	require.NoError(t, ctx.Err())
+	return log, err
+}
+
+func voipFileReplayCommand(ctx context.Context, hunterID, address, input, certificate, key string, passes int, extra ...string) *exec.Cmd {
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "voip",
 		"--id="+hunterID, "--processor="+address, "--read-file="+input, "--replay-count="+strconv.Itoa(passes),
 		"--tls-ca="+certificate, "--tls-cert="+certificate, "--tls-key="+key,
@@ -169,7 +182,5 @@ func executeVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, 
 		"--batch-size=3", "--batch-timeout=3600000", "--batch-queue-size=1", "--buffer-size=2")
 	command.Args = append(command.Args, extra...)
 	command.Env = append(command.Environ(), "LIPPYCAT_PRODUCTION=true")
-	log, err := command.CombinedOutput()
-	require.NoError(t, ctx.Err())
-	return log, err
+	return command
 }

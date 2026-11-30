@@ -971,7 +971,7 @@ func (m *Manager) register() error {
 	if m.setupFenced() {
 		return ErrConnectionDraining
 	}
-	if m.config.PreserveFragmentOriginals && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil) {
+	if m.config.PreserveFragmentOriginals && m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil) {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
 	if m.config.BestEffortReplayIdentity != nil && (m.config.OpenPacketStream != nil || m.config.ForwardMode == "events") {
@@ -1101,6 +1101,9 @@ func (m *Manager) register() error {
 	}
 	if resp.FragmentViewRecipeVersion > req.FragmentViewRecipeVersion {
 		return fmt.Errorf("registration fragment view recipe selection %d exceeds offer %d: %w", resp.FragmentViewRecipeVersion, req.FragmentViewRecipeVersion, packetwire.ErrFragmentViewRecipeUnsupported)
+	}
+	if m.config.OpenPacketStream != nil && resp.FragmentViewRecipeVersion != req.FragmentViewRecipeVersion {
+		return fmt.Errorf("reliable registration did not confirm the stored fragment view recipe: %w", packetwire.ErrFragmentViewRecipeUnsupported)
 	}
 	if resp.OfflineProvenanceVersion != 0 && resp.PacketViewProfile != packetwire.OriginalPacketViewProfile {
 		return errors.New("registration file provenance requires original packet views")
@@ -1343,7 +1346,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if m.config.PreserveFragmentOriginals {
 		requiredFragments = packetwire.FragmentOriginalsVersion
 	}
-	if control.FragmentOriginalsVersion != requiredFragments || m.registration.GetFragmentOriginalsVersion() != requiredFragments || requiredFragments != 0 && replay == nil {
+	if control.FragmentOriginalsVersion != requiredFragments || m.registration.GetFragmentOriginalsVersion() != requiredFragments || requiredFragments != 0 && replay == nil && m.config.OpenPacketStream == nil {
 		return fmt.Errorf("packet readiness fragment originals selection: %w", packetwire.ErrFragmentOriginalsUnsupported)
 	}
 	if control.FragmentViewRecipeVersion != m.registration.GetFragmentViewRecipeVersion() || control.FragmentViewRecipeVersion > packetwire.FragmentViewRecipeVersion || control.FragmentViewRecipeVersion != 0 && requiredFragments == 0 {

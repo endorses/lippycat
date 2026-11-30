@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -21,10 +22,54 @@ func ValidateOfflineProvenanceBatchWire(raw []byte, version uint32) error {
 	case 0:
 		return RejectOfflineProvenanceBatchWire(raw)
 	case OfflineProvenanceVersion:
-		return scanOfflineProfile(raw, offlineBatchSchema)
+		return scanOfflineProfile(raw, offlineBatchSchema, false)
 	default:
 		return fmt.Errorf("unsupported offline provenance profile %d", version)
 	}
+}
+
+// ValidateDurableOfflineBatchWire preflights the prepared custody format before
+// protobuf decoding. The existing storage owner must still bound record size.
+func ValidateDurableOfflineBatchWire(raw []byte, provenanceVersion, fragmentVersion uint32) error {
+	if fragmentVersion == 0 {
+		return ValidateOfflineProvenanceBatchWire(raw, provenanceVersion)
+	}
+	if fragmentVersion != FragmentOriginalsVersion || provenanceVersion != OfflineProvenanceVersion {
+		return ErrFragmentOriginalsUnsupported
+	}
+	return scanOfflineProfile(raw, offlineBatchSchema, true)
+}
+
+// ValidateDurableOfflineBatch permits older derived records under a prepared
+// store, alongside verified physical group framing. Transport applies its own
+// reconstruction and admission checks before it grants custody.
+func ValidateDurableOfflineBatch(batch *data.PacketBatch, provenanceVersion, fragmentVersion uint32) error {
+	if fragmentVersion == 0 {
+		return ValidateOfflineProvenanceBatch(batch, provenanceVersion)
+	}
+	if fragmentVersion != FragmentOriginalsVersion || provenanceVersion != OfflineProvenanceVersion {
+		return ErrFragmentOriginalsUnsupported
+	}
+	if err := validateOfflineProvenanceBatch(batch, provenanceVersion, true); err != nil {
+		return err
+	}
+	if err := validateOfflineFragmentHeaders(batch, FragmentViewRecipeVersion, false); err != nil {
+		return err
+	}
+	return validateFragmentRecordLengths(batch)
+}
+
+func ValidateDurableOfflineBatchHeaders(batch *data.PacketBatch, provenanceVersion, fragmentVersion uint32) error {
+	if fragmentVersion != 0 && (fragmentVersion != FragmentOriginalsVersion || provenanceVersion != OfflineProvenanceVersion) {
+		return ErrFragmentOriginalsUnsupported
+	}
+	if err := validateOfflineProvenanceBatchHeaders(batch, provenanceVersion, fragmentVersion != 0); err != nil {
+		return err
+	}
+	if fragmentVersion == 0 {
+		return nil
+	}
+	return validateOfflineFragmentHeaders(batch, FragmentViewRecipeVersion, false)
 }
 
 // ValidateOfflineProvenanceBatch validates decoded facts after the storage owner
@@ -111,6 +156,7 @@ const (
 	offlineContextSchema
 	offlineInfoSchema
 	offlineTimeSchema
+	offlineFragmentSchema
 )
 
 type offlineProfileKind uint8
@@ -131,6 +177,9 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 	case offlineBatchSchema:
 		return offlineMessage, offlinePacketSchema, number == 4
 	case offlinePacketSchema:
+		if number == OfflineFragmentOriginalsFieldNumber {
+			return offlineMessage, offlineFragmentSchema, true
+		}
 		return offlineMessage, offlineSidecarSchema, number == OfflineProvenanceFieldNumber
 	case offlineSidecarSchema:
 		switch number {
@@ -176,7 +225,10 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 	return 0, 0, false
 }
 
-func scanOfflineProfile(raw []byte, schema offlineProfileSchema) error {
+func scanOfflineProfile(raw []byte, schema offlineProfileSchema, allowFragments bool) error {
+	if schema == offlineFragmentSchema {
+		return signedwire.Validate(raw, (&data.OfflineFragmentOriginals{}).ProtoReflect().Descriptor())
+	}
 	closed := schema >= offlineSidecarSchema
 	var seen uint32
 	for len(raw) != 0 {
@@ -185,7 +237,7 @@ func scanOfflineProfile(raw []byte, schema offlineProfileSchema) error {
 			return errors.New("invalid offline profile wire tag")
 		}
 		raw = raw[n:]
-		if schema == offlinePacketSchema && number == OfflineFragmentOriginalsFieldNumber {
+		if !allowFragments && schema == offlinePacketSchema && number == OfflineFragmentOriginalsFieldNumber {
 			return ErrFragmentOriginalsUnsupported
 		}
 		if wireKind == protowire.StartGroupType || wireKind == protowire.EndGroupType {
@@ -230,7 +282,7 @@ func scanOfflineProfile(raw []byte, schema offlineProfileSchema) error {
 				return errors.New("invalid offline profile string")
 			}
 			if kind == offlineMessage {
-				if err := scanOfflineProfile(value, child); err != nil {
+				if err := scanOfflineProfile(value, child, allowFragments); err != nil {
 					return err
 				}
 			}

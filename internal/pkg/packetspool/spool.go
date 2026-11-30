@@ -56,7 +56,7 @@ func (s *Spool) validateState(next state) error {
 			return fmt.Errorf("packet spool destination access: %w", err)
 		}
 	}
-	if next.Version < 4 && (next.RetirementRequested || next.RetirementConfirmed) || next.RetirementConfirmed && (!next.RetirementRequested || len(next.Records) != 0 || len(next.Losses) != 0 || next.AckedSequence != next.LastSequence) {
+	if next.Version < retirementCheckpointVersion && (next.RetirementRequested || next.RetirementConfirmed) || next.RetirementConfirmed && (!next.RetirementRequested || len(next.Records) != 0 || len(next.Losses) != 0 || next.AckedSequence != next.LastSequence) {
 		return errors.New("packet spool retirement checkpoint is invalid")
 	}
 	if !s.validCheckpointIdentity(next) || next.AckedSequence > next.LastSequence {

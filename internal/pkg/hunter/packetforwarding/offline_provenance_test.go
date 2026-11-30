@@ -154,3 +154,47 @@ func TestOfflinePreparationFailureDoesNotOpenTransport(t *testing.T) {
 	require.ErrorIs(t, err, packetspool.ErrClosed)
 	require.Nil(t, stream)
 }
+
+func TestPreparedFragmentStoreRequiresAuthenticatedReadiness(t *testing.T) {
+	f := newRawProgressFixture(t, packetspool.DropNew, nil, 0)
+	f.enqueue(t, 7)
+	require.NoError(t, f.spool.PrepareFragmentOriginals(packetwire.FragmentOriginalsVersion))
+	client := &captureSourceClient{}
+	recovered, err := OpenWithSource(t.Context(), captureSourceConnection{stream: client}, f.spool, f.stream.verifier, pipeline.SourceLiveCapture)
+	require.NoError(t, err)
+	defer recovered.cancel()
+	require.NoError(t, recovered.Send(&data.PacketBatch{}))
+	require.Len(t, client.messages, 1)
+	require.EqualValues(t, 1, client.messages[0].FragmentOriginalsVersion)
+	require.EqualValues(t, 1, client.messages[0].FragmentViewRecipeVersion)
+	batches, err := f.spool.BatchesAfter(0, 1)
+	require.NoError(t, err)
+	require.Len(t, batches, 1)
+	require.ErrorIs(t, recovered.Send(batches[0]), errRegistrationNotReady)
+	require.Len(t, client.messages, 1)
+
+	receipt := &data.RawPacketReceipt{Identity: recovered.identity}
+	require.NoError(t, f.signer.Sign(receipt))
+	control := &data.ReliablePacketControl{ProtocolVersion: 1, Identity: recovered.identity, PacketViewProfile: 1, OfflineProvenanceVersion: 1, SessionRetirementVersion: 1, Receipt: receipt, Control: &data.StreamControl{}}
+	recovered.ReliablePacketService_StreamReliablePacketsClient = &rawControlStream{control: control}
+	_, err = recovered.Recv()
+	require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+	control.FragmentOriginalsVersion = 1
+	_, err = recovered.Recv()
+	require.ErrorIs(t, err, packetwire.ErrFragmentViewRecipeUnsupported)
+	control.FragmentViewRecipeVersion = 1
+	control.Receipt = nil
+	_, err = recovered.Recv()
+	require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+	require.False(t, recovered.ready)
+	require.Zero(t, f.spool.Status().AckedSequence)
+	require.Equal(t, 1, f.spool.Status().PendingRecords)
+
+	control.Receipt = receipt
+	selected, err := recovered.Recv()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, selected.FragmentOriginalsVersion)
+	require.EqualValues(t, 1, selected.FragmentViewRecipeVersion)
+	_, err = recovered.Recv()
+	require.ErrorContains(t, err, "changed after readiness")
+}

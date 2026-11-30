@@ -6,6 +6,11 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 )
 
+func hasOpenOnlyNegotiation(message *data.ReliablePacketMessage) bool {
+	return message.SessionRetirementVersion != 0 || message.OfflineProvenanceVersion != 0 ||
+		message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0
+}
+
 // ValidateIngressShape checks an established-stream operation without accepting
 // custody. It mirrors Store.Accept's identity and operation-shape rules, but
 // does not inspect storage limits, history, authorization or destination state.
@@ -14,7 +19,7 @@ func ValidateIngressShape(message *data.ReliablePacketMessage) error {
 	if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != ProtocolVersion || ValidIdentity(message.Identity) != nil {
 		return errors.New("invalid raw custody identity")
 	}
-	if message.SessionRetirementVersion != 0 || message.OfflineProvenanceVersion != 0 {
+	if hasOpenOnlyNegotiation(message) {
 		return errors.New("raw session negotiation is open-only")
 	}
 	if message.RetireSession && !canonicalRetirement(message) {

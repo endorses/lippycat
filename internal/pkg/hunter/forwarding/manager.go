@@ -338,7 +338,8 @@ type Manager struct {
 	batchSequence     uint64
 
 	// productionDone covers protocol EOF finalization and the final batch seal.
-	productionDone chan struct{}
+	productionDone          chan struct{}
+	reliableProductionFault atomic.Pointer[reliableFiniteProductionFault]
 
 	// Batch sending (async)
 	batchQueue         chan *pipeline.PacketBatch
@@ -407,7 +408,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	if err != nil {
 		return nil, err
 	}
-	if config.PreserveFragmentOriginals && config.FiniteReplayQueue == nil {
+	if config.PreserveFragmentOriginals && config.FiniteReplayQueue == nil && config.BatchSink == nil && config.DurableSendNext == nil {
 		return nil, packetwire.ErrFragmentOriginalsUnsupported
 	}
 	if queue := config.FiniteReplayQueue; queue != nil {
@@ -608,7 +609,7 @@ func (m *Manager) SetPacketProcessor(processor PacketProcessor) {
 	}
 	m.packetProcessor = processor
 	m.finitePublication = nil
-	if native, ok := processor.(finitePacketPublisher); ok && m.config.FiniteReplayQueue != nil && !m.config.ExternalProducer {
+	if native, ok := processor.(finitePacketPublisher); ok && m.usesFinitePublication() && !m.config.ExternalProducer {
 		native.SetFinitePublication(true)
 		m.finitePublication = native
 	}
@@ -975,7 +976,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 						metadata.Dns = grpcadapter.DNSMetadataToProto(dnsMetadata)
 					}
 				}
-				if m.config.FiniteReplayQueue != nil {
+				if m.usesFinitePublication() {
 					pending, pendingMetadata = envelope, metadata
 					return
 				}
@@ -1115,6 +1116,12 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		}
 		if decision := m.localSelectionDecision(envelope); decision != localSelectionAdmitted {
 			m.recordQueuedRevalidationRefusal(decision == localSelectionRejected)
+			envelope.ReleaseForwardingPayload()
+			continue
+		}
+		if m.reliableFragmentProducer() && envelope.FragmentOriginals != nil && !m.projectIndependentFragmentSelection(envelope) {
+			m.markFiniteReplayProductionIncomplete(fmt.Errorf("fragment group has inherited selection: %w", packetwire.ErrFragmentOriginalsUnsupported))
+			m.recordForwardingRepresentationRefusal(1)
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -2312,7 +2319,7 @@ func (m *Manager) AddObservedPacketWithPreparation(envelope *pipeline.PacketEnve
 // A retrying raw producer still owns its metadata and original after ErrFull.
 // Native callbacks cannot wait while they hold their parser or policy boundary.
 func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepare, reserve func() error, retrying bool) (full bool, err error) {
-	if prepare != nil && m.config.FiniteReplayQueue == nil {
+	if prepare != nil && !m.usesFinitePublication() {
 		if err := prepare(); err != nil {
 			m.recordMetadataPreparationFailure(err, false)
 			envelope.ReleaseLocalSelection()
@@ -2571,7 +2578,7 @@ func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bo
 func (m *Manager) requiresObservedGeneration() bool {
 	// A physical replay pass owns its observed callbacks even when ordinary
 	// packet selection has no signed capture provenance requirement.
-	return m.config.RequireCaptureProvenance || m.config.FiniteReplayQueue != nil && m.capturePolicyOwner != nil
+	return m.config.RequireCaptureProvenance || m.usesFinitePublication() && m.capturePolicyOwner != nil
 }
 
 // validCaptureEvidence separates schema validity from authoritative selection.

@@ -115,7 +115,12 @@ func (h *Hunter) configureReliablePackets() error {
 		}
 	}
 	if h.IsOfflineCapture() {
-		if err := spool.PrepareOfflineProvenance(packetwire.OfflineProvenanceVersion); err != nil {
+		if h.config.PreserveFragmentOriginals {
+			err = spool.PrepareFragmentOriginals(packetwire.FragmentOriginalsVersion)
+		} else {
+			err = spool.PrepareOfflineProvenance(packetwire.OfflineProvenanceVersion)
+		}
+		if err != nil {
 			if h.packetSpool == nil {
 				if closeErr := spool.Close(); closeErr != nil {
 					logger.Error("Close packet spool after file provenance preparation failure", "error", closeErr)
@@ -179,6 +184,11 @@ func (h *Hunter) retainPacketBatch(batch *pipeline.PacketBatch) error {
 // retainAdmittedPacketBatch owns storage errors after local production admission.
 // Storage still enforces its atomic destination gate before assigning identity.
 func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
+	if h.config.PreserveFragmentOriginals && h.packetSpool.FragmentOriginalsVersion() == packetwire.FragmentOriginalsVersion {
+		return h.retainRawPacketBatch(batch, func(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
+			return grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, packetwire.FragmentViewRecipeVersion)
+		})
+	}
 	encode := grpcadapter.ToPacketBatch
 	if h.packetSpool.OfflineProvenanceVersion() == packetwire.OfflineProvenanceVersion {
 		encode = grpcadapter.ToPacketBatchWithOfflineProvenance
@@ -199,6 +209,10 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 			encode = grpcadapter.ToPacketBatchWithOfflineProvenance
 		}
 	}
+	return h.retainRawPacketBatch(batch, encode)
+}
+
+func (h *Hunter) retainRawPacketBatch(batch *pipeline.PacketBatch, encode func(*pipeline.PacketBatch) (*data.PacketBatch, error)) error {
 	wire, err := encode(batch)
 	if err != nil {
 		h.failTerminal(fmt.Errorf("encode retained raw packet batch: %w", err))

@@ -137,6 +137,9 @@ func (h *Hunter) settleFiniteCapturePass(ctx context.Context, completion *hunter
 		if !retire {
 			deliver = h.waitReliablePacketDelivery
 		}
+		if producer := h.reliablePacketProducer(); producer != nil {
+			sourceErr = errors.Join(sourceErr, producer.ReliableFiniteProductionError())
+		}
 		if err := deliver(ctx, target); err != nil {
 			return sourceErr, fmt.Errorf("finish finite packet delivery: %w", err)
 		}

@@ -41,6 +41,8 @@ func TestValidateIngressShapeRejectsMalformedOperationsWithoutMutation(t *testin
 		"invalid identity":         func(m *data.ReliablePacketMessage) { m.Identity.SourceId = "" },
 		"open-only version":        func(m *data.ReliablePacketMessage) { m.SessionRetirementVersion = 1 },
 		"open-only file profile":   func(m *data.ReliablePacketMessage) { m.OfflineProvenanceVersion = 1 },
+		"open-only fragments":      func(m *data.ReliablePacketMessage) { m.FragmentOriginalsVersion = 1 },
+		"open-only fragment view":  func(m *data.ReliablePacketMessage) { m.FragmentViewRecipeVersion = 1 },
 		"file profile wire shadow": func(m *data.ReliablePacketMessage) { m.ProtoReflect().SetUnknown([]byte{0x6a, 0x00}) },
 		"unknown operation field":  func(m *data.ReliablePacketMessage) { m.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01}) },
 		"source":                   func(m *data.ReliablePacketMessage) { m.Batch.HunterId = "other" },

@@ -89,6 +89,10 @@ func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) err
 			s.mu.Unlock()
 			return errors.New("unknown reliable relay control fields")
 		}
+		if message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 {
+			s.mu.Unlock()
+			return packetwire.ErrFragmentOriginalsUnsupported
+		}
 		if s.opened && (message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0) {
 			s.mu.Unlock()
 			return errors.New("reliable relay raw link-type offer changed")
@@ -145,6 +149,9 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 		defer s.mu.Unlock()
 		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.Control != nil && (len(message.Control.ProtoReflect().GetUnknown()) != 0 || message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0 || message.Control.OfflineProvenanceVersion != 0 || message.Control.FragmentOriginalsVersion != 0 || message.Control.FragmentViewRecipeVersion != 0) {
 			return nil, errors.New("invalid reliable relay width control")
+		}
+		if message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 {
+			return nil, packetwire.ErrFragmentOriginalsUnsupported
 		}
 		if s.ready {
 			if message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 {

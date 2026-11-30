@@ -49,3 +49,43 @@ func (s *Store) OfflineProvenanceVersion() uint32 {
 	defer s.mu.Unlock()
 	return s.state.OfflineProvenanceVersion
 }
+
+// PrepareFragmentOriginals commits both required storage profiles together. It
+// leaves existing payloads and receipts intact and does not select a stream
+// capability. A prepared store cannot downgrade, even after retirement.
+func (s *Store) PrepareFragmentOriginals(version uint32) (resultErr error) {
+	outcome := securestore.NotCommitted
+	defer func() {
+		if resultErr != nil {
+			resultErr = &securestore.CommitError{Op: "prepare raw custody fragment originals", Outcome: outcome, Err: resultErr}
+		}
+	}()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ready(); err != nil {
+		if s.fault != nil {
+			outcome = securestore.Uncertain
+		}
+		return err
+	}
+	if version == s.state.FragmentOriginalsVersion {
+		return nil
+	}
+	if version != packetwire.FragmentOriginalsVersion {
+		return packetwire.ErrFragmentOriginalsUnsupported
+	}
+	next := s.clone()
+	next.Version = max(next.Version, fragmentCustodyFormat)
+	next.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
+	next.FragmentOriginalsVersion = version
+	outcome, resultErr = s.commitOutcome(next)
+	return resultErr
+}
+
+// FragmentOriginalsVersion reports the committed storage capability. A faulted
+// store still cannot admit data, regardless of this informational value.
+func (s *Store) FragmentOriginalsVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.FragmentOriginalsVersion
+}

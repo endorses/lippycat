@@ -26,6 +26,12 @@ const (
 	maxManifest                  = 32 << 20
 )
 
+const (
+	offlineProvenanceCheckpointVersion = 3
+	retirementCheckpointVersion        = 4
+	fragmentOriginalsCheckpointVersion = 5
+)
+
 var (
 	ErrDestinationBlocked = errors.New("packet spool destination access is blocked")
 	ErrNotInitialized     = errors.New("packet spool requires explicit initialization")
@@ -217,6 +223,7 @@ type state struct {
 	// Optional versioned extension: strict older readers reject this field.
 	DestinationAccess                        *destinationaccess.State `json:",omitempty"`
 	OfflineProvenanceVersion                 uint32                   `json:",omitempty"`
+	FragmentOriginalsVersion                 uint32                   `json:",omitempty"`
 	Version                                  uint32
 	RetirementRequested                      bool `json:",omitempty"`
 	RetirementConfirmed                      bool `json:",omitempty"`

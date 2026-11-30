@@ -23,15 +23,8 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 	if raw.HunterId != identity.SourceId || raw.ProducerSessionId != identity.ProducerSessionId || raw.CaptureEpoch != identity.CaptureEpoch || batch.SourceID != identity.SourceId || batch.ProducerSessionID != identity.ProducerSessionId || batch.CaptureEpoch != identity.CaptureEpoch || raw.Sequence == 0 || raw.Sequence != batch.Sequence {
 		return errors.New("custody observation transport identity mismatch")
 	}
-	hasFile := false
-	for _, packet := range raw.Packets {
-		if packet != nil && packet.OfflineProvenance != nil {
-			hasFile = true
-			break
-		}
-	}
-	if hasFile {
-		if err := packetwire.ValidateOfflineProvenanceBatchHeaders(raw, packetwire.OfflineProvenanceVersion); err != nil {
+	if hasOfflinePacketFacts(raw) {
+		if err := packetwire.ValidateDurableOfflineBatchHeaders(raw, packetwire.OfflineProvenanceVersion, batch.FragmentOriginalsVersion); err != nil {
 			return err
 		}
 	} else if err := packetwire.RejectOfflineProvenanceBatch(raw); err != nil {
@@ -44,8 +37,19 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		if packet == nil || envelope == nil {
 			return errors.New("nil custody observation packet")
 		}
+		if (packet.OfflineFragmentOriginals != nil) != (envelope.FragmentOriginals != nil) {
+			return errors.New("custody envelope differs from physical fragment ownership")
+		}
 		if packet.OfflineProvenance != nil {
-			value, err := packetwire.ValidateOfflinePacketProvenance(packet)
+			var value packetwire.OfflineProvenance
+			var err error
+			if envelope.FragmentOriginals != nil {
+				// The batch header just checked agreement with these facts.
+				// The custody decoder already verified the physical group.
+				value, err = packetwire.OfflineProvenanceFromProto(packet.OfflineProvenance)
+			} else {
+				value, err = packetwire.ValidateOfflinePacketProvenance(packet)
+			}
 			if err != nil {
 				return err
 			}

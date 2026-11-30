@@ -272,6 +272,13 @@ func TestPreserveFragmentOriginalsCheckedHunterConfig(t *testing.T) {
 	require.ErrorContains(t, err, "requires finite hunt voip")
 	require.NoError(t, flags.Set("forward-mode", "packets"))
 	require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
-	_, err = resolve("voip")
-	require.ErrorContains(t, err, "requires finite hunt voip")
+	for key, value := range map[string]string{
+		"hunter.packets.destination_id": "receiver", "hunter.packets.trusted_cert": "receipt.pem",
+		"hunter.packets.spool.dir": "unused-spool", "hunter.packets.spool.protection": "private",
+	} {
+		viper.Set(key, value)
+	}
+	on, err = resolve("voip")
+	require.NoError(t, err)
+	require.True(t, on)
 }

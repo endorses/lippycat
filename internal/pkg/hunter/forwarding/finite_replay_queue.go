@@ -111,11 +111,36 @@ func (q *FiniteReplayQueue) deliveryError() error {
 	return ErrDeliveryIncomplete
 }
 
+type reliableFiniteProductionFault struct{ cause error }
+
+func (m *Manager) reliableFragmentProducer() bool {
+	return m.config.PreserveFragmentOriginals && m.config.BatchSink != nil
+}
+
+func (m *Manager) usesFinitePublication() bool {
+	return m.config.FiniteReplayQueue != nil || m.reliableFragmentProducer()
+}
+
+// ReliableFiniteProductionError reports a product that never reached the
+// spool. Read it after joining both the producer and accepted custody work.
+func (m *Manager) ReliableFiniteProductionError() error {
+	if failure := m.reliableProductionFault.Load(); failure != nil {
+		return fmt.Errorf("reliable finite packet production incomplete: %w", failure.cause)
+	}
+	return nil
+}
+
 // Retain the first production error while allowing already accepted work to
 // drain. Neither a later failure nor a new sender clears this outcome.
 func (m *Manager) markFiniteReplayProductionIncomplete(err error) {
 	queue := m.config.FiniteReplayQueue
-	if queue == nil || m.config.ExternalProducer {
+	if m.config.ExternalProducer {
+		return
+	}
+	if queue == nil {
+		if m.reliableFragmentProducer() {
+			m.reliableProductionFault.CompareAndSwap(nil, &reliableFiniteProductionFault{cause: err})
+		}
 		return
 	}
 	queue.mu.Lock()

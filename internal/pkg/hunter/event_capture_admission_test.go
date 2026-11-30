@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
@@ -107,6 +108,7 @@ func TestEventAdmissionRejectsDequeuedOriginalAfterCaptureReplacement(t *testing
 	require.Zero(t, probe.calls.Load(), "old original must not reach even a custom analyzer")
 	require.Zero(t, h.eventRuntime.Stats().Observed)
 	require.EqualValues(t, 1, h.statsCollector.GetDropped())
+	require.EqualValues(t, 1, h.statsCollector.GetCaptureQueueRetiredPacketProducts())
 	current := eventEpochInfo(t, h, h.captureManager.ActiveCaptureEpoch(), h.config.HunterID, "st: new.test\r\n\r\n", 123)
 	h.analyzeEventPacket(current)
 	require.EqualValues(t, 1, probe.calls.Load())
@@ -143,6 +145,7 @@ func TestEventAdmissionRequiresKnownConsistentOwnedCaptureIdentity(t *testing.T)
 		})
 	}
 	require.EqualValues(t, 4, h.statsCollector.GetDropped())
+	require.EqualValues(t, 4, h.statsCollector.GetCaptureQueueRetiredPacketProducts())
 	current := eventEpochInfo(t, h, epoch, h.config.HunterID, "GET / HTTP/1.1\r\n\r\n", 100)
 	current.ObservationScope = observationscope.Scope{}
 	h.analyzeEventPacket(current)
@@ -169,6 +172,7 @@ func TestEventAdmissionReportsAnalysisFailureSeparatelyFromPacketDrops(t *testin
 	require.EqualValues(t, 2, second.GetAnalysisLosses())
 	require.Zero(t, second.GetPacketsDropped())
 	require.Zero(t, second.GetBatchChannelDrops())
+	require.Zero(t, second.GetCaptureQueueRetiredPacketProducts())
 }
 
 func TestEventAdmissionReportsGenericReassemblyReservationRefusal(t *testing.T) {
@@ -210,4 +214,33 @@ func TestEventAdmissionPhysicalEpochDoesNotGrantCaptureAuthority(t *testing.T) {
 	require.Zero(t, probe.calls.Load())
 	require.Zero(t, h.eventRuntime.Stats().Observed)
 	require.EqualValues(t, 1, h.statsCollector.GetDropped())
+	require.EqualValues(t, 1, h.statsCollector.GetCaptureQueueRetiredPacketProducts())
+}
+
+func TestEventConsumerCountsBlockedDestinationBeforeAnalysis(t *testing.T) {
+	h, probe := eventCaptureAdmissionHunter(t)
+	spool, _, _, _ := destinationProductionFixture(t, 0)
+	require.NoError(t, spool.BlockDestination(destinationaccess.ReasonOperatorBlock))
+	require.NoError(t, h.initializeEventDestinationAccess(spool))
+	before := spool.CompletionSnapshot()
+
+	done := make(chan struct{})
+	go func() { defer close(done); h.analyzeEvents() }()
+	t.Cleanup(func() { h.cancel(); <-done })
+	queue := h.captureManager.GetPacketBuffer()
+	current := eventEpochInfo(t, h, h.captureManager.ActiveCaptureEpoch(), h.config.HunterID, "GET / HTTP/1.1\r\n\r\n", 100)
+	require.True(t, queue.Send(current))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	require.NoError(t, queue.Drain(ctx))
+	snapshot := h.statsCollector.ToProto(0)
+	require.NotNil(t, snapshot.CaptureQueueRetiredPacketProducts)
+	require.EqualValues(t, 1, snapshot.GetCaptureQueueRetiredPacketProducts())
+	require.Zero(t, snapshot.PacketsDropped)
+	require.Zero(t, snapshot.BatchChannelDrops)
+	require.Zero(t, snapshot.GetRetirementDiscards())
+	require.Zero(t, snapshot.GetAnalysisLosses())
+	require.Zero(t, probe.calls.Load())
+	require.Zero(t, h.eventRuntime.Stats().Observed)
+	require.Equal(t, before, spool.CompletionSnapshot())
 }

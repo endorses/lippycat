@@ -213,13 +213,33 @@ func TestEventDestinationActualFailoverRestartPreservesBlockedCustodyAndEnableTa
 	assertDestinationCustody(t, h, policy, blocked, original)
 	afterFailover := h.statsCollector.ToProto(0).GetEventLossStatus().GetProducer()
 	require.True(t, proto.Equal(firstDelivery.Delivery, afterFailover.Delivery), "a blocked replacement route neither resets nor manufactures delivery attempts")
-	heartbeatContext, heartbeatCancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer heartbeatCancel()
-	require.NoError(t, h.connectionManager.PublishHeartbeat(heartbeatContext))
-	remoteStatus, err := backup.client.GetHunterStatus(heartbeatContext, &management.StatusRequest{HunterId: h.config.HunterID})
-	require.NoError(t, err)
-	require.Len(t, remoteStatus.Hunters, 1)
-	remoteDelivery := remoteStatus.Hunters[0].GetStats().GetEventLossStatus().GetProducer()
+	reportedStats := func(h *Hunter, retired, legacyDrops uint64) *management.HunterStats {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, h.connectionManager.PublishHeartbeat(ctx))
+		status, err := backup.client.GetHunterStatus(ctx, &management.StatusRequest{HunterId: h.config.HunterID})
+		require.NoError(t, err)
+		topology, err := backup.client.GetTopology(ctx, &management.TopologyRequest{})
+		require.NoError(t, err)
+		require.Len(t, status.Hunters, 1)
+		require.Len(t, topology.GetProcessor().GetHunters(), 1)
+		for _, connected := range []*management.ConnectedHunter{status.Hunters[0], topology.Processor.Hunters[0]} {
+			require.Equal(t, h.config.HunterID, connected.GetHunterId())
+			stats := connected.GetStats()
+			require.NotNil(t, stats)
+			require.NotNil(t, stats.CaptureQueueRetiredPacketProducts)
+			require.Equal(t, retired, stats.GetCaptureQueueRetiredPacketProducts())
+			require.Equal(t, legacyDrops, stats.GetPacketsDropped())
+			require.Equal(t, legacyDrops, stats.GetBatchChannelDrops())
+			require.Zero(t, stats.GetBatchQueueRefusedPacketProducts())
+			require.Zero(t, stats.GetRetirementDiscards())
+			require.Zero(t, stats.GetAnalysisLosses())
+		}
+		return status.Hunters[0].Stats
+	}
+	// The hunter retired one physical input on each route before event selection.
+	remoteDelivery := reportedStats(h, 2, 0).GetEventLossStatus().GetProducer()
 	require.True(t, proto.Equal(afterFailover.Delivery, remoteDelivery.GetDelivery()), "actual heartbeat and receiver status preserve the source client's measurement owner")
 	require.Equal(t, afterFailover.Spool.PendingRecords, remoteDelivery.GetSpool().GetPendingRecords())
 	stop()
@@ -230,7 +250,12 @@ func TestEventDestinationActualFailoverRestartPreservesBlockedCustodyAndEnableTa
 	restarted, stopRestarted := startDestinationHunter(t, config)
 	waitDestinationEndpoint(t, restarted, backup.address)
 	require.NotEqual(t, physicalEpoch, restarted.captureManager.ActiveCaptureEpoch())
+	reportedStats(restarted, 0, 0)
+	// The previous owner's original is stale before the destination gate.
+	// Only that refusal contributes to the historical post-capture drop count.
+	require.True(t, restarted.captureManager.GetPacketBuffer().Send(request))
 	assertDestinationCustody(t, restarted, policy, blocked, original)
+	reportedStats(restarted, 2, 1)
 	restored := restarted.statsCollector.ToProto(0).GetEventLossStatus().GetProducer()
 	require.NotEqual(t, firstDelivery.Delivery.CounterEpoch, restored.GetDelivery().GetCounterEpoch())
 	require.Zero(t, restored.Delivery.BatchSendAttempts, "retained records cannot reconstruct historical send attempts")

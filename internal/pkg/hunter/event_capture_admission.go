@@ -25,16 +25,17 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 	if h.captureManager == nil || scope.NodeID() != h.config.HunterID ||
 		!h.captureManager.OwnsCaptureEpoch(scope.CaptureEpoch()) ||
 		stamped.Available() && stamped.CaptureEpoch() != scope.CaptureEpoch() {
-		h.statsCollector.IncrementDropped(1)
+		h.statsCollector.RecordDroppedCaptureQueueRetirement(1)
 		return
 	}
 	h.advanceEventObservation(info)
 	// A physical epoch is correlation identity, not an authorization lease.
 	if h.filterManager == nil || !h.filterManager.CaptureAllowed(time.Now()) {
-		h.statsCollector.IncrementDropped(1)
+		h.statsCollector.RecordDroppedCaptureQueueRetirement(1)
 		return
 	}
 	if !h.eventDestinationProductionAllowed() {
+		h.statsCollector.IncrementCaptureQueueRetiredPacketProducts(1)
 		return
 	}
 	if h.eventRuntime == nil {

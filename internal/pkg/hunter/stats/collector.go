@@ -527,6 +527,17 @@ func (c *Collector) SetEventLossProvider(provider func() *management.EventLossSt
 func (c *Collector) IncrementCaptureQueueRetiredPacketProducts(n uint64) {
 	c.add(&c.captureQueueRetired, n)
 }
+
+// RecordDroppedCaptureQueueRetirement preserves the legacy drop at a consumer
+// gate that also retires a dequeued, unselected capture product. Both counts
+// describe the same refusal and are published under one snapshot barrier.
+func (c *Collector) RecordDroppedCaptureQueueRetirement(n uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.captureQueueRetired, n, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, n, &c.counterSaturated)
+}
+
 func (c *Collector) GetCaptureQueueRetiredPacketProducts() uint64 {
 	return c.captureQueueRetired.Load()
 }

@@ -6394,3 +6394,7 @@ Native DNS, TLS and mail tests feed incomplete records through a live tap source
 ### Effective hunter transport settings
 
 The effective report covers 66 settings. Tests exercise explicit false, omitted and empty environment values, YAML, CLI precedence, and rejection of conflicting settings for profiles requiring verified mutual TLS. Startup tests also set dotted environment names and verify that only the documented overrides change those transport settings. [Report cases](../../cmd/show/config_test.go) and [hunter startup cases](../../cmd/hunt/security_config_test.go).
+
+### Event capture queue retirement at the processor
+
+An mTLS integration checks status and topology before and after failover and restart. Two inputs dequeued while the destination is blocked produce two retirements and zero legacy drops. After restart, a stale input and a current blocked input produce two retirements and one legacy drop. Receiver custody is unchanged. [Failover integration](../../internal/pkg/hunter/event_destination_failover_integration_test.go) and [snapshot consistency](../../internal/pkg/hunter/stats/capture_retirement_test.go).

@@ -16342,3 +16342,5 @@ The hunter now times live TCP event reassembly from locally elapsed time. A proc
 Native tap protocol processing now shares the local capture clock, including TCP event analysis when structured logs or a subscriber starts the runtime. The local processor regression verifies SMTP completion before the deadline and expiry at equality while transported traffic advances independently. [Tap clock verification](../research/hunter-completeness-coverage.md#live-native-protocol-clocks-on-tap).
 
 Hunter transport diagnostics now report the source and applicability of production mode, plaintext and certificate verification settings. Startup and diagnostics agree on documented environment overrides. [Coverage](../research/hunter-completeness-coverage.md#effective-hunter-transport-settings).
+
+Event analysis now records packets retired at dequeue. Processor status and topology preserve the count across failover and report a fresh count after hunter restart. [Coverage](../research/hunter-completeness-coverage.md#event-capture-queue-retirement-at-the-processor).

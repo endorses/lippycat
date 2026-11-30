@@ -997,6 +997,10 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 }
 
 func (m *Manager) recordRetiredCaptureProduct() {
+	if measured, ok := m.statsCollector.(interface{ RecordDroppedCaptureQueueRetirement(uint64) }); ok {
+		measured.RecordDroppedCaptureQueueRetirement(1)
+		return
+	}
 	m.statsCollector.IncrementDropped(1)
 	if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
 		measured.IncrementCaptureQueueRetiredPacketProducts(1)

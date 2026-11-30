@@ -416,12 +416,14 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		BestEffortEncodingErrorPacketProducts:              stats.GetBestEffortEncodingErrorPacketProducts(),
 		BestEffortDiskReplayDiscardedPacketProducts:        stats.GetBestEffortDiskReplayDiscardedPacketProducts(),
 		ForwardingPayloadRefusedPacketProducts:             stats.GetForwardingPayloadRefusedPacketProducts(),
+		ForwardingMetadataRefusedPacketProducts:            stats.GetForwardingMetadataRefusedPacketProducts(),
 		BestEffortDiskReplayDiscardedUnknownRecords:        stats.GetBestEffortDiskReplayDiscardedUnknownRecords(),
 		ForwardingRepresentationRefusedPacketProductsKnown: stats.ForwardingRepresentationRefusedPacketProducts != nil,
 		BestEffortNoStreamPacketProductsKnown:              stats.BestEffortNoStreamPacketProducts != nil,
 		BestEffortEncodingErrorPacketProductsKnown:         stats.BestEffortEncodingErrorPacketProducts != nil,
 		BestEffortDiskReplayDiscardedPacketProductsKnown:   stats.BestEffortDiskReplayDiscardedPacketProducts != nil,
 		ForwardingPayloadRefusedPacketProductsKnown:        stats.ForwardingPayloadRefusedPacketProducts != nil,
+		ForwardingMetadataRefusedPacketProductsKnown:       stats.ForwardingMetadataRefusedPacketProducts != nil,
 		BestEffortDiskReplayDiscardedUnknownRecordsKnown:   stats.BestEffortDiskReplayDiscardedUnknownRecords != nil,
 	}
 }

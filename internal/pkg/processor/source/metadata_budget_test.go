@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -211,4 +212,117 @@ func TestNativeFiniteMetadataPublicationOwnsUntilConsumer(t *testing.T) {
 	batch.RunAfterProcess()
 	require.EqualValues(t, 1, released.Load())
 	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+}
+
+func TestLocalMetadataRefusalCountsAtTerminalPublication(t *testing.T) {
+	info := buildUDPPacket(t, 9999, "observed")
+	metadata := localBudgetMetadata()
+	for _, tc := range []struct {
+		name     string
+		capacity bool
+	}{{"full", true}, {"too large", true}, {"invalid protobuf", false}, {"closed", false}, {"canceled", false}, {"finite coexistence", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			limit := localMetadataCost(t, metadata)
+			if tc.name == "too large" {
+				limit--
+			}
+			s := payloadSource(t, limit)
+			selected := func(*pipeline.PacketEnvelope) bool { return true }
+			value := metadata
+			before := s.Stats()
+			require.NotNil(t, before.ForwardingMetadataRefusedPacketProducts)
+			switch tc.name {
+			case "full":
+				hold, err := s.forwardingPayloadPool.TryCredit(1)
+				require.NoError(t, err)
+				defer hold.Close()
+			case "invalid protobuf":
+				value = &data.PacketMetadata{Protocol: string([]byte{0xff})}
+			case "closed":
+				s.forwardingPayloadPool.CloseAdmission()
+			case "canceled":
+				s.config.OfflineFiles = []string{"file"}
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				s.ctx = ctx
+			case "finite coexistence":
+				s.config.OfflineFiles = []string{"file"}
+			}
+			releases := 0
+			err := s.PublishRetainedPacket(info, value, selected, func() { releases++ })
+			require.Error(t, err)
+			require.Equal(t, 1, releases)
+			require.Equal(t, tc.capacity, errors.Is(err, grpcadapter.ErrMetadataCapacity))
+			after := s.localBatchStats()
+			var want uint64
+			if tc.capacity {
+				want = 1
+			}
+			require.Equal(t, want, after.GetForwardingMetadataRefusedPacketProducts())
+			require.Zero(t, after.GetForwardingPayloadRefusedPacketProducts())
+			require.Zero(t, after.BatchChannelDrops, "the parser owns any original-loss count")
+			require.Zero(t, *before.ForwardingMetadataRefusedPacketProducts)
+			if tc.name == "finite coexistence" {
+				require.True(t, s.finitePayloadFailed.Load())
+			}
+		})
+	}
+	t.Run("ordinary capture and sealed batch", func(t *testing.T) {
+		s := payloadSource(t, 1<<16)
+		hold, err := s.forwardingPayloadPool.TryCredit(s.ForwardingPayloadSnapshot().Limit)
+		require.NoError(t, err)
+		defer hold.Close()
+		s.processCapturedPacket(info, nil)
+		require.EqualValues(t, 1, s.Stats().BatchChannelDrops)
+		require.EqualValues(t, 1, s.localBatchStats().GetForwardingMetadataRefusedPacketProducts())
+		hold.Close()
+		s.processCapturedPacket(info, nil)
+		batch := <-s.Batches()
+		require.EqualValues(t, 1, batch.Stats.GetForwardingMetadataRefusedPacketProducts())
+		require.EqualValues(t, 1, batch.Stats.BatchChannelDrops)
+		batch.RunAfterProcess()
+		require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	})
+}
+
+func TestFiniteRetainedMetadataWaitDoesNotCountCapacityRefusal(t *testing.T) {
+	for _, cancelDuringWait := range []bool{false, true} {
+		t.Run(map[bool]string{false: "resumed", true: "canceled"}[cancelDuringWait], func(t *testing.T) {
+			info := buildUDPPacket(t, 9999, "observed")
+			value := localBudgetMetadata()
+			limit := localMetadataCost(t, value) + uint64(len(info.Packet.Data()))
+			s := payloadSource(t, limit)
+			s.config.OfflineFiles = []string{"file"}
+			s.config.BatchSize = 100
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			s.ctx = ctx
+			s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: make([]byte, limit)}, nil, nil, nil)
+			var releases atomic.Uint32
+			done := make(chan error, 1)
+			go func() {
+				done <- s.PublishRetainedPacket(info, value, func(*pipeline.PacketEnvelope) bool { return true }, func() { releases.Add(1) })
+			}()
+			select {
+			case prior := <-s.Batches():
+				require.Zero(t, prior.Stats.GetForwardingMetadataRefusedPacketProducts())
+				if cancelDuringWait {
+					cancel()
+					require.ErrorIs(t, <-done, context.Canceled)
+					prior.RunAfterProcess()
+				} else {
+					prior.RunAfterProcess()
+					require.NoError(t, <-done)
+					s.sendBatch()
+					(<-s.Batches()).RunAfterProcess()
+				}
+			case <-ctx.Done():
+				t.Fatal("metadata waiter did not flush its predecessor")
+			}
+			require.EqualValues(t, 1, releases.Load())
+			require.Zero(t, s.localBatchStats().GetForwardingMetadataRefusedPacketProducts())
+			require.Zero(t, s.localBatchStats().GetForwardingPayloadRefusedPacketProducts())
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
 }

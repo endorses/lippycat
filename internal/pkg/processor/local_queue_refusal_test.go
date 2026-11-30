@@ -4,10 +4,12 @@ package processor
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -95,6 +97,15 @@ func TestVirtualHunterProjectsActualLocalQueueRefusals(t *testing.T) {
 	require.NotNil(t, before.Stats.ForwardingPayloadRefusedPacketProducts)
 	require.Zero(t, before.Stats.GetForwardingPayloadRefusedPacketProducts())
 
+	require.NotNil(t, before.Stats.ForwardingMetadataRefusedPacketProducts)
+	err = local.PublishRetainedPacket(info, &data.PacketMetadata{Info: strings.Repeat("x", 8192)}, func(*pipeline.PacketEnvelope) bool { return true }, func() { releases++ })
+	require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+	require.Equal(t, 2, releases)
+	now = p.SynthesizeVirtualHunter().Stats
+	require.EqualValues(t, 1, now.GetForwardingMetadataRefusedPacketProducts())
+	require.EqualValues(t, 1, now.GetForwardingPayloadRefusedPacketProducts())
+	require.EqualValues(t, 2, now.BatchChannelDrops)
+	require.Zero(t, before.Stats.GetForwardingMetadataRefusedPacketProducts())
 }
 
 func TestVirtualHunterDoesNotInventLocalQueueAvailabilityWithoutLocalSource(t *testing.T) {

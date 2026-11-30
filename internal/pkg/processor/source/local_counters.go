@@ -32,6 +32,8 @@ func (s *LocalSource) localCounterSnapshotWithQueue() (Stats, bool) {
 	if s.forwardingPayloadPool != nil {
 		refused := s.stats.forwardingPayloadRefused.Load()
 		st.ForwardingPayloadRefusedPacketProducts = &refused
+		metadataRefused := s.stats.forwardingMetadataRefused.Load()
+		st.ForwardingMetadataRefusedPacketProducts = &metadataRefused
 	}
 	st.SelectedPacketProducts = s.stats.selectedPacketProducts.Load()
 	st.SelectedPacketProductsKnown = true
@@ -130,6 +132,7 @@ func (s *LocalSource) localBatchStats() *data.BatchStats {
 		CaptureBufferSipDrops:                       counts.CaptureBufferSIPDrops,
 		CaptureBufferSipDemotions:                   counts.CaptureBufferSIPDemotions,
 		ForwardingPayloadRefusedPacketProducts:      counts.ForwardingPayloadRefusedPacketProducts,
+		ForwardingMetadataRefusedPacketProducts:     counts.ForwardingMetadataRefusedPacketProducts,
 		BatchChannelDrops:                           counts.BatchChannelDrops,
 		BatchQueueRefusedPacketProducts:             &batchQueueRefusedPacketProducts,
 		SelectionRevalidationRejectedPacketProducts: &selectionRevalidationRejected,

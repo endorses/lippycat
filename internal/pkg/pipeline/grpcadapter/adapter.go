@@ -188,7 +188,9 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.BestEffortDiskReplayDiscardedPacketProducts = b.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
 		out.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 		out.Stats.ForwardingPayloadRefusedPacketProducts = b.Stats.GetForwardingPayloadRefusedPacketProducts()
+		out.Stats.ForwardingMetadataRefusedPacketProducts = b.Stats.GetForwardingMetadataRefusedPacketProducts()
 		out.Stats.ForwardingPayloadRefusedPacketProductsKnown = b.Stats.ForwardingPayloadRefusedPacketProducts != nil
+		out.Stats.ForwardingMetadataRefusedPacketProductsKnown = b.Stats.ForwardingMetadataRefusedPacketProducts != nil
 		out.Stats.BestEffortDiskReplayDiscardedUnknownRecords = b.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 		out.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 		out.Stats.ObservedCaptureBoundaryRefusedAttempts = b.Stats.GetObservedCaptureBoundaryRefusedAttempts()
@@ -280,6 +282,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.ForwardingPayloadRefusedPacketProductsKnown {
 			out.Stats.ForwardingPayloadRefusedPacketProducts = proto.Uint64(b.Stats.ForwardingPayloadRefusedPacketProducts)
+		}
+		if b.Stats.ForwardingMetadataRefusedPacketProductsKnown {
+			out.Stats.ForwardingMetadataRefusedPacketProducts = proto.Uint64(b.Stats.ForwardingMetadataRefusedPacketProducts)
 		}
 		if b.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown {
 			out.Stats.BestEffortDiskReplayDiscardedUnknownRecords = proto.Uint64(b.Stats.BestEffortDiskReplayDiscardedUnknownRecords)

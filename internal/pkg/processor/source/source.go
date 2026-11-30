@@ -226,7 +226,8 @@ type Stats struct {
 	SelectionRevalidationRejectedPacketProducts      uint64
 	SelectionRevalidationRejectedPacketProductsKnown bool
 	// ForwardingPayloadRefusedPacketProducts is present for a native staging owner.
-	ForwardingPayloadRefusedPacketProducts *uint64
+	ForwardingPayloadRefusedPacketProducts  *uint64
+	ForwardingMetadataRefusedPacketProducts *uint64
 	// QueuedBoundaryRefusedPacketProducts counts queued products terminally
 	// refused by other boundary checks. It is a nonadditive legacy-drop subset.
 	QueuedBoundaryRefusedPacketProducts      uint64
@@ -327,6 +328,7 @@ type AtomicStats struct {
 	packetsForwarded                            atomic.Uint64
 	packetsDropped                              atomic.Uint64
 	forwardingPayloadRefused                    atomic.Uint64
+	forwardingMetadataRefused                   atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
 	selectedPacketProducts                      atomic.Uint64
 	queuedBoundaryRefusedPacketProducts         atomic.Uint64
@@ -677,10 +679,12 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		normalized.Stats.BestEffortEncodingErrorPacketProducts = b.Stats.GetBestEffortEncodingErrorPacketProducts()
 		normalized.Stats.BestEffortDiskReplayDiscardedPacketProducts = b.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
 		normalized.Stats.ForwardingPayloadRefusedPacketProducts = b.Stats.GetForwardingPayloadRefusedPacketProducts()
+		normalized.Stats.ForwardingMetadataRefusedPacketProducts = b.Stats.GetForwardingMetadataRefusedPacketProducts()
 		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecords = b.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 		normalized.Stats.BestEffortEncodingErrorPacketProductsKnown = b.Stats.BestEffortEncodingErrorPacketProducts != nil
 		normalized.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 		normalized.Stats.ForwardingPayloadRefusedPacketProductsKnown = b.Stats.ForwardingPayloadRefusedPacketProducts != nil
+		normalized.Stats.ForwardingMetadataRefusedPacketProductsKnown = b.Stats.ForwardingMetadataRefusedPacketProducts != nil
 		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 		normalized.Stats.SelectedPacketProducts = b.Stats.GetSelectedPacketProducts()
 		normalized.Stats.RawDestinationRefusedPacketProductsKnown = b.Stats.RawDestinationRefusedPacketProducts != nil

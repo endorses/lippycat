@@ -18,7 +18,9 @@ type Snapshot struct {
 	ManagerRetirementDiscardedPacketProducts                                 uint64
 	ManagerRetirementDiscardedPacketProductsKnown                            bool
 	ForwardingPayloadRefusedPacketProducts                                   uint64
+	ForwardingMetadataRefusedPacketProducts                                  uint64
 	ForwardingPayloadRefusedPacketProductsKnown                              bool
+	ForwardingMetadataRefusedPacketProductsKnown                             bool
 	BestEffortDiskReplayDiscardsKnown                                        bool
 	BestEffortPreSendDropsKnown                                              bool
 	BestEffortNoStreamPacketProducts                                         uint64

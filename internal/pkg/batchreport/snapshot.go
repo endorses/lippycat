@@ -48,6 +48,7 @@ func CloneStats(value *data.BatchStats) *data.BatchStats {
 		BestEffortEncodingErrorPacketProducts:         copyOptional(value.BestEffortEncodingErrorPacketProducts),
 		BestEffortDiskReplayDiscardedPacketProducts:   copyOptional(value.BestEffortDiskReplayDiscardedPacketProducts),
 		ForwardingPayloadRefusedPacketProducts:        copyOptional(value.ForwardingPayloadRefusedPacketProducts),
+		ForwardingMetadataRefusedPacketProducts:       copyOptional(value.ForwardingMetadataRefusedPacketProducts),
 		BestEffortDiskReplayDiscardedUnknownRecords:   copyOptional(value.BestEffortDiskReplayDiscardedUnknownRecords),
 	}
 }

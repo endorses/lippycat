@@ -267,7 +267,7 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 		}
 	}
 	if err != nil {
-		s.stats.AddDropped(1)
+		s.recordNormalizationFailure(err, true)
 		encodedClaim.Release()
 		accepted.retention.Release()
 		logger.Error("Normalize local policy packet", "error", err)

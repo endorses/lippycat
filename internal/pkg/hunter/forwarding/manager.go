@@ -870,7 +870,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 						if errors.Is(err, payloadbudget.ErrFull) || errors.Is(err, payloadbudget.ErrTooLarge) || errors.Is(err, payloadbudget.ErrClosed) {
 							m.markFiniteReplayProductionIncomplete(fmt.Errorf("prepare learned packet payload: %w", err))
 						}
-						m.statsCollector.IncrementDropped(1)
+						m.recordMetadataPreparationFailure(err, true)
 						logger.Debug("Learned packet selection rejected", "error", err)
 						return
 					}
@@ -984,7 +984,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					if err != nil {
 						m.markFiniteReplayProductionIncomplete(fmt.Errorf("normalize observed packet metadata: %w", err))
 						logger.Error("Failed to normalize packet metadata", "error", err)
-						m.statsCollector.IncrementDropped(1)
+						m.recordMetadataPreparationFailure(err, true)
 						return
 					}
 					envelope.Stages = envelope.Stages.With(pipeline.StageDetected).With(pipeline.StageAnalyzed)
@@ -1151,7 +1151,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var preSendDropsKnown bool
 	var diskReplayProducts, diskReplayUnknown uint64
 	var payloadRefused uint64
+	var metadataRefused uint64
 	var payloadRefusedKnown bool
+	var metadataRefusedKnown bool
 	var diskReplayKnown bool
 	var representationRefused uint64
 	var representationRefusedKnown bool
@@ -1233,7 +1235,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
 		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
 		payloadRefused = snapshot.ForwardingPayloadRefusedPacketProducts
+		metadataRefused = snapshot.ForwardingMetadataRefusedPacketProducts
 		payloadRefusedKnown = snapshot.ForwardingPayloadRefusedPacketProductsKnown
+		metadataRefusedKnown = snapshot.ForwardingMetadataRefusedPacketProductsKnown
 		diskReplayKnown = snapshot.BestEffortDiskReplayDiscardsKnown
 		representationRefused = snapshot.ForwardingRepresentationRefusedPacketProducts
 		representationRefusedKnown = snapshot.ForwardingRepresentationRefusedPacketProductsKnown
@@ -1295,7 +1299,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			BestEffortEncodingErrorPacketProducts:            encodingError,
 			BestEffortEncodingErrorPacketProductsKnown:       preSendDropsKnown,
 			ForwardingPayloadRefusedPacketProducts:           payloadRefused,
+			ForwardingMetadataRefusedPacketProducts:          metadataRefused,
 			ForwardingPayloadRefusedPacketProductsKnown:      payloadRefusedKnown,
+			ForwardingMetadataRefusedPacketProductsKnown:     metadataRefusedKnown,
 			BestEffortDiskReplayDiscardedPacketProducts:      diskReplayProducts,
 			BestEffortDiskReplayDiscardedPacketProductsKnown: diskReplayKnown,
 			BestEffortDiskReplayDiscardedUnknownRecords:      diskReplayUnknown,
@@ -1590,6 +1596,19 @@ func (m *Manager) recordPayloadAdmissionFailure(err error) {
 	m.statsCollector.IncrementDropped(1)
 }
 
+// Retained native publishers report legacy drops at their original owner.
+func (m *Manager) recordMetadataPreparationFailure(err error, legacyDrop bool) {
+	if errors.Is(err, grpcadapter.ErrMetadataCapacity) {
+		if measured, ok := m.statsCollector.(interface{ RecordForwardingMetadataRefusal(bool) }); ok {
+			measured.RecordForwardingMetadataRefusal(legacyDrop)
+			return
+		}
+	}
+	if legacyDrop {
+		m.statsCollector.IncrementDropped(1)
+	}
+}
+
 // Finite callers may also cancel their own operation while this producer is
 // still live. Only the manager's canceled lifetime establishes retirement.
 func (m *Manager) recordFiniteAdmissionFailure(err error) {
@@ -1598,7 +1617,7 @@ func (m *Manager) recordFiniteAdmissionFailure(err error) {
 	} else if errors.As(err, new(stagingPayloadError)) {
 		m.recordPayloadAdmissionFailure(err)
 	} else {
-		m.statsCollector.IncrementDropped(1)
+		m.recordMetadataPreparationFailure(err, true)
 	}
 }
 
@@ -2285,6 +2304,7 @@ func (m *Manager) AddObservedPacketWithPreparation(envelope *pipeline.PacketEnve
 func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepare, reserve func() error, retrying bool) (full bool, err error) {
 	if prepare != nil && m.config.FiniteReplayQueue == nil {
 		if err := prepare(); err != nil {
+			m.recordMetadataPreparationFailure(err, false)
 			envelope.ReleaseLocalSelection()
 			envelope.ReleasePreparedMetadata()
 			return false, err
@@ -2351,6 +2371,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 	if prepare != nil {
 		if err := prepare(); err != nil {
 			if !retrying {
+				m.recordMetadataPreparationFailure(err, false)
 				m.markFiniteReplayProductionIncomplete(err)
 			}
 			return false, err

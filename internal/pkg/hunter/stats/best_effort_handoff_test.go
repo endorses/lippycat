@@ -220,3 +220,31 @@ func TestForwardingPayloadRefusalCoherentSnapshotsAndSaturation(t *testing.T) {
 	require.Equal(t, before.CounterEpoch, after.CounterEpoch)
 	require.Zero(t, before.GetForwardingPayloadRefusedPacketProducts())
 }
+
+func TestMetadataCapacityRefusalPairsOnlyExistingLegacyOwners(t *testing.T) {
+	c := New()
+	c.EnableForwardingPayloadCounters()
+	c.RecordForwardingMetadataRefusal(false)
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			for range 100 {
+				c.RecordForwardingMetadataRefusal(true)
+			}
+		})
+	}
+	for range 50 {
+		s := c.CounterSnapshot()
+		require.Equal(t, s.PostCaptureDropped+1, s.ForwardingMetadataRefusedPacketProducts)
+	}
+	wg.Wait()
+	c.forwardingMetadataRefused.Store(math.MaxUint64 - 1)
+	c.RecordForwardingMetadataRefusal(false)
+	require.False(t, c.CounterSnapshot().Saturated)
+	c.RecordForwardingMetadataRefusal(false)
+	s := c.ToProto(0)
+	require.True(t, s.GetCountersSaturated())
+	require.Equal(t, uint64(math.MaxUint64), s.GetForwardingMetadataRefusedPacketProducts())
+	require.EqualValues(t, 300, s.BatchChannelDrops)
+	require.Zero(t, s.GetForwardingPayloadRefusedPacketProducts())
+}

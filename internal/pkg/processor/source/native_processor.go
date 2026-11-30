@@ -116,6 +116,7 @@ func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *d
 	packet.Metadata = metadata
 	envelope, err := s.normalizeObservedLocalPacket(packet, info)
 	if err != nil {
+		s.recordNormalizationFailure(err, false)
 		done()
 		return fmt.Errorf("normalize retained original: %w", err)
 	}

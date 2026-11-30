@@ -50,6 +50,7 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Best-effort encoding or validation discards (packet products): " + stageProductCount(h.BestEffortEncodingErrorPacketProducts, available && h.BestEffortEncodingErrorPacketProductsKnown),
 		"Best-effort disk replay discarded packet products: " + stageProductCount(h.BestEffortDiskReplayDiscardedPacketProducts, available && h.BestEffortDiskReplayDiscardedPacketProductsKnown),
 		"Forwarding payload capacity refusals (packet products): " + stageProductCount(h.ForwardingPayloadRefusedPacketProducts, available && h.ForwardingPayloadRefusedPacketProductsKnown),
+		"Forwarding metadata capacity refusals (packet products): " + stageProductCount(h.ForwardingMetadataRefusedPacketProducts, available && h.ForwardingMetadataRefusedPacketProductsKnown),
 		"Best-effort disk replay discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskReplayDiscardedUnknownRecords, available && h.BestEffortDiskReplayDiscardedUnknownRecordsKnown),
 		"These discard counts can overlap legacy drop and retirement counters.",
 		"Source counter epoch: " + batchReportText(h.CounterEpoch),

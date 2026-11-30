@@ -90,7 +90,7 @@ func TestSendErrorLegacySignedCustodyCompatibility(t *testing.T) {
 }
 
 func TestBestEffortDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
-	legacy := legacyStatsDescriptor(t, "best_effort_no_stream_packet_products", "best_effort_encoding_error_packet_products", "best_effort_disk_replay_discarded_packet_products", "best_effort_disk_replay_discarded_unknown_records", "forwarding_payload_refused_packet_products")
+	legacy := legacyStatsDescriptor(t, "best_effort_no_stream_packet_products", "best_effort_encoding_error_packet_products", "best_effort_disk_replay_discarded_packet_products", "best_effort_disk_replay_discarded_unknown_records", "forwarding_payload_refused_packet_products", "forwarding_metadata_refused_packet_products")
 	batchDescriptor := legacy.Messages().ByName("PacketBatch")
 	signer, verifier := receiptAuthority(t, "pre-send-drops")
 	message := custodyTestMessage(4)
@@ -99,7 +99,7 @@ func TestBestEffortDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
 		ForwardingRepresentationRefusedPacketProducts: proto.Uint64(1),
 		BestEffortNoStreamPacketProducts:              proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(math.MaxUint64),
 		BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(math.MaxUint64), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(0),
-		ForwardingPayloadRefusedPacketProducts: proto.Uint64(0),
+		ForwardingPayloadRefusedPacketProducts: proto.Uint64(0), ForwardingMetadataRefusedPacketProducts: proto.Uint64(7),
 	}
 	digest, err := BatchDigest(message.Batch)
 	require.NoError(t, err)
@@ -122,6 +122,9 @@ func TestBestEffortDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
 
 	changed := proto.Clone(restored).(*data.PacketBatch)
 	changed.Stats.BestEffortNoStreamPacketProducts = nil
+	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
+	changed = proto.Clone(restored).(*data.PacketBatch)
+	changed.Stats.ForwardingMetadataRefusedPacketProducts = nil
 	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
 	changed = proto.Clone(restored).(*data.PacketBatch)
 	changed.Stats.ForwardingPayloadRefusedPacketProducts = nil

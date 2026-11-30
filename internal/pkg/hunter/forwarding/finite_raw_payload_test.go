@@ -177,3 +177,38 @@ func TestFiniteRawCoexistenceIncludesSelectedFragmentDirectoryAndBytes(t *testin
 		require.Zero(t, pool.Snapshot().Bytes)
 	}
 }
+
+func TestObservedForwardingMetadataRefusalIncludedOnceInLegacyAndBatch(t *testing.T) {
+	raw := captureadapter.ToPacketInfo(replayQueuePacket(t, 1))
+	pool := payloadbudget.New(1 << 16)
+	buffer, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{RegularCapacity: 2})
+	require.NoError(t, err)
+	t.Cleanup(buffer.Close)
+	collector := stats.New()
+	require.Nil(t, collector.ToProto(0).ForwardingMetadataRefusedPacketProducts)
+	published := make(chan *pipeline.PacketBatch, 1)
+	manager, err := NewChecked(Config{BatchSize: 1, ForwardingPayloadPool: pool, BatchSink: func(b *pipeline.PacketBatch) error { published <- b; return nil }}, collector, testPacketBufferProvider{buffer}, t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	before := collector.ToProto(0)
+	require.NotNil(t, before.ForwardingMetadataRefusedPacketProducts)
+	hold, err := pool.TryCredit(pool.Snapshot().Limit)
+	require.NoError(t, err)
+	defer hold.Close()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go manager.ForwardPackets(&wg)
+	require.NoError(t, buffer.SendBlockingContext(t.Context(), raw))
+	require.Eventually(t, func() bool { return collector.GetDropped() == 1 }, time.Second, time.Millisecond)
+	hold.Close()
+	require.NoError(t, buffer.SendBlockingContext(t.Context(), raw))
+	buffer.CloseInputs()
+	wg.Wait()
+	batch := <-published
+	require.True(t, batch.Stats.ForwardingMetadataRefusedPacketProductsKnown)
+	require.EqualValues(t, 1, batch.Stats.ForwardingMetadataRefusedPacketProducts)
+	require.Zero(t, batch.Stats.ForwardingPayloadRefusedPacketProducts)
+	require.EqualValues(t, 1, batch.Stats.BatchChannelDrops)
+	require.Zero(t, before.GetForwardingMetadataRefusedPacketProducts())
+	require.EqualValues(t, 1, collector.ToProto(0).GetForwardingMetadataRefusedPacketProducts())
+}

@@ -61,6 +61,15 @@ func (c *Collector) RecordForwardingPayloadRefusal() {
 	counterutil.Add(&c.packetsDropped, 1, &c.counterSaturated)
 }
 
+func (c *Collector) RecordForwardingMetadataRefusal(legacyDrop bool) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.forwardingMetadataRefused, 1, &c.counterSaturated)
+	if legacyDrop {
+		counterutil.Add(&c.packetsDropped, 1, &c.counterSaturated)
+	}
+}
+
 func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
@@ -70,15 +79,17 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 		ForwardingRepresentationRefusedPacketProductsKnown: c.representationRefusedKnown,
 		ShutdownDiscardedPacketProducts:                    c.shutdownDiscardedPacketProducts.Load(), ShutdownDiscardedPacketProductsKnown: discardsKnown,
 		ManagerRetirementDiscardedPacketProducts: c.managerRetirementDiscardedPacketProducts.Load(), ManagerRetirementDiscardedPacketProductsKnown: discardsKnown,
-		BestEffortNoStreamPacketProducts:            c.bestEffortNoStreamPacketProducts.Load(),
-		BestEffortEncodingErrorPacketProducts:       c.bestEffortEncodingErrorPacketProducts.Load(),
-		BestEffortDiskReplayDiscardedPacketProducts: c.diskReplayDiscardedPacketProducts.Load(),
-		BestEffortDiskReplayDiscardedUnknownRecords: c.diskReplayDiscardedUnknownRecords.Load(),
-		BestEffortDiskReplayDiscardsKnown:           c.bestEffortDiskReplayKnown,
-		ForwardingPayloadRefusedPacketProducts:      c.forwardingPayloadRefused.Load(),
-		ForwardingPayloadRefusedPacketProductsKnown: c.forwardingPayloadKnown,
-		BestEffortPreSendDropsKnown:                 c.bestEffortSenderKnown,
-		BestEffortHandedOffPacketProducts:           c.bestEffortHandedOffPacketProducts.Load(), BestEffortHandedOffPacketProductsKnown: c.bestEffortSenderKnown,
+		BestEffortNoStreamPacketProducts:             c.bestEffortNoStreamPacketProducts.Load(),
+		BestEffortEncodingErrorPacketProducts:        c.bestEffortEncodingErrorPacketProducts.Load(),
+		BestEffortDiskReplayDiscardedPacketProducts:  c.diskReplayDiscardedPacketProducts.Load(),
+		BestEffortDiskReplayDiscardedUnknownRecords:  c.diskReplayDiscardedUnknownRecords.Load(),
+		BestEffortDiskReplayDiscardsKnown:            c.bestEffortDiskReplayKnown,
+		ForwardingPayloadRefusedPacketProducts:       c.forwardingPayloadRefused.Load(),
+		ForwardingMetadataRefusedPacketProducts:      c.forwardingMetadataRefused.Load(),
+		ForwardingPayloadRefusedPacketProductsKnown:  c.forwardingPayloadKnown,
+		ForwardingMetadataRefusedPacketProductsKnown: c.forwardingPayloadKnown,
+		BestEffortPreSendDropsKnown:                  c.bestEffortSenderKnown,
+		BestEffortHandedOffPacketProducts:            c.bestEffortHandedOffPacketProducts.Load(), BestEffortHandedOffPacketProductsKnown: c.bestEffortSenderKnown,
 		RawDestinationRefusedPacketProducts:      c.rawDestinationRefusedPacketProducts.Load(),
 		RawDestinationRefusedPacketProductsKnown: c.rawDestinationRefusedKnown,
 		SelectedPacketProducts:                   c.selectedPacketProducts.Load(),

@@ -574,6 +574,11 @@ message HunterStats {
     // disk replay are excluded. The source counter epoch and saturation apply.
     // Present once a producer owns the allowance, including measured zero.
     optional uint64 forwarding_payload_refused_packet_products = 69;
+    // Observed packet products abandoned when their separate metadata preparation
+    // cannot fit the forwarding byte allowance. A completed retry, invalid
+    // encoding, cancellation or combined staging reservation is excluded.
+    // Present once a producer owns the allowance. Uses its counter epoch and saturation.
+    optional uint64 forwarding_metadata_refused_packet_products = 70;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

@@ -24,7 +24,7 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(6),
 			BestEffortNoStreamPacketProducts:              proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(1),
 			BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(2), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(0),
-			ForwardingPayloadRefusedPacketProducts: proto.Uint64(0),
+			ForwardingPayloadRefusedPacketProducts: proto.Uint64(0), ForwardingMetadataRefusedPacketProducts: proto.Uint64(4),
 		}, 62, 12, 46},
 		{"batch", &data.BatchStats{
 			BatchChannelDrops: 7, RetirementDiscards: proto.Uint64(4),
@@ -32,7 +32,7 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0),
 			BestEffortNoStreamPacketProducts:              proto.Uint64(2), BestEffortEncodingErrorPacketProducts: proto.Uint64(0),
 			BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(0), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(3),
-			ForwardingPayloadRefusedPacketProducts: proto.Uint64(5),
+			ForwardingPayloadRefusedPacketProducts: proto.Uint64(5), ForwardingMetadataRefusedPacketProducts: proto.Uint64(0),
 		}, 30, 7, 15},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,7 +64,7 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, proto.Unmarshal(payload, roundtrip.Interface()))
 			fields := roundtrip.Descriptor().Fields()
-			for offset := range 8 {
+			for offset := range 9 {
 				field := fields.ByNumber(tc.firstNew + protoreflect.FieldNumber(offset))
 				require.True(t, field.HasPresence())
 				require.False(t, roundtrip.Has(field))

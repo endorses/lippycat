@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -56,7 +57,25 @@ func (s *LocalSource) setPacketMetadata(envelope *pipeline.PacketEnvelope, metad
 	}
 }
 
+// Record only after the caller abandons this observation. An admission helper
+// may retry, or leave an old metadata reservation available to its caller.
+func (s *LocalSource) recordNormalizationFailure(err error, legacyDrop bool) {
+	if s.forwardingPayloadPool != nil && errors.Is(err, grpcadapter.ErrMetadataCapacity) {
+		s.stats.counterMu.RLock()
+		defer s.stats.counterMu.RUnlock()
+		counterutil.Add(&s.stats.forwardingMetadataRefused, 1, &s.stats.countersSaturated)
+		if legacyDrop {
+			counterutil.Add(&s.stats.packetsDropped, 1, &s.stats.countersSaturated)
+		}
+	} else if legacyDrop {
+		s.stats.AddDropped(1)
+	}
+}
+
 func (s *LocalSource) metadataAdmissionError(err error) error {
+	if s.forwardingPayloadPool != nil && !errors.Is(err, grpcadapter.ErrMetadataCapacity) && (payloadbudget.IsCapacityError(err) || errors.Is(err, ErrFinitePayloadCoexistence)) {
+		err = fmt.Errorf("%w: %w", grpcadapter.ErrMetadataCapacity, err)
+	}
 	if err == nil || !s.IsFiniteReplay() || !errors.Is(err, payloadbudget.ErrFull) && !errors.Is(err, payloadbudget.ErrTooLarge) && !errors.Is(err, payloadbudget.ErrClosed) && !errors.Is(err, ErrFinitePayloadCoexistence) {
 		return err
 	}

@@ -177,6 +177,7 @@ func TestFiniteDrainRefusesAnImpossibleInputAndOutputReservation(t *testing.T) {
 	err = producer.PublishDetachedRetainedPacket(context.WithValue(ctx, finiteRawHolderKey{}, buffer), product, nil)
 	require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
 	require.EqualValues(t, 1, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
+	require.Zero(t, collector.ToProto(0).GetForwardingMetadataRefusedPacketProducts(), "one combined staging reservation has a single disposition")
 	require.EqualValues(t, 1, collector.GetDropped())
 	require.True(t, queue.Incomplete())
 	require.Empty(t, queue.batches)

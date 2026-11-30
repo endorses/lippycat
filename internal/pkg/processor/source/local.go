@@ -1329,7 +1329,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	// Add to batch
 	envelope, err := s.normalizeObservedLocalPacket(pbPkt, injectedPkt.PacketInfo)
 	if err != nil {
-		s.stats.AddDropped(1)
+		s.recordNormalizationFailure(err, true)
 		metadataClaim.Release()
 		logger.Error("Failed to normalize injected local packet", "error", err)
 		if injectedPkt.AfterProcess != nil {
@@ -1465,7 +1465,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	s.mu.Unlock()
 	if !localRequired {
 		if learned, err := s.learnedPacket(pktInfo); err != nil {
-			s.stats.AddDropped(1)
+			s.recordNormalizationFailure(err, true)
 			logger.Debug("Local learned packet selection rejected", "error", err)
 			return
 		} else if learned != nil {
@@ -1705,7 +1705,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	// Add to batch
 	envelope, err := s.normalizeObservedLocalPacket(pbPkt, pktInfo)
 	if err != nil {
-		s.stats.AddDropped(1)
+		s.recordNormalizationFailure(err, true)
 		logger.Error("Failed to normalize local packet", "error", err)
 		metadataClaim.Release()
 		return

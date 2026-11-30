@@ -30,6 +30,7 @@ type Collector struct {
 	bestEffortEncodingErrorPacketProducts       atomic.Uint64
 	bestEffortSenderKnown                       bool
 	forwardingPayloadRefused                    atomic.Uint64
+	forwardingMetadataRefused                   atomic.Uint64
 	forwardingPayloadKnown                      bool
 	bestEffortDiskReplayKnown                   bool
 	diskReplayDiscardedPacketProducts           atomic.Uint64
@@ -395,8 +396,12 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
 	queuedRefusals := counts.QueuedBoundaryRefusedPacketProducts
 	var payloadRefused *uint64
+	var metadataRefused *uint64
 	if counts.ForwardingPayloadRefusedPacketProductsKnown {
 		payloadRefused = proto.Uint64(counts.ForwardingPayloadRefusedPacketProducts)
+	}
+	if counts.ForwardingMetadataRefusedPacketProductsKnown {
+		metadataRefused = proto.Uint64(counts.ForwardingMetadataRefusedPacketProducts)
 	}
 	var diskReplayProducts, diskReplayUnknown *uint64
 	if counts.BestEffortDiskReplayDiscardsKnown {
@@ -464,6 +469,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		BestEffortNoStreamPacketProducts:            noStream,
 		BestEffortEncodingErrorPacketProducts:       encodingError,
 		ForwardingPayloadRefusedPacketProducts:      payloadRefused,
+		ForwardingMetadataRefusedPacketProducts:     metadataRefused,
 		BestEffortDiskReplayDiscardedPacketProducts: diskReplayProducts,
 		BestEffortDiskReplayDiscardedUnknownRecords: diskReplayUnknown,
 		BestEffortHandedOffPacketProducts:           handedOff,

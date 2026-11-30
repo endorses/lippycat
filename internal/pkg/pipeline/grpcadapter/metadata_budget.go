@@ -1,6 +1,7 @@
 package grpcadapter
 
 import (
+	"errors"
 	"fmt"
 	"math/bits"
 	"strings"
@@ -48,15 +49,22 @@ func sumMetadataBytes(values ...uint64) (uint64, error) {
 	return total, nil
 }
 
+// ErrMetadataCapacity identifies the separate metadata reservation. Combined
+// forwarding reservations and malformed protobuf values keep their own causes.
+var ErrMetadataCapacity = errors.New("forwarding metadata capacity refused")
+
 // SetMetadataWithPool reserves before encoding/cloning and replaces only after
 // success. A refusal retains the old metadata and all its leases unchanged.
 // Nil pool preserves unbounded legacy construction while still detaching strings.
 func SetMetadataWithPool(env *pipeline.PacketEnvelope, metadata *data.PacketMetadata, pool *payloadbudget.Pool) error {
 	bytes, err := MetadataReservationBytes(metadata)
-	if err != nil {
-		return err
+	if err == nil {
+		err = env.ReplacePreparedMetadata(pool, bytes, func() (*pipeline.Metadata, error) { return prepareMetadata(metadata) })
 	}
-	return env.ReplacePreparedMetadata(pool, bytes, func() (*pipeline.Metadata, error) { return prepareMetadata(metadata) })
+	if pool != nil && payloadbudget.IsCapacityError(err) {
+		return fmt.Errorf("%w: %w", ErrMetadataCapacity, err)
+	}
+	return err
 }
 
 // ReservePacketWithMetadata admits original backing and metadata atomically

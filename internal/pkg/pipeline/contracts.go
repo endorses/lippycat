@@ -280,6 +280,9 @@ type BatchStats struct {
 	// Terminal capacity refusals at selected packet staging.
 	ForwardingPayloadRefusedPacketProducts      uint64
 	ForwardingPayloadRefusedPacketProductsKnown bool
+	// Separate metadata preparation may precede final selection in native sources.
+	ForwardingMetadataRefusedPacketProducts      uint64
+	ForwardingMetadataRefusedPacketProductsKnown bool
 	// Terminal disk replay settlements carry separate units for known products
 	// and records whose original product count is unknown.
 	BestEffortDiskReplayDiscardedPacketProducts      uint64

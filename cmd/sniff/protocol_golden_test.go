@@ -5,7 +5,6 @@ package sniff
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -30,11 +29,6 @@ func TestOfflineSniffProtocolEventGoldens(t *testing.T) {
 	pcapPath := filepath.Join(t.TempDir(), "representative-protocols.pcap")
 	writeProtocolGoldenPCAP(t, pcapPath, fixtures)
 
-	oldStdout := os.Stdout
-	reader, writer, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = writer
-	t.Cleanup(func() { os.Stdout = oldStdout })
 	oldQuiet, oldFormat, oldReadFile := quiet, format, readFile
 	readFlag := SniffCmd.PersistentFlags().Lookup("read-file")
 	formatFlag := SniffCmd.PersistentFlags().Lookup("format")
@@ -45,12 +39,20 @@ func TestOfflineSniffProtocolEventGoldens(t *testing.T) {
 		SniffCmd.SetArgs([]string{})
 	})
 	SniffCmd.SetArgs([]string{"--read-file", pcapPath, "--format", "json"})
-	require.NoError(t, SniffCmd.Execute())
-	require.NoError(t, writer.Close())
-	os.Stdout = oldStdout
-	output, err := io.ReadAll(reader)
+	outputPath := filepath.Join(t.TempDir(), "packets.json")
+	func() {
+		file, err := os.Create(outputPath)
+		require.NoError(t, err)
+		oldStdout := os.Stdout
+		os.Stdout = file
+		defer func() {
+			os.Stdout = oldStdout
+			require.NoError(t, file.Close())
+		}()
+		require.NoError(t, SniffCmd.Execute())
+	}()
+	output, err := os.ReadFile(outputPath)
 	require.NoError(t, err)
-	require.NoError(t, reader.Close())
 
 	decoder := json.NewDecoder(bytes.NewReader(output))
 	gotByTimestamp := make(map[string]types.PacketDisplay, len(fixtures))

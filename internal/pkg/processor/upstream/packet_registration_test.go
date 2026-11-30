@@ -27,11 +27,13 @@ type packetRegistrationService struct {
 	omitRelayHeader    bool
 	omitReliableHeader bool
 	offer              atomic.Uint32
+	liveOffer          atomic.Uint32
 	reliablePayloads   atomic.Int64
 }
 
 func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
 	s.offer.Store(req.PacketStreamRegistrationVersion)
+	s.liveOffer.Store(req.LiveFragmentOriginalsVersion)
 	return s.candidateService.RegisterProcessor(ctx, req)
 }
 
@@ -83,9 +85,14 @@ func (s *packetRegistrationService) StreamRelayPackets(stream data.RelayDataServ
 
 func startPacketRegistrationService(t *testing.T, service *packetRegistrationService) *Manager {
 	t.Helper()
+	return startPacketRegistrationServiceWithConfig(t, service, Config{ProcessorID: "relay", ListenAddress: "localhost:55555", Failover: failover.Config{AttemptTimeout: 3 * time.Second}})
+}
+
+func startPacketRegistrationServiceWithConfig(t *testing.T, service *packetRegistrationService, config Config, opts ...grpc.ServerOption) *Manager {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	server := grpc.NewServer()
+	server := grpc.NewServer(opts...)
 	management.RegisterManagementServiceServer(server, service)
 	data.RegisterDataServiceServer(server, service)
 	data.RegisterRelayDataServiceServer(server, service)
@@ -96,7 +103,8 @@ func startPacketRegistrationService(t *testing.T, service *packetRegistrationSer
 		server.Stop()
 		require.NoError(t, <-done)
 	})
-	m := NewManager(Config{Address: listener.Addr().String(), ProcessorID: "relay", ListenAddress: "localhost:55555", Failover: failover.Config{AttemptTimeout: 3 * time.Second}}, nil)
+	config.Address = listener.Addr().String()
+	m := NewManager(config, nil)
 	t.Cleanup(m.Disconnect)
 	return m
 }

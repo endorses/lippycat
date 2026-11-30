@@ -22,6 +22,15 @@ func (p *Processor) supportsReliableLiveFragmentIngress() bool {
 	return p.supportsLiveFragmentIngress() && p.packetCustody != nil && (p.upstreamManager == nil || !p.upstreamManager.Configured())
 }
 
+func (p *Processor) supportsReliableLiveFragmentRoute() bool {
+	if p.supportsReliableLiveFragmentIngress() {
+		return true
+	}
+	return !p.config.LIEnabled && p.supportsReliableFragmentCustody() && p.upstreamManager != nil &&
+		p.upstreamManager.Configured() && !p.upstreamManager.ForwardingEvents() &&
+		p.config.TLSEnabled && p.config.TLSCertFile != "" && p.config.TLSKeyFile != ""
+}
+
 func (p *Processor) checkLiveFragmentRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, view, offline uint32) error {
 	if req.LiveFragmentOriginalsVersion == 0 {
 		if req.ReliableLiveFragmentCapture {
@@ -38,7 +47,11 @@ func (p *Processor) checkLiveFragmentRegistration(ctx context.Context, req *mana
 	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
 		return status.Error(codes.Unauthenticated, "live physical fragment registration must match verified client certificate")
 	}
-	if !p.supportsLiveFragmentIngress() || req.ReliableLiveFragmentCapture && !p.supportsReliableLiveFragmentIngress() {
+	if req.ReliableLiveFragmentCapture {
+		if !p.supportsReliableLiveFragmentRoute() {
+			return status.Error(codes.FailedPrecondition, "reliable live physical fragments require local custody or a compatible central receipt route")
+		}
+	} else if !p.supportsLiveFragmentIngress() {
 		return status.Error(codes.FailedPrecondition, "live physical fragment ingress requires ordinary local packet output")
 	}
 	return nil
@@ -59,9 +72,6 @@ func (p *Processor) checkLiveFragmentIngressPolicy(batch *data.PacketBatch, bits
 			return status.Error(codes.FailedPrecondition, "live physical fragment ingress does not support learned or signed packet selection evidence")
 		}
 		if sidecar := packet.LiveFragmentOriginals; sidecar != nil {
-			if !p.supportsLiveFragmentIngress() {
-				return status.Error(codes.FailedPrecondition, "live physical fragment ingress requires ordinary local packet output")
-			}
 			if bits == packetwire.LegacyLinkTypeBits && sidecar.OriginalLinkType > 255 {
 				return status.Error(codes.FailedPrecondition, packetwire.ErrWideLinkTypeUnsupported.Error())
 			}

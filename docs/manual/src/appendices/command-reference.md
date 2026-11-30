@@ -840,7 +840,7 @@ Inherits all `lc hunt` flags, plus:
 
 Use `--udp-only` (`-U`) to capture UDP SIP and RTP. The flag is required with `--forward-mode events`. For packet forwarding that includes TCP SIP, use `--sip-port` and `--rtp-port-range` to narrow capture.
 
-Use `--preserve-fragment-originals` to send physical contributors to a compatible processor during [live VoIP capture](../part3-distributed/hunt.md#preserve-live-ip-fragments) or [finite VoIP packet replay](../part3-distributed/hunt.md#ordered-file-input). Live capture requires a direct mutual TLS connection and supports best-effort or reliable packet delivery. For reliable file replay through authenticated relays, use `--packet-ack-scope central` and a compatible central processor with durable custody.
+Use `--preserve-fragment-originals` to send physical contributors to a compatible processor during [live VoIP capture](../part3-distributed/hunt.md#preserve-live-ip-fragments) or [finite VoIP packet replay](../part3-distributed/hunt.md#ordered-file-input). Best-effort forwarding requires a direct connection over verified mutual TLS. For reliable capture or replay through authenticated relays, use `--packet-delivery-profile reliable`, `--packet-ack-scope=central` and a compatible central processor with durable custody.
 
 `--tcp-max-streams` also uses `voip.max_streams` in configuration. A positive
 value intentionally discards SIP data for rejected new or restarted streams.

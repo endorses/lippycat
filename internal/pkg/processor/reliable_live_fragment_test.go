@@ -129,6 +129,7 @@ func TestReliableLiveFragmentsVerifyBeforeCustodyAndRecover(t *testing.T) {
 			}{
 				{codes.FailedPrecondition, func(m *data.ReliablePacketMessage) { m.CurrentCapture = true }},
 				{codes.InvalidArgument, func(m *data.ReliablePacketMessage) { m.LiveFragmentOriginalsVersion = 1 }},
+				{codes.InvalidArgument, func(m *data.ReliablePacketMessage) { m.LearnedEvidenceVersions = []uint32{1} }},
 				{codes.InvalidArgument, func(m *data.ReliablePacketMessage) { m.Batch.Packets = append(m.Batch.Packets, file.Packets[0]) }},
 				{codes.PermissionDenied, func(m *data.ReliablePacketMessage) { m.Batch.SignedCapturePolicy = liPolicy }},
 				{codes.FailedPrecondition, func(m *data.ReliablePacketMessage) { m.Batch.Packets[0].CaptureSelectionProof = []byte("claim") }},

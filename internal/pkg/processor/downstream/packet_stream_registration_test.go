@@ -75,13 +75,14 @@ func TestPacketOpenPinsReliableFragmentVersions(t *testing.T) {
 	const address = "127.0.0.1:1"
 	ctx := t.Context()
 	registered := ForwardingContract{
-		Mode:                      management.ForwardingMode_FORWARDING_MODE_PACKETS,
-		PacketViewProfile:         packetwire.OriginalPacketViewProfile,
-		OfflineProvenanceVersion:  packetwire.OfflineProvenanceVersion,
-		FragmentOriginalsVersion:  packetwire.FragmentOriginalsVersion,
-		FragmentViewRecipeVersion: packetwire.FragmentViewRecipeVersion,
-		PacketStreamGeneration:    bytes.Repeat([]byte{1}, streamregistration.GenerationSize),
-		LossReportPeerFingerprint: bytes.Repeat([]byte{2}, 32),
+		Mode:                         management.ForwardingMode_FORWARDING_MODE_PACKETS,
+		PacketViewProfile:            packetwire.OriginalPacketViewProfile,
+		OfflineProvenanceVersion:     packetwire.OfflineProvenanceVersion,
+		FragmentOriginalsVersion:     packetwire.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion:    packetwire.FragmentViewRecipeVersion,
+		LiveFragmentOriginalsVersion: packetwire.LiveFragmentOriginalsVersion,
+		PacketStreamGeneration:       bytes.Repeat([]byte{1}, streamregistration.GenerationSize),
+		LossReportPeerFingerprint:    bytes.Repeat([]byte{2}, 32),
 	}
 	openContext := func(generation []byte) context.Context {
 		md, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(ctx, generation))
@@ -99,6 +100,7 @@ func TestPacketOpenPinsReliableFragmentVersions(t *testing.T) {
 	require.Equal(t, m.Get(relay).GetForwardingContract(), original)
 	require.Equal(t, registered.FragmentOriginalsVersion, original.FragmentOriginalsVersion)
 	require.Equal(t, registered.FragmentViewRecipeVersion, original.FragmentViewRecipeVersion)
+	require.Equal(t, registered.LiveFragmentOriginalsVersion, original.LiveFragmentOriginalsVersion)
 	require.Empty(t, original.PacketStreamGeneration)
 	require.Empty(t, original.LossReportPeerFingerprint)
 	assertPin(nil, registered.LossReportPeerFingerprint, codes.Aborted)
@@ -111,6 +113,7 @@ func TestPacketOpenPinsReliableFragmentVersions(t *testing.T) {
 		{"base only", func(c *ForwardingContract) { c.FragmentViewRecipeVersion = 0 }},
 		{"recipe only", func(c *ForwardingContract) { c.FragmentOriginalsVersion = 0 }},
 		{"future version", func(c *ForwardingContract) { c.FragmentViewRecipeVersion++ }},
+		{"future live version", func(c *ForwardingContract) { c.LiveFragmentOriginalsVersion++ }},
 		{"no file provenance", func(c *ForwardingContract) { c.OfflineProvenanceVersion = 0 }},
 		{"no original view", func(c *ForwardingContract) { c.PacketViewProfile = 0 }},
 		{"event mode", func(c *ForwardingContract) { c.Mode = management.ForwardingMode_FORWARDING_MODE_EVENTS }},
@@ -135,6 +138,7 @@ func TestPacketOpenPinsReliableFragmentVersions(t *testing.T) {
 
 	ungrouped := registered
 	ungrouped.FragmentOriginalsVersion, ungrouped.FragmentViewRecipeVersion = 0, 0
+	ungrouped.LiveFragmentOriginalsVersion = 0
 	ungrouped.PacketStreamGeneration = bytes.Repeat([]byte{3}, streamregistration.GenerationSize)
 	ungrouped.LossReportPeerFingerprint = bytes.Repeat([]byte{4}, 32)
 	require.NoError(t, m.Register(relay, address, "ungrouped", ungrouped))
@@ -149,6 +153,7 @@ func TestPacketOpenPinsReliableFragmentVersions(t *testing.T) {
 	require.Greater(t, updated.PacketGeneration, original.PacketGeneration)
 	require.Zero(t, updated.FragmentOriginalsVersion)
 	require.Zero(t, updated.FragmentViewRecipeVersion)
+	require.Zero(t, updated.LiveFragmentOriginalsVersion)
 	require.Equal(t, packetwire.OfflineProvenanceVersion, updated.OfflineProvenanceVersion)
 	require.ErrorIs(t, m.WithPacketCustodyRegistration(ctx, relay, first, func() error {
 		t.Fatal("the replaced relay still had custody authority")
@@ -160,4 +165,45 @@ func TestPacketOpenPinsReliableFragmentVersions(t *testing.T) {
 		return nil
 	}))
 	require.True(t, current)
+}
+
+func TestPacketOpenPinsLiveFragmentVersionWithoutFileProvenance(t *testing.T) {
+	m := NewManager(true, "", "", "", false, "")
+	t.Cleanup(func() { m.Shutdown(time.Second) })
+	const relay = "relay"
+	const address = "127.0.0.1:1"
+	contract := ForwardingContract{
+		Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+		LiveFragmentOriginalsVersion: packetwire.LiveFragmentOriginalsVersion,
+		PacketStreamGeneration:       bytes.Repeat([]byte{1}, streamregistration.GenerationSize),
+		LossReportPeerFingerprint:    bytes.Repeat([]byte{2}, 32),
+	}
+	for _, invalid := range []struct {
+		name   string
+		change func(*ForwardingContract)
+	}{
+		{"unsupported version", func(c *ForwardingContract) { c.LiveFragmentOriginalsVersion++ }},
+		{"legacy packet view", func(c *ForwardingContract) { c.PacketViewProfile = 0 }},
+		{"event mode", func(c *ForwardingContract) { c.Mode = management.ForwardingMode_FORWARDING_MODE_EVENTS }},
+		{"legacy packet stream", func(c *ForwardingContract) { c.PacketStreamGeneration = nil }},
+		{"unverified peer", func(c *ForwardingContract) { c.LossReportPeerFingerprint = nil }},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			candidate := contract
+			invalid.change(&candidate)
+			require.Error(t, m.Register(relay, address, "invalid", candidate))
+			require.Nil(t, m.Get(relay))
+		})
+	}
+	require.NoError(t, m.Register(relay, address, "live", contract))
+	md, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(t.Context(), contract.PacketStreamGeneration))
+	ctx := metadata.NewIncomingContext(t.Context(), md)
+	_, _, err := m.PinPacketOpen(ctx, relay, bytes.Repeat([]byte{3}, 32))
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	_, pinned, err := m.PinPacketOpen(ctx, relay, contract.LossReportPeerFingerprint)
+	require.NoError(t, err)
+	require.Equal(t, packetwire.LiveFragmentOriginalsVersion, pinned.LiveFragmentOriginalsVersion)
+	require.Zero(t, pinned.OfflineProvenanceVersion)
+	require.Zero(t, pinned.FragmentOriginalsVersion)
+	require.Zero(t, pinned.FragmentViewRecipeVersion)
 }

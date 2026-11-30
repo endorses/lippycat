@@ -121,6 +121,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if liveFragments != 0 && (!versioned || !radiusStreamSourceTrusted(ctx, hunterID)) {
 				return status.Error(codes.Unauthenticated, "live physical fragments require the verified packet registration peer")
 			}
+			if liveFragments != 0 && !p.supportsLiveFragmentIngress() {
+				return status.Error(codes.FailedPrecondition, "best-effort live physical fragments require ordinary local packet output")
+			}
 			if liveFragments == 0 && radiusStreamSourceTrusted(ctx, hunterID) {
 				learnedEvidenceVersions = p.acceptLearnedEvidenceVersions(batch.LearnedEvidenceVersions)
 			}
@@ -183,6 +186,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 
 		var internalBatch *source.PacketBatch
 		if liveFragments != 0 {
+			if !p.supportsLiveFragmentIngress() {
+				return status.Error(codes.FailedPrecondition, "best-effort live physical fragments require ordinary local packet output")
+			}
 			internalBatch, err = p.decodeLiveFragmentIngress(batch, forwardingContract.RawLinkTypeBits())
 			if err != nil {
 				return err
@@ -1012,6 +1018,10 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if req.FragmentOriginalsVersion != 0 && (offline != packetwire.OfflineProvenanceVersion || req.PacketStreamRegistrationVersion != streamregistration.Version) {
 		return nil, status.Error(codes.InvalidArgument, "physical fragment relay requires exact file provenance and versioned packet registration")
 	}
+	if req.LiveFragmentOriginalsVersion != 0 && (req.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
+		profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
+		return nil, status.Error(codes.InvalidArgument, "live physical fragment relay requires a supported version, original packet view, and versioned packet registration")
+	}
 
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
 	if negotiationErr != nil {
@@ -1069,9 +1079,14 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		return nil, err
 	}
 	peer := lossPeerFingerprint(ctx)
-	var fragments, recipe uint32
-	if req.FragmentOriginalsVersion != 0 && packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId) && p.supportsReliableFragmentCustody() {
+	fragmentRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0) &&
+		packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId)
+	var fragments, recipe, liveFragments uint32
+	if req.FragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsReliableFragmentCustody() {
 		fragments, recipe = req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion
+	}
+	if req.LiveFragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsReliableLiveFragmentRoute() {
+		liveFragments = req.LiveFragmentOriginalsVersion
 	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
@@ -1083,6 +1098,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		EventStreamGeneration:  streamGeneration,
 		Mode:                   mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
+		LiveFragmentOriginalsVersion: liveFragments,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1185,7 +1201,8 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		RawLinkTypeBits:   packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
-		AcceptedForwardingMode: mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
+		LiveFragmentOriginalsVersion: liveFragments,
+		AcceptedForwardingMode:       mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }
 

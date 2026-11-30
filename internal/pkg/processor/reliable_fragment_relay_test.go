@@ -27,6 +27,7 @@ type fragmentRelayWitness struct {
 	grpc.ServerStream
 	opens, batches  *atomic.Uint64
 	removeReadiness bool
+	live            bool
 }
 
 func (s fragmentRelayWitness) RecvMsg(output any) error {
@@ -43,15 +44,32 @@ func (s fragmentRelayWitness) RecvMsg(output any) error {
 
 func (s fragmentRelayWitness) SendMsg(input any) error {
 	control := input.(*data.ReliablePacketControl)
-	if s.removeReadiness && control.GetFragmentOriginalsVersion() != 0 {
+	if s.removeReadiness {
 		control = proto.CloneOf(control)
-		control.FragmentOriginalsVersion, control.FragmentViewRecipeVersion = 0, 0
+		if s.live {
+			control.LiveFragmentOriginalsVersion = 0
+		} else {
+			control.FragmentOriginalsVersion, control.FragmentViewRecipeVersion = 0, 0
+		}
 	}
 	return s.ServerStream.SendMsg(control)
 }
 
 func TestReliableFragmentRelayRefusesDowngradesAndInvalidGroups(t *testing.T) {
-	for _, boundary := range []string{"registration", "readiness", "physical contributor"} {
+	testReliableFragmentRelayRefusal(t, false)
+}
+
+func TestReliableLiveFragmentRelayRefusesDowngradesAndInvalidGroups(t *testing.T) {
+	testReliableFragmentRelayRefusal(t, true)
+}
+
+func testReliableFragmentRelayRefusal(t *testing.T, live bool) {
+	t.Helper()
+	boundaries := []string{"registration", "readiness", "physical contributor"}
+	if live {
+		boundaries = append(boundaries, "current capture authority")
+	}
+	for _, boundary := range boundaries {
 		t.Run(boundary, func(t *testing.T) {
 			const edgeID, relayID, centralID = "edge", "relay", "central"
 			pki := newRelayTestPKI(t)
@@ -68,13 +86,17 @@ func TestReliableFragmentRelayRefusesDowngradesAndInvalidGroups(t *testing.T) {
 			centralAddr := serveRelayTestProcessor(t, central, centralPair, pki.pool,
 				grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 					if registration, ok := req.(*management.ProcessorRegistration); ok && boundary == "registration" {
-						registration.FragmentOriginalsVersion, registration.FragmentViewRecipeVersion = 0, 0
+						if live {
+							registration.LiveFragmentOriginalsVersion = 0
+						} else {
+							registration.FragmentOriginalsVersion, registration.FragmentViewRecipeVersion = 0, 0
+						}
 					}
 					return handler(ctx, req)
 				}),
 				grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 					if info.FullMethod == data.ReliablePacketService_StreamReliablePackets_FullMethodName {
-						stream = fragmentRelayWitness{ServerStream: stream, opens: &opens, batches: &batches, removeReadiness: boundary == "readiness"}
+						stream = fragmentRelayWitness{ServerStream: stream, opens: &opens, batches: &batches, removeReadiness: boundary == "readiness", live: live}
 					}
 					return handler(srv, stream)
 				}),
@@ -91,33 +113,55 @@ func TestReliableFragmentRelayRefusesDowngradesAndInvalidGroups(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			registration, err := management.NewManagementServiceClient(conn).RegisterHunter(ctx, &management.HunterRegistration{
-				HunterId: edgeID, RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1, FragmentOriginalsVersion: 1, FragmentViewRecipeVersion: 1, PacketStreamRegistrationVersion: 1, ReliableFragmentReplay: true,
-			})
+			id := &data.RawPacketIdentity{SourceId: edgeID, ProducerSessionId: "sender", CaptureEpoch: "delivery", DestinationId: centralID, AckScope: "central"}
+			request := &management.HunterRegistration{HunterId: edgeID, RawLinkTypeBits: 32, PacketViewProfile: 1, PacketStreamRegistrationVersion: 1}
+			open := &data.ReliablePacketMessage{Identity: id, ProtocolVersion: 1, RawLinkTypeBits: 32, PacketViewProfile: 1}
+			profileErr := packetwire.ErrFragmentOriginalsUnsupported
+			if live {
+				request.LiveFragmentOriginalsVersion, request.ReliableLiveFragmentCapture = 1, true
+				open.LiveFragmentOriginalsVersion = 1
+				profileErr = packetwire.ErrLiveFragmentOriginalsUnsupported
+			} else {
+				request.OfflineProvenanceVersion, request.FragmentOriginalsVersion, request.FragmentViewRecipeVersion, request.ReliableFragmentReplay = 1, 1, 1, true
+				open.OfflineProvenanceVersion, open.FragmentOriginalsVersion, open.FragmentViewRecipeVersion, open.SessionRetirementVersion = 1, 1, 1, 1
+			}
+			registration, err := management.NewManagementServiceClient(conn).RegisterHunter(ctx, request)
 			require.NoError(t, err)
 			require.True(t, registration.Accepted)
 			stream, err := data.NewReliablePacketServiceClient(conn).StreamReliablePackets(streamregistration.Packet.WithGeneration(ctx, registration.PacketStreamGeneration))
 			require.NoError(t, err)
-			id := &data.RawPacketIdentity{SourceId: edgeID, ProducerSessionId: "session", CaptureEpoch: "epoch", DestinationId: centralID, AckScope: "central"}
-			require.NoError(t, stream.Send(&data.ReliablePacketMessage{
-				Identity: id, ProtocolVersion: 1, RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1, SessionRetirementVersion: 1, FragmentOriginalsVersion: 1, FragmentViewRecipeVersion: 1,
-			}))
+			require.NoError(t, stream.Send(open))
 			ready, err := stream.Recv()
-			if boundary == "physical contributor" {
+			if boundary == "physical contributor" || boundary == "current capture authority" {
 				require.NoError(t, err)
 				verifier, err := packetreceipt.LoadVerifier(centralID, centralCert)
 				require.NoError(t, err)
 				require.NoError(t, verifier.Verify(ready.Receipt, id, nil))
-				batch, _ := fragmentReplayExample(t, &data.PacketBatch{HunterId: edgeID, ProducerSessionId: id.ProducerSessionId, CaptureEpoch: id.CaptureEpoch}, 1)
-				record := batch.Packets[0].OfflineFragmentOriginals.Records[0]
-				record.Data[len(record.Data)-1] ^= 0xff
-				require.NoError(t, stream.Send(&data.ReliablePacketMessage{Identity: id, ProtocolVersion: 1, Batch: batch}))
+				var batch *data.PacketBatch
+				var record []byte
+				if live {
+					batch, _ = liveFragmentFixture(t, edgeID, 0)
+					batch.Sequence = 1
+					record = batch.Packets[0].LiveFragmentOriginals.Records[0].Data
+				} else {
+					batch, _ = fragmentReplayExample(t, &data.PacketBatch{HunterId: edgeID, ProducerSessionId: id.ProducerSessionId, CaptureEpoch: id.CaptureEpoch}, 1)
+					record = batch.Packets[0].OfflineFragmentOriginals.Records[0].Data
+				}
+				message := &data.ReliablePacketMessage{Identity: id, ProtocolVersion: 1, Batch: batch}
+				code := codes.InvalidArgument
+				if boundary == "physical contributor" {
+					record[len(record)-1] ^= 0xff
+				} else {
+					message.CurrentCapture = true
+					code = codes.FailedPrecondition
+				}
+				require.NoError(t, stream.Send(message))
 				refused, err := stream.Recv()
 				require.Nil(t, refused)
-				require.Equal(t, codes.InvalidArgument, status.Code(err))
+				require.Equal(t, code, status.Code(err))
 			} else {
 				require.Equal(t, codes.FailedPrecondition, status.Code(err))
-				require.ErrorContains(t, err, packetwire.ErrFragmentOriginalsUnsupported.Error())
+				require.ErrorContains(t, err, profileErr.Error())
 				require.Nil(t, ready)
 			}
 			if boundary == "registration" {

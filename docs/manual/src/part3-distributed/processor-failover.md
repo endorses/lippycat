@@ -91,6 +91,8 @@ Raw packets default to best effort. Enable `--packet-delivery-profile reliable` 
 
 Central scope supports [finite VoIP fragment replay](hunt.md#ordered-file-input) through relays that negotiate the physical group and recipe versions before input starts. Configure explicit `processor.relay_origins` delegation at each processor that receives from a relay. The terminal processor verifies the physical records and signs custody for the original hunter.
 
+For [live VoIP fragments](hunt.md#preserve-live-ip-fragments), the same central destination and relay delegation apply. Each packet hop independently pins `live_fragment_originals_version: 1`. The terminal processor confirms the route with signed readiness and verifies reconstruction before accepting custody. The terminal owns custody and PCAP output. Relays forward the groups and terminal receipts. The terminal uses the same custody format as a directly connected receiver. If a hop cannot confirm the live version, queued groups stay in the hunter's spool under its configured retention limits.
+
 <!-- i18n:skip -->
 
 ```yaml

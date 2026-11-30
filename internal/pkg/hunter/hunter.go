@@ -946,8 +946,10 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 		}
 	}()
 
-	liveFragments := h.config.preservesLiveFragmentOriginals()
-	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && !liveFragments && h.filterManager.SharedStartupReady()
+	// Retained live groups require the versioned route even when new capture
+	// no longer requests physical groups in this run.
+	liveFragmentContract := h.config.preservesLiveFragmentOriginals() || h.packetSpool != nil && h.packetSpool.LiveFragmentOriginalsVersion() != 0
+	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && !liveFragmentContract && h.filterManager.SharedStartupReady()
 	if !recoveringPackets && !blockedPackets {
 		if err := h.startPacketProducer(); err != nil {
 			return h.startError(err)
@@ -991,7 +993,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			RetainedOutputOnly:            recoveringPackets,
 			BestEffortReplayIdentity:      h.bestEffortReplayOffer(),
 			PreserveFragmentOriginals:     h.config.PreserveFragmentOriginals && h.captureManager.IsOffline() || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
-			PreserveLiveFragmentOriginals: liveFragments || h.packetSpool != nil && h.packetSpool.LiveFragmentOriginalsVersion() != 0,
+			PreserveLiveFragmentOriginals: liveFragmentContract,
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
 					return false
@@ -1140,7 +1142,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 				return h.startError(errors.New("finite capture forwarding mode differs from configured mode"))
 			}
 		} else {
-			if liveFragments {
+			if liveFragmentContract {
 				ready, cancel := context.WithCancel(h.ctx)
 				stop := context.AfterFunc(ctx, cancel)
 				mode, err := h.connectionManager.WaitAcceptedMode(ready)

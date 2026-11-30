@@ -40,12 +40,13 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (ReliablePacketS
 	}
 	relay := &reliableGenerationStream{
 		ReliablePacketService_StreamReliablePacketsClient: stream,
-		registrationBits:      generation.registrationBits,
-		registrationProfile:   generation.registrationProfile,
-		registrationOffline:   generation.registrationOffline,
-		registrationFragments: generation.registrationFragments,
-		registrationRecipe:    generation.registrationRecipe,
-		routeDone:             generation.ctx.Done(),
+		registrationBits:          generation.registrationBits,
+		registrationProfile:       generation.registrationProfile,
+		registrationOffline:       generation.registrationOffline,
+		registrationFragments:     generation.registrationFragments,
+		registrationRecipe:        generation.registrationRecipe,
+		registrationLiveFragments: generation.registrationLiveFragments,
+		routeDone:                 generation.ctx.Done(),
 		cleanup: func() {
 			stop()
 			cancel()
@@ -60,28 +61,31 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (ReliablePacketS
 
 type reliableGenerationStream struct {
 	data.ReliablePacketService_StreamReliablePacketsClient
-	routeDone             <-chan struct{}
-	registrationCtx       context.Context
-	mu                    sync.Mutex
-	offered               uint32
-	selected              uint32
-	registrationBits      uint32
-	registrationProfile   uint32
-	registrationOffline   uint32
-	registrationFragments uint32
-	registrationRecipe    uint32
-	offeredOffline        uint32
-	selectedOffline       uint32
-	offeredProfile        uint32
-	selectedProfile       uint32
-	offeredFragments      uint32
-	offeredRecipe         uint32
-	selectedFragments     uint32
-	selectedRecipe        uint32
-	opened                bool
-	ready                 bool
-	once                  sync.Once
-	cleanup               func()
+	routeDone                 <-chan struct{}
+	registrationCtx           context.Context
+	mu                        sync.Mutex
+	offered                   uint32
+	selected                  uint32
+	registrationBits          uint32
+	registrationProfile       uint32
+	registrationOffline       uint32
+	registrationFragments     uint32
+	registrationRecipe        uint32
+	registrationLiveFragments uint32
+	offeredOffline            uint32
+	selectedOffline           uint32
+	offeredProfile            uint32
+	selectedProfile           uint32
+	offeredFragments          uint32
+	offeredRecipe             uint32
+	selectedFragments         uint32
+	selectedRecipe            uint32
+	offeredLiveFragments      uint32
+	selectedLiveFragments     uint32
+	opened                    bool
+	ready                     bool
+	once                      sync.Once
+	cleanup                   func()
 }
 
 func (s *reliableGenerationStream) RouteDone() <-chan struct{} { return s.routeDone }
@@ -110,7 +114,12 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 	if len(message.ProtoReflect().GetUnknown()) != 0 {
 		return errors.New("unknown reliable relay control fields")
 	}
-	if message.LiveFragmentOriginalsVersion != 0 {
+	liveFragments := message.LiveFragmentOriginalsVersion
+	if liveFragments != 0 && (liveFragments != packetwire.LiveFragmentOriginalsVersion || s.opened || s.ready || s.registrationCtx == nil || liveFragments != s.registrationLiveFragments ||
+		message.PacketViewProfile != packetwire.OriginalPacketViewProfile || len(message.LearnedEvidenceVersions) != 0) {
+		return packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
+	if s.selectedLiveFragments != 0 && len(message.LearnedEvidenceVersions) != 0 {
 		return packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
 	fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion
@@ -138,10 +147,17 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 		s.offeredProfile = message.PacketViewProfile
 		s.offered = message.RawLinkTypeBits
 		s.offeredFragments, s.offeredRecipe = fragments, recipe
+		s.offeredLiveFragments = liveFragments
 		s.opened = true
 	}
 	if err := packetwire.ValidateBatchLinkTypes(message.Batch, s.selected); err != nil {
 		return err
+	}
+	if packetwire.HasLiveFragmentOriginals(message.Batch) {
+		if s.selectedLiveFragments != packetwire.LiveFragmentOriginalsVersion || message.CurrentCapture {
+			return packetwire.ErrLiveFragmentOriginalsUnsupported
+		}
+		return packetwire.ValidateBatchWithLiveFragmentOriginals(message.Batch, s.selectedProfile)
 	}
 	if message.Batch != nil && s.selectedFragments != 0 {
 		return packetwire.ValidateBatchWithDurableFragmentViews(message.Batch, s.selectedProfile, s.selectedRecipe)
@@ -167,11 +183,15 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 	if err == nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if message == nil || message.LiveFragmentOriginalsVersion != 0 || len(message.ProtoReflect().GetUnknown()) != 0 || message.Control != nil && (len(message.Control.ProtoReflect().GetUnknown()) != 0 || message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0 || message.Control.OfflineProvenanceVersion != 0 || message.Control.FragmentOriginalsVersion != 0 || message.Control.FragmentViewRecipeVersion != 0 || message.Control.LiveFragmentOriginalsVersion != 0) {
+		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.Control != nil && (len(message.Control.ProtoReflect().GetUnknown()) != 0 || message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0 || message.Control.OfflineProvenanceVersion != 0 || message.Control.FragmentOriginalsVersion != 0 || message.Control.FragmentViewRecipeVersion != 0 || message.Control.LiveFragmentOriginalsVersion != 0) {
 			return nil, errors.New("invalid reliable relay width control")
 		}
 		fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion
+		liveFragments := message.LiveFragmentOriginalsVersion
 		if s.ready {
+			if liveFragments != 0 || s.selectedLiveFragments != 0 && (len(message.LearnedEvidenceVersions) != 0 || len(message.GetControl().GetLearnedEvidenceVersions()) != 0) {
+				return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
+			}
 			if fragments != 0 || recipe != 0 {
 				return nil, packetwire.ErrFragmentOriginalsUnsupported
 			}
@@ -179,6 +199,9 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 				return nil, errors.New("reliable relay width changed after readiness")
 			}
 		} else {
+			if liveFragments != s.offeredLiveFragments || liveFragments != 0 && (len(message.LearnedEvidenceVersions) != 0 || len(message.GetControl().GetLearnedEvidenceVersions()) != 0) {
+				return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
+			}
 			if err := packetwire.ValidateReliableFragmentVersions(fragments, recipe); err != nil {
 				return nil, err
 			}
@@ -212,6 +235,9 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 			if fragments != 0 && (offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || message.SessionRetirementVersion != packetreceipt.SessionRetirementVersion) {
 				return nil, packetwire.ErrFragmentOriginalsUnsupported
 			}
+			if liveFragments != 0 && profile != packetwire.OriginalPacketViewProfile {
+				return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
+			}
 			if s.registrationCtx != nil {
 				if !s.opened {
 					return nil, errors.New("unexpected reliable relay readiness before open")
@@ -224,6 +250,7 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 			s.selectedProfile = profile
 			s.selected = bits
 			s.selectedFragments, s.selectedRecipe = fragments, recipe
+			s.selectedLiveFragments = liveFragments
 			s.ready = true
 		}
 	}

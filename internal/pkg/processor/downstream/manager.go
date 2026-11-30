@@ -39,18 +39,19 @@ type ProcessorInfo struct {
 	// mu protects all fields below from concurrent access
 	mu sync.Mutex
 
-	batchReportEpoch          string
-	batchReports              map[string]packetBatchReportCell
-	RawLinkTypeBits           uint32
-	PacketViewProfile         uint32
-	OfflineProvenanceVersion  uint32
-	FragmentOriginalsVersion  uint32
-	FragmentViewRecipeVersion uint32
-	PacketGeneration          uint64
-	ForwardingMode            management.ForwardingMode
-	EventAPIMajor             uint32
-	EventKinds                []int32
-	SemanticProfileRevision   uint32
+	batchReportEpoch             string
+	batchReports                 map[string]packetBatchReportCell
+	RawLinkTypeBits              uint32
+	PacketViewProfile            uint32
+	OfflineProvenanceVersion     uint32
+	FragmentOriginalsVersion     uint32
+	FragmentViewRecipeVersion    uint32
+	LiveFragmentOriginalsVersion uint32
+	PacketGeneration             uint64
+	ForwardingMode               management.ForwardingMode
+	EventAPIMajor                uint32
+	EventKinds                   []int32
+	SemanticProfileRevision      uint32
 
 	// gRPC client for querying this downstream processor (protected by mu)
 	client management.ManagementServiceClient
@@ -70,21 +71,22 @@ type ProcessorInfo struct {
 // ForwardingContract records the accepted packet or event profile for a
 // downstream processor registration.
 type ForwardingContract struct {
-	PacketStreamGeneration    []byte
-	EventStreamGeneration     []byte
-	LossReportVersion         uint32
-	LossReportGeneration      []byte
-	LossReportPeerFingerprint []byte
-	RawLinkTypeBits           uint32
-	PacketViewProfile         uint32
-	OfflineProvenanceVersion  uint32
-	FragmentOriginalsVersion  uint32
-	FragmentViewRecipeVersion uint32
-	PacketGeneration          uint64
-	Mode                      management.ForwardingMode
-	EventAPIMajor             uint32
-	EventKinds                []int32
-	SemanticProfileRevision   uint32
+	PacketStreamGeneration       []byte
+	EventStreamGeneration        []byte
+	LossReportVersion            uint32
+	LossReportGeneration         []byte
+	LossReportPeerFingerprint    []byte
+	RawLinkTypeBits              uint32
+	PacketViewProfile            uint32
+	OfflineProvenanceVersion     uint32
+	FragmentOriginalsVersion     uint32
+	FragmentViewRecipeVersion    uint32
+	LiveFragmentOriginalsVersion uint32
+	PacketGeneration             uint64
+	Mode                         management.ForwardingMode
+	EventAPIMajor                uint32
+	EventKinds                   []int32
+	SemanticProfileRevision      uint32
 }
 
 // Registration publishes fresh per-product credentials and retires operations
@@ -118,16 +120,17 @@ func (p *ProcessorInfo) GetForwardingContract() ForwardingContract {
 
 func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 	return ForwardingContract{
-		RawLinkTypeBits:           p.RawLinkTypeBits,
-		PacketViewProfile:         p.PacketViewProfile,
-		OfflineProvenanceVersion:  p.OfflineProvenanceVersion,
-		FragmentOriginalsVersion:  p.FragmentOriginalsVersion,
-		FragmentViewRecipeVersion: p.FragmentViewRecipeVersion,
-		PacketGeneration:          p.PacketGeneration,
-		Mode:                      p.ForwardingMode,
-		EventAPIMajor:             p.EventAPIMajor,
-		EventKinds:                append([]int32(nil), p.EventKinds...),
-		SemanticProfileRevision:   p.SemanticProfileRevision,
+		RawLinkTypeBits:              p.RawLinkTypeBits,
+		PacketViewProfile:            p.PacketViewProfile,
+		OfflineProvenanceVersion:     p.OfflineProvenanceVersion,
+		FragmentOriginalsVersion:     p.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion:    p.FragmentViewRecipeVersion,
+		LiveFragmentOriginalsVersion: p.LiveFragmentOriginalsVersion,
+		PacketGeneration:             p.PacketGeneration,
+		Mode:                         p.ForwardingMode,
+		EventAPIMajor:                p.EventAPIMajor,
+		EventKinds:                   append([]int32(nil), p.EventKinds...),
+		SemanticProfileRevision:      p.SemanticProfileRevision,
 	}
 }
 
@@ -254,6 +257,11 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
 		return errors.New("physical fragment relay requires an authenticated file packet registration")
 	}
+	if contract.LiveFragmentOriginalsVersion != 0 && (contract.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
+		profile != packetwire.OriginalPacketViewProfile || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
+		return errors.New("live physical fragment relay requires a supported version, original packet view, and authenticated packet registration")
+	}
 
 	contract.PacketViewProfile = profile
 	contract.OfflineProvenanceVersion = offline
@@ -293,6 +301,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.OfflineProvenanceVersion = contract.OfflineProvenanceVersion
 		existing.FragmentOriginalsVersion = contract.FragmentOriginalsVersion
 		existing.FragmentViewRecipeVersion = contract.FragmentViewRecipeVersion
+		existing.LiveFragmentOriginalsVersion = contract.LiveFragmentOriginalsVersion
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -350,23 +359,24 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 
 		batchReportEpoch:  rand.Text(),
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
-		RawLinkTypeBits:           contract.RawLinkTypeBits,
-		PacketViewProfile:         contract.PacketViewProfile,
-		OfflineProvenanceVersion:  contract.OfflineProvenanceVersion,
-		FragmentOriginalsVersion:  contract.FragmentOriginalsVersion,
-		FragmentViewRecipeVersion: contract.FragmentViewRecipeVersion,
-		PacketGeneration:          1,
-		ProcessorID:               processorID,
-		ListenAddress:             listenAddress,
-		Version:                   version,
-		RegisteredAt:              now,
-		LastSeen:                  now,
-		ForwardingMode:            contract.Mode,
-		EventAPIMajor:             contract.EventAPIMajor,
-		EventKinds:                append([]int32(nil), contract.EventKinds...),
-		SemanticProfileRevision:   contract.SemanticProfileRevision,
-		client:                    client,
-		conn:                      conn,
+		RawLinkTypeBits:              contract.RawLinkTypeBits,
+		PacketViewProfile:            contract.PacketViewProfile,
+		OfflineProvenanceVersion:     contract.OfflineProvenanceVersion,
+		FragmentOriginalsVersion:     contract.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion:    contract.FragmentViewRecipeVersion,
+		LiveFragmentOriginalsVersion: contract.LiveFragmentOriginalsVersion,
+		PacketGeneration:             1,
+		ProcessorID:                  processorID,
+		ListenAddress:                listenAddress,
+		Version:                      version,
+		RegisteredAt:                 now,
+		LastSeen:                     now,
+		ForwardingMode:               contract.Mode,
+		EventAPIMajor:                contract.EventAPIMajor,
+		EventKinds:                   append([]int32(nil), contract.EventKinds...),
+		SemanticProfileRevision:      contract.SemanticProfileRevision,
+		client:                       client,
+		conn:                         conn,
 	}
 
 	proc.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)

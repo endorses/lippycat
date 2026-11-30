@@ -172,6 +172,8 @@ message ProcessorRegistration {
     // Both require exact file provenance and an authenticated packet registration.
     uint32 fragment_originals_version = 10;
     uint32 fragment_view_recipe_version = 11;
+    // Independent capability for original live fragments in reliable custody.
+    uint32 live_fragment_originals_version = 12;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -216,6 +218,8 @@ message ProcessorRegistrationResponse {
     // needs confirmation from the eventual custody authority at readiness.
     uint32 fragment_originals_version = 19;
     uint32 fragment_view_recipe_version = 20;
+    // Frozen for reliable packet streams until this registration is replaced.
+    uint32 live_fragment_originals_version = 21;
 }
 
 // HunterCapabilities describes what a hunter can do

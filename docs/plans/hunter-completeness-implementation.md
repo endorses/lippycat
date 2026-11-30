@@ -16176,7 +16176,7 @@ The effective configuration report now shows the hunter event spool byte limit a
 
 ### Bind reliable packet custody to the registration that opened the stream
 
-Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. Delayed first packet Opens and filter subscriptions remain open under the cross-route ownership item. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).
+Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. The LI retirement regression now reaches the delivery callback with SIP-authorized RTP and verifies the signed retirement receipt after callback completion. Delayed first packet Opens and filter subscriptions remain open under the cross-route ownership item. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).
 
 ### Show the configured event spool retention age
 

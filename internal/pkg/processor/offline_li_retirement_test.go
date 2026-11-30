@@ -5,8 +5,6 @@ package processor
 import (
 	"context"
 	"crypto/tls"
-	"encoding/binary"
-	"net"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -51,7 +49,7 @@ func TestReliableOfflineRetirementJoinsActualLIReorderConsumer(t *testing.T) {
 	port, products := correlationMDF(t)
 	did, xid := uuid.New(), uuid.New()
 	require.NoError(t, p.liManager.CreateDestination(&li.Destination{DID: did, Address: "127.0.0.1", Port: port, X3Enabled: true}))
-	require.NoError(t, p.liManager.ActivateTask(&li.InterceptTask{XID: xid, Targets: []li.TargetIdentity{{Type: li.TargetTypeIPv6Address, Value: dirCoreAddr}}, DestinationIDs: []uuid.UUID{did}, DeliveryType: li.DeliveryX3Only}))
+	require.NoError(t, p.liManager.ActivateTask(&li.InterceptTask{XID: xid, Targets: []li.TargetIdentity{{Type: li.TargetTypeSIPURI, Value: "sip:caller@example.test"}}, DestinationIDs: []uuid.UUID{did}, DeliveryType: li.DeliveryX3Only}))
 	task, err := p.liManager.GetTaskDetails(xid)
 	require.NoError(t, err)
 	filter := "li-" + xid.String() + "-0"
@@ -97,30 +95,32 @@ func TestReliableOfflineRetirementJoinsActualLIReorderConsumer(t *testing.T) {
 	}
 	identity := &data.RawPacketIdentity{SourceId: "hunter-a", ProducerSessionId: "finite", CaptureEpoch: "transport", DestinationId: "central", AckScope: "central"}
 	stream := open(identity)
-	makeRTPBatch := func(sequence uint64, rtpSequence uint16, capturedAt time.Time) *data.PacketBatch {
-		payload := make([]byte, 16)
-		payload[0], payload[1] = 0x80, 104
-		binary.BigEndian.PutUint16(payload[2:4], rtpSequence)
-		binary.BigEndian.PutUint32(payload[8:12], 42)
-		ip := &layers.IPv6{Version: 6, HopLimit: 64, NextHeader: layers.IPProtocolUDP, SrcIP: net.ParseIP(dirCoreAddr), DstIP: net.ParseIP(dirGWAddr)}
-		udp := &layers.UDP{SrcPort: 35448, DstPort: 40696}
-		require.NoError(t, udp.SetNetworkLayerForChecksum(ip))
-		frame := gopacket.NewSerializeBuffer()
-		require.NoError(t, gopacket.SerializeLayers(frame, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ip, udp, gopacket.Payload(payload)))
-		packet := &data.CapturedPacket{Data: append([]byte(nil), frame.Bytes()...), LinkType: uint32(layers.LinkTypeRaw), InterfaceName: "capture0", MatchedFilterIds: []string{filter}, DirectMatchedFilterIds: []string{filter},
-			Metadata: &data.PacketMetadata{Protocol: "RTP", Transport: "udp", SrcIp: dirCoreAddr, DstIp: dirGWAddr, SrcPort: 35448, DstPort: 40696,
-				Rtp: &data.RTPMetadata{Ssrc: 42, Sequence: uint32(rtpSequence), PayloadType: 104}}}
+	batch := func(sequence uint64, packet *data.CapturedPacket, capturedAt time.Time) *data.PacketBatch {
 		packet = withOfflineLICapture(t, packet, capturedAt, capturedAt, false, false)
 		return &data.PacketBatch{HunterId: identity.SourceId, ProducerSessionId: identity.ProducerSessionId, CaptureEpoch: identity.CaptureEpoch, Sequence: sequence, Packets: []*data.CapturedPacket{packet}}
 	}
+	makeRTPBatch := func(sequence uint64, rtpSequence uint16, capturedAt time.Time) *data.PacketBatch {
+		packet := protocolHandoverRTP(t, capturedAt, rtpSequence)
+		// Use raw IP capture so the X3 payload can be compared byte-for-byte.
+		packet.Data = gopacket.NewPacket(packet.Data, layers.LinkTypeEthernet, gopacket.Default).LinkLayer().LayerPayload()
+		packet.LinkType = uint32(layers.LinkTypeRaw)
+		packet.MatchedFilterIds, packet.InheritedMatchedFilterIds = []string{filter}, []string{filter}
+		return batch(sequence, packet, capturedAt)
+	}
 	p.startPacketCustody(ctx)
-	first := makeRTPBatch(1, 10, at)
+	// The INVITE directly matches the caller and advertises the source RTP
+	// endpoint. Media carries the filter inherited from that call.
+	signalingAt := at.Add(-time.Second)
+	invite := protocolHandoverSIP(t, signalingAt, "INVITE")
+	invite.MatchedFilterIds, invite.DirectMatchedFilterIds = []string{filter}, []string{filter}
+	sendReliableMediaBatch(t, stream, verifier, identity, batch(1, invite, signalingAt), false)
+	first := makeRTPBatch(2, 10, at)
 	sendReliableMediaBatch(t, stream, verifier, identity, first, false)
 	firstProduct := receiveProduct(t, products)
 	require.Equal(t, first.Packets[0].Data, firstProduct.Payload)
-	held := makeRTPBatch(2, 12, heldAt)
+	held := makeRTPBatch(3, 12, heldAt)
 	sendReliableMediaBatch(t, stream, verifier, identity, held, false)
-	require.Eventually(t, func() bool { return p.packetCustody.replayed.Load() == 2 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return p.packetCustody.replayed.Load() == 3 }, 5*time.Second, time.Millisecond)
 	p.packetCustody.currentMu.Lock()
 	owner := p.packetCustody.consumers[captureRecordKey(identity, 0)]
 	p.packetCustody.currentMu.Unlock()
@@ -161,7 +161,7 @@ func TestReliableOfflineRetirementJoinsActualLIReorderConsumer(t *testing.T) {
 	siblingPacket := withOfflineLICapture(t, preparedDNSPacket(t, at), at, at, false, false)
 	siblingBatch := &data.PacketBatch{HunterId: sibling.SourceId, ProducerSessionId: sibling.ProducerSessionId, CaptureEpoch: sibling.CaptureEpoch, Sequence: 1, Packets: []*data.CapturedPacket{siblingPacket}}
 	sendReliableMediaBatch(t, siblingStream, verifier, sibling, siblingBatch, false)
-	require.Eventually(t, func() bool { return p.packetCustody.replayed.Load() == 3 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return p.packetCustody.replayed.Load() == 4 }, 5*time.Second, time.Millisecond)
 	require.False(t, owner.Ready())
 	receipt, _, err := p.packetCustody.store.Accept(rawRetirementRequest(identity))
 	require.Nil(t, receipt)

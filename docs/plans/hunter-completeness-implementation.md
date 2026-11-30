@@ -16292,3 +16292,7 @@ The hunter effective configuration report now covers 57 settings. It shows the c
 ### Isolate replay fragments by VLAN and identify transformed records
 
 IPv4 and IPv6 fragment reassembly now uses the physical capture scope and encapsulation up to the fragmented header. Hunter and native tap both reconstruct separate datagrams when the same IP tuple and fragment ID appear on two VLANs. Indexed replay and processor PCAP output also preserve the bytes of transformed fragment views. Retaining all contributing physical records of a reassembled datagram remains open. [Role, capacity and output regressions](../research/hunter-completeness-coverage.md#offline-fragment-isolation-and-derived-records).
+
+### Preserve a physical VXLAN frame containing one IPv4 fragment
+
+A complete VXLAN frame carrying a valid IPv4 fragment now retains its physical bytes, capture facts and one extraction step. Hunter selection still uses the inner view. Processor and watch PCAP output can preserve the physical record. Multi-record contributor retention remains open. [Hunter, tap, wire, indexed replay and watch export verification](../research/hunter-completeness-coverage.md#preserve-one-physical-vxlan-frame-carrying-an-ipv4-fragment).

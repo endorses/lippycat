@@ -4,6 +4,7 @@ package hunter
 
 import (
 	"context"
+	"crypto/md5"
 	"fmt"
 	"net/netip"
 	"os"
@@ -11,11 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -144,26 +151,12 @@ func TestNativeLiveSelectorUsesStrippedVXLANPrefix(t *testing.T) {
 			t.Cleanup(af.Close)
 			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "alice", Type: management.FilterType_FILTER_SIP_USER, Pattern: "alice", Enabled: true}}))
 			frames := [][]byte{liveDetectorVXLANFrame(t, 7, selectorClientHello(nil)), liveDetectorVXLANFrame(t, vni, []byte(liveDetectorSIP))}
-			path := filepath.Join(t.TempDir(), "tunnels.pcap")
-			file, err := os.Create(path)
-			require.NoError(t, err)
-			writer := pcapgo.NewWriterNanos(file)
-			require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
-			for i, raw := range frames {
-				require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(100+int64(i), 0), CaptureLength: len(raw), Length: len(raw)}, raw))
-			}
-			require.NoError(t, file.Close())
-			var packets []gopacket.Packet
-			require.NoError(t, capture.RunOfflineSourceOrderStream(t.Context(), []string{path}, "", capture.CaptureOptions{}, func(_ context.Context, input <-chan capture.PacketInfo) error {
-				for info := range input {
-					packets = append(packets, info.Packet)
-				}
-				return nil
-			}))
-			require.Len(t, packets, 2)
+			infos := readLiveDetectorFrames(t, frames)
+			require.Len(t, infos, 2)
 			scope, err := observationscope.New(observationscope.Facts{InterfaceName: "eth0", CaptureEpoch: "activation", IPVersion: 4, EncapsulationKnown: true})
 			require.NoError(t, err)
-			for _, packet := range packets {
+			for _, info := range infos {
+				packet := info.Packet
 				require.NotNil(t, packet.Layer(layers.LayerTypeTCP))
 				capture.StampObservationScope(packet, scope)
 				checked, known := capture.PacketEncapsulationScope(packet)
@@ -172,17 +165,43 @@ func TestNativeLiveSelectorUsesStrippedVXLANPrefix(t *testing.T) {
 				require.True(t, known)
 				require.Len(t, prefix, 1)
 			}
-			require.False(t, af.MatchPacket(packets[0]))
+			require.False(t, af.MatchPacket(infos[0].Packet))
 			require.Positive(t, af.detector.Telemetry().CacheEntries)
-			require.Equal(t, vni != 7, af.MatchPacket(packets[1]))
-			require.Equal(t, scope, capture.PacketObservationScope(packets[1]))
+			require.Equal(t, vni != 7, af.MatchPacket(infos[1].Packet))
+			require.Equal(t, scope, capture.PacketObservationScope(infos[1].Packet))
 		})
 	}
 }
 
+func readLiveDetectorFrames(t *testing.T, frames [][]byte) []capture.PacketInfo {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tunnels.pcap")
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	writer := pcapgo.NewWriterNanos(file)
+	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	for i, raw := range frames {
+		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(100+int64(i), 0), CaptureLength: len(raw), Length: len(raw)}, raw))
+	}
+	require.NoError(t, file.Close())
+	var packets []capture.PacketInfo
+	require.NoError(t, capture.RunOfflineSourceOrderStream(t.Context(), []string{path}, "", capture.CaptureOptions{SourceNodeID: "edge"}, func(_ context.Context, input <-chan capture.PacketInfo) error {
+		for info := range input {
+			packets = append(packets, info)
+		}
+		return nil
+	}))
+	return packets
+}
+
 func liveDetectorVXLANFrame(t *testing.T, vni uint32, payload []byte) []byte {
 	t.Helper()
-	innerIP := selectorTLSPacket(t, payload).Data()
+	_, outer := liveDetectorWrapIPv4(t, vni, selectorTLSPacket(t, payload).Data())
+	return outer
+}
+
+func liveDetectorWrapIPv4(t *testing.T, vni uint32, innerIP []byte) (innerFrame, outerFrame []byte) {
+	t.Helper()
 	ethernet := &layers.Ethernet{SrcMAC: []byte{0, 1, 2, 3, 4, 5}, DstMAC: []byte{5, 4, 3, 2, 1, 0}, EthernetType: layers.EthernetTypeIPv4}
 	inner := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(inner, gopacket.SerializeOptions{}, ethernet, gopacket.Payload(innerIP)))
@@ -191,5 +210,62 @@ func liveDetectorVXLANFrame(t *testing.T, vni uint32, payload []byte) []byte {
 	require.NoError(t, udp.SetNetworkLayerForChecksum(ip))
 	out := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(out, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ethernet, ip, udp, &layers.VXLAN{ValidIDFlag: true, VNI: vni}, gopacket.Payload(inner.Bytes())))
-	return out.Bytes()
+	return inner.Bytes(), out.Bytes()
+}
+
+func TestHunterSelectsSameVXLANFragmentBeforeAndAfterOriginalPreservation(t *testing.T) {
+	hello := selectorClientHello(nil)
+	complete := selectorTLSPacket(t, hello)
+	ip := *complete.NetworkLayer().(*layers.IPv4)
+	ip.Id, ip.FragOffset = 37, 1
+	buffer := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &ip, gopacket.Payload(hello)))
+	inner, outer := liveDetectorWrapIPv4(t, 37, buffer.Bytes())
+
+	infos := readLiveDetectorFrames(t, [][]byte{outer})
+	require.Len(t, infos, 1)
+	env := captureadapter.FromPacketInfo(infos[0], pipeline.SourcePCAPReplay)
+	wire, err := grpcadapter.ToCapturedPacketWithOfflineProvenance(env)
+	require.NoError(t, err)
+	require.Equal(t, outer, wire.Data)
+	require.Len(t, wire.GetPacketViewRecipe().GetSteps(), 1)
+	require.Equal(t, data.PacketViewStep_VXLAN_EXTRACT, wire.PacketViewRecipe.Steps[0].Kind)
+	require.NoError(t, packetwire.ValidateBatchRepresentations(&data.PacketBatch{Packets: []*data.CapturedPacket{wire}}, packetwire.OriginalPacketViewProfile, packetwire.OfflineProvenanceVersion))
+	replayed, _, err := packetwire.AnalysisPacketWithOfflineProvenance(wire)
+	require.NoError(t, err)
+
+	innerIP := &management.Filter{Id: "inner-ip", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.1"}
+	outerIP := &management.Filter{Id: "outer-ip", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "198.51.100.1"}
+	tls := &management.Filter{Id: "tls", Enabled: true, Type: management.FilterType_FILTER_TLS_JA3, Pattern: fmt.Sprintf("%x", md5.Sum([]byte("771,4865,,,")))}
+	af, err := NewApplicationFilter(nil)
+	require.NoError(t, err)
+	t.Cleanup(af.Close)
+	require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{tls}))
+	matched, ids := af.MatchPacketWithIDs(complete)
+	require.True(t, matched)
+	require.Equal(t, []string{"tls"}, ids, "the same ClientHello selects on a complete TCP packet")
+
+	for _, tc := range []struct {
+		name   string
+		packet gopacket.Packet
+	}{
+		{"detached inner frame", packetview.DecodeOuter(inner, layers.LinkTypeEthernet).Packet},
+		{"native capture", infos[0].Packet},
+		{"profile 1 replay", replayed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, inner, tc.packet.Data())
+			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{outerIP, tls}))
+			matched, ids := af.MatchPacketWithIDs(tc.packet)
+			require.False(t, matched)
+			require.Empty(t, ids)
+			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{innerIP, outerIP, tls}))
+			matched, ids, proof := af.MatchPacketWithSelectionProof(tc.packet)
+			require.True(t, matched)
+			require.Equal(t, []string{"inner-ip"}, ids)
+			current, currentIDs := af.CurrentSelection(proof)
+			require.True(t, current)
+			require.Equal(t, ids, currentIDs)
+		})
+	}
 }

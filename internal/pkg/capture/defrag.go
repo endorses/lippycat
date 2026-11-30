@@ -215,7 +215,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.advanceTimeLocked(t)
-	fragmented := in != nil && !d.dontDefrag(in)
+	fragmented := in != nil && isIPv4Fragment(in)
 	if fragmented {
 		d.stats.ObservedFragments++
 	}
@@ -226,7 +226,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	if keyed {
 		key = ipv4FlowKey{namespace: namespace, flow: gopacket.NewFlow(layers.EndpointIPv4, in.SrcIP.To4(), in.DstIP.To4()), id: in.Id, protocol: in.Protocol}
 	}
-	if err := d.securityChecks(in); err != nil {
+	if err := validateIPv4Fragment(in); err != nil {
 		if fragmented {
 			recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentMalformed)
 		}
@@ -376,16 +376,12 @@ func (d *IPv4Defragmenter) DiscardNamespace(namespace string) int {
 	return count
 }
 
-// dontDefrag returns true if the packet doesn't need defragmentation
-func (d *IPv4Defragmenter) dontDefrag(ip *layers.IPv4) bool {
-	// Don't defrag non-fragmented packets (MF=0 and offset=0)
-	if ip.Flags&layers.IPv4MoreFragments == 0 && ip.FragOffset == 0 {
-		return true
-	}
-	return false
+func isIPv4Fragment(ip *layers.IPv4) bool {
+	return ip.Flags&layers.IPv4MoreFragments != 0 || ip.FragOffset != 0
 }
 
-// securityChecks validates fragment parameters to prevent malicious packets.
+// validateIPv4Fragment checks one IPv4 header and its captured payload without
+// allocating or changing reassembly state.
 //
 // RFC 791 COMPLIANCE FIX:
 // gopacket's original implementation incorrectly rejects ALL fragments smaller
@@ -395,11 +391,11 @@ func (d *IPv4Defragmenter) dontDefrag(ip *layers.IPv4) bool {
 //
 // This is critical for SIP/VoIP where large INVITEs can fragment such that
 // the final piece is 1-7 bytes (e.g., "13\r\n\r\n" = 7 bytes).
-func (d *IPv4Defragmenter) securityChecks(ip *layers.IPv4) error {
+func validateIPv4Fragment(ip *layers.IPv4) error {
 	if ip == nil || ip.Version != 4 || ip.SrcIP.To4() == nil || ip.DstIP.To4() == nil || ip.IHL < 5 || ip.IHL > 15 || ip.Length < uint16(ip.IHL)*4 {
 		return errors.New("defrag: invalid IPv4 fragment length")
 	}
-	if ip.Flags & ^(layers.IPv4MoreFragments|layers.IPv4DontFragment) != 0 || (!d.dontDefrag(ip) && ip.Flags&layers.IPv4DontFragment != 0) {
+	if ip.Flags & ^(layers.IPv4MoreFragments|layers.IPv4DontFragment) != 0 || (isIPv4Fragment(ip) && ip.Flags&layers.IPv4DontFragment != 0) {
 		return errors.New("defrag: invalid IPv4 fragment flags")
 	}
 	// Calculate fragment payload size (total length - IP header length)
@@ -414,7 +410,7 @@ func (d *IPv4Defragmenter) securityChecks(ip *layers.IPv4) error {
 		return fmt.Errorf("defrag: non-final fragment too small (%d < %d bytes)",
 			fragSize, IPv4MinimumFragmentSize)
 	}
-	if (!isFinalFragment && fragSize%8 != 0) || (!d.dontDefrag(ip) && fragSize == 0) {
+	if (!isFinalFragment && fragSize%8 != 0) || (isIPv4Fragment(ip) && fragSize == 0) {
 		return errors.New("defrag: invalid IPv4 fragment alignment or empty payload")
 	}
 

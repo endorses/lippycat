@@ -308,6 +308,8 @@ The destination is replaced atomically only on success; cancellation or errors
 preserve an existing destination and remove temporary output. Export requires
 additional free space beside the destination, outside the session disk budget.
 
+When a complete VXLAN frame carries a valid IPv4 fragment inside a single tunnel, packet detail and PCAP export preserve the outer frame. This applies both while background analysis runs and after it finishes.
+
 ### TLS Decryption {#tls-decryption}
 
 If you have a TLS key log file (e.g., from `SSLKEYLOGFILE` environment variable), you can decrypt HTTPS traffic in file analysis:

@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"testing"
 	"time"
 
@@ -119,7 +120,7 @@ func TestLegacyFragmentViewsOwnOnlyTheirChargedExtent(t *testing.T) {
 		legacy bool
 	}{
 		{"reassembled-outer-tunnel", plain, true},
-		{"tunneled-inner-fragment", fragment, false},
+		{"tunneled-unaligned-inner-fragment", fragment, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := espCacheVXLAN(t, tc.inner, 7, "198.51.100.1")
@@ -137,6 +138,57 @@ func TestLegacyFragmentViewsOwnOnlyTheirChargedExtent(t *testing.T) {
 			clear(raw)
 			require.Equal(t, tc.inner, analysis.Data(), "no decoded layer or Data may retain mutable source backing")
 			require.Equal(t, "192.0.2.1", analysis.NetworkLayer().(*layers.IPv4).SrcIP.String())
+		})
+	}
+}
+
+func TestVXLANOriginalRequiresCompleteRecordAndValidInnerFragment(t *testing.T) {
+	_, plain := interfaceIdentityVXLAN(t)
+	for _, tc := range []struct {
+		name           string
+		flagsAndOffset uint16
+		depth          int
+		wireTail       int
+		wantOriginal   bool
+	}{
+		{"final fragment", 1, 1, 0, true},
+		{"missing outer record tail", 1, 1, 4, false},
+		{"two VXLAN steps", 1, 2, 0, false},
+		{"direct fragment", 1, 0, 0, false},
+		{"reserved flag", 0x8001, 1, 0, false},
+		{"conflicting DF", 0x4001, 1, 0, false},
+		{"impossible extent", 0x1fff, 1, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inner := bytes.Clone(plain)
+			binary.BigEndian.PutUint16(inner[14+6:], tc.flagsAndOffset)
+			raw := inner
+			for range tc.depth {
+				raw = espCacheVXLAN(t, raw, 7, "198.51.100.1")
+			}
+			packet := normalizedViewPacket(t, raw)
+			packet.Metadata().Length += tc.wireTail
+			analysis, link, owner, err := normalizePacketView(packet, layers.LinkTypeEthernet, false, nil, nil, &OfflineESPConfig{})
+			require.NoError(t, err)
+			require.Equal(t, inner, analysis.Data())
+			require.Equal(t, layers.LinkTypeEthernet, link)
+			require.Equal(t, packetview.Terminal, packetview.StatusOf(analysis))
+			legacy := packetview.DecodeOuter(inner, link).Packet
+			require.Equal(t, legacy.NetworkLayer(), analysis.NetworkLayer())
+			require.Equal(t, legacy.TransportLayer(), analysis.TransportLayer())
+			require.Equal(t, legacy.ApplicationLayer(), analysis.ApplicationLayer())
+			if !tc.wantOriginal {
+				require.Nil(t, owner)
+				return
+			}
+			require.NotNil(t, owner)
+			require.Equal(t, raw, owner.Data())
+			require.Equal(t, []packetview.Step{{Kind: packetview.VXLAN}}, owner.Recipe().Steps)
+			native, known := PacketEncapsulationScope(analysis)
+			require.True(t, known)
+			fromOriginal, known := OriginalPacketEncapsulation(owner)
+			require.True(t, known)
+			require.Equal(t, native.LocalKey(), fromOriginal.LocalKey())
 		})
 	}
 }

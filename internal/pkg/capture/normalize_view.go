@@ -10,8 +10,8 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// normalizePacketView owns only one nonfragment observation. Existing fragment
-// products keep their legacy representation until contributor ownership exists.
+// normalizePacketView may own one physical observation. Products assembled
+// from multiple fragments retain their legacy representation.
 func normalizePacketView(original gopacket.Packet, link layers.LinkType, legacy bool, spis *ttlCache[espAssociationKey, layers.IPProtocol], fragments *ttlCache[espFragmentKey, ipv6FragInfo], config *OfflineESPConfig) (gopacket.Packet, layers.LinkType, *OriginalRecord, error) {
 	if legacy {
 		packet := original
@@ -49,25 +49,36 @@ func normalizePacketView(original gopacket.Packet, link layers.LinkType, legacy 
 			break
 		}
 		if isIPFragment(current.Packet) {
-			// A tunneled fragment is still a contributor, not a self-contained
-			// original-to-analysis observation. Preserve prior fragment behavior.
+			// A complete VXLAN frame can prove extraction of a single inner
+			// IPv4 fragment without performing or describing any reassembly.
+			ip, ipv4 := current.Packet.NetworkLayer().(*layers.IPv4)
+			if len(recipe.Steps) == 1 && recipe.Steps[0].Kind == packetview.VXLAN &&
+				current.Status == packetview.Terminal && ipv4 && isIPv4Fragment(ip) &&
+				original.Metadata().Length == len(original.Data()) && original.Metadata().CaptureLength == len(original.Data()) &&
+				validateIPv4Fragment(ip) == nil {
+				break
+			}
+			// Other fragment interpretations may need independent contributor
+			// or ESP state that the single-original recipe cannot represent.
 			return normalizePacketView(current.Packet, current.LinkType, true, spis, fragments, config)
 		}
 		var step packetview.Step
 		var next gopacket.Packet
 		nextLink := current.LinkType
+		var nextStatus packetview.Status
 		if current.Packet.Layer(layers.LayerTypeVXLAN) != nil {
 			step = packetview.Step{Kind: packetview.VXLAN}
 			// Validate envelope/flags before a helper can inspect the inner bytes or
 			// populate interpretation caches under an invalid tunnel namespace.
-			if _, err := packetview.Apply(current.Packet.Data(), current.LinkType, packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{step}}); err != nil {
+			validated, err := packetview.Apply(current.Packet.Data(), current.LinkType, packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{step}})
+			if err != nil {
 				break
 			}
 			inner, ok := decapsulateVXLAN(current.Packet)
 			if !ok {
 				break
 			}
-			next, nextLink = inner, layers.LinkTypeEthernet
+			next, nextLink, nextStatus = inner, layers.LinkTypeEthernet, validated.Status
 		} else if current.Packet.Layer(layers.LayerTypeIPSecESP) != nil && captureESPEnabled(config) {
 			inner, ok := decapsulateESPNullWithCache(current.Packet, spis, config)
 			if !ok {
@@ -94,12 +105,12 @@ func normalizePacketView(original gopacket.Packet, link layers.LinkType, legacy 
 			if err != nil || !bytes.Equal(replay.Packet.Data(), inner.Data()) {
 				break
 			}
-			next = inner
+			next, nextStatus = inner, replay.Status
 		} else {
 			break
 		}
 		recipe.Steps = append(recipe.Steps, step)
-		current = packetview.View{Packet: next, LinkType: nextLink}
+		current = packetview.View{Packet: next, LinkType: nextLink, Status: nextStatus}
 	}
 	record, err := NewOriginalRecord(original.Data(), link, original.Metadata().CaptureInfo, recipe)
 	if err != nil {

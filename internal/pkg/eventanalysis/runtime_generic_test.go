@@ -94,6 +94,37 @@ func TestGenericCaptureSkipsUnmodeledPacketsAndContinues(t *testing.T) {
 	}
 }
 
+func genericICMPEcho(t *testing.T, ipv6, reply bool, at time.Time) (capture.PacketInfo, events.FlowTuple) {
+	t.Helper()
+	src, dst := "192.0.2.1", "192.0.2.2"
+	if ipv6 {
+		src, dst = "2001:db8::1", "2001:db8::2"
+	}
+	if reply {
+		src, dst = dst, src
+	}
+	typeCode := uint8(8)
+	if reply {
+		typeCode = 0
+	}
+	protocol := uint8(flowid.ProtocolICMP)
+	var info capture.PacketInfo
+	if ipv6 {
+		protocol, typeCode = flowid.ProtocolICMPv6, 128
+		if reply {
+			typeCode = 129
+		}
+		ip := &layers.IPv6{Version: 6, HopLimit: 64, NextHeader: layers.IPProtocolICMPv6, SrcIP: net.ParseIP(src), DstIP: net.ParseIP(dst)}
+		icmp := &layers.ICMPv6{TypeCode: layers.CreateICMPv6TypeCode(typeCode, 0)}
+		require.NoError(t, icmp.SetNetworkLayerForChecksum(ip))
+		info = genericPacket(t, at, genericEthernet(layers.EthernetTypeIPv6), ip, icmp, &layers.ICMPv6Echo{Identifier: 1, SeqNumber: 1}, gopacket.Payload("echo"))
+	} else {
+		ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolICMPv4, SrcIP: net.ParseIP(src), DstIP: net.ParseIP(dst)}
+		info = genericPacket(t, at, genericEthernet(layers.EthernetTypeIPv4), ip, &layers.ICMPv4{TypeCode: layers.CreateICMPv4TypeCode(typeCode, 0), Id: 1, Seq: 1}, gopacket.Payload("echo"))
+	}
+	return info, events.FlowTuple{Protocol: protocol, SourceAddress: netip.MustParseAddr(src), DestinationAddress: netip.MustParseAddr(dst), SourcePort: uint16(typeCode)}
+}
+
 func TestGenericCaptureICMPEchoIdentity(t *testing.T) {
 	for _, local := range []bool{true, false} {
 		for _, ipv6 := range []bool{false, true} {
@@ -103,34 +134,9 @@ func TestGenericCaptureICMPEchoIdentity(t *testing.T) {
 				defer r.Close()
 				var expected events.FlowTuple
 				for _, reply := range []bool{false, true} {
-					src, dst := "192.0.2.1", "192.0.2.2"
-					if ipv6 {
-						src, dst = "2001:db8::1", "2001:db8::2"
-					}
-					if reply {
-						src, dst = dst, src
-					}
-					typeCode := uint8(8)
-					if reply {
-						typeCode = 0
-					}
-					protocol := uint8(flowid.ProtocolICMP)
-					var info capture.PacketInfo
-					if ipv6 {
-						protocol, typeCode = flowid.ProtocolICMPv6, 128
-						if reply {
-							typeCode = 129
-						}
-						ip := &layers.IPv6{Version: 6, HopLimit: 64, NextHeader: layers.IPProtocolICMPv6, SrcIP: net.ParseIP(src), DstIP: net.ParseIP(dst)}
-						icmp := &layers.ICMPv6{TypeCode: layers.CreateICMPv6TypeCode(typeCode, 0)}
-						require.NoError(t, icmp.SetNetworkLayerForChecksum(ip))
-						info = genericPacket(t, time.Unix(100, 0), genericEthernet(layers.EthernetTypeIPv6), ip, icmp, &layers.ICMPv6Echo{Identifier: 1, SeqNumber: 1}, gopacket.Payload("echo"))
-					} else {
-						ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolICMPv4, SrcIP: net.ParseIP(src), DstIP: net.ParseIP(dst)}
-						info = genericPacket(t, time.Unix(100, 0), genericEthernet(layers.EthernetTypeIPv4), ip, &layers.ICMPv4{TypeCode: layers.CreateICMPv4TypeCode(typeCode, 0), Id: 1, Seq: 1}, gopacket.Payload("echo"))
-					}
+					info, flow := genericICMPEcho(t, ipv6, reply, time.Unix(100, 0))
 					if !reply {
-						expected = events.FlowTuple{Protocol: protocol, SourceAddress: netip.MustParseAddr(src), DestinationAddress: netip.MustParseAddr(dst), SourcePort: uint16(typeCode)}
+						expected = flow
 					}
 					observeGeneric(t, r, local, info)
 					// Flush connection summaries while retaining flow identities so

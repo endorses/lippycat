@@ -78,6 +78,12 @@ func TestNetworkAssociationsExpireBeforeEachValidRecord(t *testing.T) {
 					// A maintenance interval must not define the validity of a
 					// pending request immediately before a reply is interpreted.
 					r.cfg.ExpiryInterval = time.Hour
+					if path == "envelope_batch" {
+						// Tap's elapsed flow clock must not replace the wire
+						// ordering used for DHCP and NTP associations.
+						r.cfg.NativeLiveTCPRetention = true
+						r.cfg.LiveExpiryNow = func() time.Time { return base }
+					}
 					require.NoError(t, r.Reset())
 					packets := []capture.PacketInfo{preusePacketAt(t, fixtures[protocol.request], base)}
 					if progress != 0 {

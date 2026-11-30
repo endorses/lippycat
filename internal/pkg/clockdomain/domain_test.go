@@ -22,3 +22,14 @@ func TestOwnedReplayClockIdentityPreservesNativePrefixes(t *testing.T) {
 	require.False(t, Domain(2).Valid())
 	require.False(t, Domain(math.MaxUint64).Valid())
 }
+
+func TestLiveFlowRetentionDomainsCannotSelectCaptureOwnership(t *testing.T) {
+	seen := map[string]bool{Live.Prefix(): true, Replay.Prefix(): true, NewReplay().Prefix(): true}
+	for _, domain := range []Domain{NativeLiveFlow, RemoteLiveFlow} {
+		require.True(t, domain.ValidRetention())
+		require.False(t, domain.Valid())
+		require.False(t, domain.OwnedReplay())
+		require.False(t, seen[domain.Prefix()])
+		seen[domain.Prefix()] = true
+	}
+}

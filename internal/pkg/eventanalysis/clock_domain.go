@@ -65,11 +65,18 @@ func (r *Runtime) eofSelectedDomain(clearIdentity bool) {
 	if r.tcpAssembler != nil {
 		r.tcpAssembler.FlushAllMatching(r.matchesDomain())
 	}
-	for _, ev := range r.connections.CloseDomain(r.domain) {
-		r.emitConnection(ev)
+	closeFlows := func(domain clockdomain.Domain) {
+		for _, ev := range r.connections.CloseDomain(domain) {
+			r.emitConnection(ev)
+		}
+		if clearIdentity {
+			r.identity.CloseDomain(domain)
+		}
 	}
-	if clearIdentity {
-		r.identity.CloseDomain(r.domain)
+	closeFlows(r.domain)
+	if r.separateLiveRetention() {
+		closeFlows(clockdomain.NativeLiveFlow)
+		closeFlows(clockdomain.RemoteLiveFlow)
 	}
 	if r.dnsTunneling != nil {
 		r.dnsTunneling.ResetDomain(r.domain)

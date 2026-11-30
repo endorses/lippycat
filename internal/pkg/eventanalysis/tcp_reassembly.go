@@ -1233,10 +1233,11 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 	identityScope, identityScopeErr := s.runtime.observationIdentityScope(ctx.source, env)
 	eligible := s.runtime.cfg.Policy.Inventory.Enabled && (!s.runtime.watermarkKnown || !ci.Timestamp.Before(s.runtime.watermark)) && (!s.runtime.expiryWatermarkKnown || ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout)))
 	if analysisScope != "" && identityScopeErr == nil && !s.summaryOwnerSuperseded() {
-		if err := s.runtime.connections.SetAnalyzedServiceDomainScoped(env, analysisScope, service, eligible, s.domain, identityScope); err != nil {
+		domain := s.runtime.flowRetentionDomain(ctx.source)
+		if err := s.runtime.connections.SetAnalyzedServiceDomainScoped(env, analysisScope, service, eligible, domain, identityScope); err != nil {
 			s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 		} else if eligible {
-			proof, err := s.runtime.connections.InventoryObservationDomainScoped(env, analysisScope, s.domain, identityScope)
+			proof, err := s.runtime.connections.InventoryObservationDomainScoped(env, analysisScope, domain, identityScope)
 			if err != nil {
 				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			} else {
@@ -1333,7 +1334,7 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 		temporary := sourceContextReservation(source, protocolHint) + uint64(len(scope))
 		if r.domain.OwnedReplay() {
 			temporary += 4 * 8
-		} else if r.separateLiveTCP() {
+		} else if r.separateLiveRetention() {
 			// The live input-kind byte participates in each namespace encoding.
 			temporary += 4
 		}
@@ -1373,8 +1374,8 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 			previous.summarySuperseded = true
 		}
 	}
-	if source.elapsedTCP {
-		r.tcpAssembler.AssembleWithRetentionTime(netFlow, tcp, context, r.liveTCP.local)
+	if source.nativeLive {
+		r.tcpAssembler.AssembleWithRetentionTime(netFlow, tcp, context, r.liveFlowClocks.local)
 		return
 	}
 	r.tcpAssembler.AssembleWithContext(netFlow, tcp, context)

@@ -5,6 +5,7 @@ package clockdomain
 import (
 	"encoding/binary"
 	"sync/atomic"
+	"time"
 )
 
 type Domain uint64
@@ -15,6 +16,33 @@ const (
 )
 
 const Count = 2
+
+// These two retention-only clocks belong to the live capture domain. They
+// cannot be selected as a capture or replay domain. Prefix 2 is reserved for
+// opaque replay identities.
+const (
+	NativeLiveFlow Domain = 3 + iota
+	RemoteLiveFlow
+)
+
+func (d Domain) ValidRetention() bool { return d == NativeLiveFlow || d == RemoteLiveFlow || d.Valid() }
+
+// Frontier is the inclusive progress timestamp for one retention clock.
+type Frontier struct {
+	Domain Domain
+	Now    time.Time
+}
+
+// TimeFor selects the progress of a retained row without comparing timestamps
+// across clocks. Callers normally have a single clock or three live clocks.
+func TimeFor(domain Domain, frontiers []Frontier) (time.Time, bool) {
+	for _, frontier := range frontiers {
+		if frontier.Domain == domain {
+			return frontier.Now, true
+		}
+	}
+	return time.Time{}, false
+}
 
 const ownedReplay = uint64(1) << 63
 

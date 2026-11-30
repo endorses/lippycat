@@ -1,10 +1,11 @@
 package conntrack
 
 import (
-	"github.com/endorses/lippycat/internal/pkg/clockdomain"
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/stretchr/testify/require"
 )
 
 func TestClockDomainConnectionExpiryServiceAndEOF(t *testing.T) {
@@ -75,4 +76,27 @@ func TestClockDomainPressureUsesLogicalRecencyAcrossEpochs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeTCPPressureUsesElapsedActivityWithinDomain(t *testing.T) {
+	tr, err := New(Config{MaxFlows: 2, IdleTimeout: time.Minute, HalfOpenTimeout: time.Minute})
+	require.NoError(t, err)
+	first := time.Unix(82000, 0)
+	now := time.Time{}
+	for i, port := range []uint16{40000, 40001, 40002} {
+		// The newest elapsed observation has the oldest hardware timestamp.
+		env := testEnv(first.Add(-time.Duration(i)*time.Hour), false)
+		env.Flow.SourcePort = port
+		evicted, err := tr.Observe(Observation{ClockDomain: clockdomain.NativeLiveFlow, Envelope: env, TimestampKnown: true, RetentionTime: &now})
+		require.NoError(t, err)
+		if i < 2 {
+			require.Empty(t, evicted)
+		} else {
+			require.Len(t, evicted, 1)
+			require.Equal(t, uint16(40000), evicted[0].Envelope().Flow.SourcePort)
+			require.Equal(t, first, evicted[0].Envelope().Timestamp)
+		}
+		now = now.Add(time.Second)
+	}
+	require.Equal(t, 2, tr.Stats().Depth)
 }

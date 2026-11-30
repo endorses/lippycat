@@ -98,6 +98,8 @@ During live capture, native DNS, TLS, HTTP, mail and VoIP processing use the hun
 
 During live capture, a completed SMTP message event carries the capture timestamp of the message’s final byte. A hardware timestamp jump on another flow cannot expire the partial message. The configured TCP idle timeout still applies if no more bytes arrive.
 
+For locally captured TCP, UDP, ICMPv4 and ICMPv6, connection summaries and flow UIDs use the source’s elapsed time for idle expiry. A hardware timestamp jump on another flow cannot split the connection or rotate its UID. Summary timestamps and durations still come from the captured packets. Transported packets and file replay use their own timelines.
+
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
 
 File input keeps the selected delivery profile. Packet hunters default to best effort. Use verified mTLS with a client certificate for the hunter ID and a processor that supports file replay. The hunter keeps pending packets in memory and waits at EOF for the processor to finish accepted output. An uncertain send fails the pass. Reliable packet replay uses sender and receiver stores and waits for custody and loss coverage at the configured receipt scope. The active file capture policy stays fixed for the configured number of passes.

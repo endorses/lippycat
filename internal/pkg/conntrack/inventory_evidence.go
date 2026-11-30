@@ -218,7 +218,7 @@ func (t *Tracker) SetAnalyzedServiceDomainScoped(env events.Envelope, scope, ser
 }
 
 func (t *Tracker) setAnalyzedServiceDomain(env events.Envelope, scope, service string, eligible bool, domain clockdomain.Domain, identityScope flowid.Scope, known bool) error {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return fmt.Errorf("invalid clock domain")
 	}
 	key, err := flowid.Normalize(env.Flow)
@@ -265,7 +265,7 @@ func (t *Tracker) InventoryObservationDomainScoped(env events.Envelope, scope st
 }
 
 func (t *Tracker) inventoryObservationDomain(env events.Envelope, scope string, domain clockdomain.Domain, identityScope flowid.Scope, known bool) (*events.ConnEvent, error) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return nil, fmt.Errorf("invalid clock domain")
 	}
 	key, err := flowid.Normalize(env.Flow)

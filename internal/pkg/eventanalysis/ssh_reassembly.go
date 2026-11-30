@@ -439,7 +439,8 @@ func (s *applicationStream) emitSSH(index int, status events.SSHStatus, reason e
 		// this call labels the connection without extending that policy.
 		identityScope, scopeErr := s.runtime.observationIdentityScope(mark.ctx.source, env)
 		if scope := s.runtime.associationScope(mark.ctx.source, env); scope != "" && scopeErr == nil && !s.summaryOwnerSuperseded() {
-			if err := s.runtime.connections.SetAnalyzedServiceDomainScoped(env, scope, "SSH", false, s.domain, identityScope); err != nil {
+			domain := s.runtime.flowRetentionDomain(mark.ctx.source)
+			if err := s.runtime.connections.SetAnalyzedServiceDomainScoped(env, scope, "SSH", false, domain, identityScope); err != nil {
 				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			}
 		}

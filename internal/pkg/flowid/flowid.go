@@ -263,7 +263,7 @@ func (c *Cache) LookupObservedDomainScoped(flow events.FlowTuple, now time.Time,
 }
 
 func (c *Cache) lookupObservedDomain(flow events.FlowTuple, now time.Time, domain clockdomain.Domain, scope Scope, scoped bool) (Identity, error) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return Identity{}, fmt.Errorf("invalid clock domain")
 	}
 	key, err := Normalize(flow)
@@ -273,7 +273,7 @@ func (c *Cache) lookupObservedDomain(flow events.FlowTuple, now time.Time, domai
 	c.lookups.Add(1)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.expireLocked(now, domain)
+	c.expireLocked([]clockdomain.Frontier{{Domain: domain, Now: now}})
 	scopedKey := cacheKey{flow: key, domain: domain, scope: scope, scoped: scoped}
 	if elem, ok := c.entries[scopedKey]; ok {
 		item := elem.Value.(*entry)
@@ -337,17 +337,22 @@ func (c *Cache) EnrichObservedDomainScoped(env events.Envelope, retentionTime ti
 
 // ExpireDomain expires only identities governed by the supplied clock.
 func (c *Cache) ExpireDomain(now time.Time, domain clockdomain.Domain) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
+	c.ExpireDomains(clockdomain.Frontier{Domain: domain, Now: now})
+}
+
+// ExpireDomains performs one sweep over the shared LRU.
+func (c *Cache) ExpireDomains(frontiers ...clockdomain.Frontier) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.expireLocked(now, domain)
+	c.expireLocked(frontiers)
 }
 
 // CloseDomain retires a clock domain without disturbing its peers.
 func (c *Cache) CloseDomain(domain clockdomain.Domain) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	c.mu.Lock()
@@ -361,13 +366,13 @@ func (c *Cache) CloseDomain(domain clockdomain.Domain) {
 	}
 }
 
-func (c *Cache) expireLocked(now time.Time, domain clockdomain.Domain) {
-	cutoff := now.Add(-c.cfg.IdleTimeout)
+func (c *Cache) expireLocked(frontiers []clockdomain.Frontier) {
 	// Other domains and backward observations break any global timestamp ordering.
 	for elem := c.lru.Back(); elem != nil; {
 		prev := elem.Prev()
 		item := elem.Value.(*entry)
-		if item.key.domain == domain && !item.lastSeen.After(cutoff) {
+		now, applies := clockdomain.TimeFor(item.key.domain, frontiers)
+		if applies && !item.lastSeen.Add(c.cfg.IdleTimeout).After(now) {
 			c.removeLocked(elem)
 			c.expired.Add(1)
 		}

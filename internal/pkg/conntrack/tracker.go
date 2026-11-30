@@ -33,7 +33,10 @@ type Observation struct {
 	IdentityScope      flowid.Scope
 	IdentityScopeKnown bool
 	// TimestampKnown distinguishes explicitly supplied Go-zero from legacy missing time.
-	TimestampKnown        bool
+	TimestampKnown bool
+	// RetentionTime, when supplied, governs idle expiry and capacity eviction.
+	// The envelope time remains the source for first/last and inventory evidence.
+	RetentionTime         *time.Time
 	Envelope              events.Envelope
 	IPBytes, PayloadBytes uint64
 	Service               string
@@ -88,7 +91,7 @@ type flow struct {
 	touch                              uint64
 	env                                events.Envelope
 	orig                               events.FlowTuple
-	first, last                        time.Time
+	first, last, lastActivity          time.Time
 	origPkts, origIP, origPayload      uint64
 	respPkts, respIP, respPayload      uint64
 	service                            string
@@ -147,7 +150,7 @@ func (t *Tracker) ObserveWithInventory(o Observation) ([]events.ConnEvent, *even
 }
 
 func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *events.ConnEvent, error) {
-	if !o.ClockDomain.Valid() {
+	if !o.ClockDomain.ValidRetention() {
 		return nil, nil, fmt.Errorf("invalid clock domain")
 	}
 	key, err := flowid.Normalize(o.Envelope.Flow)
@@ -189,6 +192,13 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 		t.bindIdentityLocked(f)
 	} else {
 		f.update(o, now)
+	}
+	activity := now
+	if o.RetentionTime != nil {
+		activity = *o.RetentionTime
+	}
+	if created || activity.After(f.lastActivity) {
+		f.lastActivity = activity
 	}
 	if touch > f.touch {
 		f.touch = touch
@@ -238,7 +248,7 @@ func (t *Tracker) SetServiceDomainScoped(env events.Envelope, service string, do
 }
 
 func (t *Tracker) setServiceDomain(env events.Envelope, service string, domain clockdomain.Domain, identityScope flowid.Scope, known bool, scope ...string) error {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return fmt.Errorf("invalid clock domain")
 	}
 	if service == "" {
@@ -383,22 +393,28 @@ func (t *Tracker) Expire(now time.Time) []events.ConnEvent {
 
 // ExpireDomain ages only one clock domain; aggregate admission remains shared.
 func (t *Tracker) ExpireDomain(now time.Time, domain clockdomain.Domain) []events.ConnEvent {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return nil
 	}
+	return t.ExpireDomains(clockdomain.Frontier{Domain: domain, Now: now})
+}
+
+// ExpireDomains performs one sweep over the shared table.
+func (t *Tracker) ExpireDomains(frontiers ...clockdomain.Frontier) []events.ConnEvent {
 	var out []events.ConnEvent
 	for i := range t.shards {
 		s := &t.shards[i]
 		s.Lock()
 		for k, f := range s.flows {
-			if k.ClockDomain != domain {
+			now, applies := clockdomain.TimeFor(k.ClockDomain, frontiers)
+			if !applies {
 				continue
 			}
 			timeout := t.cfg.IdleTimeout
 			if f.orig.Protocol == flowid.ProtocolTCP && !f.established {
 				timeout = t.cfg.HalfOpenTimeout
 			}
-			if !f.last.Add(timeout).After(now) {
+			if !f.lastActivity.Add(timeout).After(now) {
 				out = append(out, f.event())
 				t.releaseIdentityLocked(f)
 				delete(s.flows, k)
@@ -417,7 +433,7 @@ func (t *Tracker) Close() []events.ConnEvent { return t.closeMatching(nil) }
 
 // CloseDomain emits and retires only one domain. Close still retires all domains.
 func (t *Tracker) CloseDomain(domain clockdomain.Domain) []events.ConnEvent {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return nil
 	}
 	return t.closeMatching(&domain)
@@ -649,8 +665,8 @@ func (t *Tracker) evictOldest() (events.ConnEvent, bool) {
 				c = &choice{}
 				choices[f.key.ClockDomain] = c
 			}
-			if !c.found || f.last.Before(c.at) || (f.last.Equal(c.at) && trackerKeyLess(f.key, c.key)) {
-				*c = choice{key: f.key, at: f.last, touch: f.touch, shard: s, found: true}
+			if !c.found || f.lastActivity.Before(c.at) || (f.lastActivity.Equal(c.at) && trackerKeyLess(f.key, c.key)) {
+				*c = choice{key: f.key, at: f.lastActivity, touch: f.touch, shard: s, found: true}
 			}
 		}
 		s.Unlock()

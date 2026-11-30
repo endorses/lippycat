@@ -71,7 +71,7 @@ func TestNativeTapLiveEventTCPUsesInstalledSourceClock(t *testing.T) {
 				require.NoError(t, local.SetObservationClock(clock))
 			}
 			sink := &collectingSink{}
-			require.NoError(t, p.RegisterEventSink(sink, events.KindSMTP))
+			require.NoError(t, p.RegisterEventSink(sink, events.KindSMTP, events.KindConn))
 			if tc.eager {
 				require.Same(t, initial, p.eventRuntime)
 				// Source configuration remains legal up to Start.
@@ -104,6 +104,28 @@ func TestNativeTapLiveEventTCPUsesInstalledSourceClock(t *testing.T) {
 			write(future[0])
 			require.Eventually(t, func() bool { return p.eventAnalysisStats().Observed == 8 }, 5*time.Second, time.Millisecond)
 
+			connections := func(nodeID string) []events.ConnEvent {
+				require.NoError(t, p.eventDispatcher.Flush(t.Context()))
+				sink.mu.Lock()
+				defer sink.mu.Unlock()
+				var out []events.ConnEvent
+				for _, event := range sink.events {
+					if conn, ok := event.(events.ConnEvent); ok && conn.Envelope().NodeID == nodeID && conn.Envelope().Flow.SourcePort == 40000 {
+						out = append(out, conn)
+					}
+				}
+				return out
+			}
+			checkSummary := func(summary events.ConnEvent, first, last int) {
+				t.Helper()
+				start, end := packets[first].Packet.Metadata().Timestamp, packets[last].Packet.Metadata().Timestamp
+				require.True(t, start.Equal(summary.Envelope().Timestamp))
+				require.Equal(t, end.Sub(start), summary.Duration)
+				require.EqualValues(t, last-first+1, summary.OriginPackets+summary.ResponsePackets)
+				require.NotEmpty(t, summary.Envelope().UID)
+			}
+			require.Empty(t, connections(cfg.ProcessorID), "the local hardware jump cannot publish an early summary")
+
 			// Identical remote packet bytes still age on their sending capture timeline.
 			remote := func(info capture.PacketInfo) {
 				ci := info.Packet.Metadata().CaptureInfo
@@ -114,12 +136,38 @@ func TestNativeTapLiveEventTCPUsesInstalledSourceClock(t *testing.T) {
 			for _, info := range packets[:7] {
 				remote(info)
 			}
+			require.Empty(t, connections("remote"), "the local hardware jump cannot advance transported TCP either")
 			remote(future[0])
+			retired := connections("remote")
+			require.Len(t, retired, 1)
+			checkSummary(retired[0], 0, 6)
+			require.Empty(t, connections(cfg.ProcessorID))
 			remote(packets[7])
 			elapsed.Store(int64(tc.age))
 			write(packets[7])
 			require.Eventually(t, func() bool { return p.eventAnalysisStats().Observed == 18 }, 5*time.Second, time.Millisecond)
-			require.NoError(t, p.eventDispatcher.Flush(t.Context()))
+			// Move the installed source clock past the final local observation.
+			// This real capture record retires the remaining local summaries.
+			elapsed.Store(int64(tc.age + idle))
+			write(future[0])
+			require.Eventually(t, func() bool { return p.eventAnalysisStats().Observed == 19 }, 5*time.Second, time.Millisecond)
+			remoteSummaries := connections("remote")
+			require.Len(t, remoteSummaries, 2)
+			checkSummary(remoteSummaries[1], 7, 7)
+			require.NotEqual(t, retired[0].Envelope().UID, remoteSummaries[1].Envelope().UID)
+			localSummaries := connections(cfg.ProcessorID)
+			if tc.want == 1 {
+				require.Len(t, localSummaries, 1)
+				checkSummary(localSummaries[0], 0, 7)
+				require.Equal(t, "SMTP", localSummaries[0].Service)
+			} else {
+				require.Len(t, localSummaries, 2)
+				checkSummary(localSummaries[0], 0, 6)
+				checkSummary(localSummaries[1], 7, 7)
+				require.NotEqual(t, localSummaries[0].Envelope().UID, localSummaries[1].Envelope().UID)
+			}
+			require.NotEqual(t, localSummaries[0].Envelope().UID, retired[0].Envelope().UID)
+			require.Equal(t, localSummaries[0].Envelope().CommunityID, retired[0].Envelope().CommunityID)
 			sink.mu.Lock()
 			defer sink.mu.Unlock()
 			var count int
@@ -127,6 +175,7 @@ func TestNativeTapLiveEventTCPUsesInstalledSourceClock(t *testing.T) {
 				if m, ok := event.(events.SMTPEvent); ok && m.Subject != "" {
 					count++
 					require.Equal(t, cfg.ProcessorID, m.Envelope().NodeID)
+					require.Equal(t, localSummaries[0].Envelope().UID, m.Envelope().UID)
 					require.Equal(t, "captured approval", m.Subject)
 					require.True(t, packets[7].Packet.Metadata().Timestamp.Equal(m.Envelope().Timestamp))
 				}

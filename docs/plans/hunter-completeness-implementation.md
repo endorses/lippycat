@@ -16346,3 +16346,5 @@ Hunter transport diagnostics now report the source and applicability of producti
 Event analysis now records packets retired at dequeue. Processor status and topology preserve the count across failover and report a fresh count after hunter restart. [Coverage](../research/hunter-completeness-coverage.md#event-capture-queue-retirement-at-the-processor).
 
 Hunter and tap packet replay now cover forked and renegotiated SIP media and endpoint reuse after call expiry. The combined packet and event requirement remains open. [Coverage](../research/hunter-completeness-coverage.md#negotiated-media-and-endpoint-reuse-in-packet-replay).
+
+Live TCP, UDP, ICMPv4 and ICMPv6 connection summaries and reusable flow UIDs now follow the source clock across arrival, idle maintenance and cache lookup. The wider clock requirement remains open for other event owners. [Coverage](../research/hunter-completeness-coverage.md#live-clocks-for-connection-summaries-and-flow-uids).

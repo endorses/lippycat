@@ -8,10 +8,10 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 )
 
-// Both kinds of live input use one bounded assembler. Their expiry cutoffs
-// and namespace prefixes are separate because capture clocks on remote
-// senders may be offset from the local elapsed clock.
-type liveTCPRetention struct {
+// Local input and transported input share the flow tables and TCP assembler.
+// Each has a separate expiry clock because the sender's capture time may be
+// offset from local elapsed time.
+type liveFlowRetention struct {
 	local, remoteCapture, remoteReceived, remoteExpiry time.Time
 	localKnown, remoteKnown                            bool
 }
@@ -27,7 +27,7 @@ func (r *Runtime) BindNativeLiveTCPClock(clock *observationclock.Clock) {
 	r.localSourceClock = clock
 }
 
-func (r *Runtime) separateLiveTCP() bool {
+func (r *Runtime) separateLiveRetention() bool {
 	return (r.localSourceClock != nil || r.cfg.NativeLiveTCPRetention) && r.domain == clockdomain.Live
 }
 
@@ -37,16 +37,29 @@ const (
 )
 
 func (r *Runtime) tcpNamespace(source Source, namespace string) string {
-	if !r.separateLiveTCP() {
+	if !r.separateLiveRetention() {
 		return domainNamespace(r.domain, namespace)
 	}
-	if source.elapsedTCP {
+	if source.nativeLive {
 		return localTCPPrefix + namespace
 	}
 	return remoteTCPPrefix + namespace
 }
 
-func (c *liveTCPRetention) observe(captureAt, received time.Time, local bool) {
+// flowRetentionDomain isolates summaries and reusable identities under the
+// source clock used by TCP reassembly. Datagram protocol correlation keeps
+// its own ordering and expiry semantics. All flows share capacity.
+func (r *Runtime) flowRetentionDomain(source Source) clockdomain.Domain {
+	if r.separateLiveRetention() {
+		if source.nativeLive {
+			return clockdomain.NativeLiveFlow
+		}
+		return clockdomain.RemoteLiveFlow
+	}
+	return r.domain
+}
+
+func (c *liveFlowRetention) observe(captureAt, received time.Time, local bool) {
 	if !c.localKnown || received.After(c.local) {
 		c.local, c.localKnown = received, true
 	}
@@ -61,7 +74,7 @@ func (c *liveTCPRetention) observe(captureAt, received time.Time, local bool) {
 	}
 }
 
-func (c *liveTCPRetention) idle(now time.Time) {
+func (c *liveFlowRetention) idle(now time.Time) {
 	if c.localKnown && now.After(c.local) {
 		c.local = now
 	}
@@ -78,13 +91,13 @@ func (r *Runtime) expireLiveTCP() {
 		return
 	}
 	idle := r.cfg.Connections.IdleTimeout
-	if r.liveTCP.localKnown {
-		r.tcpAssembler.FlushCloseAtOrBeforeMatching(r.liveTCP.local.Add(-idle), func(namespace string) bool {
+	if r.liveFlowClocks.localKnown {
+		r.tcpAssembler.FlushCloseAtOrBeforeMatching(r.liveFlowClocks.local.Add(-idle), func(namespace string) bool {
 			return strings.HasPrefix(namespace, localTCPPrefix)
 		})
 	}
-	if r.liveTCP.remoteKnown {
-		r.tcpAssembler.FlushCloseAtOrBeforeMatching(r.liveTCP.remoteExpiry.Add(-idle), func(namespace string) bool {
+	if r.liveFlowClocks.remoteKnown {
+		r.tcpAssembler.FlushCloseAtOrBeforeMatching(r.liveFlowClocks.remoteExpiry.Add(-idle), func(namespace string) bool {
 			return strings.HasPrefix(namespace, remoteTCPPrefix)
 		})
 	}

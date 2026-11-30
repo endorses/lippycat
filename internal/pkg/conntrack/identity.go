@@ -34,7 +34,7 @@ func identityKeyForTracker(key trackerKey) identityKey {
 // and must serialize lookup/use with its own observation lifecycle; this result
 // is neither a lease nor an atomic promise about a subsequent Observe call.
 func (t *Tracker) LookupIdentity(flow events.FlowTuple, domain clockdomain.Domain, scope flowid.Scope) (flowid.Identity, bool, error) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return flowid.Identity{}, false, fmt.Errorf("invalid clock domain")
 	}
 	key, err := flowid.Normalize(flow)

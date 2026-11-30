@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +24,7 @@ func resourcesViper(t *testing.T) *viper.Viper {
 			require.NoError(t, os.Unsetenv(s.Environment))
 		}
 	}
-	for _, e := range []string{CapturePayloadSetting.Environment, ForwardingPayloadSetting.Environment, EventSpoolBytesSetting.Environment, EventSpoolMaxAgeEnvironment, EventSpoolExhaustionPolicySetting.Environment, ForwardModeSetting.Environment, PacketDeliveryProfileSetting.Environment, DiskEnabledSetting.Environment, LegacyReadTimeoutEnvironment, ShutdownDrainTimeoutSetting.Environment, ShutdownTimeoutSetting.Environment} {
+	for _, e := range []string{CapturePayloadSetting.Environment, ForwardingPayloadSetting.Environment, EventSpoolBytesSetting.Environment, EventSpoolMaxAgeEnvironment, EventSpoolExhaustionPolicySetting.Environment, ForwardModeSetting.Environment, EventDeliveryProfileSetting.Environment, PacketDeliveryProfileSetting.Environment, "LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS", "LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL", "LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX", DiskEnabledSetting.Environment, LegacyReadTimeoutEnvironment, ShutdownDrainTimeoutSetting.Environment, ShutdownTimeoutSetting.Environment} {
 		t.Setenv(e, "")
 		require.NoError(t, os.Unsetenv(e))
 	}
@@ -72,7 +73,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 50)
+	require.Len(t, report.Resources, 57)
 	sip := reportResource(t, report, SIPSetting.Key)
 	require.Equal(t, 0, sip.Requested)
 	require.Equal(t, 10000, sip.Effective)
@@ -178,4 +179,61 @@ func TestResourceDiagnosticsDoNotMutateViperBindingsOrSettings(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "credential-not-a-count")
 	require.Equal(t, before, v.AllSettings())
+}
+
+func TestForwardingProfileReportOwnsFlagSelections(t *testing.T) {
+	v := resourcesViper(t)
+	flags := pflag.NewFlagSet("hunt", pflag.ContinueOnError)
+	for _, s := range []cmdutil.StringSetting{ForwardModeSetting, PacketDeliveryProfileSetting, EventDeliveryProfileSetting} {
+		flags.String(s.Flag, s.Default, "")
+		t.Setenv(s.Environment, "PRIVATE_INVALID_ENV")
+	}
+	require.NoError(t, flags.Set(ForwardModeSetting.Flag, "EVENTS"))
+	require.NoError(t, flags.Set(PacketDeliveryProfileSetting.Flag, ""))
+	require.NoError(t, flags.Set(EventDeliveryProfileSetting.Flag, "Memory-Only"))
+	selected, err := Resolve(v, flags)
+	require.NoError(t, err)
+	require.NoError(t, flags.Set(ForwardModeSetting.Flag, "packets"))
+	require.NoError(t, flags.Set(EventDeliveryProfileSetting.Flag, "reliable"))
+	report, err := selected.Report("offline")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		key, requested string
+		effective      any
+	}{
+		{ForwardModeSetting.Key, "EVENTS", "events"},
+		{EventDeliveryProfileSetting.Key, "Memory-Only", "memory_only"},
+		{PacketDeliveryProfileSetting.Key, "", nil},
+	} {
+		row := reportResource(t, report, tc.key)
+		require.Equal(t, tc.requested, row.Requested)
+		require.Equal(t, tc.effective, row.Effective)
+		require.Equal(t, cmdutil.SourceFlag, row.Source)
+	}
+}
+
+func TestFailoverReportSharesStartupConfigAndFlagPrecedence(t *testing.T) {
+	v := resourcesViper(t)
+	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  failover:\n    attempt_timeout: null\n    reconnect_attempts: null\n")))
+	flags := pflag.NewFlagSet("hunt", pflag.ContinueOnError)
+	flags.Duration(FailoverAttemptTimeoutFlag, 0, "")
+	cmdutil.RegisterCountFlag(flags, new(int), FailoverReconnectAttemptsSetting, "", "")
+	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "PRIVATE")
+	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS", "PRIVATE")
+	require.NoError(t, flags.Set(FailoverAttemptTimeoutFlag, "750ms"))
+	require.NoError(t, flags.Set(FailoverReconnectAttemptsSetting.Flag, "000"))
+	config, _, err := ResolveFailoverLimits(v, flags)
+	require.NoError(t, err)
+	r, err := Resolve(v, flags)
+	require.NoError(t, err)
+	report, err := r.Report("live")
+	require.NoError(t, err)
+	timeout := reportResource(t, report, FailoverAttemptTimeoutKey)
+	require.Equal(t, cmdutil.SourceFlag, timeout.Source)
+	require.Equal(t, "750ms", timeout.Requested)
+	require.Equal(t, int64(config.AttemptTimeout), timeout.Effective)
+	attempts := reportResource(t, report, FailoverReconnectAttemptsSetting.Key)
+	require.Equal(t, cmdutil.SourceFlag, attempts.Source)
+	require.Equal(t, 0, attempts.Requested)
+	require.Equal(t, config.ReconnectAttempts, attempts.Effective)
 }

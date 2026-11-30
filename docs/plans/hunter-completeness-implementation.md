@@ -16284,3 +16284,7 @@ Default live tap TCP reassembly also retains the original direct selection and t
 ### Enforce independent filters before live capture
 
 The hunter and tap install exact filters on supported Linux interfaces before enabling reception. Unsupported configurations fail before capture. Independent managed alternatives can be reordered or repeated without changing admission. The [kernel and live-role regressions](../research/hunter-completeness-coverage.md#exact-kernel-filtering-on-live-hunter-and-tap-interfaces) cover initial startup, a first filter on an active source, rejected replacements, VLAN offload and actual output bytes. Together with finite-file and application-selection coverage, this closes both BPF composition requirements.
+
+### Inspect forwarding profiles and processor failover settings
+
+The hunter effective configuration report now covers 57 settings. It shows the configured forwarding mode, both delivery profiles, the connection deadline, reconnect attempts and the two per-processor cooldown bounds. This advances the configuration diagnostics item. [CLI output and startup checks](../research/hunter-completeness-coverage.md#effective-forwarding-profiles-and-failover-settings).

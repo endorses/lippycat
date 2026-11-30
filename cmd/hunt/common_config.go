@@ -4,7 +4,6 @@ package hunt
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
@@ -64,7 +63,7 @@ func (c *hunterCommonConfig) stringFields() []hunterCommonStringField {
 		{cmdutil.StringSetting{Key: "hunter.tls.key_file", Flag: "tls-key", Environment: "LIPPYCAT_HUNTER_TLS_KEY_FILE"}, &c.TLSKeyFile},
 		{cmdutil.StringSetting{Key: "hunter.tls.ca_file", Flag: "tls-ca", Environment: "LIPPYCAT_HUNTER_TLS_CA_FILE"}, &c.TLSCAFile},
 		{hunterForwardModeSetting, &c.ForwardMode},
-		{cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", Default: "reliable"}, &c.EventDeliveryProfile},
+		{hunterconfig.EventDeliveryProfileSetting, &c.EventDeliveryProfile},
 		{cmdutil.StringSetting{Key: "hunter.events.spool.dir", Flag: "event-spool-dir", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR", Default: "/var/tmp/lippycat-event-spool"}, &c.EventSpoolDir},
 		{hunterconfig.EventSpoolExhaustionPolicySetting, &c.EventSpoolExhaustionPolicy},
 		{hunterconfig.PacketDeliveryProfileSetting, &c.PacketDeliveryProfile},
@@ -177,7 +176,6 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if err != nil {
 		return hunterCommonConfig{}, err
 	}
-	c.EventDeliveryProfile = strings.ReplaceAll(strings.ToLower(c.EventDeliveryProfile), "-", "_")
 	c.EventSpoolExhaustionPolicy, err = hunterconfig.NormalizeEventSpoolExhaustionPolicy(c.EventSpoolExhaustionPolicy)
 	if err != nil {
 		return hunterCommonConfig{}, err
@@ -186,26 +184,14 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if err != nil {
 		return hunterCommonConfig{}, err
 	}
-	if c.EventDeliveryProfile == "" {
-		c.EventDeliveryProfile = "reliable"
+	c.EventDeliveryProfile, err = hunterconfig.NormalizeEventDeliveryProfile(c.EventDeliveryProfile)
+	if err != nil {
+		return hunterCommonConfig{}, err
 	}
-	for _, enum := range []struct {
-		key, value string
-		allowed    []string
-	}{
-		{"hunter.events.delivery_profile", c.EventDeliveryProfile, []string{"reliable", "memory_only"}},
-		{"hunter.packets.ack_scope", c.PacketAckScope, []string{"", "receiver", "central"}},
-	} {
-		valid := false
-		for _, allowed := range enum.allowed {
-			if enum.value == allowed {
-				valid = true
-				break
-			}
-		}
-		if !valid {
-			return hunterCommonConfig{}, fmt.Errorf("%s has an unsupported value", enum.key)
-		}
+	switch c.PacketAckScope {
+	case "", "receiver", "central":
+	default:
+		return hunterCommonConfig{}, fmt.Errorf("hunter.packets.ack_scope has an unsupported value")
 	}
 	if c.ForwardMode == "events" && c.EventDeliveryProfile == "reliable" && c.EventSpoolDir == "" {
 		return hunterCommonConfig{}, fmt.Errorf("hunter.events.spool.dir must be non-empty for reliable event delivery")

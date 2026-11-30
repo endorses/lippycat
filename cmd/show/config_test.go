@@ -28,9 +28,10 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_PCAP_TIMEOUT_MS", "PCAP_TIMEOUT_MS", "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES",
 		"LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
-		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE",
+		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_READ_BYTES",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_LOSS_RANGES",
+		"LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS", "LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL", "LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX",
 		"LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", "LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS",
 		"LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", "LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS",
 		"LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV4_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV4_DEFRAG_STALE_AGE", "LIPPYCAT_IPV4_DEFRAG_SWEEP_INTERVAL",
@@ -81,7 +82,8 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"ipv6_defrag.max_datagrams", "ipv6_defrag.max_fragments", "ipv6_defrag.max_payload_bytes", "ipv6_defrag.max_fragments_per_datagram", "ipv6_defrag.stale_age",
 		"hunter.offline.max_packet_bytes", "hunter.offline.max_record_bytes", "hunter.offline.max_reader_bytes", "hunter.offline.max_temp_bytes", "hunter.offline.max_files", "hunter.offline.max_interfaces",
 		"hunter.offline.repeat_count", "hunter.offline.pace",
-		"promiscuous", "hunter.no_filter_policy",
+		"hunter.failover.attempt_timeout", "hunter.failover.reconnect_attempts", "hunter.failover.retry_initial", "hunter.failover.retry_max",
+		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
 	} {
 		expected[key] = true
 	}
@@ -744,4 +746,119 @@ func TestShowConfigEffectivePacketSpool(t *testing.T) {
 	require.ErrorContains(t, err, prefix+"max_bytes")
 	require.Empty(t, out)
 	require.NotContains(t, stderr+err.Error(), "PRIVATE")
+}
+
+func TestShowConfigEffectiveForwardModeAndDeliveryProfiles(t *testing.T) {
+	isolatedShowConfig(t)
+	const mode, packet, event = "hunter.forward_mode", "hunter.packets.delivery_profile", "hunter.events.delivery_profile"
+	row := func(key string, requested string, effective any, unit, scope, status, origin string) map[string]any {
+		return map[string]any{"key": key, "requested": requested, "effective": effective, "requested_unit": unit, "unit": unit, "scope": scope, "status": status, "source": origin}
+	}
+	check := func(expected ...map[string]any) {
+		t.Helper()
+		for _, source := range []string{"live", "offline"} {
+			out, stderr, err := executeShowConfig(t, "--effective", "--source", source)
+			require.NoError(t, err)
+			require.Empty(t, stderr)
+			require.NotContains(t, out, "PRIVATE")
+			_, rows := decodeShowResources(t, out)
+			for _, want := range expected {
+				require.Equal(t, want, rows[want["key"].(string)])
+			}
+		}
+	}
+	check(
+		row(mode, "packets", "packets", "mode", "hunter_forwarding", "active", "default"),
+		row(packet, "best-effort", "best_effort", "profile", "hunter_packet_forwarding", "active", "default"),
+		row(event, "reliable", nil, "profile", "hunter_event_forwarding", "inactive", "default"),
+	)
+	loadShowConfig(t, "hunter:\n  forward_mode: EVENTS\nevents:\n  delivery_profile: MEMORY-ONLY\n  spool:\n    dir: PRIVATE_DIRECTORY\npackets:\n  delivery_profile: BEST-EFFORT\n  trusted_cert: PRIVATE_CERT\n")
+	check(
+		row(mode, "EVENTS", "events", "mode", "hunter_forwarding", "active", "viper"),
+		row(packet, "BEST-EFFORT", nil, "profile", "hunter_packet_forwarding", "inactive", "viper"),
+		row(event, "MEMORY-ONLY", "memory_only", "profile", "hunter_event_forwarding", "active", "viper"),
+	)
+	t.Setenv("LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", "")
+	check(row(event, "", "reliable", "profile", "hunter_event_forwarding", "active", "environment"))
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "")
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "RELIABLE")
+	check(
+		row(mode, "", "packets", "mode", "hunter_forwarding", "active", "environment"),
+		row(packet, "RELIABLE", "reliable", "profile", "hunter_packet_forwarding", "active", "environment"),
+		row(event, "", nil, "profile", "hunter_event_forwarding", "inactive", "environment"),
+	)
+	// An invalid dormant profile is rejected by the same enum validator as startup.
+	t.Setenv("LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", "PRIVATE_INVALID_PROFILE")
+	out, stderr, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, event)
+	require.Empty(t, out)
+	require.NotContains(t, stderr+err.Error(), "PRIVATE")
+}
+
+func TestShowConfigEffectiveProcessorConnectionLimits(t *testing.T) {
+	isolatedShowConfig(t)
+	const timeout = "hunter.failover.attempt_timeout"
+	const reconnect = "hunter.failover.reconnect_attempts"
+	check := func(duration, nanos, count, timeoutSource, countSource string) {
+		t.Helper()
+		for _, source := range []string{"live", "offline"} {
+			out, stderr, err := executeShowConfig(t, "--effective", "--source", source)
+			require.NoError(t, err)
+			require.Empty(t, stderr)
+			require.NotContains(t, out, "PRIVATE")
+			_, rows := decodeShowResources(t, out)
+			require.Equal(t, map[string]any{
+				"key": timeout, "requested": duration, "effective": json.Number(nanos),
+				"requested_unit": "Go_duration", "unit": "nanoseconds", "scope": "processor_connection_attempt",
+				"status": "active", "source": timeoutSource,
+			}, rows[timeout])
+			require.Equal(t, map[string]any{
+				"key": reconnect, "requested": json.Number(count), "effective": json.Number(count),
+				"requested_unit": "attempts", "unit": "attempts", "scope": "active_processor_reconnect",
+				"status": "active", "source": countSource,
+			}, rows[reconnect])
+		}
+	}
+	check("10s", "10000000000", "1", "default", "default")
+	loadShowConfig(t, "hunter:\n  processors:\n    - address: PRIVATE_ENDPOINT\n      tls_server_name: PRIVATE_IDENTITY\n  failover:\n    attempt_timeout: 1000001ns\n    reconnect_attempts: 3\n")
+	check("1.000001ms", "1000001", "3", "viper", "viper")
+	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS", "0")
+	check("1.000001ms", "1000001", "0", "viper", "environment")
+	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "9223372036854775807ns")
+	check("2562047h47m16.854775807s", "9223372036854775807", "0", "environment", "environment")
+	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "PRIVATE_INVALID")
+	out, stderr, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, timeout)
+	require.Empty(t, out)
+	require.NotContains(t, stderr+err.Error(), "PRIVATE")
+}
+
+func TestShowConfigEffectiveProcessorCooldown(t *testing.T) {
+	isolatedShowConfig(t)
+	check := func(source, initial, initialNS, initialSource, maximum, maxNS, maxSource string) {
+		t.Helper()
+		out, stderr, err := executeShowConfig(t, "--effective", "--source", source)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		_, rows := decodeShowResources(t, out)
+		for _, want := range []struct{ key, duration, nanos, source string }{
+			{"hunter.failover.retry_initial", initial, initialNS, initialSource},
+			{"hunter.failover.retry_max", maximum, maxNS, maxSource},
+		} {
+			require.Equal(t, map[string]any{
+				"key": want.key, "requested": want.duration, "effective": json.Number(want.nanos),
+				"requested_unit": "Go_duration", "unit": "nanoseconds", "scope": "per_processor_cooldown",
+				"status": "active", "source": want.source,
+			}, rows[want.key])
+		}
+	}
+	check("live", "1s", "1000000000", "default", "1m0s", "60000000000", "default")
+	loadShowConfig(t, "hunter:\n  failover:\n    retry_initial: 2ms\n    retry_max: 3ms\n")
+	check("offline", "2ms", "2000000", "viper", "3ms", "3000000", "viper")
+	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX", "2000001ns")
+	check("live", "2ms", "2000000", "viper", "2.000001ms", "2000001", "environment")
+	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL", "2.1ms")
+	out, _, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "retry")
+	require.Empty(t, out)
 }

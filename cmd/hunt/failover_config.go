@@ -6,26 +6,18 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
 const (
-	hunterProcessorKey         = "hunter.processor_addr"
-	hunterProcessorsKey        = "hunter.processors"
-	hunterAttemptTimeoutKey    = "hunter.failover.attempt_timeout"
-	hunterReconnectAttemptsKey = "hunter.failover.reconnect_attempts"
-	hunterRetryInitialKey      = "hunter.failover.retry_initial"
-	hunterRetryMaxKey          = "hunter.failover.retry_max"
+	hunterProcessorKey  = "hunter.processor_addr"
+	hunterProcessorsKey = "hunter.processors"
 )
-
-var hunterReconnectAttempts = cmdutil.CountSetting{
-	Key: hunterReconnectAttemptsKey, Flag: "processor-reconnect-attempts", Default: failover.DefaultConfig().ReconnectAttempts,
-}
 
 func hunterFailoverEnvironment(key string) string {
 	return "LIPPYCAT_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
@@ -33,17 +25,24 @@ func hunterFailoverEnvironment(key string) string {
 
 func registerHunterFailoverFlags(v *viper.Viper, flags *pflag.FlagSet) error {
 	flags.StringSlice("processors", nil, "Ordered processor addresses (comma-separated; one active connection)")
-	flags.Duration("processor-attempt-timeout", failover.DefaultConfig().AttemptTimeout, "Deadline for each processor connection setup attempt")
+	flags.Duration(hunterconfig.FailoverAttemptTimeoutFlag, failover.DefaultConfig().AttemptTimeout, "Deadline for each processor connection setup attempt")
 	var attempts int
-	cmdutil.RegisterCountFlag(flags, &attempts, hunterReconnectAttempts, "", "Retries of the active processor before trying another (0 = advance immediately)")
+	cmdutil.RegisterCountFlag(flags, &attempts, hunterconfig.FailoverReconnectAttemptsSetting, "", "Retries of the active processor before trying another (0 = advance immediately)")
 	for key, name := range map[string]string{
-		hunterProcessorKey: "processor", hunterProcessorsKey: "processors", hunterAttemptTimeoutKey: "processor-attempt-timeout", hunterReconnectAttemptsKey: hunterReconnectAttempts.Flag,
+		hunterProcessorKey:                                "processor",
+		hunterProcessorsKey:                               "processors",
+		hunterconfig.FailoverAttemptTimeoutKey:            hunterconfig.FailoverAttemptTimeoutFlag,
+		hunterconfig.FailoverReconnectAttemptsSetting.Key: hunterconfig.FailoverReconnectAttemptsSetting.Flag,
 	} {
 		if err := v.BindPFlag(key, flags.Lookup(name)); err != nil {
 			return fmt.Errorf("bind %s: %w", key, err)
 		}
 	}
-	for _, key := range []string{hunterProcessorKey, hunterProcessorsKey, hunterAttemptTimeoutKey, hunterReconnectAttemptsKey, hunterRetryInitialKey, hunterRetryMaxKey} {
+	for _, key := range []string{
+		hunterProcessorKey, hunterProcessorsKey,
+		hunterconfig.FailoverAttemptTimeoutKey, hunterconfig.FailoverReconnectAttemptsSetting.Key,
+		hunterconfig.FailoverRetryInitialKey, hunterconfig.FailoverRetryMaxKey,
+	} {
 		if err := v.BindEnv(key, hunterFailoverEnvironment(key)); err != nil {
 			return fmt.Errorf("bind %s environment: %w", key, err)
 		}
@@ -56,32 +55,7 @@ func resolveHunterFailover(v *viper.Viper, flags *pflag.FlagSet) ([]failover.End
 	if err != nil {
 		return nil, failover.Config{}, err
 	}
-	config := failover.DefaultConfig()
-	for _, field := range []struct {
-		key, flag string
-		target    *time.Duration
-	}{
-		{hunterAttemptTimeoutKey, "processor-attempt-timeout", &config.AttemptTimeout},
-		{hunterRetryInitialKey, "", &config.RetryInitial},
-		{hunterRetryMaxKey, "", &config.RetryMax},
-	} {
-		value, err := resolveHunterFailoverDuration(v, flags, field.key, field.flag, *field.target)
-		if err != nil {
-			return nil, failover.Config{}, err
-		}
-		*field.target = value
-	}
-	attempts, provided, err := hunterFailoverValue(v, flags, hunterReconnectAttempts.Key, hunterReconnectAttempts.Flag)
-	if err != nil {
-		return nil, failover.Config{}, err
-	}
-	if provided {
-		config.ReconnectAttempts, err = hunterReconnectAttempts.Parse(attempts)
-		if err != nil {
-			return nil, failover.Config{}, err
-		}
-	}
-	config, err = failover.NormalizeConfig(config)
+	config, _, err := hunterconfig.ResolveFailoverLimits(v, flags)
 	if err != nil {
 		return nil, failover.Config{}, err
 	}
@@ -142,40 +116,6 @@ func resolveHunterProcessorSelectors(v *viper.Viper, flags *pflag.FlagSet) ([]fa
 		return failover.NormalizeEndpoints("", endpoints)
 	}
 	return nil, nil
-}
-
-func resolveHunterFailoverDuration(v *viper.Viper, flags *pflag.FlagSet, key, flag string, fallback time.Duration) (time.Duration, error) {
-	raw, present, err := hunterFailoverValue(v, flags, key, flag)
-	if err != nil {
-		return 0, err
-	}
-	if !present {
-		return fallback, nil
-	}
-	var duration time.Duration
-	switch value := raw.(type) {
-	case time.Duration:
-		duration = value
-	case string:
-		parsed, err := time.ParseDuration(value)
-		if err == nil {
-			duration = parsed
-		}
-	}
-	if duration <= 0 {
-		return 0, fmt.Errorf("%s must be a positive duration with units", key)
-	}
-	return duration, nil
-}
-
-func hunterFailoverValue(v *viper.Viper, flags *pflag.FlagSet, key, flag string) (any, bool, error) {
-	if flags != nil && flag != "" && flags.Changed(flag) {
-		return flags.Lookup(flag).Value.String(), true, nil
-	}
-	if text, present := os.LookupEnv(hunterFailoverEnvironment(key)); present {
-		return text, true, nil
-	}
-	return selectedHunterFailoverValue(v, key)
 }
 
 func selectedHunterFailoverValue(v *viper.Viper, key string) (any, bool, error) {

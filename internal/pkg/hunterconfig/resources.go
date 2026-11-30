@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/captureconfig"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -42,12 +43,15 @@ var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_b
 var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
 var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max_bytes", Flag: "event-spool-max-bytes", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", Default: 1 << 30}
 var EventSpoolExhaustionPolicySetting = cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", Default: "drop_oldest"}
+var EventDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", Default: "reliable"}
 var ForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", Default: "packets"}
 var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
 var OfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
 var OfflinePassesSetting = cmdutil.Uint64Setting{Key: "hunter.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", Default: 1}
+
+type selectedChoice struct{ requested, effective string }
 
 // Resources retains selected semantic requests. Runtime inheritance and unit
 // conversion are projected separately by Report, never mistaken for measurement.
@@ -60,10 +64,11 @@ type Resources struct {
 	EventSpoolMaxAge                                     time.Duration
 	requestedSpoolPolicy, effectiveSpoolPolicy           string
 	packetSpool                                          PacketSpoolResources
-	forwardMode                                          string
+	forwardMode, eventProfile, packetProfile             selectedChoice
 	DiskEnabled, Promiscuous                             bool
 	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
+	failover                                             failover.Config
 	Shutdown                                             huntershutdown.Limits
 	IPv4Defrag                                           capture.IPv4DefragConfig
 	IPv6Defrag                                           capture.IPv6DefragConfig
@@ -205,6 +210,19 @@ func NormalizeForwardMode(value string) (string, error) {
 	}
 }
 
+// NormalizeEventDeliveryProfile preserves the startup default for an empty
+// request and the existing case-insensitive, hyphenated profile spellings.
+func NormalizeEventDeliveryProfile(value string) (string, error) {
+	switch strings.ReplaceAll(strings.ToLower(value), "-", "_") {
+	case "", "reliable":
+		return "reliable", nil
+	case "memory_only":
+		return "memory_only", nil
+	default:
+		return "", fmt.Errorf("%s has an unsupported value", EventDeliveryProfileSetting.Key)
+	}
+}
+
 // NormalizeEventSpoolExhaustionPolicy preserves the empty-string default used by hunter startup.
 func NormalizeEventSpoolExhaustionPolicy(value string) (string, error) {
 	switch policy := strings.ToLower(value); policy {
@@ -251,23 +269,26 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	if err != nil {
 		return Resources{}, err
 	}
-	mode, err := ForwardModeSetting.Resolve(v, flags)
-	if err != nil {
-		return Resources{}, err
+	for _, field := range []struct {
+		setting   cmdutil.StringSetting
+		choice    *selectedChoice
+		normalize func(string) (string, error)
+	}{
+		{ForwardModeSetting, &r.forwardMode, NormalizeForwardMode},
+		{PacketDeliveryProfileSetting, &r.packetProfile, NormalizePacketDeliveryProfile},
+		{EventDeliveryProfileSetting, &r.eventProfile, NormalizeEventDeliveryProfile},
+	} {
+		key := field.setting.Key
+		field.choice.requested, r.sources[key], err = field.setting.ResolveWithSource(v, flags)
+		if err != nil {
+			return Resources{}, err
+		}
+		field.choice.effective, err = field.normalize(field.choice.requested)
+		if err != nil {
+			return Resources{}, err
+		}
 	}
-	r.forwardMode, err = NormalizeForwardMode(mode)
-	if err != nil {
-		return Resources{}, err
-	}
-	profile, err := PacketDeliveryProfileSetting.Resolve(v, flags)
-	if err != nil {
-		return Resources{}, err
-	}
-	profile, err = NormalizePacketDeliveryProfile(profile)
-	if err != nil {
-		return Resources{}, err
-	}
-	r.packetSpool, err = ResolvePacketSpoolResources(v, r.forwardMode, profile)
+	r.packetSpool, err = ResolvePacketSpoolResources(v, r.forwardMode.effective, r.packetProfile.effective)
 	if err != nil {
 		return Resources{}, err
 	}
@@ -302,6 +323,13 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		r.sources[key] = source
 	}
 	r.IPv6Defrag, sources, err = capture.ResolveIPv6DefragConfigWithSource(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range sources {
+		r.sources[key] = source
+	}
+	r.failover, sources, err = ResolveFailoverLimits(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

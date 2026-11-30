@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/filterregistration"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"google.golang.org/protobuf/proto"
 )
@@ -395,9 +396,12 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 	logger.Debug("Subscribe() called", "hunter_id", m.hunterID)
 	logger.Info("Subscribing to filter updates")
 
+	generation := filterregistration.Generation(connCtx)
+	requiresConfirmation := len(generation) != 0
 	req := &management.FilterRequest{
-		HunterId:         m.hunterID,
-		SupportsSnapshot: true,
+		HunterId:                     m.hunterID,
+		SupportsSnapshot:             true,
+		FilterSubscriptionGeneration: generation,
 	}
 
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -406,9 +410,21 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 	defer cancel()
 	stream, err := mgmtClient.SubscribeFilters(streamCtx, req)
 	if err != nil {
-		logger.Error("Failed to subscribe to filters", "error", err)
-		m.disconnectMarker.MarkDisconnected()
+		if ctx.Err() == nil && connCtx.Err() == nil {
+			logger.Error("Failed to subscribe to filters", "error", err)
+			m.disconnectMarker.MarkDisconnected()
+		}
 		return
+	}
+	if requiresConfirmation {
+		headers, err := stream.Header()
+		if err != nil || filterregistration.VerifyConfirmation(headers) != nil {
+			if ctx.Err() == nil && connCtx.Err() == nil {
+				logger.Error("Processor did not confirm the filter subscription registration")
+				m.disconnectMarker.MarkDisconnected()
+			}
+			return
+		}
 	}
 
 	logger.Info("Filter subscription established")
@@ -468,6 +484,9 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 			return
 
 		case err := <-errCh:
+			if ctx.Err() != nil || connCtx.Err() != nil {
+				return
+			}
 			if err == io.EOF {
 				logger.Info("Filter subscription closed by processor (EOF)", "hunter_id", m.hunterID)
 			} else {
@@ -478,7 +497,7 @@ func (m *Manager) Subscribe(ctx, connCtx context.Context, mgmtClient management.
 			return
 
 		case update := <-updateCh:
-			if streamCtx.Err() != nil {
+			if ctx.Err() != nil || connCtx.Err() != nil {
 				return
 			}
 			logger.Debug("Filter subscription: received update", "hunter_id", m.hunterID, "update_type", update.UpdateType)

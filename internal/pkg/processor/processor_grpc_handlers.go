@@ -51,6 +51,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/filterregistration"
 	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -247,10 +248,15 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if err != nil {
 		return nil, err
 	}
+	subscriptionVersion, subscriptionGeneration, err := filterregistration.Negotiate(req.FilterSubscriptionVersion)
+	if err != nil {
+		return nil, err
+	}
 	// Register hunter with manager
 	registered, isReconnect, err := p.hunterManager.RegisterContext(ctx, hunterID, req.Hostname, req.Interfaces, req.Capabilities, hunter.ForwardingContract{
-		HeartbeatGenerationVersion: req.HeartbeatGenerationVersion,
-		LossReportVersion:          lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
+		HeartbeatGenerationVersion:   req.HeartbeatGenerationVersion,
+		FilterSubscriptionGeneration: subscriptionGeneration,
+		LossReportVersion:            lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
 		EventStreamGeneration:   streamGeneration,
 		Mode:                    mode,
 		EventAPIMajor:           apiMajor,
@@ -276,6 +282,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	filters := p.filterManager.GetForHunter(hunterID)
 
 	return &management.RegistrationResponse{
+		FilterSubscriptionVersion: subscriptionVersion, FilterSubscriptionGeneration: subscriptionGeneration,
 		EventStreamRegistrationVersion: streamVersion, EventStreamGeneration: streamGeneration,
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration,
 		HeartbeatGenerationVersion: registered.HeartbeatGenerationVersion(),
@@ -598,13 +605,30 @@ func (p *Processor) GetFilters(ctx context.Context, req *management.FilterReques
 
 // SubscribeFilters streams filter updates to hunters (Management Service)
 func (p *Processor) SubscribeFilters(req *management.FilterRequest, stream management.ManagementService_SubscribeFiltersServer) error {
-	hunterID := req.HunterId
+	ctx := stream.Context()
+	hunterID := req.GetHunterId()
+	generation := req.GetFilterSubscriptionGeneration()
 	logger.Debug("SubscribeFilters called", "hunter_id", hunterID, "stream_context", stream.Context().Err())
 	logger.Info("Filter subscription started", "hunter_id", hunterID)
 
-	// Create filter update channel for this hunter
-	filterChan, currentFilters, err := p.filterManager.SubscribeSnapshotE(hunterID)
+	owner, err := p.hunterManager.PinFilterSubscription(ctx, hunterID, generation, lossPeerFingerprint(ctx))
 	if err != nil {
+		if errors.Is(err, context.Canceled) && len(generation) == 0 {
+			return nil
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return status.FromContextError(err).Err()
+		}
+		return err
+	}
+	filterChan, currentFilters, err := p.filterManager.SubscribeSnapshotGuarded(hunterID, owner)
+	if err != nil {
+		if errors.Is(err, hunter.ErrFilterSubscriptionRetired) {
+			return err
+		}
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return status.FromContextError(ctx.Err()).Err()
+		}
 		return filterMutationStatus(err)
 	}
 
@@ -615,9 +639,25 @@ func (p *Processor) SubscribeFilters(req *management.FilterRequest, stream manag
 		logger.Info("Filter subscription ended", "hunter_id", hunterID)
 	}()
 
+	retired := owner.Retired()
+	if retired != nil {
+		if err := owner.Check(); err != nil {
+			return err
+		}
+		if err := stream.SendHeader(filterregistration.Confirmation()); err != nil {
+			return err
+		}
+	}
+	send := func(update *management.FilterUpdate) error {
+		if err := owner.Check(); err != nil {
+			return err
+		}
+		return stream.Send(update)
+	}
+
 	// Send current filters immediately
-	if req.SupportsSnapshot {
-		if err := stream.Send(&management.FilterUpdate{Snapshot: true, Filters: currentFilters}); err != nil {
+	if req.GetSupportsSnapshot() {
+		if err := send(&management.FilterUpdate{Snapshot: true, Filters: currentFilters}); err != nil {
 			return err
 		}
 	} else {
@@ -626,32 +666,31 @@ func (p *Processor) SubscribeFilters(req *management.FilterRequest, stream manag
 				UpdateType: management.FilterUpdateType_UPDATE_ADD,
 				Filter:     filter,
 			}
-			if err := stream.Send(update); err != nil {
+			if err := send(update); err != nil {
 				logger.Error("Failed to send initial filter", "error", err)
 				return err
 			}
 		}
-
 	}
 	logger.Info("Sent initial filters", "hunter_id", hunterID, "count", len(currentFilters))
 
 	// Stream filter updates
 	for {
 		select {
-		case <-stream.Context().Done():
-			logger.Debug("SubscribeFilters: stream context cancelled", "hunter_id", hunterID, "error", stream.Context().Err())
-			return nil
+		case <-retired:
+			return hunter.ErrFilterSubscriptionRetired
+		case <-ctx.Done():
+			return owner.Check()
 		case update, ok := <-filterChan:
 			if !ok {
-				logger.Debug("SubscribeFilters: filter channel closed", "hunter_id", hunterID)
-				return nil
+				return owner.Check()
 			}
 
 			logger.Debug("Sending filter update",
 				"hunter_id", hunterID,
 				"update_type", update.UpdateType)
 
-			if err := stream.Send(update); err != nil {
+			if err := send(update); err != nil {
 				logger.Error("Failed to send filter update", "hunter_id", hunterID, "error", err)
 				return err
 			}

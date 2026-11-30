@@ -882,6 +882,8 @@ lc hunt voip \
 
 Filters are managed centrally by the processor and pushed to hunters via the filter subscription mechanism. Hunters do NOT configure filters locally - they receive them from the processor.
 
+With processor-managed policy, updated peers bind `SubscribeFilters` to the hunter registration in both packet and event mode. Re-registering closes the old subscription. A delayed request from that registration receives `Aborted`, and the current subscriber continues to receive updates. See the [failover guide](../../docs/manual/src/part3-distributed/processor-failover.md#share-signed-filter-policy) for version compatibility.
+
 **Wildcard Pattern Support:**
 
 Filters support wildcard patterns for flexible matching:

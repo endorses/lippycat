@@ -126,19 +126,20 @@ type ConnectedHunter struct {
 // ForwardingContract is the processor-authoritative transport contract
 // accepted during registration. It is replaced atomically on re-registration.
 type ForwardingContract struct {
-	EventStreamGeneration      []byte
-	LossReportVersion          uint32
-	LossReportGeneration       []byte
-	LossReportPeerFingerprint  []byte
-	HeartbeatGenerationVersion uint32
-	RawLinkTypeBits            uint32
-	PacketViewProfile          uint32
-	OfflineProvenanceVersion   uint32
-	RawLinkTypeOffer           uint32
-	Mode                       management.ForwardingMode
-	EventAPIMajor              uint32
-	EventKinds                 []int32
-	SemanticProfileRevision    uint32
+	FilterSubscriptionGeneration []byte
+	EventStreamGeneration        []byte
+	LossReportVersion            uint32
+	LossReportGeneration         []byte
+	LossReportPeerFingerprint    []byte
+	HeartbeatGenerationVersion   uint32
+	RawLinkTypeBits              uint32
+	PacketViewProfile            uint32
+	OfflineProvenanceVersion     uint32
+	RawLinkTypeOffer             uint32
+	Mode                         management.ForwardingMode
+	EventAPIMajor                uint32
+	EventKinds                   []int32
+	SemanticProfileRevision      uint32
 }
 
 // PacketStreamContract identifies the exact packet-mode registration under
@@ -352,11 +353,18 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		EventKinds:               append([]int32(nil), contract.EventKinds...),
 		SemanticProfileRevision:  contract.SemanticProfileRevision,
 	}
-	hunter.streamRegistration = &streamRegistration{eventGeneration: append([]byte(nil), contract.EventStreamGeneration...)}
+	hunter.streamRegistration = &streamRegistration{
+		eventGeneration:  append([]byte(nil), contract.EventStreamGeneration...),
+		filterGeneration: append([]byte(nil), contract.FilterSubscriptionGeneration...),
+	}
+	if len(hunter.streamRegistration.filterGeneration) > 0 {
+		hunter.streamRegistration.filterRetired = make(chan struct{})
+	}
 	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		hunter.packetReceiptEpoch = rand.Text()
 	}
 	initialReceiptCounters := receiptCountersLocked(hunter)
+	m.hunters[hunterID].retireFilterSubscription()
 	m.hunters[hunterID] = hunter
 
 	// Note: We need to trigger stats callback after releasing lock to avoid deadlock
@@ -891,6 +899,7 @@ func (m *Manager) RemoveStale(gracePeriod time.Duration) []string {
 				if hunter.Status != management.HunterStatus_STATUS_ERROR || now.Sub(hunter.receivedAt) <= gracePeriod {
 					continue
 				}
+				hunter.retireFilterSubscription()
 				delete(m.hunters, hunterID)
 				toRemove = append(toRemove, hunterID)
 			}
@@ -957,14 +966,18 @@ func (m *Manager) UpdateFilterFailure(hunterID string, failed bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if hunter, exists := m.hunters[hunterID]; exists {
-		if failed {
-			hunter.FilterUpdateFailures++
-			hunter.LastFilterUpdateFailure = time.Now().UnixNano()
-		} else {
-			// Success - reset failure counter
-			hunter.FilterUpdateFailures = 0
-		}
+	if hunter := m.hunters[hunterID]; hunter != nil {
+		hunter.recordFilterFailure(failed)
+	}
+}
+
+// Requires the owning hunter manager's write lock.
+func (h *ConnectedHunter) recordFilterFailure(failed bool) {
+	if failed {
+		h.FilterUpdateFailures++
+		h.LastFilterUpdateFailure = time.Now().UnixNano()
+	} else {
+		h.FilterUpdateFailures = 0
 	}
 }
 

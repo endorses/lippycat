@@ -70,7 +70,7 @@ func TestSubscribeSnapshotSerializesConcurrentMutation(t *testing.T) {
 func TestScopeRemovalTimeoutForcesAuthoritativeReconnect(t *testing.T) {
 	m := NewManager("", nil, nil, nil, nil)
 	ch := make(chan *management.FilterUpdate, 1)
-	m.channels["old-hunter"] = ch
+	m.channels["old-hunter"] = filterSubscriber{updates: ch}
 	_, err := m.Update(&management.Filter{Id: "policy", Type: management.FilterType_FILTER_BPF, Pattern: "udp", TargetHunters: []string{"old-hunter"}})
 	require.NoError(t, err)
 	// The queued ADD fills the channel. Losing the scope-removal DELETE must

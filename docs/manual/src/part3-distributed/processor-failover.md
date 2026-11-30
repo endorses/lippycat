@@ -44,6 +44,8 @@ Raw relay v1 requires an authenticated open and readiness ACK. A refusal never f
 
 The default `filter_policy.mode: processor` accepts each selected processor's policy. Optional `mode: shared` pins a domain, authority and signing certificate. Full signed snapshots preserve `shared/<domain>/<id>` identifiers and hunter targeting. Monotonic persisted revisions reject stale or conflicting restoration; an empty snapshot deletes the owned policy. Local operator filters remain separate and cannot overwrite the protected namespace.
 
+In processor-managed mode, the hunter and processor negotiate the direct filter subscription when the hunter registers. With version 1, re-registering the same hunter ID retires the old subscription. A delayed request from the earlier registration cannot disconnect the current subscriber. The hunter checks the processor’s confirmation before applying filters from the stream. Older peers use version 0 and cannot distinguish two delayed requests for the same hunter ID.
+
 The authority publishes complete snapshots through `FilterPolicyService.PublishSnapshot` and configures all candidate `replicas`, including cold backups with no connected hunter. Shared-policy RPCs require mutual TLS; publication additionally requires the pinned authority's verified client key and applicable administrative authorization. An arbitrary transport-trusted client cannot mint policy. Signing keys stay on the authority.
 
 <!-- i18n:skip -->

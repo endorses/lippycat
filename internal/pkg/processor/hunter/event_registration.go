@@ -11,10 +11,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// One local admission lock per registration. Only event-mode peers negotiate an event generation.
+// Stream ownership is private to a registration and never appears in public snapshots.
 type streamRegistration struct {
-	admission       sync.RWMutex
-	eventGeneration []byte
+	admission        sync.RWMutex
+	eventGeneration  []byte
+	filterGeneration []byte
+	filterRetired    chan struct{}
 }
 
 // drainStreamAdmissionsLocked requires publicationMu and mu. Publication keeps the

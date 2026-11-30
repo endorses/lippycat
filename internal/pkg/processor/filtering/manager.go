@@ -31,7 +31,7 @@ type Manager struct {
 	closed          bool
 
 	channelsMu sync.RWMutex
-	channels   map[string]chan *management.FilterUpdate // hunterID -> channel
+	channels   map[string]filterSubscriber // hunterID -> active subscription
 
 	// Capabilities
 	capabilityProvider CapabilityProvider
@@ -43,6 +43,19 @@ type Manager struct {
 	// Persistence
 	persistenceFile string
 	persistence     PersistenceHandler
+}
+
+// SubscriptionOwner binds one network subscriber to the hunter registration
+// that negotiated it. Delivery accounting runs after the local enqueue completes.
+type SubscriptionOwner interface {
+	Install(func()) error
+	Retired() <-chan struct{}
+	RecordDelivery(failed bool) bool
+}
+
+type filterSubscriber struct {
+	updates chan *management.FilterUpdate
+	owner   SubscriptionOwner
 }
 
 // PersistenceHandler handles filter persistence
@@ -61,7 +74,7 @@ func NewManager(persistenceFile string, persistence PersistenceHandler, capabili
 	return &Manager{
 		filters:            make(map[string]*management.Filter),
 		radiusRevisions:    make(map[string]uint64),
-		channels:           make(map[string]chan *management.FilterUpdate),
+		channels:           make(map[string]filterSubscriber),
 		capabilityProvider: capabilityProvider,
 		onFilterFailure:    onFilterFailure,
 		onFilterChange:     onFilterChange,
@@ -225,8 +238,8 @@ func (m *Manager) Close() error {
 func (m *Manager) closeSubscriptions() {
 	m.channelsMu.Lock()
 	defer m.channelsMu.Unlock()
-	for id, ch := range m.channels {
-		close(ch)
+	for id, sub := range m.channels {
+		close(sub.updates)
 		delete(m.channels, id)
 	}
 }
@@ -485,15 +498,30 @@ func (m *Manager) SubscribeSnapshot(hunterID string) (chan *management.FilterUpd
 // SubscribeSnapshotE additionally exposes failed startup/fault state to network
 // handlers so no empty authoritative snapshot is sent after a storage failure.
 func (m *Manager) SubscribeSnapshotE(hunterID string) (chan *management.FilterUpdate, []*management.Filter, error) {
+	return m.SubscribeSnapshotGuarded(hunterID, nil)
+}
+
+// SubscribeSnapshotGuarded serializes snapshot and channel installation with
+// policy mutations. Capability lookups happen before the registration guard.
+// The guard receives only the channel swap, after taking the channel lock.
+func (m *Manager) SubscribeSnapshotGuarded(hunterID string, owner SubscriptionOwner) (chan *management.FilterUpdate, []*management.Filter, error) {
 	m.mutationMu.Lock()
 	defer m.mutationMu.Unlock()
+	ch := make(chan *management.FilterUpdate, constants.FilterUpdateChannelBuffer)
 	if err := m.ensureInitialized(); err != nil {
-		ch := make(chan *management.FilterUpdate)
 		close(ch)
 		return ch, nil, err
 	}
 	filters := m.GetForHunter(hunterID)
-	ch := m.AddChannel(hunterID)
+	m.channelsMu.Lock()
+	defer m.channelsMu.Unlock()
+	install := func() { m.replaceChannelLocked(hunterID, filterSubscriber{updates: ch, owner: owner}) }
+	if owner == nil {
+		install()
+	} else if err := owner.Install(install); err != nil {
+		close(ch)
+		return ch, nil, err
+	}
 	return ch, filters, nil
 }
 
@@ -507,21 +535,24 @@ func (m *Manager) AddChannel(hunterID string) chan *management.FilterUpdate {
 		return ch
 	}
 	m.channelsMu.Lock()
-	if oldCh, exists := m.channels[hunterID]; exists {
-		close(oldCh)
-	}
-	m.channels[hunterID] = ch
+	m.replaceChannelLocked(hunterID, filterSubscriber{updates: ch})
 	m.channelsMu.Unlock()
-
 	return ch
+}
+
+func (m *Manager) replaceChannelLocked(hunterID string, sub filterSubscriber) {
+	if old, exists := m.channels[hunterID]; exists {
+		close(old.updates)
+	}
+	m.channels[hunterID] = sub
 }
 
 // RemoveChannel removes and closes a filter update channel for a hunter
 func (m *Manager) RemoveChannel(hunterID string, ch chan *management.FilterUpdate) {
 	m.channelsMu.Lock()
-	if storedCh, exists := m.channels[hunterID]; exists && storedCh == ch {
+	if sub, exists := m.channels[hunterID]; exists && sub.updates == ch {
 		delete(m.channels, hunterID)
-		close(storedCh)
+		close(ch)
 	}
 	m.channelsMu.Unlock()
 }
@@ -566,6 +597,40 @@ func (m *Manager) getHuntersToRemove(oldFilter, newFilter *management.Filter) []
 	return huntersToRemove
 }
 
+// sendFilterUpdate runs with channelsMu held for reading, so channel replacement
+// cannot race enqueue or attribution. It waits without a hunter registry lock.
+func (m *Manager) sendFilterUpdate(id string, sub filterSubscriber, update *management.FilterUpdate, failedChannels map[string]chan *management.FilterUpdate) bool {
+	const sendTimeout = 2 * time.Second
+	timer := time.NewTimer(sendTimeout)
+	defer timer.Stop()
+	var retired <-chan struct{}
+	if sub.owner != nil {
+		retired = sub.owner.Retired()
+	}
+	var failed bool
+	select {
+	case <-retired:
+		return false
+	case sub.updates <- update:
+	case <-timer.C:
+		failed = true
+	}
+	if sub.owner != nil {
+		if !sub.owner.RecordDelivery(failed) {
+			return false
+		}
+	} else if m.onFilterFailure != nil {
+		m.onFilterFailure(id, failed)
+	}
+	if failed {
+		failedChannels[id] = sub.updates
+		logger.Warn("Filter update send timeout", "hunter_id", id, "update_type", update.UpdateType)
+		return false
+	}
+	logger.Debug("Sent filter update", "hunter_id", id, "update_type", update.UpdateType)
+	return true
+}
+
 // pushFilterUpdateToSpecificHunters sends filter update to a specific list of hunters
 func (m *Manager) pushFilterUpdateToSpecificHunters(hunterIDs []string, update *management.FilterUpdate) (uint32, error) {
 	m.channelsMu.RLock()
@@ -580,40 +645,11 @@ func (m *Manager) pushFilterUpdateToSpecificHunters(hunterIDs []string, update *
 	}()
 
 	var huntersUpdated uint32
-	const sendTimeout = 2 * time.Second
-
-	// Helper to send with timeout and track failures
-	sendUpdate := func(hunterID string, ch chan *management.FilterUpdate) bool {
-		timer := time.NewTimer(sendTimeout)
-		defer timer.Stop()
-
-		select {
-		case ch <- update:
-			// Success - reset failure counter
-			if m.onFilterFailure != nil {
-				m.onFilterFailure(hunterID, false)
-			}
-			logger.Debug("Sent filter update", "hunter_id", hunterID, "update_type", update.UpdateType)
-			return true
-
-		case <-timer.C:
-			failedChannels[hunterID] = ch
-			// Timeout - track failure
-			if m.onFilterFailure != nil {
-				m.onFilterFailure(hunterID, true)
-			}
-
-			logger.Warn("Filter update send timeout",
-				"hunter_id", hunterID,
-				"update_type", update.UpdateType)
-			return false
-		}
-	}
 
 	// Send to specific hunters
 	for _, hunterID := range hunterIDs {
-		if ch, exists := m.channels[hunterID]; exists {
-			if sendUpdate(hunterID, ch) {
+		if sub, exists := m.channels[hunterID]; exists {
+			if m.sendFilterUpdate(hunterID, sub, update, failedChannels) {
 				huntersUpdated++
 			}
 		}
@@ -639,43 +675,10 @@ func (m *Manager) pushFilterUpdate(filter *management.Filter, update *management
 	}()
 
 	var huntersUpdated uint32
-	const sendTimeout = 2 * time.Second
-	const maxConsecutiveFailures = 5
-	const circuitBreakerThreshold = 10 // Disconnect after this many failures
-
-	// Helper to send with timeout and track failures
-	sendUpdate := func(hunterID string, ch chan *management.FilterUpdate) bool {
-		timer := time.NewTimer(sendTimeout)
-		defer timer.Stop()
-
-		select {
-		case ch <- update:
-			// Success - reset failure counter
-			if m.onFilterFailure != nil {
-				m.onFilterFailure(hunterID, false)
-			}
-			logger.Debug("Sent filter update", "hunter_id", hunterID)
-			return true
-
-		case <-timer.C:
-			failedChannels[hunterID] = ch
-			// Timeout - track failure
-			if m.onFilterFailure != nil {
-				m.onFilterFailure(hunterID, true)
-			}
-
-			// Get failure count to determine logging level
-			// Note: This is a bit circular since we're calling back to hunter manager
-			// but it's acceptable for logging purposes
-			logger.Warn("Filter update send timeout",
-				"hunter_id", hunterID)
-			return false
-		}
-	}
 
 	// If no target hunters specified, send to all COMPATIBLE hunters
 	if len(filter.TargetHunters) == 0 {
-		for hunterID, ch := range m.channels {
+		for hunterID, sub := range m.channels {
 			// Check if hunter supports this filter type
 			var hunterCaps *management.HunterCapabilities
 			if m.capabilityProvider != nil {
@@ -689,7 +692,7 @@ func (m *Manager) pushFilterUpdate(filter *management.Filter, update *management
 				continue
 			}
 
-			if sendUpdate(hunterID, ch) {
+			if m.sendFilterUpdate(hunterID, sub, update, failedChannels) {
 				huntersUpdated++
 			}
 		}
@@ -698,7 +701,7 @@ func (m *Manager) pushFilterUpdate(filter *management.Filter, update *management
 
 	// Send to specific hunters (still check capabilities)
 	for _, targetID := range filter.TargetHunters {
-		if ch, exists := m.channels[targetID]; exists {
+		if sub, exists := m.channels[targetID]; exists {
 			// Check if hunter supports this filter type
 			var hunterCaps *management.HunterCapabilities
 			if m.capabilityProvider != nil {
@@ -712,7 +715,7 @@ func (m *Manager) pushFilterUpdate(filter *management.Filter, update *management
 				continue
 			}
 
-			if sendUpdate(targetID, ch) {
+			if m.sendFilterUpdate(targetID, sub, update, failedChannels) {
 				huntersUpdated++
 			}
 		}

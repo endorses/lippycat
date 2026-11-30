@@ -97,6 +97,9 @@ message HunterRegistration {
     // Offer/selection is immutable for this registration or stream; version 1
     // also requires original packet-view profile 1. It grants no live authority.
     uint32 offline_provenance_version = 10;
+    // Direct filter subscriptions can bind to this hunter registration in either
+    // forwarding mode. Zero uses the legacy subscription protocol.
+    uint32 filter_subscription_version = 11;
 }
 
 enum ForwardingMode {
@@ -250,6 +253,9 @@ message RegistrationResponse {
     // Version 1 supplies a fresh 32-byte generation for ordinary event Open.
     uint32 event_stream_registration_version = 18;
     bytes event_stream_generation = 19;
+    // Version 1 issues a fresh 32-byte generation for SubscribeFilters.
+    uint32 filter_subscription_version = 20;
+    bytes filter_subscription_generation = 21;
 }
 
 message EventLossReportRequest {
@@ -692,6 +698,8 @@ message FilterRequest {
 
     // Request an authoritative initial snapshot before live updates.
     bool supports_snapshot = 2;
+    // Echo the selected generation only on SubscribeFilters. Omit for legacy.
+    bytes filter_subscription_generation = 3;
 }
 
 // FilterResponse contains filters for a hunter

@@ -835,8 +835,11 @@ type HunterRegistration struct {
 	// Offer/selection is immutable for this registration or stream; version 1
 	// also requires original packet-view profile 1. It grants no live authority.
 	OfflineProvenanceVersion uint32 `protobuf:"varint,10,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Direct filter subscriptions can bind to this hunter registration in either
+	// forwarding mode. Zero uses the legacy subscription protocol.
+	FilterSubscriptionVersion uint32 `protobuf:"varint,11,opt,name=filter_subscription_version,json=filterSubscriptionVersion,proto3" json:"filter_subscription_version,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *HunterRegistration) Reset() {
@@ -935,6 +938,13 @@ func (x *HunterRegistration) GetPacketViewProfile() uint32 {
 func (x *HunterRegistration) GetOfflineProvenanceVersion() uint32 {
 	if x != nil {
 		return x.OfflineProvenanceVersion
+	}
+	return 0
+}
+
+func (x *HunterRegistration) GetFilterSubscriptionVersion() uint32 {
+	if x != nil {
+		return x.FilterSubscriptionVersion
 	}
 	return 0
 }
@@ -1482,8 +1492,11 @@ type RegistrationResponse struct {
 	// Version 1 supplies a fresh 32-byte generation for ordinary event Open.
 	EventStreamRegistrationVersion uint32 `protobuf:"varint,18,opt,name=event_stream_registration_version,json=eventStreamRegistrationVersion,proto3" json:"event_stream_registration_version,omitempty"`
 	EventStreamGeneration          []byte `protobuf:"bytes,19,opt,name=event_stream_generation,json=eventStreamGeneration,proto3" json:"event_stream_generation,omitempty"`
-	unknownFields                  protoimpl.UnknownFields
-	sizeCache                      protoimpl.SizeCache
+	// Version 1 issues a fresh 32-byte generation for SubscribeFilters.
+	FilterSubscriptionVersion    uint32 `protobuf:"varint,20,opt,name=filter_subscription_version,json=filterSubscriptionVersion,proto3" json:"filter_subscription_version,omitempty"`
+	FilterSubscriptionGeneration []byte `protobuf:"bytes,21,opt,name=filter_subscription_generation,json=filterSubscriptionGeneration,proto3" json:"filter_subscription_generation,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *RegistrationResponse) Reset() {
@@ -1645,6 +1658,20 @@ func (x *RegistrationResponse) GetEventStreamRegistrationVersion() uint32 {
 func (x *RegistrationResponse) GetEventStreamGeneration() []byte {
 	if x != nil {
 		return x.EventStreamGeneration
+	}
+	return nil
+}
+
+func (x *RegistrationResponse) GetFilterSubscriptionVersion() uint32 {
+	if x != nil {
+		return x.FilterSubscriptionVersion
+	}
+	return 0
+}
+
+func (x *RegistrationResponse) GetFilterSubscriptionGeneration() []byte {
+	if x != nil {
+		return x.FilterSubscriptionGeneration
 	}
 	return nil
 }
@@ -3563,8 +3590,10 @@ type FilterRequest struct {
 	HunterId string `protobuf:"bytes,1,opt,name=hunter_id,json=hunterId,proto3" json:"hunter_id,omitempty"`
 	// Request an authoritative initial snapshot before live updates.
 	SupportsSnapshot bool `protobuf:"varint,2,opt,name=supports_snapshot,json=supportsSnapshot,proto3" json:"supports_snapshot,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Echo the selected generation only on SubscribeFilters. Omit for legacy.
+	FilterSubscriptionGeneration []byte `protobuf:"bytes,3,opt,name=filter_subscription_generation,json=filterSubscriptionGeneration,proto3" json:"filter_subscription_generation,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *FilterRequest) Reset() {
@@ -3609,6 +3638,13 @@ func (x *FilterRequest) GetSupportsSnapshot() bool {
 		return x.SupportsSnapshot
 	}
 	return false
+}
+
+func (x *FilterRequest) GetFilterSubscriptionGeneration() []byte {
+	if x != nil {
+		return x.FilterSubscriptionGeneration
+	}
+	return nil
 }
 
 // FilterResponse contains filters for a hunter
@@ -12786,7 +12822,7 @@ var File_management_proto protoreflect.FileDescriptor
 const file_management_proto_rawDesc = "" +
 	"\n" +
 	"\x10management.proto\x12\x13lippycat.management\x1a\n" +
-	"data.proto\"\x8e\x04\n" +
+	"data.proto\"\xce\x04\n" +
 	"\x12HunterRegistration\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1e\n" +
@@ -12800,7 +12836,8 @@ const file_management_proto_rawDesc = "" +
 	"\x1cheartbeat_generation_version\x18\b \x01(\rR\x1aheartbeatGenerationVersion\x12.\n" +
 	"\x13packet_view_profile\x18\t \x01(\rR\x11packetViewProfile\x12<\n" +
 	"\x1aoffline_provenance_version\x18\n" +
-	" \x01(\rR\x18offlineProvenanceVersion\"\xeb\x04\n" +
+	" \x01(\rR\x18offlineProvenanceVersion\x12>\n" +
+	"\x1bfilter_subscription_version\x18\v \x01(\rR\x19filterSubscriptionVersion\"\xeb\x04\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +
@@ -12847,7 +12884,7 @@ const file_management_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +
 	"\x10gpu_acceleration\x18\x03 \x01(\bR\x0fgpuAcceleration\x12\x15\n" +
 	"\x06af_xdp\x18\x04 \x01(\bR\x05afXdp\x122\n" +
-	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\x9b\b\n" +
+	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\xa1\t\n" +
 	"\x14RegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1f\n" +
@@ -12869,7 +12906,9 @@ const file_management_proto_rawDesc = "" +
 	"\x13packet_view_profile\x18\x10 \x01(\rR\x11packetViewProfile\x12<\n" +
 	"\x1aoffline_provenance_version\x18\x11 \x01(\rR\x18offlineProvenanceVersion\x12I\n" +
 	"!event_stream_registration_version\x18\x12 \x01(\rR\x1eeventStreamRegistrationVersion\x126\n" +
-	"\x17event_stream_generation\x18\x13 \x01(\fR\x15eventStreamGeneration\"\xff\x02\n" +
+	"\x17event_stream_generation\x18\x13 \x01(\fR\x15eventStreamGeneration\x12>\n" +
+	"\x1bfilter_subscription_version\x18\x14 \x01(\rR\x19filterSubscriptionVersion\x12D\n" +
+	"\x1efilter_subscription_generation\x18\x15 \x01(\fR\x1cfilterSubscriptionGeneration\"\xff\x02\n" +
 	"\x16EventLossReportRequest\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esender_node_id\x18\x02 \x01(\tR\fsenderNodeId\x127\n" +
@@ -13072,10 +13111,11 @@ const file_management_proto_rawDesc = "" +
 	"\fprocessor_id\x18\x04 \x01(\tR\vprocessorId\x12I\n" +
 	"\vpcap_writer\x18\x05 \x01(\v2(.lippycat.management.PcapWriterTelemetryR\n" +
 	"pcapWriter\x12C\n" +
-	"\tsip_retry\x18\x06 \x01(\v2&.lippycat.management.SIPRetryTelemetryR\bsipRetry\"Y\n" +
+	"\tsip_retry\x18\x06 \x01(\v2&.lippycat.management.SIPRetryTelemetryR\bsipRetry\"\x9f\x01\n" +
 	"\rFilterRequest\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12+\n" +
-	"\x11supports_snapshot\x18\x02 \x01(\bR\x10supportsSnapshot\"G\n" +
+	"\x11supports_snapshot\x18\x02 \x01(\bR\x10supportsSnapshot\x12D\n" +
+	"\x1efilter_subscription_generation\x18\x03 \x01(\fR\x1cfilterSubscriptionGeneration\"G\n" +
 	"\x0eFilterResponse\x125\n" +
 	"\afilters\x18\x01 \x03(\v2\x1b.lippycat.management.FilterR\afilters\"\x86\x03\n" +
 	"\x06Filter\x12\x0e\n" +

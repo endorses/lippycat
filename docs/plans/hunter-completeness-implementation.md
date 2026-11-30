@@ -16176,8 +16176,12 @@ The effective configuration report now shows the hunter event spool byte limit a
 
 ### Bind reliable packet custody to the registration that opened the stream
 
-Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. The LI retirement regression now reaches the delivery callback with SIP-authorized RTP and verifies the signed retirement receipt after callback completion. Delayed first packet Opens and filter subscriptions remain open under the cross-route ownership item. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).
+Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. The LI retirement regression now reaches the delivery callback with SIP-authorized RTP and verifies the signed retirement receipt after callback completion. Delayed first packet Opens remain open under the cross-route ownership item. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).
 
 ### Show the configured event spool retention age
 
 `show config --effective` reports the duration requested at hunter startup, its source and its effective value in nanoseconds. The setting applies to live and offline event forwarding. Packet mode retains the requested value and marks the setting inactive. [Retention age verification](../research/hunter-completeness-coverage.md#effective-event-spool-retention-age).
+
+### Bind direct filter subscriptions to hunter registration
+
+In processor-managed policy mode, new peers negotiate the direct filter subscription in the hunter registration. A new registration retires its predecessor’s versioned subscription. A delayed request cannot displace the current subscriber. A delayed delivery outcome cannot update the replacement hunter’s failure counters. [Handover and compatibility evidence](../research/hunter-completeness-coverage.md#direct-filter-subscription-handover).

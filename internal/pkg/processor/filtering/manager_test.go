@@ -52,7 +52,7 @@ func TestAddChannelReplacesStaleSubscription(t *testing.T) {
 	manager.channelsMu.RLock()
 	stored := manager.channels[hunterID]
 	manager.channelsMu.RUnlock()
-	assert.True(t, replacement == stored)
+	assert.True(t, replacement == stored.updates)
 }
 
 func TestRemoveChannelIgnoresSupersededChannel(t *testing.T) {
@@ -68,7 +68,7 @@ func TestRemoveChannelIgnoresSupersededChannel(t *testing.T) {
 	stored, exists := manager.channels[hunterID]
 	manager.channelsMu.RUnlock()
 	assert.True(t, exists, "replacement channel should remain registered")
-	assert.True(t, replacement == stored)
+	assert.True(t, replacement == stored.updates)
 
 	select {
 	case _, ok := <-replacement:
@@ -161,7 +161,7 @@ func TestManager_Update_UpdateTypes(t *testing.T) {
 			// First add the filter
 			m.Update(f)
 			// Drain the channel
-			hunterChan := m.channels["hunter-test"]
+			hunterChan := m.channels["hunter-test"].updates
 			<-hunterChan
 			// Then modify it
 			return m.Update(f)
@@ -170,7 +170,7 @@ func TestManager_Update_UpdateTypes(t *testing.T) {
 			// First add the filter
 			m.Update(f)
 			// Drain the channel
-			hunterChan := m.channels["hunter-test"]
+			hunterChan := m.channels["hunter-test"].updates
 			<-hunterChan
 			// Then delete it
 			return m.Delete(f.Id)
@@ -220,7 +220,7 @@ func TestManager_Update_ChannelFull(t *testing.T) {
 	// Create channel with capacity 1
 	manager.channelsMu.Lock()
 	failedChannel := make(chan *management.FilterUpdate, 1)
-	manager.channels[hunterID] = failedChannel
+	manager.channels[hunterID] = filterSubscriber{updates: failedChannel}
 	manager.channelsMu.Unlock()
 
 	filter := &management.Filter{
@@ -231,7 +231,7 @@ func TestManager_Update_ChannelFull(t *testing.T) {
 	}
 
 	// Fill the channel
-	manager.channels[hunterID] <- &management.FilterUpdate{
+	manager.channels[hunterID].updates <- &management.FilterUpdate{
 		UpdateType: management.FilterUpdateType_UPDATE_ADD,
 		Filter:     filter,
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/filterregistration"
 	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
@@ -642,7 +643,7 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 			})
 		}
 		if !m.config.RetainedOutputOnly {
-			m.launchSourceWorker(m.subscribeToFilters)
+			m.startFilterSubscription()
 		}
 		m.connWg.Add(1)
 		heartbeatOwner := m.snapshotHeartbeatOwner()
@@ -1015,6 +1016,7 @@ func (m *Manager) register() error {
 		features = append(features, protoadapter.InventoryProductionFeature)
 	}
 	req := &management.HunterRegistration{
+		FilterSubscriptionVersion:  filterregistration.Version,
 		HeartbeatGenerationVersion: heartbeat.Version,
 		RawLinkTypeBits:            packetwire.FullLinkTypeBits,
 		PacketViewProfile:          packetwire.OriginalPacketViewProfile,
@@ -1061,6 +1063,9 @@ func (m *Manager) register() error {
 
 	if !resp.Accepted {
 		return fmt.Errorf("registration rejected: %s", resp.Error)
+	}
+	if err := filterregistration.ValidateSelection(resp.GetFilterSubscriptionVersion(), resp.GetFilterSubscriptionGeneration()); err != nil {
+		return fmt.Errorf("registration filter subscription selection: %w", err)
 	}
 	if err := heartbeat.ValidateSelection(resp.GetHeartbeatGenerationVersion(), resp.GetHeartbeatGeneration()); err != nil {
 		return fmt.Errorf("registration heartbeat generation selection: %w", err)
@@ -1577,11 +1582,13 @@ func (m *Manager) handleStreamControl() {
 	}
 }
 
-// subscribeToFilters subscribes to filter updates from processor
-func (m *Manager) subscribeToFilters() {
-	logger.Debug("subscribeToFilters goroutine starting")
-	defer logger.Debug("subscribeToFilters goroutine exiting")
-	m.filterManager.Subscribe(m.sourceContext(), m.sourceContext(), m.mgmtClient)
+// Capture the management client and the selected registration before scheduling
+// the worker. Only the direct filter request uses the local registration value.
+func (m *Manager) startFilterSubscription() {
+	source := m.sourceContext()
+	registration := filterregistration.WithGeneration(source, m.registration.GetFilterSubscriptionGeneration())
+	client := m.mgmtClient
+	m.launchSourceWorker(func() { m.filterManager.Subscribe(source, registration, client) })
 }
 
 // heartbeatOwner is immutable registration identity for one worker.

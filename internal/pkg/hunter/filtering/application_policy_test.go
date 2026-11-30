@@ -64,6 +64,33 @@ func publishApplicationPolicy(t *testing.T, m *Manager, next []*management.Filte
 	return m.ApplyPendingInitialWithHistoricalReplay(replay)
 }
 
+func TestRegistrationAndSubscriptionReorderedApplicationSnapshot(t *testing.T) {
+	restarter := &recordingRestarter{}
+	updater := &recordingApplicationUpdater{}
+	coordinator := &applicationBoundaryCoordinator{}
+	m := New("edge", restarter, noopDisconnectMarker{})
+	m.SetApplicationFilterUpdater(updater)
+	m.SetPolicyChangeCoordinator(coordinator)
+	a, b := applicationRule("a", "*complete"), applicationRule("b", "forged")
+	require.NoError(t, m.SetInitialFilters([]*management.Filter{a, b}))
+	initialCalls := updater.calls
+
+	// Older processors can enumerate the same map in a different order for
+	// registration, the initial subscription snapshot, and a later reconnect.
+	echo := []*management.Filter{b, a}
+	m.handleUpdate(&management.FilterUpdate{Snapshot: true, Filters: echo})
+	require.Zero(t, coordinator.application)
+	require.NoError(t, m.SetInitialFilters(echo))
+	require.False(t, m.hasPendingInitial)
+	require.Equal(t, initialCalls, updater.calls)
+	require.Zero(t, restarter.calls)
+
+	// A change under an existing ID must still cross the policy boundary.
+	m.handleUpdate(&management.FilterUpdate{Snapshot: true, Filters: []*management.Filter{b, applicationRule("a", "changed")}})
+	require.Equal(t, 1, coordinator.application)
+	require.Equal(t, initialCalls+1, updater.calls)
+}
+
 func TestApplicationPolicyMatcherOnlyPublicationAndKernelChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -78,6 +105,7 @@ func TestApplicationPolicyMatcherOnlyPublicationAndKernelChanges(t *testing.T) {
 		{"reordered and duplicated BPF terms", []*management.Filter{applicationBPF("a", "tcp"), applicationBPF("b", "udp")}, []*management.Filter{applicationBPF("c", "udp"), applicationBPF("d", "tcp"), applicationBPF("e", "tcp")}, false},
 		{"same ordered BPF patterns with new identities", []*management.Filter{applicationBPF("a", "vlan"), applicationBPF("b", "ip")}, []*management.Filter{applicationBPF("c", "vlan"), applicationBPF("d", "ip")}, true},
 		{"VLAN branch reorder", []*management.Filter{applicationBPF("a", "vlan"), applicationBPF("b", "ip")}, []*management.Filter{applicationBPF("c", "ip"), applicationBPF("d", "vlan")}, false},
+		{"same identities with reversed VLAN branches", []*management.Filter{applicationBPF("a", "vlan"), applicationBPF("b", "ip")}, []*management.Filter{applicationBPF("b", "ip"), applicationBPF("a", "vlan")}, false},
 		{"VLAN duplicate changes decoder offsets", []*management.Filter{applicationBPF("a", "vlan"), applicationBPF("b", "ip")}, []*management.Filter{applicationBPF("c", "vlan"), applicationBPF("d", "vlan"), applicationBPF("e", "ip")}, false},
 		{"MPLS duplicate changes decoder offsets", []*management.Filter{applicationBPF("a", "mpls"), applicationBPF("b", "ip")}, []*management.Filter{applicationBPF("c", "mpls"), applicationBPF("d", "mpls"), applicationBPF("e", "ip")}, false},
 		{"RADIUS widening", []*management.Filter{applicationRule("mail", "old")}, []*management.Filter{applicationRule("mail", "new"), applicationRADIUS("radius")}, false},

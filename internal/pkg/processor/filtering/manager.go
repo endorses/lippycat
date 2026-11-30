@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -321,6 +322,11 @@ func (m *Manager) GetForHunter(hunterID string) []*management.Filter {
 		}
 	}
 
+	// Registration and the first subscription snapshot read the catalog
+	// independently. Give them the same filter and BPF expression order.
+	slices.SortFunc(filters, func(a, b *management.Filter) int {
+		return strings.Compare(a.Id, b.Id)
+	})
 	return filters
 }
 

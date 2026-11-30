@@ -298,7 +298,7 @@ func (m *Manager) setInitialFilters(filters []*management.Filter) (err error) {
 	m.mu.Lock()
 	initial := !m.initialApplied
 	if !initial && m.policyCoordinator != nil {
-		unchanged := filtersEqual(m.filters, effective) && !m.publicationPending.Load()
+		unchanged := m.sameEffectiveFilters(m.filters, effective) && !m.publicationPending.Load()
 		m.mu.Unlock()
 		// A pending registration owns definitions, never accelerator resources
 		// or a baseline that can become stale while the transport reconnects.
@@ -370,6 +370,29 @@ func filtersEqual(left, right []*management.Filter) bool {
 	}
 	for i := range left {
 		if !proto.Equal(left[i], right[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Older processors can enumerate their ordinary filter catalog in a different
+// order at registration and subscription. Application rules are keyed by ID.
+// Signed snapshots and the order of BPF decoder terms retain their exact meaning.
+func (m *Manager) sameEffectiveFilters(left, right []*management.Filter) bool {
+	if filtersEqual(left, right) {
+		return true
+	}
+	if m.sharedPolicy != nil || len(left) != len(right) || !sameBPFPatterns(left, right) {
+		return false
+	}
+	// Both effective snapshots have already passed unique-ID validation.
+	byID := make(map[string]*management.Filter, len(left))
+	for _, filter := range left {
+		byID[filter.Id] = filter
+	}
+	for _, filter := range right {
+		if !proto.Equal(byID[filter.Id], filter) {
 			return false
 		}
 	}
@@ -653,7 +676,7 @@ func (m *Manager) applyPreparedCandidate(desired, current []*management.Filter, 
 	previousInitialApplied := m.initialApplied
 	updater := m.appFilterUpdater
 	coordinator := m.policyCoordinator
-	unchanged := filtersEqual(previous, current)
+	unchanged := m.sameEffectiveFilters(previous, current)
 	m.mu.RUnlock()
 	initial = initial || !previousInitialApplied
 	retryCapture := unchanged && !initial && m.publicationPending.Load()

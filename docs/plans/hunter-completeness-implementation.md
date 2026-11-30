@@ -16237,3 +16237,7 @@ A framed live TCP SIP message now has to match its original capture generation w
 ### Order replay scheduling and live correlation across capture changes
 
 The finite SIP scheduler uses the pass observation time, including progress from BPF-excluded records. A live source reopen now resets DNS and RADIUS correlation by capture generation even when the wall clock repeats or moves backward. The broader clock item remains open for live retention time sources. [Clock boundary verification](../research/hunter-completeness-coverage.md#replay-scheduling-and-live-correlation).
+
+### Keep equivalent ordinary filter snapshots from restarting capture
+
+The processor sends registration and initial subscription snapshots in stable filter-ID order. The hunter accepts reordering of identical ordinary application definitions from older peers. A changed ordered sequence of BPF expressions still requires a capture-policy change. [Finite command regression and filter tests](../research/hunter-completeness-coverage.md#registration-and-subscription-policy-order).

@@ -413,7 +413,12 @@ func TestManager_GetForHunter(t *testing.T) {
 
 	// Hunter-1 should get both filters
 	hunter1Filters := manager.GetForHunter("hunter-1")
-	assert.Len(t, hunter1Filters, 2, "hunter-1 should get both filters")
+	require.Len(t, hunter1Filters, 2, "hunter-1 should get both filters")
+	assert.Equal(t, "global-filter", hunter1Filters[0].Id)
+	assert.Equal(t, "targeted-filter", hunter1Filters[1].Id)
+	_, subscriptionFilters, err := manager.SubscribeSnapshotE("hunter-1")
+	require.NoError(t, err)
+	require.Equal(t, hunter1Filters, subscriptionFilters)
 
 	// Hunter-2 should only get global filter
 	hunter2Filters := manager.GetForHunter("hunter-2")

@@ -19,6 +19,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
@@ -146,7 +147,7 @@ func newFiniteEventFixture(t *testing.T, profile string, packets []capture.Packe
 	if profile == "reliable" {
 		binding = eventFixtureBinding(t, certificate)
 	}
-	receiver := startFailoverProcessor(t, processor.Config{ProcessorID: "finite-events", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "managed", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, EventIngressProfile: profile, EventDestinationID: binding.DestinationID, EventIngressWALDirectory: filepath.Join(t.TempDir(), "private-wal"), EventQueueSize: 32, GracefulShutdownTimeout: 100 * time.Millisecond}, pair, roots, events.KindNTP, events.KindConn, events.KindSMTP, events.KindFileMetadata, events.KindHTTP)
+	receiver := startFailoverProcessor(t, processor.Config{ProcessorID: "finite-events", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(t.TempDir(), "managed", "filters.yaml"), TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, EventIngressProfile: profile, EventDestinationID: binding.DestinationID, EventIngressWALDirectory: filepath.Join(t.TempDir(), "private-wal"), EventQueueSize: 32, GracefulShutdownTimeout: 100 * time.Millisecond}, pair, roots, events.KindDHCP, events.KindNTP, events.KindConn, events.KindSMTP, events.KindFileMetadata, events.KindHTTP)
 	// Management and ingress share the same receiver registration and policy owner.
 	conn, err := grpc.NewClient(receiver.address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: roots})))
 	require.NoError(t, err)
@@ -471,6 +472,46 @@ func TestFiniteHunterEventsPreserveEpochAndBackwardPhysicalTimes(t *testing.T) {
 		}
 	}
 }
+func TestFiniteHunterDHCPRetransmissionUsesPassHighWater(t *testing.T) {
+	inputs, err := eventfixture.NetworkMessages()
+	require.NoError(t, err)
+	// An independent NTP request at 8s precedes the DHCP retry at 5s in file order.
+	packets := []capture.PacketInfo{inputs[0], inputs[3], inputs[2], inputs[1]}
+	for i, second := range []time.Duration{0, 8, 5, 16} {
+		packets[i].Packet.Metadata().Timestamp = eventfixture.BaseTime.Add(second * time.Second)
+	}
+	f := newFiniteEventFixture(t, "reliable", packets, false, false, false, func(cfg *Config) {
+		policy := eventconfig.Default()
+		policy.DHCP.Timeout = 10 * time.Second
+		cfg.EventAnalysis = &policy
+	})
+	_, _, done := runFiniteHunter(t, f.h)
+	require.NoError(t, finiteHunterResult(t, done))
+	var got []events.DHCPEvent
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for len(got) < 3 {
+		select {
+		case event := <-f.receiver.sink.received:
+			if value, ok := event.(events.DHCPEvent); ok {
+				got = append(got, value)
+			}
+		case <-deadline.C:
+			t.Fatal("missing DHCP observations at processor")
+		}
+	}
+	for i, second := range []time.Duration{0, 5, 16} {
+		require.Equal(t, eventfixture.BaseTime.Add(second*time.Second), got[i].Envelope().Timestamp)
+		require.Equal(t, f.path, got[i].Envelope().Provenance.InputFile)
+	}
+	require.Equal(t, events.AssociationRequest, got[0].Association)
+	require.Equal(t, events.AssociationRequest, got[1].Association)
+	require.Equal(t, events.AssociationUnique, got[2].Association)
+	require.NotEmpty(t, got[0].AssociationID)
+	require.Equal(t, got[0].AssociationID, got[1].AssociationID)
+	require.Equal(t, got[0].AssociationID, got[2].AssociationID)
+}
+
 func TestFiniteHunterEventsDrainRecoveredPrefixBeforeNewTail(t *testing.T) {
 	for _, profile := range []string{"reliable", "memory_only"} {
 		t.Run(profile, func(t *testing.T) {

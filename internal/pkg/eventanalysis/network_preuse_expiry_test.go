@@ -79,8 +79,7 @@ func TestNetworkAssociationsExpireBeforeEachValidRecord(t *testing.T) {
 					// pending request immediately before a reply is interpreted.
 					r.cfg.ExpiryInterval = time.Hour
 					if path == "envelope_batch" {
-						// Tap's elapsed flow clock must not replace the wire
-						// ordering used for DHCP and NTP associations.
+						// A native source clock stays still as packet timestamps jump.
 						r.cfg.NativeLiveTCPRetention = true
 						r.cfg.LiveExpiryNow = func() time.Time { return base }
 					}
@@ -113,7 +112,7 @@ func TestNetworkAssociationsExpireBeforeEachValidRecord(t *testing.T) {
 					case events.NTPEvent:
 						association, id = reply.Association, reply.AssociationID
 					}
-					if progress == 0 {
+					if progress == 0 || path == "envelope_batch" {
 						require.Equal(t, events.AssociationUnique, association)
 						require.NotEmpty(t, id)
 					} else {

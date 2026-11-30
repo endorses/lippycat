@@ -2,6 +2,7 @@ package ebpfadmission
 
 import (
 	"fmt"
+
 	"github.com/cilium/ebpf/asm"
 	"golang.org/x/net/bpf"
 )
@@ -17,10 +18,10 @@ func Translate(raw []bpf.RawInstruction) (asm.Instructions, error) {
 }
 
 func translate(raw []bpf.RawInstruction, domain uint32) (asm.Instructions, error) {
-	return translateCounters(raw, domain, false)
+	return translatePrefix(raw, domain, false, false)
 }
 
-func translateCounters(raw []bpf.RawInstruction, domain uint32, atomicCounters bool) (asm.Instructions, error) {
+func translatePrefix(raw []bpf.RawInstruction, domain uint32, atomicCounters, wire bool) (asm.Instructions, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -28,8 +29,19 @@ func translateCounters(raw []bpf.RawInstruction, domain uint32, atomicCounters b
 	if !ok {
 		return nil, fmt.Errorf("invalid classic BPF instruction")
 	}
-	// Validate forward branches, initialized scratch, divisors and final return.
-	if _, err := bpf.NewVM(decoded); err != nil {
+	// The userspace VM can validate branches, divisors and returns, but it
+	// has no socket metadata. Stand in an accumulator load of the same size
+	// for the three Linux VLAN extensions only during that validation.
+	validation := append([]bpf.Instruction(nil), decoded...)
+	for i, ins := range validation {
+		if ext, ok := ins.(bpf.LoadExtension); ok {
+			switch ext.Num {
+			case bpf.ExtVLANTagPresent, bpf.ExtVLANTag, bpf.ExtVLANProto:
+				validation[i] = bpf.LoadConstant{Dst: bpf.RegA}
+			}
+		}
+	}
+	if _, err := bpf.NewVM(validation); err != nil {
 		return nil, fmt.Errorf("invalid classic BPF: %w", err)
 	}
 	label := func(i int) string { return fmt.Sprintf("capture_%d", i) }
@@ -77,10 +89,21 @@ func translateCounters(raw []bpf.RawInstruction, domain uint32, atomicCounters b
 			}
 			code = append(code, asm.LoadAbs(int32(v.Off), asm.Byte), asm.And.Imm32(asm.R0, 15), asm.LSh.Imm32(asm.R0, 2), asm.Mov.Reg32(asm.R8, asm.R0))
 		case bpf.LoadExtension:
-			if v.Num != bpf.ExtLen {
+			// Stable word offsets in the Linux __sk_buff userspace ABI.
+			// Classic VLAN_TPID returns a host-order EtherType; vlan_proto
+			// holds the network-order value.
+			switch v.Num {
+			case bpf.ExtLen:
+				code = append(code, asm.LoadMem(asm.R7, asm.R6, 0, asm.Word))
+			case bpf.ExtVLANTagPresent:
+				code = append(code, asm.LoadMem(asm.R7, asm.R6, 20, asm.Word))
+			case bpf.ExtVLANTag:
+				code = append(code, asm.LoadMem(asm.R7, asm.R6, 24, asm.Word))
+			case bpf.ExtVLANProto:
+				code = append(code, asm.LoadMem(asm.R7, asm.R6, 28, asm.Word), asm.HostTo(asm.BE, asm.R7, asm.Half))
+			default:
 				return nil, fmt.Errorf("unsupported classic extension %d", v.Num)
 			}
-			code = append(code, asm.LoadMem(asm.R7, asm.R6, 0, asm.Word))
 		case bpf.ALUOpConstant:
 			op, ok := alu[v.Op]
 			if !ok {
@@ -132,6 +155,8 @@ func translateCounters(raw []bpf.RawInstruction, domain uint32, atomicCounters b
 			target := "capture_accept"
 			if v.Val == 0 {
 				target = "capture_reject"
+			} else if wire {
+				code = append(code, asm.Mov.Imm32(asm.R7, int32(v.Val)))
 			}
 			code = append(code, asm.Ja.Label(target))
 		case bpf.RetA:
@@ -142,10 +167,12 @@ func translateCounters(raw []bpf.RawInstruction, domain uint32, atomicCounters b
 		code[0] = code[0].WithSymbol(label(i))
 		out = append(out, code...)
 	}
+	// The rejection path never resumes classic execution. Its map key can
+	// reuse the first scratch slot without adding another stack allocation.
 	out = append(out,
-		asm.StoreImm(asm.R10, -68, int64(domain*16+12), asm.Word).WithSymbol("capture_reject"),
+		asm.StoreImm(asm.R10, -4, int64(domain*16+12), asm.Word).WithSymbol("capture_reject"),
 		asm.LoadMapPtr(asm.R1, 0).WithReference("counters"),
-		asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, -68),
+		asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, -4),
 		asm.FnMapLookupElem.Call(), asm.JEq.Imm(asm.R0, 0, "capture_reject_return"))
 	if atomicCounters {
 		out = append(out, asm.Mov.Reg(asm.R1, asm.R0), asm.Call.Label("increment_counter"))
@@ -158,5 +185,12 @@ func translateCounters(raw []bpf.RawInstruction, domain uint32, atomicCounters b
 	}
 	out = append(out,
 		asm.Mov.Imm(asm.R0, 0).WithSymbol("capture_reject_return"), asm.Return(), asm.Mov.Reg(asm.R1, asm.R6).WithSymbol("capture_accept"))
+	if wire {
+		// R7 holds the positive classic return (constant or accumulator).
+		// A BPF-to-BPF call preserves it even when the media program uses R7.
+		out = append(out, asm.Call.Label("media_admit"),
+			asm.JLE.Reg32(asm.R0, asm.R7, "capture_result"), asm.Mov.Reg32(asm.R0, asm.R7),
+			asm.Return().WithSymbol("capture_result"))
+	}
 	return out, nil
 }

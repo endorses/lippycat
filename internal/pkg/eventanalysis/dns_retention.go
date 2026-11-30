@@ -56,5 +56,5 @@ func (s *applicationStream) taintDNSPayload(mark reassemblyMark, payload []byte)
 	}
 	env := events.Envelope{NodeID: node, Flow: events.FlowTuple{Protocol: 6, SourceAddress: source, DestinationAddress: destination, SourcePort: flowPort(s.tcpFlow.Src()), DestinationPort: flowPort(s.tcpFlow.Dst())}}
 	scope := s.runtime.associationScope(mark.ctx.source, env)
-	s.runtime.taintDNSPayload(dnsRetentionDomain(mark.ctx.domain, mark.ctx.source.nativeLive), env, payload, owner.dnsGeneration, scope)
+	s.runtime.taintDNSPayload(protocolRetentionDomain(mark.ctx.domain, mark.ctx.source.nativeLive), env, payload, owner.dnsGeneration, scope)
 }

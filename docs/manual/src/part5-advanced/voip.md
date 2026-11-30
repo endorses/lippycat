@@ -26,6 +26,8 @@ Live SIP, media and SMS correlation keeps producer, session, capture epoch and t
 
 `hunt voip` and `tap voip` also use the source clock for SIP call state, buffered call selection and media-endpoint associations. Live capture uses monotonic current time. Replay advances retention from ordered source observations and starts no wall-clock cleanup worker or call-completion timer for these owners. Call inactivity, packet-buffer age, matched-selection lifetime and trailing-media completion grace expire at their configured deadlines before lookup or refresh. During replay, completion grace ends when observation time reaches its deadline; pausing replay does not consume it. Tap applies final source progress after native parsing and reassembled-packet injections have joined. Physical packet and dialog timestamps remain unchanged. Signed capture leases, selection proofs and release-time authorization checks keep their separate current-authority rules.
 
+With live RTP admission enabled, hunter and tap use the capture source’s elapsed time to expire pending SDP evidence, including a reliable SIP provisional response waiting for PRACK. Repeated acknowledgements have the same time limit. Capture timestamps, authorization checks and retirement of an old call keep their own timing.
+
 SIP (Session Initiation Protocol) uses a request/response model to establish, modify, and tear down voice and video calls. lippycat tracks the full dialog lifecycle. A typical successful call follows the sequence shown in {{#figure fig-sip-call-flow}}:
 
 <!-- i18n:skip -->
@@ -349,11 +351,7 @@ UDP SIP packets are parsed directly. TCP SIP packets go through the reassembly e
 
 ## Selective media capture with eBPF {#selective-media-capture-with-ebpf}
 
-`hunt voip --rtp-ebpf` and `tap voip --rtp-ebpf` can reject unrelated media before
-libpcap delivers it for userspace decoding. This explicitly enabled Linux path
-keeps the libpcap reader and updates a persistent socket filter's maps as selected
-calls change. It does not restart capture for call activity. Existing userspace
-ownership, filter attribution, expiry and output checks remain authoritative.
+`hunt voip --rtp-ebpf` and `tap voip --rtp-ebpf` can reject unrelated media in the Linux kernel before userspace decoding. As selected calls change, the capture process updates the socket filter’s maps and keeps the socket open. Userspace checks call ownership, filter attribution, expiry and output eligibility.
 
 Call-selected media is captured only after selection and endpoint publication.
 Bounded validated SDP metadata may be retained before selection; RTP history is
@@ -760,12 +758,7 @@ resets the expectation, so an earlier media packet cannot mask a subsequent
 media move. Per-owner notices are bounded and rate-limited and identify only a
 transient numeric owner reference. They never widen admission automatically.
 
-All interfaces share one observation domain by default. Explicit domain settings
-separate overlapping local traffic and must put related signaling/media together.
-Ethernet is supported; cooked `any` capture and explicit VLAN predicates are
-rejected. Fragments, complex extension chains and supported encapsulation may
-pass a counted compatibility path, reducing selectivity. Unknown packets and
-missing-media diagnostics do not open a domain.
+All interfaces share one observation domain by default. When separating overlapping traffic into domains, keep related signaling and media in the same domain. For an exact live capture filter, use a named Linux Ethernet or loopback interface. The Linux `any` device uses unsupported cooked framing. Within the capture filter, fragments, complex extension chains and supported encapsulations may pass a counted compatibility path, reducing media selectivity. Unknown packets and missing-media diagnostics never open a domain.
 
 Reassembled tap TCP signaling uses the interface and capture timestamp of the
 message's final contributing byte. Interfaces in the same observation domain
@@ -791,11 +784,7 @@ raise the locked-memory limit. See the [Linux BPF loader](https://github.com/tor
 [ring-buffer documentation](https://docs.kernel.org/bpf/ringbuf.html), and
 [memory-accounting guidance](https://ebpf-go.dev/concepts/rlimit/).
 
-Enabled handles use immediate mode and retire retained socket/ring data before
-activation; subsequent packets are not compared to a permanent wall-clock
-boundary. Startup drain is bounded and permits packet loss. Unsupported links,
-explicit VLAN predicates, offline use, unsupported packet-mmap retirement,
-loading, attachment, or draining errors fail startup explicitly.
+With an exact live capture filter, startup attaches one program that enforces both the capture predicate and RTP admission. The packet sockets start with reception disabled. Capture enables reception only after installing the program on every requested interface. The predicate sees the Ethernet VLAN header even when Linux supplies the outer tag as metadata. An unsupported expression, framing or kernel verifier result prevents startup. With media admission alone, libpcap uses immediate mode and a bounded startup drain that can lose packets. A failure to retire queued data prevents activation. File replay does not support kernel media admission.
 
 See the [configuration reference](../appendices/config-reference.md#voip-ebpf-media-admission)
 for all resource bounds. The repository's `docs/VOIP_EBPF_ADMISSION.md` provides

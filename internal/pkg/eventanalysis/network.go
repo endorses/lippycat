@@ -5,6 +5,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"net/netip"
+	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 
 	"github.com/endorses/lippycat/internal/pkg/conntrack"
 	"github.com/endorses/lippycat/internal/pkg/dhcp"
@@ -96,6 +99,11 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 		return r.dnsInventoryEvidence(udp, env, captureTruncated)
 	}
 	// A transport port only selects a parser; it is never protocol evidence.
+	domain := protocolRetentionDomain(r.domain, source.nativeLive)
+	retainedAt := env.Timestamp
+	if source.nativeLive {
+		retainedAt = r.liveFlowClocks.local
+	}
 	if udp.SrcPort == 67 || udp.SrcPort == 68 || udp.DstPort == 67 || udp.DstPort == 68 {
 		message, err := dhcp.Decode(udp.Payload)
 		if message == nil || message.MessageType == 0 {
@@ -106,7 +114,7 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 		}
 		message.Partial = message.Partial || captureTruncated
 		message.Truncated = message.Truncated || captureTruncated
-		association := r.dhcp.ObserveDomain(r.domain, r.associationScope(source, env), env.Timestamp, message)
+		association := r.dhcp.ObserveDomainAt(domain, r.associationScope(source, env), env.Timestamp, retainedAt, message)
 		env.Partial = env.Partial || message.Partial
 		ev := events.NewDHCPEvent(env)
 		ev.Operation, ev.MessageType, ev.HardwareType = message.Operation, message.MessageType, message.HardwareType
@@ -139,7 +147,7 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 	}
 	observation.Partial = observation.Partial || captureTruncated
 	observation.Truncated = observation.Truncated || captureTruncated
-	association := r.ntp.ObserveDomain(r.domain, r.associationScope(source, env), netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort), netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort), env.Timestamp, &observation)
+	association := r.ntp.ObserveDomainAt(domain, r.associationScope(source, env), netip.AddrPortFrom(env.Flow.SourceAddress, env.Flow.SourcePort), netip.AddrPortFrom(env.Flow.DestinationAddress, env.Flow.DestinationPort), env.Timestamp, retainedAt, &observation)
 	env.Partial = env.Partial || observation.Partial
 	ev := events.NewNTPEvent(env)
 	ev.Version, ev.Mode, ev.LeapIndicator, ev.Stratum = observation.Version, observation.Mode, observation.LeapIndicator, observation.Stratum
@@ -159,4 +167,19 @@ func (r *Runtime) observeNetworkDatagram(source Source, env events.Envelope, pac
 }
 func ntpTimestamp(t ntp.Timestamp) events.NTPTimestamp {
 	return events.NTPTimestamp{Raw: t.Raw, Time: t.Time}
+}
+
+// An idle timer can expire requests without changing the last observed packet
+// time. A delayed transported packet must still be checked against both.
+func (r *Runtime) advanceNetworkRetention(domain clockdomain.Domain, observed, expiresAt time.Time, idle bool) {
+	if !idle {
+		r.dhcp.AdvanceDomain(domain, observed)
+		r.ntp.AdvanceDomain(domain, observed)
+		r.inventory.AdvanceDomain(domain, observed)
+	}
+	if idle || expiresAt.After(observed) {
+		r.dhcp.ExpireIdleDomain(domain, expiresAt)
+		r.ntp.ExpireIdleDomain(domain, expiresAt)
+		r.inventory.ExpireIdleDomain(domain, expiresAt)
+	}
 }

@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"net/netip"
 	"strings"
+	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/conntrack"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/inventory"
@@ -23,9 +25,25 @@ func (r *Runtime) emitConnection(conn events.ConnEvent) {
 	r.emit(conn)
 }
 
+// inventoryTimeEligible preserves transport and replay capture ordering. For
+// native observations conntrack checks physical chronology on the proving flow;
+// an unrelated interface or flow cannot advance the local retention clock.
+func (r *Runtime) inventoryTimeEligible(source Source, at time.Time) bool {
+	captureAt, captureKnown := r.watermark, r.watermarkKnown
+	expiresAt, expiryKnown := r.expiryWatermark, r.expiryWatermarkKnown
+	if r.separateLiveRetention() {
+		if source.nativeLive {
+			return true
+		}
+		captureAt, captureKnown = r.liveFlowClocks.remoteCapture, r.liveFlowClocks.remoteKnown
+		expiresAt, expiryKnown = r.liveFlowClocks.remoteExpiry, captureKnown
+	}
+	return (!captureKnown || !at.Before(captureAt)) && (!expiryKnown || at.After(expiresAt.Add(-r.cfg.Connections.IdleTimeout)))
+}
+
 // emitInventory is used only by local packet analysis. Event ingress relays
 // source-produced inventory without deriving it again from connection events.
-func (r *Runtime) emitInventory(conn *events.ConnEvent) {
+func (r *Runtime) emitInventory(source Source, conn *events.ConnEvent) {
 	if conn == nil {
 		return
 	}
@@ -37,7 +55,14 @@ func (r *Runtime) emitInventory(conn *events.ConnEvent) {
 	if !r.associationValid || conn.AnalysisScope != r.associationValue {
 		scopeID = sha256.Sum256([]byte(conn.AnalysisScope))
 	}
-	derived := r.inventory.ObserveScopedDomain(r.domain, scopeID, r.expiryWatermark, *conn, inventory.Evidence{
+	domain := protocolRetentionDomain(r.domain, source.nativeLive)
+	at := r.expiryWatermark
+	if domain == clockdomain.NativeLiveFlow {
+		at = r.liveFlowClocks.local
+	} else if r.separateLiveRetention() {
+		at = r.liveFlowClocks.remoteExpiry
+	}
+	derived := r.inventory.ObserveScopedDomain(domain, scopeID, at, *conn, inventory.Evidence{
 		Host: proof.Host, Service: proof.Service, Responder: proof.Responder, Protocol: proof.Protocol,
 	})
 	for _, event := range derived {

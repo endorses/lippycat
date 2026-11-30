@@ -33,8 +33,8 @@ func TestHTTPEventConfigOwnsLocalPolicyAndBindsSession(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, changed.Close()) })
 	require.NotEqual(t, before, changed.eventSessionPolicy("session").AnalysisFingerprint)
-	generic := &Hunter{config: Config{}}
-	require.Equal(t, eventconfig.Default().Fingerprint(), generic.eventSessionPolicy("session").AnalysisFingerprint, "generic spool identity stays compatible")
+	generic := &Hunter{config: Config{OfflineFiles: []string{"fixture.pcap"}}}
+	require.Equal(t, eventconfig.ReplayActivityRevision+":"+eventconfig.Default().Fingerprint(), generic.eventSessionPolicy("session").AnalysisFingerprint)
 }
 
 func TestHTTPEventConfigRejectsUnsupportedCombinationsBeforeCapture(t *testing.T) {
@@ -76,9 +76,8 @@ func TestHTTPEventLegacyUnboundedFingerprintCompatibility(t *testing.T) {
 	h, err := New(eventFixtureConfig(t, Config{HunterID: "http-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: profile}))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
-	// The committed pre-ledger profile shape had no aggregate-byte field. Its
-	// pending internal-profile records keep their binding when the bound is absent.
+	// Check the pre-ledger HTTP selection shape independently of capture clock policy.
 	legacy := `{"HTTP":{"Ports":[18080],"MaxHeaderBytes":4096,"MaxBodySize":64,"MaxSessions":4,"Content":{"HostPatterns":null,"URLPatterns":null,"Methods":["GET"],"StatusCodes":null,"UserAgentPatterns":null,"ContentTypePatterns":null,"CaptureBody":false,"Keywords":null}},"NoFilterPolicy":"deny","CaptureBPF":""}`
 	sum := sha256.Sum256(append([]byte(eventconfig.Default().Fingerprint()+"\x00http-completed-selection-v1\x00"), []byte(legacy)...))
-	require.Equal(t, fmt.Sprintf("http-completed-selection-v1:%x", sum), h.eventSessionPolicy("session").AnalysisFingerprint)
+	require.Equal(t, fmt.Sprintf("http-completed-selection-v1:%x", sum), h.eventAnalysisFingerprint(eventconfig.Default().Fingerprint()))
 }

@@ -270,7 +270,7 @@ matching YAML keys and validation rules are listed under [Network Observation Se
 | `--inventory-max-bytes`          | `8388608` | Global accounted inventory byte cap     |
 | `--inventory-scope-max-entries`  | `4096`    | Per-scope inventory entry cap           |
 | `--inventory-scope-max-bytes`    | `2097152` | Per-scope accounted inventory byte cap  |
-| `--inventory-retention`          | `24h`     | Capture-time deduplication window       |
+| `--inventory-retention`          | `24h`     | Inventory deduplication window       |
 | `--dhcp-association-max-entries` | `4096`    | DHCP association entry cap              |
 | `--dhcp-association-max-bytes`   | `4194304` | Accounted DHCP association byte cap     |
 | `--dhcp-association-timeout`     | `2m`      | DHCP capture-time association timeout   |

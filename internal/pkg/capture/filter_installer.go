@@ -16,6 +16,14 @@ type FilterInstaller interface {
 	Prepare(context.Context, *pcap.Handle, string, string) (PreparedFilter, error)
 }
 
+// KernelFilterInstaller enforces a compiled wire predicate inside its own
+// socket policy. The handle is receive-disabled, and capture owns activation.
+// The installer releases its temporary program references before returning.
+type KernelFilterInstaller interface {
+	FilterInstaller
+	InstallKernelFilter(context.Context, *pcap.Handle, string, []pcap.BPFInstruction) error
+}
+
 // PreparedFilter owns attachment resources, never the libpcap socket descriptor.
 // Activate is called only after every interface is prepared. Close follows reader
 // shutdown and handle close. Both methods must serialize with concurrent Close.

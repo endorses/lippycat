@@ -49,21 +49,21 @@ func (c *ttlCache[K, V]) Load(key K) (V, bool) {
 		var zero V
 		return zero, false
 	}
-	if c.now().Sub(entry.timestamp) > c.ttl {
+	if c.now().Sub(entry.timestamp) >= c.ttl {
 		var zero V
 		return zero, false
 	}
 	return entry.value, true
 }
 
-// Sweep removes all entries older than the TTL and returns the count removed.
+// Sweep removes all entries that have reached their TTL and returns the count removed.
 func (c *ttlCache[K, V]) Sweep() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	removed := 0
 	for k, e := range c.entries {
-		if now.Sub(e.timestamp) > c.ttl {
+		if now.Sub(e.timestamp) >= c.ttl {
 			delete(c.entries, k)
 			removed++
 		}

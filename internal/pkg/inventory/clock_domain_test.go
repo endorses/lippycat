@@ -127,3 +127,31 @@ func TestClockDomainsInventoryConcurrentOwnersRemainShared(t *testing.T) {
 	require.Equal(t, 4, tracker.Stats().Entries)
 	require.Equal(t, 1, tracker.Stats().Scopes)
 }
+
+func TestNativeInventoryDedupSharesCapacityWithTransportAndReplay(t *testing.T) {
+	cfg := policy()
+	cfg.MaxEntries, cfg.MaxEntriesPerScope = 3, 3
+	cfg.MaxBytes, cfg.MaxBytesPerScope = 3*EntryBytes, 3*EntryBytes
+	tr, err := New(cfg)
+	require.NoError(t, err)
+	conn, proof := connection(17), Evidence{Host: events.EvidenceUDPBidirectional}
+	times := []time.Time{time.Time{}, time.Unix(1000, 0), time.Unix(10, 0)}
+	domains := []clockdomain.Domain{clockdomain.NativeLiveFlow, clockdomain.Live, clockdomain.Replay}
+	for i, domain := range domains {
+		require.Len(t, tr.ObserveDomain(domain, "same", times[i], conn, proof), 2)
+		require.Empty(t, tr.ObserveDomain(domain, "same", times[i], conn, proof))
+		require.LessOrEqual(t, tr.Stats().Bytes, 3*EntryBytes)
+	}
+	s := tr.Stats()
+	require.Equal(t, 3, s.Entries)
+	require.Equal(t, 1, s.Scopes)
+	require.EqualValues(t, 3, s.ScopeEvicted)
+	require.EqualValues(t, 6, s.Deduplicated)
+	tr.ResetDomain(clockdomain.NativeLiveFlow)
+	require.Equal(t, 3, tr.Stats().Entries, "shared pressure already evicted both native entries")
+	tr.ExpireIdleDomain(clockdomain.Live, times[1].Add(cfg.Retention))
+	require.Equal(t, 2, tr.Stats().Entries)
+	tr.ResetDomain(clockdomain.Replay)
+	require.Zero(t, tr.Stats().Bytes)
+	require.Empty(t, tr.ownedClocks)
+}

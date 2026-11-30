@@ -256,7 +256,7 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 	var live *bpfutil.Predicate
 	if len(m.offlineFiles) == 0 {
 		live = m.liveCapturePredicate(effective)
-		if expression != "" && m.captureOptions.FilterInstaller != nil && m.captureInterfaces == nil {
+		if _, exact := m.captureOptions.FilterInstaller.(capture.KernelFilterInstaller); expression != "" && m.captureOptions.FilterInstaller != nil && !exact && m.captureInterfaces == nil {
 			return nil, "", capture.ErrKernelPolicyInstallerConflict
 		}
 	}

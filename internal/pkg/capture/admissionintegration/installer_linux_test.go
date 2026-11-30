@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/bpfutil"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/ebpfadmission"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -153,6 +155,94 @@ func TestLiveSocketAdmissionLifecycle(t *testing.T) {
 		require.Equal(t, 96, info.CaptureLength)
 		require.Equal(t, len(wire), info.Length)
 		break
+	}
+}
+
+// Exercise the capture readiness barrier, the dedicated AF_PACKET descriptor,
+// and the same composed program used by a filtered VoIP hunter or tap.
+func TestLiveKernelAdmissionInstallsWirePredicateBeforeReception(t *testing.T) {
+	if os.Getenv("LIPPYCAT_EBPF_TEST") != "1" {
+		t.Skip("requires privileged isolated Linux network")
+	}
+	peer := remoteRuleLink(t, 0)
+	sender, err := pcap.OpenLive(peer.right.Attrs().Name, 65535, false, 50*time.Millisecond)
+	require.NoError(t, err)
+	defer sender.Close()
+	backend, err := ebpfadmission.NewBackend(ebpfadmission.Options{EndpointCapacity: 8, SelectorCapacity: 8, Domains: 1, EvidenceBytes: 4096})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+	installer, err := NewInstaller(backend, nil, time.Second)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, backend.SetControl(ctx, 0, mediaadmission.Control{Mode: mediaadmission.KernelOpen, Generation: 1}))
+	allowed := peer.frame(t, 5000, "eligible")
+	tagged := append([]byte{}, allowed[:12]...)
+	tagged = append(tagged, 0x81, 0, 0, 7)
+	tagged = append(tagged, allowed[12:]...)
+	predicate := bpfutil.Predicate{All: []string{"udp and not port 53", "not tcp port 55555"}}
+	unsupported := bpfutil.Predicate{Any: []string{"ether[23] = 1", "ether[80] = 2"}}
+	t.Run("unsupported initial program", func(t *testing.T) {
+		buffer := capture.NewPacketBuffer(ctx, 8)
+		defer buffer.Close()
+		callback := false
+		err := capture.InitWithBufferReadyChecked(ctx, []pcaptypes.PcapInterface{pcaptypes.CreateLiveInterface(peer.name)}, "", buffer,
+			func(links []layers.LinkType, err error) {
+				callback = true
+				require.Empty(t, links)
+				require.ErrorIs(t, err, bpfutil.ErrLivePredicateUnsupported)
+			}, capture.CaptureOptions{LivePredicate: &unsupported, FilterInstaller: installer})
+		require.True(t, callback)
+		require.ErrorIs(t, err, bpfutil.ErrLivePredicateUnsupported)
+		require.Zero(t, buffer.Len())
+	})
+	buffer := capture.NewPacketBuffer(ctx, 8)
+	defer buffer.Close()
+	prepared := make(chan *capture.CaptureCompilerLease, 1)
+	activate := make(chan struct{})
+	ready := make(chan error, 1)
+	finished := make(chan error, 1)
+	options := capture.CaptureOptions{LivePredicate: &predicate, FilterInstaller: installer, OnCaptureCompilerReady: func(lease *capture.CaptureCompilerLease) error {
+		prepared <- lease
+		select {
+		case <-activate:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	iface := pcaptypes.CreateLiveInterface(peer.name)
+	go func() {
+		finished <- capture.InitWithBufferReadyChecked(ctx, []pcaptypes.PcapInterface{iface}, "", buffer, func(_ []layers.LinkType, err error) { ready <- err }, options)
+	}()
+	defer func() { cancel(); <-finished }()
+	var lease *capture.CaptureCompilerLease
+	select {
+	case lease = <-prepared:
+	case err := <-ready:
+		t.Fatalf("socket preparation failed: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	handle, err := iface.Handle()
+	require.NoError(t, err)
+	require.True(t, handle.IsKernelCapture())
+	require.NoError(t, sender.WritePacketData(peer.frame(t, 5000, "before bind")))
+	close(activate)
+	require.NoError(t, <-ready)
+	// Candidate validation uses another receive-disabled socket and keeps
+	// this live program. Reject unrepresentable reads at every capture length.
+	require.NoError(t, lease.ValidatePredicate(ctx, bpfutil.Predicate{All: []string{"tcp"}}))
+	require.ErrorIs(t, lease.ValidatePredicate(ctx, unsupported), bpfutil.ErrLivePredicateUnsupported)
+	require.NoError(t, sender.WritePacketData(peer.frame(t, 53, "blocked DNS")))
+	require.NoError(t, sender.WritePacketData(tagged))
+	require.NoError(t, sender.WritePacketData(allowed))
+	select {
+	case record := <-buffer.Receive():
+		defer record.ReleaseForwardingPayload()
+		require.Equal(t, allowed, record.Packet.Data())
+	case <-ctx.Done():
+		t.Fatal("no eligible packet after activation")
 	}
 }
 

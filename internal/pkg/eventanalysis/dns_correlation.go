@@ -10,13 +10,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
 
-func dnsRetentionDomain(domain clockdomain.Domain, nativeLive bool) clockdomain.Domain {
-	if nativeLive {
-		return clockdomain.NativeLiveFlow
-	}
-	return domain
-}
-
 // Correlation observes validated questions before output predicates run. Packet
 // metadata cannot assert association, and association never grants selection.
 func (r *Runtime) observeDNSCorrelation(domain clockdomain.Domain, env events.Envelope, metadata *data.DNSMetadata, completed *completedDNSMessage, scopes []string) {
@@ -86,7 +79,7 @@ func (r *Runtime) expireDNS() {
 
 func (s *applicationStream) forgetDNSQueries() {
 	if s.runtime.dnsQueries != nil && s.dnsGeneration != 0 {
-		domain := dnsRetentionDomain(s.domain, s.nativeLive)
+		domain := protocolRetentionDomain(s.domain, s.nativeLive)
 		s.runtime.dnsQueries.ForgetGenerationDomain(domain, s.dnsGeneration)
 	}
 }

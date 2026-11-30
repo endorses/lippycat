@@ -315,7 +315,7 @@ func TestOfflineSourceOrderExpiresESPContextAtCaptureHighWater(t *testing.T) {
 			// The excluded record advances expiry, while a following continuation
 			// retains its original, earlier physical timestamp and frame bytes.
 			fresh := base.Add(scenario.ttl - time.Nanosecond)
-			high := base.Add(scenario.ttl + time.Nanosecond)
+			high := base.Add(scenario.ttl)
 			backwards := base.Add(time.Second)
 			ipv4Ethernet := binary.BigEndian.AppendUint16(make([]byte, 12), uint16(layers.EthernetTypeIPv4))
 			excluded := append(ipv4Ethernet, serializeSafetyIPv4(t, securityFragment(0, false, "excluded"))...)

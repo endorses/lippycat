@@ -47,7 +47,10 @@ type Config struct {
 	// scope before invoking the bridge. Nil retains local-capture-only behavior.
 	AcceptSource func(pipeline.SourceProvenance) bool
 	// Now is an optional monotonic-clock source for deterministic lifecycle tests.
-	Now             func() time.Time
+	Now func() time.Time
+	// ProofNow ages pending SIP metadata and unmatched reliable offer/answer
+	// proof. It defaults to Now, the receipt clock used for lifetime guards.
+	ProofNow        func() time.Time
 	RetirementGrace time.Duration
 	Diagnostics     Diagnostics
 	Domain          mediaadmission.DomainID
@@ -63,6 +66,13 @@ func (b *Bridge) now() time.Time {
 		return b.cfg.Now()
 	}
 	return time.Now()
+}
+
+func (b *Bridge) proofNow() time.Time {
+	if b.cfg.ProofNow != nil {
+		return b.cfg.ProofNow()
+	}
+	return b.now()
 }
 
 type Stats struct {
@@ -215,7 +225,7 @@ func (b *Bridge) observeValidated(result *pipeline.SIPResult) error {
 		return nil
 	}
 	b.countDuplicateGroupsLocked(*result)
-	now := b.now()
+	now := b.proofNow()
 	candidates := b.cfg.Metadata.Candidates(b.cfg.Domain, b.session, result.CallID, now)
 	receiptKey := b.key(*result, candidates)
 	result.ObservationReceipt = validatedObservation{key: receiptKey, capturedAt: observationCapturedAt(*result)}
@@ -468,7 +478,8 @@ func (b *Bridge) Selected(result pipeline.SIPResult) error {
 	}
 	now := b.now()
 	b.recoverPressureCallLocked(result.CallID, current, now)
-	observationKey := b.selectedObservationKeyLocked(result, b.cfg.Metadata.Candidates(b.cfg.Domain, b.session, result.CallID, now))
+	proofNow := b.proofNow()
+	observationKey := b.selectedObservationKeyLocked(result, b.cfg.Metadata.Candidates(b.cfg.Domain, b.session, result.CallID, proofNow))
 	previousDerivations := make(map[derivationSide]*derivationState, len(current.derivations))
 	current.repairRetire = nil
 	for side, state := range current.derivations {
@@ -477,7 +488,7 @@ func (b *Bridge) Selected(result pipeline.SIPResult) error {
 	var promote []mediaadmission.EndpointKey
 	var derived []mediaadmission.EndpointKey
 	known := false
-	for _, candidate := range b.cfg.Metadata.Candidates(b.cfg.Domain, b.session, result.CallID, now) {
+	for _, candidate := range b.cfg.Metadata.Candidates(b.cfg.Domain, b.session, result.CallID, proofNow) {
 		if !compatible(candidate.Key, result) {
 			continue
 		}
@@ -488,7 +499,7 @@ func (b *Bridge) Selected(result pipeline.SIPResult) error {
 			// its receipt-time rejection, not stamp it as new after expiry.
 			continue
 		}
-		record, found := b.cfg.Metadata.TakeRecord(candidate.Key, now)
+		record, found := b.cfg.Metadata.TakeRecord(candidate.Key, proofNow)
 		if found {
 			if !b.observeSelectedRecordLocked(current, record) {
 				continue
@@ -849,7 +860,7 @@ func (b *Bridge) Close() error {
 // lifetime's last metadata transition, even if its completion callback is late.
 // Taken records need no per-call bookkeeping: the store already removed them.
 func (b *Bridge) clearMetadata(callID string, cutoff uint64) {
-	for _, record := range b.cfg.Metadata.Candidates(b.cfg.Domain, b.session, callID, b.now()) {
+	for _, record := range b.cfg.Metadata.Candidates(b.cfg.Domain, b.session, callID, b.proofNow()) {
 		if record.Key.Generation <= cutoff {
 			b.cfg.Metadata.Delete(record.Key)
 		}

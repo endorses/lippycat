@@ -69,7 +69,7 @@ type inventoryClock struct {
 }
 
 // Tracker serializes access, keeps insertion-ordered global and per-scope lists,
-// and expires against a monotonic capture-time watermark. Suppressed duplicate
+// and expires entries on the clock of their input owner. Suppressed duplicate
 // observations never extend retention. Call Reset at producer session boundaries.
 type Tracker struct {
 	mu          sync.Mutex
@@ -260,10 +260,13 @@ func (t *Tracker) advance(domain clockdomain.Domain, at time.Time) {
 }
 func (t *Tracker) expireIdle(domain clockdomain.Domain, at time.Time) {
 	c := t.clock(domain)
-	if !c.expiryReady || at.After(c.expiry) {
-		c.expiry, c.expiryReady = at, true
+	if c.expiryReady && !at.After(c.expiry) {
+		// New entries already pass this cutoff at admission. A packet on a
+		// sibling clock can repeat this frontier without requiring a scan.
+		return
 	}
-	cutoff := c.expiry.Add(-t.cfg.Retention)
+	c.expiry, c.expiryReady = at, true
+	cutoff := at.Add(-t.cfg.Retention)
 	// The shared FIFO interleaves incomparable domains; stopping at its head
 	// would let one clock hide expired entries belonging to the other.
 	for e := t.head; e != nil; {
@@ -278,7 +281,7 @@ func (t *Tracker) expireIdle(domain clockdomain.Domain, at time.Time) {
 func (t *Tracker) Advance(at time.Time)    { t.AdvanceDomain(clockdomain.Live, at) }
 func (t *Tracker) ExpireIdle(at time.Time) { t.ExpireIdleDomain(clockdomain.Live, at) }
 func (t *Tracker) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	t.mu.Lock()
@@ -288,7 +291,7 @@ func (t *Tracker) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
 	}
 }
 func (t *Tracker) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	t.mu.Lock()
@@ -298,7 +301,7 @@ func (t *Tracker) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
 	}
 }
 func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	t.mu.Lock()
@@ -310,7 +313,7 @@ func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
 		}
 		e = next
 	}
-	if domain.OwnedReplay() {
+	if domain >= clockdomain.Count {
 		delete(t.ownedClocks, domain)
 	} else {
 		t.clocks[domain] = inventoryClock{}
@@ -381,11 +384,14 @@ func (t *Tracker) ObserveScoped(scopeID [32]byte, at time.Time, conn events.Conn
 func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time.Time, conn events.ConnEvent, evidence Evidence) []events.Event {
 	return t.observe(domain, sha256.Sum256([]byte(scope)), scope != "", at, conn, evidence, true)
 }
+
+// ObserveScopedDomain uses at for deduplication in the supplied retention domain.
+// The connection envelope supplies the physical timestamp for emitted events.
 func (t *Tracker) ObserveScopedDomain(domain clockdomain.Domain, scopeID [32]byte, at time.Time, conn events.ConnEvent, evidence Evidence) []events.Event {
 	return t.observe(domain, scopeID, true, at, conn, evidence, true)
 }
 func (t *Tracker) observe(domain clockdomain.Domain, scopeID [32]byte, qualified bool, at time.Time, conn events.ConnEvent, evidence Evidence, known bool) []events.Event {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return nil
 	}
 	t.mu.Lock()
@@ -468,7 +474,7 @@ func (t *Tracker) Reset() {
 }
 
 func (t *Tracker) clock(domain clockdomain.Domain) *inventoryClock {
-	if !domain.OwnedReplay() {
+	if domain < clockdomain.Count {
 		return &t.clocks[domain]
 	}
 	if t.ownedClocks == nil {

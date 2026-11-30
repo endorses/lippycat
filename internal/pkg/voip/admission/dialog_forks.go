@@ -1,9 +1,6 @@
 package admission
 
-import (
-	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
-	"time"
-)
+import "github.com/endorses/lippycat/internal/pkg/mediaadmission"
 
 // cloneEarlyForkLocked reconstructs the original request role for another tag
 // on the same initial transaction. A prior fork's PRACK answer is not the new
@@ -155,7 +152,7 @@ func (b *Bridge) confirmForkLocked(call *selectedCall, key mediaadmission.Dialog
 	if acceptedTransaction(winner, key) && !winner.hasSDP {
 		// Another unresolved fork must not short-circuit validation of this exact
 		// accepted dialog's independently observed answer.
-		if b.bodylessReliablyAnswered(call, winnerSide, winner, time.Now()) {
+		if b.bodylessReliablyAnswered(call, winnerSide, winner) {
 			winner = call.derivations[winnerSide]
 		}
 	}

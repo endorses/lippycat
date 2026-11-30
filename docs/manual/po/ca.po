@@ -3651,10 +3651,9 @@ msgstr "`--inventory-scope-max-bytes`"
 msgid "`2097152`"
 msgstr "`2097152`"
 
-#: src/appendices/command-reference.md:259
-#: src/appendices/config-reference.md:185
-msgid "Capture-time deduplication window"
-msgstr "Finestra de deduplicació en temps de captura"
+#: src/appendices/command-reference.md:273 src/appendices/config-reference.md:257
+msgid "Inventory deduplication window"
+msgstr "Finestra de deduplicació de l’inventari"
 
 #: src/appendices/command-reference.md:259
 msgid "`--inventory-retention`"
@@ -32438,21 +32437,8 @@ msgid "Selective media capture with eBPF"
 msgstr "Captura selectiva de mitjans amb eBPF"
 
 #: src/part5-advanced/voip.md:301
-msgid ""
-"`hunt voip --rtp-ebpf` and `tap voip --rtp-ebpf` can reject unrelated media "
-"before libpcap delivers it for userspace decoding. This explicitly enabled "
-"Linux path keeps the libpcap reader and updates a persistent socket filter's "
-"maps as selected calls change. It does not restart capture for call "
-"activity. Existing userspace ownership, filter attribution, expiry and "
-"output checks remain authoritative."
-msgstr ""
-"`hunt voip --rtp-ebpf` i `tap voip --rtp-ebpf` poden rebutjar mitjans no "
-"relacionats abans que libpcap els transmeti per descodificar-los en l'espai "
-"d'usuari. Aquesta via Linux activada explícitament manté el lector libpcap i "
-"actualitza els mapes d'un filtre de socket persistent quan canvien les "
-"trucades seleccionades. No reinicia la captura per l'activitat de trucades. "
-"L'assignació existent en l'espai d'usuari, l'atribució de filtres, la "
-"caducitat i les comprovacions de sortida continuen sent autoritatives."
+msgid "`hunt voip --rtp-ebpf` and `tap voip --rtp-ebpf` can reject unrelated media in the Linux kernel before userspace decoding. As selected calls change, the capture process updates the socket filter’s maps and keeps the socket open. Userspace checks call ownership, filter attribution, expiry and output eligibility."
+msgstr "`hunt voip --rtp-ebpf` i `tap voip --rtp-ebpf` poden descartar al nucli Linux els paquets de mitjans aliens abans de descodificar-los a l’espai d’usuari. Quan canvia la selecció de trucades, el procés de captura actualitza els mapes del filtre i manté el sòcol obert. A l’espai d’usuari comprova la pertinença a la trucada, l’atribució al filtre, la caducitat i el permís de sortida."
 
 #: src/part5-advanced/voip.md:307
 msgid ""
@@ -33223,23 +33209,8 @@ msgstr ""
 "l'admissió automàticament."
 
 #: src/part5-advanced/voip.md:635
-msgid ""
-"All interfaces share one observation domain by default. Explicit domain "
-"settings separate overlapping local traffic and must put related signaling/"
-"media together. Ethernet is supported; cooked `any` capture and explicit "
-"VLAN predicates are rejected. Fragments, complex extension chains and "
-"supported encapsulation may pass a counted compatibility path, reducing "
-"selectivity. Unknown packets and missing-media diagnostics do not open a "
-"domain."
-msgstr ""
-"Per defecte, totes les interfícies comparteixen un domini d'observació. Els "
-"paràmetres de domini explícits separen trànsit local superposat i han "
-"d'agrupar la senyalització i els mitjans relacionats. S'admet Ethernet; la "
-"captura cooked `any` i els predicats VLAN explícits es rebutgen. Els "
-"fragments, les cadenes complexes d'extensions i l'encapsulació admesa poden "
-"passar per una via de compatibilitat comptabilitzada, cosa que redueix la "
-"selectivitat. Els paquets desconeguts i els diagnòstics de mitjans absents "
-"no obren cap domini."
+msgid "All interfaces share one observation domain by default. When separating overlapping traffic into domains, keep related signaling and media in the same domain. For an exact live capture filter, use a named Linux Ethernet or loopback interface. The Linux `any` device uses unsupported cooked framing. Within the capture filter, fragments, complex extension chains and supported encapsulations may pass a counted compatibility path, reducing media selectivity. Unknown packets and missing-media diagnostics never open a domain."
+msgstr "Per defecte, totes les interfícies comparteixen un domini d’observació. Quan separeu el trànsit superposat en dominis, manteniu la senyalització i els mitjans relacionats dins del mateix domini. Per aplicar un filtre exacte de captura en directe, feu servir una interfície Ethernet o de bucle local de Linux amb nom. El dispositiu `any` de Linux utilitza un format de trama de captura cuinada que no s’admet. Dins del filtre de captura, els fragments, les cadenes complexes de capçaleres d’extensió i les encapsulacions admeses poden passar per una via de compatibilitat comptabilitzada, cosa que redueix la selectivitat dels mitjans. Els paquets desconeguts i els diagnòstics de mitjans absents no obren cap domini."
 
 #: src/part5-advanced/voip.md:642
 msgid ""
@@ -33305,21 +33276,8 @@ msgstr ""
 "comptabilització de memòria](https://ebpf-go.dev/concepts/rlimit/)."
 
 #: src/part5-advanced/voip.md:666
-msgid ""
-"Enabled handles use immediate mode and retire retained socket/ring data "
-"before activation; subsequent packets are not compared to a permanent wall-"
-"clock boundary. Startup drain is bounded and permits packet loss. "
-"Unsupported links, explicit VLAN predicates, offline use, unsupported packet-"
-"mmap retirement, loading, attachment, or draining errors fail startup "
-"explicitly."
-msgstr ""
-"Els gestors activats utilitzen el mode immediat i retiren les dades de "
-"socket/anell conservades abans de l'activació; els paquets posteriors no es "
-"comparen amb un límit permanent del rellotge del sistema. El buidatge "
-"d'inici és limitat i permet pèrdua de paquets. Els enllaços no admesos, els "
-"predicats VLAN explícits, l'ús fora de línia, la retirada de packet-mmap no "
-"admesa i els errors de càrrega, associació o buidatge fan fallar l'inici "
-"explícitament."
+msgid "With an exact live capture filter, startup attaches one program that enforces both the capture predicate and RTP admission. The packet sockets start with reception disabled. Capture enables reception only after installing the program on every requested interface. The predicate sees the Ethernet VLAN header even when Linux supplies the outer tag as metadata. An unsupported expression, framing or kernel verifier result prevents startup. With media admission alone, libpcap uses immediate mode and a bounded startup drain that can lose packets. A failure to retire queued data prevents activation. File replay does not support kernel media admission."
+msgstr "Amb un filtre exacte de captura en directe, a l’inici s’adjunta un programa que aplica tant el predicat de captura com l’admissió d’RTP. Els sòcols de paquets comencen amb la recepció desactivada. La captura només l’activa després d’instal·lar el programa a totes les interfícies sol·licitades. El predicat veu la capçalera VLAN d’Ethernet fins i tot quan Linux proporciona l’etiqueta exterior com a metadades. Una expressió o un format de trama no admesos, o el rebuig del verificador del nucli, impedeixen l’inici. Quan només s’aplica l’admissió de mitjans, libpcap utilitza el mode immediat i un buidatge inicial limitat que pot perdre paquets. Si no es poden retirar les dades en cua, la captura no s’activa. La reproducció de fitxers no admet l’admissió de mitjans al nucli."
 
 #: src/part5-advanced/voip.md:672
 msgid ""
@@ -34552,23 +34510,9 @@ msgstr ""
 "d'inventari no crea fitxers de registre. Per a un inventari fora de línia en "
 "JSONL:"
 
-#: src/part5-advanced/structured-protocol-logs.md:273
-msgid ""
-"Records are emitted when evidence becomes available, before connection "
-"expiry. Within the configured capture-time retention window (default `24h`), "
-"repeated qualifying observations for the same scoped host or service are "
-"suppressed. Expiry, capacity eviction, or a new capture scope can produce "
-"another record. These logs describe observed activity, not a complete asset "
-"database or a continuously refreshed list of listening ports."
-msgstr ""
-"Els registres s'emeten quan les proves estan disponibles, abans de la "
-"caducitat de la connexió. Dins de la finestra configurada de retenció basada "
-"en el temps de captura (per defecte `24h`), se suprimeixen les observacions "
-"repetides que compleixin els requisits per al mateix amfitrió o servei dins "
-"d'un àmbit. La caducitat, l'expulsió per capacitat o un nou àmbit de captura "
-"poden produir un altre registre. Aquests registres descriuen l'activitat "
-"observada, no una base de dades completa d'actius ni una llista de ports en "
-"escolta actualitzada contínuament."
+#: src/part5-advanced/structured-protocol-logs.md:313
+msgid "Inventory emits a record as soon as evidence qualifies. It suppresses repeated observations of the same host or service in the same scope during the configured retention window (default `24h`). Expiry, capacity eviction or a new capture scope can produce another record."
+msgstr "L’inventari emet un registre tan bon punt hi ha prou proves. Durant la finestra de retenció configurada (per defecte, `24h`), omet les observacions repetides del mateix amfitrió o servei dins del mateix àmbit. La caducitat, l’expulsió per manca de capacitat o un nou àmbit de captura poden donar lloc a un altre registre."
 
 #: src/part5-advanced/structured-protocol-logs.md:280
 msgid ""
@@ -45403,8 +45347,8 @@ msgid "Queued SIP signalling and RTP selected by an ordinary processor media rul
 msgstr "Perquè es puguin lliurar els missatges de senyalització SIP i els paquets RTP en cua seleccionats per una regla de mitjans ordinària del processador, la regla ha de continuar activa fins al lliurament. Si es renova la mateixa selecció, es conserven els paquets en cua. Suprimir la regla i restablir-la amb el mateix identificador posa fi a la selecció anterior. Un missatge SIP que encara coincideix directament amb un filtre es pot lliurar amb l’identificador d’aquest filtre."
 
 #: src/part3-distributed/processor-failover.md:57
-msgid "On named Linux Ethernet and loopback interfaces, live hunter and tap install the capture filter in the kernel before enabling reception. Local restrictions and transport exclusions must all pass. With managed BPF alternatives, at least one must match the same original frame. An expression written as one rule keeps its own libpcap decoding order. A configuration that the kernel backend cannot enforce exactly fails before capture. This includes filtered live capture on the Linux `any` device, unsupported framing and combining a separate restrictive BPF policy with the optional eBPF media admission filter."
-msgstr "En les interfícies Ethernet i de bucle local amb nom de Linux, el hunter i el tap instal·len el filtre de captura en directe al nucli abans d’habilitar la recepció. La trama ha de complir totes les restriccions locals i les exclusions de transport. Si hi ha alternatives BPF gestionades, com a mínim una ha de coincidir amb la mateixa trama original. Una expressió escrita com una sola regla conserva el seu ordre de descodificació de libpcap. Si el mecanisme de captura del nucli no pot aplicar una configuració amb exactitud, la configuració falla abans de la captura. Això inclou la captura en directe filtrada al dispositiu `any` de Linux, els formats de trama no admesos i la combinació d’una política BPF restrictiva independent amb el filtre opcional d’admissió de mitjans eBPF."
+msgid "On named Linux Ethernet and loopback interfaces, live hunter and tap install the capture filter in the kernel before enabling reception. Local restrictions and transport exclusions must all pass. With managed BPF alternatives, at least one must match the same original frame. An expression written as one rule keeps its own libpcap decoding order. With eBPF media admission enabled, the kernel must also be able to enforce the capture predicate and RTP admission in one program. Unsupported combinations, unsupported framing and filtered capture on the Linux `any` device fail before reception."
+msgstr "En interfícies Ethernet i de bucle local de Linux amb nom, el hunter i el tap instal·len el filtre de captura en directe al nucli abans d’activar la recepció. Cal complir totes les restriccions locals i exclusions de transport. Si hi ha alternatives BPF gestionades, almenys una ha de coincidir amb la mateixa trama original. Una expressió escrita com una sola regla conserva el seu ordre de descodificació de libpcap. Amb l’admissió de mitjans eBPF activada, el nucli també ha de poder aplicar el predicat de captura i l’admissió d’RTP en un sol programa. Les combinacions i els formats de trama no admesos i la captura filtrada al dispositiu `any` de Linux fallen abans de la recepció."
 
 #: src/part3-distributed/tap.md:106
 msgid "In native tap, a reassembled TCP SIP message keeps the direct filters that matched it and the call that supplied any inherited filters. While the message waits, a replacement filter or a later call with the same Call-ID cannot select it. A direct filter that remains active can still release the message after the call expires."
@@ -45521,3 +45465,39 @@ msgstr "Límit compartit de bytes per a les entrades de captura retingudes"
 #: src/part4-administration/cli-admin.md:385
 msgid "For `hunter.capture_payload_bytes`, `regular_input_payload_limit_bytes` shows how much of the configured pool regular input can occupy. A one-byte pool reports zero for regular input. The SIP priority lane can use the full pool. Both limits are available before capture starts."
 msgstr "Per a `hunter.capture_payload_bytes`, `regular_input_payload_limit_bytes` mostra quina part del pressupost configurat poden ocupar les entrades ordinàries. Un pressupost d’un byte indica zero per a les entrades ordinàries. La cua de prioritat SIP pot utilitzar tot el pressupost. Tots dos límits es poden consultar abans d’iniciar la captura."
+
+#: src/part3-distributed/hunt.md:174 src/part3-distributed/tap.md:181 src/part5-advanced/structured-protocol-logs.md:315
+msgid "In live hunter and tap event analysis, the local capture clock controls how long a DHCP or NTP request can match a reply and when the same host or service can appear in inventory again. A reply timestamped before its request cannot establish a match. At the configured deadline the association expires. Events retain the physical capture times. Packets received from another node and packets read from a file advance separate clocks."
+msgstr "En l’anàlisi d’esdeveniments en directe del Hunter i del Tap, el rellotge de captura local determina durant quant de temps es pot associar una resposta a una petició DHCP o NTP i quan un mateix amfitrió o servei pot tornar a aparèixer a l’inventari. Una resposta amb una marca de temps anterior a la petició no s’hi pot associar. L’associació caduca en arribar al termini configurat. Els esdeveniments conserven els temps físics de captura. Els paquets rebuts d’un altre node i els llegits d’un fitxer fan avançar rellotges independents."
+
+#: src/part3-distributed/hunt.md:57 src/part3-distributed/tap.md:175
+msgid "ESP-NULL capture remembers a confirmed inner protocol for five minutes and IPv6 fragment continuation context for 30 seconds. At either deadline a continuation needs fresh evidence to decode. Live capture measures elapsed time within the capture generation. File replay ages these entries only when the capture timeline advances."
+msgstr "La captura ESP-NULL recorda un protocol intern confirmat durant cinc minuts i el context dels fragments IPv6 següents durant 30 segons. En arribar al termini corresponent, cal una prova nova per descodificar la continuació. La captura en directe mesura el temps transcorregut dins de la generació de captura. Durant la reproducció de fitxers, aquestes entrades només envelleixen quan avança el temps de captura."
+
+#: src/part5-advanced/radius.md:214
+msgid "Local RADIUS capture uses the same elapsed-time clock as the live capture source. A response can inherit request attribution only before the transaction deadline. The reported first-seen time still comes from the original request packet."
+msgstr "La captura RADIUS local mesura el temps transcorregut amb el mateix rellotge que la font de captura en directe. Una resposta només pot heretar l’atribució de la petició abans que venci el termini de la transacció. L’hora que s’indica per a la primera observació prové del paquet de petició original."
+
+#: src/part5-advanced/voip.md:29
+msgid "With live RTP admission enabled, hunter and tap use the capture source’s elapsed time to expire pending SDP evidence, including a reliable SIP provisional response waiting for PRACK. Repeated acknowledgements have the same time limit. Capture timestamps, authorization checks and retirement of an old call keep their own timing."
+msgstr "Quan l’admissió d’RTP en directe està activada, el Hunter i el Tap utilitzen el temps transcorregut a la font de captura per fer caducar les proves SDP pendents, incloses les respostes provisionals fiables de SIP que esperen un PRACK. Les confirmacions repetides tenen el mateix termini. Les marques de temps de captura, les comprovacions d’autorització i la retirada d’una trucada anterior conserven els seus criteris temporals."
+
+#: src/part3-distributed/hunt.md:176
+msgid "Before upgrading a hunter with pending spooled events, drain the spool with the previous build and configuration for every file replay profile. For live capture, drain it when inventory is enabled or the event analysis profile can process DHCP/NTP datagrams. The hunter refuses to resume pending events under a different analysis policy. After the spool drains, the new build can start a fresh producer session. This applies to reliable and memory-only event delivery when a spool is in use."
+msgstr "Abans d’actualitzar un Hunter que tingui esdeveniments pendents a la cua persistent, lliureu-los amb la versió i la configuració anteriors per a qualsevol perfil de reproducció de fitxers. En captura en directe, feu-ho quan l’inventari estigui activat o el perfil d’anàlisi d’esdeveniments pugui processar datagrames DHCP/NTP. El Hunter rebutja reprendre els esdeveniments pendents amb una política d’anàlisi diferent. Un cop buida la cua, la nova versió pot iniciar una sessió nova del productor. Això s’aplica tant al lliurament fiable com al lliurament només en memòria quan s’utilitza una cua persistent."
+
+#: src/part5-advanced/structured-protocol-logs.md:317
+msgid "During file replay, a qualifying DHCP retransmission refreshes an existing request using the furthest capture time the pass has reached. A reply with an earlier capture timestamp than the request still fails association. A late retry cannot restore an expired association. Duplicate NTP requests do not extend their association lifetime."
+msgstr "Durant la reproducció de fitxers, una retransmissió DHCP vàlida renova una petició existent a partir del temps de captura més avançat assolit en aquella passada. Una resposta amb una marca de temps de captura anterior a la de la petició continua sense poder-s’hi associar. Un reintent tardà no pot restablir una associació caducada. Les peticions NTP duplicades no allarguen la vigència de l’associació."
+
+#: src/part5-advanced/structured-protocol-logs.md:317
+msgid "File replay measures connection and TCP reassembly inactivity from the furthest capture time the pass has reached. For example, with a ten-second idle timeout, a connection starts at second 0 and another flow advances the pass to second 8. An accepted segment from the first connection arrives next with timestamp 5. The connection is still available at second 16. Events keep the packets’ recorded times."
+msgstr "Durant la reproducció de fitxers, la inactivitat de les connexions i del reassemblatge TCP es mesura a partir del temps de captura més avançat assolit en la passada. Per exemple, amb un termini d’inactivitat de deu segons, una connexió comença al segon 0 i un altre flux fa avançar la passada fins al segon 8. Tot seguit s’accepta un segment de la primera connexió amb marca de temps 5. Al segon 16 la connexió encara està disponible. Els esdeveniments conserven els temps enregistrats dels paquets."
+
+#: src/part5-advanced/structured-protocol-logs.md:319
+msgid "Reprocessing a file with `sniff` or `watch` uses a new event producer identity for this analysis revision. Repeated runs with the same input and policy still produce the same identity."
+msgstr "En tornar a processar un fitxer amb `sniff` o `watch`, el productor d’esdeveniments rep una identitat nova per a aquesta revisió de l’anàlisi. Amb la mateixa entrada i la mateixa política, les execucions següents continuen produint la mateixa identitat."
+
+#: src/part3-distributed/hunt.md:174 src/part3-distributed/tap.md:181
+msgid "During file replay, an accepted DNS query starts its response window at the furthest capture time the pass has reached. The same clock governs how long a reused transaction ID remains ambiguous. An ambiguous response has no measured RTT. A uniquely matched response uses the original query and response timestamps to calculate RTT."
+msgstr "Durant la reproducció de fitxers, la finestra de resposta d’una consulta DNS acceptada comença al temps de captura més avançat assolit en la passada. El mateix rellotge determina quant de temps continua sent ambigu un identificador de transacció reutilitzat. Una resposta ambigua no té cap RTT mesurat. Quan l’associació és inequívoca, l’RTT es calcula a partir de les marques de temps originals de la consulta i la resposta."

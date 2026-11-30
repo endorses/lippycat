@@ -98,3 +98,45 @@ func TestDNSLiveTCPGenerationRetiresOnlyItsOwnQuery(t *testing.T) {
 	dnsCorrelationTCP(t, r, src, true, 10000, true, nil, at.Add(time.Second))
 	require.Zero(t, r.Stats().DNSQueries.Entries, "a replacement SYN retires the native TCP query generation")
 }
+
+func TestReplayDNSQueryWindowsUseFileProgressAndPhysicalRTT(t *testing.T) {
+	const age = 10 * time.Second
+	r, dispatcher, sink := dnsReassemblyRuntime(t, []uint16{18053}, age)
+	var err error
+	r.dnsQueries, err = dns.NewCorrelator(dns.CorrelationConfig{MaxAge: age})
+	require.NoError(t, err)
+	base := time.Unix(100, 0)
+	source := Source{NodeID: "edge", CaptureSource: "file"}
+	query := func(id uint16, response bool, seconds int) {
+		t.Helper()
+		from, to, sp, dp := "192.0.2.1", "192.0.2.53", uint16(41000), uint16(18053)
+		if response {
+			from, to, sp, dp = to, from, dp, sp
+		}
+		packet, err := eventfixture.NetworkDatagram(from, to, sp, dp, canonicalDNSPayload(t, id, "clock.test", response), base.Add(time.Duration(seconds)*time.Second))
+		require.NoError(t, err)
+		observeClockFlow(t, r, "replay", source, packet)
+	}
+	progress := func(seconds int) {
+		observeClockFlow(t, r, "replay", source, preuseUnrelatedPacket(t, base.Add(time.Duration(seconds)*time.Second)))
+	}
+	query(1, false, 0)
+	progress(8)
+	query(1, false, 5) // Duplicate ownership must remain ambiguous.
+	query(2, false, 5)
+	query(3, false, 5)
+	progress(16)
+	query(1, false, 16)
+	query(1, true, 17)
+	query(2, true, 12) // Within the pass window; the wire RTT is seven seconds.
+	observations, _ := dnsReassemblyOutput(t, dispatcher, sink)
+	require.Len(t, observations, 7)
+	require.Zero(t, observations[5].RTT)
+	require.Equal(t, 7*time.Second, observations[6].RTT)
+	require.True(t, base.Add(12*time.Second).Equal(observations[6].Envelope().Timestamp))
+	progress(18)
+	query(3, true, 14)
+	query(3, false, 5) // Too old to recreate the expired request.
+	require.EqualValues(t, 1, r.Stats().DNSQueries.Correlated)
+	require.Zero(t, r.Stats().DNSQueries.Pending)
+}

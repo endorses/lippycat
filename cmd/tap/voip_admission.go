@@ -143,7 +143,12 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 			if procConfig.LiveCorrelationIsolation {
 				nativeMode = voipadmission.NativeCorrelationTap
 			}
-			bridge, err = voipadmission.New(voipadmission.Config{NativeCorrelation: nativeMode, RetirementGrace: grace, Domain: domain, Limits: cfg, Registry: proc.CallRegistry(), Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session, OnError: func(err error) { logger.Error("Tap media admission update failed", "error", err) }})
+			bridge, err = voipadmission.New(voipadmission.Config{
+				NativeCorrelation: nativeMode, ProofNow: session.BindLiveProofClock(childConfig.ObservationClock),
+				RetirementGrace: grace, Domain: domain, Limits: cfg, Registry: proc.CallRegistry(),
+				Controller: session.Controller, Metadata: session.Metadata, Diagnostics: session,
+				OnError: func(err error) { logger.Error("Tap media admission update failed", "domain", domain, "error", err) },
+			})
 			if err != nil {
 				return nil, err
 			}

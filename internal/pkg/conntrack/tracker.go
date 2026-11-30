@@ -34,8 +34,8 @@ type Observation struct {
 	IdentityScopeKnown bool
 	// TimestampKnown distinguishes explicitly supplied Go-zero from legacy missing time.
 	TimestampKnown bool
-	// RetentionTime, when supplied, governs idle expiry and capacity eviction.
-	// The envelope time remains the source for first/last and inventory evidence.
+	// RetentionTime, when supplied, governs flow and UDP inventory request retention.
+	// The envelope supplies first/last timestamps and orders the physical inventory proof.
 	RetentionTime         *time.Time
 	Envelope              events.Envelope
 	IPBytes, PayloadBytes uint64
@@ -182,6 +182,13 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 	}
 	f := s.flows[tk]
 	created := f == nil
+	// New historical rows keep their record age. In-window packets on an
+	// existing flow count as activity at the pass frontier even when packets
+	// arrive out of order. Summary timestamps still describe the originals.
+	if o.RetentionTime != nil && (o.ClockDomain == clockdomain.Replay || o.ClockDomain.OwnedReplay()) &&
+		(created || !now.Add(t.timeoutFor(f)).After(*o.RetentionTime)) {
+		o.RetentionTime = nil
+	}
 	if f == nil {
 		f = newFlow(tk, o, now)
 		s.flows[tk] = f
@@ -208,7 +215,7 @@ func (t *Tracker) observe(o Observation, inventory bool) ([]events.ConnEvent, *e
 	}
 	var proof *events.ConnEvent
 	if inventory {
-		proof = f.inventoryObservation()
+		proof = f.inventoryObservation(now)
 	}
 	s.Unlock()
 	if !created {
@@ -399,6 +406,13 @@ func (t *Tracker) ExpireDomain(now time.Time, domain clockdomain.Domain) []event
 	return t.ExpireDomains(clockdomain.Frontier{Domain: domain, Now: now})
 }
 
+func (t *Tracker) timeoutFor(f *flow) time.Duration {
+	if f.orig.Protocol == flowid.ProtocolTCP && !f.established {
+		return t.cfg.HalfOpenTimeout
+	}
+	return t.cfg.IdleTimeout
+}
+
 // ExpireDomains performs one sweep over the shared table.
 func (t *Tracker) ExpireDomains(frontiers ...clockdomain.Frontier) []events.ConnEvent {
 	var out []events.ConnEvent
@@ -410,11 +424,7 @@ func (t *Tracker) ExpireDomains(frontiers ...clockdomain.Frontier) []events.Conn
 			if !applies {
 				continue
 			}
-			timeout := t.cfg.IdleTimeout
-			if f.orig.Protocol == flowid.ProtocolTCP && !f.established {
-				timeout = t.cfg.HalfOpenTimeout
-			}
-			if !f.lastActivity.Add(timeout).After(now) {
+			if !f.lastActivity.Add(t.timeoutFor(f)).After(now) {
 				out = append(out, f.event())
 				t.releaseIdentityLocked(f)
 				delete(s.flows, k)

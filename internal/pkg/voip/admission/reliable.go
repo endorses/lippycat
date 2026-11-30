@@ -1,10 +1,6 @@
 package admission
 
-import (
-	"time"
-
-	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
-)
+import "github.com/endorses/lippycat/internal/pkg/mediaadmission"
 
 // One separately charged answer descriptor permits capture-order reversal
 // without confusing PRACK's transaction with the INVITE it acknowledges. It
@@ -28,7 +24,7 @@ func (b *Bridge) observePRACK(call *selectedCall, record mediaadmission.Metadata
 		complete: record.Complete, hasSDP: true, digest: key.SDPDigest,
 		endpoints: record.Endpoints, rackValid: key.RAckValid,
 		rackRSeq: key.RAckRSeq, rackCSeq: key.RAckCSeq,
-		proofExpires: time.Now().Add(b.cfg.Limits.PendingTTL),
+		proofExpires: b.proofNow().Add(b.cfg.Limits.PendingTTL),
 		observed:     key.Generation,
 	}
 	if old := call.derivations[side]; old != nil {
@@ -47,7 +43,7 @@ func (b *Bridge) observePRACK(call *selectedCall, record mediaadmission.Metadata
 	return true
 }
 
-func (b *Bridge) reliableAnswerMatches(call *selectedCall, side derivationSide, answer *derivationState, now time.Time) bool {
+func (b *Bridge) reliableAnswerMatches(call *selectedCall, side derivationSide, answer *derivationState) bool {
 	requestSide := side
 	requestSide.prack = false
 	request := call.derivations[requestSide]
@@ -61,10 +57,11 @@ func (b *Bridge) reliableAnswerMatches(call *selectedCall, side derivationSide, 
 	// Expiry cannot supply a previously missing observation. Once established,
 	// the bounded proof remains part of this exact lifetime's current context;
 	// identical final-response retransmissions do not reopen the answer role.
-	if !request.reliableAnswered && (!now.Before(answer.proofExpires) || !now.Before(response.proofExpires)) {
-		return false
-	}
 	if !request.reliableAnswered {
+		now := b.proofNow()
+		if !now.Before(answer.proofExpires) || !now.Before(response.proofExpires) {
+			return false
+		}
 		// Preserve the validated answer in the initiating context so the existing
 		// single rollback predecessor remains complete if a later UPDATE fails.
 		// The additional owned endpoints are charged before publishing the copy.
@@ -144,18 +141,18 @@ func (b *Bridge) rejectPRACK(call *selectedCall, key mediaadmission.DialogKey) {
 	// Capture may deliver a rejection before its request. Retain one exact
 	// transaction watermark in the same bounded answer slot; a delayed SDP
 	// request can add safe endpoints but cannot turn rejection into completeness.
-	b.putDerivation(call, side, &derivationState{cseq: key.CSeq, branch: key.Branch, method: "PRACK", rejected: true, proofExpires: time.Now().Add(b.cfg.Limits.PendingTTL)})
+	b.putDerivation(call, side, &derivationState{cseq: key.CSeq, branch: key.Branch, method: "PRACK", rejected: true, proofExpires: b.proofNow().Add(b.cfg.Limits.PendingTTL)})
 }
 
 func exactPRACKProvenance(state *derivationState, key mediaadmission.DialogKey) bool {
 	return state != nil && state.reliableAnswered && state.prackBranch != "" && state.prackCSeq == key.CSeq && state.prackBranch == key.Branch
 }
 
-func (b *Bridge) bodylessReliablyAnswered(call *selectedCall, side derivationSide, request *derivationState, now time.Time) bool {
+func (b *Bridge) bodylessReliablyAnswered(call *selectedCall, side derivationSide, request *derivationState) bool {
 	answerSide := side
 	answerSide.prack = true
 	answer := call.derivations[answerSide]
-	return answer != nil && request.method == "INVITE" && b.reliableAnswerMatches(call, answerSide, answer, now)
+	return answer != nil && request.method == "INVITE" && b.reliableAnswerMatches(call, answerSide, answer)
 }
 
 // Establishment is not evidence of a faulty PRACK. Retain the initiating INVITE
@@ -177,7 +174,7 @@ func (b *Bridge) unresolvedPRACKContext(call *selectedCall, side derivationSide,
 		validated := request.reliableAnswered && request.complete && !request.missing && !request.rejected &&
 			answer.complete && !answer.rejected && answer.rackValid && answer.rackCSeq == uint32(request.cseq) &&
 			request.prackCSeq == answer.cseq && request.prackBranch == answer.branch
-		if !validated && !b.reliableAnswerMatches(call, answerSide, answer, time.Now()) {
+		if !validated && !b.reliableAnswerMatches(call, answerSide, answer) {
 			return request.cseq, true
 		}
 	}

@@ -200,8 +200,8 @@ func predicateFixtures(t *testing.T) map[string][]byte {
 	return map[string][]byte{"ipv4": plain, "dns": fixture(t, "192.0.2.1", "192.0.2.2", 4000, 53, media), "ipv6": ip6, "ipv6-hop": ip6hop, "ipv6-fragment": ip6frag, "ipv4-first-fragment": first, "ipv4-later-fragment": later, "vlan": vlan, "qinq": qinq, "vlan-stripped-view": append([]byte(nil), plain...), "esp": esp, "vxlan-esp": vxlan, "truncated-ethernet": plain[:3], "truncated-ip": plain[:22], "truncated-udp": plain[:38]}
 }
 
-func TestTranslateRejectsVLANAncillary(t *testing.T) {
-	raw, err := bpf.Assemble([]bpf.Instruction{bpf.LoadExtension{Num: bpf.ExtVLANTagPresent}, bpf.RetA{}})
+func TestTranslateRejectsUnsupportedAncillary(t *testing.T) {
+	raw, err := bpf.Assemble([]bpf.Instruction{bpf.LoadExtension{Num: bpf.ExtMark}, bpf.RetA{}})
 	require.NoError(t, err)
 	_, err = Translate(raw)
 	require.Error(t, err)

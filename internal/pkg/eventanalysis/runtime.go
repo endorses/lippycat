@@ -115,7 +115,7 @@ type Config struct {
 	// the runtime uses Now. Packet and event timestamps keep their own source.
 	LiveExpiryNow func() time.Time
 	// NativeLiveTCPRetention binds native TCP reassembly, flow identity, connection
-	// summaries, DNS queries and DNS notice retention to local elapsed time.
+	// summaries and native protocol state to local elapsed time.
 	// Transported and replay inputs retain their capture timelines.
 	NativeLiveTCPRetention bool
 	// LosslessDelivery waits for bounded dispatcher and sink queue space. It is
@@ -771,7 +771,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	}
 	r.addOwnedCounter(&r.stats.Observed, 1)
 	truncated := raw.CaptureLength < raw.OriginalLength || packet.Metadata().Truncated
-	eligible := r.cfg.Policy.Inventory.Enabled && (!r.watermarkKnown || !ts.Before(r.watermark)) && (!r.expiryWatermarkKnown || ts.After(r.expiryWatermark.Add(-r.cfg.Connections.IdleTimeout))) && !truncated && packetEvidenceMatches(packet, env.Flow)
+	eligible := r.cfg.Policy.Inventory.Enabled && r.inventoryTimeEligible(source, ts) && !truncated && packetEvidenceMatches(packet, env.Flow)
 	udpEvidence := r.observeNetworkDatagram(source, env, packet, truncated)
 	if !r.transportOnlyProfile() {
 		observation, radiusErr := grpcadapter.RADIUSFromProto(raw)
@@ -798,6 +798,8 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	connObservation.ClockDomain = r.flowRetentionDomain(source)
 	if connObservation.ClockDomain == clockdomain.NativeLiveFlow {
 		connObservation.RetentionTime = &r.liveFlowClocks.local
+	} else if physicalKnown && r.domain != clockdomain.Live {
+		connObservation.RetentionTime = &r.watermark
 	}
 	connObservation.AnalysisScope = r.associationScope(source, env)
 	// Empty scope means source normalization failed, not a default namespace.
@@ -814,7 +816,7 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		if err != nil {
 			return time.Time{}, fmt.Errorf("observe connection: %w", err)
 		}
-		r.emitInventory(inventoryProof)
+		r.emitInventory(source, inventoryProof)
 		for _, ev := range connEvents {
 			r.emitConnection(ev)
 		}
@@ -871,11 +873,11 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 					completedDNS.timestampKnown = physicalKnown
 					metadata.Dns = completedDNS.metadata
 				} else if r.dnsQueries != nil && (hint == "dns" || r.isDNSPort(uint16(udp.SrcPort)) || r.isDNSPort(uint16(udp.DstPort))) {
-					r.taintDNSPayload(dnsRetentionDomain(r.domain, source.nativeLive), env, udp.Payload, 0, connObservation.AnalysisScope)
+					r.taintDNSPayload(protocolRetentionDomain(r.domain, source.nativeLive), env, udp.Payload, 0, connObservation.AnalysisScope)
 				}
 			}
 		}
-		r.emitNativeMetadata(dnsRetentionDomain(r.domain, source.nativeLive), env, metadata, nil, completedDNS, false, nil, r.associationScope(source, env))
+		r.emitNativeMetadata(protocolRetentionDomain(r.domain, source.nativeLive), env, metadata, nil, completedDNS, false, nil, r.associationScope(source, env))
 	}
 	return ts, nil
 }
@@ -1394,18 +1396,16 @@ func (r *Runtime) expireState(now time.Time, idle bool) {
 	// The watcher may already have advanced expiry beyond the latest physical
 	// packet. Backward observations cannot move any owner behind that frontier.
 	now = r.expiryWatermark
-	// Capture ordering and idle retirement are different clocks. A watcher
-	// frontier must not turn a delayed but ordered packet into out-of-order
-	// evidence when it advances the capture watermark on its next observation.
-	if !idle {
-		r.inventory.AdvanceDomain(r.domain, r.watermark)
-		r.dhcp.AdvanceDomain(r.domain, r.watermark)
-		r.ntp.AdvanceDomain(r.domain, r.watermark)
-	}
-	if idle || r.expiryWatermark.After(r.watermark) {
-		r.inventory.ExpireIdleDomain(r.domain, now)
-		r.dhcp.ExpireIdleDomain(r.domain, now)
-		r.ntp.ExpireIdleDomain(r.domain, now)
+	if r.separateLiveRetention() {
+		clocks := &r.liveFlowClocks
+		if clocks.localKnown {
+			r.advanceNetworkRetention(clockdomain.NativeLiveFlow, clocks.local, clocks.local, false)
+		}
+		if clocks.remoteKnown {
+			r.advanceNetworkRetention(clockdomain.Live, clocks.remoteCapture, clocks.remoteExpiry, idle)
+		}
+	} else {
+		r.advanceNetworkRetention(r.domain, r.watermark, now, idle)
 	}
 	r.expireDNS()
 	r.expireTCP()

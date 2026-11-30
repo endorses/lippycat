@@ -7,9 +7,8 @@ records the design decisions.
 
 `lc hunt voip --rtp-ebpf` and `lc tap voip --rtp-ebpf` enable Linux socket-level
 admission of media candidates. The feature is off by default. Other commands keep
-their existing capture behavior. libpcap still reads packets; a persistent eBPF
-socket filter consults maps updated when selected calls gain or lose media
-endpoints. Call activity does not restart capture, replace its socket/program, or
+their existing capture behavior. A persistent eBPF socket filter consults maps
+updated when selected calls gain or lose media endpoints. Call activity does not restart capture, replace its socket/program, or
 call `SetBPFFilter`.
 
 ```bash
@@ -101,12 +100,12 @@ Compatibility preserves the explicit base predicate and known protocol
 restrictions, but can reduce selectivity. An unfamiliar packet never opens the
 entire domain. VXLAN traffic containing ESP follows the same compatibility rule.
 
-The current supported link type is Ethernet, including ordinary single/double
-VLAN headers. Endpoint lookup works with hardware-stripped VLAN headers. Explicit
-`vlan` capture expressions are rejected until offload-aware predicate composition
-is supported. Linux cooked capture, including the usual `any` device, is rejected
-when admission is enabled. Unsupported predicate instructions fail at startup;
-they are not replaced with a broader predicate.
+Filtered capture supports named Linux Ethernet and loopback interfaces with
+Ethernet framing. The kernel evaluates each supported clause on the original
+frame view, including the outer tag when the kernel supplies VLAN metadata.
+The RTP policy runs after the capture predicate. Unsupported combinations and
+link types, including cooked capture on `any`, fail before reception. An invalid
+replacement leaves the installed program active.
 
 ## Configuration
 
@@ -579,15 +578,15 @@ and both endian objects are checked in. See the
 [backend notes](../internal/pkg/capture/ebpfadmission/README.md) and
 [binding patch provenance](../third_party/gopacket/LIPPYCAT_PATCH.md).
 
-Enabled handles use immediate mode, attach a startup reject-all policy, drain
-retire earlier kernel receivers and queued socket/ring data, then activate the
-final program. This deliberately permits counted startup packet loss. Future
-packets are not compared to a permanent wall-clock boundary, so clock rollback
-does not create a discard window. Unsupported ring-drain modes fail startup.
+With a capture predicate, the source opens an AF_PACKET socket with reception
+disabled, installs the combined kernel program and enables reception only after
+all interfaces have completed preparation. An unfiltered libpcap handle uses
+immediate mode, installs a temporary reject-all program and drains queued data
+before activation. This second path counts startup discards and fails explicitly
+if the ring cannot be drained.
 
-libpcap remains a cgo dependency. Cgo is not single-threaded and does not disable
-Go goroutines. This feature avoids unnecessary packet delivery and decoding; it
-does not replace capture with native AF_PACKET or remove cgo across the project.
+libpcap remains a cgo dependency for capture expression compilation and the
+libpcap capture path.
 Performance measurements compare equivalent broad/shadow/enforce traffic and
 record environment and compatibility passes. The 100 calls/s scenario is workload
 context, not a new acceptance threshold.

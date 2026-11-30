@@ -120,7 +120,7 @@ func (a *SourceAdapter) filterCacheKeyForScopeLifetime(callID, iface, scope stri
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	state := p.calls[key]
-	if state == nil || state.info.Lifetime != lifetime || requireCurrent && !p.localCallCurrentLocked(key, state) {
+	if state == nil || state.info.Lifetime != lifetime || state.completionExpired(p.config.ObservationClock) || requireCurrent && !p.localCallCurrentLocked(key, state) {
 		return ""
 	}
 	if a.scoped == nil && !child.proc.correlationIsolationEnabled() {

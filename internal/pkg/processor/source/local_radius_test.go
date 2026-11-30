@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -67,15 +68,27 @@ func localRADIUSRequestResponse(t *testing.T) []capture.PacketInfo {
 }
 
 func TestLocalLiveRADIUSDeadlineUsesLocalClock(t *testing.T) {
+	t.Run("installed source clock", func(t *testing.T) { testLocalLiveRADIUSDeadline(t, false) })
+	t.Run("explicit RADIUS clock", func(t *testing.T) { testLocalLiveRADIUSDeadline(t, true) })
+}
+
+func testLocalLiveRADIUSDeadline(t *testing.T, override bool) {
+	t.Helper()
 	packets := localRADIUSRequestResponse(t)
 	predicate, err := radius.CompilePredicate(radius.PredicateSpec{Kind: radius.PredicateUserName, Value: "alice@example.test", FilterID: "user", FilterRevision: 1})
 	require.NoError(t, err)
-	receipt := time.Now()
+	receipt := time.Unix(1000, 0)
+	sourceNow := func() time.Time { return receipt }
 	config := DefaultLocalSourceConfig()
 	config.BatchSize = 1
-	config.RADIUSCorrelation = radius.CorrelatorConfig{Lifetime: 2 * time.Second, Now: func() time.Time { return receipt }}
+	config.RADIUSCorrelation.Lifetime = 2 * time.Second
+	if override {
+		config.RADIUSCorrelation.Now = sourceNow
+		sourceNow = func() time.Time { return time.Unix(10, 0) }
+	}
 	s := NewLocalSource(config)
 	t.Cleanup(s.radiusProcessor.Close)
+	require.NoError(t, s.SetObservationClock(observationclock.NewLive(sourceNow)))
 	s.ctx = t.Context()
 	s.SetApplicationFilter(&radiusSourceFilter{predicate: predicate})
 	observed := func(info capture.PacketInfo, at time.Time) {
@@ -87,7 +100,7 @@ func TestLocalLiveRADIUSDeadlineUsesLocalClock(t *testing.T) {
 	observed(packets[0], at)
 	require.Len(t, s.batches, 1)
 	request := (<-s.Batches()).Envelopes[0].RADIUS.Association
-	receipt = receipt.Add(time.Second)
+	receipt = receipt.Add(config.RADIUSCorrelation.Lifetime - time.Nanosecond)
 	future := at.Add(time.Hour)
 	observed(packets[1], future)
 	require.Len(t, s.batches, 1)
@@ -97,11 +110,34 @@ func TestLocalLiveRADIUSDeadlineUsesLocalClock(t *testing.T) {
 	require.Equal(t, request.RequestInstanceID, response.RADIUS.Association.RequestInstanceID)
 	require.True(t, at.Equal(response.RADIUS.Association.RequestFirstSeen))
 	require.True(t, future.Equal(response.CaptureTime))
-	receipt = receipt.Add(time.Second)
+	receipt = receipt.Add(time.Nanosecond)
 	observed(packets[1], future)
 	require.Empty(t, s.batches)
 	_, stats := s.radiusProcessor.Stats()
 	require.Equal(t, 1, int(stats.Expired))
+}
+
+func TestLocalSourceClockCannotChangeAfterRADIUSObservation(t *testing.T) {
+	packets := localRADIUSRequestResponse(t)
+	predicate, err := radius.CompilePredicate(radius.PredicateSpec{Kind: radius.PredicateUserName, Value: "alice@example.test", FilterID: "user", FilterRevision: 1})
+	require.NoError(t, err)
+	cfg := DefaultLocalSourceConfig()
+	cfg.BatchSize = 1
+	s := NewLocalSource(cfg)
+	t.Cleanup(s.radiusProcessor.Close)
+	s.ctx = t.Context()
+	s.SetApplicationFilter(&radiusSourceFilter{predicate: predicate})
+	original := s.ObservationClock()
+	s.processCapturedPacket(packets[0], nil)
+	require.Len(t, s.batches, 1)
+	request := (<-s.Batches()).Envelopes[0].RADIUS.Association
+	require.Error(t, s.SetObservationClock(observationclock.NewLive(func() time.Time { return time.Unix(1, 0) })))
+	require.Same(t, original, s.ObservationClock())
+	s.processCapturedPacket(packets[1], nil)
+	require.Len(t, s.batches, 1)
+	response := (<-s.Batches()).Envelopes[0].RADIUS
+	require.Equal(t, radius.AssociationUnique, response.Association.Status)
+	require.Equal(t, request.RequestInstanceID, response.Association.RequestInstanceID)
 }
 
 func TestLocalRADIUSSelectionBeforeUnmatchedGate(t *testing.T) {

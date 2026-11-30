@@ -26,7 +26,13 @@ Dependency-first container/package builds must copy `third_party/gopacket` befor
 running `go mod download`, alongside the root `go.mod` and `go.sum`. Copying only
 the root manifests is insufficient for the local module replacement.
 
-Enabled capture requests immediate mode and host timestamps. Startup attaches a
+The patch above records the initial libpcap socket extension. Later binding
+changes are tracked in the repository history for this directory. Filtered
+live capture uses the receive-disabled AF_PACKET handle introduced in
+`febf2d6c`. Both classic and eBPF attachment now use its pre-activation
+lock. Only a successful attachment enables the subsequent protocol bind.
+
+The libpcap path for unfiltered admission requests immediate mode and host timestamps. Startup attaches a
 reject-all program, synchronizes AF_PACKET receivers by temporarily rebinding its
 protocol and restoring the original binding, drains retained frames under a
 bounded context, then activates the final program. The socket and interface

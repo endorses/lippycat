@@ -29,7 +29,6 @@ func TestDNSEventConfigOwnsPortsAndBindsPolicyFingerprint(t *testing.T) {
 	original.DNSEvents.Ports[0] = 53
 	original.DNSEvents.UDPOnly = true
 	require.Equal(t, before, h.eventSessionPolicy("session").AnalysisFingerprint)
-	require.Equal(t, eventconfig.Default().Fingerprint(), (&Hunter{}).eventSessionPolicy("session").AnalysisFingerprint)
 	for _, change := range []func(*Config){func(c *Config) { c.DNSEvents.Ports = []uint16{28053} }, func(c *Config) { c.DNSEvents.UDPOnly = true }, func(c *Config) { c.DNSEvents.MaxSessions = 1 }, func(c *Config) { c.NoFilterPolicy = "allow" }, func(c *Config) { c.BPFFilter = "udp port 18053" }} {
 		cfg := dnsEventHunterConfig()
 		change(&cfg)
@@ -120,10 +119,10 @@ func TestEventDNSFingerprintSeparatesOnlyLiveRetention(t *testing.T) {
 		}
 		policy.DNS = &cfg
 		h := &Hunter{config: Config{EventAnalysis: &policy}}
-		require.NotEqual(t, policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
+		require.Equal(t, "native-live-network-expiry-v1:native-live-dns-expiry-v1:"+policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
 		h.config.OfflineFiles = []string{"recording.pcap"}
-		require.Equal(t, policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
+		require.Equal(t, "replay-activity-v1:"+policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
 		h.config.DNSEvents = dnsEventConfigFixture()
-		require.Equal(t, h.dnsEventAnalysisFingerprint(policy.Fingerprint()), h.eventSessionPolicy("session").AnalysisFingerprint)
+		require.Equal(t, h.dnsEventAnalysisFingerprint(eventconfig.ReplayActivityRevision+":"+policy.Fingerprint()), h.eventSessionPolicy("session").AnalysisFingerprint)
 	}
 }

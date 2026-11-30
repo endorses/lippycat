@@ -8,6 +8,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -331,4 +333,44 @@ func TestTapVoIPAbortJoinsConstructorOwnedAdapterAndAdmission(t *testing.T) {
 		require.ErrorIs(t, bridge.ObserveValidated(pipeline.SIPResult{}), mediaadmission.ErrClosed)
 	}
 	routing.AbortCapture() // The outer factory owner can close it again safely.
+}
+
+func TestTapReliableSDPUsesLiveAdmissionClock(t *testing.T) {
+	for _, age := range []time.Duration{time.Second - time.Nanosecond, time.Second} {
+		t.Run(age.String(), func(t *testing.T) {
+			cfg := mediaadmission.DefaultConfig()
+			cfg.Enabled, cfg.PendingTTL, cfg.FailurePolicy = true, time.Second, mediaadmission.FailureClosed
+			controller, err := mediaadmission.NewController(t.Context(), cfg, &tapAdmissionMaps{keys: make(map[mediaadmission.EndpointKey]bool)})
+			require.NoError(t, err)
+			metadata, err := mediaadmission.NewMetadataStore(cfg)
+			require.NoError(t, err)
+			session := &admissionintegration.Session{Config: cfg, Controller: controller, Metadata: metadata}
+			t.Cleanup(func() { require.NoError(t, session.Close()) })
+			base := time.Unix(1000000000, 0)
+			var elapsed atomic.Int64
+			native := voipprocessor.DefaultConfig()
+			native.LiveCorrelationIsolation = true
+			native.ObservationClock = observationclock.NewLive(func() time.Time { return base.Add(time.Duration(elapsed.Load())) })
+			native.ApplicationFilter = tapAdmissionFilter{}
+			routing, err := newTapVoIPRouting(native, *voip.DefaultConfig(), 1, session, time.Hour, []string{"signal"})
+			require.NoError(t, err)
+			t.Cleanup(routing.Close)
+			send := func(start, tag, branch, cseq, extra, sdp string, captureTime time.Time) {
+				raw := retirementMessage("clocked-prack", start, tag, branch, cseq, extra, sdp)
+				packet := tapAdmissionPacket(t, "signal", raw, false)
+				packet.Packet.Metadata().Timestamp = captureTime
+				require.NotNil(t, routing.adapter.ProcessPacketInfo(packet))
+			}
+			send("INVITE sip:peer@example.invalid SIP/2.0", "", "z9hG4bK-initial", "1 INVITE", "Supported: 100rel\r\n", "", base)
+			send("SIP/2.0 183 Progress", "peer", "z9hG4bK-initial", "1 INVITE", "Require: 100rel\r\nRSeq: 101\r\n", retirementSDP("192.0.2.2", 20000), base)
+			require.Equal(t, 1, routing.bridges[0].Stats().UnknownDerivations)
+			elapsed.Store(int64(age))
+			send("PRACK sip:peer@example.invalid SIP/2.0", "peer", "z9hG4bK-prack", "2 PRACK", "RAck: 101 1 INVITE\r\n", retirementSDP("192.0.2.1", 10000), base.Add(24*time.Hour))
+			if age == cfg.PendingTTL {
+				require.Equal(t, 1, routing.bridges[0].Stats().UnknownDerivations)
+			} else {
+				require.Zero(t, routing.bridges[0].Stats().UnknownDerivations)
+			}
+		})
+	}
 }

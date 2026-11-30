@@ -17,7 +17,7 @@ func openCaptureSource(source pcaptypes.PcapInterface, predicate *bpfutil.Predic
 		return source.SetHandle()
 	}
 	if network, ok := source.(interface{ SetKernelHandle() error }); ok {
-		if installer != nil {
+		if _, exact := installer.(KernelFilterInstaller); installer != nil && !exact {
 			return ErrKernelPolicyInstallerConflict
 		}
 		return network.SetKernelHandle()
@@ -57,24 +57,33 @@ func prepareExactFilter(ctx context.Context, handle *pcap.Handle, name, expressi
 		}
 		return nil, nil
 	}
-	if installer != nil {
+	exact, ok := installer.(KernelFilterInstaller)
+	if installer != nil && !ok {
 		return nil, ErrKernelPolicyInstallerConflict
 	}
 	if !handle.IsKernelCapture() {
 		return nil, errors.New("capture source does not provide receive-disabled kernel filtering")
 	}
-	program, err := options.LivePredicate.CompileLive(handle.CompileBPFFilter)
+	program, err := compileWirePredicate(handle, options.LivePredicate)
 	if err != nil {
 		return nil, err
 	}
-	program, err = bpfutil.ForRawEthernetKernel(program)
-	if err != nil {
-		return nil, err
-	}
-	if err := handle.SetKernelBPFInstructionFilter(program); err != nil {
+	if exact != nil {
+		if err := exact.InstallKernelFilter(ctx, handle, name, program); err != nil {
+			return nil, err
+		}
+	} else if err := handle.SetKernelBPFInstructionFilter(program); err != nil {
 		return nil, errors.New("kernel rejected capture filter")
 	}
 	return kernelActivation{handle}, nil
+}
+
+func compileWirePredicate(handle *pcap.Handle, predicate *bpfutil.Predicate) ([]pcap.BPFInstruction, error) {
+	program, err := predicate.CompileLive(handle.CompileBPFFilter)
+	if err != nil {
+		return nil, err
+	}
+	return bpfutil.ForRawEthernetKernel(program)
 }
 
 type filteredFileSource struct {

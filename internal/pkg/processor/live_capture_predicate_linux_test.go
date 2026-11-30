@@ -8,16 +8,19 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/bpfutil"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcap"
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
@@ -31,9 +34,23 @@ func TestLiveHunterAndTapEnforceManagedKernelPolicy(t *testing.T) {
 	}
 	interfaces, err := net.Interfaces()
 	require.NoError(t, err)
-	require.Len(t, interfaces, 1, "run in a fresh, empty network namespace")
-	require.Equal(t, "lo", interfaces[0].Name)
-	require.Zero(t, interfaces[0].Flags&net.FlagUp, "the fresh namespace must have a down loopback")
+	loopback, err := net.InterfaceByName("lo")
+	require.NoError(t, err)
+	require.Zero(t, loopback.Flags&net.FlagUp, "the fresh namespace must have a down loopback")
+	unsupportedDevices := []string{"any"}
+	for _, iface := range interfaces {
+		if iface.Name == "lo" {
+			continue
+		}
+		// When IP-in-IP is built in or already loaded, Linux also creates
+		// its down default tunnel in every fresh network namespace.
+		require.Equal(t, "tunl0", iface.Name, "run in a fresh, empty network namespace")
+		require.Zero(t, iface.Flags&net.FlagUp)
+		link, err := netlink.LinkByName(iface.Name)
+		require.NoError(t, err)
+		require.IsType(t, &netlink.Iptun{}, link)
+		unsupportedDevices = append(unsupportedDevices, iface.Name)
+	}
 	attrs := netlink.NewLinkAttrs()
 	attrs.Name = "lc-predicate"
 	link := &netlink.Veth{LinkAttrs: attrs, PeerName: "lc-generator"}
@@ -204,4 +221,64 @@ func TestLiveHunterAndTapEnforceManagedKernelPolicy(t *testing.T) {
 	checkFrame(sample{true, false, layers.IPProtocolTCP, true})
 	checkFrame(sample{false, false, layers.IPProtocolUDP, true})
 	require.EqualValues(t, 4, local.Stats().PacketsCaptured)
+
+	for _, device := range unsupportedDevices {
+		names := []string{rx.Name, device}
+		var observed atomic.Uint64
+		candidateHunter := huntercapture.New(huntercapture.Config{
+			HunterID: "candidate", Interfaces: names, BufferSize: 8, BaseFilter: base,
+			OnOriginalRecord: func() { observed.Add(1) },
+		}, ctx)
+		require.NoError(t, candidateHunter.PrepareBuffer())
+		t.Cleanup(candidateHunter.Stop)
+		candidateTap := source.NewLocalSource(source.LocalSourceConfig{
+			Interfaces: names, BPFFilter: base, BufferSize: 8, BatchSize: 1,
+		})
+		candidateTap.SetPacketDemand(func() bool { return true })
+		t.Cleanup(candidateTap.Stop)
+		hunterStarted, tapStarted := make(chan error, 1), make(chan error, 1)
+		go func() { hunterStarted <- candidateHunter.Start(nil) }()
+		go func() { tapStarted <- candidateTap.Start(ctx) }()
+		// The two previously started consumers witness each real marker on
+		// the veth while the new sources attempt their all-interface startup.
+		var hunterErr, tapErr error
+		for hunterErr == nil || tapErr == nil {
+			checkFrame(sample{false, false, layers.IPProtocolUDP, true})
+			select {
+			case err := <-hunterStarted:
+				require.Error(t, err, "hunter accepted %v", names)
+				hunterErr = err
+			case err := <-tapStarted:
+				require.Error(t, err, "tap accepted %v", names)
+				tapErr = err
+			case <-candidateTap.InitialCaptureReady():
+				t.Fatalf("tap published initial readiness for %v", names)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+		for _, err := range []error{hunterErr, tapErr} {
+			require.ErrorIs(t, err, pcap.ErrKernelCaptureUnsupported)
+			var startup *capture.StartupError
+			require.ErrorAs(t, err, &startup)
+			require.Equal(t, device, startup.Source)
+		}
+		require.False(t, candidateHunter.CaptureActive())
+		require.Zero(t, observed.Load())
+		select {
+		case <-candidateHunter.GetPacketBuffer().Receive():
+			t.Fatal("hunter delivered a frame from the rejected generation")
+		default:
+		}
+		require.False(t, candidateTap.CaptureReady())
+		select {
+		case <-candidateTap.InitialCaptureReady():
+			t.Fatal("tap published initial readiness for the rejected generation")
+		default:
+		}
+		require.Zero(t, candidateTap.Stats().PacketsCaptured)
+		_, open := <-candidateTap.Batches()
+		require.False(t, open, "the failed tap must close its consumer without delivering a batch")
+	}
 }

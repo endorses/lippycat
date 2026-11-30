@@ -269,7 +269,7 @@ func TestIPv6ZeroOffsetExtensionPrefixAndBudget(t *testing.T) {
 
 func TestIPv6CaptureDomainsShareBudgetAndTelemetry(t *testing.T) {
 	base := boundedV6(t, 1, 2, 32, 2)
-	states := newCaptureDomainStates([]pcaptypes.PcapInterface{&mockPcapInterface{name: "signal"}, &mockPcapInterface{name: "other"}}, scopedTestInstaller{}, NewIPv4Defragmenter(), base)
+	states := newCaptureDomainStates([]pcaptypes.PcapInterface{&mockPcapInterface{name: "signal"}, &mockPcapInterface{name: "other"}}, scopedTestInstaller{}, NewIPv4Defragmenter(), base, time.Now)
 	ip := mkV6("2001:db8::1", "2001:db8::2")
 	_, err := states[0].ipv6.DefragIPv6(ip, mkV6Frag(layers.IPProtocolUDP, 0, true, 42, []byte("ABCDEFGH")))
 	require.NoError(t, err)

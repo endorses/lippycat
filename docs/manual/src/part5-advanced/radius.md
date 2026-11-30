@@ -211,6 +211,8 @@ affected domain. Counter logs identify `clock_domain` and epoch; snapshot
 counters sum current domain epochs and shared gauges appear once. Authorization
 expiry and current predicate checks remain independent.
 
+Local RADIUS capture uses the same elapsed-time clock as the live capture source. A response can inherit request attribution only before the transaction deadline. The reported first-seen time still comes from the original request packet.
+
 RADIUS request-first-seen has its own checked wire timestamp. An in-range
 response timestamp cannot make an out-of-range request timestamp representable.
 Native analysis preserves those exact values; packet transport rejects

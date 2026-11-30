@@ -58,3 +58,39 @@ func TestInventoryEvidenceKnownYearZero(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeUDPInventoryRequestUsesElapsedExpiryAndPhysicalOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		elapsed, physical     time.Duration
+		wantHost, wantService bool
+	}{
+		{"hardware jump", time.Minute - time.Nanosecond, 24 * time.Hour, true, true},
+		{"elapsed equality", time.Minute, time.Millisecond, true, false},
+		{"backward response", time.Millisecond, -time.Nanosecond, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := evidenceTracker(t)
+			req := udpObservation(0, false, "dns", UDPRequest, 7, false)
+			reply := udpObservation(1, true, "dns", UDPResponse, 7, true)
+			reply.Envelope.Timestamp = req.Envelope.Timestamp.Add(tc.physical)
+			now := time.Time{}
+			req.ClockDomain, reply.ClockDomain = clockdomain.NativeLiveFlow, clockdomain.NativeLiveFlow
+			req.RetentionTime, reply.RetentionTime = &now, &now
+			_, proof, err := tr.ObserveWithInventory(req)
+			require.NoError(t, err)
+			require.Nil(t, proof)
+			now = now.Add(tc.elapsed)
+			_, proof, err = tr.ObserveWithInventory(reply)
+			require.NoError(t, err)
+			if !tc.wantHost {
+				require.Nil(t, proof)
+				return
+			}
+			require.NotNil(t, proof)
+			require.Equal(t, events.EvidenceUDPBidirectional, proof.Evidence.Host)
+			require.Equal(t, tc.wantService, proof.Evidence.Service == events.EvidenceDNSExchange)
+			require.Equal(t, req.Envelope.Timestamp, proof.Envelope().Timestamp)
+		})
+	}
+}

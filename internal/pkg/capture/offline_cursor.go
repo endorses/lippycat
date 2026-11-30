@@ -489,17 +489,10 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			// Synthetic zero is a valid effective observation, even before any
 			// physically timed record. It establishes retention time just like
 			// every other supplied effective timestamp.
-			if !c.highWater.seen || clock.After(c.highWater.high) {
-				c.highWater.high = clock
-				c.highWater.seen = true
-			}
-			if c.highWater.seen {
-				clock = c.highWater.high
-			}
+			c.highWater.advance(clock)
+			clock = c.highWater.high
 		}
-		if !c.espClock.seen || clock.After(c.espClock.high) {
-			c.espClock = offlineObservationClock{high: clock, seen: true}
-		}
+		c.espClock.advance(clock)
 		c.ip4.AdvanceTime(clock)
 		c.ip6.AdvanceTime(clock)
 		// Provenance is explicit: every transform defaults to derived backing,
@@ -739,8 +732,7 @@ func (c *offlineCursor) resetESPCaches() {
 	// Continuous cursor progress ages associations even when the next frame is
 	// excluded by BPF or carries an earlier physical timestamp.
 	now := func() time.Time { return c.espClock.high }
-	c.spiCache = newTTLCacheWithClock[espAssociationKey, layers.IPProtocol](5*time.Minute, now)
-	c.fragCache = newTTLCacheWithClock[espFragmentKey, ipv6FragInfo](30*time.Second, now)
+	c.spiCache, c.fragCache = newESPCaches(now)
 }
 
 // A section ending retires all its pending datagrams. Inside a section the

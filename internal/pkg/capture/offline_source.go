@@ -211,3 +211,9 @@ type offlineObservationClock struct {
 	high time.Time
 	seen bool
 }
+
+func (c *offlineObservationClock) advance(at time.Time) {
+	if !c.seen || at.After(c.high) {
+		c.high, c.seen = at, true
+	}
+}

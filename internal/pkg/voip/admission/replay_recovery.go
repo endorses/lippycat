@@ -245,7 +245,7 @@ func (b *Bridge) validQuarantineLocked(id string, call, q *selectedCall) ([]medi
 		covered[side], covered[responseSide] = true, true
 		ackSide := side
 		ackSide.prack = true
-		if answer := q.derivations[ackSide]; answer != nil && b.reliableAnswerMatches(q, ackSide, answer, b.now()) {
+		if answer := q.derivations[ackSide]; answer != nil && b.reliableAnswerMatches(q, ackSide, answer) {
 			covered[ackSide] = true
 		}
 	}

@@ -225,7 +225,9 @@ func (c *Correlator) observe(input CorrelationInput, advance bool) CorrelationRe
 		return result
 	}
 	retentionAt := input.ObservedAt
-	if !advance {
+	// A replay query that passes the physical stale check begins its pending
+	// or ambiguity window at the current pass clock. Keep ObservedAt for RTT.
+	if !advance || input.Domain == clockdomain.Replay || input.Domain.OwnedReplay() {
 		retentionAt = clock.watermark
 	}
 	key := correlationInputKey(input)

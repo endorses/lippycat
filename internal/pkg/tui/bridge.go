@@ -1324,7 +1324,7 @@ func (b *envelopeBridgePipeline) startEventAnalysis(handler *TUIEventHandler) (*
 			analysisProfile = "watch-eventanalysis-v1"
 		}
 		producer, err = events.NewOfflineProducer(nodeID, events.OfflineSession{
-			InputIdentity: inputIdentity, AnalysisProfile: analysisProfile,
+			InputIdentity: inputIdentity, AnalysisProfile: analysisProfile, AnalysisRevision: eventconfig.ReplayActivityRevision,
 			SourceOrdering: append([]string(nil), b.analysis.SourceOrdering...),
 		})
 	} else {

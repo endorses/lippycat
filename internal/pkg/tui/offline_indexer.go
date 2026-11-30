@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -298,7 +299,7 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 		}
 	}
 	mark("analysis_setup")
-	producer, err := events.NewOfflineProducer(analysis.NodeID, events.OfflineSession{InputIdentity: analysis.InputIdentity, AnalysisProfile: analysis.AnalysisProfile, SourceOrdering: append([]string(nil), cfg.Inputs...)})
+	producer, err := events.NewOfflineProducer(analysis.NodeID, events.OfflineSession{InputIdentity: analysis.InputIdentity, AnalysisProfile: analysis.AnalysisProfile, AnalysisRevision: eventconfig.ReplayActivityRevision, SourceOrdering: append([]string(nil), cfg.Inputs...)})
 	if err != nil {
 		return nil, err
 	}

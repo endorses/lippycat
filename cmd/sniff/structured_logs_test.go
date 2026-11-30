@@ -51,6 +51,12 @@ func TestOfflineStructuredEventProducerIsDeterministic(t *testing.T) {
 	changedProfile, err := sniffEventProducer([]string{firstPath, secondPath}, "profile-b")
 	require.NoError(t, err)
 
+	files := []string{firstPath, secondPath}
+	input, err := events.OfflineInputIdentity(files)
+	require.NoError(t, err)
+	previous, err := events.NewOfflineProducer("local", events.OfflineSession{InputIdentity: input, AnalysisProfile: "profile-a", SourceOrdering: files})
+	require.NoError(t, err)
+	require.NotEqual(t, first.SessionID(), previous.SessionID())
 	require.Equal(t, first.SessionID(), replay.SessionID())
 	require.NotEqual(t, first.SessionID(), reordered.SessionID())
 	require.NotEqual(t, first.SessionID(), changedProfile.SessionID())

@@ -34,11 +34,20 @@ func (p *Handle) SetSocketFilter(programFD int) error {
 	if p.classicFilterSet {
 		return errors.New("pcap: socket admission requires a fresh handle without classic filter state")
 	}
-	if C.pcap_file(p.cptr) != nil {
-		return errors.New("pcap: socket admission requires live capture")
-	}
 	if programFD < 0 {
 		return errors.New("pcap: invalid socket filter descriptor")
+	}
+	if p.kernel != nil {
+		if err := p.kernel.attach(func(fd int) error {
+			return unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ATTACH_BPF, programFD)
+		}); err != nil {
+			return fmt.Errorf("pcap: attach receive-disabled socket policy: %w", err)
+		}
+		p.socketFilterOwned = true
+		return nil
+	}
+	if C.pcap_file(p.cptr) != nil {
+		return errors.New("pcap: socket admission requires live capture")
 	}
 	fd := int(C.pcap_fileno(p.cptr))
 	if fd < 0 {

@@ -108,11 +108,11 @@ func (ct *CallTracker) removeCall(callID string) (bool, error) {
 	return true, ct.notifyCallEnded(call)
 }
 
-func (ct *CallTracker) removeCallIf(callID string, expected *CallInfo) (bool, error) {
+func (ct *CallTracker) finishCompletionIfDue(callID string, expected *CallInfo) (bool, error) {
 	ct.lifecycleMu.Lock()
 	defer ct.lifecycleMu.Unlock()
 	ct.mu.Lock()
-	if expected != nil && ct.callMap[callID] != expected {
+	if ct.callMap[callID] != expected || !expected.completionKnown || ct.clock.Now().Before(expected.completionDeadline) {
 		ct.mu.Unlock()
 		return false, nil
 	}
@@ -455,7 +455,7 @@ func (ct *CallTracker) scheduleCallCompletion(call *CallInfo) {
 		return
 	}
 	ct.completionTimers[call.identityKey()] = time.AfterFunc(gracePeriod, func() {
-		found, err := ct.removeCallIf(call.identityKey(), call)
+		found, err := ct.finishCompletionIfDue(call.identityKey(), call)
 		if err != nil {
 			logger.Error("Failed to complete call lifecycle", "call_id", SanitizeCallIDForLogging(call.CallID), "error", err)
 		} else if found {

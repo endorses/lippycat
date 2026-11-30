@@ -26,9 +26,10 @@ const producerSessionBytes = 16
 // packets are analyzed. Changing the input, profile, or order starts a distinct
 // producer session.
 type OfflineSession struct {
-	InputIdentity   string
-	AnalysisProfile string
-	SourceOrdering  []string
+	InputIdentity    string
+	AnalysisProfile  string
+	AnalysisRevision string // Optional semantic version for this analysis implementation.
+	SourceOrdering   []string
 }
 
 // Producer assigns immutable delivery identity to normalized events. A
@@ -202,6 +203,12 @@ func NewOfflineProducer(nodeID string, session OfflineSession) (*Producer, error
 		return nil, fmt.Errorf("create offline event producer: analysis profile is required")
 	}
 	h := sha256.New()
+	if session.AnalysisRevision != "" {
+		// Legacy sessions start with a nonempty input identity. This reserved
+		// first part separates revisions even for caller-supplied profile text.
+		writeIdentityPart(h, "")
+		writeIdentityPart(h, session.AnalysisRevision)
+	}
 	writeIdentityPart(h, session.InputIdentity)
 	writeIdentityPart(h, session.AnalysisProfile)
 	for _, source := range session.SourceOrdering {

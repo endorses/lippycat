@@ -5,6 +5,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
@@ -108,13 +109,10 @@ func TestScopedReplayCompletionUsesCaptureDrivenGraceAcrossChildren(t *testing.T
 			adapter.AdvanceObservation(at.Add(30 * time.Second))
 			call, _ := left.Call("same")
 			left.CompleteCallLifetime("same", call.Lifetime)
-			adapter.scoped.mu.Lock()
-			require.Len(t, adapter.scoped.timers, 1)
-			for _, timer := range adapter.scoped.timers {
-				require.Nil(t, timer.timer, "replay must not schedule a wall timer")
-				require.True(t, timer.deadline.Equal(at.Add(35*time.Second)))
-			}
-			adapter.scoped.mu.Unlock()
+			completion := callCompletionForTest(left, "same")
+			require.NotNil(t, completion)
+			require.Nil(t, completion.wakeup, "replay must not schedule a wall timer")
+			require.True(t, completion.deadline.Equal(at.Add(35*time.Second)))
 			adapter.AdvanceObservation(at.Add(35*time.Second - time.Nanosecond))
 			require.Equal(t, 1, left.ActiveCallCount())
 			require.Equal(t, 1, right.ActiveCallCount())
@@ -135,9 +133,8 @@ func TestScopedReplayLargeProgressDoesNotRestartExpiredGrace(t *testing.T) {
 	adapter.AdvanceObservation(at.Add(time.Hour))
 	require.Zero(t, left.ActiveCallCount())
 	require.Zero(t, right.ActiveCallCount())
-	adapter.scoped.mu.Lock()
-	require.Empty(t, adapter.scoped.timers)
-	adapter.scoped.mu.Unlock()
+	require.Nil(t, callCompletionForTest(left, "same"))
+	require.Nil(t, callCompletionForTest(right, "same"))
 }
 
 type processorClockTestTime struct {
@@ -187,4 +184,60 @@ func TestProcessorLiveSemanticLookupsExpireAtDeadline(t *testing.T) {
 	current.Set(current.Now().Add(time.Minute))
 	require.False(t, (processorSelectionStore{processor: p}).Selected("selected"))
 	require.Zero(t, p.ActiveCallCount())
+}
+
+func callCompletionForTest(p *Processor, key string) *scopedCompletion {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if state := p.calls[key]; state != nil {
+		return state.completion
+	}
+	return nil
+}
+
+func TestScopedLiveCompletionUsesChildClockBeforeMediaLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Unix(100, 0)
+		leftTime, rightTime := &processorClockTestTime{at: at}, &processorClockTestTime{at: at}
+		processorFor := func(owner *processorClockTestTime) *Processor {
+			return New(Config{ObservationClock: observationclock.NewLive(owner.Now), CallTimeout: time.Hour})
+		}
+		left, right := processorFor(leftTime), processorFor(rightTime)
+		cfg := mediaadmission.DefaultConfig()
+		cfg.InterfaceDomains = map[string]mediaadmission.DomainID{"left": 0, "right": 1}
+		grace := 5 * time.Second
+		adapter, err := NewScopedSourceAdapter(cfg, map[mediaadmission.DomainID]*SourceAdapter{0: NewSourceAdapter(left), 1: NewSourceAdapter(right)}, grace)
+		require.NoError(t, err)
+		defer adapter.Close()
+		for _, child := range []*Processor{left, right} {
+			child.AssociateEndpoint("same", "192.0.2.2:10000")
+			child.CompleteCall("same")
+		}
+		call, ok := left.Call("same")
+		require.True(t, ok)
+		leftTime.Set(at.Add(grace - time.Nanosecond))
+		rightTime.Set(at.Add(-time.Hour))
+		time.Sleep(grace)
+		synctest.Wait() // Both real scheduling callbacks ran before either owner was due.
+		packet := createRTPPacket(t, net.ParseIP("192.0.2.1"), net.ParseIP("192.0.2.2"), 20000, 10000)
+		resolve := func(iface string) callregistry.MediaResolutionStatus {
+			result := adapter.ProcessPacketInfo(capture.PacketInfo{Packet: packet, Interface: iface})
+			require.NotNil(t, result)
+			defer result.Release()
+			return result.GetMediaResolution().Status
+		}
+		require.Equal(t, callregistry.MediaResolved, resolve("left"))
+		leftTime.Set(at.Add(grace))
+		_, ok = left.Call("same")
+		require.False(t, ok)
+		require.Empty(t, adapter.FilterCacheKeyForLifetime("same", "left", call.Lifetime))
+		require.Equal(t, callregistry.MediaUnresolved, resolve("left"))
+		require.Equal(t, callregistry.MediaResolved, resolve("right"))
+		left.AssociateEndpoint("same", "192.0.2.2:10000")
+		left.finishCompletionIfDue("same", call.Lifetime)
+		replacement, ok := left.Call("same")
+		require.True(t, ok)
+		require.NotEqual(t, call.Lifetime, replacement.Lifetime)
+		require.Equal(t, callregistry.MediaResolved, resolve("left"))
+	})
 }

@@ -2,7 +2,9 @@ package voip
 
 import (
 	"net"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
@@ -179,4 +181,35 @@ func TestCallTrackerNonpositiveIdleExpiryPreservesCompletionDeadline(t *testing.
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestHunterLiveCompletionWakeChecksCaptureDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Unix(100, 0)
+		var elapsed atomic.Int64
+		cfg := DefaultConfig()
+		cfg.ObservationClock = observationclock.NewLive(func() time.Time { return at.Add(time.Duration(elapsed.Load())) })
+		cfg.PCAPGracePeriod = 5 * time.Second
+		tracker := NewCallTrackerWithConfig(cfg)
+		defer tracker.Shutdown()
+		call := tracker.GetOrCreateCallAt("same", layers.LinkTypeEthernet, at)
+		require.NotNil(t, call)
+		tracker.registerEndpoint("192.0.2.2:20000", call.CallID)
+		call.SetCallInfoStateAt("BYE", at.Add(-time.Hour))
+		elapsed.Store(int64(cfg.PCAPGracePeriod - time.Nanosecond))
+		time.Sleep(cfg.PCAPGracePeriod)
+		synctest.Wait()
+		packet := clockTestRTPPacket(t)
+		require.Equal(t, "same", tracker.GetCallIDForPacket(packet))
+		elapsed.Store(int64(cfg.PCAPGracePeriod))
+		require.Empty(t, tracker.GetCallIDForPacket(packet))
+		replacement := tracker.GetOrCreateCallAt("same", layers.LinkTypeEthernet, at)
+		require.NotSame(t, call, replacement)
+		retired, err := tracker.finishCompletionIfDue("same", call)
+		require.NoError(t, err)
+		require.False(t, retired)
+		active, err := tracker.GetCall("same")
+		require.NoError(t, err)
+		require.Same(t, replacement, active)
+	})
 }

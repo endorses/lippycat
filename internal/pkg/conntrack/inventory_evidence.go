@@ -2,11 +2,11 @@ package conntrack
 
 import (
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"net/netip"
 	"strings"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/flowid"
 )
@@ -31,10 +31,10 @@ type UDPEvidence struct {
 const inventoryRequestSlots = 8
 
 type udpRequest struct {
-	key      [32]byte
-	protocol uint8
-	source   netip.AddrPort
-	at       time.Time
+	key        [32]byte
+	protocol   uint8
+	source     netip.AddrPort
+	retainedAt time.Time
 }
 
 type inventoryProof struct {
@@ -97,15 +97,22 @@ func (f *flow) observeInventory(o Observation, at time.Time) {
 	if protocol == 0 {
 		return
 	}
+	// Physical order was checked against the flow watermark above. A native
+	// request slot ages on the source's elapsed clock, even across a jump in
+	// packet timestamps. Transport and replay retain their capture timeline.
+	retentionAt := at
+	if o.RetentionTime != nil {
+		retentionAt = *o.RetentionTime
+	}
 	if u.Role == UDPRequest {
 		for i := range p.udpRequests {
 			r := &p.udpRequests[i]
 			if r.protocol == protocol && r.key == u.Key && r.source == source {
-				r.at = at
+				r.retainedAt = retentionAt
 				return
 			}
 		}
-		p.udpRequests[p.nextUDP] = udpRequest{key: u.Key, protocol: protocol, source: source, at: at}
+		p.udpRequests[p.nextUDP] = udpRequest{key: u.Key, protocol: protocol, source: source, retainedAt: retentionAt}
 		p.nextUDP = (p.nextUDP + 1) % inventoryRequestSlots
 		return
 	}
@@ -113,10 +120,10 @@ func (f *flow) observeInventory(o Observation, at time.Time) {
 		return
 	}
 	for _, r := range p.udpRequests {
-		if p.requestTimeout > 0 && !at.Before(r.at.Add(p.requestTimeout)) {
+		if p.requestTimeout > 0 && !retentionAt.Before(r.retainedAt.Add(p.requestTimeout)) {
 			continue
 		}
-		if r.protocol == protocol && r.key == u.Key && r.source == dest && !at.Before(r.at) {
+		if r.protocol == protocol && r.key == u.Key && r.source == dest && !retentionAt.Before(r.retainedAt) {
 			if p.service != "" && (p.responder != source || p.protocol != strings.ToLower(u.Protocol)) {
 				p.serviceAmbiguous = true
 			}
@@ -279,12 +286,18 @@ func (t *Tracker) inventoryObservationDomain(env events.Envelope, scope string, 
 	s.Lock()
 	defer s.Unlock()
 	if f := s.flows[tk]; f != nil && (!known || sameIdentity(env, f.env)) {
-		return f.inventoryObservation(), nil
+		return f.inventoryObservation(env.Timestamp), nil
 	}
 	return nil, nil
 }
 
-func (f *flow) inventoryObservation() *events.ConnEvent {
+func (f *flow) inventoryObservation(physicalAt time.Time) *events.ConnEvent {
+	// An older original or parser callback cannot republish historical proof
+	// after the dedup interval has elapsed.
+	if f.key.ClockDomain == clockdomain.NativeLiveFlow && f.inventory != nil &&
+		f.inventory.watermarkKnown && physicalAt.Before(f.inventory.watermark) {
+		return nil
+	}
 	if proof := f.inventory.evidence(); proof.Host == "" && proof.Service == "" {
 		return nil
 	}

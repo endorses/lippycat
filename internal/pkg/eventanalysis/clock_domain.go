@@ -74,28 +74,27 @@ func (r *Runtime) eofSelectedDomain(clearIdentity bool) {
 		}
 	}
 	closeFlows(r.domain)
+	r.resetProtocolDomain(r.domain)
 	if r.separateLiveRetention() {
 		closeFlows(clockdomain.NativeLiveFlow)
 		closeFlows(clockdomain.RemoteLiveFlow)
-	}
-	if r.dnsTunneling != nil {
-		r.dnsTunneling.ResetDomain(r.domain)
-		if r.separateLiveRetention() {
-			r.dnsTunneling.ResetDomain(clockdomain.NativeLiveFlow)
-		}
-	}
-	r.dhcp.ResetDomain(r.domain)
-	r.ntp.ResetDomain(r.domain)
-	r.inventory.ResetDomain(r.domain)
-	if r.dnsQueries != nil {
-		r.dnsQueries.ResetDomain(r.domain)
-		if r.separateLiveRetention() {
-			r.dnsQueries.ResetDomain(clockdomain.NativeLiveFlow)
-		}
+		r.resetProtocolDomain(clockdomain.NativeLiveFlow)
 	}
 	r.resetSelectedClock()
 	r.domainGeneration[r.domain]++
 	r.associationValid = false
+}
+
+func (r *Runtime) resetProtocolDomain(domain clockdomain.Domain) {
+	r.dhcp.ResetDomain(domain)
+	r.ntp.ResetDomain(domain)
+	r.inventory.ResetDomain(domain)
+	if r.dnsTunneling != nil {
+		r.dnsTunneling.ResetDomain(domain)
+	}
+	if r.dnsQueries != nil {
+		r.dnsQueries.ResetDomain(domain)
+	}
 }
 
 // ReplayProgress is an explicit local-only convenience for ordered source

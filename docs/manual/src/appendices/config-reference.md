@@ -254,7 +254,7 @@ timeouts must be positive.
 | `events.inventory.max_bytes`             | `8388608` | Global accounted inventory byte cap     |
 | `events.inventory.max_entries_per_scope` | `4096`    | Per-scope inventory entry cap           |
 | `events.inventory.max_bytes_per_scope`   | `2097152` | Per-scope accounted inventory byte cap  |
-| `events.inventory.retention`             | `24h`     | Capture-time deduplication window       |
+| `events.inventory.retention`             | `24h`     | Inventory deduplication window       |
 | `events.dhcp.max_entries`                | `4096`    | DHCP association entry cap              |
 | `events.dhcp.max_bytes`                  | `4194304` | Accounted DHCP association byte cap     |
 | `events.dhcp.timeout`                    | `2m`      | DHCP capture-time association timeout   |

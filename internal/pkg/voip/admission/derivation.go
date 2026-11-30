@@ -360,7 +360,7 @@ func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.Met
 	old := call.derivations[side]
 	delayedACK := old != nil && b.delayedOfferAnswer(call, side, old, key)
 	ackRetransmission := old != nil && old.delayedAckAnswered && key.ResponseCode == 0 && key.CSeqMethod == "ACK" && old.cseq == key.CSeq && old.delayedAckBranch == key.Branch
-	next := &derivationState{cseq: key.CSeq, branch: key.Branch, method: key.CSeqMethod, complete: record.Complete, hasSDP: !key.DescriptorOnly, endpoints: record.Endpoints, digest: key.SDPDigest, responseCode: key.ResponseCode, reliable: key.ReliableResponse, rseq: key.RSeq, observed: key.Generation, proofExpires: b.now().Add(b.cfg.Limits.PendingTTL)}
+	next := &derivationState{cseq: key.CSeq, branch: key.Branch, method: key.CSeqMethod, complete: record.Complete, hasSDP: !key.DescriptorOnly, endpoints: record.Endpoints, digest: key.SDPDigest, responseCode: key.ResponseCode, reliable: key.ReliableResponse, rseq: key.RSeq, observed: key.Generation, proofExpires: b.proofNow().Add(b.cfg.Limits.PendingTTL)}
 	if old != nil {
 		next.dialogConfirmed = old.dialogConfirmed
 		next.recoveryEligible = old.recoveryEligible
@@ -428,7 +428,7 @@ func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.Met
 			if old.method == "INVITE" && (!old.hasSDP || old.reliableAnswered) && !old.missing {
 				answerSide := side
 				answerSide.prack = true
-				if b.bodylessReliablyAnswered(call, side, old, b.now()) {
+				if b.bodylessReliablyAnswered(call, side, old) {
 					b.removeDerivation(call, answerSide)
 				} else if response := call.derivations[derivationSide{side.peer, side.sender, side.initiator, false}]; !old.dialogConfirmed && response != nil && response.hasSDP && response.cseq == old.cseq {
 					// A new UPDATE offer cannot answer the outstanding response.
@@ -765,7 +765,7 @@ func (b *Bridge) derivationSummary(call *selectedCall) (bool, bool, map[mediaadm
 		if side.prack {
 			// PRACK is an answer only with its exact observed reliable offer.
 			known = known || state.hasSDP
-			matches := b.reliableAnswerMatches(call, side, state, b.now())
+			matches := b.reliableAnswerMatches(call, side, state)
 			unknown = unknown || !matches
 		}
 		if state.rejected {
@@ -783,7 +783,7 @@ func (b *Bridge) derivationSummary(call *selectedCall) (bool, bool, map[mediaadm
 			// unresolved, even though the responder's endpoints are safe.
 			response := call.derivations[derivationSide{side.peer, side.sender, side.initiator, false}]
 			if response != nil && response.hasSDP && !response.rejected && response.cseq == state.cseq {
-				matches := b.bodylessReliablyAnswered(call, side, state, b.now())
+				matches := b.bodylessReliablyAnswered(call, side, state)
 				unknown = unknown || !matches
 			}
 		}

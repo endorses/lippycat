@@ -169,3 +169,23 @@ func TestLiveProducerSetRotateStartsFreshSession(t *testing.T) {
 	_, _, err = set.Rotate("")
 	require.Error(t, err)
 }
+
+func TestOfflineSessionAnalysisRevisionIsIndependentOfProfileText(t *testing.T) {
+	id := func(s OfflineSession) string {
+		t.Helper()
+		p, err := NewOfflineProducer("sensor", s)
+		require.NoError(t, err)
+		return p.SessionID()
+	}
+	legacy := OfflineSession{InputIdentity: "capture", AnalysisProfile: "replay-activity-v1:custom", SourceOrdering: []string{"source"}}
+	previous := id(legacy)
+	updated := legacy
+	updated.AnalysisRevision = "replay-activity-v1"
+	require.NotEqual(t, previous, id(updated))
+	updated.AnalysisProfile = "custom"
+	require.NotEqual(t, previous, id(updated), "a caller-supplied prefix cannot simulate the revision")
+	current := id(updated)
+	require.Equal(t, current, id(updated))
+	updated.AnalysisRevision = "next"
+	require.NotEqual(t, current, id(updated))
+}

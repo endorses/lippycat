@@ -59,6 +59,15 @@ func (r *Runtime) flowRetentionDomain(source Source) clockdomain.Domain {
 	return r.domain
 }
 
+// Transported protocol state keeps the Live namespace, including the association
+// ID format used when no native source clock is installed.
+func protocolRetentionDomain(domain clockdomain.Domain, nativeLive bool) clockdomain.Domain {
+	if nativeLive {
+		return clockdomain.NativeLiveFlow
+	}
+	return domain
+}
+
 func (c *liveFlowRetention) observe(captureAt, received time.Time, local bool) {
 	if !c.localKnown || received.After(c.local) {
 		c.local, c.localKnown = received, true

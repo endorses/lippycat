@@ -13,8 +13,8 @@ import (
 func (s *LocalSource) SetObservationClock(clock *observationclock.Clock) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if clock == nil || s.started || s.stopped || s.observationClockConfigured {
-		return errors.New("observation clock must be configured once before local capture starts")
+	if clock == nil || s.started || s.stopped || s.observationClockFixed {
+		return errors.New("observation clock must be configured once before local capture or observation")
 	}
 	smsClock := clock
 	if clock.Replay() {
@@ -29,22 +29,30 @@ func (s *LocalSource) SetObservationClock(clock *observationclock.Clock) error {
 	}
 	s.smsObservationClock = smsClock
 	s.smsMu.Unlock()
-	s.observationClock = clock
-	s.observationClockConfigured = true
+	s.observationClock.Store(clock)
+	s.observationClockFixed = true
 	s.callFilterCache.SetClock(clock)
 	return nil
 }
 func (s *LocalSource) ObservationClock() *observationclock.Clock {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.observationClock
+	return s.observationClock.Load()
+}
+
+// RADIUS samples this under its own mutex. Reading the source clock without
+// taking s.mu also lets source rotation acquire the RADIUS mutex safely.
+func (s *LocalSource) radiusLiveNow() time.Time {
+	if clock := s.ObservationClock(); clock != nil && !clock.Replay() {
+		return clock.Now()
+	}
+	return time.Now()
 }
 func (s *LocalSource) advancePacketObservation(info capture.PacketInfo) {
 	// Live owners sample monotonic now; replay records carry their exact pass
 	// high-water, so no packet inspection is needed before the demand gate.
 	at := info.ObservationTime
 	s.mu.Lock()
-	clock, filter, dns := s.observationClock, s.appFilter, s.dnsProcessor
+	s.observationClockFixed = true
+	clock, filter, dns := s.ObservationClock(), s.appFilter, s.dnsProcessor
 	s.mu.Unlock()
 	domain := capture.ExpiryClockDomain(info)
 	if s.IsFiniteReplay() {

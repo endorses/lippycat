@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -15,11 +16,17 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
 func TestRecoveredEventAnalysisPolicy(t *testing.T) {
+	input, err := os.CreateTemp(t.TempDir(), "*.pcap")
+	require.NoError(t, err)
+	require.NoError(t, pcapgo.NewWriter(input).WriteFileHeader(65535, layers.LinkTypeEthernet))
+	require.NoError(t, input.Close())
 	for _, tc := range []struct {
 		name                       string
 		legacy, drained, inventory bool
@@ -31,6 +38,20 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "changed VoIP selection pending", change: "changed VoIP", reject: true},
 		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
 		{name: "generic to VoIP pending", change: "generic to VoIP", reject: true},
+		{name: "previous replay DHCP activity pending", change: "replay DHCP", reject: true},
+		{name: "previous replay DHCP activity drained", change: "replay DHCP", drained: true, rotate: true},
+		{name: "previous replay dedicated DNS CONN pending", change: "replay DNS", inventory: true, reject: true},
+		{name: "previous live datagram clock pending", change: "network clock", reject: true},
+		{name: "previous live datagram clock drained", change: "network clock", drained: true, rotate: true},
+		{name: "previous live inventory clock pending", change: "network clock", inventory: true, reject: true},
+		{name: "previous live inventory clock drained", change: "network clock", inventory: true, drained: true, rotate: true},
+		{name: "previous live TLS inventory off pending", change: "TLS clock"},
+		{name: "previous live TLS inventory on pending", change: "TLS clock", inventory: true, reject: true},
+		{name: "previous live DNS inventory off pending", change: "dedicated DNS clock"},
+		{name: "previous live DNS inventory on pending", change: "dedicated DNS clock", inventory: true, reject: true},
+		{name: "previous live VoIP datagram clock pending", change: "VoIP clock", reject: true},
+		{name: "previous live HTTP datagram clock pending", change: "HTTP clock", reject: true},
+		{name: "previous live SMTP datagram clock pending", change: "SMTP clock", reject: true},
 		{name: "previous live DNS clock pending", change: "DNS clock", reject: true},
 		{name: "previous live DNS clock drained", change: "DNS clock", drained: true, rotate: true},
 		{name: "previous analysis revision pending", change: "revision", reject: true},
@@ -63,14 +84,41 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				old.Inventory.LocalCIDRs = []string{"192.0.2.0/24", "2001:db8::/32"}
 			}
 			config := Config{ProcessorAddr: "processor:55555", HunterID: node, ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable", EventAnalysis: &old}
-			if tc.change == "same VoIP" || tc.change == "changed VoIP" {
+			switch tc.change {
+			case "replay DHCP", "replay DNS":
+				config.OfflineFiles = []string{input.Name()}
+				if tc.change == "replay DNS" {
+					config.DNSEvents = &DNSEventConfig{Ports: old.EffectiveDNS().Ports}
+				}
+			case "same VoIP", "changed VoIP", "VoIP clock":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+			case "TLS clock":
+				config.TLSEvents = tlsEventHunterConfig().TLSEvents
+			case "dedicated DNS clock":
+				config.DNSEvents = &DNSEventConfig{Ports: old.EffectiveDNS().Ports}
+			case "HTTP clock":
+				config.HTTPEvents = httpEventConfigFixture()
+			case "SMTP clock":
+				config.SMTPEvents = smtpEventHunterConfig().SMTPEvents
 			}
 			h, err := New(eventFixtureConfig(t, config))
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
-			if tc.change == "DNS clock" {
+			switch tc.change {
+			case "replay DNS":
+				policy.AnalysisFingerprint = h.dnsEventAnalysisFingerprint(h.config.EventAnalysis.Fingerprint())
+			case "DNS clock", "network clock", "replay DHCP":
 				policy.AnalysisFingerprint = old.Fingerprint()
+			case "VoIP clock":
+				policy.AnalysisFingerprint = h.voipEventAnalysisFingerprint(old.Fingerprint())
+			case "dedicated DNS clock":
+				policy.AnalysisFingerprint = h.dnsEventAnalysisFingerprint("native-live-dns-expiry-v1:" + h.config.EventAnalysis.Fingerprint())
+			case "TLS clock":
+				policy.AnalysisFingerprint = h.tlsEventAnalysisFingerprint(old.Fingerprint())
+			case "HTTP clock":
+				policy.AnalysisFingerprint = h.eventAnalysisFingerprint(old.Fingerprint())
+			case "SMTP clock":
+				policy.AnalysisFingerprint = h.smtpEventAnalysisFingerprint(old.Fingerprint())
 			}
 			if tc.change == "revision" {
 				// This default policy has no reorderable CIDRs; Clone supplies the same

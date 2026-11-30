@@ -2,7 +2,7 @@ package processor
 
 import (
 	"fmt"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
@@ -10,24 +10,11 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 )
 
-type timerKey struct {
-	domain mediaadmission.DomainID
-	callID string
-	scope  string
-}
-type completionTimer struct {
-	lifetime callregistry.Lifetime
-	timer    *time.Timer
-	deadline time.Time
-}
 type scopedSource struct {
-	mu       sync.Mutex
 	config   mediaadmission.Config
 	children map[mediaadmission.DomainID]*SourceAdapter
 	grace    time.Duration
-	clock    *observationclock.Clock
-	timers   map[timerKey]completionTimer
-	closed   bool
+	closed   atomic.Bool
 }
 
 // NewScopedSourceAdapter isolates authoritative local calls and endpoint lookup
@@ -37,15 +24,16 @@ func NewScopedSourceAdapter(config mediaadmission.Config, children map[mediaadmi
 	if grace < 0 {
 		return nil, fmt.Errorf("negative scoped call completion grace")
 	}
-	state := &scopedSource{config: config, children: make(map[mediaadmission.DomainID]*SourceAdapter), grace: grace, timers: make(map[timerKey]completionTimer)}
+	state := &scopedSource{config: config, children: make(map[mediaadmission.DomainID]*SourceAdapter), grace: grace}
+	var clock *observationclock.Clock
 	for _, domain := range config.Domains() {
 		child := children[domain]
 		if child == nil || child.proc == nil || child.scoped != nil {
 			return nil, fmt.Errorf("missing local VoIP processor for domain %d", domain)
 		}
-		if state.clock == nil {
-			state.clock = child.proc.config.ObservationClock
-		} else if state.clock.Replay() != child.proc.config.ObservationClock.Replay() || state.clock.Replay() && state.clock != child.proc.config.ObservationClock {
+		if clock == nil {
+			clock = child.proc.config.ObservationClock
+		} else if clock.Replay() != child.proc.config.ObservationClock.Replay() || clock.Replay() && clock != child.proc.config.ObservationClock {
 			return nil, fmt.Errorf("scoped replay processors require one shared observation clock")
 		}
 		if child.proc.correlationIsolationEnabled() {
@@ -62,7 +50,7 @@ func NewScopedSourceAdapter(config mediaadmission.Config, children map[mediaadmi
 		child.proc.fileCorrelationDomain = uint32(domain)
 		child.proc.fileCorrelationDomainKnown = true
 		child.SetCompletionHandler(func(call callregistry.Call, reason callregistry.EndReason) {
-			state.complete(domain, child, call, reason)
+			state.complete(child, call, reason)
 		})
 	}
 	return &SourceAdapter{scoped: state}, nil
@@ -70,7 +58,7 @@ func NewScopedSourceAdapter(config mediaadmission.Config, children map[mediaadmi
 func (s *scopedSource) child(iface string) *SourceAdapter {
 	return s.children[s.config.DomainForInterface(iface)]
 }
-func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAdapter, call callregistry.Call, reason callregistry.EndReason) {
+func (s *scopedSource) complete(child *SourceAdapter, call callregistry.Call, reason callregistry.EndReason) {
 	active, ok := child.proc.CallScope(call.CallID, call.CorrelationKey)
 	if !ok {
 		return
@@ -88,52 +76,15 @@ func (s *scopedSource) complete(domain mediaadmission.DomainID, child *SourceAda
 	if !child.proc.registry.NotifyCallCompleting(child.proc.callKey(call.CallID, call.CorrelationKey), lifetime) {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed.Load() {
 		return
 	}
-	key := timerKey{domain, call.CallID, call.CorrelationKey}
-	if old, ok := s.timers[key]; ok {
-		if old.lifetime == lifetime {
-			return
-		}
-		if old.timer != nil {
-			old.timer.Stop()
-		}
-	}
-	deadline := child.proc.completionRetentionBase(child.proc.callKey(call.CallID, call.CorrelationKey), lifetime, reason).Add(s.grace)
-	if s.clock.Replay() {
-		s.timers[key] = completionTimer{lifetime: lifetime, deadline: deadline}
-		return
-	}
-	timer := time.AfterFunc(s.grace, func() {
-		s.mu.Lock()
-		entry, ok := s.timers[key]
-		if !ok || entry.lifetime != lifetime || s.closed {
-			s.mu.Unlock()
-			return
-		}
-		delete(s.timers, key)
-		s.mu.Unlock()
-		child.proc.FinalizeCallScopeLifetime(call.CallID, call.CorrelationKey, lifetime)
-	})
-	s.timers[key] = completionTimer{lifetime: lifetime, timer: timer, deadline: deadline}
+	child.proc.scheduleScopedCompletion(child.proc.callKey(call.CallID, call.CorrelationKey), lifetime, reason, s.grace)
 }
 func (s *scopedSource) close() {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+	if s.closed.Swap(true) {
 		return
 	}
-	s.closed = true
-	for key, entry := range s.timers {
-		if entry.timer != nil {
-			entry.timer.Stop()
-		}
-		delete(s.timers, key)
-	}
-	s.mu.Unlock()
 	for _, child := range s.children {
 		child.Close()
 	}
@@ -269,44 +220,53 @@ func (a *SourceAdapter) AdvanceObservation(at time.Time) {
 	for _, child := range s.children {
 		child.AdvanceObservation(at)
 	}
-	if s.clock != nil && s.clock.Replay() {
-		s.expireCompletions(s.clock.Now())
-	}
 }
-func (s *scopedSource) expireCompletions(now time.Time) {
-	for {
-		s.mu.Lock()
-		if s.closed {
-			s.mu.Unlock()
-			return
-		}
-		var key timerKey
-		var entry completionTimer
-		found := false
-		for candidate, value := range s.timers {
-			if value.timer == nil && !now.Before(value.deadline) {
-				key, entry, found = candidate, value, true
-				delete(s.timers, candidate)
-				break
-			}
-		}
-		s.mu.Unlock()
-		if !found {
-			return
-		}
-		s.children[key.domain].proc.FinalizeCallScopeLifetime(key.callID, key.scope, entry.lifetime)
+
+// Completion belongs to this exact call incarnation. A real timer only wakes a
+// live owner. Packet ingress, lookups and cleanup use the same source deadline.
+func (p *Processor) scheduleScopedCompletion(key string, lifetime callregistry.Lifetime, reason callregistry.EndReason, grace time.Duration) {
+	p.mu.Lock()
+	state := p.calls[key]
+	if p.janitorClosed || state == nil || state.info.Lifetime != lifetime || state.completion != nil {
+		p.mu.Unlock()
+		return
+	}
+	now := p.config.ObservationClock.Now()
+	base := now
+	if reason == callregistry.EndTimeout {
+		base = state.lastUpdated.Add(p.config.CallTimeout)
+	}
+	completion := &scopedCompletion{deadline: base.Add(grace)}
+	state.completion = completion
+	delay := completion.deadline.Sub(now)
+	if delay > 0 && !p.config.ObservationClock.Replay() {
+		completion.wakeup = time.AfterFunc(delay, func() { p.finishCompletionIfDue(key, lifetime) })
+	}
+	p.mu.Unlock()
+	if delay <= 0 {
+		p.finishCompletionIfDue(key, lifetime)
 	}
 }
 
-// Timeout grace begins at the actual idle deadline, so a capture-time leap
-// beyond both deadlines cannot create a new trailing-media retention window.
-func (p *Processor) completionRetentionBase(callID string, lifetime callregistry.Lifetime, reason callregistry.EndReason) time.Time {
+type scopedCompletion struct {
+	deadline time.Time
+	wakeup   *time.Timer
+}
+
+func (s *callState) completionDue(now time.Time) bool {
+	return s.completion != nil && !now.Before(s.completion.deadline)
+}
+
+func (s *callState) completionExpired(clock *observationclock.Clock) bool {
+	return s.completion != nil && s.completionDue(clock.Now())
+}
+
+func (p *Processor) finishCompletionIfDue(key string, lifetime callregistry.Lifetime) {
 	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if reason == callregistry.EndTimeout {
-		if state := p.calls[callID]; state != nil && state.info.Lifetime == lifetime {
-			return state.lastUpdated.Add(p.config.CallTimeout)
-		}
+	state := p.calls[key]
+	due := state != nil && state.info.Lifetime == lifetime && state.completionExpired(p.config.ObservationClock)
+	p.mu.RUnlock()
+	if due {
+		p.finalizeCallKeyLifetime(key, lifetime)
 	}
-	return p.config.ObservationClock.Now()
 }

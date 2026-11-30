@@ -13,6 +13,7 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -328,6 +329,19 @@ func (b *Backend) ReplaceSelectors(ctx context.Context, d mediaadmission.DomainI
 	return nil
 }
 func (b *Backend) NewProgram(d mediaadmission.DomainID, snaplen uint32, linkType uint32, filter []bpf.RawInstruction) (*ebpf.Program, error) {
+	return b.newProgram(d, snaplen, linkType, filter, false)
+}
+
+// NewWireProgram combines the socket's exact wire-view snapshot length with
+// the media decision. A positive verdict is bounded by both filters.
+func (b *Backend) NewWireProgram(d mediaadmission.DomainID, snaplen uint32, linkType uint32, filter []bpf.RawInstruction) (*ebpf.Program, error) {
+	if len(filter) == 0 {
+		return nil, errors.New("wire admission requires a capture predicate")
+	}
+	return b.newProgram(d, snaplen, linkType, filter, true)
+}
+
+func (b *Backend) newProgram(d mediaadmission.DomainID, snaplen uint32, linkType uint32, filter []bpf.RawInstruction, wire bool) (*ebpf.Program, error) {
 	if err := b.readLock(); err != nil {
 		return nil, err
 	}
@@ -352,14 +366,8 @@ func (b *Backend) NewProgram(d mediaadmission.DomainID, snaplen uint32, linkType
 	if err := configureCounterUpdate(program, b.atomicCounters); err != nil {
 		return nil, fmt.Errorf("configure kernel counter updates: %w", err)
 	}
-	if len(filter) > 0 {
-		prefix, err := translateCounters(filter, uint32(d), b.atomicCounters)
-		if err != nil {
-			return nil, err
-		}
-		prefix[0].Metadata = program.Instructions[0].Metadata
-		program.Instructions[0].Metadata = asm.Metadata{}
-		program.Instructions = append(prefix, program.Instructions...)
+	if err := prependCapturePredicate(program, filter, uint32(d), b.atomicCounters, wire); err != nil {
+		return nil, err
 	}
 	// Load the rodata map and shared replacements through Collection to resolve ELF
 	// constants and map references. Collection closes only its cloned map handles.
@@ -371,6 +379,31 @@ func (b *Backend) NewProgram(d mediaadmission.DomainID, snaplen uint32, linkType
 	collection.Close()
 	return p, nil
 }
+func prependCapturePredicate(program *ebpf.ProgramSpec, filter []bpf.RawInstruction, domain uint32, atomicCounters, wire bool) error {
+	if len(filter) == 0 {
+		return nil
+	}
+	prefix, err := translatePrefix(filter, domain, atomicCounters, wire)
+	if err != nil {
+		return err
+	}
+	prefix[0].Metadata = program.Instructions[0].Metadata
+	if wire {
+		// The original entry becomes a local subprogram with its original
+		// socket-context prototype. Keep the public BTF entry on the prefix.
+		entry := &program.Instructions[0]
+		fn := btf.FuncMetadata(entry)
+		if fn == nil {
+			return errors.New("media admission entry has no function metadata")
+		}
+		*entry = btf.WithFuncMetadata(entry.WithSymbol("media_admit"), &btf.Func{Name: "media_admit", Type: fn.Type, Linkage: btf.StaticFunc})
+	} else {
+		program.Instructions[0].Metadata = asm.Metadata{}
+	}
+	program.Instructions = append(prefix, program.Instructions...)
+	return nil
+}
+
 func DropProgram() (*ebpf.Program, error) {
 	return ebpf.NewProgram(&ebpf.ProgramSpec{Name: "admit_startup", Type: ebpf.SocketFilter, License: "GPL", Instructions: asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}})
 }

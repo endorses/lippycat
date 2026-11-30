@@ -16,7 +16,7 @@ const defaultOverflowSummaryInterval = time.Minute
 // A zero SIPCapacity or OutputCapacity selects the regular lane capacity.
 type PacketBufferConfig struct {
 	ForwardingPayloadPool *payloadbudget.Pool
-	// LiveObservationNow supplies local elapsed time for SIP scheduling and IP fragment retention.
+	// LiveObservationNow supplies local elapsed time for SIP scheduling, IP fragments and ESP context.
 	LiveObservationNow func() time.Time
 	// FiniteForwardingBackpressure keeps one raw lease through processing so
 	// read-ahead cannot exhaust the workspace needed to publish that record.

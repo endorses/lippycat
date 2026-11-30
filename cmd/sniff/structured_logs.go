@@ -195,9 +195,10 @@ func sniffEventProducer(inputFiles []string, analysisProfile string) (*events.Pr
 		return nil, err
 	}
 	return events.NewOfflineProducer("local", events.OfflineSession{
-		InputIdentity:   inputIdentity,
-		AnalysisProfile: analysisProfile,
-		SourceOrdering:  append([]string(nil), inputFiles...),
+		InputIdentity:    inputIdentity,
+		AnalysisRevision: eventconfig.ReplayActivityRevision,
+		AnalysisProfile:  analysisProfile,
+		SourceOrdering:   append([]string(nil), inputFiles...),
 	})
 }
 

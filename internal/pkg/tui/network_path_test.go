@@ -81,7 +81,14 @@ func assertOfflineIndexerFixture(t *testing.T, policy *eventconfig.Config, fixtu
 		observed = append(observed, item.Event)
 	}
 	got := assertFixture(t, observed)
+	inputIdentity, err := events.OfflineInputIdentity([]string{path})
+	require.NoError(t, err)
+	options, err := resolveOfflineEventOptions(LocalEventAnalysisOptions{Policy: policy})
+	require.NoError(t, err)
+	sessionID, err := events.NewOfflineProducer("watch-local", events.OfflineSession{InputIdentity: inputIdentity, AnalysisProfile: options.AnalysisProfile, AnalysisRevision: eventconfig.ReplayActivityRevision, SourceOrdering: []string{path}})
+	require.NoError(t, err)
 	for _, e := range got {
+		require.Equal(t, sessionID.SessionID(), e.Envelope().ProducerSessionID)
 		require.Equal(t, path, e.Envelope().Provenance.InputFile)
 	}
 }

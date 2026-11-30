@@ -282,7 +282,15 @@ func TestWatchFileEventIdentityTracksInputAndAnalysisProfile(t *testing.T) {
 		return producerSession
 	}
 
-	baseline := session(t, "sha256:input-a", "watch-eventanalysis-v1|filter=tcp")
+	const profile = "watch-eventanalysis-v1|filter=tcp"
+	baseline := session(t, "sha256:input-a", profile)
+	legacy, err := resolveLocalEventOptions(LocalEventAnalysisOptions{AnalysisProfile: profile})
+	require.NoError(t, err)
+	oldProducer, err := events.NewOfflineProducer("watch-local", events.OfflineSession{
+		InputIdentity: "sha256:input-a", AnalysisProfile: legacy.AnalysisProfile, SourceOrdering: []string{"fixture.pcap"},
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, oldProducer.SessionID(), baseline)
 	require.Equal(t, baseline, session(t, "sha256:input-a", "watch-eventanalysis-v1|filter=tcp"))
 	require.NotEqual(t, baseline, session(t, "sha256:input-b", "watch-eventanalysis-v1|filter=tcp"))
 	require.NotEqual(t, baseline, session(t, "sha256:input-a", "watch-eventanalysis-v1|filter=udp"))

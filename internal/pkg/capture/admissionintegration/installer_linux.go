@@ -55,21 +55,15 @@ func (i *Installer) Prepare(ctx context.Context, handle *pcap.Handle, name, filt
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	domain := i.domains[name]
 	// Compile only: never install classic BPF on this fresh handle. libpcap's
 	// compile operation retains no userspace packet-filter state.
 	compiled, err := handle.CompileBPFFilter(filter)
 	if err != nil {
 		return nil, errors.New("explicit capture restriction cannot be compiled for this interface")
 	}
-	raw := make([]bpf.RawInstruction, len(compiled))
-	for j, instruction := range compiled {
-		raw[j] = bpf.RawInstruction{Op: instruction.Code, Jt: instruction.Jt, Jf: instruction.Jf, K: instruction.K}
-	}
-	program, err := i.backend.NewProgram(domain, uint32(handle.SnapLen()), uint32(handle.LinkType()), raw)
+	program, err := i.compileProgram(handle, name, compiled, false)
 	if err != nil {
-		// A verifier report can contain selector literals in instruction dumps.
-		return nil, errors.New("cannot load composed socket admission policy; check supported link type, kernel features, and BPF privileges")
+		return nil, err
 	}
 	prepared := &preparedFilter{handle: handle, program: program}
 	fail := func(err error) (capture.PreparedFilter, error) { return nil, errors.Join(err, prepared.Close()) }
@@ -87,6 +81,39 @@ func (i *Installer) Prepare(ctx context.Context, handle *pcap.Handle, name, filt
 		return fail(err)
 	}
 	return prepared, nil
+}
+
+// InstallKernelFilter attaches the wire-view prefix ahead of the media policy
+// on a protocol-zero socket. The socket retains the program after attachment.
+func (i *Installer) InstallKernelFilter(ctx context.Context, handle *pcap.Handle, name string, compiled []pcap.BPFInstruction) error {
+	if !handle.IsKernelCapture() || len(compiled) == 0 {
+		return capture.ErrKernelPolicyInstallerConflict
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	program, err := i.compileProgram(handle, name, compiled, true)
+	if err != nil {
+		return err
+	}
+	return errors.Join(handle.SetSocketFilter(program.FD()), program.Close())
+}
+
+func (i *Installer) compileProgram(handle *pcap.Handle, name string, compiled []pcap.BPFInstruction, wire bool) (*ebpf.Program, error) {
+	raw := make([]bpf.RawInstruction, len(compiled))
+	for j, instruction := range compiled {
+		raw[j] = bpf.RawInstruction{Op: instruction.Code, Jt: instruction.Jt, Jf: instruction.Jf, K: instruction.K}
+	}
+	load := i.backend.NewProgram
+	if wire {
+		load = i.backend.NewWireProgram
+	}
+	program, err := load(i.domains[name], uint32(handle.SnapLen()), uint32(handle.LinkType()), raw)
+	if err != nil {
+		// A verifier report can contain selector literals in instruction dumps.
+		return nil, errors.New("cannot load composed socket admission policy; check supported link type, kernel features, and BPF privileges")
+	}
+	return program, nil
 }
 
 type preparedFilter struct {
@@ -134,7 +161,7 @@ func (p *preparedFilter) Close() error {
 	return errors.Join(errs...)
 }
 
-var _ capture.FilterInstaller = (*Installer)(nil)
+var _ capture.KernelFilterInstaller = (*Installer)(nil)
 
 func (i *Installer) CaptureScope(name string) uint32 { return uint32(i.domains[name]) }
 

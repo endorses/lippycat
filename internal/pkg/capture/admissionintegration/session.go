@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -31,6 +32,8 @@ func New(ctx context.Context, config mediaadmission.Config) (*Session, error) {
 }
 
 type Session struct {
+	proofMu      sync.Mutex
+	proofClock   *observationclock.Clock
 	telemetry    *sessionTelemetry
 	Config       mediaadmission.Config
 	Controller   *mediaadmission.Controller
@@ -44,6 +47,33 @@ type Session struct {
 }
 
 func (s *Session) Installer() capture.FilterInstaller { return s.installer }
+
+// BindLiveProofClock shares the native observation clock between domain bridges
+// and the pending metadata sweeper. Live admission is run-owned, so an owner
+// replacement keeps the same timeline for already retained metadata.
+func (s *Session) BindLiveProofClock(clock *observationclock.Clock) func() time.Time {
+	s.proofMu.Lock()
+	defer s.proofMu.Unlock()
+	if s.proofClock == nil {
+		if clock == nil || clock.Replay() {
+			clock = observationclock.NewLive(nil)
+		}
+		s.proofClock = clock
+	}
+	return s.proofClock.Now
+}
+
+func (s *Session) expirePendingMetadata() {
+	// Finish any unbound sweep before the first native bridge may publish
+	// observations on its installed timeline.
+	s.proofMu.Lock()
+	defer s.proofMu.Unlock()
+	if s.proofClock == nil {
+		s.Metadata.Expire(time.Now())
+		return
+	}
+	s.Metadata.Expire(s.proofClock.Now())
+}
 
 // UpdateSelectors publishes the same independent packet selectors in every
 // observation domain. Domain isolation concerns endpoint/call identity, not the
@@ -110,7 +140,7 @@ func (s *Session) start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.Metadata.Expire(time.Now())
+				s.expirePendingMetadata()
 				s.maintainTelemetry()
 				s.logTransitions()
 				for _, domain := range s.Config.Domains() {

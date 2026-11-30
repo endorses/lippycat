@@ -310,12 +310,15 @@ lc sniff -r network.pcap --inventory \
   --log-dir ./logs --log-format json --log-streams known_hosts,known_services
 ```
 
-Records are emitted when evidence becomes available, before connection expiry.
-Within the configured capture-time retention window (default `24h`), repeated
-qualifying observations for the same scoped host or service are suppressed.
-Expiry, capacity eviction, or a new capture scope can produce another record.
-These logs describe observed activity, not a complete asset database or a
-continuously refreshed list of listening ports.
+Inventory emits a record as soon as evidence qualifies. It suppresses repeated observations of the same host or service in the same scope during the configured retention window (default `24h`). Expiry, capacity eviction or a new capture scope can produce another record.
+
+In live hunter and tap event analysis, the local capture clock controls how long a DHCP or NTP request can match a reply and when the same host or service can appear in inventory again. A reply timestamped before its request cannot establish a match. At the configured deadline the association expires. Events retain the physical capture times. Packets received from another node and packets read from a file advance separate clocks.
+
+File replay measures connection and TCP reassembly inactivity from the furthest capture time the pass has reached. For example, with a ten-second idle timeout, a connection starts at second 0 and another flow advances the pass to second 8. An accepted segment from the first connection arrives next with timestamp 5. The connection is still available at second 16. Events keep the packets’ recorded times.
+
+Reprocessing a file with `sniff` or `watch` uses a new event producer identity for this analysis revision. Repeated runs with the same input and policy still produce the same identity.
+
+During file replay, a qualifying DHCP retransmission refreshes an existing request using the furthest capture time the pass has reached. A reply with an earlier capture timestamp than the request still fails association. A late retry cannot restore an expired association. Duplicate NTP requests do not extend their association lifetime.
 
 Inventory retains the qualifying connection's `uid`, `community_id`, `node_id`,
 `capture_scope`, and `partial` values. Positive host/service evidence does not

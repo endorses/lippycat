@@ -1408,9 +1408,18 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 	}
 	base := analysis.Fingerprint()
 	dns := analysis.EffectiveDNS()
-	if !h.IsOfflineCapture() && h.config.TLSEvents == nil && h.config.SMTPEvents == nil && (dns.QueryCorrelation != nil || dns.DetectTunneling) {
-		// Physical-time and elapsed-time DNS evidence cannot share a live producer.
-		base = "native-live-dns-expiry-v1:" + base
+	// Only the DNS and TLS analyzers categorically exclude DHCP/NTP.
+	datagramAssociations := h.config.DNSEvents == nil && h.config.TLSEvents == nil
+	if !h.IsOfflineCapture() {
+		if h.config.TLSEvents == nil && h.config.SMTPEvents == nil && (dns.QueryCorrelation != nil || dns.DetectTunneling) {
+			base = "native-live-dns-expiry-v1:" + base
+		}
+		// Inventory precedes completed-message selection in every profile.
+		if analysis.Inventory.Enabled || datagramAssociations {
+			base = "native-live-network-expiry-v1:" + base
+		}
+	} else {
+		base = eventconfig.ReplayActivityRevision + ":" + base
 	}
 	policy := eventspool.SessionPolicy{
 		AnalysisFingerprint: h.voipEventAnalysisFingerprint(h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(base))))),

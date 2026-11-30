@@ -103,14 +103,14 @@ func TestSMSReplayObservationWaitsForPriorCallbackBeforeFutureProgress(t *testin
 			s.ctx = ctx
 			defer cancel()
 			private := s.smsObservationClock
-			require.NotSame(t, s.observationClock, private)
+			require.NotSame(t, s.ObservationClock(), private)
 			private.Advance(at)
 			s.appendEnvelope(smsClockEnvelope(t, "first", "hel", 1, at), nil, nil, nil)
 			require.Equal(t, 1, s.SMSStats().PendingMessages)
 			drain := &smsClockDrain{entered: make(chan struct{}), release: make(chan struct{})}
 			s.SetTCPAssembler(drain)
 			future := at.Add(time.Hour)
-			s.observationClock.Advance(future)
+			s.ObservationClock().Advance(future)
 			done := make(chan error, 1)
 			go func() {
 				done <- s.advanceSMSReplayObservation(capture.PacketInfo{ObservationTime: future, ObservationTimeKnown: true})

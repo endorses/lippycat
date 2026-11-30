@@ -74,24 +74,25 @@ type key struct {
 	relay           netip.Addr
 }
 type entry struct {
-	key         key
-	hardware    [32]byte
-	hasHardware bool
-	messageType uint8
-	server      netip.Addr
-	last        time.Time
-	sequence    uint64
-	recency     uint64
-	id          [32]byte
+	key          key
+	hardware     [32]byte
+	hasHardware  bool
+	messageType  uint8
+	server       netip.Addr
+	last         time.Time // Physical request time used for response ordering.
+	lastActivity time.Time // Last accepted request on its retention clock.
+	sequence     uint64
+	recency      uint64
+	id           [32]byte
 }
 
 type trackerClock struct {
-	watermark, expiry         time.Time
-	captureReady, expiryReady bool
+	watermark, expiry             time.Time
+	observationReady, expiryReady bool
 }
 
 // Tracker is safe for concurrent callers. Callers provide a scope containing
-// capture authority, producer epoch and input identity. Capture-time watermarks
+// capture authority, producer epoch and input identity. Retention watermarks
 // only advance. Reset must accompany producer-session/EOF/close boundaries.
 type Tracker struct {
 	mu                       sync.Mutex
@@ -147,7 +148,7 @@ func (t *Tracker) Stats() Stats { t.mu.Lock(); defer t.mu.Unlock(); return t.sta
 func (t *Tracker) Advance(at time.Time)    { t.AdvanceDomain(clockdomain.Live, at) }
 func (t *Tracker) ExpireIdle(at time.Time) { t.ExpireIdleDomain(clockdomain.Live, at) }
 func (t *Tracker) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	t.mu.Lock()
@@ -156,13 +157,13 @@ func (t *Tracker) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
 }
 func (t *Tracker) advance(domain clockdomain.Domain, at time.Time) {
 	c := t.clock(domain)
-	if !c.captureReady || at.After(c.watermark) {
-		c.watermark, c.captureReady = at, true
+	if !c.observationReady || at.After(c.watermark) {
+		c.watermark, c.observationReady = at, true
 	}
 	t.expireIdle(domain, at)
 }
 func (t *Tracker) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	t.mu.Lock()
@@ -177,7 +178,7 @@ func (t *Tracker) expireIdle(domain clockdomain.Domain, at time.Time) {
 	t.expire(domain)
 }
 func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	t.mu.Lock()
@@ -189,7 +190,7 @@ func (t *Tracker) ResetDomain(domain clockdomain.Domain) {
 			t.stats.Bytes -= EntryBytes
 		}
 	}
-	if domain.OwnedReplay() {
+	if domain >= clockdomain.Count {
 		delete(t.ownedClocks, domain)
 	} else {
 		t.clocks[domain] = trackerClock{}
@@ -205,17 +206,23 @@ func (t *Tracker) Observe(scope string, at time.Time, m *Message) Association {
 
 // ObserveDomain accepts an explicit known capture time, including Go zero.
 func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time.Time, m *Message) Association {
-	if !domain.Valid() {
+	return t.ObserveDomainAt(domain, scope, at, at, m)
+}
+
+// ObserveDomainAt keeps the physical message time for chronology and exchange
+// identity, while retainedAt belongs to the domain's admission and expiry clock.
+func (t *Tracker) ObserveDomainAt(domain clockdomain.Domain, scope string, at, retainedAt time.Time, m *Message) Association {
+	if !domain.ValidRetention() {
 		return Association{Status: AssociationNotApplicable}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.advance(domain, at)
+	t.advance(domain, retainedAt)
 	clock := t.clock(domain)
 	if m == nil || m.Partial || m.Truncated || m.Role() == RoleUnknown || scope == "" {
 		return Association{Status: AssociationNotApplicable}
 	}
-	if !at.After(clock.expiry.Add(-t.config.Timeout)) {
+	if !retainedAt.After(clock.expiry.Add(-t.config.Timeout)) {
 		return Association{Status: AssociationExpired}
 	}
 	hardware := sha256.Sum256(append([]byte{m.HardwareType}, m.HardwareAddress...))
@@ -236,14 +243,19 @@ func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time
 			return Association{Status: AssociationNotApplicable}
 		}
 		if e, ok := t.entries[k]; ok {
-			if at.Before(e.last) {
+			// A qualifying file retransmission is activity at the pass frontier.
+			// Its physical timestamp still determines request order and age.
+			if domain == clockdomain.Replay || domain.OwnedReplay() {
+				retainedAt = clock.watermark
+			}
+			if at.Before(e.last) || retainedAt.Before(e.lastActivity) {
 				return association(AssociationRequest, e, m.ServerIdentifier)
 			}
-			if at.After(e.last) {
+			if retainedAt.After(e.lastActivity) {
 				t.recency++
 				e.recency = t.recency
 			}
-			e.last = at
+			e.last, e.lastActivity = at, retainedAt
 			e.messageType = m.MessageType
 			e.server = m.ServerIdentifier
 			t.entries[k] = e
@@ -251,7 +263,7 @@ func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time
 		}
 		// Do not let reordered requests revive an exchange already expired or
 		// evicted at the current watermark. No unbounded tombstones are needed.
-		if clock.captureReady && at.Before(clock.watermark) {
+		if clock.observationReady && retainedAt.Before(clock.watermark) {
 			return Association{Status: AssociationExpired}
 		}
 		if t.config.MaxBytes < EntryBytes {
@@ -263,7 +275,7 @@ func (t *Tracker) ObserveDomain(domain clockdomain.Domain, scope string, at time
 		}
 		t.sequence++
 		t.recency++
-		e := entry{recency: t.recency, key: k, hardware: hardware, hasHardware: len(m.HardwareAddress) > 0, messageType: m.MessageType, server: m.ServerIdentifier, last: at, sequence: t.sequence}
+		e := entry{recency: t.recency, key: k, hardware: hardware, hasHardware: len(m.HardwareAddress) > 0, messageType: m.MessageType, server: m.ServerIdentifier, last: at, lastActivity: retainedAt, sequence: t.sequence}
 		h := sha256.New()
 		if domain != clockdomain.Live {
 			h.Write([]byte(domain.Prefix()))
@@ -335,7 +347,7 @@ func (t *Tracker) expire(domain clockdomain.Domain) {
 	}
 	cutoff := clock.expiry.Add(-t.config.Timeout)
 	for k, e := range t.entries {
-		if k.domain == domain && !e.last.After(cutoff) {
+		if k.domain == domain && !e.lastActivity.After(cutoff) {
 			delete(t.entries, k)
 			t.stats.Entries--
 			t.stats.Bytes -= EntryBytes
@@ -352,7 +364,7 @@ func (t *Tracker) evict() {
 	for _, e := range t.entries {
 		d := e.key.domain
 		old := candidates[d]
-		if !found[d] || e.last.Before(old.last) || e.last.Equal(old.last) && e.sequence < old.sequence {
+		if !found[d] || e.lastActivity.Before(old.lastActivity) || e.lastActivity.Equal(old.lastActivity) && e.sequence < old.sequence {
 			candidates[d], found[d] = e, true
 		}
 	}
@@ -372,7 +384,7 @@ func (t *Tracker) evict() {
 }
 
 func (t *Tracker) clock(domain clockdomain.Domain) *trackerClock {
-	if !domain.OwnedReplay() {
+	if domain < clockdomain.Count {
 		return &t.clocks[domain]
 	}
 	if t.ownedClocks == nil {

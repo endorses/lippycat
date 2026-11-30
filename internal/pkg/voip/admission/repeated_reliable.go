@@ -22,7 +22,7 @@ func (b *Bridge) repeatReliableResponseLocked(call *selectedCall, side derivatio
 	answer := request
 	if request.reliableAnswered {
 		answer = call.derivations[answerSide]
-		if answer == nil || !b.reliableAnswerMatches(call, answerSide, answer, time.Now()) {
+		if answer == nil || !b.reliableAnswerMatches(call, answerSide, answer) {
 			return false
 		}
 	} else if !request.hasSDP || request.prackCSeq <= request.cseq {
@@ -41,7 +41,7 @@ func (b *Bridge) repeatReliableResponseLocked(call *selectedCall, side derivatio
 	if key.RSeq > old.repeatedRSeq {
 		next.repeatedRSeq, next.repeatedPending = key.RSeq, true
 	}
-	if repeatedAckMatches(request, next, answer, time.Now()) {
+	if repeatedAckMatches(request, next, answer, b.proofNow()) {
 		next.repeatedPending = false
 	}
 	return true
@@ -108,11 +108,11 @@ func (b *Bridge) observeRepeatedPRACKLocked(call *selectedCall, key mediaadmissi
 	next.repeatedAckValid = true
 	next.repeatedAckRSeq, next.repeatedAckCSeq = key.RAckRSeq, key.RAckCSeq
 	next.repeatedAckSequence, next.repeatedAckBranch = key.CSeq, key.Branch
-	next.repeatedAckExpires = time.Now().Add(b.cfg.Limits.PendingTTL)
+	next.repeatedAckExpires = b.proofNow().Add(b.cfg.Limits.PendingTTL)
 	if !b.putDerivation(call, answerSide, &next) {
 		return true
 	}
-	if response != nil && response.repeatedPending && repeatedAckMatches(request, response, &next, time.Now()) {
+	if response != nil && response.repeatedPending && repeatedAckMatches(request, response, &next, b.proofNow()) {
 		confirmed := *response
 		confirmed.repeatedPending = false
 		b.putDerivation(call, responseSide, &confirmed)

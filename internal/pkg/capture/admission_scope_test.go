@@ -5,6 +5,7 @@ import (
 	"io"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/google/gopacket"
@@ -25,7 +26,7 @@ func (scopedTestInstaller) CaptureScope(name string) uint32 {
 }
 func TestAdmissionDomainsIsolateFragmentsAndESPCaches(t *testing.T) {
 	base := NewIPv4Defragmenter()
-	states := newCaptureDomainStates([]pcaptypes.PcapInterface{&mockPcapInterface{name: "signal"}, &mockPcapInterface{name: "media"}, &mockPcapInterface{name: "other"}}, scopedTestInstaller{}, base, NewIPv6Defragmenter())
+	states := newCaptureDomainStates([]pcaptypes.PcapInterface{&mockPcapInterface{name: "signal"}, &mockPcapInterface{name: "media"}, &mockPcapInterface{name: "other"}}, scopedTestInstaller{}, base, NewIPv6Defragmenter(), time.Now)
 	require.Len(t, states, 2)
 	frames := udpFragmentFrames(t, false, 5060, []byte("INVITE sip:alice@example.test SIP/2.0\r\nContent-Length: 0\r\n\r\n"))
 	first := gopacket.NewPacket(frames[0], layers.LayerTypeIPv4, gopacket.Default).Layer(layers.LayerTypeIPv4).(*layers.IPv4)
@@ -48,6 +49,32 @@ func TestAdmissionDomainsIsolateFragmentsAndESPCaches(t *testing.T) {
 	require.EqualValues(t, 1, snapshot.CompletedDatagrams)
 }
 
+func TestCaptureActivationsOwnESPContext(t *testing.T) {
+	now := time.Unix(100, 0)
+	makeState := func() *captureDomainState {
+		state := newCaptureDomainStates(nil, nil, NewIPv4Defragmenter(), NewIPv6Defragmenter(), func() time.Time { return now })[0]
+		t.Cleanup(state.ipv4.Close)
+		t.Cleanup(state.ipv6.Close)
+		return state
+	}
+	first := makeState()
+	spi := espAssociationKey{spi: 42}
+	fragment := espFragmentKey{}
+	first.esp.Store(spi, layers.IPProtocolUDP)
+	first.fragments.Store(fragment, ipv6FragInfo{spi: 42})
+	second := makeState()
+	_, ok := second.esp.Load(spi)
+	require.False(t, ok)
+	_, ok = second.fragments.Load(fragment)
+	require.False(t, ok)
+
+	now = now.Add(30 * time.Second)
+	require.Equal(t, 1, first.fragments.Sweep())
+	require.Zero(t, first.esp.Sweep())
+	now = now.Add(4*time.Minute + 30*time.Second)
+	require.Equal(t, 1, first.esp.Sweep())
+}
+
 func TestLiveIPv4FragmentLimitAcrossCaptureDomains(t *testing.T) {
 	handle := readinessHandle(t)
 	base4, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{MaxDatagrams: 2, MaxFragments: 3, MaxFragmentsPerDatagram: 2})
@@ -59,7 +86,7 @@ func TestLiveIPv4FragmentLimitAcrossCaptureDomains(t *testing.T) {
 		ifaces = append(ifaces, &mockPcapInterface{name: name, handle: handle})
 	}
 	installer := scopedTestInstaller{}
-	states := newCaptureDomainStates(ifaces, installer, base4, base6)
+	states := newCaptureDomainStates(ifaces, installer, base4, base6, time.Now)
 	for _, state := range states {
 		t.Cleanup(state.ipv4.Close)
 		t.Cleanup(state.ipv6.Close)

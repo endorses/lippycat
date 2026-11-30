@@ -42,17 +42,17 @@ type CompiledCaptureFilters struct {
 }
 
 type captureCompilerSource struct {
-	hasOtherInstaller bool
-	index             uint32
-	name              string
-	link              layers.LinkType
-	snaplen           int
-	handle            *pcap.Handle
-	canOpenKernel     bool
-	offline           bool
-	closed            *atomic.Bool
-	joined            *atomic.Bool
-	joinedDone        <-chan struct{}
+	installer     FilterInstaller
+	index         uint32
+	name          string
+	link          layers.LinkType
+	snaplen       int
+	handle        *pcap.Handle
+	canOpenKernel bool
+	offline       bool
+	closed        *atomic.Bool
+	joined        *atomic.Bool
+	joinedDone    <-chan struct{}
 }
 
 // CaptureCompilerLease permits compilation on existing capture handles without
@@ -190,13 +190,15 @@ func (l *CaptureCompilerLease) ValidatePredicate(ctx context.Context, predicate 
 		if len(predicate.All) == 0 && len(predicate.Any) == 0 {
 			return nil, nil
 		}
-		if source.hasOtherInstaller {
+		exact, ok := source.installer.(KernelFilterInstaller)
+		if source.installer != nil && !ok {
 			return nil, ErrKernelPolicyInstallerConflict
 		}
 		handle := source.handle
-		if !handle.IsKernelCapture() {
+		if !handle.IsKernelCapture() || exact != nil {
 			// An unrestricted live generation can receive its first managed
-			// restriction. Probe the replacement backend with reception disabled.
+			// restriction. A composed eBPF installer also needs a fresh socket to
+			// verify its replacement without touching the active program.
 			if !source.canOpenKernel {
 				return nil, bpfutil.ErrLivePredicateUnsupported
 			}
@@ -207,13 +209,12 @@ func (l *CaptureCompilerLease) ValidatePredicate(ctx context.Context, predicate 
 			defer probe.Close()
 			handle = probe
 		}
-		instructions, err := predicate.CompileLive(handle.CompileBPFFilter)
+		instructions, err := compileWirePredicate(handle, &predicate)
 		if err != nil {
 			return nil, err
 		}
-		instructions, err = bpfutil.ForRawEthernetKernel(instructions)
-		if err != nil {
-			return nil, err
+		if exact != nil {
+			return nil, exact.InstallKernelFilter(ctx, handle, source.name, instructions)
 		}
 		return nil, handle.ValidateKernelBPFInstructionFilter(instructions)
 	})

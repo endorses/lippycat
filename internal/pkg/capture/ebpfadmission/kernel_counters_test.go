@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/stretchr/testify/require"
@@ -43,15 +42,13 @@ func TestKernelCounterObjects(t *testing.T) {
 			var encoded bytes.Buffer
 			require.NoError(t, instructions.Marshal(&encoded, order.order), "translated rejection counter must encode in either byte order")
 			for _, atomicCounters := range []bool{false, true} {
-				program := spec.Copy().Programs["admit"]
-				require.NoError(t, configureCounterUpdate(program, atomicCounters))
-				prefix, err := translateCounters(rawFilter(t, "udp port 53"), 0, atomicCounters)
-				require.NoError(t, err)
-				prefix[0].Metadata = program.Instructions[0].Metadata
-				program.Instructions[0].Metadata = asm.Metadata{}
-				program.Instructions = append(prefix, program.Instructions...)
-				encoded.Reset()
-				require.NoError(t, program.Instructions.Marshal(&encoded, order.order), "generated helper and translated caller must link in either mode")
+				for _, wire := range []bool{false, true} {
+					program := spec.Copy().Programs["admit"]
+					require.NoError(t, configureCounterUpdate(program, atomicCounters))
+					require.NoError(t, prependCapturePredicate(program, rawFilter(t, "udp port 53"), 0, atomicCounters, wire))
+					encoded.Reset()
+					require.NoError(t, program.Instructions.Marshal(&encoded, order.order), "link both counter and verdict paths in either byte order")
+				}
 			}
 		})
 	}

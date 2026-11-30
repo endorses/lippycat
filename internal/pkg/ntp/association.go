@@ -61,16 +61,17 @@ type associationEntry struct {
 	domain    clockdomain.Domain
 	recency   uint64
 	id        [32]byte
-	first     time.Time
+	first     time.Time // Physical request time used for response ordering.
+	admitted  time.Time // Request time on its retention clock.
 	ambiguous bool
 }
 
 type associationClock struct {
-	watermark, expiry         time.Time
-	captureReady, expiryReady bool
+	watermark, expiry             time.Time
+	observationReady, expiryReady bool
 }
 
-// Associator uses a monotonic capture-time watermark and deterministic oldest
+// Associator uses a monotonic retention watermark and deterministic oldest
 // eviction. Callers supply scope containing origin, producer epoch and capture
 // source/input identity. Reset at every producer session boundary and EOF/close.
 // Duplicate client timestamps are ambiguous even if they may be retransmissions:
@@ -135,8 +136,8 @@ func associationKey(scope string, client, server netip.AddrPort, raw uint64) [32
 
 func (a *Associator) advance(domain clockdomain.Domain, at time.Time) {
 	c := a.clock(domain)
-	if !c.captureReady || at.After(c.watermark) {
-		c.watermark, c.captureReady = at, true
+	if !c.observationReady || at.After(c.watermark) {
+		c.watermark, c.observationReady = at, true
 	}
 	a.expireIdle(domain, at)
 }
@@ -147,7 +148,7 @@ func (a *Associator) expireIdle(domain clockdomain.Domain, at time.Time) {
 	}
 	cutoff := c.expiry.Add(-a.cfg.Timeout)
 	for key, entry := range a.entries {
-		if entry.domain == domain && !entry.first.After(cutoff) {
+		if entry.domain == domain && !entry.admitted.After(cutoff) {
 			delete(a.entries, key)
 			a.incrementCounter(&a.stats.Expired)
 		}
@@ -156,7 +157,7 @@ func (a *Associator) expireIdle(domain clockdomain.Domain, at time.Time) {
 func (a *Associator) Advance(at time.Time)    { a.AdvanceDomain(clockdomain.Live, at) }
 func (a *Associator) ExpireIdle(at time.Time) { a.ExpireIdleDomain(clockdomain.Live, at) }
 func (a *Associator) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	a.mu.Lock()
@@ -164,7 +165,7 @@ func (a *Associator) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
 	a.advance(domain, at)
 }
 func (a *Associator) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	a.mu.Lock()
@@ -172,7 +173,7 @@ func (a *Associator) ExpireIdleDomain(domain clockdomain.Domain, at time.Time) {
 	a.expireIdle(domain, at)
 }
 func (a *Associator) ResetDomain(domain clockdomain.Domain) {
-	if !domain.Valid() {
+	if !domain.ValidRetention() {
 		return
 	}
 	a.mu.Lock()
@@ -182,7 +183,7 @@ func (a *Associator) ResetDomain(domain clockdomain.Domain) {
 			delete(a.entries, key)
 		}
 	}
-	if domain.OwnedReplay() {
+	if domain >= clockdomain.Count {
 		delete(a.ownedClocks, domain)
 	} else {
 		a.clocks[domain] = associationClock{}
@@ -190,21 +191,28 @@ func (a *Associator) ResetDomain(domain clockdomain.Domain) {
 }
 
 func (a *Associator) Observe(scope string, src, dst netip.AddrPort, at time.Time, o *Observation) Association {
-	return a.observe(clockdomain.Live, scope, src, dst, at, o, !at.IsZero())
+	return a.observe(clockdomain.Live, scope, src, dst, at, at, o, !at.IsZero())
 }
 
 // ObserveDomain receives a known capture time; Go zero is a valid supplied date.
 func (a *Associator) ObserveDomain(domain clockdomain.Domain, scope string, src, dst netip.AddrPort, at time.Time, o *Observation) Association {
-	return a.observe(domain, scope, src, dst, at, o, true)
+	return a.ObserveDomainAt(domain, scope, src, dst, at, at, o)
 }
-func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst netip.AddrPort, at time.Time, o *Observation, known bool) Association {
-	if !domain.Valid() {
+
+// ObserveDomainAt keeps the physical message time for chronology and exchange
+// identity, while retainedAt belongs to the domain's admission and expiry clock.
+func (a *Associator) ObserveDomainAt(domain clockdomain.Domain, scope string, src, dst netip.AddrPort, at, retainedAt time.Time, o *Observation) Association {
+	return a.observe(domain, scope, src, dst, at, retainedAt, o, true)
+}
+
+func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst netip.AddrPort, at, retainedAt time.Time, o *Observation, known bool) Association {
+	if !domain.ValidRetention() {
 		return Association{Status: AssociationNotApplicable}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if known {
-		a.advance(domain, at)
+		a.advance(domain, retainedAt)
 	}
 	clock := a.clock(domain)
 	if o == nil || o.Mode != 3 && o.Mode != 4 {
@@ -214,7 +222,7 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 		a.incrementCounter(&a.stats.Missing)
 		return Association{Status: AssociationMissing}
 	}
-	if !at.After(clock.expiry.Add(-a.cfg.Timeout)) {
+	if !retainedAt.After(clock.expiry.Add(-a.cfg.Timeout)) {
 		a.incrementCounter(&a.stats.Late)
 		return Association{Status: AssociationExpired}
 	}
@@ -251,7 +259,7 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 	}
 	// An out-of-order request cannot revive evicted or expired state, even
 	// when its timestamp is still inside the configured timeout window.
-	if clock.captureReady && at.Before(clock.watermark) {
+	if clock.observationReady && retainedAt.Before(clock.watermark) {
 		a.incrementCounter(&a.stats.Late)
 		return Association{Status: AssociationExpired}
 	}
@@ -264,12 +272,19 @@ func (a *Associator) observe(domain clockdomain.Domain, scope string, src, dst n
 	}
 
 	// Distinguish a later reuse of an expired request timestamp from its old exchange.
-	var idInput [44]byte
+	var idInput [52]byte
 	copy(idInput[:32], key[:])
 	binary.BigEndian.PutUint64(idInput[32:40], uint64(at.Unix()))
 	binary.BigEndian.PutUint32(idInput[40:], uint32(at.Nanosecond()))
 	a.recency++
-	entry = associationEntry{domain: domain, recency: a.recency, id: sha256.Sum256(idInput[:]), first: at}
+	identity := idInput[:44]
+	if domain == clockdomain.NativeLiveFlow {
+		// Native elapsed expiry can separate new requests with identical wire and
+		// physical capture times. A new admission is a new exchange in that case.
+		binary.BigEndian.PutUint64(idInput[44:], a.recency)
+		identity = idInput[:]
+	}
+	entry = associationEntry{domain: domain, recency: a.recency, id: sha256.Sum256(identity), first: at, admitted: retainedAt}
 	a.entries[key] = entry
 	return Association{Status: AssociationRequest, ID: hex.EncodeToString(entry.id[:]), RequestSeen: true}
 }
@@ -304,7 +319,7 @@ func (a *Associator) evict() {
 	for k, e := range a.entries {
 		d := e.domain
 		old := entries[d]
-		if !found[d] || e.first.Before(old.first) || e.first.Equal(old.first) && keyLess(k, candidates[d]) {
+		if !found[d] || e.admitted.Before(old.admitted) || e.admitted.Equal(old.admitted) && keyLess(k, candidates[d]) {
 			candidates[d], entries[d], found[d] = k, e, true
 		}
 	}
@@ -323,7 +338,7 @@ func (a *Associator) evict() {
 }
 
 func (a *Associator) clock(domain clockdomain.Domain) *associationClock {
-	if !domain.OwnedReplay() {
+	if domain < clockdomain.Count {
 		return &a.clocks[domain]
 	}
 	if a.ownedClocks == nil {

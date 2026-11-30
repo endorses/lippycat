@@ -40,13 +40,13 @@ func TestScopedMediaAndCacheLifetime(t *testing.T) {
 	require.Empty(t, adapter.FilterCacheKeyForLifetime("same-call", "left", oldLife))
 	// A delayed terminal packet must not schedule completion for the new life.
 	left.CompleteCallLifetime("same-call", oldLife)
-	require.Empty(t, adapter.scoped.timers)
+	require.Nil(t, callCompletionForTest(left, "same-call"))
 	adapter.CleanupCallPorts("same-call")
 	require.Len(t, left.CallIDsForEndpoint("192.0.2.2:10000"), 1)
 	require.Len(t, right.CallIDsForEndpoint("192.0.2.2:10000"), 1)
 }
 func TestScopedCompletionGraceAndReusedLifetime(t *testing.T) {
-	adapter, left, right := scopedFixture(t, 30*time.Millisecond)
+	_, left, right := scopedFixture(t, 30*time.Millisecond)
 	left.AssociateEndpoint("same-call", "192.0.2.2:10000")
 	right.AssociateEndpoint("same-call", "192.0.2.2:10000")
 	old, _ := left.Call("same-call")
@@ -58,13 +58,12 @@ func TestScopedCompletionGraceAndReusedLifetime(t *testing.T) {
 	left.AssociateEndpoint("same-call", "192.0.2.2:10000")
 	first, _ := left.Call("same-call")
 	left.CompleteCallLifetime("same-call", first.Lifetime)
+	completion := callCompletionForTest(left, "same-call")
+	require.NotNil(t, completion)
 	left.FinalizeCallLifetime("same-call", first.Lifetime)
+	require.False(t, completion.wakeup.Stop(), "retirement stops the scheduled callback")
 	left.AssociateEndpoint("same-call", "192.0.2.2:10000")
-	require.Eventually(t, func() bool {
-		adapter.scoped.mu.Lock()
-		defer adapter.scoped.mu.Unlock()
-		return len(adapter.scoped.timers) == 0
-	}, time.Second, time.Millisecond)
+	require.Nil(t, callCompletionForTest(left, "same-call"))
 	current, ok := left.Call("same-call")
 	require.True(t, ok)
 	require.NotEqual(t, first.Lifetime, current.Lifetime)

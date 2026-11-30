@@ -59,14 +59,6 @@ type PacketInfo struct {
 	SourceInterfaceID        uint32 // PCAPNG interface domain; zero for classic PCAP.
 }
 
-// espNullSPICache maps exactly scoped ESP associations confirmed as NULL-encrypted
-// to their inner IP protocol.
-// Once a SPI is confirmed via content heuristic (SIP/RTP detected), subsequent packets
-// from the same SPI are decapsulated without requiring a SIP/RTP payload at the start.
-// This handles TCP continuation segments that carry SDP or later SIP message fragments.
-// Entries expire after 5 minutes; TTL alone is not a finite entry ceiling.
-var espNullSPICache = newTTLCache[espAssociationKey, layers.IPProtocol](5 * time.Minute)
-
 // ipv6FragInfo holds transport-layer information extracted from the first IPv6 fragment.
 // It is used to synthesise a complete transport header for non-first fragments, which
 // carry only the raw continuation bytes of the original datagram.
@@ -77,10 +69,9 @@ type ipv6FragInfo struct {
 	dstPort    uint16
 }
 
-// ipv6FragIDCache maps exactly scoped ESP fragment identities to the transport info
-// that was extracted from the corresponding first fragment.
-// Entries expire after 30 seconds; TTL alone is not a finite entry ceiling.
-var ipv6FragIDCache = newTTLCache[espFragmentKey, ipv6FragInfo](30 * time.Second)
+// The standalone packet helpers share legacy ESP context. Capture sessions
+// allocate their own caches for validated SPI and initial fragment evidence.
+var espNullSPICache, ipv6FragIDCache = newESPCaches(time.Now)
 
 // espNullConfig caches the --esp-null and --esp-icv-size configuration.
 // Initialized once on first use via sync.Once to avoid per-packet Viper reads.
@@ -1062,7 +1053,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		return reportReady(nil, newStartupError("", "initialize IPv6 reassembly", err, "invalid reassembly configuration"))
 	}
 	telemetry.ipv6 = sharedV6Defragmenter
-	domainStates := newCaptureDomainStates(ifaces, installer, sharedDefragmenter, sharedV6Defragmenter)
+	domainStates := newCaptureDomainStates(ifaces, installer, sharedDefragmenter, sharedV6Defragmenter, buffer.liveObservationTime)
 	defer func() {
 		for _, state := range domainStates {
 			state.ipv4.Close()
@@ -1316,7 +1307,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			}
 			telemetry.recordStartupDiscards(attachment)
 			_, canOpenKernel := pif.(interface{ SetKernelHandle() error })
-			startup <- startupResult{link: handle.LinkType(), attachment: attachment, compilerSource: captureCompilerSource{index: uint32(sourceIndex), name: pif.Name(), link: handle.LinkType(), snaplen: handle.SnapLen(), handle: handle, offline: offlineSource, canOpenKernel: canOpenKernel, hasOtherInstaller: installer != nil, closed: compilerClosed, joined: compilerJoined, joinedDone: compilerJoinedDone}}
+			startup <- startupResult{link: handle.LinkType(), attachment: attachment, compilerSource: captureCompilerSource{index: uint32(sourceIndex), name: pif.Name(), link: handle.LinkType(), snaplen: handle.SnapLen(), handle: handle, offline: offlineSource, canOpenKernel: canOpenKernel, installer: installer, closed: compilerClosed, joined: compilerJoined, joinedDone: compilerJoinedDone}}
 			select {
 			case <-startGate:
 				activated = true
@@ -1594,10 +1585,19 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 	if source, ok := iface.(interface{ IsOffline() bool }); ok {
 		offlineInput = source.IsOffline()
 	}
-	scopeESP, scopeFragments := espNullSPICache, ipv6FragIDCache
-	if len(options) > 0 && options[len(options)-1].domainState != nil {
-		scopeESP = options[len(options)-1].domainState.esp
-		scopeFragments = options[len(options)-1].domainState.fragments
+	var scopeESP *ttlCache[espAssociationKey, layers.IPProtocol]
+	var scopeFragments *ttlCache[espFragmentKey, ipv6FragInfo]
+	var fileClock offlineObservationClock
+	switch {
+	case offlineInput:
+		// Each reader owns a capture-time high-water mark, including readers
+		// using this shared capture entry point without the ordered file runner.
+		scopeESP, scopeFragments = newESPCaches(func() time.Time { return fileClock.high })
+	case len(options) > 0 && options[len(options)-1].domainState != nil:
+		state := options[len(options)-1].domainState
+		scopeESP, scopeFragments = state.esp, state.fragments
+	default:
+		scopeESP, scopeFragments = newESPCaches(buffer.liveObservationTime)
 	}
 	var lastOfflineSweep time.Time
 
@@ -1736,12 +1736,15 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 			observer.RecordObservedPacket(iface.Name(), packet.Data())
 		}
 		if offlineInput {
+			fileClock.advance(packet.Metadata().Timestamp)
 			// Ordinary visible records also advance fragment expiry; sweep
 			// cadence must not extend an expired datagram's admission window.
 			defragmenter.AdvanceTime(packet.Metadata().Timestamp)
 			v6defragmenter.AdvanceTime(packet.Metadata().Timestamp)
 			if lastOfflineSweep.IsZero() || packet.Metadata().Timestamp.Sub(lastOfflineSweep) >= defragmenter.config.SweepInterval {
 				defragmenter.DiscardOlderThan(packet.Metadata().Timestamp.Add(-defragmenter.config.StaleAge))
+				scopeESP.Sweep()
+				scopeFragments.Sweep()
 				lastOfflineSweep = packet.Metadata().Timestamp
 			}
 		}

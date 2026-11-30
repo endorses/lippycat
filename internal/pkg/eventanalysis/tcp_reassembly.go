@@ -1234,7 +1234,7 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 	}
 	analysisScope := s.runtime.associationScope(ctx.source, env)
 	identityScope, identityScopeErr := s.runtime.observationIdentityScope(ctx.source, env)
-	eligible := s.runtime.cfg.Policy.Inventory.Enabled && (!s.runtime.watermarkKnown || !ci.Timestamp.Before(s.runtime.watermark)) && (!s.runtime.expiryWatermarkKnown || ci.Timestamp.After(s.runtime.expiryWatermark.Add(-s.runtime.cfg.Connections.IdleTimeout)))
+	eligible := s.runtime.cfg.Policy.Inventory.Enabled && s.runtime.inventoryTimeEligible(ctx.source, ci.Timestamp)
 	if analysisScope != "" && identityScopeErr == nil && !s.summaryOwnerSuperseded() {
 		domain := s.runtime.flowRetentionDomain(ctx.source)
 		if err := s.runtime.connections.SetAnalyzedServiceDomainScoped(env, analysisScope, service, eligible, domain, identityScope); err != nil {
@@ -1244,11 +1244,11 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 			if err != nil {
 				s.runtime.addOwnedCounter(&s.runtime.stats.Invalid, 1)
 			} else {
-				s.runtime.emitInventory(proof)
+				s.runtime.emitInventory(ctx.source, proof)
 			}
 		}
 	}
-	s.runtime.emitNativeMetadata(dnsRetentionDomain(ctx.domain, ctx.source.nativeLive), env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
+	s.runtime.emitNativeMetadata(protocolRetentionDomain(ctx.domain, ctx.source.nativeLive), env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
 	s.partial = false
 }
 
@@ -1372,13 +1372,21 @@ func (r *Runtime) observeTCP(source Source, packet gopacket.Packet, timestamp ti
 	// Keep the existing immutable ancillary capture marks while providing the
 	// exact native namespace before connection lookup and overlap comparison.
 	context.captureInfo = gopacket.CaptureInfo{Timestamp: timestamp, AncillaryData: []interface{}{context}}
-	if tcp.SYN && !tcp.ACK {
-		if previous := r.activeTCPFlows[flowKey]; previous != nil && !r.tcpAssembler.MatchesCurrentGeneration(netFlow, tcp, context) {
-			previous.summarySuperseded = true
-		}
+	active := r.activeTCPFlows[flowKey]
+	if active != nil && tcp.SYN && !tcp.ACK && !r.tcpAssembler.MatchesCurrentGeneration(netFlow, tcp, context) {
+		active.summarySuperseded = true
+		active = nil
 	}
 	if source.nativeLive {
 		r.tcpAssembler.AssembleWithRetentionTime(netFlow, tcp, context, r.liveFlowClocks.local)
+		return
+	}
+	// A valid in-window segment may arrive behind the pass frontier, including
+	// a gap fill with an earlier physical time. Only an existing generation
+	// can renew; the assembler checks overlap and integrity before touching age.
+	if active != nil && r.domain != clockdomain.Live && !timestampUnavailable &&
+		timestamp.Before(r.watermark) && timestamp.Add(r.cfg.Connections.IdleTimeout).After(r.watermark) {
+		r.tcpAssembler.AssembleWithRetentionTime(netFlow, tcp, context, r.watermark)
 		return
 	}
 	r.tcpAssembler.AssembleWithContext(netFlow, tcp, context)

@@ -18,6 +18,10 @@ import (
 
 const AnalysisRevision = "network-observations-v13"
 
+// ReplayActivityRevision identifies pass high-water semantics for connection,
+// stream and DHCP retention and DNS query ownership windows.
+const ReplayActivityRevision = "replay-activity-v1"
+
 type Inventory struct {
 	Enabled                        bool
 	LocalCIDRs                     []string

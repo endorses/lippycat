@@ -1,20 +1,19 @@
 # Socket media admission
 
-This Linux implementation attaches `BPF_PROG_TYPE_SOCKET_FILTER` to a libpcap
-socket. It does not filter host forwarding. `Backend` owns maps; the capture
-installer owns attached program handles and libpcap owns the socket descriptor.
+This Linux implementation attaches `BPF_PROG_TYPE_SOCKET_FILTER` to the capture
+socket. `Backend` owns the maps. The capture binding owns the socket descriptor.
 
 `cilium/ebpf` v0.22.0 loads checked-in little/big-endian objects. The small C
 program is dual MIT/GPL licensed, compatible with the repository's MIT license
 and the kernel's GPL helper requirements. Ordinary builds require no clang.
 
-The initial supported link type is Ethernet, including in-frame single/double
-VLAN headers. Linux cooked capture is rejected at startup: its libpcap synthetic
-header does not exist in the socket packet. Cooked expressions must not be
-translated as though those bytes existed. Hardware-stripped VLAN metadata is
-not needed by endpoint lookup (it sees the resulting Ethernet/IP frame); VLAN
-capture expressions with offload are currently rejected by the installer until
-metadata-aware predicate composition is supported.
+With a live capture predicate, a named Ethernet or loopback source prepares an
+AF_PACKET socket with protocol zero. The program combines the exact capture
+predicate with the RTP admission decision before activation. Its capture
+prefix interprets Linux VLAN presence, tag control information and protocol
+metadata so offsets match the reconstructed physical Ethernet frame. The
+classic VLAN protocol extension uses host byte order. The Linux socket context
+exposes that EtherType in network byte order. [Linux socket filter conversion](https://github.com/torvalds/linux/blob/v6.18/net/core/filter.c).
 
 The explicit classic predicate always executes first. `Translate` uses socket
 `LD_ABS`/`LD_IND`, 32-bit classic arithmetic and skb wire length; unsupported

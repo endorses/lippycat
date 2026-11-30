@@ -20,13 +20,18 @@ import (
 
 func observationExpiryRuntime(t *testing.T) (*Runtime, *events.Dispatcher, *memorySink) {
 	t.Helper()
+	return observationExpiryRuntimeWithTimeout(t, time.Second)
+}
+
+func observationExpiryRuntimeWithTimeout(t *testing.T, timeout time.Duration) (*Runtime, *events.Dispatcher, *memorySink) {
+	t.Helper()
 	producer, err := events.NewLiveProducer("node")
 	require.NoError(t, err)
 	dispatcher, err := events.NewDispatcher(events.Config{QueueSize: 128, SinkQueueSize: 128, Producer: producer})
 	require.NoError(t, err)
 	sink := &memorySink{}
 	require.NoError(t, dispatcher.Register(sink))
-	runtime, err := New(Config{Dispatcher: dispatcher, Flow: flowid.Config{MaxEntries: 32, IdleTimeout: time.Second}, Connections: conntrack.Config{MaxFlows: 32, IdleTimeout: time.Second, HalfOpenTimeout: time.Second}})
+	runtime, err := New(Config{Dispatcher: dispatcher, Flow: flowid.Config{MaxEntries: 32, IdleTimeout: timeout}, Connections: conntrack.Config{MaxFlows: 32, IdleTimeout: timeout, HalfOpenTimeout: timeout}})
 	require.NoError(t, err)
 	require.NoError(t, dispatcher.Start(context.Background()))
 	t.Cleanup(func() { runtime.Close(); require.NoError(t, dispatcher.Close(context.Background())) })

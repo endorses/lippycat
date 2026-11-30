@@ -8,12 +8,14 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
@@ -120,4 +122,47 @@ func TestAdmissionHunterDomainsAndLateSelection(t *testing.T) {
 	router.domains[0].tracker.Shutdown()
 	require.NotContains(t, backend.entries, want)
 	require.Contains(t, backend.entries, second, "one domain teardown removed another domain")
+}
+
+func TestHunterPendingSDPUsesLiveAdmissionClock(t *testing.T) {
+	for _, age := range []time.Duration{time.Second - time.Nanosecond, time.Second} {
+		t.Run(age.String(), func(t *testing.T) {
+			cfg := mediaadmission.DefaultConfig()
+			cfg.Enabled, cfg.PendingTTL = true, time.Second
+			backend := &hunterAdmissionMap{entries: make(map[mediaadmission.EndpointKey]struct{})}
+			controller, err := mediaadmission.NewController(t.Context(), cfg, backend)
+			require.NoError(t, err)
+			metadata, err := mediaadmission.NewMetadataStore(cfg)
+			require.NoError(t, err)
+			session := &admissionintegration.Session{Config: cfg, Controller: controller, Metadata: metadata}
+			t.Cleanup(func() { require.NoError(t, session.Close()) })
+			base := time.Unix(1000000000, 0)
+			var elapsed atomic.Int64
+			native := voip.DefaultConfig()
+			native.ObservationClock = observationclock.NewLive(func() time.Time { return base.Add(time.Duration(elapsed.Load())) })
+			router, err := newAdmissionHunterRouter(t.Context(), admissionForwarder{}, session, []string{"signal"}, *native)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, router.Close()) })
+			t.Cleanup(router.domains[0].tracker.Shutdown)
+			filter := &admissionMatch{}
+			router.SetApplicationFilter(filter)
+			invite := admissionUDPPacket(t, "signal", admissionMessage(retirementSDP("192.0.2.2", 4000)))
+			router.ProcessPacket(invite)
+			require.Positive(t, metadata.Stats().Dialogs)
+			require.Empty(t, backend.entries)
+			filter.selected = true
+			elapsed.Store(int64(age))
+			selecting := admissionUDPPacket(t, "signal", admissionMessage(""))
+			selecting.Packet.Metadata().Timestamp = invite.Packet.Metadata().Timestamp.Add(24 * time.Hour)
+			router.ProcessPacket(selecting)
+			keys, err := backend.ListEndpoints(t.Context(), 0)
+			require.NoError(t, err)
+			if age == cfg.PendingTTL {
+				require.Empty(t, keys)
+				require.Positive(t, metadata.Stats().Expired)
+			} else {
+				require.Len(t, keys, 2)
+			}
+		})
+	}
 }

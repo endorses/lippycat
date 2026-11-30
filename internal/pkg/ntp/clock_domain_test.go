@@ -77,3 +77,49 @@ func TestClockDomainsNTPGlobalPressureIgnoresIncomparableDates(t *testing.T) {
 	require.Equal(t, live.ID, a.ObserveDomain(clockdomain.Live, "scope", server, client, past.Add(2*time.Second), &reply).ID)
 	require.LessOrEqual(t, int64(unsafe.Sizeof(associationEntry{}))+32, AssociationEntryBytes)
 }
+
+func TestNativeNTPUsesElapsedExpiryAndPhysicalRequestOrder(t *testing.T) {
+	const age = 10 * time.Second
+	cfg := Config{MaxEntries: 3, MaxBytes: 3 * AssociationEntryBytes, Timeout: age}
+	a, err := NewAssociator(cfg)
+	require.NoError(t, err)
+	client, server := netip.MustParseAddrPort("192.0.2.1:40000"), netip.MustParseAddrPort("192.0.2.2:123")
+	hw := time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
+	elapsed := time.Time{}
+	const local = clockdomain.NativeLiveFlow
+	query := Observation{Mode: 3, Transmit: Timestamp{Raw: 123}}
+	reply := Observation{Mode: 4, Origin: query.Transmit}
+	native := a.ObserveDomainAt(local, "scope", client, server, hw, elapsed, &query)
+	transported := a.ObserveDomain(clockdomain.Live, "scope", client, server, hw, &query)
+	replay := a.ObserveDomain(clockdomain.Replay, "scope", client, server, hw, &query)
+	require.Equal(t, AssociationRequest, native.Status)
+	require.NotEqual(t, transported.ID, native.ID)
+	require.NotEqual(t, replay.ID, native.ID)
+	require.Equal(t, 3*AssociationEntryBytes, a.Stats().Bytes)
+
+	a.AdvanceDomain(clockdomain.Live, hw.Add(time.Hour))
+	require.Equal(t, AssociationMissing, a.ObserveDomainAt(local, "scope", server, client, hw.Add(-time.Nanosecond), elapsed, &reply).Status)
+	before := elapsed.Add(age - time.Nanosecond)
+	require.Equal(t, native.ID, a.ObserveDomainAt(local, "scope", server, client, hw.Add(24*time.Hour), before, &reply).ID)
+	// A duplicate is ambiguous, but cannot renew the original request's deadline.
+	require.Equal(t, AssociationAmbiguous, a.ObserveDomainAt(local, "scope", client, server, hw, before, &query).Status)
+	require.Equal(t, AssociationMissing, a.ObserveDomainAt(local, "scope", server, client, hw.Add(time.Second), elapsed.Add(age), &reply).Status)
+	require.Equal(t, replay.ID, a.ObserveDomain(clockdomain.Replay, "scope", server, client, hw.Add(time.Second), &reply).ID)
+	renewed := a.ObserveDomainAt(local, "scope", client, server, hw, elapsed.Add(age), &query)
+	require.Equal(t, AssociationRequest, renewed.Status)
+	require.NotEqual(t, native.ID, renewed.ID, "elapsed expiry permits a fresh exchange with identical physical time")
+	a.ResetDomain(local)
+	require.Empty(t, a.ownedClocks)
+	require.Equal(t, 1, a.Stats().Entries)
+	require.Equal(t, AssociationRequest, a.ObserveDomainAt(local, "scope", client, server, hw.Add(-time.Hour), elapsed, &query).Status)
+
+	another, err := NewAssociator(cfg)
+	require.NoError(t, err)
+	require.Equal(t, native.ID, another.ObserveDomainAt(local, "scope", client, server, hw, hw.Add(7*time.Hour), &query).ID)
+	another.ObserveDomain(clockdomain.Replay, "scope", client, server, hw, &query)
+	another.ObserveDomain(clockdomain.Live, "scope", client, server, hw, &query)
+	another.ObserveDomain(clockdomain.Live, "other", client, server, hw, &query)
+	require.EqualValues(t, 1, another.Stats().Evicted)
+	require.Equal(t, 3*AssociationEntryBytes, another.Stats().Bytes)
+	require.Equal(t, AssociationMissing, another.ObserveDomainAt(local, "scope", server, client, hw, hw.Add(7*time.Hour), &reply).Status)
+}

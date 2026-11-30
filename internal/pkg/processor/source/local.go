@@ -268,23 +268,23 @@ type LocalSource struct {
 	observationDomains              atomic.Pointer[map[string]mediaadmission.DomainID]
 	radiusProcessor                 *radius.CaptureProcessor
 	// Configuration
-	config                     LocalSourceConfig
-	configError                error
-	forwardingPayloadPool      *payloadbudget.Pool
-	observationClock           *observationclock.Clock
-	smsObservationClock        *observationclock.Clock
-	observationClockConfigured bool
-	finalObservation           time.Time
-	finalObservationKnown      bool
-	finitePayload              *finiteRawPayloadGate
-	finitePayloadFailed        atomic.Bool
-	replayPassBoundaries       bool
-	replayPassRearm            func(context.Context, uint32) error
-	captureEpoch               atomic.Pointer[string]
-	firstCaptureEpoch          atomic.Pointer[string]
-	currentReplayPass          atomic.Uint32
-	pendingReplayPass          atomic.Uint32
-	fragmentOwner              atomic.Pointer[sourceFragmentOwner]
+	config                LocalSourceConfig
+	configError           error
+	forwardingPayloadPool *payloadbudget.Pool
+	observationClock      atomic.Pointer[observationclock.Clock]
+	smsObservationClock   *observationclock.Clock
+	observationClockFixed bool
+	finalObservation      time.Time
+	finalObservationKnown bool
+	finitePayload         *finiteRawPayloadGate
+	finitePayloadFailed   atomic.Bool
+	replayPassBoundaries  bool
+	replayPassRearm       func(context.Context, uint32) error
+	captureEpoch          atomic.Pointer[string]
+	firstCaptureEpoch     atomic.Pointer[string]
+	currentReplayPass     atomic.Uint32
+	pendingReplayPass     atomic.Uint32
+	fragmentOwner         atomic.Pointer[sourceFragmentOwner]
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]
@@ -508,10 +508,6 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 			scope.OriginNodeID = cfg.ProcessorID + "-local"
 		}
 	}
-	radiusProcessor, err := radius.NewLiveCaptureProcessor(scope, cfg.RADIUSCorrelation, cfg.RADIUSPorts...)
-	if err != nil {
-		return nil, fmt.Errorf("initialize RADIUS capture: %w", err)
-	}
 	clock := observationclock.NewLive(nil)
 	if len(cfg.OfflineFiles) > 0 {
 		clock = observationclock.NewReplay()
@@ -521,23 +517,30 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		smsClock = observationclock.NewReplay()
 	}
 	s := &LocalSource{
-		radiusProcessor:         radiusProcessor,
 		liveBoundaryNow:         time.Now,
-		forwardingPayloadPool:   payloadbudget.New(cfg.ForwardingPayloadBytes),
 		learnedBaseUnrestricted: cfg.BPFFilter == "",
 		config:                  cfg,
-		currentBatch:            make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize),
-		holdingRegistry:         packetqueuetelemetry.NewHoldingRegistry(),
-		batches:                 make(chan *PacketBatch, cfg.BatchBuffer),
-		batchQueueEpoch:         rand.Text(),
-		stats:                   newLocalAtomicStats(),
-		callFilterCache:         newCallFilterCacheWithClock(cfg.CallFilterCacheSize, clock),
-		observationClock:        clock,
 		smsObservationClock:     smsClock,
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
 		initialCaptureReady:     make(chan struct{}),
 	}
+	s.observationClock.Store(clock)
+	radiusConfig := cfg.RADIUSCorrelation
+	if radiusConfig.Now == nil {
+		radiusConfig.Now = s.radiusLiveNow
+	}
+	s.radiusProcessor, err = radius.NewLiveCaptureProcessor(scope, radiusConfig, cfg.RADIUSPorts...)
+	if err != nil {
+		return nil, fmt.Errorf("initialize RADIUS capture: %w", err)
+	}
+	s.forwardingPayloadPool = payloadbudget.New(cfg.ForwardingPayloadBytes)
+	s.currentBatch = make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize)
+	s.holdingRegistry = packetqueuetelemetry.NewHoldingRegistry()
+	s.batches = make(chan *PacketBatch, cfg.BatchBuffer)
+	s.batchQueueEpoch = rand.Text()
+	s.stats = newLocalAtomicStats()
+	s.callFilterCache = newCallFilterCacheWithClock(cfg.CallFilterCacheSize, clock)
 	s.initializeHoldings()
 	s.finitePayload = newFiniteRawPayloadGate(s.forwardingPayloadPool, s.sendBatch)
 	if len(cfg.OfflineFiles) != 0 {
@@ -725,7 +728,7 @@ func (s *LocalSource) captureHeartbeatFields() []any {
 
 func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 	var liveNow func() time.Time
-	if clock := s.observationClock; clock != nil && !clock.Replay() {
+	if clock := s.ObservationClock(); clock != nil && !clock.Replay() {
 		liveNow = clock.Now
 	}
 	packetBuffer, err := capture.NewPacketBufferWithConfig(s.ctx, capture.PacketBufferConfig{
@@ -2065,7 +2068,7 @@ func (s *LocalSource) validateLivePredicateLocked(predicate *bpfutil.Predicate) 
 	if predicate == nil {
 		return nil
 	}
-	if s.config.FilterInstaller != nil && s.config.CaptureInterfaces == nil && len(predicate.All)+len(predicate.Any) != 0 {
+	if _, exact := s.config.FilterInstaller.(capture.KernelFilterInstaller); s.config.FilterInstaller != nil && !exact && s.config.CaptureInterfaces == nil && len(predicate.All)+len(predicate.Any) != 0 {
 		return capture.ErrKernelPolicyInstallerConflict
 	}
 	if active := s.confirmedCapture.Load(); active != nil && active.compiler != nil && s.CaptureReady() {

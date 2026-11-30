@@ -251,6 +251,7 @@ type Processor struct {
 
 // callState holds internal state for a tracked call.
 type callState struct {
+	completion           *scopedCompletion
 	localSIPQualified    bool
 	localSelectionClosed bool
 	keyRetention         *sipretention.Lease
@@ -263,14 +264,17 @@ type callState struct {
 	lastUpdated    time.Time
 }
 
-// New creates a new VoIPProcessor with the given configuration.
-func (s *callState) releaseSIPRetention() {
+func (s *callState) release() {
 	if s != nil {
+		if s.completion != nil && s.completion.wakeup != nil {
+			s.completion.wakeup.Stop()
+		}
 		s.retention.Release()
 		s.keyRetention.Release()
 	}
 }
 
+// New creates a new VoIPProcessor with the given configuration.
 func New(cfg Config) *Processor {
 	if cfg.ObservationClock == nil {
 		cfg.ObservationClock = observationclock.NewLive(nil)
@@ -506,7 +510,7 @@ func (p *Processor) Close() {
 	// Release every association on shutdown. The processor is the sole owner of
 	// these maps, so retaining them after Close only prolongs endpoint/call data.
 	for _, state := range p.calls {
-		state.releaseSIPRetention()
+		state.release()
 	}
 	clear(p.calls)
 	p.mu.Unlock()
@@ -571,22 +575,29 @@ func (p *Processor) cleanupExpiredCallsAt(now time.Time) {
 	}
 	var notifications []pendingNotification
 	for callID, state := range p.calls {
-		if !now.Before(state.lastUpdated.Add(p.config.CallTimeout)) {
+		reason := callregistry.EndTimeout
+		if state.completionDue(now) {
+			reason = p.pendingCompletion[callID]
+		} else {
+			if now.Before(state.lastUpdated.Add(p.config.CallTimeout)) {
+				continue
+			}
 			if p.completionHandler != nil {
 				if _, pending := p.pendingCompletion[callID]; pending {
 					continue
 				}
-				p.pendingCompletion[callID] = callregistry.EndTimeout
+				p.pendingCompletion[callID] = reason
 				state.localSelectionClosed = true
 				notifications = append(notifications, pendingNotification{call: state.info, handler: p.completionHandler})
 				continue
 			}
-			if state := p.calls[callID]; state != nil {
-				state.releaseSIPRetention()
-			}
-			delete(p.calls, callID)
-			p.registry.Remove(callID, callregistry.EndTimeout)
 		}
+		state.release()
+		delete(p.pendingCompletion, callID)
+		delete(p.calls, callID)
+		p.mu.Unlock()
+		p.registry.Remove(callID, reason)
+		p.mu.Lock()
 	}
 	p.mu.Unlock()
 	p.eventMu.Unlock()
@@ -704,7 +715,7 @@ func (p *Processor) evictOldestCallLocked(excludeCallID string) (CallInfo, bool)
 			state.localSelectionClosed = true
 			return state.info, true
 		}
-		state.releaseSIPRetention()
+		state.release()
 		delete(p.calls, oldestID)
 		p.registry.Remove(oldestID, callregistry.EndEvicted)
 		return state.info, true
@@ -738,7 +749,7 @@ func (p *Processor) callKeySnapshot(callID string) (callregistry.Call, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	state, ok := p.calls[callID]
-	if !ok {
+	if !ok || state.completionExpired(p.config.ObservationClock) {
 		return callregistry.Call{}, false
 	}
 	return state.info, true
@@ -846,7 +857,7 @@ func (p *Processor) removeCall(callID string, reason callregistry.EndReason) {
 	_, exists := p.calls[callID]
 	if exists {
 		if state := p.calls[callID]; state != nil {
-			state.releaseSIPRetention()
+			state.release()
 		}
 		delete(p.calls, callID)
 		delete(p.pendingCompletion, callID)
@@ -987,7 +998,7 @@ func (p *Processor) finalizeCallKeyLifetime(callID string, lifetime callregistry
 		reason = callregistry.EndCompleted
 	}
 	if state := p.calls[callID]; state != nil {
-		state.releaseSIPRetention()
+		state.release()
 	}
 	delete(p.calls, callID)
 	delete(p.pendingCompletion, callID)

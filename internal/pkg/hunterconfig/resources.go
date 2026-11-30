@@ -67,6 +67,7 @@ type Resources struct {
 	packetSpool                                          PacketSpoolResources
 	forwardMode, eventProfile, packetProfile             selectedChoice
 	DiskEnabled, Promiscuous                             bool
+	transport                                            cmdutil.SecurityTransport
 	esp                                                  ESPResolution
 	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
@@ -340,6 +341,13 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		r.sources[key] = source
 	}
 	r.IPv6Defrag, sources, err = capture.ResolveIPv6DefragConfigWithSource(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range sources {
+		r.sources[key] = source
+	}
+	r.transport, sources, err = cmdutil.ResolveSecurityTransportWithSources(v, flags, "hunter", false)
 	if err != nil {
 		return Resources{}, err
 	}

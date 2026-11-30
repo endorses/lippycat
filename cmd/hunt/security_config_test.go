@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -46,17 +47,39 @@ func TestCheckedHunterConfigConsumesSecurityBooleanSources(t *testing.T) {
 	previousFlags := eventPolicyFlags
 	viper.Reset()
 	t.Cleanup(func() { *viper.GetViper() = previous; eventPolicyFlags = previousFlags })
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.INSECURE", "true")
+	t.Setenv("HUNTER.TLS.SKIP_VERIFY", "PRIVATE-unbound")
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
 	eventPolicyFlags = pflag.NewFlagSet("security", pflag.ContinueOnError)
 	var insecure, skip bool
 	cmdutil.RegisterSecurityBoolFlag(eventPolicyFlags, &insecure, "insecure", "hunter.insecure", "test")
 	cmdutil.RegisterSecurityBoolFlag(eventPolicyFlags, &skip, "tls-skip-verify", "hunter.tls.skip_verify", "test")
+	baseline, err := buildHunterConfigChecked(hunterConfigSpec{protocol: protocolcatalog.MustLookup("generic")})
+	require.NoError(t, err)
+	require.True(t, baseline.TLSEnabled)
+	require.False(t, baseline.TLSSkipVerify)
 	path := filepath.Join(t.TempDir(), "hunter.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("hunter:\n  insecure: true\n  tls:\n    skip_verify: false\n"), 0600))
 	require.NoError(t, cmdutil.LoadConfigFile(viper.GetViper(), path))
 	spec := hunterConfigSpec{protocol: protocolcatalog.MustLookup("generic")}
 	config, err := buildHunterConfigChecked(spec)
 	require.NoError(t, err)
+	checkReport := func(wantSource cmdutil.SettingSource) {
+		t.Helper()
+		settings, err := hunterconfig.Resolve(viper.GetViper(), eventPolicyFlags)
+		require.NoError(t, err)
+		report, err := settings.Report("live")
+		require.NoError(t, err)
+		decisions := map[string]hunterconfig.Resource{}
+		for _, row := range report.Resources {
+			decisions[row.Key] = row
+		}
+		require.Equal(t, !config.TLSEnabled, decisions["hunter.insecure"].Requested)
+		require.Equal(t, config.TLSSkipVerify, decisions["hunter.tls.skip_verify"].Requested)
+		require.Equal(t, wantSource, decisions["hunter.tls.skip_verify"].Source)
+	}
+	checkReport(cmdutil.SourceConfiguration)
 	require.False(t, config.TLSEnabled)
 	t.Setenv("LIPPYCAT_HUNTER_INSECURE", "false")
 	t.Setenv("LIPPYCAT_HUNTER_TLS_SKIP_VERIFY", "true")
@@ -64,8 +87,10 @@ func TestCheckedHunterConfigConsumesSecurityBooleanSources(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, config.TLSEnabled)
 	require.True(t, config.TLSSkipVerify)
+	checkReport(cmdutil.SourceEnvironment)
 	require.NoError(t, eventPolicyFlags.Set("tls-skip-verify", "false"))
 	config, err = buildHunterConfigChecked(spec)
 	require.NoError(t, err)
 	require.False(t, config.TLSSkipVerify)
+	checkReport(cmdutil.SourceFlag)
 }

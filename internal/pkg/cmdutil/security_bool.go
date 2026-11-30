@@ -29,37 +29,56 @@ type SecurityTransport struct {
 }
 
 func ResolveSecurityTransport(v *viper.Viper, flags *pflag.FlagSet, role string, server bool) (SecurityTransport, error) {
+	result, _, err := ResolveSecurityTransportWithSources(v, flags, role, server)
+	return result, err
+}
+
+// ResolveSecurityTransportWithSources resolves exactly the transport switches
+// selected at startup. Credentials and endpoints are outside this policy.
+func ResolveSecurityTransportWithSources(v *viper.Viper, flags *pflag.FlagSet, role string, server bool) (SecurityTransport, map[string]SettingSource, error) {
 	var result SecurityTransport
 	var err error
-	result.Production, err = tlsutil.ValidateProductionMode()
+	var present bool
+	sources := map[string]SettingSource{"LIPPYCAT_PRODUCTION": SourceDefault}
+	result.Production, present, err = tlsutil.ProductionModeSetting()
+	if present {
+		sources["LIPPYCAT_PRODUCTION"] = SourceEnvironment
+	}
 	if err != nil {
-		return result, err
+		return result, sources, err
+	}
+	lookup := v
+	if role == "hunter" {
+		// AutomaticEnv on the root command otherwise accepts bare dotted names.
+		// Keep the original owner for its selected-file alias metadata.
+		lookup = environmentLookup(v, "LIPPYCAT")
+		lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	}
 	prefix := "LIPPYCAT_" + strings.ToUpper(role)
-	result.Insecure, err = (SecurityBoolSetting{Key: role + ".insecure", Flag: "insecure", Environment: prefix + "_INSECURE", LegacyFileKey: "insecure"}).Resolve(v, flags)
+	result.Insecure, sources[role+".insecure"], err = (SecurityBoolSetting{Key: role + ".insecure", Flag: "insecure", Environment: prefix + "_INSECURE", LegacyFileKey: "insecure"}).resolveWithSource(v, lookup, flags)
 	if err != nil {
-		return result, err
+		return result, sources, err
 	}
 	if server {
-		result.ClientAuth, err = (SecurityBoolSetting{Key: role + ".tls.client_auth", Flag: "tls-client-auth", Environment: prefix + "_TLS_CLIENT_AUTH"}).Resolve(v, flags)
+		result.ClientAuth, sources[role+".tls.client_auth"], err = (SecurityBoolSetting{Key: role + ".tls.client_auth", Flag: "tls-client-auth", Environment: prefix + "_TLS_CLIENT_AUTH"}).resolveWithSource(v, lookup, flags)
 	} else {
-		result.SkipVerify, err = (SecurityBoolSetting{Key: role + ".tls.skip_verify", Flag: "tls-skip-verify", Environment: prefix + "_TLS_SKIP_VERIFY"}).Resolve(v, flags)
+		result.SkipVerify, sources[role+".tls.skip_verify"], err = (SecurityBoolSetting{Key: role + ".tls.skip_verify", Flag: "tls-skip-verify", Environment: prefix + "_TLS_SKIP_VERIFY"}).resolveWithSource(v, lookup, flags)
 	}
 	if err != nil {
-		return result, err
+		return result, sources, err
 	}
 	if result.Production {
 		if result.Insecure {
-			return result, errors.New("LIPPYCAT_PRODUCTION=true does not allow --insecure")
+			return result, sources, errors.New("LIPPYCAT_PRODUCTION=true does not allow --insecure")
 		}
 		if server && !result.ClientAuth {
-			return result, errors.New("LIPPYCAT_PRODUCTION=true requires mutual TLS (--tls-client-auth)")
+			return result, sources, errors.New("LIPPYCAT_PRODUCTION=true requires mutual TLS (--tls-client-auth)")
 		}
 		if result.SkipVerify {
-			return result, errors.New("LIPPYCAT_PRODUCTION=true does not allow --tls-skip-verify")
+			return result, sources, errors.New("LIPPYCAT_PRODUCTION=true does not allow --tls-skip-verify")
 		}
 	}
-	return result, nil
+	return result, sources, nil
 }
 
 type securityBoolState struct {

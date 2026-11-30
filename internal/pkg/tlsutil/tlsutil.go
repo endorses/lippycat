@@ -35,13 +35,21 @@ type ClientConfig struct {
 // an invalid environment value. Empty (including whitespace) preserves the
 // disabled default; nonempty values must be true or false, ignoring case.
 func ValidateProductionMode() (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LIPPYCAT_PRODUCTION"))) {
+	enabled, _, err := ProductionModeSetting()
+	return enabled, err
+}
+
+// ProductionModeSetting returns the checked policy and whether the environment
+// supplied it. An explicitly empty value retains the disabled policy.
+func ProductionModeSetting() (enabled, present bool, err error) {
+	raw, present := os.LookupEnv("LIPPYCAT_PRODUCTION")
+	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "false":
-		return false, nil
+		return false, present, nil
 	case "true":
-		return true, nil
+		return true, present, nil
 	default:
-		return false, fmt.Errorf("LIPPYCAT_PRODUCTION must be true or false")
+		return false, present, fmt.Errorf("LIPPYCAT_PRODUCTION must be true or false")
 	}
 }
 

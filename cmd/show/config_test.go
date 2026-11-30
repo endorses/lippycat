@@ -22,6 +22,7 @@ func isolatedShowConfig(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	for _, key := range []string{
+		"LIPPYCAT_PRODUCTION", "LIPPYCAT_HUNTER_INSECURE", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY",
 		"LIPPYCAT_DETECTOR_MAX_FLOWS", "LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES", "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS",
 		"LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", "LIPPYCAT_HUNTER_BUFFER_SIZE", "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE",
 		"LIPPYCAT_HUNTER_BATCH_SIZE", "LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS", "LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE",
@@ -67,6 +68,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
 	expected := map[string]bool{
+		"LIPPYCAT_PRODUCTION": true, "hunter.insecure": true, "hunter.tls.skip_verify": true,
 		"hunter.shutdown_drain_timeout_ms": true, "hunter.shutdown_timeout_ms": true,
 		"hunter.buffer_size": true, "hunter.sip_buffer_size": true, "hunter.batch_size": true,
 		"hunter.batch_timeout_ms": true, "hunter.batch_queue_size": true, "hunter.slow_interval_ms": true,
@@ -949,4 +951,87 @@ func TestShowConfigEffectiveDetectorLimits(t *testing.T) {
 	out, _, err := executeShowConfig(t, "--effective")
 	require.ErrorContains(t, err, "detector.max_flows")
 	require.Empty(t, out)
+}
+
+func TestEffectiveTransportPolicyValuesAndSources(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.INSECURE", "true")
+	t.Setenv("HUNTER.TLS.SKIP_VERIFY", "PRIVATE-unbound")
+
+	check := func(input string) map[string]map[string]any {
+		t.Helper()
+		before := viper.AllSettings()
+		out, stderr, err := executeShowConfig(t, "--effective", "--source", input)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		require.NotContains(t, out, "PRIVATE")
+		require.Equal(t, before, viper.AllSettings())
+		_, rows := decodeShowResources(t, out)
+		return rows
+	}
+	expect := func(row map[string]any, requested bool, effective any, origin, status, scope string) {
+		t.Helper()
+		require.Equal(t, requested, row["requested"])
+		require.Equal(t, effective, row["effective"])
+		require.Equal(t, origin, row["source"])
+		require.Equal(t, status, row["status"])
+		require.Equal(t, scope, row["scope"])
+		require.Equal(t, "boolean", row["requested_unit"])
+		require.Equal(t, "boolean", row["unit"])
+	}
+	rows := check("live")
+	expect(rows["LIPPYCAT_PRODUCTION"], false, false, "default", "active", "hunter_transport_policy")
+	expect(rows["hunter.insecure"], false, false, "default", "active", "hunter_processor_transport")
+	expect(rows["hunter.tls.skip_verify"], false, false, "default", "active", "hunter_processor_tls_server_verification")
+
+	// The root alias is file-only.
+	loadShowConfig(t, "insecure: true\n")
+	rows = check("live")
+	expect(rows["hunter.insecure"], true, true, "configuration", "active", "hunter_processor_transport")
+	expect(rows["hunter.tls.skip_verify"], false, nil, "default", "inactive", "hunter_processor_tls_server_verification")
+	// Inspecting TLS policy neither opens the CA file nor publishes the API key.
+	loadShowConfig(t, "insecure: true\nhunter:\n  api_key: PRIVATE-key\n  tls:\n    ca_file: /PRIVATE/not-a-file\n")
+	t.Setenv("LIPPYCAT_HUNTER_INSECURE", "false")
+	t.Setenv("LIPPYCAT_HUNTER_TLS_SKIP_VERIFY", "false")
+	t.Setenv("LIPPYCAT_PRODUCTION", " TrUe ")
+	rows = check("offline")
+	expect(rows["LIPPYCAT_PRODUCTION"], true, true, "environment", "active", "hunter_transport_policy")
+	expect(rows["hunter.insecure"], false, false, "environment", "active", "hunter_processor_transport")
+	expect(rows["hunter.tls.skip_verify"], false, false, "environment", "active", "hunter_processor_tls_server_verification")
+	t.Setenv("LIPPYCAT_PRODUCTION", " ")
+	t.Setenv("LIPPYCAT_HUNTER_TLS_SKIP_VERIFY", "true")
+	rows = check("live")
+	expect(rows["LIPPYCAT_PRODUCTION"], false, false, "environment", "active", "hunter_transport_policy")
+	expect(rows["hunter.tls.skip_verify"], true, true, "environment", "active", "hunter_processor_tls_server_verification")
+
+	// A memory-only event pass does not acquire a reliable destination.
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+	t.Setenv("LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", "memory_only")
+	rows = check("offline")
+	expect(rows["hunter.tls.skip_verify"], true, true, "environment", "active", "hunter_processor_tls_server_verification")
+}
+
+func TestEffectiveTransportRejectsContradictionsAndRedacts(t *testing.T) {
+	for _, tc := range []struct{ name, mode, yaml, production, reason string }{
+		{"plain with verification override", "live", "hunter:\n  insecure: true\n  tls:\n    skip_verify: true", "", "TLS settings require TLS"},
+		{"alias conflict", "live", "insecure: false\nhunter:\n  insecure: true", "", "conflict"},
+		{"malformed bool", "live", "hunter:\n  tls:\n    skip_verify: PRIVATE-invalid", "", "hunter.tls.skip_verify must be true or false"},
+		{"malformed production", "live", "{}", "PRIVATE-invalid", "LIPPYCAT_PRODUCTION must be true or false"},
+		{"production plaintext", "live", "hunter:\n  insecure: true", "true", "does not allow --insecure"},
+		{"production skip", "live", "hunter:\n  tls:\n    skip_verify: true", "true", "does not allow --tls-skip-verify"},
+		{"reliable raw", "live", "hunter:\n  insecure: true\n  packets:\n    delivery_profile: reliable", "", "reliable raw packets require verified mutual TLS"},
+		{"file packets", "offline", "hunter:\n  tls:\n    skip_verify: true", "", "best-effort file replay requires verified mutual TLS"},
+		{"reliable event", "live", "hunter:\n  forward_mode: events\n  tls:\n    skip_verify: true", "", "reliable event destinations require verified mutual TLS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedShowConfig(t)
+			loadShowConfig(t, tc.yaml+"\n")
+			t.Setenv("LIPPYCAT_PRODUCTION", tc.production)
+			out, stderr, err := executeShowConfig(t, "--effective", "--source", tc.mode)
+			require.ErrorContains(t, err, tc.reason)
+			require.Empty(t, out)
+			require.NotContains(t, stderr+err.Error(), "PRIVATE")
+		})
+	}
 }

@@ -36,6 +36,9 @@ func (r Resources) Report(source string) (Report, error) {
 	if source != "live" && source != "offline" {
 		return Report{}, fmt.Errorf("hunter resource source must be live or offline")
 	}
+	if err := r.validateTransportPolicy(source); err != nil {
+		return Report{}, err
+	}
 	report := Report{Version: 1, Role: "hunter", Source: source}
 	add := func(key string, requested, effective any, requestedUnit, unit, scope, requiredSource string, active bool) {
 		status := "active"
@@ -98,6 +101,9 @@ func (r Resources) Report(source string) (Report, error) {
 	add(ReadTimeoutSetting.Key, r.ReadTimeoutMS, int64(timeout/time.Millisecond), "milliseconds", "milliseconds", "per_live_capture_handle", "live", true)
 	add(CapturePayloadSetting.Key, r.CapturePayloadBytes, r.CapturePayloadBytes, "bytes", "bytes", "source_admission_lanes_merger_inflight", "", true)
 	add(ForwardingPayloadSetting.Key, r.ForwardingPayloadBytes, r.ForwardingPayloadBytes, "bytes", "bytes", "queue_batch_sender_payload", "", true)
+	add("LIPPYCAT_PRODUCTION", r.transport.Production, r.transport.Production, "boolean", "boolean", "hunter_transport_policy", "", true)
+	add("hunter.insecure", r.transport.Insecure, r.transport.Insecure, "boolean", "boolean", "hunter_processor_transport", "", true)
+	add("hunter.tls.skip_verify", r.transport.SkipVerify, r.transport.SkipVerify, "boolean", "boolean", "hunter_processor_tls_server_verification", "", !r.transport.Insecure)
 	add(FailoverAttemptTimeoutKey, r.failover.AttemptTimeout.String(), int64(r.failover.AttemptTimeout), "Go_duration", "nanoseconds", "processor_connection_attempt", "", true)
 	add(FailoverReconnectAttemptsSetting.Key, r.failover.ReconnectAttempts, r.failover.ReconnectAttempts, "attempts", "attempts", "active_processor_reconnect", "", true)
 	add(FailoverRetryInitialKey, r.failover.RetryInitial.String(), int64(r.failover.RetryInitial), "Go_duration", "nanoseconds", "per_processor_cooldown", "", true)
@@ -162,4 +168,28 @@ func (r Resources) Report(source string) (Report, error) {
 		add(key, field.value, field.value, field.unit, field.unit, field.scope, "offline", field.name != "max_temp_bytes")
 	}
 	return report, nil
+}
+
+// Check only contradictions that follow from the reported policy. Certificate
+// files, destination identities and credentials belong to startup validation.
+func (r Resources) validateTransportPolicy(source string) error {
+	if !r.transport.Insecure && !r.transport.SkipVerify {
+		return nil
+	}
+	if r.transport.Insecure && r.transport.SkipVerify {
+		return fmt.Errorf("hunter TLS settings require TLS (cannot use with --insecure)")
+	}
+	if r.forwardMode.effective == "events" {
+		if r.eventProfile.effective == "reliable" {
+			return fmt.Errorf("reliable event destinations require verified mutual TLS")
+		}
+		return nil
+	}
+	if r.packetProfile.effective == "reliable" {
+		return fmt.Errorf("reliable raw packets require verified mutual TLS")
+	}
+	if source == "offline" {
+		return fmt.Errorf("best-effort file replay requires verified mutual TLS")
+	}
+	return nil
 }

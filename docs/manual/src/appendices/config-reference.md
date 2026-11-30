@@ -624,6 +624,8 @@ Explicit flags override the exact environment variable, YAML, then the default. 
 
 #### Hunter TLS {#hunter-tls}
 
+The effective hunter report shows which source set `LIPPYCAT_PRODUCTION`, `hunter.insecure` and `hunter.tls.skip_verify`. Use `LIPPYCAT_HUNTER_INSECURE` and `LIPPYCAT_HUNTER_TLS_SKIP_VERIFY` for environment overrides. With plaintext transport, certificate verification has a null effective value. Conflicting transport settings cause an error before capture.
+
 | Key                      | Type    | Default | Description                                                             |
 | ------------------------ | ------- | ------- | ----------------------------------------------------------------------- |
 | `hunter.api_key`         | string  | `""`    | Optional API key for processor authentication; requires TLS.            |

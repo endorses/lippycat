@@ -2,12 +2,14 @@ package hunterconfig
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -117,4 +119,54 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	}
 	r.tcpSIP = &tcp
 	return r, nil
+}
+
+// RegisterTCPSIPStreamLimit installs checked count parsing and value-free
+// command errors for the two buffered TCP SIP flags that both roles expose.
+func RegisterTCPSIPStreamLimit(cmd *cobra.Command, target *int) {
+	cmdutil.RegisterCountFlag(cmd.Flags(), target, TCPSIPStreamLimitSetting, "", "Maximum active buffered TCP SIP connections, both directions per slot (0 = unlimited)")
+	previous := cmd.FlagErrorFunc()
+	cmd.SetFlagErrorFunc(func(command *cobra.Command, err error) error {
+		var invalid *pflag.InvalidValueError
+		if errors.As(err, &invalid) {
+			switch invalid.GetFlag().Name {
+			case TCPSIPStreamLimitSetting.Flag:
+				return ErrTCPSIPStreamLimit
+			case TCPSIPIdleFlag:
+				return ErrTCPSIPIdle
+			}
+		}
+		return previous(command, err)
+	})
+}
+
+// BindTCPSIPIdle checks the original duration spelling before normalization.
+func BindTCPSIPIdle(v *viper.Viper, flags *pflag.FlagSet) error {
+	flag := flags.Lookup(TCPSIPIdleFlag)
+	if flag != nil {
+		if _, wrapped := flag.Value.(*tcpSIPIdleValue); !wrapped {
+			flag.Value = &tcpSIPIdleValue{Value: flag.Value}
+		}
+		// pflag recognizes zero-duration defaults by concrete built-in type.
+		// The equivalent zero spelling keeps help clean for this checked wrapper.
+		if flag.DefValue == "0s" {
+			flag.DefValue = "0"
+		}
+	}
+	if err := v.BindPFlag(TCPSIPIdleKey, flag); err != nil {
+		return fmt.Errorf("bind SIP TCP idle timeout: %w", err)
+	}
+	if err := v.BindEnv(TCPSIPIdleKey, TCPSIPIdleEnvironment); err != nil {
+		return fmt.Errorf("bind SIP TCP idle environment: %w", err)
+	}
+	return nil
+}
+
+type tcpSIPIdleValue struct{ pflag.Value }
+
+func (v *tcpSIPIdleValue) Set(text string) error {
+	if _, err := ParseEventSpoolMaxAge(text); err != nil {
+		return ErrTCPSIPIdle
+	}
+	return v.Value.Set(text)
 }

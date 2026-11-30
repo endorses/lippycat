@@ -5,8 +5,6 @@ package tap
 import (
 	"context"
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/sipretention"
-	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"net/netip"
 	"strings"
 	"sync"
@@ -18,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -25,6 +24,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/endorses/lippycat/internal/pkg/smsconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
@@ -174,7 +175,7 @@ func init() {
 	// TCP Performance Mode
 	voipTapCmd.Flags().StringVarP(&tcpPerformanceMode, "tcp-performance-mode", "M", "balanced", "TCP performance mode: 'minimal', 'balanced', 'high_performance', 'low_latency'")
 	voipTapCmd.Flags().DurationVar(&tcpSIPIdleTimeout, "tcp-sip-idle-timeout", 0, "Idle timeout for SIP TCP connections (default: 120s, 0 = use default)")
-	voipTapCmd.Flags().IntVar(&tcpMaxStreams, "tcp-max-streams", 0, "Maximum active buffered TCP SIP connections, both directions per slot (0 = unlimited)")
+	hunterconfig.RegisterTCPSIPStreamLimit(voipTapCmd, &tcpMaxStreams)
 	voipTapCmd.Flags().IntVar(&tcpReassemblyShards, "tcp-reassembly-shards", 1, "Number of flow-sharded TCP reassembly assemblers (default: 1)")
 
 	// Per-call PCAP (VoIP-specific)
@@ -198,8 +199,13 @@ func init() {
 	_ = viper.BindPFlag("tap.voip.pattern_algorithm", voipTapCmd.Flags().Lookup("pattern-algorithm"))
 	_ = viper.BindPFlag("tap.voip.pattern_buffer_mb", voipTapCmd.Flags().Lookup("pattern-buffer-mb"))
 	_ = viper.BindPFlag("tap.voip.tcp_performance_mode", voipTapCmd.Flags().Lookup("tcp-performance-mode"))
-	_ = viper.BindPFlag("voip.tcp_sip_idle_timeout", voipTapCmd.Flags().Lookup("tcp-sip-idle-timeout"))
-	_ = viper.BindPFlag("voip.max_streams", voipTapCmd.Flags().Lookup("tcp-max-streams"))
+	if err := hunterconfig.BindTCPSIPIdle(viper.GetViper(), voipTapCmd.Flags()); err != nil {
+		panic(err)
+	}
+	setting := hunterconfig.TCPSIPStreamLimitSetting
+	if err := viper.BindPFlag(setting.Key, voipTapCmd.Flags().Lookup(setting.Flag)); err != nil {
+		panic(fmt.Errorf("bind SIP TCP stream limit: %w", err))
+	}
 	_ = viper.BindPFlag("tap.voip.tcp_reassembly_shards", voipTapCmd.Flags().Lookup("tcp-reassembly-shards"))
 	_ = viper.BindPFlag("tap.per_call_pcap.enabled", voipTapCmd.Flags().Lookup("per-call-pcap"))
 	_ = viper.BindPFlag("tap.per_call_pcap.output_dir", voipTapCmd.Flags().Lookup("per-call-pcap-dir"))
@@ -242,7 +248,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	streamConfig, err := tapSIPStreamConfig(cmd)
+	streamConfig, err := tapSIPStreamConfig(localConfig)
 	if err != nil {
 		return err
 	}
@@ -671,7 +677,7 @@ func tapVoIPCompletionConfig() *processor.CallCompletionMonitorConfig {
 	}
 }
 
-func tapSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
+func tapSIPStreamConfig(selected tapVoIPConfig) (voip.Config, error) {
 	config := *voip.GetConfig()
 	limits, err := sipretentionconfig.Read(viper.GetViper())
 	if err != nil {
@@ -679,17 +685,8 @@ func tapSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
 	}
 	config.SIPRetainedPayloadBytes, config.SIPRetainedMetadataBytes = limits.PayloadBytes, limits.MetadataBytes
 	config.SIPRetention = sipretention.New(limits.PayloadBytes, limits.MetadataBytes)
-	limit, err := cmdutil.GetIntConfigStrict("voip.max_streams", tcpMaxStreams)
-	if cmd.Flags().Changed("tcp-max-streams") {
-		limit, err = tcpMaxStreams, nil
-	}
-	if err != nil {
-		return config, err
-	}
-	if limit < 0 {
-		return config, fmt.Errorf("--tcp-max-streams (voip.max_streams) must be non-negative; positive values may reject new TCP SIP streams")
-	}
-	config.MaxStreams = limit
+	config.TCPSIPIdleTimeout = selected.TCPIdle
+	config.MaxStreams = selected.MaxStreams
 	return config, nil
 }
 

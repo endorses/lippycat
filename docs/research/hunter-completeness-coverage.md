@@ -6555,6 +6555,10 @@ The effective configuration report now covers 68 settings. The SIP retention row
 
 `show config --effective --protocol voip` adds the buffered SIP connection cap and live reader idle timeout to the common report. Both use the hunter’s typed startup resolvers. The connection cap retains zero as unlimited, and the idle report keeps the zero request alongside the 120-second default in nanoseconds. File replay uses the connection cap and its own observation clock. Event forwarding marks both settings inactive. Real `all` and `cli` commands were exercised against a selected YAML file. [CLI diagnostics](../../cmd/show/config_test.go), [VoIP flags and environment](../../cmd/hunt/tcp_stream_config_test.go) and [shared resolvers](../../internal/pkg/hunterconfig/tcp_sip.go).
 
+### Buffered TCP SIP settings on native tap
+
+Native `tap voip` validates the connection cap and idle timeout before debug or capture startup and passes the selected values to its buffered SIP reader. CLI, documented environment and selected YAML use the same precedence and validation as hunter. Explicit zero leaves connections unlimited or selects the 120-second live idle default. A split SIP message expires at the configured live reader deadline, while a paused file replay retains and completes the same message at its recorded time. The race-tested regression exercises both factories together. [Command preflight and factory tests](../../cmd/tap/tcp_stream_limit_test.go) and [shared resolver](../../internal/pkg/hunterconfig/tcp_sip.go).
+
 ### Best-effort disk replay losses
 
 When a best-effort disk reader permanently discards a record before RPC, it counts known packet products and unknown-cardinality records separately. Known products continue to contribute to the legacy batch drop total. The record counter has its own units. A source reports measured zero once its replay reader is available. Temporarily deferred reads leave both counts unchanged. Closing a route uses the existing retirement accounting. [Sender tests](../../internal/pkg/hunter/forwarding/disk_retirement_test.go) and [source counter tests](../../internal/pkg/hunter/stats/best_effort_handoff_test.go).

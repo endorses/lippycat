@@ -284,6 +284,8 @@ sudo lc tap voip --no-filter-policy allow -i eth0 --sip-user alicent --insecure
 
 `--sip-user` supplies a local SIP user/phone restriction for completed UDP and reassembled TCP messages. It checks `From`, `To` and `P-Asserted-Identity`, supports comma-separated wildcard patterns, and uses the existing phone-number normalization. A matching call can retain local eligibility only within its scoped call lifetime; unrelated or ambiguous media cannot borrow it. Managed selection and authorization still apply. `--no-filter-policy allow` permits standalone selection when no managed filters exist; a local user does not override the default `deny` policy. `--signalling-policy all` also remains subject to this local restriction.
 
+For live `tap voip`, `--tcp-sip-idle-timeout` controls reader inactivity after the TCP SIP reader receives data. The flag overrides `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, then YAML `voip.tcp_sip_idle_timeout`. Use an explicit unit such as `2s`, or zero for the 120-second default. File replay uses its capture clock. `--tcp-max-streams` overrides `LIPPYCAT_VOIP_MAX_STREAMS`, then YAML `voip.max_streams`. Supply an unsigned decimal count. Both directions share one connection slot, and zero means unlimited.
+
 VoIP capture with TLS and a per-call PCAP directory:
 
 <!-- i18n:skip -->

@@ -656,6 +656,8 @@ Inherits all `lc tap` flags, plus:
 
 For `tap voip`, `--sip-user` is an additional local restriction on completed SIP messages and their eligible call media; managed alternatives and signalling `all` cannot bypass it. See [tap VoIP selection](../part3-distributed/tap.md#voip-tap-voip) and [configuration precedence](config-reference.md#tap--tap-node).
 
+Use `--tcp-sip-idle-timeout` to set the live TCP SIP reader timeout after data arrives. An explicit zero selects the 120-second default. [Tap VoIP settings](../part3-distributed/tap.md#voip-tap-voip).
+
 `--tcp-max-streams` also uses `voip.max_streams` in configuration. A positive
 value intentionally discards SIP data for rejected new or restarted streams.
 Discarded connections can still occupy reassembly pool entries until they

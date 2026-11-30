@@ -7,16 +7,22 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
-type tapVoIPConfig struct{ Users *sipusers.Selector }
+type tapVoIPConfig struct {
+	Users      *sipusers.Selector
+	TCPIdle    time.Duration
+	MaxStreams int
+}
 type tapVoIPConfigKey struct{}
 
 func prepareTapVoIPCommand(cmd *cobra.Command) error {
@@ -111,5 +117,13 @@ func resolveTapVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (tapVoIPConfig, 
 	if err != nil {
 		return invalid()
 	}
-	return tapVoIPConfig{Users: users}, nil
+	idle, _, err := hunterconfig.ResolveTCPSIPIdle(v, flags)
+	if err != nil {
+		return tapVoIPConfig{}, err
+	}
+	limit, _, err := hunterconfig.ResolveTCPSIPStreamLimit(v, flags)
+	if err != nil {
+		return tapVoIPConfig{}, err
+	}
+	return tapVoIPConfig{Users: users, TCPIdle: idle.Effective(), MaxStreams: limit}, nil
 }

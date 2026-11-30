@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
+	"github.com/endorses/lippycat/internal/pkg/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -574,10 +575,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			if stats.Fragments != nil {
 				hunter.Fragments = proto.Clone(stats.Fragments).(*management.FragmentTelemetry)
 			}
-			hunter.RawPackets = nil
-			if stats.RawPackets != nil {
-				hunter.RawPackets = proto.Clone(stats.RawPackets).(*management.RawPacketStatus)
-			}
+			hunter.RawPackets = types.CloneHunterRawPacketStatus(stats.RawPackets)
 			hunter.ProcessorSelection = nil
 			if stats.ProcessorSelection != nil {
 				hunter.ProcessorSelection = proto.Clone(stats.ProcessorSelection).(*management.ProcessorSelectionStatus)
@@ -771,9 +769,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		if hunter.Fragments != nil {
 			snapshot.Fragments = proto.Clone(hunter.Fragments).(*management.FragmentTelemetry)
 		}
-		if hunter.RawPackets != nil {
-			snapshot.RawPackets = proto.Clone(hunter.RawPackets).(*management.RawPacketStatus)
-		}
+		snapshot.RawPackets = types.CloneHunterRawPacketStatus(hunter.RawPackets)
 		if hunter.ProcessorSelection != nil {
 			snapshot.ProcessorSelection = proto.Clone(hunter.ProcessorSelection).(*management.ProcessorSelectionStatus)
 		}

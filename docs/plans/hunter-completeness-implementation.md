@@ -16204,4 +16204,8 @@ The effective configuration report shows the requested spelling, source and norm
 
 Versioned event and filter streams now exit on replacement even when the peer stops reading a control. A durable event retried after its acknowledgement was interrupted returns the original acceptance without another write-ahead log append. An interrupted filter subscription can fetch the current snapshot on its replacement. Combined with packet and proxy handover, sender teardown and local store shutdown tests, this closes the route-generation invariant. Version-zero compatibility retains its delayed-Open limitation. [Handover evidence](../research/hunter-completeness-coverage.md#event-and-filter-control-writes-during-registration-replacement).
 
-Checklist accounting is 404 checked and 49 open. Among the open telemetry items are terminal receiver counter epochs and overflow, packet-product loss attribution and separate discard accounting for shutdown. [Telemetry evidence](../research/hunter-completeness-coverage.md#open-telemetry-accounting-work).
+Checklist accounting is 404 checked and 49 open. Among the open telemetry items are packet-product loss attribution and separate discard accounting for shutdown. [Telemetry evidence](../research/hunter-completeness-coverage.md#open-telemetry-accounting-work).
+
+### Qualify terminal receiver counters
+
+The processor publishes a versioned counter epoch for checkpointed packet products, duplicate products and late observations. Each has an independent sticky overflow marker. The management RPC and CLI expose the terminal store's snapshot, and sender-reported status keeps its own acknowledgement counters. Tests cover store restart, reconnect, duplicate submission, legacy wire compatibility and measured zero. [Terminal receiver verification](../research/hunter-completeness-coverage.md#terminal-reliable-packet-receiver-counters).

@@ -742,7 +742,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			TCPDiagnostics:            types.HunterTCPDiagnostics(hunter),
 			CounterEpoch:              hunter.CounterEpoch,
 			CountersSaturated:         types.CloneOptionalBool(hunter.CountersSaturated),
-			RawPackets:                types.CloneRawPacketStatus(hunter.RawPackets),
+			RawPackets:                types.CloneHunterRawPacketStatus(hunter.RawPackets),
 			EventLossStatus:           types.CloneEventLossStatus(hunter.EventLossStatus),
 			PacketReceiptCounters:     types.ClonePacketReceiptCounters(hunter.PacketReceiptCounters),
 			Fragments:                 types.CloneFragmentTelemetry(hunter.Fragments),

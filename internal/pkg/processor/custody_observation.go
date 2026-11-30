@@ -65,18 +65,19 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 	key := identity.SourceId + "\x00" + identity.ProducerSessionId + "\x00" + identity.CaptureEpoch
 	watermark, seen := runtime.watermarks[key]
 	legacySeen := false
+	var late uint64
 	for index, packet := range raw.Packets {
 		envelope := batch.Envelopes[index]
 		if packet.OfflineProvenance != nil {
 			batch.HistoricalReplay = true
 			if envelope.Source.ObservationTimeKnown && envelope.CaptureTime.Before(envelope.Source.ObservationTime) {
-				runtime.late.Add(1)
+				late++
 			}
 			continue
 		}
 		at := time.Unix(0, packet.TimestampNs)
 		if seen && at.Before(watermark) {
-			runtime.late.Add(1)
+			late++
 		}
 		if !seen || at.After(watermark) {
 			watermark, seen = at, true
@@ -84,6 +85,9 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		envelope.Source.ObservationTime = watermark
 		envelope.Source.ObservationTimeKnown = true
 		legacySeen = true
+	}
+	if late != 0 {
+		runtime.record(&runtime.late, late)
 	}
 	if legacySeen {
 		if runtime.watermarks == nil {

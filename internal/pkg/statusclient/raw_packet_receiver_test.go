@@ -1,0 +1,68 @@
+package statusclient
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		receiver  *management.RawPacketReceiverCounters
+		available bool
+	}{
+		{"legacy", nil, false},
+		{"unknown version", &management.RawPacketReceiverCounters{Version: 2, CounterEpoch: "other"}, false},
+		{"missing epoch", &management.RawPacketReceiverCounters{Version: 1, CheckpointedPacketProducts: 4}, false},
+		{"measured zero", &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "fresh"}, true},
+		{"measured", &management.RawPacketReceiverCounters{
+			Version: 1, CounterEpoch: "terminal", CheckpointedPacketProducts: ^uint64(0), CheckpointedSaturated: true,
+			DuplicatePacketProducts: 7, LatePacketObservations: 3,
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := &management.RawPacketStatus{
+				Profile: "reliable", Replayed: 31, Duplicates: 11, Late: 5, Receiver: tc.receiver,
+				Delivery: &management.RawPacketDeliveryCounters{Epoch: "sender", AcknowledgedPacketProducts: 13},
+			}
+			bytes, err := StatusResponseToJSON(&management.StatusResponse{ProcessorStats: &management.ProcessorStats{RawPackets: raw}}, false)
+			require.NoError(t, err)
+			var output struct {
+				Raw map[string]json.RawMessage `json:"raw_packets"`
+			}
+			require.NoError(t, json.Unmarshal(bytes, &output))
+			require.JSONEq(t, `{"epoch":"sender","acknowledged_packet_products":13}`, string(output.Raw["delivery"]))
+			require.Equal(t, "31", string(output.Raw["replayed"]))
+			require.Equal(t, "11", string(output.Raw["duplicates"]))
+			require.Equal(t, "5", string(output.Raw["late"]))
+			if tc.available {
+				var fields map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(output.Raw["receiver"], &fields))
+				require.Len(t, fields, 8)
+				var projected RawPacketReceiverJSON
+				require.NoError(t, json.Unmarshal(output.Raw["receiver"], &projected))
+				require.Equal(t, tc.receiver.CounterEpoch, projected.CounterEpoch)
+				require.Equal(t, uint32(1), projected.Version)
+				require.Equal(t, tc.receiver.CheckpointedPacketProducts, projected.CheckpointedPacketProducts)
+				require.Equal(t, tc.receiver.DuplicatePacketProducts, projected.DuplicatePacketProducts)
+				require.Equal(t, tc.receiver.LatePacketObservations, projected.LatePacketObservations)
+				require.Equal(t, tc.receiver.CheckpointedSaturated, projected.CheckpointedSaturated)
+				require.Equal(t, tc.receiver.DuplicatesSaturated, projected.DuplicatesSaturated)
+				require.Equal(t, tc.receiver.LateSaturated, projected.LateSaturated)
+			} else {
+				require.NotContains(t, output.Raw, "receiver")
+			}
+			// Even an older processor forwarding foreign heartbeat fields cannot
+			// present them as terminal receiver observations in a source view.
+			h := hunterToJSON(&management.ConnectedHunter{Stats: &management.HunterStats{RawPackets: raw}})
+			require.Nil(t, h.Stats.RawPackets.Receiver)
+			require.Equal(t, raw.Delivery.Epoch, h.Stats.RawPackets.Delivery.Epoch)
+			h.Stats.RawPackets.Delivery.Epoch = "detached"
+			require.Equal(t, "sender", raw.Delivery.Epoch)
+			require.Same(t, tc.receiver, raw.Receiver)
+		})
+	}
+}

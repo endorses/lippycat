@@ -95,6 +95,28 @@ func TestCounterMetadataHeartbeatStatusTopologyAndCLIJSON(t *testing.T) {
 		check(state.epoch, state.saturated)
 	}
 	send(&management.HunterStats{CounterEpoch: "old-run", CountersSaturated: proto.Bool(true)})
+	t.Run("hunter cannot publish terminal receiver telemetry", func(t *testing.T) {
+		sender := &management.RawPacketDeliveryCounters{Epoch: "source", BatchSendAttempts: 3}
+		send(&management.HunterStats{RawPackets: &management.RawPacketStatus{
+			Delivery: sender,
+			Receiver: &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "foreign", DuplicatePacketProducts: 21},
+		}})
+		response, err := client.GetHunterStatus(ctx, &management.StatusRequest{HunterId: "edge"})
+		require.NoError(t, err)
+		topo, err := client.GetTopology(ctx, &management.TopologyRequest{})
+		require.NoError(t, err)
+		require.Nil(t, response.GetProcessorStats().GetRawPackets().GetReceiver(), "processor has no terminal custody store")
+		require.Len(t, response.Hunters, 1)
+		require.Len(t, topo.GetProcessor().GetHunters(), 1)
+		for _, h := range []*management.ConnectedHunter{response.Hunters[0], topo.Processor.Hunters[0]} {
+			require.Nil(t, h.GetStats().GetRawPackets().GetReceiver())
+			require.True(t, proto.Equal(sender, h.GetStats().GetRawPackets().GetDelivery()))
+			encoded, err := statusclient.HunterToJSON(h, false)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), "foreign")
+			require.Contains(t, string(encoded), "batch_send_attempts")
+		}
+	})
 	register()
 	check("", nil)
 }

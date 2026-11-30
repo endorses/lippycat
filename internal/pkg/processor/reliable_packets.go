@@ -4,12 +4,12 @@ package processor
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -40,14 +40,12 @@ type PacketCustodyConfig struct {
 type packetCustody struct {
 	// Current authority is deliberately volatile and bounded by accepted records.
 	// Restoring retained payload never restores current capture selection.
-	currentMu  sync.Mutex
-	current    map[currentPacketKey]bool
-	consumers  map[currentPacketKey]*rawConsumerOwner
-	started    bool
-	closing    bool
-	replayed   atomic.Uint64
-	duplicates atomic.Uint64
-	late       atomic.Uint64
+	currentMu sync.Mutex
+	current   map[currentPacketKey]bool
+	consumers map[currentPacketKey]*rawConsumerOwner
+	started   bool
+	closing   bool
+	rawReceiverCounters
 	watermarks map[string]time.Time // bounded by the store's permanent session limit
 	store      *packetreceipt.Store
 	signer     *packetreceipt.Signer
@@ -87,7 +85,12 @@ func (p *Processor) initPacketCustody() error {
 	if err != nil {
 		return err
 	}
-	p.packetCustody = &packetCustody{store: store, signer: signer, wake: make(chan struct{}, 1), watermarks: make(map[string]time.Time), current: make(map[currentPacketKey]bool), consumers: make(map[currentPacketKey]*rawConsumerOwner)}
+	p.packetCustody = &packetCustody{
+		rawReceiverCounters: rawReceiverCounters{epoch: rand.Text()},
+		store:               store, signer: signer, wake: make(chan struct{}, 1),
+		watermarks: make(map[string]time.Time), current: make(map[currentPacketKey]bool),
+		consumers: make(map[currentPacketKey]*rawConsumerOwner),
+	}
 	return nil
 }
 
@@ -197,7 +200,7 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 					runtime.currentMu.Lock()
 					delete(runtime.current, captureRecordKey(item.Identity, item.Batch.Sequence))
 					runtime.currentMu.Unlock()
-					runtime.replayed.Add(uint64(len(item.Batch.Packets)))
+					runtime.record(&runtime.replayed, uint64(len(item.Batch.Packets)))
 					continue
 				}
 			}
@@ -243,9 +246,7 @@ func (p *Processor) rawPacketStatus() *management.RawPacketStatus {
 	status.QueuedRecords = uint64(stats.PendingRecords)
 	status.QueuedBytes = stats.PendingBytes
 	status.OldestAgeNs = int64(stats.OldestAge)
-	status.Replayed = p.packetCustody.replayed.Load()
-	status.Duplicates = p.packetCustody.duplicates.Load()
-	status.Late = p.packetCustody.late.Load()
+	p.packetCustody.publishReceiverCounters(status)
 	return status
 }
 
@@ -465,7 +466,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return err
 		}
 		if duplicate && message.Batch != nil {
-			p.packetCustody.duplicates.Add(uint64(len(message.Batch.Packets)))
+			p.packetCustody.record(&p.packetCustody.duplicates, uint64(len(message.Batch.Packets)))
 		}
 		// Committed custody remains the receiver's work even if the network
 		// registration retires before receipt telemetry can be published.

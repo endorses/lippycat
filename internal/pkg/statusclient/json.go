@@ -20,7 +20,7 @@ type StatusJSON struct {
 	LearnedRules       *management.LearnedRuleStatus      `json:"learned_rules,omitempty"`
 	MediaRules         *management.MediaRuleStatus        `json:"media_rules,omitempty"`
 	PacketDuplicates   *management.PacketDuplicateStatus  `json:"packet_duplicates,omitempty"`
-	RawPackets         *management.RawPacketStatus        `json:"raw_packets,omitempty"`
+	RawPackets         *ProcessorRawPacketStatusJSON      `json:"raw_packets,omitempty"`
 	UpstreamRoute      *management.RouteStatus            `json:"upstream_route,omitempty"`
 	LICallCorrelation  *management.LICallCorrelationStats `json:"li_call_correlation,omitempty"`
 	RTPEBPF            *management.MediaAdmissionStatus   `json:"rtp_ebpf,omitempty"`
@@ -162,7 +162,7 @@ func StatusResponseToJSON(resp *management.StatusResponse, pretty bool) ([]byte,
 		status.DNSNotices = cloneDNSNoticeStats(resp.ProcessorStats.DnsNotices)
 		status.LearnedRules = types.CloneLearnedRuleStatus(resp.ProcessorStats.LearnedRules)
 		status.PacketDuplicates = resp.ProcessorStats.PacketDuplicates
-		status.RawPackets = resp.ProcessorStats.RawPackets
+		status.RawPackets = processorRawPacketStatusToJSON(resp.ProcessorStats.RawPackets)
 		status.UpstreamRoute = types.CloneRouteStatus(resp.ProcessorStats.UpstreamRoute)
 		status.ForwardingCounters = types.CloneForwardingCounters(resp.ProcessorStats.GetUpstreamRoute().GetForwardingCounters())
 		status.ProcessorID = resp.ProcessorStats.ProcessorId
@@ -290,7 +290,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			PCAPWriter:                types.ClonePCAPWriterTelemetry(h.Stats.PcapWriter),
 			MediaRules:                types.CloneMediaRuleStatus(h.Stats.MediaRules),
 			LearnedRules:              types.CloneLearnedRuleStatus(h.Stats.LearnedRules),
-			RawPackets:                h.Stats.RawPackets,
+			RawPackets:                types.CloneHunterRawPacketStatus(h.Stats.RawPackets),
 			PacketQueues:              types.ClonePacketQueueTelemetry(h.Stats.PacketQueues),
 			Fragments:                 types.CloneFragmentTelemetry(h.Stats.Fragments),
 			EventLossStatus:           types.CloneEventLossStatus(h.Stats.EventLossStatus),

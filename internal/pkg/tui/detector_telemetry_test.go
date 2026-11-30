@@ -22,6 +22,10 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 					hunter.Stats.RawPackets = &management.RawPacketStatus{SpoolStateReported: proto.Bool(true), DurabilityUncertain: true, OldestAgeState: "restored_unknown", Delivery: &management.RawPacketDeliveryCounters{Epoch: "epoch", AcknowledgedPacketProducts: 13}}
 				}
 				owner := "root"
+				wantRaw := proto.CloneOf(hunter.Stats.RawPackets)
+				if available {
+					hunter.Stats.RawPackets.Receiver = &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "foreign"}
+				}
 				switch path {
 				case "join":
 					message := nodeJoin("root-id", "edge")
@@ -37,7 +41,7 @@ func TestTopologyConversionsDetachOptionalTelemetryDiagnostics(t *testing.T) {
 				loss := m.connectionMgr.HuntersByProcessor[owner][0].EventLossStatus
 				require.True(t, proto.Equal(hunter.Stats.EventLossStatus, loss))
 				raw := m.connectionMgr.HuntersByProcessor[owner][0].RawPackets
-				require.True(t, proto.Equal(hunter.Stats.RawPackets, raw))
+				require.True(t, proto.Equal(wantRaw, raw))
 				require.True(t, proto.Equal(hunter.Stats.ProcessorSelection, selection))
 				got := m.connectionMgr.HuntersByProcessor[owner][0].Detector
 				require.True(t, proto.Equal(hunter.Stats.Detector, got))

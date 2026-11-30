@@ -336,7 +336,7 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		TCPAcceptRejectedControls:    stats.TcpAcceptRejectedControls,
 		TCPReplacementDroppedBytes:   stats.TcpReplacementDroppedBytes,
 		PacketReceiptCounters:        types.ClonePacketReceiptCounters(h.PacketReceiptCounters),
-		RawPackets:                   types.CloneRawPacketStatus(stats.RawPackets),
+		RawPackets:                   types.CloneHunterRawPacketStatus(stats.RawPackets),
 		EventLossStatus:              types.CloneEventLossStatus(stats.EventLossStatus),
 		ID:                           h.HunterId,
 		MediaAdmission:               types.CloneMediaAdmissionStatus(stats.RtpEbpf),

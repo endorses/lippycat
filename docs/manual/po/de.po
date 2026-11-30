@@ -5836,6 +5836,14 @@ msgstr "`lc show status`"
 msgid "Display processor node status."
 msgstr "Status des Prozessor-Knotens anzeigen."
 
+#: src/part4-administration/cli-admin.md:158 src/appendices/command-reference.md:1187
+msgid "On a processor that owns a reliable raw-packet custody store, `lc show status` includes `raw_packets.receiver`. Compare counters only for the same processor and `counter_epoch`. Opening the store starts a new epoch. Version 1 reports measured zeros explicitly. Older peers and processors without a terminal store omit the block."
+msgstr "Auf einem Prozessor mit einem eigenen Speicher für die zuverlässige Übernahme von Rohpaketen enthält `lc show status` den Block `raw_packets.receiver`. Vergleichen Sie Zähler nur für denselben Prozessor und dieselbe `counter_epoch`. Beim Öffnen des Speichers beginnt eine neue Epoche. Version 1 gibt gemessene Nullwerte ausdrücklich an. Bei älteren Gegenstellen und Prozessoren ohne eigenen Endspeicher fehlt der Block."
+
+#: src/part4-administration/cli-admin.md:160 src/appendices/command-reference.md:1189
+msgid "`checkpointed_packet_products` counts packet products after the receiver records successful processing, including recovered work. `duplicate_packet_products` counts the packet products in each already committed batch received again. `late_packet_observations` counts observations that precede the watermark for their source, session and capture epoch. A retry can count an observation again. Each counter has its own overflow marker (`checkpointed_saturated`, `duplicates_saturated` or `late_saturated`). Once true, the corresponding value is a lower bound for that epoch. Hunter sender attempts and acknowledgments remain under `stats.raw_packets.delivery` in `lc show hunter`."
+msgstr "`checkpointed_packet_products` zählt Paketprodukte, nachdem der Empfänger die erfolgreiche Verarbeitung vermerkt hat, einschließlich wiederhergestellter Arbeit. `duplicate_packet_products` zählt die Paketprodukte jedes bereits bestätigten Batches bei jedem erneuten Empfang. `late_packet_observations` zählt Beobachtungen, die vor der Zeitmarke ihrer Quelle, Sitzung und Erfassungsepoche liegen. Bei einem erneuten Versuch kann dieselbe Beobachtung erneut gezählt werden. Jeder Zähler hat ein eigenes Überlaufmerkmal (`checkpointed_saturated`, `duplicates_saturated` oder `late_saturated`). Sobald es wahr ist, gibt der zugehörige Wert eine Untergrenze für diese Epoche an. Sendeversuche und Empfangsbestätigungen des Hunters stehen in `lc show hunter` unter `stats.raw_packets.delivery`."
+
 #: src/appendices/command-reference.md:1148
 msgid "`lc show hunter`"
 msgstr "`lc show hunter`"

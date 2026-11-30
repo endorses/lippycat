@@ -1184,6 +1184,10 @@ See [Chapter 10: CLI Administration](../part4-administration/cli-admin.md).
 
 Display processor node status.
 
+On a processor that owns a reliable raw-packet custody store, `lc show status` includes `raw_packets.receiver`. Compare counters only for the same processor and `counter_epoch`. Opening the store starts a new epoch. Version 1 reports measured zeros explicitly. Older peers and processors without a terminal store omit the block.
+
+`checkpointed_packet_products` counts packet products after the receiver records successful processing, including recovered work. `duplicate_packet_products` counts the packet products in each already committed batch received again. `late_packet_observations` counts observations that precede the watermark for their source, session and capture epoch. A retry can count an observation again. Each counter has its own overflow marker (`checkpointed_saturated`, `duplicates_saturated` or `late_saturated`). Once true, the corresponding value is a lower bound for that epoch. Hunter sender attempts and acknowledgments remain under `stats.raw_packets.delivery` in `lc show hunter`.
+
 <!-- i18n:skip -->
 
 ```

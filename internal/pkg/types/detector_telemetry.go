@@ -26,7 +26,7 @@ func CloneHunterTelemetrySnapshots(hunters []HunterInfo) []HunterInfo {
 		result[i].TCPCounters = processorcount.CloneMetadata(result[i].TCPCounters)
 		result[i].PacketReceiptCounters = ClonePacketReceiptCounters(result[i].PacketReceiptCounters)
 		result[i].CountersSaturated = CloneOptionalBool(result[i].CountersSaturated)
-		result[i].RawPackets = CloneRawPacketStatus(result[i].RawPackets)
+		result[i].RawPackets = CloneHunterRawPacketStatus(result[i].RawPackets)
 		result[i].EventLossStatus = CloneEventLossStatus(result[i].EventLossStatus)
 		result[i].PCAPWriter = ClonePCAPWriterTelemetry(result[i].PCAPWriter)
 		result[i].PacketQueues = ClonePacketQueueTelemetry(result[i].PacketQueues)

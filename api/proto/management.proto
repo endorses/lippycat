@@ -2215,6 +2215,27 @@ message RawPacketStatus {
  // Absent means delivery counters are unavailable. Present counters are scoped
  // to their nonempty process-local epoch, independent of durable identity.
  RawPacketDeliveryCounters delivery = 21;
+ // Available only in processor statistics for an opened terminal custody store.
+ RawPacketReceiverCounters receiver = 22;
+}
+
+// Local observations during one terminal custody owner lifetime. These counters
+// qualify the receiver's legacy replayed, duplicates and late fields. They do
+// not count source sends, signed source acknowledgements or unique packet loss.
+message RawPacketReceiverCounters {
+ uint32 version = 1;
+ string counter_epoch = 2;
+ // Packet products in batches whose local processing checkpoint succeeded.
+ uint64 checkpointed_packet_products = 3;
+ // Packet products in already committed batches presented again at ingress.
+ uint64 duplicate_packet_products = 4;
+ // Observations earlier than a known file observation time or the legacy
+ // session watermark. Retrying processing may repeat this observation.
+ uint64 late_packet_observations = 5;
+ // Each flag stays true after positive overflow of its corresponding counter.
+ bool checkpointed_saturated = 6;
+ bool duplicates_saturated = 7;
+ bool late_saturated = 8;
 }
 
 // Process-local reliable transport observations. Saturation is sticky. An epoch

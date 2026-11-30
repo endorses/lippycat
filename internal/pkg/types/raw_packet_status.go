@@ -5,11 +5,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// CloneRawPacketStatus preserves optional availability and owns a received
-// custody snapshot. Status reads never operate on the underlying packet spool.
-func CloneRawPacketStatus(value *management.RawPacketStatus) *management.RawPacketStatus {
+// CloneHunterRawPacketStatus detaches a source-reported custody snapshot.
+// The terminal receiver counters belong exclusively to the processor's store.
+func CloneHunterRawPacketStatus(value *management.RawPacketStatus) *management.RawPacketStatus {
 	if value == nil {
 		return nil
 	}
-	return proto.Clone(value).(*management.RawPacketStatus)
+	result := proto.CloneOf(value)
+	result.Receiver = nil
+	return result
 }

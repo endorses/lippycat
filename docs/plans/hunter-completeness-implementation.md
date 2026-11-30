@@ -16350,3 +16350,5 @@ Hunter and tap packet replay now cover forked and renegotiated SIP media and end
 Live TCP, UDP, ICMPv4 and ICMPv6 connection summaries and reusable flow UIDs now follow the source clock across arrival, idle maintenance and cache lookup. The wider clock requirement remains open for other event owners. [Coverage](../research/hunter-completeness-coverage.md#live-clocks-for-connection-summaries-and-flow-uids).
 
 Local tap now produces connection summaries for selected RTP in the same replay that verifies SIP negotiation and original packet output. [Coverage](../research/hunter-completeness-coverage.md#selected-rtp-in-local-connection-logs).
+
+The buffered SIP TCP stream limit now uses strict decimal parsing and the documented hunter configuration precedence. [Coverage](../research/hunter-completeness-coverage.md#strict-hunter-tcp-sip-stream-limits).

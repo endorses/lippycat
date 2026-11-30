@@ -116,6 +116,9 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		if _, err := resolveHunterSIPIdleTimeout(viper.GetViper(), hunterVoIPFlags); err != nil {
 			return hunter.Config{}, err
 		}
+		if _, err := resolveHunterMaxStreams(viper.GetViper(), hunterVoIPFlags); err != nil {
+			return hunter.Config{}, err
+		}
 		if spec.voIPConfig != nil {
 			voipConfig = *spec.voIPConfig
 		} else {

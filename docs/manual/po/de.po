@@ -45696,3 +45696,7 @@ msgstr "Bei lokal erfasstem TCP-, UDP-, ICMPv4- und ICMPv6-Verkehr bestimmt die 
 #: src/part3-distributed/tap.md:110
 msgid "With the `conn` log stream enabled, tap records selected RTP as UDP flows. The connection summary includes the captured endpoint addresses and ports, packet counts and IP byte counts in each direction. When the endpoint is reused after the flow idle timeout, the new flow gets a separate UID."
 msgstr "Wenn der Protokollstrom `conn` aktiviert ist, erfasst tap ausgewählte RTP-Pakete als UDP-Datenflüsse. Die Verbindungsübersicht enthält die erfassten Adressen und Ports der Endpunkte sowie die Anzahl der Pakete und IP-Bytes je Richtung. Wird der Endpunkt nach Ablauf der Inaktivitätsfrist des Flows wiederverwendet, erhält der neue Flow eine eigene UID."
+
+#: src/part3-distributed/hunt.md:945
+msgid "For `hunt voip`, set the TCP SIP stream limit with `--tcp-max-streams`, the environment variable `LIPPYCAT_VOIP_MAX_STREAMS`, or YAML `voip.max_streams`, in that order of precedence. Use an unsigned decimal count. An explicit zero overrides a file limit and allows unlimited streams."
+msgstr "Für `hunt voip` legen Sie die Obergrenze für SIP-Streams über TCP mit `--tcp-max-streams`, der Umgebungsvariablen `LIPPYCAT_VOIP_MAX_STREAMS` oder dem YAML-Wert `voip.max_streams` fest, in dieser Rangfolge. Geben Sie eine Dezimalzahl ohne Vorzeichen an. Eine ausdrücklich angegebene Null hebt die Grenze aus der Datei auf und erlaubt unbegrenzt viele Streams."

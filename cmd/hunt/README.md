@@ -845,6 +845,8 @@ occupy reassembly pool entries until they close or are flushed, so this does
 not cap pool entries or total process memory. A negative value is invalid.
 The setting also works in YAML as `voip.max_streams`.
 
+For `hunt voip`, set the TCP SIP stream limit with `--tcp-max-streams`, the environment variable `LIPPYCAT_VOIP_MAX_STREAMS`, or YAML `voip.max_streams`, in that order of precedence. Use an unsigned decimal count. An explicit zero overrides a file limit and allows unlimited streams.
+
 For `hunt voip`, `--tcp-sip-idle-timeout` overrides `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, then YAML `voip.tcp_sip_idle_timeout`. Omitted or zero values use the existing `120s` default. Positive text requires an explicit Go duration unit, such as `30s`; native YAML integer zero is also accepted. Nulls, booleans, floats, nonzero unitless numbers, negative spellings, overflow and nonzero values that truncate below one nanosecond are rejected before debug, capture or network startup. A valid higher-priority value can override an invalid lower-priority value. The resolved timeout reaches the SIP TCP stream factory; initial no-byte timers, state-specific timeouts and established-SIP retention keep their existing behavior.
 
 **How It Works:**

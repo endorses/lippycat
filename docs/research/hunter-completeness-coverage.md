@@ -6418,3 +6418,7 @@ This audit closes the item for introducing settings with their runtime owners. V
 ### Selected RTP in local connection logs
 
 RTP could appear in the output PCAP while its connection summary was absent. The native VoIP annotation now retains the captured UDP addresses and ports that the event runtime validates. The tap command checks its PCAP and JSON connection log against the same selected frames across early and late offers, renegotiation and endpoint reuse after idle expiry. The log checks physical first time and duration, both packet and IP byte counts, a separate UID per connection, and filtered partial coverage. [Tap command](../../cmd/tap/voip_negotiation_replay_test.go) and [native RTP metadata](../../internal/pkg/voip/processor/rtp_detector_test.go).
+
+### Strict hunter TCP SIP stream limits
+
+The flag rejects malformed text before conversion. The documented environment variable overrides the selected file, and an explicit flag zero overrides both. Invalid settings are rejected before startup and the resolved positive capacity reaches the factory that admits streams. [Command and factory regressions](../../cmd/hunt/tcp_stream_limit_test.go).

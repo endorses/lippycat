@@ -89,7 +89,7 @@ func init() {
 
 	// TCP SIP configuration
 	voipHuntCmd.Flags().DurationVar(&hunterTCPSIPIdleTimeout, "tcp-sip-idle-timeout", 0, "Idle timeout for SIP TCP connections (default: 120s, 0 = use default)")
-	voipHuntCmd.Flags().IntVar(&hunterTCPMaxStreams, "tcp-max-streams", 0, "Maximum active buffered TCP SIP connections, both directions per slot (0 = unlimited)")
+	registerHunterMaxStreams(voipHuntCmd)
 
 	hunterVoIPFlags = voipHuntCmd.Flags()
 	if err := bindHunterVoIPConfig(viper.GetViper(), hunterVoIPFlags); err != nil {
@@ -103,7 +103,9 @@ func init() {
 	if err := bindHunterSIPIdleTimeout(viper.GetViper(), voipHuntCmd.Flags()); err != nil {
 		panic(err)
 	}
-	_ = viper.BindPFlag("voip.max_streams", voipHuntCmd.Flags().Lookup("tcp-max-streams"))
+	if err := viper.BindPFlag(hunterMaxStreams.Key, voipHuntCmd.Flags().Lookup(hunterMaxStreams.Flag)); err != nil {
+		panic(fmt.Errorf("bind SIP TCP stream limit: %w", err))
+	}
 }
 
 func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
@@ -257,15 +259,9 @@ func huntSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
 		return config, err
 	}
 	config.TCPSIPIdleTimeout = idle
-	limit, err := cmdutil.GetIntConfigStrict("voip.max_streams", hunterTCPMaxStreams)
-	if cmd.Flags().Changed("tcp-max-streams") {
-		limit, err = hunterTCPMaxStreams, nil
-	}
+	limit, err := resolveHunterMaxStreams(viper.GetViper(), cmd.Flags())
 	if err != nil {
 		return config, err
-	}
-	if limit < 0 {
-		return config, fmt.Errorf("--tcp-max-streams (voip.max_streams) must be non-negative; positive values may reject new TCP SIP streams")
 	}
 	config.MaxStreams = limit
 	return config, nil

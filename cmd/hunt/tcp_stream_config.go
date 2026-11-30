@@ -3,13 +3,16 @@
 package hunt
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -17,6 +20,44 @@ import (
 const hunterSIPIdleKey = "voip.tcp_sip_idle_timeout"
 const hunterSIPIdleEnvironment = "LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT"
 const hunterSIPIdleFlag = "tcp-sip-idle-timeout"
+
+var hunterMaxStreams = cmdutil.CountSetting{Key: "voip.max_streams", Flag: "tcp-max-streams", Environment: "LIPPYCAT_VOIP_MAX_STREAMS", EnvironmentPrefix: "LIPPYCAT"}
+var errHunterMaxStreams = errors.New("voip.max_streams (--tcp-max-streams) must be an unsigned decimal integer within the platform int range; positive values may reject new TCP SIP streams")
+
+func registerHunterMaxStreams(cmd *cobra.Command) {
+	cmdutil.RegisterCountFlag(cmd.Flags(), &hunterTCPMaxStreams, hunterMaxStreams, "", "Maximum active buffered TCP SIP connections, both directions per slot (0 = unlimited)")
+	previous := cmd.FlagErrorFunc()
+	cmd.SetFlagErrorFunc(func(command *cobra.Command, err error) error {
+		var invalid *pflag.InvalidValueError
+		if errors.As(err, &invalid) && invalid.GetFlag().Name == hunterMaxStreams.Flag {
+			return errHunterMaxStreams
+		}
+		return previous(command, err)
+	})
+}
+
+func resolveHunterMaxStreams(v *viper.Viper, flags *pflag.FlagSet) (int, error) {
+	// Root AutomaticEnv uses literal dots by default. Confine this lookup to
+	// LIPPYCAT_VOIP_MAX_STREAMS without changing other roles' environment rules.
+	lookup := *v
+	lookup.SetEnvPrefix(hunterMaxStreams.EnvironmentPrefix)
+	lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	limit, source, err := hunterMaxStreams.ResolveWithSource(&lookup, flags)
+	if err != nil {
+		return 0, errHunterMaxStreams
+	}
+	if source != cmdutil.SourceFlag && source != cmdutil.SourceEnvironment {
+		// Only the original owner knows about nulls in the selected file.
+		// A scalar voip parent can also look like an omitted nested count.
+		if cmdutil.SelectedConfigExplicitlyNull(v, hunterMaxStreams.Key) {
+			return 0, errHunterMaxStreams
+		}
+		if _, _, err := cmdutil.SelectedNativeSetting(&lookup, hunterMaxStreams.Key); err != nil {
+			return 0, errHunterMaxStreams
+		}
+	}
+	return limit, nil
+}
 
 func bindHunterSIPIdleTimeout(v *viper.Viper, flags *pflag.FlagSet) error {
 	flag := flags.Lookup(hunterSIPIdleFlag)

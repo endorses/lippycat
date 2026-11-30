@@ -45514,3 +45514,7 @@ msgstr "Per a les captures locals de TCP, UDP, ICMPv4 i ICMPv6, els resums de co
 #: src/part3-distributed/tap.md:110
 msgid "With the `conn` log stream enabled, tap records selected RTP as UDP flows. The connection summary includes the captured endpoint addresses and ports, packet counts and IP byte counts in each direction. When the endpoint is reused after the flow idle timeout, the new flow gets a separate UID."
 msgstr "Si el flux de registre `conn` està habilitat, tap registra els paquets RTP seleccionats com a fluxos UDP. El resum de connexió inclou les adreces i els ports capturats als dos extrems, el nombre de paquets i els bytes IP en cada sentit. Si es reutilitza l’extrem després que el flux hagi caducat per inactivitat, el flux nou rep un UID propi."
+
+#: src/part3-distributed/hunt.md:945
+msgid "For `hunt voip`, set the TCP SIP stream limit with `--tcp-max-streams`, the environment variable `LIPPYCAT_VOIP_MAX_STREAMS`, or YAML `voip.max_streams`, in that order of precedence. Use an unsigned decimal count. An explicit zero overrides a file limit and allows unlimited streams."
+msgstr "Per a `hunt voip`, establiu el límit de fluxos SIP sobre TCP amb `--tcp-max-streams`, la variable d’entorn `LIPPYCAT_VOIP_MAX_STREAMS` o el paràmetre YAML `voip.max_streams`, en aquest ordre de prioritat. Feu servir un enter decimal sense signe. Un zero explícit substitueix el límit del fitxer i permet un nombre il·limitat de fluxos."

@@ -23,7 +23,15 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 	if raw.HunterId != identity.SourceId || raw.ProducerSessionId != identity.ProducerSessionId || raw.CaptureEpoch != identity.CaptureEpoch || batch.SourceID != identity.SourceId || batch.ProducerSessionID != identity.ProducerSessionId || batch.CaptureEpoch != identity.CaptureEpoch || raw.Sequence == 0 || raw.Sequence != batch.Sequence {
 		return errors.New("custody observation transport identity mismatch")
 	}
-	if hasOfflinePacketFacts(raw) {
+	liveFragments := packetwire.HasLiveFragmentOriginals(raw)
+	if liveFragments {
+		if current || !batch.HasLiveTransportFragments() || batch.OfflineProvenanceVersion != 0 {
+			return errors.New("custody live fragment observations must remain historical")
+		}
+		if err := packetwire.ValidateBatchWithLiveFragmentOriginals(raw, packetwire.OriginalPacketViewProfile); err != nil {
+			return err
+		}
+	} else if hasOfflinePacketFacts(raw) {
 		if err := packetwire.ValidateDurableOfflineBatchHeaders(raw, packetwire.OfflineProvenanceVersion, batch.FragmentOriginalsVersion); err != nil {
 			return err
 		}
@@ -37,7 +45,7 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		if packet == nil || envelope == nil {
 			return errors.New("nil custody observation packet")
 		}
-		if (packet.OfflineFragmentOriginals != nil) != (envelope.FragmentOriginals != nil) {
+		if (packet.OfflineFragmentOriginals != nil || packet.LiveFragmentOriginals != nil) != (envelope.FragmentOriginals != nil) {
 			return errors.New("custody envelope differs from physical fragment ownership")
 		}
 		if packet.OfflineProvenance != nil {
@@ -55,6 +63,15 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 			}
 			if envelope.Source.PacketProvenance == nil || !envelope.CaptureTime.Equal(value.Packet.EffectiveCapture.Timestamp) || envelope.Source.ObservationTimeKnown != value.ObservationTimeKnown || !envelope.Source.ObservationTime.Equal(value.ObservationTime) {
 				return errors.New("custody envelope differs from exact offline clock")
+			}
+		} else if packet.LiveFragmentOriginals != nil {
+			group := envelope.FragmentOriginals
+			if envelope.Source.PacketProvenance != nil || group.Len() != len(packet.LiveFragmentOriginals.Records) {
+				return errors.New("custody envelope differs from verified live fragment group")
+			}
+			_, _, completion, _, _ := group.Record(group.Len() - 1)
+			if !envelope.CaptureTime.Equal(completion.Timestamp) {
+				return errors.New("custody envelope differs from completing live fragment timestamp")
 			}
 		} else {
 			if err := packetwire.RejectOfflineProvenancePacket(packet); err != nil {
@@ -80,6 +97,16 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 			continue
 		}
 		at := time.Unix(0, packet.TimestampNs)
+		if packet.LiveFragmentOriginals != nil {
+			group := envelope.FragmentOriginals
+			_, _, completion, _, known := group.Record(group.Len() - 1)
+			if !known {
+				// The layout's zero compatibility timestamp cannot advance the
+				// durable timeline for an unavailable physical capture time.
+				continue
+			}
+			at = completion.Timestamp
+		}
 		if seen && at.Before(watermark) {
 			late++
 		}

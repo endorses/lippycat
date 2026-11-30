@@ -148,7 +148,7 @@ func TestCustodyUnpreparedFragmentWireRefusesBeforeDecodingFragmentSubtree(t *te
 	for _, kind := range []protowire.Type{protowire.BytesType, protowire.VarintType, protowire.StartGroupType} {
 		packet := protowire.AppendTag(nil, packetwire.OfflineFragmentOriginalsFieldNumber, kind)
 		batch := protowire.AppendBytes(protowire.AppendTag(nil, 4, protowire.BytesType), packet)
-		require.ErrorIs(t, validateBatchWireProfile(batch, len(batch), 1, 0), packetwire.ErrFragmentOriginalsUnsupported)
+		require.ErrorIs(t, validateBatchWireProfile(batch, len(batch), 1, 0, 0), packetwire.ErrFragmentOriginalsUnsupported)
 	}
 }
 

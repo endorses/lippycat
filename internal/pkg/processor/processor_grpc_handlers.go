@@ -115,6 +115,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 				return err
 			}
 			liveFragments = forwardingContract.LiveFragmentOriginalsVersion()
+			if forwardingContract.ReliableLiveFragmentCapture() {
+				return status.Error(codes.FailedPrecondition, "registered reliable live physical fragments require a durable packet stream")
+			}
 			if liveFragments != 0 && (!versioned || !radiusStreamSourceTrusted(ctx, hunterID)) {
 				return status.Error(codes.Unauthenticated, "live physical fragments require the verified packet registration peer")
 			}
@@ -347,6 +350,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		FragmentOriginalsVersion:     req.FragmentOriginalsVersion,
 		FragmentViewRecipeVersion:    req.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: req.LiveFragmentOriginalsVersion,
+		ReliableLiveFragmentCapture:  req.ReliableLiveFragmentCapture,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

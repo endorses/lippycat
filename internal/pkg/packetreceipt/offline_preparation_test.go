@@ -314,18 +314,18 @@ func TestCustodyOfflineWireProfilePreservesPredecodeBounds(t *testing.T) {
 	message := custodyOfflineMessage(t, time.Unix(1, 0))
 	encoded, err := proto.Marshal(message.Batch)
 	require.NoError(t, err)
-	require.NoError(t, validateBatchWireProfile(encoded, len(encoded), 1, 0))
-	require.Error(t, validateBatchWireProfile(encoded, len(encoded)-1, 1, 0))
+	require.NoError(t, validateBatchWireProfile(encoded, len(encoded), 1, 0, 0))
+	require.Error(t, validateBatchWireProfile(encoded, len(encoded)-1, 1, 0, 0))
 	// Closed sidecar fields cannot be merged by protobuf decoding.
 	sidecar := []byte{0x08, 1, 0x08, 1}
 	packet := protowire.AppendBytes(protowire.AppendTag(nil, 19, protowire.BytesType), sidecar)
 	duplicate := protowire.AppendBytes(protowire.AppendTag(nil, 4, protowire.BytesType), packet)
-	require.Error(t, validateBatchWireProfile(duplicate, len(duplicate), 1, 0))
+	require.Error(t, validateBatchWireProfile(duplicate, len(duplicate), 1, 0, 0))
 	many := bytes.Repeat([]byte{0x22, 0}, 65537)
-	require.ErrorContains(t, validateBatchWireProfile(many, len(many), 1, 0), "message limit")
+	require.ErrorContains(t, validateBatchWireProfile(many, len(many), 1, 0, 0), "message limit")
 	group := protowire.AppendTag(nil, 19, protowire.StartGroupType)
 	raw := protowire.AppendBytes(protowire.AppendTag(nil, 4, protowire.BytesType), group)
-	require.Error(t, validateBatchWireProfile(raw, len(raw), 1, 0))
+	require.Error(t, validateBatchWireProfile(raw, len(raw), 1, 0, 0))
 }
 
 func TestCustodyOfflinePreparationByteBoundIsNotCommitted(t *testing.T) {

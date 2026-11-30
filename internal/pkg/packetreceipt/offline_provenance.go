@@ -89,3 +89,40 @@ func (s *Store) FragmentOriginalsVersion() uint32 {
 	defer s.mu.Unlock()
 	return s.state.FragmentOriginalsVersion
 }
+
+// PrepareLiveFragmentOriginals commits the independent live fragment storage
+// capability without selecting a transport profile or changing receipt history.
+func (s *Store) PrepareLiveFragmentOriginals(version uint32) (resultErr error) {
+	outcome := securestore.NotCommitted
+	defer func() {
+		if resultErr != nil {
+			resultErr = &securestore.CommitError{Op: "prepare raw custody live fragment originals", Outcome: outcome, Err: resultErr}
+		}
+	}()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ready(); err != nil {
+		if s.fault != nil {
+			outcome = securestore.Uncertain
+		}
+		return err
+	}
+	if version == s.state.LiveFragmentOriginalsVersion {
+		return nil
+	}
+	if version != packetwire.LiveFragmentOriginalsVersion {
+		return packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
+	next := s.clone()
+	next.Version = liveFragmentCustodyFormat
+	next.LiveFragmentOriginalsVersion = version
+	outcome, resultErr = s.commitOutcome(next)
+	return resultErr
+}
+
+// LiveFragmentOriginalsVersion returns the committed storage capability.
+func (s *Store) LiveFragmentOriginalsVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.LiveFragmentOriginalsVersion
+}

@@ -415,7 +415,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	if config.PreserveFragmentOriginals && config.FiniteReplayQueue == nil && config.BatchSink == nil && config.DurableSendNext == nil {
 		return nil, packetwire.ErrFragmentOriginalsUnsupported
 	}
-	if config.PreserveLiveFragmentOriginals && (config.PreserveFragmentOriginals || config.FiniteReplayQueue != nil || config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled || config.LiveFragmentPolicyCurrent == nil || config.ForwardingPayloadPool == nil) {
+	if config.PreserveLiveFragmentOriginals && (config.PreserveFragmentOriginals || config.FiniteReplayQueue != nil || config.DiskBufferEnabled || config.LiveFragmentPolicyCurrent == nil || config.ForwardingPayloadPool == nil) {
 		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
 	if queue := config.FiniteReplayQueue; queue != nil {
@@ -1131,8 +1131,10 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
-		if m.reliableFragmentProducer() && envelope.FragmentOriginals != nil && !m.projectIndependentFragmentSelection(envelope) {
-			m.markFiniteReplayProductionIncomplete(fmt.Errorf("fragment group has inherited selection: %w", packetwire.ErrFragmentOriginalsUnsupported))
+		if m.config.BatchSink != nil && (m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals) && envelope.FragmentOriginals != nil && !m.projectIndependentFragmentSelection(envelope) {
+			if m.reliableFragmentProducer() {
+				m.markFiniteReplayProductionIncomplete(fmt.Errorf("fragment group has inherited selection: %w", packetwire.ErrFragmentOriginalsUnsupported))
+			}
 			m.recordForwardingRepresentationRefusal(1)
 			envelope.ReleaseForwardingPayload()
 			continue

@@ -195,18 +195,18 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	if s.state.RetirementRequested {
 		return Result{}, ErrRetirementSealed
 	}
-	if err := s.validateOfflineHeaders(batch); err != nil {
+	if err := s.validateProfileHeaders(batch); err != nil {
 		return Result{}, err
 	}
 	// Preserve exact oversized-record loss accounting without decoding payloads
 	// that cannot fit. Identity assignment can itself cross the existing bound.
 	var prepared *data.PacketBatch
-	if s.state.OfflineProvenanceVersion != 0 && batch != nil && uint64(proto.Size(batch)) <= s.config.MaxRecordBytes {
+	if (s.state.OfflineProvenanceVersion != 0 || s.state.LiveFragmentOriginalsVersion != 0) && batch != nil && uint64(proto.Size(batch)) <= s.config.MaxRecordBytes {
 		prepared = proto.Clone(batch).(*data.PacketBatch)
 		id := s.state.Identity
 		prepared.HunterId, prepared.ProducerSessionId, prepared.CaptureEpoch, prepared.Sequence = id.SourceID, id.SessionID, id.CaptureEpoch, s.state.LastSequence+1
 		if uint64(proto.Size(prepared)) <= s.config.MaxRecordBytes {
-			if err := s.validateOfflineBatch(prepared); err != nil {
+			if err := s.validateProfileBatch(prepared); err != nil {
 				return Result{}, err
 			}
 		}

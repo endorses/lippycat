@@ -64,13 +64,14 @@ type custodySession struct {
 	RetirementRequested bool                       `json:"retirement_requested,omitempty"`
 }
 type custodyState struct {
-	Version                  int                        `json:"version"`
-	OfflineProvenanceVersion uint32                     `json:"offline_provenance_version,omitempty"`
-	FragmentOriginalsVersion uint32                     `json:"fragment_originals_version,omitempty"`
-	StoreID                  string                     `json:"store_id"`
-	Protection               string                     `json:"protection"`
-	Destination              string                     `json:"destination"`
-	Sessions                 map[string]*custodySession `json:"sessions"`
+	Version                      int                        `json:"version"`
+	OfflineProvenanceVersion     uint32                     `json:"offline_provenance_version,omitempty"`
+	FragmentOriginalsVersion     uint32                     `json:"fragment_originals_version,omitempty"`
+	LiveFragmentOriginalsVersion uint32                     `json:"live_fragment_originals_version,omitempty"`
+	StoreID                      string                     `json:"store_id"`
+	Protection                   string                     `json:"protection"`
+	Destination                  string                     `json:"destination"`
+	Sessions                     map[string]*custodySession `json:"sessions"`
 }
 
 // Store persists accepted payload and duplicate receipts in a single bounded
@@ -102,7 +103,7 @@ func sessionKey(id *data.RawPacketIdentity) (string, error) {
 }
 
 func (s *Store) validateState() error {
-	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
+	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
 		return errors.New("raw custody checkpoint identity or bounds rejected")
 	}
 	count := 0
@@ -184,11 +185,11 @@ func batchMatches(id *data.RawPacketIdentity, b *data.PacketBatch) bool {
 }
 
 func (s *Store) validatePayloadWire(encoded []byte) error {
-	return validateBatchWireProfile(encoded, s.config.MaxRecordBytes, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion)
+	return validateBatchWireProfile(encoded, s.config.MaxRecordBytes, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion)
 }
 
 func (s *Store) validatePayloadBatch(batch *data.PacketBatch) error {
-	return packetwire.ValidateDurableOfflineBatch(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion)
+	return packetwire.ValidateDurablePacketBatch(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion)
 }
 
 func (s *Store) clone() custodyState {

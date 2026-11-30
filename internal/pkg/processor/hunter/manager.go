@@ -69,6 +69,7 @@ type ConnectedHunter struct {
 	FragmentOriginalsVersion                    uint32
 	FragmentViewRecipeVersion                   uint32
 	LiveFragmentOriginalsVersion                uint32
+	ReliableLiveFragmentCapture                 bool
 	RawLinkTypeOffer                            uint32
 	ForwardingMode                              management.ForwardingMode
 	EventAPIMajor                               uint32
@@ -153,6 +154,7 @@ type ForwardingContract struct {
 	FragmentOriginalsVersion     uint32
 	FragmentViewRecipeVersion    uint32
 	LiveFragmentOriginalsVersion uint32
+	ReliableLiveFragmentCapture  bool
 	RawLinkTypeOffer             uint32
 	Mode                         management.ForwardingMode
 	EventAPIMajor                uint32
@@ -186,6 +188,10 @@ func (c *PacketStreamContract) FragmentViewRecipeVersion() uint32 {
 
 func (c *PacketStreamContract) LiveFragmentOriginalsVersion() uint32 {
 	return c.hunter.LiveFragmentOriginalsVersion
+}
+
+func (c *PacketStreamContract) ReliableLiveFragmentCapture() bool {
+	return c.hunter.ReliableLiveFragmentCapture
 }
 
 // Heartbeat registration identities are process-local and never projected into
@@ -365,9 +371,10 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, errors.New("physical fragment originals require an authenticated file packet contract")
 	}
-	if contract.LiveFragmentOriginalsVersion != 0 && (contract.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
-		offline != 0 || profile != packetwire.OriginalPacketViewProfile || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
-		len(contract.PacketStreamGeneration) == 0 || len(contract.LossReportPeerFingerprint) == 0) {
+	if contract.ReliableLiveFragmentCapture && contract.LiveFragmentOriginalsVersion == 0 ||
+		contract.LiveFragmentOriginalsVersion != 0 && (contract.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
+			!contract.ReliableLiveFragmentCapture && offline != 0 || profile != packetwire.OriginalPacketViewProfile || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+			len(contract.PacketStreamGeneration) == 0 || len(contract.LossReportPeerFingerprint) == 0) {
 		m.mu.Unlock()
 		return nil, false, errors.New("live physical fragment originals require an authenticated versioned live packet contract")
 	}
@@ -392,6 +399,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		FragmentOriginalsVersion:     contract.FragmentOriginalsVersion,
 		FragmentViewRecipeVersion:    contract.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: contract.LiveFragmentOriginalsVersion,
+		ReliableLiveFragmentCapture:  contract.ReliableLiveFragmentCapture,
 		RawLinkTypeOffer:             contract.RawLinkTypeOffer,
 		ID:                           hunterID,
 		Hostname:                     hostname,

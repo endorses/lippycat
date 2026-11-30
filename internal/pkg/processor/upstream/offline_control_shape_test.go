@@ -33,12 +33,19 @@ func TestReliableRelayUnknownControlFieldsRefuseBeforeState(t *testing.T) {
 
 func TestReliableRelayRefusesLiveFragmentControl(t *testing.T) {
 	for _, ready := range []bool{false, true} {
-		sink := &widthReliableSink{control: &data.ReliablePacketControl{Control: &data.StreamControl{LiveFragmentOriginalsVersion: 1}}}
-		stream := &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: sink, ready: ready, selected: 8}
-		_, err := stream.Recv()
-		require.Error(t, err)
-		require.Equal(t, ready, stream.ready)
-		require.EqualValues(t, 8, stream.selected)
+		for _, control := range []*data.ReliablePacketControl{
+			{Control: &data.StreamControl{LiveFragmentOriginalsVersion: 1}},
+			{LiveFragmentOriginalsVersion: 1},
+		} {
+			sink := &widthReliableSink{control: control}
+			stream := &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: sink, ready: ready, selected: 8}
+			require.ErrorIs(t, stream.Send(&data.ReliablePacketMessage{LiveFragmentOriginalsVersion: 1}), packetwire.ErrLiveFragmentOriginalsUnsupported)
+			require.Empty(t, sink.sent)
+			_, err := stream.Recv()
+			require.Error(t, err)
+			require.Equal(t, ready, stream.ready)
+			require.EqualValues(t, 8, stream.selected)
+		}
 	}
 }
 

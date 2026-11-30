@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/stretchr/testify/require"
@@ -24,6 +25,15 @@ import (
 // Run in a disposable network namespace. The real hunter installs its
 // capture predicate on the named interface before receiving the test frames.
 func TestHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T) {
+	testHuntVoIPLiveFragmentsReachCentralPCAP(t, false)
+}
+
+func TestHuntVoIPReliableLiveFragmentsReachCentralPCAP(t *testing.T) {
+	testHuntVoIPLiveFragmentsReachCentralPCAP(t, true)
+}
+
+func testHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T, reliable bool) {
+	t.Helper()
 	if os.Getenv("LIPPYCAT_TEST_KERNEL_VETH") != "1" {
 		t.Skip("requires an isolated network namespace")
 	}
@@ -58,11 +68,18 @@ func TestHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T) {
 	output, calls := filepath.Join(dir, "selected.pcap"), filepath.Join(dir, "calls")
 	pcap := processor.DefaultPcapWriterConfig()
 	pcap.Enabled, pcap.OutputDir = true, calls
-	p, err := processor.New(processor.Config{
+	config := processor.Config{
 		ProcessorID: "live-fragment-receiver", ListenAddr: "127.0.0.1:0", WriteFile: output, PcapWriterConfig: pcap,
 		FilterFile: filepath.Join(dir, "filters", "filters.yaml"),
 		TLSEnabled: true, TLSClientAuth: true, TLSCAFile: cert, TLSCertFile: cert, TLSKeyFile: key,
-	})
+	}
+	var spoolConfig packetspool.Config
+	var extra []string
+	if reliable {
+		spoolConfig = configureReliableFragmentReplay(t, &config, dir, hunterID, cert, key)
+		extra = []string{"--packet-delivery-profile=reliable"}
+	}
+	p, err := processor.New(config)
 	require.NoError(t, err)
 	users := []string{"selected4", "selected6", "selectedvx"}
 	filters := make([]*management.Filter, 0, len(users))
@@ -70,7 +87,7 @@ func TestHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T) {
 		filters = append(filters, &management.Filter{Id: name, Type: management.FilterType_FILTER_SIP_USER, Pattern: name, Enabled: true})
 	}
 	join := startVoIPReplayProcessor(t, p, filters...)
-	stop := startLiveFragmentHunter(t, dir, attrs.Name, p.ListenAddr(), hunterID, cert, key)
+	stop := startLiveFragmentHunter(t, dir, attrs.Name, p.ListenAddr(), hunterID, cert, key, extra...)
 	require.Eventually(t, func() bool {
 		status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: hunterID})
 		return err == nil && len(status.GetHunters()) == 1 && status.Hunters[0].Status == management.HunterStatus_STATUS_HEALTHY
@@ -107,8 +124,31 @@ func TestHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T) {
 			return p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == uint64(i+1)
 		}, 5*time.Second, 20*time.Millisecond, "processor did not accept one logical datagram")
 	}
+	if reliable {
+		require.Eventually(t, func() bool {
+			status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: hunterID})
+			return err == nil && status.GetProcessorStats().GetRawPackets().GetReceiver().GetCheckpointedPacketProducts() >= uint64(len(groups))
+		}, 5*time.Second, 20*time.Millisecond, "processor did not checkpoint all logical datagrams")
+		status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: hunterID})
+		require.NoError(t, err)
+		counts := status.GetProcessorStats().GetRawPackets().GetReceiver()
+		require.NotNil(t, counts)
+		require.EqualValues(t, len(groups), counts.GetCheckpointedPacketProducts())
+		require.Zero(t, counts.GetDuplicatePacketProducts())
+	}
 	stop()
 	join()
+	if reliable {
+		spool, err := packetspool.Open(spoolConfig)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, spool.Close()) })
+		status := spool.Status()
+		require.EqualValues(t, len(groups), status.LastSequence)
+		require.Equal(t, status.LastSequence, status.AckedSequence)
+		require.Zero(t, status.PendingRecords)
+		require.EqualValues(t, 1, spool.LiveFragmentOriginalsVersion())
+		require.Zero(t, spool.OfflineProvenanceVersion(), "live custody does not prepare file provenance")
+	}
 	actual := readRelayFragmentReplay(t, output)
 	require.Len(t, actual, len(expected))
 	for i, frame := range actual {
@@ -134,13 +174,14 @@ func TestHuntVoIPLiveFragmentsReachCentralPCAP(t *testing.T) {
 	require.ElementsMatch(t, [][]relayFragmentFrame{actual[:2], actual[2:4], actual[4:]}, perCall)
 }
 
-func startLiveFragmentHunter(t *testing.T, dir, device, processor, hunterID, cert, key string) func() {
+func startLiveFragmentHunter(t *testing.T, dir, device, processor, hunterID, cert, key string, extra ...string) func() {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "voip",
 		"--id="+hunterID, "--processor="+processor, "--interface="+device, "--filter=ip or ip6",
 		"--tls-ca="+cert, "--tls-cert="+cert, "--tls-key="+key, "--preserve-fragment-originals", "--no-filter-policy=deny", "--sip-port=", "--rtp-port-range=", "--batch-size=1")
+	cmd.Args = append(cmd.Args, extra...)
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true")
 	log, err := os.Create(filepath.Join(dir, "hunter.log"))

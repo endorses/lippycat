@@ -35,6 +35,35 @@ func ValidateBatchWithLiveFragmentOriginals(batch *data.PacketBatch, view uint32
 	if proto.Size(batch) > constants.MaxGRPCMessageSize {
 		return errors.New("live fragment batch exceeds the gRPC message limit")
 	}
+	if err := validateLiveFragmentBatchHeaders(batch, true); err != nil {
+		return err
+	}
+	for i, packet := range batch.GetPackets() {
+		if packet.LiveFragmentOriginals == nil {
+			if err := validatePacketView(packet, profile); err != nil {
+				return fmt.Errorf("packet %d: %w", i, err)
+			}
+			continue
+		}
+		if _, _, err := validateLiveFragmentRecords(packet, packet.LiveFragmentOriginals, nil); err != nil {
+			return fmt.Errorf("packet %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// HasLiveFragmentOriginals selects the representation of a concrete batch.
+// The caller must still check its negotiated transport or durable profile.
+func HasLiveFragmentOriginals(batch *data.PacketBatch) bool {
+	for _, packet := range batch.GetPackets() {
+		if packet.GetLiveFragmentOriginals() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func validateLiveFragmentBatchHeaders(batch *data.PacketBatch, requireIdentity bool) error {
 	if batch == nil {
 		return nil
 	}
@@ -49,18 +78,12 @@ func ValidateBatchWithLiveFragmentOriginals(batch *data.PacketBatch, view uint32
 			if err := RejectOfflineProvenancePacket(packet); err != nil {
 				return fmt.Errorf("packet %d: %w", i, err)
 			}
-			if err := validatePacketView(packet, profile); err != nil {
-				return fmt.Errorf("packet %d: %w", i, err)
-			}
 			continue
 		}
-		if !validLiveFragmentIdentifier(batch.HunterId) {
+		if (requireIdentity || batch.HunterId != "") && !validLiveFragmentIdentifier(batch.HunterId) {
 			return errors.New("physical live fragments require a capture source identity")
 		}
 		if err := validateLiveFragmentHeader(packet, packet.LiveFragmentOriginals); err != nil {
-			return fmt.Errorf("packet %d: %w", i, err)
-		}
-		if _, _, err := validateLiveFragmentRecords(packet, packet.LiveFragmentOriginals, nil); err != nil {
 			return fmt.Errorf("packet %d: %w", i, err)
 		}
 	}

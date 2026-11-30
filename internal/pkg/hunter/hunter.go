@@ -991,7 +991,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			RetainedOutputOnly:            recoveringPackets,
 			BestEffortReplayIdentity:      h.bestEffortReplayOffer(),
 			PreserveFragmentOriginals:     h.config.PreserveFragmentOriginals && h.captureManager.IsOffline() || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
-			PreserveLiveFragmentOriginals: liveFragments,
+			PreserveLiveFragmentOriginals: liveFragments || h.packetSpool != nil && h.packetSpool.LiveFragmentOriginalsVersion() != 0,
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
 					return false

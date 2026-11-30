@@ -849,8 +849,11 @@ type HunterRegistration struct {
 	ReliableFragmentReplay bool `protobuf:"varint,15,opt,name=reliable_fragment_replay,json=reliableFragmentReplay,proto3" json:"reliable_fragment_replay,omitempty"`
 	// Offer version 1 for verified physical groups during direct live capture.
 	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,16,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// The offered live representation can be pending in reliable custody.
+	// Confirm it independently at the payload-free reliable stream open.
+	ReliableLiveFragmentCapture bool `protobuf:"varint,17,opt,name=reliable_live_fragment_capture,json=reliableLiveFragmentCapture,proto3" json:"reliable_live_fragment_capture,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *HunterRegistration) Reset() {
@@ -993,6 +996,13 @@ func (x *HunterRegistration) GetLiveFragmentOriginalsVersion() uint32 {
 		return x.LiveFragmentOriginalsVersion
 	}
 	return 0
+}
+
+func (x *HunterRegistration) GetReliableLiveFragmentCapture() bool {
+	if x != nil {
+		return x.ReliableLiveFragmentCapture
+	}
+	return false
 }
 
 type EventForwardingCapabilities struct {
@@ -13340,7 +13350,7 @@ var File_management_proto protoreflect.FileDescriptor
 const file_management_proto_rawDesc = "" +
 	"\n" +
 	"\x10management.proto\x12\x13lippycat.management\x1a\n" +
-	"data.proto\"\x9b\a\n" +
+	"data.proto\"\xe0\a\n" +
 	"\x12HunterRegistration\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1e\n" +
@@ -13360,7 +13370,8 @@ const file_management_proto_rawDesc = "" +
 	"\x1afragment_originals_version\x18\r \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\x0e \x01(\rR\x19fragmentViewRecipeVersion\x128\n" +
 	"\x18reliable_fragment_replay\x18\x0f \x01(\bR\x16reliableFragmentReplay\x12E\n" +
-	"\x1flive_fragment_originals_version\x18\x10 \x01(\rR\x1cliveFragmentOriginalsVersion\"\xeb\x04\n" +
+	"\x1flive_fragment_originals_version\x18\x10 \x01(\rR\x1cliveFragmentOriginalsVersion\x12C\n" +
+	"\x1ereliable_live_fragment_capture\x18\x11 \x01(\bR\x1breliableLiveFragmentCapture\"\xeb\x04\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +

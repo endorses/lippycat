@@ -3,6 +3,7 @@
 package connection
 
 import (
+	"context"
 	"testing"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -10,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 )
 
 func TestLiveFragmentRegistrationRequiresExactVersionAndScope(t *testing.T) {
@@ -52,4 +54,27 @@ func TestLiveFragmentRegistrationRequiresExactVersionAndScope(t *testing.T) {
 	stream := &liveFragmentStream{DataService_StreamPacketsClient: wire, bits: packetwire.FullLinkTypeBits}
 	_, err := stream.Recv()
 	require.ErrorContains(t, err, "changed after readiness")
+}
+
+func TestReliableRegistrationOffersStoredLiveAndFileProfiles(t *testing.T) {
+	m, client := newLegacyProcessorManager("packets", false)
+	m.config.OpenPacketStream = func(context.Context, context.Context, grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error) {
+		return nil, nil
+	}
+	m.config.PreserveLiveFragmentOriginals = true
+	m.config.PreserveFragmentOriginals = true
+	m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
+	client.response = &management.RegistrationResponse{
+		Accepted: true, AssignedId: m.config.HunterID, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
+		PacketViewProfile: packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+		FragmentOriginalsVersion: packetwire.FragmentOriginalsVersion, FragmentViewRecipeVersion: packetwire.FragmentViewRecipeVersion,
+		LiveFragmentOriginalsVersion:    packetwire.LiveFragmentOriginalsVersion,
+		PacketStreamRegistrationVersion: streamregistration.Version, PacketStreamGeneration: make([]byte, streamregistration.GenerationSize),
+	}
+
+	require.NoError(t, m.register())
+	require.True(t, client.request.ReliableLiveFragmentCapture)
+	require.True(t, client.request.ReliableFragmentReplay)
+	require.Equal(t, packetwire.LiveFragmentOriginalsVersion, client.request.LiveFragmentOriginalsVersion)
+	require.Equal(t, packetwire.OfflineProvenanceVersion, client.request.OfflineProvenanceVersion)
 }

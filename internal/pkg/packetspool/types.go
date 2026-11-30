@@ -30,6 +30,7 @@ const (
 	offlineProvenanceCheckpointVersion = 3
 	retirementCheckpointVersion        = 4
 	fragmentOriginalsCheckpointVersion = 5
+	liveFragmentCheckpointVersion      = 6
 )
 
 var (
@@ -224,6 +225,7 @@ type state struct {
 	DestinationAccess                        *destinationaccess.State `json:",omitempty"`
 	OfflineProvenanceVersion                 uint32                   `json:",omitempty"`
 	FragmentOriginalsVersion                 uint32                   `json:",omitempty"`
+	LiveFragmentOriginalsVersion             uint32                   `json:",omitempty"`
 	Version                                  uint32
 	RetirementRequested                      bool `json:",omitempty"`
 	RetirementConfirmed                      bool `json:",omitempty"`

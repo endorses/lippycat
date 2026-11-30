@@ -110,6 +110,9 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 	if len(message.ProtoReflect().GetUnknown()) != 0 {
 		return errors.New("unknown reliable relay control fields")
 	}
+	if message.LiveFragmentOriginalsVersion != 0 {
+		return packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
 	fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion
 	if err := packetwire.ValidateReliableFragmentVersions(fragments, recipe); err != nil {
 		return err
@@ -164,7 +167,7 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 	if err == nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.Control != nil && (len(message.Control.ProtoReflect().GetUnknown()) != 0 || message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0 || message.Control.OfflineProvenanceVersion != 0 || message.Control.FragmentOriginalsVersion != 0 || message.Control.FragmentViewRecipeVersion != 0 || message.Control.LiveFragmentOriginalsVersion != 0) {
+		if message == nil || message.LiveFragmentOriginalsVersion != 0 || len(message.ProtoReflect().GetUnknown()) != 0 || message.Control != nil && (len(message.Control.ProtoReflect().GetUnknown()) != 0 || message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0 || message.Control.OfflineProvenanceVersion != 0 || message.Control.FragmentOriginalsVersion != 0 || message.Control.FragmentViewRecipeVersion != 0 || message.Control.LiveFragmentOriginalsVersion != 0) {
 			return nil, errors.New("invalid reliable relay width control")
 		}
 		fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion

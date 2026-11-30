@@ -205,7 +205,7 @@ func openCheckpoint(config Config, requireRetirement bool) (_ *Spool, result err
 		if err != nil {
 			return fmt.Errorf("read orphan packet spool record: %w", err)
 		}
-		if err := s.validateOfflineWire(payload); err != nil {
+		if err := s.validateProfileWire(payload); err != nil {
 			return fmt.Errorf("unsupported orphan packet spool profile: %w", err)
 		}
 		batch := new(data.PacketBatch)
@@ -215,7 +215,7 @@ func openCheckpoint(config Config, requireRetirement bool) (_ *Spool, result err
 		if err := proto.Unmarshal(payload, batch); err != nil {
 			return fmt.Errorf("decode orphan packet spool record: %w", err)
 		}
-		if err := s.validateOfflineBatch(batch); err != nil {
+		if err := s.validateProfileBatch(batch); err != nil {
 			return err
 		}
 		sequence, _ := parseRecordName(name)
@@ -403,7 +403,7 @@ func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.validateOfflineWire(payload); err != nil {
+	if err := s.validateProfileWire(payload); err != nil {
 		return nil, fmt.Errorf("unsupported packet spool profile: %w", err)
 	}
 	batch := new(data.PacketBatch)
@@ -413,7 +413,7 @@ func (s *Spool) readBatch(r record) (*data.PacketBatch, error) {
 	if err := proto.Unmarshal(payload, batch); err != nil {
 		return nil, fmt.Errorf("decode packet spool record: %w", err)
 	}
-	if err := s.validateOfflineBatch(batch); err != nil {
+	if err := s.validateProfileBatch(batch); err != nil {
 		return nil, err
 	}
 	id := s.state.Identity

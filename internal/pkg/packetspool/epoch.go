@@ -18,6 +18,7 @@ import (
 // Version 3 adds the sticky provenance profile without requiring epoch rotation.
 // Version 4 adds durable sender retirement; it supports either provenance profile.
 // Version 5 adds physical fragment groups and requires exact file provenance.
+// Version 6 adds live physical fragment groups independently of file profiles.
 func (s *Spool) validCheckpointIdentity(next state) bool {
 	if !s.matches(next.Identity) || !validCheckpointProfile(next) {
 		return false
@@ -29,7 +30,8 @@ func (s *Spool) validCheckpointIdentity(next state) bool {
 }
 
 func validCheckpointProfile(next state) bool {
-	if next.Version != fragmentOriginalsCheckpointVersion && next.FragmentOriginalsVersion != 0 {
+	if next.Version < fragmentOriginalsCheckpointVersion && next.FragmentOriginalsVersion != 0 ||
+		next.Version < liveFragmentCheckpointVersion && next.LiveFragmentOriginalsVersion != 0 {
 		return false
 	}
 	switch next.Version {
@@ -41,6 +43,10 @@ func validCheckpointProfile(next state) bool {
 		return next.OfflineProvenanceVersion <= packetwire.OfflineProvenanceVersion
 	case fragmentOriginalsCheckpointVersion:
 		return next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion && next.FragmentOriginalsVersion == packetwire.FragmentOriginalsVersion
+	case liveFragmentCheckpointVersion:
+		return next.LiveFragmentOriginalsVersion == packetwire.LiveFragmentOriginalsVersion &&
+			next.OfflineProvenanceVersion <= packetwire.OfflineProvenanceVersion && (next.FragmentOriginalsVersion == 0 ||
+			next.FragmentOriginalsVersion == packetwire.FragmentOriginalsVersion && next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion)
 	default:
 		return false
 	}
@@ -59,7 +65,7 @@ func validCheckpointProfile(next state) bool {
 // Version 2 is published by one atomic checkpoint replacement; identity.packetspool
 // remains the immutable bootstrap anchor. Legacy stores remain v1 until rotation;
 // prepared stores retain their provenance fence through every rotation. Once
-// sender retirement or fragment originals have been selected (v4 or v5), each
+// sender retirement or fragment originals have been selected (v4 or later), each
 // new rotation requires a confirmed retirement and preserves both the format
 // and the fragment profile with fresh retirement flags.
 // Old binaries reject v2. An uncertain result freezes mutation until reopen;
@@ -113,13 +119,14 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 		return errors.New("packet spool producer session collision")
 	}
 	next := state{
-		Version:                  max(s.state.Version, 2),
-		Identity:                 s.state.Identity,
-		LossVersion:              s.state.LossVersion,
-		LossProducts:             s.state.LossProducts,
-		EpochGeneration:          s.state.EpochGeneration + 1,
-		OfflineProvenanceVersion: s.state.OfflineProvenanceVersion,
-		FragmentOriginalsVersion: s.state.FragmentOriginalsVersion,
+		Version:                      max(s.state.Version, 2),
+		Identity:                     s.state.Identity,
+		LossVersion:                  s.state.LossVersion,
+		LossProducts:                 s.state.LossProducts,
+		EpochGeneration:              s.state.EpochGeneration + 1,
+		OfflineProvenanceVersion:     s.state.OfflineProvenanceVersion,
+		FragmentOriginalsVersion:     s.state.FragmentOriginalsVersion,
+		LiveFragmentOriginalsVersion: s.state.LiveFragmentOriginalsVersion,
 	}
 	if s.state.DestinationAccess != nil {
 		access := *s.state.DestinationAccess

@@ -20,6 +20,10 @@ import (
 func TestVerifyLiveFragmentProducerConfig(t *testing.T) {
 	valid := Config{PreserveFragmentOriginals: true, VoIPMode: true, TLSEnabled: true, TLSCertFile: "client.crt", TLSKeyFile: "client.key"}
 	require.NoError(t, ValidateOfflinePacketDelivery(valid))
+	reliable := packetforwarding.Config{DeliveryProfile: "reliable", DestinationID: "central", TrustedCert: "authority.pem", Spool: packetforwarding.SpoolConfig{Directory: "origin", Protection: "private"}}
+	validReliable := valid
+	validReliable.Packets = reliable
+	require.NoError(t, ValidateOfflinePacketDelivery(validReliable))
 	for _, tc := range []struct {
 		name   string
 		change func(*Config)
@@ -29,9 +33,9 @@ func TestVerifyLiveFragmentProducerConfig(t *testing.T) {
 		{"unverified", func(c *Config) { c.TLSSkipVerify = true }, "verified mutual TLS"},
 		{"missing key", func(c *Config) { c.TLSKeyFile = "" }, "verified mutual TLS"},
 		{"disk overflow", func(c *Config) { c.DiskBufferEnabled = true }, "memory-only forwarding"},
-		{"reliable", func(c *Config) {
-			c.Packets = packetforwarding.Config{DeliveryProfile: "reliable", DestinationID: "central", TrustedCert: "authority.pem", Spool: packetforwarding.SpoolConfig{Directory: "origin", Protection: "private"}}
-		}, "memory-only forwarding"},
+		{"reliable legacy disk overflow", func(c *Config) { c.Packets, c.DiskBufferEnabled = reliable, true }, "legacy destructive disk overflow"},
+		{"reliable processor media", func(c *Config) { c.Packets, c.VoIPMediaPolicy = reliable, string(voip.MediaProcessor) }, "learned or LI"},
+		{"reliable event fallback", func(c *Config) { c.Packets, c.EventFallbackToPackets = reliable, true }, "without event fallback"},
 		{"events", func(c *Config) { c.ForwardMode = "events" }, "hunt voip packet forwarding"},
 		{"generic capture", func(c *Config) { c.VoIPMode = false }, "hunt voip packet forwarding"},
 		{"LI", func(c *Config) { c.FilterPolicy.Owner = "li" }, "learned or LI"},

@@ -47,10 +47,30 @@ func (s *Spool) PrepareFragmentOriginals(version uint32) error {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
 	next := cloneState(s.state)
-	next.Version = fragmentOriginalsCheckpointVersion
+	next.Version = max(next.Version, fragmentOriginalsCheckpointVersion)
 	next.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
 	next.FragmentOriginalsVersion = version
 	return s.commitMetadata(next, "prepare packet spool fragment originals")
+}
+
+// PrepareLiveFragmentOriginals durably enables retention of live physical
+// fragment groups without changing older records or selecting file profiles.
+func (s *Spool) PrepareLiveFragmentOriginals(version uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(); err != nil {
+		return err
+	}
+	if version == s.state.LiveFragmentOriginalsVersion {
+		return nil
+	}
+	if version != packetwire.LiveFragmentOriginalsVersion {
+		return packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
+	next := cloneState(s.state)
+	next.Version = liveFragmentCheckpointVersion
+	next.LiveFragmentOriginalsVersion = version
+	return s.commitMetadata(next, "prepare packet spool live fragment originals")
 }
 
 // OfflineProvenanceVersion returns the last committed storage profile, not a
@@ -68,14 +88,21 @@ func (s *Spool) FragmentOriginalsVersion() uint32 {
 	return s.state.FragmentOriginalsVersion
 }
 
-func (s *Spool) validateOfflineBatch(batch *data.PacketBatch) error {
-	return packetwire.ValidateDurableOfflineBatch(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion)
+// LiveFragmentOriginalsVersion returns the last committed storage profile.
+func (s *Spool) LiveFragmentOriginalsVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.LiveFragmentOriginalsVersion
 }
 
-func (s *Spool) validateOfflineWire(raw []byte) error {
-	return packetwire.ValidateDurableOfflineBatchWire(raw, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion)
+func (s *Spool) validateProfileBatch(batch *data.PacketBatch) error {
+	return packetwire.ValidateDurablePacketBatch(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion)
 }
 
-func (s *Spool) validateOfflineHeaders(batch *data.PacketBatch) error {
-	return packetwire.ValidateDurableOfflineBatchHeaders(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion)
+func (s *Spool) validateProfileWire(raw []byte) error {
+	return packetwire.ValidateDurablePacketBatchWire(raw, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion)
+}
+
+func (s *Spool) validateProfileHeaders(batch *data.PacketBatch) error {
+	return packetwire.ValidateDurablePacketBatchHeaders(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion)
 }

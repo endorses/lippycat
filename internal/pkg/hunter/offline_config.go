@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 )
 
 // Validate finite source selection before constructing stores or live backends.
@@ -107,12 +108,23 @@ func ValidateOfflinePacketDelivery(config Config) error {
 			return errors.New("preserve-fragment-originals does not support learned or LI capture authority")
 		}
 		if config.preservesLiveFragmentOriginals() {
-			packets, err := config.Packets.Normalize()
+			profile, err := hunterconfig.NormalizePacketDeliveryProfile(config.Packets.DeliveryProfile)
 			if err != nil {
 				return err
 			}
-			if packets.DeliveryProfile != "best_effort" || config.DiskBufferEnabled {
-				return errors.New("live fragment originals require best-effort packets with memory-only forwarding")
+			if profile == "reliable" {
+				if !config.supportsLiveFragmentCustodyAuthority() {
+					return errors.New("reliable live fragment originals do not support learned or LI capture authority")
+				}
+				if config.EventFallbackToPackets {
+					return errors.New("reliable raw packets require packet mode without event fallback")
+				}
+			}
+			if config.DiskBufferEnabled {
+				if err := hunterconfig.CheckPacketDiskOverflow(profile, false); err != nil {
+					return err
+				}
+				return errors.New("live best-effort fragment originals require memory-only forwarding")
 			}
 			if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
 				return errors.New("live fragment originals require verified mutual TLS")
@@ -138,6 +150,10 @@ func ValidateOfflinePacketDelivery(config Config) error {
 
 func (config Config) preservesLiveFragmentOriginals() bool {
 	return config.PreserveFragmentOriginals && len(config.OfflineFiles) == 0
+}
+
+func (config Config) supportsLiveFragmentCustodyAuthority() bool {
+	return config.FilterPolicy.Owner != "li" && config.LearnedRuntime == nil && len(config.LearnedAdapters) == 0 && !config.MediaRules.Enabled && config.VoIPMediaPolicy != string(voip.MediaProcessor)
 }
 
 // IsOfflineCapture reports the immutable source mode selected at construction.

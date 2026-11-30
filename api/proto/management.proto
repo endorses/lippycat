@@ -111,6 +111,9 @@ message HunterRegistration {
     bool reliable_fragment_replay = 15;
     // Offer version 1 for verified physical groups during direct live capture.
     uint32 live_fragment_originals_version = 16;
+    // The offered live representation can be pending in reliable custody.
+    // Confirm it independently at the payload-free reliable stream open.
+    bool reliable_live_fragment_capture = 17;
 }
 
 enum ForwardingMode {

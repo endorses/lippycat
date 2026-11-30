@@ -1111,7 +1111,7 @@ func TestShowConfigEffectiveFragmentOriginals(t *testing.T) {
 	check("live", "active", "viper", true, true)
 	check("offline", "active", "viper", true, true)
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "reliable")
-	check("live", "inapplicable", "viper", true, nil)
+	check("live", "active", "viper", true, true)
 	check("offline", "active", "viper", true, true)
 	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS", "false")
 	check("offline", "active", "environment", false, false)

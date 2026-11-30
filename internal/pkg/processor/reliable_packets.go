@@ -98,6 +98,12 @@ func (p *Processor) initPacketCustody() error {
 // decodePending selects only the store's committed durable format, never a
 // capability inferred from packet contents or a new network peer's claims.
 func (runtime *packetCustody) decodePending(batch *data.PacketBatch) (*source.PacketBatch, error) {
+	if packetwire.HasLiveFragmentOriginals(batch) {
+		if runtime.store.LiveFragmentOriginalsVersion() != packetwire.LiveFragmentOriginalsVersion {
+			return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
+		}
+		return source.FromProtoBatchWithLiveFragmentOriginalsE(batch)
+	}
 	if hasWireFragmentOriginals(batch) {
 		if runtime.store.FragmentOriginalsVersion() != packetwire.FragmentOriginalsVersion {
 			return nil, packetwire.ErrFragmentOriginalsUnsupported
@@ -175,6 +181,13 @@ func (p *Processor) startPacketCustody(ctx context.Context) {
 				}
 				if len(pending) > 0 {
 					item := pending[0]
+					if packetwire.HasLiveFragmentOriginals(item.Batch) {
+						if err := p.checkLiveFragmentIngressPolicy(item.Batch, packetwire.FullLinkTypeBits); err != nil {
+							logger.Error("Accepted live physical fragment group cannot reach consumers", "error", err)
+							p.blockFilterProcessing()
+							return
+						}
+					}
 					if hasWireFragmentOriginals(item.Batch) {
 						if err := p.checkReliableFragmentCustodyPolicy(item.Batch); err != nil {
 							logger.Error("Accepted physical fragment group cannot reach consumers", "error", err)
@@ -309,6 +322,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	}
 	retirementVersion := open.SessionRetirementVersion
 	fragments, recipe := open.FragmentOriginalsVersion, open.FragmentViewRecipeVersion
+	liveFragments := open.LiveFragmentOriginalsVersion
 	if err := packetwire.ValidateReliableFragmentVersions(fragments, recipe); err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -319,6 +333,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	var contract *hunter.PacketStreamContract
 	var relayReceiptContract *downstream.PacketStreamContract
 	ctx := stream.Context()
+	if liveFragments != 0 && (liveFragments != packetwire.LiveFragmentOriginalsVersion || open.RelayId != "") {
+		return status.Error(codes.FailedPrecondition, "reliable live physical fragments require a direct versioned hunter stream")
+	}
 	if open.RelayId == "" {
 		trusted := radiusStreamSourceTrusted(ctx, id.SourceId)
 		if !trusted && !streamregistration.Packet.Presented(ctx) {
@@ -334,8 +351,8 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		registeredBits = contract.RawLinkTypeBits()
 		registeredProfile = contract.PacketViewProfile()
 		registeredOffline = contract.OfflineProvenanceVersion()
-		if contract.LiveFragmentOriginalsVersion() != 0 {
-			return status.Error(codes.FailedPrecondition, "live physical fragments require ordinary packet streaming")
+		if contract.LiveFragmentOriginalsVersion() != liveFragments || (liveFragments != 0) != contract.ReliableLiveFragmentCapture() {
+			return status.Error(codes.FailedPrecondition, "reliable live fragment offer differs from the registered transport")
 		}
 		if fragments != contract.FragmentOriginalsVersion() || recipe != contract.FragmentViewRecipeVersion() {
 			return status.Error(codes.FailedPrecondition, "reliable physical fragment offer differs from the registered versions")
@@ -379,6 +396,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if fragments != 0 && !p.supportsReliableFragmentCustody() {
 		return status.Error(codes.FailedPrecondition, "physical fragment groups are unavailable to LI consumers")
 	}
+	if liveFragments != 0 && (profile != packetwire.OriginalPacketViewProfile || !streamregistration.Packet.Presented(ctx) || !p.supportsReliableLiveFragmentIngress() || p.config.PacketCustody.Store.DestinationID != id.DestinationId) {
+		return status.Error(codes.FailedPrecondition, "reliable live physical fragments require direct ordinary local custody and original packet view")
+	}
 	var retired <-chan struct{}
 	if contract != nil {
 		retired = contract.Retired()
@@ -417,7 +437,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return // Loss and retirement controls are not packet batches.
 		}
 		if contract != nil {
-			reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), id.SourceId, contract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, id.SourceId, receivedAt, reportBatchReplay(current && !hasOfflinePacketFacts(batch)), duplicate), receivedAt))
+			reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), id.SourceId, contract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, id.SourceId, receivedAt, reportBatchReplay(current && !hasOfflinePacketFacts(batch) && !packetwire.HasLiveFragmentOriginals(batch)), duplicate), receivedAt))
 			return
 		}
 		reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(stream.Context(), open.RelayId, relayReceiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, open.RelayId, receivedAt, reportBatchReplay(current && !hasOfflinePacketFacts(batch)), duplicate), receivedAt))
@@ -447,9 +467,17 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		}
 		return rawDestinationRegistrationError(err)
 	}
-	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
+	var learnedEvidenceVersions []uint32
+	if liveFragments == 0 {
+		learnedEvidenceVersions = p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
+	}
 	ready := &data.RawPacketReceipt{Identity: proto.Clone(id).(*data.RawPacketIdentity)}
 	if err := p.packetCustody.withRegistration(stream.Context(), withRegistration, func() error {
+		if liveFragments != 0 {
+			if err := p.packetCustody.store.PrepareLiveFragmentOriginals(liveFragments); err != nil {
+				return status.Error(codes.FailedPrecondition, "prepare live physical fragment custody format failed")
+			}
+		}
 		if fragments != 0 {
 			if err := p.packetCustody.store.PrepareFragmentOriginals(fragments); err != nil {
 				return status.Error(codes.FailedPrecondition, "prepare physical fragment custody format failed")
@@ -471,7 +499,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	}
 	recv, send, stop := packetStreamIO(ctx, retired, stream)
 	defer stop()
-	if err := send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, OfflineProvenanceVersion: offline, FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
+	if err := send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, OfflineProvenanceVersion: offline, FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe, LiveFragmentOriginalsVersion: liveFragments, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
 		return err
 	}
 	for {
@@ -483,7 +511,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if err != nil {
 			return err
 		}
-		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 || message.SessionRetirementVersion != 0 || message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 {
+		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != 1 || !proto.Equal(message.Identity, id) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 || message.SessionRetirementVersion != 0 || message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 || message.LiveFragmentOriginalsVersion != 0 {
 			return status.Error(codes.InvalidArgument, "reliable raw stream contract changed")
 		}
 		if !validateGeneration() {
@@ -499,7 +527,14 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
-			if err := p.validateReliableCustodyBatch(message.Batch, profile, offline, fragments, recipe, learnedEvidenceVersions); err != nil {
+			if packetwire.HasLiveFragmentOriginals(message.Batch) {
+				if liveFragments == 0 || message.CurrentCapture || !p.supportsReliableLiveFragmentIngress() {
+					return status.Error(codes.FailedPrecondition, "live physical fragments require negotiated historical durable custody")
+				}
+				if _, err := p.decodeLiveFragmentIngress(message.Batch, bits); err != nil {
+					return err
+				}
+			} else if err := p.validateReliableCustodyBatch(message.Batch, profile, offline, fragments, recipe, learnedEvidenceVersions); err != nil {
 				return err
 			}
 		}
@@ -624,7 +659,7 @@ func (p *Processor) acceptRawCustody(ctx context.Context, message *data.Reliable
 			}
 			return status.Errorf(codes.FailedPrecondition, "raw custody rejected: %v", err)
 		}
-		if !duplicate && message.Batch != nil && message.CurrentCapture && !hasOfflinePacketFacts(message.Batch) && len(runtime.current) < p.config.PacketCustody.Store.MaxRecords {
+		if !duplicate && message.Batch != nil && message.CurrentCapture && !hasOfflinePacketFacts(message.Batch) && !packetwire.HasLiveFragmentOriginals(message.Batch) && len(runtime.current) < p.config.PacketCustody.Store.MaxRecords {
 			runtime.current[captureRecordKey(message.Identity, message.Batch.Sequence)] = true
 		}
 		return nil
@@ -697,7 +732,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 	if err != nil {
 		return reliableRouteError(err)
 	}
-	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || ready.Control.OfflineProvenanceVersion != 0 || ready.Control.FragmentOriginalsVersion != 0 || ready.Control.FragmentViewRecipeVersion != 0 || ready.Control.LiveFragmentOriginalsVersion != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
+	if ready == nil || ready.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(ready.Identity, open.Identity) || ready.LiveFragmentOriginalsVersion != 0 || len(ready.ProtoReflect().GetUnknown()) != 0 || ready.Control != nil && (ready.Control.RawLinkTypeBits != 0 || ready.Control.PacketViewProfile != 0 || ready.Control.OfflineProvenanceVersion != 0 || ready.Control.FragmentOriginalsVersion != 0 || ready.Control.FragmentViewRecipeVersion != 0 || ready.Control.LiveFragmentOriginalsVersion != 0 || len(ready.Control.ProtoReflect().GetUnknown()) != 0) {
 		return status.Error(codes.FailedPrecondition, "invalid upstream reliable readiness")
 	}
 	fragments, recipe := open.FragmentOriginalsVersion, open.FragmentViewRecipeVersion
@@ -774,7 +809,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 		if err := upstream.Context().Err(); err != nil {
 			return status.FromContextError(err).Err()
 		}
-		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 || message.SessionRetirementVersion != 0 || message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 {
+		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 || message.SessionRetirementVersion != 0 || message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 || message.LiveFragmentOriginalsVersion != 0 {
 			return status.Error(codes.InvalidArgument, "raw relay stream contract changed")
 		}
 		if !validateGeneration() {
@@ -831,7 +866,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 		if err != nil {
 			return err
 		}
-		if receipt == nil || len(receipt.ProtoReflect().GetUnknown()) != 0 || receipt.ProtocolVersion != packetreceipt.ProtocolVersion || len(receipt.LearnedEvidenceVersions) != 0 || receipt.RawLinkTypeBits != 0 || receipt.PacketViewProfile != 0 || receipt.OfflineProvenanceVersion != 0 || receipt.SessionRetirementVersion != 0 || receipt.FragmentOriginalsVersion != 0 || receipt.FragmentViewRecipeVersion != 0 || receipt.Control != nil && (len(receipt.Control.ProtoReflect().GetUnknown()) != 0 || len(receipt.Control.LearnedEvidenceVersions) != 0 || receipt.Control.RawLinkTypeBits != 0 || receipt.Control.PacketViewProfile != 0 || receipt.Control.OfflineProvenanceVersion != 0 || receipt.Control.FragmentOriginalsVersion != 0 || receipt.Control.FragmentViewRecipeVersion != 0 || receipt.Control.LiveFragmentOriginalsVersion != 0) {
+		if receipt == nil || len(receipt.ProtoReflect().GetUnknown()) != 0 || receipt.ProtocolVersion != packetreceipt.ProtocolVersion || len(receipt.LearnedEvidenceVersions) != 0 || receipt.RawLinkTypeBits != 0 || receipt.PacketViewProfile != 0 || receipt.OfflineProvenanceVersion != 0 || receipt.SessionRetirementVersion != 0 || receipt.FragmentOriginalsVersion != 0 || receipt.FragmentViewRecipeVersion != 0 || receipt.LiveFragmentOriginalsVersion != 0 || receipt.Control != nil && (len(receipt.Control.ProtoReflect().GetUnknown()) != 0 || len(receipt.Control.LearnedEvidenceVersions) != 0 || receipt.Control.RawLinkTypeBits != 0 || receipt.Control.PacketViewProfile != 0 || receipt.Control.OfflineProvenanceVersion != 0 || receipt.Control.FragmentOriginalsVersion != 0 || receipt.Control.FragmentViewRecipeVersion != 0 || receipt.Control.LiveFragmentOriginalsVersion != 0) {
 			return status.Error(codes.FailedPrecondition, "upstream packet view negotiation changed after readiness")
 		}
 		if r := receipt.Receipt; r != nil {

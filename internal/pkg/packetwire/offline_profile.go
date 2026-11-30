@@ -22,7 +22,7 @@ func ValidateOfflineProvenanceBatchWire(raw []byte, version uint32) error {
 	case 0:
 		return RejectOfflineProvenanceBatchWire(raw)
 	case OfflineProvenanceVersion:
-		return scanOfflineProfile(raw, offlineBatchSchema, false)
+		return (&durableProfileScan{file: true}).scan(raw, offlineBatchSchema)
 	default:
 		return fmt.Errorf("unsupported offline provenance profile %d", version)
 	}
@@ -37,7 +37,7 @@ func ValidateDurableOfflineBatchWire(raw []byte, provenanceVersion, fragmentVers
 	if fragmentVersion != FragmentOriginalsVersion || provenanceVersion != OfflineProvenanceVersion {
 		return ErrFragmentOriginalsUnsupported
 	}
-	return scanOfflineProfile(raw, offlineBatchSchema, true)
+	return (&durableProfileScan{file: true, fileGroups: true}).scan(raw, offlineBatchSchema)
 }
 
 // ValidateDurableOfflineBatch permits older derived records under a prepared
@@ -163,6 +163,7 @@ const (
 	offlineInfoSchema
 	offlineTimeSchema
 	offlineFragmentSchema
+	liveFragmentSchema
 )
 
 type offlineProfileKind uint8
@@ -183,8 +184,11 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 	case offlineBatchSchema:
 		return offlineMessage, offlinePacketSchema, number == 4
 	case offlinePacketSchema:
-		if number == OfflineFragmentOriginalsFieldNumber {
+		switch number {
+		case OfflineFragmentOriginalsFieldNumber:
 			return offlineMessage, offlineFragmentSchema, true
+		case LiveFragmentOriginalsFieldNumber:
+			return offlineMessage, liveFragmentSchema, true
 		}
 		return offlineMessage, offlineSidecarSchema, number == OfflineProvenanceFieldNumber
 	case offlineSidecarSchema:
@@ -231,9 +235,17 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 	return 0, 0, false
 }
 
-func scanOfflineProfile(raw []byte, schema offlineProfileSchema, allowFragments bool) error {
+type durableProfileScan struct {
+	file, fileGroups, liveGroups bool
+	seenFile, seenLive           bool
+}
+
+func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error {
 	if schema == offlineFragmentSchema {
 		return signedwire.Validate(raw, (&data.OfflineFragmentOriginals{}).ProtoReflect().Descriptor())
+	}
+	if schema == liveFragmentSchema {
+		return signedwire.Validate(raw, (&data.LiveFragmentOriginals{}).ProtoReflect().Descriptor())
 	}
 	closed := schema >= offlineSidecarSchema
 	var seen uint32
@@ -243,11 +255,10 @@ func scanOfflineProfile(raw []byte, schema offlineProfileSchema, allowFragments 
 			return errors.New("invalid offline profile wire tag")
 		}
 		raw = raw[n:]
-		if !allowFragments && schema == offlinePacketSchema && number == OfflineFragmentOriginalsFieldNumber {
-			return ErrFragmentOriginalsUnsupported
-		}
-		if schema == offlinePacketSchema && number == LiveFragmentOriginalsFieldNumber {
-			return ErrLiveFragmentOriginalsUnsupported
+		if schema == offlinePacketSchema {
+			if err := s.allowPacketSidecar(number); err != nil {
+				return err
+			}
 		}
 		if wireKind == protowire.StartGroupType || wireKind == protowire.EndGroupType {
 			return errors.New("unsupported offline profile wire group")
@@ -291,7 +302,7 @@ func scanOfflineProfile(raw []byte, schema offlineProfileSchema, allowFragments 
 				return errors.New("invalid offline profile string")
 			}
 			if kind == offlineMessage {
-				if err := scanOfflineProfile(value, child, allowFragments); err != nil {
+				if err := s.scan(value, child); err != nil {
 					return err
 				}
 			}
@@ -309,6 +320,27 @@ func scanOfflineProfile(raw []byte, schema offlineProfileSchema, allowFragments 
 			return errors.New("offline profile scalar overflow")
 		}
 		raw = raw[size:]
+	}
+	return nil
+}
+
+func (s *durableProfileScan) allowPacketSidecar(number protowire.Number) error {
+	switch number {
+	case OfflineProvenanceFieldNumber:
+		if !s.file || s.seenLive {
+			return ErrOfflineProvenanceUnsupported
+		}
+		s.seenFile = true
+	case OfflineFragmentOriginalsFieldNumber:
+		if !s.fileGroups || s.seenLive {
+			return ErrFragmentOriginalsUnsupported
+		}
+		s.seenFile = true
+	case LiveFragmentOriginalsFieldNumber:
+		if !s.liveGroups || s.seenFile {
+			return ErrLiveFragmentOriginalsUnsupported
+		}
+		s.seenLive = true
 	}
 	return nil
 }

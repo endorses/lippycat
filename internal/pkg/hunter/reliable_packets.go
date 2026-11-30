@@ -114,21 +114,25 @@ func (h *Hunter) configureReliablePackets() error {
 			return err
 		}
 	}
-	if h.IsOfflineCapture() {
+	if (spool.LiveFragmentOriginalsVersion() != 0 || h.config.preservesLiveFragmentOriginals()) && !h.config.supportsLiveFragmentCustodyAuthority() {
+		err = errors.New("a packet spool prepared for live fragment originals does not support learned or LI capture authority")
+	} else if h.config.preservesLiveFragmentOriginals() {
+		err = spool.PrepareLiveFragmentOriginals(packetwire.LiveFragmentOriginalsVersion)
+	} else if h.IsOfflineCapture() {
 		if h.config.PreserveFragmentOriginals {
 			err = spool.PrepareFragmentOriginals(packetwire.FragmentOriginalsVersion)
 		} else {
 			err = spool.PrepareOfflineProvenance(packetwire.OfflineProvenanceVersion)
 		}
-		if err != nil {
-			if h.packetSpool == nil {
-				if closeErr := spool.Close(); closeErr != nil {
-					logger.Error("Close packet spool after file provenance preparation failure", "error", closeErr)
-					return errors.Join(err, closeErr)
-				}
+	}
+	if err != nil {
+		if h.packetSpool == nil {
+			if closeErr := spool.Close(); closeErr != nil {
+				logger.Error("Close packet spool after physical provenance preparation failure", "error", closeErr)
+				return errors.Join(err, closeErr)
 			}
-			return err
 		}
+		return err
 	}
 	delivery, err := packetforwarding.NewDeliveryCountersWithForwarded(spool, func(count uint64) {
 		h.statsCollector.IncrementForwarded(count)
@@ -184,7 +188,10 @@ func (h *Hunter) retainPacketBatch(batch *pipeline.PacketBatch) error {
 // retainAdmittedPacketBatch owns storage errors after local production admission.
 // Storage still enforces its atomic destination gate before assigning identity.
 func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
-	if h.config.PreserveFragmentOriginals && h.packetSpool.FragmentOriginalsVersion() == packetwire.FragmentOriginalsVersion {
+	if h.config.preservesLiveFragmentOriginals() && h.packetSpool.LiveFragmentOriginalsVersion() == packetwire.LiveFragmentOriginalsVersion {
+		return h.retainRawPacketBatch(batch, grpcadapter.ToPacketBatchWithLiveFragmentOriginals)
+	}
+	if h.IsOfflineCapture() && h.config.PreserveFragmentOriginals && h.packetSpool.FragmentOriginalsVersion() == packetwire.FragmentOriginalsVersion {
 		return h.retainRawPacketBatch(batch, func(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
 			return grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, packetwire.FragmentViewRecipeVersion)
 		})
@@ -201,7 +208,11 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 			continue
 		}
 		if envelope.FragmentOriginals != nil {
-			err := fmt.Errorf("encode retained raw packet batch: %w", packetwire.ErrFragmentOriginalsUnsupported)
+			cause := packetwire.ErrFragmentOriginalsUnsupported
+			if envelope.FragmentOriginals.PhysicalPolicyGeneration() != 0 {
+				cause = packetwire.ErrLiveFragmentOriginalsUnsupported
+			}
+			err := fmt.Errorf("encode retained raw packet batch: %w", cause)
 			h.failTerminal(err)
 			return err
 		}

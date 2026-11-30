@@ -18,47 +18,61 @@ func (p *Processor) supportsLiveFragmentIngress() bool {
 	return !p.config.LIEnabled && p.supportsReliableFragmentCustody() && (p.upstreamManager == nil || p.upstreamManager.ForwardingEvents())
 }
 
+func (p *Processor) supportsReliableLiveFragmentIngress() bool {
+	return p.supportsLiveFragmentIngress() && p.packetCustody != nil && (p.upstreamManager == nil || !p.upstreamManager.Configured())
+}
+
 func (p *Processor) checkLiveFragmentRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, view, offline uint32) error {
 	if req.LiveFragmentOriginalsVersion == 0 {
+		if req.ReliableLiveFragmentCapture {
+			return status.Error(codes.InvalidArgument, "reliable live physical fragments require a live fragment version")
+		}
 		return nil
 	}
 	if req.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
 		packetVersion != streamregistration.Version || view != packetwire.OriginalPacketViewProfile ||
 		req.EventForwarding.GetRequestedMode() == management.ForwardingMode_FORWARDING_MODE_EVENTS ||
-		offline != 0 || req.FragmentOriginalsVersion != 0 || req.FragmentViewRecipeVersion != 0 || req.ReliableFragmentReplay {
+		!req.ReliableLiveFragmentCapture && (offline != 0 || req.FragmentOriginalsVersion != 0 || req.FragmentViewRecipeVersion != 0 || req.ReliableFragmentReplay) {
 		return status.Error(codes.InvalidArgument, "live physical fragments require a versioned live packet registration and original packet view")
 	}
 	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
 		return status.Error(codes.Unauthenticated, "live physical fragment registration must match verified client certificate")
 	}
-	if !p.supportsLiveFragmentIngress() {
+	if !p.supportsLiveFragmentIngress() || req.ReliableLiveFragmentCapture && !p.supportsReliableLiveFragmentIngress() {
 		return status.Error(codes.FailedPrecondition, "live physical fragment ingress requires ordinary local packet output")
 	}
 	return nil
 }
 
-func (p *Processor) decodeLiveFragmentIngress(batch *data.PacketBatch, bits uint32) (*source.PacketBatch, error) {
+func (p *Processor) checkLiveFragmentIngressPolicy(batch *data.PacketBatch, bits uint32) error {
 	if len(batch.LearnedEvidenceVersions) != 0 {
-		return nil, status.Error(codes.FailedPrecondition, "live physical fragment ingress cannot negotiate learned evidence after readiness")
+		return status.Error(codes.FailedPrecondition, "live physical fragment ingress cannot negotiate learned evidence after readiness")
 	}
 	if err := p.checkReliableFragmentCustodyPolicy(batch); err != nil {
-		return nil, status.Error(codes.PermissionDenied, err.Error())
+		return status.Error(codes.PermissionDenied, err.Error())
 	}
 	for _, packet := range batch.Packets {
 		if packet == nil {
-			return nil, status.Error(codes.InvalidArgument, "nil packet in live physical fragment batch")
+			return status.Error(codes.InvalidArgument, "nil packet in live physical fragment batch")
 		}
 		if len(packet.CaptureSelectionProof) != 0 || packet.LearnedCaptureEvidence != nil {
-			return nil, status.Error(codes.FailedPrecondition, "live physical fragment ingress does not support learned or signed packet selection evidence")
+			return status.Error(codes.FailedPrecondition, "live physical fragment ingress does not support learned or signed packet selection evidence")
 		}
 		if sidecar := packet.LiveFragmentOriginals; sidecar != nil {
 			if !p.supportsLiveFragmentIngress() {
-				return nil, status.Error(codes.FailedPrecondition, "live physical fragment ingress requires ordinary local packet output")
+				return status.Error(codes.FailedPrecondition, "live physical fragment ingress requires ordinary local packet output")
 			}
 			if bits == packetwire.LegacyLinkTypeBits && sidecar.OriginalLinkType > 255 {
-				return nil, status.Error(codes.FailedPrecondition, packetwire.ErrWideLinkTypeUnsupported.Error())
+				return status.Error(codes.FailedPrecondition, packetwire.ErrWideLinkTypeUnsupported.Error())
 			}
 		}
+	}
+	return nil
+}
+
+func (p *Processor) decodeLiveFragmentIngress(batch *data.PacketBatch, bits uint32) (*source.PacketBatch, error) {
+	if err := p.checkLiveFragmentIngressPolicy(batch, bits); err != nil {
+		return nil, err
 	}
 	decoded, err := source.FromProtoBatchWithLiveFragmentOriginalsE(batch)
 	if err != nil {

@@ -976,9 +976,14 @@ func (m *Manager) register() error {
 	if m.config.PreserveFragmentOriginals && m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil) {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
-	if m.config.PreserveLiveFragmentOriginals && (!m.config.VoIPMode || m.config.PreserveFragmentOriginals || m.config.BestEffortReplayIdentity != nil || m.config.OpenPacketStream != nil ||
-		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify || m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
-		return packetwire.ErrLiveFragmentOriginalsUnsupported
+	if m.config.PreserveLiveFragmentOriginals {
+		if m.config.BestEffortReplayIdentity != nil || m.config.ForwardMode != "" && m.config.ForwardMode != "packets" ||
+			!m.config.TLSEnabled || m.config.TLSSkipVerify || m.config.TLSCertFile == "" || m.config.TLSKeyFile == "" {
+			return packetwire.ErrLiveFragmentOriginalsUnsupported
+		}
+		if m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.PreserveFragmentOriginals) {
+			return packetwire.ErrLiveFragmentOriginalsUnsupported
+		}
 	}
 	if m.config.BestEffortReplayIdentity != nil && (m.config.OpenPacketStream != nil || m.config.ForwardMode == "events") {
 		return errors.New("best-effort replay requires ordinary packet transport")
@@ -1066,8 +1071,11 @@ func (m *Manager) register() error {
 		req.ReliableFragmentReplay = m.config.OpenPacketStream != nil
 	}
 	if m.config.PreserveLiveFragmentOriginals {
-		req.OfflineProvenanceVersion = 0
 		req.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+		req.ReliableLiveFragmentCapture = m.config.OpenPacketStream != nil
+		if !req.ReliableLiveFragmentCapture {
+			req.OfflineProvenanceVersion = 0
+		}
 	}
 	if err := m.lockRegistrationAdmission(m.registrationContext()); err != nil {
 		return err
@@ -1117,7 +1125,8 @@ func (m *Manager) register() error {
 		return fmt.Errorf("reliable registration did not confirm the stored fragment view recipe: %w", packetwire.ErrFragmentViewRecipeUnsupported)
 	}
 	if resp.LiveFragmentOriginalsVersion != req.LiveFragmentOriginalsVersion || req.LiveFragmentOriginalsVersion != 0 &&
-		(resp.GetPacketStreamRegistrationVersion() != streamregistration.Version || resp.PacketViewProfile != packetwire.OriginalPacketViewProfile || resp.OfflineProvenanceVersion != 0 || resp.GetAcceptedForwardingMode() != management.ForwardingMode_FORWARDING_MODE_PACKETS) {
+		(resp.GetPacketStreamRegistrationVersion() != streamregistration.Version || resp.PacketViewProfile != packetwire.OriginalPacketViewProfile ||
+			!req.ReliableLiveFragmentCapture && resp.OfflineProvenanceVersion != 0 || resp.GetAcceptedForwardingMode() != management.ForwardingMode_FORWARDING_MODE_PACKETS) {
 		return fmt.Errorf("registration live fragment originals selection: %w", packetwire.ErrLiveFragmentOriginalsUnsupported)
 	}
 	if resp.OfflineProvenanceVersion != 0 && resp.PacketViewProfile != packetwire.OriginalPacketViewProfile {
@@ -1370,7 +1379,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	liveFragments := m.registration.GetLiveFragmentOriginalsVersion()
 	if control.LiveFragmentOriginalsVersion != liveFragments || liveFragments != 0 &&
 		(!m.config.PreserveLiveFragmentOriginals || liveFragments != packetwire.LiveFragmentOriginalsVersion || !streamregistration.Packet.Required(lifetime) ||
-			replay != nil || m.config.OpenPacketStream != nil || profile != packetwire.OriginalPacketViewProfile || len(control.LearnedEvidenceVersions) != 0) {
+			replay != nil || profile != packetwire.OriginalPacketViewProfile || len(control.LearnedEvidenceVersions) != 0) {
 		return fmt.Errorf("packet readiness live fragment originals selection: %w", packetwire.ErrLiveFragmentOriginalsUnsupported)
 	}
 	if replay != nil {

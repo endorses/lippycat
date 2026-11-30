@@ -105,6 +105,8 @@ For locally captured TCP, UDP, ICMPv4 and ICMPv6, connection summaries and flow 
 
 When a call times out or is evicted, tap stops assigning newly captured RTP to that call while its PCAP finishes writing. A new call can receive media on the reused endpoint when it is the only eligible owner. Calls completed by SIP BYE retain their trailing-media grace period.
 
+With the `conn` log stream enabled, tap records selected RTP as UDP flows. The connection summary includes the captured endpoint addresses and ports, packet counts and IP byte counts in each direction. When the endpoint is reused after the flow idle timeout, the new flow gets a separate UID.
+
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
 
 Tap file input supports local processing and output. EOF joins protocol finalizers and local processing before exit; a later corrupt record preserves the accepted prefix and returns an error. File input with `--processor` or configured upstream processors is currently rejected because legacy upstream delivery cannot preserve replay provenance.

@@ -98,6 +98,11 @@ func TestDetectRTPAuthoritativeResolution(t *testing.T) {
 		require.Equal(t, callregistry.MediaResolution{Status: callregistry.MediaResolved, CallID: "call-a", Lifetime: call.Lifetime}, result.MediaResolution)
 		require.Equal(t, "call-a", result.CallID)
 		require.Equal(t, "call-a", result.Metadata.GetSip().GetCallId())
+		require.Equal(t, "udp", result.Metadata.Transport)
+		require.Equal(t, "192.0.2.1", result.Metadata.SrcIp)
+		require.Equal(t, "192.0.2.2", result.Metadata.DstIp)
+		require.EqualValues(t, 20000, result.Metadata.SrcPort)
+		require.EqualValues(t, 10000, result.Metadata.DstPort)
 	})
 
 	t.Run("shared endpoint is ambiguous", func(t *testing.T) {

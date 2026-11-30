@@ -75,9 +75,12 @@ func (p *Processor) detectRTPInEnvelope(packet gopacket.Packet, udp *layers.UDP,
 	// Extract RTP header fields
 	rtpMeta := extractRTPMetadata(payload)
 
-	// Build protobuf metadata
+	// The tap publishes this annotation as the packet's metadata even when
+	// central protocol detection does not recognize the RTP payload.
 	pbMetadata := &data.PacketMetadata{
-		Rtp: rtpMeta,
+		SrcIp: srcIP, DstIp: dstIP,
+		SrcPort: uint32(udp.SrcPort), DstPort: uint32(udp.DstPort),
+		Transport: "udp", Rtp: rtpMeta,
 	}
 	if callID != "" {
 		pbMetadata.Sip = &data.SIPMetadata{CallId: callID}

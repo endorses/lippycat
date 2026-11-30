@@ -4,6 +4,7 @@ package tap
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -44,11 +45,12 @@ func TestTapVoIPNegotiatedMediaFileReplay(t *testing.T) {
 			require.NoError(t, store.Close())
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", child, "voip", "--read-file="+input, "--write-file="+output, "--filter-file="+path, "--no-filter-policy=deny", "--sip-port=5060", "--rtp-port-range=10000-32768", "--listen=127.0.0.1:0", "--insecure")
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", child, "voip", "--read-file="+input, "--write-file="+output, "--log-dir="+dir, "--log-streams=conn", "--log-format=json", "--filter-file="+path, "--no-filter-policy=deny", "--sip-port=5060", "--rtp-port-range=10000-32768", "--listen=127.0.0.1:0", "--insecure")
 			cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=false")
 			log, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", log)
 			require.NoError(t, ctx.Err())
+			checkNegotiatedConnectionLog(t, filepath.Join(dir, "conn.log"), eventfixture.NegotiatedConnections(t, expected))
 			file, err := os.Open(output)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, file.Close()) }()
@@ -71,4 +73,60 @@ func TestTapVoIPNegotiatedMediaFileReplay(t *testing.T) {
 			require.Empty(t, expected)
 		})
 	}
+}
+
+func checkNegotiatedConnectionLog(t *testing.T, path string, expected []eventfixture.NegotiatedConnection) {
+	t.Helper()
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, f.Close()) }()
+	decoder := json.NewDecoder(f)
+	seen := make(map[string]bool)
+	for {
+		var row struct {
+			CommunityID     string `json:"community_id"`
+			NodeID          string `json:"node_id"`
+			Scope           string `json:"capture_scope"`
+			Partial         bool
+			UID             string
+			Protocol        string  `json:"proto"`
+			Src             string  `json:"id.orig_h"`
+			Dst             string  `json:"id.resp_h"`
+			SourcePort      uint16  `json:"id.orig_p"`
+			DestinationPort uint16  `json:"id.resp_p"`
+			First           float64 `json:"ts"`
+			Duration        float64
+			OriginPackets   uint64 `json:"orig_pkts"`
+			ResponsePackets uint64 `json:"resp_pkts"`
+			OriginIPBytes   uint64 `json:"orig_ip_bytes"`
+			ResponseIPBytes uint64 `json:"resp_ip_bytes"`
+		}
+		err := decoder.Decode(&row)
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		require.NotEmpty(t, row.UID)
+		require.NotEmpty(t, row.CommunityID)
+		require.NotEmpty(t, row.NodeID)
+		require.Equal(t, "filtered", row.Scope)
+		require.True(t, row.Partial)
+		require.False(t, seen[row.UID], "duplicate flow UID")
+		seen[row.UID] = true
+		require.Equal(t, "udp", row.Protocol)
+		require.Equal(t, "192.0.2.1", row.Src)
+		require.Equal(t, "192.0.2.2", row.Dst)
+		i := slices.IndexFunc(expected, func(flow eventfixture.NegotiatedConnection) bool {
+			return flow.SourcePort == row.SourcePort && flow.DestinationPort == row.DestinationPort && float64(flow.First.UnixNano())/1e9 == row.First
+		})
+		require.NotEqual(t, -1, i, "unexpected connection %+v", row)
+		flow := expected[i]
+		require.Equal(t, flow.Last.Sub(flow.First).Seconds(), row.Duration)
+		require.Equal(t, flow.OriginPackets, row.OriginPackets)
+		require.Equal(t, flow.ResponsePackets, row.ResponsePackets)
+		require.Equal(t, flow.OriginIPBytes, row.OriginIPBytes)
+		require.Equal(t, flow.ResponseIPBytes, row.ResponseIPBytes)
+		expected = slices.Delete(expected, i, i+1)
+	}
+	require.Empty(t, expected, "missing selected connections")
 }

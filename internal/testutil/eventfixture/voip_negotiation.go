@@ -3,10 +3,12 @@ package eventfixture
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
@@ -108,4 +110,57 @@ func DialogMessage(user, callID, start, tag, branch, cseq, extra, body string) [
 }
 func AudioSDP(ip string, port int) string {
 	return fmt.Sprintf("v=0\r\nc=IN IP4 %s\r\nm=audio %d RTP/AVP 0\r\n", ip, port)
+}
+
+// NegotiatedConnection contains the physical observations for one selected UDP
+// flow in the negotiated-media fixture. Each dialog begins after the previous
+// connection-generation timeout.
+type NegotiatedConnection struct {
+	SourcePort, DestinationPort                                    uint16
+	First, Last                                                    time.Time
+	OriginPackets, ResponsePackets, OriginIPBytes, ResponseIPBytes uint64
+}
+
+// NegotiatedConnections builds expected connection summaries from the selected
+// original frames, independently of the packet analyzer and connection tracker.
+func NegotiatedConnections(t testing.TB, selected map[string]VoIPRecord) []NegotiatedConnection {
+	t.Helper()
+	type generation struct {
+		call     string
+		src, dst uint16
+	}
+	flows := make(map[generation]NegotiatedConnection)
+	for frame, rec := range selected {
+		pkt := gopacket.NewPacket([]byte(frame), layers.LayerTypeEthernet, gopacket.Default)
+		ip := pkt.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
+		udp := pkt.Layer(layers.LayerTypeUDP).(*layers.UDP)
+		src, dst := uint16(udp.SrcPort), uint16(udp.DstPort)
+		fromOrigin := ip.SrcIP.String() == "192.0.2.1"
+		if !fromOrigin {
+			src, dst = dst, src
+		}
+		id := generation{rec.CallID, src, dst}
+		flow := flows[id]
+		flow.SourcePort, flow.DestinationPort = src, dst
+		if flow.First.IsZero() || rec.Timestamp.Before(flow.First) {
+			flow.First = rec.Timestamp
+		}
+		if rec.Timestamp.After(flow.Last) {
+			flow.Last = rec.Timestamp
+		}
+		if fromOrigin {
+			flow.OriginPackets++
+			flow.OriginIPBytes += uint64(ip.Length)
+		} else {
+			flow.ResponsePackets++
+			flow.ResponseIPBytes += uint64(ip.Length)
+		}
+		flows[id] = flow
+	}
+	sums := make([]NegotiatedConnection, 0, len(flows))
+	for _, f := range flows {
+		sums = append(sums, f)
+	}
+	sort.Slice(sums, func(i, j int) bool { return sums[i].First.Before(sums[j].First) })
+	return sums
 }

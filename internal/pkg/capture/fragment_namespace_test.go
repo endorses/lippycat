@@ -176,3 +176,52 @@ func TestNativeFragmentDispatchRejectsUnavailableOwnedPrefixBeforeAdmission(t *t
 	require.Zero(t, d4.Snapshot().ObservedFragments)
 	require.Zero(t, d4.Snapshot().InFlightDatagrams)
 }
+
+func TestLiveFragmentExpiryUsesCaptureClock(t *testing.T) {
+	for _, ipv6 := range []bool{false, true} {
+		for _, elapsed := range []time.Duration{time.Second - time.Nanosecond, time.Second} {
+			t.Run(map[bool]string{false: "ipv4", true: "ipv6"}[ipv6]+"/"+elapsed.String(), func(t *testing.T) {
+				frames := udpFragmentFrames(t, ipv6, 5060, []byte("INVITE sip:alice@example.test SIP/2.0\r\nContent-Length: 0\r\n\r\n"))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				receipt := time.Unix(100, 0)
+				buffer, err := NewPacketBufferWithConfig(ctx, PacketBufferConfig{RegularCapacity: 4, LiveObservationNow: func() time.Time { return receipt }})
+				require.NoError(t, err)
+				defer buffer.Close()
+				ip4, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{StaleAge: time.Second})
+				require.NoError(t, err)
+				ip6, err := NewIPv6DefragmenterWithConfig(IPv6DefragConfig{StaleAge: time.Second})
+				require.NoError(t, err)
+				defer ip6.Close()
+				record := 0
+				reader := scriptedPacketReader{read: func() (gopacket.Packet, error) {
+					if record == len(frames) {
+						cancel()
+						return nil, io.EOF
+					}
+					packet := fragmentEthernet(t, frames[record], ipv6)
+					if record > 0 {
+						receipt = receipt.Add(elapsed)
+						packet.Metadata().Timestamp = packet.Metadata().Timestamp.Add(-time.Hour)
+					}
+					record++
+					return packet, nil
+				}}
+				handle := readinessHandle(t)
+				source := &mockPcapInterface{name: "live", handle: handle}
+				require.NoError(t, captureFromPreparedReader(ctx, source, handle, buffer, ip4, ip6, newTelemetryCollector(nil), &sync.Mutex{}, reader, CaptureOptions{ReassembleIPFragments: true}))
+				completed, expired := ip4.Snapshot().CompletedDatagrams, ip4.Snapshot().ExpiredDatagrams
+				if ipv6 {
+					completed, expired = ip6.Snapshot().CompletedDatagrams, ip6.Snapshot().ExpiredDatagrams
+				}
+				if elapsed < time.Second {
+					require.EqualValues(t, 1, completed)
+					require.Zero(t, expired)
+				} else {
+					require.Zero(t, completed)
+					require.EqualValues(t, 1, expired)
+				}
+			})
+		}
+	}
+}

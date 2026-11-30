@@ -48,7 +48,8 @@ func (f *radiusSourceFilter) RADIUSEvidenceCurrent(r radius.AttributionReference
 	return f.predicate.CurrentReference(r)
 }
 
-func TestLocalRADIUSSelectionBeforeUnmatchedGate(t *testing.T) {
+func localRADIUSRequestResponse(t *testing.T) []capture.PacketInfo {
+	t.Helper()
 	file, err := os.Open(filepath.Join(radiusfixture.Write(t), "acceptance.pcap"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, file.Close()) }()
@@ -62,6 +63,49 @@ func TestLocalRADIUSSelectionBeforeUnmatchedGate(t *testing.T) {
 		packet.Metadata().CaptureInfo = ci
 		packets = append(packets, capture.PacketInfo{Packet: packet, LinkType: reader.LinkType(), Interface: "mirror0"})
 	}
+	return packets
+}
+
+func TestLocalLiveRADIUSDeadlineUsesLocalClock(t *testing.T) {
+	packets := localRADIUSRequestResponse(t)
+	predicate, err := radius.CompilePredicate(radius.PredicateSpec{Kind: radius.PredicateUserName, Value: "alice@example.test", FilterID: "user", FilterRevision: 1})
+	require.NoError(t, err)
+	receipt := time.Now()
+	config := DefaultLocalSourceConfig()
+	config.BatchSize = 1
+	config.RADIUSCorrelation = radius.CorrelatorConfig{Lifetime: 2 * time.Second, Now: func() time.Time { return receipt }}
+	s := NewLocalSource(config)
+	t.Cleanup(s.radiusProcessor.Close)
+	s.ctx = t.Context()
+	s.SetApplicationFilter(&radiusSourceFilter{predicate: predicate})
+	observed := func(info capture.PacketInfo, at time.Time) {
+		info.Packet.Metadata().Timestamp = at
+		info.ObservationTime, info.ObservationTimeKnown = at, true
+		s.processCapturedPacket(info, nil)
+	}
+	at := time.Unix(120, 0).UTC()
+	observed(packets[0], at)
+	require.Len(t, s.batches, 1)
+	request := (<-s.Batches()).Envelopes[0].RADIUS.Association
+	receipt = receipt.Add(time.Second)
+	future := at.Add(time.Hour)
+	observed(packets[1], future)
+	require.Len(t, s.batches, 1)
+	response := (<-s.Batches()).Envelopes[0]
+	require.Equal(t, radius.AssociationUnique, response.RADIUS.Association.Status)
+	require.Len(t, response.RADIUS.Inherited, 1)
+	require.Equal(t, request.RequestInstanceID, response.RADIUS.Association.RequestInstanceID)
+	require.True(t, at.Equal(response.RADIUS.Association.RequestFirstSeen))
+	require.True(t, future.Equal(response.CaptureTime))
+	receipt = receipt.Add(time.Second)
+	observed(packets[1], future)
+	require.Empty(t, s.batches)
+	_, stats := s.radiusProcessor.Stats()
+	require.Equal(t, 1, int(stats.Expired))
+}
+
+func TestLocalRADIUSSelectionBeforeUnmatchedGate(t *testing.T) {
+	packets := localRADIUSRequestResponse(t)
 	predicate, err := radius.CompilePredicate(radius.PredicateSpec{Kind: radius.PredicateUserName, Value: "alice@example.test", FilterID: "user", FilterRevision: 1})
 	require.NoError(t, err)
 	for _, competitor := range []bool{false, true} {

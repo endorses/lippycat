@@ -46,6 +46,7 @@ type Manager struct {
 	captureOptions        capture.CaptureOptions
 	captureInterfaces     func() []pcaptypes.PcapInterface
 	boundaryNow           func() time.Time
+	liveObservationNow    func() time.Time
 	retiredSource         <-chan struct{} // lifecycleMu; a joined source publishes one boundary
 	// Configuration
 	hunterID              string
@@ -112,7 +113,8 @@ type Config struct {
 	AdmissionAllowed func() bool
 	// OnOriginalRecord counts backend records before transformations or queue
 	// admission. It must be thread-safe and nonblocking.
-	OnOriginalRecord func()
+	OnOriginalRecord   func()
+	LiveObservationNow func() time.Time
 
 	// OnTerminalError must not block or reenter capture lifecycle methods.
 	// It reports the first runtime failure before the generation finishes joining.
@@ -160,6 +162,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 	m := &Manager{
 		admissionAllowed:      config.AdmissionAllowed,
 		boundaryNow:           time.Now,
+		liveObservationNow:    config.LiveObservationNow,
 		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
@@ -357,7 +360,8 @@ func (m *Manager) PrepareBuffer() error {
 func (m *Manager) newPacketBuffer() (*capture.PacketBuffer, error) {
 	return capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{
 		RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority,
-		InputPayloadBytes: m.capturePayloadBytes, ForwardingPayloadPool: m.forwardingPayloadPool,
+		LiveObservationNow: m.liveObservationNow,
+		InputPayloadBytes:  m.capturePayloadBytes, ForwardingPayloadPool: m.forwardingPayloadPool,
 		FiniteForwardingBackpressure: m.finiteForwardingBackpressure,
 	})
 }

@@ -46,13 +46,11 @@ func (s *LocalSource) advancePacketObservation(info capture.PacketInfo) {
 	s.mu.Lock()
 	clock, filter, dns := s.observationClock, s.appFilter, s.dnsProcessor
 	s.mu.Unlock()
-	if info.ObservationTimeKnown && s.radiusProcessor != nil {
-		domain := clockdomain.Live
-		if s.IsFiniteReplay() || capture.ExpiryClockDomain(info) == clockdomain.Replay {
-			domain = clockdomain.Replay
-		}
-		s.radiusProcessor.AdvanceDomain(domain, at)
+	domain := capture.ExpiryClockDomain(info)
+	if s.IsFiniteReplay() {
+		domain = clockdomain.Replay
 	}
+	s.radiusProcessor.AdvanceCaptureObservation(domain, at, info.ObservationTimeKnown)
 	if clock != nil {
 		clock.Advance(at)
 		s.callFilterCache.Expire()

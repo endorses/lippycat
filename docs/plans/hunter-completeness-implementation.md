@@ -16253,3 +16253,7 @@ Tap now retains original ordinary predicate lifetimes alongside learned media se
 ### Preserve source counters across replacement and recover durable gauges
 
 Hunter, native tap and upstream replacement tests preserve the source totals and sticky overflow while restart tests reconstruct independent spool gauges. Successful processor switches now saturate at the unsigned maximum and expose overflow separately. [Replacement and restart regressions](../research/hunter-completeness-coverage.md#source-counters-across-route-and-buffer-replacement).
+
+### Use the capture clock for live fragment and RADIUS expiry
+
+Hunter and tap now separate local RADIUS retention from physical request and response timestamps. Live fragment arrival, idle sweeps and SIP scheduling share the packet buffer's live clock. File replay retains its own input timeline. [RADIUS and fragment deadline tests](../research/hunter-completeness-coverage.md#local-time-for-live-radius-and-ip-fragment-retention).

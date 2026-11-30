@@ -91,3 +91,43 @@ func TestLiveFragmentTelemetrySamplesWithoutKernelStatsAndFencesGenerations(t *t
 	m.recordFragmentGeneration(old, fragmenttelemetry.ModeLive, corecapture.FragmentDiagnostics{IPv4: corecapture.IPv4DefragSnapshot{ObservedFragments: 999}})
 	require.Equal(t, next, m.FragmentTelemetry(), "a retired callback cannot overwrite the current capture")
 }
+
+func TestIdleLiveFragmentSweepUsesCaptureClock(t *testing.T) {
+	path := consumerFragmentFile(t, false)
+	var elapsed, records atomic.Int64
+	base := time.Now()
+	atTail := make(chan struct{})
+	release := make(chan struct{})
+	m := New(Config{
+		HunterID: "idle-fragments", BufferSize: 16, ReassembleIPFragments: true,
+		LiveObservationNow: func() time.Time { return base.Add(time.Duration(elapsed.Load())) },
+		IPv4Defrag:         corecapture.IPv4DefragConfig{StaleAge: time.Hour, SweepInterval: time.Millisecond * 10},
+		IPv6Defrag:         corecapture.IPv6DefragConfig{StaleAge: time.Hour},
+		CaptureInterfaces: func() []pcaptypes.PcapInterface {
+			return []pcaptypes.PcapInterface{&observationLiveFixture{&startupTestInterface{path: path}}}
+		},
+		OnOriginalRecord: func() {
+			if records.Add(1) == 7 {
+				close(atTail)
+				<-release
+			}
+		},
+	}, t.Context())
+	t.Cleanup(func() { close(release); m.Stop() })
+	require.NoError(t, m.Start(nil))
+	select {
+	case <-atTail:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fragment records did not reach the live reader")
+	}
+	require.Eventually(t, func() bool {
+		s := m.FragmentTelemetry()
+		return s != nil && s.Ipv4.InFlightDatagrams == 1 && s.Ipv6.RetainedDatagrams == 1
+	}, 5*time.Second, time.Millisecond)
+	elapsed.Store(int64(time.Hour))
+	require.Eventually(t, func() bool {
+		s := m.FragmentTelemetry()
+		return s != nil && s.Ipv4.ExpiredDatagrams == 1 && s.Ipv6.ExpiredDatagrams == 1 &&
+			s.Ipv4.InFlightDatagrams == 0 && s.Ipv6.RetainedDatagrams == 0
+	}, 5*time.Second, time.Millisecond)
+}

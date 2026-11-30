@@ -225,6 +225,10 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 	if now == nil {
 		now = time.Now
 	}
+	observationNow := config.LiveObservationNow
+	if observationNow == nil {
+		observationNow = now
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	pb := &PacketBuffer{
 		ownerEpoch:        rand.Text(),
@@ -240,7 +244,7 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 		resolved:          resolved,
 		closed:            0,
 		sipFlows:          sipFlows,
-		now:               now,
+		now:               observationNow,
 	}
 	if config.FiniteForwardingBackpressure && config.ForwardingPayloadPool != nil {
 		pb.finiteForwarding = &finiteForwardingGate{pressure: make(chan struct{}, 1)}
@@ -503,16 +507,19 @@ func (pb *PacketBuffer) isSIPPacket(pkt gopacket.Packet) bool {
 	return pb.isSIPPacketInfo(PacketInfo{Packet: pkt})
 }
 
+func (pb *PacketBuffer) liveObservationTime() time.Time {
+	if pb.now != nil {
+		return pb.now()
+	}
+	return time.Now()
+}
+
 func (pb *PacketBuffer) isSIPPacketInfo(info PacketInfo) bool {
 	pkt := info.Packet
 	if pkt == nil {
 		return false
 	}
 
-	now := time.Now
-	if pb.now != nil {
-		now = pb.now
-	}
 	scope := packetSchedulingScope(info)
 	var t time.Time
 	if info.SourcePath != "" || info.Provenance != nil || scope.InputFile() != "" {
@@ -522,7 +529,7 @@ func (pb *PacketBuffer) isSIPPacketInfo(info PacketInfo) bool {
 			t = pkt.Metadata().Timestamp
 		}
 	} else {
-		t = now()
+		t = pb.liveObservationTime()
 	}
 	switch trans := pkt.TransportLayer().(type) {
 	case *layers.TCP:
@@ -1081,8 +1088,10 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			case tickTime := <-ticker.C:
 				discarded := 0
 				if !offlineInput {
+					now := buffer.liveObservationTime()
+					sharedV6Defragmenter.AdvanceTime(now)
 					for _, state := range domainStates {
-						discarded += state.ipv4.DiscardOlderThan(time.Now().Add(-state.ipv4.config.StaleAge))
+						discarded += state.ipv4.DiscardOlderThan(now.Add(-state.ipv4.config.StaleAge))
 					}
 				}
 				if tickTime.Sub(lastReport) >= 30*time.Second {
@@ -1113,9 +1122,6 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				}
 				if discarded > 0 {
 					logger.Debug("Discarded stale IP fragments", "count", discarded)
-				}
-				if !offlineInput {
-					sharedV6Defragmenter.AdvanceTime(time.Now())
 				}
 				for _, state := range domainStates {
 					if n := state.esp.Sweep(); n > 0 {
@@ -1736,6 +1742,10 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 				telemetry.observeFragment(iface.Name(), false, reassemble && (atomic || frag.NextHeader != layers.IPProtocolESP))
 			}
 		}
+		fragmentAt := packet.Metadata().Timestamp
+		if fragmented && reassemble && !offlineInput {
+			fragmentAt = buffer.liveObservationTime()
+		}
 		if fragmented && !reassemble {
 			// Preserve even noninitial fragments: their service ports are unknown.
 			// Do not decapsulate them into apparently complete RADIUS messages.
@@ -1757,10 +1767,6 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 					namespace, namespaceErr := fragmentNamespace(packet, ip4, iface.Name())
 					if namespaceErr != nil {
 						return namespaceErr
-					}
-					fragmentAt := time.Now()
-					if offlineInput {
-						fragmentAt = packet.Metadata().Timestamp
 					}
 					reassembledIP, err = defragmenter.DefragIPv4ScopedWithTimestamp(ip4, fragmentAt, namespace)
 					if err != nil {
@@ -1805,10 +1811,6 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 						namespace, namespaceErr := fragmentNamespace(packet, ip6, iface.Name())
 						if namespaceErr != nil {
 							return namespaceErr
-						}
-						fragmentAt := time.Now()
-						if offlineInput {
-							fragmentAt = packet.Metadata().Timestamp
 						}
 						reassembledIP6, err = v6defragmenter.DefragIPv6ScopedWithTimestamp(ip6, frag, fragmentAt, namespace)
 						if err != nil {

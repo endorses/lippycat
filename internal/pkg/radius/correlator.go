@@ -160,7 +160,7 @@ func (c *Correlator) ProcessReplayOwner(o *ReplayOwner, input *Observation, at t
 	if err := c.ownerError(o); err != nil {
 		return nil, err
 	}
-	return c.processLocked(clockdomain.Replay, o, input, at, true, true, true), nil
+	return c.processLocked(clockdomain.Replay, o, input, at, true, true, true, nil), nil
 }
 
 // processReplayOwner can consume physical facts without inventing retention
@@ -174,7 +174,7 @@ func (c *Correlator) processReplayOwner(o *ReplayOwner, input *Observation, at t
 	if !advance && !o.clock.known {
 		known = false
 	}
-	return c.processLocked(clockdomain.Replay, o, input, at, true, known, advance), nil
+	return c.processLocked(clockdomain.Replay, o, input, at, true, known, advance, nil), nil
 }
 func (o *ReplayOwner) clearOwnership() {
 	o.identityMu.Lock()
@@ -188,7 +188,7 @@ func (c *Correlator) ProcessUnclockedReplayOwner(o *ReplayOwner, input *Observat
 	if err := c.ownerError(o); err != nil {
 		return nil, err
 	}
-	return c.processLocked(clockdomain.Replay, o, input, time.Time{}, true, false, false), nil
+	return c.processLocked(clockdomain.Replay, o, input, time.Time{}, true, false, false, nil), nil
 }
 func (c *Correlator) AdvanceReplayOwner(o *ReplayOwner, at time.Time) error {
 	c.mu.Lock()
@@ -370,9 +370,25 @@ func (c *Correlator) processDomain(domain clockdomain.Domain, input *Observation
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.processLocked(domain, nil, input, at, explicit, known, true)
+	return c.processLocked(domain, nil, input, at, explicit, known, true, nil)
 }
-func (c *Correlator) processLocked(domain clockdomain.Domain, owner *ReplayOwner, input *Observation, at time.Time, explicit, known, advance bool) *Observation {
+
+type liveCaptureTime struct{ physicalHigh, retention time.Time }
+
+func (c *Correlator) advanceLiveCapture(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.advance(clockdomain.Live, at)
+	c.cleanupIfDue(clockdomain.Live, nil, now)
+}
+
+func (c *Correlator) processLiveCapture(input *Observation, physical time.Time, explicit bool, physicalHigh, retention time.Time) *Observation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.processLocked(clockdomain.Live, nil, input, physical, explicit, true, true, &liveCaptureTime{physicalHigh, retention})
+}
+
+func (c *Correlator) processLocked(domain clockdomain.Domain, owner *ReplayOwner, input *Observation, at time.Time, explicit, known, advance bool, live *liveCaptureTime) *Observation {
 	o := input.Clone()
 	if o == nil {
 		return nil
@@ -393,11 +409,14 @@ func (c *Correlator) processLocked(domain clockdomain.Domain, owner *ReplayOwner
 	counters := c.counts(domain, owner)
 	now := clock.last
 	if known && advance {
-		now = c.advanceOwner(domain, owner, at)
+		progress := at
+		if live != nil {
+			progress = live.retention
+		}
+		now = c.advanceOwner(domain, owner, progress)
 	}
-	if known && (!clock.cleanupKnown || !now.Before(clock.nextCleanup)) {
-		c.cleanupOwner(domain, owner, now)
-		clock.nextCleanup, clock.cleanupKnown = now.Add(c.config.CleanupInterval), true
+	if known {
+		c.cleanupIfDue(domain, owner, now)
 	}
 	request := m.Code == 1 || m.Code == 4
 	if request {
@@ -444,7 +463,11 @@ func (c *Correlator) processLocked(domain clockdomain.Domain, owner *ReplayOwner
 	if clock.suppressed {
 		return finish(AssociationCapacitySuppressed)
 	}
-	if explicit && at.Before(now) {
+	orderingHigh := now
+	if live != nil {
+		orderingHigh = live.physicalHigh
+	}
+	if explicit && at.Before(orderingHigh) {
 		// Refusing a reordered competitor must not leave a newer same-key owner
 		// uniquely eligible for an otherwise indistinguishable later response.
 		c.suppress(key, AssociationAmbiguous, now)
@@ -522,7 +545,7 @@ func (c *Correlator) processLocked(domain clockdomain.Domain, owner *ReplayOwner
 		c.stats.RetainedBytes += entryCost
 	}
 	firstSeen := now
-	if owner != nil && !advance {
+	if live != nil || (owner != nil && !advance) {
 		firstSeen = at
 	}
 	association := Association{Status: AssociationRequest, RequestInstanceID: o.Capture.ID, RequestObservationID: o.Capture.ID, RequestFirstSeen: firstSeen}
@@ -635,6 +658,14 @@ func (c *Correlator) expireKey(key transactionKey, now time.Time) {
 }
 func (c *Correlator) cleanup(domain clockdomain.Domain, now time.Time) {
 	c.cleanupOwner(domain, nil, now)
+}
+
+func (c *Correlator) cleanupIfDue(domain clockdomain.Domain, owner *ReplayOwner, now time.Time) {
+	clock := c.clock(domain, owner)
+	if !clock.cleanupKnown || !now.Before(clock.nextCleanup) {
+		c.cleanupOwner(domain, owner, now)
+		clock.nextCleanup, clock.cleanupKnown = now.Add(c.config.CleanupInterval), true
+	}
 }
 func (c *Correlator) cleanupOwner(domain clockdomain.Domain, owner *ReplayOwner, now time.Time) {
 	for key := range c.states {

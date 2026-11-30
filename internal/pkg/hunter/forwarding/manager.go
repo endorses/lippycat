@@ -446,7 +446,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	m.radiusProcessor = config.CaptureRADIUSProcessor
 	if m.radiusProcessor == nil {
 		var radiusErr error
-		m.radiusProcessor, radiusErr = radius.NewCaptureProcessorWithConfig(captureScope(config), config.RADIUSCorrelation, config.RADIUSPorts...)
+		m.radiusProcessor, radiusErr = radius.NewLiveCaptureProcessor(captureScope(config), config.RADIUSCorrelation, config.RADIUSPorts...)
 		if radiusErr != nil {
 			logger.Error("Failed to initialize RADIUS capture", "error", radiusErr)
 		}
@@ -832,9 +832,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				// Replay admission time is stamped per accepted record; live clocks
 				// ignore this value and sample their own monotonic now.
 				m.advanceObservation(pktInfo.ObservationTime)
-				if pktInfo.ObservationTimeKnown && m.radiusProcessor != nil {
-					m.radiusProcessor.AdvanceDomain(capture.ExpiryClockDomain(pktInfo), pktInfo.ObservationTime)
-				}
+				m.radiusProcessor.AdvanceCaptureObservation(capture.ExpiryClockDomain(pktInfo), pktInfo.ObservationTime, pktInfo.ObservationTimeKnown)
 				if m.config.CaptureAllowed != nil && !m.config.CaptureAllowed(time.Now()) {
 					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
 						measured.IncrementCaptureQueueRetiredPacketProducts(1)

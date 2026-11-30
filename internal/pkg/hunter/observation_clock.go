@@ -36,9 +36,7 @@ func (h *Hunter) finishEventObservation() {
 }
 func (h *Hunter) advanceEventObservation(info capture.PacketInfo) {
 	h.advanceCaptureObservation(info.ObservationTime)
-	if info.ObservationTimeKnown && h.radiusProcessor != nil {
-		h.radiusProcessor.AdvanceDomain(capture.ExpiryClockDomain(info), info.ObservationTime)
-	}
+	h.radiusProcessor.AdvanceCaptureObservation(capture.ExpiryClockDomain(info), info.ObservationTime, info.ObservationTimeKnown)
 	if info.ObservationTimeKnown && h.eventRuntime != nil {
 		domain := clockdomain.Live
 		if info.SourcePath != "" || info.Provenance != nil || info.ObservationScope.InputFile() != "" {

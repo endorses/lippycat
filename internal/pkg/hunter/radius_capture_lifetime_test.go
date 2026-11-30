@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -195,6 +196,36 @@ func TestHunterRADIUSCaptureLifetimeSurvivesTransportReplacement(t *testing.T) {
 	require.EqualValues(t, 1, after.Requests)
 	require.EqualValues(t, 1, after.Unique)
 	require.Equal(t, 1, after.Candidates, "closing a borrowed transport must preserve bounded capture state")
+}
+
+func TestHunterLiveRADIUSDeadlineUsesLocalClockAcrossTransportReplacement(t *testing.T) {
+	start := time.Now()
+	var elapsed atomic.Int64
+	f := newRADIUSLifetimeFixture(t, radius.CorrelatorConfig{
+		Lifetime: 2 * time.Second, Now: func() time.Time { return start.Add(time.Duration(elapsed.Load())) },
+	})
+	first := f.generation(t)
+	at := time.Unix(100, 0)
+	f.send(t, radiusLifetimePacket(t, f.packets[0], at, nil))
+	request := radiusLifetimeReceived(t, first)
+	require.Equal(t, at.UnixNano(), request.GetRadius().GetRequestFirstSeenNs())
+	first.close(t)
+	second := f.generation(t)
+	elapsed.Store(int64(time.Second))
+	future := at.Add(time.Hour)
+	response := radiusLifetimePacket(t, f.packets[1], future, nil)
+	response.ObservationTime, response.ObservationTimeKnown = future, true
+	f.send(t, response)
+	selected := radiusLifetimeReceived(t, second)
+	require.Equal(t, string(radius.AssociationUnique), selected.GetRadius().GetAssociationStatus())
+	require.Equal(t, at.UnixNano(), selected.GetRadius().GetRequestFirstSeenNs())
+	require.Equal(t, future.UnixNano(), selected.GetTimestampNs())
+	require.Len(t, selected.GetRadius().GetInherited(), 2)
+	elapsed.Store(int64(2 * time.Second))
+	f.send(t, radiusLifetimePacket(t, f.packets[1], future, nil))
+	f.barrier(t, second, 91, future.Add(time.Millisecond))
+	_, counts := f.hunter.radiusProcessor.Stats()
+	require.EqualValues(t, 1, counts.Expired)
 }
 
 func TestHunterRADIUSCaptureBoundaryAndSourceIsolation(t *testing.T) {

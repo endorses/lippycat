@@ -31,6 +31,7 @@ type CaptureProcessor struct {
 	boundaryKnown           bool
 	nowKnown                bool
 	now                     time.Time
+	liveNow                 func() time.Time
 	mu                      sync.Mutex
 	ingress                 *Ingress
 	replayIngress           *Ingress
@@ -45,6 +46,21 @@ type CaptureProcessor struct {
 
 func NewCaptureProcessor(scope CaptureScope, ports ...uint16) (*CaptureProcessor, error) {
 	return NewCaptureProcessorWithConfig(scope, CorrelatorConfig{}, ports...)
+}
+
+// NewLiveCaptureProcessor keeps live retention on the supplied local clock.
+// Explicit replay domains served by the same capture owner still use file time.
+// The default time.Now retains Go's monotonic reading for elapsed durations.
+func NewLiveCaptureProcessor(scope CaptureScope, config CorrelatorConfig, ports ...uint16) (*CaptureProcessor, error) {
+	p, err := NewCaptureProcessorWithConfig(scope, config, ports...)
+	if err != nil {
+		return nil, err
+	}
+	p.liveNow = config.Now
+	if p.liveNow == nil {
+		p.liveNow = time.Now
+	}
+	return p, nil
 }
 
 // NewCaptureProcessorWithConfig applies bounded transaction policy at capture ingress.
@@ -146,16 +162,33 @@ func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopac
 		return p.correlator.ProcessUnclockedDomain(domain, observation)
 	}
 	at := packet.Metadata().Timestamp
-	if !explicit {
-		if !p.nowKnown || at.After(p.now) {
-			p.now, p.nowKnown = at, true
+	if domain == clockdomain.Live && p.liveNow != nil {
+		receipt := p.liveNow()
+		if explicit || !at.IsZero() {
+			p.advancePhysicalTime(at)
+		} else if p.nowKnown {
+			at = p.now
+		} else {
+			// The compatibility path for a timestamp-less live input uses
+			// local receipt time. An explicitly supplied Go-zero stays zero.
+			at = receipt
 		}
+		return p.correlator.processLiveCapture(observation, at, explicit, p.now, receipt)
+	}
+	if !explicit {
+		p.advancePhysicalTime(at)
 		if p.now.IsZero() {
 			p.now = time.Now()
 		}
 		at = p.now
 	}
 	return p.correlator.ProcessDomain(domain, observation, at)
+}
+
+func (p *CaptureProcessor) advancePhysicalTime(at time.Time) {
+	if !p.nowKnown || at.After(p.now) {
+		p.now, p.nowKnown = at, true
+	}
 }
 
 func (p *CaptureProcessor) allowsLiveObservation(epoch string, at time.Time, known bool) bool {
@@ -327,11 +360,25 @@ func (m combinedMatcher) RADIUSEvidenceCurrent(r AttributionReference) bool {
 
 // AdvanceDomain advances a source clock independently of protocol selection.
 func (p *CaptureProcessor) AdvanceDomain(domain clockdomain.Domain, at time.Time) {
+	p.AdvanceCaptureObservation(domain, at, true)
+}
+
+// AdvanceCaptureObservation ages live associations on source progress even when
+// the record has no observation timestamp. Untimed replay never advances time.
+func (p *CaptureProcessor) AdvanceCaptureObservation(domain clockdomain.Domain, at time.Time, known bool) {
 	if p == nil || !nativeClockDomain(domain) {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if domain == clockdomain.Live && p.liveNow != nil {
+		// Untyped capture progress carries no checked source epoch. Only a
+		// validated original can establish ordering for later RADIUS records.
+		p.correlator.advanceLiveCapture(p.liveNow())
+		return
+	} else if !known {
+		return
+	}
 	p.correlator.AdvanceDomain(domain, at)
 }
 

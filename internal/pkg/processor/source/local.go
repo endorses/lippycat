@@ -487,7 +487,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 			scope.OriginNodeID = cfg.ProcessorID + "-local"
 		}
 	}
-	radiusProcessor, err := radius.NewCaptureProcessorWithConfig(scope, cfg.RADIUSCorrelation, cfg.RADIUSPorts...)
+	radiusProcessor, err := radius.NewLiveCaptureProcessor(scope, cfg.RADIUSCorrelation, cfg.RADIUSPorts...)
 	if err != nil {
 		return nil, fmt.Errorf("initialize RADIUS capture: %w", err)
 	}
@@ -701,8 +701,13 @@ func (s *LocalSource) captureHeartbeatFields() []any {
 }
 
 func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
+	var liveNow func() time.Time
+	if clock := s.observationClock; clock != nil && !clock.Replay() {
+		liveNow = clock.Now
+	}
 	packetBuffer, err := capture.NewPacketBufferWithConfig(s.ctx, capture.PacketBufferConfig{
 		RegularCapacity:       s.config.BufferSize,
+		LiveObservationNow:    liveNow,
 		InputPayloadBytes:     s.config.CapturePayloadBytes,
 		ForwardingPayloadPool: s.forwardingPayloadPool,
 		SIPCapacity:           s.config.SIPBufferSize,

@@ -682,6 +682,8 @@ sudo lc hunt email --no-filter-policy allow --processor processor:55555 -i eth0 
 
 Native hunter and tap RADIUS association keeps supplied capture-source facts and the checked VLAN/tunnel path separate from displayed source labels. Identical endpoint tuples and identifiers from different files, capture epochs, interfaces or paths cannot inherit request attribution. Explicit incomplete or contradictory native context permits direct message matching without request/response inheritance. All sources share the existing transaction and byte limits; these local namespaces add no capture-origin authority.
 
+Live hunter and tap capture use elapsed local time to expire incomplete IP datagrams and RADIUS request associations. A jump in the packet timestamps cannot extend a transaction or cause a fragment to expire early. RADIUS output keeps the physical request and response timestamps. File replay uses the capture timeline for expiry.
+
 Captures visible UDP RADIUS authentication and accounting traffic, applies
 exact identity criteria at the edge, and forwards selected packets and their
 validated observation and provenance metadata to the processor. Routine display

@@ -80,9 +80,11 @@ func stableFilterIDUnion(direct, inherited []string) []string {
 // Config contains hunter configuration
 type Config struct {
 	// LearnedAdapters are immutable typed extensions registered before capture starts.
-	LearnedAdapters        []core.Adapter
-	LearnedRuntime         *core.Runtime
-	CaptureInterfaces      func() []pcaptypes.PcapInterface
+	LearnedAdapters   []core.Adapter
+	LearnedRuntime    *core.Runtime
+	CaptureInterfaces func() []pcaptypes.PcapInterface
+	// LiveObservationNow controls live capture retention for this hunter.
+	LiveObservationNow     func() time.Time
 	Packets                packetforwarding.Config
 	FilterPolicy           filterpolicy.Config
 	EventAnalysis          *eventconfig.Config
@@ -339,6 +341,9 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 	}
 	config.EventAnalysis = policy
 
+	if config.RADIUSCorrelation.Now == nil {
+		config.RADIUSCorrelation.Now = config.LiveObservationNow
+	}
 	config.RADIUSCorrelation, err = radius.NormalizeCorrelatorConfig(config.RADIUSCorrelation)
 	if err != nil {
 		return Config{}, detector.Limits{}, err
@@ -418,9 +423,16 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 			result = errors.Join(result, recoverySpool.Close())
 		}
 	}()
+	clock := observationclock.NewLive(config.LiveObservationNow)
+	var liveNow func() time.Time
+	if len(config.OfflineFiles) > 0 {
+		clock = observationclock.NewReplay()
+	} else {
+		liveNow = clock.Now
+	}
 	radiusScope := config.RADIUSScope
 	radiusScope.OriginNodeID = config.HunterID
-	radiusProcessor, err := radius.NewCaptureProcessorWithConfig(radiusScope, config.RADIUSCorrelation, config.RADIUSPorts...)
+	radiusProcessor, err := radius.NewLiveCaptureProcessor(radiusScope, config.RADIUSCorrelation, config.RADIUSPorts...)
 	if err != nil {
 		return nil, fmt.Errorf("create hunter RADIUS capture owner: %w", err)
 	}
@@ -477,6 +489,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		ESPConfig:                    config.ESPConfig,
 		ReassembleIPFragments:        config.VoIPMode,
 		CaptureInterfaces:            config.CaptureInterfaces,
+		LiveObservationNow:           liveNow,
 		FilterInstaller:              admissionInstaller,
 		RADIUSPorts:                  config.RADIUSPorts,
 		Interfaces:                   config.Interfaces,
@@ -499,6 +512,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 
 	h = &Hunter{
 		packetSpool:           recoverySpool,
+		packetStartupClock:    clock,
 		forwardingPayloadPool: forwardingPayloadPool,
 		requestedFilterTypes:  requestedFilterTypes,
 		radiusProcessor:       radiusProcessor,
@@ -777,11 +791,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 		}
 	}
 
-	observationClock := observationclock.NewLive(nil)
-	if len(h.config.OfflineFiles) > 0 {
-		observationClock = observationclock.NewReplay()
-	}
-	h.packetStartupClock = observationClock
+	observationClock := h.packetStartupClock
 	appFilter, err := NewApplicationFilterWithObservationClock(gpuConfig, h.detectorLimits, observationClock)
 	if err != nil {
 		if h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {

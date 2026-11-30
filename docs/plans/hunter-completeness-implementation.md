@@ -16173,3 +16173,7 @@ Relay registration also waits for local admissions using the previous set of eve
 ### Show the configured event spool byte limit
 
 The effective configuration report now shows the hunter event spool byte limit and its source for live and offline input. Packet mode keeps the requested value visible and marks the limit inactive. [Configuration and CLI tests](../research/hunter-completeness-coverage.md#effective-event-spool-byte-limit).
+
+### Bind reliable packet custody to the registration that opened the stream
+
+Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. Delayed first packet Opens and filter subscriptions remain open under the cross-route ownership item. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).

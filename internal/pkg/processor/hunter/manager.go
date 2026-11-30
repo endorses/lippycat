@@ -36,7 +36,7 @@ type ConnectedHunter struct {
 	TcpAcceptRejectedControls    uint64
 	TcpReplacementDroppedBytes   uint64
 
-	eventRegistration                           *eventRegistration
+	streamRegistration                          *streamRegistration
 	packetReceiptEpoch                          string
 	packetReceiptSaturated                      bool
 	PacketReceiptCounters                       *management.PacketReceiptCounters // Detached GetAll snapshot; nil on identity-bearing manager records.
@@ -322,7 +322,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		return nil, false, fmt.Errorf("offline provenance requires a valid original packet view")
 	}
 
-	m.drainEventAdmissionsLocked(m.hunters[hunterID])
+	m.drainStreamAdmissionsLocked(m.hunters[hunterID])
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
 		return nil, false, err
@@ -352,9 +352,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		EventKinds:               append([]int32(nil), contract.EventKinds...),
 		SemanticProfileRevision:  contract.SemanticProfileRevision,
 	}
-	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
-		hunter.eventRegistration = &eventRegistration{generation: append([]byte(nil), contract.EventStreamGeneration...)}
-	}
+	hunter.streamRegistration = &streamRegistration{eventGeneration: append([]byte(nil), contract.EventStreamGeneration...)}
 	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		hunter.packetReceiptEpoch = rand.Text()
 	}
@@ -714,7 +712,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.batchReport = nil
 		snapshot.batchReportEpoch = ""
 		snapshot.batchReportArrival = time.Time{}
-		snapshot.eventRegistration = nil
+		snapshot.streamRegistration = nil
 		snapshot.heartbeatGeneration = nil
 		snapshot.heartbeatVersion = 0
 		snapshot.heartbeatStream = nil
@@ -887,7 +885,12 @@ func (m *Manager) RemoveStale(gracePeriod time.Duration) []string {
 			timeSinceError := now.Sub(lastHeartbeat)
 
 			if timeSinceError > gracePeriod {
-				m.drainEventAdmissionsLocked(hunter)
+				m.drainStreamAdmissionsLocked(hunter)
+				// An accepted packet receipt can refresh the record while
+				// the manager lock is released to drain local storage work.
+				if hunter.Status != management.HunterStatus_STATUS_ERROR || now.Sub(hunter.receivedAt) <= gracePeriod {
+					continue
+				}
 				delete(m.hunters, hunterID)
 				toRemove = append(toRemove, hunterID)
 			}

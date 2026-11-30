@@ -141,25 +141,22 @@ func (p *Processor) flushRawCustodyOutputs(ctx context.Context) error {
 // The RPC waits without holding currentMu or any store lock. A disconnected or
 // replaced stream leaves the durable request for the processing owner and a
 // later authenticated retry. Only a committed tombstone may supply a receipt.
-func (p *Processor) waitRawRetirement(ctx context.Context, message *data.ReliablePacketMessage, generationValid func() bool) (*data.RawPacketReceipt, error) {
+func (p *Processor) waitRawRetirement(ctx context.Context, message *data.ReliablePacketMessage, pin func(func() error) error) (*data.RawPacketReceipt, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !generationValid() {
-			return nil, status.Error(codes.FailedPrecondition, "raw source registration replaced")
-		}
 		if p.filterProcessingBlocked() {
 			return nil, status.Error(codes.Unavailable, "raw policy not ready")
 		}
-		receipt, _, err := p.packetCustody.store.Accept(message)
+		receipt, _, err := p.acceptRawCustody(ctx, message, pin)
 		if err == nil {
 			return receipt, nil
 		}
 		if !errors.Is(err, packetreceipt.ErrRetirementPending) {
-			return nil, status.Errorf(codes.FailedPrecondition, "raw retirement rejected: %v", err)
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():

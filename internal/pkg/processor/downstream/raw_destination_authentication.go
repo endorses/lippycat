@@ -57,3 +57,25 @@ func (m *Manager) WithPacketStreamRegistration(ctx context.Context, id string, c
 	}
 	return fn()
 }
+
+// WithPacketCustodyRegistration holds only the relay record during local storage
+// work. The callback cannot access manager-protected fields or perform network I/O.
+func (m *Manager) WithPacketCustodyRegistration(ctx context.Context, id string, contract *PacketStreamContract, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if contract == nil {
+		return ErrPacketStreamRegistration
+	}
+	registered := m.lockRegisteredRelay(id)
+	if registered != nil {
+		defer registered.mu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if registered == nil || registered != contract.processor || registered.PacketGeneration != contract.generation || registered.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+		return ErrPacketStreamRegistration
+	}
+	return fn()
+}

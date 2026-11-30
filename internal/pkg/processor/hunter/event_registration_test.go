@@ -45,7 +45,7 @@ func TestPinEventRegistrationValidatesDetachedContract(t *testing.T) {
 		require.ErrorIs(t, guard(t.Context(), func() error { return expected }), expected)
 		require.Equal(t, codes.Internal, status.Code(guard(t.Context(), nil)))
 	}
-	require.Nil(t, m.GetAll("edge")[0].eventRegistration)
+	require.Nil(t, m.GetAll("edge")[0].streamRegistration)
 
 	deny := status.Error(codes.PermissionDenied, "peer mismatch")
 	guard, err := m.PinEventRegistration(t.Context(), "edge", func(ForwardingContract) error { return deny })
@@ -93,8 +93,8 @@ func TestEventRegistrationHoldsThroughAdmissionAndRejectsRetiredOwner(t *testing
 				published <- err
 			}()
 			require.Eventually(t, func() bool {
-				if registered.eventRegistration.admission.TryRLock() {
-					registered.eventRegistration.admission.RUnlock()
+				if registered.streamRegistration.admission.TryRLock() {
+					registered.streamRegistration.admission.RUnlock()
 					return false
 				}
 				return true

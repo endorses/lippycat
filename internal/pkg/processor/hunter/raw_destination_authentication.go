@@ -12,20 +12,14 @@ import (
 var ErrPacketStreamRegistration = errors.New("raw authentication requires the current packet registration")
 
 // WithPacketStreamRegistration keeps a captured packet-mode registration current
-// throughout a local authentication decision. The callback must not call manager
+// throughout local authentication or custody admission. The callback must not call manager
 // methods or perform network I/O while the registration is pinned.
 func (m *Manager) WithPacketStreamRegistration(ctx context.Context, id string, contract *PacketStreamContract, fn func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	registered := m.hunters[id]
-	if contract == nil || registered == nil || registered != contract.hunter || registered.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+	if contract == nil || contract.hunter == nil || contract.hunter.streamRegistration == nil || contract.hunter.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		return ErrPacketStreamRegistration
 	}
-	return fn()
+	return m.withStreamRegistration(ctx, id, contract.hunter, ErrPacketStreamRegistration, fn)
 }

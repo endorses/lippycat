@@ -2,30 +2,52 @@ package hunter
 
 import (
 	"context"
+	"errors"
 	"sync"
 
+	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// One owner per event-mode registration, including legacy peers with no generation.
-type eventRegistration struct {
-	admission  sync.RWMutex
-	generation []byte
+// One local admission lock per registration. Only event-mode peers negotiate an event generation.
+type streamRegistration struct {
+	admission       sync.RWMutex
+	eventGeneration []byte
 }
 
-// drainEventAdmissionsLocked requires publicationMu and mu. Publication keeps the
+// drainStreamAdmissionsLocked requires publicationMu and mu. Publication keeps the
 // record stable while unrelated manager reads and writes continue. With mu held
 // again, any new admission must wait to check ownership until publication finishes.
-func (m *Manager) drainEventAdmissionsLocked(h *ConnectedHunter) {
-	if h == nil || h.eventRegistration == nil {
+func (m *Manager) drainStreamAdmissionsLocked(h *ConnectedHunter) {
+	if h == nil || h.streamRegistration == nil {
 		return
 	}
 	m.mu.Unlock()
-	h.eventRegistration.admission.Lock()
+	h.streamRegistration.admission.Lock()
 	m.mu.Lock()
-	h.eventRegistration.admission.Unlock()
+	h.streamRegistration.admission.Unlock()
+}
+
+// withStreamRegistration holds this hunter's admission lock across a local commit.
+// Publication and removal drain the same lock before changing the record.
+func (m *Manager) withStreamRegistration(ctx context.Context, id string, h *ConnectedHunter, stale error, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.streamRegistration.admission.RLock()
+	defer h.streamRegistration.admission.RUnlock()
+	m.mu.RLock()
+	current := m.hunters[id] == h
+	m.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !current {
+		return stale
+	}
+	return fn()
 }
 
 // PinEventRegistration validates an Open against the current hunter and returns
@@ -40,41 +62,31 @@ func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate 
 	}
 	m.mu.RLock()
 	h := m.hunters[id]
-	if h == nil || h.eventRegistration == nil {
+	if h == nil || h.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_EVENTS || h.streamRegistration == nil {
 		m.mu.RUnlock()
 		return nil, eventregistration.Unavailable(ctx)
 	}
-	owner := h.eventRegistration
+	owner := h.streamRegistration
 	contract := ForwardingContract{
 		Mode:                      h.ForwardingMode,
 		EventAPIMajor:             h.EventAPIMajor,
 		EventKinds:                append([]int32(nil), h.EventKinds...),
 		SemanticProfileRevision:   h.SemanticProfileRevision,
 		LossReportPeerFingerprint: append([]byte(nil), h.lossReportPeerFingerprint...),
-		EventStreamGeneration:     append([]byte(nil), owner.generation...),
+		EventStreamGeneration:     append([]byte(nil), owner.eventGeneration...),
 	}
 	m.mu.RUnlock()
 
+	retired := status.Error(codes.Aborted, "event producer registration retired")
 	withOwner := func(ctx context.Context, admit func() error) error {
 		if admit == nil {
 			return status.Error(codes.Internal, "event admission callback missing")
 		}
-		if err := ctx.Err(); err != nil {
+		err := m.withStreamRegistration(ctx, id, h, retired, admit)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return status.FromContextError(err).Err()
 		}
-		owner.admission.RLock()
-		defer owner.admission.RUnlock()
-		m.mu.RLock()
-		h := m.hunters[id]
-		current := h != nil && h.eventRegistration == owner
-		m.mu.RUnlock()
-		if err := ctx.Err(); err != nil {
-			return status.FromContextError(err).Err()
-		}
-		if !current {
-			return status.Error(codes.Aborted, "event producer registration retired")
-		}
-		return admit()
+		return err
 	}
 	if err := withOwner(ctx, func() error { return validate(contract) }); err != nil {
 		return nil, err

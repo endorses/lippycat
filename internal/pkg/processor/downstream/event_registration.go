@@ -18,7 +18,7 @@ func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate 
 	if validate == nil {
 		return nil, status.Error(codes.Internal, "missing relay event registration validation")
 	}
-	relay := m.lockEventRelay(id)
+	relay := m.lockRegisteredRelay(id)
 	if relay == nil {
 		return nil, eventregistration.Unavailable(ctx)
 	}
@@ -43,7 +43,7 @@ func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate 
 		if admit == nil {
 			return status.Error(codes.Internal, "missing relay event admission")
 		}
-		current := m.lockEventRelay(id)
+		current := m.lockRegisteredRelay(id)
 		if current != nil {
 			defer current.mu.Unlock()
 		}
@@ -60,7 +60,7 @@ func (m *Manager) PinEventRegistration(ctx context.Context, id string, validate 
 // Registration replacement and every removal take the record lock under m.mu.
 // Acquire it before releasing the lookup lock so local admission holds only
 // the relay whose identity it uses through the commit.
-func (m *Manager) lockEventRelay(id string) *ProcessorInfo {
+func (m *Manager) lockRegisteredRelay(id string) *ProcessorInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	relay := m.downstreams[id]

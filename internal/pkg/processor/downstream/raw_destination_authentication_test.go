@@ -44,3 +44,25 @@ func TestRawAuthenticationPinsRelayPacketRegistration(t *testing.T) {
 	require.ErrorIs(t, m.WithPacketStreamRegistration(context.Background(), "relay", contract, func() error { called = true; return nil }), ErrPacketStreamRegistration)
 	require.False(t, called)
 }
+
+func TestPacketCustodyPinsRelayWithoutHoldingPeerMap(t *testing.T) {
+	m := NewManager(true, "", "", "", false, "")
+	t.Cleanup(m.cancel)
+	relay := &ProcessorInfo{ProcessorID: "relay", PacketGeneration: 1, ForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
+	m.downstreams["relay"] = relay
+	contract, ok := m.AdmitPacketStream("relay")
+	require.True(t, ok)
+	writeErr := errors.New("durable admission failed")
+	require.ErrorIs(t, m.WithPacketCustodyRegistration(t.Context(), "relay", contract, func() error {
+		require.True(t, m.mu.TryLock(), "other peers are accessible during the disk transaction")
+		m.mu.Unlock()
+		require.False(t, relay.mu.TryLock(), "replacement waits for an admitted write")
+		return writeErr
+	}), writeErr)
+	m.downstreams["relay"] = &ProcessorInfo{ProcessorID: "relay", PacketGeneration: 1, ForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
+	fail := func() error { t.Fatal("stale owner entered storage"); return nil }
+	require.ErrorIs(t, m.WithPacketCustodyRegistration(t.Context(), "relay", contract, fail), ErrPacketStreamRegistration)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, m.WithPacketCustodyRegistration(ctx, "relay", contract, fail), context.Canceled)
+}

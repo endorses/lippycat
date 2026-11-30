@@ -371,15 +371,31 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if p.upstreamManager != nil && p.upstreamManager.Configured() {
 		return status.Error(codes.FailedPrecondition, "receiver custody with an external upstream requires retained upstream delivery; use central scope")
 	}
-	if offline != 0 {
-		if err := p.packetCustody.store.PrepareOfflineProvenance(offline); err != nil {
-			return status.Error(codes.FailedPrecondition, "prepare offline custody format failed")
+	// Local commits hold the immediate registration across the store write.
+	// Receive, send and retirement polling waits run outside this guard.
+	withRegistration := func(fn func() error) error {
+		var err error
+		if contract != nil {
+			err = p.hunterManager.WithPacketStreamRegistration(stream.Context(), id.SourceId, contract, fn)
+		} else {
+			err = p.downstreamManager.WithPacketCustodyRegistration(stream.Context(), open.RelayId, relayReceiptContract, fn)
 		}
+		return rawDestinationRegistrationError(err)
 	}
 	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
 	ready := &data.RawPacketReceipt{Identity: proto.Clone(id).(*data.RawPacketIdentity)}
-	if err := p.packetCustody.signer.Sign(ready); err != nil {
-		return status.Error(codes.Internal, "raw receipt signing unavailable")
+	if err := p.packetCustody.withRegistration(stream.Context(), withRegistration, func() error {
+		if offline != 0 {
+			if err := p.packetCustody.store.PrepareOfflineProvenance(offline); err != nil {
+				return status.Error(codes.FailedPrecondition, "prepare offline custody format failed")
+			}
+		}
+		if err := p.packetCustody.signer.Sign(ready); err != nil {
+			return status.Error(codes.Internal, "raw receipt signing unavailable")
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, OfflineProvenanceVersion: offline, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
 		return err
@@ -422,12 +438,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 				return status.Error(codes.InvalidArgument, "invalid raw packet batch")
 			}
 		}
-		p.packetCustody.currentMu.Lock()
-		receipt, duplicate, err := p.packetCustody.store.Accept(message)
-		if err == nil && !duplicate && message.Batch != nil && message.CurrentCapture && !hasOfflinePacketFacts(message.Batch) && len(p.packetCustody.current) < p.config.PacketCustody.Store.MaxRecords {
-			p.packetCustody.current[captureRecordKey(id, message.Batch.Sequence)] = true
-		}
-		p.packetCustody.currentMu.Unlock()
+		receipt, duplicate, err := p.acceptRawCustody(stream.Context(), message, withRegistration)
 		retirementPending := errors.Is(err, packetreceipt.ErrRetirementPending)
 		if retirementPending {
 			p.packetCustody.notify()
@@ -436,12 +447,12 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			if err := recordReceipt(0); err != nil {
 				return err
 			}
-			receipt, err = p.waitRawRetirement(stream.Context(), message, validateGeneration)
+			receipt, err = p.waitRawRetirement(stream.Context(), message, withRegistration)
 			if err != nil {
 				return err
 			}
 		} else if err != nil {
-			return status.Errorf(codes.FailedPrecondition, "raw custody rejected: %v", err)
+			return err
 		}
 		if duplicate && message.Batch != nil {
 			p.packetCustody.duplicates.Add(uint64(len(message.Batch.Packets)))
@@ -467,18 +478,57 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 					return status.Errorf(codes.FailedPrecondition, "flush retained raw retirement: %v", err)
 				}
 			}
-			if !validateGeneration() {
-				return status.Error(codes.FailedPrecondition, "raw source registration replaced")
-			}
 			receipt.SessionRetirementVersion = retirementVersion
 		}
-		if err := p.packetCustody.signer.Sign(receipt); err != nil {
-			return status.Error(codes.Internal, "raw receipt signing unavailable")
+		if err := p.packetCustody.withRegistration(stream.Context(), withRegistration, func() error {
+			if err := p.packetCustody.signer.Sign(receipt); err != nil {
+				return status.Error(codes.Internal, "raw receipt signing unavailable")
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 		if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: receipt, Control: &data.StreamControl{AckSequence: receipt.Sequence, FlowControl: p.flowController.Determine()}}); err != nil {
 			return err
 		}
 	}
+}
+
+// Serialize custody changes with shutdown and current-capture publication. After
+// waiting for the store, check cancellation again before starting a transaction.
+func (runtime *packetCustody) withRegistration(ctx context.Context, pin func(func() error) error, fn func() error) error {
+	return pin(func() error {
+		runtime.currentMu.Lock()
+		defer runtime.currentMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return status.FromContextError(err).Err()
+		}
+		if runtime.closing {
+			return status.Error(codes.Unavailable, "raw destination is closing")
+		}
+		return fn()
+	})
+}
+
+func (p *Processor) acceptRawCustody(ctx context.Context, message *data.ReliablePacketMessage, pin func(func() error) error) (*data.RawPacketReceipt, bool, error) {
+	runtime := p.packetCustody
+	var receipt *data.RawPacketReceipt
+	var duplicate bool
+	err := runtime.withRegistration(ctx, pin, func() error {
+		var err error
+		receipt, duplicate, err = runtime.store.Accept(message)
+		if err != nil {
+			if errors.Is(err, packetreceipt.ErrRetirementPending) {
+				return err
+			}
+			return status.Errorf(codes.FailedPrecondition, "raw custody rejected: %v", err)
+		}
+		if !duplicate && message.Batch != nil && message.CurrentCapture && !hasOfflinePacketFacts(message.Batch) && len(runtime.current) < p.config.PacketCustody.Store.MaxRecords {
+			runtime.current[captureRecordKey(message.Identity, message.Batch.Sequence)] = true
+		}
+		return nil
+	})
+	return receipt, duplicate, err
 }
 
 func (p *Processor) reliableRelayAuthorized(ctx context.Context, relayID, origin string) bool {

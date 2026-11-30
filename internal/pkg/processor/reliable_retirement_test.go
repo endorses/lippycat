@@ -134,15 +134,15 @@ func TestReliableRetirementWaitCancellationAndGenerationLeaveDurableRequest(t *t
 	require.ErrorIs(t, err, packetreceipt.ErrRetirementPending)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = p.waitRawRetirement(ctx, message, func() bool { return true })
+	_, err = p.waitRawRetirement(ctx, message, func(work func() error) error { return work() })
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = p.waitRawRetirement(t.Context(), message, func() bool { return false })
+	_, err = p.waitRawRetirement(t.Context(), message, func(func() error) error { return status.Error(codes.FailedPrecondition, "retired") })
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	pending, err := store.PendingRetirements(4)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.NoError(t, p.settleRawRetirements(t.Context()))
-	receipt, err := p.waitRawRetirement(t.Context(), message, func() bool { return true })
+	receipt, err := p.waitRawRetirement(t.Context(), message, func(work func() error) error { return work() })
 	require.NoError(t, err)
 	require.True(t, receipt.Retired)
 }
@@ -209,7 +209,12 @@ func TestReliableRetirementRechecksGenerationAfterWait(t *testing.T) {
 	_, _, err = store.Accept(message)
 	require.ErrorIs(t, err, packetreceipt.ErrRetirementPending)
 	var checked atomic.Uint64
-	_, err = p.waitRawRetirement(t.Context(), message, func() bool { return checked.Add(1) == 1 })
+	_, err = p.waitRawRetirement(t.Context(), message, func(work func() error) error {
+		if checked.Add(1) > 1 {
+			return status.Error(codes.FailedPrecondition, "retired")
+		}
+		return work()
+	})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	receipt, _, err := store.Accept(message)
 	require.True(t, errors.Is(err, packetreceipt.ErrRetirementPending))

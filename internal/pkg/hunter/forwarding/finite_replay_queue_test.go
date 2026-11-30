@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
@@ -33,6 +34,35 @@ type finiteReplayStream struct {
 	err     error
 	closing chan struct{}
 	closed  chan struct{}
+}
+
+func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {
+	matcher := &revalidationFilter{}
+	m := &Manager{applicationFilter: matcher}
+	newSelected := func() *pipeline.PacketEnvelope {
+		packet := selectedRevalidationPacket()
+		packet.TCPOriginals = []*packetview.OriginalRecord{new(packetview.OriginalRecord)}
+		packet.TCPOriginalOrdinals = []uint64{17}
+		packet.DirectMatchedFilterIDs = []string{"withdrawn"}
+		packet.InheritedMatchedFilterIDs = []string{"other-dialog"}
+		packet.MatchedFilterIDs = []string{"other-dialog", "withdrawn"}
+		return packet
+	}
+	matcher.current.Store(true)
+	active := newSelected()
+	m.projectIndependentTCPSelection(active)
+	require.Len(t, active.TCPOriginals, 1)
+	require.Equal(t, []uint64{17}, active.TCPOriginalOrdinals)
+	require.Equal(t, []string{"withdrawn"}, active.MatchedFilterIDs)
+	require.Empty(t, active.InheritedMatchedFilterIDs)
+
+	matcher.current.Store(false)
+	stale := newSelected()
+	m.projectIndependentTCPSelection(stale)
+	require.Empty(t, stale.TCPOriginals)
+	require.Empty(t, stale.TCPOriginalOrdinals)
+	require.Equal(t, []byte{1}, stale.Data)
+	require.Equal(t, []string{"other-dialog"}, stale.InheritedMatchedFilterIDs)
 }
 
 func (s *finiteReplayStream) OfflineProvenanceVersion() uint32 { return s.version }
@@ -378,7 +408,7 @@ func TestFiniteReplayQueueEncodesGroupsForCurrentStream(t *testing.T) {
 	recipePeer := &fragmentRecipeReplayStream{finiteReplayStream: finiteReplayStream{version: packetwire.OfflineProvenanceVersion}, recipe: packetwire.FragmentViewRecipeVersion}
 	plainBatch := &pipeline.PacketBatch{Packets: packets[:1]}
 	for _, peer := range []*fragmentRecipeReplayStream{basePeer, recipePeer} {
-		wire, err := encodeFiniteReplayBatch(true, plainBatch, peer)
+		wire, err := encodeFiniteReplayBatch(true, false, plainBatch, peer)
 		require.NoError(t, err)
 		group := wire.Packets[0].GetOfflineFragmentOriginals()
 		require.Len(t, group.GetRecords(), 2)
@@ -403,7 +433,7 @@ func TestFiniteReplayQueueEncodesGroupsForCurrentStream(t *testing.T) {
 	require.Len(t, basePeer.batches, 1)
 	require.EqualValues(t, 1, counts.forwarded.Load())
 
-	wire, err := encodeFiniteReplayBatch(true, &pipeline.PacketBatch{Packets: packets}, recipePeer)
+	wire, err := encodeFiniteReplayBatch(true, false, &pipeline.PacketBatch{Packets: packets}, recipePeer)
 	require.NoError(t, err)
 	require.Len(t, wire.Packets, 2)
 	require.Equal(t, inner, wire.Packets[1].Data)

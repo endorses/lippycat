@@ -1,0 +1,150 @@
+package grpcadapter
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/google/gopacket/layers"
+)
+
+// ToPacketBatchWithOfflineTCPOriginals is limited to the negotiated direct
+// finite replay stream. Group payloads remain borrowed through size admission.
+func ToPacketBatchWithOfflineTCPOriginals(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
+	wire, err := toPacketBatch(batch, func(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
+		if envelope != nil && envelope.FragmentOriginals != nil {
+			return nil, packetwire.ErrFragmentOriginalsUnsupported
+		}
+		packet, err := ToCapturedPacketWithOfflineProvenance(envelope)
+		if err != nil {
+			return nil, err
+		}
+		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 {
+			packet.OfflineTcpOriginals, err = packetwire.BorrowOfflineTCPOriginals(packet, envelope.TCPOriginals, envelope.TCPOriginalOrdinals)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return packet, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := packetwire.ValidateBatchWithOfflineTCPOriginals(wire, packetwire.OriginalPacketViewProfile); err != nil {
+		return nil, err
+	}
+	for i, packet := range wire.Packets {
+		if _, _, _, err := verifiedOfflineTCPPacket(packet); err != nil {
+			return nil, fmt.Errorf("encode finite TCP SIP packet %d: %w", i, err)
+		}
+		for _, record := range packet.GetOfflineTcpOriginals().GetRecords() {
+			record.Data = bytes.Clone(record.Data)
+		}
+	}
+	return wire, nil
+}
+
+// FromPacketBatchWithOfflineTCPOriginals verifies TCP coverage and SIP
+// attribution before creating immutable physical records for local PCAP sinks.
+func FromPacketBatchWithOfflineTCPOriginals(batch *data.PacketBatch) (*pipeline.PacketBatch, error) {
+	if err := packetwire.ValidateBatchWithOfflineTCPOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+		return nil, err
+	}
+	return fromPacketBatch(batch, func(packet *data.CapturedPacket, source pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
+		value, records, path, err := verifiedOfflineTCPPacket(packet)
+		if err != nil {
+			return nil, err
+		}
+		envelope, err := fromCapturedFilePacket(packet, source, value)
+		if err != nil {
+			return nil, err
+		}
+		if len(records) == 0 {
+			return envelope, nil
+		}
+		facts := envelope.Source.ObservationScope.Facts()
+		facts.Layers, facts.EncapsulationKnown = path.Encapsulation()
+		facts.IPVersion = path.IPVersion()
+		scope, err := observationscope.New(facts)
+		if err != nil {
+			envelope.ReleasePreparedMetadata()
+			return nil, fmt.Errorf("verified physical TCP SIP path: %w", err)
+		}
+		envelope.Source.ObservationScope = scope
+		envelope.TCPOriginals = make([]*packetview.OriginalRecord, 0, len(records))
+		envelope.TCPOriginalOrdinals = make([]uint64, 0, len(records))
+		for _, record := range records {
+			original, err := packetview.NewOriginalRecord(record.Data, value.Packet.OriginalLinkType, record.Capture, packetview.Recipe{Version: packetview.Version})
+			if err != nil {
+				envelope.ReleasePreparedMetadata()
+				return nil, err
+			}
+			envelope.TCPOriginals = append(envelope.TCPOriginals, original)
+			envelope.TCPOriginalOrdinals = append(envelope.TCPOriginalOrdinals, record.PhysicalOrdinal)
+		}
+		return envelope, nil
+	})
+}
+
+func verifiedOfflineTCPPacket(packet *data.CapturedPacket) (packetwire.OfflineProvenance, []packetview.TCPOriginalRecord, observationscope.Scope, error) {
+	var noScope observationscope.Scope
+	value, records, err := packetwire.OfflineTCPPacket(packet)
+	if err != nil || value.Representation != packetwire.OfflineDerivedRepresentative {
+		return value, records, noScope, err
+	}
+	// The selected stream still supports ordinary offline products, including
+	// derived UDP from the native IP reassembler. Only a group or the TCP SIP
+	// synthesis needs the exact message check.
+	if len(records) == 0 {
+		view := packetview.DecodeOuter(packet.Data, value.Packet.EffectiveLinkType)
+		_, tcp := view.Packet.TransportLayer().(*layers.TCP)
+		if !tcp || packet.GetMetadata().GetSip() == nil {
+			return value, nil, noScope, nil
+		}
+	}
+	event, path, err := capture.VerifyOfflineTCPSIPOriginals(records, packet.Data, value.Packet)
+	if err != nil {
+		return value, nil, noScope, err
+	}
+	if err := validateReplaySIPAttribution(packet.Metadata, event); err != nil {
+		return value, nil, noScope, err
+	}
+	return value, records, path, nil
+}
+
+func validateReplaySIPAttribution(metadata *data.PacketMetadata, event sip.Event) error {
+	claim := metadata.GetSip()
+	if claim == nil || metadata.Rtp != nil || metadata.Email != nil || metadata.Dns != nil || metadata.Tls != nil || metadata.Http != nil ||
+		metadata.Protocol != "" && metadata.Protocol != "SIP" || metadata.Transport != "" && metadata.Transport != "TCP" ||
+		!optionalSIPAddressMatches(metadata.SrcIp, event.SourceIP) || !optionalSIPAddressMatches(metadata.DstIp, event.DestinationIP) ||
+		metadata.SrcPort != 0 && metadata.SrcPort != uint32(event.SourcePort) ||
+		metadata.DstPort != 0 && metadata.DstPort != uint32(event.DestinationPort) {
+		return errors.New("derived TCP SIP packet metadata differs from its protocol or direction")
+	}
+	if claim.CallId != event.CallID || claim.Method != event.Method || claim.ResponseCode != uint32(event.ResponseCode) ||
+		claim.CseqMethod != event.CSeqMethod || claim.CseqNumber != event.CSeqNumber || claim.ViaBranch != event.ViaBranch ||
+		claim.FromTag != event.FromTag || claim.ToTag != event.ToTag || claim.FromUri != event.FromURI || claim.ToUri != event.ToURI ||
+		claim.FromUser != event.FromUser || claim.ToUser != event.ToUser || claim.PAssertedIdentity != event.PAssertedIdentity ||
+		!slices.Equal(claim.MediaPorts, sip.MediaPorts(event.SDP)) {
+		return errors.New("derived TCP SIP attribution differs from its selected message")
+	}
+	return nil
+}
+
+func optionalSIPAddressMatches(claim, verified string) bool {
+	if claim == "" {
+		return true
+	}
+	a, err := netip.ParseAddr(claim)
+	b, verifiedErr := netip.ParseAddr(verified)
+	return err == nil && verifiedErr == nil && a.Unmap() == b.Unmap()
+}

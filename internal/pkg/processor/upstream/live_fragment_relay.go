@@ -232,7 +232,8 @@ func (s *liveFragmentRelay) receiveControls(ctx context.Context) {
 
 func liveFragmentRelayControlShape(control *data.StreamControl) bool {
 	return control != nil && len(control.ProtoReflect().GetUnknown()) == 0 && len(control.LearnedEvidenceVersions) == 0 && control.OfflineProvenanceVersion == 0 &&
-		control.FragmentOriginalsVersion == 0 && control.FragmentViewRecipeVersion == 0 && control.FlowControl >= data.FlowControl_FLOW_CONTINUE && control.FlowControl <= data.FlowControl_FLOW_RESUME
+		control.FragmentOriginalsVersion == 0 && control.FragmentViewRecipeVersion == 0 && control.OfflineTcpOriginalsVersion == 0 &&
+		control.FlowControl >= data.FlowControl_FLOW_CONTINUE && control.FlowControl <= data.FlowControl_FLOW_RESUME
 }
 
 func (s *liveFragmentRelay) CloseSend() error {

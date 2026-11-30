@@ -122,13 +122,14 @@ func (m *Manager) packetStreamProbe(pinned *packetwire.BestEffortReplayIdentity)
 // labels on the outgoing message without mutating the owned packet batch.
 type bestEffortReplayStream struct {
 	*learnedwire.PacketStream
-	fragmentOriginalsVersion  uint32
-	fragmentViewRecipeVersion uint32
-	hunterID                  string
-	identity                  packetwire.BestEffortReplayIdentity
-	rpcCtx                    context.Context
-	abort                     context.CancelFunc
-	recvDone                  chan struct{}
+	fragmentOriginalsVersion   uint32
+	fragmentViewRecipeVersion  uint32
+	offlineTCPOriginalsVersion uint32
+	hunterID                   string
+	identity                   packetwire.BestEffortReplayIdentity
+	rpcCtx                     context.Context
+	abort                      context.CancelFunc
+	recvDone                   chan struct{}
 
 	mu                  sync.Mutex
 	finishStarted       bool
@@ -143,6 +144,10 @@ func (s *bestEffortReplayStream) FragmentOriginalsVersion() uint32 { return s.fr
 
 func (s *bestEffortReplayStream) FragmentViewRecipeVersion() uint32 {
 	return s.fragmentViewRecipeVersion
+}
+
+func (s *bestEffortReplayStream) OfflineTCPOriginalsVersion() uint32 {
+	return s.offlineTCPOriginalsVersion
 }
 
 func (*bestEffortReplayStream) OfflineProvenanceVersion() uint32 {
@@ -169,7 +174,11 @@ func (s *bestEffortReplayStream) SendReplayBatch(batch *data.PacketBatch, admit 
 	if err := packetwire.ValidateBatchLinkTypes(wire, s.RawLinkTypeBits()); err != nil {
 		return err
 	}
-	if s.fragmentOriginalsVersion == packetwire.FragmentOriginalsVersion {
+	if s.offlineTCPOriginalsVersion == packetwire.OfflineTCPOriginalsVersion {
+		if err := packetwire.ValidateBatchWithOfflineTCPOriginals(wire, s.PacketViewProfile()); err != nil {
+			return err
+		}
+	} else if s.fragmentOriginalsVersion == packetwire.FragmentOriginalsVersion {
 		if err := packetwire.ValidateBatchWithOfflineFragmentViews(wire, s.PacketViewProfile(), s.fragmentViewRecipeVersion); err != nil {
 			return err
 		}
@@ -209,6 +218,9 @@ func (s *bestEffortReplayStream) Recv() (*data.StreamControl, error) {
 	}
 	if err == nil {
 		err = validateBestEffortReplayControl(control)
+	}
+	if err == nil && control.GetOfflineTcpOriginalsVersion() != 0 {
+		err = fmt.Errorf("best-effort replay control changed TCP originals after readiness: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

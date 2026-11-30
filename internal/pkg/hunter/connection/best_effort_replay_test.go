@@ -12,9 +12,11 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -95,6 +97,77 @@ func TestBestEffortReplayConnectFencesPolicyAndForwardingUntilFileIngressReady(t
 				require.Equal(t, id, got)
 			case <-ctx.Done():
 				t.Fatal("replay registration did not issue its explicit file probe")
+			}
+		})
+	}
+}
+
+func TestTCPOriginalsRequireExactRegistrationAndEveryReadiness(t *testing.T) {
+	const version = packetwire.OfflineTCPOriginalsVersion
+	for _, row := range []struct {
+		name                            string
+		offered                         bool
+		selected, readiness             uint32
+		binding, mayRegister, mayReplay bool
+	}{
+		{"unsolicited registration", false, version, 0, true, false, false},
+		{"legacy registration", true, 0, 0, true, false, false},
+		{"future registration", true, version + 1, 0, true, false, false},
+		{"missing registration binding", true, version, version, false, false, false},
+		{"unsolicited readiness", false, 0, version, true, true, false},
+		{"legacy readiness", true, version, 0, true, true, false},
+		{"future readiness", true, version, version + 1, true, true, false},
+		{"exact", true, version, version, true, true, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			m, client := newLegacyProcessorManager("packets", false)
+			m.connCtx = t.Context()
+			m.config.VoIPMode, m.config.PreserveTCPOriginals = true, row.offered
+			m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
+			id := packetwire.BestEffortReplayIdentity{ProducerSessionID: "finite-pass", CaptureEpoch: "transport-epoch"}
+			m.config.BestEffortReplayIdentity = func() (packetwire.BestEffortReplayIdentity, error) { return id, nil }
+			client.response = &management.RegistrationResponse{Accepted: true, AssignedId: m.config.HunterID, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
+				PacketViewProfile: packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+				RawLinkTypeBits: packetwire.FullLinkTypeBits, OfflineTcpOriginalsVersion: row.selected}
+			if row.binding {
+				client.response.PacketStreamRegistrationVersion = streamregistration.Version
+				client.response.PacketStreamGeneration = make([]byte, streamregistration.GenerationSize)
+			}
+			err := m.register()
+			require.Equal(t, row.offered, client.request.GetOfflineTcpOriginalsVersion() == version)
+			if !row.mayRegister {
+				require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+				require.Nil(t, m.registration)
+				return
+			}
+			require.NoError(t, err)
+			sink := &widthProbeStream{headers: metadata.Pairs("lippycat-packet-stream-registration", "1"), control: &data.StreamControl{
+				RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+				OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, OfflineTcpOriginalsVersion: row.readiness,
+			}}
+			m.dataClient = &widthProbeClient{stream: sink}
+			err = m.startStreaming()
+			require.Len(t, sink.sent, 1)
+			require.Empty(t, sink.sent[0].Packets)
+			if !row.mayReplay {
+				require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+				require.Nil(t, m.firstControl)
+				return
+			}
+			require.NoError(t, err)
+			stream := m.stream.(*bestEffortReplayStream)
+			require.Equal(t, uint32(version), stream.OfflineTCPOriginalsVersion())
+			sink.control = &data.StreamControl{OfflineTcpOriginalsVersion: version}
+			_, err = stream.Recv()
+			require.Error(t, err)
+			m.cancelPacketPass(m.packetPassSnapshot())
+			sink.control = &data.StreamControl{RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+				OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion}
+			next, err := m.installPacketPass(t.Context(), false)
+			require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+			require.Nil(t, next)
+			for _, probe := range sink.sent {
+				require.Empty(t, probe.Packets)
 			}
 		})
 	}

@@ -287,3 +287,57 @@ func TestPreserveFragmentOriginalsCheckedHunterConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, on)
 }
+
+func TestPreserveTCPOriginalsCheckedHunterConfig(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	previous, previousCommon, previousVoIP := *viper.GetViper(), eventPolicyFlags, hunterVoIPFlags
+	t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags, hunterVoIPFlags = previous, previousCommon, previousVoIP })
+	*viper.GetViper(), eventPolicyFlags = *v, flags
+	hunterVoIPFlags = pflag.NewFlagSet("voip", pflag.ContinueOnError)
+	setting := hunterconfig.PreserveTCPOriginalsSetting
+	cmdutil.RegisterBoolFlag(hunterVoIPFlags, new(bool), setting, "", "test")
+	require.NotNil(t, voipHuntCmd.Flags().Lookup(setting.Flag))
+	require.Nil(t, HuntCmd.PersistentFlags().Lookup(setting.Flag))
+	t.Setenv(setting.Environment, "")
+	require.NoError(t, os.Unsetenv(setting.Environment))
+	loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  voip:\n    preserve_tcp_originals: true\n")
+	viper.Set("hunter.processor_addr", "receiver.example:55555")
+	viper.Set("hunter.tls.cert_file", "source.pem")
+	viper.Set("hunter.tls.key_file", "source.key")
+	resolve := func(protocol string) (bool, error) {
+		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""))
+		return config.PreserveTCPOriginals, err
+	}
+	_, err := resolve("voip")
+	require.ErrorContains(t, err, "requires finite hunt voip packet replay")
+	require.NoError(t, flags.Set("read-file", path))
+	on, err := resolve("voip")
+	require.NoError(t, err)
+	require.True(t, on)
+	_, err = resolve("dns")
+	require.ErrorContains(t, err, "requires finite hunt voip packet replay")
+	viper.Set("hunter.insecure", true)
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, "requires verified mutual TLS")
+	viper.Set("hunter.insecure", false)
+	viper.Set("hunter.voip.preserve_fragment_originals", true)
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, "conflicts with preserve-fragment-originals")
+	viper.Set("hunter.voip.preserve_fragment_originals", false)
+	viper.Set("hunter.voip.media_policy", "processor")
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, "requires ordinary local media selection")
+	viper.Set("hunter.voip.media_policy", "local")
+	t.Setenv(setting.Environment, "false")
+	on, err = resolve("voip")
+	require.NoError(t, err)
+	require.False(t, on)
+	t.Setenv(setting.Environment, "1")
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, setting.Key)
+	require.Error(t, hunterVoIPFlags.Set(setting.Flag, "1"))
+	require.NoError(t, hunterVoIPFlags.Parse([]string{"--" + setting.Flag}))
+	on, err = resolve("voip")
+	require.NoError(t, err)
+	require.True(t, on)
+}

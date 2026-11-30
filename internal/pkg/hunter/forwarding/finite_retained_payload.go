@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -62,6 +63,11 @@ func (m *Manager) advanceFinitePublisher(observer replayObservationProcessor, at
 // its input and metadata through this call. The ordered native caller must hold
 // no parser or policy locks. Each attempt rechecks the original authority.
 func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
+	if envelope != nil && !m.config.PreserveTCPOriginals && (len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0) {
+		envelope.ReleaseLocalSelection()
+		envelope.ReleaseForwardingPayload()
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
 	if !m.usesFinitePublication() {
 		full, err := m.AddObservedPacketWithPreparation(envelope, func() error {
 			if err := grpcadapter.SetMetadataWithPool(envelope, metadata, m.config.ForwardingPayloadPool); err != nil {
@@ -121,7 +127,11 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 			m.recordFiniteAdmissionFailure(err)
 		}
 		envelope.ReleaseLocalSelection()
-		envelope.ReleasePreparedMetadata()
+		if envelope != nil && envelope.ReleaseRetainedPacket != nil {
+			envelope.ReleaseForwardingPayload()
+		} else {
+			envelope.ReleasePreparedMetadata()
+		}
 		return err
 	}
 }

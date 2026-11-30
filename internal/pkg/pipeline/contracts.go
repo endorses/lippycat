@@ -137,9 +137,11 @@ type PacketEnvelope struct {
 	// FragmentOriginals retains each physical record behind a native finite
 	// reassembly. Transport and analysis retain their single datagram view.
 	FragmentOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"`
-	// TCPOriginals borrows physical contributors for local PCAP. The result
+	// TCPOriginals borrows physical contributors for exact PCAP output. The result
 	// lease holds them through the writer without changing the analysis view.
 	TCPOriginals []*packetview.OriginalRecord `json:"-" yaml:"-"`
+	// TCPOriginalOrdinals carries the file indices for a finite transport group.
+	TCPOriginalOrdinals []uint64 `json:"-" yaml:"-"`
 
 	// CallLifecycleRejected is a local central-validation verdict. Raw forensic
 	// outputs can retain the packet, but it cannot mutate selected call owners.

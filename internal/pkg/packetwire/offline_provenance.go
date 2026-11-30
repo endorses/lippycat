@@ -40,6 +40,9 @@ func RejectOfflineProvenancePacket(packet *data.CapturedPacket) error {
 	if packet == nil {
 		return nil
 	}
+	if packet.OfflineTcpOriginals != nil {
+		return ErrOfflineTCPOriginalsUnsupported
+	}
 	if packet.OfflineProvenance != nil {
 		return ErrOfflineProvenanceUnsupported
 	}
@@ -81,6 +84,9 @@ func rejectOfflineWire(raw []byte, batch bool) error {
 		}
 		if !batch && number == LiveFragmentOriginalsFieldNumber {
 			return ErrLiveFragmentOriginalsUnsupported
+		}
+		if !batch && number == OfflineTCPOriginalsFieldNumber {
+			return ErrOfflineTCPOriginalsUnsupported
 		}
 		if batch && number == 4 && kind == protowire.BytesType {
 			child, m := protowire.ConsumeBytes(raw)
@@ -230,6 +236,9 @@ func OfflineProvenanceFromProto(value *data.OfflinePacketProvenance) (OfflinePro
 
 // validateOfflinePacketHeader checks exact facts without decoding protocol payloads.
 func validateOfflinePacketHeader(packet *data.CapturedPacket) (OfflineProvenance, error) {
+	if packet != nil && packet.OfflineTcpOriginals != nil {
+		return OfflineProvenance{}, ErrOfflineTCPOriginalsUnsupported
+	}
 	if packet != nil && packet.OfflineFragmentOriginals != nil {
 		return OfflineProvenance{}, ErrFragmentOriginalsUnsupported
 	}
@@ -268,6 +277,9 @@ func validateFilePacketHeader(packet *data.CapturedPacket) (OfflineProvenance, e
 }
 
 func ValidateOfflinePacketProvenance(packet *data.CapturedPacket) (OfflineProvenance, error) {
+	if packet != nil && packet.OfflineTcpOriginals != nil {
+		return OfflineProvenance{}, ErrOfflineTCPOriginalsUnsupported
+	}
 	if packet != nil && packet.OfflineFragmentOriginals != nil {
 		return OfflineProvenance{}, ErrFragmentOriginalsUnsupported
 	}

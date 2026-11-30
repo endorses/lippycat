@@ -371,7 +371,7 @@ func (h *UDPPacketHandler) handleSIPPacket(pkt capture.PacketInfo, layer *layers
 	if network := packet.NetworkLayer(); network != nil {
 		opts.SourceIP, opts.DestinationIP = network.NetworkFlow().Src().String(), network.NetworkFlow().Dst().String()
 	}
-	if handled, forwarded := h.capturePolicy.policySIP(pkt, nil, payload, "", opts, h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission); handled {
+	if handled, forwarded := h.capturePolicy.policySIP(pkt, nil, payload, "", opts, h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission, nil); handled {
 		return forwarded
 	}
 	directMatch, directFilterIDs, selectionProof := matchPacketWithSelectionProof(h.appFilter, packet)

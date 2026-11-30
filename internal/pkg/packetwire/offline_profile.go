@@ -133,6 +133,12 @@ func validateOfflineProvenanceBatchHeaders(batch *data.PacketBatch, version uint
 		if err := rejectOfflineProfileShadow(packet.ProtoReflect().GetUnknown(), LiveFragmentOriginalsFieldNumber); err != nil {
 			return fmt.Errorf("packet %d: %w", i, err)
 		}
+		if packet.OfflineTcpOriginals != nil {
+			return fmt.Errorf("packet %d: %w", i, ErrOfflineTCPOriginalsUnsupported)
+		}
+		if err := rejectOfflineProfileShadow(packet.ProtoReflect().GetUnknown(), OfflineTCPOriginalsFieldNumber); err != nil {
+			return fmt.Errorf("packet %d: %w", i, err)
+		}
 		if packet.LiveFragmentOriginals != nil {
 			return fmt.Errorf("packet %d: %w", i, ErrLiveFragmentOriginalsUnsupported)
 		}
@@ -326,6 +332,8 @@ func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error
 
 func (s *durableProfileScan) allowPacketSidecar(number protowire.Number) error {
 	switch number {
+	case OfflineTCPOriginalsFieldNumber:
+		return ErrOfflineTCPOriginalsUnsupported
 	case OfflineProvenanceFieldNumber:
 		if !s.file || s.seenLive {
 			return ErrOfflineProvenanceUnsupported

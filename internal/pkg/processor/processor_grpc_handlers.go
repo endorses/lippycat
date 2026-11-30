@@ -157,6 +157,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if forwardingContract.OfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || forwardingContract.PacketViewProfile() != packetwire.OriginalPacketViewProfile {
 				return status.Error(codes.FailedPrecondition, "best-effort replay requires registered offline provenance and original packet views")
 			}
+			if forwardingContract.OfflineTCPOriginalsVersion() != 0 && !p.supportsOfflineTCPOriginals() {
+				return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+			}
 			if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
 				open := &data.BestEffortReplayRelayOpen{
 					Origin: hunterID, ProducerSessionId: replayIdentity.ProducerSessionID, CaptureEpoch: replayIdentity.CaptureEpoch,
@@ -171,6 +174,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 				})
 			}
 			return p.streamBestEffortReplay(stream, hunterID, forwardingContract, replayIdentity)
+		}
+		if forwardingContract.OfflineTCPOriginalsVersion() != 0 {
+			return status.Error(codes.FailedPrecondition, "registered TCP SIP originals require a direct finite replay stream")
 		}
 
 		if versioned && first {
@@ -385,6 +391,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if err := p.checkLiveFragmentRegistration(ctx, req, packetVersion, profile, offline); err != nil {
 		return nil, err
 	}
+	if err := p.checkOfflineTCPRegistration(ctx, req, packetVersion, offline, mode); err != nil {
+		return nil, err
+	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
 		return nil, err
@@ -408,6 +417,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		FragmentOriginalsVersion:     req.FragmentOriginalsVersion,
 		FragmentViewRecipeVersion:    req.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: req.LiveFragmentOriginalsVersion,
+		OfflineTCPOriginalsVersion:   req.OfflineTcpOriginalsVersion,
 		ReliableLiveFragmentCapture:  req.ReliableLiveFragmentCapture,
 	})
 	if err != nil {
@@ -440,6 +450,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		FragmentOriginalsVersion:     req.FragmentOriginalsVersion,
 		FragmentViewRecipeVersion:    req.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: req.LiveFragmentOriginalsVersion,
+		OfflineTcpOriginalsVersion:   req.OfflineTcpOriginalsVersion,
 		Accepted:                     true,
 		AssignedId:                   hunterID,
 		Filters:                      filters,

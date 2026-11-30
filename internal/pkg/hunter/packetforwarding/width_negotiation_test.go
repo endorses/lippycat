@@ -37,12 +37,17 @@ func TestReliableRawWidthReadinessAndChanges(t *testing.T) {
 			require.Equal(t, normalized, stream.RawLinkTypeBits())
 		})
 	}
-	t.Run("nested cannot negotiate", func(t *testing.T) {
-		id := &data.RawPacketIdentity{SourceId: "hunter"}
-		wire := &rawControlStream{control: &data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Control: &data.StreamControl{RawLinkTypeBits: 32}}}
-		stream := &Stream{ReliablePacketService_StreamReliablePacketsClient: wire, identity: id}
-		_, err := stream.Recv()
-		require.Error(t, err)
-		require.False(t, stream.ready)
-	})
+	for name, control := range map[string]*data.StreamControl{
+		"nested width cannot negotiate":         {RawLinkTypeBits: 32},
+		"nested TCP originals cannot negotiate": {OfflineTcpOriginalsVersion: packetwire.OfflineTCPOriginalsVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := &data.RawPacketIdentity{SourceId: "hunter"}
+			wire := &rawControlStream{control: &data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Control: control}}
+			stream := &Stream{ReliablePacketService_StreamReliablePacketsClient: wire, identity: id}
+			_, err := stream.Recv()
+			require.Error(t, err)
+			require.False(t, stream.ready)
+		})
+	}
 }

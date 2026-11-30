@@ -139,6 +139,9 @@ func validateOfflineFragmentHeader(packet *data.CapturedPacket) error {
 }
 
 func validateOfflineFragmentSelection(packet *data.CapturedPacket) error {
+	if packet.GetOfflineTcpOriginals() != nil {
+		return ErrOfflineTCPOriginalsUnsupported
+	}
 	if packet == nil || packet.OfflineProvenance.GetRepresentation() != uint32(OfflineDerivedRepresentative) || !packet.OfflineProvenance.GetDerived() || packet.PacketViewRecipe != nil {
 		return errors.New("physical fragment originals require a derived file datagram")
 	}

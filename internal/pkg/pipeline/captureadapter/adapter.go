@@ -41,6 +41,7 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 	e.Original = info.OriginalRecord()
 	e.FragmentOriginals = info.FragmentOriginalRecords()
 	e.TCPOriginals = info.TCPOriginals
+	e.TCPOriginalOrdinals = info.TCPOriginalOrdinals
 	scope := info.ObservationScope
 	if !scope.Available() {
 		scope = capture.PacketObservationScope(info.Packet)
@@ -84,6 +85,7 @@ func ToPacketInfo(e *pipeline.PacketEnvelope) capture.PacketInfo {
 	info := capture.PacketInfo{NativeEncapsulationScope: e.Source.NativeEncapsulationScope, ObservationTime: e.Source.ObservationTime, ObservationTimeKnown: e.Source.ObservationTimeKnown, Original: e.Original, FragmentOriginals: e.FragmentOriginals, ObservationScope: e.Source.ObservationScope, RADIUS: e.RADIUS.Clone(), Packet: e.Packet(), LinkType: e.LinkType, Interface: e.Source.InterfaceName, SourcePath: e.Source.InputFile, SourceIndex: e.Source.ArgumentIndex, SourceSequence: e.Source.LogicalSequence, Provenance: e.Source.PacketProvenance}
 	info.SelectionRevalidationOpaque = e.SelectionRevalidationOpaque
 	info.TCPOriginals = e.TCPOriginals
+	info.TCPOriginalOrdinals = e.TCPOriginalOrdinals
 	if !info.ObservationScope.Available() {
 		info.ObservationScope = capture.PacketObservationScope(info.Packet)
 	}

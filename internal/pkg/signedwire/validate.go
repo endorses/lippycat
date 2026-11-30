@@ -49,7 +49,8 @@ func scan(raw []byte, d protoreflect.MessageDescriptor, b *budget, depth int) er
 		if d.FullName() == "lippycat.data.RawPacketReceipt" {
 			limit = 10 << 20
 		}
-		if d.FullName() == "lippycat.data.OfflineFragmentOriginals" || d.FullName() == "lippycat.data.LiveFragmentOriginals" {
+		switch d.FullName() {
+		case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals", "lippycat.data.OfflineTCPOriginals":
 			limit = constants.MaxGRPCMessageSize
 		}
 		if len(raw) > limit {
@@ -374,7 +375,7 @@ func mapKey(raw []byte, key protoreflect.FieldDescriptor) (string, error) {
 
 func collectionLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescriptor) int {
 	switch d.FullName() {
-	case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals":
+	case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals", "lippycat.data.OfflineTCPOriginals":
 		if f.Name() == "records" {
 			return constants.MaxIPFragmentRecords
 		}

@@ -20,6 +20,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTCPOriginalsLeaseEndsWhenFinitePublicationIsCanceled(t *testing.T) {
+	queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+	producer, err := NewChecked(Config{
+		BatchSize: 1, BatchTimeout: time.Hour, FiniteReplayQueue: queue, PreserveTCPOriginals: true,
+		ForwardingPayloadPool: payloadbudget.New(4096),
+	}, stats.New(), nil, t.Context(), queue.batches)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, producer.Close()) })
+	packet := replayQueuePacket(t, 1)
+	packet.Source.CapturePolicyGeneration = producer.captureGeneration
+	var released int
+	packet.ReleaseRetainedPacket = func() { released++ }
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, producer.PublishDetachedRetainedPacket(ctx, packet, nil), context.Canceled)
+	require.Equal(t, 1, released)
+	packet.ReleaseForwardingPayload()
+	require.Equal(t, 1, released)
+	require.Empty(t, queue.batches)
+}
+
 func TestDetachedFiniteRetainedPublicationFlushesAndWaitsWithoutPartialCharge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		first, second := replayQueuePacket(t, 1), replayQueuePacket(t, 2)

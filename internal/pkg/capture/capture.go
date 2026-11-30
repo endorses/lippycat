@@ -37,9 +37,10 @@ type PacketInfo struct {
 	// selection authority and is never transported.
 	SelectionRevalidationOpaque bool `json:"-" yaml:"-"`
 
-	FragmentOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"` // Local physical contributors to a reassembled datagram.
-	TCPOriginals      []*packetview.OriginalRecord  `json:"-" yaml:"-"` // Local PCAP contributors owned by the injected message result.
-	Original          *OriginalRecord               // Physical nonfragment capture; Packet/LinkType remain analysis view.
+	FragmentOriginals   *packetview.FragmentOriginals `json:"-" yaml:"-"` // Local physical contributors to a reassembled datagram.
+	TCPOriginals        []*packetview.OriginalRecord  `json:"-" yaml:"-"` // Physical contributors owned by the message result.
+	TCPOriginalOrdinals []uint64                      `json:"-" yaml:"-"` // Finite file ordinals parallel to TCPOriginals.
+	Original            *OriginalRecord               // Physical nonfragment capture; Packet/LinkType remain analysis view.
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
 	ObservationTime      time.Time // Replay pass high-water at this record, distinct from physical time.

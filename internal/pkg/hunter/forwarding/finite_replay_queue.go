@@ -158,7 +158,7 @@ func (m *Manager) markDeliveryIncomplete() {
 	}
 }
 
-func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
+func encodeFiniteReplayBatch(preserveFragments, preserveTCP bool, batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
 	version := packetwire.PeerOfflineProvenanceVersion(stream)
 	if version != packetwire.OfflineProvenanceVersion {
 		return nil, packetwire.ErrOfflineProvenanceUnsupported
@@ -170,6 +170,25 @@ func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch
 	var recipeVersion uint32
 	if peer, ok := stream.(interface{ FragmentViewRecipeVersion() uint32 }); ok {
 		recipeVersion = peer.FragmentViewRecipeVersion()
+	}
+	var tcpVersion uint32
+	if peer, ok := stream.(interface{ OfflineTCPOriginalsVersion() uint32 }); ok {
+		tcpVersion = peer.OfflineTCPOriginalsVersion()
+	}
+	if preserveTCP {
+		if tcpVersion != packetwire.OfflineTCPOriginalsVersion || preserveFragments || fragments != 0 || recipeVersion != 0 ||
+			packetwire.PeerPacketViewProfile(stream) != packetwire.OriginalPacketViewProfile {
+			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
+		return grpcadapter.ToPacketBatchWithOfflineTCPOriginals(batch)
+	}
+	if tcpVersion != 0 {
+		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	for _, packet := range batch.Packets {
+		if packet != nil && (len(packet.TCPOriginals) != 0 || len(packet.TCPOriginalOrdinals) != 0) {
+			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
 	}
 	var wire *data.PacketBatch
 	var err error
@@ -210,6 +229,22 @@ func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch
 		return nil, err
 	}
 	return wire, nil
+}
+
+// Revalidate the exact direct evidence after logical selection. Another
+// surviving SIP association can still authorize its synthesized message.
+func (m *Manager) projectIndependentTCPSelection(packet *pipeline.PacketEnvelope) {
+	local := packet.LocalSelection
+	if matcher, ok := m.applicationFilter.(localSelectionMatcher); ok && local != nil && len(local.Direct) != 0 && !packet.HasCaptureEvidence() {
+		if selected, ids, _ := matcher.CurrentLocalSelection(&pipeline.LocalSelectionProof{Direct: local.Direct}); selected {
+			packet.DirectMatchedFilterIDs = ids
+			packet.InheritedMatchedFilterIDs = nil
+			packet.MatchedFilterIDs = append(packet.MatchedFilterIDs[:0], ids...)
+			return
+		}
+	}
+	packet.TCPOriginals = nil
+	packet.TCPOriginalOrdinals = nil
 }
 
 // Revalidate the independent alternative when the original proof used

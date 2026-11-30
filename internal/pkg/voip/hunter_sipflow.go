@@ -138,6 +138,12 @@ type hunterForwardSink struct {
 	capturePolicy *hunterCapturePolicy
 }
 
+// hunterTCPOriginalForwarder consumes both releases. Selection lives through
+// batch sealing and original frames live through transport queue retirement.
+type hunterTCPOriginalForwarder interface {
+	ForwardPacketInfoWithTCPOriginalsContext(context.Context, capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool, func() bool, *pipeline.LocalSelectionProof, func(), func()) error
+}
+
 // hunterDialogCompletionPolicy retains sticky selection after a BYE/CANCEL
 // request so the corresponding final response is still forwarded. The generic
 // sipflow policy also completes on the request, which is appropriate for sinks
@@ -310,7 +316,23 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			}
 			release = held.Release
 		}
-		err = forwardPacketInfoWithSelectionChecksContext(ctx, s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release)
+		if originals, ok := input.Attachment.(*TCPContributors); ok {
+			forwarder, supported := s.forwarder.(hunterTCPOriginalForwarder)
+			if !supported {
+				return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: errors.New("hunter forwarding cannot retain TCP originals")}
+			}
+			// The finite TCP callback waits until DrainDetached settles this
+			// handoff. A new owner survives the callback and asynchronous send.
+			held, holdErr := originals.Retain()
+			if holdErr != nil {
+				return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: holdErr}
+			}
+			info.TCPOriginals, info.TCPOriginalOrdinals = held.Records(), held.FiniteOrdinals()
+			err = forwarder.ForwardPacketInfoWithTCPOriginalsContext(ctx, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof,
+				env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release, held.Release)
+		} else {
+			err = forwardPacketInfoWithSelectionChecksContext(ctx, s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release)
+		}
 		if errors.Is(err, ErrDetachedPacketSelectionRejected) {
 			return pipeline.Result{Outcome: pipeline.OutcomeFiltered}
 		}

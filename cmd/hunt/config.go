@@ -175,6 +175,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	config.PreserveTCPOriginals, err = hunterconfig.PreserveTCPOriginalsSetting.Resolve(viper.GetViper(), patternFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	config.PatternAlgorithm, err = resolveHunterPatternConfig(viper.GetViper(), patternFlags)
 	if err != nil {
 		return hunter.Config{}, err

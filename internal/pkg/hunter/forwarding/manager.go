@@ -209,6 +209,8 @@ type Config struct {
 	ForwardingPayloadPool *payloadbudget.Pool
 	// PreserveFragmentOriginals requires the exact finite replay capability on each sender.
 	PreserveFragmentOriginals bool
+	// PreserveTCPOriginals requires the authenticated best-effort finite TCP profile.
+	PreserveTCPOriginals bool
 	// The native live source owns physical policy generations from capture
 	// through handoff. Publishing a new generation fences queued groups.
 	PreserveLiveFragmentOriginals bool
@@ -414,6 +416,10 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	}
 	if config.PreserveFragmentOriginals && config.FiniteReplayQueue == nil && config.BatchSink == nil && config.DurableSendNext == nil {
 		return nil, packetwire.ErrFragmentOriginalsUnsupported
+	}
+	if config.PreserveTCPOriginals && (config.FiniteReplayQueue == nil || config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled ||
+		config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals || config.RequireCaptureProvenance) {
+		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if config.PreserveLiveFragmentOriginals && (config.PreserveFragmentOriginals || config.FiniteReplayQueue != nil || config.DiskBufferEnabled || config.LiveFragmentPolicyCurrent == nil || config.ForwardingPayloadPool == nil) {
 		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
@@ -1877,6 +1883,9 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
+		if m.config.PreserveTCPOriginals && len(envelope.TCPOriginals) != 0 {
+			m.projectIndependentTCPSelection(envelope)
+		}
 		kept = append(kept, envelope)
 	}
 	clear(batch.Packets[len(kept):])
@@ -1902,7 +1911,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	var wireBatch *data.PacketBatch
 	var err error
 	if m.config.FiniteReplayQueue != nil {
-		wireBatch, err = encodeFiniteReplayBatch(m.config.PreserveFragmentOriginals, batch, stream)
+		wireBatch, err = encodeFiniteReplayBatch(m.config.PreserveFragmentOriginals, m.config.PreserveTCPOriginals, batch, stream)
 	} else if m.config.PreserveLiveFragmentOriginals {
 		wireBatch, err = encodeLiveFragmentBatch(batch, stream)
 	} else {
@@ -1914,7 +1923,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	if err == nil && m.config.FiniteReplayQueue == nil && !m.config.PreserveLiveFragmentOriginals {
 		err = packetwire.ValidateBatchPacketViews(wireBatch, packetwire.PeerPacketViewProfile(stream))
 	}
-	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) || errors.Is(err, packetwire.ErrLiveFragmentOriginalsUnsupported) {
+	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) || errors.Is(err, packetwire.ErrLiveFragmentOriginalsUnsupported) || errors.Is(err, packetwire.ErrOfflineTCPOriginalsUnsupported) {
 		m.markDeliveryIncomplete()
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
 		m.recordForwardingRepresentationRefusal(uint64(len(batch.Packets)))

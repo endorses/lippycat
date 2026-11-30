@@ -16,7 +16,7 @@ const (
 
 func protectedRoot(d protoreflect.MessageDescriptor) bool {
 	switch d.FullName() {
-	case "lippycat.management.PolicySnapshot", "lippycat.management.SignedPolicySnapshot", "lippycat.management.PolicyPublication", "lippycat.management.MediaRule", "lippycat.data.RawPacketReceipt", "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals":
+	case "lippycat.management.PolicySnapshot", "lippycat.management.SignedPolicySnapshot", "lippycat.management.PolicyPublication", "lippycat.management.MediaRule", "lippycat.data.RawPacketReceipt", "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals", "lippycat.data.OfflineTCPOriginals":
 		return true
 	}
 	return false

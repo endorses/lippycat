@@ -100,6 +100,31 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 // ValidateOfflinePacketDelivery checks the resolved transport before the
 // command starts a debug listener or the hunter opens its capture resources.
 func ValidateOfflinePacketDelivery(config Config) error {
+	if config.PreserveTCPOriginals {
+		if !config.VoIPMode || len(config.OfflineFiles) == 0 || config.ForwardMode != "" && config.ForwardMode != "packets" || config.EventFallbackToPackets {
+			return errors.New("preserve-tcp-originals requires finite hunt voip packet replay")
+		}
+		profile, err := hunterconfig.NormalizePacketDeliveryProfile(config.Packets.DeliveryProfile)
+		if err != nil {
+			return err
+		}
+		if profile != "best_effort" {
+			return errors.New("preserve-tcp-originals requires best-effort packet delivery")
+		}
+		if config.PreserveFragmentOriginals {
+			return errors.New("preserve-tcp-originals conflicts with preserve-fragment-originals")
+		}
+		if config.FilterPolicy.Owner == "li" || config.LearnedRuntime != nil || len(config.LearnedAdapters) != 0 || config.MediaRules.Enabled || config.VoIPMediaPolicy == string(voip.MediaProcessor) {
+			return errors.New("preserve-tcp-originals requires ordinary local media selection")
+		}
+		if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
+			return errors.New("preserve-tcp-originals requires verified mutual TLS")
+		}
+		if config.DiskBufferEnabled {
+			return hunterconfig.CheckPacketDiskOverflow(profile, true)
+		}
+		return nil
+	}
 	if config.PreserveFragmentOriginals {
 		if !config.VoIPMode || config.ForwardMode != "" && config.ForwardMode != "packets" {
 			return errors.New("preserve-fragment-originals requires hunt voip packet forwarding")

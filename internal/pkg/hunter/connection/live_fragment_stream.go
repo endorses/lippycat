@@ -42,7 +42,7 @@ func (s *liveFragmentStream) Recv() (*data.StreamControl, error) {
 		return nil, err
 	}
 	if control == nil || len(control.ProtoReflect().GetUnknown()) != 0 || len(control.LearnedEvidenceVersions) != 0 || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.OfflineProvenanceVersion != 0 ||
-		control.FragmentOriginalsVersion != 0 || control.FragmentViewRecipeVersion != 0 || control.LiveFragmentOriginalsVersion != 0 {
+		control.FragmentOriginalsVersion != 0 || control.FragmentViewRecipeVersion != 0 || control.LiveFragmentOriginalsVersion != 0 || control.OfflineTcpOriginalsVersion != 0 {
 		return nil, errors.New("live packet negotiation changed after readiness")
 	}
 	return control, nil

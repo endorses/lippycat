@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func TestRegistrationChecksRawLinkTypeSelectionBeforePublication(t *testing.T) {
@@ -37,11 +38,13 @@ func TestRegistrationChecksRawLinkTypeSelectionBeforePublication(t *testing.T) {
 type widthProbeStream struct {
 	data.DataService_StreamPacketsClient
 	control *data.StreamControl
+	headers metadata.MD
 	sent    []*data.PacketBatch
 }
 
 func (s *widthProbeStream) Send(b *data.PacketBatch) error     { s.sent = append(s.sent, b); return nil }
 func (s *widthProbeStream) Recv() (*data.StreamControl, error) { return s.control, nil }
+func (s *widthProbeStream) Header() (metadata.MD, error)       { return s.headers, nil }
 
 type widthProbeClient struct {
 	data.DataServiceClient

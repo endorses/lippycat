@@ -114,6 +114,8 @@ message HunterRegistration {
     // The offered live representation can be pending in reliable custody.
     // Confirm it independently at the payload-free reliable stream open.
     bool reliable_live_fragment_capture = 17;
+    // Offer version 1 for original TCP SIP records in direct finite replay.
+    uint32 offline_tcp_originals_version = 18;
 }
 
 enum ForwardingMode {
@@ -304,6 +306,8 @@ message RegistrationResponse {
     uint32 fragment_view_recipe_version = 25;
     // Confirmed separately on the authenticated live packet stream.
     uint32 live_fragment_originals_version = 26;
+    // Confirmed separately on the authenticated direct finite replay stream.
+    uint32 offline_tcp_originals_version = 27;
 }
 
 message EventLossReportRequest {

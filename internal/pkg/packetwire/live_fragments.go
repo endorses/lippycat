@@ -110,6 +110,9 @@ func validateLiveFragmentHeader(packet *data.CapturedPacket, group *data.LiveFra
 	if !validLiveFragmentIdentifier(packet.InterfaceName) || packet.OfflineProvenance != nil || packet.OfflineFragmentOriginals != nil || packet.PacketViewRecipe != nil || uint64(packet.CaptureLength) != uint64(len(packet.Data)) || packet.OriginalLength != packet.CaptureLength {
 		return errors.New("physical live fragments require an independent reconstructed datagram")
 	}
+	if packet.OfflineTcpOriginals != nil {
+		return ErrOfflineTCPOriginalsUnsupported
+	}
 	if err := rejectOfflineWire(packet.ProtoReflect().GetUnknown(), false); err != nil {
 		return err
 	}

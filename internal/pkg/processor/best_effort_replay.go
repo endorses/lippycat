@@ -35,20 +35,21 @@ type bestEffortReplayReceiver struct {
 }
 
 type bestEffortReplayPass struct {
-	identity, previous        packetwire.BestEffortReplayIdentity
-	peer                      bestEffortReplayPeer
-	relayRegistration         <-chan struct{}
-	rawLinkTypeBits           uint32
-	fragmentOriginalsVersion  uint32
-	fragmentViewRecipeVersion uint32
-	attached                  bool // lease and retirement channels are protected by the receiver mutex
-	retired                   <-chan struct{}
-	released                  chan struct{}
-	last                      uint64
-	physicalEpoch             string
-	capture                   *preparedCallCapture
-	sealed, finished          bool
-	failed                    bool
+	identity, previous         packetwire.BestEffortReplayIdentity
+	peer                       bestEffortReplayPeer
+	relayRegistration          <-chan struct{}
+	rawLinkTypeBits            uint32
+	fragmentOriginalsVersion   uint32
+	fragmentViewRecipeVersion  uint32
+	offlineTCPOriginalsVersion uint32
+	attached                   bool // lease and retirement channels are protected by the receiver mutex
+	retired                    <-chan struct{}
+	released                   chan struct{}
+	last                       uint64
+	physicalEpoch              string
+	capture                    *preparedCallCapture
+	sealed, finished           bool
+	failed                     bool
 }
 
 type bestEffortReplayPeer struct {
@@ -57,16 +58,17 @@ type bestEffortReplayPeer struct {
 }
 
 type bestEffortReplayIngress struct {
-	origin                    string
-	peer                      bestEffortReplayPeer
-	retired                   <-chan struct{}
-	rawLinkTypeOffer          uint32
-	rawLinkTypeBits           uint32
-	fragmentOriginalsVersion  uint32
-	fragmentViewRecipeVersion uint32
-	admit                     replayAdmission
-	record                    func(uint64, func() error) error
-	report                    func(*data.PacketBatch, time.Time)
+	origin                     string
+	peer                       bestEffortReplayPeer
+	retired                    <-chan struct{}
+	rawLinkTypeOffer           uint32
+	rawLinkTypeBits            uint32
+	fragmentOriginalsVersion   uint32
+	fragmentViewRecipeVersion  uint32
+	offlineTCPOriginalsVersion uint32
+	admit                      replayAdmission
+	record                     func(uint64, func() error) error
+	report                     func(*data.PacketBatch, time.Time)
 }
 
 // replayAdmission pins short local changes to the registration that selected
@@ -142,6 +144,9 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, id packetwire.Be
 					previous.relayRegistration != nil && previous.rawLinkTypeBits != ingress.rawLinkTypeBits {
 					return nil, status.Error(codes.FailedPrecondition, "best-effort replay physical fragment profile changed")
 				}
+				if previous.offlineTCPOriginalsVersion != ingress.offlineTCPOriginalsVersion {
+					return nil, status.Error(codes.FailedPrecondition, "best-effort replay TCP SIP originals profile changed")
+				}
 				if previous.failed {
 					return nil, status.Error(codes.FailedPrecondition, "best-effort replay pass did not settle")
 				}
@@ -170,6 +175,7 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, id packetwire.Be
 		pass := &bestEffortReplayPass{
 			identity: id, peer: ingress.peer, rawLinkTypeBits: ingress.rawLinkTypeBits,
 			fragmentOriginalsVersion: ingress.fragmentOriginalsVersion, fragmentViewRecipeVersion: ingress.fragmentViewRecipeVersion,
+			offlineTCPOriginalsVersion: ingress.offlineTCPOriginalsVersion,
 		}
 		if ingress.peer.relayID != "" {
 			pass.relayRegistration = retired
@@ -318,7 +324,8 @@ func (p *Processor) directBestEffortReplayIngress(ctx context.Context, hunterID 
 		origin: hunterID, peer: bestEffortReplayPeer{certificate: certificate}, retired: contract.Retired(),
 		rawLinkTypeOffer: contract.RawLinkTypeOffer(), rawLinkTypeBits: contract.RawLinkTypeBits(),
 		fragmentOriginalsVersion: contract.FragmentOriginalsVersion(), fragmentViewRecipeVersion: contract.FragmentViewRecipeVersion(),
-		admit: p.replayAdmission(ctx, hunterID, contract),
+		offlineTCPOriginalsVersion: contract.OfflineTCPOriginalsVersion(),
+		admit:                      p.replayAdmission(ctx, hunterID, contract),
 		record: func(count uint64, prepare func() error) error {
 			return p.hunterManager.RecordPreparedPacketReceipt(ctx, hunterID, contract, count, prepare)
 		},
@@ -404,12 +411,13 @@ func (p *Processor) streamPreparedBestEffortReplay(ctx context.Context, id packe
 		return err
 	}
 	if err := send(&data.StreamControl{
-		FlowControl:               flowControl,
-		RawLinkTypeBits:           packetwire.WireLinkTypeSelection(ingress.rawLinkTypeOffer, ingress.rawLinkTypeBits),
-		PacketViewProfile:         packetwire.OriginalPacketViewProfile,
-		OfflineProvenanceVersion:  packetwire.OfflineProvenanceVersion,
-		FragmentOriginalsVersion:  pass.fragmentOriginalsVersion,
-		FragmentViewRecipeVersion: pass.fragmentViewRecipeVersion,
+		FlowControl:                flowControl,
+		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(ingress.rawLinkTypeOffer, ingress.rawLinkTypeBits),
+		PacketViewProfile:          packetwire.OriginalPacketViewProfile,
+		OfflineProvenanceVersion:   packetwire.OfflineProvenanceVersion,
+		FragmentOriginalsVersion:   pass.fragmentOriginalsVersion,
+		FragmentViewRecipeVersion:  pass.fragmentViewRecipeVersion,
+		OfflineTcpOriginalsVersion: pass.offlineTCPOriginalsVersion,
 	}); err != nil {
 		return err
 	}
@@ -528,7 +536,13 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, ingress bes
 			return status.Error(codes.PermissionDenied, err.Error())
 		}
 	}
-	batch, err := decodeBestEffortReplayBatch(wire, ingress.rawLinkTypeBits, pass.fragmentOriginalsVersion, pass.fragmentViewRecipeVersion)
+	var batch *source.PacketBatch
+	var err error
+	if pass.offlineTCPOriginalsVersion != 0 {
+		batch, err = p.decodeOfflineTCPReplayBatch(wire, ingress.rawLinkTypeBits)
+	} else {
+		batch, err = decodeBestEffortReplayBatch(wire, ingress.rawLinkTypeBits, pass.fragmentOriginalsVersion, pass.fragmentViewRecipeVersion)
+	}
 	if err != nil {
 		return err
 	}

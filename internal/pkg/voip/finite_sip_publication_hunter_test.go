@@ -12,7 +12,12 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
@@ -25,6 +30,7 @@ type detachedSIPTestForwarder struct {
 	guarded       atomic.Bool
 	boundaryCalls atomic.Int64
 	beforeForward func(context.Context) error
+	originals     chan func()
 }
 
 func (f *detachedSIPTestForwarder) WithObservedCaptureBoundary(_ uint64, apply func() bool) bool {
@@ -53,6 +59,39 @@ func (f *detachedSIPTestForwarder) ForwardPacketInfoWithSelectionChecksContext(c
 	return nil
 }
 
+func (f *detachedSIPTestForwarder) ForwardPacketInfoWithTCPOriginalsContext(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, direct, inherited []string, proof []byte, association, current func() bool, local *pipeline.LocalSelectionProof, release, releaseOriginals func()) error {
+	if local == nil || len(local.Direct) == 0 || f.originals == nil {
+		if release != nil {
+			release()
+		}
+		releaseOriginals()
+		return fmt.Errorf("missing independent TCP original ownership")
+	}
+	if err := f.ForwardPacketInfoWithSelectionChecksContext(ctx, info, metadata, direct, inherited, proof, association, current, local, release); err != nil {
+		releaseOriginals()
+		return err
+	}
+	f.originals <- releaseOriginals
+	return nil
+}
+
+type detachedTCPOriginalFilter struct{ hunterIdentityFilter }
+
+func (f *detachedTCPOriginalFilter) MatchPacketWithSelectionProof(packet gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof) {
+	matched, ids := f.MatchPacketWithIDs(packet)
+	if !matched {
+		return false, nil, nil
+	}
+	return true, ids, capturepolicy.FilterSelectionProof{"retained-sip": {1}}
+}
+
+func (f *detachedTCPOriginalFilter) CurrentSelection(proof capturepolicy.FilterSelectionProof) (bool, []string) {
+	if proof["retained-sip"] == ([32]byte{1}) {
+		return true, []string{"retained-sip"}
+	}
+	return false, nil
+}
+
 func newDetachedSIPFixture(t *testing.T, ctx context.Context, forwarder *detachedSIPTestForwarder) (*VoIPPacketProcessor, *pipeline.ReassemblyEngine) {
 	t.Helper()
 	buffers := NewBufferManager(time.Minute, 10)
@@ -74,6 +113,54 @@ func newDetachedSIPFixture(t *testing.T, ctx context.Context, forwarder *detache
 
 func detachedSIPOptions(id string) []byte {
 	return []byte("OPTIONS sip:b@example.test SIP/2.0\r\nFrom: <sip:a@example.test>;tag=a\r\nTo: <sip:b@example.test>\r\nCall-ID: " + id + "\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n")
+}
+
+func TestFiniteNativeSIPKeepsTCPOriginalsChargedThroughForwarding(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	forwarder := &detachedSIPTestForwarder{output: make(chan exactReplayForwardRecord, 2), originals: make(chan func(), 1)}
+	voip, engine := newDetachedSIPFixture(t, ctx, forwarder)
+	voip.SetPreserveTCPOriginals(true)
+	voip.SetApplicationFilter(&detachedTCPOriginalFilter{hunterIdentityFilter{needle: "finite-sip", ids: []string{"retained-sip"}}})
+	drainCtx := context.WithValue(ctx, detachedSIPTestContextKey{}, "ordered file holder")
+	defer func() { require.NoError(t, voip.JoinFiniteTCPPublication(drainCtx, engine.Close)) }()
+
+	raw := detachedSIPOptions("finite-sip-original")
+	const seq, split = 100, 31
+	syn := tcpOriginalTestPacket(t, 0, seq-1, true, nil)
+	tail := tcpOriginalTestPacket(t, 1, seq+split, false, raw[split:])
+	head := tcpOriginalTestPacket(t, 2, seq, false, raw[:split])
+	for _, packet := range []capture.PacketInfo{syn, tail, head} {
+		facts := packet.ObservationScope.Facts()
+		facts.CaptureEpoch = "test-pass"
+		scope, err := observationscope.New(facts)
+		require.NoError(t, err)
+		packet.ObservationScope = scope
+		capture.StampObservationScope(packet.Packet, scope)
+		packet.Provenance.Context = offline.CaptureContext{Format: offline.CaptureFormatPCAP, ByteOrder: offline.CaptureLittleEndian,
+			LinkType: uint32(packet.LinkType), Snaplen: 65535, TimestampResolutionBase: 10, TimestampResolutionExponent: 9}
+		recipe := packetview.Recipe{Version: packetview.Version}
+		record, err := packetview.NewOriginalRecord(packet.Packet.Data(), packet.LinkType, packet.Packet.Metadata().CaptureInfo, recipe)
+		require.NoError(t, err)
+		packet.Provenance.ViewRecipe = &recipe
+		capture.StampOriginalRecord(packet.Packet, record)
+		require.False(t, voip.ProcessPacket(packet))
+	}
+	require.NoError(t, voip.JoinFiniteTCPPublication(drainCtx, engine.Close))
+	require.Len(t, forwarder.output, 1)
+	require.Len(t, forwarder.originals, 1)
+	result, release := <-forwarder.output, <-forwarder.originals
+	defer release()
+	require.Equal(t, "finite-sip-original", result.metadata.GetSip().GetCallId())
+	require.Equal(t, raw, result.info.Packet.TransportLayer().LayerPayload())
+	require.Equal(t, []uint64{1, 2}, result.info.TCPOriginalOrdinals)
+	require.Len(t, result.info.TCPOriginals, 2)
+	require.Equal(t, tail.Packet.Data(), result.info.TCPOriginals[0].Data())
+	require.Equal(t, head.Packet.Data(), result.info.TCPOriginals[1].Data())
+	owner := voip.tcpHandler.sipRetention
+	before := owner.Snapshot().PayloadBytes
+	release()
+	require.EqualValues(t, len(tail.Packet.Data())+len(head.Packet.Data()), before-owner.Snapshot().PayloadBytes)
 }
 
 func TestFiniteNativeSIPDetachesCoalescedTCPAndUDP(t *testing.T) {

@@ -352,6 +352,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if !trusted {
 			return status.Error(codes.Unauthenticated, "reliable raw source must match verified client certificate")
 		}
+		if contract.OfflineTCPOriginalsVersion() != 0 {
+			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+		}
 		registeredBits = contract.RawLinkTypeBits()
 		registeredProfile = contract.PacketViewProfile()
 		registeredOffline = contract.OfflineProvenanceVersion()

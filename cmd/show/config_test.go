@@ -93,6 +93,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"detector.max_flows", "detector.max_cache_entries", "detector.max_sip_ip_pairs",
 		"voip.sip_retained_payload_bytes", "voip.sip_retained_metadata_bytes",
 		"hunter.voip.preserve_fragment_originals",
+		"hunter.voip.preserve_tcp_originals",
 		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
 	} {
 		expected[key] = true
@@ -1118,6 +1119,29 @@ func TestShowConfigEffectiveFragmentOriginals(t *testing.T) {
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
 	check("offline", "inactive", "environment", false, nil)
+}
+
+func TestShowConfigEffectiveTCPOriginals(t *testing.T) {
+	isolatedShowConfig(t)
+	const key = "hunter.voip.preserve_tcp_originals"
+	loadShowConfig(t, "hunter:\n  voip:\n    preserve_tcp_originals: true\n")
+	check := func(mode, status, source string, requested, effective any) {
+		t.Helper()
+		stdout, _, err := executeShowConfig(t, "--effective", "--source", mode)
+		require.NoError(t, err)
+		_, rows := decodeShowResources(t, stdout)
+		require.Equal(t, requested, rows[key]["requested"])
+		require.Equal(t, effective, rows[key]["effective"])
+		require.Equal(t, status, rows[key]["status"])
+		require.Equal(t, source, rows[key]["source"])
+	}
+	check("live", "inapplicable", "viper", true, nil)
+	check("offline", "active", "viper", true, true)
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "reliable")
+	check("offline", "inactive", "viper", true, nil)
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "false")
+	check("offline", "active", "environment", false, false)
 }
 
 func TestEffectiveTransportPolicyValuesAndSources(t *testing.T) {

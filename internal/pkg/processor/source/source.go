@@ -600,6 +600,12 @@ func fromFragmentProtoBatch(pb *data.PacketBatch, recipeVersion uint32, decode f
 	return batch, err
 }
 
+// FromProtoBatchWithOfflineTCPOriginalsE verifies the physical TCP members and
+// their logical SIP attribution at the selected direct finite input boundary.
+func FromProtoBatchWithOfflineTCPOriginalsE(pb *data.PacketBatch) (*PacketBatch, error) {
+	return fromFileProtoBatch(pb, grpcadapter.FromPacketBatchWithOfflineTCPOriginals)
+}
+
 func fromFileProtoBatch(pb *data.PacketBatch, decode func(*data.PacketBatch) (*pipeline.PacketBatch, error)) (*PacketBatch, error) {
 	batch, err := fromProtoBatchE(pb, decode)
 	if err != nil || batch == nil {

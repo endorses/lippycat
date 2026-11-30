@@ -50,10 +50,15 @@ func TestLiveFragmentRegistrationRequiresExactVersionAndScope(t *testing.T) {
 		})
 	}
 
-	wire := &widthProbeStream{control: &data.StreamControl{LiveFragmentOriginalsVersion: packetwire.LiveFragmentOriginalsVersion}}
-	stream := &liveFragmentStream{DataService_StreamPacketsClient: wire, bits: packetwire.FullLinkTypeBits}
-	_, err := stream.Recv()
-	require.ErrorContains(t, err, "changed after readiness")
+	for _, control := range []*data.StreamControl{
+		{LiveFragmentOriginalsVersion: packetwire.LiveFragmentOriginalsVersion},
+		{OfflineTcpOriginalsVersion: packetwire.OfflineTCPOriginalsVersion},
+	} {
+		wire := &widthProbeStream{control: control}
+		stream := &liveFragmentStream{DataService_StreamPacketsClient: wire, bits: packetwire.FullLinkTypeBits}
+		_, err := stream.Recv()
+		require.ErrorContains(t, err, "changed after readiness")
+	}
 }
 
 func TestReliableRegistrationOffersStoredLiveAndFileProfiles(t *testing.T) {

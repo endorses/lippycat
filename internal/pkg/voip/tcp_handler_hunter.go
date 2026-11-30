@@ -203,7 +203,7 @@ func (h *HunterForwardHandler) HandleSIPMessage(sipMessage []byte, callID string
 }
 
 func (h *HunterForwardHandler) HandleSIPMessageAt(sipMessage []byte, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time) bool {
-	return h.handleSIPMessage(sipMessage, nil, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, pipeline.SourceProvenance{})
+	return h.handleSIPMessage(sipMessage, nil, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, pipeline.SourceProvenance{}, nil, nil)
 }
 
 func (h *HunterForwardHandler) HandleParsedSIPMessage(sipMessage []byte, event sharedsip.Event, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow) bool {
@@ -213,11 +213,14 @@ func (h *HunterForwardHandler) HandleParsedSIPMessage(sipMessage []byte, event s
 // HandleParsedSIPMessageFromSource preserves the completing segment source even
 // when several interfaces share one observation-domain reassembly context.
 func (h *HunterForwardHandler) HandleParsedSIPMessageFromSource(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, source pipeline.SourceProvenance) bool {
-	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, source)
+	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, source, nil, nil)
 }
 
-func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {
+func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, parserLease *sipretention.Lease, originals *TCPContributors) bool {
 	publication := h.finitePublication
+	if publication == nil || source.Kind != pipeline.SourcePCAPReplay || originals.LiveCaptureGeneration() != 0 {
+		originals = nil
+	}
 	if publication != nil {
 		if !publication.acquire(h.ctx) {
 			return false
@@ -225,7 +228,7 @@ func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *shared
 		defer publication.release()
 	}
 	apply := func() bool {
-		return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source, retained...)
+		return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source, parserLease, originals)
 	}
 	var selected bool
 	if guarded, ok := h.forwarder.(PacketForwarderWithObservedCaptureBoundary); ok {
@@ -241,7 +244,7 @@ func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *shared
 	return selected
 }
 
-func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {
+func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, parserLease *sipretention.Lease, originals *TCPContributors) bool {
 	if callID == "" {
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return false
@@ -258,10 +261,6 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 		return false
 	}
 	defer packetLease.Release()
-	var parserLease *sipretention.Lease
-	if len(retained) > 0 {
-		parserLease = retained[0]
-	}
 	pkt, ok := buildSIPPacketInfo(sipMessage, srcEndpoint, dstEndpoint, netFlow, capturedAt)
 	if !ok {
 		logger.Warn("TCP SIP: failed to synthesize packet for message, dropping",
@@ -290,7 +289,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, source.CapturePolicyGeneration)
 	pkt.Provenance = derivedVoIPPacketProvenance(source.PacketProvenance, pkt)
-	if handled, forwarded := h.capturePolicy.policySIP(pkt, event, sipMessage, callID, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint), h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission, parserLease, packetLease); handled {
+	if handled, forwarded := h.capturePolicy.policySIP(pkt, event, sipMessage, callID, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint), h.appFilter, h.orchestrator, h.tracker, h.bufferMgr, h.admission, originals, parserLease, packetLease); handled {
 		discardTCPBufferedPackets(netFlow, transportFlow)
 		return forwarded
 	}
@@ -337,6 +336,7 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	if method == "MESSAGE" || result.CSeqMethod == "MESSAGE" {
 		freezeSMSSelection(envelope, h.appFilter, h.bufferMgr, pkt.Packet, key, directMatch, selectionProof, false)
 	}
+	h.capturePolicy.attachTCPOriginals(&analysis, originals, directMatch, selectionProof)
 	h.orchestrator.Dispatch(analysis)
 	// Every selected TCP dialog needs an immutable registry lifetime, including
 	// delayed-offer messages without SDP and captures with kernel admission off.
@@ -414,7 +414,14 @@ func matchPacketWithSelectionProof(filter ApplicationFilter, packet gopacket.Pac
 }
 
 func (h *HunterForwardHandler) HandleRetainedParsedSIPMessageFromSource(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, source pipeline.SourceProvenance, lease *sipretention.Lease) bool {
-	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, source, lease)
+	return h.HandleRetainedParsedSIPMessageWithTCPOriginals(message, event, src, dst, nf, tf, source, lease, nil)
+}
+
+// HandleRetainedParsedSIPMessageWithTCPOriginals borrows the exact group
+// through the finite parser's ordered handoff. The sink acquires its own
+// reference before making the group available to the transport queue.
+func (h *HunterForwardHandler) HandleRetainedParsedSIPMessageWithTCPOriginals(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, source pipeline.SourceProvenance, lease *sipretention.Lease, originals *TCPContributors) bool {
+	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, source, lease, originals)
 }
 
 func (h *HunterForwardHandler) SIPRetentionOwner() *sipretention.Owner { return h.sipRetention }

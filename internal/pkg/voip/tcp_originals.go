@@ -235,7 +235,22 @@ type tcpOriginalGroup struct {
 	lease          *sipretention.Lease
 	markers        []*tcpOriginalMarker
 	records        []*packetview.OriginalRecord
+	finiteOrdinals []uint64
 	liveGeneration uint64
+}
+
+// FiniteOrdinals returns the file record positions corresponding to Records.
+// The slice is read-only and borrowed until this handle is released.
+func (g *TCPContributors) FiniteOrdinals() []uint64 {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.group == nil {
+		return nil
+	}
+	return g.group.finiteOrdinals
 }
 
 // Records returns borrowed records in physical capture order. The slice and
@@ -297,7 +312,7 @@ func (g *TCPContributors) Release() {
 		for _, marker := range group.markers {
 			marker.release(1)
 		}
-		group.markers, group.records = nil, nil
+		group.markers, group.records, group.finiteOrdinals = nil, nil, nil
 		group.lease.Release()
 	}
 	claim.Release()
@@ -353,11 +368,18 @@ func visitExactTCPOriginals(spans []sipRetainedRange, begin, end int64, visit fu
 
 func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TCPContributors, error) {
 	count := 0
-	if !visitExactTCPOriginals(s.retained, begin, end, func(*tcpOriginalMarker) { count++ }) {
+	var liveGeneration uint64
+	if !visitExactTCPOriginals(s.retained, begin, end, func(original *tcpOriginalMarker) {
+		count++
+		liveGeneration = original.observation.liveGeneration
+	}) {
 		return nil, nil
 	}
 	fixed := uint64(unsafe.Sizeof(tcpOriginalGroup{}) + unsafe.Sizeof(TCPContributors{}))
 	perRecord := uint64(unsafe.Sizeof((*tcpOriginalMarker)(nil)) + unsafe.Sizeof((*packetview.OriginalRecord)(nil)))
+	if liveGeneration == 0 {
+		perRecord += uint64(unsafe.Sizeof(uint64(0)))
+	}
 	if uint64(count) > (math.MaxUint64-fixed)/perRecord {
 		return nil, sipretention.ErrTooLarge
 	}
@@ -383,12 +405,17 @@ func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TC
 			return nil, nil
 		}
 	}
-	records := make([]*packetview.OriginalRecord, count)
+	group := &tcpOriginalGroup{lease: claim, markers: markers, records: make([]*packetview.OriginalRecord, count), liveGeneration: liveGeneration}
+	if liveGeneration == 0 {
+		group.finiteOrdinals = make([]uint64, count)
+	}
 	for i, original := range markers {
 		original.hold(1)
-		records[i] = original.record
+		group.records[i] = original.record
+		if group.finiteOrdinals != nil {
+			group.finiteOrdinals[i] = original.observation.ordinal
+		}
 	}
-	group := &tcpOriginalGroup{lease: claim, markers: markers, records: records, liveGeneration: markers[0].observation.liveGeneration}
 	group.refs.Store(1)
 	return &TCPContributors{group: group}, nil
 }

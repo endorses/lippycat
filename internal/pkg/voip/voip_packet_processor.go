@@ -21,11 +21,12 @@ import (
 
 // VoIPPacketProcessor processes VoIP packets (SIP/RTP) with buffering for hunter mode
 type VoIPPacketProcessor struct {
-	smsClock   *observationclock.Clock
-	udpHandler *UDPPacketHandler
-	tcpHandler *HunterForwardHandler      // Optional: for wiring ApplicationFilter to TCP handler
-	assembler  *pipeline.ReassemblyEngine // TCP stream assembler for SIP reassembly
-	config     *Config
+	smsClock             *observationclock.Clock
+	udpHandler           *UDPPacketHandler
+	tcpHandler           *HunterForwardHandler      // Optional: for wiring ApplicationFilter to TCP handler
+	assembler            *pipeline.ReassemblyEngine // TCP stream assembler for SIP reassembly
+	config               *Config
+	preserveTCPOriginals bool
 }
 
 // NewVoIPPacketProcessor creates a packet processor for VoIP buffering in hunter mode
@@ -45,6 +46,12 @@ func NewVoIPPacketProcessorWithContext(ctx context.Context, tracker *CallTracker
 // This allows SetApplicationFilter to propagate to both UDP and TCP handlers.
 func (p *VoIPPacketProcessor) SetTCPHandler(handler *HunterForwardHandler) {
 	p.tcpHandler = handler
+}
+
+// SetPreserveTCPOriginals enables exact native TCP contributor collection for
+// the ordered finite packet publisher. Set it before admitting observations.
+func (p *VoIPPacketProcessor) SetPreserveTCPOriginals(enabled bool) {
+	p.preserveTCPOriginals = enabled
 }
 
 // Close drains the independently buffered SIP sinks owned by both transports.
@@ -174,6 +181,23 @@ func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 			if err != nil {
 				logger.Error("Refused hunter TCP packet with invalid physical provenance", "error", err)
 				return false
+			}
+			// Ineligible physical shapes still reach the ordinary SIP parser.
+			// Only the checked Ethernet file representation can form a group.
+			if p.preserveTCPOriginals && env.Source.Kind == pipeline.SourcePCAPReplay && p.tcpHandler != nil &&
+				p.tcpHandler.finitePublication != nil && pktInfo.Provenance != nil &&
+				capture.OfflineTCPSIPOriginalRecordEligible(pktInfo.OriginalRecord(), pktInfo.Provenance.Context) {
+				marker, release, err := RetainTCPOriginal(pktInfo, p.tcpHandler.sipRetention)
+				if err != nil {
+					if p.tcpHandler.onSIPRetentionError != nil {
+						p.tcpHandler.onSIPRetentionError(err)
+					}
+					return false
+				}
+				if marker != nil {
+					defer release()
+					assemblyContext.info.AncillaryData = append(assemblyContext.info.AncillaryData, marker)
+				}
 			}
 			if err := p.assembler.AssembleWithContext(env, assemblyContext); err != nil {
 				logger.Error("Failed to assemble TCP packet", "error", err)

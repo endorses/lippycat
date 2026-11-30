@@ -6,12 +6,14 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
 	mediaadaptor "github.com/endorses/lippycat/internal/pkg/voip/admission"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
 
 type remoteSignallingReceipt struct {
@@ -55,7 +57,7 @@ func (p *hunterCapturePolicy) set(policies CapturePolicies, remote RemoteMediaRe
 
 // policySIP handles non-default combinations without making export-all a local
 // media selection, or leaving local media ownership in processor-selected mode.
-func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsip.Event, payload []byte, expectedCallID string, options sharedsip.ParseOptions, filter ApplicationFilter, orchestrator *sipflow.Orchestrator, tracker *CallTracker, buffer *BufferManager, admission *mediaadaptor.Bridge, retained ...*sipretention.Lease) (bool, bool) {
+func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsip.Event, payload []byte, expectedCallID string, options sharedsip.ParseOptions, filter ApplicationFilter, orchestrator *sipflow.Orchestrator, tracker *CallTracker, buffer *BufferManager, admission *mediaadaptor.Bridge, originals *TCPContributors, retained ...*sipretention.Lease) (bool, bool) {
 	if p.policies == (CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}) {
 		return false, false
 	}
@@ -158,9 +160,24 @@ func (p *hunterCapturePolicy) policySIP(info capture.PacketInfo, event *sharedsi
 	if result.Method == "MESSAGE" || result.CSeqMethod == "MESSAGE" {
 		freezeSMSSelection(env, filter, buffer, info.Packet, key, direct, proof, p.policies.Signalling == SignallingAll)
 	}
+	p.attachTCPOriginals(&analysis, originals, direct, proof)
 	analysis.Stage = pipeline.Result{Outcome: pipeline.OutcomeAccepted}
 	analysis = orchestrator.Dispatch(analysis)
 	return true, p.policies.Signalling != SignallingNone && analysis.Stage.Outcome == pipeline.OutcomeAccepted
+}
+
+func (p *hunterCapturePolicy) attachTCPOriginals(analysis *sipflow.ProcessResult, originals *TCPContributors, direct bool, proof capturepolicy.FilterSelectionProof) {
+	if originals == nil || !direct || len(proof) == 0 || p.policies.Media != MediaLocal || p.policies.Signalling == SignallingNone {
+		return
+	}
+	if p.sms.Enabled() && (analysis.SIP.SMS != nil || analysis.SIP.Method == "MESSAGE" || analysis.SIP.CSeqMethod == "MESSAGE") {
+		return // Multipart processing can defer or transform the logical message.
+	}
+	packet := analysis.SIP.Packet
+	if packet == nil || packet.Source.ObservationScope.CaptureEpoch() == "" || len(originals.Records()) > packetwire.MaxOfflineTCPOriginalRecords {
+		return // Unsupported group layouts keep ordinary synthesized SIP.
+	}
+	analysis.Attachment = originals
 }
 
 func (p *hunterCapturePolicy) correlationKey(info capture.PacketInfo) (string, error) {

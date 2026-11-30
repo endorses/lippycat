@@ -98,6 +98,7 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Boundary refusal attempts are nonadditive with legacy drops, not packet products or unique packet loss.",
 		"Shutdown discarded packet products: " + batchReportCount(s.ShutdownDiscardedPacketProducts),
 		"Manager-retirement discarded packet products: " + batchReportCount(s.ManagerRetirementDiscardedPacketProducts),
+		"Peer representation refused packet products: " + batchReportCount(s.ForwardingRepresentationRefusedPacketProducts),
 		"These discard counts can overlap legacy drop and retirement counters.",
 		"Selected retirement discards: " + batchReportCount(s.RetirementDiscards) + "; capture-queue retired products: " + batchReportCount(s.CaptureQueueRetiredPacketProducts),
 	}

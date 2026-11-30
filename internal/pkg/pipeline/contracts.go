@@ -264,6 +264,10 @@ type BatchStats struct {
 	// It is a nonadditive subset of the legacy post-capture drop aggregate.
 	SendErrorPacketProducts      uint64
 	SendErrorPacketProductsKnown bool
+	// Surviving products in a best-effort batch refused before RPC because
+	// its packet representation was unsupported by the negotiated peer.
+	ForwardingRepresentationRefusedPacketProducts      uint64
+	ForwardingRepresentationRefusedPacketProductsKnown bool
 	// ObservedCaptureBoundaryRefusedAttempts counts refused observed-boundary
 	// calls, not packet products. It is a nonadditive legacy dropped subset.
 	ObservedCaptureBoundaryRefusedAttempts      uint64

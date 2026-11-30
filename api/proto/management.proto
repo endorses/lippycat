@@ -544,6 +544,11 @@ message HunterStats {
     // continues. Nonadditive with legacy drop totals. Source counter_epoch; absent
     // is unavailable (including native tap), zero measured.
     optional uint64 manager_retirement_discarded_packet_products = 63;
+    // Products discarded as a whole batch before a best-effort RPC because the
+    // peer cannot represent its link type, original view or offline provenance.
+    // Includes otherwise representable members. Source counter epoch and sticky
+    // saturation apply. Absent is unavailable; present zero is measured.
+    optional uint64 forwarding_representation_refused_packet_products = 64;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

@@ -584,4 +584,7 @@ type HunterInfo struct {
 	Interfaces                                       []string
 	ProcessorAddr                                    string                         // Address of processor this hunter belongs to
 	Capabilities                                     *management.HunterCapabilities // Hunter capabilities (filter types, etc.)
+
+	ForwardingRepresentationRefusedPacketProducts      uint64
+	ForwardingRepresentationRefusedPacketProductsKnown bool // false: unavailable from legacy or absent source statistics
 }

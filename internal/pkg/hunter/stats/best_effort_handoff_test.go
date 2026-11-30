@@ -41,6 +41,36 @@ func TestBestEffortHandoffSourceBarrierAndLifetime(t *testing.T) {
 	require.Equal(t, got.PacketsForwarded, got.GetBestEffortHandedOffPacketProducts())
 }
 
+func TestRepresentationRefusalSourceBarrierAndSaturation(t *testing.T) {
+	c := New()
+	require.Nil(t, c.ToProto(0).ForwardingRepresentationRefusedPacketProducts)
+	c.EnableForwardingRepresentationCounters()
+	before := c.ToProto(0)
+	require.NotNil(t, before.ForwardingRepresentationRefusedPacketProducts)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				c.RecordForwardingRepresentationRefusedPacketProducts(1)
+			}
+		})
+	}
+	for range 40 {
+		s := c.CounterSnapshot()
+		require.Equal(t, s.PostCaptureDropped, s.ForwardingRepresentationRefusedPacketProducts)
+	}
+	wg.Wait()
+	require.EqualValues(t, 400, c.ToProto(0).GetForwardingRepresentationRefusedPacketProducts())
+	c.EnableForwardingRepresentationCounters()
+	c.RecordForwardingRepresentationRefusedPacketProducts(math.MaxUint64)
+	s := c.ToProto(0)
+	require.Equal(t, before.CounterEpoch, s.CounterEpoch)
+	require.True(t, s.GetCountersSaturated())
+	require.Equal(t, uint64(math.MaxUint64), s.GetForwardingRepresentationRefusedPacketProducts())
+	require.Equal(t, s.GetForwardingRepresentationRefusedPacketProducts(), s.PacketsDropped)
+	require.Zero(t, before.GetForwardingRepresentationRefusedPacketProducts())
+}
+
 func TestBestEffortHandoffConcurrentCoherentSnapshots(t *testing.T) {
 	c := New()
 	c.EnableBestEffortHandoffCounters()

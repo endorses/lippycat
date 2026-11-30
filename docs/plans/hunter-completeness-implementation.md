@@ -16241,3 +16241,7 @@ The finite SIP scheduler uses the pass observation time, including progress from
 ### Keep equivalent ordinary filter snapshots from restarting capture
 
 The processor sends registration and initial subscription snapshots in stable filter-ID order. The hunter accepts reordering of identical ordinary application definitions from older peers. A changed ordered sequence of BPF expressions still requires a capture-policy change. [Finite command regression and filter tests](../research/hunter-completeness-coverage.md#registration-and-subscription-policy-order).
+
+### Count packet products refused by the peer representation before send
+
+The hunter counts the surviving products discarded when a best-effort batch cannot retain its link type, original view or replay provenance on the negotiated wire. Processor heartbeat status and received-batch reports expose the source count separately. Other pre-RPC failure causes and the broader final-loss item remain open. [Sender and processor verification](../research/hunter-completeness-coverage.md#best-effort-batches-refused-before-rpc).

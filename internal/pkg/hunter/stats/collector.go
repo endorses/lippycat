@@ -23,6 +23,8 @@ import (
 
 // Collector owns cumulative hunter counters with an explicit snapshot barrier.
 type Collector struct {
+	representationRefusedPacketProducts         atomic.Uint64
+	representationRefusedKnown                  bool
 	bestEffortHandedOffPacketProducts           atomic.Uint64
 	bestEffortHandedOffKnown                    bool
 	rawDestinationRefusedPacketProducts         atomic.Uint64
@@ -140,6 +142,21 @@ func (c *Collector) RecordSendErrorPacketProducts(count uint64) {
 
 func (c *Collector) GetSendErrorPacketProducts() uint64 {
 	return c.sendErrorPacketProducts.Load()
+}
+
+func (c *Collector) EnableForwardingRepresentationCounters() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.representationRefusedKnown = true
+}
+
+// RecordForwardingRepresentationRefusedPacketProducts counts the whole
+// surviving batch rejected locally at best-effort peer compatibility checks.
+func (c *Collector) RecordForwardingRepresentationRefusedPacketProducts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.representationRefusedPacketProducts, count, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
 }
 
 // RecordObservedCaptureBoundaryRefusedAttempts counts refused calls, whose
@@ -356,6 +373,10 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	captureRetired := counts.CaptureQueueRetired
 	selectionRejected := counts.SelectionRevalidationRejected
 	sendErrors := counts.SendErrorPacketProducts
+	var representationRefused *uint64
+	if counts.ForwardingRepresentationRefusedPacketProductsKnown {
+		representationRefused = proto.Uint64(counts.ForwardingRepresentationRefusedPacketProducts)
+	}
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
 	queuedRefusals := counts.QueuedBoundaryRefusedPacketProducts
 	var handedOff *uint64
@@ -378,6 +399,8 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		selected = proto.Uint64(counts.SelectedPacketProducts)
 	}
 	return &management.HunterStats{
+		ForwardingRepresentationRefusedPacketProducts: representationRefused,
+
 		PacketQueues:                                packetqueuetelemetry.ToProto(c.PacketQueueSnapshot(snapshot)),
 		TcpCounters:                                 tcpMetadata,
 		TcpEstablishedIdleRetentions:                tcp.EstablishedIdleRetentions,

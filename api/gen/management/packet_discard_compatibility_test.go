@@ -21,10 +21,12 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 		{"heartbeat", &HunterStats{
 			BatchChannelDrops: 7, RetirementDiscards: proto.Uint64(4),
 			ShutdownDiscardedPacketProducts: proto.Uint64(0), ManagerRetirementDiscardedPacketProducts: proto.Uint64(3),
+			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(6),
 		}, 62, 12, 46},
 		{"batch", &data.BatchStats{
 			BatchChannelDrops: 7, RetirementDiscards: proto.Uint64(4),
 			ShutdownDiscardedPacketProducts: proto.Uint64(0), ManagerRetirementDiscardedPacketProducts: proto.Uint64(3),
+			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0),
 		}, 30, 7, 15},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +60,7 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			fields := roundtrip.Descriptor().Fields()
 			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew)))
 			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew+1)))
+			require.False(t, roundtrip.Has(fields.ByNumber(tc.firstNew+2)))
 		})
 	}
 }

@@ -179,6 +179,8 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.SelectionRevalidationRejectedPacketProductsKnown = b.Stats.SelectionRevalidationRejectedPacketProducts != nil
 		out.Stats.SendErrorPacketProducts = b.Stats.GetSendErrorPacketProducts()
 		out.Stats.SendErrorPacketProductsKnown = b.Stats.SendErrorPacketProducts != nil
+		out.Stats.ForwardingRepresentationRefusedPacketProducts = b.Stats.GetForwardingRepresentationRefusedPacketProducts()
+		out.Stats.ForwardingRepresentationRefusedPacketProductsKnown = b.Stats.ForwardingRepresentationRefusedPacketProducts != nil
 		out.Stats.ObservedCaptureBoundaryRefusedAttempts = b.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 		out.Stats.QueuedBoundaryRefusedPacketProducts = b.Stats.GetQueuedBoundaryRefusedPacketProducts()
 		out.Stats.BestEffortHandedOffPacketProducts = b.Stats.GetBestEffortHandedOffPacketProducts()
@@ -253,6 +255,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.SendErrorPacketProductsKnown {
 			out.Stats.SendErrorPacketProducts = proto.Uint64(b.Stats.SendErrorPacketProducts)
+		}
+		if b.Stats.ForwardingRepresentationRefusedPacketProductsKnown {
+			out.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(b.Stats.ForwardingRepresentationRefusedPacketProducts)
 		}
 		if b.Stats.SelectionRevalidationRejectedPacketProductsKnown {
 			out.Stats.SelectionRevalidationRejectedPacketProducts = proto.Uint64(b.Stats.SelectionRevalidationRejectedPacketProducts)

@@ -122,6 +122,8 @@ type HunterStatsJSON struct {
 	TCPOrphanControls                           uint64                                `json:"tcp_orphan_controls"`
 	TCPAcceptRejectedControls                   uint64                                `json:"tcp_accept_rejected_controls"`
 	TCPReplacementDroppedBytes                  uint64                                `json:"tcp_replacement_dropped_bytes"`
+
+	ForwardingRepresentationRefusedPacketProducts *uint64 `json:"forwarding_representation_refused_packet_products,omitempty"`
 }
 
 // CapabilitiesJSON represents hunter capabilities in JSON-friendly format
@@ -351,6 +353,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			TCPOrphanControls:                           h.Stats.TcpOrphanControls,
 			TCPAcceptRejectedControls:                   h.Stats.TcpAcceptRejectedControls,
 			TCPReplacementDroppedBytes:                  h.Stats.TcpReplacementDroppedBytes,
+
+			ForwardingRepresentationRefusedPacketProducts: types.CloneOptionalUint64(h.Stats.ForwardingRepresentationRefusedPacketProducts),
 		}
 	}
 

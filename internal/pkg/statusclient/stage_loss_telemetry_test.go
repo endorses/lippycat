@@ -100,7 +100,8 @@ func TestRetirementJSONKeepsUnknownDistinctFromReportedZero(t *testing.T) {
 func TestDiscardCauseJSONPreservesOptionalCountsWithoutIncrementingLegacyTotals(t *testing.T) {
 	for _, stats := range []*management.HunterStats{
 		{}, {ShutdownDiscardedPacketProducts: proto.Uint64(0)},
-		{ManagerRetirementDiscardedPacketProducts: proto.Uint64(7)},
+		{ManagerRetirementDiscardedPacketProducts: proto.Uint64(7), ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0)},
+		{ForwardingRepresentationRefusedPacketProducts: proto.Uint64(9)},
 		{ShutdownDiscardedPacketProducts: proto.Uint64(5), ManagerRetirementDiscardedPacketProducts: proto.Uint64(0)},
 	} {
 		wire, err := HunterToJSON(&management.ConnectedHunter{Stats: stats}, false)
@@ -110,8 +111,9 @@ func TestDiscardCauseJSONPreservesOptionalCountsWithoutIncrementingLegacyTotals(
 		}
 		require.NoError(t, json.Unmarshal(wire, &got))
 		for key, want := range map[string]*uint64{
-			"shutdown_discarded_packet_products":           stats.ShutdownDiscardedPacketProducts,
-			"manager_retirement_discarded_packet_products": stats.ManagerRetirementDiscardedPacketProducts,
+			"shutdown_discarded_packet_products":                stats.ShutdownDiscardedPacketProducts,
+			"manager_retirement_discarded_packet_products":      stats.ManagerRetirementDiscardedPacketProducts,
+			"forwarding_representation_refused_packet_products": stats.ForwardingRepresentationRefusedPacketProducts,
 		} {
 			raw, present := got.Stats[key]
 			require.Equal(t, want != nil, present, key)

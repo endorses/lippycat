@@ -932,9 +932,11 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.RetirementDiscards = hunter.Stats.GetRetirementDiscards()
 		hunterInfo.ShutdownDiscardedPacketProducts = hunter.Stats.GetShutdownDiscardedPacketProducts()
 		hunterInfo.ManagerRetirementDiscardedPacketProducts = hunter.Stats.GetManagerRetirementDiscardedPacketProducts()
+		hunterInfo.ForwardingRepresentationRefusedPacketProducts = hunter.Stats.GetForwardingRepresentationRefusedPacketProducts()
 		hunterInfo.RetirementDiscardsKnown = hunter.Stats.RetirementDiscards != nil
 		hunterInfo.ShutdownDiscardedPacketProductsKnown = hunter.Stats.ShutdownDiscardedPacketProducts != nil
 		hunterInfo.ManagerRetirementDiscardedPacketProductsKnown = hunter.Stats.ManagerRetirementDiscardedPacketProducts != nil
+		hunterInfo.ForwardingRepresentationRefusedPacketProductsKnown = hunter.Stats.ForwardingRepresentationRefusedPacketProducts != nil
 		hunterInfo.CounterEpoch = hunter.Stats.CounterEpoch
 		hunterInfo.CountersSaturated = types.CloneOptionalBool(hunter.Stats.CountersSaturated)
 		hunterInfo.CaptureBufferRegularLen = hunter.Stats.CaptureBufferRegularLen
@@ -1111,9 +1113,11 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.RetirementDiscards = h.Stats.GetRetirementDiscards()
 				hunterInfo.ShutdownDiscardedPacketProducts = h.Stats.GetShutdownDiscardedPacketProducts()
 				hunterInfo.ManagerRetirementDiscardedPacketProducts = h.Stats.GetManagerRetirementDiscardedPacketProducts()
+				hunterInfo.ForwardingRepresentationRefusedPacketProducts = h.Stats.GetForwardingRepresentationRefusedPacketProducts()
 				hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 				hunterInfo.ShutdownDiscardedPacketProductsKnown = h.Stats.ShutdownDiscardedPacketProducts != nil
 				hunterInfo.ManagerRetirementDiscardedPacketProductsKnown = h.Stats.ManagerRetirementDiscardedPacketProducts != nil
+				hunterInfo.ForwardingRepresentationRefusedPacketProductsKnown = h.Stats.ForwardingRepresentationRefusedPacketProducts != nil
 				hunterInfo.CounterEpoch = h.Stats.CounterEpoch
 				hunterInfo.CountersSaturated = types.CloneOptionalBool(h.Stats.CountersSaturated)
 				hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen
@@ -1291,9 +1295,11 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.RetirementDiscards = h.Stats.GetRetirementDiscards()
 			hunterInfo.ShutdownDiscardedPacketProducts = h.Stats.GetShutdownDiscardedPacketProducts()
 			hunterInfo.ManagerRetirementDiscardedPacketProducts = h.Stats.GetManagerRetirementDiscardedPacketProducts()
+			hunterInfo.ForwardingRepresentationRefusedPacketProducts = h.Stats.GetForwardingRepresentationRefusedPacketProducts()
 			hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 			hunterInfo.ShutdownDiscardedPacketProductsKnown = h.Stats.ShutdownDiscardedPacketProducts != nil
 			hunterInfo.ManagerRetirementDiscardedPacketProductsKnown = h.Stats.ManagerRetirementDiscardedPacketProducts != nil
+			hunterInfo.ForwardingRepresentationRefusedPacketProductsKnown = h.Stats.ForwardingRepresentationRefusedPacketProducts != nil
 			hunterInfo.CounterEpoch = h.Stats.CounterEpoch
 			hunterInfo.CountersSaturated = types.CloneOptionalBool(h.Stats.CountersSaturated)
 			hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen

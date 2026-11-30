@@ -230,6 +230,8 @@ Disk read, corruption or normalization failures with known packet-product counts
 
 Both counters use the source counter epoch and can overlap the legacy drop and retirement totals. Read them separately from queue refusals and selection revalidation. In processor status and received-batch reports, zero means the source measured no discards of that cause. An omitted value means unavailable. A batch sealed before cleanup can report less than a later heartbeat.
 
+`forwarding_representation_refused_packet_products` counts selected packets discarded before a best-effort send when the peer cannot represent a link type, original packet view or replay provenance. If one packet makes the batch unsendable, the count includes every packet still in that batch. Check the hunter heartbeat or the next received batch report for the cumulative count. An absent field means this source does not report the measurement.
+
 ### Normalized event transport {#normalized-event-transport}
 
 Confirm event-mode negotiation in node logs, generate a known DNS or HTTP

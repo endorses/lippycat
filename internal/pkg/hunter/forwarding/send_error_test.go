@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	hunterstats "github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -96,6 +97,12 @@ func TestSendErrorCountsOnlyProductsPassedToFailedSend(t *testing.T) {
 			heartbeat := collector.ToProto(0)
 			require.NotNil(t, heartbeat.SendErrorPacketProducts)
 			require.Equal(t, wantErrors, heartbeat.GetSendErrorPacketProducts())
+			require.NotNil(t, heartbeat.ForwardingRepresentationRefusedPacketProducts)
+			if outcome == "wide peer" {
+				require.EqualValues(t, 2, heartbeat.GetForwardingRepresentationRefusedPacketProducts())
+			} else {
+				require.Zero(t, heartbeat.GetForwardingRepresentationRefusedPacketProducts())
+			}
 			require.Equal(t, wantDropped, heartbeat.PacketsDropped)
 			if outcome == "retirement" {
 				require.EqualValues(t, 2, heartbeat.GetRetirementDiscards())
@@ -103,6 +110,75 @@ func TestSendErrorCountsOnlyProductsPassedToFailedSend(t *testing.T) {
 			} else {
 				require.Zero(t, heartbeat.GetRetirementDiscards())
 			}
+		})
+	}
+}
+
+func TestRepresentationRefusalCountsOnlySurvivingProductsBeforeRPC(t *testing.T) {
+	for _, profile := range []string{"wide link type", "original view", "offline provenance"} {
+		t.Run(profile, func(t *testing.T) {
+			collector := hunterstats.New()
+			ctx, cancel := context.WithCancel(t.Context())
+			queue := make(chan *pipeline.PacketBatch, 1)
+			config := Config{DeferAdmission: true}
+			if profile == "offline provenance" {
+				config.FiniteReplayQueue = NewFiniteReplayQueue(queue)
+				config.ExternalProducer = true
+			}
+			m, err := NewChecked(config, collector, nil, ctx, queue)
+			require.NoError(t, err)
+			t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+			stream := &sendErrorTestStream{recordingStream: recordingStream{ctx: ctx}, batches: make(chan *data.PacketBatch, 1)}
+			m.SetStream(stream)
+
+			incompatible := selectedRevalidationPacket()
+			first, withdrawn := selectedRevalidationPacket(), selectedRevalidationPacket()
+			switch profile {
+			case "wide link type":
+				incompatible.LinkType = layers.LinkType(276)
+			case "original view":
+				raw := sipPacketInfo(t).Packet.Data()
+				incompatible, err = grpcadapter.FromCapturedPacket(&data.CapturedPacket{
+					Data: raw, LinkType: uint32(layers.LinkTypeEthernet),
+					CaptureLength: uint32(len(raw)), OriginalLength: uint32(len(raw)), PacketViewRecipe: &data.PacketViewRecipe{Version: 1},
+				}, pipeline.SourceProvenance{Kind: pipeline.SourceLiveCapture})
+				require.NoError(t, err)
+			case "offline provenance":
+				incompatible = replayQueuePacket(t, 1)
+				first = replayQueuePacket(t, 2)
+			}
+			for _, product := range []*pipeline.PacketEnvelope{first, incompatible} {
+				product.LocalSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"surviving": {2}}}
+			}
+			m.SetApplicationFilter(&revalidationFilter{})
+			before := collector.ToProto(0)
+			require.NotNil(t, before.ForwardingRepresentationRefusedPacketProducts)
+			require.True(t, m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{first, withdrawn, incompatible}}))
+			require.Empty(t, stream.batches)
+			after := collector.ToProto(0)
+			require.EqualValues(t, 2, after.GetForwardingRepresentationRefusedPacketProducts())
+			require.EqualValues(t, 1, after.GetSelectionRevalidationRejectedPacketProducts())
+			require.EqualValues(t, 3, after.BatchChannelDrops)
+			require.Equal(t, after.BatchChannelDrops, after.PacketsDropped)
+			require.Zero(t, after.GetSendErrorPacketProducts())
+			require.Zero(t, after.GetBatchQueueRefusedPacketProducts())
+			require.Nil(t, after.RawDestinationRefusedPacketProducts)
+			require.Zero(t, before.GetForwardingRepresentationRefusedPacketProducts())
+
+			// A later producer on the same source carries the sender's observation
+			// even when it does not own an RPC itself.
+			var sealed *pipeline.PacketBatch
+			next, err := NewChecked(Config{BatchSink: func(b *pipeline.PacketBatch) error { sealed = b; return nil }}, collector, nil, ctx, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, next.Close()) })
+			next.AddPacketToBatch(packet())
+			next.SendBatch()
+			require.NotNil(t, sealed)
+			wire, err := grpcadapter.ToPacketBatch(sealed)
+			require.NoError(t, err)
+			require.Equal(t, after.ForwardingRepresentationRefusedPacketProducts, wire.Stats.ForwardingRepresentationRefusedPacketProducts)
+			require.Equal(t, after.CounterEpoch, wire.Stats.CounterEpoch)
+			require.Equal(t, after.PacketsDropped, wire.Stats.Dropped)
 		})
 	}
 }

@@ -488,6 +488,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		if recorder, ok := statsCollector.(interface{ EnableBestEffortHandoffCounters() }); ok {
 			recorder.EnableBestEffortHandoffCounters()
 		}
+		if recorder, ok := statsCollector.(interface{ EnableForwardingRepresentationCounters() }); ok {
+			recorder.EnableForwardingRepresentationCounters()
+		}
 	}
 	if !config.ExternalProducer && config.DurableSendNext == nil {
 		if recorder, ok := statsCollector.(interface{ EnableSelectionCounters() }); ok {
@@ -1107,6 +1110,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	}
 	var captureRetired uint64
 	var sendErrors uint64
+	var representationRefused uint64
+	var representationRefusedKnown bool
 	var handedOff uint64
 	var handedOffKnown bool
 	var rawDestinationRefused uint64
@@ -1179,6 +1184,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		selectionRejected = snapshot.SelectionRevalidationRejected
 		queuedBoundaryRefused = snapshot.QueuedBoundaryRefusedPacketProducts
 		sendErrors = snapshot.SendErrorPacketProducts
+		representationRefused = snapshot.ForwardingRepresentationRefusedPacketProducts
+		representationRefusedKnown = snapshot.ForwardingRepresentationRefusedPacketProductsKnown
 		handedOff = snapshot.BestEffortHandedOffPacketProducts
 		handedOffKnown = snapshot.BestEffortHandedOffPacketProductsKnown
 		rawDestinationRefused = snapshot.RawDestinationRefusedPacketProducts
@@ -1200,6 +1207,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		Packets:             m.currentBatch,
 		HasStats:            true,
 		Stats: pipeline.BatchStats{
+			ForwardingRepresentationRefusedPacketProducts:      representationRefused,
+			ForwardingRepresentationRefusedPacketProductsKnown: representationRefusedKnown,
+
 			PacketQueues:                                     packetQueues,
 			TotalCaptured:                                    captured,
 			FilteredMatched:                                  matched,
@@ -1740,7 +1750,12 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) {
 		m.markDeliveryIncomplete()
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
-		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		count := uint64(len(batch.Packets))
+		if recorder, ok := m.statsCollector.(interface{ RecordForwardingRepresentationRefusedPacketProducts(uint64) }); ok {
+			recorder.RecordForwardingRepresentationRefusedPacketProducts(count)
+		} else {
+			m.statsCollector.IncrementDropped(count)
+		}
 		// Best-effort rejection is local to this batch. The stream remains
 		// usable for later legacy frames; no RPC or send admission occurred.
 		return true

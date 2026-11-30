@@ -806,6 +806,11 @@ message BatchStats {
     // continues. Nonadditive with legacy drop totals. Source counter_epoch; absent
     // is unavailable (including native tap), zero measured.
     optional uint64 manager_retirement_discarded_packet_products = 31;
+    // Products discarded as a whole batch before a best-effort RPC because the
+    // peer cannot represent its link type, original view or offline provenance.
+    // Includes otherwise representable members. Source counter epoch and sticky
+    // saturation apply. Absent is unavailable; present zero is measured.
+    optional uint64 forwarding_representation_refused_packet_products = 32;
 }
 
 // StreamControl messages from processor to hunter

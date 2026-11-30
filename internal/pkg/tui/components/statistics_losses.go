@@ -116,6 +116,7 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		result.WriteString("    Retirement discards (packet envelopes): " + retirement + "\n")
 		result.WriteString("    Shutdown discarded packet products: " + stageProductCount(hunter.ShutdownDiscardedPacketProducts, hunter.ShutdownDiscardedPacketProductsKnown) + "\n")
 		result.WriteString("    Manager-retirement discarded packet products: " + stageProductCount(hunter.ManagerRetirementDiscardedPacketProducts, hunter.ManagerRetirementDiscardedPacketProductsKnown) + "\n")
+		result.WriteString("    Peer representation refused packet products: " + stageProductCount(hunter.ForwardingRepresentationRefusedPacketProducts, hunter.ForwardingRepresentationRefusedPacketProductsKnown) + "\n")
 		for _, field := range []struct {
 			name  string
 			value uint64

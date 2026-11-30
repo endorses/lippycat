@@ -124,6 +124,8 @@ type ConnectedHunter struct {
 	MemoryLimitState    management.MemoryLimitState
 	MemoryLimitBytes    uint64 // Cgroup bytes; interpret zero using MemoryLimitState
 	Detector            *management.DetectorTelemetry
+
+	ForwardingRepresentationRefusedPacketProducts *uint64
 }
 
 // ForwardingContract is the processor-authoritative transport contract
@@ -530,6 +532,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			}
 			hunter.ShutdownDiscardedPacketProducts = types.CloneOptionalUint64(stats.ShutdownDiscardedPacketProducts)
 			hunter.ManagerRetirementDiscardedPacketProducts = types.CloneOptionalUint64(stats.ManagerRetirementDiscardedPacketProducts)
+			hunter.ForwardingRepresentationRefusedPacketProducts = types.CloneOptionalUint64(stats.ForwardingRepresentationRefusedPacketProducts)
 			hunter.RetirementDiscards = nil
 			if stats.RetirementDiscards != nil {
 				hunter.RetirementDiscards = proto.Uint64(*stats.RetirementDiscards)
@@ -757,6 +760,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		snapshot.ShutdownDiscardedPacketProducts = types.CloneOptionalUint64(hunter.ShutdownDiscardedPacketProducts)
 		snapshot.ManagerRetirementDiscardedPacketProducts = types.CloneOptionalUint64(hunter.ManagerRetirementDiscardedPacketProducts)
+		snapshot.ForwardingRepresentationRefusedPacketProducts = types.CloneOptionalUint64(hunter.ForwardingRepresentationRefusedPacketProducts)
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
 		}

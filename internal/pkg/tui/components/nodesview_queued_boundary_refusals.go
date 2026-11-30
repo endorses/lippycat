@@ -45,6 +45,7 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Nonadditive legacy dropped subset; not unique packet loss or custody.",
 		"Shutdown discarded packet products: " + stageProductCount(h.ShutdownDiscardedPacketProducts, available && h.ShutdownDiscardedPacketProductsKnown),
 		"Manager-retirement discarded packet products: " + stageProductCount(h.ManagerRetirementDiscardedPacketProducts, available && h.ManagerRetirementDiscardedPacketProductsKnown),
+		"Peer representation refused packet products: " + stageProductCount(h.ForwardingRepresentationRefusedPacketProducts, available && h.ForwardingRepresentationRefusedPacketProductsKnown),
 		"These discard counts can overlap legacy drop and retirement counters.",
 		"Source counter epoch: " + batchReportText(h.CounterEpoch),
 		"Cumulative counts saturated (lower bounds): " + batchReportBool(h.CountersSaturated),

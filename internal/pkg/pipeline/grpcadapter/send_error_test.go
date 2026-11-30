@@ -30,3 +30,22 @@ func TestSendErrorPacketProductsRoundTripPresence(t *testing.T) {
 		}
 	}
 }
+
+func TestRepresentationRefusalRoundTripPresence(t *testing.T) {
+	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(^uint64(0))} {
+		wire := &data.PacketBatch{Stats: &data.BatchStats{
+			ForwardingRepresentationRefusedPacketProducts: count, SendErrorPacketProducts: proto.Uint64(7),
+			CounterEpoch: "edge", CountersSaturated: proto.Bool(true),
+		}}
+		batch, err := FromPacketBatch(wire)
+		require.NoError(t, err)
+		require.Equal(t, count != nil, batch.Stats.ForwardingRepresentationRefusedPacketProductsKnown)
+		copied, err := ToPacketBatch(batch)
+		require.NoError(t, err)
+		require.True(t, proto.Equal(wire, copied))
+		if count != nil {
+			*copied.Stats.ForwardingRepresentationRefusedPacketProducts = 8
+			require.Equal(t, *count, batch.Stats.ForwardingRepresentationRefusedPacketProducts)
+		}
+	}
+}

@@ -42,6 +42,8 @@ func CloneStats(value *data.BatchStats) *data.BatchStats {
 		ManagerRetirementDiscardedPacketProducts:    copyOptional(value.ManagerRetirementDiscardedPacketProducts),
 		SendErrorPacketProducts:                     copyOptional(value.SendErrorPacketProducts),
 		QueueGaugesAvailable:                        copyOptional(value.QueueGaugesAvailable), BufferUsageAvailable: copyOptional(value.BufferUsageAvailable),
+
+		ForwardingRepresentationRefusedPacketProducts: copyOptional(value.ForwardingRepresentationRefusedPacketProducts),
 	}
 }
 

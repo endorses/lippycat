@@ -168,6 +168,9 @@ type HunterContribution struct {
 	CPUPercent                                       float64
 	MemoryRSSBytes                                   uint64
 	MemoryLimitBytes                                 uint64
+
+	ForwardingRepresentationRefusedPacketProducts      uint64
+	ForwardingRepresentationRefusedPacketProductsKnown bool // false: unavailable from legacy or absent source statistics
 }
 
 // ProcessorSummary represents aggregated stats for a processor.
@@ -806,6 +809,9 @@ func (s *StatisticsView) prepareDistributedStats() {
 			CPUPercent:                                       hunter.CPUPercent,
 			MemoryRSSBytes:                                   hunter.MemoryRSSBytes,
 			MemoryLimitBytes:                                 hunter.MemoryLimitBytes,
+
+			ForwardingRepresentationRefusedPacketProducts:      hunter.ForwardingRepresentationRefusedPacketProducts,
+			ForwardingRepresentationRefusedPacketProductsKnown: hunter.ForwardingRepresentationRefusedPacketProductsKnown,
 		}
 		ds.HunterContributions = append(ds.HunterContributions, contrib)
 	}

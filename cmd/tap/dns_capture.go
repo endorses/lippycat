@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
@@ -25,6 +26,12 @@ type tapDNSNativeOwner struct {
 	analysis *dns.Analyzer
 	clock    *observationclock.Clock
 	stop     sync.Once
+}
+
+// Completed TCP messages can arrive after the old handle has joined. Fence
+// their shared tunneling evidence using the epoch stamped on the original.
+func (p *tapDNSNativeOwner) AdvanceCaptureBoundary(boundary clockdomain.CaptureBoundary) {
+	p.analysis.AdvanceCaptureBoundary(boundary)
 }
 
 func (p *tapDNSNativeOwner) ProcessPacket(info capture.PacketInfo) bool {

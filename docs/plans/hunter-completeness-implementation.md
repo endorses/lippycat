@@ -16265,3 +16265,7 @@ Hunter and native tap check the uninterrupted lifetime of learned diagnostic bin
 ### Evaluate managed file capture predicates independently
 
 Hunter and tap file readers evaluate each managed BPF clause against the same physical record. VLAN decoding and truncation in one clause no longer affect its siblings or the local restriction. The live backend still requires separate qualification. [PCAP, PCAPNG and native output tests](../research/hunter-completeness-coverage.md#independent-bpf-clauses-in-file-replay).
+
+### Bind native tap DNS and RADIUS state to the active live handles
+
+Native tap now observes the actual replacement capture identity when a live handle reopens. Queued old DNS callbacks and RADIUS packets cannot seed the new generation. [Live pipe and split TCP DNS verification](../research/hunter-completeness-coverage.md#native-tap-dns-and-radius-handoff-between-live-handles).

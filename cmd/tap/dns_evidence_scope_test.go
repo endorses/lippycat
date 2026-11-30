@@ -9,13 +9,54 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTapDNSCompletedLiveMessageCannotSeedEvidenceAfterReopen(t *testing.T) {
+	af, err := hunter.NewApplicationFilter(nil)
+	require.NoError(t, err)
+	t.Cleanup(af.Close)
+	s := source.NewLocalSource(source.DefaultLocalSourceConfig())
+	t.Cleanup(s.Stop)
+	owner, err := newTapDNSNativeOwner(t.Context(), s, af, tapDNSConfig{
+		DetectTunneling: true, Domains: []string{"*.selected.test"},
+		Native: dnscapture.PacketProcessorConfig{Ports: []uint16{15353}, MaxBytes: eventconfig.DefaultReassemblyRetainedBytes, MaxSessions: 100000, MaxAge: time.Minute},
+	})
+	require.NoError(t, err)
+	message := tapNativeDNSFrame(t, "q83bc7v1zx294hj56nk0m4pt7res9w2ya.selected.test")
+	frames, times := tapNativeDNSInput(t, filepath.Join(t.TempDir(), "query.pcap"), false, message[:3], message[3:])
+	feed := func(index int, epoch string) {
+		t.Helper()
+		scope, err := observationscope.New(observationscope.Facts{NodeID: "tap", InterfaceName: "eth0", CaptureEpoch: epoch})
+		require.NoError(t, err)
+		pkt := gopacket.NewPacket(frames[index], layers.LinkTypeEthernet, gopacket.Default)
+		pkt.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: times[index], Length: len(frames[index]), CaptureLength: len(frames[index])}
+		capture.StampObservationScope(pkt, scope)
+		owner.ProcessPacket(capture.PacketInfo{Packet: pkt, Interface: "eth0", LinkType: layers.LinkTypeEthernet, ObservationScope: scope})
+	}
+	feed(0, "old")
+	feed(1, "old")
+	owner.AdvanceCaptureBoundary(clockdomain.CaptureBoundary{Generation: 2, Epoch: "new", RequireEpoch: true, At: times[2].Add(time.Hour)})
+	feed(2, "old")
+	require.Empty(t, owner.analysis.GetSuspiciousDomains(0, 10))
+	for i := range frames {
+		feed(i, "new")
+	}
+	reports := owner.analysis.GetSuspiciousDomains(0, 10)
+	require.Len(t, reports, 1)
+	require.EqualValues(t, 1, reports[0].QueryCount)
+}
 
 func TestTapDNSCompletedEvidenceIsolatesInputFiles(t *testing.T) {
 	for _, transport := range []string{"udp", "split", "coalesced"} {

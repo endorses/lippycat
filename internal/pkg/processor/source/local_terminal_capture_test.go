@@ -184,10 +184,10 @@ type terminalPipeAttachment struct {
 func (a *terminalPipeAttachment) Activate() error { a.active <- struct{}{}; return nil }
 func (a *terminalPipeAttachment) Close() error    { a.close(); return a.later }
 
-func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
+func installLivePipeCapture(t *testing.T, s *LocalSource) (func() *terminalPipeFixture, chan struct{}) {
+	t.Helper()
 	var current *terminalPipeFixture
-	active := make(chan struct{}, 2)
-	s := NewLocalSource(LocalSourceConfig{BPFFilter: "tcp", BufferSize: 8, BatchBuffer: 1})
+	active := make(chan struct{}, 1)
 	s.config.FilterInstaller = terminalPipeInstaller{fixture: func() *terminalPipeFixture { return current }, active: active}
 	s.config.CaptureInterfaces = func() []pcaptypes.PcapInterface {
 		reader, writer, err := os.Pipe()
@@ -201,6 +201,12 @@ func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
 		t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
 		return []pcaptypes.PcapInterface{current}
 	}
+	return func() *terminalPipeFixture { return current }, active
+}
+
+func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{BPFFilter: "tcp", BufferSize: 8, BatchBuffer: 1})
+	_, active := installLivePipeCapture(t, s)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

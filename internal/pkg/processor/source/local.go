@@ -280,6 +280,9 @@ type LocalSource struct {
 	captureCtx         context.Context
 	captureCancel      context.CancelFunc
 	captureDone        chan struct{}
+	retiredLiveCapture chan struct{}
+	liveBoundary       clockdomain.CaptureBoundary
+	liveBoundaryNow    func() time.Time // Wall time for unstamped compatibility inputs.
 	batchingDone       chan struct{}
 	boundaryMu         sync.Mutex
 	captureLinks       []layers.LinkType // Confirmed live link types, protected by mu.
@@ -502,6 +505,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 	}
 	s := &LocalSource{
 		radiusProcessor:         radiusProcessor,
+		liveBoundaryNow:         time.Now,
 		forwardingPayloadPool:   payloadbudget.New(cfg.ForwardingPayloadBytes),
 		learnedBaseUnrestricted: cfg.BPFFilter == "",
 		config:                  cfg,
@@ -615,6 +619,7 @@ func (s *LocalSource) SetDNSProcessor(processor DNSProcessor) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dnsProcessor = processor
+	advanceDNSCaptureBoundary(processor, s.liveBoundary)
 }
 
 // GetDNSProcessor returns the DNS processor if set.
@@ -956,12 +961,14 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 	}
 	started := false
 	var fragments *sourceFragmentOwner
+	var liveEpoch string
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
-		ready <- captureStartResult{links: links, err: err}
+		ready <- captureStartResult{links: links, epoch: liveEpoch, err: err}
 	}, capture.CaptureOptions{SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, OnRuntimeError: reportFault, OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureActivation: func(epoch string) error {
 			fragments = s.beginFragmentDiagnostics(epoch, fragmenttelemetry.ModeLive)
+			liveEpoch = epoch
 			return nil
 		},
 		OnFragmentDiagnostics: func(snapshot capture.FragmentDiagnostics) { s.recordFragmentDiagnostics(fragments, snapshot) },
@@ -995,6 +1002,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, done ch
 
 type captureStartResult struct {
 	links []layers.LinkType
+	epoch string
 	err   error
 }
 
@@ -1004,15 +1012,30 @@ func (s *LocalSource) startCaptureLocked(filter string) error {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return errors.New("local capture is stopping")
 	}
+	if !s.IsFiniteReplay() {
+		// A drained policy replacement also comes through this entry point.
+		if err := s.retireLiveCaptureLocked(); err != nil {
+			return err
+		}
+	}
 	s.captureCtx, s.captureCancel = context.WithCancel(s.ctx)
 	s.captureDone = make(chan struct{})
 	ready := make(chan captureStartResult, 1)
 	s.wg.Add(1)
 	go s.capturePackets(s.captureCtx, filter, s.captureDone, ready)
 	result := <-ready
+	if result.err == nil && result.epoch != "" && s.liveBoundary.Generation != 0 {
+		s.liveBoundary.Epoch = result.epoch
+		result.err = s.advanceLiveBoundaryLocked()
+	}
 	if result.err != nil {
 		s.captureCancel()
 		<-s.captureDone
+		// Failed setup admitted no replacement. A retry still belongs to
+		// the gap established when the last active handles joined.
+		if !s.IsFiniteReplay() {
+			s.retiredLiveCapture = s.captureDone
+		}
 		return fmt.Errorf("local capture could not install the requested policy: %w", result.err)
 	}
 	s.captureLinks = append([]layers.LinkType(nil), result.links...)
@@ -1428,8 +1451,13 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	var radiusObservation *radius.Observation
 	if pktInfo.Provenance != nil && pktInfo.Provenance.Context.TimestampMissing {
 		radiusObservation = s.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
-	} else if radiusDomain == clockdomain.Live && pktInfo.Packet.Metadata().Timestamp.IsZero() && !pktInfo.ObservationTimeKnown {
-		radiusObservation = s.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
+	} else if radiusDomain == clockdomain.Live {
+		scope := pktInfo.ObservationScope
+		if !scope.Available() {
+			scope = capture.PacketObservationScope(pktInfo.Packet)
+		}
+		explicit := !pktInfo.Packet.Metadata().Timestamp.IsZero() || pktInfo.ObservationTimeKnown
+		radiusObservation = s.radiusProcessor.ProcessLiveCapture(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, scope.CaptureEpoch(), explicit, capture.RADIUSAssociationNamespace(pktInfo))
 	} else {
 		radiusObservation = s.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 	}
@@ -1939,10 +1967,8 @@ func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 	// Old handles can still enqueue packets while cancellation drains. Only
 	// establish the new epoch after every old handle has stopped, so those
 	// queued packets cannot seed association across the capture gap.
-	if policyBoundary {
-		if err := s.radiusProcessor.AdvanceBoundary(time.Now()); err != nil {
-			return err
-		}
+	if err := s.retireLiveCaptureLocked(); err != nil {
+		return err
 	}
 
 	// Discard pending SMS before admitting a replacement capture generation.

@@ -125,7 +125,7 @@ func (r Resources) Report(source string) (Report, error) {
 		datagrams, fragments, bytes, perDatagram int
 		age                                      time.Duration
 	}{
-		{"ipv4_defrag", "per_ipv4_reassembler", "per_ipv4_datagram", r.IPv4Defrag.MaxDatagrams, r.IPv4Defrag.MaxFragments, r.IPv4Defrag.MaxPayloadBytes, r.IPv4Defrag.MaxFragmentsPerDatagram, r.IPv4Defrag.StaleAge},
+		{"ipv4_defrag", "shared_ipv4_pool", "per_ipv4_datagram", r.IPv4Defrag.MaxDatagrams, r.IPv4Defrag.MaxFragments, r.IPv4Defrag.MaxPayloadBytes, r.IPv4Defrag.MaxFragmentsPerDatagram, r.IPv4Defrag.StaleAge},
 		{"ipv6_defrag", "shared_ipv6_pool", "per_ipv6_datagram", r.IPv6Defrag.MaxDatagrams, r.IPv6Defrag.MaxFragments, r.IPv6Defrag.MaxPayloadBytes, r.IPv6Defrag.MaxFragmentsPerDatagram, r.IPv6Defrag.StaleAge},
 	} {
 		add(family.name+".max_datagrams", family.datagrams, family.datagrams, "datagrams", "datagrams", family.scope, "", true)
@@ -134,7 +134,7 @@ func (r Resources) Report(source string) (Report, error) {
 		add(family.name+".max_fragments_per_datagram", family.perDatagram, family.perDatagram, "fragments", "fragments", family.datagramScope, "", true)
 		add(family.name+".stale_age", family.age.String(), int64(family.age), "Go_duration", "nanoseconds", family.scope, "", true)
 	}
-	add("ipv4_defrag.sweep_interval", r.IPv4Defrag.SweepInterval.String(), int64(r.IPv4Defrag.SweepInterval), "Go_duration", "nanoseconds", "per_ipv4_reassembler", "", true)
+	add("ipv4_defrag.sweep_interval", r.IPv4Defrag.SweepInterval.String(), int64(r.IPv4Defrag.SweepInterval), "Go_duration", "nanoseconds", "shared_ipv4_pool", "", true)
 	add(ShutdownDrainTimeoutSetting.Key, int64(r.Shutdown.DrainTimeout/time.Millisecond), int64(r.Shutdown.DrainTimeout/time.Millisecond), "milliseconds", "milliseconds", "hunter_run_shutdown_drain_subbudget", "", true)
 	add(ShutdownTimeoutSetting.Key, int64(r.Shutdown.Timeout/time.Millisecond), int64(r.Shutdown.Timeout/time.Millisecond), "milliseconds", "milliseconds", "hunter_run_shutdown_total_budget", "", true)
 	add(OfflinePassesSetting.Key, r.OfflinePasses, r.OfflinePasses, "passes", "passes", "offline_replay_run", "offline", true)

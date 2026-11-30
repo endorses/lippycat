@@ -194,7 +194,7 @@ func runOfflineOrderedStream(ctx context.Context, devices []pcaptypes.PcapInterf
 		return fmt.Errorf("offline capture supports at most %d sources (got %d); use fewer input files", MaxOfflineSources, len(devices))
 	}
 	parentCtx := ctx
-	ctx, err = withOfflineIPv6Pool(ctx)
+	ctx, err = withOfflineFragmentPools(ctx)
 	if err != nil {
 		return err
 	}
@@ -311,7 +311,7 @@ func readAllPacketsFromDevice(dev pcaptypes.PcapInterface, filter string) ([]Pac
 }
 
 func readAllPacketsFromDeviceContext(ctx context.Context, dev pcaptypes.PcapInterface, filter string) (packets []PacketInfo, err error) {
-	ctx, err = withOfflineIPv6Pool(ctx)
+	ctx, err = withOfflineFragmentPools(ctx)
 	if err != nil {
 		return nil, err
 	}

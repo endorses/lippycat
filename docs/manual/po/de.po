@@ -40550,8 +40550,8 @@ msgid "IPv4 Fragment Reassembly"
 msgstr "Reassemblierung von IPv4-Fragmenten"
 
 #: src/part5-advanced/performance.md:7
-msgid "The common `ipv4_defrag` settings bound each IPv4 reassembler. Defaults are `max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` and `sweep_interval: 5s`. Omitted keys select the existing defaults. YAML and environment counts must be positive decimal integers; durations must be positive Go duration strings. Explicit zero, negative, null, fractional, boolean, collection, empty or overflowing values fail before activation. Environment values precede YAML. Typed embedding configurations retain zero-for-default behavior. Environment names use `LIPPYCAT_IPV4_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. Capture-domain partitioning can create separate reassemblers; these are payload-retention limits, not total process memory limits."
-msgstr "Die gemeinsamen Einstellungen unter `ipv4_defrag` begrenzen jeden IPv4-Reassembler. Die Standardwerte sind `max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` und `sweep_interval: 5s`. Ausgelassene Schlüssel wählen die bestehenden Standardwerte. Anzahlen aus YAML und Umgebungsvariablen müssen positive dezimale Ganzzahlen sein; Zeitdauern müssen positive Go-Zeitdauerzeichenfolgen sein. Explizite Nullwerte, negative Werte, null, Brüche, boolesche Werte, Sammlungen, leere Werte und Überläufe werden vor der Aktivierung abgelehnt. Umgebungswerte haben Vorrang vor YAML. Typisierte Einbettungskonfigurationen behalten die Bedeutung von null als Standardwertauswahl bei. Namen von Umgebungsvariablen verwenden `LIPPYCAT_IPV4_DEFRAG_` gefolgt vom Schlüssel in Großbuchstaben, zum Beispiel `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. Die Aufteilung in Erfassungsdomänen kann getrennte Reassembler erzeugen; diese Grenzen betreffen zurückgehaltene Nutzdaten, nicht den gesamten Prozessspeicher."
+msgid "The `ipv4_defrag` datagram, fragment and payload limits cover all capture domains in one live activation or all input files in one ordered pass. Defaults are `max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` and `sweep_interval: 5s`. Omitted keys select the existing defaults. YAML and environment counts must be positive decimal integers; durations must be positive Go duration strings. Explicit zero, negative, null, fractional, boolean, collection, empty or overflowing values fail before activation. Environment values precede YAML. Typed embedding configurations retain zero-for-default behavior. Environment names use `LIPPYCAT_IPV4_DEFRAG_` followed by the uppercase key, for example `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. Each datagram also has its own fragment cap. Separate capture domains and file arguments keep independent datagram identities within the shared limits. Process memory also includes allocations outside fragment retention."
+msgstr "Die Grenzen für Datagramme, Fragmente und Nutzdaten unter `ipv4_defrag` gelten gemeinsam für alle Erfassungsdomänen einer Live-Erfassung oder alle Eingabedateien eines geordneten Durchlaufs. Die Standardwerte sind `max_datagrams: 4096`, `max_fragments: 16384`, `max_payload_bytes: 16777216`, `max_fragments_per_datagram: 128`, `stale_age: 30s` und `sweep_interval: 5s`. Ausgelassene Schlüssel wählen die bestehenden Standardwerte. Anzahlen aus YAML und Umgebungsvariablen müssen positive dezimale Ganzzahlen sein; Zeitdauern müssen positive Go-Zeitdauerzeichenfolgen sein. Explizite Nullwerte, negative Werte, null, Brüche, boolesche Werte, Sammlungen, leere Werte und Überläufe werden vor der Aktivierung abgelehnt. Umgebungswerte haben Vorrang vor YAML. Typisierte Einbettungskonfigurationen behalten die Bedeutung von null als Standardwertauswahl bei. Namen von Umgebungsvariablen verwenden `LIPPYCAT_IPV4_DEFRAG_` gefolgt vom Schlüssel in Großbuchstaben, zum Beispiel `LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS`. Für jedes Datagramm gilt zusätzlich eine eigene Fragmentobergrenze. Erfassungsdomänen und Eingabedateien unterscheiden ihre Datagramme auch bei gemeinsamen Obergrenzen. Der Prozessspeicher umfasst auch Speicherbelegungen außerhalb der Fragmentaufbewahrung."
 
 #: src/part5-advanced/performance.md:9
 msgid ""
@@ -41696,8 +41696,8 @@ msgid "Prefix keys with `ipv4_defrag.` or `ipv6_defrag.`. Environment names use 
 msgstr "Stellen Sie den Schlüsseln `ipv4_defrag.` oder `ipv6_defrag.` voran. Namen von Umgebungsvariablen verwenden `LIPPYCAT_IPV4_DEFRAG_` oder `LIPPYCAT_IPV6_DEFRAG_` gefolgt vom Schlüssel in Großbuchstaben, zum Beispiel `LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS`. Zusätzlich gelten feldübergreifende Bedingungen: Die Grenzen für Datagramme und Fragmente pro Datagramm dürfen die Fragmentgrenze nicht überschreiten, die protokollbedingten Fragmentanzahlgrenzen bleiben wirksam und die Nutzdatenkapazität muss ein minimales Fragment aufnehmen können."
 
 #: src/appendices/config-reference.md:183
-msgid "IPv4 limits apply per capture domain or ordered cursor. IPv6 limits apply to one shared pool per capture activation or ordered pass, with isolated correlation maps for domains and file arguments. These are retention limits, not total process memory limits. Admission rejects incoming fragments at quota without evicting admitted work. See [Performance Optimization](../part5-advanced/performance.md#ipv4-fragment-reassembly) for duplicate, conflict, expiry and diagnostic meanings."
-msgstr "IPv4-Grenzen gelten pro Erfassungsdomäne oder geordnetem Cursor. IPv6-Grenzen gelten für einen gemeinsamen Pool pro Erfassungsaktivierung oder geordnetem Durchlauf, mit isolierten Korrelationszuordnungen für Domänen und Dateiargumente. Dies sind Rückhaltegrenzen, keine Grenzen für den gesamten Prozessspeicher. Bei erreichter Quote werden eingehende Fragmente abgelehnt, ohne bereits zugelassene Arbeit zu verdrängen. Siehe [Leistungsoptimierung](../part5-advanced/performance.md#ipv4-fragment-reassembly) zur Bedeutung von Duplikaten, Konflikten, Ablauf und Diagnosen."
+msgid "IPv4 and IPv6 each have a separate retention pool. All capture domains in one live activation, or all input files in one ordered pass, share that family’s datagram, fragment and payload limits. Each datagram keeps its own identity and fragment cap within its capture domain or file. Process memory also includes allocations outside these pools. Admission rejects incoming fragments at quota without evicting admitted work. See [Performance Optimization](../part5-advanced/performance.md#ipv4-fragment-reassembly) for duplicate, conflict, expiry and diagnostic meanings."
+msgstr "IPv4 und IPv6 haben jeweils einen eigenen Speicherpool. Alle Erfassungsdomänen einer Live-Erfassung oder alle Eingabedateien eines geordneten Durchlaufs teilen sich die Grenzen ihrer IP-Familie für Datagramme, Fragmente und Nutzdaten. Für jedes Datagramm gelten innerhalb seiner Erfassungsdomäne oder Datei eine eigene Identität und eine eigene Fragmentobergrenze. Der Prozessspeicher umfasst auch Speicherbelegungen außerhalb dieser Pools. Bei erreichter Quote werden eingehende Fragmente abgelehnt, ohne bereits zugelassene Arbeit zu verdrängen. Siehe [Leistungsoptimierung](../part5-advanced/performance.md#ipv4-fragment-reassembly) zur Bedeutung von Duplikaten, Konflikten, Ablauf und Diagnosen."
 
 #: src/part3-distributed/processor-failover.md:122
 msgid "After stream and policy readiness, reliable raw loss reports continue while ordinary packet data is paused or waiting for SLOW admission. New exact loss coverage is revisited during the wait; reporting it does not consume a data pacing admission or count as forwarded packets. Only a matching signed loss receipt retires that coverage. Pending payload keeps its original identity and remains retained until its own valid receipt or configured retention loss. Cancellation still ends the wait, and ordinary receipt timeouts remain in force. Normalized-event loss carriers use their separate ordered batch contract; this raw behavior does not let them skip retained event payload."
@@ -44529,8 +44529,8 @@ msgid "For both IP families, rejection snapshots report one primary reason per c
 msgstr "Für beide IP-Familien melden Ablehnungs-Snapshots genau einen Hauptgrund pro gezähltem abgelehntem Fragmentversuch: `malformed`, `overlap_conflict`, `header_conflict`, `terminal_conflict`, `invalidated`, `datagram_limit`, `fragment_limit`, `payload_limit` oder `datagram_fragment_limit`. Die erste fehlgeschlagene Prüfung in der bestehenden Validierungs- und Zulassungsreihenfolge liefert den Grund. IPv6 lehnt auch bytegleiche Teilüberlappungen ab; IPv4 akzeptiert Teilüberlappungen, deren gemeinsame Bytes übereinstimmen. Duplikate, Abschluss, Inaktivitätsablauf und explizite Bereichsbereinigung bleiben getrennte Ergebnisse. Die Gesamtzahl der Ablehnungen und die Grundzähler sättigen bei `18446744073709551615`; ein dauerhaft gesetztes `saturated`-Kennzeichen markiert Untergrenzen. Die Belegungswerte behalten ihre bisherige Bedeutung."
 
 #: src/part5-advanced/performance.md src/appendices/config-reference.md
-msgid "The shared capture loop includes `ipv4_rejection_reasons` and `ipv6_rejection_reasons` in its session heartbeats. Local Statistics shows both IP families, retained gauges and nonzero reasons. IPv4 outcomes are summed once across capture domains; IPv6 is sampled once from its shared pool. Offline readers publish one final `Offline fragment diagnostics` log for each physical pass with fragment reassembly work, including failure or cancellation. Final counters include retired file readers; retained gauges are zero after cleanup, which does not count as expiry. Prepared index replay does not count fragment work again. Watch-file Statistics preserves this final global input summary across analysis revisions, independently of the current query. These diagnostics are separate from raw packet loss. Incoming fragments are rejected at capacity; configurable eviction remains unsupported."
-msgstr "Die gemeinsame Erfassungsschleife enthält `ipv4_rejection_reasons` und `ipv6_rejection_reasons` in ihren Sitzungs-Heartbeats. Die lokale Statistik zeigt beide IP-Familien, Belegungswerte und Gründe mit einem Wert ungleich null. IPv4-Ergebnisse werden einmal über die Erfassungsdomänen summiert; IPv6 wird einmal aus seinem gemeinsamen Pool gelesen. Offline-Reader veröffentlichen für jeden physischen Durchlauf mit Fragmentrekonstruktion einen abschließenden Protokolleintrag `Offline fragment diagnostics`, auch bei Fehlern oder Abbruch. Die abschließenden Zähler enthalten auch die Ergebnisse geschlossener Datei-Reader; die Belegungswerte sind nach der Bereinigung null, und die Bereinigung zählt nicht als Ablauf. Die Wiedergabe eines vorbereiteten Index zählt die Fragmentverarbeitung nicht erneut. Die Statistik von watch-file bewahrt diese abschließende globale Eingabeübersicht über Analyserevisionen hinweg, unabhängig von der aktuellen Abfrage. Diese Diagnosen sind vom Verlust roher Pakete getrennt. Eingehende Fragmente werden bei erschöpfter Kapazität abgelehnt; konfigurierbare Verdrängung bleibt nicht unterstützt."
+msgid "The shared capture loop includes `ipv4_rejection_reasons` and `ipv6_rejection_reasons` in its session heartbeats. Local Statistics shows both IP families, retained gauges and nonzero reasons. Each IP family reports one snapshot of its shared retention pool, including outcomes from retired scopes. Offline readers publish one final `Offline fragment diagnostics` log for each physical pass with fragment reassembly work, including failure or cancellation. Final counters include retired file readers; retained gauges are zero after cleanup, which does not count as expiry. Prepared index replay does not count fragment work again. Watch-file Statistics preserves this final global input summary across analysis revisions, independently of the current query. These diagnostics are separate from raw packet loss. Incoming fragments are rejected at capacity; configurable eviction remains unsupported."
+msgstr "Die gemeinsame Erfassungsschleife enthält `ipv4_rejection_reasons` und `ipv6_rejection_reasons` in ihren Sitzungs-Heartbeats. Die lokale Statistik zeigt beide IP-Familien, Belegungswerte und Gründe mit einem Wert ungleich null. Jede IP-Familie meldet einen Snapshot ihres gemeinsamen Speicherpools, einschließlich der Ergebnisse bereits geschlossener Bereiche. Offline-Reader veröffentlichen für jeden physischen Durchlauf mit Fragmentrekonstruktion einen abschließenden Protokolleintrag `Offline fragment diagnostics`, auch bei Fehlern oder Abbruch. Die abschließenden Zähler enthalten auch die Ergebnisse geschlossener Datei-Reader; die Belegungswerte sind nach der Bereinigung null, und die Bereinigung zählt nicht als Ablauf. Die Wiedergabe eines vorbereiteten Index zählt die Fragmentverarbeitung nicht erneut. Die Statistik von watch-file bewahrt diese abschließende globale Eingabeübersicht über Analyserevisionen hinweg, unabhängig von der aktuellen Abfrage. Diese Diagnosen sind vom Verlust roher Pakete getrennt. Eingehende Fragmente werden bei erschöpfter Kapazität abgelehnt; konfigurierbare Verdrängung bleibt nicht unterstützt."
 
 #: src/part5-advanced/performance.md src/appendices/config-reference.md
 msgid "Remote hunter and tap status carries version 1 fragment snapshots through management heartbeats and processor status/topology. An absent snapshot, unknown version/mode or empty capture epoch means unavailable; a qualified snapshot can report measured zero. The capture epoch belongs to the physical activation/pass and is independent of source counter epochs and connection replacement. Snapshots replace previous values; do not sum polls, topology copies, families or epochs. Mode `live` shows last-sampled owner state, including the final sample before retirement; it is not a freshness or readiness guarantee. Mode `offline_final` contains cumulative pass outcomes with retired zero gauges. Remote Statistics and Nodes show each hunter separately. Rejection saturation qualifies only rejected-attempt totals and reasons. Packet-batch status does not carry this breakdown, and the counters do not change flow control or raw packet loss."
@@ -45080,33 +45080,35 @@ msgid ""
 "reconstruction settings. SIP promotion capacity counts bidirectional "
 "flows; promotion idle time and fragment stale ages are shown as Go "
 "duration strings and effective nanoseconds. Cleartext SIP ports retain "
-"their requested decimal strings, while effective ports are normalized and "
-"deduplicated; they are inactive when port hints are disabled. The "
-"`ipv4_defrag` ceilings apply to each IPv4 reassembler, while "
-"`ipv6_defrag` ceilings apply to the shared IPv6 pool; each family also "
-"has a separate per-datagram fragment cap. IPv4 sweep intervals and both "
-"families’ reconstruction limits apply to live and offline capture. The "
-"source label identifies the selected configuration layer with the same "
-"precedence as startup. These are configured limits and scheduling "
-"settings, not measurements of allocated memory, retained fragments or a "
-"running capture backend."
+"their requested decimal strings, while effective ports are normalized "
+"and deduplicated; they are inactive when port hints are disabled. The "
+"`ipv4_defrag` and `ipv6_defrag` ceilings cover separate family pools. "
+"All live capture domains in one activation or all files in one ordered "
+"pass share their family’s pool. Each datagram also has its own fragment "
+"cap. IPv4 sweep intervals and both families’ reconstruction limits apply"
+" to live and offline capture. The source label identifies the selected "
+"configuration layer with the same precedence as startup. These are "
+"configured limits and scheduling settings, not measurements of allocated"
+" memory, retained fragments or a running capture backend."
 msgstr ""
-"Die Ansicht enthält auch bestehende Einstellungen zur SIP-Planung und zur "
-"Rekonstruktion von IP-Fragmenten. Die SIP-Promotionskapazität zählt "
-"bidirektionale Flows; die Leerlaufzeit der Promotion und die Fragment-"
-"Verfallsalter werden als Go-Dauerzeichenfolgen und effektive Nanosekunden "
-"angezeigt. Klartext-SIP-Ports behalten ihre angeforderten dezimalen "
-"Zeichenfolgen, während effektive Ports normalisiert und dedupliziert "
-"werden; bei deaktivierten Port-Hinweisen sind sie inaktiv. Die "
-"Obergrenzen von `ipv4_defrag` gelten für jeden IPv4-Reassembler, während "
-"die Obergrenzen von `ipv6_defrag` für den gemeinsamen IPv6-Pool gelten; "
-"jede Familie hat außerdem eine separate Fragmentobergrenze pro Datagramm. "
-"IPv4-Bereinigungsintervalle und die Rekonstruktionsgrenzen beider "
-"Familien gelten für Live- und Offline-Erfassung. Die Quellenkennzeichnung "
-"bezeichnet die ausgewählte Konfigurationsebene mit derselben Priorität "
-"wie beim Start. Dies sind konfigurierte Grenzen und "
-"Planungseinstellungen, keine Messungen des zugewiesenen Speichers, "
-"zurückgehaltener Fragmente oder eines laufenden Erfassungs-Backends."
+"Die Ansicht enthält auch bestehende Einstellungen zur SIP-Planung und "
+"zur Rekonstruktion von IP-Fragmenten. Die SIP-Promotionskapazität zählt "
+"bidirektionale Flows; die Leerlaufzeit der Promotion und die "
+"Fragment-Verfallsalter werden als Go-Dauerzeichenfolgen und effektive "
+"Nanosekunden angezeigt. Klartext-SIP-Ports behalten ihre angeforderten "
+"dezimalen Zeichenfolgen, während effektive Ports normalisiert und "
+"dedupliziert werden; bei deaktivierten Port-Hinweisen sind sie inaktiv. "
+"Die Obergrenzen von `ipv4_defrag` und `ipv6_defrag` gelten für den "
+"jeweiligen Pool der IP-Familie. Alle Erfassungsdomänen einer "
+"Live-Erfassung oder alle Dateien eines geordneten Durchlaufs teilen sich"
+" den Pool ihrer Familie. Für jedes Datagramm gilt zusätzlich eine eigene"
+" Fragmentobergrenze. IPv4-Bereinigungsintervalle und die "
+"Rekonstruktionsgrenzen beider Familien gelten für Live- und "
+"Offline-Erfassung. Die Quellenkennzeichnung bezeichnet die ausgewählte "
+"Konfigurationsebene mit derselben Priorität wie beim Start. Dies sind "
+"konfigurierte Grenzen und Planungseinstellungen, keine Messungen des "
+"zugewiesenen Speichers, zurückgehaltener Fragmente oder eines laufenden "
+"Erfassungs-Backends."
 
 #: src/part4-administration/cli-admin.md
 msgid ""
@@ -45637,3 +45639,7 @@ msgstr "Ein Hunter mit Best-Effort-Zustellung meldet zwei Ursachen für verworfe
 #: src/part4-administration/operations.md:237
 msgid "Read the two counters in the hunter heartbeat to see the latest report available to the processor. The received-batch report shows their values when the hunter sealed that batch. Compare values within the same source counter epoch. Zero records a measured absence of drops for that cause. An omitted field means the measurement is unavailable, including on native tap and reliable-only sources."
 msgstr "Die beiden Zähler im Heartbeat des Hunters zeigen den letzten Bericht, der dem Prozessor vorliegt. Der Bericht zu einem empfangenen Stapel zeigt die Werte zum Zeitpunkt, als der Hunter diesen Stapel abgeschlossen hat. Vergleichen Sie Werte innerhalb derselben Zählerepoche der Quelle. Null bedeutet, dass für diese Ursache keine verworfenen Produkte gemessen wurden. Fehlt ein Feld, ist die Messung nicht verfügbar. Das gilt auch für den nativen Tap und Quellen mit ausschließlich zuverlässiger Zustellung."
+
+#: src/part2-local-capture/watch-local.md:240
+msgid "During a timestamp merge, open files share one fragment capacity limit per IP family. Reading ahead in a later file cannot expire an earlier file’s pending datagram. Its timeout advances with timestamps read from that file, and reaching the end of a file releases its incomplete datagrams."
+msgstr "Beim Zusammenführen nach Zeitstempel teilen sich die geöffneten Dateien je IP-Familie eine gemeinsame Kapazitätsgrenze für Fragmente. Das Vorauslesen in einer späteren Datei kann kein ausstehendes Datagramm einer früheren Datei verfallen lassen. Für dessen Ablauf sind die aus dieser Datei gelesenen Zeitstempel maßgeblich. Am Dateiende werden ihre unvollständigen Datagramme freigegeben."

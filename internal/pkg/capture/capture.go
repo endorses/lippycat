@@ -1020,10 +1020,8 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	// Track if any capture succeeded (for error handling)
 	var captureSuccessCount atomic.Int32
 
-	// Create a single shared IPv4 defragmenter for all interfaces.
-	// This is critical for multi-interface capture: IP fragments from the same
-	// packet may arrive on different interfaces (e.g., due to port mirror splits).
-	// A per-interface defragmenter would never reassemble such packets.
+	// Every domain draws from one producer-wide IPv4 budget. Each fragment
+	// lookup also carries the physical source and encapsulation namespace.
 	defragConfig := IPv4DefragConfig{}
 	if len(options) > 0 {
 		defragConfig = options[len(options)-1].IPv4Defrag
@@ -1058,18 +1056,14 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	}
 	sharedV6Defragmenter, err := NewIPv6DefragmenterWithConfig(v6Config)
 	if err != nil {
+		sharedDefragmenter.Close()
 		return reportReady(nil, newStartupError("", "initialize IPv6 reassembly", err, "invalid reassembly configuration"))
 	}
 	telemetry.ipv6 = sharedV6Defragmenter
-	domainStates, err := newCaptureDomainStates(ifaces, installer, sharedDefragmenter, sharedV6Defragmenter)
-	if err != nil {
-		return reportReady(nil, newStartupError("", "initialize capture domains", err, "invalid domain reassembly configuration"))
-	}
-	for _, state := range domainStates {
-		telemetry.ipv4Domains = append(telemetry.ipv4Domains, state.ipv4)
-	}
+	domainStates := newCaptureDomainStates(ifaces, installer, sharedDefragmenter, sharedV6Defragmenter)
 	defer func() {
 		for _, state := range domainStates {
+			state.ipv4.Close()
 			state.ipv6.Close()
 		}
 	}()
@@ -1098,13 +1092,11 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				if !offlineInput {
 					now := buffer.liveObservationTime()
 					sharedV6Defragmenter.AdvanceTime(now)
-					for _, state := range domainStates {
-						discarded += state.ipv4.DiscardOlderThan(now.Add(-state.ipv4.config.StaleAge))
-					}
+					discarded = sharedDefragmenter.DiscardOlderThan(now.Add(-sharedDefragmenter.config.StaleAge))
 				}
 				if tickTime.Sub(lastReport) >= 30*time.Second {
 					lastReport = tickTime
-					s := sumIPv4Defrag(telemetry.ipv4Domains)
+					s := sharedDefragmenter.AggregateSnapshot()
 					logger.Info("IPv4 defragmenter heartbeat",
 						"ipv4_fragments_observed", s.ObservedFragments,
 						"ipv4_datagrams_completed", s.CompletedDatagrams,

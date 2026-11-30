@@ -75,7 +75,7 @@ api_key: PRIVATE_DIAGNOSTIC_SECRET
 		datagrams := reportResource(t, report, "ipv4_defrag.max_datagrams")
 		require.Equal(t, 21, datagrams.Effective)
 		require.Equal(t, cmdutil.SourceEnvironment, datagrams.Source)
-		require.Equal(t, "per_ipv4_reassembler", datagrams.Scope)
+		require.Equal(t, "shared_ipv4_pool", datagrams.Scope)
 		ports := reportResource(t, report, SIPCleartextPortsSetting.Key)
 		require.Equal(t, []string{"05070", "5070", "5071"}, ports.Requested)
 		require.Equal(t, []uint16{5070, 5071}, ports.Effective)

@@ -44,7 +44,7 @@ const (
 	IPv4MaximumFragmentListLen = 8192
 )
 
-// IPv4DefragConfig bounds incomplete datagrams retained by one reassembler.
+// IPv4DefragConfig bounds incomplete datagrams across one producer’s IPv4 scopes.
 // Zero values select defaults; negative values are invalid.
 type IPv4DefragConfig struct {
 	MaxDatagrams            int
@@ -97,18 +97,29 @@ type IPv4DefragSnapshot struct {
 	InFlightPayloadBytes int
 }
 
-// IPv4Defragmenter reassembles fragmented IPv4 packets.
-// It maintains state for multiple concurrent flows identified by
-// (namespace, source IP, destination IP, protocol, fragment ID).
-type IPv4Defragmenter struct {
-	mu         sync.Mutex
-	ipFlows    map[ipv4FlowKey]*fragmentList
+// ipv4Pool owns the producer-wide reservations and protects every scope and
+// expiry heap that charges this pool.
+type ipv4Pool struct {
+	mu     sync.Mutex
+	config IPv4DefragConfig
+	total  IPv4DefragSnapshot
+}
+
+type ipv4Expiry struct {
 	oldest     flowHeap
-	config     IPv4DefragConfig
-	stats      IPv4DefragSnapshot
 	nextSerial uint64
 	highWater  time.Time
 	clockSet   bool
+}
+
+// IPv4Defragmenter owns the flows in one scope. Siblings share a capacity
+// limit even when their namespace, protocol, addresses and fragment ID match.
+type IPv4Defragmenter struct {
+	*ipv4Pool
+	*ipv4Expiry
+	ipFlows map[ipv4FlowKey]*fragmentList
+	stats   IPv4DefragSnapshot
+	closed  bool
 }
 
 // NewIPv4Defragmenter creates a new defragmenter with an initialized flow map.
@@ -122,18 +133,43 @@ func NewIPv4DefragmenterWithConfig(config IPv4DefragConfig) (*IPv4Defragmenter, 
 	if err != nil {
 		return nil, err
 	}
-	return &IPv4Defragmenter{
-		ipFlows: make(map[ipv4FlowKey]*fragmentList),
-		config:  resolved,
-	}, nil
+	pool := &ipv4Pool{config: resolved}
+	return newIPv4Scope(pool, &ipv4Expiry{}), nil
+}
+
+func newIPv4Scope(pool *ipv4Pool, expiry *ipv4Expiry) *IPv4Defragmenter {
+	return &IPv4Defragmenter{ipv4Pool: pool, ipv4Expiry: expiry, ipFlows: make(map[ipv4FlowKey]*fragmentList)}
+}
+
+// NewScope isolates datagram identities within the same producer allowance.
+func (d *IPv4Defragmenter) NewScope() *IPv4Defragmenter {
+	return newIPv4Scope(d.ipv4Pool, d.ipv4Expiry)
+}
+
+// NewReaderScope gives a file cursor its own expiry heap. Priming another
+// cursor for a timestamp merge must not expire fragments before this cursor
+// has read their successors. All cursors still charge the same producer pool.
+func (d *IPv4Defragmenter) NewReaderScope() *IPv4Defragmenter {
+	return newIPv4Scope(d.ipv4Pool, &ipv4Expiry{})
 }
 
 func (d *IPv4Defragmenter) Snapshot() IPv4DefragSnapshot {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := d.stats
-	s.InFlightDatagrams = len(d.ipFlows)
-	return s
+	return d.stats
+}
+
+// AggregateSnapshot includes cumulative outcomes from retired scopes. In-flight
+// values count only resources still held by the pool.
+func (d *IPv4Defragmenter) AggregateSnapshot() IPv4DefragSnapshot {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.total
+}
+
+func (d *IPv4Defragmenter) rejectLocked(reason fragmentRejectionReason) {
+	recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, reason)
+	recordFragmentRejection(&d.total.RejectedFragments, &d.total.Rejections, reason)
 }
 
 // ipv4FlowKey uniquely identifies a fragmented packet flow
@@ -146,6 +182,7 @@ type ipv4FlowKey struct {
 
 // fragmentList holds fragments for a single IP packet being reassembled
 type fragmentList struct {
+	owner         *IPv4Defragmenter
 	List          list.List // Ordered list of fragments
 	Highest       uint16    // Highest byte offset seen (offset + length)
 	FinalReceived bool      // True when last fragment (MF=0) received
@@ -184,6 +221,10 @@ func (d *IPv4Defragmenter) removeLocked(fl *fragmentList) bool {
 	}
 	delete(d.ipFlows, fl.key)
 	heap.Remove(&d.oldest, fl.heapIndex)
+	d.stats.InFlightDatagrams--
+	d.total.InFlightDatagrams--
+	d.total.InFlightFragments -= fl.List.Len()
+	d.total.InFlightPayloadBytes -= fl.payloadBytes
 	d.stats.InFlightFragments -= fl.List.Len()
 	d.stats.InFlightPayloadBytes -= fl.payloadBytes
 	return true
@@ -214,10 +255,14 @@ func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time)
 func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time.Time, namespace string) (*layers.IPv4, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		return nil, errors.New("defrag: IPv4 scope closed")
+	}
 	d.advanceTimeLocked(t)
 	fragmented := in != nil && isIPv4Fragment(in)
 	if fragmented {
 		d.stats.ObservedFragments++
+		d.total.ObservedFragments++
 	}
 	// A malformed address cannot identify an existing IPv4 datagram. Other
 	// invalid fields must not leave previously retained bytes eligible to finish.
@@ -228,7 +273,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	}
 	if err := validateIPv4Fragment(in); err != nil {
 		if fragmented {
-			recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentMalformed)
+			d.rejectLocked(fragmentMalformed)
 		}
 		if fl := d.ipFlows[key]; keyed && fl != nil {
 			d.removeLocked(fl)
@@ -247,7 +292,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	if exists {
 		duplicate, err := fl.validate(in)
 		if err != nil {
-			recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentReason(err))
+			d.rejectLocked(fragmentReason(err))
 			d.removeLocked(fl)
 			return nil, err
 		}
@@ -258,48 +303,52 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	}
 	fragBytes := len(in.Payload)
 	if fragBytes > d.config.MaxPayloadBytes {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentPayloadLimit)
+		d.rejectLocked(fragmentPayloadLimit)
 		return nil, fmt.Errorf("defrag: fragment exceeds retained payload limit (%d)", d.config.MaxPayloadBytes)
 	}
 	if exists && fl.List.Len() >= d.config.MaxFragmentsPerDatagram {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentDatagramFragmentLimit)
+		d.rejectLocked(fragmentDatagramFragmentLimit)
 		return nil, fmt.Errorf("defrag: fragment list exceeded maximum size (%d)", d.config.MaxFragmentsPerDatagram)
 	}
 	if exists && fl.List.Len() >= d.config.MaxFragments {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentFragmentLimit)
+		d.rejectLocked(fragmentFragmentLimit)
 		return nil, errors.New("defrag: protected datagram exceeds capacity")
 	}
 	if exists && fragBytes > d.config.MaxPayloadBytes-fl.payloadBytes {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentPayloadLimit)
+		d.rejectLocked(fragmentPayloadLimit)
 		return nil, errors.New("defrag: protected datagram exceeds capacity")
 	}
 	// Admission pressure cannot discard another admitted datagram. Subtraction
 	// checks also avoid overflow with large explicitly configured byte limits.
-	if !exists && len(d.ipFlows) >= d.config.MaxDatagrams {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentDatagramLimit)
+	if !exists && d.total.InFlightDatagrams >= d.config.MaxDatagrams {
+		d.rejectLocked(fragmentDatagramLimit)
 		return nil, errors.New("defrag: capacity exhausted")
 	}
-	if d.stats.InFlightFragments >= d.config.MaxFragments {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentFragmentLimit)
+	if d.total.InFlightFragments >= d.config.MaxFragments {
+		d.rejectLocked(fragmentFragmentLimit)
 		return nil, errors.New("defrag: capacity exhausted")
 	}
-	if fragBytes > d.config.MaxPayloadBytes-d.stats.InFlightPayloadBytes {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentPayloadLimit)
+	if fragBytes > d.config.MaxPayloadBytes-d.total.InFlightPayloadBytes {
+		d.rejectLocked(fragmentPayloadLimit)
 		return nil, errors.New("defrag: capacity exhausted")
 	}
 	if !exists {
 		key.namespace = strings.Clone(namespace)
 		d.nextSerial++
-		fl = &fragmentList{key: key, LastSeen: d.highWater, serial: d.nextSerial}
+		fl = &fragmentList{owner: d, key: key, LastSeen: d.highWater, serial: d.nextSerial}
 		d.ipFlows[key] = fl
+		d.stats.InFlightDatagrams++
+		d.total.InFlightDatagrams++
 		heap.Push(&d.oldest, fl)
 	}
+	d.total.InFlightFragments++
+	d.total.InFlightPayloadBytes += fragBytes
 	d.stats.InFlightFragments++
 	d.stats.InFlightPayloadBytes += fragBytes
 	fl.payloadBytes += fragBytes
 	out, err := fl.insert(cloneIPv4Fragment(in))
 	if err != nil {
-		recordFragmentRejection(&d.stats.RejectedFragments, &d.stats.Rejections, fragmentMalformed)
+		d.rejectLocked(fragmentMalformed)
 		d.removeLocked(fl)
 		return nil, err
 	}
@@ -309,6 +358,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	}
 	if out != nil {
 		d.stats.CompletedDatagrams++
+		d.total.CompletedDatagrams++
 		d.removeLocked(fl)
 	}
 	return out, nil
@@ -320,7 +370,9 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 func (d *IPv4Defragmenter) AdvanceTime(t time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.advanceTimeLocked(t)
+	if !d.closed {
+		d.advanceTimeLocked(t)
+	}
 }
 
 func (d *IPv4Defragmenter) advanceTimeLocked(t time.Time) {
@@ -333,10 +385,11 @@ func (d *IPv4Defragmenter) advanceTimeLocked(t time.Time) {
 func (d *IPv4Defragmenter) discardThroughLocked(cutoff time.Time) int {
 	count := 0
 	for len(d.oldest) > 0 && !d.oldest[0].LastSeen.After(cutoff) {
-		if d.removeLocked(d.oldest[0]) {
-			count++
-			d.stats.ExpiredDatagrams++
-		}
+		fl := d.oldest[0]
+		fl.owner.removeLocked(fl)
+		fl.owner.stats.ExpiredDatagrams++
+		d.total.ExpiredDatagrams++
+		count++
 	}
 	return count
 }
@@ -348,6 +401,9 @@ func (d *IPv4Defragmenter) discardThroughLocked(cutoff time.Time) int {
 func (d *IPv4Defragmenter) DiscardOlderThan(t time.Time) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		return 0
+	}
 	return d.discardThroughLocked(t)
 }
 
@@ -356,9 +412,21 @@ func (d *IPv4Defragmenter) DiscardOlderThan(t time.Time) int {
 func (d *IPv4Defragmenter) discardPending() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.releasePendingLocked()
+}
+
+func (d *IPv4Defragmenter) releasePendingLocked() {
 	for _, fragments := range d.ipFlows {
 		d.removeLocked(fragments)
 	}
+}
+
+// Close releases this scope's entries and fences it from subsequent admission.
+func (d *IPv4Defragmenter) Close() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.closed = true
+	d.releasePendingLocked()
 }
 
 // DiscardNamespace retires retained fragments from one observation domain.

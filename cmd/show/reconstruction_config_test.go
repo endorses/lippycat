@@ -40,7 +40,10 @@ private_unrelated: PRIVATE_RECONSTRUCTION_SECRET
 		require.Equal(t, []any{"05070", "5070", "5071"}, rows["hunter.sip_priority.cleartext_ports"]["requested"])
 		require.Equal(t, []any{json.Number("5070"), json.Number("5071")}, rows["hunter.sip_priority.cleartext_ports"]["effective"])
 		require.Equal(t, json.Number("17"), rows["ipv4_defrag.max_datagrams"]["effective"])
-		require.Equal(t, "per_ipv4_reassembler", rows["ipv4_defrag.max_datagrams"]["scope"])
+		for _, key := range []string{"max_datagrams", "max_fragments", "max_payload_bytes", "stale_age", "sweep_interval"} {
+			require.Equal(t, "shared_ipv4_pool", rows["ipv4_defrag."+key]["scope"], key)
+		}
+		require.Equal(t, "per_ipv4_datagram", rows["ipv4_defrag.max_fragments_per_datagram"]["scope"])
 		require.Equal(t, "shared_ipv6_pool", rows["ipv6_defrag.stale_age"]["scope"])
 		require.Equal(t, json.Number("1"), rows["ipv6_defrag.stale_age"]["effective"])
 		require.Equal(t, "nanoseconds", rows["ipv6_defrag.stale_age"]["unit"])

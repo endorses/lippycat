@@ -96,11 +96,3 @@ func recordFragmentRejection(total *uint64, counts *FragmentRejectionCounts, rea
 	addFragmentCounter(total, 1, &counts.Saturated)
 	addFragmentCounter(counts.counter(reason), 1, &counts.Saturated)
 }
-
-func addFragmentRejections(total *uint64, counts *FragmentRejectionCounts, otherTotal uint64, other FragmentRejectionCounts) {
-	counts.Saturated = counts.Saturated || other.Saturated
-	addFragmentCounter(total, otherTotal, &counts.Saturated)
-	for reason := fragmentMalformed; reason <= fragmentDatagramFragmentLimit; reason++ {
-		addFragmentCounter(counts.counter(reason), *other.counter(reason), &counts.Saturated)
-	}
-}

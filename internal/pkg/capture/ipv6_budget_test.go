@@ -152,9 +152,51 @@ func TestIPv6CloseFencesLateClockAndReservations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, out)
 	require.Zero(t, d.AggregateSnapshot().InFlightPayloadBytes)
-	for _, entry := range d.pool.oldest[:cap(d.pool.oldest)] {
+	for _, entry := range d.expiry.oldest[:cap(d.expiry.oldest)] {
 		require.Nil(t, entry)
 	}
+}
+
+func TestIPv6ReaderLookaheadSharesBudgetAndPreservesSectionClock(t *testing.T) {
+	pool := boundedV6(t, 1, 2, 32, 2)
+	slow, fast := pool.NewReaderScope(), pool.NewReaderScope()
+	defer slow.Close()
+	defer fast.Close()
+	ip := mkV6("2001:db8::1", "2001:db8::2")
+	first := mkV6Frag(layers.IPProtocolUDP, 0, true, 42, []byte("ABCDEFGH"))
+	final := mkV6Frag(layers.IPProtocolUDP, 1, false, 42, []byte("tail"))
+	at := time.Unix(100, 0)
+	future := at.Add(time.Hour)
+	_, err := slow.DefragIPv6WithTimestamp(ip, first, at)
+	require.NoError(t, err)
+	_, err = fast.DefragIPv6WithTimestamp(ip, first, future)
+	require.ErrorContains(t, err, "capacity")
+	require.Zero(t, fast.DiscardOlderThan(future))
+	require.Zero(t, pool.AggregateSnapshot().ExpiredDatagrams)
+	require.Equal(t, 1, pool.AggregateSnapshot().RetainedDatagrams)
+
+	out, err := slow.DefragIPv6WithTimestamp(ip, final, at.Add(time.Millisecond))
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	require.Equal(t, []byte("ABCDEFGHtail"), out.Payload)
+	_, err = fast.DefragIPv6WithTimestamp(ip, first, future)
+	require.NoError(t, err, "completing the slow reader releases capacity for the fast reader")
+
+	// Section rollover releases old keys while retaining this reader's
+	// high-water mark even when the new section starts with earlier timestamps.
+	fast.Close()
+	section := fast.NewScope()
+	defer section.Close()
+	_, err = section.DefragIPv6WithTimestamp(ip, first, at)
+	require.NoError(t, err)
+	section.AdvanceTime(future.Add(time.Second - time.Nanosecond))
+	require.Equal(t, 1, section.Snapshot().RetainedDatagrams)
+	section.AdvanceTime(future.Add(time.Second))
+	require.Zero(t, section.Snapshot().RetainedDatagrams)
+	require.EqualValues(t, 1, pool.AggregateSnapshot().ExpiredDatagrams)
+	require.EqualValues(t, 1, pool.AggregateSnapshot().CompletedDatagrams)
+	require.EqualValues(t, 1, pool.AggregateSnapshot().Rejections.DatagramLimit)
+	require.Zero(t, pool.AggregateSnapshot().InFlightPayloadBytes)
 }
 
 func TestIPv6HighWaterExpiryAndMalformedInvalidation(t *testing.T) {
@@ -227,10 +269,9 @@ func TestIPv6ZeroOffsetExtensionPrefixAndBudget(t *testing.T) {
 
 func TestIPv6CaptureDomainsShareBudgetAndTelemetry(t *testing.T) {
 	base := boundedV6(t, 1, 2, 32, 2)
-	states, err := newCaptureDomainStates([]pcaptypes.PcapInterface{&mockPcapInterface{name: "signal"}, &mockPcapInterface{name: "other"}}, scopedTestInstaller{}, NewIPv4Defragmenter(), base)
-	require.NoError(t, err)
+	states := newCaptureDomainStates([]pcaptypes.PcapInterface{&mockPcapInterface{name: "signal"}, &mockPcapInterface{name: "other"}}, scopedTestInstaller{}, NewIPv4Defragmenter(), base)
 	ip := mkV6("2001:db8::1", "2001:db8::2")
-	_, err = states[0].ipv6.DefragIPv6(ip, mkV6Frag(layers.IPProtocolUDP, 0, true, 42, []byte("ABCDEFGH")))
+	_, err := states[0].ipv6.DefragIPv6(ip, mkV6Frag(layers.IPProtocolUDP, 0, true, 42, []byte("ABCDEFGH")))
 	require.NoError(t, err)
 	_, err = states[1].ipv6.DefragIPv6(ip, mkV6Frag(layers.IPProtocolUDP, 1, false, 42, []byte("tail")))
 	require.ErrorContains(t, err, "capacity")
@@ -313,7 +354,7 @@ func TestIPv6TypedLimitsValidateBeforeCaptureOrFileOpen(t *testing.T) {
 }
 
 func TestIPv6OrderedOwnersSharePoolAndReleaseOnClose(t *testing.T) {
-	ctx, err := withOfflineIPv6Pool(WithIPv6DefragConfig(t.Context(), IPv6DefragConfig{MaxDatagrams: 1, MaxFragments: 2, MaxFragmentsPerDatagram: 2, MaxPayloadBytes: 32}))
+	ctx, err := withOfflineFragmentPools(WithIPv6DefragConfig(t.Context(), IPv6DefragConfig{MaxDatagrams: 1, MaxFragments: 2, MaxFragmentsPerDatagram: 2, MaxPayloadBytes: 32}))
 	require.NoError(t, err)
 	one, err := offlineIPv6Owner(ctx)
 	require.NoError(t, err)

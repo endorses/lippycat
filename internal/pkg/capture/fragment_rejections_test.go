@@ -42,32 +42,35 @@ func TestFragmentRejectionSaturationAtOwnedAdmission(t *testing.T) {
 	})
 }
 
-func TestIPv4RejectionAggregationSaturatesWithoutMutatingOwners(t *testing.T) {
-	first, second := NewIPv4Defragmenter(), NewIPv4Defragmenter()
-	first.stats.RejectedFragments = math.MaxUint64 - 1
-	first.stats.Rejections.Malformed = math.MaxUint64 - 1
-	second.stats.RejectedFragments, second.stats.Rejections.Malformed = 1, 1
-	states := []*IPv4Defragmenter{first, second}
-	exact := sumIPv4Defrag(states)
-	require.Equal(t, uint64(math.MaxUint64), exact.RejectedFragments)
-	require.Equal(t, uint64(math.MaxUint64), exact.Rejections.Malformed)
-	require.False(t, exact.Rejections.Saturated)
-	second.stats.RejectedFragments, second.stats.Rejections.Malformed = 2, 2
-	clamped := sumIPv4Defrag(states)
-	require.Equal(t, uint64(math.MaxUint64), clamped.RejectedFragments)
-	require.Equal(t, uint64(math.MaxUint64), clamped.Rejections.Malformed)
-	require.True(t, clamped.Rejections.Saturated)
-	require.False(t, first.Snapshot().Rejections.Saturated)
+func TestIPv4AggregateRejectionsSaturateAcrossScopes(t *testing.T) {
+	first := NewIPv4Defragmenter()
+	defer first.Close()
+	second := first.NewScope()
+	defer second.Close()
+	first.mu.Lock()
+	first.stats.RejectedFragments, first.stats.Rejections.Malformed = math.MaxUint64-1, math.MaxUint64-1
+	first.total = first.stats
+	first.mu.Unlock()
+	for i := range 2 {
+		_, err := second.DefragIPv4(securityFragment(0, true, "bad"))
+		require.Error(t, err)
+		total := first.AggregateSnapshot()
+		require.Equal(t, uint64(math.MaxUint64), total.RejectedFragments)
+		require.Equal(t, total.RejectedFragments, total.Rejections.Malformed)
+		require.Equal(t, i == 1, total.Rejections.Saturated)
+		require.Equal(t, uint64(i+1), second.Snapshot().RejectedFragments)
+		require.False(t, second.Snapshot().Rejections.Saturated)
+	}
 	require.Equal(t, uint64(math.MaxUint64-1), first.Snapshot().RejectedFragments)
-	require.EqualValues(t, 2, second.Snapshot().RejectedFragments)
-	// A source's sticky uncertainty also survives an otherwise exact sum.
-	first.stats.RejectedFragments, first.stats.Rejections.Malformed = 0, 0
-	first.stats.Rejections.Saturated = true
-	require.True(t, sumIPv4Defrag(states).Rejections.Saturated)
+	second.Close()
+	require.True(t, first.AggregateSnapshot().Rejections.Saturated)
 }
 
 func TestFragmentReasonsReachTelemetryOnceWithoutPacketLossInflation(t *testing.T) {
-	first, second := NewIPv4Defragmenter(), NewIPv4Defragmenter()
+	first := NewIPv4Defragmenter()
+	defer first.Close()
+	second := first.NewScope()
+	defer second.Close()
 	for _, d := range []*IPv4Defragmenter{first, second} {
 		_, err := d.DefragIPv4(securityFragment(0, true, "bad"))
 		require.Error(t, err)
@@ -82,7 +85,7 @@ func TestFragmentReasonsReachTelemetryOnceWithoutPacketLossInflation(t *testing.
 	}
 	var published []Telemetry
 	collector := newTelemetryCollector(func(s Telemetry) { published = append(published, s) })
-	collector.ipv4Domains, collector.ipv6 = []*IPv4Defragmenter{first, second}, v6
+	collector.ipv4, collector.ipv6 = first, v6
 	collector.report("eth0", 4, 0, 0, nil)
 	s := collector.report("eth1", 5, 0, 0, nil)
 	require.EqualValues(t, 2, s.IPv4Defrag.RejectedFragments)

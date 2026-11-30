@@ -102,7 +102,7 @@ func RunOfflineSortedStream(ctx context.Context, devices []pcaptypes.PcapInterfa
 	if err != nil {
 		return nil, err
 	}
-	ctx, err = withOfflineIPv6Pool(ctx)
+	ctx, err = withOfflineFragmentPools(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -123,13 +123,9 @@ func newOfflinePredicateCursor(ctx context.Context, dev pcaptypes.PcapInterface,
 	if err := espConfig.Validate(); err != nil {
 		return nil, newStartupError("", "configure offline ESP normalization", err, "invalid ESP configuration")
 	}
-	ipv4Config, err := offlineIPv4Config(ctx)
+	ipv4Defrag, err := offlineIPv4Owner(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("IPv4 defragmentation configuration: %w", err)
-	}
-	ipv4Defrag, err := NewIPv4DefragmenterWithConfig(ipv4Config)
-	if err != nil {
-		return nil, err
 	}
 	v6, err := offlineIPv6Owner(ctx)
 	if err != nil {
@@ -317,7 +313,9 @@ func (c *offlineCursor) Close() error {
 		metadataErr = c.ngFraming.releaseReaderMetadata()
 		c.ngFraming = nil
 	}
-	c.fragmentDiagnostics.retireIPv4(c.ip4)
+	if c.ip4 != nil {
+		c.ip4.Close()
+	}
 	c.ip4 = nil
 	c.bpfByLink = nil
 	if c.ip6 != nil {
@@ -408,6 +406,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				}
 				// No later record can complete this file's fragments. Release its
 				// shared-pool reservations before priming another input argument.
+				if c.ip4 != nil {
+					c.ip4.Close()
+				}
 				if c.ip6 != nil {
 					c.ip6.Close()
 				}
@@ -658,6 +659,8 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 
 func (c *offlineCursor) checkFragments() error {
 	v6 := c.ip6.AggregateSnapshot()
+	c.ip4.mu.Lock()
+	defer c.ip4.mu.Unlock()
 	flows := len(c.ip4.ipFlows) + v6.RetainedDatagrams
 	if flows <= offlineMaxFragmentFlows && c.fragmentEstimate <= offlineMaxFragmentBytes {
 		return nil

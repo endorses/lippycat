@@ -569,3 +569,101 @@ func BenchmarkIPv4Defragmenter_TwoFragments(b *testing.B) {
 		d.DefragIPv4(frag2)
 	}
 }
+
+func TestIPv4FragmentLimitsAcrossScopes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cfg   IPv4DefragConfig
+		limit fragmentRejectionReason
+	}{
+		{"datagrams", IPv4DefragConfig{MaxDatagrams: 2, MaxFragments: 4, MaxFragmentsPerDatagram: 2, MaxPayloadBytes: 64}, fragmentDatagramLimit},
+		{"fragments", IPv4DefragConfig{MaxDatagrams: 2, MaxFragments: 2, MaxFragmentsPerDatagram: 2, MaxPayloadBytes: 64}, fragmentFragmentLimit},
+		{"bytes", IPv4DefragConfig{MaxDatagrams: 2, MaxFragments: 4, MaxFragmentsPerDatagram: 2, MaxPayloadBytes: 16}, fragmentPayloadLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := NewIPv4DefragmenterWithConfig(tc.cfg)
+			require.NoError(t, err)
+			a, b, c := root.NewScope(), root.NewScope(), root.NewScope()
+			now := time.Unix(100, 0)
+			firstA := securityFragment(0, true, "AAAAAAAA")
+			firstB := securityFragment(0, true, "BBBBBBBB")
+			final := securityFragment(8, false, "finished")
+			_, err = a.DefragIPv4WithTimestamp(firstA, now)
+			require.NoError(t, err)
+			_, err = b.DefragIPv4WithTimestamp(firstB, now)
+			require.NoError(t, err)
+			if tc.limit == fragmentDatagramLimit {
+				_, err = c.DefragIPv4WithTimestamp(firstB, now)
+			} else {
+				_, err = b.DefragIPv4WithTimestamp(final, now)
+			}
+			require.Error(t, err)
+			full := root.AggregateSnapshot()
+			require.Equal(t, 2, full.InFlightDatagrams)
+			require.Equal(t, 2, full.InFlightFragments)
+			require.Equal(t, 16, full.InFlightPayloadBytes)
+			require.EqualValues(t, 1, *full.Rejections.counter(tc.limit))
+			require.Zero(t, full.CapacityEvictions)
+
+			a.Close()
+			a.Close()
+			_, err = a.DefragIPv4WithTimestamp(firstA, now.Add(time.Hour))
+			require.Error(t, err)
+			a.AdvanceTime(now.Add(time.Hour))
+			require.Equal(t, 1, b.Snapshot().InFlightDatagrams)
+			got, err := b.DefragIPv4WithTimestamp(final, now)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			require.Equal(t, []byte("BBBBBBBBfinished"), got.Payload)
+			_, err = c.DefragIPv4WithTimestamp(firstA, now)
+			require.NoError(t, err)
+			c.Close()
+			b.Close()
+			end := root.AggregateSnapshot()
+			require.Zero(t, end.InFlightDatagrams)
+			require.Zero(t, end.InFlightFragments)
+			require.Zero(t, end.InFlightPayloadBytes)
+			require.Zero(t, end.ExpiredDatagrams)
+			require.EqualValues(t, 1, end.CompletedDatagrams)
+			require.EqualValues(t, 5, end.ObservedFragments)
+		})
+	}
+}
+
+func TestIPv4ConcurrentScopeAdmissionSharesLimit(t *testing.T) {
+	const domains = 8
+	root, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{MaxDatagrams: 2})
+	require.NoError(t, err)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var accepted atomic.Int32
+	var owners []*IPv4Defragmenter
+	for range domains {
+		scope := root.NewScope()
+		owners = append(owners, scope)
+		wg.Go(func() {
+			<-start
+			_, err := scope.DefragIPv4WithTimestamp(securityFragment(0, true, "12345678"), time.Unix(1, 0))
+			if err == nil {
+				accepted.Add(1)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	full := root.AggregateSnapshot()
+	require.EqualValues(t, 2, accepted.Load())
+	require.Equal(t, 2, full.InFlightDatagrams)
+	require.Equal(t, 2, full.InFlightFragments)
+	require.Equal(t, 16, full.InFlightPayloadBytes)
+	require.EqualValues(t, domains-2, full.Rejections.DatagramLimit)
+	for _, owner := range owners {
+		wg.Go(owner.Close)
+	}
+	wg.Wait()
+	released := root.AggregateSnapshot()
+	require.Zero(t, released.InFlightDatagrams)
+	require.Zero(t, released.InFlightFragments)
+	require.Zero(t, released.InFlightPayloadBytes)
+	require.Equal(t, full.Rejections, released.Rejections)
+}

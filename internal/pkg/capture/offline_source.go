@@ -76,7 +76,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 		return err
 	}
 	ctx = WithOfflineESPConfig(ctx, *esp)
-	ctx, err = withOfflineIPv6Pool(ctx)
+	ctx, err = withOfflineFragmentPools(ctx)
 	if err != nil {
 		return err
 	}

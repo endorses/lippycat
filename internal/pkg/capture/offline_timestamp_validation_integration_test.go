@@ -60,7 +60,7 @@ func checkOfflineTimestampFailure(t *testing.T, data []byte, message string, pri
 	require.NoError(t, err)
 	location := cursor.reader.(interface{ PacketLocation() offlinePacketLocation }).PacketLocation()
 	cleanup, previous, sequence := cursor.cleanup, cursor.previous, cursor.sequence
-	ip4Clock, ip6Clock := cursor.ip4.highWater, cursor.ip6.pool.highWater
+	ip4Clock, ip6Clock := cursor.ip4.highWater, cursor.ip6.expiry.highWater
 	_, err = cursor.Next(context.Background())
 	require.ErrorContains(t, err, message)
 	require.Equal(t, location, cursor.reader.(interface{ PacketLocation() offlinePacketLocation }).PacketLocation())
@@ -68,7 +68,7 @@ func checkOfflineTimestampFailure(t *testing.T, data []byte, message string, pri
 	require.Equal(t, previous, cursor.previous)
 	require.Equal(t, sequence, cursor.sequence)
 	require.Equal(t, ip4Clock, cursor.ip4.highWater)
-	require.Equal(t, ip6Clock, cursor.ip6.pool.highWater)
+	require.Equal(t, ip6Clock, cursor.ip6.expiry.highWater)
 
 	// Indexed preparation must not publish a partial index after accepting the
 	// first locator, and all temporary storage charges must be released.

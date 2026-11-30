@@ -9,6 +9,7 @@ import (
 
 type ipv4ConfigKey struct{}
 type ipv6ConfigKey struct{}
+type offlineIPv4PoolKey struct{}
 type offlineIPv6PoolKey struct{}
 
 // WithIPv6DefragConfig supplies typed limits for an ordered input pass. Grouped
@@ -17,7 +18,7 @@ func WithIPv6DefragConfig(ctx context.Context, config IPv6DefragConfig) context.
 	return context.WithValue(ctx, ipv6ConfigKey{}, config)
 }
 
-// WithIPv4DefragConfig supplies typed limits for each isolated IPv4 reader.
+// WithIPv4DefragConfig supplies typed IPv4 limits shared across a physical input pass.
 // The explicit context value, including its zero default marker, owns precedence.
 func WithIPv4DefragConfig(ctx context.Context, config IPv4DefragConfig) context.Context {
 	return context.WithValue(ctx, ipv4ConfigKey{}, config)
@@ -34,10 +35,10 @@ func offlineIPv6Config(ctx context.Context) (IPv6DefragConfig, error) {
 	}
 	return IPv6DefragConfigFromViper()
 }
-func withOfflineIPv6Pool(ctx context.Context) (context.Context, error) {
+func withOfflineFragmentPools(ctx context.Context) (context.Context, error) {
 	ctx = withOfflineInterfaceBudget(ctx)
-	// Freeze both families once per pass. IPv4 remains independently budgeted
-	// per cursor; only IPv6 siblings share the pool's retained reservations.
+	// Freeze both budgets once per pass. Each file owns separate correlation
+	// state inside the shared per-family reservations.
 	v4, err := offlineIPv4Config(ctx)
 	if err != nil {
 		return nil, err
@@ -46,16 +47,34 @@ func withOfflineIPv6Pool(ctx context.Context) (context.Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	pool, err := NewIPv6DefragmenterWithConfig(config)
+	ipv6Pool, err := NewIPv6DefragmenterWithConfig(config)
 	if err != nil {
 		return nil, err
 	}
+	ipv4Pool, err := NewIPv4DefragmenterWithConfig(v4)
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithValue(ctx, offlineIPv4PoolKey{}, ipv4Pool)
 	ctx = WithIPv4DefragConfig(ctx, v4)
-	return context.WithValue(ctx, offlineIPv6PoolKey{}, pool), nil
+	return context.WithValue(ctx, offlineIPv6PoolKey{}, ipv6Pool), nil
+}
+func offlineIPv4Owner(ctx context.Context) (*IPv4Defragmenter, error) {
+	if pool, ok := ctx.Value(offlineIPv4PoolKey{}).(*IPv4Defragmenter); ok {
+		// A timestamp-merge cursor may prefetch later records before a sibling
+		// emits its earlier ones. Source-order cursors explicitly supply the pass
+		// high-water timestamp on every record. Both share the same capacity.
+		return pool.NewReaderScope(), nil
+	}
+	config, err := offlineIPv4Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return NewIPv4DefragmenterWithConfig(config)
 }
 func offlineIPv6Owner(ctx context.Context) (*IPv6Defragmenter, error) {
 	if pool, ok := ctx.Value(offlineIPv6PoolKey{}).(*IPv6Defragmenter); ok {
-		return pool.NewScope(), nil
+		return pool.NewReaderScope(), nil
 	}
 	config, err := offlineIPv6Config(ctx)
 	if err != nil {

@@ -16300,3 +16300,7 @@ A complete VXLAN frame carrying a valid IPv4 fragment now retains its physical b
 ### Distinguish best-effort drops before an RPC starts
 
 A missing stream and a local encoding or validation failure now have separate packet-product counters. The processor keeps the latest hunter heartbeat and the snapshot carried in each reported batch distinct. Both counters reach CLI JSON and the remote Nodes and Statistics views. The broader loss-accounting item remains open. [Sender, transport and display verification](../research/hunter-completeness-coverage.md#best-effort-drops-before-an-rpc-starts).
+
+### Share IPv4 reassembly capacity across live domains and open files
+
+The configured IPv4 datagram, fragment and payload limits now apply once per capture producer or offline pass. Timestamp-ordered replay also keeps each reader’s expiry clock independent for IPv4 and IPv6, so reading ahead in another file cannot expire an earlier datagram. [Live admission, file replay and configuration checks](../research/hunter-completeness-coverage.md#share-fragment-capacity-and-preserve-reader-expiry-clocks).

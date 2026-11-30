@@ -306,7 +306,7 @@ func PrepareOfflineLocatorStream(ctx context.Context, devices []pcaptypes.PcapIn
 	if err != nil {
 		return nil, err
 	}
-	ctx, err = withOfflineIPv6Pool(ctx)
+	ctx, err = withOfflineFragmentPools(ctx)
 	if err != nil {
 		return nil, err
 	}

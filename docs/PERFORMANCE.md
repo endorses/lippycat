@@ -998,8 +998,9 @@ configuration. Defaults are 4,096 active datagrams, 16,384 retained fragments,
 16 MiB of retained payload, 128 fragments per datagram, 30 seconds stale age,
 and a 5 second maintenance sweep. Admission at any limit rejects the incoming
 fragment without evicting admitted datagrams. A fragment larger than the payload
-budget or beyond the per-datagram limit is rejected. These limits apply to each
-reassembler; capture-domain partitioning can create separate state owners.
+budget or beyond the per-datagram limit is rejected. All capture domains in one live activation or all files in one ordered pass
+share the IPv4 datagram, fragment and payload limits. Each scope keeps
+separate datagram identities, and each datagram has its own fragment cap.
 YAML and environment settings require positive decimal integer counts and positive
 Go duration strings. Explicit zero, negative, null, fractional, boolean, collection,
 empty or overflowing values are rejected before activation. Canonical environment
@@ -1025,9 +1026,9 @@ mark for expiry rather than wall time. Every valid input record advances it,
 including records excluded by BPF. The shared libpcap loop advances it for each
 visible offline record. Expiry occurs exactly at the idle deadline before lookup,
 even between sweeps; backward timestamps cannot restore expired fragments. Exact
-duplicates do not refresh idle age. Offline scanning also retains its combined IPv4/IPv6 safety budget
-(4,096 flows and 16 MiB), so raising IPv4 limits alone does not raise that
-combined limit.
+duplicates do not refresh idle age. Each offline reader also checks its own IPv4
+state together with the shared IPv6 state against fixed thresholds of 4,096 flows
+and 16 MiB. Raising the configured IPv4 limits leaves these thresholds in place.
 
 Identical duplicate intervals and terminal status consume no additional retention.
 Partial overlaps are accepted only when every overlapping byte agrees. Conflicting
@@ -1108,7 +1109,7 @@ Closing a scope releases its reservations and fences late state or clock updates
 
 For both IP families, rejection snapshots report one primary reason per counted rejected fragment attempt: `malformed`, `overlap_conflict`, `header_conflict`, `terminal_conflict`, `invalidated`, `datagram_limit`, `fragment_limit`, `payload_limit` or `datagram_fragment_limit`. The first failing check in the existing validation and admission order supplies the reason. IPv6 overlap rejection includes identical partial overlaps; IPv4 accepts partial overlaps whose shared bytes agree. Duplicates, completion, idle expiry and explicit scope cleanup remain separate outcomes. Rejection totals and reason counters saturate at `18446744073709551615`; a sticky `saturated` flag marks lower bounds. Retained gauges keep their existing meaning.
 
-The shared capture loop includes `ipv4_rejection_reasons` and `ipv6_rejection_reasons` in its session heartbeats. Local Statistics shows both IP families, retained gauges and nonzero reasons. IPv4 outcomes are summed once across capture domains; IPv6 is sampled once from its shared pool. Offline readers publish one final `Offline fragment diagnostics` log for each physical pass with fragment reassembly work, including failure or cancellation. Final counters include retired file readers; retained gauges are zero after cleanup, which does not count as expiry. Prepared index replay does not count fragment work again. Watch-file Statistics preserves this final global input summary across analysis revisions, independently of the current query. These diagnostics are separate from raw packet loss. Incoming fragments are rejected at capacity; configurable eviction remains unsupported.
+The shared capture loop includes `ipv4_rejection_reasons` and `ipv6_rejection_reasons` in its session heartbeats. Local Statistics shows both IP families, retained gauges and nonzero reasons. Each IP family reports one snapshot of its shared retention pool, including outcomes from retired scopes. Offline readers publish one final `Offline fragment diagnostics` log for each physical pass with fragment reassembly work, including failure or cancellation. Final counters include retired file readers; retained gauges are zero after cleanup, which does not count as expiry. Prepared index replay does not count fragment work again. Watch-file Statistics preserves this final global input summary across analysis revisions, independently of the current query. These diagnostics are separate from raw packet loss. Incoming fragments are rejected at capacity; configurable eviction remains unsupported.
 
 Remote hunter and tap status carries version 1 fragment snapshots through management heartbeats and processor status/topology. An absent snapshot, unknown version/mode or empty capture epoch means unavailable; a qualified snapshot can report measured zero. The capture epoch belongs to the physical activation/pass and is independent of source counter epochs and connection replacement. Snapshots replace previous values; do not sum polls, topology copies, families or epochs. Mode `live` shows last-sampled owner state, including the final sample before retirement; it is not a freshness or readiness guarantee. Mode `offline_final` contains cumulative pass outcomes with retired zero gauges. Remote Statistics and Nodes show each hunter separately. Rejection saturation qualifies only rejected-attempt totals and reasons. Packet-batch status does not carry this breakdown, and the counters do not change flow control or raw packet loss.
 

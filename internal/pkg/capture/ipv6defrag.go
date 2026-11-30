@@ -68,40 +68,55 @@ type IPv6DefragSnapshot struct {
 }
 
 type ipv6Pool struct {
-	mu        sync.Mutex
-	config    IPv6DefragConfig
-	stats     IPv6DefragSnapshot
+	mu     sync.Mutex
+	config IPv6DefragConfig
+	stats  IPv6DefragSnapshot
+}
+
+// The pool lock protects each expiry heap. Live scopes share one clock.
+// Independently primed file readers advance only their own heap.
+type ipv6Expiry struct {
 	oldest    ipv6FlowHeap
 	highWater time.Time
 	clockSet  bool
 	serial    uint64
 }
 
-// IPv6Defragmenter isolates keys while sharing admission, expiry and accounting
-// with sibling scopes. One lock avoids cross-owner expiry lock inversion.
+// IPv6Defragmenter isolates datagram keys while sharing admission and
+// accounting with sibling scopes.
 type IPv6Defragmenter struct {
 	pool    *ipv6Pool
+	expiry  *ipv6Expiry
 	ipFlows map[ipv6FlowKey]*ipv6FragmentList
 	stats   IPv6DefragSnapshot
 	closed  bool
 }
 
 func NewIPv6Defragmenter() *IPv6Defragmenter {
-	return newIPv6Owner(&ipv6Pool{config: defaultIPv6DefragConfig()})
+	return newIPv6Owner(&ipv6Pool{config: defaultIPv6DefragConfig()}, &ipv6Expiry{})
 }
 func NewIPv6DefragmenterWithConfig(config IPv6DefragConfig) (*IPv6Defragmenter, error) {
 	resolved, err := config.Resolve()
 	if err != nil {
 		return nil, err
 	}
-	return newIPv6Owner(&ipv6Pool{config: resolved}), nil
+	return newIPv6Owner(&ipv6Pool{config: resolved}, &ipv6Expiry{}), nil
 }
-func newIPv6Owner(pool *ipv6Pool) *IPv6Defragmenter {
-	return &IPv6Defragmenter{pool: pool, ipFlows: make(map[ipv6FlowKey]*ipv6FragmentList)}
+func newIPv6Owner(pool *ipv6Pool, expiry *ipv6Expiry) *IPv6Defragmenter {
+	return &IPv6Defragmenter{pool: pool, expiry: expiry, ipFlows: make(map[ipv6FlowKey]*ipv6FragmentList)}
 }
 
-// NewScope creates a separate key namespace without another retention budget.
-func (d *IPv6Defragmenter) NewScope() *IPv6Defragmenter { return newIPv6Owner(d.pool) }
+// NewScope creates a separate key namespace on the same budget and clock.
+func (d *IPv6Defragmenter) NewScope() *IPv6Defragmenter {
+	return newIPv6Owner(d.pool, d.expiry)
+}
+
+// NewReaderScope shares the producer's reservations with an independent file
+// cursor. Reading ahead in that cursor cannot expire another cursor's fragments.
+func (d *IPv6Defragmenter) NewReaderScope() *IPv6Defragmenter {
+	return newIPv6Owner(d.pool, &ipv6Expiry{})
+}
+
 func (d *IPv6Defragmenter) Snapshot() IPv6DefragSnapshot {
 	d.pool.mu.Lock()
 	defer d.pool.mu.Unlock()
@@ -167,8 +182,8 @@ func (d *IPv6Defragmenter) DefragIPv6WithTimestamp(ip *layers.IPv6, frag *layers
 	return d.DefragIPv6ScopedWithTimestamp(ip, frag, t, "")
 }
 
-// DefragIPv6ScopedWithTimestamp isolates fragment identities while retaining one
-// shared admission pool and expiry clock. Empty namespace preserves legacy keys.
+// DefragIPv6ScopedWithTimestamp isolates fragment identities within the owner's
+// admission pool and expiry clock. Empty namespace preserves legacy keys.
 func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time, namespace string) (*layers.IPv6, error) {
 	p := d.pool
 	p.mu.Lock()
@@ -176,7 +191,7 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 	if d.closed {
 		return nil, errors.New("defrag6: scope is closed")
 	}
-	p.advanceLocked(t)
+	d.advanceLocked(t)
 	d.stats.ObservedFragments++
 	p.stats.ObservedFragments++
 	reject := func(reason fragmentRejectionReason, err error) (*layers.IPv6, error) {
@@ -281,10 +296,10 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 	}
 	if fl == nil {
 		key.namespace = strings.Clone(namespace)
-		p.serial++
-		fl = &ipv6FragmentList{owner: d, key: key, totalLen: -1, lastSeen: p.highWater, serial: p.serial}
+		d.expiry.serial++
+		fl = &ipv6FragmentList{owner: d, key: key, totalLen: -1, lastSeen: d.expiry.highWater, serial: d.expiry.serial}
 		d.ipFlows[key] = fl
-		heap.Push(&p.oldest, fl)
+		heap.Push(&d.expiry.oldest, fl)
 		d.stats.RetainedDatagrams++
 		p.stats.RetainedDatagrams++
 	}
@@ -305,9 +320,9 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 	p.stats.InFlightFragments++
 	d.stats.InFlightPayloadBytes += addBytes
 	p.stats.InFlightPayloadBytes += addBytes
-	if p.highWater.After(fl.lastSeen) {
-		fl.lastSeen = p.highWater
-		heap.Fix(&p.oldest, fl.heapIndex)
+	if d.expiry.highWater.After(fl.lastSeen) {
+		fl.lastSeen = d.expiry.highWater
+		heap.Fix(&d.expiry.oldest, fl.heapIndex)
 	}
 	if !fl.finalReceived || fl.current != fl.totalLen || fl.first == nil {
 		return nil, nil
@@ -369,7 +384,7 @@ func (p *ipv6Pool) poisonLocked(fl *ipv6FragmentList) {
 }
 func (p *ipv6Pool) removeLocked(fl *ipv6FragmentList) {
 	delete(fl.owner.ipFlows, fl.key)
-	heap.Remove(&p.oldest, fl.heapIndex)
+	heap.Remove(&fl.owner.expiry.oldest, fl.heapIndex)
 	p.releasePayloadLocked(fl)
 	fl.owner.stats.RetainedDatagrams--
 	p.stats.RetainedDatagrams--
@@ -378,33 +393,33 @@ func (p *ipv6Pool) removeLocked(fl *ipv6FragmentList) {
 		p.stats.PoisonedDatagrams--
 	}
 }
-func (p *ipv6Pool) discardLocked(cutoff time.Time) int {
+func (d *IPv6Defragmenter) discardLocked(cutoff time.Time) int {
 	n := 0
-	for len(p.oldest) > 0 && !p.oldest[0].lastSeen.After(cutoff) {
-		fl := p.oldest[0]
+	for len(d.expiry.oldest) > 0 && !d.expiry.oldest[0].lastSeen.After(cutoff) {
+		fl := d.expiry.oldest[0]
 		fl.owner.stats.ExpiredDatagrams++
-		p.stats.ExpiredDatagrams++
-		p.removeLocked(fl)
+		d.pool.stats.ExpiredDatagrams++
+		d.pool.removeLocked(fl)
 		n++
 	}
 	return n
 }
-func (p *ipv6Pool) advanceLocked(t time.Time) {
-	if !p.clockSet || t.After(p.highWater) {
-		p.highWater = t
-		p.clockSet = true
+func (d *IPv6Defragmenter) advanceLocked(t time.Time) {
+	if !d.expiry.clockSet || t.After(d.expiry.highWater) {
+		d.expiry.highWater = t
+		d.expiry.clockSet = true
 	}
-	p.discardLocked(p.highWater.Add(-p.config.StaleAge))
+	d.discardLocked(d.expiry.highWater.Add(-d.pool.config.StaleAge))
 }
 
-// AdvanceTime applies one high-water clock and inclusive expiry to all scopes.
+// AdvanceTime expires fragments in all scopes that share this clock.
 func (d *IPv6Defragmenter) AdvanceTime(t time.Time) {
 	d.pool.mu.Lock()
 	defer d.pool.mu.Unlock()
 	if d.closed {
 		return
 	}
-	d.pool.advanceLocked(t)
+	d.advanceLocked(t)
 }
 func (d *IPv6Defragmenter) DiscardOlderThan(t time.Time) int {
 	d.pool.mu.Lock()
@@ -412,7 +427,7 @@ func (d *IPv6Defragmenter) DiscardOlderThan(t time.Time) int {
 	if d.closed {
 		return 0
 	}
-	return d.pool.discardLocked(t)
+	return d.discardLocked(t)
 }
 func (d *IPv6Defragmenter) inFlight() int { return d.Snapshot().RetainedDatagrams }
 

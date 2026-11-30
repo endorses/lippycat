@@ -8,9 +8,9 @@ import (
 )
 
 // OfflineFragmentDiagnostics is the cumulative fragment work of one physical
-// offline read pass. IPv4 counters sum the independently bounded file readers;
-// IPv6 counters come from their single shared pass pool. Terminal gauges are
-// zero after reader retirement. Retirement does not count as idle expiry.
+// offline read pass. Each family counts work across its shared pass pool.
+// Terminal gauges are zero after reader retirement. Retirement does not count
+// as idle expiry.
 // No source identity or packet contents are retained in this value.
 type OfflineFragmentDiagnostics = FragmentDiagnostics
 
@@ -31,7 +31,7 @@ func WithOfflineFragmentObserver(ctx context.Context, observe OfflineFragmentObs
 
 type offlineFragmentPass struct {
 	mu             sync.Mutex
-	ipv4           IPv4DefragSnapshot
+	ipv4           *IPv4Defragmenter
 	ipv6           *IPv6Defragmenter
 	observe        OfflineFragmentObserver
 	optionObserver OfflineFragmentObserver
@@ -44,22 +44,9 @@ func beginOfflineFragmentPass(ctx context.Context, option ...OfflineFragmentObse
 		p.optionObserver = option[0]
 	}
 	p.observe, _ = ctx.Value(offlineFragmentObserverKey{}).(OfflineFragmentObserver)
+	p.ipv4, _ = ctx.Value(offlineIPv4PoolKey{}).(*IPv4Defragmenter)
 	p.ipv6, _ = ctx.Value(offlineIPv6PoolKey{}).(*IPv6Defragmenter)
 	return context.WithValue(ctx, offlineFragmentPassKey{}, p), p.finish
-}
-
-func (p *offlineFragmentPass) retireIPv4(d *IPv4Defragmenter) {
-	if p == nil || d == nil {
-		return
-	}
-	s := d.Snapshot()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.ipv4.ObservedFragments += s.ObservedFragments
-	p.ipv4.CompletedDatagrams += s.CompletedDatagrams
-	addFragmentRejections(&p.ipv4.RejectedFragments, &p.ipv4.Rejections, s.RejectedFragments, s.Rejections)
-	p.ipv4.ExpiredDatagrams += s.ExpiredDatagrams
-	p.ipv4.CapacityEvictions += s.CapacityEvictions
 }
 
 func (p *offlineFragmentPass) activate() {
@@ -73,11 +60,14 @@ func (p *offlineFragmentPass) activate() {
 
 func (p *offlineFragmentPass) finish() {
 	p.mu.Lock()
-	report := OfflineFragmentDiagnostics{IPv4: p.ipv4}
 	started := p.started
 	p.mu.Unlock()
 	if !started {
 		return
+	}
+	var report OfflineFragmentDiagnostics
+	if p.ipv4 != nil {
+		report.IPv4 = p.ipv4.AggregateSnapshot()
 	}
 	if p.ipv6 != nil {
 		report.IPv6 = p.ipv6.AggregateSnapshot()

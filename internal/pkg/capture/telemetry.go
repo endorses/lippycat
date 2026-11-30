@@ -71,7 +71,6 @@ type telemetryCollector struct {
 	callback           TelemetryCallback
 	fragmentIngress    map[string]FragmentIngress
 	ipv4               *IPv4Defragmenter
-	ipv4Domains        []*IPv4Defragmenter
 	ipv6               *IPv6Defragmenter
 }
 
@@ -84,13 +83,11 @@ func (c *telemetryCollector) reportFragments() {
 	c.fragmentCallbackMu.Lock()
 	defer c.fragmentCallbackMu.Unlock()
 	c.mu.Lock()
-	states, ipv4, ipv6 := c.ipv4Domains, c.ipv4, c.ipv6
+	ipv4, ipv6 := c.ipv4, c.ipv6
 	c.mu.Unlock()
 	var snapshot FragmentDiagnostics
-	if len(states) != 0 {
-		snapshot.IPv4 = sumIPv4Defrag(states)
-	} else if ipv4 != nil {
-		snapshot.IPv4 = ipv4.Snapshot()
+	if ipv4 != nil {
+		snapshot.IPv4 = ipv4.AggregateSnapshot()
 	}
 	if ipv6 != nil {
 		snapshot.IPv6 = ipv6.AggregateSnapshot()
@@ -171,10 +168,8 @@ func (c *telemetryCollector) report(interfaceName string, received, kernelDrops,
 			snapshot.FragmentIngress[name] = stats
 		}
 	}
-	if len(c.ipv4Domains) > 0 {
-		snapshot.IPv4Defrag = sumIPv4Defrag(c.ipv4Domains)
-	} else if c.ipv4 != nil {
-		snapshot.IPv4Defrag = c.ipv4.Snapshot()
+	if c.ipv4 != nil {
+		snapshot.IPv4Defrag = c.ipv4.AggregateSnapshot()
 	}
 	if c.ipv6 != nil {
 		snapshot.IPv6Defrag = c.ipv6.AggregateSnapshot()

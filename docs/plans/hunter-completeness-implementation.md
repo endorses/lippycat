@@ -16328,3 +16328,7 @@ A live fragment sweep now advances both family clocks so delayed workers cannot 
 The effective configuration report now covers 63 settings, including the three independent protocol detector capacities for live capture and file replay. [Detector report and runtime evidence](../research/hunter-completeness-coverage.md#effective-protocol-detector-capacities).
 
 Hunter startup now carries the selected kernel buffer size to every live handle. Bare environment variables no longer override promiscuous mode or buffer size, or make file replay reject otherwise valid input. [Configuration, activation and Linux socket checks](../research/hunter-completeness-coverage.md#live-capture-settings-at-handle-activation).
+
+### Verify VoIP ambiguity at the processor
+
+A finite hunter-to-processor capture now verifies that two dialogs claiming the same media endpoint preserve an independent IP match without assigning an arbitrary Call-ID. Both the processor subscription and the output PCAP are checked. Fork and endpoint-reuse qualification remain open. [Ambiguous RTP coverage](../research/hunter-completeness-coverage.md#ambiguous-rtp-with-an-independent-ip-match).

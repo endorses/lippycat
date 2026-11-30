@@ -37,6 +37,11 @@ func ToPacketBatchWithOfflineFragmentOriginals(batch *pipeline.PacketBatch) (*da
 		if err := capture.VerifyFragmentOriginals(envelope.FragmentOriginals, packet.Data, &value.Packet); err != nil {
 			return nil, fmt.Errorf("encode physical fragment originals: %w", err)
 		}
+		if packet.GetMetadata().GetRtp() != nil {
+			// RTP call annotations come from another packet. This profile
+			// preserves the independent RTP observation and its own metadata.
+			packet.Metadata.Sip = nil
+		}
 		if err := validateFragmentCallID(packet); err != nil {
 			return nil, err
 		}

@@ -1826,7 +1826,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	// afterward cannot retroactively revoke an already admitted send.
 	m.processingMu.Lock()
 	hadPackets := len(batch.Packets) != 0
-	var representationErr error
+	var refusedFragmentGroups uint64
 	kept := batch.Packets[:0]
 	captureAllowed := m.config.FiniteReplayQueue == nil || m.config.CaptureAllowed == nil || m.config.CaptureAllowed(time.Now())
 	for _, envelope := range batch.Packets {
@@ -1840,8 +1840,10 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
-		if m.config.PreserveFragmentOriginals && envelope.FragmentOriginals != nil && !m.independentFragmentSelection(envelope) {
-			representationErr = fmt.Errorf("fragment group has inherited selection: %w", packetwire.ErrFragmentOriginalsUnsupported)
+		if m.config.PreserveFragmentOriginals && envelope.FragmentOriginals != nil && !m.projectIndependentFragmentSelection(envelope) {
+			refusedFragmentGroups++
+			envelope.ReleaseForwardingPayload()
+			continue
 		}
 		kept = append(kept, envelope)
 	}
@@ -1849,15 +1851,20 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	batch.Packets = kept
 	m.observeSender(batch)
 	m.processingMu.Unlock()
+	if refusedFragmentGroups != 0 {
+		err := fmt.Errorf("fragment group has inherited selection: %w", packetwire.ErrFragmentOriginalsUnsupported)
+		m.markFiniteReplayProductionIncomplete(err)
+		m.markDeliveryIncomplete()
+		logger.Warn("Discarding fragment group", "error", err, "products", refusedFragmentGroups, "sequence", batch.Sequence)
+		m.recordForwardingRepresentationRefusal(refusedFragmentGroups)
+	}
 	if hadPackets && len(batch.Packets) == 0 {
 		return true
 	}
 
 	var wireBatch *data.PacketBatch
 	var err error
-	if representationErr != nil {
-		err = representationErr
-	} else if m.config.FiniteReplayQueue != nil {
+	if m.config.FiniteReplayQueue != nil {
 		wireBatch, err = encodeFiniteReplayBatch(m.config.PreserveFragmentOriginals, batch, stream)
 	} else {
 		wireBatch, err = grpcadapter.ToPacketBatch(batch)
@@ -1871,12 +1878,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) {
 		m.markDeliveryIncomplete()
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
-		count := uint64(len(batch.Packets))
-		if recorder, ok := m.statsCollector.(interface{ RecordForwardingRepresentationRefusedPacketProducts(uint64) }); ok {
-			recorder.RecordForwardingRepresentationRefusedPacketProducts(count)
-		} else {
-			m.statsCollector.IncrementDropped(count)
-		}
+		m.recordForwardingRepresentationRefusal(uint64(len(batch.Packets)))
 		// Best-effort rejection is local to this batch. The stream remains
 		// usable for later legacy frames; no RPC or send admission occurred.
 		return true
@@ -2091,6 +2093,14 @@ func (m *Manager) recordQueuedRevalidationRefusal(selectionRejected bool) {
 		return
 	}
 	m.statsCollector.IncrementDropped(1)
+}
+
+func (m *Manager) recordForwardingRepresentationRefusal(count uint64) {
+	if recorder, ok := m.statsCollector.(interface{ RecordForwardingRepresentationRefusedPacketProducts(uint64) }); ok {
+		recorder.RecordForwardingRepresentationRefusedPacketProducts(count)
+	} else {
+		m.statsCollector.IncrementDropped(count)
+	}
 }
 
 func captureRADIUSSelection(envelope *pipeline.PacketEnvelope) {

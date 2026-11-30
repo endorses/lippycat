@@ -179,28 +179,33 @@ func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch
 	return wire, nil
 }
 
-// localSelectionDecision already removed revoked IDs. Owner intersections may
-// still select by allow-empty or by different IDs across owners, leaving no
-// inherited IDs on the wire. Require a surviving independent local alternative
-// whenever the original proof included any such branch.
-func (m *Manager) independentFragmentSelection(packet *pipeline.PacketEnvelope) bool {
-	if packet.HasCaptureEvidence() || len(packet.InheritedMatchedFilterIDs) != 0 {
-		return false
-	}
+// Revalidate the independent alternative when the original proof used
+// inheritance. The version 1 representation can retain the complete datagram
+// with independent selection after removing attribution it cannot carry.
+// localSelectionDecision has already validated the full incoming envelope.
+func (m *Manager) projectIndependentFragmentSelection(packet *pipeline.PacketEnvelope) bool {
+	inherited := packet.HasCaptureEvidence() || len(packet.InheritedMatchedFilterIDs) != 0
 	local := packet.LocalSelection
 	if local == nil {
+		return !inherited
+	}
+	if !inherited && len(local.Owners) == 0 && local.RemoteMedia == ([32]byte{}) && local.RemoteSignalling == nil && local.LearnedBindings == ([32]byte{}) && !local.LearnedMediaProof && len(local.RADIUSInherited) == 0 {
 		return true
 	}
-	if len(local.Owners) == 0 && local.RemoteMedia == ([32]byte{}) && local.RemoteSignalling == nil && local.LearnedBindings == ([32]byte{}) && !local.LearnedMediaProof && len(local.RADIUSInherited) == 0 {
-		return true
+	if local.SourcePolicy == ([32]byte{}) || local.SourcePolicy != m.config.SignallingSelectionToken {
+		matcher, ok := m.applicationFilter.(localSelectionMatcher)
+		if !ok || len(local.Direct) == 0 {
+			return false
+		}
+		selected, _, _ := matcher.CurrentLocalSelection(&pipeline.LocalSelectionProof{Direct: local.Direct})
+		if !selected {
+			return false
+		}
 	}
-	if local.SourcePolicy != ([32]byte{}) && local.SourcePolicy == m.config.SignallingSelectionToken {
-		return true
-	}
-	matcher, ok := m.applicationFilter.(localSelectionMatcher)
-	if !ok || len(local.Direct) == 0 {
-		return false
-	}
-	selected, _, _ := matcher.CurrentLocalSelection(&pipeline.LocalSelectionProof{Direct: local.Direct})
-	return selected
+	packet.CaptureSelectionProof = nil
+	packet.LearnedCaptureEvidence = nil
+	packet.InheritedMatchedFilterIDs = nil
+	packet.MatchedFilterIDs = append(packet.MatchedFilterIDs[:0], packet.DirectMatchedFilterIDs...)
+	// An explicitly required capture policy also owns the projected result.
+	return (SelectionValidator{&m.config, m.applicationFilter}).validCaptureEvidence(packet)
 }

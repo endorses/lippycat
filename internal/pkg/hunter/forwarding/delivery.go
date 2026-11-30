@@ -77,14 +77,14 @@ func (m *Manager) waitDelivery(ctx context.Context, finishReplay bool) error {
 		return ErrDeliveryIncomplete
 	}
 	if finishReplay && m.replayFinished.Load() && m.connCtx.Err() == nil {
-		return nil
+		return m.config.FiniteReplayQueue.deliveryError()
 	}
 	stoppedResult := func() error {
 		if canceled := ctx.Err(); canceled != nil {
 			return canceled
 		}
 		if finishReplay && m.replayFinished.Load() && m.connCtx.Err() == nil {
-			return nil
+			return m.config.FiniteReplayQueue.deliveryError()
 		}
 		if queue := m.config.FiniteReplayQueue; queue != nil {
 			if err := queue.deliveryError(); err != nil {
@@ -147,19 +147,25 @@ func (m *Manager) completeDelivery(request *deliveryRequest) {
 	if err == nil && (m.deliveryIncomplete.Load() || m.connCtx.Err() != nil) {
 		err = ErrDeliveryIncomplete
 	}
-	if err == nil && request.finishReplay {
+	if request.finishReplay && m.connCtx.Err() == nil {
+		// A locally incomplete replay can still have submitted an accepted
+		// prefix. Finish that exact stream and retain the incomplete result.
+		var finishErr error
 		m.streamMu.Lock()
 		finisher, ok := m.stream.(replayDeliveryFinisher)
 		m.streamMu.Unlock()
 		if !ok {
-			err = ErrDeliveryUnsupported
-		} else if finishErr := finisher.FinishReplaySend(request.ctx); finishErr != nil {
-			err = errors.Join(ErrDeliveryIncomplete, finishErr)
+			finishErr = ErrDeliveryUnsupported
+		} else if cause := finisher.FinishReplaySend(request.ctx); cause != nil {
+			finishErr = errors.Join(ErrDeliveryIncomplete, cause)
 		}
-		if err == nil {
+		if finishErr == nil {
 			m.replayFinished.Store(true)
-		} else if !errors.Is(err, ErrReplayTransportRetired) {
+		} else if !errors.Is(finishErr, ErrReplayTransportRetired) {
 			m.markDeliveryIncomplete()
+		}
+		if finishErr != nil {
+			err = errors.Join(err, finishErr)
 		}
 	}
 	// Exactly one sender acknowledgement; capacity one permits a canceled

@@ -95,3 +95,64 @@ func TestHuntVoIPFileReplayPreservesFragmentOriginalsAtProcessor(t *testing.T) {
 		})
 	}
 }
+
+func TestHuntVoIPFragmentGroupKeepsItsIndependentRTPSelection(t *testing.T) {
+	const hunterID = "fragment-rtp-edge"
+	dir := t.TempDir()
+	input := filepath.Join(dir, "media.pcap")
+	certificate, key := voipReplayCertificate(t, dir, hunterID)
+	at := time.Unix(1_700_000_000, 421)
+	invite := eventfixture.DialogMessage("origin", "media-dialog", "INVITE sip:peer@example.invalid SIP/2.0", "", "z9hG4bK-media", "1 INVITE", "", eventfixture.AudioSDP("192.0.2.1", 10000))
+	signalling, err := eventfixture.NetworkDatagram("192.0.2.1", "192.0.2.2", 5060, 5060, invite, at)
+	require.NoError(t, err)
+	rtp := make([]byte, 120)
+	copy(rtp, []byte{0x80, 0x00, 0, 1, 0, 0, 0, 1, 0, 0, 0, 7})
+	fragments := eventfixture.UDPFragmentFrames(t, false, 50, 10000, rtp)
+	inputFile, err := os.Create(input)
+	require.NoError(t, err)
+	writer := pcapgo.NewWriterNanos(inputFile)
+	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	frames := [][]byte{signalling.Packet.Data(), fragments[1], fragments[0]}
+	for i, frame := range frames {
+		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: at.Add(time.Duration(i) * time.Second), CaptureLength: len(frame), Length: len(frame)}, frame))
+	}
+	require.NoError(t, inputFile.Close())
+	for _, independent := range []bool{false, true} {
+		name := "inherited only"
+		if independent {
+			name = "inherited and direct"
+		}
+		t.Run(name, func(t *testing.T) {
+			receiverDir := t.TempDir()
+			output := filepath.Join(receiverDir, "selected.pcap")
+			filters := []*management.Filter{{Id: "origin-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "origin", Enabled: true}}
+			if independent {
+				filters = append(filters, &management.Filter{Id: "media-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.2", Enabled: true})
+			}
+			p := newVoIPReplayReceiver(t, receiverDir, output, certificate, key, filters...)
+			log, err := executeVoIPFileReplay(t, hunterID, p.ListenAddr(), input, certificate, key, 1, "--preserve-fragment-originals", "--sip-port=", "--rtp-port-range=")
+			wantFrames, wantProducts := frames, 2
+			if independent {
+				require.NoError(t, err, "%s", log)
+			} else {
+				require.Error(t, err, "%s", log)
+				require.Contains(t, string(log), "fragment group has inherited selection")
+				wantFrames, wantProducts = frames[:1], 1
+			}
+			require.EqualValues(t, wantProducts, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+			result, err := os.Open(output)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, result.Close()) }()
+			reader, err := pcapgo.NewReader(result)
+			require.NoError(t, err)
+			for i, expected := range wantFrames {
+				frame, info, err := reader.ReadPacketData()
+				require.NoError(t, err)
+				require.Equal(t, expected, frame)
+				require.True(t, at.Add(time.Duration(i)*time.Second).Equal(info.Timestamp))
+			}
+			_, _, err = reader.ReadPacketData()
+			require.ErrorIs(t, err, io.EOF)
+		})
+	}
+}

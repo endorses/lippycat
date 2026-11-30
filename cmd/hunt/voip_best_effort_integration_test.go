@@ -152,6 +152,12 @@ func startVoIPReplayProcessor(t *testing.T, receiver *processor.Processor, filte
 
 func runVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, key string, passes int, extra ...string) {
 	t.Helper()
+	log, err := executeVoIPFileReplay(t, hunterID, address, input, certificate, key, passes, extra...)
+	require.NoError(t, err, "%s", log)
+}
+
+func executeVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, key string, passes int, extra ...string) ([]byte, error) {
+	t.Helper()
 	// Execute the real CLI with fresh Cobra and Viper state and bound the
 	// lifetime of the subprocess if finite replay fails to exit.
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
@@ -164,6 +170,6 @@ func runVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, key 
 	command.Args = append(command.Args, extra...)
 	command.Env = append(command.Environ(), "LIPPYCAT_PRODUCTION=true")
 	log, err := command.CombinedOutput()
-	require.NoError(t, err, "%s", log)
 	require.NoError(t, ctx.Err())
+	return log, err
 }

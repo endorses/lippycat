@@ -319,9 +319,17 @@ func TestFragmentReplayRequiresIndependentSelectionAfterRevalidation(t *testing.
 		{"direct survivor", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token, RemoteSignalling: remote}}, true},
 		{"revoked direct", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"withdrawn": {1}}, RemoteSignalling: remote}}, false},
 		{"source policy", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{SourcePolicy: [32]byte{9}, RemoteMedia: [32]byte{1}}}, true},
-		{"attributed inherited", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token}, InheritedMatchedFilterIDs: []string{"other"}}, false},
-		{"signed grant", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token}, CaptureSelectionProof: []byte("signed")}, false},
+		{"attributed inherited with direct survivor", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token}, InheritedMatchedFilterIDs: []string{"other"}, DirectMatchedFilterIDs: []string{"surviving", "second"}, MatchedFilterIDs: []string{"other", "surviving", "second"}}, true},
+		{"validated signed grant with direct survivor", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token}, CaptureSelectionProof: []byte("signed")}, true},
+		{"inherited wire attribution alone", &pipeline.PacketEnvelope{InheritedMatchedFilterIDs: []string{"other"}}, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.allowed, manager.independentFragmentSelection(tc.packet)) })
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.allowed, manager.projectIndependentFragmentSelection(tc.packet))
+			if tc.allowed {
+				require.Equal(t, tc.packet.DirectMatchedFilterIDs, tc.packet.MatchedFilterIDs)
+				require.Empty(t, tc.packet.InheritedMatchedFilterIDs)
+				require.False(t, tc.packet.HasCaptureEvidence())
+			}
+		})
 	}
 }

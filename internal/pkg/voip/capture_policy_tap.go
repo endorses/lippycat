@@ -44,7 +44,7 @@ func tapFilterProvenance(env *pipeline.PacketEnvelope, direct, inherited []strin
 	env.MatchedFilterIDs = stableFilterIDs(append(append([]string(nil), direct...), inherited...))
 }
 
-func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsip.Event, message []byte, id string, options sharedsip.ParseOptions, retained ...*sipretention.Lease) bool {
+func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsip.Event, message []byte, id string, options sharedsip.ParseOptions, originals *TCPContributors, retained ...*sipretention.Lease) bool {
 	o := h.ensureFlow()
 	if o == nil {
 		return false
@@ -138,7 +138,11 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 		tapFilterProvenance(env, directIDs, inherited)
 		result.Attachment = tapAttachment{remote: receipt, directProof: directProof}
 	}
-	return h.dispatchSIP(o, result)
+	if originals != nil && (h.capturePolicy.policies.Media != MediaLocal || h.capturePolicy.policies.Signalling == SignallingNone ||
+		!direct && h.capturePolicy.policies.Signalling != SignallingAll || !h.hasDirectLocalSIP(event)) {
+		originals = nil
+	}
+	return h.dispatchSIP(o, result, originals)
 }
 
 func envelopeForTapPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {

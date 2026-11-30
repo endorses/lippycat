@@ -143,6 +143,25 @@ func ForEachSequenceRange(sg ScatterGather, visit func(begin, end int, sequence 
 	return true
 }
 
+// ForEachSequenceCaptureRange visits each native sequence range with the
+// capture metadata of its contributing container. A copied page, including a
+// continuation page, retains the metadata of the original TCP segment.
+func ForEachSequenceCaptureRange(sg ScatterGather, visit func(begin, end int, sequence Sequence, info gopacket.CaptureInfo)) bool {
+	native, ok := sg.(*reassemblyObject)
+	if !ok {
+		return false
+	}
+	begin := 0
+	for _, container := range native.all {
+		if length := container.length(); length != 0 {
+			end := begin + length
+			visit(begin, end, container.getSeq(), container.captureInfo())
+			begin = end
+		}
+	}
+	return true
+}
+
 // byteContainer is either a page or a livePacket
 type byteContainer interface {
 	getBytes() []byte

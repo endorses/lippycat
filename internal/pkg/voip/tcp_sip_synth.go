@@ -33,6 +33,10 @@ import (
 // strings. Returns ok=false if the endpoints/addresses cannot be resolved or
 // serialization fails.
 func buildSIPPacketInfo(sipMessage []byte, srcEndpoint, dstEndpoint string, netFlow gopacket.Flow, ts time.Time) (capture.PacketInfo, bool) {
+	return buildSIPPacketInfoWithLink(sipMessage, srcEndpoint, dstEndpoint, netFlow, ts, layers.LinkTypeEthernet)
+}
+
+func buildSIPPacketInfoWithLink(sipMessage []byte, srcEndpoint, dstEndpoint string, netFlow gopacket.Flow, ts time.Time, link layers.LinkType) (capture.PacketInfo, bool) {
 	srcIP := net.IP(netFlow.Src().Raw())
 	dstIP := net.IP(netFlow.Dst().Raw())
 	if len(srcIP) == 0 || len(dstIP) == 0 {
@@ -46,15 +50,6 @@ func buildSIPPacketInfo(sipMessage []byte, srcEndpoint, dstEndpoint string, netF
 	}
 
 	isIPv6 := srcIP.To4() == nil
-
-	eth := &layers.Ethernet{
-		SrcMAC:       net.HardwareAddr{0, 0, 0, 0, 0, 0},
-		DstMAC:       net.HardwareAddr{0, 0, 0, 0, 0, 0},
-		EthernetType: layers.EthernetTypeIPv4,
-	}
-	if isIPv6 {
-		eth.EthernetType = layers.EthernetTypeIPv6
-	}
 
 	tcp := &layers.TCP{
 		SrcPort: layers.TCPPort(srcPort),
@@ -89,33 +84,45 @@ func buildSIPPacketInfo(sipMessage []byte, srcEndpoint, dstEndpoint string, netF
 		netLayer = ip4
 	}
 
-	headerBytes := 14 + 20 + 20
+	headerBytes := 20 + 20
 	if isIPv6 {
 		headerBytes += 20
 	}
-	prependBytes := headerBytes + len(sipMessage)
+	serialized := [...]gopacket.SerializableLayer{nil, netLayer, tcp, gopacket.Payload(sipMessage)}
+	first := 1
 	appendBytes := 0
-	if prependBytes < 60 {
-		appendBytes = 60 - prependBytes
+	if link == layers.LinkTypeEthernet {
+		eth := &layers.Ethernet{
+			SrcMAC:       net.HardwareAddr{0, 0, 0, 0, 0, 0},
+			DstMAC:       net.HardwareAddr{0, 0, 0, 0, 0, 0},
+			EthernetType: layers.EthernetTypeIPv4,
+		}
+		if isIPv6 {
+			eth.EthernetType = layers.EthernetTypeIPv6
+		}
+		serialized[0], first = eth, 0
+		headerBytes += 14
+		appendBytes = max(60-headerBytes-len(sipMessage), 0)
 	}
+	prependBytes := headerBytes + len(sipMessage)
 	// gopacket.Payload.SerializeTo also prepends; reserve the entire frame
 	// before serialization so none of the layer writes grows the backing array.
 	buf := gopacket.NewSerializeBufferExpectedSize(prependBytes, appendBytes)
 	opts := gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}
-	if err := gopacket.SerializeLayers(buf, opts, eth, netLayer, tcp, gopacket.Payload(sipMessage)); err != nil {
+	if err := gopacket.SerializeLayers(buf, opts, serialized[first:]...); err != nil {
 		logger.Debug("Failed to synthesize SIP packet for TCP forwarding", "error", err)
 		return capture.PacketInfo{}, false
 	}
 
 	raw := buf.Bytes()
-	pkt := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
+	pkt := gopacket.NewPacket(raw, link, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
 	pkt.Metadata().CaptureInfo = gopacket.CaptureInfo{
 		Timestamp:     ts,
 		CaptureLength: len(raw),
 		Length:        len(raw),
 	}
 	return capture.PacketInfo{
-		LinkType: layers.LinkTypeEthernet,
+		LinkType: link,
 		Packet:   pkt,
 	}, true
 }

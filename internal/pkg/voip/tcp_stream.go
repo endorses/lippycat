@@ -62,6 +62,10 @@ type retainedSIPMessageHandler interface {
 	HandleRetainedParsedSIPMessageFromSource([]byte, sharedsip.Event, string, string, gopacket.Flow, gopacket.Flow, pipeline.SourceProvenance, *sipretention.Lease) bool
 }
 
+type tcpOriginalSIPMessageHandler interface {
+	HandleRetainedParsedSIPMessageWithTCPOriginals([]byte, sharedsip.Event, string, string, gopacket.Flow, gopacket.Flow, pipeline.SourceProvenance, *sipretention.Lease, *TCPContributors) bool
+}
+
 // bufferedSIPStream implements reassembly.Stream with a buffered channel.
 // This guarantees ReassembledSG() NEVER blocks, which is critical because:
 // 1. The assembler calls ReassembledSG() synchronously from the packet loop
@@ -1278,6 +1282,9 @@ func (s *bufferedSIPStream) readRetainedSipMessageFromReader(bufReader *bufio.Re
 	if len(owners) != 0 {
 		ownership = owners[0]
 	}
+	if ownership != nil {
+		ownership.messageKnown = false
+	}
 	securityConfig := DefaultSecurityConfig()
 	if s.factory != nil && s.factory.config != nil {
 		securityConfig = s.factory.config.Security
@@ -1462,6 +1469,10 @@ func (s *bufferedSIPStream) readSIPStartLine(bufReader *bufio.Reader, owners ...
 		}
 
 		if atBoundary && (isSIPRequestLine(trimmed) || isSIPResponseLine(trimmed)) {
+			if ownership != nil {
+				ownership.messageBegin = ownership.cursor - int64(len(line))
+				ownership.messageKnown = true
+			}
 			return trimmed, scanned, nil
 		}
 
@@ -1627,9 +1638,18 @@ func (s *bufferedSIPStream) processSipMessageFromSourceOwned(sipMessage []byte, 
 	}
 	event, err := sharedsip.Parse(sipMessage, sharedsip.OptionsForEndpoints(capturedAt, srcEndpoint, dstEndpoint))
 	if err == nil && event.CallID != "" {
+		var originalHandler tcpOriginalSIPMessageHandler
+		if s.factory != nil {
+			originalHandler, _ = s.factory.handler.(tcpOriginalSIPMessageHandler)
+		}
 		admitted := false
+		var originals *TCPContributors
 		if ownership != nil {
-			admitted = ownership.admit()
+			admitted, originals, err = ownership.admit(originalHandler != nil)
+			if err != nil {
+				s.recordRetentionError(err)
+				return
+			}
 		} else {
 			admitted = s.beginMessageHandoff()
 		}
@@ -1637,6 +1657,7 @@ func (s *bufferedSIPStream) processSipMessageFromSourceOwned(sipMessage []byte, 
 			return
 		}
 		defer s.endMessageHandoff()
+		defer originals.Release()
 		callID := event.CallID
 		// Increment SIP messages detected counter (voip package)
 		IncrementSIPMessagesDetected()
@@ -1646,7 +1667,9 @@ func (s *bufferedSIPStream) processSipMessageFromSourceOwned(sipMessage []byte, 
 		}
 
 		if s.factory != nil && s.factory.handler != nil {
-			if handler, ok := s.factory.handler.(retainedSIPMessageHandler); ok {
+			if originalHandler != nil {
+				originalHandler.HandleRetainedParsedSIPMessageWithTCPOriginals(sipMessage, event, srcEndpoint, dstEndpoint, s.netFlow, s.transportFlow, source, claim, originals)
+			} else if handler, ok := s.factory.handler.(retainedSIPMessageHandler); ok {
 				handler.HandleRetainedParsedSIPMessageFromSource(sipMessage, event, srcEndpoint, dstEndpoint, s.netFlow, s.transportFlow, source, claim)
 			} else if handler, ok := s.factory.handler.(sourcedSIPMessageHandler); ok {
 				handler.HandleParsedSIPMessageFromSource(sipMessage, event, srcEndpoint, dstEndpoint, s.netFlow, s.transportFlow, source)

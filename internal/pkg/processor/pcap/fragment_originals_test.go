@@ -38,8 +38,8 @@ func TestFragmentBatchWritesPhysicalRecordsBetweenOrdinaryPackets(t *testing.T) 
 		return &data.CapturedPacket{Data: []byte{b}, LinkType: 1, CaptureLength: 1, OriginalLength: 1, TimestampNs: time.Unix(4, 321).UnixNano()}
 	}
 	packets := []*data.CapturedPacket{legacy(1), legacy(99), legacy(4)}
-	require.ErrorContains(t, w.WriteFragmentBatch(t.Context(), packets, []*packetview.FragmentOriginals{nil, testFragmentGroup(t, false), nil}), "no physical timestamp")
-	require.NoError(t, w.WriteFragmentBatch(t.Context(), packets, []*packetview.FragmentOriginals{nil, testFragmentGroup(t, true), nil}))
+	require.ErrorContains(t, w.WriteOriginalBatch(t.Context(), packets, []packetview.OriginalRecords{nil, testFragmentGroup(t, false), nil}), "no physical timestamp")
+	require.NoError(t, w.WriteOriginalBatch(t.Context(), packets, []packetview.OriginalRecords{nil, testFragmentGroup(t, true), nil}))
 	w.Stop()
 	f, err := os.Open(path)
 	require.NoError(t, err)
@@ -58,7 +58,7 @@ func TestFragmentBatchWritesPhysicalRecordsBetweenOrdinaryPackets(t *testing.T) 
 	}
 	_, _, err = r.ReadPacketData()
 	require.ErrorIs(t, err, io.EOF)
-	require.ErrorContains(t, w.WriteFragmentBatch(t.Context(), packets, []*packetview.FragmentOriginals{nil, testFragmentGroup(t, true), nil}), "not active")
+	require.ErrorContains(t, w.WriteOriginalBatch(t.Context(), packets, []packetview.OriginalRecords{nil, testFragmentGroup(t, true), nil}), "not active")
 }
 
 func TestFragmentBatchWaitsForWriteEvenWhenCanceledAfterAdmission(t *testing.T) {
@@ -66,9 +66,9 @@ func TestFragmentBatchWaitsForWriteEvenWhenCanceledAfterAdmission(t *testing.T) 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	group := testFragmentGroup(t, true)
-	packets, groups := []*data.CapturedPacket{nil}, []*packetview.FragmentOriginals{group}
+	packets, groups := []*data.CapturedPacket{nil}, []packetview.OriginalRecords{group}
 	done := make(chan error, 1)
-	go func() { done <- w.WriteFragmentBatch(ctx, packets, groups) }()
+	go func() { done <- w.WriteOriginalBatch(ctx, packets, groups) }()
 	request := <-w.writeQueue
 	cancel()
 	select {
@@ -79,7 +79,7 @@ func TestFragmentBatchWaitsForWriteEvenWhenCanceledAfterAdmission(t *testing.T) 
 	diskErr := errors.New("output failed")
 	request.written <- diskErr
 	require.ErrorIs(t, <-done, diskErr)
-	require.ErrorIs(t, w.WriteFragmentBatch(ctx, packets, groups), context.Canceled)
+	require.ErrorIs(t, w.WriteOriginalBatch(ctx, packets, groups), context.Canceled)
 	require.Empty(t, w.writeQueue)
 }
 
@@ -89,7 +89,7 @@ func TestFragmentBatchReturnsActualWorkerWriteFailure(t *testing.T) {
 	w.Start(t.Context())
 	t.Cleanup(w.Stop)
 	require.NoError(t, w.file.Close())
-	require.ErrorIs(t, w.WriteFragmentBatch(t.Context(), []*data.CapturedPacket{nil}, []*packetview.FragmentOriginals{testFragmentGroup(t, true)}), os.ErrClosed)
+	require.ErrorIs(t, w.WriteOriginalBatch(t.Context(), []*data.CapturedPacket{nil}, []packetview.OriginalRecords{testFragmentGroup(t, true)}), os.ErrClosed)
 	require.ErrorContains(t, w.Flush(t.Context()), "write errors")
 }
 
@@ -117,7 +117,7 @@ func TestAcknowledgedFragmentBatchStopsAtFirstFailedRecord(t *testing.T) {
 	w.Start(t.Context())
 	t.Cleanup(w.Stop)
 	later := &data.CapturedPacket{Data: []byte{4}, LinkType: 1, CaptureLength: 1, OriginalLength: 1, TimestampNs: time.Unix(1, 0).UnixNano()}
-	require.ErrorContains(t, w.WriteFragmentBatch(t.Context(), []*data.CapturedPacket{nil, later}, []*packetview.FragmentOriginals{testFragmentGroup(t, true), nil}), io.ErrShortWrite.Error())
+	require.ErrorContains(t, w.WriteOriginalBatch(t.Context(), []*data.CapturedPacket{nil, later}, []packetview.OriginalRecords{testFragmentGroup(t, true), nil}), io.ErrShortWrite.Error())
 	r, err := pcapgo.NewReader(bytes.NewReader(disk.Bytes()))
 	require.NoError(t, err)
 	first, _, err := r.ReadPacketData()

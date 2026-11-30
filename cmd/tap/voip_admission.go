@@ -48,12 +48,17 @@ type tapVoIPRouting struct {
 	injection      chan source.InjectedPacket
 	shards         int
 	retention      *sipretention.Owner
+	tcpOriginals   *sipretention.Owner
+	retentionError func(error)
+	singleFile     bool
 }
 
 type tapVoIPSourcePolicy struct {
-	Policies         voip.CapturePolicies
-	Resolver         voip.RemoteMediaResolver
-	InterfaceDomains map[string]mediaadmission.DomainID
+	Policies           voip.CapturePolicies
+	Resolver           voip.RemoteMediaResolver
+	InterfaceDomains   map[string]mediaadmission.DomainID
+	RetainTCPOriginals bool
+	SingleReplayFile   bool
 }
 
 // newTapVoIPCapturePass installs fresh native protocol state at a joined source
@@ -64,6 +69,7 @@ func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource,
 	procConfig.ObservationClock = localSource.ProtocolObservationClock()
 	procConfig.FileCorrelationIsolation = localSource.IsFiniteReplay()
 	procConfig.LiveCorrelationIsolation = !localSource.IsFiniteReplay()
+	policies.RetainTCPOriginals = policies.RetainTCPOriginals && procConfig.FileCorrelationIsolation
 	routing, err := newTapVoIPRouting(procConfig, streamConfig, shards, session, grace, interfaces, policies)
 	if err != nil {
 		return tapCapturePass{}, err
@@ -122,6 +128,10 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 	}
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
 	r := &tapVoIPRouting{retention: streamConfig.SIPRetention, workerCtx: workerCtx, cancelWorkers: cancelWorkers, config: cfg, children: make(map[mediaadmission.DomainID]*voipprocessor.SourceAdapter), engines: make(map[mediaadmission.DomainID]*pipeline.ReassemblyEngine), injection: make(chan source.InjectedPacket, 1000), shards: shards, newGeneration: make(map[mediaadmission.DomainID]func(context.Context) (*voip.TapTCPHandler, *pipeline.ReassemblyEngine, error))}
+	if policies.RetainTCPOriginals {
+		r.tcpOriginals, r.retentionError = streamConfig.SIPRetention, streamConfig.OnSIPRetentionError
+		r.singleFile = policies.SingleReplayFile
+	}
 	defer func() {
 		if err != nil {
 			r.Close()
@@ -180,6 +190,9 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 					return nil, nil, err
 				}
 				if err := handler.SetFileCorrelationIsolation(procConfig.FileCorrelationIsolation); err != nil {
+					return nil, nil, err
+				}
+				if err := handler.SetSingleReplayPCAPLayout(r.singleFile); err != nil {
 					return nil, nil, err
 				}
 				if session != nil || len(domains) != 1 {
@@ -270,7 +283,8 @@ func (r *tapVoIPRouting) AssemblePacket(info capture.PacketInfo) bool {
 	if engine == nil {
 		return false
 	}
-	return NewTapTCPAssembler(engine).AssemblePacket(info)
+	assembler := TapTCPAssembler{assembler: engine, originalsOwner: r.tcpOriginals, onRetentionError: r.retentionError, singleReplayFile: r.singleFile}
+	return assembler.AssemblePacket(info)
 }
 func (r *tapVoIPRouting) startGeneration(ctx context.Context) {
 	if r.stopParent == nil {

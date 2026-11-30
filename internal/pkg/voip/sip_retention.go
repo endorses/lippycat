@@ -162,6 +162,11 @@ func pageSIPCosts(count int, context reassembly.AssemblerContext) (uint64, uint6
 			contextBytes += namespaceBytes
 		}
 		for _, value := range info.AncillaryData[:cap(info.AncillaryData)] {
+			if _, original := value.(*tcpOriginalMarker); original {
+				// The frame owns its budget claim independently. Count its
+				// reference in the ancillary array, but never its backing twice.
+				continue
+			}
 			var p, n uint64
 			if source, ok := value.(pipeline.SourceProvenance); ok {
 				p, n, ok = sipContextCosts(source)
@@ -193,9 +198,13 @@ func pageSIPCosts(count int, context reassembly.AssemblerContext) (uint64, uint6
 }
 
 func (p sipPageRetention) ReservePages(count int, context reassembly.AssemblerContext) bool {
+	var original *tcpOriginalMarker
+	if context != nil {
+		original = tcpOriginalFromCapture(context.GetCaptureInfo())
+	}
 	payload, metadata, ok := pageSIPCosts(count, context)
 	var err error
-	if !ok {
+	if !ok || (original != nil && original.lease.Owner() != p.owner) {
 		err = sipretention.ErrTooLarge
 	} else {
 		err = p.owner.Reserve(payload, metadata)
@@ -203,12 +212,18 @@ func (p sipPageRetention) ReservePages(count int, context reassembly.AssemblerCo
 	if err != nil && p.onError != nil {
 		p.onError(err)
 	}
+	if err == nil {
+		original.hold(count)
+	}
 	return err == nil
 }
 func (p sipPageRetention) ReleasePages(count int, context reassembly.AssemblerContext) {
 	payload, metadata, ok := pageSIPCosts(count, context)
 	if !ok {
 		panic("invalid SIP page retention release")
+	}
+	if context != nil {
+		tcpOriginalFromCapture(context.GetCaptureInfo()).release(count)
 	}
 	p.owner.Release(payload, metadata)
 }

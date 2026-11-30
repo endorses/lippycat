@@ -48,7 +48,7 @@ type Writer struct {
 
 type writeRequest struct {
 	packets []*data.CapturedPacket
-	groups  []*packetview.FragmentOriginals
+	groups  []packetview.OriginalRecords
 	written chan error
 	flushed chan error
 }
@@ -132,16 +132,16 @@ func (w *Writer) QueuePackets(packets []*data.CapturedPacket) bool {
 	return w.queue(nil, writeRequest{packets: packets}) == nil
 }
 
-// WriteFragmentBatch submits a mixed native batch in its original logical order.
-// A nonnil group replaces its datagram in this sink only. The caller retains
-// the payload lease until the worker acknowledges the write, even on shutdown.
-func (w *Writer) WriteFragmentBatch(ctx context.Context, packets []*data.CapturedPacket, groups []*packetview.FragmentOriginals) error {
+// WriteOriginalBatch submits a mixed batch in its original logical order.
+// A nonnil group replaces its logical packet in this sink. The caller retains
+// each payload lease until the worker acknowledges the write, even on shutdown.
+func (w *Writer) WriteOriginalBatch(ctx context.Context, packets []*data.CapturedPacket, groups []packetview.OriginalRecords) error {
 	if len(groups) != len(packets) {
-		return errors.New("PCAP fragment batch does not align with packet selection")
+		return errors.New("PCAP original batch does not align with packet selection")
 	}
 	for _, group := range groups {
 		if group != nil {
-			if err := pcaputil.ValidateFragmentOriginals(group); err != nil {
+			if err := pcaputil.ValidateOriginalRecords(group); err != nil {
 				return err
 			}
 		}
@@ -166,7 +166,7 @@ func (r writeRequest) records(yield func(outputRecord) bool) {
 		if r.groups != nil && r.groups[index] != nil {
 			group := r.groups[index]
 			for i := 0; i < group.Len(); i++ {
-				raw, link, ci, _, _ := group.Record(i)
+				raw, link, ci, _ := group.CapturedRecord(i)
 				if !yield(outputRecord{raw: raw, link: link, ci: ci, exact: true}) {
 					return
 				}

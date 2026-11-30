@@ -48,27 +48,27 @@ func ResolveCaptureInfo(timestamp time.Time, data []byte, snaplen uint32, metada
 	return ci, nil
 }
 
-// ValidateFragmentOriginals checks the whole group before accepting any member
+// ValidateOriginalRecords checks the whole group before accepting any member
 // into a classic PCAP sink. Missing physical timestamps have no classic PCAP
 // representation, and the file can describe only one physical link type.
-func ValidateFragmentOriginals(group *packetview.FragmentOriginals) error {
+func ValidateOriginalRecords(group packetview.OriginalRecords) error {
 	if group == nil || group.Len() == 0 {
-		return fmt.Errorf("PCAP fragment group has no original records")
+		return fmt.Errorf("PCAP original group has no records")
 	}
 	var link layers.LinkType
 	for i := 0; i < group.Len(); i++ {
-		data, recordLink, ci, _, known := group.Record(i)
+		data, recordLink, ci, known := group.CapturedRecord(i)
 		if !known {
-			return fmt.Errorf("PCAP fragment record %d has no physical timestamp", i)
+			return fmt.Errorf("PCAP original record %d has no physical timestamp", i)
 		}
 		if err := ValidateCaptureInfo(ci, data, constants.DefaultPCAPSnapLen); err != nil {
-			return fmt.Errorf("PCAP fragment record %d: %w", i, err)
+			return fmt.Errorf("PCAP original record %d: %w", i, err)
 		}
 		if recordLink > math.MaxUint16 {
-			return fmt.Errorf("PCAP fragment record %d has an unrepresentable link type", i)
+			return fmt.Errorf("PCAP original record %d has an unrepresentable link type", i)
 		}
 		if i != 0 && recordLink != link {
-			return fmt.Errorf("PCAP fragment group has mixed link types")
+			return fmt.Errorf("PCAP original group has mixed link types")
 		}
 		link = recordLink
 	}

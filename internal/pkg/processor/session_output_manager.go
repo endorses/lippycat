@@ -274,8 +274,8 @@ func (m *SessionOutputManager) writeExactSessionPacket(admission *CallAdmission,
 
 // Keep one call generation and one output-owner operation for the entire
 // physical group. Packet metadata supplies call routing after analysis.
-func (m *SessionOutputManager) writeSessionFragmentOriginals(admission *CallAdmission, packet *data.CapturedPacket, originals *packetview.FragmentOriginals) error {
-	if err := pcaputil.ValidateFragmentOriginals(originals); err != nil {
+func (m *SessionOutputManager) writeSessionOriginalRecords(admission *CallAdmission, packet *data.CapturedPacket, originals packetview.OriginalRecords) error {
+	if err := pcaputil.ValidateOriginalRecords(originals); err != nil {
 		return err
 	}
 	return m.withPacketWriter(func(writer *PcapWriterManager) error {
@@ -292,9 +292,9 @@ func (m *SessionOutputManager) writeSessionFragmentOriginals(admission *CallAdmi
 			admission = owned
 		}
 		for i := 0; i < originals.Len(); i++ {
-			data, link, ci, _, _ := originals.Record(i)
+			data, link, ci, _ := originals.CapturedRecord(i)
 			if err := writer.writePacketWithAdmissionExact(admission, meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, data, link, packet.Metadata.Rtp != nil, true, ci); err != nil {
-				return fmt.Errorf("write physical call fragment %d: %w", i+1, err)
+				return fmt.Errorf("write original call record %d: %w", i+1, err)
 			}
 		}
 		return nil

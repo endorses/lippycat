@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor"
@@ -37,7 +38,10 @@ import (
 // TapTCPAssembler implements source.TCPAssembler for tap mode.
 // It feeds TCP packets to the assembler for SIP stream reconstruction.
 type TapTCPAssembler struct {
-	assembler *pipeline.ReassemblyEngine
+	assembler        *pipeline.ReassemblyEngine
+	originalsOwner   *sipretention.Owner
+	onRetentionError func(error)
+	singleReplayFile bool
 }
 
 // NewTapTCPAssembler creates a TCP assembler wrapper for tap mode.
@@ -69,12 +73,30 @@ func (a *TapTCPAssembler) AssemblePacket(pktInfo capture.PacketInfo) bool {
 		logger.Error("Refused tap TCP capture scope", "error", err)
 		return false
 	}
+	if a.originalsOwner != nil && kind == pipeline.SourcePCAPReplay && a.supportsOriginalLink(pktInfo) {
+		original, release, err := voip.RetainTCPOriginal(pktInfo, a.originalsOwner)
+		if release != nil {
+			defer release()
+		}
+		if err != nil {
+			if a.onRetentionError != nil {
+				a.onRetentionError(err)
+			}
+		} else if original != nil {
+			assemblyContext.info.AncillaryData = append(assemblyContext.info.AncillaryData, original)
+		}
+	}
 	if err := a.assembler.AssembleWithContext(env, assemblyContext); err != nil {
 		logger.Error("Failed to assemble tap TCP packet", "error", err)
 		return false
 	}
 
 	return true
+}
+
+func (a *TapTCPAssembler) supportsOriginalLink(info capture.PacketInfo) bool {
+	return info.LinkType == layers.LinkTypeEthernet || info.LinkType == layers.LinkTypeRaw && a.singleReplayFile &&
+		info.Provenance != nil && info.Provenance.Context.Format == offline.CaptureFormatPCAP
 }
 
 var (
@@ -631,8 +653,14 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	localSource.SetSelectionPolicy(selectionPolicy)
 	reassemblyShards := cmdutil.GetIntConfig("tap.voip.tcp_reassembly_shards", tcpReassemblyShards)
 	streamConfig.TCPDiagnostics = localSource.EnsureTCPDiagnostics()
+	retainTCPOriginals := localSource.IsFiniteReplay() && !config.LIEnabled && !config.LIHandover.Enabled &&
+		policies.Media == voip.MediaLocal && policies.Signalling != voip.SignallingNone &&
+		(config.WriteFile != "" || pcapWriterConfig != nil)
 	runtime.capturePass = func(ctx context.Context) (tapCapturePass, error) {
-		return newTapVoIPCapturePass(ctx, localSource, voipProcConfig, streamConfig, reassemblyShards, admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{Policies: policies, Resolver: remoteResolver, InterfaceDomains: interfaceDomains})
+		return newTapVoIPCapturePass(ctx, localSource, voipProcConfig, streamConfig, reassemblyShards, admissionSession, callCompletionMonitorConfig.GracePeriod, runtime.sourceConfig.Interfaces, tapVoIPSourcePolicy{
+			Policies: policies, Resolver: remoteResolver, InterfaceDomains: interfaceDomains,
+			RetainTCPOriginals: retainTCPOriginals, SingleReplayFile: len(runtime.sourceConfig.OfflineFiles) == 1,
+		})
 	}
 
 	logger.Info("TCP SIP reassembly enabled for tap mode",

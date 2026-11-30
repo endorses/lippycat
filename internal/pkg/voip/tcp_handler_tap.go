@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -27,6 +28,7 @@ import (
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
 )
 
 type tapCallRegistry interface {
@@ -213,6 +215,7 @@ type tapAttachment struct {
 	remote           *tapRemoteReceipt
 	lifetime         callregistry.Lifetime
 	metadata         *data.PacketMetadata
+	tcpOriginals     *TCPContributors // Borrowed until the injection sink settles the handoff.
 	terminal         bool
 	complete         func()
 	accepted         chan struct{}
@@ -263,37 +266,49 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 		}
 		metadata = metadataFromSIPResult(in.Result)
 	}
-	metadataTransferred := false
-	defer func() {
-		if !metadataTransferred {
+	var retained *sipflow.RetainedResult
+	var originals *TCPContributors
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			retained.Release()
 			metadataLease.Release()
-		}
-	}()
-
-	if metadata.Sip == nil || in.Result.Packet == nil {
-		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("tap SIP registry returned no metadata")}
-	}
-	retained, retainErr := in.Retention.Retain()
-	if retainErr != nil {
-		finishMuted()
-		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
+			originals.Release()
+		})
 	}
 	transferred := false
 	defer func() {
 		if !transferred {
-			retained.Release()
+			release()
 		}
 	}()
+
+	if metadata.Sip == nil || in.Result.Packet == nil {
+		finishMuted()
+		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: fmt.Errorf("tap SIP registry returned no metadata")}
+	}
+	var retainErr error
+	retained, retainErr = in.Retention.Retain()
+	if retainErr != nil {
+		finishMuted()
+		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
+	}
+	if attachment.tcpOriginals != nil {
+		originals, retainErr = attachment.tcpOriginals.Retain()
+		if retainErr != nil {
+			finishMuted()
+			return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
+		}
+	}
 	var done chan struct{}
-	var once sync.Once
-	callback := func() { once.Do(func() { retained.Release(); metadataLease.Release() }) }
+	callback := release
 
 	if attachment.terminal {
 		done = make(chan struct{})
+		var processed sync.Once
 		callback = func() {
-			once.Do(func() {
-				retained.Release()
-				metadataLease.Release()
+			processed.Do(func() {
+				release()
 				if attachment.complete != nil {
 					attachment.complete()
 				}
@@ -301,7 +316,11 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 			})
 		}
 	}
-	injected := source.InjectedPacket{PacketInfo: captureadapter.ToPacketInfo(in.Result.Packet), Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: func() { retained.Release(); metadataLease.Release() }}
+	info := captureadapter.ToPacketInfo(in.Result.Packet)
+	if originals != nil {
+		info.TCPOriginals = originals.Records()
+	}
+	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release}
 	injected.LocalSignalling = attachment.localSignalling
 	if s.capturePolicy != nil && s.capturePolicy.policies.Media == MediaProcessor {
 		injected.RemoteSignallingEvaluated = true
@@ -314,7 +333,6 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 	select {
 	case s.ch <- injected:
 		transferred = true
-		metadataTransferred = true
 		if attachment.accepted != nil {
 			close(attachment.accepted)
 		}
@@ -359,6 +377,7 @@ type TapTCPHandler struct {
 	localSIPSelector           *sipusers.Selector
 	liveCorrelationIsolation   bool
 	fileCorrelationIsolation   bool
+	singleReplayPCAPLayout     bool
 	fileCorrelationDomain      uint32
 	fileCorrelationDomainKnown bool
 	sipRetention               *sipretention.Owner
@@ -477,7 +496,7 @@ func (h *TapTCPHandler) HandleSIPMessage(msg []byte, id, src, dst string, nf, tf
 }
 
 func (h *TapTCPHandler) HandleSIPMessageAt(msg []byte, id, src, dst string, nf, tf gopacket.Flow, at time.Time) bool {
-	return h.handleSIPMessage(msg, nil, id, src, dst, nf, tf, at, pipeline.SourceProvenance{})
+	return h.handleSIPMessage(msg, nil, id, src, dst, nf, tf, at, pipeline.SourceProvenance{}, nil, nil)
 }
 
 func (h *TapTCPHandler) HandleParsedSIPMessage(msg []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow) bool {
@@ -488,10 +507,10 @@ func (h *TapTCPHandler) HandleParsedSIPMessage(msg []byte, event sharedsip.Event
 // final byte. Streams may share framing across interfaces in the same domain;
 // their synthesized messages must never inherit an unrelated configured source.
 func (h *TapTCPHandler) HandleParsedSIPMessageFromSource(msg []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, provenance pipeline.SourceProvenance) bool {
-	return h.handleSIPMessage(msg, &event, event.CallID, src, dst, nf, tf, event.Timestamp, provenance)
+	return h.handleSIPMessage(msg, &event, event.CallID, src, dst, nf, tf, event.Timestamp, provenance, nil, nil)
 }
 
-func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id, src, dst string, nf, tf gopacket.Flow, at time.Time, provenance pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {
+func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id, src, dst string, nf, tf gopacket.Flow, at time.Time, provenance pipeline.SourceProvenance, parserLease *sipretention.Lease, originals *TCPContributors) bool {
 	defer discardTCPBufferedPackets(nf, tf)
 	if h.ctx != nil && h.ctx.Err() != nil {
 		return false
@@ -507,11 +526,12 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 		return false
 	}
 	defer packetLease.Release()
-	var parserLease *sipretention.Lease
-	if len(retained) > 0 {
-		parserLease = retained[0]
+	link := layers.LinkTypeEthernet
+	if physical := provenance.PacketProvenance; h.singleReplayPCAPLayout && provenance.Kind == pipeline.SourcePCAPReplay && physical != nil &&
+		physical.Context.Format == offline.CaptureFormatPCAP && physical.OriginalLinkType == layers.LinkTypeRaw {
+		link = layers.LinkTypeRaw
 	}
-	pkt, ok := buildSIPPacketInfo(msg, src, dst, nf, at)
+	pkt, ok := buildSIPPacketInfoWithLink(msg, src, dst, nf, at, link)
 	if !ok {
 		logger.Warn("TCP SIP synthesis failed", "call_id", SanitizeCallIDForLogging(id))
 		return false
@@ -532,8 +552,11 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	capture.StampObservationScope(pkt.Packet, pkt.ObservationScope)
 	capture.StampCapturePolicy(pkt.Packet, provenance.CapturePolicyGeneration)
 	pkt.Provenance = derivedVoIPPacketProvenance(provenance.PacketProvenance, pkt)
+	if provenance.Kind != pipeline.SourcePCAPReplay {
+		originals = nil
+	}
 	if h.capturePolicy.policies != (CapturePolicies{Signalling: SignallingMatched, Media: MediaLocal}) {
-		return h.handlePolicySIP(pkt, event, msg, id, sharedsip.OptionsForEndpoints(at, src, dst), parserLease, packetLease)
+		return h.handlePolicySIP(pkt, event, msg, id, sharedsip.OptionsForEndpoints(at, src, dst), originals, parserLease, packetLease)
 	}
 	o := h.ensureFlow()
 	if o == nil {
@@ -546,12 +569,14 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	}
 	defer cleanupInput()
 	input.ExpectedCallID, input.FilterConfigured = id, true
+	var direct bool
 	input.Match = func(event sharedsip.Event) bool {
 		if h.appFilter != nil {
-			matched, _ := h.matchWithProof(id, pkt.Packet)
-			return matched
+			direct, _ = h.matchWithProof(id, pkt.Packet)
+		} else {
+			direct = containsUserInHeaders(event.Headers)
 		}
-		return containsUserInHeaders(event.Headers)
+		return direct
 	}
 	input.Validate = func(event sharedsip.Event) error {
 		if !h.localSIPAllowed(event, input.Envelope) {
@@ -584,7 +609,14 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 		attachment.localSignalling = local
 		r.Attachment = attachment
 	}
-	return h.dispatchSIP(o, r)
+	if originals != nil && (!direct || !h.hasDirectLocalSIP(input.Event)) {
+		originals = nil
+	}
+	return h.dispatchSIP(o, r, originals)
+}
+
+func (h *TapTCPHandler) hasDirectLocalSIP(event *sharedsip.Event) bool {
+	return !h.localSIPSelector.Configured() || event != nil && h.localSIPSelector.MatchHeaders(event.Headers)
 }
 
 // Freeze both admission branches before observing this message can change its
@@ -635,7 +667,7 @@ func (h *TapTCPHandler) prepareLiveTCPSelection(input *sipflow.Message, id strin
 	return local, lifetime, nil
 }
 
-func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessResult) bool {
+func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessResult, originals *TCPContributors) bool {
 	if r.Stage.Outcome == pipeline.OutcomeAccepted {
 		attachment, _ := r.Attachment.(tapAttachment)
 		metadata := attachment.metadata
@@ -671,6 +703,7 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 		}
 		attachment.metadata, attachment.terminal = metadata, r.Terminal
 		attachment.complete, attachment.accepted, attachment.localSIPSelected = complete, accepted, true
+		attachment.tcpOriginals = originals
 		r.Attachment = attachment
 		r = o.Dispatch(r)
 		if sinkResult, ok := r.Sinks["tap_processor"]; ok && sinkResult.Outcome == pipeline.OutcomeAccepted {
@@ -717,7 +750,13 @@ func (h *TapTCPHandler) matchWithProof(id string, packet gopacket.Packet) (bool,
 }
 
 func (h *TapTCPHandler) HandleRetainedParsedSIPMessageFromSource(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, provenance pipeline.SourceProvenance, lease *sipretention.Lease) bool {
-	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, provenance, lease)
+	return h.HandleRetainedParsedSIPMessageWithTCPOriginals(message, event, src, dst, nf, tf, provenance, lease, nil)
+}
+
+// HandleRetainedParsedSIPMessageWithTCPOriginals borrows the collector's
+// contributors until the sink settles the handoff to LocalSource.
+func (h *TapTCPHandler) HandleRetainedParsedSIPMessageWithTCPOriginals(message []byte, event sharedsip.Event, src, dst string, nf, tf gopacket.Flow, provenance pipeline.SourceProvenance, lease *sipretention.Lease, originals *TCPContributors) bool {
+	return h.handleSIPMessage(message, &event, event.CallID, src, dst, nf, tf, event.Timestamp, provenance, lease, originals)
 }
 
 type retainedTapRegistry interface {
@@ -780,6 +819,18 @@ func (h *TapTCPHandler) SetFileCorrelationIsolation(enabled bool) error {
 		return fmt.Errorf("file correlation isolation is startup-bound")
 	}
 	h.fileCorrelationIsolation = enabled
+	return nil
+}
+
+// SetSingleReplayPCAPLayout lets a native tap preserve the common Raw framing
+// of physical records and synthetic fallback in a single classic capture.
+func (h *TapTCPHandler) SetSingleReplayPCAPLayout(enabled bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.flow != nil {
+		return fmt.Errorf("tap TCP replay layout must be selected before reassembly starts")
+	}
+	h.singleReplayPCAPLayout = enabled
 	return nil
 }
 func (h *TapTCPHandler) correlationKey(envelope *pipeline.PacketEnvelope) (string, error) {

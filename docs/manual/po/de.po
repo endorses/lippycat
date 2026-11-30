@@ -45701,6 +45701,21 @@ msgstr "Bei der Dateiwiedergabe beginnt das Antwortfenster einer angenommenen DN
 msgid "When a selected file-replay packet contains a group of original IP fragments, local unified, per-call and rotating PCAP output writes those physical records in input order within the group. Each record keeps its bytes, timestamp, captured length and original length. Selection uses the reconstructed datagram. The original records share a bounded allowance across both IP versions in each pass. A group that cannot be represented in classic PCAP produces an explicit error."
 msgstr "Enthält ein bei der Dateiwiedergabe ausgewähltes Paket eine Gruppe ursprünglicher IP-Fragmente, geben die lokale gemeinsame PCAP-Datei, die PCAP-Datei pro Anruf und die rotierende PCAP-Ausgabe die physischen Datensätze in der Eingabereihenfolge innerhalb der Gruppe aus. Jeder Datensatz behält seine Bytes, seinen Zeitstempel sowie die erfasste und die ursprüngliche Länge. Die Auswahl verwendet das rekonstruierte Datagramm. Die Originaldatensätze teilen sich in jedem Durchlauf ein begrenztes Speicherkontingent für beide IP-Versionen. Lässt sich eine Gruppe im klassischen PCAP-Format nicht darstellen, wird ein Fehler gemeldet."
 
+#: src/part3-distributed/tap.md:130
+msgid ""
+"With local media selection and both LI and LI handover disabled, `lc tap "
+"voip` file replay writes original TCP records to unified and per-call PCAP "
+"when an independently selected SIP message is made entirely of complete "
+"captured segments that contain exactly that message. This applies to "
+"eligible Ethernet records and to raw IP from a single classic PCAP input. "
+"Classic PCAP uses one link type per file. The records keep their bytes, link "
+"type, timestamps, captured and original lengths in capture order. For "
+"unsupported framing, coalesced segments with neighboring message bytes, "
+"truncated captures, or inherited-only selection, PCAP contains a synthesized "
+"packet carrying only the selected SIP message. Analysis processes one "
+"reconstructed SIP message in either case."
+msgstr "Bei der Dateiwiedergabe mit `lc tap voip`, lokaler Medienauswahl sowie deaktiviertem LI und deaktivierter LI-Übergabe schreibt lippycat die ursprünglichen TCP-Datensätze in gemeinsame PCAP-Dateien und in PCAP-Dateien pro Anruf, wenn eine eigenständig ausgewählte SIP-Nachricht vollständig aus erfassten Segmenten besteht, die genau diese Nachricht enthalten. Dies gilt für geeignete Ethernet-Datensätze und für Raw IP aus einer einzigen klassischen PCAP-Eingabedatei. Klassisches PCAP verwendet pro Datei einen Link-Typ. Die Datensätze bleiben in der Erfassungsreihenfolge und behalten ihre Bytes, ihren Link-Typ, ihre Zeitstempel sowie die erfasste und die ursprüngliche Länge. Bei nicht unterstützter Rahmung, zusammengefassten Segmenten mit Bytes benachbarter Nachrichten, gekürzten Mitschnitten oder ausschließlich geerbter Auswahl enthält die PCAP-Datei ein erzeugtes Paket mit ausschließlich der ausgewählten SIP-Nachricht. Die Analyse verarbeitet in beiden Fällen eine rekonstruierte SIP-Nachricht."
+
 #: src/part3-distributed/tap.md
 msgid "Live `tap voip` uses the same local PCAP behavior for selected IPv4 and IPv6 datagrams that it reconstructs from fragments. All live interfaces share one allowance for retaining fragments. A group can reach PCAP output only when the capture reader observed all its members on the same handle under the same policy generation and that generation is still current at handoff. A policy change can discard an incomplete or queued group. Kernel capture filters must admit the contributing fragments for reconstruction to complete."
 msgstr "Bei Live-Mitschnitten verwendet `tap voip` dieselbe lokale PCAP-Ausgabe für ausgewählte IPv4- und IPv6-Datagramme, die es aus Fragmenten zusammensetzt. Für das Zwischenspeichern von Fragmenten gilt eine gemeinsame Obergrenze für alle Live-Schnittstellen. Eine Gruppe gelangt nur dann in die PCAP-Ausgabe, wenn der Erfassungsleser alle Mitglieder über dasselbe Handle und unter derselben Richtliniengeneration erfasst hat und diese Generation bei der Übergabe noch gilt. Ein Richtlinienwechsel kann zum Verwerfen einer unvollständigen oder eingereihten Gruppe führen. Für einen vollständigen Zusammenbau müssen die Erfassungsfilter des Kernels die beteiligten Fragmente zulassen."

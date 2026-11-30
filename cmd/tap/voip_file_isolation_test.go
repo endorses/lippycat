@@ -165,6 +165,9 @@ func TestTapVoIPCommandIsolatesNativeFileMediaBeforeSelection(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+			if mode == "complete TCP files" {
+				require.Equal(t, layers.LinkTypeEthernet, reader.LinkType(), "multiple raw IP inputs retain synthesized TCP framing")
+			}
 			count := 0
 			for {
 				_, _, err := reader.ReadPacketData()

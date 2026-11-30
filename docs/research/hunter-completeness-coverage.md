@@ -6248,6 +6248,8 @@ Hunter and native tap file replay now compile each configured base restriction a
 
 [Cursor regressions](../../internal/pkg/capture/offline_predicate_test.go) exercise PCAP and PCAPNG. The [hunter and tap comparison](../../internal/pkg/processor/offline_capture_predicate_test.go) checks the hunter buffer and actual tap output file byte for byte. For separate VLAN/UDP and TCP rules, both admit tagged UDP and plain TCP. A local IPv4-only Ethernet restriction refuses tagged frames even when a managed rule matches the VLAN. Live capture still compiles the combined expression, so this evidence only qualifies file replay.
 
+On a live Ethernet handle, libpcap still compiles the local restriction and managed alternatives in a single expression. For example, the `vlan` primitive in a managed `vlan and udp` rule changes the offsets used by a subsequent independent `tcp` rule. The combined program can admit tagged TCP even though neither rule accepts that frame on its own. This leaves the live composition requirement open for both hunter and tap.
+
 ### Native tap DNS and RADIUS handoff between live handles
 
 When live tap handles retire, the source advances the capture generation and clears retained DNS and RADIUS correlation. It binds the new state to the actual epoch reported by the replacement handles at readiness. A failed open leaves the source in the same gap until a retry succeeds. Identical active filters keep the existing capture. The generation fence also applies when a change to transport exclusions actually reopens the capture.

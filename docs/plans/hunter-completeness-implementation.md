@@ -436,7 +436,7 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [x] Default hunter/tap application selection to deny and require explicit allow for unrestricted selection. Exclude capture-only BPF from application selection identities.
 - [x] Derive advertised filter capabilities from the installed capture/application path; preserve an explicitly empty catalog and reject active unsupported families before publication.
 - [x] Distinguish an absent authoritative policy from initialized empty policy. Make empty allow/deny explicit; selectors for a different protocol must not become an empty policy.
-- [x] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication.
+- [ ] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication. [File replay passes; live composition remains open](../research/hunter-completeness-coverage.md#independent-bpf-clauses-in-file-replay).
 - [x] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
 - [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
 - [x] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.

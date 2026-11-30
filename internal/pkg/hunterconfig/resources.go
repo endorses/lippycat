@@ -41,6 +41,7 @@ const LegacyReadTimeoutEnvironment = "PCAP_TIMEOUT_MS"
 var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
 var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
 var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max_bytes", Flag: "event-spool-max-bytes", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", Default: 1 << 30}
+var EventSpoolExhaustionPolicySetting = cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", Default: "drop_oldest"}
 var ForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", Default: "packets"}
 var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
@@ -57,6 +58,7 @@ type Resources struct {
 	CapturePayloadBytes, ForwardingPayloadBytes          uint64
 	EventSpoolMaxBytes                                   uint64
 	EventSpoolMaxAge                                     time.Duration
+	requestedSpoolPolicy, effectiveSpoolPolicy           string
 	forwardMode                                          string
 	DiskEnabled, Promiscuous                             bool
 	NoFilterPolicy                                       string
@@ -202,6 +204,18 @@ func NormalizeForwardMode(value string) (string, error) {
 	}
 }
 
+// NormalizeEventSpoolExhaustionPolicy preserves the empty-string default used by hunter startup.
+func NormalizeEventSpoolExhaustionPolicy(value string) (string, error) {
+	switch policy := strings.ToLower(value); policy {
+	case "":
+		return EventSpoolExhaustionPolicySetting.Default, nil
+	case "drop_oldest", "drop_new":
+		return policy, nil
+	default:
+		return "", fmt.Errorf("%s must be drop_oldest or drop_new", EventSpoolExhaustionPolicySetting.Key)
+	}
+}
+
 func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r, err := ResolveCounts(v, flags)
 	if err != nil {
@@ -224,6 +238,15 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	r.EventSpoolMaxAge, r.sources[EventSpoolMaxAgeKey], err = ResolveEventSpoolMaxAge(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	policy := EventSpoolExhaustionPolicySetting
+	r.requestedSpoolPolicy, r.sources[policy.Key], err = policy.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.effectiveSpoolPolicy, err = NormalizeEventSpoolExhaustionPolicy(r.requestedSpoolPolicy)
 	if err != nil {
 		return Resources{}, err
 	}

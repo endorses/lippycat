@@ -66,7 +66,7 @@ func (c *hunterCommonConfig) stringFields() []hunterCommonStringField {
 		{hunterForwardModeSetting, &c.ForwardMode},
 		{cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", Default: "reliable"}, &c.EventDeliveryProfile},
 		{cmdutil.StringSetting{Key: "hunter.events.spool.dir", Flag: "event-spool-dir", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR", Default: "/var/tmp/lippycat-event-spool"}, &c.EventSpoolDir},
-		{cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", Default: "drop_oldest"}, &c.EventSpoolExhaustionPolicy},
+		{hunterconfig.EventSpoolExhaustionPolicySetting, &c.EventSpoolExhaustionPolicy},
 		{cmdutil.StringSetting{Key: "hunter.packets.delivery_profile", Flag: "packet-delivery-profile", Environment: "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", Default: "best-effort"}, &c.PacketDeliveryProfile},
 		{cmdutil.StringSetting{Key: "hunter.packets.ack_scope", Flag: "packet-ack-scope", Environment: "LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE"}, &c.PacketAckScope},
 		{cmdutil.StringSetting{Key: "hunter.debug_listen", Flag: "debug-listen", Environment: "LIPPYCAT_HUNTER_DEBUG_LISTEN"}, &c.DebugListen},
@@ -178,13 +178,13 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 		return hunterCommonConfig{}, err
 	}
 	c.EventDeliveryProfile = strings.ReplaceAll(strings.ToLower(c.EventDeliveryProfile), "-", "_")
-	c.EventSpoolExhaustionPolicy = strings.ToLower(c.EventSpoolExhaustionPolicy)
+	c.EventSpoolExhaustionPolicy, err = hunterconfig.NormalizeEventSpoolExhaustionPolicy(c.EventSpoolExhaustionPolicy)
+	if err != nil {
+		return hunterCommonConfig{}, err
+	}
 	c.PacketDeliveryProfile = strings.ReplaceAll(strings.ToLower(c.PacketDeliveryProfile), "-", "_")
 	if c.EventDeliveryProfile == "" {
 		c.EventDeliveryProfile = "reliable"
-	}
-	if c.EventSpoolExhaustionPolicy == "" {
-		c.EventSpoolExhaustionPolicy = "drop_oldest"
 	}
 	if c.PacketDeliveryProfile == "" {
 		c.PacketDeliveryProfile = "best_effort"
@@ -194,7 +194,6 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 		allowed    []string
 	}{
 		{"hunter.events.delivery_profile", c.EventDeliveryProfile, []string{"reliable", "memory_only"}},
-		{"hunter.events.spool.exhaustion_policy", c.EventSpoolExhaustionPolicy, []string{"drop_oldest", "drop_new"}},
 		{"hunter.packets.delivery_profile", c.PacketDeliveryProfile, []string{"best_effort", "reliable"}},
 		{"hunter.packets.ack_scope", c.PacketAckScope, []string{"", "receiver", "central"}},
 	} {

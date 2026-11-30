@@ -334,17 +334,14 @@ func validateHunterForwardingConfig(config hunter.Config) error {
 	if config.EventDeliveryProfile == "" {
 		config.EventDeliveryProfile = "reliable"
 	}
-	if config.EventSpoolExhaustionPolicy == "" {
-		config.EventSpoolExhaustionPolicy = "drop_oldest"
-	}
 	if config.ForwardMode != "packets" && config.ForwardMode != "events" {
 		return fmt.Errorf("invalid forward mode %q: must be packets or events", config.ForwardMode)
 	}
 	if config.EventDeliveryProfile != "reliable" && config.EventDeliveryProfile != "memory_only" {
 		return fmt.Errorf("invalid event delivery profile %q: must be reliable or memory-only", config.EventDeliveryProfile)
 	}
-	if config.EventSpoolExhaustionPolicy != "drop_oldest" && config.EventSpoolExhaustionPolicy != "drop_new" {
-		return fmt.Errorf("invalid event spool exhaustion policy %q: must be drop_oldest or drop_new", config.EventSpoolExhaustionPolicy)
+	if _, err := hunterconfig.NormalizeEventSpoolExhaustionPolicy(config.EventSpoolExhaustionPolicy); err != nil {
+		return err
 	}
 	if config.EventFallbackToPackets && config.ForwardMode != "events" {
 		return fmt.Errorf("event fallback to packets is only valid with --forward-mode=events")

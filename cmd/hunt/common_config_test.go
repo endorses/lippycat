@@ -6,7 +6,9 @@ import (
 	"os"
 	"testing"
 
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -180,7 +182,7 @@ func TestHunterCommonEnumCompatibilityAndCrossConstraints(t *testing.T) {
 	require.NoError(t, flags.Set("packet-delivery-profile", "BEST-EFFORT"))
 	require.NoError(t, flags.Set("event-spool-dir", ""))
 	c, err = resolveHunterCommonConfig(v, flags)
-	require.NoError(t, err, "memory-only does not use a spool")
+	require.NoError(t, err, "memory-only delivery accepts an empty spool directory")
 	require.Equal(t, "memory_only", c.EventDeliveryProfile)
 	require.NoError(t, flags.Set("event-delivery-profile", "reliable"))
 	_, err = resolveHunterCommonConfig(v, flags)
@@ -199,6 +201,35 @@ func TestHunterCommonEnumCompatibilityAndCrossConstraints(t *testing.T) {
 		require.ErrorContains(t, err, tc.key)
 		require.NotContains(t, err.Error(), "SECRET")
 		require.NoError(t, flags.Set(tc.flag, old))
+	}
+}
+
+func TestHunterEventSpoolExhaustionPolicyMatchesEffectiveReport(t *testing.T) {
+	v, flags := hunterCommonFixture(t)
+	policy := hunterconfig.EventSpoolExhaustionPolicySetting
+	require.NoError(t, flags.Set("forward-mode", "events"))
+	require.NoError(t, flags.Set("event-delivery-profile", "memory-only"))
+	loadEventSpoolAgeYAML(t, v, "events:\n  spool:\n    exhaustion_policy: invalid-file-value\n")
+	t.Setenv(policy.Environment, "invalid-env-value")
+	for _, tc := range []struct{ requested, effective string }{{"DrOp_NeW", "drop_new"}, {"", "drop_oldest"}} {
+		require.NoError(t, flags.Set(policy.Flag, tc.requested))
+		common, err := resolveHunterCommonConfig(v, flags)
+		require.NoError(t, err)
+		require.Equal(t, tc.effective, common.EventSpoolExhaustionPolicy)
+		resources, err := hunterconfig.Resolve(v, flags)
+		require.NoError(t, err)
+		report, err := resources.Report("offline")
+		require.NoError(t, err)
+		found := false
+		for _, row := range report.Resources {
+			if row.Key == policy.Key {
+				found = true
+				require.Equal(t, cmdutil.SourceFlag, row.Source)
+				require.Equal(t, tc.requested, row.Requested)
+				require.Equal(t, common.EventSpoolExhaustionPolicy, row.Effective)
+			}
+		}
+		require.True(t, found)
 	}
 }
 

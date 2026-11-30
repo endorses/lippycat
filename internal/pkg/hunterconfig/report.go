@@ -96,6 +96,7 @@ func (r Resources) Report(source string) (Report, error) {
 	add(ForwardingPayloadSetting.Key, r.ForwardingPayloadBytes, r.ForwardingPayloadBytes, "bytes", "bytes", "queue_batch_sender_payload", "", true)
 	add(EventSpoolBytesSetting.Key, r.EventSpoolMaxBytes, r.EventSpoolMaxBytes, "bytes", "bytes", "hunter_event_spool", "", r.forwardMode == "events")
 	add(EventSpoolMaxAgeKey, r.EventSpoolMaxAge.String(), int64(r.EventSpoolMaxAge), "Go_duration", "nanoseconds", "hunter_event_spool", "", r.forwardMode == "events")
+	add(EventSpoolExhaustionPolicySetting.Key, r.requestedSpoolPolicy, r.effectiveSpoolPolicy, "policy", "policy", "hunter_event_spool", "", r.forwardMode == "events")
 	add(DiskEnabledSetting.Key, r.DiskEnabled, r.DiskEnabled, "boolean", "boolean", "generation_disk_overflow", "", true)
 	add(DiskBufferSetting.Key, r.DiskMaxMB, disk, "MiB", "bytes", "generation_disk_overflow", "", r.DiskEnabled)
 	sipPriority := r.SIPPriority.Config

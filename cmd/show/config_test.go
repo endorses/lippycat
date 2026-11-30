@@ -28,6 +28,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_PCAP_TIMEOUT_MS", "PCAP_TIMEOUT_MS", "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES",
 		"LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
+		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY",
 		"LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", "LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS",
 		"LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", "LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS",
 		"LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV4_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV4_DEFRAG_STALE_AGE", "LIPPYCAT_IPV4_DEFRAG_SWEEP_INTERVAL",
@@ -67,7 +68,8 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.capture.snaplen": true, "pcap_buffer_size": true, "pcap_timeout_ms": true,
 		"hunter.capture_payload_bytes": true, "hunter.forwarding_payload_bytes": true,
 		"hunter.events.spool.max_bytes": true, "hunter.events.spool.max_age": true,
-		"hunter.disk_buffer.enabled": true, "hunter.disk_buffer.max_mb": true,
+		"hunter.events.spool.exhaustion_policy": true,
+		"hunter.disk_buffer.enabled":            true, "hunter.disk_buffer.max_mb": true,
 	}
 	for _, key := range []string{
 		"hunter.sip_priority.promotion_max_flows", "hunter.sip_priority.promotion_idle_timeout", "hunter.sip_priority.port_hints", "hunter.sip_priority.partial_prefix_hints", "hunter.sip_priority.cleartext_ports",
@@ -465,6 +467,52 @@ func TestShowConfigEffectiveEventSpoolAge(t *testing.T) {
 		require.ErrorContains(t, err, key)
 		require.Empty(t, out)
 		require.NotContains(t, stderr+err.Error(), invalid)
+	}
+}
+
+func TestShowConfigEffectiveEventSpoolExhaustionPolicy(t *testing.T) {
+	isolatedShowConfig(t)
+	const key = "hunter.events.spool.exhaustion_policy"
+	const env = "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY"
+	require.Equal(t, map[string]any{
+		"key": key, "requested": "drop_oldest", "effective": nil,
+		"requested_unit": "policy", "unit": "policy", "scope": "hunter_event_spool",
+		"status": "inactive", "source": "default",
+	}, effectiveResourceRow(t, key, "live"))
+
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+	loadShowConfig(t, "events:\n  delivery_profile: memory_only\n  spool:\n    exhaustion_policy: DrOp_NeW\n")
+	t.Setenv("LIPPYCAT_EVENTS_SPOOL_EXHAUSTION_POLICY", "invalid-alias-environment")
+	for _, source := range []string{"live", "offline"} {
+		row := effectiveResourceRow(t, key, source)
+		require.Equal(t, "viper", row["source"])
+		require.Equal(t, "active", row["status"])
+		require.Equal(t, "DrOp_NeW", row["requested"])
+		require.Equal(t, "drop_new", row["effective"])
+	}
+	t.Setenv(env, "")
+	row := effectiveResourceRow(t, key, "live")
+	require.Equal(t, "environment", row["source"])
+	require.Equal(t, "", row["requested"])
+	require.Equal(t, "drop_oldest", row["effective"])
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "packets")
+	t.Setenv(env, "DROP_NEW")
+	row = effectiveResourceRow(t, key, "offline")
+	require.Equal(t, "inactive", row["status"])
+	require.Equal(t, "DROP_NEW", row["requested"])
+	require.Nil(t, row["effective"])
+}
+
+func TestShowConfigEffectiveRejectsInvalidEventSpoolExhaustionPolicy(t *testing.T) {
+	for _, yaml := range []string{"null", "true", "[drop_new]", "'drop-new'", "' DROP_NEW'", "'PRIVATE_INVALID_POLICY'"} {
+		t.Run(yaml, func(t *testing.T) {
+			isolatedShowConfig(t)
+			loadShowConfig(t, "hunter:\n  events:\n    spool:\n      exhaustion_policy: "+yaml+"\n")
+			out, stderr, err := executeShowConfig(t, "--effective")
+			require.ErrorContains(t, err, "hunter.events.spool.exhaustion_policy")
+			require.Empty(t, out)
+			require.NotContains(t, stderr+err.Error(), "PRIVATE_")
+		})
 	}
 }
 

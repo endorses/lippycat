@@ -16195,3 +16195,7 @@ Re-registration also retires silent packet streams and streams blocked writing a
 ### Verify dependency and generator versions
 
 The management API was regenerated with protoc 36.2 and protoc-gen-go 1.36.12. The dependency audit covers the implementation history, the local gopacket patches and the available CI runs. [Tool and compatibility evidence](../research/hunter-completeness-coverage.md#dependency-and-generator-verification).
+
+### Show the event spool exhaustion policy
+
+The effective configuration report shows the requested spelling, source and normalized event spool policy. It reports applicability for live and offline sources in reliable, memory-only and packet modes. [Configuration verification](../research/hunter-completeness-coverage.md#effective-event-spool-exhaustion-policy).

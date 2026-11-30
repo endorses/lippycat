@@ -18,6 +18,12 @@ type captureDomainState struct {
 	fragments *ttlCache[espFragmentKey, ipv6FragInfo]
 }
 
+// All live domains share these expiry clocks, independently of their fragment keys.
+func (s *captureDomainState) sweepFragments(now time.Time) int {
+	s.ipv6.AdvanceTime(now)
+	return s.ipv4.expireAt(now)
+}
+
 func captureScope(installer FilterInstaller, name string) uint32 {
 	if provider, ok := installer.(FilterScopeProvider); ok {
 		return provider.CaptureScope(name)

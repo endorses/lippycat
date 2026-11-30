@@ -178,33 +178,64 @@ func TestNativeFragmentDispatchRejectsUnavailableOwnedPrefixBeforeAdmission(t *t
 }
 
 func TestLiveFragmentExpiryUsesCaptureClock(t *testing.T) {
+	testLiveFragmentExpiry(t, false)
+}
+
+func TestLiveFragmentSweepPrecedesDelayedAdmission(t *testing.T) {
+	testLiveFragmentExpiry(t, true)
+}
+
+func testLiveFragmentExpiry(t *testing.T, sweepBeforeAdmission bool) {
+	t.Helper()
 	for _, ipv6 := range []bool{false, true} {
 		for _, elapsed := range []time.Duration{time.Second - time.Nanosecond, time.Second} {
-			t.Run(map[bool]string{false: "ipv4", true: "ipv6"}[ipv6]+"/"+elapsed.String(), func(t *testing.T) {
-				frames := udpFragmentFrames(t, ipv6, 5060, []byte("INVITE sip:alice@example.test SIP/2.0\r\nContent-Length: 0\r\n\r\n"))
+			t.Run(map[bool]string{false: "IPv4", true: "IPv6"}[ipv6]+"/"+elapsed.String(), func(t *testing.T) {
+				base4, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{StaleAge: time.Second})
+				require.NoError(t, err)
+				defer base4.Close()
+				base6, err := NewIPv6DefragmenterWithConfig(IPv6DefragConfig{StaleAge: time.Second})
+				require.NoError(t, err)
+				defer base6.Close()
+				base := captureDomainState{ipv4: base4, ipv6: base6}
+				ip4, ip6 := base4.NewScope(), base6.NewScope()
+				defer ip4.Close()
+				defer ip6.Close()
+				stamp := time.Unix(100, 0)
+				admittedAt := stamp
+				if sweepBeforeAdmission {
+					admittedAt = stamp.Add(2 * time.Second)
+					_, err = base4.DefragIPv4WithTimestamp(namespaceFragment(0, true, "OLD FLOW"), stamp)
+					require.NoError(t, err)
+				}
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				receipt := time.Unix(100, 0)
-				buffer, err := NewPacketBufferWithConfig(ctx, PacketBufferConfig{RegularCapacity: 4, LiveObservationNow: func() time.Time { return receipt }})
+				first := true
+				buffer, err := NewPacketBufferWithConfig(ctx, PacketBufferConfig{RegularCapacity: 4, LiveObservationNow: func() time.Time {
+					if first {
+						first = false
+						if sweepBeforeAdmission {
+							// Deliver the earlier worker sample after the idle sweep has
+							// advanced the clock shared with this worker's scope.
+							require.Equal(t, 1, base.sweepFragments(admittedAt))
+							require.Zero(t, base.sweepFragments(admittedAt))
+						}
+						return stamp
+					}
+					return admittedAt.Add(elapsed)
+				}})
 				require.NoError(t, err)
 				defer buffer.Close()
-				ip4, err := NewIPv4DefragmenterWithConfig(IPv4DefragConfig{StaleAge: time.Second})
-				require.NoError(t, err)
-				ip6, err := NewIPv6DefragmenterWithConfig(IPv6DefragConfig{StaleAge: time.Second})
-				require.NoError(t, err)
-				defer ip6.Close()
-				record := 0
+				frames := udpFragmentFrames(t, ipv6, 5060, []byte("UDP contents delivered only for a current datagram"))
 				reader := scriptedPacketReader{read: func() (gopacket.Packet, error) {
-					if record == len(frames) {
+					if len(frames) == 0 {
 						cancel()
 						return nil, io.EOF
 					}
-					packet := fragmentEthernet(t, frames[record], ipv6)
-					if record > 0 {
-						receipt = receipt.Add(elapsed)
+					packet := fragmentEthernet(t, frames[0], ipv6)
+					frames = frames[1:]
+					if len(frames) == 0 {
 						packet.Metadata().Timestamp = packet.Metadata().Timestamp.Add(-time.Hour)
 					}
-					record++
 					return packet, nil
 				}}
 				handle := readinessHandle(t)

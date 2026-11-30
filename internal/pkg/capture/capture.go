@@ -1090,9 +1090,7 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 			case tickTime := <-ticker.C:
 				discarded := 0
 				if !offlineInput {
-					now := buffer.liveObservationTime()
-					sharedV6Defragmenter.AdvanceTime(now)
-					discarded = sharedDefragmenter.DiscardOlderThan(now.Add(-sharedDefragmenter.config.StaleAge))
+					discarded = domainStates[0].sweepFragments(buffer.liveObservationTime())
 				}
 				if tickTime.Sub(lastReport) >= 30*time.Second {
 					lastReport = tickTime

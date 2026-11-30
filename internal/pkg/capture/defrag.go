@@ -376,18 +376,25 @@ func (d *IPv4Defragmenter) defragIPv4(in *layers.IPv4, t time.Time, namespace st
 // call it for every valid record, including non-IPv4 or filtered-out records.
 // Backward timestamps never move the clock back or revive expired state.
 func (d *IPv4Defragmenter) AdvanceTime(t time.Time) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if !d.closed {
-		d.advanceTimeLocked(t)
-	}
+	d.expireAt(t)
 }
 
-func (d *IPv4Defragmenter) advanceTimeLocked(t time.Time) {
+// expireAt advances the shared clock even when the heap is empty. A producer
+// may arrive after an idle sweep with a timestamp it sampled before the sweep.
+func (d *IPv4Defragmenter) expireAt(t time.Time) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return 0
+	}
+	return d.advanceTimeLocked(t)
+}
+
+func (d *IPv4Defragmenter) advanceTimeLocked(t time.Time) int {
 	if !d.clockSet || t.After(d.highWater) {
 		d.highWater, d.clockSet = t, true
 	}
-	d.discardThroughLocked(d.highWater.Add(-d.config.StaleAge))
+	return d.discardThroughLocked(d.highWater.Add(-d.config.StaleAge))
 }
 
 func (d *IPv4Defragmenter) discardThroughLocked(cutoff time.Time) int {

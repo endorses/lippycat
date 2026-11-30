@@ -16318,3 +16318,7 @@ The existing shutdown counter now includes selected packet products refused imme
 For indexed file capture, a selected reassembled IPv4 or IPv6 datagram now exports the physical records admitted to that datagram. Its analysis row retains the assembled bytes. Hunter and tap also preserve the physical frame of a valid single-record IPv4 fragment reached through nested VXLAN or ESP-NULL steps ending in VXLAN. Forwarding an entire multi-record datagram with its physical contributors remains open. [Capture, forwarding and export verification](../research/hunter-completeness-coverage.md#physical-fragment-records-in-indexed-export-and-nested-tunnel-replay).
 
 IPv4 and IPv6 reassembly also preserve both tags on stacked VLAN frames and the original loopback header. UDP analysis now receives the correct payload and lengths on those link types. [Capture and file-reader regressions](../research/hunter-completeness-coverage.md#link-headers-on-reassembled-datagrams).
+
+### Advance shared fragment clocks on idle live interfaces
+
+A live fragment sweep now advances both family clocks so delayed workers cannot prematurely expire a new IPv4 datagram. [Fragment expiry at the deadline](../research/hunter-completeness-coverage.md#live-fragment-expiry-across-an-idle-sweep).

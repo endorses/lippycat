@@ -5,10 +5,16 @@ package hunter
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
+	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
+	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/testutil/manualclock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,6 +69,7 @@ func TestRawDestinationRefusalCountsAtEachGateBeforeAssignment(t *testing.T) {
 	require.NoError(t, h.retainAdmittedPacketBatch(terminalFaultBatch()))
 	got := h.statsCollector.ToProto(0)
 	require.EqualValues(t, 2, got.GetRawDestinationRefusedPacketProducts())
+	require.Zero(t, got.GetShutdownDiscardedPacketProducts())
 	require.Zero(t, got.GetPacketsDropped())
 	require.Zero(t, got.GetPacketsForwarded())
 	after := spool.Status()
@@ -73,4 +80,96 @@ func TestRawDestinationRefusalCountsAtEachGateBeforeAssignment(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pending, afterLosses)
 	require.NoError(t, h.terminalError())
+
+	require.NoError(t, spool.Close())
+	require.ErrorIs(t, h.retainPacketBatch(terminalFaultBatch()), packetspool.ErrClosed)
+	got = h.statsCollector.ToProto(0)
+	require.EqualValues(t, 2, got.GetRawDestinationRefusedPacketProducts())
+	require.Zero(t, got.GetShutdownDiscardedPacketProducts())
+}
+
+func TestReliableProducerCountsSealedProductsAtShutdownBeforeAssignment(t *testing.T) {
+	for _, cutoff := range []string{"drain deadline", "early abort"} {
+		t.Run(cutoff, func(t *testing.T) {
+			cfg := packetspool.Config{Directory: filepath.Join(t.TempDir(), "raw"), SourceID: "edge", DestinationID: "central", AckScope: packetspool.Central, Protection: packetspool.Private}
+			require.NoError(t, packetspool.Initialize(cfg))
+			spool, err := packetspool.Open(cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, spool.Close()) })
+			clock := manualclock.New()
+			coordinator, err := huntershutdown.New(huntershutdown.Limits{DrainTimeout: time.Second, Timeout: 2 * time.Second}, clock)
+			require.NoError(t, err)
+			t.Cleanup(coordinator.Complete)
+			h := &Hunter{
+				ctx: t.Context(), config: Config{HunterID: "edge", BatchSize: 8}, packetSpool: spool,
+				statsCollector: stats.New(), captureManager: huntercapture.New(huntercapture.Config{}, t.Context()),
+				forwardingPayloadPool: payloadbudget.New(1024),
+			}
+			h.shutdown.Store(&hunterShutdownState{coordinator: coordinator})
+			h.filterManager = filtering.New("edge", h.captureManager, h)
+			h.statsCollector.EnableRawDestinationRefusalCounters()
+			producer, err := h.newReliablePacketProducer()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, producer.CloseForShutdown()) })
+
+			coordinator.Stop()
+			shutdownTestTimers(t, clock)
+			clock.Advance(time.Second - time.Nanosecond)
+			producer.AddPacketToBatch(terminalFaultBatch().Packets[0])
+			producer.SendBatch()
+			before := spool.Status()
+			require.EqualValues(t, 1, before.PendingRecords)
+			require.EqualValues(t, 1, before.LastSequence)
+
+			current := true
+			released := 0
+			for i := range 3 {
+				p := terminalFaultBatch().Packets[0]
+				if i == 2 {
+					p.CurrentCaptureSelection = func() bool { return current }
+				}
+				p.ReleaseCaptureSelection = func() {
+					released++
+					// All three selection decisions have been made. Close publication
+					// here so the reliable sink itself observes the cutoff.
+					if released == 1 {
+						if cutoff == "early abort" {
+							coordinator.Abort()
+						} else {
+							clock.Advance(time.Nanosecond)
+						}
+					}
+				}
+				producer.AddPacketToBatch(p)
+			}
+			require.Positive(t, h.forwardingPayloadPool.Snapshot().Bytes)
+			if cutoff == "early abort" {
+				// Shutdown takes precedence when the destination is also blocked.
+				require.NoError(t, spool.BlockDestination(destinationaccess.ReasonOperatorBlock))
+			}
+			current = false
+			producer.SendBatch()
+			producer.SendBatch()
+
+			got := h.statsCollector.ToProto(0)
+			require.EqualValues(t, 2, got.GetShutdownDiscardedPacketProducts())
+			require.EqualValues(t, 1, got.GetSelectionRevalidationRejectedPacketProducts())
+			require.EqualValues(t, 3, got.GetSelectedPacketProducts())
+			require.EqualValues(t, 1, got.GetPacketsDropped())
+			require.EqualValues(t, 1, got.GetBatchChannelDrops())
+			require.Zero(t, got.GetRetirementDiscards())
+			require.Zero(t, got.GetManagerRetirementDiscardedPacketProducts())
+			require.Zero(t, got.GetRawDestinationRefusedPacketProducts())
+			require.Equal(t, 3, released)
+			require.Zero(t, h.forwardingPayloadPool.Snapshot().Bytes)
+			after := spool.Status()
+			require.Equal(t, before.Identity, after.Identity)
+			require.Equal(t, before.LastSequence, after.LastSequence)
+			require.Equal(t, before.PendingRecords, after.PendingRecords)
+			losses, err := spool.PendingLosses()
+			require.NoError(t, err)
+			require.Empty(t, losses)
+			require.NoError(t, h.terminalError())
+		})
+	}
 }

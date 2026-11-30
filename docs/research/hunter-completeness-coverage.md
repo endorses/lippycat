@@ -6324,3 +6324,7 @@ In a timestamp-ordered merge, priming a file with a later timestamp previously e
 ### Effective ESP decoding settings
 
 Previously, `show config --effective` could succeed with an ICV size of seven bytes, although every hunter command rejected it before startup. The report now uses the same strict setting resolution as the hunter. Explicit ESP-NULL decoding takes precedence over heuristic decoding. The report preserves the requested value and source for the inactive heuristic. Both modes use the ICV size, including an explicit zero or automatic detection. With both modes disabled, the effective size is null. [Shared resolver](../../internal/pkg/hunterconfig/esp.go) and [live and offline CLI regressions](../../cmd/show/esp_config_test.go).
+
+### Reliable packet products at the final shutdown cutoff
+
+A reliable hunter previously discarded a sealed batch without recording how many products the final publication cutoff refused. The regression admits one product before the cutoff, then ends publication after selection has rejected one of three further products. The two survivors increment the shutdown count. The first product keeps its original spool sequence, all three later reservations are released, and the receiver owes no receipt for the discarded work. The test exercises both deadline expiry and explicit abort. [Reliable producer and spool regression](../../internal/pkg/hunter/raw_destination_refusals_test.go) and [source counter saturation checks](../../internal/pkg/hunter/stats/retirement_test.go).

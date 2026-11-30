@@ -228,6 +228,8 @@ Disk read, corruption or normalization failures with known packet-product counts
 
 `shutdown_discarded_packet_products` counts forwarding products discarded at the final publication cutoff or during final cleanup. A graceful stop can still drain accepted work. `manager_retirement_discarded_packet_products` counts products discarded when a forwarding manager retires during the run. A batch carried over to its successor counts only if a later owner discards it. Native tap reports its local shutdown count and omits the manager count.
 
+A reliable hunter can finish storing selected packets while shutdown drains. If the final publication deadline passes or the drain is aborted after selection, the hunter counts the surviving packet products in `shutdown_discarded_packet_products`. Those products receive no spool sequence number. Products rejected during selection are counted separately.
+
 Both counters use the source counter epoch and can overlap the legacy drop and retirement totals. Read them separately from queue refusals and selection revalidation. In processor status and received-batch reports, zero means the source measured no discards of that cause. An omitted value means unavailable. A batch sealed before cleanup can report less than a later heartbeat.
 
 `forwarding_representation_refused_packet_products` counts selected packets discarded before a best-effort send when the peer cannot represent a link type, original packet view or replay provenance. If one packet makes the batch unsendable, the count includes every packet still in that batch. Check the hunter heartbeat or the next received batch report for the cumulative count. An absent field means this source does not report the measurement.

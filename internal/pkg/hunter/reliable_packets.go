@@ -134,10 +134,14 @@ func (h *Hunter) reliablePacketStreamFactory() func(context.Context, context.Con
 
 func (h *Hunter) retainPacketBatch(batch *pipeline.PacketBatch) error {
 	if decision := h.packetDestinationProductionDecision(); decision != packetProductionAllowed {
-		// Unassigned work refused by access policy is not a transport loss and
-		// must not consume a raw sequence or fault the independent control lane.
-		if decision == packetProductionDestinationRefused {
+		switch decision {
+		case packetProductionDestinationRefused:
 			h.recordRawDestinationRefusal(batch)
+		case packetProductionShutdown:
+			// The producer has already removed failures of final selection.
+			if batch != nil && h.statsCollector != nil {
+				h.statsCollector.RecordUnassignedShutdownDiscard(uint64(len(batch.Packets)))
+			}
 		}
 		return h.terminalError()
 	}

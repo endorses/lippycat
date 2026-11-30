@@ -55,3 +55,21 @@ func TestDiscardStagesSaturateWithinLegacySourceSnapshot(t *testing.T) {
 	require.True(t, s.GetCountersSaturated())
 	require.False(t, before.GetCountersSaturated())
 }
+
+func TestUnassignedShutdownDiscardSaturatesWithoutChangingLegacyTotals(t *testing.T) {
+	c := New()
+	c.EnablePacketDiscardCounters()
+	before := c.ToProto(0)
+	c.RecordUnassignedShutdownDiscard(math.MaxUint64)
+	require.False(t, c.ToProto(0).GetCountersSaturated())
+	c.RecordUnassignedShutdownDiscard(1)
+	after := c.ToProto(0)
+	require.Equal(t, before.GetCounterEpoch(), after.GetCounterEpoch())
+	require.Zero(t, before.GetShutdownDiscardedPacketProducts())
+	require.Equal(t, uint64(math.MaxUint64), after.GetShutdownDiscardedPacketProducts())
+	require.True(t, after.GetCountersSaturated())
+	require.Zero(t, after.GetBatchChannelDrops())
+	require.Zero(t, after.GetRetirementDiscards())
+	require.Zero(t, after.GetPacketsDropped())
+	require.Zero(t, after.GetManagerRetirementDiscardedPacketProducts())
+}

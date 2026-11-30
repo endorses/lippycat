@@ -274,6 +274,12 @@ func (c *Collector) RecordRetiredProducerRefusal(count uint64, shutdown bool) {
 	c.recordPacketDiscard(count, shutdown, &c.packetsDropped)
 }
 
+// RecordUnassignedShutdownDiscard counts sealed products refused at the raw
+// publication cutoff, before spool custody. This gate has no legacy drop total.
+func (c *Collector) RecordUnassignedShutdownDiscard(count uint64) {
+	c.recordPacketDiscard(count, true, nil)
+}
+
 func (c *Collector) recordPacketDiscard(count uint64, shutdown bool, legacy *atomic.Uint64) {
 	if count == 0 {
 		return
@@ -281,7 +287,9 @@ func (c *Collector) recordPacketDiscard(count uint64, shutdown bool, legacy *ato
 	c.counterMu.RLock()
 	defer c.counterMu.RUnlock()
 	c.discardStagesKnown.Store(true)
-	counterutil.Add(legacy, count, &c.counterSaturated)
+	if legacy != nil {
+		counterutil.Add(legacy, count, &c.counterSaturated)
+	}
 	stage := &c.managerRetirementDiscardedPacketProducts
 	if shutdown {
 		stage = &c.shutdownDiscardedPacketProducts

@@ -189,6 +189,7 @@ type packetProductionDecision uint8
 const (
 	packetProductionAllowed packetProductionDecision = iota
 	packetProductionUnavailable
+	packetProductionShutdown
 	packetProductionDestinationRefused
 )
 
@@ -196,7 +197,7 @@ const (
 // refusal could observe a different destination or shutdown state.
 func (h *Hunter) packetDestinationProductionDecision() packetProductionDecision {
 	if !h.shutdownPublicationAllowed() {
-		return packetProductionUnavailable
+		return packetProductionShutdown
 	}
 	owner := h.packetDestinationAccess
 	spool := h.packetSpool

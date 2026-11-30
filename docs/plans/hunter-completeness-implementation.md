@@ -16308,3 +16308,7 @@ The configured IPv4 datagram, fragment and payload limits now apply once per cap
 ### Inspect the hunter’s ESP decoding settings before capture
 
 The effective configuration report covers 60 settings. It shows both ESP mode switches and the requested integrity check value size for live and offline input. Validation matches hunter startup, including when decoding is disabled. [Configuration projection and CLI tests](../research/hunter-completeness-coverage.md#effective-esp-decoding-settings).
+
+### Count reliable packets discarded after selection at shutdown
+
+The existing shutdown counter now includes selected packet products refused immediately before assignment to the reliable spool. [Publication deadline, early abort and spool checks](../research/hunter-completeness-coverage.md#reliable-packet-products-at-the-final-shutdown-cutoff).

@@ -400,6 +400,14 @@ func (s *Store) ActiveRules() []Binding {
 	return s.activeLocked()
 }
 
+// PublicationSequence lets a producer check that two projections refer to the
+// same learned state without taking a full diagnostic snapshot.
+func (s *Store) PublicationSequence() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status.Sequence
+}
+
 func (s *Store) Status() Status {
 	if s == nil {
 		return Status{}

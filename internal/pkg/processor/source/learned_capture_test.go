@@ -7,11 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/captureadapter"
+	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
+	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	voiprules "github.com/endorses/lippycat/internal/pkg/voip/learnedrules"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -52,6 +57,112 @@ func TestAllLocalAppendPathsKeepExactCapturePolicyGroups(t *testing.T) {
 	require.Equal(t, []byte("signed-policy-b"), last.SignedCapturePolicy)
 	require.Len(t, last.Envelopes, 1)
 	require.Empty(t, last.AfterProcess)
+}
+
+type learnedPublicationResolver struct {
+	sourcePolicyResolver
+	store  *core.Store
+	before func()
+	after  func()
+}
+
+func (r *learnedPublicationResolver) ResolveMedia(packet gopacket.Packet, _ string) (capturepolicy.RemoteCallAssociation, bool) {
+	if f := r.before; f != nil {
+		r.before = nil
+		f()
+	}
+	facts, ok := core.PacketFacts(packet, 0)
+	if !ok {
+		return capturepolicy.RemoteCallAssociation{}, false
+	}
+	resolved := voiprules.ResolvePacket(r.store, facts, 4)
+	if f := r.after; f != nil {
+		r.after = nil
+		f()
+	}
+	if !resolved.Resolved {
+		return capturepolicy.RemoteCallAssociation{}, false
+	}
+	return capturepolicy.RemoteCallAssociation{CallID: resolved.Call.CallID, Lifetime: resolved.Call.Lifetime, SelectionRevision: resolved.Call.SelectionRevision, InheritedFilterIDs: resolved.Call.FilterIDs}, true
+}
+
+func TestTapMixedLearnedCallAndReferencesUseSamePublication(t *testing.T) {
+	for _, update := range []string{"between capture and owner", "between owner and final admission", "stable"} {
+		t.Run(update, func(t *testing.T) {
+			info := sourcePolicyPacket(t, []byte{0x80, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2}, 45000)
+			at := info.Packet.Metadata().Timestamp
+			diagnosticAdapter := core.Adapter{ID: "diagnostic", Version: 1, Validate: func(core.Binding) error { return nil }, Authorize: func(core.Binding) error { return nil }}
+			registry, err := core.NewRegistry(diagnosticAdapter, voiprules.Adapter())
+			require.NoError(t, err)
+			cfg := core.Config{
+				ProcessorID: "central", HunterID: "tap-local", Domains: []core.DomainID{0}, Registry: registry, Clock: offlinePolicyClock{at},
+				MaxRules: 4, MaxBytes: 8192, MaxEndpoints: 4, MaxEndpointsPerRule: 1, MaxSubscribers: 2, SubscriptionBuffer: 2,
+				MaxLifetime: time.Minute, SupportedProtocols: []core.Protocol{core.UDP},
+			}
+			runtime, err := core.NewRuntime(cfg, map[string]core.DomainID{"media": 0}, 4, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, runtime.Store.Close()) })
+			session := core.Session{ProcessorID: "central", Generation: 1}
+			control, err := runtime.Store.StartSession("central", session)
+			require.NoError(t, err)
+			address := netip.MustParseAddr("192.0.2.2")
+			diag := core.Binding{
+				ID: "diagnostic", Session: session, Revision: 1, AdapterID: "diagnostic", ContextVersion: 1,
+				Subject: core.Subject{ID: "device", Incarnation: "one"}, AttributionContext: "diagnostic", Scope: []core.Scope{{HunterID: "tap-local"}},
+				Selectors: []core.Selector{{Address: address, Port: 45000, Protocol: core.UDP}}, Context: []byte("diagnostic/v1"),
+				NotBefore: at.Add(-time.Second), ExpiresAt: at.Add(30 * time.Second),
+			}
+			owner := mediarules.Rule{
+				ID: "first", Session: session, Revision: 1, Scope: []mediarules.Scope{{HunterID: "tap-local"}},
+				Call:      mediarules.CallAssociation{CallID: "call", Lifetime: callregistry.Lifetime{Session: 1, Generation: 1}, SelectionRevision: 1, FilterIDs: []string{"selected"}},
+				Endpoints: []mediarules.Endpoint{{Key: mediaadmission.EndpointKey{Addr: address, Port: 45000}, Kind: mediarules.RTP}},
+				NotBefore: diag.NotBefore, ExpiresAt: diag.ExpiresAt,
+			}
+			roots := []core.Binding{diag}
+			resolver := &learnedPublicationResolver{store: runtime.Store}
+			if update == "between capture and owner" {
+				resolver.before = func() {
+					require.NoError(t, runtime.Store.ApplyDelta(control, 2, []core.Binding{mediarules.ToBinding(owner)}, nil))
+				}
+			} else {
+				roots = append(roots, mediarules.ToBinding(owner))
+			}
+			require.NoError(t, runtime.Store.ApplySnapshot(control, 1, roots))
+			s := NewLocalSource(LocalSourceConfig{ProcessorID: "tap", ProtocolMode: "voip", Interfaces: []string{"media"}, BatchSize: 1, BatchBuffer: 1})
+			s.ctx = t.Context()
+			t.Cleanup(s.radiusProcessor.Close)
+			require.NoError(t, s.SetCapturePolicies(capturepolicy.CapturePolicies{Signalling: capturepolicy.SignallingNone, Media: capturepolicy.MediaProcessor}, resolver))
+			require.NoError(t, s.SetLearnedRuntime(runtime, nil))
+			s.processCapturedPacket(info, nil)
+			require.Len(t, s.Batches(), 1)
+			batch := <-s.Batches()
+			t.Cleanup(batch.RunAfterProcess)
+			if update == "between owner and final admission" {
+				resolver.after = func() {
+					other := owner
+					other.ID, other.Revision, other.Call.CallID = "second", 2, "competing"
+					require.NoError(t, runtime.Store.ApplyDelta(control, 2, []core.Binding{mediarules.ToBinding(other)}, nil))
+				}
+			}
+			batch.RunBeforeProcess()
+			require.Len(t, batch.Envelopes, 1)
+			envelope := batch.Envelopes[0]
+			require.Len(t, envelope.LearnedCaptureEvidence.GetCandidates(), len(roots))
+			require.Equal(t, info.Packet.Data(), envelope.Data)
+			out, err := grpcadapter.ToCapturedPacket(envelope)
+			require.NoError(t, err)
+			if update == "stable" {
+				require.Equal(t, []string{"selected"}, envelope.InheritedMatchedFilterIDs)
+				require.Equal(t, owner.Call.CallID, out.GetMetadata().GetSip().GetCallId())
+			} else {
+				require.Empty(t, envelope.InheritedMatchedFilterIDs)
+				require.Empty(t, envelope.MatchedFilterIDs)
+				require.Nil(t, out.GetMetadata().GetSip())
+			}
+			batch.RunAfterProcess()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
 }
 
 type overflowTrapResolver struct {

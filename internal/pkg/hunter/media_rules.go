@@ -193,6 +193,12 @@ func remoteAssociation(call mediarules.CallAssociation, session mediarules.Sessi
 }
 
 func (r *hunterMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {
+	return r.resolveMedia(packet, iface, false)
+}
+
+// Learned capture also binds ordinary call attribution to its local rule
+// lifetime when a separate signed capture policy controls packet admission.
+func (r *hunterMediaRules) resolveMedia(packet gopacket.Packet, iface string, learnedAttribution bool) (voip.RemoteCallAssociation, bool) {
 	sequence := r.store.Status().Sequence
 	if !r.ready() {
 		return voip.RemoteCallAssociation{}, false
@@ -221,7 +227,7 @@ func (r *hunterMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (v
 		for _, ref := range rule.Call.SelectionGrants {
 			association.InheritedFilterIDs = append(association.InheritedFilterIDs, ref.ID)
 		}
-	} else if r.capturePolicyCurrent == nil {
+	} else if r.capturePolicyCurrent == nil || learnedAttribution {
 		// Ordinary media retains only the verified resolver's uninterrupted
 		// local rule lifetime, never a substitute for a signed media grant.
 		token, valid := r.store.Core().CurrentSelectionToken(rule.ID, rule.Revision, sequence)

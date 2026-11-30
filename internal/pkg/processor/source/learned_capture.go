@@ -88,6 +88,11 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 			envelope.ReleaseForwardingPayload()
 		}
 	}()
+	mixedVoIP := s.config.ProtocolMode == "voip" && remote != nil
+	var captureSequence uint64
+	if mixedVoIP {
+		captureSequence = runtime.Store.PublicationSequence()
+	}
 	selected, err := captureadapter.Select(runtime, envelope)
 	overflow := errors.Is(err, core.ErrCapacity)
 	if err != nil && !overflow {
@@ -117,8 +122,8 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 		return &policyCapture{envelope: envelope, check: check}, nil
 	}
 	var media *capturepolicy.RemoteCallAssociation
-	if s.config.ProtocolMode == "voip" && remote != nil {
-		if association, ok := remote.ResolveMedia(info.Packet, info.Interface); ok {
+	if mixedVoIP {
+		if association, ok := remote.ResolveMedia(info.Packet, info.Interface); ok && runtime.Store.PublicationSequence() == captureSequence {
 			captured := association.Clone()
 			media = &captured
 			if packet.Metadata == nil {
@@ -148,13 +153,13 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 		if len(current.CaptureSelectionProof) != 0 || pipeline.ValidateCaptureEvidence(current) != nil || protected != captureadapter.HasMediaProof(current.LearnedCaptureEvidence) {
 			return false
 		}
-		if media != nil && !current.CallLifecycleRejected {
+		recheckCall := media != nil && !current.CallLifecycleRejected
+		var callSequence uint64
+		var callCurrent bool
+		if recheckCall {
+			callSequence = runtime.Store.PublicationSequence()
 			now, ok := remote.ResolveMedia(current.Packet(), current.Source.InterfaceName)
-			if !ok || !media.SameSelection(now) {
-				current.CallLifecycleRejected = true
-				current.InheritedMatchedFilterIDs = nil
-				current.Metadata = nil
-			}
+			callCurrent = ok && media.SameSelection(now)
 		}
 		direct := s.projectLearnedDirect(current, directProof)
 		if !captureadapter.ValidateLocalCurrent(runtime.Store, current, s.SourceID()) {
@@ -171,6 +176,12 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 				current.Metadata = nil
 			}
 			return true
+		}
+		if recheckCall && (!callCurrent || runtime.Store.PublicationSequence() != callSequence) {
+			current.CallLifecycleRejected = true
+			current.InheritedMatchedFilterIDs = nil
+			current.MatchedFilterIDs = current.DirectMatchedFilterIDs
+			current.Metadata = nil
 		}
 		if !protected {
 			return true

@@ -16269,3 +16269,7 @@ Hunter and tap file readers evaluate each managed BPF clause against the same ph
 ### Bind native tap DNS and RADIUS state to the active live handles
 
 Native tap now observes the actual replacement capture identity when a live handle reopens. Queued old DNS callbacks and RADIUS packets cannot seed the new generation. [Live pipe and split TCP DNS verification](../research/hunter-completeness-coverage.md#native-tap-dns-and-radius-handoff-between-live-handles).
+
+### Recheck media ownership when an endpoint becomes ambiguous
+
+Hunter and tap now verify that mixed learned-media references and any call attributed to the packet belong to a consistent rule publication. A new competing owner strips stale call metadata and inherited filter IDs before handoff. [Actual hunter queues and native tap checks](../research/hunter-completeness-coverage.md#recheck-call-ownership-for-mixed-learned-media).

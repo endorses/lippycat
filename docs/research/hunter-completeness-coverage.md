@@ -6253,3 +6253,9 @@ Hunter and native tap file replay now compile each configured base restriction a
 When live tap handles retire, the source advances the capture generation and clears retained DNS and RADIUS correlation. It binds the new state to the actual epoch reported by the replacement handles at readiness. A failed open leaves the source in the same gap until a retry succeeds. Identical active filters keep the existing capture. The generation fence also applies when a change to transport exclusions actually reopens the capture.
 
 A [pipe-backed live capture regression](../../internal/pkg/processor/source/live_capture_boundary_test.go) covers delayed old RADIUS and DNS originals, equal and backwards times, and failed opens. A [dedicated DNS callback test](../../cmd/tap/dns_evidence_scope_test.go) completes a queued TCP DNS message from the retired capture after reopen. The old message cannot establish evidence in the replacement generation.
+
+### Recheck call ownership for mixed learned media
+
+The hunter previously kept a SIP Call-ID and inherited filter IDs on queued learned media when a second active call claimed the endpoint. The tap could also resolve call ownership from a different rule publication than the one supplying the original learned references. Both producers now require the captured and current owner to agree at handoff. Ambiguous media loses its call attribution while independently permitted packet observations retain their original identity.
+
+The [hunter memory and disk queue regression](../../internal/pkg/hunter/learned_binding_lifetime_test.go) checks a newly competing call and an unrelated endpoint. The [native tap regression](../../internal/pkg/processor/source/learned_capture_test.go) changes the published rules between candidate selection and owner lookup, and again during final handoff. The assertions inspect the output attribution.

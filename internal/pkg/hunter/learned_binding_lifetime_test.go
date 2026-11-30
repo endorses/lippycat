@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
+	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -90,6 +91,86 @@ func TestHunterQueuedLearnedBindingCannotReviveAfterIdenticalReadd(t *testing.T)
 				}
 				produce()
 				require.NotNil(t, receive().LearnedCaptureEvidence)
+			})
+		}
+	}
+}
+
+func TestMixedLearnedHunterRechecksCallOwnershipAtTransport(t *testing.T) {
+	for _, tier := range []string{"memory", "disk"} {
+		for _, update := range []string{"unrelated", "competing"} {
+			t.Run(tier+"/"+update, func(t *testing.T) {
+				h := &Hunter{config: Config{
+					HunterID: "edge", Interfaces: []string{"capture0"}, VoIPMode: true, VoIPMediaPolicy: "processor",
+					MediaRules: mediarules.Settings{ProcessorID: "receiver"}, TLSEnabled: true, TLSCertFile: "certificate", TLSKeyFile: "key",
+					LearnedAdapters: []core.Adapter{reliableGrantDiagnosticAdapter()},
+				}}
+				require.NoError(t, h.configureMediaRules())
+				t.Cleanup(func() { require.NoError(t, h.closeMediaRules()) })
+				original := currentMediaRule()
+				control, err := h.mediaRules.store.StartSession("receiver", original.Session)
+				require.NoError(t, err)
+				diagnostic := core.Binding{
+					ID: "diagnostic", Session: original.Session, Revision: 1, AdapterID: "diagnostic", ContextVersion: 1,
+					Subject: core.Subject{ID: "device", Incarnation: "one"}, AttributionContext: "diagnostic",
+					Intents: []core.IntentRef{{ID: "diagnostic-request", Revision: 1}}, Scope: []core.Scope{{HunterID: "edge"}},
+					Selectors: []core.Selector{{Address: original.Endpoints[0].Key.Addr, Port: original.Endpoints[0].Key.Port, Protocol: core.UDP}},
+					Context:   []byte("diagnostic-v1"), NotBefore: original.NotBefore, ExpiresAt: original.ExpiresAt,
+				}
+				require.NoError(t, h.mediaRules.store.Core().ApplySnapshot(control, 1, []core.Binding{mediarules.ToBinding(original), diagnostic}))
+				raw := mediaRuleTestPacket(t)
+				raw.Metadata().Timestamp = time.Now()
+				info := capture.PacketInfo{Packet: raw, Interface: "capture0", LinkType: layers.LinkTypeRaw}
+				filter, err := NewApplicationFilter(nil)
+				require.NoError(t, err)
+				t.Cleanup(filter.Close)
+				h.applicationFilter = filter
+				cfg := forwarding.Config{HunterID: "edge", BatchSize: 8, DeferAdmission: true, ValidateCaptureSelection: h.captureSelectionAllowed, ValidateRemoteMedia: h.remoteMediaSelectionCurrent}
+				queue := make(chan *pipeline.PacketBatch, 1)
+				if tier == "disk" {
+					cfg.DiskBufferEnabled, cfg.DiskBufferDir, cfg.DiskBufferMaxSize = true, t.TempDir(), 1<<20
+					queue = make(chan *pipeline.PacketBatch)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				manager := forwarding.New(cfg, stats.New(), nil, ctx, queue)
+				t.Cleanup(func() { cancel(); manager.Wait(); require.NoError(t, manager.Close()) })
+				manager.SetApplicationFilter(filter)
+				packet, err := h.learnedCaptureEnvelope(info)
+				require.NoError(t, err)
+				require.NotNil(t, packet)
+				require.Equal(t, original.Call.FilterIDs, packet.InheritedMatchedFilterIDs)
+				_, err = manager.AddObservedPacket(packet)
+				require.NoError(t, err)
+				manager.SendBatch()
+				other := currentMediaRule()
+				other.ID, other.Call.CallID, other.Revision = "other", "another-call", 2
+				other.Call.FilterIDs = []string{"another-filter"}
+				if update == "unrelated" {
+					other.Endpoints[0].Key.Port++
+				}
+				require.NoError(t, h.mediaRules.store.ApplyDelta(control, 2, []mediarules.Rule{other}, nil))
+				_, unique := h.mediaRules.ResolveMedia(raw, "capture0")
+				require.Equal(t, update == "unrelated", unique)
+				stream := &queuedSelectionStream{ctx: ctx, sent: make(chan *data.PacketBatch, 1)}
+				manager.SetStream(stream)
+				manager.ReleaseAdmission()
+				select {
+				case batch := <-stream.sent:
+					require.Len(t, batch.Packets, 1)
+					out := batch.Packets[0]
+					require.Equal(t, raw.Data(), out.Data)
+					require.Len(t, out.GetLearnedCaptureEvidence().GetCandidates(), 2, "both original forensic references remain valid")
+					if update == "competing" {
+						require.Empty(t, out.InheritedMatchedFilterIds)
+						require.Empty(t, out.MatchedFilterIds)
+						require.Nil(t, out.GetMetadata().GetSip())
+					} else {
+						require.Equal(t, original.Call.FilterIDs, out.InheritedMatchedFilterIds)
+						require.Equal(t, original.Call.CallID, out.GetMetadata().GetSip().GetCallId())
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("the independent diagnostic observation did not reach transport")
+				}
 			})
 		}
 	}

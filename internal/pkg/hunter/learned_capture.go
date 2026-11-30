@@ -84,6 +84,11 @@ func (h *Hunter) learnedCaptureEnvelope(info capture.PacketInfo) (*pipeline.Pack
 	if runtime == nil {
 		return nil, nil
 	}
+	mixedVoIP := h.config.VoIPMode && h.mediaRules != nil
+	var callSequence uint64
+	if mixedVoIP {
+		callSequence = runtime.Store.PublicationSequence()
+	}
 	envelope := h.convertPacket(info)
 	selected, err := captureadapter.Select(runtime, envelope)
 	if err != nil {
@@ -104,13 +109,16 @@ func (h *Hunter) learnedCaptureEnvelope(info capture.PacketInfo) (*pipeline.Pack
 		}
 	}
 	metadata := protocolmeta.Enrich(info.Packet, nil, false)
-	if h.config.VoIPMode && h.mediaRules != nil {
-		if association, ok := h.mediaRules.ResolveMedia(info.Packet, info.Interface); ok {
+	if mixedVoIP {
+		// A call first installed after candidate selection cannot own this
+		// observation. Both projections must come from the same publication.
+		if association, ok := h.mediaRules.resolveMedia(info.Packet, info.Interface, true); ok && runtime.Store.PublicationSequence() == callSequence {
 			if metadata == nil {
 				metadata = &data.PacketMetadata{}
 			}
 			metadata.Sip = &data.SIPMetadata{CallId: association.CallID}
 			envelope.InheritedMatchedFilterIDs = append([]string(nil), association.InheritedFilterIDs...)
+			envelope.LocalSelection.RemoteMedia = association.MediaSelectionToken
 		}
 	}
 	if metadata != nil {
@@ -134,10 +142,28 @@ func (h *Hunter) learnedCaptureAllowed(envelope *pipeline.PacketEnvelope) bool {
 	if runtime == nil || pipeline.ValidateCaptureEvidence(envelope) != nil {
 		return false
 	}
+	local := envelope.LocalSelection
+	recheckCall := local != nil && local.RemoteMedia != ([32]byte{}) && !local.LearnedMediaProof
+	var callSequence uint64
+	var callCurrent bool
+	if recheckCall && h.mediaRules != nil {
+		callSequence = runtime.Store.PublicationSequence()
+		current, unique := h.mediaRules.resolveMedia(envelope.Packet(), envelope.Source.InterfaceName, true)
+		callCurrent = unique && current.MediaSelectionToken == local.RemoteMedia
+	}
 	if !captureadapter.ValidateLocalCurrent(runtime.Store, envelope, h.config.HunterID) {
 		// A protected artifact cannot be downgraded. An ordinary binding can
 		// disappear while its separately captured direct predicate survives.
 		return !captureadapter.HasMediaProof(envelope.LearnedCaptureEvidence) && h.retainIndependentLearnedDirect(envelope)
+	}
+	if recheckCall && (!callCurrent || runtime.Store.PublicationSequence() != callSequence) {
+		// The original references still select a raw observation. Attribution
+		// requires the original unique owner in that same publication.
+		envelope.CallLifecycleRejected = true
+		envelope.Metadata = nil
+		envelope.InheritedMatchedFilterIDs = nil
+		envelope.MatchedFilterIDs = append([]string(nil), envelope.DirectMatchedFilterIDs...)
+		local.RemoteMedia = [32]byte{}
 	}
 	protected := false
 	for _, candidate := range envelope.LearnedCaptureEvidence.Candidates {
@@ -180,6 +206,7 @@ func (h *Hunter) retainIndependentLearnedDirect(envelope *pipeline.PacketEnvelop
 		return false
 	}
 	envelope.LearnedCaptureEvidence = nil
+	local.RemoteMedia = [32]byte{}
 	envelope.DirectMatchedFilterIDs = ids
 	envelope.InheritedMatchedFilterIDs = nil
 	envelope.MatchedFilterIDs = append([]string(nil), ids...)

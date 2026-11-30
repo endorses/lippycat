@@ -729,7 +729,7 @@ func (m Model) handleSavePackets() (Model, tea.Cmd) {
 		if m.uiState.SaveInProgress || m.exportRunning() {
 			return m, m.markError(fmt.Errorf("a packet export is already in progress"))
 		}
-		m.uiState.FileDialog.SetPacketMarks(len(m.packetMarks.records))
+		m.uiState.FileDialog.SetPacketMarks(len(m.packetMarks.records), m.offlineDataset() != nil)
 		// Update default filename with current timestamp before opening file dialog
 		m.uiState.FileDialog.SetDefaultFilename(m.generateDefaultFilename())
 		// Open file dialog to start new save

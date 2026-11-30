@@ -419,6 +419,9 @@ func validateCompactBlockPayload(p []byte, wires []byte, widths []int) error {
 	if arena != n {
 		return errors.New("compact trailing arena bytes")
 	}
+	if binary.LittleEndian.Uint16(h[4:]) == 1 {
+		return validateCompactContributorColumns(p, count)
+	}
 	return nil
 }
 

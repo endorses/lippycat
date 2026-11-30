@@ -15,7 +15,9 @@ type PacketProvenance struct {
 	Locator Locator
 	// OriginalLocator references the physical record when ViewRecipe is non-nil.
 	// A nil recipe preserves the legacy completing-fragment metadata contract.
-	OriginalLocator   Locator
+	OriginalLocator Locator
+	// Contributors references the admitted physical records of an indexed reassembly.
+	Contributors      Locator
 	ViewRecipe        *packetview.Recipe
 	Derived           bool
 	SourceIndex       uint32

@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -192,6 +193,7 @@ type fragmentList struct {
 	payloadBytes  int
 	finalEnd      uint16
 	serial        uint64
+	contributors  []offline.FragmentContributor // Indexed input only, in physical arrival order.
 }
 
 type flowHeap []*fragmentList
@@ -227,6 +229,7 @@ func (d *IPv4Defragmenter) removeLocked(fl *fragmentList) bool {
 	d.total.InFlightPayloadBytes -= fl.payloadBytes
 	d.stats.InFlightFragments -= fl.List.Len()
 	d.stats.InFlightPayloadBytes -= fl.payloadBytes
+	fl.contributors = nil
 	return true
 }
 
@@ -253,6 +256,10 @@ func (d *IPv4Defragmenter) DefragIPv4WithTimestamp(in *layers.IPv4, t time.Time)
 // observation domains while sharing one clock, configuration and capacity pool.
 // A namespace is immutable identity, not an independent resource allowance.
 func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time.Time, namespace string) (*layers.IPv4, error) {
+	return d.defragIPv4(in, t, namespace, nil)
+}
+
+func (d *IPv4Defragmenter) defragIPv4(in *layers.IPv4, t time.Time, namespace string, observation *indexedFragmentObservation) (*layers.IPv4, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -352,6 +359,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 		d.removeLocked(fl)
 		return nil, err
 	}
+	observation.admit(&fl.contributors, fl.List.Len(), out != nil)
 	if d.highWater.After(fl.LastSeen) {
 		fl.LastSeen = d.highWater
 		heap.Fix(&d.oldest, fl.heapIndex)

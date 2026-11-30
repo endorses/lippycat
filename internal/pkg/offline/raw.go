@@ -54,18 +54,18 @@ func (q *diskQuery) IterateRaw(ctx context.Context, visit func(RawRecord) error)
 	defer q.dataset.mu.RUnlock()
 	q.mu.RLock()
 	defer q.mu.RUnlock()
-	return q.iterateRawLocked(ctx, visit)
+	return q.iterateRawLocked(ctx, false, visit)
 }
 
 // iterateRawLocked uses the existing query pin locks to avoid reacquiring a
 // dataset lock behind a pending Close.
-func (q *diskQuery) iterateRawLocked(ctx context.Context, visit func(RawRecord) error) error {
+func (q *diskQuery) iterateRawLocked(ctx context.Context, expandFragments bool, visit func(RawRecord) error) error {
 	if err := q.validate(); err != nil {
 		return err
 	}
 	d := q.dataset
 	if d.compact != nil {
-		return q.iterateCompactRaw(ctx, visit)
+		return q.iterateCompactRaw(ctx, expandFragments, visit)
 	}
 	for row := uint64(0); row < q.count; row++ {
 		if err := ctx.Err(); err != nil {

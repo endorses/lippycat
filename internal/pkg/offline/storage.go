@@ -55,6 +55,9 @@ func (s *Storage) reserveDisk(n uint64) error {
 	return nil
 }
 func (s *Storage) releaseDisk(n uint64) { s.mu.Lock(); defer s.mu.Unlock(); s.usage.DiskBytes -= n }
+
+var errMemoryBudget = errors.New("offline cache/allocation budget exhausted")
+
 func (s *Storage) reserveMemory(ctx context.Context, n uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -67,7 +70,7 @@ func (s *Storage) reserveMemory(ctx context.Context, n uint64) error {
 	s.evictMemoryLocked(n)
 	used := s.usage.CachedBytes + s.usage.PinnedBytes + s.usage.PrefetchBytes + s.usage.InFlightBytes
 	if n > s.limits.CacheBytes-used {
-		return errors.New("offline cache/allocation budget exhausted")
+		return errMemoryBudget
 	}
 	s.usage.InFlightBytes += n
 	s.peaks.MemoryBytes = max(s.peaks.MemoryBytes, used+n)

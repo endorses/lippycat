@@ -97,7 +97,7 @@ func (m *Model) startOfflineExport(path string) tea.Cmd {
 	if err != nil {
 		return m.markError(err)
 	}
-	return m.startOfflinePinnedExport(path, pin, pin.IterateRaw, "Saving packets… Esc cancels export")
+	return m.startOfflinePinnedExport(path, pin, pin.IterateCaptureRecords, "Saving packets… Esc cancels export")
 }
 
 func (m *Model) startOfflinePinnedExport(path string, pin *offline.QueryPin, iterate offlineRawIterator, label string) tea.Cmd {

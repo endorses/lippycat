@@ -71,6 +71,16 @@ func (p *QueryPin) RangeIDs(ctx context.Context, anchor PacketID, cursor, limit 
 // pinned query's filter. Every decoded record stays charged to the dataset's
 // shared budget and is released before the next record. The callback borrows it.
 func (p *QueryPin) IterateSelectedRaw(ctx context.Context, ids []PacketID, visit func(RawRecord) error) error {
+	return p.iterateSelectedRaw(ctx, ids, false, visit)
+}
+
+// IterateSelectedCaptureRecords emits the capture records belonging to marked
+// row IDs, retaining the same ordering and ownership guarantees as IterateRaw.
+func (p *QueryPin) IterateSelectedCaptureRecords(ctx context.Context, ids []PacketID, visit func(RawRecord) error) error {
+	return p.iterateSelectedRaw(ctx, ids, true, visit)
+}
+
+func (p *QueryPin) iterateSelectedRaw(ctx context.Context, ids []PacketID, expandFragments bool, visit func(RawRecord) error) error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.closed {
@@ -95,20 +105,23 @@ func (p *QueryPin) IterateSelectedRaw(ctx context.Context, ids []PacketID, visit
 		if uint64(id) >= d.count || (i > 0 && id <= ids[i-1]) {
 			return fmt.Errorf("selected offline packet IDs must be ordered, unique, and in range")
 		}
-		if err := d.visitSelectedRaw(ctx, id, visit); err != nil {
+		if err := d.visitSelectedRaw(ctx, id, expandFragments, visit); err != nil {
 			return err
 		}
 	}
 	return ctx.Err()
 }
 
-func (d *diskDataset) visitSelectedRaw(ctx context.Context, id PacketID, visit func(RawRecord) error) error {
+func (d *diskDataset) visitSelectedRaw(ctx context.Context, id PacketID, expandFragments bool, visit func(RawRecord) error) error {
 	if d.compact != nil {
 		row, _, held, err := d.readCompactRow(ctx, id, false)
 		if err != nil {
 			return err
 		}
 		defer d.storage.releaseMemory(held)
+		if expandFragments && row.Contributors != nil {
+			return d.compact.visitContributors(ctx, id, row.Argument, *row.Contributors, visit)
+		}
 		lease, err := d.compact.registry.Read(ctx, row.Locator)
 		if err != nil {
 			return err

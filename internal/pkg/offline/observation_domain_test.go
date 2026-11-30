@@ -79,7 +79,7 @@ func TestObservationDomainStorageRoundTrip(t *testing.T) {
 					if compact {
 						require.EqualValues(t, 2, version.Version)
 						require.EqualValues(t, 2, version.Compact.SchemaMajor)
-						require.EqualValues(t, 9, version.Compact.SchemaMinor)
+						require.EqualValues(t, 10, version.Compact.SchemaMinor)
 					} else {
 						require.EqualValues(t, 9, version.Version)
 					}

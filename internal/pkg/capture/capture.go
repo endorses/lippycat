@@ -1972,75 +1972,7 @@ func isIPFragment(packet gopacket.Packet) bool {
 // The original packet is used to preserve metadata (timestamp, capture info).
 // The reassembled IPv4 layer contains the complete payload across all fragments.
 func rebuildReassembledPacket(original gopacket.Packet, reassembledIP *layers.IPv4, linkType layers.LinkType) gopacket.Packet {
-	serializedIP := ipv4ReassemblySerializer{reassembledIP}
-	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
-		return rebuildCookedPacket(original, serializedIP, reassembledIP.Payload, linkType)
-	}
-	// Serialize the reassembled IPv4 layer back to bytes
-	// We need to build a complete packet: Ethernet + IPv4 + payload
-	buf := gopacket.NewSerializeBuffer()
-	opts := gopacket.SerializeOptions{
-		FixLengths:       true,
-		ComputeChecksums: true,
-	}
-
-	// Get the link layer from original packet (Ethernet header)
-	var ethLayer *layers.Ethernet
-	if eth := original.Layer(layers.LayerTypeEthernet); eth != nil {
-		ethLayer = eth.(*layers.Ethernet)
-	}
-
-	// Check for VLAN tag (802.1Q) - must be preserved for proper packet reconstruction
-	// VLAN tags sit between Ethernet and IP layers and must be included in serialization
-	var dot1qLayer *layers.Dot1Q
-	if dot1q := original.Layer(layers.LayerTypeDot1Q); dot1q != nil {
-		dot1qLayer = dot1q.(*layers.Dot1Q)
-	}
-
-	// Serialize the packet layers
-	var err error
-	if ethLayer != nil && dot1qLayer != nil {
-		// Packet with VLAN tag: Ethernet + Dot1Q + IPv4 + payload
-		err = gopacket.SerializeLayers(buf, opts,
-			ethLayer,
-			dot1qLayer,
-			serializedIP,
-			gopacket.Payload(reassembledIP.Payload),
-		)
-	} else if ethLayer != nil {
-		// Standard Ethernet packet without VLAN: Ethernet + IPv4 + payload
-		err = gopacket.SerializeLayers(buf, opts,
-			ethLayer,
-			serializedIP,
-			gopacket.Payload(reassembledIP.Payload),
-		)
-	} else {
-		// No Ethernet layer (e.g., loopback or raw IP capture)
-		err = gopacket.SerializeLayers(buf, opts,
-			serializedIP,
-			gopacket.Payload(reassembledIP.Payload),
-		)
-	}
-
-	if err != nil {
-		logger.Debug("Failed to serialize reassembled packet", "error", err)
-		// Return original packet as fallback (incomplete, but better than nothing)
-		return original
-	}
-
-	// Create new packet from serialized bytes
-	newPacket := packetview.DecodeOuter(buf.Bytes(), linkType).Packet
-
-	// Preserve original packet metadata (timestamp, capture length, etc.)
-	if original.Metadata() != nil {
-		newMeta := newPacket.Metadata()
-		newMeta.Timestamp = original.Metadata().Timestamp
-		newMeta.InterfaceIndex = original.Metadata().InterfaceIndex
-		newMeta.CaptureLength = len(buf.Bytes())
-		newMeta.Length = len(buf.Bytes())
-	}
-
-	return newPacket
+	return rebuildOuterIPPacket(original, ipv4ReassemblySerializer{reassembledIP}, reassembledIP.Payload, linkType)
 }
 
 // decapsulateVXLAN checks if a packet is VXLAN-encapsulated (outer UDP dst port 4789)
@@ -2458,7 +2390,7 @@ func decapsulateESPNullWithCacheConfig(packet gopacket.Packet, espNullSPICache *
 	}
 
 	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
-		if _, ok := cookedIPPrefix(packet, linkType); !ok {
+		if _, ok := outerIPPrefix(packet, linkType); !ok {
 			return packet, false
 		}
 	}
@@ -2746,7 +2678,7 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 	}
 
 	if linkType == layers.LinkTypeLinuxSLL || linkType == layers.LinkTypeLinuxSLL2 {
-		if _, ok := cookedIPPrefix(packet, linkType); !ok {
+		if _, ok := outerIPPrefix(packet, linkType); !ok {
 			return packet, false
 		}
 	}

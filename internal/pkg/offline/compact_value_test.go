@@ -102,12 +102,12 @@ func TestCompactValueFixedWidthsAndCanonicalMaps(t *testing.T) {
 	}
 }
 
-// Pin schema-v2.9 field order, field types, integer widths and sparse projection
+// Pin schema-v2.10 field order, field types, integer widths and sparse projection
 // groups. A declaration edit must never silently reinterpret completed blocks.
 func TestCompactValueSchemaFingerprint(t *testing.T) {
-	require.Equal(t, 9, compactSchemaMinor)
+	require.Equal(t, 10, compactSchemaMinor)
 	var schema bytes.Buffer
-	schema.WriteString("schema-v2.9; little-endian; int=8; timestamp=seconds8+nanos4; string=length4+bytes; container=presence1+length4; pointer=presence1; bool=1; float64=8; array=fixed-elements\n")
+	schema.WriteString("schema-v2.10; little-endian; int=8; timestamp=seconds8+nanos4; string=length4+bytes; container=presence1+length4; pointer=presence1; bool=1; float64=8; array=fixed-elements\n")
 	var structs []reflect.Type
 	for typ := range compactFieldNames {
 		structs = append(structs, typ)
@@ -132,7 +132,7 @@ func TestCompactValueSchemaFingerprint(t *testing.T) {
 		require.NoError(t, err)
 	}
 	digest := sha256.Sum256(schema.Bytes())
-	require.Equal(t, "e06000caad9de4abf9d10665c1c0a255dcd4403cc6d72f644c41b32a6607daef", hex.EncodeToString(digest[:]), "schema-v2.9 changed: review compatibility and explicitly version the format")
+	require.Equal(t, "52e777fa4772f363982aa0ca476c443979150943ac572cd2549a7f2d4755e398", hex.EncodeToString(digest[:]), "schema-v2.10 changed: review compatibility and explicitly version the format")
 }
 
 func TestCompactValueRejectsDuplicateMapKeys(t *testing.T) {

@@ -117,6 +117,8 @@ func (e *compactRowEncoder) row(r *compactRow) {
 	e.endColumn()
 	e.generic(r.ViewRecipe)
 	e.endColumn()
+	e.generic(r.Contributors)
+	e.endColumn()
 }
 func (e *compactRowEncoder) projection(p *compactProjection) {
 	if p.Presence & ^uint8(31) != 0 {
@@ -158,6 +160,9 @@ func (e *compactRowEncoder) projection(p *compactProjection) {
 var compactRowMemory = uint64(reflect.TypeOf(compactRow{}).Size())
 
 func validateCompactRowLinkTypes(r *compactRow) error {
+	if err := r.validateContributorProvenance(); err != nil {
+		return err
+	}
 	if r.ViewRecipe != nil {
 		if err := r.ViewRecipe.Validate(); err != nil {
 			return err
@@ -193,6 +198,11 @@ func encodeCompactRowWithEnds(r *compactRow, max uint64, prefix int, buffer []by
 	memory := compactRowMemory
 	if err := measureMemory(reflect.ValueOf(r.ViewRecipe), &memory, max); err != nil {
 		return nil, err
+	}
+	if r.Contributors != nil {
+		if err := addBudget(&memory, uint64(reflect.TypeOf(Locator{}).Size()), max); err != nil {
+			return nil, err
+		}
 	}
 	p := &r.Projection
 	// Memory admission includes every owned string even when presence suppresses

@@ -35,7 +35,32 @@ func TestTunneledIPv4FragmentReplayPreservesOriginalThroughWireLocatorAndPCAP(t 
 	require.NoError(t, udp.SetNetworkLayerForChecksum(outerIP))
 	outer := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(outer, opts, outerIP, udp, &layers.VXLAN{ValidIDFlag: true, VNI: 37}, gopacket.Payload(inner.Bytes())))
-	checkFragmentReplay(t, outer.Bytes(), layers.LinkTypeRaw, inner.Bytes(), layers.LinkTypeEthernet, packetwire.OfflineOriginal, capture.OfflineESPConfig{})
+	const vxlan = data.PacketViewStep_VXLAN_EXTRACT
+	t.Run("single VXLAN", func(t *testing.T) {
+		checkFragmentReplay(t, outer.Bytes(), layers.LinkTypeRaw, inner.Bytes(), layers.LinkTypeEthernet, packetwire.OfflineOriginal, capture.OfflineESPConfig{}, vxlan)
+	})
+	t.Run("nested VXLAN", func(t *testing.T) {
+		eth := &layers.Ethernet{SrcMAC: net.HardwareAddr{0, 1, 2, 3, 4, 5}, DstMAC: net.HardwareAddr{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}
+		frame := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(frame, opts, eth, gopacket.Payload(outer.Bytes())))
+		raw := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(raw, opts, outerIP, udp, &layers.VXLAN{ValidIDFlag: true, VNI: 81}, gopacket.Payload(frame.Bytes())))
+		checkFragmentReplay(t, raw.Bytes(), layers.LinkTypeRaw, inner.Bytes(), layers.LinkTypeEthernet, packetwire.OfflineOriginal, capture.OfflineESPConfig{}, vxlan, vxlan)
+	})
+	t.Run("ESP then VXLAN", func(t *testing.T) {
+		transport := gopacket.NewPacket(outer.Bytes(), layers.LinkTypeRaw, gopacket.Default).TransportLayer().(*layers.UDP)
+		esp := binary.BigEndian.AppendUint32(nil, 42)
+		esp = binary.BigEndian.AppendUint32(esp, 1)
+		esp = append(esp, transport.Contents...)
+		esp = append(esp, transport.Payload...)
+		esp = append(esp, 1, 2, 2, byte(layers.IPProtocolUDP))
+		esp = append(esp, make([]byte, 12)...)
+		ip := &layers.IPv6{Version: 6, NextHeader: layers.IPProtocolESP, HopLimit: 64, SrcIP: net.ParseIP("2001:db8::1"), DstIP: net.ParseIP("2001:db8::2")}
+		raw := gopacket.NewSerializeBuffer()
+		outerEth := &layers.Ethernet{SrcMAC: net.HardwareAddr{0, 1, 2, 3, 4, 5}, DstMAC: net.HardwareAddr{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv6}
+		require.NoError(t, gopacket.SerializeLayers(raw, opts, outerEth, ip, gopacket.Payload(esp)))
+		checkFragmentReplay(t, raw.Bytes(), layers.LinkTypeEthernet, inner.Bytes(), layers.LinkTypeEthernet, packetwire.OfflineOriginal, capture.OfflineESPConfig{Enabled: true, Explicit: true, ICVSize: 12}, data.PacketViewStep_ESP_NULL_REWRITE, vxlan)
+	})
 }
 
 func TestFragmentedESPReplayPreservesRepresentativeThroughWireLocatorAndPCAP(t *testing.T) {
@@ -61,7 +86,7 @@ func TestFragmentedESPReplayPreservesRepresentativeThroughWireLocatorAndPCAP(t *
 	checkFragmentReplay(t, physical, layers.LinkTypeEthernet, analysis, layers.LinkTypeEthernet, packetwire.OfflineDerivedRepresentative, capture.OfflineESPConfig{Enabled: true, ICVSize: 12})
 }
 
-func checkFragmentReplay(t *testing.T, physical []byte, physicalLink layers.LinkType, analysis []byte, analysisLink layers.LinkType, representation packetwire.OfflineRepresentation, cfg capture.OfflineESPConfig) {
+func checkFragmentReplay(t *testing.T, physical []byte, physicalLink layers.LinkType, analysis []byte, analysisLink layers.LinkType, representation packetwire.OfflineRepresentation, cfg capture.OfflineESPConfig, steps ...data.PacketViewStep_Kind) {
 	t.Helper()
 	ctx := capture.WithOfflineESPConfig(t.Context(), cfg)
 	path := filepath.Join(t.TempDir(), "outer.pcap")
@@ -111,8 +136,10 @@ func checkFragmentReplay(t *testing.T, physical []byte, physicalLink layers.Link
 		require.NotNil(t, info.OriginalRecord())
 		require.Equal(t, physical, info.OriginalRecord().Data())
 		require.EqualValues(t, 1, wire.PacketViewRecipe.GetVersion())
-		require.Len(t, wire.PacketViewRecipe.Steps, 1)
-		require.Equal(t, data.PacketViewStep_VXLAN_EXTRACT, wire.PacketViewRecipe.Steps[0].Kind)
+		require.Len(t, wire.PacketViewRecipe.Steps, len(steps))
+		for i, step := range wire.PacketViewRecipe.Steps {
+			require.Equal(t, steps[i], step.Kind)
+		}
 		require.NoError(t, timeErr)
 		require.True(t, at.Equal(physicalTime))
 		ordinary, err := grpcadapter.ToCapturedPacket(env)

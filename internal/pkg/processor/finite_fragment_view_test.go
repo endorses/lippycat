@@ -4,6 +4,7 @@ package processor
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"path/filepath"
 	"testing"
@@ -19,6 +20,13 @@ import (
 )
 
 func TestFiniteTapWritesOriginalVXLANFrameSelectedByInnerFragment(t *testing.T) {
+	for _, depth := range []int{1, 2} {
+		t.Run(fmt.Sprintf("depth-%d", depth), func(t *testing.T) { checkTapOriginalFragment(t, depth) })
+	}
+}
+
+func checkTapOriginalFragment(t *testing.T, depth int) {
+	t.Helper()
 	// A noninitial, final fragment is independently observable even without
 	// its first fragment. The physical outer IP does not match the predicate.
 	eth := &layers.Ethernet{SrcMAC: net.HardwareAddr{0, 1, 2, 3, 4, 5}, DstMAC: net.HardwareAddr{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}
@@ -29,11 +37,15 @@ func TestFiniteTapWritesOriginalVXLANFrameSelectedByInnerFragment(t *testing.T) 
 	outerIP := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: net.IPv4(198, 51, 100, 1), DstIP: net.IPv4(198, 51, 100, 2)}
 	udp := &layers.UDP{SrcPort: 20000, DstPort: 4789}
 	require.NoError(t, udp.SetNetworkLayerForChecksum(outerIP))
-	outer := gopacket.NewSerializeBuffer()
-	require.NoError(t, gopacket.SerializeLayers(outer, opts, eth, outerIP, udp, &layers.VXLAN{ValidIDFlag: true, VNI: 42}, gopacket.Payload(inner.Bytes())))
+	raw := inner.Bytes()
+	for i := range depth {
+		outer := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(outer, opts, eth, outerIP, udp, &layers.VXLAN{ValidIDFlag: true, VNI: uint32(42 + i)}, gopacket.Payload(raw)))
+		raw = outer.Bytes()
+	}
 	dir := t.TempDir()
 	input, output := filepath.Join(dir, "input.pcap"), filepath.Join(dir, "output.pcap")
-	writeTestPCAP(t, input, outer.Bytes())
+	writeTestPCAP(t, input, raw)
 	p, err := newTestProcessor(t, Config{ProcessorID: "fragment-tap", ListenAddr: "127.0.0.1:0", WriteFile: output})
 	require.NoError(t, err)
 	local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "fragment-tap", OfflineFiles: []string{input}, BufferSize: 8, BatchSize: 1, BatchBuffer: 2})
@@ -42,7 +54,7 @@ func TestFiniteTapWritesOriginalVXLANFrameSelectedByInnerFragment(t *testing.T) 
 	t.Cleanup(filter.Close)
 	require.NoError(t, filter.SetSourceID(local.SourceID()))
 	require.NoError(t, filter.UpdateFiltersChecked([]*management.Filter{{Id: "inner", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.1"}}))
-	require.False(t, filter.MatchPacket(packetview.DecodeOuter(outer.Bytes(), layers.LinkTypeEthernet).Packet))
+	require.False(t, filter.MatchPacket(packetview.DecodeOuter(raw, layers.LinkTypeEthernet).Packet))
 	require.True(t, filter.MatchPacket(packetview.DecodeOuter(inner.Bytes(), layers.LinkTypeEthernet).Packet))
 	local.SetApplicationFilter(filter)
 	p.SetPacketSource(local)
@@ -52,5 +64,5 @@ func TestFiniteTapWritesOriginalVXLANFrameSelectedByInnerFragment(t *testing.T) 
 	require.NoError(t, ctx.Err())
 	require.EqualValues(t, 1, local.Stats().PacketsCaptured)
 	require.EqualValues(t, 1, p.GetStats().TotalPacketsReceived)
-	require.Equal(t, [][]byte{outer.Bytes()}, readDiagnosticPCAP(t, output))
+	require.Equal(t, [][]byte{raw}, readDiagnosticPCAP(t, output))
 }

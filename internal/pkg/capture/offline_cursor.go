@@ -30,6 +30,39 @@ const offlineMaxPacketBytes = 16 << 20
 const offlineMaxFragmentBytes = 16 << 20
 const offlineMaxFragmentFlows = 4096
 
+// An indexed scan keeps source locators alongside admitted IP fragments. The
+// original record bytes remain in the backing. A completed group transfers
+// to the cursor before the datagram returns its fragment slots.
+type indexedFragmentObservation struct {
+	record    offline.FragmentContributor
+	completed []offline.FragmentContributor
+}
+
+func (o *indexedFragmentObservation) admit(records *[]offline.FragmentContributor, fragments int, complete bool) {
+	if o == nil {
+		return
+	}
+	*records = append(*records, o.record)
+	if complete && len(*records) == fragments {
+		o.completed = *records
+	}
+}
+
+func (c *offlineCursor) locateFragment(location offlinePacketLocation, info gopacket.CaptureInfo, data []byte) (*indexedFragmentObservation, error) {
+	if c.backings == nil {
+		return nil, nil
+	}
+	locator, err := c.backings.Locator(c.backingID, location.PayloadOffset, data)
+	if err != nil {
+		return nil, fmt.Errorf("locate physical fragment in %q: %w", c.path, err)
+	}
+	info.AncillaryData = nil
+	return &indexedFragmentObservation{record: offline.FragmentContributor{
+		Locator: locator, Capture: info, LinkType: c.linkType,
+		PhysicalOrdinal: location.PhysicalOrdinal, Context: location.Context,
+	}}, nil
+}
+
 type offlinePacketReader interface {
 	ReadPacketData() ([]byte, gopacket.CaptureInfo, error)
 }
@@ -517,6 +550,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		effectiveLinkType := c.linkType
 		legacyFragment := isIPFragment(newPacket)
 		var original *OriginalRecord
+		var contributors []offline.FragmentContributor
 		if !c.preserveFragments || !legacyFragment {
 			// Reassemble IPv4 fragments before any further processing. A fragmented
 			// SIP message would otherwise have its SDP body stranded in a later
@@ -532,7 +566,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 					if err != nil {
 						return PacketInfo{}, err
 					}
-					reassembledIP, err := c.ip4.DefragIPv4ScopedWithTimestamp(ip4, effectiveTimestamp, namespace)
+					observation, err := c.locateFragment(location, ci, data)
+					if err != nil {
+						return PacketInfo{}, err
+					}
+					reassembledIP, err := c.ip4.defragIPv4(ip4, effectiveTimestamp, namespace, observation)
 					if err != nil {
 						return PacketInfo{}, fmt.Errorf("offline source %q IPv4 reassembly: %w", c.path, err)
 					}
@@ -543,6 +581,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 						continue // Still waiting for more fragments
 					}
 					reassembled := rebuildReassembledPacket(newPacket, reassembledIP, c.linkType)
+					if observation != nil && reassembled != newPacket {
+						contributors = observation.completed
+					}
 					reassembled.Metadata().Timestamp = newPacket.Metadata().Timestamp
 					newPacket = reassembled
 					derived = true
@@ -573,7 +614,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 						if err != nil {
 							return PacketInfo{}, err
 						}
-						reassembledIP6, err := c.ip6.DefragIPv6ScopedWithTimestamp(ip6, frag, effectiveTimestamp, namespace)
+						observation, err := c.locateFragment(location, ci, data)
+						if err != nil {
+							return PacketInfo{}, err
+						}
+						reassembledIP6, err := c.ip6.defragIPv6(ip6, frag, effectiveTimestamp, namespace, observation)
 						if err != nil {
 							return PacketInfo{}, fmt.Errorf("offline source %q IPv6 reassembly: %w", c.path, err)
 						}
@@ -584,6 +629,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 							continue // Still waiting for more fragments
 						}
 						reassembled := rebuildReassembledIPv6Packet(newPacket, reassembledIP6, c.linkType)
+						if observation != nil && reassembled != newPacket {
+							contributors = observation.completed
+						}
 						reassembled.Metadata().Timestamp = newPacket.Metadata().Timestamp
 						newPacket = reassembled
 						derived = true
@@ -641,6 +689,13 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			}
 			*result.Provenance = offline.PacketProvenance{Context: location.Context, Locator: locator, Derived: derived, SourceIndex: c.sourceIndex, SourcePath: c.path, PhysicalOrdinal: location.PhysicalOrdinal, LogicalSequence: c.sequence - 1, OriginalCapture: ci, OriginalLinkType: c.linkType, EffectiveCapture: newPacket.Metadata().CaptureInfo, EffectiveLinkType: effectiveLinkType}
 
+			if len(contributors) > 0 {
+				group, err := offline.StoreFragmentContributors(ctx, c.backings, int(c.sourceIndex), contributors)
+				if err != nil {
+					return PacketInfo{}, fmt.Errorf("store fragment contributors for %q: %w", c.path, err)
+				}
+				result.Provenance.Contributors = group
+			}
 			if original != nil {
 				recipe := original.Recipe()
 				result.Provenance.ViewRecipe = &recipe

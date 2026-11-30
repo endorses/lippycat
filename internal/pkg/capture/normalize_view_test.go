@@ -153,7 +153,10 @@ func TestVXLANOriginalRequiresCompleteRecordAndValidInnerFragment(t *testing.T) 
 	}{
 		{"final fragment", 1, 1, 0, true},
 		{"missing outer record tail", 1, 1, 4, false},
-		{"two VXLAN steps", 1, 2, 0, false},
+		{"two VXLAN steps", 1, 2, 0, true},
+		{"maximum VXLAN depth", 1, packetview.MaxSteps, 0, true},
+		{"maximum depth invalid fragment", 0x8001, packetview.MaxSteps, 0, false},
+		{"maximum depth incomplete record", 1, packetview.MaxSteps, 4, false},
 		{"direct fragment", 1, 0, 0, false},
 		{"reserved flag", 0x8001, 1, 0, false},
 		{"conflicting DF", 0x4001, 1, 0, false},
@@ -183,7 +186,17 @@ func TestVXLANOriginalRequiresCompleteRecordAndValidInnerFragment(t *testing.T) 
 			}
 			require.NotNil(t, owner)
 			require.Equal(t, raw, owner.Data())
-			require.Equal(t, []packetview.Step{{Kind: packetview.VXLAN}}, owner.Recipe().Steps)
+			steps := owner.Recipe().Steps
+			require.Len(t, steps, tc.depth)
+			for _, step := range steps {
+				require.Equal(t, packetview.Step{Kind: packetview.VXLAN}, step)
+			}
+			replay, err := packetview.Apply(owner.Data(), owner.LinkType(), owner.Recipe())
+			require.NoError(t, err)
+			require.Equal(t, inner, replay.Packet.Data())
+			charged, ok := owner.RetainedPayloadBytes(analysis.Data())
+			require.True(t, ok)
+			require.EqualValues(t, len(raw), charged)
 			native, known := PacketEncapsulationScope(analysis)
 			require.True(t, known)
 			fromOriginal, known := OriginalPacketEncapsulation(owner)
@@ -191,6 +204,60 @@ func TestVXLANOriginalRequiresCompleteRecordAndValidInnerFragment(t *testing.T) 
 			require.Equal(t, native.LocalKey(), fromOriginal.LocalKey())
 		})
 	}
+}
+
+func TestESPAndVXLANFragmentOriginalReplaysWithExactCharge(t *testing.T) {
+	_, plain := interfaceIdentityVXLAN(t)
+	inner := bytes.Clone(plain)
+	binary.BigEndian.PutUint16(inner[14+6:], 1)
+	vxlan := espCacheVXLAN(t, inner, 11, "198.51.100.1")
+	udp := packetview.DecodeOuter(vxlan, layers.LinkTypeEthernet).Packet.TransportLayer().(*layers.UDP)
+	esp := buildESPNullIPv6Packet(42, append(bytes.Clone(udp.Contents), udp.Payload...), 17, 2, 12)
+	raw := espCacheVXLAN(t, esp, 12, "198.51.100.2")
+	analysis, link, owner, err := normalizePacketView(normalizedViewPacket(t, raw), layers.LinkTypeEthernet, false, newTTLCache[espAssociationKey, layers.IPProtocol](time.Minute), nil, &OfflineESPConfig{Enabled: true, Explicit: true, ICVSize: 12})
+	require.NoError(t, err)
+	require.NotNil(t, owner)
+	require.Equal(t, raw, owner.Data())
+	require.Equal(t, []packetview.Step{
+		{Kind: packetview.VXLAN},
+		{Kind: packetview.ESPNULL, Protocol: 17, InnerLength: uint32(len(udp.Contents) + len(udp.Payload))},
+		{Kind: packetview.VXLAN},
+	}, owner.Recipe().Steps)
+	replay, err := packetview.Apply(owner.Data(), owner.LinkType(), owner.Recipe())
+	require.NoError(t, err)
+	require.Equal(t, inner, replay.Packet.Data())
+	require.Equal(t, replay.Packet.Data(), analysis.Data())
+	require.Equal(t, replay.LinkType, link)
+	require.Equal(t, len(inner), cap(analysis.Data()))
+	charged, ok := owner.RetainedPayloadBytes(analysis.Data())
+	require.True(t, ok)
+	require.EqualValues(t, len(raw)+len(inner), charged)
+	native, known := PacketEncapsulationScope(analysis)
+	require.True(t, known)
+	physical, known := OriginalPacketEncapsulation(owner)
+	require.True(t, known)
+	require.Equal(t, native.LocalKey(), physical.LocalKey())
+}
+
+func TestOverDepthVXLANFragmentStaysBehindOpaqueFence(t *testing.T) {
+	_, plain := interfaceIdentityVXLAN(t)
+	inner := bytes.Clone(plain)
+	binary.BigEndian.PutUint16(inner[14+6:], 1)
+	unreadEnvelope := espCacheVXLAN(t, inner, 3, "198.51.100.3")
+	raw := unreadEnvelope
+	for range packetview.MaxSteps {
+		raw = espCacheVXLAN(t, raw, 7, "198.51.100.1")
+	}
+	analysis, _, owner, err := normalizePacketView(normalizedViewPacket(t, raw), layers.LinkTypeEthernet, false, nil, nil, &OfflineESPConfig{})
+	require.NoError(t, err)
+	require.NotNil(t, owner)
+	require.Len(t, owner.Recipe().Steps, packetview.MaxSteps)
+	require.Equal(t, raw, owner.Data())
+	require.Equal(t, unreadEnvelope, analysis.Data())
+	require.Equal(t, packetview.DepthExceeded, packetview.StatusOf(analysis))
+	require.Nil(t, analysis.TransportLayer())
+	_, known := OriginalPacketEncapsulation(owner)
+	require.False(t, known)
 }
 
 func TestLegacyCompactionPreservesCaptureAndStatusStamps(t *testing.T) {

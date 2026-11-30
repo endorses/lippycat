@@ -55,6 +55,7 @@ type FileDialog struct {
 	height       int
 	errorMessage string
 	packetMarks  int
+	markedRows   bool
 
 	// Custom file list management (replacing bubbles/filepicker display)
 	currentDir    string
@@ -83,13 +84,20 @@ type FileSelectedMsg struct {
 type ClearPacketMarksMsg struct{}
 
 // SetPacketMarks identifies the packet selection that this save will export.
-func (fd *FileDialog) SetPacketMarks(count int) {
+func (fd *FileDialog) SetPacketMarks(count int, indexedRows bool) {
+	fd.markedRows = indexedRows
 	fd.packetMarks = max(0, count)
 	fd.prepareLayout()
 }
 
 func (fd *FileDialog) title() string {
 	if fd.config.Type == FileDialogTypeSave && fd.packetMarks > 0 {
+		if fd.markedRows {
+			if fd.packetMarks == 1 {
+				return "Save packets from 1 marked row"
+			}
+			return fmt.Sprintf("Save packets from %d marked rows", fd.packetMarks)
+		}
 		return fmt.Sprintf("Save %d marked packets", fd.packetMarks)
 	}
 	return fd.config.Title

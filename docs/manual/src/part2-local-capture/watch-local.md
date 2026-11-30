@@ -297,20 +297,9 @@ Indexed preparation validates the complete compressed input before publishing a
 base. Nested compression is unsupported, and compressed PCAPNG retains the same
 section, interface and record limits as uncompressed PCAPNG.
 
-Press `w` to export the last completed matching query (or all packets with no
-packet filter). Export streams a fixed snapshot to nanosecond PCAP, preserving
-physical nonfragment bytes, link type, timestamps, and captured/original lengths.
-VXLAN/ESP analysis uses a separate stored recipe; export keeps the physical
-observation. Reconstructed fragment products retain their legacy derived bytes
-until complete original-contributor preservation is available. Mixed output link
-types are rejected; export those inputs separately.
-Missing timestamps or timestamps outside unsigned 32-bit Unix seconds also fail
-explicitly. Empty queries report no packets to save. Escape cancels the export.
-The destination is replaced atomically only on success; cancellation or errors
-preserve an existing destination and remove temporary output. Export requires
-additional free space beside the destination, outside the session disk budget.
+Press `w` to export the last completed matching query, or all packets when no packet filter is active. Export writes nanosecond PCAP with the physical link type, timestamp, captured length and wire length. For indexed IPv4 and IPv6 reassembly, each selected logical row exports the physical records admitted to that datagram, in their source order. An exact duplicate ignored by reassembly adds no export record. Packet detail still shows the reassembled datagram. Export follows the selected row order, so interleaved datagrams can produce a PCAP whose timestamps move backward between rows. Mixed output link types, missing timestamps and timestamps outside unsigned 32-bit Unix seconds fail explicitly. Empty queries report no packets to save. Escape cancels export. Only a successful export replaces the destination. Export needs additional free space beside the destination, outside the session disk budget.
 
-When a complete VXLAN frame carries a valid IPv4 fragment inside a single tunnel, packet detail and PCAP export preserve the outer frame. This applies both while background analysis runs and after it finishes.
+A complete frame can carry an IPv4 fragment through several nested tunnels. When the validated decoding steps end in VXLAN extraction, packet detail and PCAP export preserve that outer frame. This applies both while background analysis runs and after it finishes.
 
 ### TLS Decryption {#tls-decryption}
 

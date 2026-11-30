@@ -54,7 +54,7 @@ func TestPacketMarksSkipUnloadedVirtualRows(t *testing.T) {
 func TestSaveDialogClearMarksKeepsDialogOpen(t *testing.T) {
 	fd := fileDialogFixture(t, true)
 	originalTitle := fd.ModalOptions().Title
-	fd.SetPacketMarks(12)
+	fd.SetPacketMarks(12, false)
 	require.Equal(t, "Save 12 marked packets", fd.ModalOptions().Title)
 	require.Contains(t, ansi.Strip(fd.View()), "Clear marks")
 	cmd := clickFileControl(t, &fd, "clear-marks")
@@ -69,7 +69,7 @@ func TestSaveDialogClearMarksKeepsDialogOpen(t *testing.T) {
 func TestOpenDialogDoesNotOfferPacketMarkActions(t *testing.T) {
 	fd := fileDialogFixture(t, false)
 	originalTitle := fd.ModalOptions().Title
-	fd.SetPacketMarks(12)
+	fd.SetPacketMarks(12, false)
 	require.Equal(t, originalTitle, fd.ModalOptions().Title)
 	require.NotContains(t, ansi.Strip(fd.View()), "Clear marks")
 	require.Nil(t, fd.HandleModalAction("clear-marks"))

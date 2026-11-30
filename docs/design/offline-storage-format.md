@@ -130,9 +130,9 @@ the cache is not a hard RSS limit. Storage must reserve serialization and read
 working space under its shared cache policy before invoking the codec, in addition
 to accounting for retained and pinned records. Oversized records fail explicitly.
 
-## Schema 2.8: compact immutable packet revisions
+## Compact immutable packet revisions (schema 2.10)
 
-The production `watch file` path uses schema 2.8 for complete immutable packet
+The production `watch file` path uses schema 2.10 for complete immutable packet
 revisions. `NewCompactBaseBuilder` finalizes base revision 0 before ordered
 analysis; `NewCompactRevisionBuilder` creates independent completed revision 1
 metadata over shared validated backings. `NewCompactBuilder` still creates a
@@ -211,7 +211,7 @@ Schema 2.8 binds stream/block identities to the exact analysis revision. Current
 rows also retain observation-domain value/availability, SIP/SMS and ECH metadata.
 RADIUS remains at mask bit 5 in the sparse metadata override sequence; its owned
 attribute slices participate in cloning and memory accounting. Readers reject
-all earlier minor versions, including 2.7, before reading blocks.
+all earlier minor versions, including 2.9, before reading blocks.
 The optional independent DEFLATE blocks introduced in 2.1 remain supported;
 unknown encoding flags are rejected. The directory stores physical block
 lengths; the header stores the exact expanded length, bounded before allocation.
@@ -282,6 +282,8 @@ order.
 | 30  | ContextRef                 | u32       |
 | 31  | ObservationDomain          | u32       |
 | 32  | ObservationDomainKnown     | u8        |
+| 33  | ViewRecipe                 | ref       |
+| 34  | Contributors               | ref       |
 
 `Argument` indexes the exact ordered source list, including repeated arguments.
 `Sequence` is the per-argument normalized logical sequence; `PhysicalOrdinal`
@@ -307,6 +309,17 @@ TimestampResolutionBase u8, TimestampResolutionExponent u8, TimestampOffset i64
 and TimestampMissing u8. Source framing validation and supported-format limits
 remain the capture reader's responsibility. Derived provenance does not grant
 permission to reopen a source pathname.
+
+A reassembled indexed row stores its analysis bytes at `Locator` and an optional
+`Contributors` locator for export. The latter points to a page in the same
+argument’s derived backing. Each page starts with `LCFC`, version byte 1 and
+the locator of the next page (zero ends the list). Fixed-width entries carry
+the physical backing locator, ordinal, timestamp seconds and nanoseconds, wire
+length and parser context. The locator length gives the captured length.
+Entries follow the order in which the source records were admitted. Links
+point to earlier file offsets so a page chain cannot cycle. Export verifies page
+and record digests as it reads. Both immutable dataset revisions use the same
+source records, including when an operator selects individual marked rows.
 
 ### Direct row directory and integrity
 
@@ -425,9 +438,9 @@ The private JSON `manifest` has these actual top-level fields:
 `Version` (2), `Generation`, `Revision`, `Sources`, `Count`, `Statistics`, `StreamLengths`,
 `AnalysisVersion` (`"2"`), `Complete` (true), `CompactRegistries`, and `Compact`.
 `CompactRegistries` contains `Labels` and `Contexts`; internal accounting fields
-are not serialized. `Compact` contains `SchemaMajor` (2), `SchemaMinor` (8),
+are not serialized. `Compact` contains `SchemaMajor` (2), `SchemaMinor` (10),
 `NormalizationVersion`, `AnalyzerVersion`, `DecoderVersion`,
-`FilterSemanticsVersion` (each `"1"`), `BaseComplete` (true), `AnalysisComplete`
+`FilterSemanticsVersion` (analyzer `"3"`, the other three `"1"`), `BaseComplete` (true), `AnalysisComplete`
 (true only for completed revision 1), `AnalysisRevision` (0 or 1), `FileSHA256`,
 and `Backings`.
 

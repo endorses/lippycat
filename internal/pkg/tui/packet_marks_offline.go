@@ -145,6 +145,6 @@ func (m *Model) startMarkedOfflineExport(path string, ids []uint64) tea.Cmd {
 	}
 	sort.Slice(selected, func(i, j int) bool { return selected[i] < selected[j] })
 	return m.startOfflinePinnedExport(path, pin, func(ctx context.Context, visit func(offline.RawRecord) error) error {
-		return pin.IterateSelectedRaw(ctx, selected, visit)
+		return pin.IterateSelectedCaptureRecords(ctx, selected, visit)
 	}, "Saving marked packets… Esc cancels export")
 }

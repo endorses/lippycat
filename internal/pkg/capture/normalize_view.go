@@ -49,18 +49,7 @@ func normalizePacketView(original gopacket.Packet, link layers.LinkType, legacy 
 			break
 		}
 		if isIPFragment(current.Packet) {
-			// A complete VXLAN frame can prove extraction of a single inner
-			// IPv4 fragment without performing or describing any reassembly.
-			ip, ipv4 := current.Packet.NetworkLayer().(*layers.IPv4)
-			if len(recipe.Steps) == 1 && recipe.Steps[0].Kind == packetview.VXLAN &&
-				current.Status == packetview.Terminal && ipv4 && isIPv4Fragment(ip) &&
-				original.Metadata().Length == len(original.Data()) && original.Metadata().CaptureLength == len(original.Data()) &&
-				validateIPv4Fragment(ip) == nil {
-				break
-			}
-			// Other fragment interpretations may need independent contributor
-			// or ESP state that the single-original recipe cannot represent.
-			return normalizePacketView(current.Packet, current.LinkType, true, spis, fragments, config)
+			break
 		}
 		var step packetview.Step
 		var next gopacket.Packet
@@ -112,6 +101,13 @@ func normalizePacketView(original gopacket.Packet, link layers.LinkType, legacy 
 		recipe.Steps = append(recipe.Steps, step)
 		current = packetview.View{Packet: next, LinkType: nextLink, Status: nextStatus}
 	}
+	// Check the terminal fragment after the loop so a final allowed tunnel step
+	// receives the same validation as a shallower one. Each recorded step has
+	// already passed single-frame replay validation. VXLAN can expose a
+	// captured Ethernet fragment, including after an ESP transport rewrite.
+	if isIPFragment(current.Packet) && !originalIncludesIPv4Fragment(original, current, recipe) {
+		return normalizePacketView(current.Packet, current.LinkType, true, spis, fragments, config)
+	}
 	record, err := NewOriginalRecord(original.Data(), link, original.Metadata().CaptureInfo, recipe)
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("retain original packet view: %w", err)
@@ -133,6 +129,23 @@ func normalizePacketView(original gopacket.Packet, link layers.LinkType, legacy 
 	packetview.StampStatus(replay.Packet, replay.Status)
 	StampOriginalRecord(replay.Packet, record)
 	return replay.Packet, replay.LinkType, record, nil
+}
+
+func originalIncludesIPv4Fragment(original gopacket.Packet, view packetview.View, recipe packetview.Recipe) bool {
+	if len(recipe.Steps) == 0 || recipe.Steps[len(recipe.Steps)-1].Kind != packetview.VXLAN {
+		return false
+	}
+	meta := original.Metadata()
+	if meta.Length != len(original.Data()) || meta.CaptureLength != len(original.Data()) {
+		return false
+	}
+	packet := view.Packet
+	if view.Status != packetview.Terminal || packet.Metadata().Truncated || packet.ErrorLayer() != nil {
+		return false
+	}
+	ip, ok := packet.NetworkLayer().(*layers.IPv4)
+	// gopacket treats a zero wire length as the size of the captured buffer.
+	return ok && isIPv4Fragment(ip) && len(ip.Contents) >= 4 && binary.BigEndian.Uint16(ip.Contents[2:4]) != 0 && validateIPv4Fragment(ip) == nil
 }
 
 // boundedSourceReader prevents eager nested decoding before the first source

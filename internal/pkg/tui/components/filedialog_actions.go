@@ -250,7 +250,7 @@ func (fd *FileDialog) HandleModalAction(id string) tea.Cmd {
 		if fd.config.Type != FileDialogTypeSave || fd.packetMarks == 0 {
 			return nil
 		}
-		fd.SetPacketMarks(0)
+		fd.SetPacketMarks(0, false)
 		fd.modalState.Focus = "files"
 		fd.HandleModalFocus("files")
 		return func() tea.Msg { return ClearPacketMarksMsg{} }

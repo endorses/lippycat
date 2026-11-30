@@ -26,6 +26,9 @@ func TestCompactRowEncoderMatchesSchema(t *testing.T) {
 			return
 		}
 		switch v.Kind() {
+		case reflect.Pointer:
+			v.Set(reflect.New(v.Type().Elem()))
+			fill(v.Elem())
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
 				fill(v.Field(i))
@@ -47,8 +50,16 @@ func TestCompactRowEncoderMatchesSchema(t *testing.T) {
 		}
 	}
 	fill(reflect.ValueOf(&row).Elem())
+	// Recipes and contributor groups are mutually exclusive. Exercise both
+	// representations against the independent column encoder.
+	recipe, group := row.ViewRecipe, row.Contributors
 	for mask := 0; mask < 32; mask++ {
 		row.Projection.Presence = uint8(mask)
+		if mask%2 == 0 {
+			row.ViewRecipe, row.Contributors = recipe, nil
+		} else {
+			row.ViewRecipe, row.Contributors = nil, group
+		}
 		fields, err := encodeCompactFields(row, 1<<20)
 		require.NoError(t, err)
 		want := bytes.Join(fields, nil)

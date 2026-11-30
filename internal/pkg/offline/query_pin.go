@@ -53,6 +53,16 @@ func (p *QueryPin) Iterate(ctx context.Context, visit func(Detail) error) error 
 // IterateRaw streams effective capture records while retaining the query and
 // dataset ownership acquired before asynchronous export scheduling.
 func (p *QueryPin) IterateRaw(ctx context.Context, visit func(RawRecord) error) error {
+	return p.iterateRaw(ctx, false, visit)
+}
+
+// IterateCaptureRecords streams the physical contributors of a reassembled row
+// when its index retains them. Each physical record carries the selected row ID.
+func (p *QueryPin) IterateCaptureRecords(ctx context.Context, visit func(RawRecord) error) error {
+	return p.iterateRaw(ctx, true, visit)
+}
+
+func (p *QueryPin) iterateRaw(ctx context.Context, expandFragments bool, visit func(RawRecord) error) error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.closed {
@@ -61,7 +71,7 @@ func (p *QueryPin) IterateRaw(ctx context.Context, visit func(RawRecord) error) 
 	if visit == nil {
 		return fmt.Errorf("offline raw iteration requires callback")
 	}
-	return p.query.iterateRawLocked(ctx, visit)
+	return p.query.iterateRawLocked(ctx, expandFragments, visit)
 }
 
 func (p *QueryPin) Close() error {

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -150,6 +151,7 @@ type ipv6FragmentList struct {
 	lastSeen                   time.Time
 	serial                     uint64
 	heapIndex                  int
+	contributors               []offline.FragmentContributor // Indexed input only, in physical arrival order.
 }
 type ipv6FlowHeap []*ipv6FragmentList
 
@@ -185,6 +187,10 @@ func (d *IPv6Defragmenter) DefragIPv6WithTimestamp(ip *layers.IPv6, frag *layers
 // DefragIPv6ScopedWithTimestamp isolates fragment identities within the owner's
 // admission pool and expiry clock. Empty namespace preserves legacy keys.
 func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time, namespace string) (*layers.IPv6, error) {
+	return d.defragIPv6(ip, frag, t, namespace, nil)
+}
+
+func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time, namespace string, observation *indexedFragmentObservation) (*layers.IPv6, error) {
 	p := d.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -234,6 +240,9 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 		out.Length = uint16(len(out.Payload))
 		d.stats.AtomicDatagrams++
 		p.stats.AtomicDatagrams++
+		if observation != nil {
+			observation.completed = []offline.FragmentContributor{observation.record}
+		}
 		return out, nil
 	}
 	if fl != nil && fl.poisoned {
@@ -324,7 +333,9 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 		fl.lastSeen = d.expiry.highWater
 		heap.Fix(&d.expiry.oldest, fl.heapIndex)
 	}
-	if !fl.finalReceived || fl.current != fl.totalLen || fl.first == nil {
+	complete := fl.finalReceived && fl.current == fl.totalLen && fl.first != nil
+	observation.admit(&fl.contributors, len(fl.pieces), complete)
+	if !complete {
 		return nil, nil
 	}
 	sort.Slice(fl.pieces, func(i, j int) bool { return fl.pieces[i].offset < fl.pieces[j].offset })
@@ -369,6 +380,7 @@ func (p *ipv6Pool) releasePayloadLocked(fl *ipv6FragmentList) {
 	fl.owner.stats.InFlightPayloadBytes -= n
 	p.stats.InFlightPayloadBytes -= n
 	fl.pieces = nil
+	fl.contributors = nil
 	fl.prefix = nil
 	fl.first = nil
 	fl.current = 0

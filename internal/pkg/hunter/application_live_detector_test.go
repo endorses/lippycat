@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"fmt"
@@ -214,6 +215,13 @@ func liveDetectorWrapIPv4(t *testing.T, vni uint32, innerIP []byte) (innerFrame,
 }
 
 func TestHunterSelectsSameVXLANFragmentBeforeAndAfterOriginalPreservation(t *testing.T) {
+	for _, depth := range []int{1, 2} {
+		t.Run(fmt.Sprintf("depth-%d", depth), func(t *testing.T) { checkHunterOriginalFragmentSelection(t, depth) })
+	}
+}
+
+func checkHunterOriginalFragmentSelection(t *testing.T, depth int) {
+	t.Helper()
 	hello := selectorClientHello(nil)
 	complete := selectorTLSPacket(t, hello)
 	ip := *complete.NetworkLayer().(*layers.IPv4)
@@ -221,6 +229,10 @@ func TestHunterSelectsSameVXLANFragmentBeforeAndAfterOriginalPreservation(t *tes
 	buffer := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &ip, gopacket.Payload(hello)))
 	inner, outer := liveDetectorWrapIPv4(t, 37, buffer.Bytes())
+	for i := 1; i < depth; i++ {
+		network := packetview.DecodeOuter(outer, layers.LinkTypeEthernet).Packet.NetworkLayer()
+		_, outer = liveDetectorWrapIPv4(t, uint32(37+i), append(bytes.Clone(network.LayerContents()), network.LayerPayload()...))
+	}
 
 	infos := readLiveDetectorFrames(t, [][]byte{outer})
 	require.Len(t, infos, 1)
@@ -228,8 +240,10 @@ func TestHunterSelectsSameVXLANFragmentBeforeAndAfterOriginalPreservation(t *tes
 	wire, err := grpcadapter.ToCapturedPacketWithOfflineProvenance(env)
 	require.NoError(t, err)
 	require.Equal(t, outer, wire.Data)
-	require.Len(t, wire.GetPacketViewRecipe().GetSteps(), 1)
-	require.Equal(t, data.PacketViewStep_VXLAN_EXTRACT, wire.PacketViewRecipe.Steps[0].Kind)
+	require.Len(t, wire.GetPacketViewRecipe().GetSteps(), depth)
+	for _, step := range wire.PacketViewRecipe.Steps {
+		require.Equal(t, data.PacketViewStep_VXLAN_EXTRACT, step.Kind)
+	}
 	require.NoError(t, packetwire.ValidateBatchRepresentations(&data.PacketBatch{Packets: []*data.CapturedPacket{wire}}, packetwire.OriginalPacketViewProfile, packetwire.OfflineProvenanceVersion))
 	replayed, _, err := packetwire.AnalysisPacketWithOfflineProvenance(wire)
 	require.NoError(t, err)

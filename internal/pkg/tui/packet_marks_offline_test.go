@@ -109,6 +109,6 @@ func TestOfflineMarkRangeRefreshesOpenSaveDialog(t *testing.T) {
 	next, _ := m.Update(msg)
 	m = next.(Model)
 	require.Len(t, m.packetMarks.records, 11)
-	require.Contains(t, m.uiState.FileDialog.View(), "Save 11 marked packets")
+	require.Contains(t, m.uiState.FileDialog.View(), "Save packets from 11 marked rows")
 	require.Contains(t, m.uiState.FileDialog.View(), "Clear marks")
 }

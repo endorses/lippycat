@@ -102,8 +102,10 @@ pending until analysis completes.
 
 Press `w` to save all packets matching the completed packet query, or all dataset
 packets when no packet filter is active. Export streams a fixed snapshot to
-nanosecond PCAP, preserving normalized raw bytes, effective link type, timestamps,
-and captured/original lengths. Mixed effective link types are rejected; export
+nanosecond PCAP. A selected reassembled IPv4 or IPv6 datagram exports its admitted
+physical fragment records in source order with their original bytes, link type,
+timestamps and captured/wire lengths. Packet detail shows the assembled bytes.
+Mixed output link types are rejected; export
 those inputs separately. Missing timestamps or timestamps outside unsigned
 32-bit Unix seconds are rejected instead of altered. Empty results report no
 packets to save. Escape cancels export. Only a successful export replaces the

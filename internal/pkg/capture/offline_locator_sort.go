@@ -29,7 +29,7 @@ const locatorOriginalOffset = 160
 const locatorRecipeOffset = 212
 const locatorHeaderBytes = 16
 
-var locatorHeader = [locatorHeaderBytes]byte{'L', 'C', 'L', 'O', 'R', 'D', 'E', 'R', 3, 0, 128, 1}
+var locatorHeader = [locatorHeaderBytes]byte{'L', 'C', 'L', 'O', 'R', 'D', 'E', 'R', 4, 0, 128, 1}
 
 const locatorRunKeys = 2048
 const locatorReadBuffer = 16 << 10
@@ -110,10 +110,20 @@ func putLocatorKey(k *locatorKey, p PacketInfo) error {
 	if c.TimestampMissing {
 		k[148] = 1
 	}
-	put32(locatorOriginalOffset, v.OriginalLocator.BackingID)
-	put64(locatorOriginalOffset+4, uint64(v.OriginalLocator.Offset))
-	put32(locatorOriginalOffset+12, v.OriginalLocator.Length)
-	copy(k[locatorOriginalOffset+16:locatorRecipeOffset], v.OriginalLocator.Digest[:])
+	// An indexed logical packet has either one replayable original or a
+	// contributor group. Reuse the fixed-width locator slot for both.
+	secondary := v.OriginalLocator
+	if v.Contributors != (offline.Locator{}) {
+		if !v.Derived || v.ViewRecipe != nil || secondary != (offline.Locator{}) {
+			return errors.New("inconsistent offline fragment contributor provenance")
+		}
+		k[86] = 1
+		secondary = v.Contributors
+	}
+	put32(locatorOriginalOffset, secondary.BackingID)
+	put64(locatorOriginalOffset+4, uint64(secondary.Offset))
+	put32(locatorOriginalOffset+12, secondary.Length)
+	copy(k[locatorOriginalOffset+16:locatorRecipeOffset], secondary.Digest[:])
 	if err := putOfflineSortRecipe(k[locatorRecipeOffset:locatorRecipeOffset+offlineSortRecipeBytes], v.ViewRecipe); err != nil {
 		return err
 	}
@@ -130,7 +140,7 @@ func (k *locatorKey) validate(sources int) error {
 	if binary.LittleEndian.Uint32(k[132:]) > math.MaxUint16 || binary.LittleEndian.Uint32(k[152:]) > math.MaxUint16 || binary.LittleEndian.Uint32(k[156:]) > math.MaxUint16 || binary.LittleEndian.Uint32(k[116:]) != binary.LittleEndian.Uint32(k[128:]) || (k[122] != 2 && k[122] != 10) || (k[122] == 2 && k[123] > 63) || (k[122] == 10 && k[123] > 19) {
 		return errors.New("invalid offline locator decoding context")
 	}
-	if k[85] > 1 || k[84] != 0 || k[86] != 0 || k[87] != 0 || k[148] > 1 || k[120] < byte(offline.CaptureFormatPCAP) || k[120] > byte(offline.CaptureFormatPCAPNG) || k[121] < byte(offline.CaptureLittleEndian) || k[121] > byte(offline.CaptureBigEndian) {
+	if k[85] > 1 || k[84] != 0 || k[86] > 1 || k[87] != 0 || k[148] > 1 || k[120] < byte(offline.CaptureFormatPCAP) || k[120] > byte(offline.CaptureFormatPCAPNG) || k[121] < byte(offline.CaptureLittleEndian) || k[121] > byte(offline.CaptureBigEndian) {
 		return errors.New("invalid offline locator context")
 	}
 	for _, b := range k[149:152] {
@@ -142,8 +152,12 @@ func (k *locatorKey) validate(sources int) error {
 	if err != nil {
 		return err
 	}
-	original := k.originalLocator()
-	if recipe == nil {
+	original := k.secondaryLocator()
+	if k[86] == 1 {
+		if k[85] != 1 || recipe != nil || original.BackingID == 0 || original.Offset < 0 || original.Length == 0 {
+			return errors.New("invalid offline fragment contributor locator")
+		}
+	} else if recipe == nil {
 		if original != (offline.Locator{}) {
 			return errors.New("offline original locator without packet view recipe")
 		}
@@ -164,7 +178,13 @@ func (k locatorKey) locator() (l offline.Locator) {
 	copy(l.Digest[:], k[40:72])
 	return
 }
-func (k locatorKey) originalLocator() (l offline.Locator) {
+func (k locatorKey) originalLocator() offline.Locator {
+	if k[86] == 1 {
+		return offline.Locator{}
+	}
+	return k.secondaryLocator()
+}
+func (k locatorKey) secondaryLocator() (l offline.Locator) {
 	l.BackingID = binary.LittleEndian.Uint32(k[locatorOriginalOffset:])
 	l.Offset = int64(binary.LittleEndian.Uint64(k[locatorOriginalOffset+4:]))
 	l.Length = binary.LittleEndian.Uint32(k[locatorOriginalOffset+12:])
@@ -209,7 +229,11 @@ func (k locatorKey) packetWithDecoder(data []byte, devices []pcaptypes.PcapInter
 		p.Provenance = &decoder.provenance
 	}
 	*p.Provenance = offline.PacketProvenance{Locator: k.locator(), Derived: k[85] != 0, SourceIndex: source, SourcePath: p.SourcePath, LogicalSequence: p.SourceSequence, PhysicalOrdinal: u64(88), EffectiveCapture: ci, EffectiveLinkType: link, OriginalLinkType: layers.LinkType(u32(156)), OriginalCapture: gopacket.CaptureInfo{Timestamp: time.Unix(int64(u64(96)), int64(u32(104))).UTC(), CaptureLength: int(u32(108)), Length: int(u32(112)), InterfaceIndex: int(u32(116))}, Context: offline.CaptureContext{Format: offline.CaptureFormat(k[120]), ByteOrder: offline.CaptureByteOrder(k[121]), TimestampResolutionBase: k[122], TimestampResolutionExponent: k[123], SectionID: u32(124), InterfaceID: u32(128), LinkType: u32(132), Snaplen: u32(136), TimestampOffset: int64(u64(140)), TimestampMissing: k[148] != 0}}
-	p.Provenance.OriginalLocator = k.originalLocator()
+	if k[86] == 1 {
+		p.Provenance.Contributors = k.secondaryLocator()
+	} else {
+		p.Provenance.OriginalLocator = k.secondaryLocator()
+	}
 	// Replay validates recipes before reconstructing packets.
 	recipe, err := readOfflineSortRecipe(k[locatorRecipeOffset : locatorRecipeOffset+offlineSortRecipeBytes])
 	if err != nil {
@@ -647,12 +671,15 @@ func (s *OfflineLocatorStream) replay(parent context.Context, processor func(con
 		if identity.SourceIndex != int(binary.LittleEndian.Uint32(k[12:])) {
 			return errors.New("offline locator source context mismatch")
 		}
-		if original := k.originalLocator(); original.BackingID != 0 {
-			physicalIdentity, err := s.backings.Identity(original.BackingID)
+		if secondary := k.secondaryLocator(); secondary.BackingID != 0 {
+			desc, err := s.backings.Describe(secondary.BackingID)
 			if err != nil {
 				return err
 			}
-			if physicalIdentity.SourceIndex != identity.SourceIndex {
+			if k[86] == 1 && (desc.Kind != offline.BackingKindDerived || secondary.Offset > desc.Size || int64(secondary.Length) > desc.Size-secondary.Offset) {
+				return errors.New("invalid offline fragment contributor backing")
+			}
+			if desc.Source.SourceIndex != identity.SourceIndex {
 				return errors.New("offline original locator source context mismatch")
 			}
 		}

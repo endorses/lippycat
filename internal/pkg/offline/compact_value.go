@@ -14,7 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
-// Schema-v2 field order remains the prefix of schema-v2.9, independent of Go
+// Schema-v2 field order remains the prefix of schema-v2.10, independent of Go
 // declaration order. Packet observation-domain fields are appended to rows.
 // Field additions require an explicit schema-version decision. Integer
 // widths follow the declared fixed-width types; Go int is always signed 64-bit.
@@ -27,7 +27,7 @@ var compactFieldNames = map[reflect.Type][]string{
 	reflect.TypeOf(sms.Concatenation{}):       {"Reference", "ReferenceBits", "Total", "Part"},
 	reflect.TypeOf(sms.AssemblyInfo{}):        {"ID", "Status", "Text", "Received", "Missing"},
 	reflect.TypeOf(types.RADIUSMetadata{}):    {"Code", "CodeName", "Identifier", "MessageLength", "Association", "ObservationID", "RequestID", "Attributes"},
-	reflect.TypeOf(compactRow{}):              {"Argument", "Interface", "Sequence", "Locator", "Context", "PhysicalOrdinal", "OriginalCaptured", "OriginalWire", "OriginalLink", "Derived", "Captured", "Original", "Timestamp", "SrcIP", "DstIP", "SrcPort", "DstPort", "Protocol", "Info", "Node", "Device", "Transport", "Length", "LinkType", "Projection", "NodeRef", "DeviceRef", "ContextRef", "ObservationDomain", "ObservationDomainKnown", "ViewRecipe"},
+	reflect.TypeOf(compactRow{}):              {"Argument", "Interface", "Sequence", "Locator", "Context", "PhysicalOrdinal", "OriginalCaptured", "OriginalWire", "OriginalLink", "Derived", "Captured", "Original", "Timestamp", "SrcIP", "DstIP", "SrcPort", "DstPort", "Protocol", "Info", "Node", "Device", "Transport", "Length", "LinkType", "Projection", "NodeRef", "DeviceRef", "ContextRef", "ObservationDomain", "ObservationDomainKnown", "ViewRecipe", "Contributors"},
 	reflect.TypeOf(compactProjection{}):       {"Presence", "User", "From", "To", "CallID", "Method", "Codec", "FromTag", "ToTag", "IMSI", "IMEI", "Status", "IsRTP", "SequenceNum", "SSRC", "QueryName", "QueryType", "QueryResponseTimeMs", "AnswerPresent", "TTL", "SNI", "JA3", "Host", "Path", "HTTPMethod", "StatusCode", "ContentLength"},
 	reflect.TypeOf(compactMetadata{}):         {"VoIP", "DNS", "Email", "TLS", "HTTP", "RADIUS"},
 	reflect.TypeOf(compactOverrides{}):        {"Mask", "Metadata"},
@@ -168,6 +168,11 @@ func decodeCompactValue(data []byte, target any, max uint64) error {
 	}
 	if d.pos != len(data) {
 		return fmt.Errorf("compact trailing value bytes")
+	}
+	if row, ok := result.Addr().Interface().(*compactRow); ok {
+		if err := row.validateContributorProvenance(); err != nil {
+			return err
+		}
 	}
 	v.Elem().Set(result)
 	return nil
@@ -593,6 +598,11 @@ func decodeCompactFields(parts [][]byte, target any, max uint64) error {
 			return fmt.Errorf("trailing compact column bytes")
 		}
 		memory = d.memory
+	}
+	if row, ok := result.Addr().Interface().(*compactRow); ok {
+		if err := row.validateContributorProvenance(); err != nil {
+			return err
+		}
 	}
 	v.Elem().Set(result)
 	return nil

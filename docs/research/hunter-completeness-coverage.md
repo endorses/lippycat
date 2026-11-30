@@ -481,7 +481,7 @@ actual support. Hunter file capture runs ordered finite passes with joined nativ
 reliable receipt drain, acknowledged final status and fresh pass owners without
 replacing transport registration.
 
-Implementation: [third_party/gopacket/layers/enums.go](../../third_party/gopacket/layers/enums.go); [internal/pkg/capture/cooked_rebuild.go](../../internal/pkg/capture/cooked_rebuild.go); [internal/pkg/hunter/capture/manager.go](../../internal/pkg/hunter/capture/manager.go); [internal/pkg/hunter/capture/offline_pass.go](../../internal/pkg/hunter/capture/offline_pass.go); [internal/pkg/hunter/offline_lifecycle.go](../../internal/pkg/hunter/offline_lifecycle.go).
+Implementation: [third_party/gopacket/layers/enums.go](../../third_party/gopacket/layers/enums.go); [internal/pkg/capture/outer_ip_framing.go](../../internal/pkg/capture/outer_ip_framing.go); [internal/pkg/hunter/capture/manager.go](../../internal/pkg/hunter/capture/manager.go); [internal/pkg/hunter/capture/offline_pass.go](../../internal/pkg/hunter/capture/offline_pass.go); [internal/pkg/hunter/offline_lifecycle.go](../../internal/pkg/hunter/offline_lifecycle.go).
 
 Focused regression pointers:
 
@@ -6328,3 +6328,15 @@ Previously, `show config --effective` could succeed with an ICV size of seven by
 ### Reliable packet products at the final shutdown cutoff
 
 A reliable hunter previously discarded a sealed batch without recording how many products the final publication cutoff refused. The regression admits one product before the cutoff, then ends publication after selection has rejected one of three further products. The two survivors increment the shutdown count. The first product keeps its original spool sequence, all three later reservations are released, and the receiver owes no receipt for the discarded work. The test exercises both deadline expiry and explicit abort. [Reliable producer and spool regression](../../internal/pkg/hunter/raw_destination_refusals_test.go) and [source counter saturation checks](../../internal/pkg/hunter/stats/retirement_test.go).
+
+### Physical fragment records in indexed export and nested tunnel replay
+
+The indexed reader tracks the source locations of admitted IPv4 and IPv6 fragments in physical arrival order, including a single IPv6 atomic fragment. Retransmissions that add no fragment slot add no export record. Ending a file or discarding incomplete state releases its descriptors. The tests read the original PCAPNG bytes and check physical ordinals, capture and wire lengths, interface and timestamp, including when fragment offsets arrive out of order. [Reassembly ownership tests](../../internal/pkg/capture/offline_fragment_contributors_test.go).
+
+Each selected reassembled row exports its physical records. Packet detail continues to decode the assembled datagram. Tests compare exported bytes and timestamps with the source for filtered and marked rows in both the base and completed datasets. A changed source fails export and preserves the existing destination. Multi-page descriptor lists retain physical order, source ownership and digest validation. [Watch file export tests](../../internal/pkg/tui/offline_fragment_export_test.go) and [descriptor storage checks](../../internal/pkg/offline/fragment_contributors_test.go).
+
+For a single complete capture record, the existing packet view profile can reproduce an IPv4 fragment after multiple validated tunnel steps ending in VXLAN extraction. Native capture and receiver replay select on the inner view, while the processor writes the original outer frame. The supported depth is 16 steps. The normalizer now validates the fragment at that boundary too. Full-frame forwarding for datagrams assembled from several inputs still requires a representation for multiple physical records. [Capture depth and payload ownership tests](../../internal/pkg/capture/normalize_view_test.go), [hunter selection](../../internal/pkg/hunter/application_live_detector_test.go), [wire and indexed replay](../../internal/pkg/pipeline/captureadapter/replay_fragment_view_test.go) and [native tap PCAP](../../internal/pkg/processor/finite_fragment_view_test.go).
+
+### Link headers on reassembled datagrams
+
+Previously, rebuilding an Ethernet datagram with two VLAN tags retained just one tag. On loopback input the rebuilt bytes began with IP while the record still declared a loopback link type. Both cases could hide the transport payload from analysis. The shared builder now checks the original outer framing and copies the completing frame’s link headers before the rebuilt IP layer. Tests cover both IP families, both loopback byte orders and stacked VLANs through the capture loop and the file reader. They check decoded UDP bytes, timestamps and full captured lengths, including a frame larger than 65,535 bytes. [Reassembly framing regressions](../../internal/pkg/capture/fragment_link_rebuild_test.go).

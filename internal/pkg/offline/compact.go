@@ -33,7 +33,7 @@ const compactHeaderBytes = 32
 // Minor 7 binds each stream to its exact immutable analysis revision.
 // Minor 8 widens packet link-layer codes to preserve the full physical LinkType.
 // Minor 9 appends deterministic original packet-view recipes.
-const compactSchemaMinor = 9
+const compactSchemaMinor = 10
 const compactBlockHeaderBytes = 72
 const compactRows = 128
 const compactRowSlotBytes = 1024
@@ -86,6 +86,7 @@ type compactRow struct {
 	ObservationDomain              uint32
 	ObservationDomainKnown         bool
 	ViewRecipe                     *packetview.Recipe
+	Contributors                   *Locator
 }
 
 type compactMetadata struct {
@@ -257,6 +258,14 @@ func (b *Builder) validateCompactDetail(ctx context.Context, detail Detail, prov
 		return errors.New("compact invalid original capture lengths")
 	}
 	locator := provenance.Locator
+	if provenance.Contributors != (Locator{}) {
+		if !provenance.Derived || provenance.OriginalLocator != (Locator{}) || provenance.ViewRecipe != nil || PacketViewRecipe(detail.Packet) != nil {
+			return errCompactContributorProvenance
+		}
+		if err := b.d.compact.validateCompletingFragment(ctx, provenance, detail.Source.ArgumentIndex); err != nil {
+			return err
+		}
+	}
 	if detail.CapturedLength != locator.Length {
 		return errors.New("compact captured length differs from locator")
 	}
@@ -291,7 +300,16 @@ func (b *Builder) storeCompact(ctx context.Context, id PacketID, detail Detail, 
 	d := b.d
 	max := d.storage.limits.MaxRecordBytes
 	reservation := max*5 + 4096
-	if err := b.reserveCompactMemory(ctx, reservation); err != nil {
+	err := b.reserveCompactMemory(ctx, reservation)
+	if errors.Is(err, errMemoryBudget) && len(d.compact.rows) > 0 {
+		// Pending rows can be published before decoding the next one. This
+		// frees their buffers while keeping the full decode scratch charged.
+		if err := b.flushCompact(); err != nil {
+			return err
+		}
+		err = b.reserveCompactMemory(ctx, reservation)
+	}
+	if err != nil {
 		return fmt.Errorf("compact row scratch: %w", err)
 	}
 	defer func() { d.storage.releaseMemory(reservation) }()
@@ -316,6 +334,10 @@ func (b *Builder) storeCompact(ctx context.Context, id PacketID, detail Detail, 
 		b.detailEnd += size
 	}
 	r := compactRow{Argument: detail.Source.ArgumentIndex, Interface: detail.Source.InterfaceID, Sequence: detail.Source.Sequence, Locator: loc, Context: provenance.Context, PhysicalOrdinal: provenance.PhysicalOrdinal, OriginalCaptured: uint32(provenance.OriginalCapture.CaptureLength), OriginalWire: uint32(provenance.OriginalCapture.Length), OriginalLink: uint32(provenance.OriginalLinkType), Derived: provenance.Derived, Captured: detail.CapturedLength, Original: detail.OriginalLength, Timestamp: detail.Packet.Timestamp, SrcIP: detail.Packet.SrcIP, DstIP: detail.Packet.DstIP, SrcPort: detail.Packet.SrcPort, DstPort: detail.Packet.DstPort, Protocol: detail.Packet.Protocol, Info: detail.Packet.Info, Node: detail.Packet.NodeID, Device: detail.Packet.Interface, Transport: detail.Packet.Transport, Length: detail.Packet.Length, LinkType: detail.Packet.LinkType, Projection: projectionOf(summary.packet), ObservationDomain: detail.Packet.ObservationDomain, ObservationDomainKnown: detail.Packet.ObservationDomainKnown, ViewRecipe: PacketViewRecipe(detail.Packet)}
+	if provenance.Contributors != (Locator{}) {
+		group := provenance.Contributors
+		r.Contributors = &group
+	}
 	if err = b.internCompactRow(ctx, &r); err != nil {
 		return err
 	}
@@ -795,6 +817,9 @@ func (b *Builder) updateCompact(ctx context.Context, id PacketID, mutate func(*D
 	}
 	detail.ID, detail.Token = id, Token{}
 	provenance := PacketProvenance{Locator: row.Locator, Context: row.Context, PhysicalOrdinal: row.PhysicalOrdinal, Derived: row.Derived, OriginalLinkType: layers.LinkType(row.OriginalLink), OriginalCapture: gopacket.CaptureInfo{CaptureLength: int(row.OriginalCaptured), Length: int(row.OriginalWire)}}
+	if row.Contributors != nil {
+		provenance.Contributors = *row.Contributors
+	}
 	if err = b.validateCompactDetail(ctx, detail, provenance); err != nil {
 		return err
 	}

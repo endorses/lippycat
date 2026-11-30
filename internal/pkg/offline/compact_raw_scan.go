@@ -13,7 +13,7 @@ import (
 // iterateCompactRaw retains one authenticated column block and batches bounded
 // source reads. Its callback borrows owned backing-lease bytes, avoiding both
 // presentation decoding and an unnecessary second copy of every packet.
-func (q *diskQuery) iterateCompactRaw(ctx context.Context, visit func(RawRecord) error) (resultErr error) {
+func (q *diskQuery) iterateCompactRaw(ctx context.Context, expandFragments bool, visit func(RawRecord) error) (resultErr error) {
 	d := q.dataset
 	if err := d.validateCompactStreams(); err != nil {
 		return err
@@ -72,6 +72,8 @@ func (q *diskQuery) iterateCompactRaw(ctx context.Context, visit func(RawRecord)
 	var selected [64]bool
 	for col, name := range names {
 		switch name {
+		case "Contributors":
+			selected[col] = expandFragments
 		case "Argument", "Locator", "Context", "OriginalLink", "Captured", "Original", "Timestamp", "LinkType", "ContextRef", "Length":
 			selected[col] = true
 		}
@@ -167,6 +169,15 @@ func (q *diskQuery) iterateCompactRaw(ctx context.Context, visit func(RawRecord)
 		}
 		if uint64(row.Locator.Length) > d.storage.limits.MaxRecordBytes {
 			return ErrInvalidLocator
+		}
+		if row.Contributors != nil {
+			if err := flush(); err != nil {
+				return err
+			}
+			if err := d.compact.visitContributors(ctx, id, row.Argument, *row.Contributors, visit); err != nil {
+				return err
+			}
+			continue
 		}
 		if pending == batchCount || uint64(row.Locator.Length) > batchBytes-pendingBytes {
 			if err := flush(); err != nil {

@@ -89,7 +89,7 @@ func TestOfflineLocatorRejectsOldSingleByteLinkTypeFormat(t *testing.T) {
 	stream, err := PrepareOfflineLocatorStream(context.Background(), offlineTestDevices(t, path), "", storage, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, stream.Close()) })
-	for _, version := range []uint16{1, 2, 4} {
+	for _, version := range []uint16{1, 2, 3, 5} {
 		oldHeader := locatorHeader
 		binary.LittleEndian.PutUint16(oldHeader[8:10], version)
 		require.NoError(t, stream.index.Reset())
@@ -101,4 +101,25 @@ func TestOfflineLocatorRejectsOldSingleByteLinkTypeFormat(t *testing.T) {
 		})
 		require.ErrorContains(t, err, "incompatible offline locator ordering format")
 	}
+}
+
+func TestOfflineLocatorKeyDistinguishesFragmentGroupFromSingleOriginal(t *testing.T) {
+	info := wideLocatorFixture(layers.LinkTypeRaw, layers.LinkTypeRaw)
+	devices := offlineTestDevices(t, writeTimestampedTestPCAP(t, nil))
+	group := offline.Locator{BackingID: 2, Offset: 123, Length: 186, Digest: [32]byte{99}}
+	info.Provenance.Contributors = group
+	key, err := encodeLocatorKey(info)
+	require.NoError(t, err)
+	require.NoError(t, key.validate(1))
+	require.Zero(t, key.originalLocator(), "a descriptor page must never be decoded as packet bytes")
+	got, err := key.packet(info.Packet.Data(), devices)
+	require.NoError(t, err)
+	require.Equal(t, group, got.Provenance.Contributors)
+	require.Zero(t, got.Provenance.OriginalLocator)
+	info.Provenance.OriginalLocator = group
+	_, err = encodeLocatorKey(info)
+	require.ErrorContains(t, err, "inconsistent")
+	key[85] = 0
+	binary.LittleEndian.PutUint32(key[locatorChecksumOffset:], crc32.ChecksumIEEE(key[:locatorChecksumOffset]))
+	require.ErrorContains(t, key.validate(1), "contributor locator")
 }

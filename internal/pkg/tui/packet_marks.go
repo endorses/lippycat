@@ -48,7 +48,7 @@ func (m *Model) publishPacketMarks() {
 	}
 	m.uiState.PacketList.SetMarkedPackets(ids)
 	if m.uiState.FileDialog.IsActive() {
-		m.uiState.FileDialog.SetPacketMarks(len(ids))
+		m.uiState.FileDialog.SetPacketMarks(len(ids), m.offlineDataset() != nil)
 	}
 }
 

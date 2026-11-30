@@ -119,11 +119,12 @@ func (m *Manager) packetStreamProbe(pinned *packetwire.BestEffortReplayIdentity)
 // labels on the outgoing message without mutating the owned packet batch.
 type bestEffortReplayStream struct {
 	*learnedwire.PacketStream
-	hunterID string
-	identity packetwire.BestEffortReplayIdentity
-	rpcCtx   context.Context
-	abort    context.CancelFunc
-	recvDone chan struct{}
+	fragmentOriginalsVersion uint32
+	hunterID                 string
+	identity                 packetwire.BestEffortReplayIdentity
+	rpcCtx                   context.Context
+	abort                    context.CancelFunc
+	recvDone                 chan struct{}
 
 	mu                  sync.Mutex
 	finishStarted       bool
@@ -133,6 +134,8 @@ type bestEffortReplayStream struct {
 	offered             uint64 // highest sequence handed to the underlying RPC
 	acknowledged        uint64 // highest offered frontier confirmed by this RPC
 }
+
+func (s *bestEffortReplayStream) FragmentOriginalsVersion() uint32 { return s.fragmentOriginalsVersion }
 
 func (*bestEffortReplayStream) OfflineProvenanceVersion() uint32 {
 	return packetwire.OfflineProvenanceVersion
@@ -158,7 +161,11 @@ func (s *bestEffortReplayStream) SendReplayBatch(batch *data.PacketBatch, admit 
 	if err := packetwire.ValidateBatchLinkTypes(wire, s.RawLinkTypeBits()); err != nil {
 		return err
 	}
-	if err := packetwire.ValidateBatchRepresentations(wire, s.PacketViewProfile(), s.OfflineProvenanceVersion()); err != nil {
+	if s.fragmentOriginalsVersion == packetwire.FragmentOriginalsVersion {
+		if err := packetwire.ValidateBatchWithOfflineFragmentOriginals(wire, s.PacketViewProfile()); err != nil {
+			return err
+		}
+	} else if err := packetwire.ValidateBatchRepresentations(wire, s.PacketViewProfile(), s.OfflineProvenanceVersion()); err != nil {
 		return err
 	}
 	if err := learnedwire.ValidateBatchEvidence(wire, nil); err != nil {

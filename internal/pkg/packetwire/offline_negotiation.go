@@ -54,6 +54,10 @@ func PeerOfflineProvenanceVersion(peer any) uint32 {
 // selected boundary. Ordinary callers keep the stricter legacy view validator.
 // Validation never changes the signed batch or its original representation.
 func ValidateBatchRepresentations(batch *data.PacketBatch, view, offline uint32) error {
+	return validateBatchRepresentations(batch, view, offline, false)
+}
+
+func validateBatchRepresentations(batch *data.PacketBatch, view, offline uint32, allowFragments bool) error {
 	profile, err := NormalizePacketViewProfile(view)
 	if err != nil {
 		return err
@@ -68,7 +72,7 @@ func ValidateBatchRepresentations(batch *data.PacketBatch, view, offline uint32)
 	if profile != OriginalPacketViewProfile {
 		return fmt.Errorf("%w: file provenance requires original packet views", ErrPacketViewUnsupported)
 	}
-	if err := ValidateOfflineProvenanceBatch(batch, version); err != nil {
+	if err := validateOfflineProvenanceBatch(batch, version, allowFragments); err != nil {
 		return err
 	}
 	if batch == nil {

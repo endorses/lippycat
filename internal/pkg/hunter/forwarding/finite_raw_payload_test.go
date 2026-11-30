@@ -12,12 +12,14 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
+	"github.com/google/gopacket"
 	"github.com/stretchr/testify/require"
 )
 
@@ -151,4 +153,27 @@ func TestFiniteRawSenderRevalidatesAuthorityAfterFlowPause(t *testing.T) {
 		require.EqualValues(t, 1, stats.GetDropped())
 		require.False(t, queue.Incomplete(), "expired authority is a deliberate refusal")
 	})
+}
+
+func TestFiniteRawCoexistenceIncludesSelectedFragmentDirectoryAndBytes(t *testing.T) {
+	packet := replayQueuePacket(t, 1)
+	frame := []byte{1, 2, 3}
+	group, err := packetview.NewFragmentOriginals([]packetview.FragmentRecord{{Data: frame, Capture: gopacket.CaptureInfo{Length: 3, CaptureLength: 3}}})
+	require.NoError(t, err)
+	packet.FragmentOriginals = group
+	required := uint64(len(packet.Data) + len(group.Data()))
+	for _, limit := range []uint64{required - 1, required} {
+		pool := payloadbudget.New(limit)
+		buffer, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{RegularCapacity: 1, InputPayloadBytes: limit, ForwardingPayloadPool: pool, FiniteForwardingBackpressure: true})
+		require.NoError(t, err)
+		m := &Manager{config: Config{ForwardingPayloadPool: pool}}
+		err = m.checkFiniteRawCoexistence(buffer, packet, nil)
+		if limit < required {
+			require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+		} else {
+			require.NoError(t, err)
+		}
+		buffer.Close()
+		require.Zero(t, pool.Snapshot().Bytes)
+	}
 }

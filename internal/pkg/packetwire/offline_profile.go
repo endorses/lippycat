@@ -31,7 +31,11 @@ func ValidateOfflineProvenanceBatchWire(raw []byte, version uint32) error {
 // has checked raw framing and its existing admission/decode bounds. Unknown raw
 // packet/sidecar fields cannot hide facts from the typed representation.
 func ValidateOfflineProvenanceBatch(batch *data.PacketBatch, version uint32) error {
-	if err := ValidateOfflineProvenanceBatchHeaders(batch, version); err != nil {
+	return validateOfflineProvenanceBatch(batch, version, false)
+}
+
+func validateOfflineProvenanceBatch(batch *data.PacketBatch, version uint32, allowFragments bool) error {
+	if err := validateOfflineProvenanceBatchHeaders(batch, version, allowFragments); err != nil {
 		return err
 	}
 	if version != OfflineProvenanceVersion || batch == nil {
@@ -39,7 +43,7 @@ func ValidateOfflineProvenanceBatch(batch *data.PacketBatch, version uint32) err
 	}
 	for i, packet := range batch.Packets {
 		if packet != nil && packet.OfflineProvenance != nil {
-			if _, err := ValidateOfflinePacketProvenance(packet); err != nil {
+			if _, err := validateFilePacketProvenance(packet); err != nil {
 				return fmt.Errorf("packet %d: %w", i, err)
 			}
 		}
@@ -54,6 +58,10 @@ func ValidateOfflineProvenanceBatch(batch *data.PacketBatch, version uint32) err
 // Recipe schema validation is bounded by the existing packet-view step limit;
 // payload-dependent recipe validation remains in the full validator.
 func ValidateOfflineProvenanceBatchHeaders(batch *data.PacketBatch, version uint32) error {
+	return validateOfflineProvenanceBatchHeaders(batch, version, false)
+}
+
+func validateOfflineProvenanceBatchHeaders(batch *data.PacketBatch, version uint32, allowFragments bool) error {
 	switch version {
 	case 0:
 		return RejectOfflineProvenanceBatch(batch)
@@ -74,8 +82,14 @@ func ValidateOfflineProvenanceBatchHeaders(batch *data.PacketBatch, version uint
 		if err := rejectOfflineProfileShadow(packet.ProtoReflect().GetUnknown(), OfflineProvenanceFieldNumber); err != nil {
 			return fmt.Errorf("packet %d: %w", i, err)
 		}
+		if err := rejectOfflineProfileShadow(packet.ProtoReflect().GetUnknown(), OfflineFragmentOriginalsFieldNumber); err != nil {
+			return fmt.Errorf("packet %d: %w", i, err)
+		}
+		if !allowFragments && packet.OfflineFragmentOriginals != nil {
+			return fmt.Errorf("packet %d: %w", i, ErrFragmentOriginalsUnsupported)
+		}
 		if packet.OfflineProvenance != nil {
-			if _, err := validateOfflinePacketHeader(packet); err != nil {
+			if _, err := validateFilePacketHeader(packet); err != nil {
 				return fmt.Errorf("packet %d: %w", i, err)
 			}
 			if packet.PacketViewRecipe != nil {
@@ -171,6 +185,9 @@ func scanOfflineProfile(raw []byte, schema offlineProfileSchema) error {
 			return errors.New("invalid offline profile wire tag")
 		}
 		raw = raw[n:]
+		if schema == offlinePacketSchema && number == OfflineFragmentOriginalsFieldNumber {
+			return ErrFragmentOriginalsUnsupported
+		}
 		if wireKind == protowire.StartGroupType || wireKind == protowire.EndGroupType {
 			return errors.New("unsupported offline profile wire group")
 		}

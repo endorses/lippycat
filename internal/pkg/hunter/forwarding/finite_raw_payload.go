@@ -87,8 +87,8 @@ func (m *Manager) checkFiniteRawCoexistence(buffer *capture.PacketBuffer, envelo
 		return fmt.Errorf("normalize observed packet metadata: %w", err)
 	}
 	arrays := [][]byte{envelope.Data}
-	if envelope.Original != nil {
-		arrays = append(arrays, envelope.Original.Data())
+	if backing := envelope.PhysicalBacking(); backing != nil {
+		arrays = append(arrays, backing.Data())
 	}
 	if envelope.RADIUS != nil {
 		arrays = append(arrays, envelope.RADIUS.Packet)

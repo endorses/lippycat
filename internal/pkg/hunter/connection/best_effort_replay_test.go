@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/google/gopacket"
@@ -237,4 +238,84 @@ func bestEffortReplayTestPacket(t *testing.T) (*data.CapturedPacket, time.Time) 
 	})
 	require.NoError(t, err)
 	return &data.CapturedPacket{Data: raw, TimestampNs: packetwire.OfflineLegacyTimestamp(at), CaptureLength: uint32(len(raw)), OriginalLength: uint32(len(raw)), LinkType: uint32(link), OfflineProvenance: facts}, at
+}
+
+func TestFragmentReplayRequiresExactRegistrationAndEveryReadiness(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		opted    bool
+		selected uint32
+		ok       bool
+	}{{"unrequested", false, 1, false}, {"legacy", true, 0, false}, {"future", true, 2, false}, {"accepted", true, 1, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			m, client := newLegacyProcessorManager("packets", false)
+			m.config.VoIPMode = true
+			m.config.PreserveFragmentOriginals = test.opted
+			m.config.BestEffortReplayIdentity = func() (packetwire.BestEffortReplayIdentity, error) { return packetwire.BestEffortReplayIdentity{}, nil }
+			client.response = &management.RegistrationResponse{Accepted: true, AssignedId: m.config.HunterID, PacketViewProfile: 1, OfflineProvenanceVersion: 1, FragmentOriginalsVersion: test.selected, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS}
+			err := m.register()
+			require.Equal(t, test.opted, client.request.GetFragmentOriginalsVersion() == packetwire.FragmentOriginalsVersion)
+			if test.ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+				require.Nil(t, m.registration)
+			}
+
+			m, sink, _ := bestEffortReplayManager(t)
+			m.config.PreserveFragmentOriginals = test.opted
+			if test.opted {
+				m.registration.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+			}
+			sink.control.FragmentOriginalsVersion = test.selected
+			err = m.startStreaming()
+			if !test.ok {
+				require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+				require.Nil(t, m.firstControl)
+				require.Len(t, sink.sent, 1)
+				return
+			}
+			require.NoError(t, err)
+			ready := m.stream.(*bestEffortReplayStream)
+			require.Equal(t, packetwire.FragmentOriginalsVersion, ready.FragmentOriginalsVersion())
+			sink.control = &data.StreamControl{FragmentOriginalsVersion: 1}
+			_, err = ready.Recv()
+			require.Error(t, err)
+			m.cancelPacketPass(m.packetPassSnapshot())
+			sink.control = &data.StreamControl{RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1}
+			next, err := m.installPacketPass(t.Context(), false)
+			require.ErrorIs(t, err, packetwire.ErrFragmentOriginalsUnsupported)
+			require.Nil(t, next)
+			require.Len(t, sink.sent, 2)
+			for _, probe := range sink.sent {
+				require.Empty(t, probe.Packets)
+			}
+		})
+	}
+}
+
+func TestFragmentReplaySizeIncludesPassIdentityBeforeSend(t *testing.T) {
+	m, sink, _ := bestEffortReplayManager(t)
+	m.config.PreserveFragmentOriginals = true
+	m.registration.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+	sink.control.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+	require.NoError(t, m.startStreaming())
+	stream := m.stream.(*bestEffortReplayStream)
+	packet, _ := bestEffortReplayTestPacket(t)
+	batch := &data.PacketBatch{HunterId: m.config.HunterID, Sequence: 1, Packets: []*data.CapturedPacket{packet}}
+	// Use a single backing allocation. The signed policy is an opaque batch
+	// field here; the packet itself retains its ordinary ungrouped file facts.
+	batch.SignedCapturePolicy = make([]byte, constants.MaxGRPCMessageSize)
+	over := proto.Size(batch) - constants.MaxGRPCMessageSize
+	batch.SignedCapturePolicy = batch.SignedCapturePolicy[:len(batch.SignedCapturePolicy)-over]
+	require.Equal(t, constants.MaxGRPCMessageSize, proto.Size(batch))
+	require.NoError(t, packetwire.ValidateBatchWithOfflineFragmentOriginals(batch, stream.PacketViewProfile()))
+	attempts := 0
+	require.ErrorContains(t, stream.SendReplayBatch(batch, func() { attempts++ }), "message limit")
+	require.Zero(t, attempts)
+	require.Len(t, sink.sent, 1)
+	batch.SignedCapturePolicy = batch.SignedCapturePolicy[:len(batch.SignedCapturePolicy)-256]
+	require.NoError(t, stream.SendReplayBatch(batch, func() { attempts++ }))
+	require.Equal(t, 1, attempts)
+	require.Len(t, sink.sent, 2)
 }

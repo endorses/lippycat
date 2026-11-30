@@ -15,6 +15,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
@@ -60,8 +61,8 @@ func TestTapVoIPLivePCAPWritesSelectedPhysicalFragments(t *testing.T) {
 			out := filepath.Join(dir, "selected.pcap")
 			callDir := filepath.Join(dir, "calls")
 			stop := startTapVoIPLiveFragments(t, dir, attrs.Name, out, callDir)
-			accepted := sipFragmentFrames(t, ipv6, 42, "selected")
-			rejected := sipFragmentFrames(t, ipv6, 43, "excluded")
+			accepted := eventfixture.SIPFragmentFrames(t, ipv6, 42, "selected")
+			rejected := eventfixture.SIPFragmentFrames(t, ipv6, 43, "excluded")
 			start := time.Now()
 			// Complete the rejected message before the selected one. The
 			// repeated tail appends no datagram content and needs no output.

@@ -44,7 +44,7 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 	}
 	config.OfflineFiles = append([]string(nil), config.OfflineFiles...)
 	if len(config.OfflineFiles) == 0 {
-		return config, nil
+		return config, ValidateOfflinePacketDelivery(config)
 	}
 	if len(config.Interfaces) != 0 || config.CaptureInterfaces != nil {
 		return Config{}, errors.New("offline files conflict with live capture sources")
@@ -76,11 +76,11 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 			return Config{}, fmt.Errorf("finite packet delivery configuration: %w", err)
 		}
 		config.Packets = packets
-		if err := ValidateOfflinePacketDelivery(config); err != nil {
-			return Config{}, err
-		}
 	default:
 		return Config{}, errors.New("finite hunter input requires packet or event mode")
+	}
+	if err := ValidateOfflinePacketDelivery(config); err != nil {
+		return Config{}, err
 	}
 	for _, path := range config.OfflineFiles {
 		if path == "" {
@@ -99,6 +99,9 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 // ValidateOfflinePacketDelivery checks the resolved transport before the
 // command starts a debug listener or the hunter opens its capture resources.
 func ValidateOfflinePacketDelivery(config Config) error {
+	if config.PreserveFragmentOriginals && (!config.VoIPMode || len(config.OfflineFiles) == 0 || config.ForwardMode != "" && config.ForwardMode != "packets" || config.Packets.DeliveryProfile != "best_effort") {
+		return errors.New("preserve-fragment-originals requires finite hunt voip best-effort packet replay")
+	}
 	if len(config.OfflineFiles) == 0 || config.ForwardMode == "events" || config.Packets.DeliveryProfile != "best_effort" {
 		return nil
 	}

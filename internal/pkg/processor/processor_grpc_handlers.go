@@ -269,6 +269,18 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
+	if req.FragmentOriginalsVersion != 0 {
+		if req.FragmentOriginalsVersion != packetwire.FragmentOriginalsVersion || offline != packetwire.OfflineProvenanceVersion || mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+			return nil, status.Error(codes.InvalidArgument, "physical fragment originals require version 1 and the file packet profile")
+		}
+		if !radiusStreamSourceTrusted(ctx, hunterID) || len(lossPeerFingerprint(ctx)) == 0 {
+			return nil, status.Error(codes.Unauthenticated, "physical fragment registration must match verified client certificate")
+		}
+		if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
+			return nil, status.Error(codes.FailedPrecondition, "upstream packet output does not support physical fragment originals")
+		}
+	}
+
 	logger.Info("Hunter registration request",
 		"hunter_id", hunterID,
 		"hostname", req.Hostname,
@@ -303,6 +315,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		EventKinds:              kinds,
 		SemanticProfileRevision: profileRevision,
 		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
+		FragmentOriginalsVersion: req.FragmentOriginalsVersion,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -331,9 +344,10 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
 		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		PacketViewProfile:          profile, OfflineProvenanceVersion: offline,
-		Accepted:   true,
-		AssignedId: hunterID,
-		Filters:    filters,
+		FragmentOriginalsVersion: req.FragmentOriginalsVersion,
+		Accepted:                 true,
+		AssignedId:               hunterID,
+		Filters:                  filters,
 		Config: &management.ProcessorConfig{
 			BatchSize:            64,
 			BatchTimeoutMs:       constants.ProcessorBatchTimeoutMs,

@@ -71,6 +71,8 @@ type PacketBatch struct {
 	// OfflineProvenanceVersion selects a local processing projection only. It
 	// neither authorizes file facts nor negotiates an external wire profile.
 	OfflineProvenanceVersion uint32
+	// FragmentOriginalsVersion is set only by negotiated finite packet ingress.
+	FragmentOriginalsVersion uint32
 	// ReplayPass is local finite-pass identity, never a remote or wire claim.
 	// Zero denotes live/remote input; finite passes are one-based.
 	ReplayPass uint32
@@ -535,7 +537,21 @@ func FromProtoBatchE(pb *data.PacketBatch) (*PacketBatch, error) {
 // does not advertise or enable the external profile. File facts remain remote
 // evidence and never establish local capture or current media authority.
 func FromProtoBatchWithOfflineProvenanceE(pb *data.PacketBatch) (*PacketBatch, error) {
-	batch, err := fromProtoBatchE(pb, grpcadapter.FromPacketBatchWithOfflineProvenance)
+	return fromFileProtoBatch(pb, grpcadapter.FromPacketBatchWithOfflineProvenance)
+}
+
+// FromProtoBatchWithOfflineFragmentOriginalsE verifies the physical members
+// of finite replay datagrams under an explicitly selected receiver profile.
+func FromProtoBatchWithOfflineFragmentOriginalsE(pb *data.PacketBatch) (*PacketBatch, error) {
+	batch, err := fromFileProtoBatch(pb, grpcadapter.FromPacketBatchWithOfflineFragmentOriginals)
+	if batch != nil {
+		batch.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+	}
+	return batch, err
+}
+
+func fromFileProtoBatch(pb *data.PacketBatch, decode func(*data.PacketBatch) (*pipeline.PacketBatch, error)) (*PacketBatch, error) {
+	batch, err := fromProtoBatchE(pb, decode)
 	if err != nil || batch == nil {
 		return batch, err
 	}
@@ -605,7 +621,23 @@ func (b *PacketBatch) ToOfflineTransportProtoBatchE() (*data.PacketBatch, error)
 	if b.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
 		return nil, packetwire.ErrOfflineProvenanceUnsupported
 	}
+	if b.FragmentOriginalsVersion != 0 {
+		for _, envelope := range b.Envelopes {
+			if envelope != nil && envelope.FragmentOriginals != nil {
+				return nil, packetwire.ErrFragmentOriginalsUnsupported
+			}
+		}
+	}
 	return b.toProtoBatchE(grpcadapter.ToPacketBatchWithOfflineProvenance)
+}
+
+// ToFragmentTransportProtoBatchE preserves verified originals for per-subscriber
+// capability checks. A subscriber must refuse a frame it cannot represent.
+func (b *PacketBatch) ToFragmentTransportProtoBatchE() (*data.PacketBatch, error) {
+	if b == nil || b.FragmentOriginalsVersion != packetwire.FragmentOriginalsVersion || b.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
+		return nil, packetwire.ErrFragmentOriginalsUnsupported
+	}
+	return b.toProtoBatchE(grpcadapter.ToPacketBatchWithOfflineFragmentOriginals)
 }
 
 // ToProcessingProtoBatchE projects immutable source envelopes for local processor

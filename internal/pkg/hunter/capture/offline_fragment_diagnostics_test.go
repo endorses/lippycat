@@ -153,3 +153,33 @@ func TestOfflineManagerFragmentDiagnosticsSurviveRejectedAndCanceledScan(t *test
 		require.Zero(t, summary.IPv4.ExpiredDatagrams)
 	})
 }
+
+func TestOfflineCaptureRetainsOriginalFragmentsAcrossPasses(t *testing.T) {
+	m := New(Config{HunterID: "exact", OfflineFiles: []string{consumerFragmentFile(t, false)}, BufferSize: 16, ReassembleIPFragments: true, RetainFragmentOriginals: true}, t.Context())
+	t.Cleanup(m.Stop)
+	for pass := 0; pass < 2; pass++ {
+		require.NoError(t, m.Start(nil))
+		packets := finiteManagerDrain(t, m)
+		require.NoError(t, finiteManagerWait(t, m))
+		require.Len(t, packets, 3)
+		for family, packet := range packets[:2] {
+			group := packet.FragmentOriginalRecords()
+			require.Equal(t, 2, group.Len())
+			first, _, ci, ordinal, known := group.Record(0)
+			require.True(t, known)
+			require.Equal(t, byte(4+family*2), first[0]>>4)
+			last, _, finalCI, finalOrdinal, known := group.Record(1)
+			require.True(t, known)
+			require.Equal(t, ordinal+1, finalOrdinal)
+			require.Equal(t, finalOrdinal, packet.Provenance.PhysicalOrdinal)
+			require.Equal(t, ci.Timestamp.Add(time.Second), finalCI.Timestamp)
+			require.Equal(t, first[0], last[0])
+		}
+		require.Nil(t, packets[2].FragmentOriginalRecords())
+		if pass == 0 {
+			done := make(chan struct{})
+			close(done)
+			require.NoError(t, m.PrepareNextOfflinePass(t.Context(), m.Completion(), done))
+		}
+	}
+}

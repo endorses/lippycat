@@ -35,16 +35,17 @@ type bestEffortReplayReceiver struct {
 }
 
 type bestEffortReplayPass struct {
-	identity, previous packetwire.BestEffortReplayIdentity
-	peer               [sha256.Size]byte
-	attached           bool // lease and retirement channels are protected by the receiver mutex
-	retired            <-chan struct{}
-	released           chan struct{}
-	last               uint64
-	physicalEpoch      string
-	capture            *preparedCallCapture
-	sealed, finished   bool
-	failed             bool
+	identity, previous       packetwire.BestEffortReplayIdentity
+	peer                     [sha256.Size]byte
+	fragmentOriginalsVersion uint32
+	attached                 bool // lease and retirement channels are protected by the receiver mutex
+	retired                  <-chan struct{}
+	released                 chan struct{}
+	last                     uint64
+	physicalEpoch            string
+	capture                  *preparedCallCapture
+	sealed, finished         bool
+	failed                   bool
 }
 
 // replayAdmission pins short local changes to the registration that selected
@@ -67,7 +68,7 @@ func replayRegistrationError(ctx context.Context, err error) error {
 	return err
 }
 
-func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string, id packetwire.BestEffortReplayIdentity, certificate [sha256.Size]byte, retired <-chan struct{}, admit replayAdmission) (*bestEffortReplayPass, error) {
+func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string, id packetwire.BestEffortReplayIdentity, certificate [sha256.Size]byte, fragmentOriginalsVersion uint32, retired <-chan struct{}, admit replayAdmission) (*bestEffortReplayPass, error) {
 	owners := &p.bestEffortReplay
 	owners.mu.Lock()
 	defer owners.mu.Unlock()
@@ -111,6 +112,9 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 				if previous.peer != certificate {
 					return nil, status.Error(codes.PermissionDenied, "best-effort replay peer changed")
 				}
+				if previous.fragmentOriginalsVersion != fragmentOriginalsVersion {
+					return nil, status.Error(codes.FailedPrecondition, "best-effort replay physical fragment profile changed")
+				}
 				if previous.failed {
 					return nil, status.Error(codes.FailedPrecondition, "best-effort replay pass did not settle")
 				}
@@ -136,7 +140,7 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 			}
 			continue // A concurrent stream may have claimed the source during cleanup.
 		}
-		pass := &bestEffortReplayPass{identity: id, peer: certificate}
+		pass := &bestEffortReplayPass{identity: id, peer: certificate, fragmentOriginalsVersion: fragmentOriginalsVersion}
 		if err := admit(func() error {
 			pass.attachLocked(retired)
 			if previous != nil {
@@ -264,7 +268,7 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 		return err
 	}
 	admit := p.replayAdmission(ctx, hunterID, contract)
-	pass, err := p.attachBestEffortReplay(ctx, hunterID, id, sha256.Sum256(security.State.PeerCertificates[0].Raw), contract.Retired(), admit)
+	pass, err := p.attachBestEffortReplay(ctx, hunterID, id, sha256.Sum256(security.State.PeerCertificates[0].Raw), contract.FragmentOriginalsVersion(), contract.Retired(), admit)
 	if err != nil {
 		return err
 	}
@@ -294,6 +298,7 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 		RawLinkTypeBits:          packetwire.WireLinkTypeSelection(contract.RawLinkTypeOffer(), contract.RawLinkTypeBits()),
 		PacketViewProfile:        contract.PacketViewProfile(),
 		OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+		FragmentOriginalsVersion: pass.fragmentOriginalsVersion,
 	}); err != nil {
 		return err
 	}
@@ -385,13 +390,16 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID st
 	if err := packetwire.ValidateBatchLinkTypes(wire, contract.RawLinkTypeBits()); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
-	if err := packetwire.ValidateBatchRepresentations(wire, contract.PacketViewProfile(), packetwire.OfflineProvenanceVersion); err != nil {
+	decode := source.FromProtoBatchWithOfflineProvenanceE
+	if pass.fragmentOriginalsVersion != 0 {
+		decode = source.FromProtoBatchWithOfflineFragmentOriginalsE
+	} else if err := packetwire.ValidateBatchRepresentations(wire, contract.PacketViewProfile(), packetwire.OfflineProvenanceVersion); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err := learnedwire.ValidateBatchEvidence(wire, nil); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
-	batch, err := source.FromProtoBatchWithOfflineProvenanceE(wire)
+	batch, err := decode(wire)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}

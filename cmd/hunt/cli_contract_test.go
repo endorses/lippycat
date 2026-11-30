@@ -68,7 +68,7 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 		{"http", "Run as HTTP hunter with content filtering", "lc hunt http --processor processor:55555", httpHuntCmd, map[string]string{"capture-body": "false", "host": "", "http-buffer-bytes": "67108864", "http-max-sessions": "1000", "http-max-header-bytes": "1048576", "http-port": "80,8080,8000,3000,8888", "keywords": "", "max-body-size": "65536", "method": "", "path": "", "status": "", "tls-keylog": "", "tls-keylog-pipe": ""}},
 		{"tls", "Run as TLS hunter with fingerprint filtering", "lc hunt tls --processor processor:55555", tlsHuntCmd, map[string]string{"tls-port": "443"}},
 		{"email", "Run as Email hunter with SMTP, POP3 or IMAP filtering", "lc hunt email --processor processor:55555", emailHuntCmd, map[string]string{"capture-body": "false", "command": "", "imap-port": "143", "keywords": "", "mailbox": "", "max-body-size": "65536", "pop3-port": "110", "protocol": "smtp", "recipient": "", "sender": "", "smtp-port": "25,587", "subject": ""}},
-		{"voip", "Run as VoIP hunter with call buffering", "lc hunt voip --processor processor:55555", voipHuntCmd, map[string]string{"signalling-policy": "matched", "media-policy": "local", "pattern-algorithm": "auto", "pattern-buffer-mb": "64", "rtp-ebpf": "false", "rtp-ebpf-failure-policy": "open", "rtp-ebpf-mode": "enforce", "rtp-ebpf-shadow-sample-every": "1", "rtp-port-range": "", "sip-port": "", "sms-keywords": "[]", "sms-keywords-file": "", "tcp-max-streams": "0", "tcp-sip-idle-timeout": "0", "udp-only": "false"}},
+		{"voip", "Run as VoIP hunter with call buffering", "lc hunt voip --processor processor:55555", voipHuntCmd, map[string]string{"preserve-fragment-originals": "false", "signalling-policy": "matched", "media-policy": "local", "pattern-algorithm": "auto", "pattern-buffer-mb": "64", "rtp-ebpf": "false", "rtp-ebpf-failure-policy": "open", "rtp-ebpf-mode": "enforce", "rtp-ebpf-shadow-sample-every": "1", "rtp-port-range": "", "sip-port": "", "sms-keywords": "[]", "sms-keywords-file": "", "tcp-max-streams": "0", "tcp-sip-idle-timeout": "0", "udp-only": "false"}},
 		{"radius", "Capture visible RADIUS authentication and accounting UDP traffic", "", radiusHuntCmd, map[string]string{
 			"radius-port": "1812,1813", "radius-username": "", "radius-mac": "", "radius-mac-profile": "",
 			"radius-line-profile": "", "radius-line-id": "", "radius-operator-scope": "local", "radius-profile-revision": "unconfigured",
@@ -106,7 +106,8 @@ func TestHuntViperBindingContract(t *testing.T) {
 		"hunter.destination_access":        HuntCmd.PersistentFlags().Lookup("destination-access"),
 		"hunter.events.destination_access": HuntCmd.PersistentFlags().Lookup("event-destination-access"),
 		"hunter.voip.sms.keywords":         voipHuntCmd.Flags().Lookup("sms-keywords"), "hunter.voip.sms.keywords_file": voipHuntCmd.Flags().Lookup("sms-keywords-file"),
-		"hunter.voip.signalling_policy": voipHuntCmd.Flags().Lookup("signalling-policy"), "hunter.voip.media_policy": voipHuntCmd.Flags().Lookup("media-policy"),
+		"hunter.voip.preserve_fragment_originals": voipHuntCmd.Flags().Lookup("preserve-fragment-originals"),
+		"hunter.voip.signalling_policy":           voipHuntCmd.Flags().Lookup("signalling-policy"), "hunter.voip.media_policy": voipHuntCmd.Flags().Lookup("media-policy"),
 		"hunter.packets.delivery_profile": HuntCmd.PersistentFlags().Lookup("packet-delivery-profile"), "hunter.packets.ack_scope": HuntCmd.PersistentFlags().Lookup("packet-ack-scope"),
 		"hunter.processor_addr": HuntCmd.PersistentFlags().Lookup("processor"), "hunter.id": HuntCmd.PersistentFlags().Lookup("id"), "hunter.hunter_id": HuntCmd.PersistentFlags().Lookup("id"),
 		"hunter.processors": HuntCmd.PersistentFlags().Lookup("processors"), "hunter.failover.attempt_timeout": HuntCmd.PersistentFlags().Lookup("processor-attempt-timeout"), "hunter.failover.reconnect_attempts": HuntCmd.PersistentFlags().Lookup("processor-reconnect-attempts"),
@@ -211,7 +212,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 		{httpHuntCmd, "722495a93edb3c0ec9756e63cd02e24971e10fc58e4ea8ce928e356e5f1398f9", "888912685afb12b6c16529498721bf54a3a395da3fde724f8a9c5aeba6c290e1"},
 		{radiusHuntCmd, "ca4f69e6aa0dc584af843c5aac00ab8ef6aaa1654346a92533c6138235a7b05d", "7dc00a8267ca2fcc93ca17be1e64254baea13a53593105c72c825f11f30f3b25"},
 		{tlsHuntCmd, "c1462c834ea78ecb1a315243bb12ffe7fd16ee1808b6b15c6698dac98b852e6d", "558c3be1c3ddd2006bf2926da13ef87e4941fdefbdbb8d87bc341b93be676847"},
-		{voipHuntCmd, "5064f02cff4a1d6635a0435a23e8b006a9b29f224186d2e9aee791aa81fbf5a0", "bfdb727371842a37cbfa109c90be7999f109f54910cb12243b630a900e344054"},
+		{voipHuntCmd, "5beb40cfe43a7d61effa49912bacc7bdd44c756d10f727f9cb2a2f1f69d9b466", "bc99d8a6575942fc504c488f14d6c3c4c2114a29336c598d8829a1a50cc993a7"},
 	}
 	for _, tc := range cases {
 		cmd := tc.command
@@ -228,6 +229,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			require.Contains(t, output.String(), "--event-destination-access string")
 			require.Contains(t, output.String(), "--destination-access string")
 			if cmd == voipHuntCmd {
+				require.Contains(t, output.String(), "--preserve-fragment-originals")
 				require.Contains(t, output.String(), "Capture UDP SIP and media only (required for VoIP event forwarding)")
 			}
 			digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))

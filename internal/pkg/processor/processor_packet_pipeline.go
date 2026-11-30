@@ -575,13 +575,22 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	}
 
 	forwardPackets := p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents()
+	// An event upstream may have fallen back to packet forwarding since
+	// preflight. Recheck at the output boundary before handing it any file batch.
+	if forwardPackets && batch.OfflineProvenanceVersion != 0 {
+		return packetwire.ErrOfflineProvenanceUnsupported
+	}
 	monitorPackets := p.hasPacketSubscribers()
 	if forwardPackets || monitorPackets {
 		if err := refreshEnvelopes(batch, packets); err != nil {
 			logger.Error("Failed to retain processed packet metadata", "error", err, "source_id", batch.SourceID, "sequence", batch.Sequence)
 			return fmt.Errorf("retain processed packet metadata: %w", err)
 		}
-		if batch.OfflineProvenanceVersion != 0 {
+		if batch.FragmentOriginalsVersion != 0 && hasFragmentOriginals(batch) {
+			// A monitor without physical-fragment support must see the
+			// unsupported representation at its own final capability check.
+			protoBatch, err = batch.ToFragmentTransportProtoBatchE()
+		} else if batch.OfflineProvenanceVersion != 0 {
 			// Subscriber-specific negotiation is enforced at its final send.
 			protoBatch, err = batch.ToOfflineTransportProtoBatchE()
 		} else {

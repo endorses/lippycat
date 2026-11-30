@@ -43,6 +43,9 @@ func RejectOfflineProvenancePacket(packet *data.CapturedPacket) error {
 	if packet.OfflineProvenance != nil {
 		return ErrOfflineProvenanceUnsupported
 	}
+	if packet.OfflineFragmentOriginals != nil {
+		return ErrFragmentOriginalsUnsupported
+	}
 	return rejectOfflineWire(packet.ProtoReflect().GetUnknown(), false)
 }
 func RejectOfflineProvenanceBatch(batch *data.PacketBatch) error {
@@ -69,6 +72,9 @@ func rejectOfflineWire(raw []byte, batch bool) error {
 		raw = raw[n:]
 		if !batch && number == OfflineProvenanceFieldNumber {
 			return ErrOfflineProvenanceUnsupported
+		}
+		if !batch && number == OfflineFragmentOriginalsFieldNumber {
+			return ErrFragmentOriginalsUnsupported
 		}
 		if batch && number == 4 && kind == protowire.BytesType {
 			child, m := protowire.ConsumeBytes(raw)
@@ -214,6 +220,13 @@ func OfflineProvenanceFromProto(value *data.OfflinePacketProvenance) (OfflinePro
 
 // validateOfflinePacketHeader checks exact facts without decoding protocol payloads.
 func validateOfflinePacketHeader(packet *data.CapturedPacket) (OfflineProvenance, error) {
+	if packet != nil && packet.OfflineFragmentOriginals != nil {
+		return OfflineProvenance{}, ErrFragmentOriginalsUnsupported
+	}
+	return validateFilePacketHeader(packet)
+}
+
+func validateFilePacketHeader(packet *data.CapturedPacket) (OfflineProvenance, error) {
 	var none OfflineProvenance
 	if packet == nil {
 		return none, errors.New("nil offline packet")
@@ -242,7 +255,14 @@ func validateOfflinePacketHeader(packet *data.CapturedPacket) (OfflineProvenance
 }
 
 func ValidateOfflinePacketProvenance(packet *data.CapturedPacket) (OfflineProvenance, error) {
-	value, err := validateOfflinePacketHeader(packet)
+	if packet != nil && packet.OfflineFragmentOriginals != nil {
+		return OfflineProvenance{}, ErrFragmentOriginalsUnsupported
+	}
+	return validateFilePacketProvenance(packet)
+}
+
+func validateFilePacketProvenance(packet *data.CapturedPacket) (OfflineProvenance, error) {
+	value, err := validateFilePacketHeader(packet)
 	if err != nil {
 		return OfflineProvenance{}, err
 	}

@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"io"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,8 +33,8 @@ func TestTapVoIPUnifiedPCAPWritesSelectedPhysicalFragments(t *testing.T) {
 			require.NoError(t, err)
 			w := pcapgo.NewWriterNanos(f)
 			require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
-			accepted := sipFragmentFrames(t, ipv6, 42, "selected")
-			rejected := sipFragmentFrames(t, ipv6, 43, "excluded")
+			accepted := eventfixture.SIPFragmentFrames(t, ipv6, 42, "selected")
+			rejected := eventfixture.SIPFragmentFrames(t, ipv6, 43, "excluded")
 			start := time.Unix(1_700_000_000, 421)
 			write := func(frame []byte, delta time.Duration, omittedPadding int) fragmentCaptureRecord {
 				t.Helper()
@@ -83,7 +82,7 @@ func TestTapVoIPRotatingPCAPWritesSelectedPhysicalFragments(t *testing.T) {
 	require.NoError(t, err)
 	writer := pcapgo.NewWriterNanos(file)
 	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	frames := udpFragmentFrames(t, false, 44, 6274, make([]byte, 192))
+	frames := eventfixture.UDPFragmentFrames(t, false, 44, 6274, make([]byte, 192))
 	var expected []fragmentCaptureRecord
 	start := time.Unix(1_700_000_000, 195)
 	for i, frame := range frames {
@@ -106,7 +105,7 @@ func TestTapVoIPRefusesPhysicalFragmentWithoutPCAPTimestamp(t *testing.T) {
 	require.NoError(t, err)
 	writer, err := pcapgo.NewNgWriter(file, layers.LinkTypeEthernet)
 	require.NoError(t, err)
-	parts := sipFragmentFrames(t, false, 42, "selected")
+	parts := eventfixture.SIPFragmentFrames(t, false, 42, "selected")
 	head, tail := parts[0], parts[1]
 	require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{
 		Timestamp: time.Unix(1_700_000_000, 421), CaptureLength: len(head), Length: len(head),
@@ -166,54 +165,4 @@ func checkTapFragmentPCAP(t *testing.T, path string, originals []fragmentCapture
 	}
 	_, _, err = r.ReadPacketData()
 	require.ErrorIs(t, err, io.EOF)
-}
-
-func sipFragmentFrames(t *testing.T, ipv6 bool, id uint16, user string) [2][]byte {
-	t.Helper()
-	message := eventfixture.DialogMessage(user, user+"-fragmented", "INVITE sip:peer@example.invalid SIP/2.0", "", "z9hG4bK-"+user, "1 INVITE", "", eventfixture.AudioSDP("192.0.2.1", 10000))
-	return udpFragmentFrames(t, ipv6, id, 5060, message)
-}
-
-func udpFragmentFrames(t *testing.T, ipv6 bool, id, port uint16, message []byte) [2][]byte {
-	t.Helper()
-	options := gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}
-	eth := &layers.Ethernet{SrcMAC: net.HardwareAddr{0, 1, 2, 3, 4, 5}, DstMAC: net.HardwareAddr{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}
-	v4 := &layers.IPv4{Version: 4, TTL: 64, Id: id, Protocol: layers.IPProtocolUDP, SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(192, 0, 2, 2)}
-	v6 := &layers.IPv6{Version: 6, HopLimit: 64, NextHeader: layers.IPProtocolUDP, SrcIP: net.ParseIP("2001:db8::1"), DstIP: net.ParseIP("2001:db8::2")}
-	var netLayer gopacket.NetworkLayer = v4
-	if ipv6 {
-		eth.EthernetType, netLayer = layers.EthernetTypeIPv6, v6
-	}
-	udp := &layers.UDP{SrcPort: layers.UDPPort(port), DstPort: layers.UDPPort(port)}
-	require.NoError(t, udp.SetNetworkLayerForChecksum(netLayer))
-	datagram := gopacket.NewSerializeBuffer()
-	require.NoError(t, gopacket.SerializeLayers(datagram, options, udp, gopacket.Payload(message)))
-	const split = 64
-	whole := datagram.Bytes()
-	require.Greater(t, len(whole), split)
-	var frames [2][]byte
-	for i, part := range [][]byte{whole[:split], whole[split:]} {
-		buffer := gopacket.NewSerializeBuffer()
-		if ipv6 {
-			header := [8]byte{byte(layers.IPProtocolUDP)}
-			if i == 0 {
-				header[3] = 1
-			} else {
-				binary.BigEndian.PutUint16(header[2:4], split)
-			}
-			binary.BigEndian.PutUint32(header[4:], uint32(id))
-			v6.NextHeader = layers.IPProtocolIPv6Fragment
-			payload := append(header[:], part...)
-			require.NoError(t, gopacket.SerializeLayers(buffer, options, eth, v6, gopacket.Payload(payload)))
-		} else {
-			if i == 0 {
-				v4.Flags = layers.IPv4MoreFragments
-			} else {
-				v4.Flags, v4.FragOffset = 0, split/8
-			}
-			require.NoError(t, gopacket.SerializeLayers(buffer, options, eth, v4, gopacket.Payload(part)))
-		}
-		frames[i] = buffer.Bytes()
-	}
-	return frames
 }

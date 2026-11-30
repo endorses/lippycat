@@ -207,6 +207,8 @@ const (
 // Config contains forwarding configuration
 type Config struct {
 	ForwardingPayloadPool *payloadbudget.Pool
+	// PreserveFragmentOriginals requires the exact finite replay capability on each sender.
+	PreserveFragmentOriginals bool
 	// SignallingSelectionToken identifies explicit startup SIP-all authority.
 	// It is local-only and must never be recreated from transported metadata.
 	SignallingSelectionToken [32]byte
@@ -404,6 +406,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	config, err = NormalizeResourceConfig(config)
 	if err != nil {
 		return nil, err
+	}
+	if config.PreserveFragmentOriginals && config.FiniteReplayQueue == nil {
+		return nil, packetwire.ErrFragmentOriginalsUnsupported
 	}
 	if queue := config.FiniteReplayQueue; queue != nil {
 		if config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled {
@@ -1802,6 +1807,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	// afterward cannot retroactively revoke an already admitted send.
 	m.processingMu.Lock()
 	hadPackets := len(batch.Packets) != 0
+	var representationErr error
 	kept := batch.Packets[:0]
 	captureAllowed := m.config.FiniteReplayQueue == nil || m.config.CaptureAllowed == nil || m.config.CaptureAllowed(time.Now())
 	for _, envelope := range batch.Packets {
@@ -1815,6 +1821,9 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
+		if m.config.PreserveFragmentOriginals && envelope.FragmentOriginals != nil && !m.independentFragmentSelection(envelope) {
+			representationErr = fmt.Errorf("fragment group has inherited selection: %w", packetwire.ErrFragmentOriginalsUnsupported)
+		}
 		kept = append(kept, envelope)
 	}
 	clear(batch.Packets[len(kept):])
@@ -1827,8 +1836,10 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 
 	var wireBatch *data.PacketBatch
 	var err error
-	if m.config.FiniteReplayQueue != nil {
-		wireBatch, err = encodeFiniteReplayBatch(batch, stream)
+	if representationErr != nil {
+		err = representationErr
+	} else if m.config.FiniteReplayQueue != nil {
+		wireBatch, err = encodeFiniteReplayBatch(m.config.PreserveFragmentOriginals, batch, stream)
 	} else {
 		wireBatch, err = grpcadapter.ToPacketBatch(batch)
 	}
@@ -1838,7 +1849,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	if err == nil && m.config.FiniteReplayQueue == nil {
 		err = packetwire.ValidateBatchPacketViews(wireBatch, packetwire.PeerPacketViewProfile(stream))
 	}
-	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) {
+	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) {
 		m.markDeliveryIncomplete()
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
 		count := uint64(len(batch.Packets))
@@ -1875,13 +1886,16 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	var sendAttempted bool
 	var sendProducts uint64
 	if err == nil {
-		sendAttempted = true
 		sendProducts = uint64(len(wireBatch.Packets))
 		if sender, ok := stream.(interface {
 			SendReplayBatch(*data.PacketBatch, func()) error
 		}); m.config.FiniteReplayQueue != nil && ok {
-			err = sender.SendReplayBatch(wireBatch, m.pacer.Admit)
+			err = sender.SendReplayBatch(wireBatch, func() {
+				sendAttempted = true
+				m.pacer.Admit()
+			})
 		} else {
+			sendAttempted = true
 			m.pacer.Admit()
 			err = stream.Send(wireBatch)
 		}

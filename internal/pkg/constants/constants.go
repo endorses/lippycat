@@ -83,6 +83,8 @@ const (
 const (
 	// MaxGRPCMessageSize is the maximum size for gRPC messages (10MB)
 	MaxGRPCMessageSize = 10 * 1024 * 1024
+	// MaxIPFragmentRecords is the number of distinct IPv4 or IPv6 fragment offsets.
+	MaxIPFragmentRecords = 1 << 13
 )
 
 // Hierarchy configuration

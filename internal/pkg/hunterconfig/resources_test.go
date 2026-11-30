@@ -48,7 +48,7 @@ func resourcesViper(t *testing.T) *viper.Viper {
 		t.Setenv(setting, "")
 		require.NoError(t, os.Unsetenv(setting))
 	}
-	for _, env := range []string{"LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES", "LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES"} {
+	for _, env := range []string{"LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES", "LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES", PreserveFragmentOriginalsSetting.Environment} {
 		t.Setenv(env, "")
 		require.NoError(t, os.Unsetenv(env))
 	}
@@ -80,7 +80,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 68)
+	require.Len(t, report.Resources, 69)
 	for key, value := range map[string]uint64{sipretentionconfig.PayloadKey: sipretention.DefaultPayloadBytes, sipretentionconfig.MetadataKey: sipretention.DefaultMetadataBytes} {
 		item := reportResource(t, report, key)
 		require.Equal(t, value, item.Requested)

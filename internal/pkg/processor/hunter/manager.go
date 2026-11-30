@@ -66,6 +66,7 @@ type ConnectedHunter struct {
 	RawLinkTypeBits                             uint32
 	PacketViewProfile                           uint32
 	OfflineProvenanceVersion                    uint32
+	FragmentOriginalsVersion                    uint32
 	RawLinkTypeOffer                            uint32
 	ForwardingMode                              management.ForwardingMode
 	EventAPIMajor                               uint32
@@ -146,6 +147,7 @@ type ForwardingContract struct {
 	RawLinkTypeBits              uint32
 	PacketViewProfile            uint32
 	OfflineProvenanceVersion     uint32
+	FragmentOriginalsVersion     uint32
 	RawLinkTypeOffer             uint32
 	Mode                         management.ForwardingMode
 	EventAPIMajor                uint32
@@ -165,6 +167,12 @@ func (c *PacketStreamContract) RawLinkTypeOffer() uint32  { return c.hunter.RawL
 func (c *PacketStreamContract) PacketViewProfile() uint32 { return c.hunter.PacketViewProfile }
 func (c *PacketStreamContract) OfflineProvenanceVersion() uint32 {
 	return c.hunter.OfflineProvenanceVersion
+}
+
+// FragmentOriginalsVersion is the physical-record capability of this
+// registration. Ordinary packet streams never activate it.
+func (c *PacketStreamContract) FragmentOriginalsVersion() uint32 {
+	return c.hunter.FragmentOriginalsVersion
 }
 
 // Heartbeat registration identities are process-local and never projected into
@@ -334,6 +342,13 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		return nil, false, fmt.Errorf("offline provenance requires a valid original packet view")
 	}
 
+	if contract.FragmentOriginalsVersion != 0 && (contract.FragmentOriginalsVersion != packetwire.FragmentOriginalsVersion ||
+		offline != packetwire.OfflineProvenanceVersion || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		len(contract.LossReportPeerFingerprint) == 0) {
+		m.mu.Unlock()
+		return nil, false, errors.New("physical fragment originals require an authenticated file packet contract")
+	}
+
 	m.drainStreamAdmissionsLocked(m.hunters[hunterID])
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
@@ -351,6 +366,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		RawLinkTypeBits:          bits,
 		PacketViewProfile:        profile,
 		OfflineProvenanceVersion: offline,
+		FragmentOriginalsVersion: contract.FragmentOriginalsVersion,
 		RawLinkTypeOffer:         contract.RawLinkTypeOffer,
 		ID:                       hunterID,
 		Hostname:                 hostname,

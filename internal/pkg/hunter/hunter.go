@@ -84,6 +84,8 @@ type Config struct {
 	LearnedAdapters   []core.Adapter
 	LearnedRuntime    *core.Runtime
 	CaptureInterfaces func() []pcaptypes.PcapInterface
+	// PreserveFragmentOriginals requires exact physical records for finite VoIP packet replay.
+	PreserveFragmentOriginals bool
 	// LiveObservationNow controls live capture retention for this hunter.
 	LiveObservationNow     func() time.Time
 	Packets                packetforwarding.Config
@@ -512,6 +514,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		KernelBufferBytes:            config.KernelBufferBytes,
 		ESPConfig:                    config.ESPConfig,
 		ReassembleIPFragments:        config.VoIPMode,
+		RetainFragmentOriginals:      config.PreserveFragmentOriginals,
 		CaptureInterfaces:            config.CaptureInterfaces,
 		LiveObservationNow:           liveNow,
 		FilterInstaller:              admissionInstaller,
@@ -973,13 +976,14 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
-			HasTerminalFault:         h.hasTerminalFault,
-			HasSourceFault:           h.hasFiniteSourceFault,
-			CaptureActivated:         h.captureReadyForStatus,
-			CaptureCompleted:         h.finiteCaptureCompleted.Load,
-			PacketPassRetryTimeout:   h.config.SendTimeout,
-			RetainedOutputOnly:       recoveringPackets,
-			BestEffortReplayIdentity: h.bestEffortReplayOffer(),
+			HasTerminalFault:          h.hasTerminalFault,
+			HasSourceFault:            h.hasFiniteSourceFault,
+			CaptureActivated:          h.captureReadyForStatus,
+			CaptureCompleted:          h.finiteCaptureCompleted.Load,
+			PacketPassRetryTimeout:    h.config.SendTimeout,
+			RetainedOutputOnly:        recoveringPackets,
+			BestEffortReplayIdentity:  h.bestEffortReplayOffer(),
+			PreserveFragmentOriginals: h.config.PreserveFragmentOriginals,
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
 					return false

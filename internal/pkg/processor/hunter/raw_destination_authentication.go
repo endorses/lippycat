@@ -2,6 +2,7 @@ package hunter
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 
 	"github.com/endorses/lippycat/api/gen/management"
@@ -64,6 +65,11 @@ func (m *Manager) PinPacketOpen(ctx context.Context, id string, peerLeaf []byte)
 	}
 	if err := streamregistration.Packet.ValidatePeer(ctx, h.streamRegistration.packetGeneration, h.lossReportPeerFingerprint, peerLeaf); err != nil {
 		return nil, err
+	}
+	// The physical file profile always pins the registered certificate,
+	// including when the peer has no separate packet-stream generation.
+	if h.FragmentOriginalsVersion != 0 && subtle.ConstantTimeCompare(h.lossReportPeerFingerprint, peerLeaf) != 1 {
+		return nil, status.Error(codes.PermissionDenied, "physical fragment stream peer differs from registered peer")
 	}
 	return &PacketStreamContract{hunter: h}, nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -30,11 +31,13 @@ type hunterVoIPConfig struct {
 
 func bindHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) error {
 	cmdutil.WrapBoolFlag(flags.Lookup(hunterVoIPUDPOnlySetting.Flag), hunterVoIPUDPOnlySetting)
-	if err := v.BindPFlag(hunterVoIPUDPOnlySetting.Key, flags.Lookup(hunterVoIPUDPOnlySetting.Flag)); err != nil {
-		return fmt.Errorf("bind VoIP UDP policy: %w", err)
-	}
-	if err := v.BindEnv(hunterVoIPUDPOnlySetting.Key, hunterVoIPUDPOnlySetting.Environment); err != nil {
-		return fmt.Errorf("bind VoIP UDP environment: %w", err)
+	for _, setting := range []cmdutil.BoolSetting{hunterVoIPUDPOnlySetting, hunterconfig.PreserveFragmentOriginalsSetting} {
+		if err := v.BindPFlag(setting.Key, flags.Lookup(setting.Flag)); err != nil {
+			return fmt.Errorf("bind VoIP boolean policy: %w", err)
+		}
+		if err := v.BindEnv(setting.Key, setting.Environment); err != nil {
+			return fmt.Errorf("bind VoIP boolean environment: %w", err)
+		}
 	}
 	for _, setting := range hunterVoIPTextSettings {
 		if err := v.BindPFlag(setting.Key, flags.Lookup(setting.Flag)); err != nil {

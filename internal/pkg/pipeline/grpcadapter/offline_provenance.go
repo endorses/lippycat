@@ -91,6 +91,10 @@ func FromCapturedPacketWithOfflineProvenance(packet *data.CapturedPacket, source
 	if err != nil {
 		return nil, fmt.Errorf("decode offline packet: %w", err)
 	}
+	return fromCapturedFilePacket(packet, source, value)
+}
+
+func fromCapturedFilePacket(packet *data.CapturedPacket, source pipeline.SourceProvenance, value packetwire.OfflineProvenance) (*pipeline.PacketEnvelope, error) {
 	provenance := value.Packet
 	at := provenance.EffectiveCapture.Timestamp
 	if value.Representation == packetwire.OfflineOriginal {

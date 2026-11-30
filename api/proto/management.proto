@@ -102,6 +102,8 @@ message HunterRegistration {
     uint32 filter_subscription_version = 11;
     // Offer version 1 to bind packet streams to this registration.
     uint32 packet_stream_registration_version = 12;
+    // Offer version 1 for verified file fragment groups in finite best-effort replay.
+    uint32 fragment_originals_version = 13;
 }
 
 enum ForwardingMode {
@@ -266,6 +268,8 @@ message RegistrationResponse {
     // Version 1 supplies a fresh 32-byte generation for payload-free packet Open.
     uint32 packet_stream_registration_version = 22;
     bytes packet_stream_generation = 23;
+    // Selected version for finite best-effort replay only. Zero is legacy.
+    uint32 fragment_originals_version = 24;
 }
 
 message EventLossReportRequest {

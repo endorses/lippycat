@@ -171,6 +171,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if !spec.voIPMode {
 		patternFlags = nil // Pattern CLI controls belong only to hunt voip.
 	}
+	config.PreserveFragmentOriginals, err = hunterconfig.PreserveFragmentOriginalsSetting.Resolve(viper.GetViper(), patternFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	config.PatternAlgorithm, err = resolveHunterPatternConfig(viper.GetViper(), patternFlags)
 	if err != nil {
 		return hunter.Config{}, err
@@ -203,6 +207,11 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	config.EventSpoolMaxAge = maxAge
 	config.EventSpoolMaxBytes = maxBytes
 	config.TLSEnabled, config.TLSSkipVerify = !security.Insecure, security.SkipVerify
+	if config.PreserveFragmentOriginals {
+		if err := hunter.ValidateOfflinePacketDelivery(config); err != nil {
+			return hunter.Config{}, fmt.Errorf("%s: %w", hunterconfig.PreserveFragmentOriginalsSetting.Key, err)
+		}
+	}
 	key, err := resolveHunterAPIKey(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
 		return hunter.Config{}, err

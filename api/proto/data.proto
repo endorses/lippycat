@@ -259,6 +259,9 @@ message CapturedPacket {
     // Requires offline provenance profile 1 and prepared durable readers.
     // It supplies no live-capture or authorization authority.
     OfflinePacketProvenance offline_provenance = 19;
+    // Complete physical contributors for a verified reconstructed file datagram.
+    // Only the separately negotiated finite best-effort contract accepts this.
+    OfflineFragmentOriginals offline_fragment_originals = 20;
 }
 
 // PacketMetadata contains hunter-side analysis results
@@ -856,6 +859,8 @@ message StreamControl {
     // Offer/selection is immutable for this registration or stream; version 1
     // also requires original packet-view profile 1. It grants no live authority.
     uint32 offline_provenance_version = 7;
+    // Selected only at authenticated finite best-effort replay readiness.
+    uint32 fragment_originals_version = 8;
 }
 
 // FlowControl signals
@@ -1116,4 +1121,17 @@ message OfflinePacketProvenance {
     // 2: original metadata is representative only, e.g. reconstructed TCP/SIP.
     // Representation 2 never asserts a complete contributor set or byte identity.
     uint32 representation = 14;
+}
+
+message OfflineFragmentOriginals {
+    uint32 version = 1;
+    // The enclosing file argument, section, interface and original link type
+    // apply to every physical record. Order is the source arrival order.
+    repeated OfflineFragmentRecord records = 2;
+}
+
+message OfflineFragmentRecord {
+    bytes data = 1;
+    OfflineCaptureInfo capture = 2;
+    uint64 physical_ordinal = 3;
 }

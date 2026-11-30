@@ -52,6 +52,7 @@ var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", 
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
 var OfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
 var OfflinePassesSetting = cmdutil.Uint64Setting{Key: "hunter.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", Default: 1}
+var PreserveFragmentOriginalsSetting = cmdutil.BoolSetting{Key: "hunter.voip.preserve_fragment_originals", Flag: "preserve-fragment-originals", Environment: "LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS"}
 
 type selectedChoice struct{ requested, effective string }
 
@@ -81,6 +82,7 @@ type Resources struct {
 	OfflineReader                                        capture.OfflineReaderLimits
 	OfflinePasses                                        uint32
 	OfflinePace                                          bool
+	preserveFragmentOriginals                            bool
 	sources                                              map[string]cmdutil.SettingSource
 }
 
@@ -302,6 +304,10 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		r.sources[key] = source
 	}
 	r.Promiscuous, r.sources[PromiscuousSetting.Key], err = PromiscuousSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.preserveFragmentOriginals, r.sources[PreserveFragmentOriginalsSetting.Key], err = PreserveFragmentOriginalsSetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

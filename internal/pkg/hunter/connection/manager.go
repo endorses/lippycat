@@ -84,6 +84,8 @@ type Config struct {
 	OnEndpoint       func(context.Context, failover.Endpoint) error
 	OpenMediaRules   func(lifetimeCtx, setupCtx context.Context, conn grpc.ClientConnInterface) (func() error, error)
 	OpenPacketStream func(lifetimeCtx, setupCtx context.Context, conn grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error)
+	// PreserveFragmentOriginals requires every finite replay destination to select the original-fragment profile.
+	PreserveFragmentOriginals bool
 	// BestEffortReplayIdentity requires explicit file provenance on the ordinary
 	// packet stream. The producer supplies the current pass's transport labels,
 	// which this stream keeps fixed once it opens.
@@ -969,6 +971,9 @@ func (m *Manager) register() error {
 	if m.setupFenced() {
 		return ErrConnectionDraining
 	}
+	if m.config.PreserveFragmentOriginals && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil) {
+		return packetwire.ErrFragmentOriginalsUnsupported
+	}
 	if m.config.BestEffortReplayIdentity != nil && (m.config.OpenPacketStream != nil || m.config.ForwardMode == "events") {
 		return errors.New("best-effort replay requires ordinary packet transport")
 	}
@@ -1049,6 +1054,9 @@ func (m *Manager) register() error {
 		},
 	}
 
+	if m.config.PreserveFragmentOriginals {
+		req.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+	}
 	if err := m.lockRegistrationAdmission(m.registrationContext()); err != nil {
 		return err
 	}
@@ -1086,6 +1094,9 @@ func (m *Manager) register() error {
 	}
 	if _, err := packetwire.ValidateOfflineProvenanceSelection(packetwire.OfflineProvenanceVersion, resp.OfflineProvenanceVersion); err != nil {
 		return fmt.Errorf("registration file provenance selection: %w", err)
+	}
+	if resp.FragmentOriginalsVersion != req.FragmentOriginalsVersion {
+		return fmt.Errorf("registration fragment originals selection %d for offer %d: %w", resp.FragmentOriginalsVersion, req.FragmentOriginalsVersion, packetwire.ErrFragmentOriginalsUnsupported)
 	}
 	if resp.OfflineProvenanceVersion != 0 && resp.PacketViewProfile != packetwire.OriginalPacketViewProfile {
 		return errors.New("registration file provenance requires original packet views")
@@ -1324,6 +1335,13 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if _, err := packetwire.ValidateOfflineProvenanceSelection(m.registration.GetOfflineProvenanceVersion(), control.OfflineProvenanceVersion); err != nil {
 		return fmt.Errorf("packet readiness file provenance selection: %w", err)
 	}
+	var requiredFragments uint32
+	if m.config.PreserveFragmentOriginals {
+		requiredFragments = packetwire.FragmentOriginalsVersion
+	}
+	if control.FragmentOriginalsVersion != requiredFragments || m.registration.GetFragmentOriginalsVersion() != requiredFragments || requiredFragments != 0 && replay == nil {
+		return fmt.Errorf("packet readiness fragment originals selection: %w", packetwire.ErrFragmentOriginalsUnsupported)
+	}
 	if replay != nil {
 		if control.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
 			return fmt.Errorf("best-effort replay readiness: %w", packetwire.ErrOfflineProvenanceUnsupported)
@@ -1346,7 +1364,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 		return err
 	}
 	if replay != nil {
-		owned := &bestEffortReplayStream{PacketStream: learnedwire.NewPacketStream(stream, nil, bits, profile), hunterID: m.config.HunterID, identity: *replay, rpcCtx: lifetime, abort: abortReplay, recvDone: make(chan struct{})}
+		owned := &bestEffortReplayStream{fragmentOriginalsVersion: control.FragmentOriginalsVersion, PacketStream: learnedwire.NewPacketStream(stream, nil, bits, profile), hunterID: m.config.HunterID, identity: *replay, rpcCtx: lifetime, abort: abortReplay, recvDone: make(chan struct{})}
 		m.packetMu.Lock()
 		pass.stream = owned
 		pass.replayIdentity = replay

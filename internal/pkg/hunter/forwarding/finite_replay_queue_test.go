@@ -302,3 +302,26 @@ func TestFiniteReplayQueueCancellationSettlesBlockedProducerOnce(t *testing.T) {
 		releasePayloads(batch.Packets)
 	})
 }
+
+func TestFragmentReplayRequiresIndependentSelectionAfterRevalidation(t *testing.T) {
+	manager := &Manager{applicationFilter: &revalidationFilter{}}
+	manager.config.SignallingSelectionToken = [32]byte{9}
+	remote := &pipeline.RemoteSignallingSelection{}
+	token := pipeline.SelectionTokenSet{"surviving": {2}}
+	for _, tc := range []struct {
+		name    string
+		packet  *pipeline.PacketEnvelope
+		allowed bool
+	}{
+		{"ordinary", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token}}, true},
+		{"unlabelled inherited owners", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Owners: []pipeline.SelectionTokenSet{token}}}, false},
+		{"unlabelled remote signalling", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{RemoteSignalling: remote}}, false},
+		{"direct survivor", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token, RemoteSignalling: remote}}, true},
+		{"revoked direct", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"withdrawn": {1}}, RemoteSignalling: remote}}, false},
+		{"source policy", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{SourcePolicy: [32]byte{9}, RemoteMedia: [32]byte{1}}}, true},
+		{"attributed inherited", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token}, InheritedMatchedFilterIDs: []string{"other"}}, false},
+		{"signed grant", &pipeline.PacketEnvelope{LocalSelection: &pipeline.LocalSelectionProof{Direct: token}, CaptureSelectionProof: []byte("signed")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.allowed, manager.independentFragmentSelection(tc.packet)) })
+	}
+}

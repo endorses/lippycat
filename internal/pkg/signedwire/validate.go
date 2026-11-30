@@ -7,6 +7,7 @@ import (
 	"math"
 	"unicode/utf8"
 
+	"github.com/endorses/lippycat/internal/pkg/constants"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -46,6 +47,9 @@ func scan(raw []byte, d protoreflect.MessageDescriptor, b *budget, depth int) er
 		}
 		if d.FullName() == "lippycat.data.RawPacketReceipt" {
 			limit = 10 << 20
+		}
+		if d.FullName() == "lippycat.data.OfflineFragmentOriginals" {
+			limit = constants.MaxGRPCMessageSize
 		}
 		if len(raw) > limit {
 			return errWire
@@ -369,6 +373,10 @@ func mapKey(raw []byte, key protoreflect.FieldDescriptor) (string, error) {
 
 func collectionLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescriptor) int {
 	switch d.FullName() {
+	case "lippycat.data.OfflineFragmentOriginals":
+		if f.Name() == "records" {
+			return constants.MaxIPFragmentRecords
+		}
 	case "lippycat.data.RawPacketReceipt":
 		if f.Name() == "losses" {
 			return 65536

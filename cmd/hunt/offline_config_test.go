@@ -4,13 +4,13 @@ package hunt
 
 import (
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -221,4 +221,57 @@ func TestHunterFilesEmptyAndFallbackFailBeforeDebug(t *testing.T) {
 			require.NotContains(t, err.Error(), "debug")
 		})
 	}
+}
+
+func TestPreserveFragmentOriginalsCheckedHunterConfig(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	previous, previousCommon, previousVoIP := *viper.GetViper(), eventPolicyFlags, hunterVoIPFlags
+	t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags, hunterVoIPFlags = previous, previousCommon, previousVoIP })
+	*viper.GetViper(), eventPolicyFlags = *v, flags
+	hunterVoIPFlags = pflag.NewFlagSet("voip", pflag.ContinueOnError)
+	cmdutil.RegisterBoolFlag(hunterVoIPFlags, new(bool), hunterconfig.PreserveFragmentOriginalsSetting, "", "test")
+	require.NotNil(t, voipHuntCmd.Flags().Lookup("preserve-fragment-originals"))
+	require.Nil(t, HuntCmd.PersistentFlags().Lookup("preserve-fragment-originals"))
+	setting := hunterconfig.PreserveFragmentOriginalsSetting
+	t.Setenv(setting.Environment, "")
+	require.NoError(t, os.Unsetenv(setting.Environment))
+	loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  voip:\n    preserve_fragment_originals: true\n")
+	viper.Set("hunter.processor_addr", "receiver.example:55555")
+	viper.Set("hunter.tls.cert_file", "source.pem")
+	viper.Set("hunter.tls.key_file", "source.key")
+	resolve := func(protocol string) (bool, error) {
+		common, err := resolveHunterCommonConfig(viper.GetViper(), flags)
+		if err != nil {
+			return false, err
+		}
+		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""), common)
+		return config.PreserveFragmentOriginals, err
+	}
+	_, err := resolve("voip")
+	require.ErrorContains(t, err, "requires finite hunt voip")
+	require.NoError(t, flags.Set("read-file", path))
+	on, err := resolve("voip")
+	require.NoError(t, err)
+	require.True(t, on)
+	_, err = resolve("dns")
+	require.ErrorContains(t, err, "requires finite hunt voip")
+	t.Setenv(setting.Environment, "false")
+	on, err = resolve("voip")
+	require.NoError(t, err)
+	require.False(t, on)
+	t.Setenv(setting.Environment, "1")
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, setting.Key)
+	require.Error(t, hunterVoIPFlags.Set(setting.Flag, "1"))
+	require.NoError(t, hunterVoIPFlags.Parse([]string{"--preserve-fragment-originals"}))
+	on, err = resolve("voip")
+	require.NoError(t, err)
+	require.True(t, on)
+	require.NoError(t, flags.Set("forward-mode", "events"))
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, "requires finite hunt voip")
+	require.NoError(t, flags.Set("forward-mode", "packets"))
+	require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, "requires finite hunt voip")
 }

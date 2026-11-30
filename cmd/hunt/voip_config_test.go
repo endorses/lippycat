@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -23,6 +24,7 @@ func voipConfigFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 	v := viper.New()
 	flags := pflag.NewFlagSet("voip-config", pflag.ContinueOnError)
 	flags.Bool("udp-only", false, "")
+	cmdutil.RegisterBoolFlag(flags, new(bool), hunterconfig.PreserveFragmentOriginalsSetting, "", "test")
 	for _, setting := range hunterVoIPTextSettings {
 		flags.String(setting.Flag, setting.Default, "")
 	}

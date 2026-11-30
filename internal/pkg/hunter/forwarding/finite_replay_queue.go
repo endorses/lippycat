@@ -133,12 +133,32 @@ func (m *Manager) markDeliveryIncomplete() {
 	}
 }
 
-func encodeFiniteReplayBatch(batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
+func encodeFiniteReplayBatch(preserveFragments bool, batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
 	version := packetwire.PeerOfflineProvenanceVersion(stream)
 	if version != packetwire.OfflineProvenanceVersion {
 		return nil, packetwire.ErrOfflineProvenanceUnsupported
 	}
-	wire, err := grpcadapter.ToPacketBatchWithOfflineProvenance(batch)
+	var fragments uint32
+	if peer, ok := stream.(interface{ FragmentOriginalsVersion() uint32 }); ok {
+		fragments = peer.FragmentOriginalsVersion()
+	}
+	encode := grpcadapter.ToPacketBatchWithOfflineProvenance
+	if preserveFragments {
+		if fragments != packetwire.FragmentOriginalsVersion {
+			return nil, packetwire.ErrFragmentOriginalsUnsupported
+		}
+		encode = grpcadapter.ToPacketBatchWithOfflineFragmentOriginals
+	} else {
+		if fragments != 0 {
+			return nil, packetwire.ErrFragmentOriginalsUnsupported
+		}
+		for _, packet := range batch.Packets {
+			if packet != nil && packet.FragmentOriginals != nil {
+				return nil, packetwire.ErrFragmentOriginalsUnsupported
+			}
+		}
+	}
+	wire, err := encode(batch)
 	if err != nil {
 		return nil, err
 	}
@@ -146,9 +166,41 @@ func encodeFiniteReplayBatch(batch *pipeline.PacketBatch, stream data.DataServic
 		if packet == nil || packet.OfflineProvenance == nil {
 			return nil, fmt.Errorf("finite replay packet %d has no original file provenance", i)
 		}
+		if preserveFragments && packet.OfflineProvenance.Representation == uint32(packetwire.OfflineDerivedRepresentative) && packet.OfflineFragmentOriginals == nil {
+			return nil, fmt.Errorf("finite replay packet %d has no physical records for derived bytes: %w", i, packetwire.ErrFragmentOriginalsUnsupported)
+		}
+	}
+	if preserveFragments {
+		return wire, packetwire.ValidateBatchWithOfflineFragmentOriginals(wire, packetwire.PeerPacketViewProfile(stream))
 	}
 	if err := packetwire.ValidateBatchRepresentations(wire, packetwire.PeerPacketViewProfile(stream), version); err != nil {
 		return nil, err
 	}
 	return wire, nil
+}
+
+// localSelectionDecision already removed revoked IDs. Owner intersections may
+// still select by allow-empty or by different IDs across owners, leaving no
+// inherited IDs on the wire. Require a surviving independent local alternative
+// whenever the original proof included any such branch.
+func (m *Manager) independentFragmentSelection(packet *pipeline.PacketEnvelope) bool {
+	if packet.HasCaptureEvidence() || len(packet.InheritedMatchedFilterIDs) != 0 {
+		return false
+	}
+	local := packet.LocalSelection
+	if local == nil {
+		return true
+	}
+	if len(local.Owners) == 0 && local.RemoteMedia == ([32]byte{}) && local.RemoteSignalling == nil && local.LearnedBindings == ([32]byte{}) && !local.LearnedMediaProof && len(local.RADIUSInherited) == 0 {
+		return true
+	}
+	if local.SourcePolicy != ([32]byte{}) && local.SourcePolicy == m.config.SignallingSelectionToken {
+		return true
+	}
+	matcher, ok := m.applicationFilter.(localSelectionMatcher)
+	if !ok || len(local.Direct) == 0 {
+		return false
+	}
+	selected, _, _ := matcher.CurrentLocalSelection(&pipeline.LocalSelectionProof{Direct: local.Direct})
+	return selected
 }

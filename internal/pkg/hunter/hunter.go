@@ -141,6 +141,7 @@ type Config struct {
 	HTTPEvents                 *HTTPEventConfig
 	DNSEvents                  *DNSEventConfig
 	TLSEvents                  *TLSEventConfig
+	SMTPEvents                 *SMTPEventConfig
 	// TLS settings
 	TLSEnabled            bool   // Enable TLS encryption for gRPC connections
 	TLSCertFile           string // Path to TLS certificate file (for server verification)
@@ -225,6 +226,7 @@ type Hunter struct {
 	httpEventSelector    *httpEventSelector
 	dnsEventSelector     *dnsEventSelector
 	tlsEventSelector     *tlsEventSelector
+	smtpEventSelector    *smtpEventSelector
 	requestedFilterTypes []string
 
 	// Persistent batch queue (survives reconnections)
@@ -293,6 +295,10 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 	}
 	var err error
 	config, err = NormalizeResourceConfig(config)
+	if err != nil {
+		return Config{}, detector.Limits{}, err
+	}
+	config, err = normalizeSMTPEventConfig(config)
 	if err != nil {
 		return Config{}, detector.Limits{}, err
 	}
@@ -440,7 +446,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	}
 	// Validate cached policy against the expected default capture path. Start
 	// refines this catalog after an optional custom processor is installed.
-	config.SupportedFilterTypes = sharedfilter.CaptureFilterCatalog(config.SupportedFilterTypes, config.VoIPMode, !config.VoIPMode && config.DNSEvents == nil && config.TLSEvents == nil, true)
+	config.SupportedFilterTypes = sharedfilter.CaptureFilterCatalog(config.SupportedFilterTypes, config.VoIPMode, !config.VoIPMode && config.DNSEvents == nil && config.TLSEvents == nil && config.SMTPEvents == nil, true)
 
 	// Constructors inside an owned run share its accepted-work lifetime.
 	ctx := context.Background()
@@ -564,6 +570,11 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	if config.DNSEvents != nil {
 		h.dnsEventSelector = &dnsEventSelector{hunter: h}
 		config.SupportedFilterTypes = dnsEventFilterCatalog(requestedFilterTypes)
+		h.config.SupportedFilterTypes = config.SupportedFilterTypes
+	}
+	if config.SMTPEvents != nil {
+		h.smtpEventSelector = newSMTPEventSelector(h)
+		config.SupportedFilterTypes = smtpEventFilterCatalog(requestedFilterTypes)
 		h.config.SupportedFilterTypes = config.SupportedFilterTypes
 	}
 	if config.TLSEvents != nil {
@@ -1356,7 +1367,7 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 		analysis = h.config.EventAnalysis.Clone()
 	}
 	policy := eventspool.SessionPolicy{
-		AnalysisFingerprint: h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint()))),
+		AnalysisFingerprint: h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint())))),
 		Version:             1, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID,
 		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, SemanticRevision: 1,
 	}
@@ -1396,6 +1407,9 @@ func (h *Hunter) newEventPipeline(spool *eventspool.Spool, producer *events.Prod
 	if h.config.DNSEvents != nil {
 		runtimeConfig.DNS = h.config.DNSEvents.parserConfig(h.dnsEventSelector)
 		runtimeConfig.MaxReassemblyStreams = h.config.DNSEvents.MaxSessions
+	}
+	if h.config.SMTPEvents != nil {
+		runtimeConfig.SMTP = h.config.SMTPEvents.parserConfig(h.smtpEventSelector)
 	}
 	if h.config.TLSEvents != nil {
 		runtimeConfig.TLS = h.config.TLSEvents.parserConfig(h.tlsEventSelector)

@@ -605,6 +605,10 @@ sudo lc hunt tls --no-filter-policy allow --processor processor:55555 -i eth0 \
 
 ### Email Hunter (`hunt email`) {#email-hunter-hunt-email}
 
+Use `hunt email --protocol smtp --forward-mode events` to send selected SMTP transactions. The hunter reconstructs the message on the configured SMTP port and applies sender, recipient and subject filters after the server approves DATA. A subject split across TCP segments can match. Without the server’s approval, or after a successful STARTTLS upgrade, payload text cannot supply an SMTP subject. Local content filters still apply when a remote IP rule matches.
+
+The dedicated SMTP event profile binds reliable backlogs to its port and filter settings. Drain any retained events under their original profile before reusing the directory with different settings, or keep that directory and start the new profile in a separate one.
+
 Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols.
 
 Native mail reconstruction keeps immutable capture-source facts and the separately checked VLAN/tunnel path in its session, assembler and failed-generation keys. Identical TCP tuples on different paths cannot supply each other’s SMTP DATA bytes, POP3 terminators or IMAP tagged approvals. Same-path traffic retains normal completion and selection. Session and failed-generation identity storage remains charged to the existing shared mail limits.

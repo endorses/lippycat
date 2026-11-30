@@ -13,6 +13,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/email"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -67,14 +68,13 @@ func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmail
 			}
 		}
 	}
-	if protocol != "smtp" {
-		mode, err := hunterForwardModeSetting.Resolve(v, flags)
-		if err != nil {
-			return result, err
-		}
-		if strings.EqualFold(mode, "events") {
-			return result, fmt.Errorf("POP3, IMAP and combined email hunters support packet forwarding only; event forwarding is unsupported")
-		}
+	mode, err := hunterForwardModeSetting.Resolve(v, flags)
+	if err != nil {
+		return result, err
+	}
+	eventMode := strings.EqualFold(mode, "events")
+	if eventMode && protocol != "smtp" {
+		return result, fmt.Errorf("POP3, IMAP and combined email hunters support packet forwarding only; event forwarding is unsupported")
 	}
 	seen := make(map[uint16]struct{})
 	for _, entry := range []struct {
@@ -152,7 +152,39 @@ func resolveHunterEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterEmail
 	if err := result.Content.Validate(); err != nil {
 		return result, err
 	}
+	if eventMode {
+		fallback, err := eventFallbackSetting.Resolve(v, flags)
+		if err != nil {
+			return result, err
+		}
+		if fallback {
+			return result, fmt.Errorf("SMTP event selection does not support packet fallback")
+		}
+		if err := result.eventConfig().Validate(); err != nil {
+			return result, err
+		}
+	}
 	return result, nil
+}
+
+func (c hunterEmailConfig) eventConfig() *hunter.SMTPEventConfig {
+	return &hunter.SMTPEventConfig{Ports: c.NativePorts.SMTP, CaptureBody: c.CaptureBody, MaxBodySize: c.MaxBodySize, Content: c.Content}
+}
+
+func (c hunterEmailConfig) forwardingHooks(config *hunter.Config) (hunterRuntimeHooks, error) {
+	if config.ForwardMode != "events" {
+		config.SMTPEvents = nil
+		return hunterRuntimeHooks{capturePass: hunterEmailProtocolPassFactory(c)}, nil
+	}
+	if c.Protocol != "smtp" || config.EventFallbackToPackets {
+		return hunterRuntimeHooks{}, fmt.Errorf("SMTP event selection requires the SMTP protocol and exclusive event forwarding")
+	}
+	event := c.eventConfig()
+	if err := event.Validate(); err != nil {
+		return hunterRuntimeHooks{}, err
+	}
+	config.SMTPEvents = event
+	return hunterRuntimeHooks{}, nil
 }
 
 func parseHunterEmailPorts(text string) ([]uint16, error) {

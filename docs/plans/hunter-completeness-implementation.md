@@ -994,7 +994,7 @@ Primary modules: [hunter protocol setup](../../cmd/hunt),
 
 ### Common message pipeline
 
-- [ ] Observe/reconstruct bounded eligible traffic before field-based positive selection. Avoid rejecting split DNS/TLS/HTTP/mail fields before their bytes reach reassembly.
+- [x] Observe/reconstruct bounded eligible traffic before field-based positive selection. Avoid rejecting split DNS/TLS/HTTP/mail fields before their bytes reach reassembly. [Completed message selection](../research/hunter-completeness-coverage.md#completed-message-selection-in-smtp-event-mode).
 - [ ] Preserve contributing original packets, direction, observation scope, truncation/conflict status and policy lifetime; select completed messages and inherited responses using explicit evidence.
 - [ ] Unify protocol-port configuration, framing/resource limits and packet/event semantics. Unsupported/encrypted fields remain unavailable and cannot satisfy positive predicates.
 - [x] Install bounded native DNS packet reconstruction before domain selection; preserve exact split/coalesced originals with immutable contributor predicates, conjunctive message owners, common-only attribution and final producer revalidation.

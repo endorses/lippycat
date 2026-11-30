@@ -9,6 +9,8 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/email"
+	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -282,4 +284,39 @@ func TestHunterIMAPAndAllRejectUnsafeSelectedSettings(t *testing.T) {
 			require.ErrorContains(t, err, tc.reason)
 		})
 	}
+}
+
+func TestHunterSMTPEventModeChoosesCompletedSelectorAndValidatesBeforeDebug(t *testing.T) {
+	v, cmd := hunterEmailFixture(t)
+	v.Set(hunterForwardModeSetting.Key, "events")
+	v.Set(hunterEmailPortsSetting.Key, "2525")
+	v.Set(hunterEmailCaptureBodySetting.Key, true)
+	v.Set(hunterEmailBodySizeSetting.Key, 86)
+	c, err := resolveHunterEmailConfig(v, cmd.Flags())
+	require.NoError(t, err)
+	cfg := hunter.Config{ForwardMode: "events"}
+	hooks, err := c.forwardingHooks(&cfg)
+	require.NoError(t, err)
+	require.Nil(t, hooks.capturePass)
+	require.Equal(t, []uint16{2525}, cfg.SMTPEvents.Ports)
+	require.True(t, cfg.SMTPEvents.CaptureBody)
+	require.Equal(t, 86, cfg.SMTPEvents.MaxBodySize)
+	packets := cfg
+	packets.ForwardMode = "packets"
+	hooks, err = c.forwardingHooks(&packets)
+	require.NoError(t, err)
+	require.NotNil(t, hooks.capturePass)
+	require.Nil(t, packets.SMTPEvents)
+
+	v.Set(hunterEmailBodySizeSetting.Key, eventanalysis.MaxReassembledApplicationBytes+1)
+	_, err = resolveHunterEmailConfig(v, cmd.Flags())
+	require.ErrorContains(t, err, "SMTP preview size")
+	v.Set(hunterEmailBodySizeSetting.Key, 86)
+	v.Set(eventFallbackSetting.Key, true)
+	old, oldCmd := *viper.GetViper(), emailHuntCmd
+	t.Cleanup(func() { *viper.GetViper(), emailHuntCmd = old, oldCmd })
+	*viper.GetViper(), emailHuntCmd = *v, cmd
+	viper.Set("hunter.debug_listen", "0.0.0.0:0")
+	err = HuntCmd.PersistentPreRunE(cmd, nil)
+	require.ErrorContains(t, err, "SMTP event selection does not support packet fallback")
 }

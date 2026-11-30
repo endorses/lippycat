@@ -84,6 +84,9 @@ func concreteCaptureFilterCatalog(requested []string, voip, radius, matcher, htt
 // opens or registration advertises selectors. An incompatible cached candidate
 // fails startup without silently removing its desired selectors.
 func (h *Hunter) finalizeFilterCapabilities() (bool, error) {
+	if h.config.SMTPEvents != nil && (h.smtpEventSelector == nil || h.packetProcessor != nil) {
+		return false, fmt.Errorf("SMTP event selection requires its completed-message analysis path")
+	}
 	if h.config.TLSEvents != nil && (h.tlsEventSelector == nil || h.packetProcessor != nil) {
 		return false, fmt.Errorf("TLS event selection requires its completed-message analysis path")
 	}
@@ -96,13 +99,16 @@ func (h *Hunter) finalizeFilterCapabilities() (bool, error) {
 	_, receivesApplicationFilter := h.packetProcessor.(forwarding.ApplicationFilterReceiver)
 	provider, providesFilterTypes := h.packetProcessor.(forwarding.CaptureFilterTypeProvider)
 	applicationMatcher := h.applicationFilter != nil && (h.packetProcessor == nil || receivesApplicationFilter || providesFilterTypes)
-	radiusIngress := !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil && h.httpEventSelector == nil && h.dnsEventSelector == nil && h.tlsEventSelector == nil
+	radiusIngress := !h.config.VoIPMode && h.applicationFilter != nil && h.packetProcessor == nil && h.httpEventSelector == nil && h.dnsEventSelector == nil && h.tlsEventSelector == nil && h.smtpEventSelector == nil
 	httpEnabled := h.hasConcreteHTTPSelection()
 	requested := h.config.SupportedFilterTypes
 	if httpEnabled {
 		requested = h.requestedFilterTypes
 	}
 	catalog := concreteCaptureFilterCatalog(requested, h.config.VoIPMode, radiusIngress, applicationMatcher, httpEnabled)
+	if h.config.SMTPEvents != nil {
+		catalog = smtpEventFilterCatalog(h.requestedFilterTypes)
+	}
 	if h.config.DNSEvents != nil {
 		catalog = dnsEventFilterCatalog(h.requestedFilterTypes)
 	}

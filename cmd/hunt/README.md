@@ -619,6 +619,10 @@ lc hunt dns --no-filter-policy allow \
 
 ### `lc hunt email` - Email Hunter Mode
 
+Use `hunt email --protocol smtp --forward-mode events` to send selected SMTP transactions. The hunter reconstructs the message on the configured SMTP port and applies sender, recipient and subject filters after the server approves DATA. A subject split across TCP segments can match. Without the server’s approval, or after a successful STARTTLS upgrade, payload text cannot supply an SMTP subject. Local content filters still apply when a remote IP rule matches.
+
+The dedicated SMTP event profile binds reliable backlogs to its port and filter settings. Drain any retained events under their original profile before reusing the directory with different settings, or keep that directory and start the new profile in a separate one.
+
 Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols.
 
 Remote email-address selectors match the completed SMTP envelope sender and every recipient; subject selectors match the unfolded Subject header. Remote email and per-packet IP matches combine with OR, and local content filters must also match. The default empty-policy behavior is deny; `--no-filter-policy allow` permits an explicitly empty remote policy. Rules added or re-added after a contribution was captured cannot select its historical bytes. Selection is checked again at producer admission and batch sealing.

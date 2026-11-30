@@ -14,12 +14,12 @@ import (
 // returns. It must not retain the input or reenter the analysis runtime.
 // Packet authorization and capture-policy fencing remain the caller's job.
 type SMTPMessageSelector interface {
-	MatchSMTPMessage(*types.EmailMetadata) bool
+	MatchSMTPMessage(*types.EmailMetadata, events.FlowTuple) bool
 }
 
 type SMTPMessageSelectorFunc func(*types.EmailMetadata) bool
 
-func (f SMTPMessageSelectorFunc) MatchSMTPMessage(metadata *types.EmailMetadata) bool {
+func (f SMTPMessageSelectorFunc) MatchSMTPMessage(metadata *types.EmailMetadata, _ events.FlowTuple) bool {
 	return f != nil && f(metadata)
 }
 
@@ -97,7 +97,7 @@ func (r *Runtime) selectCompletedSMTP(env events.Envelope, completed *types.Emai
 		preview.BodyPreview = preview.BodyPreview[:limit]
 	}
 	preview.BodyTruncated = preview.BodyTruncated || preview.BodySize > len(preview.BodyPreview)
-	return r.cfg.SMTP.Selector.MatchSMTPMessage(&preview)
+	return r.cfg.SMTP.Selector.MatchSMTPMessage(&preview, env.Flow)
 }
 
 func (r *Runtime) smtpPreviewSettings() (capture bool, limit int) {

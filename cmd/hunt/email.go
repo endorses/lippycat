@@ -167,9 +167,11 @@ func runEmailHunt(cmd *cobra.Command, args []string) error {
 		"interfaces", config.Interfaces,
 		"ports", ports)
 
-	return runCatalogHunterRuntime(config, "email", hunterRuntimeHooks{
-		capturePass: hunterEmailProtocolPassFactory(mailConfig),
-	})
+	hooks, err := mailConfig.forwardingHooks(&config)
+	if err != nil {
+		return err
+	}
+	return runCatalogHunterRuntime(config, "email", hooks)
 }
 
 // splitAndTrim splits a comma-separated string and trims whitespace.

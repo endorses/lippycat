@@ -125,18 +125,26 @@ func TestCheckedCommonHunterBooleanProjectionAndProtocolDiskWiring(t *testing.T)
 	}
 	t.Setenv(hunterDiskDirectoryEnvironment, t.TempDir())
 	for _, name := range []string{"generic", "radius", "dns", "http", "tls", "email", "voip"} {
-		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(name, ""))
-		require.NoError(t, err, name)
-		require.NotNil(t, config.Promiscuous)
-		require.True(t, *config.Promiscuous, name)
-		require.True(t, config.ESPConfig.Enabled)
-		require.True(t, config.ESPConfig.Explicit)
-		require.True(t, config.DiskBufferEnabled, name)
-		require.Equal(t, os.Getenv(hunterDiskDirectoryEnvironment), config.DiskBufferDir)
-		require.True(t, config.EventFallbackToPackets)
-		require.True(t, config.EventAnalysis.Inventory.Enabled)
-		require.True(t, config.EventAnalysis.EffectiveDNS().DetectTunneling)
-		require.True(t, config.EventAnalysis.EffectiveSSH().Enabled)
+		t.Run(name, func(t *testing.T) {
+			if name == "voip" {
+				t.Setenv(hunterVoIPUDPOnlySetting.Environment, "true")
+				_, err := buildHunterConfigChecked(protocolHunterConfigSpec(name, ""))
+				require.ErrorContains(t, err, "without packet fallback")
+				t.Setenv(eventFallbackSetting.Environment, "false")
+			}
+			config, err := buildHunterConfigChecked(protocolHunterConfigSpec(name, ""))
+			require.NoError(t, err, name)
+			require.NotNil(t, config.Promiscuous)
+			require.True(t, *config.Promiscuous, name)
+			require.True(t, config.ESPConfig.Enabled)
+			require.True(t, config.ESPConfig.Explicit)
+			require.True(t, config.DiskBufferEnabled, name)
+			require.Equal(t, os.Getenv(hunterDiskDirectoryEnvironment), config.DiskBufferDir)
+			require.Equal(t, name != "voip", config.EventFallbackToPackets)
+			require.True(t, config.EventAnalysis.Inventory.Enabled)
+			require.True(t, config.EventAnalysis.EffectiveDNS().DetectTunneling)
+			require.True(t, config.EventAnalysis.EffectiveSSH().Enabled)
+		})
 	}
 	for _, setting := range hunterBooleanSettings() {
 		require.Equal(t, "TrUe", viper.Get(setting.Key), "resolution must not replace source input")

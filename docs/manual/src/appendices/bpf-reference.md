@@ -164,7 +164,7 @@ For VoIP, prefer explicit SIP and RTP port constraints. This narrows traffic at 
 sudo lc sniff voip -i eth0 --sip-port 5060 --rtp-port-range 10000-20000
 ```
 
-The older VoIP `--udp-only` flag is still accepted for compatibility, but it is hidden and deprecated because it can miss TCP SIP traffic.
+The `--udp-only` flag restricts VoIP capture to UDP. It is required for `hunt voip` event forwarding and deprecated for `sniff voip` and `tap voip`.
 
 ### DNS Analysis {#dns-analysis}
 
@@ -384,7 +384,7 @@ lippycat provides protocol-aware flags that generate optimized BPF filters. Thes
 | ------------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | `--sip-port 5060,5080`         | SIP port narrowing for TCP and UDP                                        | `sniff voip`, `hunt voip`, `tap voip`                                |
 | `--rtp-port-range 10000-20000` | RTP port range narrowing                                                  | `sniff voip`, `hunt voip`, `tap voip`                                |
-| `--udp-only`                   | Adds `udp` to the filter                                                  | `sniff dns`, `hunt dns`, `tap dns`; legacy hidden flag in VoIP modes |
+| `--udp-only`                   | Adds `udp` to the filter                                                  | `sniff dns`, `hunt dns`, `tap dns`, `hunt voip` (also accepted by `sniff voip` and `tap voip`) |
 | `--dns-port 53,5353`           | `udp port 53 or udp port 5353`                                            | `sniff dns`, `hunt dns`, `tap dns`                                   |
 | `--radius-port 1812,1813,1912` | Listed UDP ports plus IPv6 UDP candidates for userspace RADIUS validation | `sniff radius`, `hunt radius`, `tap radius`                          |
 | `--http-port 80,8080`          | `tcp port 80 or tcp port 8080`                                            | `sniff http`, `tap http`                                             |

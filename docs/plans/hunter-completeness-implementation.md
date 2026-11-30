@@ -1072,7 +1072,7 @@ exhaustion and LI qualification stays open in that plan.
 ### SIP, media, SMS, SSH and DNS notices
 
 - [ ] Preserve existing negotiation and multipart machinery while applying common scope, conflict, lifetime and final-output checks.
-- [ ] Extend focused SIP tests into complete packet/event paths for forks, provisional/late offers, PRACK, UPDATE/re-INVITE, endpoint retirement/reuse and ambiguous ownership with surviving direct selection.
+- [x] Extend focused SIP tests into complete packet/event paths for forks, provisional/late offers, PRACK, UPDATE/re-INVITE, endpoint retirement/reuse and ambiguous ownership with surviving direct selection. [Packet and event receiver verification](../research/hunter-completeness-coverage.md#negotiated-udp-voip-at-the-event-receiver).
 - [x] Verify complete-message SMS decoding/assembly, duplicate/conflicting multipart parts, contributor limits, expiry and selection revocation between parts without trusting supplied completion status.
 - [x] Verify SSH direction/role/cleartext/HASSH handling and DNS notice scope, bounded evidence, detector generation and negotiated kinds through actual hunter/processor paths.
 - [x] Keep unsupported-kind, analysis and transport loss visible without folding event counts into packet totals.
@@ -16352,3 +16352,5 @@ Live TCP, UDP, ICMPv4 and ICMPv6 connection summaries and reusable flow UIDs now
 Local tap now produces connection summaries for selected RTP in the same replay that verifies SIP negotiation and original packet output. [Coverage](../research/hunter-completeness-coverage.md#selected-rtp-in-local-connection-logs).
 
 The buffered SIP TCP stream limit now uses strict decimal parsing and the documented hunter configuration precedence. [Coverage](../research/hunter-completeness-coverage.md#strict-hunter-tcp-sip-stream-limits).
+
+The negotiated-media command fixtures now cover packet and event forwarding on hunter and local PCAP and connection logs on tap. UDP event forwarding requires the original datagrams and exclusive event delivery. TCP segmentation and retention of all contributing originals remain open. [Receiver and tap evidence](../research/hunter-completeness-coverage.md#negotiated-udp-voip-at-the-event-receiver).

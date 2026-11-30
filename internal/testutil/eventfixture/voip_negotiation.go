@@ -116,6 +116,7 @@ func AudioSDP(ip string, port int) string {
 // flow in the negotiated-media fixture. Each dialog begins after the previous
 // connection-generation timeout.
 type NegotiatedConnection struct {
+	SourceAddress, DestinationAddress                              string
 	SourcePort, DestinationPort                                    uint16
 	First, Last                                                    time.Time
 	OriginPackets, ResponsePackets, OriginIPBytes, ResponseIPBytes uint64
@@ -142,6 +143,10 @@ func NegotiatedConnections(t testing.TB, selected map[string]VoIPRecord) []Negot
 		id := generation{rec.CallID, src, dst}
 		flow := flows[id]
 		flow.SourcePort, flow.DestinationPort = src, dst
+		flow.SourceAddress, flow.DestinationAddress = ip.SrcIP.String(), ip.DstIP.String()
+		if !fromOrigin {
+			flow.SourceAddress, flow.DestinationAddress = flow.DestinationAddress, flow.SourceAddress
+		}
 		if flow.First.IsZero() || rec.Timestamp.Before(flow.First) {
 			flow.First = rec.Timestamp
 		}

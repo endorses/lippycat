@@ -1864,6 +1864,25 @@ const (
 // localSelectionDecision preserves the existing admission order, separating a
 // typed local proof with no surviving selection from opaque validation failure.
 func (m *Manager) localSelectionDecision(envelope *pipeline.PacketEnvelope) localSelectionDecision {
+	return (SelectionValidator{&m.config, m.applicationFilter}).localSelectionDecision(envelope)
+}
+
+// SelectionValidator rechecks the immutable evidence on a selected observation
+// at its output boundary. The same decision applies to packet and event sinks.
+type SelectionValidator struct {
+	config            *Config
+	applicationFilter ApplicationFilter
+}
+
+func NewSelectionValidator(config Config, filter ApplicationFilter) SelectionValidator {
+	return SelectionValidator{&config, filter}
+}
+
+func (m SelectionValidator) Allows(envelope *pipeline.PacketEnvelope) bool {
+	return m.localSelectionDecision(envelope) == localSelectionAdmitted
+}
+
+func (m SelectionValidator) localSelectionDecision(envelope *pipeline.PacketEnvelope) localSelectionDecision {
 	if pipeline.ValidateCaptureEvidence(envelope) != nil {
 		return localSelectionInvalid
 	}
@@ -1986,7 +2005,7 @@ func captureRADIUSSelection(envelope *pipeline.PacketEnvelope) {
 	envelope.LocalSelection.RADIUSInherited = proofs(envelope.RADIUS.Inherited)
 }
 
-func (m *Manager) trimRADIUSSelection(envelope *pipeline.PacketEnvelope) bool {
+func (m SelectionValidator) trimRADIUSSelection(envelope *pipeline.PacketEnvelope) bool {
 	if envelope.RADIUS == nil || envelope.LocalSelection == nil {
 		return false
 	}
@@ -2438,6 +2457,10 @@ func (m *Manager) requiresObservedGeneration() bool {
 // validCaptureEvidence separates schema validity from authoritative selection.
 // A permissive callback cannot admit malformed or contradictory wire evidence.
 func (m *Manager) validCaptureEvidence(envelope *pipeline.PacketEnvelope) bool {
+	return (SelectionValidator{&m.config, m.applicationFilter}).validCaptureEvidence(envelope)
+}
+
+func (m SelectionValidator) validCaptureEvidence(envelope *pipeline.PacketEnvelope) bool {
 	if pipeline.ValidateCaptureEvidence(envelope) != nil {
 		return false
 	}

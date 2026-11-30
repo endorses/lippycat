@@ -44,6 +44,8 @@ func TestHunterProcessorListAllProtocols(t *testing.T) {
     attempt_timeout: 4s
     reconnect_attempts: 0
   forward_mode: events
+  voip:
+    udp_only: true
   events:
     delivery_profile: memory-only
 `)

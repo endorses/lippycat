@@ -60,6 +60,16 @@ func (r *admissionHunterRouter) SetApplicationFilter(filter voip.ApplicationFilt
 	}
 }
 
+// DrainSIP joins publications in every observation domain before event rotation.
+func (r *admissionHunterRouter) DrainSIP(ctx context.Context) error {
+	for domain, scope := range r.domains {
+		if err := scope.owner.DrainSIP(ctx); err != nil {
+			return fmt.Errorf("drain VoIP domain %d: %w", domain, err)
+		}
+	}
+	return nil
+}
+
 // SetRTPAttributionRecorder binds each fixed domain directly to the run owner.
 // Binding does not replay child snapshots or aggregate them on packet reads.
 func (r *admissionHunterRouter) SetRTPAttributionRecorder(record func(unresolved, ambiguous, suppressed uint64)) {

@@ -835,6 +835,8 @@ Explicit false and empty port strings replace lower-priority settings. Empty pol
 - `--sip-port` - Restrict SIP capture to specific port(s), comma-separated
 - `--rtp-port-range` - Custom RTP port range(s), comma-separated (default: 10000-32768)
 
+For UDP VoIP event forwarding, use `hunt voip --udp-only --forward-mode events`. The hunter rechecks selection before passing each original UDP packet to event analysis. The processor can receive connection summaries for selected SIP and RTP. This mode requires exclusive event delivery. Startup rejects TCP SIP and automatic fallback to packet forwarding.
+
 **TCP SIP Connection Limit:**
 
 `--tcp-max-streams` sets `voip.max_streams` (default `0`, unlimited). A positive

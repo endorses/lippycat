@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,6 +122,12 @@ func newVoIPReplayReceiver(t *testing.T, dir, output, certificate, key string, f
 		TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key,
 	})
 	require.NoError(t, err)
+	startVoIPReplayProcessor(t, receiver, filters...)
+	return receiver
+}
+
+func startVoIPReplayProcessor(t *testing.T, receiver *processor.Processor, filters ...*management.Filter) func() {
+	t.Helper()
 	for _, f := range filters {
 		result, err := receiver.UpdateFilter(t.Context(), f)
 		require.NoError(t, err)
@@ -129,7 +136,7 @@ func newVoIPReplayReceiver(t *testing.T, dir, output, certificate, key string, f
 	receiverCtx, stopReceiver := context.WithCancel(t.Context())
 	receiverDone := make(chan error, 1)
 	go func() { receiverDone <- receiver.Start(receiverCtx) }()
-	t.Cleanup(func() {
+	join := sync.OnceFunc(func() {
 		stopReceiver()
 		select {
 		case err := <-receiverDone:
@@ -138,12 +145,12 @@ func newVoIPReplayReceiver(t *testing.T, dir, output, certificate, key string, f
 			t.Error("processor did not join")
 		}
 	})
+	t.Cleanup(join)
 	require.Eventually(t, func() bool { return receiver.ListenAddr() != "" }, 3*time.Second, time.Millisecond)
-
-	return receiver
+	return join
 }
 
-func runVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, key string, passes int) {
+func runVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, key string, passes int, extra ...string) {
 	t.Helper()
 	// Execute the real CLI with fresh Cobra and Viper state and bound the
 	// lifetime of the subprocess if finite replay fails to exit.
@@ -154,6 +161,7 @@ func runVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, key 
 		"--tls-ca="+certificate, "--tls-cert="+certificate, "--tls-key="+key,
 		"--sip-port=5060", "--rtp-port-range=10000-32768", "--no-filter-policy=deny",
 		"--batch-size=3", "--batch-timeout=3600000", "--batch-queue-size=1", "--buffer-size=2")
+	command.Args = append(command.Args, extra...)
 	command.Env = append(command.Environ(), "LIPPYCAT_PRODUCTION=true")
 	log, err := command.CombinedOutput()
 	require.NoError(t, err, "%s", log)

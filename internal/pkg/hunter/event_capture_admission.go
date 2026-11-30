@@ -15,31 +15,13 @@ import (
 // A dequeued packet is invisible to queue draining; its physical capture epoch
 // must still belong to the active capture before it can mutate replacement state.
 func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
+	if h.usingVoIPEventSink() {
+		h.processVoIPEventInput(info)
+		return
+	}
 	h.eventMu.RLock()
 	defer h.eventMu.RUnlock()
-	scope := info.ObservationScope
-	stamped := capture.PacketObservationScope(info.Packet)
-	if !scope.Available() {
-		scope = stamped
-	}
-	if h.captureManager == nil || scope.NodeID() != h.config.HunterID ||
-		!h.captureManager.OwnsCaptureEpoch(scope.CaptureEpoch()) ||
-		stamped.Available() && stamped.CaptureEpoch() != scope.CaptureEpoch() {
-		h.statsCollector.RecordDroppedCaptureQueueRetirement(1)
-		return
-	}
-	h.advanceEventObservation(info)
-	// A physical epoch is correlation identity, not an authorization lease.
-	if h.filterManager == nil || !h.filterManager.CaptureAllowed(time.Now()) {
-		h.statsCollector.RecordDroppedCaptureQueueRetirement(1)
-		return
-	}
-	if !h.eventDestinationProductionAllowed() {
-		h.statsCollector.IncrementCaptureQueueRetiredPacketProducts(1)
-		return
-	}
-	if h.eventRuntime == nil {
-		h.statsCollector.IncrementAnalysisLoss(1)
+	if !h.eventCaptureAdmitted(info) {
 		return
 	}
 	if h.httpEventSelector != nil || h.dnsEventSelector != nil || h.tlsEventSelector != nil || h.smtpEventSelector != nil {
@@ -56,6 +38,41 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		}
 		h.statsCollector.IncrementMatched()
 	}
+	h.observeEventOriginal(info)
+}
+
+// Caller holds eventMu for the currently installed producer session.
+func (h *Hunter) eventCaptureAdmitted(info capture.PacketInfo) bool {
+	scope := info.ObservationScope
+	stamped := capture.PacketObservationScope(info.Packet)
+	if !scope.Available() {
+		scope = stamped
+	}
+	if h.captureManager == nil || scope.NodeID() != h.config.HunterID ||
+		!h.captureManager.OwnsCaptureEpoch(scope.CaptureEpoch()) ||
+		stamped.Available() && stamped.CaptureEpoch() != scope.CaptureEpoch() {
+		h.statsCollector.RecordDroppedCaptureQueueRetirement(1)
+		return false
+	}
+	h.advanceEventObservation(info)
+	// A physical epoch is correlation identity, not an authorization lease.
+	if h.filterManager == nil || !h.filterManager.CaptureAllowed(time.Now()) {
+		h.statsCollector.RecordDroppedCaptureQueueRetirement(1)
+		return false
+	}
+	if !h.eventDestinationProductionAllowed() {
+		h.statsCollector.IncrementCaptureQueueRetiredPacketProducts(1)
+		return false
+	}
+	if h.eventRuntime == nil {
+		h.statsCollector.IncrementAnalysisLoss(1)
+		return false
+	}
+	return true
+}
+
+// observeEventOriginal consumes an already selected observation under eventMu.
+func (h *Hunter) observeEventOriginal(info capture.PacketInfo) {
 	outcome, err := h.eventRuntime.ObservePacketWithOutcome(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info)
 	// Count refusals of actual analysis reservations wherever the runtime
 	// observes them, including generic reassembly. No event identity was lost

@@ -724,12 +724,8 @@ msgstr ""
 "restringeix el trànsit al nucli i encara permet SIP sobre TCP:"
 
 #: src/appendices/bpf-reference.md:167
-msgid ""
-"The older VoIP `--udp-only` flag is still accepted for compatibility, but it "
-"is hidden and deprecated because it can miss TCP SIP traffic."
-msgstr ""
-"L'antic indicador VoIP `--udp-only` encara s'accepta per compatibilitat, "
-"però està ocult i obsolet perquè pot perdre trànsit SIP TCP."
+msgid "The `--udp-only` flag restricts VoIP capture to UDP. It is required for `hunt voip` event forwarding and deprecated for `sniff voip` and `tap voip`."
+msgstr "L’opció `--udp-only` restringeix la captura VoIP a UDP. És obligatòria per al reenviament d’esdeveniments amb `hunt voip` i està obsoleta a `sniff voip` i `tap voip`."
 
 #: src/appendices/bpf-reference.md:171
 msgid "Standard DNS (port 53):"
@@ -978,9 +974,8 @@ msgid "`--udp-only`"
 msgstr "`--udp-only`"
 
 #: src/appendices/bpf-reference.md:387
-msgid "`sniff dns`, `hunt dns`, `tap dns`; legacy hidden flag in VoIP modes"
-msgstr ""
-"`sniff dns`, `hunt dns`, `tap dns`; indicador antic ocult en modes VoIP"
+msgid "`sniff dns`, `hunt dns`, `tap dns`, `hunt voip` (also accepted by `sniff voip` and `tap voip`)"
+msgstr "`sniff dns`, `hunt dns`, `tap dns`, `hunt voip` (també l’accepten `sniff voip` i `tap voip`)"
 
 #: src/appendices/bpf-reference.md:388
 msgid "`--dns-port 53,5353`"
@@ -4165,14 +4160,8 @@ msgid "`-R`"
 msgstr "`-R`"
 
 #: src/appendices/command-reference.md:354
-msgid ""
-"`--udp-only` still exists for backward compatibility, but is hidden and "
-"deprecated in VoIP modes because it can miss TCP SIP traffic. Prefer `--sip-"
-"port` and `--rtp-port-range` for BPF narrowing."
-msgstr ""
-"`--udp-only` encara existeix per compatibilitat amb versions anteriors, però "
-"està ocult i obsolet en els modes VoIP perquè pot perdre trànsit SIP TCP. "
-"Preferiu `--sip-port` i `--rtp-port-range` per restringir el BPF."
+msgid "For `sniff voip`, the legacy `--udp-only` flag is hidden and deprecated. Use `--sip-port` and `--rtp-port-range` to narrow capture while retaining TCP SIP."
+msgstr "A `sniff voip`, l’opció antiga `--udp-only` està oculta i obsoleta. Feu servir `--sip-port` i `--rtp-port-range` per restringir la captura i conservar el SIP sobre TCP."
 
 #: src/appendices/command-reference.md:356
 msgid "**TCP Performance**"
@@ -5641,12 +5630,8 @@ msgid "`--tcp-sip-idle-timeout`"
 msgstr "`--tcp-sip-idle-timeout`"
 
 #: src/appendices/command-reference.md:795
-msgid ""
-"`--udp-only` is hidden and deprecated for VoIP hunters; use `--sip-port` and "
-"`--rtp-port-range` instead."
-msgstr ""
-"`--udp-only` està ocult i obsolet per als nodes Hunter VoIP; utilitzeu `--"
-"sip-port` i `--rtp-port-range` en lloc seu."
+msgid "Use `--udp-only` (`-U`) to capture UDP SIP and RTP. The flag is required with `--forward-mode events`. For packet forwarding that includes TCP SIP, use `--sip-port` and `--rtp-port-range` to narrow capture."
+msgstr "Feu servir `--udp-only` (`-U`) per capturar SIP i RTP sobre UDP. L’opció és obligatòria amb `--forward-mode events`. Per restringir la captura quan el reenviament de paquets inclou SIP sobre TCP, feu servir `--sip-port` i `--rtp-port-range`."
 
 #: src/appendices/command-reference.md:804
 msgid "`lc hunt dns`"
@@ -8232,14 +8217,8 @@ msgid "`voip.rtp_port_ranges`"
 msgstr "`voip.rtp_port_ranges`"
 
 #: src/appendices/config-reference.md:314
-msgid ""
-"Legacy UDP-only VoIP capture. The corresponding CLI flag is hidden and "
-"deprecated; prefer `sip_ports` and `rtp_port_ranges` to narrow BPF filters "
-"without losing TCP SIP."
-msgstr ""
-"Captura VoIP antiga només UDP. L'indicador CLI corresponent està ocult i "
-"obsolet; preferiu `sip_ports` i `rtp_port_ranges` per restringir els filtres "
-"BPF sense perdre SIP TCP."
+msgid "Restrict VoIP capture to UDP. For hunter event forwarding, set `hunter.voip.udp_only` to true."
+msgstr "Restringeix la captura VoIP a UDP. Per al reenviament d’esdeveniments del hunter, establiu `hunter.voip.udp_only` a true."
 
 #: src/appendices/config-reference.md:314
 msgid "`voip.udp_only`"
@@ -18206,12 +18185,8 @@ msgid "To restrict both the SIP port and RTP range:"
 msgstr "Restringir tant el port SIP com l'interval RTP:"
 
 #: src/part3-distributed/hunt.md:515
-msgid ""
-"The older VoIP `--udp-only` flag is still accepted for compatibility but "
-"hidden and deprecated because it can miss TCP SIP traffic."
-msgstr ""
-"L'antiga opció VoIP `--udp-only` encara s'accepta per compatibilitat, però "
-"està oculta i és obsoleta perquè pot ometre trànsit SIP TCP."
+msgid "For UDP VoIP event forwarding, use `hunt voip --udp-only --forward-mode events`. The hunter rechecks selection before passing each original UDP packet to event analysis. The processor can receive connection summaries for selected SIP and RTP. This mode requires exclusive event delivery. Startup rejects TCP SIP and automatic fallback to packet forwarding."
+msgstr "Per reenviar esdeveniments VoIP sobre UDP, feu servir `hunt voip --udp-only --forward-mode events`. El hunter torna a comprovar la selecció abans de lliurar cada paquet UDP original a l’anàlisi d’esdeveniments. El processador pot rebre resums de connexió per al trànsit SIP i RTP seleccionat. Aquest mode requereix el lliurament exclusiu d’esdeveniments. A l’inici es rebutgen el SIP sobre TCP i el canvi automàtic al reenviament de paquets."
 
 #: src/part3-distributed/hunt.md:517
 msgid "Pattern Matching Algorithm"

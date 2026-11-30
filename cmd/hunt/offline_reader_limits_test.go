@@ -25,6 +25,7 @@ func hunterReaderFixture(t *testing.T, protocol string) (*hunterPreflightFixture
 	require.NoError(t, os.WriteFile(path, nil, 0600))
 	setHunterPreflightLeaf(f.settings, "hunter.forward_mode", "events")
 	setHunterPreflightLeaf(f.settings, "hunter.events.delivery_profile", "memory_only")
+	setHunterPreflightLeaf(f.settings, hunterVoIPUDPOnlySetting.Key, true)
 	return f, path
 }
 

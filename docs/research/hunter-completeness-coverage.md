@@ -6422,3 +6422,13 @@ RTP could appear in the output PCAP while its connection summary was absent. The
 ### Strict hunter TCP SIP stream limits
 
 The flag rejects malformed text before conversion. The documented environment variable overrides the selected file, and an explicit flag zero overrides both. Invalid settings are rejected before startup and the resolved positive capacity reaches the factory that admits streams. [Command and factory regressions](../../cmd/hunt/tcp_stream_limit_test.go).
+
+### Negotiated UDP VoIP at the event receiver
+
+A real `hunt voip --udp-only --forward-mode events` replay sends connection events over mTLS for the same original frames checked in packet mode. The receiver observes physical timestamps, direction, filtered scope, per-direction packet and IP byte counts, and distinct UIDs after an endpoint’s idle expiry. It receives zero raw packets. With two dialogs sharing an endpoint, the media flow is absent with SIP identity filters alone. Adding a matching IP filter admits exactly one media packet in the connection summary. Local tap checks the corresponding PCAP and `conn.log` for both filter choices. [Negotiation at the processor](../../cmd/hunt/voip_negotiation_replay_test.go), [ambiguous RTP at the processor](../../cmd/hunt/voip_ambiguous_media_integration_test.go) and [tap command output](../../cmd/tap/voip_negotiation_replay_test.go).
+
+On file replay, each input settles before the next can advance capture time or supply a new media owner. A 24-hour jump in the fixture detects a later call authorizing earlier traffic. Live policy replacement joins accepted SIP callbacks before rotating the event producer. [Live publication boundary](../../internal/pkg/hunter/voip_event_policy_drain_test.go) and [scoped native publication](../../cmd/hunt/voip_capture_test.go).
+
+At final use, a withdrawn and recreated rule, retired source, blocked destination or canceled callback prevents observation. Event-spool recovery distinguishes generic analysis from dedicated VoIP selection and tracks changes to native selection settings. Identical settings permit recovery of pending work. [Final-use checks](../../internal/pkg/hunter/voip_event_selection_test.go) and [recovery cases](../../internal/pkg/hunter/event_policy_recovery_test.go).
+
+The hunter CLI tests check all seven help pages, flag defaults and bindings in the hunter and complete builds, each with and without CUDA. The CUDA builds add the three GPU flags. The VoIP help in every variant describes the UDP requirement. [Command contract](../../cmd/hunt/cli_contract_test.go).

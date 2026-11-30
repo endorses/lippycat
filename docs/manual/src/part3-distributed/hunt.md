@@ -938,7 +938,7 @@ sudo lc hunt voip --processor processor:55555 -i eth0 \
   --sip-port 5060 --rtp-port-range 10000-20000 --tls-ca ca.crt
 ```
 
-The older VoIP `--udp-only` flag is still accepted for compatibility but hidden and deprecated because it can miss TCP SIP traffic.
+For UDP VoIP event forwarding, use `hunt voip --udp-only --forward-mode events`. The hunter rechecks selection before passing each original UDP packet to event analysis. The processor can receive connection summaries for selected SIP and RTP. This mode requires exclusive event delivery. Startup rejects TCP SIP and automatic fallback to packet forwarding.
 
 For `hunt voip`, `--tcp-sip-idle-timeout` overrides `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, then YAML `voip.tcp_sip_idle_timeout`. Omitted or zero values use the existing `120s` default. Positive text requires an explicit Go duration unit, such as `30s`; native YAML integer zero is also accepted. Nulls, booleans, floats, nonzero unitless numbers, negative spellings, overflow and nonzero values that truncate below one nanosecond are rejected before debug, capture or network startup. A valid higher-priority value can override an invalid lower-priority value. The resolved timeout reaches the SIP TCP stream factory; initial no-byte timers, state-specific timeouts and established-SIP retention keep their existing behavior.
 

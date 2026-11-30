@@ -48,6 +48,11 @@ func TestHuntPersistentFlagContract(t *testing.T) {
 		"ssh-analysis": "true", "ssh-analysis-max-bytes": "33554432", "ssh-analysis-max-flows": "1024",
 		"tls-ca": "", "tls-cert": "", "tls-key": "", "tls-skip-verify": "false",
 	}
+	if consumesGPUConfig {
+		want["enable-voip-filter"] = "false"
+		want["gpu-backend"] = "auto"
+		want["gpu-batch-size"] = "100"
+	}
 	assert.Equal(t, want, flagDefaults(HuntCmd.PersistentFlags()))
 }
 
@@ -64,6 +69,13 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 		{"tls", "Run as TLS hunter with fingerprint filtering", "lc hunt tls --processor processor:55555", tlsHuntCmd, map[string]string{"tls-port": "443"}},
 		{"email", "Run as Email hunter with SMTP, POP3 or IMAP filtering", "lc hunt email --processor processor:55555", emailHuntCmd, map[string]string{"capture-body": "false", "command": "", "imap-port": "143", "keywords": "", "mailbox": "", "max-body-size": "65536", "pop3-port": "110", "protocol": "smtp", "recipient": "", "sender": "", "smtp-port": "25,587", "subject": ""}},
 		{"voip", "Run as VoIP hunter with call buffering", "lc hunt voip --processor processor:55555", voipHuntCmd, map[string]string{"signalling-policy": "matched", "media-policy": "local", "pattern-algorithm": "auto", "pattern-buffer-mb": "64", "rtp-ebpf": "false", "rtp-ebpf-failure-policy": "open", "rtp-ebpf-mode": "enforce", "rtp-ebpf-shadow-sample-every": "1", "rtp-port-range": "", "sip-port": "", "sms-keywords": "[]", "sms-keywords-file": "", "tcp-max-streams": "0", "tcp-sip-idle-timeout": "0", "udp-only": "false"}},
+		{"radius", "Capture visible RADIUS authentication and accounting UDP traffic", "", radiusHuntCmd, map[string]string{
+			"radius-port": "1812,1813", "radius-username": "", "radius-mac": "", "radius-mac-profile": "",
+			"radius-line-profile": "", "radius-line-id": "", "radius-operator-scope": "local", "radius-profile-revision": "unconfigured",
+			"radius-protocol-scope": "auth-accounting-udp", "radius-attribute": "[]", "radius-transaction-timeout": "30s",
+			"radius-quiet-guard": "30s", "radius-cleanup-interval": "1s", "radius-max-candidates": "65536",
+			"radius-max-per-key": "4", "radius-max-suppression-keys": "65536", "radius-candidate-bytes": "67108864", "radius-total-bytes": "100663296",
+		}},
 	}
 
 	rootFlags := flagDefaults(HuntCmd.PersistentFlags())
@@ -71,8 +83,10 @@ func TestHuntProtocolCLIContract(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.name, tt.cmd.Use)
 			assert.Equal(t, tt.short, tt.cmd.Short)
-			assert.Contains(t, tt.cmd.Long, "Example:")
-			assert.Contains(t, tt.cmd.Long, tt.example)
+			if tt.example != "" {
+				assert.Contains(t, tt.cmd.Long, "Example:")
+				assert.Contains(t, tt.cmd.Long, tt.example)
+			}
 			assert.Equal(t, tt.flags, flagDefaults(tt.cmd.LocalNonPersistentFlags()))
 
 			for name, defaultValue := range rootFlags {
@@ -119,6 +133,11 @@ func TestHuntViperBindingContract(t *testing.T) {
 		"hunter.email.protocol": emailHuntCmd.Flags().Lookup("protocol"), "hunter.email.smtp_ports": emailHuntCmd.Flags().Lookup("smtp-port"), "hunter.email.imap_ports": emailHuntCmd.Flags().Lookup("imap-port"), "hunter.email.pop3_ports": emailHuntCmd.Flags().Lookup("pop3-port"), "hunter.email.sender": emailHuntCmd.Flags().Lookup("sender"), "hunter.email.recipient": emailHuntCmd.Flags().Lookup("recipient"), "hunter.email.subject": emailHuntCmd.Flags().Lookup("subject"), "hunter.email.keywords": emailHuntCmd.Flags().Lookup("keywords"), "hunter.email.mailbox": emailHuntCmd.Flags().Lookup("mailbox"), "hunter.email.command": emailHuntCmd.Flags().Lookup("command"), "hunter.email.capture_body": emailHuntCmd.Flags().Lookup("capture-body"), "hunter.email.max_body_size": emailHuntCmd.Flags().Lookup("max-body-size"),
 		"hunter.voip.rtp_ebpf.shadow_sample_every": voipHuntCmd.Flags().Lookup("rtp-ebpf-shadow-sample-every"), "hunter.voip.rtp_ebpf.enabled": voipHuntCmd.Flags().Lookup("rtp-ebpf"), "hunter.voip.rtp_ebpf.mode": voipHuntCmd.Flags().Lookup("rtp-ebpf-mode"), "hunter.voip.rtp_ebpf.failure_policy": voipHuntCmd.Flags().Lookup("rtp-ebpf-failure-policy"),
 		"hunter.voip.udp_only": voipHuntCmd.Flags().Lookup("udp-only"), "hunter.voip.sip_ports": voipHuntCmd.Flags().Lookup("sip-port"), "hunter.voip.rtp_port_ranges": voipHuntCmd.Flags().Lookup("rtp-port-range"), "voip.pattern_algorithm": voipHuntCmd.Flags().Lookup("pattern-algorithm"), "voip.pattern_buffer_mb": voipHuntCmd.Flags().Lookup("pattern-buffer-mb"), "voip.max_streams": voipHuntCmd.Flags().Lookup("tcp-max-streams"), "voip.tcp_sip_idle_timeout": voipHuntCmd.Flags().Lookup("tcp-sip-idle-timeout"),
+	}
+	if consumesGPUConfig {
+		bindings["hunter.voip_filter.enabled"] = HuntCmd.PersistentFlags().Lookup("enable-voip-filter")
+		bindings["hunter.voip_filter.gpu_backend"] = HuntCmd.PersistentFlags().Lookup("gpu-backend")
+		bindings["hunter.voip_filter.gpu_batch_size"] = HuntCmd.PersistentFlags().Lookup("gpu-batch-size")
 	}
 	for key, flag := range bindings {
 		t.Run(key, func(t *testing.T) {
@@ -180,17 +199,23 @@ func bindingFixture(flagType, original string) string {
 // Strict list wrappers retain the native [] default; pflag renders its
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
-	want := map[string]string{
-		"hunt":  "ebe08e7fb1d61208823d8c34affb68b0f570c00816c8d15d068c48a272e5b6ee",
-		"dns":   "7ca8c8c5bda40bf4e593c115a8bebf0057d25b78eed1a7686034096338cf9ecd",
-		"http":  "b2d4770a6cd7f7f5d15a0f227152dd5b519c9602a60aa72126cbed67cce3ba87",
-		"tls":   "4ed9cf46bf1d9b8f021a4da28217f188a7c4709e4f0d1b797cb2114770345513",
-		"email": "9f140f7894525d405556d0d6a644655e5fe57d5d7c6ed8f716db35d19bd70f7b",
-		"voip":  "d61676c61ef27f7c9821ec09f49f9b05e581d63b3824b497c5b9ed49c122817f",
+	// CUDA adds three persistent options to the root and all six subcommands.
+	// Snapshot the complete rendering for each supported flag set.
+	cases := []struct {
+		command        *cobra.Command
+		ordinary, cuda string
+	}{
+		{HuntCmd, "ebe08e7fb1d61208823d8c34affb68b0f570c00816c8d15d068c48a272e5b6ee", "f8e90d55968b083f2a4024f1f6c1338176f0768dd78e9d79897ee07c6a7dc214"},
+		{dnsHuntCmd, "7ca8c8c5bda40bf4e593c115a8bebf0057d25b78eed1a7686034096338cf9ecd", "9b77a6d43a7222bed6e5340a9c59e4f4812b487a9c0c1a52c80c67eb8ccd60a1"},
+		{emailHuntCmd, "9f140f7894525d405556d0d6a644655e5fe57d5d7c6ed8f716db35d19bd70f7b", "cf041a00dde43e2a959a34713c9ce429728dd3358aea6f43947b5e2ed5f1c2c1"},
+		{httpHuntCmd, "b2d4770a6cd7f7f5d15a0f227152dd5b519c9602a60aa72126cbed67cce3ba87", "c25704f348413fbb73099a6b1dc16d2b483f20e7aa148f1d75132b180752f5b9"},
+		{radiusHuntCmd, "0ac93fd15f2f507861303ba1c484c5a92420c787a50f2dc39d6240d650a0b6b9", "b00666c537786b6f775fd583c4cb53f149cd3625755894afa2bda35793b7ae22"},
+		{tlsHuntCmd, "4ed9cf46bf1d9b8f021a4da28217f188a7c4709e4f0d1b797cb2114770345513", "f4ba3e6fbcc9ecbf0ad07a3733c12daada76d4d93d2cd410eee5f944a1d54c8f"},
+		{voipHuntCmd, "4f648ee0b8630668d882793ed32eb9ccd89e09f5ba5c590ab53e42d94b434407", "4cebbdba223a2870669d517cf2ee2e09b397e23405cd0a8c4f8ccc34d2696cab"},
 	}
-	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
-	for name, cmd := range commands {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range cases {
+		cmd := tc.command
+		t.Run(cmd.Name(), func(t *testing.T) {
 			var output bytes.Buffer
 			originalOut := cmd.OutOrStdout()
 			cmd.SetOut(&output)
@@ -201,8 +226,15 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			require.Contains(t, output.String(), "--replay-count uint ")
 			require.Contains(t, output.String(), "--event-destination-access string")
 			require.Contains(t, output.String(), "--destination-access string")
+			if cmd == voipHuntCmd {
+				require.Contains(t, output.String(), "Capture UDP SIP and media only (required for VoIP event forwarding)")
+			}
 			digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes()))
-			assert.Equal(t, want[name], digest, "rendered help changed; review it before updating this snapshot")
+			want := tc.ordinary
+			if consumesGPUConfig {
+				want = tc.cuda
+			}
+			assert.Equal(t, want, digest, "rendered help changed; review it before updating this snapshot")
 		})
 	}
 }

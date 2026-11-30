@@ -16,6 +16,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/google/gopacket"
@@ -183,6 +184,42 @@ func TestHuntVoIPFileReplayAmbiguousMediaPreservesOnlyDirectIP(t *testing.T) {
 			}
 			_, _, err = reader.ReadPacketData()
 			require.ErrorIs(t, err, io.EOF)
+			t.Run("connection events", func(t *testing.T) {
+				receiver, sink := newVoIPConnectionReceiver(t, t.TempDir(), certificate, key, filters...)
+				runVoIPFileReplay(t, hunterID, receiver.ListenAddr(), input, certificate, key, 1, "--udp-only", "--forward-mode=events", "--event-delivery-profile=memory_only", "--event-spool-dir="+t.TempDir())
+				require.Zero(t, receiver.GetStats().TotalPacketsReceived)
+				sink.join()
+				flows := make(map[uint16]events.ConnEvent)
+				for len(sink.connections) > 0 {
+					event := <-sink.connections
+					env := event.Envelope()
+					require.True(t, events.HasValidDeliveryIdentity(env))
+					require.Equal(t, hunterID, env.NodeID)
+					require.Equal(t, input, env.Provenance.InputFile)
+					require.Equal(t, events.CaptureScopeFiltered, env.CaptureScope)
+					require.True(t, env.Partial)
+					_, duplicate := flows[env.Flow.SourcePort]
+					require.False(t, duplicate)
+					flows[env.Flow.SourcePort] = event
+				}
+				require.Len(t, flows, want-1)
+				sip, found := flows[5060]
+				require.True(t, found)
+				require.True(t, timestamps[0].Equal(sip.Envelope().Timestamp))
+				require.Equal(t, timestamps[1].Sub(timestamps[0]), sip.Duration)
+				require.EqualValues(t, 2, sip.OriginPackets)
+				require.EqualValues(t, len(frames[0])+len(frames[1])-2*len(ethernet), sip.OriginIPBytes)
+				rtp, found := flows[10000]
+				require.Equal(t, policy == "identity-and-direct-IP", found)
+				if found {
+					env := rtp.Envelope()
+					require.Equal(t, mediaPeer, env.Flow.DestinationAddress.String())
+					require.EqualValues(t, 20000, env.Flow.DestinationPort)
+					require.True(t, timestamps[2].Equal(env.Timestamp))
+					require.EqualValues(t, 1, rtp.OriginPackets)
+					require.EqualValues(t, len(frames[2])-len(ethernet), rtp.OriginIPBytes)
+				}
+			})
 		})
 	}
 }

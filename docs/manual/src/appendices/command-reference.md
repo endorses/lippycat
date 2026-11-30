@@ -370,7 +370,7 @@ Inherits all `lc sniff` flags, plus:
 | `--sip-port`       | `-S`  | string |         | SIP signaling port(s), comma-separated |
 | `--rtp-port-range` | `-R`  | string |         | RTP port range (e.g., `10000-20000`)   |
 
-`--udp-only` still exists for backward compatibility, but is hidden and deprecated in VoIP modes because it can miss TCP SIP traffic. Prefer `--sip-port` and `--rtp-port-range` for BPF narrowing.
+For `sniff voip`, the legacy `--udp-only` flag is hidden and deprecated. Use `--sip-port` and `--rtp-port-range` to narrow capture while retaining TCP SIP.
 
 **TCP Performance**
 
@@ -834,7 +834,7 @@ Inherits all `lc hunt` flags, plus:
 | `--tcp-sip-idle-timeout` |       | duration |         | Idle timeout for SIP TCP connections                                             |
 | `--tcp-max-streams`      |       | int      | `0`     | Active buffered TCP SIP connection cap (both directions per slot; 0 = unlimited) |
 
-`--udp-only` is hidden and deprecated for VoIP hunters; use `--sip-port` and `--rtp-port-range` instead.
+Use `--udp-only` (`-U`) to capture UDP SIP and RTP. The flag is required with `--forward-mode events`. For packet forwarding that includes TCP SIP, use `--sip-port` and `--rtp-port-range` to narrow capture.
 
 `--tcp-max-streams` also uses `voip.max_streams` in configuration. A positive
 value intentionally discards SIP data for rejected new or restarted streams.

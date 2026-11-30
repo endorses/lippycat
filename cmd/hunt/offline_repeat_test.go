@@ -28,6 +28,7 @@ func TestHunterReplayCountProjectsEveryProtocolAndPrecedence(t *testing.T) {
 				setHunterPreflightLeaf(f.settings, "hunter.offline.files", []string{path})
 				setHunterPreflightLeaf(f.settings, "hunter.forward_mode", "events")
 				setHunterPreflightLeaf(f.settings, "hunter.events.delivery_profile", "memory_only")
+				setHunterPreflightLeaf(f.settings, hunterVoIPUDPOnlySetting.Key, true)
 				setHunterPreflightLeaf(f.settings, hunterOfflinePassesSetting.Key, 2)
 				want := uint32(2)
 				args := []string{}

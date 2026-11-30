@@ -27,6 +27,10 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		reject, rotate             bool
 	}{
 		{name: "unchanged pending", inventory: true},
+		{name: "unchanged VoIP selection pending", change: "same VoIP"},
+		{name: "changed VoIP selection pending", change: "changed VoIP", reject: true},
+		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
+		{name: "generic to VoIP pending", change: "generic to VoIP", reject: true},
 		{name: "previous analysis revision pending", change: "revision", reject: true},
 		{name: "previous analysis revision drained", change: "revision", drained: true, rotate: true},
 		{name: "equivalent CIDRs pending", inventory: true, change: "equivalent"},
@@ -52,6 +56,9 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				old.Inventory.LocalCIDRs = []string{"192.0.2.0/24", "2001:db8::/32"}
 			}
 			config := Config{ProcessorAddr: "processor:55555", HunterID: node, ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable", EventAnalysis: &old}
+			if tc.change == "same VoIP" || tc.change == "changed VoIP" {
+				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+			}
 			h, err := New(eventFixtureConfig(t, config))
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
@@ -82,6 +89,10 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			require.NoError(t, spool.Close())
 			next := old.Clone()
 			switch tc.change {
+			case "changed VoIP":
+				config.VoIPSignallingPolicy = "all"
+			case "generic to VoIP":
+				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 			case "enable":
 				next.Inventory.Enabled = true
 			case "cidr":
@@ -124,7 +135,7 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				require.Zero(t, gotBatch)
 				saved, ok := h.eventSpool.SessionPolicy()
 				require.True(t, ok)
-				require.Equal(t, h.config.EventAnalysis.Fingerprint(), saved.AnalysisFingerprint)
+				require.Equal(t, h.eventSessionPolicy(gotSession).AnalysisFingerprint, saved.AnalysisFingerprint)
 			} else {
 				require.Equal(t, session, gotSession)
 				require.EqualValues(t, 7, gotEvent)

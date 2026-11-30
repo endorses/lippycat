@@ -219,6 +219,36 @@ func TestScopedHunterRouterFinishJoinsEveryDomain(t *testing.T) {
 	require.ElementsMatch(t, []string{"first", "other"}, ifaces)
 }
 
+func TestScopedHunterRouterDrainSIPWaitsForEachDomain(t *testing.T) {
+	for _, iface := range []string{"first", "other"} {
+		t.Run(iface, func(t *testing.T) {
+			forwarder := &captureFinishForwarder{entered: make(chan struct{}), release: make(chan struct{})}
+			cfg := mediaadmission.Config{InterfaceDomains: map[string]mediaadmission.DomainID{"other": 1}}
+			router, err := newScopedHunterRouter(t.Context(), forwarder, cfg, []string{"first", "other"}, *voip.DefaultConfig(), nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, router.Close()) })
+			release := sync.OnceFunc(func() { close(forwarder.release) })
+			defer release()
+			router.SetApplicationFilter(&admissionMatch{selected: true})
+			sdp := "v=0\r\nc=IN IP4 192.0.2.2\r\nm=audio 4000 RTP/AVP 0\r\n"
+			router.ProcessPacket(admissionUDPPacket(t, iface, admissionMessage(sdp)))
+			select {
+			case <-forwarder.entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("selected UDP signalling did not enter its sink")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			require.ErrorIs(t, router.DrainSIP(ctx), context.DeadlineExceeded)
+			release()
+			require.NoError(t, router.DrainSIP(t.Context()))
+			ids, ifaces := forwarder.snapshot()
+			require.Equal(t, []string{"shared-id"}, ids)
+			require.Equal(t, []string{iface}, ifaces)
+		})
+	}
+}
+
 var _ interface {
 	ProcessPacket(capture.PacketInfo) bool
 	FinishCapture(context.Context) error

@@ -223,6 +223,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		if _, err := cmdutil.ReadInterfaceDomains(viper.GetViper(), "hunter.voip.rtp_ebpf.interface_domains"); err != nil {
 			return hunter.Config{}, err
 		}
+		config.VoIPEventUDPOnly = voipConfig.UDPOnly
+		if err := config.ValidateVoIPEventMode(); err != nil {
+			return hunter.Config{}, err
+		}
 		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(voipConfig.Policies.Signalling), string(voipConfig.Policies.Media)
 	}
 	config, err = resolveHunterResources(config)

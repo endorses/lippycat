@@ -25,6 +25,7 @@ func TestHunterFilesEventProfilesPreserveExplicitDeliveryAndSources(t *testing.T
 			if profile == "reliable" {
 				require.NoError(t, flags.Set("event-spool-dir", "unused-event-spool"))
 			}
+			viper.Set(hunterVoIPUDPOnlySetting.Key, true)
 			viper.Set("hunter.processor_addr", "processor.example:55555")
 			common, err := resolveHunterCommonConfig(viper.GetViper(), flags)
 			require.NoError(t, err)
@@ -44,6 +45,7 @@ func TestHunterFilesEventProfilesPreserveExplicitDeliveryAndSources(t *testing.T
 				require.Zero(t, config.Snaplen)
 				require.Equal(t, "events", config.ForwardMode)
 				require.Equal(t, expected, config.EventDeliveryProfile)
+				require.Equal(t, protocol == "voip", config.VoIPEventUDPOnly)
 				require.Equal(t, "best_effort", config.Packets.DeliveryProfile)
 			}
 		})
@@ -60,6 +62,7 @@ func TestHunterFilesEventProfilesReachCobraRuntimeWithUnchangedProfile(t *testin
 				setHunterPreflightLeaf(f.settings, "hunter.offline.files", []string{path, path})
 				setHunterPreflightLeaf(f.settings, "hunter.forward_mode", "events")
 				setHunterPreflightLeaf(f.settings, "hunter.events.delivery_profile", profile)
+				setHunterPreflightLeaf(f.settings, hunterVoIPUDPOnlySetting.Key, true)
 				if profile == "reliable" {
 					trust, _ := policyfixture.Config(t)
 					for key, value := range map[string]any{"hunter.insecure": false, "hunter.tls.ca_file": trust.TrustedCertFile, "hunter.tls.cert_file": trust.TrustedCertFile, "hunter.tls.key_file": trust.SigningKeyFile, "hunter.events.destination_id": "receiver", "hunter.events.trusted_cert": trust.TrustedCertFile} {

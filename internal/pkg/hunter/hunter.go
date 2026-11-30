@@ -79,6 +79,7 @@ func stableFilterIDUnion(direct, inherited []string) []string {
 
 // Config contains hunter configuration
 type Config struct {
+	voipEventNativeDigest [32]byte
 	// LearnedAdapters are immutable typed extensions registered before capture starts.
 	LearnedAdapters   []core.Adapter
 	LearnedRuntime    *core.Runtime
@@ -130,6 +131,7 @@ type Config struct {
 	// VoIP filtering
 	VoIPSignallingPolicy string                    // matched (default), all or none
 	VoIPMediaPolicy      string                    // local (default) or processor
+	VoIPEventUDPOnly     bool                      // Dedicated VoIP event capture admits only original UDP observations.
 	VoIPMode             bool                      // True for 'lc hunt voip' (with call buffering), false for generic hunt
 	EnableVoIPFilter     bool                      // Enable VoIP filtering with GPU acceleration
 	GPUBackend           string                    // GPU backend: "auto", "cuda", "opencl", "cpu-simd"
@@ -173,6 +175,7 @@ type Config struct {
 
 // Hunter represents a hunter node
 type Hunter struct {
+	voipEventPolicy          [32]byte
 	signallingSelectionToken [32]byte
 	lifecycleMu              sync.Mutex
 	lifecycleStarted         bool
@@ -200,6 +203,7 @@ type Hunter struct {
 	packetProducer           *forwarding.Manager
 	packetProducerMu         sync.RWMutex
 	eventAnalysisDone        chan struct{}
+	voipEventSource          atomic.Pointer[voipEventSource]
 	eventAnalysisStarted     atomic.Bool // initial event policy has no analysis consumer before accepted event mode
 	packetPacer              *pacing.Limiter
 	packetCapturePolicy      *forwarding.CapturePolicyState
@@ -280,6 +284,16 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 	config, sourceErr = normalizeCaptureSelection(config)
 	if sourceErr != nil {
 		return Config{}, detector.Limits{}, sourceErr
+	}
+	if config.VoIPMode && config.ForwardMode == "events" {
+		if err := config.ValidateVoIPEventMode(); err != nil {
+			return Config{}, detector.Limits{}, err
+		}
+		policies, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(config.VoIPSignallingPolicy), Media: voip.MediaPolicy(config.VoIPMediaPolicy)}).Normalize()
+		if err != nil {
+			return Config{}, detector.Limits{}, err
+		}
+		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(policies.Signalling), string(policies.Media)
 	}
 	if err := capture.ValidateIPDefragConfig(); err != nil {
 		return Config{}, detector.Limits{}, err
@@ -478,9 +492,12 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	}
 	forwardingPayloadPool := payloadbudget.New(config.ForwardingPayloadBytes)
 	var h *Hunter
+	// Preferential service of the SIP lane may otherwise move an offer or
+	// a successor call ahead of earlier RTP on the finite source.
+	orderedFileSelection := len(config.OfflineFiles) > 0 && (config.ForwardMode == "events" && config.VoIPMode || config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort")
 	captureManager := huntercapture.New(huntercapture.Config{
 		AdmissionAllowed:             func() bool { return h == nil || h.packetDestinationProductionAllowed() },
-		FiniteForwardingBackpressure: len(config.OfflineFiles) > 0 && config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort",
+		FiniteForwardingBackpressure: orderedFileSelection,
 		HunterID:                     config.HunterID,
 		OfflineFiles:                 config.OfflineFiles,
 		OfflinePace:                  config.OfflinePace,
@@ -528,6 +545,9 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		batchQueue:            make(chan *pipeline.PacketBatch, batchQueueSize),
 		batchQueueSize:        batchQueueSize,
 		batchQueueEpoch:       rand.Text(),
+	}
+	if h.usingVoIPEventSink() {
+		h.voipEventPolicy = config.voipEventPolicyDigest()
 	}
 	if len(config.OfflineFiles) != 0 && config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort" {
 		h.bestEffortReplay = &finiteBestEffortReplay{queue: forwarding.NewFiniteReplayQueue(h.batchQueue)}
@@ -750,6 +770,9 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	logger.Info("Capture read timeout configuration", "requested_ms", timeoutDiagnostic.RequestedMS, "effective_configured_ms", timeoutDiagnostic.EffectiveConfiguredMS, "units", timeoutDiagnostic.Units, "scope", timeoutDiagnostic.Scope, "status", timeoutDiagnostic.Status)
 	espDiagnostic := h.CaptureESPDiagnostics()
 	logger.Info("Capture ESP normalization configuration", "enabled", espDiagnostic.Enabled, "mode", espDiagnostic.Mode, "configured_icv_bytes", espDiagnostic.ConfiguredICVBytes, "icv_policy", espDiagnostic.ICVPolicy, "units", espDiagnostic.Units, "scope", espDiagnostic.Scope, "status", espDiagnostic.Status)
+	if h.usingVoIPEventSink() && h.packetProcessor == nil && !h.hasCaptureProtocolPassFactory() {
+		return h.startError(errors.New("VoIP event forwarding requires a native selection processor"))
+	}
 	if !recoveringPackets && !blockedPackets {
 		if err := h.validateFiniteProcessor(); err != nil {
 			return h.startError(err)
@@ -797,7 +820,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	observationClock := h.packetStartupClock
 	appFilter, err := NewApplicationFilterWithObservationClock(gpuConfig, h.detectorLimits, observationClock)
 	if err != nil {
-		if h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {
+		if h.usingVoIPEventSink() || h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {
 			return h.startError(fmt.Errorf("initialize required admission selection filter: %w", err))
 		}
 		logger.Warn("Failed to initialize application filter, continuing without it", "error", err)
@@ -1384,7 +1407,7 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 		analysis = h.config.EventAnalysis.Clone()
 	}
 	policy := eventspool.SessionPolicy{
-		AnalysisFingerprint: h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint())))),
+		AnalysisFingerprint: h.voipEventAnalysisFingerprint(h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(analysis.Fingerprint()))))),
 		Version:             1, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID,
 		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, SemanticRevision: 1,
 	}
@@ -1464,6 +1487,11 @@ func (h *Hunter) newEventForwarder(spool *eventspool.Spool, sessionID string) (*
 func (h *Hunter) analyzeEvents() {
 	if h.IsOfflineCapture() {
 		defer h.finiteEventConsumerFinisher()()
+		if h.usingVoIPEventSink() {
+			if owner, ok := h.packetProcessor.(finiteVoIPEventPublisher); ok {
+				owner.SetFinitePublication(true)
+			}
+		}
 	}
 	h.eventAnalysisStarted.Store(true)
 	for {
@@ -1651,6 +1679,15 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 	if buffer := h.captureManager.GetPacketBuffer(); buffer != nil {
 		if err := buffer.Drain(boundaryCtx); err != nil {
 			failure := fmt.Errorf("drain captured packets before policy change: %w", err)
+			h.failPolicyBoundary(failure)
+			return failure
+		}
+	}
+	// The capture marker joins the reader. UDP SIP selection can still have a
+	// callback waiting to publish into the old event session under eventMu.RLock.
+	if sink, ok := h.packetProcessor.(interface{ DrainSIP(context.Context) error }); h.config.VoIPMode && ok {
+		if err := sink.DrainSIP(boundaryCtx); err != nil {
+			failure := fmt.Errorf("drain VoIP signalling before event policy change: %w", err)
 			h.failPolicyBoundary(failure)
 			return failure
 		}
@@ -1989,6 +2026,15 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecksContext(ctx context.Context
 		return fmt.Errorf("cannot forward nil packet")
 	}
 
+	if h.usingVoIPEventSink() {
+		if release != nil {
+			defer release()
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return h.observeSelectedVoIPEvent(info, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local)
+	}
 	forwardingManager := h.packetProducerForCallback()
 	if forwardingManager == nil {
 		if release != nil {
@@ -2060,6 +2106,13 @@ func (h *Hunter) GetStatsValues() (captured, matched, forwarded, dropped, buffer
 // WithObservedCaptureBoundary retains the capture generation across asynchronous
 // protocol parsing before it can mutate sticky selection or media associations.
 func (h *Hunter) WithObservedCaptureBoundary(generation uint64, apply func() bool) bool {
+	if h.usingVoIPEventSink() {
+		h.eventMu.RLock()
+		defer h.eventMu.RUnlock()
+		source := h.voipEventSource.Load()
+		return h.voipEventSourceCurrent(source, generation) && apply()
+	}
+
 	producer := h.packetProducerForCallback()
 	if producer == nil {
 		return false

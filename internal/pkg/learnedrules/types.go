@@ -308,6 +308,8 @@ type Status struct {
 // Candidates are scoped hints, never unique subject attribution. Overflow is
 // explicit and callers must not resolve the retained subset as complete.
 type Candidates struct {
+	// Sequence pins a runtime match to its authoritative store publication.
+	Sequence uint64
 	Bindings []Binding
 	Overflow bool
 }

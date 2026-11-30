@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/api/gen/data"
-	"github.com/endorses/lippycat/api/gen/learnedevidence"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
@@ -144,9 +143,9 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 		}
 		capturedPolicy = append([]byte(nil), capturedPolicy...)
 	}
-	protected := hasLearnedMediaProof(envelope.LearnedCaptureEvidence)
+	protected := captureadapter.HasMediaProof(envelope.LearnedCaptureEvidence)
 	valid := func(current *pipeline.PacketEnvelope) bool {
-		if len(current.CaptureSelectionProof) != 0 || pipeline.ValidateCaptureEvidence(current) != nil || protected != hasLearnedMediaProof(current.LearnedCaptureEvidence) {
+		if len(current.CaptureSelectionProof) != 0 || pipeline.ValidateCaptureEvidence(current) != nil || protected != captureadapter.HasMediaProof(current.LearnedCaptureEvidence) {
 			return false
 		}
 		if media != nil && !current.CallLifecycleRejected {
@@ -158,7 +157,7 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 			}
 		}
 		direct := s.projectLearnedDirect(current, directProof)
-		if !captureadapter.ValidateCurrent(runtime.Store, current, s.SourceID()) {
+		if !captureadapter.ValidateLocalCurrent(runtime.Store, current, s.SourceID()) {
 			if protected || !direct {
 				return false
 			}
@@ -205,13 +204,4 @@ func (s *LocalSource) projectLearnedDirect(envelope *pipeline.PacketEnvelope, pr
 	envelope.DirectMatchedFilterIDs = composeFilterIDs(ids, nil)
 	envelope.MatchedFilterIDs = composeFilterIDs(ids, envelope.InheritedMatchedFilterIDs)
 	return selected
-}
-
-func hasLearnedMediaProof(evidence *learnedevidence.LearnedCaptureEvidence) bool {
-	for _, candidate := range evidence.GetCandidates() {
-		if len(candidate.GetLegacyMediaRule()) != 0 {
-			return true
-		}
-	}
-	return false
 }

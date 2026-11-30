@@ -27,8 +27,13 @@ type LocalSelectionProof struct {
 	RemoteSignalling *RemoteSignallingSelection
 	// RemoteMedia records the local lifetime of an ordinary resolved media rule.
 	RemoteMedia [32]byte
-	Direct      SelectionTokenSet
-	Owners      []SelectionTokenSet
+	// LearnedBindings binds the ordinary reference candidates to their
+	// uninterrupted lifetimes in the producer's learned store.
+	LearnedBindings [32]byte
+	// LearnedMediaProof pins the protected shape of a mixed local candidate set.
+	LearnedMediaProof bool
+	Direct            SelectionTokenSet
+	Owners            []SelectionTokenSet
 	// RADIUS entries correspond positionally to original grouped attribution
 	// references. Their lifetimes select independently without generic IDs.
 	RADIUSDirect    []SelectionTokenSet
@@ -49,7 +54,13 @@ func (p *LocalSelectionProof) Clone() *LocalSelectionProof {
 		}
 		return out
 	}
-	out := &LocalSelectionProof{SourcePolicy: p.SourcePolicy, RemoteMedia: p.RemoteMedia, Direct: cloneSet(p.Direct)}
+	out := &LocalSelectionProof{
+		SourcePolicy:      p.SourcePolicy,
+		RemoteMedia:       p.RemoteMedia,
+		LearnedBindings:   p.LearnedBindings,
+		LearnedMediaProof: p.LearnedMediaProof,
+		Direct:            cloneSet(p.Direct),
+	}
 	if p.RemoteSignalling != nil {
 		r := *p.RemoteSignalling
 		r.CallID, r.FromTag, r.ToTag = strings.Clone(r.CallID), strings.Clone(r.FromTag), strings.Clone(r.ToTag)

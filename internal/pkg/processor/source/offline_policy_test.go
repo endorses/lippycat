@@ -81,10 +81,11 @@ func (offlinePolicyClock) Elapsed() time.Duration { return 0 }
 
 func offlinePolicyRuntime(t *testing.T, at time.Time, bindings int, maxCandidates int) *core.Runtime {
 	t.Helper()
-	return offlinePolicyRuntimeWithProof(t, at, bindings, maxCandidates, nil)
+	runtime, _ := offlinePolicyRuntimeWithProof(t, at, bindings, maxCandidates, nil)
+	return runtime
 }
 
-func offlinePolicyRuntimeWithProof(t *testing.T, at time.Time, bindings, maxCandidates int, proof []byte) *core.Runtime {
+func offlinePolicyRuntimeWithProof(t *testing.T, at time.Time, bindings, maxCandidates int, proof []byte) (*core.Runtime, core.Control) {
 	t.Helper()
 	adapterID := "diagnostic"
 	if len(proof) != 0 {
@@ -105,7 +106,7 @@ func offlinePolicyRuntimeWithProof(t *testing.T, at time.Time, bindings, maxCand
 		rules = append(rules, core.Binding{ID: id, Session: session, Revision: 1, AdapterID: adapterID, Proof: proof, ContextVersion: 1, Subject: core.Subject{ID: id, Incarnation: "one"}, AttributionContext: "diagnostic", Intents: []core.IntentRef{{ID: id, Revision: 1}}, Scope: []core.Scope{{HunterID: "tap-local", Domain: 0}}, Selectors: []core.Selector{{Address: netip.MustParseAddr("192.0.2.2"), Port: 55000, Protocol: core.UDP}}, Context: []byte("diagnostic/v1"), NotBefore: at.Add(-time.Second), ExpiresAt: at.Add(30 * time.Second)})
 	}
 	require.NoError(t, runtime.Store.ApplySnapshot(control, 1, rules))
-	return runtime
+	return runtime, control
 }
 
 func TestOfflineLearnedProductRetainsSelectedEnvelopeAndEvidence(t *testing.T) {

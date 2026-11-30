@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
+	"github.com/endorses/lippycat/internal/pkg/learnedrules/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
@@ -151,7 +152,7 @@ func TestLearnedMediaProofCannotDowngradeToSurvivingDirectSelection(t *testing.T
 	for _, failure := range []string{"policy", "proof", "binding", "valid"} {
 		t.Run(failure, func(t *testing.T) {
 			at := time.Unix(1000, 0).UTC()
-			runtime := offlinePolicyRuntimeWithProof(t, at, 1, 1, []byte("original media artifact"))
+			runtime, _ := offlinePolicyRuntimeWithProof(t, at, 1, 1, []byte("original media artifact"))
 			s := NewLocalSource(LocalSourceConfig{ProcessorID: "tap", Interfaces: []string{"policy.pcapng"}, BatchSize: 1, BatchBuffer: 1})
 			s.ctx = t.Context()
 			t.Cleanup(s.radiusProcessor.Close)
@@ -186,6 +187,53 @@ func TestLearnedMediaProofCannotDowngradeToSurvivingDirectSelection(t *testing.T
 				require.Empty(t, batch.Envelopes)
 			}
 			batch.RunAfterProcess()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
+}
+
+func TestTapRestoredLearnedBindingCannotReleaseHistoricalReference(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reference only", true: "independent original direct"}[direct], func(t *testing.T) {
+			at := time.Unix(1000, 0).UTC()
+			runtime, control := offlinePolicyRuntimeWithProof(t, at, 1, 1, nil)
+			rules := runtime.Store.ActiveRules()
+			s := NewLocalSource(LocalSourceConfig{ProcessorID: "tap", Interfaces: []string{"policy.pcapng"}, BatchSize: 1, BatchBuffer: 2})
+			s.ctx = t.Context()
+			t.Cleanup(s.radiusProcessor.Close)
+			require.NoError(t, s.SetLearnedRuntime(runtime, nil))
+			s.SetApplicationFilter(&queuedSelectionFilter{direct: direct, active: capturepolicy.FilterSelectionProof{"first": {1}}})
+			frame := finiteLocalFrame(t, 1)
+			publish := func() *PacketBatch {
+				packet := gopacket.NewPacket(frame, layers.LinkTypeEthernet, gopacket.Default)
+				packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(frame), Length: len(frame)}
+				s.processCapturedPacket(capture.PacketInfo{Packet: packet, Interface: "policy.pcapng", LinkType: layers.LinkTypeEthernet}, nil)
+				require.Len(t, s.Batches(), 1)
+				batch := <-s.Batches()
+				t.Cleanup(batch.RunAfterProcess)
+				return batch
+			}
+			old := publish()
+			require.NoError(t, runtime.Store.ApplySnapshot(control, 2, nil))
+			require.NoError(t, runtime.Store.ApplySnapshot(control, 3, rules))
+			fresh := publish()
+			require.True(t, captureadapter.ValidateCurrent(runtime.Store, old.Envelopes[0], s.SourceID()), "the same wire-visible reference exists again")
+			require.False(t, captureadapter.ValidateLocalCurrent(runtime.Store, old.Envelopes[0], s.SourceID()), "the original local lifetime ended")
+			require.True(t, captureadapter.ValidateLocalCurrent(runtime.Store, fresh.Envelopes[0], s.SourceID()))
+			old.RunBeforeProcess()
+			if direct {
+				require.Len(t, old.Envelopes, 1)
+				require.Nil(t, old.Envelopes[0].LearnedCaptureEvidence)
+				require.True(t, old.Envelopes[0].CallLifecycleRejected)
+				require.Equal(t, []string{"first"}, old.Envelopes[0].MatchedFilterIDs)
+			} else {
+				require.Empty(t, old.Envelopes)
+			}
+			fresh.RunBeforeProcess()
+			require.Len(t, fresh.Envelopes, 1)
+			require.NotNil(t, fresh.Envelopes[0].LearnedCaptureEvidence)
+			old.RunAfterProcess()
+			fresh.RunAfterProcess()
 			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 		})
 	}

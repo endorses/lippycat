@@ -4,6 +4,7 @@ package captureadapter
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"time"
 
 	evidence "github.com/endorses/lippycat/api/gen/learnedevidence"
@@ -39,6 +40,15 @@ func Select(runtime *core.Runtime, packet *pipeline.PacketEnvelope) (bool, error
 			return false, err
 		}
 	}
+	lifetimes, valid := ordinaryLifetimes(runtime.Store, e, candidates.Sequence)
+	if !valid {
+		return false, core.ErrNotReady
+	}
+	if packet.LocalSelection == nil {
+		packet.LocalSelection = &pipeline.LocalSelectionProof{}
+	}
+	packet.LocalSelection.LearnedBindings = lifetimes
+	packet.LocalSelection.LearnedMediaProof = HasMediaProof(e)
 	packet.LearnedCaptureEvidence = e
 	packet.CaptureSelectionProof = nil
 	packet.Source.ObservationDomain = uint32(domain)
@@ -50,6 +60,17 @@ func Select(runtime *core.Runtime, packet *pipeline.PacketEnvelope) (bool, error
 // bindings and the exact packet. It never recovers absent ordinary state from a
 // packet claim and never assigns a subject or output authorization.
 func ValidateCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string) bool {
+	return validateCurrent(store, packet, sourceID, false)
+}
+
+// ValidateLocalCurrent additionally checks that each ordinary binding selected
+// at this producer has remained continuously available. Local tokens never
+// cross the wire and do not participate in historical signed replay.
+func ValidateLocalCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string) bool {
+	return validateCurrent(store, packet, sourceID, true)
+}
+
+func validateCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string, local bool) bool {
 	if store == nil || packet == nil || packet.LearnedCaptureEvidence == nil || sourceID == "" || !packet.Source.ObservationDomainKnown || pipeline.ValidateCaptureEvidence(packet) != nil || packet.LearnedCaptureEvidence.Overflow {
 		return false
 	}
@@ -100,9 +121,53 @@ func ValidateCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceI
 			return false
 		}
 	}
+	if local {
+		if packet.LocalSelection != nil && packet.LocalSelection.LearnedMediaProof != HasMediaProof(packet.LearnedCaptureEvidence) {
+			return false
+		}
+		lifetimes, valid := ordinaryLifetimes(store, packet.LearnedCaptureEvidence, state.Sequence)
+		if !valid || lifetimes != ([32]byte{}) && (packet.LocalSelection == nil || packet.LocalSelection.LearnedBindings != lifetimes) {
+			return false
+		}
+	}
 	return store.Status().Sequence == state.Sequence
 }
 
 func withinCaptureInterval(binding core.Binding, at time.Time) bool {
 	return !at.IsZero() && !at.Before(binding.NotBefore) && at.Before(binding.ExpiresAt)
+}
+
+// A single fixed-size digest covers the ordered set of captured references.
+// Every component token already binds the local store, rule ID and lifetime.
+// Signed artifacts keep their separate custody and authorization contract.
+func ordinaryLifetimes(store *core.Store, captured *evidence.LearnedCaptureEvidence, sequence uint64) ([32]byte, bool) {
+	var result [32]byte
+	hash := sha256.New()
+	matched := false
+	for _, candidate := range captured.Candidates {
+		if !candidate.GetReferenceOnly() {
+			continue
+		}
+		token, valid := store.CurrentSelectionToken(candidate.BindingId, core.Revision(candidate.BindingRevision), sequence)
+		if !valid {
+			return result, false
+		}
+		hash.Write(token[:])
+		matched = true
+	}
+	if matched {
+		hash.Sum(result[:0])
+	}
+	return result, true
+}
+
+// HasMediaProof identifies candidates whose signed authority must never be
+// replaced by an ordinary direct selection when their validation fails.
+func HasMediaProof(captured *evidence.LearnedCaptureEvidence) bool {
+	for _, candidate := range captured.GetCandidates() {
+		if len(candidate.GetLegacyMediaRule()) != 0 {
+			return true
+		}
+	}
+	return false
 }

@@ -146,5 +146,6 @@ func (r *Runtime) Match(packet gopacket.Packet, iface string) Candidates {
 	if r.Store.Status().Sequence != state.Sequence {
 		return Candidates{}
 	}
+	result.Sequence = state.Sequence
 	return result
 }

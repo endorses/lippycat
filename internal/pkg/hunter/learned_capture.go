@@ -4,11 +4,11 @@ package hunter
 
 import (
 	"errors"
-	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/learnedrules/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	voiprules "github.com/endorses/lippycat/internal/pkg/voip/learnedrules"
 )
 
@@ -96,7 +97,6 @@ func (h *Hunter) learnedCaptureEnvelope(info capture.PacketInfo) (*pipeline.Pack
 		return nil, nil
 	}
 	envelope.Source.NodeID = h.config.HunterID
-	envelope.LocalSelection = &pipeline.LocalSelectionProof{}
 	if h.applicationFilter != nil {
 		if selected, ids, proof := h.applicationFilter.MatchPacketWithSelectionProof(info.Packet); selected {
 			envelope.DirectMatchedFilterIDs = append([]string(nil), ids...)
@@ -120,14 +120,24 @@ func (h *Hunter) learnedCaptureEnvelope(info capture.PacketInfo) (*pipeline.Pack
 		}
 	}
 	envelope.MatchedFilterIDs = stableFilterIDUnion(envelope.DirectMatchedFilterIDs, envelope.InheritedMatchedFilterIDs)
-	envelope.CurrentCaptureSelection = func() bool { return h.learnedCaptureAllowed(envelope) }
+	envelope.CurrentCaptureSelection = func() bool {
+		if envelope.LearnedCaptureEvidence == nil {
+			return h.retainIndependentLearnedDirect(envelope)
+		}
+		return h.learnedCaptureAllowed(envelope)
+	}
 	return envelope, nil
 }
 
 func (h *Hunter) learnedCaptureAllowed(envelope *pipeline.PacketEnvelope) bool {
 	runtime := h.learnedCaptureRuntime()
-	if runtime == nil || !captureadapter.ValidateCurrent(runtime.Store, envelope, h.config.HunterID) {
+	if runtime == nil || pipeline.ValidateCaptureEvidence(envelope) != nil {
 		return false
+	}
+	if !captureadapter.ValidateLocalCurrent(runtime.Store, envelope, h.config.HunterID) {
+		// A protected artifact cannot be downgraded. An ordinary binding can
+		// disappear while its separately captured direct predicate survives.
+		return !captureadapter.HasMediaProof(envelope.LearnedCaptureEvidence) && h.retainIndependentLearnedDirect(envelope)
 	}
 	protected := false
 	for _, candidate := range envelope.LearnedCaptureEvidence.Candidates {
@@ -157,6 +167,24 @@ func (h *Hunter) learnedCaptureAllowed(envelope *pipeline.PacketEnvelope) bool {
 	if h.config.FilterPolicy.Owner == "li" && !protected {
 		return h.filterManager != nil && h.filterManager.CaptureSelectionAllowed(envelope.MatchedFilterIDs)
 	}
+	return true
+}
+
+func (h *Hunter) retainIndependentLearnedDirect(envelope *pipeline.PacketEnvelope) bool {
+	local := envelope.LocalSelection
+	if local == nil || local.LearnedMediaProof || local.LearnedBindings == ([32]byte{}) || h.applicationFilter == nil || len(envelope.CaptureSelectionProof) != 0 {
+		return false
+	}
+	matched, ids := h.applicationFilter.CurrentSelection(capturepolicy.FilterSelectionProof(local.Direct))
+	if !matched || h.config.FilterPolicy.Owner == "li" && (h.filterManager == nil || !h.filterManager.CaptureSelectionAllowed(ids)) {
+		return false
+	}
+	envelope.LearnedCaptureEvidence = nil
+	envelope.DirectMatchedFilterIDs = ids
+	envelope.InheritedMatchedFilterIDs = nil
+	envelope.MatchedFilterIDs = append([]string(nil), ids...)
+	envelope.Metadata = nil
+	envelope.CallLifecycleRejected = true
 	return true
 }
 

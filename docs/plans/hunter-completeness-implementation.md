@@ -16257,3 +16257,7 @@ Hunter, native tap and upstream replacement tests preserve the source totals and
 ### Use the capture clock for live fragment and RADIUS expiry
 
 Hunter and tap now separate local RADIUS retention from physical request and response timestamps. Live fragment arrival, idle sweeps and SIP scheduling share the packet buffer's live clock. File replay retains its own input timeline. [RADIUS and fragment deadline tests](../research/hunter-completeness-coverage.md#local-time-for-live-radius-and-ip-fragment-retention).
+
+### Bind queued diagnostic media to the original rule instance
+
+Hunter and native tap check the uninterrupted lifetime of learned diagnostic bindings at final handoff. Removing and restoring an identical binding no longer releases earlier buffered packets. [Memory, disk and tap evidence](../research/hunter-completeness-coverage.md#local-lifetime-of-queued-learned-media-bindings).

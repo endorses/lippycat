@@ -782,6 +782,8 @@ Best-effort memory and disk queues retain the original local selecting lifetimes
 
 Ordinary processor-selected RTP in either queue must still resolve to the same active media rule at send admission. Removal, expiry, an ambiguous match or a replaced processor control session can invalidate the queued selection. Its lifetime evidence stays with the hunter process.
 
+For learned diagnostic media, the hunter and tap retain a local record of the rule lifetime that selected each queued packet. Removing and restoring an identical rule cannot release an earlier packet. A direct filter that stayed active can still select the original packet on its own.
+
 The best-effort overflow buffer belongs to its current process owner. Startup discards earlier batch files; this buffer does not provide restart recovery. Replay requires the original local admission sidecar, bound to the exact stored bytes and packet count. Missing or changed ordinary selection evidence fails closed. Use the separate reliable packet or event stores for their documented restart guarantees.
 
 For the disk directory, an explicit `--disk-buffer-dir` overrides `LIPPYCAT_HUNTER_DISK_BUFFER_DIR`, then selected YAML `hunter.disk_buffer.dir`, then `/var/tmp/lippycat-buffer`. The selected value must be a nonempty string without a NUL byte. Spaces in paths are preserved; values are not trimmed. A selected wrong type, empty string or NUL byte is rejected before debug listeners, stores or capture start. A valid higher-priority value can override an invalid lower-priority value.

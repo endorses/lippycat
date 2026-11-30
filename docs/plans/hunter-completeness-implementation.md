@@ -1601,7 +1601,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Qualify the remaining active manager processing/activation diagnostics and X1 client report outcomes within independent constructor lifetimes; preserve dormant legacy sent-field unavailability, final retry-cycle units, health timestamps, cancellation and current admission authority in existing getters/logs.
 - [x] Qualify X1 server revision classification and limiter-cache evictions within independent diagnostic lifetimes; preserve exact limiter entries/tokens, retention, revision response authority and warning deduplication through existing local getters.
 - [x] Saturate kernel per-CPU decision cells and checked reason/domain sums; regenerate both BPF byte orders, preserve raw per-CPU loss-change detection after aggregate saturation, invalidate persistent overflow uncertainty before correlation, and publish independent map-lifetime metadata without treating overlapping reasons as unique packet loss.
-- [ ] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
+- [x] Preserve cumulative capture/process counters through route and buffer replacement; reconstruct durable gauges independently after restart. Saturate counters with sticky markers rather than wrap.
 - [x] Record actual best-effort RPC send-error packet products as an optional nonadditive source-lifetime diagnostic; preserve uncertain attempt units, legacy totals, immutable batch snapshots and native/legacy unavailability through heartbeat, receiver status/topology, received-batch reports, JSON and remote Statistics/Nodes.
 - [x] Classify observed-capture pre-callback gate refusals in attempt units, retaining paired legacy accounting, coherent source epochs and overflow, unavailable native/legacy presence, immutable batching and separate heartbeat/received-batch diagnostics through processor and remote consumers.
 - [ ] Replace the generic-drop alias to batch-channel loss with actual stage counters and account shutdown/retirement/revocation separately. Successful SIP demotion remains nonloss.
@@ -16249,3 +16249,7 @@ The hunter counts the surviving products discarded when a best-effort batch cann
 ### Revalidate native tap direct attribution on learned media
 
 Tap now retains original ordinary predicate lifetimes alongside learned media selection and checks them at sealing and final local handoff. An overflowing candidate list cannot assign a call, and an independent surviving predicate can release the original packet. [Native handoff and signed-evidence checks](../research/hunter-completeness-coverage.md#ordinary-filter-continuity-for-learned-media-in-native-tap).
+
+### Preserve source counters across replacement and recover durable gauges
+
+Hunter, native tap and upstream replacement tests preserve the source totals and sticky overflow while restart tests reconstruct independent spool gauges. Successful processor switches now saturate at the unsigned maximum and expose overflow separately. [Replacement and restart regressions](../research/hunter-completeness-coverage.md#source-counters-across-route-and-buffer-replacement).

@@ -5,6 +5,7 @@ package statusclient_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -70,6 +71,16 @@ func TestReportedHealthAndSelectionReachProcessorStatusAndTopologyJSON(t *testin
 				var state string
 				require.NoError(t, json.Unmarshal(details["state"], &state))
 				require.Equal(t, selection.State, state)
+				if selection.FailoverCountSaturated == nil {
+					require.NotContains(t, details, "failover_count_saturated")
+				} else {
+					var saturated bool
+					require.NoError(t, json.Unmarshal(details["failover_count_saturated"], &saturated))
+					require.Equal(t, selection.GetFailoverCountSaturated(), saturated)
+					var count uint64
+					require.NoError(t, json.Unmarshal(details["failover_count"], &count))
+					require.Equal(t, selection.FailoverCount, count)
+				}
 			}
 		}
 	}
@@ -86,6 +97,12 @@ func TestReportedHealthAndSelectionReachProcessorStatusAndTopologyJSON(t *testin
 	for _, health := range []management.HunterStatus{management.HunterStatus_STATUS_HEALTHY, management.HunterStatus_STATUS_ERROR, management.HunterStatus_STATUS_WARNING, management.HunterStatus_STATUS_STOPPING} {
 		send(health, &management.HunterStats{ProcessorSelection: selection})
 		check(health, selection)
+	}
+	selection.FailoverCount = math.MaxUint64
+	for _, saturated := range []*bool{proto.Bool(false), proto.Bool(true), nil} {
+		selection.FailoverCountSaturated = saturated
+		send(management.HunterStatus_STATUS_HEALTHY, &management.HunterStats{ProcessorSelection: selection})
+		check(management.HunterStatus_STATUS_HEALTHY, selection)
 	}
 	send(management.HunterStatus_STATUS_HEALTHY, nil)
 	check(management.HunterStatus_STATUS_HEALTHY, selection)

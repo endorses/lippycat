@@ -3,6 +3,7 @@
 package components
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -37,6 +38,14 @@ func (s *StatisticsView) renderHunterHealth() string {
 			state = "unknown (reported)"
 		}
 		result.WriteString("    Processor selection: " + state + "\n")
+		count := strconv.FormatUint(selection.FailoverCount, 10)
+		switch {
+		case selection.FailoverCountSaturated == nil:
+			count += " (overflow unknown)"
+		case selection.GetFailoverCountSaturated():
+			count = "at least " + count
+		}
+		result.WriteString("    Processor failovers: " + count + "\n")
 		for _, field := range []struct{ label, value string }{
 			{"Reason", selection.Reason}, {"Active endpoint", selection.ActiveEndpoint}, {"Attempt endpoint", selection.AttemptEndpoint},
 		} {

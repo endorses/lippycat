@@ -1018,7 +1018,11 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 		if !status.LastConnected.IsZero() {
 			lastConnected = status.LastConnected.UnixNano()
 		}
-		return &management.ProcessorSelectionStatus{Candidates: addresses, ActiveEndpoint: status.ActiveEndpoint, AttemptEndpoint: status.AttemptEndpoint, State: status.State, Reason: status.Reason, LastConnectedNs: lastConnected, FailoverCount: status.Failovers}
+		return &management.ProcessorSelectionStatus{
+			Candidates: addresses, ActiveEndpoint: status.ActiveEndpoint, AttemptEndpoint: status.AttemptEndpoint,
+			State: status.State, Reason: status.Reason, LastConnectedNs: lastConnected,
+			FailoverCount: status.Failovers, FailoverCountSaturated: &status.FailoverCountSaturated,
+		}
 	})
 	h.finalControl.Store(&finalControlOwner{control: h.connectionManager})
 	if h.hasTerminalFault() {

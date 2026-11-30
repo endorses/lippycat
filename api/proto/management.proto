@@ -2155,6 +2155,10 @@ message ProcessorSelectionStatus {
  string reason = 5;
  int64 last_connected_ns = 6;
  uint64 failover_count = 7;
+ // Successful switches between distinct ready endpoints in this connection
+ // manager's lifetime. True means the count is a lower bound after overflow;
+ // false includes the exact maximum. Older senders omit this qualifier.
+ optional bool failover_count_saturated = 8;
 }
 message RouteStatus {
  bool configured = 1;

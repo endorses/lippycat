@@ -120,7 +120,8 @@ func waitFailoverSelection(t *testing.T, h *Hunter, address string, failovers ui
 	t.Helper()
 	require.Eventually(t, func() bool {
 		selection := h.statsCollector.ToProto(uint32(h.filterManager.GetFilterCount())).GetProcessorSelection()
-		return selection.GetState() == "connected" && selection.GetActiveEndpoint() == address && selection.GetFailoverCount() == failovers
+		return selection.GetState() == "connected" && selection.GetActiveEndpoint() == address && selection.GetFailoverCount() == failovers &&
+			selection.FailoverCountSaturated != nil && !selection.GetFailoverCountSaturated()
 	}, 10*time.Second, time.Millisecond)
 	filters := h.filterManager.GetFilters()
 	require.Len(t, filters, 1)

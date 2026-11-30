@@ -427,13 +427,14 @@ func (m *Manager) markGenerationDisconnected(generation uint64) {
 // Status is a race-safe snapshot of endpoint selection, independent of legacy
 // scalar configuration. Candidate addresses are copied on every read.
 type Status struct {
-	Candidates      []failover.Endpoint
-	ActiveEndpoint  string
-	AttemptEndpoint string
-	State           string
-	Reason          string
-	LastConnected   time.Time
-	Failovers       uint64
+	Candidates             []failover.Endpoint
+	ActiveEndpoint         string
+	AttemptEndpoint        string
+	State                  string
+	Reason                 string
+	LastConnected          time.Time
+	Failovers              uint64
+	FailoverCountSaturated bool
 }
 
 func (m *Manager) Status() Status {
@@ -669,7 +670,9 @@ func (m *Manager) connectionManager(wg *sync.WaitGroup) {
 		m.reconnectMu.Unlock()
 		m.statusMu.Lock()
 		if previous != "" && previous != endpoint.Address {
-			m.status.Failovers++
+			var overflow bool
+			m.status.Failovers, overflow = counterutil.Sum(m.status.Failovers, 1)
+			m.status.FailoverCountSaturated = m.status.FailoverCountSaturated || overflow
 		}
 		previous = endpoint.Address
 		m.status.ActiveEndpoint = endpoint.Address

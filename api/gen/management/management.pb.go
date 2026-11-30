@@ -12081,8 +12081,12 @@ type ProcessorSelectionStatus struct {
 	Reason          string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	LastConnectedNs int64                  `protobuf:"varint,6,opt,name=last_connected_ns,json=lastConnectedNs,proto3" json:"last_connected_ns,omitempty"`
 	FailoverCount   uint64                 `protobuf:"varint,7,opt,name=failover_count,json=failoverCount,proto3" json:"failover_count,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Successful switches between distinct ready endpoints in this connection
+	// manager's lifetime. True means the count is a lower bound after overflow;
+	// false includes the exact maximum. Older senders omit this qualifier.
+	FailoverCountSaturated *bool `protobuf:"varint,8,opt,name=failover_count_saturated,json=failoverCountSaturated,proto3,oneof" json:"failover_count_saturated,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ProcessorSelectionStatus) Reset() {
@@ -12162,6 +12166,13 @@ func (x *ProcessorSelectionStatus) GetFailoverCount() uint64 {
 		return x.FailoverCount
 	}
 	return 0
+}
+
+func (x *ProcessorSelectionStatus) GetFailoverCountSaturated() bool {
+	if x != nil && x.FailoverCountSaturated != nil {
+		return *x.FailoverCountSaturated
+	}
+	return false
 }
 
 type RouteStatus struct {
@@ -14354,7 +14365,7 @@ const file_management_proto_rawDesc = "" +
 	"source_ids\x18\n" +
 	" \x03(\tR\tsourceIds\"+\n" +
 	"\rPolicyReceipt\x12\x1a\n" +
-	"\brevision\x18\x01 \x01(\x04R\brevision\"\x8f\x02\n" +
+	"\brevision\x18\x01 \x01(\x04R\brevision\"\xeb\x02\n" +
 	"\x18ProcessorSelectionStatus\x12\x1e\n" +
 	"\n" +
 	"candidates\x18\x01 \x03(\tR\n" +
@@ -14364,7 +14375,9 @@ const file_management_proto_rawDesc = "" +
 	"\x05state\x18\x04 \x01(\tR\x05state\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12*\n" +
 	"\x11last_connected_ns\x18\x06 \x01(\x03R\x0flastConnectedNs\x12%\n" +
-	"\x0efailover_count\x18\a \x01(\x04R\rfailoverCount\"\x91\x03\n" +
+	"\x0efailover_count\x18\a \x01(\x04R\rfailoverCount\x12=\n" +
+	"\x18failover_count_saturated\x18\b \x01(\bH\x00R\x16failoverCountSaturated\x88\x01\x01B\x1b\n" +
+	"\x19_failover_count_saturated\"\x91\x03\n" +
 	"\vRouteStatus\x12\x1e\n" +
 	"\n" +
 	"configured\x18\x01 \x01(\bR\n" +
@@ -14953,6 +14966,7 @@ func file_management_proto_init() {
 		(*TopologyUpdate_HunterStatusChanged)(nil),
 	}
 	file_management_proto_msgTypes[78].OneofWrappers = []any{}
+	file_management_proto_msgTypes[92].OneofWrappers = []any{}
 	file_management_proto_msgTypes[95].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

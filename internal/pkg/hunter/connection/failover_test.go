@@ -5,6 +5,7 @@ package connection
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -249,6 +250,50 @@ func TestFailoverRetainsHealthyStreamPastAttemptBudgetAndDoesNotFailBack(t *test
 	require.Equal(t, int32(2), primary.registrations.Load(), "healthy backup must stay selected")
 	require.Equal(t, uint64(1), manager.Status().Failovers)
 	require.Len(t, opened, 2, "custom packet transport hook must open primary and backup")
+}
+
+func TestReadyEndpointSwitchSaturatesOnlyAfterExactMaximum(t *testing.T) {
+	primary, backup := &candidateProcessor{}, &candidateProcessor{}
+	a, b := startCandidate(t, primary), startCandidate(t, backup)
+	manager := startFailoverManager(t, failoverTestConfig(a, b), nil)
+	awaitActive(t, manager, a)
+	initial := manager.Status()
+	require.Zero(t, initial.Failovers)
+	require.False(t, initial.FailoverCountSaturated)
+	manager.statusMu.Lock()
+	manager.status.Failovers = math.MaxUint64 - 1
+	manager.statusMu.Unlock()
+
+	primary.reject.Store(true)
+	manager.MarkDisconnected()
+	awaitActive(t, manager, b)
+	atMax := manager.Status()
+	require.Equal(t, uint64(math.MaxUint64), atMax.Failovers)
+	require.False(t, atMax.FailoverCountSaturated)
+
+	// A successful reconnect to the same endpoint leaves exact maximum exact.
+	manager.MarkDisconnected()
+	require.Eventually(t, func() bool {
+		s := manager.Status()
+		return s.ActiveEndpoint == b && s.LastConnected.After(atMax.LastConnected)
+	}, 3*time.Second, time.Millisecond)
+	require.False(t, manager.Status().FailoverCountSaturated)
+
+	primary.reject.Store(false)
+	backup.reject.Store(true)
+	manager.MarkDisconnected()
+	awaitActive(t, manager, a)
+	overflowed := manager.Status()
+	require.Equal(t, uint64(math.MaxUint64), overflowed.Failovers)
+	require.True(t, overflowed.FailoverCountSaturated)
+	require.False(t, atMax.FailoverCountSaturated)
+
+	backup.reject.Store(false)
+	primary.reject.Store(true)
+	manager.MarkDisconnected()
+	awaitActive(t, manager, b)
+	require.Equal(t, uint64(math.MaxUint64), manager.Status().Failovers)
+	require.True(t, manager.Status().FailoverCountSaturated)
 }
 func testEventClient(t *testing.T) *eventforwarding.Client {
 	t.Helper()

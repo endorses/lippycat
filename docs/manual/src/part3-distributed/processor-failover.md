@@ -23,6 +23,8 @@ hunter:
 
 An explicit CLI selector replaces configured scalar or list selectors. Conflicting selectors at the same priority are rejected. Endpoint objects accept only `address` and optional `tls_server_name`; credentials remain in the role's TLS configuration. Tap and processor use `tap.processors` and `processor.processors` for external upstreams. Tap capture and local outputs continue during an upstream outage.
 
+The hunter reports a failover when it connects successfully to a different processor. Reconnecting to the same endpoint leaves the count unchanged. The count covers the current connection manager. If it overflows, the TUI shows a lower bound. Reports from older hunters display the count with unknown overflow status.
+
 ## Authenticate Relay Origins {#authenticate-relay-origins}
 
 Raw packet relays forward to a common central processor. Mutual TLS authenticates each immediate peer; `relay_origins` explicitly delegates the original hunters that each relay may carry. Registration or topology visibility alone grants no delegation. Original source/session, capture epoch, timestamps and interface metadata remain separate from relay identity.

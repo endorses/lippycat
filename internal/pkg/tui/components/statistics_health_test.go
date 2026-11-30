@@ -3,12 +3,14 @@
 package components
 
 import (
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestStatisticsHealthOwnsSelectionAndNeverOverridesReportedFault(t *testing.T) {
@@ -26,6 +28,22 @@ func TestStatisticsHealthOwnsSelectionAndNeverOverridesReportedFault(t *testing.
 	}
 	require.NotContains(t, rendered, "Reported health: healthy")
 	require.Contains(t, ansi.Strip(view.renderDistributedSubView()), "Hunter health", "health context is reachable in remote statistics")
+}
+
+func TestStatisticsFailoverCountOverflowQualification(t *testing.T) {
+	for _, tc := range []struct {
+		marker *bool
+		text   string
+	}{
+		{nil, "18446744073709551615 (overflow unknown)"},
+		{proto.Bool(false), "18446744073709551615"},
+		{proto.Bool(true), "at least 18446744073709551615"},
+	} {
+		view := NewStatisticsView()
+		view.UpdateDistributedStats([]HunterInfo{{ID: "edge", ProcessorSelection: &management.ProcessorSelectionStatus{FailoverCount: math.MaxUint64, FailoverCountSaturated: tc.marker}}}, nil)
+		view.GetDistributedStats()
+		require.Contains(t, ansi.Strip(view.renderHunterHealth()), "Processor failovers: "+tc.text+"\n")
+	}
 }
 
 func TestStatisticsHealthShowsPendingStoppingAndUnavailableSelection(t *testing.T) {

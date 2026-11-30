@@ -208,6 +208,7 @@ type tapInjectionSink struct {
 
 type tapAttachment struct {
 	localSIPSelected bool
+	localSignalling  *source.LocalSignallingSelection
 	directProof      capturepolicy.FilterSelectionProof
 	remote           *tapRemoteReceipt
 	lifetime         callregistry.Lifetime
@@ -301,6 +302,7 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 		}
 	}
 	injected := source.InjectedPacket{PacketInfo: captureadapter.ToPacketInfo(in.Result.Packet), Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: func() { retained.Release(); metadataLease.Release() }}
+	injected.LocalSignalling = attachment.localSignalling
 	if s.capturePolicy != nil && s.capturePolicy.policies.Media == MediaProcessor {
 		injected.RemoteSignallingEvaluated = true
 		injected.DirectSignallingProof = attachment.directProof
@@ -543,28 +545,94 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 		return false
 	}
 	defer cleanupInput()
-	r := o.Analyze(sipflow.Message{
-		Retention: input.Retention, EnvelopeRetention: input.EnvelopeRetention, Payload: msg, Event: input.Event, ExpectedCallID: id, Envelope: h.envelopeForPacket(pkt),
-		ParseOptions: sharedsip.OptionsForEndpoints(at, src, dst), FilterConfigured: true,
-		Match: func(event sharedsip.Event) bool {
-			if h.appFilter != nil {
-				matched, _ := h.matchWithProof(id, pkt.Packet)
-				return matched
-			}
-			return containsUserInHeaders(event.Headers)
-		},
-		Validate: func(event sharedsip.Event) error {
-			if !h.localSIPAllowed(event, h.envelopeForPacket(pkt)) {
-				return fmt.Errorf("SIP message lacks mandatory local qualification")
-			}
-			if event.CallID != id {
-				return fmt.Errorf("reassembled Call-ID %q does not match framed Call-ID %q", event.CallID, id)
-			}
-			return ValidateCallIDForSecurity(event.CallID)
-		},
-	})
+	input.ExpectedCallID, input.FilterConfigured = id, true
+	input.Match = func(event sharedsip.Event) bool {
+		if h.appFilter != nil {
+			matched, _ := h.matchWithProof(id, pkt.Packet)
+			return matched
+		}
+		return containsUserInHeaders(event.Headers)
+	}
+	input.Validate = func(event sharedsip.Event) error {
+		if !h.localSIPAllowed(event, input.Envelope) {
+			return fmt.Errorf("SIP message lacks mandatory local qualification")
+		}
+		if event.CallID != id {
+			return fmt.Errorf("reassembled Call-ID %q does not match framed Call-ID %q", event.CallID, id)
+		}
+		return ValidateCallIDForSecurity(event.CallID)
+	}
+	local, priorLifetime, err := h.prepareLiveTCPSelection(&input, id, pkt, packetLease)
+	if err != nil {
+		if sipflow.IsRetentionError(err) {
+			o.ReportSIPRetentionError(err)
+		} else {
+			logger.Error("Resolve native live TCP SIP selection", "error", err)
+		}
+		return false
+	}
+	r := o.Analyze(input)
 	defer r.Discard()
+	if local != nil && r.Stage.Outcome == pipeline.OutcomeAccepted {
+		attachment, ok := r.Attachment.(tapAttachment)
+		if !ok {
+			attachment.metadata, _ = r.Attachment.(*data.PacketMetadata)
+		}
+		if attachment.lifetime != priorLifetime {
+			local.Inherited = nil
+		}
+		attachment.localSignalling = local
+		r.Attachment = attachment
+	}
 	return h.dispatchSIP(o, r)
+}
+
+// Freeze both admission branches before observing this message can change its
+// call or sharing the packet lease with the asynchronous SIP sinks.
+func (h *TapTCPHandler) prepareLiveTCPSelection(input *sipflow.Message, id string, pkt capture.PacketInfo, lease *sipretention.Lease) (*source.LocalSignallingSelection, callregistry.Lifetime, error) {
+	var lifetime callregistry.Lifetime
+	if input.Envelope.Source.Kind != pipeline.SourceLiveCapture {
+		return nil, lifetime, nil
+	}
+	key, err := h.selectionKey(pipeline.SIPResult{CallID: id, Packet: input.Envelope})
+	if err != nil {
+		return nil, lifetime, err
+	}
+	payload, metadata := lease.Costs()
+	cost := sipflow.RetentionCost{Payload: payload, Metadata: metadata}
+	if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(source.LocalSignallingSelection{}))}); err != nil {
+		return nil, lifetime, err
+	}
+	if err := lease.Resize(cost.Payload, cost.Metadata); err != nil {
+		return nil, lifetime, err
+	}
+	local := &source.LocalSignallingSelection{Unfiltered: h.appFilter == nil}
+	if registry, ok := h.registry.(interface {
+		RetainCallSelection(string, *sipretention.Lease) (callregistry.Lifetime, capturepolicy.FilterSelectionProof, error)
+	}); ok {
+		lifetime, local.Inherited, err = registry.RetainCallSelection(key, lease)
+		if err != nil {
+			return nil, lifetime, err
+		}
+	}
+	if matcher, ok := h.appFilter.(capturepolicy.SelectionProofMatcher); ok {
+		matched, _, proof := matcher.MatchPacketWithSelectionProof(pkt.Packet)
+		if matched {
+			local.Direct, err = capturepolicy.RetainFilterSelectionProof(lease, proof)
+			if err != nil {
+				return nil, lifetime, err
+			}
+		}
+		input.Match = func(sharedsip.Event) bool {
+			if matched && !h.localSIPSelector.Configured() {
+				if err := h.selections.mergeProof(h.sipRetention, key, matcher, local.Direct); err != nil && h.onSIPRetentionError != nil {
+					h.onSIPRetentionError(err)
+				}
+			}
+			return matched
+		}
+	}
+	return local, lifetime, nil
 }
 
 func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessResult) bool {

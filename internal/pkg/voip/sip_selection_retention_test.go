@@ -3,6 +3,7 @@
 package voip
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
 	"github.com/stretchr/testify/require"
 )
@@ -183,6 +185,50 @@ func TestNativeTapTCPInjectionOwnsBoundedOriginalDirectProof(t *testing.T) {
 			require.Zero(t, owner.Snapshot().MetadataBytes)
 		})
 	}
+}
+
+type nativeTapCallFilter struct{ tapProofFilter }
+
+func (f *nativeTapCallFilter) MatchPacketWithIDs(packet gopacket.Packet) (bool, []string) {
+	matched, ids, _ := f.MatchPacketWithSelectionProof(packet)
+	return matched, ids
+}
+
+func TestDefaultLiveTapParserFreezesDirectAndPriorCallProof(t *testing.T) {
+	owner := sipretention.New(1<<20, 1<<20)
+	queue := make(chan source.InjectedPacket, 2)
+	handler := NewTapTCPHandler(queue)
+	filter := &nativeTapCallFilter{tapProofFilter{epoch: 1, target: "alice"}}
+	config := voipprocessor.DefaultConfig()
+	config.SIPRetention, config.ApplicationFilter = owner, filter
+	proc := voipprocessor.New(config)
+	t.Cleanup(func() {
+		handler.Close()
+		handler.CloseCaptureRetention()
+		proc.Close()
+		require.Zero(t, owner.Snapshot().PayloadBytes)
+		require.Zero(t, owner.Snapshot().MetadataBytes)
+	})
+	handler.SetCallRegistry(proc)
+	handler.SetApplicationFilter(filter)
+	require.NoError(t, handler.SetSIPRetention(owner))
+	forward := func(message []byte) source.InjectedPacket {
+		require.True(t, handler.HandleSIPMessageAt(message, "policy", "192.0.2.1:5060", "198.51.100.2:5060", testNetFlow(t, "192.0.2.1", "198.51.100.2"), testTransportFlow(t, 5060, 5060), time.Unix(1, 0)))
+		require.Len(t, queue, 1)
+		item := <-queue
+		t.Cleanup(item.AfterProcess)
+		require.NotNil(t, item.LocalSignalling)
+		return item
+	}
+	first := forward(tapPolicyMessage())
+	second := forward(bytes.ReplaceAll(tapPolicyMessage(), []byte("alice"), []byte("unknown")))
+	require.NotZero(t, first.CallLifetime)
+	require.Equal(t, first.CallLifetime, second.CallLifetime)
+	filter.epoch = 2
+	require.Equal(t, capturepolicy.FilterSelectionProof{"same-id": {1}}, first.LocalSignalling.Direct)
+	require.Empty(t, first.LocalSignalling.Inherited)
+	require.Empty(t, second.LocalSignalling.Direct)
+	require.Equal(t, first.LocalSignalling.Direct, second.LocalSignalling.Inherited)
 }
 
 func TestTapProofMergePrechargesReplacementAndPreservesDirectMatchOnRefusal(t *testing.T) {

@@ -98,6 +98,16 @@ func (a *SourceAdapter) correlationChild(iface string) *SourceAdapter {
 
 // FilterCacheKeyForScopeLifetime looks up the exact physical call incarnation.
 func (a *SourceAdapter) FilterCacheKeyForScopeLifetime(callID, iface, scope string, lifetime callregistry.Lifetime) string {
+	return a.filterCacheKeyForScopeLifetime(callID, iface, scope, lifetime, false)
+}
+
+// CurrentSignallingCacheKey excludes expired or completed call selection while
+// its existing registry entry awaits asynchronous finalization.
+func (a *SourceAdapter) CurrentSignallingCacheKey(callID, iface, scope string, lifetime callregistry.Lifetime) string {
+	return a.filterCacheKeyForScopeLifetime(callID, iface, scope, lifetime, true)
+}
+
+func (a *SourceAdapter) filterCacheKeyForScopeLifetime(callID, iface, scope string, lifetime callregistry.Lifetime, requireCurrent bool) string {
 	child := a.correlationChild(iface)
 	if child == nil || child.proc == nil {
 		return ""
@@ -105,8 +115,12 @@ func (a *SourceAdapter) FilterCacheKeyForScopeLifetime(callID, iface, scope stri
 	if scope != "" && !child.proc.correlationIsolationEnabled() {
 		return ""
 	}
-	call, ok := child.proc.CallScope(callID, scope)
-	if !ok || call.Lifetime != lifetime {
+	p := child.proc
+	key := p.callKey(callID, scope)
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	state := p.calls[key]
+	if state == nil || state.info.Lifetime != lifetime || requireCurrent && !p.localCallCurrentLocked(key, state) {
 		return ""
 	}
 	if a.scoped == nil && !child.proc.correlationIsolationEnabled() {
@@ -116,7 +130,7 @@ func (a *SourceAdapter) FilterCacheKeyForScopeLifetime(callID, iface, scope stri
 	if a.scoped != nil {
 		domain = a.scoped.config.DomainForInterface(iface)
 	}
-	return scopedCacheKey(domain, call)
+	return scopedCacheKey(domain, state.info)
 }
 
 // RecordAttributedPacketScope preserves the physical owner through media callbacks.

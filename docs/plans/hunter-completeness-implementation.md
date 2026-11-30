@@ -16277,3 +16277,5 @@ Hunter and tap now verify that mixed learned-media references and any call attri
 ### Check the original ordinary media rule at SIP and RTP handoff
 
 Hunter and native tap retain the local rule lifetime that selected a queued SIP message or RTP packet. Restoring an identical rule cannot release earlier traffic. A renewal and an independent surviving direct SIP filter keep their respective selections. [Rule replacement and handoff tests](../research/hunter-completeness-coverage.md#queued-sip-and-rtp-across-ordinary-media-rule-replacement).
+
+Default live tap TCP reassembly also retains the original direct selection and the exact local call lifetime until final consumption. The [parser and native handoff tests](../research/hunter-completeness-coverage.md#queued-sip-and-rtp-across-ordinary-media-rule-replacement) cover call reuse, expiry and direct selection after withdrawal.

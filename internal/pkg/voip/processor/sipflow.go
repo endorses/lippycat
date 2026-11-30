@@ -19,6 +19,19 @@ import (
 
 type processorSelectionStore struct{ processor *Processor }
 
+// RetainCallSelection snapshots the original local call before the parser
+// observes this message. A later predicate or reused Call-ID cannot select it.
+func (p *Processor) RetainCallSelection(key string, lease *sipretention.Lease) (callregistry.Lifetime, capturepolicy.FilterSelectionProof, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	state := p.calls[key]
+	if !p.localCallCurrentLocked(key, state) {
+		return callregistry.Lifetime{}, nil, nil
+	}
+	proof, err := capturepolicy.RetainFilterSelectionProof(lease, state.selectionProof)
+	return state.info.Lifetime, proof, err
+}
+
 func (s processorSelectionStore) Selected(callID string) bool {
 	s.processor.cleanupExpiredCalls()
 	s.processor.mu.RLock()

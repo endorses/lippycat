@@ -4,8 +4,6 @@ package voip
 
 import (
 	"fmt"
-	"strings"
-	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -106,7 +104,7 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 		// The synthesized packet still owns its envelope claim exclusively.
 		// Prepare and the sink retain that claim through the last source check.
 		if direct && len(directProof) != 0 {
-			directProof, inputErr = retainTapDirectProof(input.EnvelopeRetention, directProof)
+			directProof, inputErr = capturepolicy.RetainFilterSelectionProof(input.EnvelopeRetention, directProof)
 			if inputErr != nil {
 				o.ReportSIPRetentionError(inputErr)
 				return false
@@ -141,27 +139,6 @@ func (h *TapTCPHandler) handlePolicySIP(info capture.PacketInfo, event *sharedsi
 		result.Attachment = tapAttachment{remote: receipt, directProof: directProof}
 	}
 	return h.dispatchSIP(o, result)
-}
-
-func retainTapDirectProof(lease *sipretention.Lease, proof capturepolicy.FilterSelectionProof) (capturepolicy.FilterSelectionProof, error) {
-	payload, metadata := lease.Costs()
-	cost := sipflow.RetentionCost{Payload: payload, Metadata: metadata}
-	if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(capturepolicy.FilterSelectionProof(nil)))}); err != nil {
-		return nil, err
-	}
-	for id := range proof {
-		if err := cost.Add(sipflow.RetentionCost{Payload: uint64(len(id)), Metadata: uint64(unsafe.Sizeof("") + unsafe.Sizeof([32]byte{}))}); err != nil {
-			return nil, err
-		}
-	}
-	if err := lease.Resize(cost.Payload, cost.Metadata); err != nil {
-		return nil, err
-	}
-	owned := make(capturepolicy.FilterSelectionProof, len(proof))
-	for id, token := range proof {
-		owned[strings.Clone(id)] = token
-	}
-	return owned, nil
 }
 
 func envelopeForTapPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {

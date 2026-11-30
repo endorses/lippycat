@@ -81,6 +81,8 @@ type VoIPProcessor = *voipprocessor.SourceAdapter
 // Used by TCP SIP handlers to inject reassembled packets with metadata.
 type InjectedPacket struct {
 	LocalSIPSelected bool
+	// LocalSignalling records the original live default-policy parser decision.
+	LocalSignalling  *LocalSignallingSelection
 	injectionBarrier *tcpInjectionBarrier
 
 	// A native SIP producer records its remote lookup even when it found no
@@ -104,6 +106,13 @@ type InjectedPacket struct {
 	// pipeline. It is used for lifecycle transitions that must follow the final
 	// packet's processing and synchronous output writes.
 	AfterProcess func()
+}
+
+// LocalSignallingSelection holds only the predicates observed on a default live
+// TCP message and its original call. The native SIP lease owns these maps.
+type LocalSignallingSelection struct {
+	Unfiltered        bool
+	Direct, Inherited capturepolicy.FilterSelectionProof
 }
 
 // TCPAssembler handles TCP packets for stream reassembly.
@@ -1239,7 +1248,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	selectionPolicy := s.selectionPolicy
 	s.mu.Unlock()
 
-	if tcpFilter != nil {
+	if injectedPkt.LocalSignalling == nil && tcpFilter != nil {
 		matched, directIDs := tcpFilter.MatchPacketWithIDs(injectedPkt.PacketInfo.Packet)
 		callID := ""
 		if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil {
@@ -1309,8 +1318,22 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	envelope.SIPRetention = metadataClaim
 	envelope.ReleaseSIPResult = injectedPkt.ReleaseSIPResult
 	releaseTransferred = true
-	s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime))
-
+	if original := injectedPkt.LocalSignalling; original != nil {
+		callID := pbPkt.GetMetadata().GetSip().GetCallId()
+		apply := s.liveTCPSelection(callID, injectedPkt.PacketInfo, injectedPkt.CallLifetime, original)
+		if !apply(envelope, true) {
+			envelope.ReleaseForwardingPayload()
+			if injectedPkt.AfterProcess != nil {
+				injectedPkt.AfterProcess()
+			}
+			return
+		}
+		// The SMS controller also invokes this same original proof check before
+		// releasing a retained message. It keeps its existing independent gates.
+		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, func(packet *pipeline.PacketEnvelope) bool { return apply(packet, false) })
+	} else {
+		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime))
+	}
 }
 
 func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiveTCPInjection, drainInjection bool) {

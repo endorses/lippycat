@@ -1,11 +1,121 @@
 package source
 
 import (
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
+	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDefaultLiveTCPInjectionRequiresOriginalDirectOrCallSelection(t *testing.T) {
+	for _, scenario := range []string{"replaced before injection", "removed before consumer", "partial", "sticky", "later sticky ID", "expired call", "reused call", "reused call with direct"} {
+		t.Run(scenario, func(t *testing.T) {
+			s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip", BatchSize: 1, BatchBuffer: 1})
+			s.ctx = t.Context()
+			t.Cleanup(s.radiusProcessor.Close)
+			filter := &queuedSelectionFilter{direct: true, active: capturepolicy.FilterSelectionProof{"first": {1}, "second": {2}}}
+			s.SetApplicationFilter(filter)
+			cfg := voipprocessor.DefaultConfig()
+			var seconds atomic.Int64
+			seconds.Store(100)
+			cfg.ObservationClock = observationclock.NewLive(func() time.Time { return time.Unix(seconds.Load(), 0) })
+			cfg.ApplicationFilter = filter
+			proc := voipprocessor.New(cfg)
+			t.Cleanup(proc.Close)
+			s.SetVoIPProcessor(voipprocessor.NewSourceAdapter(proc))
+			info := retentionTCPInjectionPacket(t)
+			event, err := sharedsip.Parse(info.Packet.TransportLayer().LayerPayload(), sharedsip.ParseOptions{})
+			require.NoError(t, err)
+			result := pipeline.SIPResultFromEvent(event, captureadapter.FromPacketInfo(info, pipeline.SourceLiveCapture))
+			meta, lifetime, err := proc.ProcessReassembledSIPResultWithLifetime(result)
+			require.NoError(t, err)
+			require.NotZero(t, lifetime)
+			_, _, direct := filter.MatchPacketWithSelectionProof(info.Packet)
+			frozen := &LocalSignallingSelection{Direct: direct}
+			if scenario == "replaced before injection" {
+				filter.active = capturepolicy.FilterSelectionProof{"first": {7}, "second": {8}}
+			}
+			if scenario == "sticky" || scenario == "later sticky ID" || scenario == "expired call" || scenario == "reused call" || scenario == "reused call with direct" {
+				frozen.Direct = nil
+				frozen.Inherited = capturepolicy.FilterSelectionProof{"first": {1}}
+				if scenario == "reused call with direct" {
+					frozen.Direct = capturepolicy.FilterSelectionProof{"second": {2}}
+				}
+				// The source has already seen direct observations on this lifetime.
+				s.callFilterCache.Store("policy", cachedFilterIDs{proof: direct, filterIDs: []string{"first", "second"}, storedAt: s.ObservationClock().Now()})
+			}
+			completed := 0
+			s.processTCPInjection(InjectedPacket{PacketInfo: info, CallLifetime: lifetime, LocalSIPSelected: true, LocalSignalling: frozen, Metadata: meta, AfterProcess: func() { completed++ }})
+			if scenario == "replaced before injection" {
+				require.Empty(t, s.batches)
+				_, exists := s.callFilterCache.Load("policy")
+				require.False(t, exists, "retired direct evidence cannot seed call selection")
+			} else {
+				require.Len(t, s.batches, 1)
+				batch := <-s.batches
+				switch scenario {
+				case "removed before consumer":
+					filter.active = nil
+				case "partial", "later sticky ID":
+					delete(filter.active, "first")
+				case "expired call":
+					seconds.Add(int64(cfg.CallTimeout / time.Second))
+				case "reused call", "reused call with direct":
+					proc.FinalizeCallLifetime("policy", lifetime)
+					_, replacement, err := proc.ProcessReassembledSIPResultWithLifetime(result)
+					require.NoError(t, err)
+					require.NotEqual(t, lifetime, replacement)
+					s.callFilterCache.Store("policy", cachedFilterIDs{proof: direct, storedAt: s.ObservationClock().Now()})
+				}
+				batch.RunBeforeProcess()
+				switch scenario {
+				case "partial", "reused call with direct":
+					require.Len(t, batch.Envelopes, 1)
+					require.Equal(t, []string{"second"}, batch.Envelopes[0].DirectMatchedFilterIDs)
+					require.Empty(t, batch.Envelopes[0].InheritedMatchedFilterIDs)
+				case "sticky":
+					require.Len(t, batch.Envelopes, 1)
+					require.Empty(t, batch.Envelopes[0].DirectMatchedFilterIDs)
+					require.Equal(t, []string{"first"}, batch.Envelopes[0].InheritedMatchedFilterIDs)
+				default:
+					require.Empty(t, batch.Envelopes)
+				}
+				batch.RunAfterProcess()
+			}
+			require.Equal(t, 1, completed)
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
+}
+
+func TestDefaultLiveTCPInjectionRetainsOnlyCurrentSMSContributors(t *testing.T) {
+	s := smsSource(t, []string{"hello"})
+	t.Cleanup(s.radiusProcessor.Close)
+	filter := &sourceProofFilter{sourcePolicyFilter: sourcePolicyFilter{direct: true}, epoch: 1, target: "alice"}
+	s.SetApplicationFilter(filter)
+	completed := 0
+	send := func(id, text string, part byte) {
+		info := smsTCPInfo(t, smsSourcePacket(t, id, text, part))
+		_, _, direct := filter.MatchPacketWithSelectionProof(info.Packet)
+		require.NotEmpty(t, direct)
+		s.processTCPInjection(InjectedPacket{PacketInfo: info, LocalSIPSelected: true, LocalSignalling: &LocalSignallingSelection{Direct: direct}, AfterProcess: func() { completed++ }})
+	}
+	send("first", "hel", 1)
+	require.Equal(t, 1, s.SMSStats().PendingMessages)
+	filter.epoch = 2
+	send("second", "lo", 2)
+	require.Empty(t, s.currentBatch)
+	require.Zero(t, s.SMSStats().PendingMessages)
+	require.Equal(t, 2, completed)
+}
 
 func TestTCPInjectionKeepsOriginalDirectSIPSelection(t *testing.T) {
 	for _, boundary := range []string{"injection", "seal", "consumer"} {

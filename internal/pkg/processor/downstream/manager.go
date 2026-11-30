@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 // ProcessorInfo holds information about a downstream processor
 type ProcessorInfo struct {
+	eventStreamGeneration     []byte
 	lossReportVersion         uint32
 	lossReportGeneration      []byte
 	lossReportPeerFingerprint []byte
@@ -62,6 +64,7 @@ type ProcessorInfo struct {
 // ForwardingContract records the event profile accepted for a downstream
 // processor registration. Event ingress must remain within this contract.
 type ForwardingContract struct {
+	EventStreamGeneration     []byte
 	LossReportVersion         uint32
 	LossReportGeneration      []byte
 	LossReportPeerFingerprint []byte
@@ -87,6 +90,10 @@ func (p *ProcessorInfo) GetClient() management.ManagementServiceClient {
 func (p *ProcessorInfo) GetForwardingContract() ForwardingContract {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.forwardingContractLocked()
+}
+
+func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 	return ForwardingContract{
 		RawLinkTypeBits:          p.RawLinkTypeBits,
 		PacketViewProfile:        p.PacketViewProfile,
@@ -220,6 +227,20 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 
 	// Check if already registered
 	if existing, exists := m.downstreams[processorID]; exists {
+		// Only Register changes the generation, under the manager write lock.
+		if existing.PacketGeneration == math.MaxUint64 {
+			return errors.New("downstream registration generation exhausted")
+		}
+		// Finish the fallible connection setup before publishing new authority.
+		conn, err := grpc.DialContext(m.ctx, listenAddress, append(opts, signedwire.ClientOption())...)
+		if err != nil {
+			logger.Error("Failed to create client for downstream processor on re-registration",
+				"processor_id", processorID,
+				"address", listenAddress,
+				"error", err)
+			return err
+		}
+
 		logger.Info("Downstream processor re-registered",
 			"processor_id", processorID,
 			"address", listenAddress)
@@ -228,6 +249,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.Version = version
 		existing.mu.Lock()
 		existing.PacketGeneration++
+		existing.eventStreamGeneration = append([]byte(nil), contract.EventStreamGeneration...)
 		existing.batchReportEpoch = rand.Text()
 		existing.batchReports = nil
 		existing.lossReportVersion = contract.LossReportVersion
@@ -241,19 +263,6 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
 		existing.SemanticProfileRevision = contract.SemanticProfileRevision
 		existing.mu.Unlock()
-
-		// Create new gRPC client FIRST before closing old connection
-		// This ensures the existing goroutine can use the new client immediately
-
-		// Create fresh connection directly (not through pool) to ensure it's valid
-		conn, err := grpc.DialContext(m.ctx, listenAddress, append(opts, signedwire.ClientOption())...)
-		if err != nil {
-			logger.Error("Failed to create client for downstream processor on re-registration",
-				"processor_id", processorID,
-				"address", listenAddress,
-				"error", err)
-			return err
-		}
 
 		// Update client atomically using thread-safe setter
 		// Returns the old connection so we can close it
@@ -303,8 +312,9 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	client := management.NewManagementServiceClient(conn)
 
 	proc := &ProcessorInfo{
-		batchReportEpoch:  rand.Text(),
-		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
+		eventStreamGeneration: append([]byte(nil), contract.EventStreamGeneration...),
+		batchReportEpoch:      rand.Text(),
+		lossReportVersion:     contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
 		RawLinkTypeBits:          contract.RawLinkTypeBits,
 		PacketViewProfile:        contract.PacketViewProfile,
 		OfflineProvenanceVersion: contract.OfflineProvenanceVersion,

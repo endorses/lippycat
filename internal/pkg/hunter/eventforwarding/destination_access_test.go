@@ -273,18 +273,25 @@ func TestIdleEventBlockWakesRetentionWithoutNewEnqueue(t *testing.T) {
 
 type delayedEventCustodyGate struct {
 	*eventspool.Spool
-	binding eventdest.Binding
-	entered chan struct{}
-	resume  chan struct{}
+	binding      eventdest.Binding
+	entered      chan struct{}
+	resume       chan struct{}
+	delayPayload bool
 }
 
 func (g *delayedEventCustodyGate) DestinationBinding() eventdest.Binding { return g.binding }
 func (g *delayedEventCustodyGate) WithPayloadAdmission(admit func() error) error {
+	if g.delayPayload {
+		close(g.entered)
+		<-g.resume
+	}
 	return admit()
 }
 func (g *delayedEventCustodyGate) WithCustodyMutation(mutate func() error) error {
-	close(g.entered)
-	<-g.resume
+	if !g.delayPayload {
+		close(g.entered)
+		<-g.resume
+	}
 	return mutate()
 }
 
@@ -333,7 +340,6 @@ func TestDelayedBlockedSenderCannotExpireReplacementProducer(t *testing.T) {
 	require.True(t, stored.Stored)
 	require.NoError(t, f.spool.BlockDestination(destinationaccess.ReasonOperatorBlock))
 	now.Add(int64(2 * time.Second))
-	cancel()
 	resume()
 	serveErr := <-done
 	require.True(t, f.spool.Contains(next.SourceNodeID, next.ProducerSessionID, 1), "retired sender removed the replacement batch")
@@ -344,4 +350,81 @@ func TestDelayedBlockedSenderCannotExpireReplacementProducer(t *testing.T) {
 	require.NoError(t, f.spool.MaintainRetentionForSession(next.SourceNodeID, next.ProducerSessionID))
 	require.False(t, f.spool.Contains(next.SourceNodeID, next.ProducerSessionID, 1))
 	require.True(t, f.spool.HasPendingLosses())
+}
+
+func TestCancelledSenderWaitingForSpoolAdmission(t *testing.T) {
+	for _, mutation := range []string{"offer", "ack", "retention", "loss offer"} {
+		t.Run(mutation, func(t *testing.T) {
+			var now atomic.Int64
+			now.Store(time.Unix(1000, 0).UnixNano())
+			f := newAccessEventFixture(t, nil, func() time.Time { return time.Unix(0, now.Load()) }, time.Second)
+			if mutation == "loss offer" {
+				batch := &eventsv1.ProtocolEventBatch{
+					SourceNodeId: "sensor", ProducerSessionId: f.producer.SessionID(), BatchSequence: 1, SemanticProfileRevision: 1,
+					Stats: &eventsv1.EventBatchStats{Losses: []*eventsv1.EventLoss{{
+						Kind: eventsv1.LossKind_LOSS_KIND_TRANSPORT, Count: 1, SourceNodeId: "sensor", ProducerSessionId: f.producer.SessionID(),
+						EventSequenceRanges: []*eventsv1.SequenceRange{{First: 1, Last: 1}},
+					}}},
+				}
+				_, err := f.client.Enqueue(batch)
+				require.NoError(t, err)
+			} else {
+				f.enqueue(t, 1)
+			}
+			config := f.client.config
+			gate := &delayedEventCustodyGate{
+				Spool: f.spool, binding: config.Destination, entered: make(chan struct{}), resume: make(chan struct{}), delayPayload: mutation == "offer",
+			}
+			config.SharedDestinationAccess = gate
+			client, err := New(config, f.spool)
+			require.NoError(t, err)
+			flow := data.FlowControl_FLOW_CONTINUE
+			if mutation == "retention" {
+				require.NoError(t, f.spool.BlockDestination(destinationaccess.ReasonOperatorBlock))
+			}
+			if mutation == "loss offer" {
+				flow = data.FlowControl_FLOW_PAUSE
+			}
+			stream := f.stream(flow)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			var serveErr error
+			var reported atomic.Bool
+			go func() {
+				defer close(done)
+				serveErr = client.ServeNegotiatedWithLossReporter(ctx, stream, fakeStreamCancel(stream.fakeStream), protoadapter.SupportedKinds(false), func() error { return nil },
+					func(context.Context, *eventsv1.ProtocolEventBatch) error { reported.Store(true); return nil })
+			}()
+			resume := sync.OnceFunc(func() { close(gate.resume) })
+			t.Cleanup(func() { cancel(); resume(); <-done })
+			var wantOffered uint64
+			if mutation == "ack" {
+				require.Eventually(t, func() bool { return len(stream.messages()) == 2 }, time.Second, time.Millisecond)
+				stream.controls <- &eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK, CumulativeAckSequence: 1}
+				wantOffered = 1
+			}
+			select {
+			case <-gate.entered:
+			case <-done:
+				t.Fatalf("sender returned before spool admission: %v", serveErr)
+			case <-time.After(3 * time.Second):
+				t.Fatal("sender did not reach spool admission")
+			}
+			if mutation == "retention" {
+				now.Add(int64(2 * time.Second))
+			}
+			cancel()
+			resume()
+			<-done
+			require.ErrorIs(t, serveErr, context.Canceled)
+			require.True(t, f.spool.Contains(config.SourceNodeID, config.ProducerSessionID, 1))
+			offered, err := f.spool.OfferedThrough(config.SourceNodeID, config.ProducerSessionID)
+			require.NoError(t, err)
+			require.Equal(t, wantOffered, offered)
+			lossOffered, err := f.spool.LossOfferedThrough(config.SourceNodeID, config.ProducerSessionID)
+			require.NoError(t, err)
+			require.Zero(t, lossOffered)
+			require.False(t, reported.Load())
+		})
+	}
 }

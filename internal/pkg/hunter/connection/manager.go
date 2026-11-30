@@ -23,6 +23,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
+	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
@@ -1030,8 +1031,9 @@ func (m *Manager) register() error {
 			AfXdp:               false,                              // TODO: detect AF_XDP
 		},
 		EventForwarding: &management.EventForwardingCapabilities{
-			LossReportVersion: eventloss.Version,
-			RequestedMode:     requestedMode, EventApiMajors: []uint32{1},
+			EventStreamRegistrationVersion: eventregistration.Version,
+			LossReportVersion:              eventloss.Version,
+			RequestedMode:                  requestedMode, EventApiMajors: []uint32{1},
 			EventKinds: protoadapter.SupportedKindIDs(m.config.InventoryEnabled), SemanticProfileRevision: 1,
 			StatefulAnalysisFeatures: features,
 			SensitiveEnrichment:      m.config.IncludeHTTPHeaders,
@@ -1092,6 +1094,9 @@ func (m *Manager) register() error {
 	accepted := resp.GetAcceptedForwardingMode()
 	if accepted == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 		accepted = management.ForwardingMode_FORWARDING_MODE_PACKETS
+	}
+	if err := eventregistration.ValidateSelection(resp.GetEventStreamRegistrationVersion(), resp.GetEventStreamGeneration(), accepted == management.ForwardingMode_FORWARDING_MODE_EVENTS && requestedMode == accepted); err != nil {
+		return fmt.Errorf("registration event stream selection: %w", err)
 	}
 	if m.config.BestEffortReplayIdentity != nil && accepted != management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		return errors.New("best-effort replay requires a packet-mode registration")
@@ -1367,6 +1372,7 @@ func (m *Manager) startEventStreaming() error {
 		}
 		ctx = bound
 	}
+	ctx = eventregistration.WithGeneration(ctx, m.registration.GetEventStreamGeneration())
 	stream, err := m.eventClient.StreamEvents(ctx)
 	if err != nil {
 		cancel()

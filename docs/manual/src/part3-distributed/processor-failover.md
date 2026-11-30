@@ -25,7 +25,7 @@ An explicit CLI selector replaces configured scalar or list selectors. Conflicti
 
 ## Authenticate Relay Origins {#authenticate-relay-origins}
 
-Relay processors forward to a common central processor. Mutual TLS authenticates each immediate peer; `relay_origins` explicitly delegates the original hunters that each relay may carry. Registration or topology visibility alone grants no delegation. Original source/session, capture epoch, timestamps and interface metadata remain separate from relay identity.
+Raw packet relays forward to a common central processor. Mutual TLS authenticates each immediate peer; `relay_origins` explicitly delegates the original hunters that each relay may carry. Registration or topology visibility alone grants no delegation. Original source/session, capture epoch, timestamps and interface metadata remain separate from relay identity.
 
 <!-- i18n:skip -->
 
@@ -35,6 +35,8 @@ processor:
     relay-a: [edge-a, edge-b]
     relay-b: [edge-a, edge-b]
 ```
+
+With an empty `processor.relay_origins` map, registered event relays can forward ordinary events from other sources. Once the map has entries, a relay may forward its own events and events from the origins listed for it. Several relays may carry the same source and producer session concurrently. `ReportEventLosses` requires explicit delegation for another source. Authenticated raw packet relays require explicit delegation for each packet origin.
 
 Raw relay v1 requires an authenticated open and readiness ACK. A refusal never falls back to legacy admission. Older upstreams retain the warned legacy best-effort path, which may reject relayed origins. Upgrade receivers and relays before sources rely on multi-origin handover or reliable raw v1 receipts.
 

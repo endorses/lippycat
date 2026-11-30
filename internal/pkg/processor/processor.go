@@ -868,52 +868,8 @@ func New(config Config) (_ *Processor, constructorErr error) {
 		p.tlsKeylogWriter = writer
 	}
 
-	p.eventIngress.authorize = func(open *eventsv1.EventIngressOpen) bool {
-		if p.filterProcessingBlocked() {
-			return false
-		}
-		if open.RelayNodeId == "" {
-			registered, ok := p.hunterManager.Get(open.SourceNodeId)
-			if !ok || registered.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_EVENTS ||
-				registered.EventAPIMajor != open.EventApiMajor ||
-				registered.SemanticProfileRevision != open.SemanticProfileRevision {
-				return false
-			}
-			acceptedKinds := make(map[int32]struct{}, len(registered.EventKinds))
-			for _, kind := range registered.EventKinds {
-				acceptedKinds[kind] = struct{}{}
-			}
-			for _, kind := range open.EventKinds {
-				if _, ok := acceptedKinds[int32(kind)]; !ok {
-					return false
-				}
-			}
-			return true
-		}
-		if p.downstreamManager == nil {
-			return false
-		}
-		registered := p.downstreamManager.Get(open.RelayNodeId)
-		if registered == nil {
-			return false
-		}
-		contract := registered.GetForwardingContract()
-		if contract.Mode != management.ForwardingMode_FORWARDING_MODE_EVENTS ||
-			contract.EventAPIMajor != open.EventApiMajor ||
-			contract.SemanticProfileRevision != open.SemanticProfileRevision {
-			return false
-		}
-		acceptedKinds := make(map[int32]struct{}, len(contract.EventKinds))
-		for _, kind := range contract.EventKinds {
-			acceptedKinds[kind] = struct{}{}
-		}
-		for _, kind := range open.EventKinds {
-			if _, ok := acceptedKinds[int32(kind)]; !ok {
-				return false
-			}
-		}
-		return true
-	}
+	p.eventIngress.pinRegistration = p.pinEventRegistration
+	p.eventIngress.processingBlocked = p.filterProcessingBlocked
 
 	// Initialize hunter monitor (will be started in Start())
 	p.hunterMonitor = hunter.NewMonitor(p.hunterManager)

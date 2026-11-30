@@ -48,6 +48,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/batchreport"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/heartbeat"
@@ -242,10 +243,15 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if lossErr != nil {
 		return nil, lossErr
 	}
+	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
+	if err != nil {
+		return nil, err
+	}
 	// Register hunter with manager
 	registered, isReconnect, err := p.hunterManager.RegisterContext(ctx, hunterID, req.Hostname, req.Interfaces, req.Capabilities, hunter.ForwardingContract{
 		HeartbeatGenerationVersion: req.HeartbeatGenerationVersion,
 		LossReportVersion:          lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
+		EventStreamGeneration:   streamGeneration,
 		Mode:                    mode,
 		EventAPIMajor:           apiMajor,
 		EventKinds:              kinds,
@@ -270,6 +276,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	filters := p.filterManager.GetForHunter(hunterID)
 
 	return &management.RegistrationResponse{
+		EventStreamRegistrationVersion: streamVersion, EventStreamGeneration: streamGeneration,
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration,
 		HeartbeatGenerationVersion: registered.HeartbeatGenerationVersion(),
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
@@ -900,9 +907,14 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if lossErr != nil {
 		return nil, lossErr
 	}
+	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
+	if err != nil {
+		return nil, err
+	}
 	err = p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
-		Mode: mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
+		EventStreamGeneration: streamGeneration,
+		Mode:                  mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -995,9 +1007,10 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	p.proxyManager.PublishTopologyUpdate(topologyUpdate)
 
 	return &management.ProcessorRegistrationResponse{
-		Accepted:            true,
-		UpstreamProcessorId: p.config.ProcessorID,
-		LossReportVersion:   lossVersion, LossReportGeneration: lossGeneration,
+		Accepted:                       true,
+		UpstreamProcessorId:            p.config.ProcessorID,
+		EventStreamRegistrationVersion: streamVersion, EventStreamGeneration: streamGeneration,
+		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration,
 		RawRelayVersion:   1,
 		RawLinkTypeBits:   packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		PacketViewProfile: profile, OfflineProvenanceVersion: offline,

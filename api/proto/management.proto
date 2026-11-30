@@ -118,6 +118,8 @@ message EventForwardingCapabilities {
     // Exact offered contract: 0 is legacy, 1 permits independently receipted
     // loss-only event carriers. This field is not a maximum version.
     uint32 loss_report_version = 10;
+    // Version 1 binds ordinary event streams to this registration.
+    uint32 event_stream_registration_version = 11;
 }
 
 // ProcessorRegistration sent when a processor connects to forward upstream
@@ -181,6 +183,9 @@ message ProcessorRegistrationResponse {
     // Offer/selection is immutable for this registration or stream; version 1
     // also requires original packet-view profile 1. It grants no live authority.
     uint32 offline_provenance_version = 14;
+    // Version 1 supplies a fresh 32-byte generation for ordinary event Open.
+    uint32 event_stream_registration_version = 15;
+    bytes event_stream_generation = 16;
 }
 
 // HunterCapabilities describes what a hunter can do
@@ -242,6 +247,9 @@ message RegistrationResponse {
     // Offer/selection is immutable for this registration or stream; version 1
     // also requires original packet-view profile 1. It grants no live authority.
     uint32 offline_provenance_version = 17;
+    // Version 1 supplies a fresh 32-byte generation for ordinary event Open.
+    uint32 event_stream_registration_version = 18;
+    bytes event_stream_generation = 19;
 }
 
 message EventLossReportRequest {

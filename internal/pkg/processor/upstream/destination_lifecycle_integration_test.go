@@ -35,6 +35,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -150,6 +151,11 @@ func (s *lifecycleEventObserver) StreamEvents(stream eventsv1.EventService_Strea
 	bound, err := eventdest.WithBinding(ctx, s.binding)
 	if err != nil {
 		return err
+	}
+	// This observer proxies the immediate relay's request without replacing its registered identity.
+	const generationKey = "lippycat-event-stream-generation-bin"
+	for _, value := range metadata.ValueFromIncomingContext(stream.Context(), generationKey) {
+		bound = metadata.AppendToOutgoingContext(bound, generationKey, value)
 	}
 	peer, err := s.client.StreamEvents(bound)
 	if err != nil {

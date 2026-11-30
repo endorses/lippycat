@@ -160,7 +160,7 @@ func TestManagedMutationFaultGatesProcessing(t *testing.T) {
 				require.Equal(t, securestore.Committed, securestore.OutcomeOf(err))
 				require.NotContains(t, err.Error(), "sensitive")
 			}
-			require.False(t, p.eventIngress.authorize(nil), "fault must close event ingress admission")
+			require.False(t, hasEventRegistration(p, nil), "fault must close event ingress admission")
 			p.processBatch(&source.PacketBatch{})
 			require.Zero(t, p.packetsReceived.Load())
 			stream := &mockStreamPacketsServer{ctx: context.Background(), recvBatches: []*data.PacketBatch{{HunterId: "hunter", Sequence: 1}}}

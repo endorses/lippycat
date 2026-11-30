@@ -23,10 +23,12 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
+	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -62,24 +64,25 @@ func ingressKey(sourceNodeID, producerSessionID string) ingressSessionKey {
 }
 
 type eventIngress struct {
-	destinationID string
-	dispatcher    *events.Dispatcher
-	enqueueBatch  func([]events.Event) bool
-	profile       eventsv1.IngressProfile
-	maxBatchBytes int
-	wal           *eventWAL
-	lossReceipts  *lossReceiptStore
-	mu            sync.Mutex
-	sessions      map[ingressSessionKey]ingressSession
-	delivered     map[ingressSessionKey]ingressSession
-	pending       map[ingressSessionKey][]pendingIngressBatch
-	retryStop     chan struct{}
-	retryWG       sync.WaitGroup
-	retryRunning  bool
-	closed        bool
-	stopRetryOnce sync.Once
-	authorize     func(*eventsv1.EventIngressOpen) bool
-	flowControl   func() int32
+	destinationID     string
+	dispatcher        *events.Dispatcher
+	enqueueBatch      func([]events.Event) bool
+	profile           eventsv1.IngressProfile
+	maxBatchBytes     int
+	wal               *eventWAL
+	lossReceipts      *lossReceiptStore
+	mu                sync.Mutex
+	sessions          map[ingressSessionKey]ingressSession
+	delivered         map[ingressSessionKey]ingressSession
+	pending           map[ingressSessionKey][]pendingIngressBatch
+	retryStop         chan struct{}
+	retryWG           sync.WaitGroup
+	retryRunning      bool
+	closed            bool
+	stopRetryOnce     sync.Once
+	pinRegistration   func(context.Context, *eventsv1.EventIngressOpen) (eventStreamOwner, error)
+	processingBlocked func() bool
+	flowControl       func() int32
 }
 
 func newEventIngress(p EventIngressPolicy) (*eventIngress, error) {
@@ -158,12 +161,16 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 	if err := eventdest.ValidateRequest(stream.Context(), s.ingress.destinationID); err != nil {
 		return status.Error(codes.PermissionDenied, err.Error())
 	}
+	headers := eventregistration.Confirmation(stream.Context())
 	if s.ingress.destinationID != "" {
-		headers, err := eventdest.ResponseHeaders(s.ingress.destinationID)
+		destination, err := eventdest.ResponseHeaders(s.ingress.destinationID)
 		if err != nil {
 			return status.Error(codes.FailedPrecondition, err.Error())
 		}
-		if err = stream.SendHeader(headers); err != nil {
+		headers = metadata.Join(headers, destination)
+	}
+	if len(headers) > 0 {
+		if err := stream.SendHeader(headers); err != nil {
 			return err
 		}
 	}
@@ -192,8 +199,14 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 	if len(allowedKinds) == 0 {
 		return status.Error(codes.FailedPrecondition, "producer profile has no event kinds")
 	}
-	if s.ingress.authorize != nil && !s.ingress.authorize(open) {
-		return status.Error(codes.PermissionDenied, "event producer or relay is not registered")
+	var owner eventStreamOwner
+	if s.ingress.pinRegistration != nil {
+		owner, err = s.ingress.pinRegistration(stream.Context(), open)
+		if err != nil {
+			return err
+		}
+	} else if err := eventregistration.ValidateOpen(stream.Context(), nil); err != nil {
+		return err
 	}
 	lastFlow := s.ingress.currentFlowControl()
 	if err := stream.Send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED, AcceptedProfile: s.ingress.profile, FlowControl: lastFlow}); err != nil {
@@ -237,6 +250,11 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 		case <-stream.Context().Done():
 			return stream.Context().Err()
 		case <-ticker.C:
+			if owner != nil {
+				if err := owner(stream.Context(), func() error { return nil }); err != nil {
+					return err
+				}
+			}
 			flow := s.ingress.currentFlowControl()
 			if flow != lastFlow {
 				if err := stream.Send(&eventsv1.EventIngressControl{Kind: eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_FLOW, FlowControl: flow}); err != nil {
@@ -250,10 +268,7 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 		if batch == nil {
 			return status.Error(codes.InvalidArgument, "producer session is already open")
 		}
-		if s.ingress.authorize != nil && !s.ingress.authorize(open) {
-			return status.Error(codes.PermissionDenied, "event producer or relay registration no longer authorizes this session")
-		}
-		ctrl, err := s.ingress.admit(stream.Context(), key, open, allowedKinds, batch)
+		ctrl, err := s.ingress.admitRegistered(stream.Context(), owner, key, open, allowedKinds, batch)
 		if err != nil {
 			return err
 		}
@@ -264,7 +279,7 @@ func (s *EventService) StreamEvents(stream eventsv1.EventService_StreamEventsSer
 	}
 }
 
-func (i *eventIngress) admit(_ context.Context, key ingressSessionKey, open *eventsv1.EventIngressOpen, allowedKinds map[events.Kind]struct{}, batch *eventsv1.ProtocolEventBatch) (*eventsv1.EventIngressControl, error) {
+func (i *eventIngress) admitRegistered(ctx context.Context, owner eventStreamOwner, key ingressSessionKey, open *eventsv1.EventIngressOpen, allowedKinds map[events.Kind]struct{}, batch *eventsv1.ProtocolEventBatch) (*eventsv1.EventIngressControl, error) {
 	if proto.Size(batch) > i.maxBatchBytes {
 		return nil, status.Error(codes.ResourceExhausted, "event batch exceeds processor ingress limit")
 	}
@@ -289,8 +304,29 @@ func (i *eventIngress) admit(_ context.Context, key ingressSessionKey, open *eve
 			len(decoded), i.dispatcher.QueueCapacity(),
 		)
 	}
+	if owner == nil {
+		return i.commitBatch(ctx, key, open, batch, decoded)
+	}
+	var ctrl *eventsv1.EventIngressControl
+	err = owner(ctx, func() error {
+		var admissionErr error
+		ctrl, admissionErr = i.commitBatch(ctx, key, open, batch, decoded)
+		return admissionErr
+	})
+	return ctrl, err
+}
+
+// The registration guard, when present, stays held through the local custody
+// decision. The stream sends the resulting control after releasing the guard.
+func (i *eventIngress) commitBatch(ctx context.Context, key ingressSessionKey, open *eventsv1.EventIngressOpen, batch *eventsv1.ProtocolEventBatch, decoded []events.Event) (*eventsv1.EventIngressControl, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	if i.processingBlocked != nil && i.processingBlocked() {
+		return nil, status.Error(codes.Unavailable, "filter policy is faulted")
+	}
 	if i.closed {
 		return nil, status.Error(codes.Unavailable, "event ingress is closed")
 	}

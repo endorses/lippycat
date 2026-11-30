@@ -953,8 +953,10 @@ type EventForwardingCapabilities struct {
 	// Exact offered contract: 0 is legacy, 1 permits independently receipted
 	// loss-only event carriers. This field is not a maximum version.
 	LossReportVersion uint32 `protobuf:"varint,10,opt,name=loss_report_version,json=lossReportVersion,proto3" json:"loss_report_version,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Version 1 binds ordinary event streams to this registration.
+	EventStreamRegistrationVersion uint32 `protobuf:"varint,11,opt,name=event_stream_registration_version,json=eventStreamRegistrationVersion,proto3" json:"event_stream_registration_version,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *EventForwardingCapabilities) Reset() {
@@ -1053,6 +1055,13 @@ func (x *EventForwardingCapabilities) GetAllowPacketFallback() bool {
 func (x *EventForwardingCapabilities) GetLossReportVersion() uint32 {
 	if x != nil {
 		return x.LossReportVersion
+	}
+	return 0
+}
+
+func (x *EventForwardingCapabilities) GetEventStreamRegistrationVersion() uint32 {
+	if x != nil {
+		return x.EventStreamRegistrationVersion
 	}
 	return 0
 }
@@ -1203,8 +1212,11 @@ type ProcessorRegistrationResponse struct {
 	// Offer/selection is immutable for this registration or stream; version 1
 	// also requires original packet-view profile 1. It grants no live authority.
 	OfflineProvenanceVersion uint32 `protobuf:"varint,14,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Version 1 supplies a fresh 32-byte generation for ordinary event Open.
+	EventStreamRegistrationVersion uint32 `protobuf:"varint,15,opt,name=event_stream_registration_version,json=eventStreamRegistrationVersion,proto3" json:"event_stream_registration_version,omitempty"`
+	EventStreamGeneration          []byte `protobuf:"bytes,16,opt,name=event_stream_generation,json=eventStreamGeneration,proto3" json:"event_stream_generation,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *ProcessorRegistrationResponse) Reset() {
@@ -1335,6 +1347,20 @@ func (x *ProcessorRegistrationResponse) GetOfflineProvenanceVersion() uint32 {
 	return 0
 }
 
+func (x *ProcessorRegistrationResponse) GetEventStreamRegistrationVersion() uint32 {
+	if x != nil {
+		return x.EventStreamRegistrationVersion
+	}
+	return 0
+}
+
+func (x *ProcessorRegistrationResponse) GetEventStreamGeneration() []byte {
+	if x != nil {
+		return x.EventStreamGeneration
+	}
+	return nil
+}
+
 // HunterCapabilities describes what a hunter can do
 type HunterCapabilities struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1453,8 +1479,11 @@ type RegistrationResponse struct {
 	// Offer/selection is immutable for this registration or stream; version 1
 	// also requires original packet-view profile 1. It grants no live authority.
 	OfflineProvenanceVersion uint32 `protobuf:"varint,17,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Version 1 supplies a fresh 32-byte generation for ordinary event Open.
+	EventStreamRegistrationVersion uint32 `protobuf:"varint,18,opt,name=event_stream_registration_version,json=eventStreamRegistrationVersion,proto3" json:"event_stream_registration_version,omitempty"`
+	EventStreamGeneration          []byte `protobuf:"bytes,19,opt,name=event_stream_generation,json=eventStreamGeneration,proto3" json:"event_stream_generation,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *RegistrationResponse) Reset() {
@@ -1604,6 +1633,20 @@ func (x *RegistrationResponse) GetOfflineProvenanceVersion() uint32 {
 		return x.OfflineProvenanceVersion
 	}
 	return 0
+}
+
+func (x *RegistrationResponse) GetEventStreamRegistrationVersion() uint32 {
+	if x != nil {
+		return x.EventStreamRegistrationVersion
+	}
+	return 0
+}
+
+func (x *RegistrationResponse) GetEventStreamGeneration() []byte {
+	if x != nil {
+		return x.EventStreamGeneration
+	}
+	return nil
 }
 
 type EventLossReportRequest struct {
@@ -12757,7 +12800,7 @@ const file_management_proto_rawDesc = "" +
 	"\x1cheartbeat_generation_version\x18\b \x01(\rR\x1aheartbeatGenerationVersion\x12.\n" +
 	"\x13packet_view_profile\x18\t \x01(\rR\x11packetViewProfile\x12<\n" +
 	"\x1aoffline_provenance_version\x18\n" +
-	" \x01(\rR\x18offlineProvenanceVersion\"\xa0\x04\n" +
+	" \x01(\rR\x18offlineProvenanceVersion\"\xeb\x04\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +
@@ -12770,7 +12813,8 @@ const file_management_proto_rawDesc = "" +
 	"\x15max_spool_age_seconds\x18\b \x01(\x04R\x12maxSpoolAgeSeconds\x122\n" +
 	"\x15allow_packet_fallback\x18\t \x01(\bR\x13allowPacketFallback\x12.\n" +
 	"\x13loss_report_version\x18\n" +
-	" \x01(\rR\x11lossReportVersion\"\x9a\x03\n" +
+	" \x01(\rR\x11lossReportVersion\x12I\n" +
+	"!event_stream_registration_version\x18\v \x01(\rR\x1eeventStreamRegistrationVersion\"\x9a\x03\n" +
 	"\x15ProcessorRegistration\x12!\n" +
 	"\fprocessor_id\x18\x01 \x01(\tR\vprocessorId\x12%\n" +
 	"\x0elisten_address\x18\x02 \x01(\tR\rlistenAddress\x12\x18\n" +
@@ -12779,7 +12823,7 @@ const file_management_proto_rawDesc = "" +
 	"\x10event_forwarding\x18\x05 \x01(\v20.lippycat.management.EventForwardingCapabilitiesR\x0feventForwarding\x12+\n" +
 	"\x12raw_link_type_bits\x18\x06 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\x12<\n" +
-	"\x1aoffline_provenance_version\x18\b \x01(\rR\x18offlineProvenanceVersion\"\xf6\x05\n" +
+	"\x1aoffline_provenance_version\x18\b \x01(\rR\x18offlineProvenanceVersion\"\xf9\x06\n" +
 	"\x1dProcessorRegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x122\n" +
@@ -12795,13 +12839,15 @@ const file_management_proto_rawDesc = "" +
 	"\x13loss_report_version\x18\v \x01(\rR\x11lossReportVersion\x124\n" +
 	"\x16loss_report_generation\x18\f \x01(\fR\x14lossReportGeneration\x12.\n" +
 	"\x13packet_view_profile\x18\r \x01(\rR\x11packetViewProfile\x12<\n" +
-	"\x1aoffline_provenance_version\x18\x0e \x01(\rR\x18offlineProvenanceVersion\"\xd5\x01\n" +
+	"\x1aoffline_provenance_version\x18\x0e \x01(\rR\x18offlineProvenanceVersion\x12I\n" +
+	"!event_stream_registration_version\x18\x0f \x01(\rR\x1eeventStreamRegistrationVersion\x126\n" +
+	"\x17event_stream_generation\x18\x10 \x01(\fR\x15eventStreamGeneration\"\xd5\x01\n" +
 	"\x12HunterCapabilities\x12!\n" +
 	"\ffilter_types\x18\x01 \x03(\tR\vfilterTypes\x12&\n" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +
 	"\x10gpu_acceleration\x18\x03 \x01(\bR\x0fgpuAcceleration\x12\x15\n" +
 	"\x06af_xdp\x18\x04 \x01(\bR\x05afXdp\x122\n" +
-	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\x98\a\n" +
+	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\x9b\b\n" +
 	"\x14RegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1f\n" +
@@ -12821,7 +12867,9 @@ const file_management_proto_rawDesc = "" +
 	"\x13loss_report_version\x18\x0e \x01(\rR\x11lossReportVersion\x124\n" +
 	"\x16loss_report_generation\x18\x0f \x01(\fR\x14lossReportGeneration\x12.\n" +
 	"\x13packet_view_profile\x18\x10 \x01(\rR\x11packetViewProfile\x12<\n" +
-	"\x1aoffline_provenance_version\x18\x11 \x01(\rR\x18offlineProvenanceVersion\"\xff\x02\n" +
+	"\x1aoffline_provenance_version\x18\x11 \x01(\rR\x18offlineProvenanceVersion\x12I\n" +
+	"!event_stream_registration_version\x18\x12 \x01(\rR\x1eeventStreamRegistrationVersion\x126\n" +
+	"\x17event_stream_generation\x18\x13 \x01(\fR\x15eventStreamGeneration\"\xff\x02\n" +
 	"\x16EventLossReportRequest\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esender_node_id\x18\x02 \x01(\tR\fsenderNodeId\x127\n" +

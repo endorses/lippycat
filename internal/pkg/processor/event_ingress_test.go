@@ -207,7 +207,7 @@ func TestEventIngressAuthorizationRejectsPacketAndFallbackRegistrations(t *testi
 		},
 	})
 	require.NoError(t, err)
-	require.False(t, p.eventIngress.authorize(eventIngressOpen("packet-hunter", eventsv1.EventKind_EVENT_KIND_DNS)))
+	require.False(t, hasEventRegistration(p, eventIngressOpen("packet-hunter", eventsv1.EventKind_EVENT_KIND_DNS)))
 
 	fallback := eventForwardingCapabilities(int32(eventsv1.EventKind_EVENT_KIND_DNS))
 	fallback.EventApiMajors = []uint32{2}
@@ -215,7 +215,7 @@ func TestEventIngressAuthorizationRejectsPacketAndFallbackRegistrations(t *testi
 	response, err := p.RegisterHunter(context.Background(), &management.HunterRegistration{HunterId: "fallback-hunter", EventForwarding: fallback})
 	require.NoError(t, err)
 	require.Equal(t, management.ForwardingMode_FORWARDING_MODE_PACKETS, response.AcceptedForwardingMode)
-	require.False(t, p.eventIngress.authorize(eventIngressOpen("fallback-hunter", eventsv1.EventKind_EVENT_KIND_DNS)))
+	require.False(t, hasEventRegistration(p, eventIngressOpen("fallback-hunter", eventsv1.EventKind_EVENT_KIND_DNS)))
 }
 
 func TestEventIngressAuthorizationEnforcesAcceptedKinds(t *testing.T) {
@@ -227,9 +227,9 @@ func TestEventIngressAuthorizationEnforcesAcceptedKinds(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.True(t, p.eventIngress.authorize(eventIngressOpen("event-hunter", eventsv1.EventKind_EVENT_KIND_DNS)))
-	require.False(t, p.eventIngress.authorize(eventIngressOpen("event-hunter", eventsv1.EventKind_EVENT_KIND_HTTP)))
-	require.False(t, p.eventIngress.authorize(eventIngressOpen("event-hunter", eventsv1.EventKind_EVENT_KIND_DNS, eventsv1.EventKind_EVENT_KIND_HTTP)))
+	require.True(t, hasEventRegistration(p, eventIngressOpen("event-hunter", eventsv1.EventKind_EVENT_KIND_DNS)))
+	require.False(t, hasEventRegistration(p, eventIngressOpen("event-hunter", eventsv1.EventKind_EVENT_KIND_HTTP)))
+	require.False(t, hasEventRegistration(p, eventIngressOpen("event-hunter", eventsv1.EventKind_EVENT_KIND_DNS, eventsv1.EventKind_EVENT_KIND_HTTP)))
 }
 
 func TestEventIngressAuthorizationUsesLatestRegistration(t *testing.T) {
@@ -241,7 +241,7 @@ func TestEventIngressAuthorizationUsesLatestRegistration(t *testing.T) {
 	})
 	require.NoError(t, err)
 	open := eventIngressOpen("hunter-a", eventsv1.EventKind_EVENT_KIND_DNS)
-	require.True(t, p.eventIngress.authorize(open))
+	require.True(t, hasEventRegistration(p, open))
 
 	_, err = p.RegisterHunter(context.Background(), &management.HunterRegistration{
 		HunterId: "hunter-a",
@@ -250,7 +250,7 @@ func TestEventIngressAuthorizationUsesLatestRegistration(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.False(t, p.eventIngress.authorize(open))
+	require.False(t, hasEventRegistration(p, open))
 }
 
 func TestEventIngressDeduplicatesAndNACKsGaps(t *testing.T) {
@@ -972,4 +972,13 @@ func TestEventIngressHistoricalLossDoesNotCoverNewHole(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), ack.CumulativeAckSequence)
 	require.Equal(t, uint64(1), i.sessions[key].event)
+}
+
+func hasEventRegistration(p *Processor, open *eventsv1.EventIngressOpen) bool {
+	_, err := p.pinEventRegistration(context.Background(), open)
+	return err == nil
+}
+
+func (i *eventIngress) admit(ctx context.Context, key ingressSessionKey, open *eventsv1.EventIngressOpen, kinds map[events.Kind]struct{}, batch *eventsv1.ProtocolEventBatch) (*eventsv1.EventIngressControl, error) {
+	return i.admitRegistered(ctx, nil, key, open, kinds, batch)
 }

@@ -16163,3 +16163,9 @@ File-pass changes now retain capture-lane refusal and retirement counts even whe
 ### Effective promiscuous capture and empty-selection policy
 
 Effective configuration reports live promiscuous capture and the no-filter policy using startup provenance. The broader diagnostics requirement remains open. [CLI and startup comparison](../research/hunter-completeness-coverage.md#effective-promiscuous-capture-and-empty-selection-policy).
+
+### Bind ordinary event admission to the current registration
+
+Hunter and relay streams negotiate an independent registration generation. Updated receivers pin the peer and event profile through local admission and WAL sync, including duplicate decisions. They retire idle, queued and delayed streams after re-registration. Peers using version 0 retain their existing wire format and an updated receiver pins them when Open arrives. The receiver tests cover direct, relayed and overlapping streams in memory and reliable profiles. [Registration ownership evidence](../research/hunter-completeness-coverage.md#registration-ownership-on-ordinary-event-streams).
+
+Relay registration also waits for local admissions using the previous set of event kinds. Retiring a route joins its event sender and control receiver. A cancelled sender waiting to access a spool cannot offer, acknowledge or expire retained events. The cross-route ownership item remains open for packet and filter-control handovers. [Relay and spool regressions](../research/hunter-completeness-coverage.md#registration-ownership-on-ordinary-event-streams).

@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
+	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -481,6 +482,8 @@ func (r *EventRouter) loadExisting() error {
 }
 
 func (r *EventRouter) HandleEvent(ctx context.Context, event events.Event) error {
+	r.manager.eventProfileMu.RLock()
+	defer r.manager.eventProfileMu.RUnlock()
 	if err := r.manager.validateTransport(); err != nil {
 		return err
 	}
@@ -522,11 +525,11 @@ func (r *EventRouter) HandleEvent(ctx context.Context, event events.Event) error
 	r.adoptDrops(key, route)
 	r.mu.Unlock()
 	defer route.endHandle()
-	if route.beforeHandle != nil {
-		route.beforeHandle()
-	}
 	if err := route.sink.SetAcceptedKinds(r.manager.eventKinds()); err != nil {
 		return err
+	}
+	if route.beforeHandle != nil {
+		route.beforeHandle()
 	}
 	return route.sink.HandleEvent(ctx, event)
 }
@@ -694,72 +697,59 @@ func (r *EventRouter) spoolConfig(directory string) eventspool.Config {
 }
 
 func (r *EventRouter) serve(ctx context.Context, client *eventforwarding.Client) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-		if !r.manager.ForwardingEvents() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(100 * time.Millisecond):
-			}
-			continue
-		}
-		service, generation := r.manager.eventGeneration()
-		if service == nil || generation == nil {
-			time.Sleep(100 * time.Millisecond)
-			continue
-		}
-		if err := r.manager.validateTransport(); err != nil {
-			logger.Warn("Upstream event stream rejected", "error", err)
-			r.manager.disconnectGeneration(generation)
-			continue
-		}
-		attemptCtx, cancelAttempt := context.WithCancel(ctx)
-		stopGeneration := context.AfterFunc(generation.ctx, cancelAttempt)
-		// This observation precedes authentication of the candidate stream. The
-		// constructor target additionally fences later blocks across reconnects.
-		expectedAccess := r.destination.Status().DestinationAccess
-		if r.config.Destination != (eventdest.Binding{}) {
-			var bindingErr error
-			attemptCtx, bindingErr = eventdest.WithBinding(attemptCtx, r.config.Destination)
-			if bindingErr != nil {
-				stopGeneration()
-				cancelAttempt()
-				return
-			}
-		}
-		stream, err := service.StreamEvents(attemptCtx)
-		if err == nil {
-			if err = client.SetAcceptedKinds(r.manager.eventKinds()); err == nil {
-				var reporter eventforwarding.LossReporter
-				if len(generation.lossReportGeneration) == eventloss.GenerationBytes {
-					reporter = eventloss.Reporter(generation.lossReportClient, r.manager.config.ProcessorID, generation.lossReportGeneration, uint32(r.config.Profile))
-				}
-				err = client.ServeNegotiatedWithLossReporter(attemptCtx, stream, cancelAttempt, r.manager.eventKinds(), func() error {
-					return r.enableAfterAcceptedOpen(ctx, generation, expectedAccess)
-				}, reporter)
-			} else {
-				cancelAttempt()
-			}
-		} else {
-			cancelAttempt()
-		}
-		err = r.persistAuthenticatedRejection(ctx, generation, err)
-		stopGeneration()
-		cancelAttempt()
-		if err != nil && ctx.Err() == nil && generation.ctx.Err() == nil {
-			logger.Warn("Upstream event route disconnected", "error", err)
-			r.manager.disconnectGeneration(generation)
+	for ctx.Err() == nil {
+		delay := 100 * time.Millisecond
+		service, generation, kinds := r.manager.beginEventAttempt()
+		if generation != nil {
+			r.serveEventAttempt(ctx, client, service, generation, kinds)
+			delay = 250 * time.Millisecond
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(delay):
 		}
+	}
+}
+
+func (r *EventRouter) serveEventAttempt(ctx context.Context, client *eventforwarding.Client, service eventsv1.EventServiceClient, generation *connection, kinds []eventsv1.EventKind) {
+	defer generation.wg.Done()
+	if err := r.manager.validateTransport(); err != nil {
+		logger.Warn("Upstream event stream rejected", "error", err)
+		r.manager.disconnectGeneration(generation)
+		return
+	}
+	attemptCtx, cancelAttempt := context.WithCancel(ctx)
+	stopGeneration := context.AfterFunc(generation.ctx, cancelAttempt)
+	defer stopGeneration()
+	defer cancelAttempt()
+	// This observation precedes authentication of the candidate stream. The
+	// constructor target additionally fences later blocks across reconnects.
+	expectedAccess := r.destination.Status().DestinationAccess
+	if r.config.Destination != (eventdest.Binding{}) {
+		var err error
+		attemptCtx, err = eventdest.WithBinding(attemptCtx, r.config.Destination)
+		if err != nil {
+			logger.Warn("Upstream event destination binding rejected", "error", err)
+			r.manager.disconnectGeneration(generation)
+			return
+		}
+	}
+	attemptCtx = eventregistration.WithGeneration(attemptCtx, generation.eventStreamGeneration)
+	stream, err := service.StreamEvents(attemptCtx)
+	if err == nil {
+		var reporter eventforwarding.LossReporter
+		if len(generation.lossReportGeneration) == eventloss.GenerationBytes {
+			reporter = eventloss.Reporter(generation.lossReportClient, r.manager.config.ProcessorID, generation.lossReportGeneration, uint32(r.config.Profile))
+		}
+		err = client.ServeNegotiatedWithLossReporter(attemptCtx, stream, cancelAttempt, kinds, func() error {
+			return r.enableAfterAcceptedOpen(attemptCtx, generation, expectedAccess)
+		}, reporter)
+	}
+	err = r.persistAuthenticatedRejection(ctx, generation, err)
+	if err != nil && ctx.Err() == nil && generation.ctx.Err() == nil {
+		logger.Warn("Upstream event route disconnected", "error", err)
+		r.manager.disconnectGeneration(generation)
 	}
 }
 
@@ -1007,9 +997,6 @@ func (r *EventRouter) enableDestinationAfterAuthentication(binding eventdest.Bin
 // enableAfterAcceptedOpen is invoked only by the forwarding client's callback
 // after it verifies this stream's TLS peer, receiver binding and accepted Open.
 func (r *EventRouter) enableAfterAcceptedOpen(ctx context.Context, generation *connection, expected destinationaccess.State) error {
-	if r.enableTarget == nil || *r.enableTarget != expected {
-		return nil
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.manager.mu.Lock()
@@ -1017,8 +1004,11 @@ func (r *EventRouter) enableAfterAcceptedOpen(ctx context.Context, generation *c
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if generation == nil || r.manager.generation != generation || generation.ctx.Err() != nil || !generation.accepting.Load() {
+	if r.closed || generation == nil || r.manager.generation != generation || generation.ctx.Err() != nil || !generation.accepting.Load() {
 		return context.Canceled
+	}
+	if r.enableTarget == nil || *r.enableTarget != expected {
+		return nil
 	}
 	err := r.enableDestinationAfterAuthentication(r.config.Destination, expected)
 	if errors.Is(err, destinationaccess.ErrStateChanged) {

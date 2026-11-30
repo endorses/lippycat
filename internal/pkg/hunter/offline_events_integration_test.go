@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 )
 
 // The gate forwards to the real processor ingress. Only its ACK transmission
@@ -61,17 +62,25 @@ func (g *finiteEventGate) StreamEvents(stream eventsv1.EventService_StreamEvents
 			return err
 		}
 	}
+	// The gate delays ACKs on behalf of the registered test peer.
+	const registrationKey = "lippycat-event-stream-generation-bin"
+	generations := metadata.ValueFromIncomingContext(stream.Context(), registrationKey)
+	for _, value := range generations {
+		ctx = metadata.AppendToOutgoingContext(ctx, registrationKey, value)
+	}
 	peer, err := g.client.StreamEvents(ctx)
 	if err != nil {
 		return err
 	}
-	if g.binding != (eventdest.Binding{}) {
+	if g.binding != (eventdest.Binding{}) || len(generations) != 0 {
 		headers, err := peer.Header()
 		if err != nil {
 			return err
 		}
-		if err := eventdest.VerifyResponse(peer.Context(), headers, g.binding); err != nil {
-			return err
+		if g.binding != (eventdest.Binding{}) {
+			if err := eventdest.VerifyResponse(peer.Context(), headers, g.binding); err != nil {
+				return err
+			}
 		}
 		if err := stream.SendHeader(headers); err != nil {
 			return err

@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
+	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/grpcpool"
@@ -70,17 +71,18 @@ type upstreamStream interface {
 // connection owns all outbound operations for exactly one stream generation.
 // In particular, only sender calls Send and CloseSend.
 type connection struct {
-	lossReportGeneration []byte
-	lossReportClient     management.ManagementServiceClient
-	stream               upstreamStream
-	rawLinkTypeBits      uint32
-	packetViewProfile    uint32
-	registrationProfile  uint32
-	registrationOffline  uint32
-	registrationBits     uint32
-	queue                chan *data.PacketBatch
-	ctx                  context.Context
-	cancel               context.CancelFunc
+	eventStreamGeneration []byte
+	lossReportGeneration  []byte
+	lossReportClient      management.ManagementServiceClient
+	stream                upstreamStream
+	rawLinkTypeBits       uint32
+	packetViewProfile     uint32
+	registrationProfile   uint32
+	registrationOffline   uint32
+	registrationBits      uint32
+	queue                 chan *data.PacketBatch
+	ctx                   context.Context
+	cancel                context.CancelFunc
 
 	accepting      atomic.Bool
 	inFlight       atomic.Int64
@@ -111,6 +113,9 @@ type Manager struct {
 	// Upstream processor ID (learned during registration)
 	upstreamProcessorID string
 	acceptedEventKinds  []eventsv1.EventKind
+	// Local routes hold a shared lock through durable admission. Registration
+	// publishes the next profile only after all previous admissions finish.
+	eventProfileMu sync.RWMutex
 
 	// Packet forwarding stats
 	packetsForwarded *atomic.Uint64
@@ -337,7 +342,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var acceptedKinds []eventsv1.EventKind
 	var upstreamID string
 	var rawRelayVersion uint32
-	var lossReportGeneration []byte
+	var lossReportGeneration, eventStreamGeneration []byte
 	registeredBits := packetwire.LegacyLinkTypeBits
 	var registeredProfile uint32
 	var registeredOffline uint32
@@ -356,10 +361,15 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, &management.ProcessorRegistration{
 			RawLinkTypeBits:   packetwire.FullLinkTypeBits,
 			PacketViewProfile: packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
-			ProcessorId:     m.config.ProcessorID,
-			ListenAddress:   m.config.ListenAddress,
-			Version:         "dev", // TODO: Use actual version
-			EventForwarding: &management.EventForwardingCapabilities{LossReportVersion: eventloss.Version, RequestedMode: requestedMode, EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true), SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(), AllowPacketFallback: allowFallback},
+			ProcessorId:   m.config.ProcessorID,
+			ListenAddress: m.config.ListenAddress,
+			Version:       "dev", // TODO: Use actual version
+			EventForwarding: &management.EventForwardingCapabilities{
+				EventStreamRegistrationVersion: eventregistration.Version, LossReportVersion: eventloss.Version,
+				RequestedMode: requestedMode, AllowPacketFallback: allowFallback,
+				EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true),
+				SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(),
+			},
 		})
 		if err != nil {
 			return fmt.Errorf("failed to register with upstream processor: %w", err)
@@ -384,6 +394,11 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 			acceptedMode = management.ForwardingMode_FORWARDING_MODE_PACKETS
 		}
+		eventSelected := requestedMode == management.ForwardingMode_FORWARDING_MODE_EVENTS && acceptedMode == requestedMode
+		if err := eventregistration.ValidateSelection(regResp.GetEventStreamRegistrationVersion(), regResp.GetEventStreamGeneration(), eventSelected); err != nil {
+			return err
+		}
+		eventStreamGeneration = append([]byte(nil), regResp.GetEventStreamGeneration()...)
 		lossReportGeneration, err = selectedLossReportGeneration(regResp, acceptedMode)
 		if err != nil {
 			return err
@@ -428,7 +443,11 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	// attempt deadline. Stop its cancellation hook before committing the generation.
 	generationCtx, generationCancel := context.WithCancel(m.ctx)
 	stopAttempt := context.AfterFunc(attemptCtx, generationCancel)
-	generation := &connection{lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient, registrationBits: registeredBits, registrationProfile: registeredProfile, registrationOffline: registeredOffline, queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel}
+	generation := &connection{
+		eventStreamGeneration: eventStreamGeneration, lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient,
+		registrationBits: registeredBits, registrationProfile: registeredProfile, registrationOffline: registeredOffline,
+		queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
+	}
 	if effectiveMode != "events" {
 		var stream upstreamStream
 		var err error
@@ -464,6 +483,8 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		}
 	}
 
+	m.eventProfileMu.Lock()
+	defer m.eventProfileMu.Unlock()
 	if !stopAttempt() || attemptCtx.Err() != nil || generationCtx.Err() != nil {
 		generationCancel()
 		return fmt.Errorf("upstream attempt ended before commit: %w", attemptCtx.Err())
@@ -476,6 +497,9 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	m.reconnectAttempts = 0
 	m.reconnectMu.Unlock()
 	m.mu.Lock()
+	if generation.stream != nil {
+		generation.wg.Add(2)
+	}
 	m.conn = conn
 	m.dataClient = dataClient
 	m.mgmtClient = mgmtClient
@@ -489,7 +513,6 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	m.mu.Unlock()
 	committed = true
 	if generation.stream != nil {
-		generation.wg.Add(2)
 		go m.sendBatches(generation)
 		go m.receiveAcks(generation)
 	}
@@ -586,6 +609,10 @@ func (m *Manager) eventAnalysisFeatures() []string {
 func (m *Manager) eventKinds() []eventsv1.EventKind {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.eventKindsLocked()
+}
+
+func (m *Manager) eventKindsLocked() []eventsv1.EventKind {
 	if len(m.acceptedEventKinds) == 0 {
 		return []eventsv1.EventKind{1, 2, 3, 4, 5, 6, 7}
 	}
@@ -957,7 +984,7 @@ func (m *Manager) validateTransport() error {
 		if err := m.config.EventDestination.Validate(); err != nil {
 			return fmt.Errorf("invalid upstream event destination binding")
 		}
-		if m.config.ForwardMode != "events" || !m.config.TLSEnabled {
+		if !m.ForwardingEvents() || !m.config.TLSEnabled {
 			return fmt.Errorf("bound upstream events require verified TLS and event forwarding")
 		}
 		if m.config.TLSCertFile == "" || m.config.TLSKeyFile == "" {
@@ -1014,10 +1041,16 @@ func (m *Manager) validateConfiguredTransport() error {
 	return nil
 }
 
-func (m *Manager) eventGeneration() (eventsv1.EventServiceClient, *connection) {
+// beginEventAttempt enrolls a route in the current generation before cleanup can
+// detach it. Each successful caller must finish the attempt before calling Done.
+func (m *Manager) beginEventAttempt() (eventsv1.EventServiceClient, *connection, []eventsv1.EventKind) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.eventClient, m.generation
+	if m.config.ForwardMode != "events" || m.eventClient == nil || m.generation == nil || !m.generation.accepting.Load() || m.generation.ctx.Err() != nil {
+		return nil, nil, nil
+	}
+	m.generation.wg.Add(1)
+	return m.eventClient, m.generation, m.eventKindsLocked()
 }
 
 // LearnedEvidenceVersions reports preservation validated across the active raw route.

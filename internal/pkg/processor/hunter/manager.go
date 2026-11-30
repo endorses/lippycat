@@ -36,6 +36,7 @@ type ConnectedHunter struct {
 	TcpAcceptRejectedControls    uint64
 	TcpReplacementDroppedBytes   uint64
 
+	eventRegistration                           *eventRegistration
 	packetReceiptEpoch                          string
 	packetReceiptSaturated                      bool
 	PacketReceiptCounters                       *management.PacketReceiptCounters // Detached GetAll snapshot; nil on identity-bearing manager records.
@@ -125,6 +126,7 @@ type ConnectedHunter struct {
 // ForwardingContract is the processor-authoritative transport contract
 // accepted during registration. It is replaced atomically on re-registration.
 type ForwardingContract struct {
+	EventStreamGeneration      []byte
 	LossReportVersion          uint32
 	LossReportGeneration       []byte
 	LossReportPeerFingerprint  []byte
@@ -304,9 +306,6 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		}
 	}
 
-	// Register/re-register hunter
-	received := m.now()
-	now := received.UnixNano()
 	bits, err := packetwire.NormalizeLinkTypeBits(contract.RawLinkTypeBits)
 	if err != nil {
 		m.mu.Unlock()
@@ -322,6 +321,14 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, fmt.Errorf("offline provenance requires a valid original packet view")
 	}
+
+	m.drainEventAdmissionsLocked(m.hunters[hunterID])
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return nil, false, err
+	}
+	received := m.now()
+	now := received.UnixNano()
 
 	hunter := &ConnectedHunter{
 		batchReportEpoch:  rand.Text(),
@@ -344,6 +351,9 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		EventAPIMajor:            contract.EventAPIMajor,
 		EventKinds:               append([]int32(nil), contract.EventKinds...),
 		SemanticProfileRevision:  contract.SemanticProfileRevision,
+	}
+	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_EVENTS {
+		hunter.eventRegistration = &eventRegistration{generation: append([]byte(nil), contract.EventStreamGeneration...)}
 	}
 	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		hunter.packetReceiptEpoch = rand.Text()
@@ -704,6 +714,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.batchReport = nil
 		snapshot.batchReportEpoch = ""
 		snapshot.batchReportArrival = time.Time{}
+		snapshot.eventRegistration = nil
 		snapshot.heartbeatGeneration = nil
 		snapshot.heartbeatVersion = 0
 		snapshot.heartbeatStream = nil
@@ -876,15 +887,13 @@ func (m *Manager) RemoveStale(gracePeriod time.Duration) []string {
 			timeSinceError := now.Sub(lastHeartbeat)
 
 			if timeSinceError > gracePeriod {
+				m.drainEventAdmissionsLocked(hunter)
+				delete(m.hunters, hunterID)
 				toRemove = append(toRemove, hunterID)
 			}
 		}
 	}
 
-	// Remove stale hunters before publishing callbacks outside the store lock.
-	for _, hunterID := range toRemove {
-		delete(m.hunters, hunterID)
-	}
 	m.mu.Unlock()
 	if len(toRemove) > 0 && m.onStatsChanged != nil {
 		m.onStatsChanged()

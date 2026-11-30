@@ -35835,14 +35835,14 @@ msgstr "Relay-Ursprünge authentifizieren"
 
 #: src/part3-distributed/processor-failover.md:28
 msgid ""
-"Relay processors forward to a common central processor. Mutual TLS "
+"Raw packet relays forward to a common central processor. Mutual TLS "
 "authenticates each immediate peer; `relay_origins` explicitly delegates "
 "the original hunters that each relay may carry. Registration or topology "
 "visibility alone grants no delegation. Original source/session, capture "
 "epoch, timestamps and interface metadata remain separate from relay "
 "identity."
 msgstr ""
-"Relay-Prozessoren leiten an einen gemeinsamen zentralen Prozessor weiter. "
+"Rohpaket-Relays leiten Pakete an einen gemeinsamen zentralen Prozessor weiter. "
 "Gegenseitiges TLS authentifiziert jeden unmittelbaren Peer; "
 "`relay_origins` delegiert ausdrücklich die ursprünglichen Hunter, die "
 "jedes Relay transportieren darf. Registrierung oder Sichtbarkeit in der "
@@ -45491,3 +45491,11 @@ msgstr "VoIP-SMS-Einstellungen unter `hunter.voip.sms` und `tap.voip.sms` werden
 #: src/part4-administration/operations.md
 msgid "If an ordinary event append fails, the processor truncates the WAL to its previous size and syncs it before allowing a retry. If rollback also fails, ordinary batches and loss reports receive no acknowledgements. Preserve the directory and restart with the same destination. Recovery syncs the WAL, replays complete records and removes a torn final record before admission resumes."
 msgstr "Schlägt das Anhängen regulärer Ereignisse fehl, kürzt der Prozessor das WAL auf seine vorherige Größe und synchronisiert es, bevor er einen erneuten Versuch zulässt. Schlägt auch das Zurücksetzen fehl, werden reguläre Batches und Verlustmeldungen nicht mehr bestätigt. Bewahren Sie das Verzeichnis auf und starten Sie den Prozessor mit demselben Ziel neu. Die Wiederherstellung synchronisiert das WAL, spielt vollständige Datensätze erneut ein und entfernt einen unvollständigen letzten Datensatz, bevor die Annahme fortgesetzt wird."
+
+#: src/part3-distributed/process.md:76 src/part3-distributed/hunt.md:719 src/part3-distributed/tap.md:75 src/part4-administration/operations.md:245
+msgid "With `event_stream_registration_version` set to `1`, each ordinary event stream presents the generation issued at registration. The sender waits for confirmation before offering a retained batch. When a registration is replaced, an old stream or a delayed `Open` can return `ABORTED`. The sender retries under a fresh registration. With version `0`, an updated receiver binds the stream to the registration current when `Open` arrives. A delayed legacy request can therefore bind to a replacement with the same peer and profile."
+msgstr "Bei `event_stream_registration_version` gleich `1` übermittelt jeder reguläre Ereignisstream die bei der Registrierung erhaltene Generation. Der Sender wartet auf die Bestätigung, bevor er einen zurückgehaltenen Batch anbietet. Wird die Registrierung ersetzt, kann ein alter Stream oder ein verspäteter `Open`-Aufruf den Status `ABORTED` erhalten. Der Sender registriert sich erneut und wiederholt den Versuch. Bei Version `0` bindet ein aktualisierter Empfänger den Stream an die Registrierung, die beim Eintreffen von `Open` gilt. Eine verspätete Anfrage nach dem alten Verfahren kann daher an die neue Registrierung gebunden werden, wenn Gegenstelle und Profil übereinstimmen."
+
+#: src/part3-distributed/process.md:78 src/part3-distributed/processor-failover.md:39
+msgid "With an empty `processor.relay_origins` map, registered event relays can forward ordinary events from other sources. Once the map has entries, a relay may forward its own events and events from the origins listed for it. Several relays may carry the same source and producer session concurrently. `ReportEventLosses` requires explicit delegation for another source. Authenticated raw packet relays require explicit delegation for each packet origin."
+msgstr "Bei leerer Zuordnung `processor.relay_origins` können registrierte Ereignis-Relays reguläre Ereignisse anderer Quellen weiterleiten. Sobald die Zuordnung Einträge enthält, darf ein Relay seine eigenen Ereignisse und die Ereignisse der ihm zugewiesenen Ursprünge weiterleiten. Mehrere Relays können dieselbe Quelle und dieselbe Produzentensitzung gleichzeitig übertragen. Für Verlustmeldungen zu einer anderen Quelle über `ReportEventLosses` ist eine ausdrückliche Delegation erforderlich. Authentifizierte Rohpaket-Relays benötigen für jeden Paketursprung eine ausdrückliche Delegation."

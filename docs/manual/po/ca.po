@@ -35755,14 +35755,14 @@ msgstr "Autenticació dels orígens dels relés"
 
 #: src/part3-distributed/processor-failover.md:28
 msgid ""
-"Relay processors forward to a common central processor. Mutual TLS "
+"Raw packet relays forward to a common central processor. Mutual TLS "
 "authenticates each immediate peer; `relay_origins` explicitly delegates "
 "the original hunters that each relay may carry. Registration or topology "
 "visibility alone grants no delegation. Original source/session, capture "
 "epoch, timestamps and interface metadata remain separate from relay "
 "identity."
 msgstr ""
-"Els processadors de retransmissió reenvien a un processador central comú. "
+"Els relés de paquets en brut reenvien paquets a un processador central comú. "
 "TLS mutu autentica cada parell immediat; `relay_origins` delega "
 "explícitament els hunters originals que pot transportar cada relé. El "
 "registre o la visibilitat a la topologia no atorguen delegació. L’origen/"
@@ -45310,3 +45310,11 @@ msgstr "Els paràmetres SMS de VoIP de `hunter.voip.sms` i `tap.voip.sms` es val
 #: src/part4-administration/operations.md
 msgid "If an ordinary event append fails, the processor truncates the WAL to its previous size and syncs it before allowing a retry. If rollback also fails, ordinary batches and loss reports receive no acknowledgements. Preserve the directory and restart with the same destination. Recovery syncs the WAL, replays complete records and removes a torn final record before admission resumes."
 msgstr "Si falla l’escriptura d’un lot ordinari d’esdeveniments, el processador trunca el WAL a la mida anterior i el sincronitza abans de permetre un nou intent. Si la reversió també falla, els lots ordinaris i els informes de pèrdua deixen de rebre confirmacions. Conserveu el directori i reinicieu el processador amb la mateixa destinació. La recuperació sincronitza el WAL, torna a processar els registres complets i elimina l’últim registre si és incomplet abans de reprendre l’admissió."
+
+#: src/part3-distributed/process.md:76 src/part3-distributed/hunt.md:719 src/part3-distributed/tap.md:75 src/part4-administration/operations.md:245
+msgid "With `event_stream_registration_version` set to `1`, each ordinary event stream presents the generation issued at registration. The sender waits for confirmation before offering a retained batch. When a registration is replaced, an old stream or a delayed `Open` can return `ABORTED`. The sender retries under a fresh registration. With version `0`, an updated receiver binds the stream to the registration current when `Open` arrives. A delayed legacy request can therefore bind to a replacement with the same peer and profile."
+msgstr "Amb `event_stream_registration_version` establert a `1`, cada flux ordinari d’esdeveniments presenta la generació que ha rebut en registrar-se. L’emissor espera la confirmació abans d’oferir un lot retingut. Quan se substitueix un registre, un flux anterior o una petició `Open` que arriba tard poden rebre `ABORTED`. L’emissor ho torna a provar amb un registre nou. Amb la versió `0`, un receptor actualitzat vincula el flux al registre vigent quan arriba la petició `Open`. Per tant, una petició antiga que arriba tard es pot vincular al registre de substitució si l’interlocutor i el perfil coincideixen."
+
+#: src/part3-distributed/process.md:78 src/part3-distributed/processor-failover.md:39
+msgid "With an empty `processor.relay_origins` map, registered event relays can forward ordinary events from other sources. Once the map has entries, a relay may forward its own events and events from the origins listed for it. Several relays may carry the same source and producer session concurrently. `ReportEventLosses` requires explicit delegation for another source. Authenticated raw packet relays require explicit delegation for each packet origin."
+msgstr "Si el mapa `processor.relay_origins` és buit, els relés d’esdeveniments registrats poden reenviar esdeveniments ordinaris d’altres fonts. Quan el mapa conté entrades, cada relé pot reenviar els seus propis esdeveniments i els dels orígens que té assignats. Diversos relés poden transportar alhora la mateixa font i la mateixa sessió de productor. Per informar de pèrdues d’una altra font amb `ReportEventLosses` cal una delegació explícita. Els relés autenticats de paquets en brut necessiten una delegació explícita per a cada origen dels paquets."

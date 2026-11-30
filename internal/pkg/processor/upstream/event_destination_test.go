@@ -21,6 +21,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
+	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/stretchr/testify/require"
@@ -65,18 +66,23 @@ func boundEventManager(t *testing.T) *Manager {
 type destinationEventService struct {
 	management.UnimplementedManagementServiceServer
 	eventsv1.UnimplementedEventServiceServer
-	destination        string
-	headers            metadata.MD
-	headerGate         <-chan struct{}
-	entered            chan struct{}
-	messages           chan *eventsv1.EventIngressMessage
-	ack                bool
-	rejectRouteHeaders bool
-	streams            atomic.Uint64
+	destination          string
+	headers              metadata.MD
+	headerGate           <-chan struct{}
+	entered              chan struct{}
+	messages             chan *eventsv1.EventIngressMessage
+	ack                  bool
+	rejectRouteHeaders   bool
+	streams              atomic.Uint64
+	offeredStreamVersion atomic.Uint32
+	streamVersion        uint32
+	streamGeneration     []byte
+	omitConfirmation     bool
 }
 
-func (s *destinationEventService) RegisterProcessor(context.Context, *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
-	return &management.ProcessorRegistrationResponse{Accepted: true, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_EVENTS, AcceptedEventApiMajor: 1, AcceptedSemanticProfileRevision: 1, AcceptedEventKinds: []int32{1, 2, 3, 4, 5, 6, 7}}, nil
+func (s *destinationEventService) RegisterProcessor(_ context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
+	s.offeredStreamVersion.Store(req.GetEventForwarding().GetEventStreamRegistrationVersion())
+	return &management.ProcessorRegistrationResponse{EventStreamRegistrationVersion: s.streamVersion, EventStreamGeneration: s.streamGeneration, Accepted: true, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_EVENTS, AcceptedEventApiMajor: 1, AcceptedSemanticProfileRevision: 1, AcceptedEventKinds: []int32{1, 2, 3, 4, 5, 6, 7}}, nil
 }
 
 func (s *destinationEventService) StreamEvents(stream eventsv1.EventService_StreamEventsServer) error {
@@ -98,6 +104,18 @@ func (s *destinationEventService) StreamEvents(stream eventsv1.EventService_Stre
 		}
 	}
 	headers := s.headers
+	if s.streamVersion == eventregistration.Version {
+		expected := s.streamGeneration
+		if streamNumber == 1 {
+			expected = nil // The header-only destination probe has no producer registration.
+		}
+		if err := eventregistration.ValidateOpen(stream.Context(), expected); err != nil {
+			return err
+		}
+		if !s.omitConfirmation {
+			headers = metadata.Join(headers, eventregistration.Confirmation(stream.Context()))
+		}
+	}
 	if s.rejectRouteHeaders && streamNumber > 1 {
 		headers = metadata.MD{}
 	}
@@ -350,4 +368,61 @@ func TestUpstreamBoundReplaySurvivesEquivalentEndpointAndRouterRestart(t *testin
 	after := nextDestinationBatch(t, second)
 	require.True(t, proto.Equal(before, after), "equivalent endpoint replays the exact retained producer identity and content")
 	require.Eventually(t, func() bool { return !recoveredRoute.spool.HasPending() }, 2*time.Second, time.Millisecond)
+}
+
+func TestUpstreamEventRegistrationGatesRetainedPayload(t *testing.T) {
+	for _, test := range []struct {
+		name                string
+		omitConfirmation    bool
+		malformedGeneration bool
+	}{
+		{name: "confirmed"},
+		{name: "missing stream confirmation", omitConfirmation: true},
+		{name: "invalid registration response", malformedGeneration: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := eventDestinationConfig(t)
+			service := newDestinationEventService(t, config.EventDestination)
+			service.streamVersion = eventregistration.Version
+			service.streamGeneration = make([]byte, eventregistration.GenerationSize)
+			service.streamGeneration[0] = 42
+			if test.malformedGeneration {
+				service.streamGeneration = service.streamGeneration[1:]
+			}
+			service.omitConfirmation = test.omitConfirmation
+			service.ack = true
+			config.Address = startDestinationEventService(t, config, service)
+			config.Failover.AttemptTimeout = 2 * time.Second
+			m := NewManager(config, nil)
+			t.Cleanup(m.Disconnect)
+			router, err := NewEventRouter(m, EventRouterConfig{SpoolDirectory: privateUpstreamSpoolRoot(t)})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, router.Close(context.Background())) })
+			const node, session = "source", "30313233343536373839616263646566"
+			require.NoError(t, router.HandleEvent(t.Context(), routedDNS(node, session, 1)))
+			err = m.connectAndRegister()
+			require.EqualValues(t, eventregistration.Version, service.offeredStreamVersion.Load())
+			spool := router.routes[eventRouteKey{node, session}].spool
+			if test.malformedGeneration {
+				require.ErrorContains(t, err, "event stream registration selection")
+				require.False(t, m.IsConnected())
+				require.Zero(t, service.streams.Load())
+				require.True(t, spool.HasPending())
+				return
+			}
+			require.NoError(t, err)
+			if test.omitConfirmation {
+				require.Eventually(t, func() bool { return service.streams.Load() >= 2 && !m.IsConnected() }, 3*time.Second, time.Millisecond)
+				offered, err := spool.OfferedThrough(node, session)
+				require.NoError(t, err)
+				require.Zero(t, offered)
+				require.True(t, spool.HasPending())
+				return
+			}
+			batch := nextDestinationBatch(t, service)
+			require.Equal(t, node, batch.SourceNodeId)
+			require.Equal(t, session, batch.ProducerSessionId)
+			require.Eventually(t, func() bool { return !spool.HasPending() }, time.Second, time.Millisecond)
+		})
+	}
 }

@@ -14,6 +14,7 @@ import (
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	"github.com/endorses/lippycat/internal/pkg/eventdest"
+	"github.com/endorses/lippycat/internal/pkg/eventregistration"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/hunter/pacing"
@@ -406,6 +407,7 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	if stream == nil {
 		return errors.New("serve event forwarding: stream is required")
 	}
+	originalStream := stream
 	if c.config.Destination != (eventdest.Binding{}) {
 		authenticated, ok := stream.(interface {
 			Header() (metadata.MD, error)
@@ -459,6 +461,10 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 		return fmt.Errorf("serve event forwarding: processor accepted profile %s, requested %s", accepted.GetAcceptedProfile(), c.config.Profile)
 	}
 
+	if err := eventregistration.VerifyAcceptance(ctx, originalStream); err != nil {
+		return err
+	}
+
 	if acceptedCallback != nil {
 		if err := acceptedCallback(); err != nil {
 			return fmt.Errorf("serve event forwarding: commit candidate: %w", err)
@@ -485,7 +491,7 @@ func (c *Client) serve(ctx context.Context, stream Stream, cancelStream context.
 	paused := accepted.GetFlowControl() == int32(data.FlowControl_FLOW_PAUSE)
 	var cached []*eventsv1.ProtocolEventBatch
 	needFetch := true
-	lossCtx, cancelLoss := context.WithCancel(ctx)
+	lossCtx, cancelLoss := context.WithCancel(eventregistration.WithGeneration(ctx, nil))
 	var lossResult <-chan error
 	var lossJoined <-chan struct{}
 	defer func() {
@@ -545,6 +551,9 @@ serveLoop:
 		}
 		if blocked {
 			if err := c.withCustodyMutation(func() error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				return c.spool.MaintainRetentionForSession(c.config.SourceNodeID, c.config.ProducerSessionID)
 			}); err != nil {
 				if nonCleanupError(err) != nil {
@@ -575,6 +584,9 @@ serveLoop:
 					defer close(joined)
 					var retained bool
 					err := c.withCustodyMutation(func() error {
+						if err := lossCtx.Err(); err != nil {
+							return err
+						}
 						var offerErr error
 						retained, offerErr = c.spool.MarkLossOffered(next)
 						return offerErr
@@ -621,7 +633,12 @@ serveLoop:
 						break
 					}
 				}
-				markOffered := func() error { return c.spool.MarkOffered(c.config.SourceNodeID, c.config.ProducerSessionID, sequence) }
+				markOffered := func() error {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					return c.spool.MarkOffered(c.config.SourceNodeID, c.config.ProducerSessionID, sequence)
+				}
 				var offerErr error
 				if c.config.SharedDestinationAccess != nil {
 					offerErr = c.config.SharedDestinationAccess.WithPayloadAdmission(markOffered)
@@ -774,6 +791,9 @@ func (c *Client) handleControl(ctx context.Context, result controlResult, paused
 	switch ctrl.GetKind() {
 	case eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACK:
 		if err := c.withCustodyMutation(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			return c.acknowledge(ctrl.GetCumulativeAckSequence())
 		}); err != nil {
 			return paused, highestSent, false, err

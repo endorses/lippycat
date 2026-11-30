@@ -28,8 +28,6 @@ func resolveHunterResources(config hunter.Config) (hunter.Config, error) {
 	return resolveHunterResourcesFrom(viper.GetViper(), eventPolicyFlags, config)
 }
 
-// Binding and strict resolution share the same settings so live capture's
-// existing Viper reader observes the value validated by the command.
 func bindHunterResourceSettings(v *viper.Viper, flags *pflag.FlagSet) error {
 	return hunterconfig.Bind(v, flags)
 }
@@ -42,6 +40,7 @@ func resolveHunterResourcesFrom(v *viper.Viper, flags *pflag.FlagSet, config hun
 	config.BatchSize, config.BatchQueueSize = r.BatchSize, r.BatchQueueSize
 	config.BatchTimeout, config.SlowInterval = r.BatchTimeout, r.SlowInterval
 	config.Snaplen = r.Snaplen
+	config.KernelBufferBytes = &r.KernelBufferBytes
 	if config.DiskBufferEnabled {
 		config.DiskBufferMaxSize = uint64(r.DiskMaxMB) * 1024 * 1024
 	}

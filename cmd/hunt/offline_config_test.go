@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"fmt"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"os"
 	"path/filepath"
 	"testing"
@@ -85,6 +86,30 @@ func TestHunterFilesRejectMissingClientCredentialsAndLiveOptionsBeforeDebug(t *t
 	}
 }
 
+func TestHunterCaptureSettingsIgnoreBareEnvironmentForLiveAndFileInputs(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	v.AutomaticEnv()
+	t.Setenv("PROMISCUOUS", "PRIVATE-invalid")
+	t.Setenv("PCAP_BUFFER_SIZE", "PRIVATE-invalid")
+	bools, err := resolveHunterBooleans(v, flags)
+	require.NoError(t, err)
+	require.False(t, bools.value(promiscSetting))
+	resources, err := hunterconfig.ResolveCounts(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, pcaptypes.DefaultPcapBufferSize, resources.KernelBufferBytes)
+	require.NoError(t, flags.Set(hunterOfflineFilesSetting.Flag, path))
+	files, err := hunterOfflineSourceSettings().Resolve(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, []string{path}, files)
+	for _, name := range []string{promiscSetting.Environment, pcapBufferSetting.Environment} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "0")
+			_, err := hunterOfflineSourceSettings().Resolve(v, flags)
+			require.ErrorContains(t, err, "conflicts with explicit live setting")
+		})
+	}
+}
+
 func TestHunterFilesDefaultPacketProfileUsesVerifiedMemoryReplay(t *testing.T) {
 	v, flags, path := hunterFilesFixture(t)
 	previous, previousFlags := *viper.GetViper(), eventPolicyFlags
@@ -104,6 +129,7 @@ func TestHunterFilesDefaultPacketProfileUsesVerifiedMemoryReplay(t *testing.T) {
 		require.NoError(t, err, protocol)
 		require.Equal(t, "best_effort", config.Packets.DeliveryProfile)
 		require.Equal(t, []string{path}, config.OfflineFiles)
+		require.Nil(t, config.KernelBufferBytes)
 		require.Empty(t, config.Packets.Spool.Directory)
 		require.False(t, config.DiskBufferEnabled)
 	}

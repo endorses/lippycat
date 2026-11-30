@@ -45474,3 +45474,11 @@ msgstr "Tant en la captura en directe com en la reproducció de fitxers, `esp_nu
 #: src/part4-administration/operations.md
 msgid "A reliable hunter can finish storing selected packets while shutdown drains. If the final publication deadline passes or the drain is aborted after selection, the hunter counts the surviving packet products in `shutdown_discarded_packet_products`. Those products receive no spool sequence number. Products rejected during selection are counted separately."
 msgstr "Un caçador amb lliurament fiable pot acabar de desar els paquets seleccionats mentre es buiden les cues durant l’aturada. Si venç el termini final de publicació o s’interromp el buidatge després de la selecció, el caçador compta els productes de paquet que han superat la selecció a `shutdown_discarded_packet_products`. Aquests productes no reben cap número de seqüència de la cua persistent. Els productes rebutjats durant la selecció es compten per separat."
+
+#: src/part4-administration/cli-admin.md:359 src/appendices/command-reference.md:1273
+msgid "The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs."
+msgstr "L’informe mostra tres límits independents del detector per a la captura en directe i la lectura de fitxers. `detector.max_flows` compta fluxos, `detector.max_cache_entries` compta resultats a la memòria cau i `detector.max_sip_ip_pairs` compta parelles de punts finals SIP."
+
+#: src/appendices/config-reference.md:588
+msgid "The hunter reads `LIPPYCAT_PROMISCUOUS` and `LIPPYCAT_PCAP_BUFFER_SIZE` when resolving live capture settings. It ignores the unprefixed `PROMISCUOUS` and `PCAP_BUFFER_SIZE` variables, including when checking a file replay command for conflicting live options. Each live interface receives the buffer size selected at startup."
+msgstr "El hunter llegeix `LIPPYCAT_PROMISCUOUS` i `LIPPYCAT_PCAP_BUFFER_SIZE` quan resol la configuració de captura en directe. Ignora les variables sense prefix `PROMISCUOUS` i `PCAP_BUFFER_SIZE`, fins i tot quan comprova si una ordre de reproducció de fitxers conté opcions de captura en directe incompatibles. Cada interfície de captura en directe rep la mida de memòria intermèdia seleccionada a l’inici."

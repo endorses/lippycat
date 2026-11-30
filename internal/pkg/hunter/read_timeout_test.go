@@ -55,9 +55,14 @@ func TestHunterReadTimeoutCheckedBeforeStoresAndOwnedDiagnostics(t *testing.T) {
 type timeoutOwnedSource struct {
 	lifecycleCaptureInterface
 	requested []int
+	buffer    []int
 	cancel    context.CancelFunc
 }
 
+func (s *timeoutOwnedSource) ConfigureKernelBuffer(bytes int) error {
+	s.buffer = append(s.buffer, bytes)
+	return nil
+}
 func (s *timeoutOwnedSource) ConfigureReadTimeout(ms int) error {
 	s.requested = append(s.requested, ms)
 	return nil
@@ -83,10 +88,13 @@ func TestHunterReadTimeoutReachesOwnedSourceWithoutGlobalReread(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	source := &timeoutOwnedSource{lifecycleCaptureInterface: lifecycleCaptureInterface{path: path}, cancel: cancel}
+	buffer := 65536
 	ms := 350
-	h, err := New(Config{HunterID: "timeout-owned", ProcessorAddr: "127.0.0.1:1", ReadTimeoutMS: &ms, CaptureInterfaces: func() []pcaptypes.PcapInterface { return []pcaptypes.PcapInterface{source} }})
+	h, err := New(Config{HunterID: "timeout-owned", ProcessorAddr: "127.0.0.1:1", ReadTimeoutMS: &ms, KernelBufferBytes: &buffer, CaptureInterfaces: func() []pcaptypes.PcapInterface { return []pcaptypes.PcapInterface{source} }})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	buffer = 999
+	viper.Set("pcap_buffer_size", 1024)
 	ms = 900
 	viper.Set("pcap_timeout_ms", 700)
 	done := make(chan error, 1)
@@ -111,5 +119,7 @@ func TestHunterReadTimeoutReachesOwnedSourceWithoutGlobalReread(t *testing.T) {
 		t.Fatal("canceled configured source did not join")
 	}
 	require.Equal(t, []int{350}, source.requested)
+	require.Equal(t, []int{65536}, source.buffer)
+	require.Equal(t, 65536, *h.config.KernelBufferBytes)
 	require.Equal(t, 350, *h.CaptureReadTimeoutDiagnostics().RequestedMS)
 }

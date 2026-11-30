@@ -1270,6 +1270,8 @@ lc show config
 
 The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
 
+The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs.
+
 For live capture and file replay, `hunter.forward_mode` selects `packets` (the default) or `events` before processor negotiation. In packet mode, `hunter.packets.delivery_profile` selects `best_effort` (the default) or `reliable`. In event mode, `hunter.events.delivery_profile` selects `reliable` (the default) or `memory_only`. The report preserves the requested spelling. For example, a request for `MEMORY-ONLY` appears as `memory_only` when active. The unused profile shows `inactive`, its requested value and source, and a null effective value.
 
 Both forwarding modes use `hunter.failover.attempt_timeout` to limit each processor connection attempt. The default request of `10s` appears as `10000000000` effective nanoseconds. After a disconnect, `hunter.failover.reconnect_attempts` sets how many times to retry the active processor before choosing another candidate. The default is `1`. Set it to `0` to skip that retry. The corresponding hunter flags are `--processor-attempt-timeout` and `--processor-reconnect-attempts`.

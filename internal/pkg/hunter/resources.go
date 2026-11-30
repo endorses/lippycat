@@ -25,6 +25,11 @@ func NormalizeResourceConfig(config Config) (Config, error) {
 	if config.CapturePayloadBytes == 0 {
 		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
 	}
+	if config.KernelBufferBytes != nil {
+		if _, err := pcaptypes.ResolveKernelBufferBytes(*config.KernelBufferBytes); err != nil {
+			return Config{}, err
+		}
+	}
 	if config.ReadTimeoutMS != nil {
 		if _, err := pcaptypes.ResolveReadTimeout(*config.ReadTimeoutMS); err != nil {
 			return Config{}, err

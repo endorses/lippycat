@@ -93,6 +93,7 @@ func TestHunterFiniteConfigRefusalPrecedesStoresAndLiveBackends(t *testing.T) {
 		}},
 		{"media admission", func(c *Config) { c.MediaAdmission = &admissionintegration.Session{} }},
 		{"snaplen", func(c *Config) { c.Snaplen = 65535 }},
+		{"kernel buffer", func(c *Config) { value := 0; c.KernelBufferBytes = &value }},
 		{"promiscuous", func(c *Config) { value := false; c.Promiscuous = &value }},
 		{"empty path", func(c *Config) { c.OfflineFiles = []string{""} }},
 		{"missing", func(c *Config) { c.OfflineFiles[0] += ".missing" }},

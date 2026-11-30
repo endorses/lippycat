@@ -123,6 +123,7 @@ type Config struct {
 	Snaplen               int
 	Promiscuous           *bool
 	ReadTimeoutMS         *int
+	KernelBufferBytes     *int
 	ESPConfig             *capture.OfflineESPConfig
 	ReassembleIPFragments bool
 	IPv4Defrag            capture.IPv4DefragConfig
@@ -163,7 +164,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		admissionAllowed:      config.AdmissionAllowed,
 		boundaryNow:           time.Now,
 		liveObservationNow:    config.LiveObservationNow,
-		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, KernelBufferBytes: config.KernelBufferBytes, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
 		hunterID:              config.HunterID,
@@ -1280,7 +1281,7 @@ func (m *Manager) validateOfflineConfig() error {
 	if uint64(len(m.offlineFiles)) > uint64(maxFiles) {
 		return fmt.Errorf("offline capture supports at most %d sources", maxFiles)
 	}
-	if m.captureOptions.Snaplen != 0 || m.captureOptions.Promiscuous != nil || m.captureOptions.FilterInstaller != nil {
+	if m.captureOptions.Snaplen != 0 || m.captureOptions.Promiscuous != nil || m.captureOptions.KernelBufferBytes != nil || m.captureOptions.FilterInstaller != nil {
 		return errors.New("offline files do not support live capture options")
 	}
 	for _, path := range m.offlineFiles {

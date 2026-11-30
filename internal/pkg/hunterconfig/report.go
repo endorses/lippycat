@@ -69,9 +69,9 @@ func (r Resources) Report(source string) (Report, error) {
 	if queue == 0 {
 		queue = 1000
 	}
-	kernel := r.KernelBufferBytes
-	if kernel <= 0 {
-		kernel = pcaptypes.DefaultPcapBufferSize
+	kernel, err := pcaptypes.ResolveKernelBufferBytes(r.KernelBufferBytes)
+	if err != nil {
+		return Report{}, err
 	}
 	timeout, err := pcaptypes.ResolveReadTimeout(r.ReadTimeoutMS)
 	if err != nil {
@@ -118,6 +118,9 @@ func (r Resources) Report(source string) (Report, error) {
 	add(packetSpoolPrefix+"max_loss_ranges", requested.MaxLossRanges, effective.MaxLossRanges, "ranges", "ranges", "hunter_packet_spool", "", r.packetSpool.active)
 	add(DiskEnabledSetting.Key, r.DiskEnabled, r.DiskEnabled, "boolean", "boolean", "generation_disk_overflow", "", true)
 	add(DiskBufferSetting.Key, r.DiskMaxMB, disk, "MiB", "bytes", "generation_disk_overflow", "", r.DiskEnabled)
+	add("detector.max_flows", r.detector.MaxFlows, r.detector.MaxFlows, "flows", "flows", "protocol_detector", "", true)
+	add("detector.max_cache_entries", r.detector.MaxCacheEntries, r.detector.MaxCacheEntries, "entries", "entries", "protocol_detector", "", true)
+	add("detector.max_sip_ip_pairs", r.detector.MaxSIPIPPairs, r.detector.MaxSIPIPPairs, "ip_pairs", "ip_pairs", "protocol_detector", "", true)
 	sipPriority := r.SIPPriority.Config
 	add(SIPPromotionFlowsSetting.Key, sipPriority.PromotionMaxFlows, sipPriority.PromotionMaxFlows, "flows", "flows", "producer_bidirectional_sip_promotions", "", true)
 	add(SIPPromotionIdleSetting.Key, sipPriority.PromotionIdleTimeout.String(), int64(sipPriority.PromotionIdleTimeout), "Go_duration", "nanoseconds", "producer_bidirectional_sip_promotions", "", true)

@@ -109,6 +109,7 @@ type Config struct {
 	OfflinePasses          *uint32  // Internal finite pass count; nil selects one pass.
 	Snaplen                int      // Zero selects the live backend default; explicit values are bytes.
 	Promiscuous            *bool
+	KernelBufferBytes      *int // Optional live capture buffer request; nonpositive selects 16 MiB.
 	ReadTimeoutMS          *int // Optional requested libpcap read timeout in milliseconds; zero selects 200.
 	ESPConfig              *capture.OfflineESPConfig
 	BPFFilter              string
@@ -467,7 +468,8 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	}
 
 	// Create capture manager (will be recreated with proper context in Start())
-	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, OfflineReaderLimits: config.OfflineReaderLimits}).Clone()
+	typedCapture := (capture.CaptureOptions{Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, KernelBufferBytes: config.KernelBufferBytes, ESPConfig: config.ESPConfig, OfflineReaderLimits: config.OfflineReaderLimits}).Clone()
+	config.KernelBufferBytes = typedCapture.KernelBufferBytes
 	config.Promiscuous, config.ReadTimeoutMS, config.ESPConfig = typedCapture.Promiscuous, typedCapture.ReadTimeoutMS, typedCapture.ESPConfig
 	config.OfflineReaderLimits = typedCapture.OfflineReaderLimits
 	var admissionInstaller capture.FilterInstaller
@@ -486,6 +488,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		Snaplen:                      config.Snaplen,
 		Promiscuous:                  config.Promiscuous,
 		ReadTimeoutMS:                config.ReadTimeoutMS,
+		KernelBufferBytes:            config.KernelBufferBytes,
 		ESPConfig:                    config.ESPConfig,
 		ReassembleIPFragments:        config.VoIPMode,
 		CaptureInterfaces:            config.CaptureInterfaces,

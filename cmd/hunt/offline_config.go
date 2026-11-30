@@ -31,8 +31,8 @@ func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {
 		Live: []cmdutil.SourceSetting{
 			{Key: hunterInterfacesSetting.Key, Flag: hunterInterfacesSetting.Flag, Environment: hunterInterfacesSetting.Environment},
 			{Key: snaplenSetting.Key, Flag: snaplenSetting.Flag, Environment: snaplenSetting.Environment},
-			{Key: promiscSetting.Key, Flag: promiscSetting.Flag, Environment: promiscSetting.Environment},
-			{Key: pcapBufferSetting.Key, Flag: pcapBufferSetting.Flag, Environment: pcapBufferSetting.Environment},
+			{Key: promiscSetting.Key, Flag: promiscSetting.Flag, Environment: promiscSetting.Environment, EnvironmentPrefix: promiscSetting.EnvironmentPrefix},
+			{Key: pcapBufferSetting.Key, Flag: pcapBufferSetting.Flag, Environment: pcapBufferSetting.Environment, EnvironmentPrefix: pcapBufferSetting.EnvironmentPrefix},
 		},
 	}
 }

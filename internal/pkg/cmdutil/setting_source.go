@@ -17,6 +17,17 @@ const (
 	SourceViper SettingSource = "viper"
 )
 
+// environmentLookup confines AutomaticEnv to the caller's documented prefix.
+// The original Viper still owns selected-file metadata and configuration writes.
+func environmentLookup(v *viper.Viper, prefix string) *viper.Viper {
+	if prefix == "" {
+		return v
+	}
+	lookup := *v
+	lookup.SetEnvPrefix(prefix)
+	return &lookup
+}
+
 func fallbackSettingSource(v *viper.Viper, key string) SettingSource {
 	if v.Get(key) == nil || !v.IsSet(key) {
 		return SourceDefault

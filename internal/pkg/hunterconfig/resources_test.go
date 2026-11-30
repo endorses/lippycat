@@ -74,7 +74,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 60)
+	require.Len(t, report.Resources, 63)
 	sip := reportResource(t, report, SIPSetting.Key)
 	require.Equal(t, 0, sip.Requested)
 	require.Equal(t, 10000, sip.Effective)

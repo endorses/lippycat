@@ -233,6 +233,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		// Source selection rejected every explicit live-only setting. These
 		// values can therefore only be omitted live defaults.
 		config.Interfaces, config.Promiscuous, config.Snaplen = nil, nil, 0
+		config.KernelBufferBytes = nil
 	}
 	endpoints, selection, err := resolveHunterFailover(viper.GetViper(), eventPolicyFlags)
 	if err != nil {

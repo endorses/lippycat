@@ -41,22 +41,28 @@ func (l Limits) Validate() error {
 // ResolveLimits snapshots exact canonical environment, selected configuration,
 // then established defaults. Explicit unlimited and malformed values fail closed.
 func ResolveLimits(v *viper.Viper) (Limits, error) {
+	limits, _, err := ResolveLimitsWithSource(v)
+	return limits, err
+}
+
+// ResolveLimitsWithSource also records the selected layer for each reported limit.
+func ResolveLimitsWithSource(v *viper.Viper) (Limits, map[string]cmdutil.SettingSource, error) {
 	if v == nil {
-		return Limits{}, fmt.Errorf("detector configuration is required")
+		return Limits{}, nil, fmt.Errorf("detector configuration is required")
 	}
 	if cmdutil.SelectedConfigExplicitlyNull(v, "detector") || v.InConfig("detector") && v.Get("detector") == nil {
-		return Limits{}, fmt.Errorf("detector configuration must be an object")
+		return Limits{}, nil, fmt.Errorf("detector configuration must be an object")
 	}
 	if section := v.Get("detector"); section != nil {
 		if _, ok := section.(map[string]any); !ok {
-			return Limits{}, fmt.Errorf("detector configuration must be an object")
+			return Limits{}, nil, fmt.Errorf("detector configuration must be an object")
 		}
 	}
 	// Unbound Vipers retain a null section in AllKeys while InConfig reports
 	// it absent. The selected-file helper covers defaults masking that null.
 	for _, key := range v.AllKeys() {
 		if strings.EqualFold(key, "detector") && v.Get(key) == nil {
-			return Limits{}, fmt.Errorf("detector configuration must be an object")
+			return Limits{}, nil, fmt.Errorf("detector configuration must be an object")
 		}
 	}
 	defaults := DefaultLimits()
@@ -70,17 +76,20 @@ func ResolveLimits(v *viper.Viper) (Limits, error) {
 		{"max_cache_entries", "LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES", defaults.MaxCacheEntries, &result.MaxCacheEntries},
 		{"max_sip_ip_pairs", "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS", defaults.MaxSIPIPPairs, &result.MaxSIPIPPairs},
 	}
+	sources := make(map[string]cmdutil.SettingSource, len(settings))
 	for _, setting := range settings {
-		value, err := (cmdutil.CountSetting{Key: "detector." + setting.key, Environment: setting.env, Default: setting.fallback}).Resolve(v, nil)
+		count := cmdutil.CountSetting{Key: "detector." + setting.key, Environment: setting.env, Default: setting.fallback}
+		value, source, err := count.ResolveWithSource(v, nil)
 		if err != nil {
-			return Limits{}, err
+			return Limits{}, nil, err
 		}
 		*setting.target = value
+		sources[count.Key] = source
 	}
 	if err := result.Validate(); err != nil {
-		return Limits{}, err
+		return Limits{}, nil, err
 	}
-	return result, nil
+	return result, sources, nil
 }
 
 func init() {

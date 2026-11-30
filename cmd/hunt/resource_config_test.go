@@ -137,20 +137,20 @@ func TestHunterResourcesRejectInvalidAndOverflowingInputs(t *testing.T) {
 func TestHunterKernelNonpositiveSentinelIsConsistentAcrossSources(t *testing.T) {
 	v, flags := resourceFixture(t)
 	require.NoError(t, v.ReadConfig(strings.NewReader("pcap_buffer_size: -7\n")))
-	_, err := resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	config, err := resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.NoError(t, err)
-	require.Equal(t, -7, v.GetInt(pcapBufferSetting.Key))
+	require.Equal(t, -7, *config.KernelBufferBytes)
 	t.Setenv(pcapBufferSetting.Environment, "-11")
-	_, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.NoError(t, err)
-	require.Equal(t, -11, v.GetInt(pcapBufferSetting.Key))
+	require.Equal(t, -11, *config.KernelBufferBytes)
 	require.NoError(t, flags.Set(pcapBufferSetting.Flag, "-13"))
-	_, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.NoError(t, err)
-	require.Equal(t, -13, v.GetInt(pcapBufferSetting.Key))
+	require.Equal(t, -13, *config.KernelBufferBytes)
 }
 
-func TestHuntKernelEnvironmentReachesLiveCaptureViperBinding(t *testing.T) {
+func TestHuntKernelEnvironmentReachesOwnedCaptureConfig(t *testing.T) {
 	flag := HuntCmd.PersistentFlags().Lookup("pcap-buffer-size")
 	original, changed := flag.Value.String(), flag.Changed
 	t.Cleanup(func() {
@@ -160,19 +160,14 @@ func TestHuntKernelEnvironmentReachesLiveCaptureViperBinding(t *testing.T) {
 	require.NoError(t, flag.Value.Set(flag.DefValue))
 	flag.Changed = false
 	t.Setenv("LIPPYCAT_PCAP_BUFFER_SIZE", "33554432")
-	_, err := resolveHunterResources(hunter.Config{})
+	config, err := resolveHunterResources(hunter.Config{})
 	require.NoError(t, err)
-	requested, err := pcapBufferSetting.Resolve(viper.GetViper(), HuntCmd.PersistentFlags())
-	require.NoError(t, err)
-	require.Equal(t, 33554432, requested)
-	// pcaptypes.liveInterface.SetHandle reads this same global Viper key.
-	// The environment must affect actual handle activation, beyond validation.
-	require.Equal(t, requested, viper.GetInt("pcap_buffer_size"))
+	require.Equal(t, 33554432, *config.KernelBufferBytes)
 	require.NoError(t, HuntCmd.PersistentFlags().Set("pcap-buffer-size", "67108864"))
-	requested, err = pcapBufferSetting.Resolve(viper.GetViper(), HuntCmd.PersistentFlags())
+	override, err := resolveHunterResources(hunter.Config{})
 	require.NoError(t, err)
-	require.Equal(t, 67108864, requested)
-	require.Equal(t, requested, viper.GetInt("pcap_buffer_size"))
+	require.Equal(t, 67108864, *override.KernelBufferBytes)
+	require.Equal(t, 33554432, *config.KernelBufferBytes, "previously resolved activation request is owned")
 }
 
 func TestHunterSelectedKernelNullRejectsBeforeRuntime(t *testing.T) {
@@ -180,26 +175,26 @@ func TestHunterSelectedKernelNullRejectsBeforeRuntime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "selected.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("pcap_buffer_size: null\n"), 0600))
 	require.NoError(t, cmdutil.LoadConfigFile(v, path))
-	_, err := resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	config, err := resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.ErrorContains(t, err, "pcap_buffer_size")
 	t.Setenv(pcapBufferSetting.Environment, "33554432")
-	_, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.NoError(t, err)
-	require.Equal(t, 33554432, v.GetInt(pcapBufferSetting.Key))
+	require.Equal(t, 33554432, *config.KernelBufferBytes)
 	require.NoError(t, flags.Set(pcapBufferSetting.Flag, "0"))
 	t.Setenv(pcapBufferSetting.Environment, "invalid")
-	_, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.NoError(t, err)
-	require.Zero(t, v.GetInt(pcapBufferSetting.Key))
+	require.Zero(t, *config.KernelBufferBytes)
 	// An absent file leaf still selects the legitimate bound default.
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0600))
 	require.NoError(t, cmdutil.LoadConfigFile(v, path))
 	flags.Lookup(pcapBufferSetting.Flag).Changed = false
 	require.NoError(t, flags.Lookup(pcapBufferSetting.Flag).Value.Set(flags.Lookup(pcapBufferSetting.Flag).DefValue))
 	require.NoError(t, os.Unsetenv(pcapBufferSetting.Environment))
-	_, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
+	config, err = resolveHunterResourcesFrom(v, flags, hunter.Config{})
 	require.NoError(t, err)
-	require.Equal(t, pcapBufferSetting.Default, v.GetInt(pcapBufferSetting.Key))
+	require.Equal(t, pcapBufferSetting.Default, *config.KernelBufferBytes)
 }
 
 func TestHunterSnaplenDefaultPrecedenceAndBounds(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/captureconfig"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
@@ -31,7 +32,7 @@ var (
 	BatchTimeoutSetting = cmdutil.CountSetting{Key: "hunter.batch_timeout_ms", Flag: "batch-timeout", Environment: "LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS", Default: 100}
 	BatchQueueSetting   = cmdutil.CountSetting{Key: "hunter.batch_queue_size", Flag: "batch-queue-size", Environment: "LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE", Default: 1000}
 	SlowIntervalSetting = cmdutil.CountSetting{Key: "hunter.slow_interval_ms", Flag: "slow-interval-ms", Environment: "LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", Default: 100}
-	PCAPBufferSetting   = cmdutil.CountSetting{Key: "pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE", Default: pcaptypes.DefaultPcapBufferSize, Signed: true}
+	PCAPBufferSetting   = cmdutil.CountSetting{Key: "pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: pcaptypes.DefaultPcapBufferSize, Signed: true}
 	DiskBufferSetting   = cmdutil.CountSetting{Key: "hunter.disk_buffer.max_mb", Flag: "disk-buffer-max-mb", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB", Default: 1024}
 )
 
@@ -45,7 +46,7 @@ var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max
 var EventSpoolExhaustionPolicySetting = cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", Default: "drop_oldest"}
 var EventDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", Default: "reliable"}
 var ForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", Default: "packets"}
-var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS"}
+var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS", EnvironmentPrefix: "LIPPYCAT"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
 var OfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
@@ -69,6 +70,7 @@ type Resources struct {
 	esp                                                  ESPResolution
 	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
+	detector                                             detector.Limits
 	failover                                             failover.Config
 	Shutdown                                             huntershutdown.Limits
 	IPv4Defrag                                           capture.IPv4DefragConfig
@@ -135,8 +137,8 @@ func ResolveCounts(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	if err := pcaptypes.ValidateSnaplen(r.Snaplen); err != nil {
 		return Resources{}, fmt.Errorf("%s: %w", SnaplenSetting.Key, err)
 	}
-	if r.KernelBufferBytes > math.MaxInt32 {
-		return Resources{}, fmt.Errorf("pcap_buffer_size exceeds the libpcap signed 32-bit byte range")
+	if _, err := pcaptypes.ResolveKernelBufferBytes(r.KernelBufferBytes); err != nil {
+		return Resources{}, err
 	}
 	if uint64(r.DiskMaxMB) > math.MaxUint64/(1024*1024) {
 		return Resources{}, fmt.Errorf("hunter.disk_buffer.max_mb overflows byte capacity")
@@ -323,6 +325,13 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		r.sources[key] = source
 	}
 	var sources map[string]cmdutil.SettingSource
+	r.detector, sources, err = detector.ResolveLimitsWithSource(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range sources {
+		r.sources[key] = source
+	}
 	r.IPv4Defrag, sources, err = capture.ResolveIPv4DefragConfigWithSource(v)
 	if err != nil {
 		return Resources{}, err

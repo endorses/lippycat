@@ -15,6 +15,10 @@ func (options CaptureOptions) Clone() CaptureOptions {
 		value := *options.Promiscuous
 		options.Promiscuous = &value
 	}
+	if options.KernelBufferBytes != nil {
+		value := *options.KernelBufferBytes
+		options.KernelBufferBytes = &value
+	}
 	if options.ReadTimeoutMS != nil {
 		value := *options.ReadTimeoutMS
 		options.ReadTimeoutMS = &value
@@ -42,6 +46,11 @@ func validateTypedCaptureOptions(options []CaptureOptions) error {
 		if option.OfflineReaderLimits != nil {
 			if _, err := option.OfflineReaderLimits.Resolve(); err != nil {
 				return err
+			}
+		}
+		if option.KernelBufferBytes != nil {
+			if _, err := pcaptypes.ResolveKernelBufferBytes(*option.KernelBufferBytes); err != nil {
+				return newStartupError("", "configure kernel buffer", err, "invalid capture kernel buffer")
 			}
 		}
 		if option.ReadTimeoutMS != nil {

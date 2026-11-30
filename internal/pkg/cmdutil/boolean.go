@@ -12,24 +12,24 @@ import (
 type BoolSetting struct {
 	Key, Flag, Environment string
 	Default                bool
+	EnvironmentPrefix      string
 }
 
 func (s BoolSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (bool, error) {
-	return (SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}).Resolve(v, flags)
+	value, _, err := s.ResolveWithSource(v, flags)
+	return value, err
 }
 
 // ResolveWithSource returns the same strict boolean with its selected source.
 func (s BoolSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (bool, SettingSource, error) {
-	return (SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}).ResolveWithSource(v, flags)
+	return s.ResolveWithEnvPrefix(v, flags, s.EnvironmentPrefix)
 }
 
 // ResolveWithEnvPrefix keeps root AutomaticEnv lookups on the named prefix
 // while retaining the original owner's selected-file boolean metadata.
 func (s BoolSetting) ResolveWithEnvPrefix(v *viper.Viper, flags *pflag.FlagSet, prefix string) (bool, SettingSource, error) {
-	lookup := *v
-	lookup.SetEnvPrefix(prefix)
 	setting := SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}
-	return setting.resolveWithSource(v, &lookup, flags)
+	return setting.resolveWithSource(v, environmentLookup(v, prefix), flags)
 }
 
 // RegisterBoolFlag preserves the bool/GetBool and bare-flag contracts, including

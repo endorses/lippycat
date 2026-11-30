@@ -22,6 +22,7 @@ func isolatedShowConfig(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	for _, key := range []string{
+		"LIPPYCAT_DETECTOR_MAX_FLOWS", "LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES", "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS",
 		"LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", "LIPPYCAT_HUNTER_BUFFER_SIZE", "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE",
 		"LIPPYCAT_HUNTER_BATCH_SIZE", "LIPPYCAT_HUNTER_BATCH_TIMEOUT_MS", "LIPPYCAT_HUNTER_BATCH_QUEUE_SIZE",
 		"LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", "LIPPYCAT_PCAP_BUFFER_SIZE", "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB",
@@ -85,6 +86,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.offline.repeat_count", "hunter.offline.pace",
 		"hunter.failover.attempt_timeout", "hunter.failover.reconnect_attempts", "hunter.failover.retry_initial", "hunter.failover.retry_max",
 		"esp_null", "esp_heuristic", "esp_icv_size",
+		"detector.max_flows", "detector.max_cache_entries", "detector.max_sip_ip_pairs",
 		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
 	} {
 		expected[key] = true
@@ -678,6 +680,49 @@ func TestShowConfigEffectivePromiscuousAndEmptySelection(t *testing.T) {
 	check("live", "deny", "environment", false, "environment")
 }
 
+func TestShowConfigEffectiveLiveCaptureSettingsIgnoreBareEnvironment(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("PROMISCUOUS", "PRIVATE-invalid")
+	t.Setenv("PCAP_BUFFER_SIZE", "PRIVATE-invalid")
+	check := func(promisc bool, size json.Number, boolSource, sizeSource string) {
+		t.Helper()
+		before := viper.AllSettings()
+		for _, mode := range []string{"live", "offline"} {
+			out, stderr, err := executeShowConfig(t, "--effective", "--source", mode)
+			require.NoError(t, err)
+			require.Empty(t, stderr)
+			_, rows := decodeShowResources(t, out)
+			for _, want := range []struct {
+				key, source string
+				value       any
+			}{
+				{"promiscuous", boolSource, promisc}, {"pcap_buffer_size", sizeSource, size},
+			} {
+				row := rows[want.key]
+				require.Equal(t, want.value, row["requested"])
+				require.Equal(t, want.source, row["source"])
+				if mode == "live" {
+					require.Equal(t, want.value, row["effective"])
+					require.Equal(t, "active", row["status"])
+				} else {
+					require.Nil(t, row["effective"])
+					require.Equal(t, "inapplicable", row["status"])
+				}
+			}
+			require.NotContains(t, out, "PRIVATE")
+		}
+		require.Equal(t, before, viper.AllSettings())
+		require.Equal(t, "", viper.GetEnvPrefix())
+	}
+	check(false, json.Number("16777216"), "default", "default")
+	loadShowConfig(t, "promiscuous: true\npcap_buffer_size: 32768\n")
+	check(true, json.Number("32768"), "configuration", "viper")
+	t.Setenv("LIPPYCAT_PROMISCUOUS", "false")
+	t.Setenv("LIPPYCAT_PCAP_BUFFER_SIZE", "65536")
+	check(false, json.Number("65536"), "environment", "environment")
+}
+
 func TestShowConfigEffectiveInvalidEmptySelectionAndPromiscuousAreRedacted(t *testing.T) {
 	for _, key := range []string{"hunter.no_filter_policy", "promiscuous"} {
 		t.Run(key, func(t *testing.T) {
@@ -862,5 +907,46 @@ func TestShowConfigEffectiveProcessorCooldown(t *testing.T) {
 	t.Setenv("LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL", "2.1ms")
 	out, _, err := executeShowConfig(t, "--effective")
 	require.ErrorContains(t, err, "retry")
+	require.Empty(t, out)
+}
+
+func TestShowConfigEffectiveDetectorLimits(t *testing.T) {
+	isolatedShowConfig(t)
+	type count struct {
+		value  string
+		unit   string
+		source string
+	}
+	check := func(flows, entries, pairs count) {
+		t.Helper()
+		for _, mode := range []string{"live", "offline"} {
+			out, stderr, err := executeShowConfig(t, "--effective", "--source", mode)
+			require.NoError(t, err)
+			require.Empty(t, stderr)
+			require.NotContains(t, out, "PRIVATE_")
+			_, rows := decodeShowResources(t, out)
+			for field, want := range map[string]count{"max_flows": flows, "max_cache_entries": entries, "max_sip_ip_pairs": pairs} {
+				key := "detector." + field
+				require.Equal(t, map[string]any{
+					"key": key, "requested": json.Number(want.value), "effective": json.Number(want.value),
+					"requested_unit": want.unit, "unit": want.unit, "status": "active",
+					"scope": "protocol_detector", "source": want.source,
+				}, rows[key], "%s in %s", key, mode)
+			}
+		}
+	}
+	check(count{"100000", "flows", "default"}, count{"100000", "entries", "default"}, count{"100000", "ip_pairs", "default"})
+	loadShowConfig(t, "detector:\n  max_flows: 13\n  max_cache_entries: '17'\n  max_sip_ip_pairs: [PRIVATE_invalid]\n")
+	for _, mode := range []string{"live", "offline"} {
+		out, stderr, err := executeShowConfig(t, "--effective", "--source", mode)
+		require.ErrorContains(t, err, "detector.max_sip_ip_pairs")
+		require.Empty(t, out)
+		require.NotContains(t, err.Error()+stderr, "PRIVATE_invalid")
+	}
+	t.Setenv("LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS", "19")
+	check(count{"13", "flows", "viper"}, count{"17", "entries", "viper"}, count{"19", "ip_pairs", "environment"})
+	t.Setenv("LIPPYCAT_DETECTOR_MAX_FLOWS", "0")
+	out, _, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "detector.max_flows")
 	require.Empty(t, out)
 }

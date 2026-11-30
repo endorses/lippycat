@@ -2,6 +2,7 @@ package pcaptypes
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"github.com/google/gopacket/pcap"
@@ -14,12 +15,44 @@ import (
 const DefaultPcapBufferSize = 16 * 1024 * 1024 // 16MB
 
 type liveInterface struct {
-	Device          string
-	handle          *pcap.Handle
-	socketAdmission bool
-	snaplen         int
-	promiscuous     *bool
-	readTimeoutMS   *int
+	Device            string
+	handle            *pcap.Handle
+	socketAdmission   bool
+	snaplen           int
+	promiscuous       *bool
+	readTimeoutMS     *int
+	kernelBufferBytes *int
+}
+
+// ResolveKernelBufferBytes checks the libpcap byte range and resolves the
+// existing nonpositive sentinel to the default configured receive buffer.
+func ResolveKernelBufferBytes(requested int) (int, error) {
+	if requested > math.MaxInt32 {
+		return 0, errors.New("pcap_buffer_size exceeds the libpcap signed 32-bit byte range")
+	}
+	if requested <= 0 {
+		return DefaultPcapBufferSize, nil
+	}
+	return requested, nil
+}
+
+func (iface *liveInterface) ConfigureKernelBuffer(requested int) error {
+	size, err := ResolveKernelBufferBytes(requested)
+	if err != nil {
+		return err
+	}
+	iface.kernelBufferBytes = &size
+	return nil
+}
+
+func (iface *liveInterface) kernelBufferSize() int {
+	if iface.kernelBufferBytes != nil {
+		return *iface.kernelBufferBytes
+	}
+	if size := viper.GetInt("pcap_buffer_size"); size > 0 {
+		return size
+	}
+	return DefaultPcapBufferSize
 }
 
 // ConfigureReadTimeout owns a checked millisecond request for the next activation.
@@ -98,13 +131,7 @@ func (iface *liveInterface) open(kernel bool) error {
 		return err
 	}
 
-	// Configurable kernel buffer size for high-traffic interfaces
-	// Default 16MB prevents kernel drops on busy interfaces like bridges
-	// Configure via pcap_buffer_size in config file or LIPPYCAT_PCAP_BUFFER_SIZE env var
-	bufferSize := viper.GetInt("pcap_buffer_size")
-	if bufferSize <= 0 {
-		bufferSize = DefaultPcapBufferSize
-	}
+	bufferSize := iface.kernelBufferSize()
 
 	if kernel {
 		iface.handle, err = pcap.OpenKernelCapture(iface.Device, snapshotLen, promiscuous, timeout, bufferSize)

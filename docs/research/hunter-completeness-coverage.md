@@ -6356,3 +6356,13 @@ The LI journal tests kill a subprocess before and after sync and reopen the dire
 ### Live fragment expiry across an idle sweep
 
 An idle sweep now advances the IPv4 expiry clock even when its pool is empty. A worker that sampled time before the sweep and acquired the pool afterward starts from the current high-water time. A regression exercises this ordering for both IP families, completes the datagram one nanosecond before its deadline and checks expiration at the deadline. File replay retains its independent reader clocks. [Live fragment expiry test](../../internal/pkg/capture/fragment_namespace_test.go) and [IPv4 expiry implementation](../../internal/pkg/capture/defrag.go).
+
+### Effective protocol detector capacities
+
+The hunter startup check and local configuration report use the same resolver for the maximum number of flows, cache entries and SIP IP pairs. Live and offline reports retain the requested counts, effective counts and configuration sources. A malformed capacity fails before any JSON is emitted. Tests exercise three independent values, a canonical environment override of a malformed YAML value, and invalid zero capacity. [CLI report tests](../../cmd/show/config_test.go), [startup rejection](../../cmd/hunt/detector_config_test.go) and [detector factory and capacity checks](../../internal/pkg/detector/config_test.go).
+
+### Live capture settings at handle activation
+
+The hunter snapshots its configured kernel buffer size and passes it to each live handle, including a handle prepared for exact kernel filtering. This keeps startup diagnostics and receiver setup on the same configuration when process-global values differ. The Linux regression opens both backends in an isolated network namespace. It verifies a 4 MiB libpcap ring and the socket receive buffer corresponding to a 32 KiB request. Linux reports twice that request through `SO_RCVBUF`. The configuration report shows configured bytes. [Live interface and socket tests](../../internal/pkg/capture/pcaptypes/kernel_buffer_linux_test.go) and [checked request tests](../../internal/pkg/capture/pcaptypes/kernel_buffer_test.go).
+
+The canonical variables for these two settings are `LIPPYCAT_PROMISCUOUS` and `LIPPYCAT_PCAP_BUFFER_SIZE`. The unprefixed spellings do not select a live setting or cause a file replay conflict. An explicit canonical live option still conflicts with file input. The existing `PCAP_TIMEOUT_MS` read-timeout alias retains its documented behavior. [Hunter startup and file selection](../../cmd/hunt/offline_config_test.go) and [effective configuration](../../cmd/show/config_test.go).

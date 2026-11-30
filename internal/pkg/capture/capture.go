@@ -794,7 +794,9 @@ type CaptureOptions struct {
 	// ReadTimeoutMS is a checked live libpcap millisecond request; nil preserves
 	// legacy global resolution and immutable file sources do not apply it.
 	ReadTimeoutMS *int
-	ESPConfig     *OfflineESPConfig
+	// KernelBufferBytes is the requested receive buffer for both live backends.
+	KernelBufferBytes *int
+	ESPConfig         *OfflineESPConfig
 	// FilterInstaller opts into coordinated socket-filter preparation. Nil uses classic libpcap filtering.
 	FilterInstaller       FilterInstaller
 	domainState           *captureDomainState
@@ -1195,38 +1197,42 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 					return
 				}
 			}
-			if requested := workerOptions[len(workerOptions)-1].Promiscuous; requested != nil {
-				offline := false
-				if source, ok := pif.(interface{ IsOffline() bool }); ok {
-					offline = source.IsOffline()
+			settings := &workerOptions[len(workerOptions)-1]
+			offline := false
+			if source, ok := pif.(interface{ IsOffline() bool }); ok {
+				offline = source.IsOffline()
+			}
+			if requested := settings.Promiscuous; requested != nil && !offline {
+				configurable, ok := pif.(interface{ ConfigurePromiscuous(bool) error })
+				if !ok {
+					failSource("configure promiscuous mode", errors.New("source cannot configure promiscuous mode"), "source does not support requested promiscuous mode")
+					return
 				}
-				if !offline {
-					configurable, ok := pif.(interface{ ConfigurePromiscuous(bool) error })
-					if !ok {
-						failSource("configure promiscuous mode", errors.New("source cannot configure promiscuous mode"), "source does not support requested promiscuous mode")
-						return
-					}
-					if err := configurable.ConfigurePromiscuous(*requested); err != nil {
-						failSource("configure promiscuous mode", err, "source rejected requested promiscuous mode")
-						return
-					}
+				if err := configurable.ConfigurePromiscuous(*requested); err != nil {
+					failSource("configure promiscuous mode", err, "source rejected requested promiscuous mode")
+					return
 				}
 			}
-			if requested := workerOptions[len(workerOptions)-1].ReadTimeoutMS; requested != nil {
-				offline := false
-				if source, ok := pif.(interface{ IsOffline() bool }); ok {
-					offline = source.IsOffline()
+			if requested := settings.ReadTimeoutMS; requested != nil && !offline {
+				configurable, ok := pif.(interface{ ConfigureReadTimeout(int) error })
+				if !ok {
+					failSource("configure read timeout", errors.New("source cannot configure read timeout"), "source does not support requested read timeout")
+					return
 				}
-				if !offline {
-					configurable, ok := pif.(interface{ ConfigureReadTimeout(int) error })
-					if !ok {
-						failSource("configure read timeout", errors.New("source cannot configure read timeout"), "source does not support requested read timeout")
-						return
-					}
-					if err := configurable.ConfigureReadTimeout(*requested); err != nil {
-						failSource("configure read timeout", err, "source rejected requested read timeout")
-						return
-					}
+				if err := configurable.ConfigureReadTimeout(*requested); err != nil {
+					failSource("configure read timeout", err, "source rejected requested read timeout")
+					return
+				}
+			}
+			if requested := settings.KernelBufferBytes; requested != nil && !offline {
+				configurable, ok := pif.(interface{ ConfigureKernelBuffer(int) error })
+				if !ok {
+					failSource("configure kernel buffer", errors.New("source cannot configure kernel buffer"), "source does not support requested kernel buffer")
+					return
+				}
+				if err := configurable.ConfigureKernelBuffer(*requested); err != nil {
+					failSource("configure kernel buffer", err, "source rejected requested kernel buffer")
+					return
 				}
 			}
 			err := openCaptureSource(pif, workerOptions[len(workerOptions)-1].LivePredicate, installer)

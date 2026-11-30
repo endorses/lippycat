@@ -14,7 +14,7 @@ import (
 // with file input. Unchanged bound flag defaults do not count as explicit.
 // This command helper assumes these keys do not use Viper.SetDefault; IsSet
 // cannot distinguish that API from a same-valued programmatic override.
-type SourceSetting struct{ Key, Flag, Environment string }
+type SourceSetting struct{ Key, Flag, Environment, EnvironmentPrefix string }
 
 // IsExplicit reports whether a source setting was supplied rather than omitted.
 func (s SourceSetting) IsExplicit(v *viper.Viper, flags *pflag.FlagSet) bool {
@@ -78,7 +78,7 @@ func sourceSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting SourceS
 		return true
 	}
 	_, present, err := selectedNativeSetting(v, setting.Key)
-	return present || err != nil || v.IsSet(setting.Key)
+	return present || err != nil || environmentLookup(v, setting.EnvironmentPrefix).IsSet(setting.Key)
 }
 
 // Finite owners deliberately do not inherit the timestamp-ordered replay API's

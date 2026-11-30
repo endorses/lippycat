@@ -35,6 +35,7 @@ func TestOfflineManagerInvalidConfigurationBeforeBuffer(t *testing.T) {
 		{"directory", func(c *Config) { c.OfflineFiles = []string{t.TempDir()} }},
 		{"source limit", func(c *Config) { c.OfflineFiles = many }},
 		{"snaplen", func(c *Config) { c.Snaplen = 65535 }},
+		{"kernel buffer", func(c *Config) { value := 0; c.KernelBufferBytes = &value }},
 		{"promiscuous", func(c *Config) { value := false; c.Promiscuous = &value }},
 		{"installer", func(c *Config) { c.FilterInstaller = runtimeResultInstaller{} }},
 		{"IPv4", func(c *Config) { c.IPv4Defrag.StaleAge = -time.Second }},

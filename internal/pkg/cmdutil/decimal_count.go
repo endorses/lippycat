@@ -18,6 +18,7 @@ type CountSetting struct {
 	Key, Flag, Environment string
 	Default                int
 	Signed                 bool
+	EnvironmentPrefix      string
 }
 
 func (s CountSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (int, error) {
@@ -28,7 +29,8 @@ func (s CountSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (int, error)
 // ResolveWithSource resolves the same semantic value and precedence as Resolve.
 // SourceViper preserves uncertainty for programmatic Viper defaults/overrides.
 func (s CountSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (int, SettingSource, error) {
-	source := fallbackSettingSource(v, s.Key)
+	lookup := environmentLookup(v, s.EnvironmentPrefix)
+	source := fallbackSettingSource(lookup, s.Key)
 	var raw any
 	if flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag) {
 		source = SourceFlag
@@ -50,7 +52,7 @@ func (s CountSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (i
 				}
 			}
 		}
-		raw = v.Get(s.Key)
+		raw = lookup.Get(s.Key)
 		if raw == nil {
 			return s.Default, SourceDefault, nil
 		}

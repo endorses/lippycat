@@ -48,7 +48,7 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 	if len(config.Interfaces) != 0 || config.CaptureInterfaces != nil {
 		return Config{}, errors.New("offline files conflict with live capture sources")
 	}
-	if config.Snaplen != 0 || config.Promiscuous != nil || config.MediaAdmission != nil {
+	if config.Snaplen != 0 || config.Promiscuous != nil || config.KernelBufferBytes != nil || config.MediaAdmission != nil {
 		return Config{}, errors.New("offline files do not support live capture options")
 	}
 	maxFiles, err := capture.OfflineSourceArgumentLimit(config.OfflineReaderLimits)

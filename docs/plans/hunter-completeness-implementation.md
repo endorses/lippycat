@@ -16322,3 +16322,9 @@ IPv4 and IPv6 reassembly also preserve both tags on stacked VLAN frames and the 
 ### Advance shared fragment clocks on idle live interfaces
 
 A live fragment sweep now advances both family clocks so delayed workers cannot prematurely expire a new IPv4 datagram. [Fragment expiry at the deadline](../research/hunter-completeness-coverage.md#live-fragment-expiry-across-an-idle-sweep).
+
+### Resolve hunter capture and detector capacities
+
+The effective configuration report now covers 63 settings, including the three independent protocol detector capacities for live capture and file replay. [Detector report and runtime evidence](../research/hunter-completeness-coverage.md#effective-protocol-detector-capacities).
+
+Hunter startup now carries the selected kernel buffer size to every live handle. Bare environment variables no longer override promiscuous mode or buffer size, or make file replay reject otherwise valid input. [Configuration, activation and Linux socket checks](../research/hunter-completeness-coverage.md#live-capture-settings-at-handle-activation).

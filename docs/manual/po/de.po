@@ -45656,3 +45656,11 @@ msgstr "Für die Live-Erfassung und die Wiedergabe von Dateien aktiviert `esp_nu
 #: src/part4-administration/operations.md
 msgid "A reliable hunter can finish storing selected packets while shutdown drains. If the final publication deadline passes or the drain is aborted after selection, the hunter counts the surviving packet products in `shutdown_discarded_packet_products`. Those products receive no spool sequence number. Products rejected during selection are counted separately."
 msgstr "Ein Hunter mit zuverlässiger Zustellung kann während des Herunterfahrens noch ausgewählte Pakete speichern. Läuft nach der Auswahl die letzte Veröffentlichungsfrist ab oder wird das Leeren der Warteschlangen abgebrochen, zählt der Hunter die verbliebenen Paketprodukte in `shutdown_discarded_packet_products`. Diese Produkte erhalten keine Sequenznummer im Spool. Bei der Auswahl verworfene Produkte werden gesondert gezählt."
+
+#: src/part4-administration/cli-admin.md:359 src/appendices/command-reference.md:1273
+msgid "The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs."
+msgstr "Der Bericht zeigt drei unabhängige Obergrenzen des Protokolldetektors für Live- und Offline-Mitschnitte. `detector.max_flows` zählt Netzwerkflüsse, `detector.max_cache_entries` zwischengespeicherte Ergebnisse und `detector.max_sip_ip_pairs` SIP-Endpunktpaare."
+
+#: src/appendices/config-reference.md:588
+msgid "The hunter reads `LIPPYCAT_PROMISCUOUS` and `LIPPYCAT_PCAP_BUFFER_SIZE` when resolving live capture settings. It ignores the unprefixed `PROMISCUOUS` and `PCAP_BUFFER_SIZE` variables, including when checking a file replay command for conflicting live options. Each live interface receives the buffer size selected at startup."
+msgstr "Beim Auflösen der Einstellungen für Live-Mitschnitte liest der Hunter `LIPPYCAT_PROMISCUOUS` und `LIPPYCAT_PCAP_BUFFER_SIZE`. Er ignoriert die Variablen `PROMISCUOUS` und `PCAP_BUFFER_SIZE` ohne Präfix, auch wenn er bei der Dateiwiedergabe auf widersprüchliche Live-Optionen prüft. Jede Live-Schnittstelle erhält die beim Start gewählte Puffergröße."

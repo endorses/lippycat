@@ -415,7 +415,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
 - [ ] Introduce shared producer-wide reservations for retained payload and separately bounded metadata; specify transfer/release ownership between input lanes, merger output, collector, decoder and transport/spool.
 - [ ] Define counter units, owner/reset lifetimes and observation boundaries now: original capture, selected product, intentional rejection, best-effort send, unique custody commit, event loss and final local packet loss.
-- [ ] Provide immutable snapshot/test barriers and a metric epoch without mutating custody, consuming a spool or advancing authority.
+- [x] Provide immutable snapshot/test barriers and a metric epoch without mutating custody, consuming a spool or advancing authority. [Snapshot regressions](../research/hunter-completeness-coverage.md#source-and-spool-snapshot-barriers).
 
 Verification:
 

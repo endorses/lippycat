@@ -45529,3 +45529,11 @@ msgstr "Utilitzeu `--preserve-fragment-originals` per enviar els registres físi
 #: src/part3-distributed/hunt.md
 msgid "A surviving direct match keeps the physical group and all its direct IDs. The hunter drops inherited IDs and associated RTP call annotations from that group. If an inherited-only group is refused, the processor finishes writing the accepted prefix before the hunter reports incomplete delivery."
 msgstr "Una coincidència directa vigent conserva el grup físic i tots els seus identificadors directes. El caçador elimina del grup els identificadors heretats i les anotacions de trucada RTP associades. Si es rebutja un grup seleccionat només per herència, el processador acaba d’escriure el prefix acceptat abans que el caçador indiqui que el lliurament ha quedat incomplet."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol voip` to `show config --effective` to include the buffered TCP SIP settings. `voip.max_streams` counts active connections, including both directions in each connection. Zero means unlimited. `voip.tcp_sip_idle_timeout` reports the live reader timeout in nanoseconds. A zero request selects the 120-second default. The stream cap applies to file replay. The live reader timeout is inapplicable offline, and both settings are inactive during event forwarding."
+msgstr "Afegiu `--protocol voip` a `show config --effective` per incloure la configuració de SIP sobre TCP amb memòria intermèdia. `voip.max_streams` compta les connexions actives i inclou els dos sentits dins de cada connexió. Zero significa sense límit. `voip.tcp_sip_idle_timeout` mostra el temps d’espera del lector en directe en nanosegons. Un valor sol·licitat de zero selecciona els 120 segons per defecte. El límit de connexions s’aplica a la reproducció de fitxers. El temps d’espera del lector en directe no és aplicable fora de línia i tots dos paràmetres són inactius durant el reenviament d’esdeveniments."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol voip` with `--effective` to include buffered TCP SIP connection limits and the live reader idle timeout. `--protocol common` is the default."
+msgstr "Utilitzeu `--protocol voip` amb `--effective` per incloure el límit de connexions SIP sobre TCP amb memòria intermèdia i el temps d’inactivitat del lector en directe. El valor per defecte és `--protocol common`."

@@ -251,6 +251,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [ ] Expose requested/effective values, units, scope and active/inapplicable/unsupported status in configuration diagnostics without secrets.
 - [x] Extend side-effect-free `show config --effective --source live|offline` to existing hunter SIP scheduling and IPv4/IPv6 reconstruction settings using runtime resolvers, detached allowlisted values, strict precedence, provenance, exact duration units, owner scopes and inactive port hints.
 - [x] Report both producer-wide SIP retention byte limits through the same typed resolver as startup, with source provenance and applicability to live capture and file replay. [SIP retention settings](../research/hunter-completeness-coverage.md#effective-sip-retention-limits).
+- [x] Report buffered TCP SIP connection limits and idle timeout from the VoIP startup resolvers. Preserve requested zero, nanosecond duration, role-specific applicability and the common report shape. [TCP SIP diagnostics](../research/hunter-completeness-coverage.md#effective-buffered-tcp-sip-settings).
 - [x] Introduce new settings with their owning implementation phases; until functional, reject explicit requests instead of exposing accepted but ineffective flags. [Hunter setting ownership](../research/hunter-completeness-coverage.md#runtime-owners-of-new-hunter-settings).
 
 Unsigned event-spool byte compatibility decision before implementation:

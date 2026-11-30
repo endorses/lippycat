@@ -22,6 +22,7 @@ func isolatedShowConfig(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	for _, key := range []string{
+		"LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT", "LIPPYCAT_VOIP_MAX_STREAMS",
 		"LIPPYCAT_PRODUCTION", "LIPPYCAT_HUNTER_INSECURE", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY",
 		"LIPPYCAT_DETECTOR_MAX_FLOWS", "LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES", "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS",
 		"LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", "LIPPYCAT_HUNTER_BUFFER_SIZE", "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE",
@@ -51,6 +52,7 @@ func isolatedShowConfig(t *testing.T) {
 }
 
 type showResourceReport struct {
+	Protocol  string           `json:"protocol"`
 	Version   int              `json:"version"`
 	Role      string           `json:"role"`
 	Source    string           `json:"source"`
@@ -94,6 +96,10 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
 	} {
 		expected[key] = true
+	}
+	if report.Protocol == "voip" {
+		expected["voip.max_streams"] = true
+		expected["voip.tcp_sip_idle_timeout"] = true
 	}
 	rows := make(map[string]map[string]any)
 	require.Len(t, report.Resources, len(expected))
@@ -1191,4 +1197,83 @@ func TestEffectiveTransportRejectsContradictionsAndRedacts(t *testing.T) {
 			require.NotContains(t, stderr+err.Error(), "PRIVATE")
 		})
 	}
+}
+
+func TestShowConfigEffectiveBufferedTCPSIP(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("VOIP.TCP_SIP_IDLE_TIMEOUT", "PRIVATE-unprefixed")
+	t.Setenv("VOIP.MAX_STREAMS", "PRIVATE-unprefixed")
+	defaults, _, err := executeShowConfig(t, "--effective", "--protocol", "voip")
+	require.NoError(t, err)
+	report, rows := decodeShowResources(t, defaults)
+	require.Equal(t, "voip", report.Protocol)
+	idle, limit := rows["voip.tcp_sip_idle_timeout"], rows["voip.max_streams"]
+	require.Equal(t, "0s", idle["requested"])
+	require.Equal(t, json.Number("120000000000"), idle["effective"])
+	require.Equal(t, "default", idle["source"])
+	require.Equal(t, "active", idle["status"])
+	require.Equal(t, json.Number("0"), limit["effective"])
+	require.Equal(t, "default", limit["source"])
+	require.Equal(t, "active", limit["status"])
+
+	loadShowConfig(t, "voip:\n  max_streams: 9\n  tcp_sip_idle_timeout: 7s\n")
+	before := viper.AllSettings()
+	for _, source := range []string{"live", "offline"} {
+		stdout, stderr, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", source)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		_, rows := decodeShowResources(t, stdout)
+		limit, idle := rows["voip.max_streams"], rows["voip.tcp_sip_idle_timeout"]
+		require.Equal(t, "connections", limit["unit"])
+		require.Equal(t, json.Number("9"), limit["effective"])
+		require.Equal(t, "viper", limit["source"])
+		require.Equal(t, "7s", idle["requested"])
+		require.Equal(t, "nanoseconds", idle["unit"])
+		require.Equal(t, "viper", idle["source"])
+		require.NotContains(t, idle, "backend")
+		if source == "offline" {
+			require.Equal(t, "inapplicable", idle["status"])
+			require.Nil(t, idle["effective"])
+		} else {
+			require.Equal(t, json.Number("7000000000"), idle["effective"])
+		}
+	}
+	require.Equal(t, before, viper.AllSettings())
+
+	t.Setenv("LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT", "0")
+	t.Setenv("LIPPYCAT_VOIP_MAX_STREAMS", "0")
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_UDP_ONLY", "true")
+	stdout, _, err := executeShowConfig(t, "--effective", "--protocol", "voip")
+	require.NoError(t, err)
+	_, rows = decodeShowResources(t, stdout)
+	for _, key := range []string{"voip.tcp_sip_idle_timeout", "voip.max_streams"} {
+		require.Equal(t, "environment", rows[key]["source"])
+		require.Equal(t, "inactive", rows[key]["status"])
+		require.Nil(t, rows[key]["effective"])
+	}
+}
+
+func TestShowConfigVoIPStreamErrorsAreScopedAndPrivate(t *testing.T) {
+	isolatedShowConfig(t)
+	for _, key := range []string{"max_streams", "tcp_sip_idle_timeout"} {
+		t.Run(key, func(t *testing.T) {
+			loadShowConfig(t, "voip:\n  "+key+": PRIVATE-value\n")
+			out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip")
+			require.ErrorContains(t, err, "voip."+key)
+			require.NotContains(t, err.Error(), "PRIVATE")
+			require.Empty(t, out)
+			out, _, err = executeShowConfig(t, "--effective")
+			require.NoError(t, err)
+			report, rows := decodeShowResources(t, out)
+			require.Empty(t, report.Protocol)
+			require.NotContains(t, rows, "voip."+key)
+		})
+	}
+	_, _, err := executeShowConfig(t, "--protocol", "voip")
+	require.ErrorContains(t, err, "--protocol requires --effective")
+	_, _, err = executeShowConfig(t, "--effective", "--protocol", "PRIVATE-unknown")
+	require.ErrorContains(t, err, "--protocol must be")
+	require.NotContains(t, err.Error(), "PRIVATE")
 }

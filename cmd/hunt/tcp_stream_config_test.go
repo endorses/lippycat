@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
@@ -194,3 +195,36 @@ func (c idleSIPChunk) Info() (reassembly.TCPFlowDirection, bool, bool, int) {
 }
 
 func (idleSIPChunk) Stats() reassembly.TCPAssemblyStats { return reassembly.TCPAssemblyStats{} }
+
+func TestHunterSIPStreamReportUsesCommandFlags(t *testing.T) {
+	v, flags := sipIdleFixture(t)
+	flags.Int(hunterMaxStreams.Flag, 0, "")
+	t.Setenv(hunterMaxStreams.Environment, "PRIVATE-env")
+	t.Setenv(hunterSIPIdleEnvironment, "PRIVATE-env")
+	require.NoError(t, flags.Set(hunterMaxStreams.Flag, "3"))
+	require.NoError(t, flags.Set(hunterSIPIdleFlag, "0"))
+	limit, err := resolveHunterMaxStreams(v, flags)
+	require.NoError(t, err)
+	idle, err := resolveHunterSIPIdleTimeout(v, flags)
+	require.NoError(t, err)
+	resources, err := hunterconfig.ResolveVoIP(v, flags)
+	require.NoError(t, err)
+	report, err := resources.Report("live")
+	require.NoError(t, err)
+	require.Equal(t, "voip", report.Protocol)
+	found := 0
+	for _, row := range report.Resources {
+		switch row.Key {
+		case hunterMaxStreams.Key:
+			require.Equal(t, limit, row.Effective)
+		case hunterSIPIdleKey:
+			require.Equal(t, "0s", row.Requested)
+			require.Equal(t, int64(idle), row.Effective)
+		default:
+			continue
+		}
+		found++
+		require.Equal(t, cmdutil.SourceFlag, row.Source)
+	}
+	require.Equal(t, 2, found)
+}

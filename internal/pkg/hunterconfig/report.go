@@ -15,6 +15,7 @@ import (
 type Report struct {
 	Version   int        `json:"version"`
 	Role      string     `json:"role"`
+	Protocol  string     `json:"protocol,omitempty"`
 	Source    string     `json:"source"`
 	Resources []Resource `json:"resources"`
 }
@@ -144,6 +145,18 @@ func (r Resources) Report(source string) (Report, error) {
 	add("detector.max_sip_ip_pairs", r.detector.MaxSIPIPPairs, r.detector.MaxSIPIPPairs, "ip_pairs", "ip_pairs", "protocol_detector", "", true)
 	add(sipretentionconfig.PayloadKey, r.sipRetention.PayloadBytes, r.sipRetention.PayloadBytes, "bytes", "bytes", "producer_sip_retention", "", true)
 	add(sipretentionconfig.MetadataKey, r.sipRetention.MetadataBytes, r.sipRetention.MetadataBytes, "bytes", "bytes", "producer_sip_retention", "", true)
+	if tcp := r.tcpSIP; tcp != nil {
+		report.Protocol = "voip"
+		// In packet mode even a UDP outer frame can carry a TCP analysis
+		// view. The buffered factory enforces its limit on the admitted view.
+		add(TCPSIPStreamLimitSetting.Key, tcp.streamLimit, tcp.streamLimit, "connections", "connections", "hunter_voip_buffered_tcp_connections", "", !eventMode)
+		idle := add(TCPSIPIdleKey, time.Duration(tcp.idle).String(), int64(tcp.idle.Effective()), "Go_duration", "nanoseconds", "hunter_voip_live_tcp_sip_reader_after_data", "", !eventMode)
+		// The recorded-time assembler owns replay retention; a replay parser
+		// has no wall read timer. This is independent of backend measurements.
+		if source == "offline" {
+			idle.Status, idle.Effective = "inapplicable", nil
+		}
+	}
 	sipPriority := r.SIPPriority.Config
 	add(SIPPromotionFlowsSetting.Key, sipPriority.PromotionMaxFlows, sipPriority.PromotionMaxFlows, "flows", "flows", "producer_bidirectional_sip_promotions", "", true)
 	add(SIPPromotionIdleSetting.Key, sipPriority.PromotionIdleTimeout.String(), int64(sipPriority.PromotionIdleTimeout), "Go_duration", "nanoseconds", "producer_bidirectional_sip_promotions", "", true)

@@ -59,6 +59,7 @@ type selectedChoice struct{ requested, effective string }
 // Resources retains selected semantic requests. Runtime inheritance and unit
 // conversion are projected separately by Report, never mistaken for measurement.
 type Resources struct {
+	tcpSIP                                               *tcpSIPResources
 	BufferSize, SIPBufferSize, BatchSize, BatchQueueSize int
 	BatchTimeout, SlowInterval                           time.Duration
 	Snaplen, KernelBufferBytes, ReadTimeoutMS, DiskMaxMB int

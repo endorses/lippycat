@@ -49,13 +49,20 @@ func ResolveEventSpoolMaxAge(v *viper.Viper, flags *pflag.FlagSet) (time.Duratio
 			source = cmdutil.SourceViper
 		}
 	}
+	duration, err := nonNegativeDuration(raw)
+	return duration, source, err
+}
+
+// nonNegativeDuration accepts a Go duration or native integer zero. Nonzero
+// counts need units and sub-nanosecond requests must not turn into a sentinel.
+func nonNegativeDuration(raw any) (time.Duration, error) {
 	switch value := raw.(type) {
 	case string:
 		age, err := ParseEventSpoolMaxAge(value)
-		return age, source, err
+		return age, err
 	case time.Duration:
 		if value >= 0 {
-			return value, source, nil
+			return value, nil
 		}
 	default:
 		// YAML integer zero is the unlimited sentinel. Other bare numbers
@@ -64,15 +71,15 @@ func ResolveEventSpoolMaxAge(v *viper.Viper, flags *pflag.FlagSet) (time.Duratio
 		switch number.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			if number.Int() == 0 {
-				return 0, source, nil
+				return 0, nil
 			}
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 			if number.Uint() == 0 {
-				return 0, source, nil
+				return 0, nil
 			}
 		}
 	}
-	return 0, source, errEventSpoolMaxAge
+	return 0, errEventSpoolMaxAge
 }
 
 // ParseEventSpoolMaxAge validates the original text before a duration flag can

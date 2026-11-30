@@ -6551,6 +6551,10 @@ An explicitly empty canonical keylog setting clears a lower-priority YAML path f
 
 The effective configuration report now covers 68 settings. The SIP retention rows use the same typed resolver as capture startup and report separate payload and metadata byte limits shared across the producer’s SIP buffers. Tests verify both defaults, a selected YAML value, the environment override of a malformed lower-priority value, and preservation of the largest unsigned byte count in both capture modes. [Runtime resolver](../../internal/pkg/sipretentionconfig/config.go) and [command report](../../cmd/show/config_test.go).
 
+### Effective buffered TCP SIP settings
+
+`show config --effective --protocol voip` adds the buffered SIP connection cap and live reader idle timeout to the common report. Both use the hunter’s typed startup resolvers. The connection cap retains zero as unlimited, and the idle report keeps the zero request alongside the 120-second default in nanoseconds. File replay uses the connection cap and its own observation clock. Event forwarding marks both settings inactive. Real `all` and `cli` commands were exercised against a selected YAML file. [CLI diagnostics](../../cmd/show/config_test.go), [VoIP flags and environment](../../cmd/hunt/tcp_stream_config_test.go) and [shared resolvers](../../internal/pkg/hunterconfig/tcp_sip.go).
+
 ### Best-effort disk replay losses
 
 When a best-effort disk reader permanently discards a record before RPC, it counts known packet products and unknown-cardinality records separately. Known products continue to contribute to the legacy batch drop total. The record counter has its own units. A source reports measured zero once its replay reader is available. Temporarily deferred reads leave both counts unchanged. Closing a route uses the existing retirement accounting. [Sender tests](../../internal/pkg/hunter/forwarding/disk_retirement_test.go) and [source counter tests](../../internal/pkg/hunter/stats/best_effort_handoff_test.go).

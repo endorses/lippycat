@@ -3,6 +3,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -402,7 +403,7 @@ func (g *hunterHTTPConnection) drainOriginal(id HTTPOriginalID) error {
 	g.processor.drainPublication()
 	return err
 }
-func (g *hunterHTTPConnection) forwardLease(lease *HunterOriginalLease) bool {
+func (g *hunterHTTPConnection) forwardLease(ctx context.Context, lease *HunterOriginalLease) bool {
 	selected := lease.Selected()
 	if selected.ForwardRetained == nil {
 		lease.Release()
@@ -428,7 +429,13 @@ func (g *hunterHTTPConnection) forwardLease(lease *HunterOriginalLease) bool {
 		}
 		lease.Release()
 	}
-	if err := selected.ForwardRetained(lease.Info(), metadata, guard, release); err != nil {
+	info := lease.Info()
+	if g.processor.finitePublication.Load() && selected.ForwardDetached != nil {
+		err = selected.ForwardDetached(ctx, info, metadata, guard, release)
+	} else {
+		err = selected.ForwardRetained(info, metadata, guard, release)
+	}
+	if err != nil {
 		release()
 		if !errors.Is(err, ErrHTTPSelectionRejected) {
 			g.processor.recordLoss("forward", 1)
@@ -440,15 +447,24 @@ func (g *hunterHTTPConnection) forwardLease(lease *HunterOriginalLease) bool {
 }
 
 // Metadata projection borrows immutable owner text until the producer releases
-// the lease. Body preview owns one bounded byte copy; headers remain opt-in at
-// their central consumer and are not projected by this selecting adapter.
+// the lease. Body preview owns one bounded byte copy. Finite publication also
+// retains one per-original flow descriptor and IP strings while it waits.
 func (g *hunterHTTPConnection) transportMetadata(lease *HunterOriginalLease) (*data.PacketMetadata, *HunterMetadataReservation, error) {
+	extra := 0
+	if g.processor.finitePublication.Load() {
+		const maxIPv6Text = len("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
+		extra = int(unsafe.Sizeof(data.PacketMetadata{})) + 2*maxIPv6Text
+	}
 	owners := lease.Owners()
 	if len(owners) != 1 {
-		return nil, nil, nil
+		if extra == 0 {
+			return nil, nil, nil
+		}
+		q, err := g.processor.store.ReserveMetadata(g.session, extra)
+		return nil, q, err
 	}
 	m := owners[0].Metadata
-	n := int(unsafe.Sizeof(data.PacketMetadata{})) + int(unsafe.Sizeof(data.HTTPMetadata{})) + len(m.BodyPreview) + 3*int(unsafe.Sizeof(uintptr(0)))
+	n := extra + int(unsafe.Sizeof(data.PacketMetadata{})) + int(unsafe.Sizeof(data.HTTPMetadata{})) + len(m.BodyPreview) + 3*int(unsafe.Sizeof(uintptr(0)))
 	q, err := g.processor.store.ReserveMetadata(g.session, n)
 	if err != nil {
 		return nil, nil, err

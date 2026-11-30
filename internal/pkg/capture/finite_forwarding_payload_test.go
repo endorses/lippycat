@@ -74,3 +74,34 @@ func TestFiniteForwardingRawWaitStopsWithContext(t *testing.T) {
 		requireNoAdmissionLoss(t, pb)
 	})
 }
+
+func TestProcessedFiniteInputReleasesBytesAndKeepsReaderGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, second, size := sameSizePayloadPackets()
+		pool := payloadbudget.New(size)
+		buffer, err := NewPacketBufferWithConfig(t.Context(), PacketBufferConfig{
+			RegularCapacity: 2, InputPayloadBytes: 2 * size, ForwardingPayloadPool: pool,
+			FiniteForwardingBackpressure: true,
+		})
+		require.NoError(t, err)
+		defer buffer.Close()
+		require.NoError(t, buffer.SendBlockingContext(t.Context(), first))
+		input := <-buffer.Receive()
+		result := make(chan error, 1)
+		go func() { result <- buffer.SendBlockingContext(t.Context(), second) }()
+		input.ReleaseProcessedForwardingBytes()
+		synctest.Wait()
+		require.Empty(t, result)
+		require.Zero(t, pool.Snapshot().Bytes)
+		bytes, err := buffer.FiniteForwardingUnion(second.Packet.Data())
+		require.NoError(t, err)
+		require.Equal(t, size, bytes)
+		input.ReleaseForwardingPayload()
+		require.NoError(t, <-result)
+		next := <-buffer.Receive()
+		input.ReleaseProcessedForwardingBytes()
+		require.Equal(t, size, pool.Snapshot().Bytes)
+		next.ReleaseForwardingPayload()
+		require.Zero(t, pool.Snapshot().Bytes)
+	})
+}

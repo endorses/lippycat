@@ -64,6 +64,9 @@ func (q *packetQuota) retained() uint64  { q.mu.Lock(); defer q.mu.Unlock(); ret
 
 type PacketProcessor struct {
 	ingress                      sync.Mutex
+	publicationMu                sync.Mutex
+	finitePublish                bool
+	publication                  packetPublication
 	cfg                          PacketProcessorConfig
 	provider                     PacketSelectionProvider
 	quota                        *packetQuota
@@ -406,7 +409,6 @@ func (p *PacketProcessor) FinishCapture(ctx context.Context) error {
 			p.ingress.Unlock()
 			p.workers.Wait()
 			p.ingress.Lock()
-			defer p.ingress.Unlock()
 			if p.finalKnown && p.clock != nil && p.clock.Replay() {
 				p.now = p.clock.Advance(p.final)
 				p.nowKnown = true
@@ -422,6 +424,10 @@ func (p *PacketProcessor) FinishCapture(ctx context.Context) error {
 			}
 			p.reconcilePending()
 			p.retireReady()
+			p.ingress.Unlock()
+			p.DrainFinitePublication(p.ctx)
+			p.ingress.Lock()
+			defer p.ingress.Unlock()
 			p.current = nil
 			p.assembler = nil
 			p.provider = nil

@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"strings"
@@ -25,10 +26,11 @@ type TLSPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pip
 // framing. A configured local filter is an additional requirement for every
 // message owner, including when IP or empty-policy selection authorizes raw bytes.
 type TLSPacketSelectionProvider struct {
-	filter  *ApplicationFilter
-	local   *tlscapture.ContentFilter
-	publish TLSPacketPublisher
-	report  func(string, uint64)
+	filter          *ApplicationFilter
+	local           *tlscapture.ContentFilter
+	publish         TLSPacketPublisher
+	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+	report          func(string, uint64)
 }
 
 // NewTLSPacketSelectionProvider borrows the matcher and optional immutable,
@@ -290,7 +292,7 @@ func (p *TLSPacketSelectionProvider) SelectTLSMessage(snapshot tlscapture.Packet
 	return proof, nil
 }
 
-const tlsGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*TLSPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(tlscapture.PacketSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+const tlsGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*TLSPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(tlscapture.PacketSelectedContribution{})) + 2*int(unsafe.Sizeof(uintptr(0)))
 
 func (p *TLSPacketSelectionProvider) TLSOriginalOwnersBudget(snapshot tlscapture.PacketSelectionSnapshot, ownerCount, limit int) (int, error) {
 	s, ok := snapshot.(*tlsSelectionSnapshot)
@@ -421,8 +423,8 @@ func (p *TLSPacketSelectionProvider) SelectTLSOriginalOwners(snapshot tlscapture
 		selection.owners[i] = proof
 	}
 	af.mu.RUnlock()
-	return tlscapture.PacketSelectedContribution{Bytes: n, ForwardRetained: func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
-		err := p.publish(info, metadata, func(e *pipeline.PacketEnvelope) bool {
+	publish := func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
+		check := func(e *pipeline.PacketEnvelope) bool {
 			if guard != nil && !guard() {
 				return false
 			}
@@ -449,9 +451,19 @@ func (p *TLSPacketSelectionProvider) SelectTLSOriginalOwners(snapshot tlscapture
 				e.Stages = e.Stages.With(pipeline.StageFiltered)
 			}
 			return true
-		}, release)
-		return err
-	}}, nil
+		}
+		if ctx != nil && p.publishDetached != nil {
+			return p.publishDetached(ctx, info, metadata, check, release)
+		}
+		return p.publish(info, metadata, check, release)
+	}
+	contribution := tlscapture.PacketSelectedContribution{Bytes: n, ForwardRetained: func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
+		return publish(nil, info, metadata, guard, release)
+	}}
+	if p.publishDetached != nil {
+		contribution.ForwardDetached = publish
+	}
+	return contribution, nil
 }
 
 func (p *TLSPacketSelectionProvider) RecordTLSLoss(reason string, packets uint64) {

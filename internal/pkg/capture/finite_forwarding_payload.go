@@ -36,6 +36,25 @@ func (l *finiteForwardingLease) release() {
 	}
 }
 
+// ReleaseProcessedForwardingBytes releases the consumed input after native
+// processing. Keep the reader gate until ordered publication returns, so the
+// next raw input cannot take memory needed by the current publication.
+func (p *PacketInfo) ReleaseProcessedForwardingBytes() {
+	l := p.finiteForwardingPayload
+	if l == nil {
+		return
+	}
+	// Keep only the gate token in the consumer's stack while it drains.
+	*p = PacketInfo{finiteForwardingPayload: l}
+	g := l.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.active == l {
+		l.lease.Release()
+		l.lease = nil
+	}
+}
+
 // The queue's enqueue gate serializes new raw holders and excludes another
 // input admission while this one waits.
 func (pb *PacketBuffer) reserveFiniteForwardingPayload(ctx context.Context, original *OriginalRecord, data, extra []byte, blocking bool) (*finiteForwardingLease, error) {

@@ -46,6 +46,7 @@ type packetTestProvider struct {
 	blockEntered chan struct{}
 	blockRelease chan struct{}
 	reject       bool
+	detached     func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
 }
 
 func (*packetTestProvider) TLSPacketSnapshotBudget(capture.PacketInfo, int) (int, error) {
@@ -84,7 +85,7 @@ func (v *packetTestProvider) SelectTLSOriginalOwners(s PacketSelectionSnapshot, 
 		return PacketSelectedContribution{}, nil
 	}
 	generation := s.(*packetTestSnapshot).generation
-	return PacketSelectedContribution{Bytes: 16, ForwardRetained: func(info capture.PacketInfo, m *data.PacketMetadata, guard func() bool, release func()) error {
+	return PacketSelectedContribution{Bytes: 16, ForwardDetached: v.detached, ForwardRetained: func(info capture.PacketInfo, m *data.PacketMetadata, guard func() bool, release func()) error {
 		if v.blockEntered != nil {
 			close(v.blockEntered)
 			<-v.blockRelease
@@ -228,6 +229,74 @@ func TestTLSPacketOwnerSelectionRefusalIsNotRawLoss(t *testing.T) {
 	require.Zero(t, v.losses)
 	require.Empty(t, p.Stats().FirstFailure)
 }
+
+func TestTLSFinitePublicationPreservesSemanticSelectionAfterDetachedRefusal(t *testing.T) {
+	p, provider, feed := newTLSPacketOwner(t)
+	p.SetFinitePublication(true)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	entered := make(chan context.Context, 1)
+	releaseProbe := make(chan struct{})
+	var published [][]byte
+	probe := true
+	provider.detached = func(ctx context.Context, info capture.PacketInfo, _ *data.PacketMetadata, _ func() bool, release func()) error {
+		defer release()
+		if probe {
+			probe = false
+			entered <- ctx
+			select {
+			case <-releaseProbe:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return ErrPacketSelectionRejected
+		}
+		published = append(published, bytes.Clone(info.Packet.Data()))
+		return nil
+	}
+	frame := clientHelloFixture(t)
+	cut := len(frame) / 2
+	at := time.Unix(100, 0)
+	feed(nativeTLSPacket(t, false, 100, true, nil, at))
+	first := nativeTLSPacket(t, false, 101, false, frame[:cut], at)
+	last := nativeTLSPacket(t, false, 101+uint32(cut), false, frame[cut:], at)
+	provider.independent = true
+	feed(first)
+	select {
+	case <-entered:
+		t.Fatal("publisher ran while the ingress lock was owned")
+	default:
+	}
+	drained := make(chan struct{})
+	go func() { p.DrainFinitePublication(ctx); close(drained) }()
+	select {
+	case publicationCtx := <-entered:
+		require.Same(t, ctx, publicationCtx)
+	case <-ctx.Done():
+		t.Fatal("the pending publication did not reach the detached callback")
+	}
+	observed := make(chan PacketProcessorStats, 1)
+	go func() { observed <- p.Stats() }()
+	select {
+	case stats := <-observed:
+		require.Zero(t, stats.ForwardedPackets)
+		require.Positive(t, stats.RetainedPackets)
+	case <-ctx.Done():
+		t.Fatal("detached publication held the TLS graph lock")
+	}
+	close(releaseProbe)
+	<-drained
+	provider.independent = false
+	feed(last)
+	require.Empty(t, published)
+	require.NoError(t, p.FinishCapture(ctx))
+	require.Equal(t, [][]byte{first.Data(), last.Data()}, published)
+	require.EqualValues(t, 2, p.Stats().ForwardedPackets)
+	require.Zero(t, p.Stats().LostPackets)
+	require.Empty(t, p.Stats().FirstFailure)
+	require.Zero(t, p.Stats().RetainedBytes)
+}
+
 func TestTLSPacketOwnerFinishCancellationDoesNotBlockBehindProvider(t *testing.T) {
 	p, v, feed := newTLSPacketOwner(t)
 	v.blockEntered = make(chan struct{})

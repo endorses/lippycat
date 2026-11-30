@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"strings"
@@ -24,11 +25,12 @@ type DNSPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pip
 // DNSPacketSelectionProvider combines captured management authority with an
 // optional immutable local domain predicate over each original's message owners.
 type DNSPacketSelectionProvider struct {
-	filter  *ApplicationFilter
-	local   *dnsLocalSelection
-	observe func(dnscapture.PacketMessage)
-	publish DNSPacketPublisher
-	report  func(string, uint64)
+	filter          *ApplicationFilter
+	local           *dnsLocalSelection
+	observe         func(dnscapture.PacketMessage)
+	publish         DNSPacketPublisher
+	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+	report          func(string, uint64)
 }
 
 type dnsLocalSelection struct{ domains []string }
@@ -298,7 +300,7 @@ func (p *DNSPacketSelectionProvider) SelectDNSMessage(snapshot dnscapture.Packet
 	return proof, nil
 }
 
-const dnsGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*DNSPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(dnscapture.PacketSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil)))
+const dnsGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*DNSPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(dnscapture.PacketSelectedContribution{})) + 2*int(unsafe.Sizeof((func())(nil)))
 
 func (p *DNSPacketSelectionProvider) DNSOriginalOwnersBudget(snapshot dnscapture.PacketSelectionSnapshot, ownerCount, limit int) (int, error) {
 	s, ok := snapshot.(*dnsSelectionSnapshot)
@@ -428,8 +430,8 @@ func (p *DNSPacketSelectionProvider) SelectDNSOriginalOwners(snapshot dnscapture
 		selection.owners[i] = proof
 	}
 	af.mu.RUnlock()
-	return dnscapture.PacketSelectedContribution{Bytes: n, ForwardRetained: func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
-		err := p.publish(info, metadata, func(e *pipeline.PacketEnvelope) bool {
+	publish := func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
+		check := func(e *pipeline.PacketEnvelope) bool {
 			if guard != nil && !guard() {
 				return false
 			}
@@ -437,28 +439,40 @@ func (p *DNSPacketSelectionProvider) SelectDNSOriginalOwners(snapshot dnscapture
 			if !matched {
 				return false
 			}
-			e.LocalSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(selection.direct), Owners: make([]pipeline.SelectionTokenSet, len(selection.owners))}
-			for i, p := range selection.owners {
-				e.LocalSelection.Owners[i] = pipeline.SelectionTokenSet(p)
-			}
-			if selection.unfiltered != ([32]byte{}) {
-				e.LocalSelection.Direct = make(pipeline.SelectionTokenSet, len(selection.direct)+1)
-				for id, token := range selection.direct {
-					e.LocalSelection.Direct[id] = token
+			if e.LocalSelection == nil {
+				e.LocalSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(selection.direct), Owners: make([]pipeline.SelectionTokenSet, len(selection.owners))}
+				for i, p := range selection.owners {
+					e.LocalSelection.Owners[i] = pipeline.SelectionTokenSet(p)
 				}
-				e.LocalSelection.Direct[unfilteredSelection] = selection.unfiltered
+				if selection.unfiltered != ([32]byte{}) {
+					e.LocalSelection.Direct = make(pipeline.SelectionTokenSet, len(selection.direct)+1)
+					for id, token := range selection.direct {
+						e.LocalSelection.Direct[id] = token
+					}
+					e.LocalSelection.Direct[unfilteredSelection] = selection.unfiltered
+				}
+				e.LocalSelection = e.LocalSelection.Clone()
 			}
-			e.LocalSelection = e.LocalSelection.Clone()
 			e.DirectMatchedFilterIDs, e.InheritedMatchedFilterIDs = direct, inherited
-			e.MatchedFilterIDs = append(append([]string(nil), direct...), inherited...)
+			e.MatchedFilterIDs = append(append(e.MatchedFilterIDs[:0], direct...), inherited...)
 			sort.Strings(e.MatchedFilterIDs)
 			if len(e.MatchedFilterIDs) != 0 {
 				e.Stages = e.Stages.With(pipeline.StageFiltered)
 			}
 			return true
-		}, release)
-		return err
-	}}, nil
+		}
+		if ctx != nil && p.publishDetached != nil {
+			return p.publishDetached(ctx, info, metadata, check, release)
+		}
+		return p.publish(info, metadata, check, release)
+	}
+	contribution := dnscapture.PacketSelectedContribution{Bytes: n, ForwardRetained: func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
+		return publish(nil, info, metadata, guard, release)
+	}}
+	if p.publishDetached != nil {
+		contribution.ForwardDetached = publish
+	}
+	return contribution, nil
 }
 
 func (p *DNSPacketSelectionProvider) RecordDNSLoss(reason string, packets uint64) {

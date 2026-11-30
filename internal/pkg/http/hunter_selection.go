@@ -3,7 +3,9 @@
 package http
 
 import (
+	"context"
 	"errors"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -79,6 +81,9 @@ type HTTPSelectedContribution struct {
 	// it exactly once after rejection, sealing or discard, outside its batching
 	// lock. Release must not reenter capture-policy mutation.
 	ForwardRetained func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
+	// ForwardDetached is invoked only by the ordered finite file owner outside
+	// native and policy boundaries. The original stays charged through the call.
+	ForwardDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
 }
 
 // HTTPIndependentSnapshot copies only original-local evidence without inheriting

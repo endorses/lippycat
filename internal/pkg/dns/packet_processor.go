@@ -39,6 +39,9 @@ type PacketProcessorStats struct {
 }
 type PacketProcessor struct {
 	ingress        sync.Mutex
+	publicationMu  sync.Mutex
+	finitePublish  bool
+	publication    packetPublication
 	cfg            PacketProcessorConfig
 	provider       PacketSelectionProvider
 	tracker        *QueryTracker
@@ -329,7 +332,6 @@ func (p *PacketProcessor) FinishCapture(ctx context.Context) error {
 			p.ingress.Unlock()
 			p.workers.Wait()
 			p.ingress.Lock()
-			defer p.ingress.Unlock()
 			if p.finalKnown {
 				if p.clock == nil {
 					p.clock = p.cfg.ObservationClock
@@ -353,6 +355,10 @@ func (p *PacketProcessor) FinishCapture(ctx context.Context) error {
 				}
 			}
 			p.retireReady()
+			p.ingress.Unlock()
+			p.DrainFinitePublication(p.ctx)
+			p.ingress.Lock()
+			defer p.ingress.Unlock()
 			p.tracker.Stop()
 			p.release(p.fixed)
 			p.fixed = 0

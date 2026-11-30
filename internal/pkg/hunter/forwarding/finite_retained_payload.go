@@ -6,12 +6,44 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 )
+
+type finitePacketPublisher interface {
+	SetFinitePublication(bool)
+	DrainFinitePublication(context.Context)
+}
+
+// The synchronous drainer is the sole consumer of this buffer's raw holder.
+// Asynchronous native workers can wait for unrelated raw holders to retire.
+type finiteRawHolderKey struct{}
+
+// Release the observation and policy locks before the caller drains native
+// output. The caller rechecks this generation before processing the new record.
+func (m *Manager) advanceFinitePublisher(observer replayObservationProcessor, at time.Time) (generation uint64, retired bool, err error) {
+	m.replayObservationMu.Lock()
+	defer m.replayObservationMu.Unlock()
+	m.processingMu.Lock()
+	defer m.processingMu.Unlock()
+	if m.processingClosed() {
+		return 0, true, nil
+	}
+	release, current := m.borrowCaptureProducer()
+	if !current {
+		return 0, true, nil
+	}
+	defer release()
+	if !m.allowProduction() {
+		return 0, false, nil
+	}
+	return m.captureGeneration, false, m.advanceNativeReplayObservation(observer, at)
+}
 
 // PublishDetachedRetainedPacket consumes a selected original whose caller owns
 // its input and metadata through this call. The ordered native caller must hold
@@ -41,7 +73,15 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return grpcadapter.ReservePacketWithMetadata(envelope, metadata, pool)
+		err := grpcadapter.ReservePacketWithMetadata(envelope, metadata, pool)
+		if errors.Is(err, payloadbudget.ErrFull) {
+			if buffer, ok := ctx.Value(finiteRawHolderKey{}).(*capture.PacketBuffer); ok {
+				if impossible := m.checkFiniteRawCoexistence(buffer, envelope, metadata); impossible != nil {
+					return impossible
+				}
+			}
+		}
+		return err
 	}
 	for {
 		changed := pool.Changes()

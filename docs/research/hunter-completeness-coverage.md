@@ -5942,3 +5942,30 @@ independent pass identities on one registration. A hunter presenting a valid
 certificate for a different source was refused before capture. The test passed
 three race-enabled host runs.
 [Hunter and processor integration](../../internal/pkg/hunter/offline_best_effort_integration_test.go).
+
+## Ordered DNS, HTTP and TLS file replay publication
+
+The finite file producer waits for forwarding capacity outside the native parser
+and capture-policy locks. Each protocol keeps the oldest selected original and
+its metadata until the sender settles it. EOF waits for pending publication.
+When a policy changes during a wait, the sender rechecks selection and the
+producer checks the generation before processing the next record.
+[Forwarding regression](../../internal/pkg/hunter/forwarding/native_replay_observation_test.go).
+
+After native processing consumes the input, the reader can release its raw bytes
+while holding the next record at the input gate. If a generic output still needs
+the input, the sender instead checks whether the input and selected output can
+fit together. An impossible reservation returns an error, so the producer can
+report incomplete replay.
+[Capture ownership tests](../../internal/pkg/capture/finite_forwarding_payload_test.go)
+and [forwarding capacity tests](../../internal/pkg/hunter/forwarding/finite_retained_payload_test.go).
+
+Three file-backed hunter tests pause and resume the route while selected output
+is pending. DNS preserves the reconstructed question, transaction ID and domain
+filter ID. HTTP preserves the host, path and host filter ID across a split
+request. TLS preserves the contributing ClientHello packets and SNI filter ID.
+Each fixture verifies original bytes and order, zero hunter drops and release of
+the forwarding byte reservations.
+[DNS](../../internal/pkg/hunter/finite_best_effort_dns_test.go),
+[HTTP](../../internal/pkg/hunter/finite_best_effort_http_test.go) and
+[TLS](../../internal/pkg/hunter/tls_finite_publication_test.go).

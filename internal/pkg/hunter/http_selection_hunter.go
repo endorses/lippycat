@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"errors"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -14,13 +15,22 @@ import (
 )
 
 func (h *Hunter) httpPacketSelectionProvider() *HTTPPacketSelectionProvider {
-	return NewHTTPPacketSelectionProvider(h.applicationFilter, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
-		err := h.forwardRetainedPacket(info, metadata, guard, release)
-		if errors.Is(err, forwarding.ErrCaptureProvenance) {
-			return errors.Join(httpcapture.ErrHTTPSelectionRejected, err)
-		}
-		return err
+	provider := NewHTTPPacketSelectionProvider(h.applicationFilter, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+		return httpRetainedPublicationError(h.forwardRetainedPacket(info, metadata, guard, release))
 	}, h.RecordHTTPLoss)
+	if h.bestEffortReplay != nil {
+		provider.publishDetached = func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+			return httpRetainedPublicationError(h.forwardRetainedPacketWithContext(ctx, info, metadata, guard, release))
+		}
+	}
+	return provider
+}
+
+func httpRetainedPublicationError(err error) error {
+	if errors.Is(err, forwarding.ErrCaptureProvenance) {
+		return errors.Join(httpcapture.ErrHTTPSelectionRejected, err)
+	}
+	return err
 }
 
 func (h *Hunter) HTTPSnapshotSelectionBudget(info capture.PacketInfo, limit int) (int, error) {

@@ -45,6 +45,7 @@ type packetTestProvider struct {
 	blockEntered chan struct{}
 	blockRelease chan struct{}
 	reject       bool
+	detached     func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
 }
 
 func (*packetTestProvider) DNSPacketSnapshotBudget(capture.PacketInfo, int) (int, error) {
@@ -83,7 +84,7 @@ func (v *packetTestProvider) SelectDNSOriginalOwners(s PacketSelectionSnapshot, 
 		return PacketSelectedContribution{}, nil
 	}
 	generation := s.(*packetTestSnapshot).generation
-	return PacketSelectedContribution{Bytes: 16, ForwardRetained: func(info capture.PacketInfo, m *data.PacketMetadata, guard func() bool, release func()) error {
+	return PacketSelectedContribution{Bytes: 16, ForwardDetached: v.detached, ForwardRetained: func(info capture.PacketInfo, m *data.PacketMetadata, guard func() bool, release func()) error {
 		if v.blockEntered != nil {
 			close(v.blockEntered)
 			<-v.blockRelease

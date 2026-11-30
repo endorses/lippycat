@@ -3,7 +3,9 @@
 package tls
 
 import (
+	"context"
 	"errors"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
@@ -66,6 +68,9 @@ type PacketSelectionProvider interface {
 type PacketSelectedContribution struct {
 	Bytes           int
 	ForwardRetained func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
+	// ForwardDetached is used after the finite replay owner releases its
+	// forwarding, policy and graph locks.
+	ForwardDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
 }
 
 // PacketLossReporter separates raw originals lost at an analysis boundary from

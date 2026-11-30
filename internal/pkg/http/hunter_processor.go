@@ -43,6 +43,8 @@ type HTTPPacketProcessor struct {
 	ingress                                  sync.Mutex
 	publicationMu                            sync.Mutex
 	publicationRunning, publicationRequested bool
+	publicationDone                          chan struct{}
+	finitePublication                        atomic.Bool
 	closed                                   bool
 	fixed                                    uint64
 	final                                    time.Time
@@ -322,6 +324,9 @@ func (p *HTTPPacketProcessor) FinishCapture() {
 		if err := p.engine.Close(); err != nil {
 			logger.Error("Close HTTP hunter reassembly", "error", err)
 		}
+		// EOF completions can request publication while closing the engine.
+		// Join their ordered originals before canceling the native publisher.
+		p.DrainFinitePublication(p.ctx)
 		p.cancel()
 		p.workers.Wait()
 		p.store.releaseGlobal(p.fixed)

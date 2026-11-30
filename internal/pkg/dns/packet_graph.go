@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"sync/atomic"
@@ -206,7 +205,8 @@ func (p *PacketProcessor) publish(o *packetOriginal, owners []PacketMessageProof
 		p.publicationRefused(o, "selection_limit")
 		return
 	}
-	defer p.release(uint64(overhead))
+	workspace := uint64(overhead)
+	defer func() { p.release(workspace) }()
 	budget, err := p.provider.DNSOriginalOwnersBudget(o.snapshot, len(owners), p.available())
 	if err != nil || budget < 0 || !p.reserve(uint64(budget)) {
 		p.publicationRefused(o, "selection_limit")
@@ -225,15 +225,14 @@ func (p *PacketProcessor) publish(o *packetOriginal, owners []PacketMessageProof
 	// Proof and original have distinct lifetimes: detached producer custody may
 	// finish before pending semantic ranges, or outlive the native stream.
 	p.release(uint64(budget - contribution.Bytes))
-	o.published = true
 	o.mu.Lock()
 	o.refs++
 	o.mu.Unlock()
 	metadata, _ := protocolmeta.EnrichForReassembly(o.info.Packet)
-	metadataReserve := uint64(0)
 	if wire, valid := PacketWire(o.info.Packet); valid && o.exactMetadata && len(owners) == 1 && owners[0] != nil {
-		metadataReserve = dnsPacketDecodeWorkspace(wire)
+		metadataReserve := dnsPacketDecodeWorkspace(wire)
 		if p.reserve(metadataReserve) {
+			workspace += metadataReserve
 			if decoded := NewParser().ParseRaw(wire); decoded != nil {
 				if metadata == nil {
 					metadata = &data.PacketMetadata{}
@@ -245,43 +244,32 @@ func (p *PacketProcessor) publish(o *packetOriginal, owners []PacketMessageProof
 				metadata.Dns = grpcadapter.DNSMetadataToProto(decoded)
 				metadata.Protocol = "DNS"
 			}
-		} else {
-			metadataReserve = 0
 		}
 	}
 	// Transfer the release descriptor's reservation as well as the provider
 	// proof, retaining both until producer sealing/rejection retires custody.
 	releaseCost := uint64(unsafe.Sizeof(packetRelease{})) + 2*uint64(unsafe.Sizeof(uintptr(0)))
 	if !p.reserve(releaseCost) {
-		o.published = false
 		o.releaseRef()
 		p.release(uint64(contribution.Bytes))
 		p.publicationRefused(o, "selection_limit")
-		if metadataReserve != 0 {
-			p.release(metadataReserve)
-		}
 		return
 	}
 	retained := &packetRelease{quota: p.tracker.correlator, original: o, charge: uint64(contribution.Bytes) + releaseCost}
-	err = contribution.ForwardRetained(o.info, metadata, func() bool { return true }, retained.release)
-	metadata = nil
-	if metadataReserve != 0 {
-		p.release(metadataReserve)
-	}
-	if err != nil {
-		retained.release()
-		if errors.Is(err, ErrPacketSelectionRejected) {
-			o.published = false
-			o.selectionRejected = true
-			return
+	if p.finitePublish && contribution.ForwardDetached != nil {
+		p.publication = packetPublication{
+			original: o, metadata: metadata, forward: contribution.ForwardDetached,
+			retained: retained, workspace: workspace, resolved: o.terminal || o.covered >= o.payload,
 		}
-		o.published = false
-		p.publicationRefused(o, "forward")
+		workspace = 0
 		return
 	}
-	p.addCounter(&p.stats.ForwardedPackets, 1)
+	p.settlePublication(o, retained, contribution.ForwardRetained(o.info, metadata, func() bool { return true }, retained.release))
 }
 func (p *PacketProcessor) retireReady() {
+	if p.publication.original != nil {
+		return
+	}
 	// Publication advances only through resolved original observations. An
 	// independently selected head can advance early while keeping its semantic
 	// reference; later completed flows never overtake an unresolved predecessor.
@@ -295,6 +283,9 @@ func (p *PacketProcessor) retireReady() {
 			if !o.independentTried {
 				o.independentTried = true
 				p.publish(o, nil)
+				if p.publication.original != nil {
+					return
+				}
 			}
 			if o.discarded {
 				o.ordered = true
@@ -307,10 +298,12 @@ func (p *PacketProcessor) retireReady() {
 			continue
 		}
 		p.resolveOriginal(o)
-		o.ordered = true
+		if p.publication.original != nil {
+			return
+		}
 		// Return a resolved predecessor's graph reservation before probing
 		// an unrelated successor's independent alternative under pressure.
-		p.retireOriginal(o)
+		p.retireResolvedOriginal(o)
 	}
 	for o, next := p.rawHead, (*packetOriginal)(nil); o != nil; o = next {
 		next = o.next
@@ -335,6 +328,15 @@ func (p *PacketProcessor) retireReady() {
 		s.charge = 0
 	}
 }
+
+func (p *PacketProcessor) retireResolvedOriginal(o *packetOriginal) {
+	if o.failed || o.covered < o.payload {
+		p.originalFailure(o)
+	}
+	o.ordered = true
+	p.retireOriginal(o)
+}
+
 func (p *PacketProcessor) retireOriginal(o *packetOriginal) {
 	for link := &p.rawHead; *link != nil; link = &(*link).next {
 		if *link != o {
@@ -414,11 +416,6 @@ func (r *packetRelease) release() {
 }
 
 func (p *PacketProcessor) resolveOriginal(o *packetOriginal) {
-	defer func() {
-		if o.failed || o.covered < o.payload {
-			p.originalFailure(o)
-		}
-	}()
 	if o.discarded {
 		return
 	}

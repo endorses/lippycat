@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"errors"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -13,8 +14,8 @@ import (
 )
 
 func (h *Hunter) tlsPacketSelectionProvider() *TLSPacketSelectionProvider {
-	return NewTLSPacketSelectionProvider(h.applicationFilter, nil, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
-		err := h.forwardRetainedPacket(info, metadata, guard, release)
+	publish := func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+		err := h.forwardRetainedPacketWithContext(ctx, info, metadata, guard, release)
 		if errors.Is(err, forwarding.ErrCaptureProvenance) {
 			return errors.Join(tlscapture.ErrPacketSelectionRejected, err)
 		}
@@ -22,7 +23,14 @@ func (h *Hunter) tlsPacketSelectionProvider() *TLSPacketSelectionProvider {
 			h.statsCollector.IncrementMatched()
 		}
 		return err
+	}
+	provider := NewTLSPacketSelectionProvider(h.applicationFilter, nil, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+		return publish(nil, info, metadata, guard, release)
 	}, h.RecordTLSLoss)
+	if h.bestEffortReplay != nil {
+		provider.publishDetached = publish
+	}
+	return provider
 }
 func (h *Hunter) TLSPacketSnapshotBudget(info capture.PacketInfo, limit int) (int, error) {
 	return (&TLSPacketSelectionProvider{filter: h.applicationFilter}).TLSPacketSnapshotBudget(info, limit)

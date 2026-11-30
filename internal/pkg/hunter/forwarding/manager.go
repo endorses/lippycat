@@ -331,6 +331,7 @@ type Manager struct {
 
 	// Optional packet processing
 	packetProcessor      PacketProcessor
+	finitePublication    finitePacketPublisher
 	rtpAttributionDirect bool // configured before processing; callbacks target the run collector directly
 	applicationFilter    ApplicationFilter
 	dnsMetadataProvider  DNSMetadataProvider
@@ -547,6 +548,11 @@ func (m *Manager) SetPacketProcessor(processor PacketProcessor) {
 		return
 	}
 	m.packetProcessor = processor
+	m.finitePublication = nil
+	if native, ok := processor.(finitePacketPublisher); ok && m.config.FiniteReplayQueue != nil && !m.config.ExternalProducer {
+		native.SetFinitePublication(true)
+		m.finitePublication = native
+	}
 	m.rtpAttributionDirect = false
 	if receiver, ok := processor.(rtpAttributionRecorderReceiver); ok {
 		if recorder, ok := m.statsCollector.(rtpAttributionRecorder); ok {
@@ -707,38 +713,49 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 			retired := false
 			var replayErr error
 			func() {
-				defer pktInfo.ReleaseForwardingPayload()
+				defer func() { pktInfo.ReleaseForwardingPayload() }()
 				var pending *pipeline.PacketEnvelope
 				var pendingMetadata *data.PacketMetadata
 				defer func() {
+					if publisher := m.finitePublication; publisher != nil {
+						if pending == nil {
+							pktInfo.ReleaseProcessedForwardingBytes()
+						}
+						publisher.DrainFinitePublication(context.WithValue(m.connCtx, finiteRawHolderKey{}, buffer))
+					}
 					if pending != nil {
 						m.admitFiniteRaw(buffer, pending, pendingMetadata)
 					}
 				}()
 				observer, observesReplay := m.packetProcessor.(replayObservationProcessor)
 				advanceReplay := observesReplay && pktInfo.ObservationTimeKnown && capture.ExpiryClockDomain(pktInfo) == clockdomain.Replay
+				var observedGeneration uint64
+				if advanceReplay && m.finitePublication != nil {
+					observedGeneration, retired, replayErr = m.advanceFinitePublisher(observer, pktInfo.ObservationTime)
+					if replayErr != nil || observedGeneration == 0 {
+						return
+					}
+					m.finitePublication.DrainFinitePublication(context.WithValue(m.connCtx, finiteRawHolderKey{}, buffer))
+					advanceReplay = false
+				}
 				if advanceReplay {
 					m.replayObservationMu.Lock()
 					defer m.replayObservationMu.Unlock()
 				}
 				m.processingMu.Lock()
 				defer m.processingMu.Unlock()
+				if observedGeneration != 0 && (observedGeneration != m.captureGeneration || m.connCtx.Err() != nil) {
+					m.recordRetiredCaptureProduct()
+					return
+				}
 				if m.processingClosed() {
 					// This dequeued original never reached protocol state. Leave
 					// subsequent shared capture-buffer work to the successor.
-					m.statsCollector.IncrementDropped(1)
-					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
-						measured.IncrementCaptureQueueRetiredPacketProducts(1)
-					}
 					retired = true
 					return
 				}
 				releaseProducer, current := m.borrowCaptureProducer()
 				if !current {
-					m.statsCollector.IncrementDropped(1)
-					if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
-						measured.IncrementCaptureQueueRetiredPacketProducts(1)
-					}
 					retired = true
 					return
 				}
@@ -916,6 +933,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				return
 			}
 			if retired {
+				m.recordRetiredCaptureProduct()
 				return
 			}
 
@@ -923,6 +941,13 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 			// Send batch on timeout
 			m.SendBatch()
 		}
+	}
+}
+
+func (m *Manager) recordRetiredCaptureProduct() {
+	m.statsCollector.IncrementDropped(1)
+	if measured, ok := m.statsCollector.(interface{ IncrementCaptureQueueRetiredPacketProducts(uint64) }); ok {
+		measured.IncrementCaptureQueueRetiredPacketProducts(1)
 	}
 }
 

@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/stretchr/testify/require"
 )
@@ -146,4 +148,32 @@ func TestDetachedFiniteRetainedWaitRechecksAuthority(t *testing.T) {
 		require.False(t, queue.Incomplete())
 		require.Zero(t, pool.Snapshot().Bytes)
 	})
+}
+
+func TestFiniteDrainRefusesAnImpossibleInputAndOutputReservation(t *testing.T) {
+	input, product := replayQueuePacket(t, 1), replayQueuePacket(t, 2)
+	limit := uint64(len(product.Data))
+	pool := payloadbudget.New(limit)
+	buffer, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{
+		RegularCapacity: 1, InputPayloadBytes: limit, ForwardingPayloadPool: pool,
+		FiniteForwardingBackpressure: true,
+	})
+	require.NoError(t, err)
+	defer buffer.Close()
+	require.NoError(t, buffer.SendBlockingContext(t.Context(), captureadapter.ToPacketInfo(input)))
+	held := <-buffer.Receive()
+	defer held.ReleaseForwardingPayload()
+	queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+	producer, err := NewChecked(Config{BatchSize: 1, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, &flowStats{}, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, producer.Close()) }()
+	product.Source.CapturePolicyGeneration = producer.captureGeneration
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err = producer.PublishDetachedRetainedPacket(context.WithValue(ctx, finiteRawHolderKey{}, buffer), product, nil)
+	require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+	require.True(t, queue.Incomplete())
+	require.Empty(t, queue.batches)
+	held.ReleaseProcessedForwardingBytes()
+	require.Zero(t, pool.Snapshot().Bytes)
 }

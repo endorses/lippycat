@@ -1,7 +1,9 @@
 package dns
 
 import (
+	"context"
 	"errors"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
@@ -62,6 +64,9 @@ type PacketSelectionProvider interface {
 type PacketSelectedContribution struct {
 	Bytes           int
 	ForwardRetained func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
+	// ForwardDetached is used by finite replay after it releases processing
+	// admission. It can wait for capacity and follows the same ownership rules.
+	ForwardDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error
 }
 
 // PacketLossReporter separates raw originals lost at an analysis boundary from

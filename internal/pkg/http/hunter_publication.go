@@ -2,6 +2,8 @@
 
 package http
 
+import "context"
+
 // removePublication runs under store.mu. Originals, rather than a second ready
 // queue, own the global frontier and its existing byte/packet reservations.
 func (s *HunterBufferStore) removePublication(r *hunterOriginal) {
@@ -28,25 +30,65 @@ func (s *HunterBufferStore) removePublication(r *hunterOriginal) {
 func (p *HTTPPacketProcessor) drainPublication() {
 	p.publicationMu.Lock()
 	p.publicationRequested = true
-	if p.publicationRunning {
+	if p.finitePublication.Load() || p.publicationRunning {
 		p.publicationMu.Unlock()
 		return
 	}
+	p.runPublicationLocked(p.ctx)
+}
+
+// SetFinitePublication is configured before capture input. Native callbacks
+// then only mark the frontier ready, since the forwarding pool can block.
+func (p *HTTPPacketProcessor) SetFinitePublication(enabled bool) {
+	p.finitePublication.Store(enabled)
+}
+
+// DrainFinitePublication is called by the ordered file owner outside native
+// parser and capture-policy locks. The context identifies the in-flight raw
+// holder, when present, and remains the lifetime for forwarding admission.
+func (p *HTTPPacketProcessor) DrainFinitePublication(ctx context.Context) {
+	if !p.finitePublication.Load() {
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(p.ctx, cancel)
+	defer stop()
+	if p.ctx.Err() != nil {
+		cancel()
+	}
+	p.publicationMu.Lock()
+	if p.publicationRunning {
+		p.publicationRequested = true
+		done := p.publicationDone
+		p.publicationMu.Unlock()
+		<-done
+		return
+	}
+	p.publicationDone = make(chan struct{})
+	p.runPublicationLocked(ctx)
+}
+
+func (p *HTTPPacketProcessor) runPublicationLocked(ctx context.Context) {
 	p.publicationRunning = true
 	for {
 		p.publicationRequested = false
 		p.publicationMu.Unlock()
-		p.drainPublicationFrontier()
+		p.drainPublicationFrontier(ctx)
 		p.publicationMu.Lock()
 		if !p.publicationRequested {
 			p.publicationRunning = false
+			if p.publicationDone != nil {
+				close(p.publicationDone)
+				p.publicationDone = nil
+			}
 			p.publicationMu.Unlock()
 			return
 		}
 	}
 }
 
-func (p *HTTPPacketProcessor) drainPublicationFrontier() {
+func (p *HTTPPacketProcessor) drainPublicationFrontier(ctx context.Context) {
 	for {
 		p.store.mu.Lock()
 		r := p.store.orderHead
@@ -76,7 +118,7 @@ func (p *HTTPPacketProcessor) drainPublicationFrontier() {
 			p.store.removePublication(original)
 			original.pendingLease = nil
 			p.store.mu.Unlock()
-			g.forwardLease(lease)
+			g.forwardLease(ctx, lease)
 		}
 		p.store.mu.Lock()
 		g.session.publicationActive--

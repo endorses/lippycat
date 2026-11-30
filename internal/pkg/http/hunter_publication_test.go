@@ -98,6 +98,74 @@ func TestHTTPHunterFinalizedRemoteSelectionSurvivesIndependentProbeBehindFrontie
 	require.Zero(t, p.GetBufferStats().RetainedBytes)
 }
 
+type httpFinitePublicationTestProvider struct {
+	*hunterHTTPTestProvider
+	enter func(context.Context)
+}
+
+func (p *httpFinitePublicationTestProvider) SelectHTTPOriginalOwners(s HTTPSelectionSnapshot, owners []HTTPOwnerSelection, limit int) (HTTPSelectedContribution, error) {
+	selected, err := p.hunterHTTPTestProvider.SelectHTTPOriginalOwners(s, owners, limit)
+	if forward := selected.ForwardRetained; forward != nil {
+		selected.ForwardDetached = func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
+			p.enter(ctx)
+			return forward(info, metadata, guard, release)
+		}
+	}
+	return selected, err
+}
+
+func TestHTTPFinitePublicationRetainsTheOrderedFrontierUntilDetachedDrain(t *testing.T) {
+	type holderKey struct{}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	entered := make(chan any, 3)
+	resume := make(chan struct{})
+	provider := &httpFinitePublicationTestProvider{hunterHTTPTestProvider: newHunterHTTPTestProvider(), enter: func(ctx context.Context) {
+		entered <- ctx.Value(holderKey{})
+		select {
+		case <-resume:
+		case <-ctx.Done():
+		}
+	}}
+	p, err := NewHTTPPacketProcessor(ctx, provider, nil, hunterHTTPTestConfig())
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	p.SetFinitePublication(true)
+	a, b := publicationTestOwner(t, p, "first"), publicationTestOwner(t, p, "second")
+	first := publicationTestAdd(t, p, a, "aaaa", 0)
+	second := publicationTestAdd(t, p, b, "bbbb", 0)
+	last := publicationTestAdd(t, p, a, "cccc", 4)
+	publicationTestResolve(t, p, b, 4, true)
+	b.EndHTTPStream()
+	publicationTestResolve(t, p, a, 8, true)
+	a.EndHTTPStream()
+	require.Empty(t, entered, "native callbacks only request finite publication")
+	require.Empty(t, provider.wire())
+
+	done := make(chan struct{})
+	go func() {
+		p.DrainFinitePublication(context.WithValue(ctx, holderKey{}, "raw owner"))
+		close(done)
+	}()
+	select {
+	case owner := <-entered:
+		require.Equal(t, "raw owner", owner)
+	case <-ctx.Done():
+		t.Fatal("the first original did not reach detached publication")
+	}
+	require.Empty(t, entered, "later originals cannot overtake a waiting head")
+	require.Positive(t, p.GetBufferStats().RetainedPackets)
+	close(resume)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("detached publication did not join")
+	}
+	require.Equal(t, [][]byte{first, second, last}, provider.wire())
+	p.Close()
+	require.Zero(t, p.GetBufferStats().RetainedBytes)
+}
+
 func TestHTTPHunterGlobalFrontierAdvancesOnTerminalOriginal(t *testing.T) {
 	for _, reason := range []string{"nonmatch", "abort", "EOF", "drop"} {
 		t.Run(reason, func(t *testing.T) {

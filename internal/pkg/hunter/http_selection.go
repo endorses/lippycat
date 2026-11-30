@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"sort"
@@ -25,9 +26,10 @@ type HTTPPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pi
 // HTTPPacketSelectionProvider retains captured management-rule lifetimes for
 // native completed-message selection. The native processor owns local filters.
 type HTTPPacketSelectionProvider struct {
-	filter  *ApplicationFilter
-	publish HTTPPacketPublisher
-	report  func(string, uint64)
+	filter          *ApplicationFilter
+	publish         HTTPPacketPublisher
+	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+	report          func(string, uint64)
 }
 
 // NewHTTPPacketSelectionProvider borrows the matcher and publisher for one run.
@@ -197,7 +199,7 @@ func (p *HTTPPacketSelectionProvider) SelectHTTPOriginal(snapshot httpcapture.HT
 
 var _ httpcapture.HTTPOriginalSelectionProvider = (*HTTPPacketSelectionProvider)(nil)
 
-const httpGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*HTTPPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(httpcapture.HTTPSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil))) + int(unsafe.Sizeof(HTTPPacketSelectionProvider{}))
+const httpGroupedSelectionBytes = int(unsafe.Sizeof(httpPacketSelection{})) + int(unsafe.Sizeof((*HTTPPacketSelectionProvider)(nil))) + int(unsafe.Sizeof(httpcapture.HTTPSelectedContribution{})) + int(unsafe.Sizeof((func(capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil))) + int(unsafe.Sizeof((func(context.Context, capture.PacketInfo, *data.PacketMetadata, func() bool, func()) error)(nil))) + int(unsafe.Sizeof(HTTPPacketSelectionProvider{}))
 
 func httpGroupedBaseBudget(ownerCount, limit int) (int, error) {
 	return packetGroupedBaseBudget(ownerCount, limit, httpGroupedSelectionBytes)
@@ -331,9 +333,16 @@ func (p *HTTPPacketSelectionProvider) SelectHTTPOriginalOwners(snapshot httpcapt
 	retained := func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool, release func()) error {
 		return p.forwardSelectedHTTPPacket(info, metadata, selection, localGuard, release)
 	}
-	return httpcapture.HTTPSelectedContribution{Bytes: total, ForwardRetained: retained, Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
+	result := httpcapture.HTTPSelectedContribution{Bytes: total, ForwardRetained: retained, Forward: func(info capture.PacketInfo, metadata *data.PacketMetadata, localGuard func() bool) error {
 		return retained(info, metadata, localGuard, nil)
-	}}, nil
+	}}
+	if p.publishDetached != nil {
+		result.ForwardDetached = func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func() bool, release func()) error {
+			metadata = selectedHTTPMetadata(info, metadata, len(selection.owners), true)
+			return p.publishDetached(ctx, info, metadata, p.httpSelectionCheck(selection, guard), release)
+		}
+	}
+	return result, nil
 }
 
 var _ httpcapture.HTTPGroupedSelectionProvider = (*HTTPPacketSelectionProvider)(nil)

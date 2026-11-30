@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"context"
 	"errors"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -19,8 +20,8 @@ func (h *Hunter) observeDNSPacketMessage(message dnscapture.PacketMessage) {
 }
 
 func (h *Hunter) dnsPacketSelectionProvider() *DNSPacketSelectionProvider {
-	return NewDNSPacketSelectionProvider(h.applicationFilter, nil, h.observeDNSPacketMessage, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
-		err := h.forwardRetainedPacket(info, metadata, guard, release)
+	publish := func(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+		err := h.forwardRetainedPacketWithContext(ctx, info, metadata, guard, release)
 		if errors.Is(err, forwarding.ErrCaptureProvenance) {
 			return errors.Join(dnscapture.ErrPacketSelectionRejected, err)
 		}
@@ -28,7 +29,14 @@ func (h *Hunter) dnsPacketSelectionProvider() *DNSPacketSelectionProvider {
 			h.statsCollector.IncrementMatched()
 		}
 		return err
+	}
+	provider := NewDNSPacketSelectionProvider(h.applicationFilter, nil, h.observeDNSPacketMessage, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {
+		return publish(nil, info, metadata, guard, release)
 	}, h.RecordDNSLoss)
+	if h.bestEffortReplay != nil {
+		provider.publishDetached = publish
+	}
+	return provider
 }
 
 func (h *Hunter) DNSPacketSnapshotBudget(info capture.PacketInfo, limit int) (int, error) {

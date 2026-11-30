@@ -172,3 +172,75 @@ func TestNativeReplayObservationFailureFinalizesTheAcceptedPrefix(t *testing.T) 
 	require.NotNil(t, sealed)
 	require.Len(t, sealed.Packets, 1)
 }
+
+type finiteObservationProbe struct {
+	replayObservationProbe
+	enabled bool
+	drain   func(context.Context)
+}
+
+func (p *finiteObservationProbe) SetFinitePublication(enabled bool)          { p.enabled = enabled }
+func (p *finiteObservationProbe) DrainFinitePublication(ctx context.Context) { p.drain(ctx) }
+
+func TestFiniteNativePublicationFencesRecordAcrossUnlockedDrain(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	buffer := capture.NewPacketBuffer(ctx, 4)
+	t.Cleanup(buffer.Close)
+	queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+	manager, err := NewChecked(Config{BatchSize: 1, BatchTimeout: time.Hour, FiniteReplayQueue: queue}, &flowStats{}, testPacketBufferProvider{buffer}, ctx, queue.batches)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, manager.Close()) }()
+	var order []string
+	drainErr := make(chan error, 1)
+	probe := &finiteObservationProbe{}
+	var pending string
+	probe.advance = func(time.Time) error {
+		pending = "observation"
+		return nil
+	}
+	probe.process = func(capture.PacketInfo) bool {
+		pending = "packet"
+		return false
+	}
+	probe.drain = func(context.Context) {
+		if pending == "" {
+			return
+		}
+		order = append(order, pending)
+		pending = ""
+		if len(order) == 1 {
+			if !manager.replayObservationMu.TryLock() {
+				drainErr <- errors.New("replay observation lock held during drain")
+				return
+			}
+			manager.replayObservationMu.Unlock()
+			if !manager.processingMu.TryLock() {
+				drainErr <- errors.New("processing lock held during drain")
+				return
+			}
+			manager.processingMu.Unlock()
+			drainErr <- manager.ApplyCapturePolicy([]byte("replacement"), func() error { return nil })
+		}
+	}
+	manager.SetPacketProcessor(probe)
+	require.True(t, probe.enabled)
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go manager.ForwardPackets(&workers)
+	for i := 0; i < 2; i++ {
+		info := sipPacketInfo(t)
+		info.ObservationTime, info.ObservationTimeKnown = time.Unix(int64(i), 0), true
+		info.SourcePath = "replay.pcap"
+		require.True(t, buffer.Send(info))
+	}
+	buffer.CloseInputs()
+	select {
+	case err := <-drainErr:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("policy publication blocked during detached drain")
+	}
+	workers.Wait()
+	require.Equal(t, []string{"observation", "observation", "packet"}, order)
+}

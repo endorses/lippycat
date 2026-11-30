@@ -16089,3 +16089,24 @@ excluded. That test also timed out by itself on the host while its JSON writer
 waited on a full stdout pipe. The LI suite, non-CUDA build matrix, vet, LI
 exclusion, manual checks and all three manual builds passed. Verification used
 the committed event wire definitions through a Go overlay.
+
+## Execution update — ordered DNS, HTTP and TLS file replay
+
+The finite DNS, HTTP and TLS packet paths now retain selected originals across
+a forwarding pause and drain them in capture order after resume. File-backed
+tests verify the original bytes, reconstructed selection evidence and release
+of native and forwarding reservations. A forwarding regression also changes
+policy during a capacity wait and verifies that the waiting record cannot
+acquire the replacement policy.
+[Replay evidence](../research/hunter-completeness-coverage.md#ordered-dns-http-and-tls-file-replay-publication).
+
+Best-effort packet replay from files remains gated at the CLI. VoIP still needs
+equivalent handling for SIP, RTP and multipart SMS when the route queue is full.
+The broader packet replay and protocol qualification items remain open. The plan
+has 397 checked items and 56 open.
+
+Five race-enabled runs passed for the finite replay tests in capture, forwarding,
+DNS, HTTP, TLS and hunter, including the hunter DNS reliable-custody regression.
+The all-tag host suite passed with the offline sniff stdout golden excluded.
+The LI tests, non-CUDA build matrix, vet and LI exclusion check passed. These
+runs used the committed event wire definitions through a Go overlay.

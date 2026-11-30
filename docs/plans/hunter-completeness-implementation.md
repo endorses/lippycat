@@ -439,7 +439,7 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 - [x] Preserve local/remote BPF composition without attributing BPF as an application identity. Validate capture expressions before publication.
 - [x] Build and validate a complete candidate off-path, coordinate capture installation and retained work, then publish atomically. Unify initial/snapshot/incremental rollback and rejected/pending/applied outcomes.
 - [x] Bind each selecting predicate to semantic definition and uninterrupted lifetime. Preserve equivalent renewals/description edits; invalidate changed, removed/re-added and allow-deny-allow evidence permanently for old bytes.
-- [ ] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
+- [x] Carry reconstructable selection evidence through memory/disk queues and applicable restart/replay. Revalidate at final transport admission, trim revoked IDs and require a surviving original match. Never convert ordinary local evidence into signed durable authority.
 - [ ] Prevent newly enabled predicates from selecting previously retained bytes or earlier parts of a reconstructed message. Preserve capture-policy boundaries through asynchronous callbacks.
 - [x] Return all matching IDs for overlapping CIDRs, duplicate exact addresses, normalized phones/fingerprints and mixed families. Keep direct and inherited attribution distinct and deduplicated.
 - [x] Consolidate ASCII normalization and validation: SIP contains/prefix/suffix and escaped literal stars; whole-field domain/HTTP/email glob semantics; terminal-dot/host authority handling; phone schemes, international prefixes and punctuation; JA3/JA3S versus JA4 case rules.
@@ -451,7 +451,7 @@ Verification:
 - [ ] Revoke/change/remove/re-add predicates while work waits in each memory/disk/SIP/event/reliable stage; cover equivalent renewal, partial revocation and allow-deny-allow.
 - [x] Fail the second rule, BPF compilation or capture installation and verify no mixed old/new policy or partially rolled-back matcher remains.
 - [x] Compare complete attribution sets across scalar/batch and advertised accelerated paths, including overlapping addresses/phones/fingerprints and malformed fields.
-- [ ] Test complete messages spanning publication boundaries and recovery of ordinary versus authenticated authority evidence.
+- [x] Test complete messages spanning publication boundaries and recovery of ordinary versus authenticated authority evidence.
 
 ## Phase 4 — Make capture activation and packet provenance complete
 
@@ -16229,3 +16229,7 @@ Persist packet-product counts for exhaustion, oversized records, expiry and oper
 Scope the counts to one initialized spool across reopen and capture-epoch rotation. Report them separately from current pending ranges, delivery acknowledgements and receiver counters. Use an additive optional block in sender status. Existing loss ranges, signed receipts, batch identity and packet payloads keep their wire formats.
 
 Implemented and tested all four causes in private and encrypted stores, including failed publication, uncertain commit, receipt compaction and capture-epoch rotation. Hunter status now reports the store's measurements through the processor to the CLI and TUI. Legacy batch records with unknown packet counts remain explicit. [Storage and status verification](../research/hunter-completeness-coverage.md#reliable-spool-loss-in-packet-products).
+
+### Reject delayed SIP callbacks after capture policy replacement
+
+A framed live TCP SIP message now has to match its original capture generation when the parser calls the hunter. Route replacement can preserve that generation. Replacing the capture policy closes it, so a delayed callback cannot match newly introduced rules or install media state. The queue-evidence and message-boundary recovery checklist items have also been verified through ordinary queue, signed replay, event and native tap tests. [Implementation and verification](../research/hunter-completeness-coverage.md#selection-across-publication-and-recovery).

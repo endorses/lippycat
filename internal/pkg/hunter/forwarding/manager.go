@@ -2351,7 +2351,13 @@ func (m *Manager) WithObservedCaptureBoundary(generation uint64, apply func() bo
 		defer releaseProducer()
 	}
 	m.batchMu.Lock()
-	valid := current && !m.batchClosed && (!m.requiresObservedGeneration() || generation != 0 && generation == m.captureGeneration && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now()))
+	// Live SIP callbacks run before matching. A stamped message can only be
+	// evaluated in its original capture generation. Ordinary local callers
+	// may supply no stamp; finite and protected capture require one.
+	valid := current && !m.batchClosed && (generation == 0 || generation == m.captureGeneration)
+	if valid && m.requiresObservedGeneration() {
+		valid = generation != 0 && m.config.CaptureAllowed != nil && m.config.CaptureAllowed(time.Now())
+	}
 	m.batchMu.Unlock()
 	if !valid {
 		// Compatibility counter: one refused callback, not an inferred number

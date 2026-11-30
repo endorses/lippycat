@@ -405,6 +405,8 @@ applicable filter set with `--no-filter-policy allow`; `allow` does not override
 filters or explicit capture predicates. See the repository changelog for the
 release behavior changes.
 
+A live `hunt voip` parser can finish a TCP SIP message before its selection callback runs. If the capture policy is replaced in that interval, the hunter discards the delayed message before it can match a new rule or register a media endpoint. A transport reconnect that preserves the capture generation can still deliver the callback.
+
 VoIP hunter with TLS:
 
 <!-- i18n:skip -->

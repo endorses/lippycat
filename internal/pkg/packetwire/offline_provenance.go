@@ -46,6 +46,9 @@ func RejectOfflineProvenancePacket(packet *data.CapturedPacket) error {
 	if packet.OfflineFragmentOriginals != nil {
 		return ErrFragmentOriginalsUnsupported
 	}
+	if packet.LiveFragmentOriginals != nil {
+		return ErrLiveFragmentOriginalsUnsupported
+	}
 	return rejectOfflineWire(packet.ProtoReflect().GetUnknown(), false)
 }
 func RejectOfflineProvenanceBatch(batch *data.PacketBatch) error {
@@ -75,6 +78,9 @@ func rejectOfflineWire(raw []byte, batch bool) error {
 		}
 		if !batch && number == OfflineFragmentOriginalsFieldNumber {
 			return ErrFragmentOriginalsUnsupported
+		}
+		if !batch && number == LiveFragmentOriginalsFieldNumber {
+			return ErrLiveFragmentOriginalsUnsupported
 		}
 		if batch && number == 4 && kind == protowire.BytesType {
 			child, m := protowire.ConsumeBytes(raw)
@@ -119,6 +125,10 @@ func exactTimeFromProto(value *data.OfflineCaptureTime) (time.Time, bool, error)
 // OfflineLegacyTimestamp is a compatibility placeholder, never a time decoder.
 // Wide values require the exact sidecar and MUST NOT enter legacy transports.
 func OfflineLegacyTimestamp(at time.Time) int64 {
+	return exactLegacyTimestamp(at)
+}
+
+func exactLegacyTimestamp(at time.Time) int64 {
 	ns := at.UnixNano()
 	if time.Unix(0, ns).Equal(at) {
 		return ns
@@ -230,6 +240,9 @@ func validateFilePacketHeader(packet *data.CapturedPacket) (OfflineProvenance, e
 	var none OfflineProvenance
 	if packet == nil {
 		return none, errors.New("nil offline packet")
+	}
+	if packet.LiveFragmentOriginals != nil {
+		return none, ErrLiveFragmentOriginalsUnsupported
 	}
 	if err := rejectOfflineWire(packet.ProtoReflect().GetUnknown(), false); err != nil {
 		return none, err

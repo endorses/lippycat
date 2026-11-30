@@ -92,7 +92,7 @@ Reliable file hunters independently negotiate exact file provenance with every r
 
 For finite `hunt voip` packet replay, `--preserve-fragment-originals` includes the physical records of a selected native IPv4 or IPv6 reassembly. It defaults to false. The flag overrides `LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS`, then `hunter.voip.preserve_fragment_originals` in YAML. The processor verifies reconstruction, processes one logical datagram and writes the physical records in their arrival order within that datagram. Each destination confirms `fragment_originals_version: 1` over verified mutual TLS.
 
-Groups require independent selection and a reconstructed UDP or TCP view. A group with a current direct match keeps all of its direct IDs. The hunter removes inherited IDs, inherited evidence and associated RTP call annotations from that group. A group selected only by inheritance is refused. Best-effort replay uses a direct processor connection and lets the processor finish writing the accepted prefix. The full transmitted batch, including record facts and pass labels, must fit the 10 MiB message limit. Live capture and event delivery reject the option. Monitoring subscriptions reject fragment groups. Capture filters must admit all contributing IP fragments for reconstruction to complete.
+Groups require independent selection and a reconstructed UDP or TCP view. A group with a current direct match keeps all of its direct IDs. The hunter removes inherited IDs, inherited evidence and associated RTP call annotations from that group. A group selected only by inheritance is refused. Best-effort replay uses a direct processor connection and lets the processor finish writing the accepted prefix. The full transmitted batch, including record facts and pass labels, must fit the 10 MiB message limit. Event delivery and monitoring subscriptions reject fragment groups. Capture filters must admit all contributing IP fragments for reconstruction to complete.
 
 When both peers negotiate `fragment_view_recipe_version: 1`, replay can apply one verified VXLAN extraction after outer IP reassembly. Selection uses the inner Ethernet packet. The processor checks the recipe against the reconstructed bytes and writes the outer physical records to PCAP. In best-effort replay, a processor with base fragment support handles plain fragment batches. A batch that requires a recipe fails explicitly if the active stream lacks recipe support. Further transformations remain unsupported.
 
@@ -862,6 +862,12 @@ Explicit false and empty port strings replace lower-priority settings. Empty pol
 - Selective forwarding (only matched calls sent to processor)
 - TCP SIP reassembly with buffering
 - BPF filter optimization for high-traffic networks
+
+**Preserve live IP fragments**
+
+For live `hunt voip`, `--preserve-fragment-originals` requires best-effort packets with memory-only forwarding and verified mutual TLS to a compatible direct processor. Registration and packet-stream readiness must confirm `live_fragment_originals_version: 1` before capture starts. The processor verifies reconstruction, analyzes one logical datagram and writes the original IPv4 or IPv6 records to PCAP in their arrival order within the group. Reliable live forwarding, packet relays, LI or learned capture, and monitoring of fragment groups are outside this profile.
+
+The datagram requires independent selection. All contributing fragments must arrive on the same capture handle under one current policy publication. The exact kernel filter must admit every contributor. SIP or RTP port restrictions can exclude later IP fragments, which typically lack a transport header.
 
 **BPF Filter Optimization Flags:**
 

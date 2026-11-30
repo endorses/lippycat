@@ -127,7 +127,11 @@ func (r Resources) Report(source string) (Report, error) {
 	add(ForwardModeSetting.Key, r.forwardMode.requested, r.forwardMode.effective, "mode", "mode", "hunter_forwarding", "", true)
 	add(EventDeliveryProfileSetting.Key, r.eventProfile.requested, r.eventProfile.effective, "profile", "profile", "hunter_event_forwarding", "", eventMode)
 	add(PacketDeliveryProfileSetting.Key, r.packetProfile.requested, r.packetProfile.effective, "profile", "profile", "hunter_packet_forwarding", "", !eventMode)
-	add(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, r.preserveFragmentOriginals, "boolean", "boolean", "finite_voip_fragment_capture", "offline", !eventMode)
+	var fragmentSource string
+	if r.packetProfile.effective == "reliable" {
+		fragmentSource = "offline"
+	}
+	add(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, r.preserveFragmentOriginals, "boolean", "boolean", "voip_fragment_capture", fragmentSource, !eventMode)
 	add(EventSpoolBytesSetting.Key, r.EventSpoolMaxBytes, r.EventSpoolMaxBytes, "bytes", "bytes", "hunter_event_spool", "", eventMode)
 	add(EventSpoolMaxAgeKey, r.EventSpoolMaxAge.String(), int64(r.EventSpoolMaxAge), "Go_duration", "nanoseconds", "hunter_event_spool", "", eventMode)
 	add(EventSpoolExhaustionPolicySetting.Key, r.requestedSpoolPolicy, r.effectiveSpoolPolicy, "policy", "policy", "hunter_event_spool", "", eventMode)

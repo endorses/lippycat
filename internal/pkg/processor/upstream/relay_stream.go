@@ -71,7 +71,7 @@ func openRelayStream(ctx context.Context, conn *grpc.ClientConn, relayID string,
 	if err != nil {
 		return nil, err
 	}
-	if ack == nil || ack.Error != "" || ack.FlowControl < data.FlowControl_FLOW_CONTINUE || ack.FlowControl > data.FlowControl_FLOW_RESUME {
+	if ack == nil || ack.Error != "" || ack.LiveFragmentOriginalsVersion != 0 || ack.FlowControl < data.FlowControl_FLOW_CONTINUE || ack.FlowControl > data.FlowControl_FLOW_RESUME {
 		return nil, fmt.Errorf("invalid relay readiness")
 	}
 	if ack.GetAckSequence() != 0 {
@@ -96,7 +96,7 @@ func (s *relayStream) RawLinkTypeBits() uint32 {
 }
 func (s *relayStream) Recv() (*data.StreamControl, error) {
 	control, err := s.RelayDataService_StreamRelayPacketsClient.Recv()
-	if err == nil && (control == nil || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0) {
+	if err == nil && (control == nil || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.LiveFragmentOriginalsVersion != 0) {
 		return nil, fmt.Errorf("relay raw link-type negotiation changed after readiness")
 	}
 	return control, err

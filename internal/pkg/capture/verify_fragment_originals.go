@@ -65,26 +65,92 @@ func deriveFragmentRecipeScope(group *packetview.FragmentOriginals, logical []by
 	if err := checkFragmentCompletionFacts(group, logical, provenance); err != nil {
 		return nil, scope, err
 	}
-	rebuilt, err := reconstructPhysicalFragments(group, provenance)
+	rebuilt, err := reconstructPhysicalFragments(group, func(ci gopacket.CaptureInfo, known bool) error {
+		if !validFragmentCaptureInfo(ci, known, provenance.Context) {
+			return errors.New("contradicts capture context")
+		}
+		if provenance.Context.TimestampMissing && known && ci.Timestamp.After(provenance.EffectiveCapture.Timestamp) {
+			return errors.New("synthetic capture time precedes a physical contributor")
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, scope, err
 	}
-	recipe, err := verifiedFragmentView(rebuilt, logical, provenance)
+	recipe, err := verifiedFragmentView(rebuilt, logical, provenance.OriginalLinkType, provenance.EffectiveLinkType)
 	if err != nil || recipe == nil {
 		return nil, scope, err
 	}
-	scope, ok := OriginalDataEncapsulation(rebuilt.Data(), provenance.OriginalLinkType, *recipe)
-	if !ok {
-		return nil, observationscope.Scope{}, errors.New("unrepresentable reassembled VXLAN encapsulation")
-	}
-	if rebuilt.NetworkLayer().LayerType() == layers.LayerTypeIPv4 {
-		return recipe, scope.WithOriginalIPv4(), nil
-	}
-	return recipe, scope.WithOriginalIPv6(), nil
+	scope, err = verifiedFragmentScope(rebuilt, provenance.OriginalLinkType, recipe)
+	return recipe, scope, err
 }
 
-func verifiedFragmentView(rebuilt gopacket.Packet, logical []byte, provenance *offline.PacketProvenance) (*packetview.Recipe, error) {
-	link := provenance.OriginalLinkType
+// DeriveLiveFragmentRecipe verifies one live physical group without making
+// assumptions about its capture file or the availability of its hardware time.
+func DeriveLiveFragmentRecipe(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType) (*packetview.Recipe, error) {
+	_, recipe, err := verifyLiveFragmentView(group, logical, effectiveLink)
+	return recipe, err
+}
+
+// VerifyLiveFragmentRecipeScope independently verifies the logical datagram
+// and derives its outer IP version and encapsulation from physical bytes.
+func VerifyLiveFragmentRecipeScope(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType, recipe *packetview.Recipe) (observationscope.Scope, error) {
+	var scope observationscope.Scope
+	if recipe != nil {
+		if err := recipe.Validate(); err != nil {
+			return scope, fmt.Errorf("invalid post-reassembly recipe: %w", err)
+		}
+	}
+	rebuilt, actual, err := verifyLiveFragmentView(group, logical, effectiveLink)
+	if err != nil {
+		return scope, err
+	}
+	if (recipe == nil) != (actual == nil) || actual != nil && !slices.Equal(recipe.Steps, actual.Steps) {
+		return scope, errors.New("post-reassembly recipe differs from physical datagram")
+	}
+	_, originalLink, _, _, _ := group.Record(0)
+	return verifiedFragmentScope(rebuilt, originalLink, actual)
+}
+
+func verifyLiveFragmentView(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType) (gopacket.Packet, *packetview.Recipe, error) {
+	if err := checkFragmentGroupSize(group); err != nil {
+		return nil, nil, err
+	}
+	if _, known := group.LiveCaptureHandle(); !known || group.PhysicalPolicyGeneration() == 0 {
+		return nil, nil, errors.New("physical fragment group has no live capture owner")
+	}
+	rebuilt, err := reconstructPhysicalFragments(group, func(ci gopacket.CaptureInfo, known bool) error {
+		if !known && !ci.Timestamp.IsZero() {
+			return errors.New("unavailable physical capture time must remain zero")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	_, originalLink, _, _, _ := group.Record(0)
+	recipe, err := verifiedFragmentView(rebuilt, logical, originalLink, effectiveLink)
+	return rebuilt, recipe, err
+}
+
+func verifiedFragmentScope(rebuilt gopacket.Packet, originalLink layers.LinkType, recipe *packetview.Recipe) (observationscope.Scope, error) {
+	var scope observationscope.Scope
+	var ok bool
+	if recipe == nil {
+		scope, ok = PacketEncapsulationScope(rebuilt)
+	} else {
+		scope, ok = OriginalDataEncapsulation(rebuilt.Data(), originalLink, *recipe)
+	}
+	if !ok {
+		return observationscope.Scope{}, errors.New("unrepresentable reassembled encapsulation")
+	}
+	if rebuilt.NetworkLayer().LayerType() == layers.LayerTypeIPv4 {
+		return scope.WithOriginalIPv4(), nil
+	}
+	return scope.WithOriginalIPv6(), nil
+}
+
+func verifiedFragmentView(rebuilt gopacket.Packet, logical []byte, link, effectiveLink layers.LinkType) (*packetview.Recipe, error) {
 	var recipe *packetview.Recipe
 	var view packetview.View
 	if rebuilt.Layer(layers.LayerTypeVXLAN) != nil {
@@ -100,7 +166,7 @@ func verifiedFragmentView(rebuilt gopacket.Packet, logical []byte, provenance *o
 	} else {
 		view = packetview.Decode(rebuilt.Data(), link)
 	}
-	if view.Status != packetview.Terminal || view.LinkType != provenance.EffectiveLinkType || !bytes.Equal(view.Packet.Data(), logical) {
+	if view.Status != packetview.Terminal || view.LinkType != effectiveLink || !bytes.Equal(view.Packet.Data(), logical) {
 		return nil, errors.New("reassembled view differs from terminal logical record")
 	}
 	if recipe != nil && !completeFragmentTransport(view.Packet) {
@@ -148,7 +214,7 @@ func completeFragmentTransport(packet gopacket.Packet) bool {
 	return false
 }
 
-func reconstructPhysicalFragments(group *packetview.FragmentOriginals, provenance *offline.PacketProvenance) (gopacket.Packet, error) {
+func reconstructPhysicalFragments(group *packetview.FragmentOriginals, validate func(gopacket.CaptureInfo, bool) error) (gopacket.Packet, error) {
 	// Limit each owner to one datagram. A second IP identity or tagged prefix
 	// cannot borrow fragments from the first. Use the supported native bounds
 	// independent of host Viper settings. Structural replay has no expiry clock:
@@ -169,11 +235,8 @@ func reconstructPhysicalFragments(group *packetview.FragmentOriginals, provenanc
 	var fragmentNext layers.IPProtocol
 	for i := 0; i < group.Len(); i++ {
 		data, link, ci, _, known := group.Record(i)
-		if !validFragmentCaptureInfo(ci, known, provenance.Context) {
-			return nil, fmt.Errorf("physical fragment %d contradicts capture context", i)
-		}
-		if provenance.Context.TimestampMissing && known && ci.Timestamp.After(provenance.EffectiveCapture.Timestamp) {
-			return nil, errors.New("synthetic capture time precedes a physical contributor")
+		if err := validate(ci, known); err != nil {
+			return nil, fmt.Errorf("physical fragment %d: %w", i, err)
 		}
 		input := packetview.DecodeOuter(data, link).Packet
 		input.Metadata().CaptureInfo = ci
@@ -245,8 +308,8 @@ func reconstructPhysicalFragments(group *packetview.FragmentOriginals, provenanc
 }
 
 func checkFragmentCompletionFacts(group *packetview.FragmentOriginals, logical []byte, source *offline.PacketProvenance) error {
-	if group.Len() == 0 || group.Len() > max(IPv4MaximumFragmentListLen, IPv6MaximumFragmentListLen) || len(group.Data()) > maxFragmentOriginalBytes {
-		return errors.New("invalid physical fragment group size")
+	if err := checkFragmentGroupSize(group); err != nil {
+		return err
 	}
 	if source == nil || !source.Derived || source.ViewRecipe != nil || source.OriginalLocator != (offline.Locator{}) || uint32(source.OriginalLinkType) != source.Context.LinkType {
 		return errors.New("physical fragment group requires an outer IP reassembly")
@@ -258,6 +321,13 @@ func checkFragmentCompletionFacts(group *packetview.FragmentOriginals, logical [
 	effective := source.EffectiveCapture
 	if effective.CaptureLength != len(logical) || effective.Length != len(logical) || effective.InterfaceIndex != last.InterfaceIndex || known && !effective.Timestamp.Equal(last.Timestamp) {
 		return errors.New("reassembled capture facts differ from logical record")
+	}
+	return nil
+}
+
+func checkFragmentGroupSize(group *packetview.FragmentOriginals) error {
+	if group.Len() == 0 || group.Len() > max(IPv4MaximumFragmentListLen, IPv6MaximumFragmentListLen) || len(group.Data()) > maxFragmentOriginalBytes {
+		return errors.New("invalid physical fragment group size")
 	}
 	return nil
 }

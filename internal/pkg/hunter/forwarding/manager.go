@@ -209,6 +209,10 @@ type Config struct {
 	ForwardingPayloadPool *payloadbudget.Pool
 	// PreserveFragmentOriginals requires the exact finite replay capability on each sender.
 	PreserveFragmentOriginals bool
+	// The native live source owns physical policy generations from capture
+	// through handoff. Publishing a new generation fences queued groups.
+	PreserveLiveFragmentOriginals bool
+	LiveFragmentPolicyCurrent     func(uint64) bool
 	// SignallingSelectionToken identifies explicit startup SIP-all authority.
 	// It is local-only and must never be recreated from transported metadata.
 	SignallingSelectionToken [32]byte
@@ -410,6 +414,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	}
 	if config.PreserveFragmentOriginals && config.FiniteReplayQueue == nil && config.BatchSink == nil && config.DurableSendNext == nil {
 		return nil, packetwire.ErrFragmentOriginalsUnsupported
+	}
+	if config.PreserveLiveFragmentOriginals && (config.PreserveFragmentOriginals || config.FiniteReplayQueue != nil || config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled || config.LiveFragmentPolicyCurrent == nil || config.ForwardingPayloadPool == nil) {
+		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
 	if queue := config.FiniteReplayQueue; queue != nil {
 		if config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled {
@@ -1116,6 +1123,11 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		}
 		if decision := m.localSelectionDecision(envelope); decision != localSelectionAdmitted {
 			m.recordQueuedRevalidationRefusal(decision == localSelectionRejected)
+			envelope.ReleaseForwardingPayload()
+			continue
+		}
+		if !m.liveFragmentPolicyCurrent(envelope) {
+			m.recordQueuedRevalidationRefusal(true)
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -1834,6 +1846,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	m.processingMu.Lock()
 	hadPackets := len(batch.Packets) != 0
 	var refusedFragmentGroups uint64
+	var refusedLiveGroups uint64
 	kept := batch.Packets[:0]
 	captureAllowed := m.config.FiniteReplayQueue == nil || m.config.CaptureAllowed == nil || m.config.CaptureAllowed(time.Now())
 	for _, envelope := range batch.Packets {
@@ -1844,6 +1857,16 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		}
 		if decision := m.localSelectionDecision(envelope); decision != localSelectionAdmitted {
 			m.recordQueuedRevalidationRefusal(decision == localSelectionRejected)
+			envelope.ReleaseForwardingPayload()
+			continue
+		}
+		if !m.liveFragmentPolicyCurrent(envelope) {
+			m.recordQueuedRevalidationRefusal(true)
+			envelope.ReleaseForwardingPayload()
+			continue
+		}
+		if group := envelope.FragmentOriginals; group != nil && group.PhysicalPolicyGeneration() != 0 && (!m.config.PreserveLiveFragmentOriginals || !m.projectIndependentFragmentSelection(envelope)) {
+			refusedLiveGroups++
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
@@ -1865,6 +1888,11 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		logger.Warn("Discarding fragment group", "error", err, "products", refusedFragmentGroups, "sequence", batch.Sequence)
 		m.recordForwardingRepresentationRefusal(refusedFragmentGroups)
 	}
+	if refusedLiveGroups != 0 {
+		m.markDeliveryIncomplete()
+		logger.Warn("Discarding live fragment group without an independent selection and compatible profile", "products", refusedLiveGroups, "sequence", batch.Sequence)
+		m.recordForwardingRepresentationRefusal(refusedLiveGroups)
+	}
 	if hadPackets && len(batch.Packets) == 0 {
 		return true
 	}
@@ -1873,16 +1901,18 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	var err error
 	if m.config.FiniteReplayQueue != nil {
 		wireBatch, err = encodeFiniteReplayBatch(m.config.PreserveFragmentOriginals, batch, stream)
+	} else if m.config.PreserveLiveFragmentOriginals {
+		wireBatch, err = encodeLiveFragmentBatch(batch, stream)
 	} else {
 		wireBatch, err = grpcadapter.ToPacketBatch(batch)
 	}
 	if err == nil {
 		err = packetwire.ValidateBatchLinkTypes(wireBatch, packetwire.PeerLinkTypeBits(stream))
 	}
-	if err == nil && m.config.FiniteReplayQueue == nil {
+	if err == nil && m.config.FiniteReplayQueue == nil && !m.config.PreserveLiveFragmentOriginals {
 		err = packetwire.ValidateBatchPacketViews(wireBatch, packetwire.PeerPacketViewProfile(stream))
 	}
-	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) {
+	if errors.Is(err, packetwire.ErrWideLinkTypeUnsupported) || errors.Is(err, packetwire.ErrPacketViewUnsupported) || errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) || errors.Is(err, packetwire.ErrLiveFragmentOriginalsUnsupported) {
 		m.markDeliveryIncomplete()
 		logger.Warn("Discarding packet batch unsupported by raw peer", "error", err, "sequence", batch.Sequence)
 		m.recordForwardingRepresentationRefusal(uint64(len(batch.Packets)))
@@ -2421,7 +2451,10 @@ func convertPacket(pktInfo capture.PacketInfo, matchedFilterIDs []string) *pipel
 	envelope := captureadapter.FromPacketInfo(pktInfo, kind)
 	// Live callers historically omit capture time; retain their forwarding-time
 	// fallback. Offline timestamps, including zero and wide dates, are exact facts.
-	if kind == pipeline.SourceLiveCapture && envelope.CaptureTime.IsZero() {
+	if group := envelope.FragmentOriginals; kind == pipeline.SourceLiveCapture && group != nil {
+		_, _, completion, _, _ := group.Record(group.Len() - 1)
+		envelope.CaptureTime = completion.Timestamp
+	} else if kind == pipeline.SourceLiveCapture && envelope.CaptureTime.IsZero() {
 		envelope.CaptureTime = time.Now()
 		logger.Debug("Packet has no capture timestamp; using forwarding time",
 			"interface", pktInfo.Interface, "timestamp_source", "forwarding_fallback")

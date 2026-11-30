@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -48,7 +49,7 @@ func scan(raw []byte, d protoreflect.MessageDescriptor, b *budget, depth int) er
 		if d.FullName() == "lippycat.data.RawPacketReceipt" {
 			limit = 10 << 20
 		}
-		if d.FullName() == "lippycat.data.OfflineFragmentOriginals" {
+		if d.FullName() == "lippycat.data.OfflineFragmentOriginals" || d.FullName() == "lippycat.data.LiveFragmentOriginals" {
 			limit = constants.MaxGRPCMessageSize
 		}
 		if len(raw) > limit {
@@ -373,7 +374,7 @@ func mapKey(raw []byte, key protoreflect.FieldDescriptor) (string, error) {
 
 func collectionLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescriptor) int {
 	switch d.FullName() {
-	case "lippycat.data.OfflineFragmentOriginals":
+	case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals":
 		if f.Name() == "records" {
 			return constants.MaxIPFragmentRecords
 		}
@@ -408,6 +409,10 @@ func collectionLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescr
 }
 func stringLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescriptor) int {
 	switch d.FullName() {
+	case "lippycat.data.LiveFragmentOriginals":
+		if f.Name() == "capture_epoch" {
+			return observationscope.MaxIdentifierBytes
+		}
 	case "lippycat.management.PolicySnapshot", "lippycat.management.PolicyPublication":
 		if f.Name() == "domain" || f.Name() == "authority_id" {
 			return 128

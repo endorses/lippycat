@@ -136,15 +136,20 @@ func ValidateBatchPacketViews(batch *data.PacketBatch, selected uint32) error {
 		return nil
 	}
 	for i, packet := range batch.Packets {
-		if packet == nil || packet.PacketViewRecipe == nil {
-			continue
-		}
-		if profile != OriginalPacketViewProfile {
-			return fmt.Errorf("%w: packet %d", ErrPacketViewUnsupported, i)
-		}
-		if _, err := AnalysisPacket(packet); err != nil {
+		if err := validatePacketView(packet, profile); err != nil {
 			return fmt.Errorf("packet %d recipe: %w", i, err)
 		}
 	}
 	return nil
+}
+
+func validatePacketView(packet *data.CapturedPacket, profile uint32) error {
+	if packet.GetPacketViewRecipe() == nil {
+		return nil
+	}
+	if profile != OriginalPacketViewProfile {
+		return ErrPacketViewUnsupported
+	}
+	_, err := analysisPacket(packet)
+	return err
 }

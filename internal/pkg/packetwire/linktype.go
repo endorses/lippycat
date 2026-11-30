@@ -107,6 +107,9 @@ func ValidateBatchLinkTypes(batch *data.PacketBatch, selected uint32) error {
 		if packet != nil && packet.LinkType > 255 && bits == LegacyLinkTypeBits {
 			return fmt.Errorf("%w: link type %d", ErrWideLinkTypeUnsupported, packet.LinkType)
 		}
+		if link := packet.GetLiveFragmentOriginals().GetOriginalLinkType(); link > 255 && bits == LegacyLinkTypeBits {
+			return fmt.Errorf("%w: physical live fragment link type %d", ErrWideLinkTypeUnsupported, link)
+		}
 	}
 	return nil
 }

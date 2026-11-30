@@ -155,7 +155,7 @@ func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packet
 		logger.Warn("Refused unprepared protocol event facts", "error", err)
 		return
 	}
-	if p.packetDuplicates == nil {
+	if p.packetDuplicates == nil && !batch.HasLiveTransportFragments() {
 		p.emitProtocolEventsWithScope(batch.SourceID, batch.ProducerSessionID, batch.CaptureEpoch, packets)
 		return
 	}
@@ -169,7 +169,29 @@ func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packet
 		return
 	}
 	producer, provenance := p.eventSource(batch.SourceID)
-	accepted, err := p.eventRuntime.ObserveCapturedAccepted(eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}, selected.packets)
+	eventSource := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}
+	if batch.HasLiveTransportFragments() {
+		for i, packet := range selected.packets {
+			current := eventSource
+			envelope := batch.Envelopes[selected.indices[i]]
+			if envelope.FragmentOriginals != nil {
+				// Use the checked outer path and native handle as observation
+				// identity. The runtime still derives protocol facts and the
+				// visible inner path from the reconstructed packet bytes.
+				scope := envelope.Source.ObservationScope
+				current.ObservationScope = scope
+				current.CaptureEpoch, current.InterfaceName = scope.CaptureEpoch(), scope.InterfaceName()
+				current.InterfaceIndex, _ = scope.InterfaceIndex()
+			}
+			accepted, err := p.eventRuntime.ObserveCapturedAccepted(current, []*data.CapturedPacket{packet})
+			finishPacketConsumer(selected.claims[i], len(accepted) == 1 && accepted[0])
+			if err != nil {
+				logger.Warn("Failed to analyze live physical fragment batch", "source_id", batch.SourceID, "error", err)
+			}
+		}
+		return
+	}
+	accepted, err := p.eventRuntime.ObserveCapturedAccepted(eventSource, selected.packets)
 	for index, claim := range selected.claims {
 		finishPacketConsumer(claim, index < len(accepted) && accepted[index])
 	}

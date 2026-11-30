@@ -42,6 +42,7 @@ type fragmentObservation struct {
 	data           []byte
 	group          *packetview.FragmentOriginals
 	liveGeneration uint64
+	liveHandle     uint32
 	liveHeld       int
 }
 
@@ -56,7 +57,7 @@ func (o *fragmentObservation) admit(records *[]offline.FragmentContributor, orig
 			}
 			var err error
 			if o.liveGeneration != 0 {
-				o.group, err = packetview.NewLiveFragmentOriginals(originals.records, o.liveGeneration)
+				o.group, err = packetview.NewLiveFragmentOriginalsOnHandle(originals.records, o.liveGeneration, o.liveHandle)
 				if err == nil {
 					o.liveHeld = len(o.group.Data())
 					originals.charge -= o.liveHeld

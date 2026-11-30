@@ -206,6 +206,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	if batch.OfflineProvenanceVersion != 0 && (p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents()) {
 		return packetwire.ErrOfflineProvenanceUnsupported
 	}
+	if batch.HasLiveTransportFragments() && !p.supportsLiveFragmentIngress() {
+		return packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
 	var preparedProjection *data.PacketBatch
 	refreshPrepared := false
 	eventAnalysis := p.wantsEventAnalysis()
@@ -580,13 +583,18 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	if forwardPackets && batch.OfflineProvenanceVersion != 0 {
 		return packetwire.ErrOfflineProvenanceUnsupported
 	}
+	if forwardPackets && batch.HasLiveTransportFragments() {
+		return packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
 	monitorPackets := p.hasPacketSubscribers()
 	if forwardPackets || monitorPackets {
 		if err := refreshEnvelopes(batch, packets); err != nil {
 			logger.Error("Failed to retain processed packet metadata", "error", err, "source_id", batch.SourceID, "sequence", batch.Sequence)
 			return fmt.Errorf("retain processed packet metadata: %w", err)
 		}
-		if batch.FragmentOriginalsVersion != 0 && hasFragmentOriginals(batch) {
+		if batch.HasLiveTransportFragments() {
+			protoBatch, err = batch.ToLiveFragmentMonitorBatchE()
+		} else if batch.FragmentOriginalsVersion != 0 && hasFragmentOriginals(batch) {
 			// A monitor without physical-fragment support must see the
 			// unsupported representation at its own final capability check.
 			protoBatch, err = batch.ToFragmentTransportProtoBatchE()

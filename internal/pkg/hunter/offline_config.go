@@ -100,11 +100,23 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 // command starts a debug listener or the hunter opens its capture resources.
 func ValidateOfflinePacketDelivery(config Config) error {
 	if config.PreserveFragmentOriginals {
-		if !config.VoIPMode || len(config.OfflineFiles) == 0 || config.ForwardMode != "" && config.ForwardMode != "packets" {
-			return errors.New("preserve-fragment-originals requires finite hunt voip packet replay")
+		if !config.VoIPMode || config.ForwardMode != "" && config.ForwardMode != "packets" {
+			return errors.New("preserve-fragment-originals requires hunt voip packet forwarding")
 		}
 		if config.FilterPolicy.Owner == "li" || config.LearnedRuntime != nil || len(config.LearnedAdapters) != 0 {
 			return errors.New("preserve-fragment-originals does not support learned or LI capture authority")
+		}
+		if config.preservesLiveFragmentOriginals() {
+			packets, err := config.Packets.Normalize()
+			if err != nil {
+				return err
+			}
+			if packets.DeliveryProfile != "best_effort" || config.DiskBufferEnabled {
+				return errors.New("live fragment originals require best-effort packets with memory-only forwarding")
+			}
+			if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
+				return errors.New("live fragment originals require verified mutual TLS")
+			}
 		}
 	}
 	if len(config.OfflineFiles) == 0 || config.ForwardMode == "events" || config.Packets.DeliveryProfile != "best_effort" {
@@ -122,6 +134,10 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		return errors.New("best-effort file replay does not negotiate learned packet evidence")
 	}
 	return nil
+}
+
+func (config Config) preservesLiveFragmentOriginals() bool {
+	return config.PreserveFragmentOriginals && len(config.OfflineFiles) == 0
 }
 
 // IsOfflineCapture reports the immutable source mode selected at construction.

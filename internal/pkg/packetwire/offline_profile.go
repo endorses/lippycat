@@ -130,6 +130,12 @@ func validateOfflineProvenanceBatchHeaders(batch *data.PacketBatch, version uint
 		if err := rejectOfflineProfileShadow(packet.ProtoReflect().GetUnknown(), OfflineFragmentOriginalsFieldNumber); err != nil {
 			return fmt.Errorf("packet %d: %w", i, err)
 		}
+		if err := rejectOfflineProfileShadow(packet.ProtoReflect().GetUnknown(), LiveFragmentOriginalsFieldNumber); err != nil {
+			return fmt.Errorf("packet %d: %w", i, err)
+		}
+		if packet.LiveFragmentOriginals != nil {
+			return fmt.Errorf("packet %d: %w", i, ErrLiveFragmentOriginalsUnsupported)
+		}
 		if !allowFragments && packet.OfflineFragmentOriginals != nil {
 			return fmt.Errorf("packet %d: %w", i, ErrFragmentOriginalsUnsupported)
 		}
@@ -239,6 +245,9 @@ func scanOfflineProfile(raw []byte, schema offlineProfileSchema, allowFragments 
 		raw = raw[n:]
 		if !allowFragments && schema == offlinePacketSchema && number == OfflineFragmentOriginalsFieldNumber {
 			return ErrFragmentOriginalsUnsupported
+		}
+		if schema == offlinePacketSchema && number == LiveFragmentOriginalsFieldNumber {
+			return ErrLiveFragmentOriginalsUnsupported
 		}
 		if wireKind == protowire.StartGroupType || wireKind == protowire.EndGroupType {
 			return errors.New("unsupported offline profile wire group")

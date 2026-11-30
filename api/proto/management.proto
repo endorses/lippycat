@@ -109,6 +109,8 @@ message HunterRegistration {
     // A reliable fragment offer can reach central custody through compatible
     // relays. The payload-free reliable stream still confirms the actual route.
     bool reliable_fragment_replay = 15;
+    // Offer version 1 for verified physical groups during direct live capture.
+    uint32 live_fragment_originals_version = 16;
 }
 
 enum ForwardingMode {
@@ -285,6 +287,8 @@ message RegistrationResponse {
     uint32 fragment_originals_version = 24;
     // Selected reassembled-view recipe capability. Zero accepts plain groups.
     uint32 fragment_view_recipe_version = 25;
+    // Confirmed separately on the authenticated live packet stream.
+    uint32 live_fragment_originals_version = 26;
 }
 
 message EventLossReportRequest {

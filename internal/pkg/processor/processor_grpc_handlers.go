@@ -80,6 +80,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 	var hunterID string // Track which hunter this stream belongs to
 	var forwardingContract *hunter.PacketStreamContract
 	var learnedEvidenceVersions []uint32
+	var liveFragments uint32
 	first := true
 	recv, send := stream.Recv, stream.Send
 
@@ -113,7 +114,11 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if err != nil {
 				return err
 			}
-			if radiusStreamSourceTrusted(stream.Context(), hunterID) {
+			liveFragments = forwardingContract.LiveFragmentOriginalsVersion()
+			if liveFragments != 0 && (!versioned || !radiusStreamSourceTrusted(ctx, hunterID)) {
+				return status.Error(codes.Unauthenticated, "live physical fragments require the verified packet registration peer")
+			}
+			if liveFragments == 0 && radiusStreamSourceTrusted(ctx, hunterID) {
 				learnedEvidenceVersions = p.acceptLearnedEvidenceVersions(batch.LearnedEvidenceVersions)
 			}
 			logger.Info("Packet stream started", "hunter_id", hunterID)
@@ -134,6 +139,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if !radiusStreamSourceTrusted(stream.Context(), hunterID) {
 				return status.Error(codes.Unauthenticated, "best-effort replay source must match verified client certificate")
 			}
+			if liveFragments != 0 {
+				return status.Error(codes.FailedPrecondition, "live physical fragment registration cannot open file replay")
+			}
 			if forwardingContract.OfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || forwardingContract.PacketViewProfile() != packetwire.OriginalPacketViewProfile {
 				return status.Error(codes.FailedPrecondition, "best-effort replay requires registered offline provenance and original packet views")
 			}
@@ -148,7 +156,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			ready := &data.StreamControl{
 				RawLinkTypeBits:   packetwire.WireLinkTypeSelection(forwardingContract.RawLinkTypeOffer(), forwardingContract.RawLinkTypeBits()),
 				PacketViewProfile: forwardingContract.PacketViewProfile(), LearnedEvidenceVersions: learnedEvidenceVersions,
-				FlowControl: p.flowController.Determine(),
+				LiveFragmentOriginalsVersion: liveFragments, FlowControl: p.flowController.Determine(),
 			}
 			if err := confirmPacketStream(stream); err != nil {
 				return err
@@ -170,17 +178,23 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return status.Error(codes.FailedPrecondition, err.Error())
 		}
 
-		if err := packetwire.ValidateBatchPacketViews(batch, forwardingContract.PacketViewProfile()); err != nil {
-			return status.Error(codes.FailedPrecondition, err.Error())
-		}
-		if err := learnedwire.ValidateBatchEvidence(batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
-			return status.Errorf(codes.FailedPrecondition, "packet evidence contract: %v", err)
-		}
-
-		// Convert protobuf batch to internal format and process
-		internalBatch, err := source.FromProtoBatchE(batch)
-		if err != nil {
-			return status.Errorf(codes.InvalidArgument, "invalid packet batch: %v", err)
+		var internalBatch *source.PacketBatch
+		if liveFragments != 0 {
+			internalBatch, err = p.decodeLiveFragmentIngress(batch, forwardingContract.RawLinkTypeBits())
+			if err != nil {
+				return err
+			}
+		} else {
+			if err := packetwire.ValidateBatchPacketViews(batch, forwardingContract.PacketViewProfile()); err != nil {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
+			if err := learnedwire.ValidateBatchEvidence(batch, p.acceptLearnedEvidenceVersions(learnedEvidenceVersions)); err != nil {
+				return status.Errorf(codes.FailedPrecondition, "packet evidence contract: %v", err)
+			}
+			internalBatch, err = source.FromProtoBatchE(batch)
+			if err != nil {
+				return status.Errorf(codes.InvalidArgument, "invalid packet batch: %v", err)
+			}
 		}
 		if detectionOwner == "" {
 			detectionOwner = p.nextEnrichmentOwner()
@@ -197,7 +211,13 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return status.FromContextError(err).Err()
 		}
 		reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(stream.Context(), hunterID, forwardingContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, hunterID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, nil), receivedAt))
-		p.processBatch(internalBatch)
+		if internalBatch.HasLiveTransportFragments() {
+			if err := p.processBatchChecked(internalBatch); err != nil {
+				return status.Errorf(codes.FailedPrecondition, "process live physical fragment batch: %v", err)
+			}
+		} else {
+			p.processBatch(internalBatch)
+		}
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted; packet processing blocked")
 		}
@@ -301,6 +321,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if err != nil {
 		return nil, err
 	}
+	if err := p.checkLiveFragmentRegistration(ctx, req, packetVersion, profile, offline); err != nil {
+		return nil, err
+	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
 		return nil, err
@@ -321,8 +344,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		EventKinds:              kinds,
 		SemanticProfileRevision: profileRevision,
 		RawLinkTypeBits:         bits, RawLinkTypeOffer: req.RawLinkTypeBits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
-		FragmentOriginalsVersion:  req.FragmentOriginalsVersion,
-		FragmentViewRecipeVersion: req.FragmentViewRecipeVersion,
+		FragmentOriginalsVersion:     req.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion:    req.FragmentViewRecipeVersion,
+		LiveFragmentOriginalsVersion: req.LiveFragmentOriginalsVersion,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -351,11 +375,12 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
 		RawLinkTypeBits:            packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		PacketViewProfile:          profile, OfflineProvenanceVersion: offline,
-		FragmentOriginalsVersion:  req.FragmentOriginalsVersion,
-		FragmentViewRecipeVersion: req.FragmentViewRecipeVersion,
-		Accepted:                  true,
-		AssignedId:                hunterID,
-		Filters:                   filters,
+		FragmentOriginalsVersion:     req.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion:    req.FragmentViewRecipeVersion,
+		LiveFragmentOriginalsVersion: req.LiveFragmentOriginalsVersion,
+		Accepted:                     true,
+		AssignedId:                   hunterID,
+		Filters:                      filters,
 		Config: &management.ProcessorConfig{
 			BatchSize:            64,
 			BatchTimeoutMs:       constants.ProcessorBatchTimeoutMs,

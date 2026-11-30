@@ -847,8 +847,10 @@ type HunterRegistration struct {
 	// A reliable fragment offer can reach central custody through compatible
 	// relays. The payload-free reliable stream still confirms the actual route.
 	ReliableFragmentReplay bool `protobuf:"varint,15,opt,name=reliable_fragment_replay,json=reliableFragmentReplay,proto3" json:"reliable_fragment_replay,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Offer version 1 for verified physical groups during direct live capture.
+	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,16,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *HunterRegistration) Reset() {
@@ -984,6 +986,13 @@ func (x *HunterRegistration) GetReliableFragmentReplay() bool {
 		return x.ReliableFragmentReplay
 	}
 	return false
+}
+
+func (x *HunterRegistration) GetLiveFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.LiveFragmentOriginalsVersion
+	}
+	return 0
 }
 
 type EventForwardingCapabilities struct {
@@ -1601,8 +1610,10 @@ type RegistrationResponse struct {
 	FragmentOriginalsVersion uint32 `protobuf:"varint,24,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
 	// Selected reassembled-view recipe capability. Zero accepts plain groups.
 	FragmentViewRecipeVersion uint32 `protobuf:"varint,25,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Confirmed separately on the authenticated live packet stream.
+	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,26,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *RegistrationResponse) Reset() {
@@ -1806,6 +1817,13 @@ func (x *RegistrationResponse) GetFragmentOriginalsVersion() uint32 {
 func (x *RegistrationResponse) GetFragmentViewRecipeVersion() uint32 {
 	if x != nil {
 		return x.FragmentViewRecipeVersion
+	}
+	return 0
+}
+
+func (x *RegistrationResponse) GetLiveFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.LiveFragmentOriginalsVersion
 	}
 	return 0
 }
@@ -13322,7 +13340,7 @@ var File_management_proto protoreflect.FileDescriptor
 const file_management_proto_rawDesc = "" +
 	"\n" +
 	"\x10management.proto\x12\x13lippycat.management\x1a\n" +
-	"data.proto\"\xd4\x06\n" +
+	"data.proto\"\x9b\a\n" +
 	"\x12HunterRegistration\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1e\n" +
@@ -13341,7 +13359,8 @@ const file_management_proto_rawDesc = "" +
 	"\"packet_stream_registration_version\x18\f \x01(\rR\x1fpacketStreamRegistrationVersion\x12<\n" +
 	"\x1afragment_originals_version\x18\r \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\x0e \x01(\rR\x19fragmentViewRecipeVersion\x128\n" +
-	"\x18reliable_fragment_replay\x18\x0f \x01(\bR\x16reliableFragmentReplay\"\xeb\x04\n" +
+	"\x18reliable_fragment_replay\x18\x0f \x01(\bR\x16reliableFragmentReplay\x12E\n" +
+	"\x1flive_fragment_originals_version\x18\x10 \x01(\rR\x1cliveFragmentOriginalsVersion\"\xeb\x04\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +
@@ -13396,7 +13415,7 @@ const file_management_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +
 	"\x10gpu_acceleration\x18\x03 \x01(\bR\x0fgpuAcceleration\x12\x15\n" +
 	"\x06af_xdp\x18\x04 \x01(\bR\x05afXdp\x122\n" +
-	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\xa7\v\n" +
+	"\x15radius_filter_version\x18\x05 \x01(\rR\x13radiusFilterVersion\"\xee\v\n" +
 	"\x14RegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1f\n" +
@@ -13424,7 +13443,8 @@ const file_management_proto_rawDesc = "" +
 	"\"packet_stream_registration_version\x18\x16 \x01(\rR\x1fpacketStreamRegistrationVersion\x128\n" +
 	"\x18packet_stream_generation\x18\x17 \x01(\fR\x16packetStreamGeneration\x12<\n" +
 	"\x1afragment_originals_version\x18\x18 \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
-	"\x1cfragment_view_recipe_version\x18\x19 \x01(\rR\x19fragmentViewRecipeVersion\"\xff\x02\n" +
+	"\x1cfragment_view_recipe_version\x18\x19 \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
+	"\x1flive_fragment_originals_version\x18\x1a \x01(\rR\x1cliveFragmentOriginalsVersion\"\xff\x02\n" +
 	"\x16EventLossReportRequest\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esender_node_id\x18\x02 \x01(\tR\fsenderNodeId\x127\n" +

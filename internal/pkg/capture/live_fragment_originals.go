@@ -59,10 +59,17 @@ func (r *liveFragmentReader) NextPacket() (gopacket.Packet, error) {
 func (r *liveFragmentReader) observation(packet gopacket.Packet) *fragmentObservation {
 	ci := packet.Metadata().CaptureInfo
 	ci.AncillaryData = nil
+	// An SLL2 header may supply the checked index instead of backend metadata.
+	// Use the same identity the completed envelope will observe.
+	index := CaptureInterfaceIndex(packet)
+	if uint64(index) <= uint64(math.MaxInt) {
+		ci.InterfaceIndex = int(index)
+	}
 	return &fragmentObservation{
 		budget:         r.budget,
 		data:           packet.Data(),
 		liveGeneration: r.generation,
+		liveHandle:     r.handleIndex,
 		record: offline.FragmentContributor{
 			Capture: ci, LinkType: r.link, PhysicalOrdinal: r.ordinal - 1,
 			Context: offline.CaptureContext{TimestampMissing: ci.Timestamp.IsZero()},

@@ -75,6 +75,9 @@ func rejectOfflineReader(reader *io.LimitedReader, batch bool) error {
 		if !batch && number == OfflineFragmentOriginalsFieldNumber {
 			return ErrFragmentOriginalsUnsupported
 		}
+		if !batch && number == LiveFragmentOriginalsFieldNumber {
+			return ErrLiveFragmentOriginalsUnsupported
+		}
 		switch kind {
 		case protowire.VarintType:
 			if _, err := readOfflineVarint(reader); err != nil {

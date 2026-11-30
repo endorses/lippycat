@@ -30,6 +30,8 @@ type Facts struct {
 	InterfaceName, InputFile                string
 	InterfaceIndex                          uint32
 	InterfaceIndexKnown                     bool
+	LiveHandleIndex                         uint32
+	LiveHandleIndexKnown                    bool
 	FileArgumentIndex                       uint32
 	FileArgumentIndexKnown                  bool
 	FileSectionID                           uint32
@@ -51,11 +53,13 @@ type Scope struct {
 	nodeID, producerSessionID, captureEpoch string
 	interfaceName, inputFile                string
 	interfaceIndex                          uint32
+	liveHandleIndex                         uint32
 	fileArgumentIndex                       uint32
 	fileSectionID                           uint32
 	fileInterfaceID                         uint32
 	observationDomain                       uint32
 	interfaceIndexKnown                     bool
+	liveHandleIndexKnown                    bool
 	fileArgumentIndexKnown                  bool
 	fileSectionIDKnown                      bool
 	fileInterfaceIDKnown                    bool
@@ -74,6 +78,7 @@ func New(f Facts) (Scope, error) {
 		}
 	}
 	if (!f.InterfaceIndexKnown && f.InterfaceIndex != 0) ||
+		(!f.LiveHandleIndexKnown && f.LiveHandleIndex != 0) ||
 		(!f.FileArgumentIndexKnown && f.FileArgumentIndex != 0) ||
 		(!f.FileSectionIDKnown && f.FileSectionID != 0) ||
 		(!f.FileInterfaceIDKnown && f.FileInterfaceID != 0) ||
@@ -90,6 +95,7 @@ func New(f Facts) (Scope, error) {
 		nodeID: strings.Clone(f.NodeID), producerSessionID: strings.Clone(f.ProducerSessionID), captureEpoch: strings.Clone(f.CaptureEpoch),
 		interfaceName: strings.Clone(f.InterfaceName), inputFile: strings.Clone(f.InputFile),
 		interfaceIndex: f.InterfaceIndex, interfaceIndexKnown: f.InterfaceIndexKnown,
+		liveHandleIndex: f.LiveHandleIndex, liveHandleIndexKnown: f.LiveHandleIndexKnown,
 		fileArgumentIndex: f.FileArgumentIndex, fileArgumentIndexKnown: f.FileArgumentIndexKnown,
 		fileSectionID: f.FileSectionID, fileSectionIDKnown: f.FileSectionIDKnown,
 		fileInterfaceID: f.FileInterfaceID, fileInterfaceIDKnown: f.FileInterfaceIDKnown,
@@ -142,6 +148,12 @@ func (s Scope) LocalKey() string {
 	} else {
 		key = append(key, 0)
 	}
+	// The optional slot preserves existing scope keys byte for byte while
+	// distinguishing verified live readers using the same interface name.
+	if s.liveHandleIndexKnown {
+		key = append(key, 1)
+		key = binary.BigEndian.AppendUint32(key, s.liveHandleIndex)
+	}
 	return string(key)
 }
 
@@ -177,6 +189,7 @@ func (s Scope) WithInterfaceIndex(index uint32) Scope {
 func (s Scope) InterfaceIndex() (uint32, bool) {
 	return s.interfaceIndex, s.interfaceIndexKnown
 }
+func (s Scope) LiveHandleIndex() (uint32, bool) { return s.liveHandleIndex, s.liveHandleIndexKnown }
 func (s Scope) FileArgumentIndex() (uint32, bool) {
 	return s.fileArgumentIndex, s.fileArgumentIndexKnown
 }
@@ -200,6 +213,7 @@ func (s Scope) Facts() Facts {
 		NodeID: s.nodeID, ProducerSessionID: s.producerSessionID, CaptureEpoch: s.captureEpoch,
 		InterfaceName: s.interfaceName, InputFile: s.inputFile,
 		InterfaceIndex: s.interfaceIndex, InterfaceIndexKnown: s.interfaceIndexKnown,
+		LiveHandleIndex: s.liveHandleIndex, LiveHandleIndexKnown: s.liveHandleIndexKnown,
 		FileArgumentIndex: s.fileArgumentIndex, FileArgumentIndexKnown: s.fileArgumentIndexKnown,
 		FileSectionID: s.fileSectionID, FileSectionIDKnown: s.fileSectionIDKnown,
 		FileInterfaceID: s.fileInterfaceID, FileInterfaceIDKnown: s.fileInterfaceIDKnown,

@@ -24,9 +24,11 @@ type FragmentRecord struct {
 // The fixed directory and the bytes share one immutable allocation, so queue
 // owners can account for the exact same extent during handoff.
 type FragmentOriginals struct {
-	data           []byte
-	count          int
-	physicalPolicy uint64 // Process-local physical retention tag, outside the capture parser policy namespace.
+	data            []byte
+	count           int
+	physicalPolicy  uint64 // Process-local physical retention tag, outside the capture parser policy namespace.
+	liveHandle      uint32
+	liveHandleKnown bool
 }
 
 // FragmentDirectoryEntryBytes is the space needed per contributor in Data.
@@ -43,6 +45,25 @@ func NewLiveFragmentOriginals(records []FragmentRecord, generation uint64) (*Fra
 		return nil, errors.New("live physical fragment generation unavailable")
 	}
 	return packFragmentOriginals(records, generation)
+}
+
+// NewLiveFragmentOriginalsOnHandle also records the capture handle's ordered
+// slot within its activation. Slot zero is a known source identity.
+func NewLiveFragmentOriginalsOnHandle(records []FragmentRecord, generation uint64, handle uint32) (*FragmentOriginals, error) {
+	group, err := NewLiveFragmentOriginals(records, generation)
+	if err != nil {
+		return nil, err
+	}
+	group.liveHandle, group.liveHandleKnown = handle, true
+	return group, nil
+}
+
+// LiveCaptureHandle reports the group's activation-local capture handle slot.
+func (g *FragmentOriginals) LiveCaptureHandle() (uint32, bool) {
+	if g == nil {
+		return 0, false
+	}
+	return g.liveHandle, g.liveHandleKnown
 }
 
 func packFragmentOriginals(records []FragmentRecord, generation uint64) (*FragmentOriginals, error) {

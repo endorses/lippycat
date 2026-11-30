@@ -48,6 +48,10 @@ type Manager struct {
 	boundaryNow           func() time.Time
 	liveObservationNow    func() time.Time
 	retiredSource         <-chan struct{} // lifecycleMu; a joined source publishes one boundary
+
+	fragmentApplicationPolicy func() uint64
+	liveFragmentPublication   atomic.Pointer[liveFragmentPublication]
+
 	// Configuration
 	hunterID              string
 	offlineValidated      bool
@@ -115,6 +119,9 @@ type Config struct {
 	// admission. It must be thread-safe and nonblocking.
 	OnOriginalRecord   func()
 	LiveObservationNow func() time.Time
+	// FragmentApplicationPolicy is the current native application matcher
+	// publication. Live groups cannot be retained without an observable owner.
+	FragmentApplicationPolicy func() uint64
 
 	// OnTerminalError must not block or reenter capture lifecycle methods.
 	// It reports the first runtime failure before the generation finishes joining.
@@ -184,6 +191,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		resolveProcessor:      config.ResolveProcessor,
 
 		finiteForwardingBackpressure: config.FiniteForwardingBackpressure,
+		fragmentApplicationPolicy:    config.FragmentApplicationPolicy,
 	}
 	if m.resolveProcessor == nil {
 		m.resolveProcessor = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -431,6 +439,9 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	if len(m.offlineFiles) > 0 {
 		return m.startOffline(effective)
 	}
+	if err := m.validateFragmentRetention(); err != nil {
+		return err
+	}
 	// Direct Start after EOF or Quiesce also reopens a joined physical source.
 	// Retire the prior identity only after the active-run and admission checks.
 	if err := m.retireCaptureSource(true); err != nil {
@@ -485,6 +496,9 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	m.resultMu.Unlock()
 	m.captureDone = generation.done
 	options := m.captureOptions.Clone()
+	if options.RetainFragmentOriginals {
+		options.PhysicalPolicyGeneration = m.liveFragmentPolicyGeneration
+	}
 	predicate := m.liveCapturePredicate(effective)
 	if len(predicate.All)+len(predicate.Any) > 0 {
 		options.LivePredicate = predicate
@@ -1245,9 +1259,22 @@ func (m *Manager) retryGenerationOfflineCleanup(g *captureGeneration) {
 	}
 }
 
+func (m *Manager) validateFragmentRetention() error {
+	if !m.captureOptions.RetainFragmentOriginals {
+		return nil
+	}
+	if !m.captureOptions.ReassembleIPFragments {
+		return errors.New("hunter fragment originals require IP reassembly")
+	}
+	if !m.IsOffline() && (m.hunterID == "" || m.fragmentApplicationPolicy == nil) {
+		return errors.New("live fragment retention requires an observation identity and application policy generation")
+	}
+	return nil
+}
+
 func (m *Manager) validateOfflineConfig() error {
-	if m.captureOptions.RetainFragmentOriginals && (len(m.offlineFiles) == 0 || !m.captureOptions.ReassembleIPFragments) {
-		return errors.New("hunter fragment originals require finite files and IP reassembly")
+	if err := m.validateFragmentRetention(); err != nil {
+		return err
 	}
 	if m.captureOptions.OfflineReaderLimits != nil && len(m.offlineFiles) == 0 {
 		return errors.New("offline reader limits require offline files")

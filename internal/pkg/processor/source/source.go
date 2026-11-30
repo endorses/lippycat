@@ -75,6 +75,9 @@ type PacketBatch struct {
 	// verified recovery from a store prepared for physical fragment groups.
 	FragmentOriginalsVersion  uint32
 	FragmentViewRecipeVersion uint32
+	// These immutable wire sidecars are retained only to report incompatible
+	// monitoring output. Local sinks use the independently verified envelopes.
+	liveFragmentSidecars map[*pipeline.PacketEnvelope]*data.LiveFragmentOriginals
 	// ReplayPass is local finite-pass identity, never a remote or wire claim.
 	// Zero denotes live/remote input; finite passes are one-based.
 	ReplayPass uint32
@@ -537,6 +540,28 @@ func FromProtoBatchE(pb *data.PacketBatch) (*PacketBatch, error) {
 	return fromProtoBatchE(pb, grpcadapter.FromPacketBatch)
 }
 
+// FromProtoBatchWithLiveFragmentOriginalsE verifies each physical group before
+// converting it to the ordinary live source pipeline. It grants no authority.
+func FromProtoBatchWithLiveFragmentOriginalsE(pb *data.PacketBatch) (*PacketBatch, error) {
+	batch, err := fromProtoBatchE(pb, grpcadapter.FromPacketBatchWithLiveFragmentOriginals)
+	if err != nil || batch == nil {
+		return batch, err
+	}
+	for i, packet := range pb.GetPackets() {
+		if sidecar := packet.GetLiveFragmentOriginals(); sidecar != nil {
+			if batch.liveFragmentSidecars == nil {
+				batch.liveFragmentSidecars = make(map[*pipeline.PacketEnvelope]*data.LiveFragmentOriginals)
+			}
+			batch.liveFragmentSidecars[batch.Envelopes[i]] = sidecar
+		}
+	}
+	return batch, nil
+}
+
+func (b *PacketBatch) HasLiveTransportFragments() bool {
+	return b != nil && len(b.liveFragmentSidecars) != 0
+}
+
 // FromProtoBatchWithOfflineProvenanceE is an explicit internal conversion. It
 // does not advertise or enable the external profile. File facts remain remote
 // evidence and never establish local capture or current media authority.
@@ -633,7 +658,27 @@ func (b *PacketBatch) ToProtoBatchE() (*data.PacketBatch, error) {
 	if b.OfflineProvenanceVersion != 0 {
 		return nil, fmt.Errorf("encode external packet batch profile %d: %w", b.OfflineProvenanceVersion, packetwire.ErrOfflineProvenanceUnsupported)
 	}
+	if b.HasLiveTransportFragments() {
+		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
 	return b.toProtoBatchE(grpcadapter.ToPacketBatch)
+}
+
+// ToLiveFragmentMonitorBatchE keeps the received sidecars on an internal
+// broadcast batch. Each monitor refuses unsupported groups at its final send.
+// Any ordinary packets use their usual processed representation.
+func (b *PacketBatch) ToLiveFragmentMonitorBatchE() (*data.PacketBatch, error) {
+	if !b.HasLiveTransportFragments() {
+		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
+	wire, err := b.toProtoBatchE(grpcadapter.ToPacketBatch)
+	if err != nil {
+		return nil, err
+	}
+	for i, envelope := range b.Envelopes {
+		wire.Packets[i].LiveFragmentOriginals = b.liveFragmentSidecars[envelope]
+	}
+	return wire, nil
 }
 
 // ToOfflineTransportProtoBatchE preserves file facts for outputs whose peer has

@@ -68,6 +68,7 @@ type ConnectedHunter struct {
 	OfflineProvenanceVersion                    uint32
 	FragmentOriginalsVersion                    uint32
 	FragmentViewRecipeVersion                   uint32
+	LiveFragmentOriginalsVersion                uint32
 	RawLinkTypeOffer                            uint32
 	ForwardingMode                              management.ForwardingMode
 	EventAPIMajor                               uint32
@@ -151,6 +152,7 @@ type ForwardingContract struct {
 	OfflineProvenanceVersion     uint32
 	FragmentOriginalsVersion     uint32
 	FragmentViewRecipeVersion    uint32
+	LiveFragmentOriginalsVersion uint32
 	RawLinkTypeOffer             uint32
 	Mode                         management.ForwardingMode
 	EventAPIMajor                uint32
@@ -180,6 +182,10 @@ func (c *PacketStreamContract) FragmentOriginalsVersion() uint32 {
 
 func (c *PacketStreamContract) FragmentViewRecipeVersion() uint32 {
 	return c.hunter.FragmentViewRecipeVersion
+}
+
+func (c *PacketStreamContract) LiveFragmentOriginalsVersion() uint32 {
+	return c.hunter.LiveFragmentOriginalsVersion
 }
 
 // Heartbeat registration identities are process-local and never projected into
@@ -359,6 +365,12 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, errors.New("physical fragment originals require an authenticated file packet contract")
 	}
+	if contract.LiveFragmentOriginalsVersion != 0 && (contract.LiveFragmentOriginalsVersion != packetwire.LiveFragmentOriginalsVersion ||
+		offline != 0 || profile != packetwire.OriginalPacketViewProfile || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		len(contract.PacketStreamGeneration) == 0 || len(contract.LossReportPeerFingerprint) == 0) {
+		m.mu.Unlock()
+		return nil, false, errors.New("live physical fragment originals require an authenticated versioned live packet contract")
+	}
 
 	m.drainStreamAdmissionsLocked(m.hunters[hunterID])
 	if err := ctx.Err(); err != nil {
@@ -372,25 +384,26 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		batchReportEpoch:  rand.Text(),
 		heartbeatVersion:  contract.HeartbeatGenerationVersion,
 		lossReportVersion: contract.LossReportVersion, lossReportGeneration: append([]byte(nil), contract.LossReportGeneration...), lossReportPeerFingerprint: append([]byte(nil), contract.LossReportPeerFingerprint...),
-		heartbeatGeneration:       generation,
-		receivedAt:                received,
-		RawLinkTypeBits:           bits,
-		PacketViewProfile:         profile,
-		OfflineProvenanceVersion:  offline,
-		FragmentOriginalsVersion:  contract.FragmentOriginalsVersion,
-		FragmentViewRecipeVersion: contract.FragmentViewRecipeVersion,
-		RawLinkTypeOffer:          contract.RawLinkTypeOffer,
-		ID:                        hunterID,
-		Hostname:                  hostname,
-		Interfaces:                interfaces,
-		Capabilities:              capabilities,
-		ConnectedAt:               now,
-		LastHeartbeat:             now,                                    // Initialize to connection time so stale detection works
-		Status:                    management.HunterStatus_STATUS_WARNING, // Registration does not prove source readiness.
-		ForwardingMode:            contract.Mode,
-		EventAPIMajor:             contract.EventAPIMajor,
-		EventKinds:                append([]int32(nil), contract.EventKinds...),
-		SemanticProfileRevision:   contract.SemanticProfileRevision,
+		heartbeatGeneration:          generation,
+		receivedAt:                   received,
+		RawLinkTypeBits:              bits,
+		PacketViewProfile:            profile,
+		OfflineProvenanceVersion:     offline,
+		FragmentOriginalsVersion:     contract.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion:    contract.FragmentViewRecipeVersion,
+		LiveFragmentOriginalsVersion: contract.LiveFragmentOriginalsVersion,
+		RawLinkTypeOffer:             contract.RawLinkTypeOffer,
+		ID:                           hunterID,
+		Hostname:                     hostname,
+		Interfaces:                   interfaces,
+		Capabilities:                 capabilities,
+		ConnectedAt:                  now,
+		LastHeartbeat:                now,                                    // Initialize to connection time so stale detection works
+		Status:                       management.HunterStatus_STATUS_WARNING, // Registration does not prove source readiness.
+		ForwardingMode:               contract.Mode,
+		EventAPIMajor:                contract.EventAPIMajor,
+		EventKinds:                   append([]int32(nil), contract.EventKinds...),
+		SemanticProfileRevision:      contract.SemanticProfileRevision,
 	}
 	hunter.streamRegistration = &streamRegistration{
 		packetGeneration: append([]byte(nil), contract.PacketStreamGeneration...),

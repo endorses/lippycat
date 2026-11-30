@@ -161,7 +161,7 @@ Reliable file hunters independently negotiate exact file provenance with every r
 
 For finite file replay in packet mode, `lc hunt voip --preserve-fragment-originals` sends the original IPv4 and IPv6 fragments of a selected datagram to a compatible processor over verified mutual TLS. The flag overrides `LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS`, then YAML `hunter.voip.preserve_fragment_originals`. The default is `false`. The processor verifies reconstruction before accepting one logical packet and writes each original record to PCAP in its arrival order within the datagram. The hunter requires confirmation from each destination before handing off packets.
 
-The option covers IP reassembly that yields UDP or TCP under an independent selection. Groups selected solely through inherited media or learned capture evidence fail explicitly. The complete batch must fit the existing `10 MiB` gRPC message limit. Live capture and event forwarding reject the option. Best-effort fragment replay uses a direct processor connection. Monitoring subscriptions reject fragment groups. Capture filters must admit all contributing IP fragments for reconstruction to complete.
+The option covers IP reassembly that yields UDP or TCP under an independent selection. Groups selected solely through inherited media or learned capture evidence fail explicitly. The complete batch must fit the existing `10 MiB` gRPC message limit. Event forwarding rejects the option. Best-effort fragment replay uses a direct processor connection. Monitoring subscriptions reject fragment groups. Capture filters must admit all contributing IP fragments for reconstruction to complete.
 
 The hunter and processor can negotiate one VXLAN extraction after outer IP reassembly. Selection uses the inner Ethernet packet. The processor verifies the recipe and writes the original outer records. For best-effort replay, a destination with base fragment support can receive plain groups. A batch that requires the VXLAN recipe fails explicitly when the stream lacks recipe support.
 
@@ -525,6 +525,12 @@ flowchart LR
 5. Only matched calls are forwarded — SIP signaling and associated RTP media
 
 Filters are managed centrally by the processor and pushed to hunters. Hunters don't configure call filters locally. Use `lc set filter` / `lc rm filter` for live filter changes; see [Chapter 10](../part4-administration/cli-admin.md) for CLI administration.
+
+#### Preserve Live IP Fragments {#preserve-live-ip-fragments}
+
+For live `hunt voip`, `--preserve-fragment-originals` requires best-effort packets with memory-only forwarding and verified mutual TLS to a direct processor. Registration and packet-stream readiness must confirm `live_fragment_originals_version: 1` before capture starts. The processor verifies reconstruction, analyzes one logical datagram and writes the original IPv4 or IPv6 records to PCAP in their arrival order within the group. The live profile is unavailable for reliable forwarding, packet relays, LI or learned capture, and monitoring of fragment groups.
+
+A reconstructed datagram needs independent selection. All contributing fragments must arrive on the same capture handle under one current policy publication. The exact kernel filter must admit every contributor. SIP or RTP port restrictions can exclude later IP fragments, which typically lack a transport header.
 
 ### DNS Hunter (`hunt dns`) {#dns-hunter-hunt-dns}
 

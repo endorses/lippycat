@@ -74,7 +74,7 @@ func TestLiveFragmentOriginalsUseOnePhysicalPolicy(t *testing.T) {
 				require.GreaterOrEqual(t, budget.used, len(info.FragmentOriginalRecords().Data()))
 			})
 			defer restore()
-			opts := CaptureOptions{ReassembleIPFragments: true, RetainFragmentOriginals: true, PhysicalPolicyGeneration: func() uint64 { return generation }, fragmentOriginalBudget: budget}
+			opts := CaptureOptions{ReassembleIPFragments: true, RetainFragmentOriginals: true, PhysicalPolicyGeneration: func() uint64 { return generation }, fragmentOriginalBudget: budget, sourceIndex: 2}
 			require.NoError(t, captureFromPreparedReader(ctx, &mockPcapInterface{name: "mirror", handle: h}, h, b, d4, d6, newTelemetryCollector(nil), &sync.Mutex{}, reader, opts))
 			require.Len(t, received, 1)
 			info := received[0]
@@ -82,6 +82,9 @@ func TestLiveFragmentOriginalsUseOnePhysicalPolicy(t *testing.T) {
 			require.Equal(t, stamp.Add(-5*time.Second), info.Packet.Metadata().Timestamp)
 			group := info.FragmentOriginalRecords()
 			require.Same(t, group, (PacketInfo{Packet: info.Packet}).FragmentOriginalRecords())
+			handle, known := group.LiveCaptureHandle()
+			require.True(t, known)
+			require.EqualValues(t, 2, handle)
 			require.Equal(t, 2, group.Len())
 			for j, ordinal := range []int{3, 5} {
 				data, link, ci, o, known := group.Record(j)
@@ -102,6 +105,17 @@ func TestLiveFragmentOriginalsUseOnePhysicalPolicy(t *testing.T) {
 			require.Zero(t, budget.used)
 		})
 	}
+}
+
+func TestLiveFragmentObservationUsesCheckedCookedInterfaceIndex(t *testing.T) {
+	frame := cookedIdentityFrame(17, nil)
+	packet := gopacket.NewPacket(frame, layers.LinkTypeLinuxSLL2, gopacket.Default)
+	packet.Metadata().CaptureInfo = gopacket.CaptureInfo{CaptureLength: len(frame), Length: len(frame), InterfaceIndex: 2}
+	stampLiveInterfaceIndex(packet, cookedInterfaceIndex(packet))
+	reader := liveFragmentReader{link: layers.LinkTypeLinuxSLL2, ordinal: 1, generation: 1}
+	observation := reader.observation(packet)
+	require.EqualValues(t, CaptureInterfaceIndex(packet), observation.record.Capture.InterfaceIndex)
+	require.EqualValues(t, 17, observation.record.Capture.InterfaceIndex)
 }
 
 func TestLiveFragmentGroupFencedBeforeLogicalHandoff(t *testing.T) {

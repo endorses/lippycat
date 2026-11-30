@@ -77,7 +77,7 @@ func init() {
 	voipHuntCmd.Flags().String("signalling-policy", "matched", "SIP forwarding policy: matched, all or none")
 	voipHuntCmd.Flags().String("media-policy", "local", "Media selection authority: local or processor")
 
-	cmdutil.RegisterBoolFlag(voipHuntCmd.Flags(), new(bool), hunterconfig.PreserveFragmentOriginalsSetting, "", "Forward original IP fragments alongside reassembled datagrams during finite packet replay")
+	cmdutil.RegisterBoolFlag(voipHuntCmd.Flags(), new(bool), hunterconfig.PreserveFragmentOriginalsSetting, "", "Forward original IP fragments alongside reassembled datagrams during live or file packet capture")
 
 	// BPF Filter Optimization Flags (VoIP-specific)
 	voipHuntCmd.Flags().BoolVarP(&hunterUDPOnly, "udp-only", "U", false, "Capture UDP SIP and media only (required for VoIP event forwarding)")

@@ -84,7 +84,7 @@ type Config struct {
 	LearnedAdapters   []core.Adapter
 	LearnedRuntime    *core.Runtime
 	CaptureInterfaces func() []pcaptypes.PcapInterface
-	// PreserveFragmentOriginals requires exact physical records for finite VoIP packet replay.
+	// PreserveFragmentOriginals retains exact physical VoIP fragment records in a supported packet profile.
 	PreserveFragmentOriginals bool
 	// LiveObservationNow controls live capture retention for this hunter.
 	LiveObservationNow     func() time.Time
@@ -502,7 +502,13 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	// a successor call ahead of earlier RTP on the finite source.
 	orderedFileSelection := len(config.OfflineFiles) > 0 && (config.PreserveFragmentOriginals || config.ForwardMode == "events" && config.VoIPMode || config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort")
 	captureManager := huntercapture.New(huntercapture.Config{
-		AdmissionAllowed:             func() bool { return h == nil || h.packetDestinationProductionAllowed() },
+		AdmissionAllowed: func() bool { return h == nil || h.packetDestinationProductionAllowed() },
+		FragmentApplicationPolicy: func() uint64 {
+			if h == nil || h.applicationFilter == nil {
+				return 0
+			}
+			return h.applicationFilter.FragmentPolicyGeneration()
+		},
 		FiniteForwardingBackpressure: orderedFileSelection,
 		HunterID:                     config.HunterID,
 		OfflineFiles:                 config.OfflineFiles,
@@ -827,7 +833,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	observationClock := h.packetStartupClock
 	appFilter, err := NewApplicationFilterWithObservationClock(gpuConfig, h.detectorLimits, observationClock)
 	if err != nil {
-		if h.usingVoIPEventSink() || h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" {
+		if h.usingVoIPEventSink() || h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" || h.config.preservesLiveFragmentOriginals() {
 			return h.startError(fmt.Errorf("initialize required admission selection filter: %w", err))
 		}
 		logger.Warn("Failed to initialize application filter, continuing without it", "error", err)
@@ -940,7 +946,8 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 		}
 	}()
 
-	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && h.filterManager.SharedStartupReady()
+	liveFragments := h.config.preservesLiveFragmentOriginals()
+	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && !liveFragments && h.filterManager.SharedStartupReady()
 	if !recoveringPackets && !blockedPackets {
 		if err := h.startPacketProducer(); err != nil {
 			return h.startError(err)
@@ -976,14 +983,15 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	// Create and start connection manager (handles initial connect and reconnections)
 	h.connectionManager = connection.New(
 		connection.Config{
-			HasTerminalFault:          h.hasTerminalFault,
-			HasSourceFault:            h.hasFiniteSourceFault,
-			CaptureActivated:          h.captureReadyForStatus,
-			CaptureCompleted:          h.finiteCaptureCompleted.Load,
-			PacketPassRetryTimeout:    h.config.SendTimeout,
-			RetainedOutputOnly:        recoveringPackets,
-			BestEffortReplayIdentity:  h.bestEffortReplayOffer(),
-			PreserveFragmentOriginals: h.config.PreserveFragmentOriginals || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
+			HasTerminalFault:              h.hasTerminalFault,
+			HasSourceFault:                h.hasFiniteSourceFault,
+			CaptureActivated:              h.captureReadyForStatus,
+			CaptureCompleted:              h.finiteCaptureCompleted.Load,
+			PacketPassRetryTimeout:        h.config.SendTimeout,
+			RetainedOutputOnly:            recoveringPackets,
+			BestEffortReplayIdentity:      h.bestEffortReplayOffer(),
+			PreserveFragmentOriginals:     h.config.PreserveFragmentOriginals && h.captureManager.IsOffline() || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
+			PreserveLiveFragmentOriginals: liveFragments,
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
 					return false
@@ -1132,6 +1140,23 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 				return h.startError(errors.New("finite capture forwarding mode differs from configured mode"))
 			}
 		} else {
+			if liveFragments {
+				ready, cancel := context.WithCancel(h.ctx)
+				stop := context.AfterFunc(ctx, cancel)
+				mode, err := h.connectionManager.WaitAcceptedMode(ready)
+				stop()
+				cancel()
+				if ctx.Err() != nil && onlyCancellation(err) {
+					h.drainAcceptedWork()
+					return nil
+				}
+				if err != nil {
+					return h.startError(fmt.Errorf("wait for live fragment packet readiness: %w", err))
+				}
+				if mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+					return h.startError(errors.New("live fragment capture requires negotiated packet forwarding mode"))
+				}
+			}
 			select {
 			case <-h.shutdown.Load().coordinator.StopRequested():
 				h.drainAcceptedWork()
@@ -1953,6 +1978,7 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 		envelope.Source.NodeID = h.config.HunterID
 		return envelope
 	}
+	group := pktInfo.FragmentOriginalRecords()
 
 	captureLen := 0
 	originalLen := 0
@@ -1974,7 +2000,17 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 			}
 		}
 	}
-	if !hasCaptureTimestamp {
+	captureEpoch := ""
+	if group != nil {
+		// Reassembled live products retain the completing record's physical
+		// capture time, including an unavailable timestamp.
+		_, _, complete, _, known := group.Record(group.Len() - 1)
+		timestamp = time.Time{}
+		if known {
+			timestamp = complete.Timestamp
+		}
+		captureEpoch = scope.CaptureEpoch()
+	} else if !hasCaptureTimestamp {
 		logger.Debug("Packet has no capture timestamp; using forwarding time",
 			"interface", pktInfo.Interface,
 			"timestamp_source", "forwarding_fallback")
@@ -1984,6 +2020,7 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 	return &pipeline.PacketEnvelope{
 		SelectionRevalidationOpaque: pktInfo.SelectionRevalidationOpaque,
 		Original:                    pktInfo.OriginalRecord(),
+		FragmentOriginals:           group,
 		Data:                        packetData,
 		CaptureTime:                 timestamp,
 		CaptureLength:               captureLen,
@@ -1992,6 +2029,7 @@ func (h *Hunter) convertPacket(pktInfo capture.PacketInfo) *pipeline.PacketEnvel
 		Source: pipeline.SourceProvenance{
 			Kind:                    pipeline.SourceLiveCapture,
 			NodeID:                  h.config.HunterID,
+			CaptureEpoch:            captureEpoch,
 			InterfaceName:           pktInfo.Interface,
 			ObservationScope:        scope,
 			InterfaceIndex:          capture.CaptureInterfaceIndex(pkt),
@@ -2051,6 +2089,13 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecksContext(ctx context.Context
 			release()
 		}
 		return fmt.Errorf("cannot forward nil packet")
+	}
+	if generation := info.FragmentOriginalRecords().PhysicalPolicyGeneration(); generation != 0 &&
+		(h.captureManager == nil || !h.captureManager.LiveFragmentPolicyCurrent(generation)) {
+		if release != nil {
+			release()
+		}
+		return voip.ErrDetachedPacketSelectionRejected
 	}
 
 	if h.usingVoIPEventSink() {

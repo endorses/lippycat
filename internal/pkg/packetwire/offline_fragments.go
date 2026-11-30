@@ -116,7 +116,11 @@ func OfflineFragmentViewRecipe(group *data.OfflineFragmentOriginals, recipeVersi
 	if recipeVersion != FragmentViewRecipeVersion {
 		return nil, ErrFragmentViewRecipeUnsupported
 	}
-	recipe, err := RecipeFromProto(group.ReassembledView)
+	return singleVXLANFragmentRecipe(group.ReassembledView)
+}
+
+func singleVXLANFragmentRecipe(wire *data.PacketViewRecipe) (*packetview.Recipe, error) {
+	recipe, err := RecipeFromProto(wire)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +142,10 @@ func validateOfflineFragmentSelection(packet *data.CapturedPacket) error {
 	if packet == nil || packet.OfflineProvenance.GetRepresentation() != uint32(OfflineDerivedRepresentative) || !packet.OfflineProvenance.GetDerived() || packet.PacketViewRecipe != nil {
 		return errors.New("physical fragment originals require a derived file datagram")
 	}
+	return validateDirectFragmentSelection(packet)
+}
+
+func validateDirectFragmentSelection(packet *data.CapturedPacket) error {
 	if len(packet.InheritedMatchedFilterIds) != 0 || len(packet.CaptureSelectionProof) != 0 || packet.LearnedCaptureEvidence != nil || !slices.Equal(packet.MatchedFilterIds, packet.DirectMatchedFilterIds) {
 		return errors.New("physical fragment originals do not support inherited selection")
 	}

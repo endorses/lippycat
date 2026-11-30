@@ -155,6 +155,9 @@ func decodedFileObservation(source pipeline.SourceProvenance, envelope *pipeline
 
 func observationNamespace(source pipeline.SourceProvenance, envelope *pipeline.PacketEnvelope, packet gopacket.Packet, context BatchContext) (string, string) {
 	scope := source.ObservationScope
+	if _, known := scope.LiveHandleIndex(); known && context.TrustedOrigin && source.Kind == pipeline.SourceGRPC && envelope != nil && envelope.FragmentOriginals != nil {
+		return key("live-fragments", scope.NodeID(), scope.ProducerSessionID(), scope.CaptureEpoch()), key("live-fragments", scope.LocalKey())
+	}
 	native := source.Kind == pipeline.SourcePCAPReplay || source.Kind == pipeline.SourceLiveCapture
 	file := !native && decodedFileObservation(source, envelope)
 	var timeline, namespace string

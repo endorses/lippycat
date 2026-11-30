@@ -448,7 +448,7 @@ Primary files: [application filter](../../internal/pkg/hunter/application_filter
 
 Verification:
 
-- [ ] Revoke/change/remove/re-add predicates while work waits in each memory/disk/SIP/event/reliable stage; cover equivalent renewal, partial revocation and allow-deny-allow.
+- [x] Revoke/change/remove/re-add predicates while work waits in each memory/disk/SIP/event/reliable stage; cover equivalent renewal, partial revocation and allow-deny-allow. [Interrupted selection lifetime](../research/hunter-completeness-coverage.md#unfiltered-selection-interrupted-while-voip-waits).
 - [x] Fail the second rule, BPF compilation or capture installation and verify no mixed old/new policy or partially rolled-back matcher remains.
 - [x] Compare complete attribution sets across scalar/batch and advertised accelerated paths, including overlapping addresses/phones/fingerprints and malformed fields.
 - [x] Test complete messages spanning publication boundaries and recovery of ordinary versus authenticated authority evidence.

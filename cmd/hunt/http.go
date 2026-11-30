@@ -150,7 +150,9 @@ func runHTTPHunt(cmd *cobra.Command, args []string) error {
 		"effective_filter", effectiveBPFFilter)
 
 	// Get configuration (reuse flags from parent command)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("http", effectiveBPFFilter), common)
+	spec := protocolHunterConfigSpec("http", effectiveBPFFilter)
+	spec.httpFlags = cmd.Flags()
+	config, err := buildHunterConfigChecked(spec, common)
 	if err != nil {
 		return err
 	}

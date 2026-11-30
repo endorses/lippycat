@@ -57,7 +57,7 @@ func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadata(pool *payloadbudget
 	if p.forwardingPayloadClaimed || p.forwardingPayloadReleased || p.preparedMetadataReleased || p.Metadata != nil {
 		return fmt.Errorf("packet envelope already has forwarding payload or metadata")
 	}
-	lease, credit, err := pool.TryAcquirePacketAndMetadata(p.Original, p.Data, p.forwardingExtraPayload(), bytes)
+	lease, credit, err := pool.TryAcquirePacketAndMetadata(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), bytes)
 	if err != nil {
 		return err
 	}

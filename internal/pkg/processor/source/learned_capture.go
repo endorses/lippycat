@@ -149,7 +149,11 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 		capturedPolicy = append([]byte(nil), capturedPolicy...)
 	}
 	protected := captureadapter.HasMediaProof(envelope.LearnedCaptureEvidence)
+	fragmentDirectOnly := false
 	valid := func(current *pipeline.PacketEnvelope) bool {
+		if fragmentDirectOnly {
+			return !current.HasCaptureEvidence() && s.projectLearnedDirect(current, directProof)
+		}
 		if len(current.CaptureSelectionProof) != 0 || pipeline.ValidateCaptureEvidence(current) != nil || protected != captureadapter.HasMediaProof(current.LearnedCaptureEvidence) {
 			return false
 		}
@@ -162,7 +166,8 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 			callCurrent = ok && media.SameSelection(now)
 		}
 		direct := s.projectLearnedDirect(current, directProof)
-		if !captureadapter.ValidateLocalCurrent(runtime.Store, current, s.SourceID()) {
+		referencesCurrent, fragmentTimesCovered := captureadapter.ValidateLocalFragmentSelection(runtime.Store, current, s.SourceID())
+		if !referencesCurrent {
 			if protected || !direct {
 				return false
 			}
@@ -183,14 +188,39 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 			current.MatchedFilterIDs = current.DirectMatchedFilterIDs
 			current.Metadata = nil
 		}
-		if !protected {
+		if protected {
+			if policy == nil || len(capturedPolicy) == 0 || proofValidator == nil {
+				return false
+			}
+			currentPolicy, err := policy()
+			if err != nil || !bytes.Equal(currentPolicy, capturedPolicy) || !proofValidator(current) {
+				return false
+			}
+			if current.FragmentOriginals != nil && fragmentTimesCovered {
+				validator, _ := remote.(capturepolicy.RemoteMediaProofValidator)
+				for _, candidate := range current.LearnedCaptureEvidence.Candidates {
+					if proof := candidate.GetLegacyMediaRule(); len(proof) > 0 && !fragmentMediaProofCurrent(current, validator, proof) {
+						fragmentTimesCovered = false
+						break
+					}
+				}
+			}
+		}
+		if fragmentTimesCovered {
 			return true
 		}
-		if policy == nil || len(capturedPolicy) == 0 || proofValidator == nil {
+		if !direct {
 			return false
 		}
-		currentPolicy, err := policy()
-		return err == nil && bytes.Equal(currentPolicy, capturedPolicy) && proofValidator(current)
+		// The otherwise valid datagram proof does not cover every physical
+		// member. Pin future checks to the independent original direct match.
+		fragmentDirectOnly = true
+		current.CallLifecycleRejected = true
+		current.LearnedCaptureEvidence = nil
+		current.Metadata = nil
+		current.InheritedMatchedFilterIDs = nil
+		current.MatchedFilterIDs = current.DirectMatchedFilterIDs
+		return true
 	}
 	if !valid(envelope) {
 		return &policyCapture{}, nil

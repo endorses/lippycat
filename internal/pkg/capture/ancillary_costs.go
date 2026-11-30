@@ -11,13 +11,19 @@ func RetainedAncillaryCosts(items []any) (payload, metadata uint64, valid bool) 
 		return 0, 0, false
 	}
 	for _, item := range items {
-		if stamp, ok := item.(originalRecordStamp); ok && stamp.record != nil {
-			n := uint64(len(stamp.record.Data()))
-			if n > math.MaxUint64-payload {
-				return 0, 0, false
-			}
-			payload += n
+		var n uint64
+		switch stamp := item.(type) {
+		case fragmentOriginalStamp:
+			n = uint64(len(stamp.group.Data()))
+		case originalRecordStamp:
+			n = uint64(len(stamp.record.Data()))
+		default:
+			continue
 		}
+		if n > math.MaxUint64-payload {
+			return 0, 0, false
+		}
+		payload += n
 	}
 	if payload > total {
 		return 0, 0, false

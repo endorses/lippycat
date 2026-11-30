@@ -37,7 +37,8 @@ type PacketInfo struct {
 	// selection authority and is never transported.
 	SelectionRevalidationOpaque bool `json:"-" yaml:"-"`
 
-	Original *OriginalRecord // Physical nonfragment capture; Packet/LinkType remain analysis view.
+	FragmentOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"` // Local physical contributors to a reassembled datagram.
+	Original          *OriginalRecord               // Physical nonfragment capture; Packet/LinkType remain analysis view.
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
 	ObservationTime      time.Time // Replay pass high-water at this record, distinct from physical time.
@@ -789,11 +790,12 @@ type CaptureOptions struct {
 	KernelBufferBytes *int
 	ESPConfig         *OfflineESPConfig
 	// FilterInstaller opts into coordinated socket-filter preparation. Nil uses classic libpcap filtering.
-	FilterInstaller       FilterInstaller
-	domainState           *captureDomainState
-	ReassembleIPFragments bool
-	IPv4Defrag            IPv4DefragConfig
-	IPv6Defrag            IPv6DefragConfig
+	FilterInstaller         FilterInstaller
+	domainState             *captureDomainState
+	RetainFragmentOriginals bool // Finite source-order capture for a local physical output owner.
+	ReassembleIPFragments   bool
+	IPv4Defrag              IPv4DefragConfig
+	IPv6Defrag              IPv6DefragConfig
 	// ReassembleIPFragmentsWhen overrides the static option for interactive
 	// sessions. The callback must be safe for concurrent capture workers.
 	ReassembleIPFragmentsWhen func() bool

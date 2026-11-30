@@ -87,6 +87,9 @@ Example:
 		if cmd.Name() != "hunt" {
 			configSpec = protocolHunterConfigSpec(cmd.Name(), common.BPFFilter)
 		}
+		if cmd == httpHuntCmd {
+			configSpec.httpFlags = cmd.Flags()
+		}
 		config, err := buildHunterConfigChecked(configSpec, common)
 		if err != nil {
 			return err
@@ -104,6 +107,9 @@ Example:
 			return fmt.Errorf("processor address is required (use --processor or --processors)")
 		}
 		if err := hunter.ValidateMediaRuleConfig(config); err != nil {
+			return err
+		}
+		if err := config.ValidateReliableHTTPKeylog(); err != nil {
 			return err
 		}
 		if cmd.Name() == "voip" {

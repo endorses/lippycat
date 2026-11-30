@@ -93,10 +93,10 @@ func TestIPv4FragmentContributorsFollowAdmissionAndRelease(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Close()
 	at := time.Unix(100, 0)
-	feed := func(id, offset uint16, more bool, payload string, ordinal uint64) (*indexedFragmentObservation, error) {
+	feed := func(id, offset uint16, more bool, payload string, ordinal uint64) (*fragmentObservation, error) {
 		t.Helper()
 		input := createIPv4Fragment("192.0.2.1", "192.0.2.2", id, offset, more, []byte(payload))
-		observation := &indexedFragmentObservation{record: offline.FragmentContributor{PhysicalOrdinal: ordinal}}
+		observation := &fragmentObservation{record: offline.FragmentContributor{PhysicalOrdinal: ordinal}}
 		_, err := d.defragIPv4(input, at, "", observation)
 		return observation, err
 	}
@@ -136,10 +136,10 @@ func TestIPv6FragmentContributorsFollowAdmissionAndRelease(t *testing.T) {
 	defer d.Close()
 	at := time.Unix(100, 0)
 	ip := mkV6("2001:db8::1", "2001:db8::2")
-	feed := func(id uint32, offset uint16, more bool, payload string, ordinal uint64) (*indexedFragmentObservation, error) {
+	feed := func(id uint32, offset uint16, more bool, payload string, ordinal uint64) (*fragmentObservation, error) {
 		t.Helper()
 		f := mkV6Frag(layers.IPProtocolUDP, offset, more, id, []byte(payload))
-		observation := &indexedFragmentObservation{record: offline.FragmentContributor{PhysicalOrdinal: ordinal}}
+		observation := &fragmentObservation{record: offline.FragmentContributor{PhysicalOrdinal: ordinal}}
 		_, err := d.defragIPv6(ip, f, at, "", observation)
 		return observation, err
 	}

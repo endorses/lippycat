@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -130,4 +132,28 @@ func TestFiniteMetadataAliasDoesNotInventCoexistenceFailure(t *testing.T) {
 	require.EqualValues(t, 8, s.ForwardingPayloadSnapshot().Bytes, "metadata alias preserves the existing canonical raw extent until consumer release")
 	envelope.ReleaseForwardingPayload()
 	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+}
+
+func TestLocalFiniteFragmentGroupChargedOnceAcrossHandoff(t *testing.T) {
+	info := finitePayloadPacket(8)
+	var err error
+	info.FragmentOriginals, err = packetview.NewFragmentOriginals([]packetview.FragmentRecord{
+		{Data: []byte{1, 2}, Capture: gopacket.CaptureInfo{CaptureLength: 2, Length: 7}, PhysicalOrdinal: 7},
+		{Data: []byte{3, 4}, Capture: gopacket.CaptureInfo{CaptureLength: 2, Length: 9}, PhysicalOrdinal: 9},
+	})
+	require.NoError(t, err)
+	required := uint64(len(info.Packet.Data()) + len(info.FragmentOriginals.Data()))
+	small := payloadSource(t, required-1)
+	require.ErrorIs(t, small.finitePayload.acquire(t.Context(), info), payloadbudget.ErrTooLarge)
+	require.Zero(t, small.ForwardingPayloadSnapshot().Bytes)
+	source := payloadSource(t, required)
+	require.NoError(t, source.finitePayload.acquire(t.Context(), info))
+	env := captureadapter.FromPacketInfo(info, pipeline.SourcePCAPReplay)
+	require.Same(t, info.FragmentOriginals, captureadapter.ToPacketInfo(env).FragmentOriginalRecords())
+	require.NoError(t, source.waitFiniteForwardingPayload(env))
+	require.Equal(t, required, source.ForwardingPayloadSnapshot().Bytes)
+	source.finitePayload.release()
+	require.Equal(t, required, source.ForwardingPayloadSnapshot().Bytes)
+	env.ReleaseForwardingPayload()
+	require.Zero(t, source.ForwardingPayloadSnapshot().Bytes)
 }

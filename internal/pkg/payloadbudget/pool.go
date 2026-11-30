@@ -9,8 +9,6 @@ import (
 	"errors"
 	"sync"
 	"unsafe"
-
-	"github.com/endorses/lippycat/internal/pkg/packetview"
 )
 
 const DefaultBytes uint64 = 64 << 20
@@ -72,7 +70,13 @@ func New(limit uint64) *Pool {
 	return &Pool{ownerEpoch: rand.Text(), limit: limit, allocations: make(map[allocationKey]*allocation), changed: make(chan struct{})}
 }
 
-func payloadArrays(original *packetview.OriginalRecord, analysis []byte, extra, metadata []byte) ([4][]byte, uint8) {
+// PhysicalBacking supplies the immutable backing of either one physical record
+// or a packed group of fragment records. Both owners return nil for a nil receiver.
+type PhysicalBacking interface {
+	Data() []byte
+}
+
+func payloadArrays(original PhysicalBacking, analysis []byte, extra, metadata []byte) ([4][]byte, uint8) {
 	var arrays [4][]byte
 	var count uint8
 	if original != nil && len(original.Data()) != 0 {
@@ -100,7 +104,7 @@ func payloadArrays(original *packetview.OriginalRecord, analysis []byte, extra, 
 	return arrays, count
 }
 
-func (p *Pool) tryAcquire(original *packetview.OriginalRecord, analysis []byte, extra, metadata []byte) (*Lease, <-chan struct{}, error) {
+func (p *Pool) tryAcquire(original PhysicalBacking, analysis []byte, extra, metadata []byte) (*Lease, <-chan struct{}, error) {
 	if p == nil {
 		return nil, nil, nil
 	}
@@ -121,19 +125,19 @@ func (p *Pool) tryAcquire(original *packetview.OriginalRecord, analysis []byte, 
 	return p.commitGroups(groups), p.changed, nil
 }
 
-func (p *Pool) TryAcquire(original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
+func (p *Pool) TryAcquire(original PhysicalBacking, analysis []byte) (*Lease, error) {
 	lease, _, err := p.tryAcquire(original, analysis, nil, nil)
 	return lease, err
 }
-func (p *Pool) Acquire(ctx context.Context, original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
+func (p *Pool) Acquire(ctx context.Context, original PhysicalBacking, analysis []byte) (*Lease, error) {
 	return p.AcquireUntil(ctx, original, analysis, nil, nil)
 }
 
 // AcquireUntil also observes source/input retirement without closing a shared pool.
-func (p *Pool) AcquireUntil(ctx context.Context, original *packetview.OriginalRecord, analysis []byte, ownerDone, admissionDone <-chan struct{}) (*Lease, error) {
+func (p *Pool) AcquireUntil(ctx context.Context, original PhysicalBacking, analysis []byte, ownerDone, admissionDone <-chan struct{}) (*Lease, error) {
 	return p.AcquireUntilWithExtra(ctx, original, analysis, nil, ownerDone, admissionDone)
 }
-func (p *Pool) AcquireUntilWithExtra(ctx context.Context, original *packetview.OriginalRecord, analysis, extra []byte, ownerDone, admissionDone <-chan struct{}) (*Lease, error) {
+func (p *Pool) AcquireUntilWithExtra(ctx context.Context, original PhysicalBacking, analysis, extra []byte, ownerDone, admissionDone <-chan struct{}) (*Lease, error) {
 	for {
 		select {
 		case <-ownerDone:
@@ -216,14 +220,14 @@ func keyFor(data []byte) allocationKey {
 
 // TryAcquireWithExtra also accounts a protocol observation's separately cloned
 // full-packet array; parsed metadata and attribute storage remain independent.
-func (p *Pool) TryAcquireWithExtra(original *packetview.OriginalRecord, analysis, extra []byte) (*Lease, error) {
+func (p *Pool) TryAcquireWithExtra(original PhysicalBacking, analysis, extra []byte) (*Lease, error) {
 	lease, _, err := p.tryAcquire(original, analysis, extra, nil)
 	return lease, err
 }
 
 // TryAcquireWithMetadata accounts independent protocol and encoded metadata
 // payload arrays under the same queue owner, deduplicating overlapping views.
-func (p *Pool) TryAcquireWithMetadata(original *packetview.OriginalRecord, analysis, extra, metadata []byte) (*Lease, error) {
+func (p *Pool) TryAcquireWithMetadata(original PhysicalBacking, analysis, extra, metadata []byte) (*Lease, error) {
 	lease, _, err := p.tryAcquire(original, analysis, extra, metadata)
 	return lease, err
 }

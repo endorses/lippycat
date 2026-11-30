@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
@@ -47,6 +48,8 @@ type Writer struct {
 
 type writeRequest struct {
 	packets []*data.CapturedPacket
+	groups  []*packetview.FragmentOriginals
+	written chan error
 	flushed chan error
 }
 
@@ -126,48 +129,113 @@ func (w *Writer) Stop() {
 // QueuePackets queues packets for async writing
 // Returns false if queue is full (non-blocking)
 func (w *Writer) QueuePackets(packets []*data.CapturedPacket) bool {
-	w.stateMu.Lock()
-	defer w.stateMu.Unlock()
-	if !w.started || w.stopped {
-		return false
+	return w.queue(nil, writeRequest{packets: packets}) == nil
+}
+
+// WriteFragmentBatch submits a mixed native batch in its original logical order.
+// A nonnil group replaces its datagram in this sink only. The caller retains
+// the payload lease until the worker acknowledges the write, even on shutdown.
+func (w *Writer) WriteFragmentBatch(ctx context.Context, packets []*data.CapturedPacket, groups []*packetview.FragmentOriginals) error {
+	if len(groups) != len(packets) {
+		return errors.New("PCAP fragment batch does not align with packet selection")
 	}
-	linkKnown, linkType, exactLink := w.queuedLinkKnown, w.queuedLinkType, w.queuedExactLink
-	for _, packet := range packets {
-		ci, err := packetwire.PacketOutputCaptureInfo(packet)
-		if err != nil {
-			logger.Warn("PCAP queue rejected invalid capture record", "error", err)
-			return false
-		}
-		if err := pcaputil.ValidateCaptureInfo(ci, packet.Data, constants.DefaultPCAPSnapLen); err != nil {
-			if packet.OfflineProvenance != nil {
-				logger.Warn("PCAP queue rejected invalid capture record", "error", err)
-				return false
+	for _, group := range groups {
+		if group != nil {
+			if err := pcaputil.ValidateFragmentOriginals(group); err != nil {
+				return err
 			}
-			// Legacy invalid records retain asynchronous error reporting, but
-			// cannot select a header that their worker write will never create.
+		}
+	}
+	done := make(chan error, 1)
+	if err := w.queue(ctx, writeRequest{packets: packets, groups: groups, written: done}); err != nil {
+		return err
+	}
+	return <-done
+}
+
+type outputRecord struct {
+	raw   []byte
+	link  layers.LinkType
+	ci    gopacket.CaptureInfo
+	exact bool
+	err   error
+}
+
+func (r writeRequest) records(yield func(outputRecord) bool) {
+	for index, packet := range r.packets {
+		if r.groups != nil && r.groups[index] != nil {
+			group := r.groups[index]
+			for i := 0; i < group.Len(); i++ {
+				raw, link, ci, _, _ := group.Record(i)
+				if !yield(outputRecord{raw: raw, link: link, ci: ci, exact: true}) {
+					return
+				}
+			}
 			continue
 		}
-		actualLink := layers.LinkType(packet.LinkType)
-		if packet.OfflineProvenance == nil && actualLink == 0 {
-			actualLink = layers.LinkTypeEthernet
+		ci, err := packetwire.PacketOutputCaptureInfo(packet)
+		record := outputRecord{ci: ci, err: err}
+		if packet != nil {
+			record.raw, record.link = packet.Data, layers.LinkType(packet.LinkType)
+			record.exact = packet.OfflineProvenance != nil
+			if !record.exact && record.link == 0 {
+				record.link = layers.LinkTypeEthernet
+			}
 		}
-		if linkKnown && actualLink != linkType && (exactLink || packet.OfflineProvenance != nil) {
-			logger.Warn("PCAP queue rejected mixed link types", "file_link_type", linkType, "packet_link_type", actualLink)
-			return false
+		if !yield(record) {
+			return
+		}
+	}
+}
+
+func (w *Writer) queue(ctx context.Context, request writeRequest) error {
+	w.stateMu.Lock()
+	defer w.stateMu.Unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !w.started || w.stopped {
+		return errors.New("PCAP writer is not active")
+	}
+	linkKnown, linkType, exactLink := w.queuedLinkKnown, w.queuedLinkType, w.queuedExactLink
+	for record := range request.records {
+		if record.err != nil {
+			logger.Warn("PCAP queue rejected invalid capture record", "error", record.err)
+			return record.err
+		}
+		if err := pcaputil.ValidateCaptureInfo(record.ci, record.raw, constants.DefaultPCAPSnapLen); err != nil {
+			if record.exact || request.written != nil {
+				logger.Warn("PCAP queue rejected invalid capture record", "error", err)
+				return err
+			}
+			// Invalid legacy records report errors asynchronously without selecting the header.
+			continue
+		}
+		if linkKnown && record.link != linkType && (exactLink || record.exact || request.written != nil) {
+			logger.Warn("PCAP queue rejected mixed link types", "file_link_type", linkType, "packet_link_type", record.link)
+			return errors.New("PCAP packet link type differs from file header")
 		}
 		if !linkKnown {
-			linkKnown, linkType = true, actualLink
+			linkKnown, linkType = true, record.link
 		}
-		exactLink = exactLink || packet.OfflineProvenance != nil
+		exactLink = exactLink || record.exact
 	}
-	select {
-	case w.writeQueue <- writeRequest{packets: packets}:
-		w.queuedLinkKnown, w.queuedLinkType, w.queuedExactLink = linkKnown, linkType, exactLink
-		return true
-	default:
-		logger.Warn("PCAP write queue full, dropping batch", "packets", len(packets))
-		return false
+	if ctx != nil {
+		select {
+		case w.writeQueue <- request:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	} else {
+		select {
+		case w.writeQueue <- request:
+		default:
+			logger.Warn("PCAP write queue full, dropping batch", "packets", len(request.packets))
+			return errors.New("PCAP write queue is full")
+		}
 	}
+	w.queuedLinkKnown, w.queuedLinkType, w.queuedExactLink = linkKnown, linkType, exactLink
+	return nil
 }
 
 // Flush places an ordered boundary behind already accepted writes, then syncs
@@ -232,38 +300,40 @@ func (w *Writer) writeWorker() {
 			continue
 		}
 		// Write batch to PCAP file (single writer - no mutex needed)
-		w.writePacketBatch(request.packets)
+		err := w.writePacketBatch(request)
+		if request.written != nil {
+			request.written <- err
+		}
 	}
 	logger.Debug("PCAP write queue drained and closed")
 }
 
 // writePacketBatch writes a batch of packets to PCAP file (called by single writer)
-func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
-	// No mutex needed - single writer goroutine ensures serial access
-
-	batchErrors := 0
-	for _, pkt := range packets {
-		ci, writeErr := packetwire.PacketOutputCaptureInfo(pkt)
+func (w *Writer) writePacketBatch(request writeRequest) error {
+	var firstError error
+	var batchErrors, recordCount int
+	for record := range request.records {
+		recordCount++
+		writeErr := record.err
 		if writeErr == nil {
-			writeErr = pcaputil.ValidateCaptureInfo(ci, pkt.Data, constants.DefaultPCAPSnapLen)
+			writeErr = pcaputil.ValidateCaptureInfo(record.ci, record.raw, constants.DefaultPCAPSnapLen)
 		}
 		if writeErr == nil && !w.headerWritten {
-			linkType := layers.LinkType(pkt.LinkType)
-			if pkt.OfflineProvenance == nil && linkType == 0 {
-				linkType = layers.LinkTypeEthernet
-			}
-			writeErr = w.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, linkType)
+			writeErr = w.writer.WriteFileHeader(constants.DefaultPCAPSnapLen, record.link)
 			if writeErr == nil {
-				w.headerWritten, w.fileLinkType = true, linkType
+				w.headerWritten, w.fileLinkType = true, record.link
 			}
 		}
-		if writeErr == nil && pkt.OfflineProvenance != nil && layers.LinkType(pkt.LinkType) != w.fileLinkType {
+		if writeErr == nil && record.exact && record.link != w.fileLinkType {
 			writeErr = fmt.Errorf("PCAP packet link type differs from file header")
 		}
 		if writeErr == nil {
-			writeErr = writeValidatedPacket(w.writer, ci, pkt.Data)
+			writeErr = w.writer.WritePacket(record.ci, record.raw)
 		}
 		if err := writeErr; err != nil {
+			if firstError == nil {
+				firstError = err
+			}
 			batchErrors++
 			w.writeErrors.Add(1)
 			consecErrors := w.consecErrors.Add(1)
@@ -286,6 +356,11 @@ func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
 					}
 				}
 			}
+			if request.written != nil {
+				// Grouped replay is acknowledged. Do not write a later member
+				// or following datagram after an incomplete file record.
+				break
+			}
 		} else {
 			// Successful write - reset consecutive error counter
 			if w.consecErrors.Load() > 0 {
@@ -295,17 +370,11 @@ func (w *Writer) writePacketBatch(packets []*data.CapturedPacket) {
 	}
 
 	// Log batch summary if there were errors
-	if batchErrors > 0 && len(packets) > 0 {
+	if batchErrors > 0 {
 		logger.Warn("PCAP batch write completed with errors",
-			"batch_size", len(packets),
+			"batch_size", recordCount,
 			"errors", batchErrors,
-			"success_rate", float64(len(packets)-batchErrors)/float64(len(packets))*100)
+			"success_rate", float64(recordCount-batchErrors)/float64(recordCount)*100)
 	}
-}
-
-func writeValidatedPacket(writer *pcapgo.Writer, ci gopacket.CaptureInfo, data []byte) error {
-	if err := pcaputil.ValidateCaptureInfo(ci, data, constants.DefaultPCAPSnapLen); err != nil {
-		return err
-	}
-	return writer.WritePacket(ci, data)
+	return firstError
 }

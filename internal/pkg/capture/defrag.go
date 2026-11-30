@@ -193,6 +193,7 @@ type fragmentList struct {
 	payloadBytes  int
 	finalEnd      uint16
 	serial        uint64
+	originals     pendingFragmentOriginals
 	contributors  []offline.FragmentContributor // Indexed input only, in physical arrival order.
 }
 
@@ -230,6 +231,7 @@ func (d *IPv4Defragmenter) removeLocked(fl *fragmentList) bool {
 	d.stats.InFlightFragments -= fl.List.Len()
 	d.stats.InFlightPayloadBytes -= fl.payloadBytes
 	fl.contributors = nil
+	fl.originals.release()
 	return true
 }
 
@@ -259,7 +261,7 @@ func (d *IPv4Defragmenter) DefragIPv4ScopedWithTimestamp(in *layers.IPv4, t time
 	return d.defragIPv4(in, t, namespace, nil)
 }
 
-func (d *IPv4Defragmenter) defragIPv4(in *layers.IPv4, t time.Time, namespace string, observation *indexedFragmentObservation) (*layers.IPv4, error) {
+func (d *IPv4Defragmenter) defragIPv4(in *layers.IPv4, t time.Time, namespace string, observation *fragmentObservation) (*layers.IPv4, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -339,6 +341,10 @@ func (d *IPv4Defragmenter) defragIPv4(in *layers.IPv4, t time.Time, namespace st
 		d.rejectLocked(fragmentPayloadLimit)
 		return nil, errors.New("defrag: capacity exhausted")
 	}
+	if !observation.reserve() {
+		d.rejectLocked(fragmentPayloadLimit)
+		return nil, errors.New("defrag: physical fragment backing capacity exhausted")
+	}
 	if !exists {
 		key.namespace = strings.Clone(namespace)
 		d.nextSerial++
@@ -353,13 +359,22 @@ func (d *IPv4Defragmenter) defragIPv4(in *layers.IPv4, t time.Time, namespace st
 	d.stats.InFlightFragments++
 	d.stats.InFlightPayloadBytes += fragBytes
 	fl.payloadBytes += fragBytes
-	out, err := fl.insert(cloneIPv4Fragment(in))
+	fl.originals.append(observation)
+	fragment := in
+	if !observation.physical() {
+		fragment = cloneIPv4Fragment(in)
+	}
+	out, err := fl.insert(fragment)
 	if err != nil {
 		d.rejectLocked(fragmentMalformed)
 		d.removeLocked(fl)
 		return nil, err
 	}
-	observation.admit(&fl.contributors, fl.List.Len(), out != nil)
+	if err := observation.admit(&fl.contributors, &fl.originals, fl.List.Len(), out != nil); err != nil {
+		d.rejectLocked(fragmentMalformed)
+		d.removeLocked(fl)
+		return nil, err
+	}
 	if d.highWater.After(fl.LastSeen) {
 		fl.LastSeen = d.highWater
 		heap.Fix(&d.oldest, fl.heapIndex)

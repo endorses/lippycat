@@ -121,6 +121,10 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 	var producerErr error
 	var highWater offlineObservationClock
 	var acceptedHighWater offlineObservationClock
+	var originals *fragmentOriginalBudget
+	if options.RetainFragmentOriginals && options.ReassembleIPFragments {
+		originals = &fragmentOriginalBudget{limit: offlineMaxFragmentBytes}
+	}
 	abandonedPending := false
 	pacer := newOfflinePacer(ctx, options.OfflinePace)
 	for i, dev := range devices {
@@ -137,6 +141,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 			break
 		}
 		cursor.allowRegression = true
+		cursor.originalBudget = originals
 		cursor.preserveFragments = !options.ReassembleIPFragments
 		cursor.onOriginalRecord = options.OnOriginalRecord
 		cursor.highWater = &highWater

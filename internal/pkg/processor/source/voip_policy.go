@@ -297,6 +297,26 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 	s.appendEnvelope(envelope, accepted.signedCapturePolicy, after, accepted.check, opaqueSelectionCheck)
 }
 
+// A signed media grant must cover each physical capture instant selected for
+// forensic output. The reconstructed datagram establishes the endpoint and RTP
+// facts shared by its admitted contributors, including noninitial fragments.
+func fragmentMediaProofCurrent(envelope *pipeline.PacketEnvelope, verifier capturepolicy.RemoteMediaProofValidator, proof []byte) bool {
+	group := envelope.FragmentOriginals
+	if group == nil {
+		return true
+	}
+	if verifier == nil {
+		return false
+	}
+	for i := 0; i < group.Len(); i++ {
+		_, _, ci, _, known := group.Record(i)
+		if !known || !verifier.ValidateMediaProof(envelope.Packet(), envelope.Source.InterfaceName, proof, ci.Timestamp) {
+			return false
+		}
+	}
+	return group.Len() > 0
+}
+
 // Each check lives only as long as its queued packet. A replacement rule for the
 // same visible Call-ID cannot relabel that packet as a new call incarnation.
 func (s *LocalSource) policyReleaseCheck(info capture.PacketInfo, event *sharedsip.Event, proof *capturepolicy.RemoteCallAssociation, required bool, originalDirect *capturepolicy.FilterSelectionProof) func(*pipeline.PacketEnvelope) bool {
@@ -312,7 +332,7 @@ func (s *LocalSource) policyReleaseCheck(info capture.PacketInfo, event *shareds
 		valid = valid && proof != nil && proof.SameSelection(current)
 		if valid && event == nil && len(proof.CaptureSelectionProof) > 0 {
 			verifier, ok := resolver.(capturepolicy.RemoteMediaProofValidator)
-			valid = ok && bytes.Equal(envelope.CaptureSelectionProof, proof.CaptureSelectionProof) && verifier.ValidateMediaProof(info.Packet, info.Interface, proof.CaptureSelectionProof, envelope.CaptureTime)
+			valid = ok && bytes.Equal(envelope.CaptureSelectionProof, proof.CaptureSelectionProof) && verifier.ValidateMediaProof(info.Packet, info.Interface, proof.CaptureSelectionProof, envelope.CaptureTime) && fragmentMediaProofCurrent(envelope, verifier, proof.CaptureSelectionProof)
 		}
 		direct := false
 		if originalDirect != nil {

@@ -60,17 +60,26 @@ func Select(runtime *core.Runtime, packet *pipeline.PacketEnvelope) (bool, error
 // bindings and the exact packet. It never recovers absent ordinary state from a
 // packet claim and never assigns a subject or output authorization.
 func ValidateCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string) bool {
-	return validateCurrent(store, packet, sourceID, false)
+	return validateCurrent(store, packet, sourceID, false, nil)
 }
 
 // ValidateLocalCurrent additionally checks that each ordinary binding selected
 // at this producer has remained continuously available. Local tokens never
 // cross the wire and do not participate in historical signed replay.
 func ValidateLocalCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string) bool {
-	return validateCurrent(store, packet, sourceID, true)
+	return validateCurrent(store, packet, sourceID, true, nil)
 }
 
-func validateCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string, local bool) bool {
+// ValidateLocalFragmentSelection checks the ordinary reference intervals for all
+// physical records alongside the current datagram-level selection. Distinguishing
+// the two lets an independent direct match survive without inferred attribution.
+func ValidateLocalFragmentSelection(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string) (bool, bool) {
+	covered := true
+	current := validateCurrent(store, packet, sourceID, true, &covered)
+	return current, covered
+}
+
+func validateCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceID string, local bool, fragmentTimesCovered *bool) bool {
 	if store == nil || packet == nil || packet.LearnedCaptureEvidence == nil || sourceID == "" || !packet.Source.ObservationDomainKnown || pipeline.ValidateCaptureEvidence(packet) != nil || packet.LearnedCaptureEvidence.Overflow {
 		return false
 	}
@@ -113,6 +122,15 @@ func validateCurrent(store *core.Store, packet *pipeline.PacketEnvelope, sourceI
 				}
 			default:
 				continue
+			}
+			if fragmentTimesCovered != nil && *fragmentTimesCovered && candidate.GetReferenceOnly() {
+				for i := 0; i < packet.FragmentOriginals.Len(); i++ {
+					_, _, ci, _, known := packet.FragmentOriginals.Record(i)
+					if !known || !withinCaptureInterval(binding, ci.Timestamp) {
+						*fragmentTimesCovered = false
+						break
+					}
+				}
 			}
 			found = true
 			break

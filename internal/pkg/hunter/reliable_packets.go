@@ -26,6 +26,31 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// SetHTTPKeylogRequested records the resolved hunter.http keylog file/pipe
+// settings without retaining either path. Direct callers may omit this and
+// use the existing Viper configuration.
+func (c *Config) SetHTTPKeylogRequested(requested bool) {
+	c.httpKeylogRequested = &requested
+}
+
+// ValidateReliableHTTPKeylog checks the normalized packet profile before
+// command preparation or access to a reliable spool.
+func (c Config) ValidateReliableHTTPKeylog() error {
+	if c.Packets.DeliveryProfile != "reliable" {
+		return nil
+	}
+	var requested bool
+	if c.httpKeylogRequested == nil {
+		requested = viper.GetString("hunter.http.tls_keylog") != "" || viper.GetString("hunter.http.tls_keylog_pipe") != ""
+	} else {
+		requested = *c.httpKeylogRequested
+	}
+	if requested || viper.GetString("http.tls_keylog") != "" || viper.GetBool("http.tls_decryption_enabled") {
+		return errors.New("reliable raw packets do not support HTTP TLS keylog capture: matched-session key attachment and acknowledged key delivery are not implemented")
+	}
+	return nil
+}
+
 func (h *Hunter) configureReliablePackets() error {
 	if h.config.ForwardMode == "" {
 		h.config.ForwardMode = "packets"
@@ -50,8 +75,8 @@ func (h *Hunter) configureReliablePackets() error {
 	if config.DeliveryProfile != "reliable" {
 		return nil
 	}
-	if viper.GetString("hunter.http.tls_keylog") != "" || viper.GetString("hunter.http.tls_keylog_pipe") != "" || viper.GetString("http.tls_keylog") != "" || viper.GetBool("http.tls_decryption_enabled") {
-		return errors.New("reliable raw packets do not support HTTP TLS keylog capture: matched-session key attachment and acknowledged key delivery are not implemented")
+	if err := h.config.ValidateReliableHTTPKeylog(); err != nil {
+		return err
 	}
 	if h.config.ForwardMode != "packets" || h.config.EventFallbackToPackets {
 		return errors.New("reliable raw packets require packet mode without event fallback")

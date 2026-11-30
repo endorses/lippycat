@@ -247,6 +247,8 @@ func credibleSIPMethod(method []byte) bool {
 // LocalSource captures packets from local network interfaces.
 // It implements the PacketSource interface for standalone capture mode.
 type LocalSource struct {
+	retainFragmentOriginals atomic.Bool
+
 	holdingRegistry *packetqueuetelemetry.HoldingRegistry
 	stagingHolding  *packetqueuetelemetry.HoldingToken
 	sipRetention    *sipretention.Owner

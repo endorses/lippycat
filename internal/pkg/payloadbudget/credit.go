@@ -1,9 +1,5 @@
 package payloadbudget
 
-import (
-	"github.com/endorses/lippycat/internal/pkg/packetview"
-)
-
 // Credit reserves a conservative disk replay upper bound before allocating its
 // bounded decode scratch. Conversion transfers that charge to exact array refs.
 // It is single-owner; its methods serialize through the owning pool.
@@ -32,15 +28,15 @@ func (p *Pool) TryCredit(bytes uint64) (*Credit, error) {
 	p.diskCredit += bytes
 	return &Credit{pool: p, remaining: bytes}, nil
 }
-func (c *Credit) Acquire(original *packetview.OriginalRecord, analysis []byte) (*Lease, error) {
+func (c *Credit) Acquire(original PhysicalBacking, analysis []byte) (*Lease, error) {
 	return c.AcquireWithExtra(original, analysis, nil)
 }
-func (c *Credit) AcquireWithExtra(original *packetview.OriginalRecord, analysis, extra []byte) (*Lease, error) {
+func (c *Credit) AcquireWithExtra(original PhysicalBacking, analysis, extra []byte) (*Lease, error) {
 	return c.AcquireWithMetadata(original, analysis, extra, nil)
 }
 
 // AcquireWithMetadata transfers credit to all retained packet and encoded metadata spans.
-func (c *Credit) AcquireWithMetadata(original *packetview.OriginalRecord, analysis, extra, metadata []byte) (*Lease, error) {
+func (c *Credit) AcquireWithMetadata(original PhysicalBacking, analysis, extra, metadata []byte) (*Lease, error) {
 	if c == nil {
 		return nil, nil
 	}

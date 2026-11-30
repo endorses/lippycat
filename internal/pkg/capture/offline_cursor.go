@@ -32,43 +32,80 @@ const offlineMaxFragmentFlows = 4096
 
 type offlineESPContextBudgetKey struct{}
 
-// An indexed scan keeps source locators alongside admitted IP fragments. The
-// original record bytes remain in the backing. A completed group transfers
-// to the cursor before the datagram returns its fragment slots.
-type indexedFragmentObservation struct {
+// An indexed scan retains source locators. A finite source with physical output
+// retains immutable reader frames. Both follow the same fragment admission.
+type fragmentObservation struct {
 	record    offline.FragmentContributor
 	completed []offline.FragmentContributor
+	budget    *fragmentOriginalBudget
+	charge    int
+	data      []byte
+	group     *packetview.FragmentOriginals
 }
 
-func (o *indexedFragmentObservation) admit(records *[]offline.FragmentContributor, fragments int, complete bool) {
+func (o *fragmentObservation) admit(records *[]offline.FragmentContributor, originals *pendingFragmentOriginals, fragments int, complete bool) error {
 	if o == nil {
-		return
+		return nil
+	}
+	if o.physical() {
+		if complete {
+			if len(originals.records) != fragments {
+				return errors.New("incomplete physical fragment record group")
+			}
+			group, err := packetview.NewFragmentOriginals(originals.records)
+			if err != nil {
+				return err
+			}
+			o.group = group
+		}
+		return nil
 	}
 	*records = append(*records, o.record)
 	if complete && len(*records) == fragments {
 		o.completed = *records
 	}
+	return nil
 }
 
-func (c *offlineCursor) locateFragment(location offlinePacketLocation, info gopacket.CaptureInfo, data []byte) (*indexedFragmentObservation, error) {
-	if c.backings == nil {
+func (o *fragmentObservation) result(rebuilt bool) ([]offline.FragmentContributor, *packetview.FragmentOriginals, error) {
+	if o == nil {
+		return nil, nil, nil
+	}
+	if !rebuilt {
+		if o.physical() {
+			return nil, nil, errors.New("cannot establish reassembled view for physical fragment records")
+		}
+		return nil, nil, nil
+	}
+	return o.completed, o.group, nil
+}
+
+func (c *offlineCursor) locateFragment(location offlinePacketLocation, info gopacket.CaptureInfo, data []byte) (*fragmentObservation, error) {
+	if c.originalBudget == nil && c.backings == nil {
 		return nil, nil
+	}
+	info.AncillaryData = nil
+	o := &fragmentObservation{record: offline.FragmentContributor{
+		Capture: info, LinkType: c.linkType,
+		PhysicalOrdinal: location.PhysicalOrdinal, Context: location.Context,
+	}}
+	if c.originalBudget != nil {
+		o.budget, o.data = c.originalBudget, data
+		return o, nil
 	}
 	locator, err := c.backings.Locator(c.backingID, location.PayloadOffset, data)
 	if err != nil {
 		return nil, fmt.Errorf("locate physical fragment in %q: %w", c.path, err)
 	}
-	info.AncillaryData = nil
-	return &indexedFragmentObservation{record: offline.FragmentContributor{
-		Locator: locator, Capture: info, LinkType: c.linkType,
-		PhysicalOrdinal: location.PhysicalOrdinal, Context: location.Context,
-	}}, nil
+	o.record.Locator = locator
+	return o, nil
 }
 
 type offlinePacketReader interface {
 	ReadPacketData() ([]byte, gopacket.CaptureInfo, error)
 }
 type offlineCursor struct {
+	originalBudget      *fragmentOriginalBudget
 	fragmentDiagnostics *offlineFragmentPass
 	readerReservation   *offlineReaderReservation
 	inputGuard          *offlineInputGuard
@@ -554,6 +591,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		legacyFragment := isIPFragment(newPacket)
 		var original *OriginalRecord
 		var contributors []offline.FragmentContributor
+		var fragmentOriginals *packetview.FragmentOriginals
 		if !c.preserveFragments || !legacyFragment {
 			// Reassemble IPv4 fragments before any further processing. A fragmented
 			// SIP message would otherwise have its SDP body stranded in a later
@@ -584,8 +622,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 						continue // Still waiting for more fragments
 					}
 					reassembled := rebuildReassembledPacket(newPacket, reassembledIP, c.linkType)
-					if observation != nil && reassembled != newPacket {
-						contributors = observation.completed
+					contributors, fragmentOriginals, err = observation.result(reassembled != newPacket)
+					if err != nil {
+						return PacketInfo{}, fmt.Errorf("physical fragment group in %q: %w", c.path, err)
 					}
 					reassembled.Metadata().Timestamp = newPacket.Metadata().Timestamp
 					newPacket = reassembled
@@ -632,8 +671,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 							continue // Still waiting for more fragments
 						}
 						reassembled := rebuildReassembledIPv6Packet(newPacket, reassembledIP6, c.linkType)
-						if observation != nil && reassembled != newPacket {
-							contributors = observation.completed
+						contributors, fragmentOriginals, err = observation.result(reassembled != newPacket)
+						if err != nil {
+							return PacketInfo{}, fmt.Errorf("physical fragment group in %q: %w", c.path, err)
 						}
 						reassembled.Metadata().Timestamp = newPacket.Metadata().Timestamp
 						newPacket = reassembled
@@ -671,7 +711,7 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		c.previous = newPacket.Metadata().Timestamp
 		c.hasPrevious = true
 		c.sequence++
-		result := PacketInfo{ObservationTime: clock, ObservationTimeKnown: c.highWater != nil, Original: original, ObservationScope: observationScope, LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
+		result := PacketInfo{FragmentOriginals: fragmentOriginals, ObservationTime: clock, ObservationTimeKnown: c.highWater != nil, Original: original, ObservationScope: observationScope, LinkType: effectiveLinkType, Packet: newPacket, Interface: filepath.Base(c.path), SourcePath: c.path, SourceIndex: c.sourceIndex, SourceSequence: c.sequence - 1, SourceInterfaceID: uint32(ci.InterfaceIndex)}
 		{
 			var locator offline.Locator
 			if c.backings != nil {
@@ -711,6 +751,9 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				}
 			}
 		}
+		// Physical ownership travels only on the local packet. Do not retain it
+		// again in the analysis capture metadata in offline provenance.
+		stampFragmentOriginals(newPacket, fragmentOriginals)
 		return result, nil
 	}
 }

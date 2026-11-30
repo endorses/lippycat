@@ -143,6 +143,7 @@ type Config struct {
 	// destination defers construction until authenticated activation; the hunter
 	// owns its lifetime, including no-start Close.
 	HTTPPacketProcessorFactory func(context.Context, *Hunter) (*httpcapture.HTTPPacketProcessor, error)
+	httpKeylogRequested        *bool
 	HTTPEvents                 *HTTPEventConfig
 	DNSEvents                  *DNSEventConfig
 	TLSEvents                  *TLSEventConfig
@@ -405,6 +406,9 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 	config.FilterPolicy, err = filterpolicy.NormalizeHunter(config.FilterPolicy)
 	if err != nil {
 		return Config{}, detector.Limits{}, fmt.Errorf("initialize hunter shared policy: %w", err)
+	}
+	if err := config.ValidateReliableHTTPKeylog(); err != nil {
+		return Config{}, detector.Limits{}, err
 	}
 	config.RADIUSPorts = append([]uint16(nil), config.RADIUSPorts...)
 	return config, detectorLimits, nil

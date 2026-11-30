@@ -22,6 +22,8 @@ func AncillaryCaptureStampBytes(items []any) (uint64, bool) {
 				return 0, false
 			}
 			size += uint64(text)
+		case fragmentOriginalStamp:
+			size = uint64(unsafe.Sizeof(stamp)) + stamp.group.RetainedBytes()
 		case originalRecordStamp:
 			retained, ok := RetainedOriginalRecordSize(stamp.record)
 			size = uint64(unsafe.Sizeof(stamp))

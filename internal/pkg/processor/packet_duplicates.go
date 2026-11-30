@@ -3,16 +3,21 @@
 package processor
 
 import (
+	"context"
+	"fmt"
 	"strconv"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/vinterface"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/proto"
 )
@@ -98,17 +103,45 @@ func (selected selectedConsumerPackets) finish(accepted bool) {
 	}
 }
 
-func (p *Processor) queueUnifiedPCAPPackets(batch *source.PacketBatch, packets []*data.CapturedPacket) bool {
-	if p.packetDuplicates == nil {
-		return p.pcapWriter.QueuePackets(packets)
+func hasFragmentOriginals(batch *source.PacketBatch) bool {
+	for _, envelope := range batch.Envelopes {
+		if envelope != nil && envelope.FragmentOriginals != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Processor) queueUnifiedPCAPPackets(batch *source.PacketBatch, packets []*data.CapturedPacket) (bool, error) {
+	if p.packetDuplicates == nil && !hasFragmentOriginals(batch) {
+		return p.pcapWriter.QueuePackets(packets), nil
 	}
 	selected := p.selectPacketConsumer(batch, packets, "pcap/unified")
-	if len(selected.packets) > 0 {
-		accepted := p.pcapWriter.QueuePackets(selected.packets)
-		selected.finish(accepted)
-		return accepted
+	if len(selected.packets) == 0 {
+		return true, nil
 	}
-	return true
+	var groups []*packetview.FragmentOriginals
+	for i, index := range selected.indices {
+		group := nativePCAPFragmentOriginals(batch, index)
+		if group != nil {
+			if groups == nil {
+				groups = make([]*packetview.FragmentOriginals, len(selected.packets))
+			}
+			groups[i] = group
+		}
+	}
+	if groups != nil {
+		ctx := p.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		err := p.pcapWriter.WriteFragmentBatch(ctx, selected.packets, groups)
+		selected.finish(err == nil)
+		return err == nil, err
+	}
+	accepted := p.pcapWriter.QueuePackets(selected.packets)
+	selected.finish(accepted)
+	return accepted, nil
 }
 
 func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packets []*data.CapturedPacket) {
@@ -210,9 +243,14 @@ func (p *Processor) injectConsumerPacket(batch *source.PacketBatch, index int, p
 // output ownership and includes its incarnation in the consumer key. Reused
 // Call-IDs cannot inherit suppression from an independent earlier lifecycle.
 func (p *Processor) writeConsumerSessionPacket(batch *source.PacketBatch, index int, packet *data.CapturedPacket, admission *CallAdmission) error {
-	ci, err := packetwire.PacketOutputCaptureInfo(packet)
-	if err != nil {
-		return err
+	originals := nativePCAPFragmentOriginals(batch, index)
+	var ci gopacket.CaptureInfo
+	var err error
+	if originals == nil {
+		ci, err = packetwire.PacketOutputCaptureInfo(packet)
+		if err != nil {
+			return err
+		}
 	}
 	meta := packet.Metadata.Sip
 	owned := false
@@ -235,7 +273,9 @@ func (p *Processor) writeConsumerSessionPacket(batch *source.PacketBatch, index 
 			return nil
 		}
 	}
-	if packet.OfflineProvenance != nil {
+	if originals != nil {
+		err = p.sessionOutputManager.writeSessionFragmentOriginals(admission, packet, originals)
+	} else if packet.OfflineProvenance != nil {
 		err = p.sessionOutputManager.writeExactSessionPacket(admission, packet, ci)
 	} else if admission != nil {
 		err = p.sessionOutputManager.writePacketWithAdmission(admission, meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, ci)
@@ -269,15 +309,39 @@ func (p *Processor) duplicateCallPacketAllowed(packet *data.CapturedPacket) bool
 }
 
 func (p *Processor) writeConsumerRotatingPacket(batch *source.PacketBatch, index int, packet *data.CapturedPacket) error {
-	ci, err := packetwire.PacketOutputCaptureInfo(packet)
-	if err != nil {
-		return err
-	}
 	claim, include := p.beginPacketConsumer(batch, index, "pcap/rotate")
 	if !include {
 		return nil
 	}
-	err = p.autoRotatePcapWriter.writePacket(ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.OfflineProvenance != nil, ci)
+	err := p.writeRotatingPacketRepresentation(batch, index, packet)
 	finishPacketConsumer(claim, err == nil)
 	return err
+}
+
+func nativePCAPFragmentOriginals(batch *source.PacketBatch, index int) *packetview.FragmentOriginals {
+	if batch == nil || index < 0 || index >= len(batch.Envelopes) || batch.Envelopes[index] == nil {
+		return nil
+	}
+	return batch.Envelopes[index].FragmentOriginals
+}
+
+func (p *Processor) writeRotatingPacketRepresentation(batch *source.PacketBatch, index int, packet *data.CapturedPacket) error {
+	originals := nativePCAPFragmentOriginals(batch, index)
+	if originals == nil {
+		ci, err := packetwire.PacketOutputCaptureInfo(packet)
+		if err != nil {
+			return err
+		}
+		return p.autoRotatePcapWriter.writePacket(ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.OfflineProvenance != nil, ci)
+	}
+	if err := pcaputil.ValidateFragmentOriginals(originals); err != nil {
+		return err
+	}
+	for i := 0; i < originals.Len(); i++ {
+		data, link, ci, _, _ := originals.Record(i)
+		if err := p.autoRotatePcapWriter.writePacket(ci.Timestamp, data, link, true, ci); err != nil {
+			return fmt.Errorf("write physical rotating fragment %d: %w", i+1, err)
+		}
+	}
+	return nil
 }

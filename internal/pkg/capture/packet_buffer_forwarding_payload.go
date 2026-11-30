@@ -23,13 +23,13 @@ func (pb *PacketBuffer) reserveForwardingPayload(ctx context.Context, pkt Packet
 		extra = pkt.RADIUS.Packet
 	}
 	if pb.finiteForwarding != nil {
-		lease, err := pb.reserveFiniteForwardingPayload(ctx, pkt.OriginalRecord(), data, extra, blocking)
+		lease, err := pb.reserveFiniteForwardingPayload(ctx, pkt.PhysicalBacking(), data, extra, blocking)
 		pkt.finiteForwardingPayload = lease
 		return pkt, err
 	}
 	var err error
 	if blocking {
-		pkt.forwardingPayload, err = pb.forwardingPayload.AcquireUntilWithExtra(ctx, pkt.OriginalRecord(), data, extra, pb.ctx.Done(), pb.tcpEnqueueGate.stopped)
+		pkt.forwardingPayload, err = pb.forwardingPayload.AcquireUntilWithExtra(ctx, pkt.PhysicalBacking(), data, extra, pb.ctx.Done(), pb.tcpEnqueueGate.stopped)
 		if errors.Is(err, payloadbudget.ErrClosed) {
 			// The shared budget also observes buffer retirement. Report the
 			// actual admission lifetime cause, while preserving an independent
@@ -39,7 +39,7 @@ func (pb *PacketBuffer) reserveForwardingPayload(ctx context.Context, pkt Packet
 			}
 		}
 	} else {
-		pkt.forwardingPayload, err = pb.forwardingPayload.TryAcquireWithExtra(pkt.OriginalRecord(), data, extra)
+		pkt.forwardingPayload, err = pb.forwardingPayload.TryAcquireWithExtra(pkt.PhysicalBacking(), data, extra)
 	}
 	return pkt, err
 }

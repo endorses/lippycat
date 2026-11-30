@@ -100,18 +100,30 @@ func TestTapVoIPFileReplayAmbiguousMediaPreservesOnlyDirectIP(t *testing.T) {
 
 func runTapVoIPFile(t *testing.T, dir, input, output string, filters map[string]*management.Filter) {
 	t.Helper()
+	runTapVoIPFileWithCaptureArgs(t, dir, input, output, filters, "--sip-port=5060", "--rtp-port-range=10000-32768")
+}
+
+func runTapVoIPFileWithCaptureArgs(t *testing.T, dir, input, output string, filters map[string]*management.Filter, captureArgs ...string) {
+	t.Helper()
+	log, err := executeTapVoIPFile(t, dir, input, output, filters, captureArgs...)
+	require.NoError(t, err, "%s", log)
+}
+
+func executeTapVoIPFile(t *testing.T, dir, input, output string, filters map[string]*management.Filter, captureArgs ...string) ([]byte, error) {
+	t.Helper()
 	path := filepath.Join(dir, "filters", "managed.yaml")
 	store := filtering.NewYAMLPersistence()
 	require.NoError(t, store.Save(path, filters))
 	require.NoError(t, store.Close())
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", tapVoIPReplayChild, "voip", "--read-file="+input, "--write-file="+output, "--log-dir="+dir, "--log-streams=conn", "--log-format=json", "--filter-file="+path, "--no-filter-policy=deny", "--sip-port=5060", "--rtp-port-range=10000-32768", "--listen=127.0.0.1:0", "--insecure")
+	args := []string{"-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", tapVoIPReplayChild, "voip", "--read-file=" + input, "--write-file=" + output, "--log-dir=" + dir, "--log-streams=conn", "--log-format=json", "--filter-file=" + path, "--no-filter-policy=deny", "--listen=127.0.0.1:0", "--insecure"}
+	cmd := exec.CommandContext(ctx, os.Args[0], append(args, captureArgs...)...)
 	cmd.Dir = dir // The native VoIP writer may also create per-call files.
 	cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=false")
 	log, err := cmd.CombinedOutput()
-	require.NoError(t, err, "%s", log)
 	require.NoError(t, ctx.Err())
+	return log, err
 }
 
 func checkTapVoIPOriginals(t *testing.T, output string, expected map[string]eventfixture.VoIPRecord) {

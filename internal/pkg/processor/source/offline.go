@@ -185,6 +185,12 @@ func validateOfflinePredicate(filter string, predicate *bpfutil.Predicate, links
 	return nil
 }
 
+// SetRetainFragmentOriginals enables native physical record groups for local
+// forensic output. The processor binds this demand before starting capture.
+func (s *LocalSource) SetRetainFragmentOriginals(retain bool) {
+	s.retainFragmentOriginals.Store(retain)
+}
+
 func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, ready chan<- captureStartResult) {
 	buffer := s.packetBuffer.Load()
 	defer buffer.CloseInputs()
@@ -199,7 +205,8 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 		OnOfflineObservationComplete: s.recordFinalObservation,
 		OfflinePace:                  s.config.OfflinePace,
 		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
-		ReassembleIPFragments: s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
+		RetainFragmentOriginals: s.retainFragmentOriginals.Load(),
+		ReassembleIPFragments:   s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureActivation: func(epoch string) error {
 			fragments = s.beginFragmentDiagnostics(epoch, fragmenttelemetry.ModeOfflineFinal)
 			s.firstCaptureEpoch.CompareAndSwap(nil, &epoch)

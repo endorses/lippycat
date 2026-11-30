@@ -57,7 +57,7 @@ func (p *PacketInfo) ReleaseProcessedForwardingBytes() {
 
 // The queue's enqueue gate serializes new raw holders and excludes another
 // input admission while this one waits.
-func (pb *PacketBuffer) reserveFiniteForwardingPayload(ctx context.Context, original *OriginalRecord, data, extra []byte, blocking bool) (*finiteForwardingLease, error) {
+func (pb *PacketBuffer) reserveFiniteForwardingPayload(ctx context.Context, original payloadbudget.PhysicalBacking, data, extra []byte, blocking bool) (*finiteForwardingLease, error) {
 	g := pb.finiteForwarding
 	g.mu.Lock()
 	current := g.active

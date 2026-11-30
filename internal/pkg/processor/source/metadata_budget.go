@@ -73,8 +73,8 @@ func (s *LocalSource) metadataAdmissionError(err error) error {
 
 func (s *LocalSource) finiteForwardingRequirement(envelope *pipeline.PacketEnvelope, nextMetadata uint64) (uint64, error) {
 	arrays := [][]byte{envelope.Data}
-	if envelope.Original != nil {
-		arrays = append(arrays, envelope.Original.Data())
+	if backing := envelope.PhysicalBacking(); backing != nil {
+		arrays = append(arrays, backing.Data())
 	}
 	if envelope.RADIUS != nil {
 		arrays = append(arrays, envelope.RADIUS.Packet)

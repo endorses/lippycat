@@ -11,6 +11,8 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -267,6 +269,35 @@ func (m *SessionOutputManager) writeExactSessionPacket(admission *CallAdmission,
 			return writer.writePacketWithAdmissionExact(admission, meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, true, ci)
 		}
 		return writer.writePacketGenerationExact(meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, 0, true, ci)
+	})
+}
+
+// Keep one call generation and one output-owner operation for the entire
+// physical group. Packet metadata supplies call routing after analysis.
+func (m *SessionOutputManager) writeSessionFragmentOriginals(admission *CallAdmission, packet *data.CapturedPacket, originals *packetview.FragmentOriginals) error {
+	if err := pcaputil.ValidateFragmentOriginals(originals); err != nil {
+		return err
+	}
+	return m.withPacketWriter(func(writer *PcapWriterManager) error {
+		meta := packet.Metadata.Sip
+		if admission == nil {
+			owned, err := writer.lifecycle.Admit(meta.CallId)
+			if err != nil {
+				if finalized := new(FinalizedCallError); errors.As(err, &finalized) {
+					writer.recordSuppressedLatePacket(meta.CallId, finalized.FinalizedAt)
+				}
+				return err
+			}
+			defer owned.Release()
+			admission = owned
+		}
+		for i := 0; i < originals.Len(); i++ {
+			data, link, ci, _, _ := originals.Record(i)
+			if err := writer.writePacketWithAdmissionExact(admission, meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, data, link, packet.Metadata.Rtp != nil, true, ci); err != nil {
+				return fmt.Errorf("write physical call fragment %d: %w", i+1, err)
+			}
+		}
+		return nil
 	})
 }
 

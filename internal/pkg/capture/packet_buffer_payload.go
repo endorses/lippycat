@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"math"
 	"sync"
 )
 
@@ -113,6 +114,13 @@ func (pb *PacketBuffer) reserveInputPayload(ctx context.Context, pkt PacketInfo,
 	if pkt.Packet != nil {
 		var valid bool
 		n, valid = pkt.OriginalRecord().RetainedPayloadBytes(pkt.Packet.Data())
+		if group := pkt.FragmentOriginalRecords(); group != nil {
+			size := uint64(len(group.Data()))
+			if size > math.MaxUint64-n {
+				return pkt, ErrPacketPayloadTooLarge
+			}
+			n += size
+		}
 		if !valid {
 			return pkt, ErrPacketPayloadTooLarge
 		}

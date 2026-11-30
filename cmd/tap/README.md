@@ -558,6 +558,8 @@ event range as loss.
 
 ### PCAP Writing
 
+When a selected file-replay packet contains a group of original IP fragments, local unified, per-call and rotating PCAP output writes those physical records in input order within the group. Each record keeps its bytes, timestamp, captured length and original length. Selection uses the reconstructed datagram. The original records share a bounded allowance across both IP versions in each pass. A group that cannot be represented in classic PCAP produces an explicit error.
+
 #### Unified PCAP
 
 - `-w, --write-file` - Write all received packets to one PCAP file

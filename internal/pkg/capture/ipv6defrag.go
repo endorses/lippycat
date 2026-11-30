@@ -151,6 +151,7 @@ type ipv6FragmentList struct {
 	lastSeen                   time.Time
 	serial                     uint64
 	heapIndex                  int
+	originals                  pendingFragmentOriginals
 	contributors               []offline.FragmentContributor // Indexed input only, in physical arrival order.
 }
 type ipv6FlowHeap []*ipv6FragmentList
@@ -190,7 +191,7 @@ func (d *IPv6Defragmenter) DefragIPv6ScopedWithTimestamp(ip *layers.IPv6, frag *
 	return d.defragIPv6(ip, frag, t, namespace, nil)
 }
 
-func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time, namespace string, observation *indexedFragmentObservation) (*layers.IPv6, error) {
+func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment, t time.Time, namespace string, observation *fragmentObservation) (*layers.IPv6, error) {
 	p := d.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -234,15 +235,24 @@ func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment
 		return invalidate(fragmentMalformed, errors.New("defrag6: empty or non-aligned IPv6 fragment payload"))
 	}
 	if atomic {
+		if !observation.reserve() {
+			return reject(fragmentPayloadLimit, errors.New("defrag6: physical fragment backing capacity exhausted"))
+		}
+		var originals pendingFragmentOriginals
+		originals.append(observation)
+		defer originals.release()
 		out := ipv6HeaderCopy(ip)
 		out.NextHeader = next
 		out.Payload = append(append([]byte(nil), prefix...), payload...)
 		out.Length = uint16(len(out.Payload))
+		if observation != nil {
+			var records []offline.FragmentContributor
+			if err := observation.admit(&records, &originals, 1, true); err != nil {
+				return reject(fragmentMalformed, err)
+			}
+		}
 		d.stats.AtomicDatagrams++
 		p.stats.AtomicDatagrams++
-		if observation != nil {
-			observation.completed = []offline.FragmentContributor{observation.record}
-		}
 		return out, nil
 	}
 	if fl != nil && fl.poisoned {
@@ -303,6 +313,9 @@ func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment
 	if fl != nil && len(fl.pieces) >= p.config.MaxFragmentsPerDatagram {
 		return reject(fragmentDatagramFragmentLimit, errors.New("defrag6: reassembly capacity exhausted"))
 	}
+	if !observation.reserve() {
+		return reject(fragmentPayloadLimit, errors.New("defrag6: physical fragment backing capacity exhausted"))
+	}
 	if fl == nil {
 		key.namespace = strings.Clone(namespace)
 		d.expiry.serial++
@@ -318,7 +331,14 @@ func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment
 		fl.prefix = copyIPv6Bytes(prefix)
 		fl.nextHeader = frag.NextHeader
 	}
-	fl.pieces = append(fl.pieces, ipv6Fragment{uint16(start), copyIPv6Bytes(payload), frag.MoreFragments})
+	fl.originals.append(observation)
+	if observation.physical() {
+		// ipv6FragmentView validated this exact range against the declared IP length.
+		payload = frag.Payload[:len(payload):len(payload)]
+	} else {
+		payload = copyIPv6Bytes(payload)
+	}
+	fl.pieces = append(fl.pieces, ipv6Fragment{uint16(start), payload, frag.MoreFragments})
 	fl.current += len(payload)
 	fl.highest = max(fl.highest, end)
 	if final {
@@ -334,7 +354,9 @@ func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment
 		heap.Fix(&d.expiry.oldest, fl.heapIndex)
 	}
 	complete := fl.finalReceived && fl.current == fl.totalLen && fl.first != nil
-	observation.admit(&fl.contributors, len(fl.pieces), complete)
+	if err := observation.admit(&fl.contributors, &fl.originals, len(fl.pieces), complete); err != nil {
+		return invalidate(fragmentMalformed, err)
+	}
 	if !complete {
 		return nil, nil
 	}
@@ -381,6 +403,7 @@ func (p *ipv6Pool) releasePayloadLocked(fl *ipv6FragmentList) {
 	p.stats.InFlightPayloadBytes -= n
 	fl.pieces = nil
 	fl.contributors = nil
+	fl.originals.release()
 	fl.prefix = nil
 	fl.first = nil
 	fl.current = 0

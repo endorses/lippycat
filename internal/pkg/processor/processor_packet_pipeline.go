@@ -157,6 +157,9 @@ func sipMetadataForLI(pkt *data.CapturedPacket) *types.VoIPMetadata {
 // This supports both gRPC (distributed) and local (standalone tap) packet sources.
 func (p *Processor) processBatch(batch *source.PacketBatch) {
 	if err := p.processBatchChecked(batch); err != nil {
+		if hasFragmentOriginals(batch) {
+			p.recordReplayPassFailure(err)
+		}
 		logger.Error("Packet processing attempt failed", "source_id", batch.SourceID, "sequence", batch.Sequence, "error", err)
 	}
 }
@@ -257,6 +260,11 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 		if err == nil {
 			packets = protoBatch.Packets
 		} else if nativeInput {
+			// Do not silently drop native physical output when the ordinary
+			// packet projection cannot be represented.
+			if hasFragmentOriginals(batch) {
+				return fmt.Errorf("prepare native fragment output: %w", err)
+			}
 			// Wire timestamp bounds constrain packet sinks, not native event values.
 			logger.Error("Failed to project normalized packet batch", "error", err, "source_id", sourceID, "sequence", batch.Sequence)
 			wireAvailable = false
@@ -295,7 +303,11 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	}
 	// Preparation must succeed before accepting irreversible packet outputs.
 	if wireAvailable && p.pcapWriter != nil {
-		if accepted := p.queueUnifiedPCAPPackets(batch, packets); !accepted && batch.OfflineProvenanceVersion != 0 {
+		accepted, err := p.queueUnifiedPCAPPackets(batch, packets)
+		if err != nil {
+			return fmt.Errorf("write unified fragment PCAP: %w", err)
+		}
+		if !accepted && batch.OfflineProvenanceVersion != 0 {
 			return errors.New("prepared packet batch was refused by unified PCAP output")
 		}
 	}
@@ -385,6 +397,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			if err := p.writeConsumerSessionPacket(batch, index, packet, admission); err != nil {
 				if capture != nil {
 					return fmt.Errorf("write prepared call packet %d: %w", index, err)
+				}
+				if nativePCAPFragmentOriginals(batch, index) != nil && !errors.Is(err, errSessionOutputClosed) && !IsCallFinalized(err) {
+					return fmt.Errorf("write original fragments for call packet %d: %w", index, err)
 				}
 				if batch.DeferredConsumerAdmission != nil && !errors.Is(err, errSessionOutputClosed) && !IsCallFinalized(err) {
 					return fmt.Errorf("write raw custody call packet %d: %w", index, err)
@@ -513,6 +528,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 					if capture != nil && writeErr != nil {
 						return fmt.Errorf("write prepared call packet %d: %w", index, writeErr)
 					}
+					if nativePCAPFragmentOriginals(batch, index) != nil && writeErr != nil && !errors.Is(writeErr, errSessionOutputClosed) && !IsCallFinalized(writeErr) {
+						return fmt.Errorf("write original fragments for call packet %d: %w", index, writeErr)
+					}
 					if batch.DeferredConsumerAdmission != nil && writeErr != nil && !errors.Is(writeErr, errSessionOutputClosed) && !IsCallFinalized(writeErr) {
 						return fmt.Errorf("write raw custody call packet %d: %w", index, writeErr)
 					}
@@ -546,6 +564,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 				if writeErr != nil {
 					if capture != nil {
 						return fmt.Errorf("write prepared rotating PCAP packet %d: %w", index, writeErr)
+					}
+					if nativePCAPFragmentOriginals(batch, index) != nil {
+						return fmt.Errorf("write original fragments for rotating PCAP packet %d: %w", index, writeErr)
 					}
 					logger.Warn("Failed to write packet to auto-rotate PCAP", "error", writeErr)
 				}

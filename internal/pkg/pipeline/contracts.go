@@ -134,6 +134,9 @@ type PacketEnvelope struct {
 
 	// Original owns physical bytes; Data and Packet remain the verified analysis view.
 	Original *packetview.OriginalRecord `json:"-" yaml:"-"`
+	// FragmentOriginals retains each physical record behind a native finite
+	// reassembly. Transport and analysis retain their single datagram view.
+	FragmentOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"`
 
 	// CallLifecycleRejected is a local central-validation verdict. Raw forensic
 	// outputs can retain the packet, but it cannot mutate selected call owners.
@@ -414,6 +417,14 @@ type Result struct {
 	Err        error
 }
 
+// PhysicalBacking returns the immutable record storage held alongside the analysis view.
+func (p *PacketEnvelope) PhysicalBacking() payloadbudget.PhysicalBacking {
+	if p.FragmentOriginals != nil {
+		return p.FragmentOriginals
+	}
+	return p.Original
+}
+
 // ReserveForwardingPayload admits this envelope once to its queue owner. Parser
 // owners are independent; reservation never waits while producer locks are held.
 func (p *PacketEnvelope) ReserveForwardingPayload(pool *payloadbudget.Pool) error {
@@ -431,7 +442,7 @@ func (p *PacketEnvelope) ReserveForwardingPayload(pool *payloadbudget.Pool) erro
 	if p.preparedMetadata != nil && p.preparedMetadata.pool != pool {
 		return fmt.Errorf("packet metadata belongs to another forwarding payload owner")
 	}
-	lease, err := pool.TryAcquireWithMetadata(p.Original, p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
+	lease, err := pool.TryAcquireWithMetadata(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
 	if err != nil {
 		return err
 	}
@@ -483,7 +494,7 @@ func (p *PacketEnvelope) ReserveForwardingPayloadCredit(credit *payloadbudget.Cr
 	if p.preparedMetadata != nil && !credit.OwnedBy(p.preparedMetadata.pool) {
 		return fmt.Errorf("packet metadata belongs to another forwarding payload owner")
 	}
-	lease, err := credit.AcquireWithMetadata(p.Original, p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
+	lease, err := credit.AcquireWithMetadata(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
 	if err != nil {
 		return err
 	}

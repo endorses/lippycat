@@ -1108,6 +1108,7 @@ func (p *Processor) SetPacketSource(packetSource source.PacketSource) {
 	p.eventAnalysisMu.Unlock()
 	if localSource, ok := packetSource.(*source.LocalSource); ok {
 		localSource.SetPacketDemand(p.needsPacketProcessing)
+		localSource.SetRetainFragmentOriginals(p.config.WriteFile != "" || p.sessionOutputManager != nil && p.sessionOutputManager.writer != nil || p.autoRotatePcapWriter != nil)
 	}
 	p.RefreshLocalCallLifecycleObserver()
 }

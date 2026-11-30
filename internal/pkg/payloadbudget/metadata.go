@@ -1,7 +1,5 @@
 package payloadbudget
 
-import "github.com/endorses/lippycat/internal/pkg/packetview"
-
 // MetadataCredit reserves a logical normalization allowance before encoding or
 // cloning. Encoded bytes transfer atomically to ordinary array backing; the
 // remaining summary/string/descriptor allowance stays distinct until Close.
@@ -34,7 +32,7 @@ func (p *Pool) TryMetadataCredit(bytes uint64) (*MetadataCredit, error) {
 
 // TryAcquirePacketAndMetadata reserves packet backing and normalization in one
 // attempt. A refused attempt leaves both allowances available to other work.
-func (p *Pool) TryAcquirePacketAndMetadata(original *packetview.OriginalRecord, analysis, extra []byte, bytes uint64) (*Lease, *MetadataCredit, error) {
+func (p *Pool) TryAcquirePacketAndMetadata(original PhysicalBacking, analysis, extra []byte, bytes uint64) (*Lease, *MetadataCredit, error) {
 	if p == nil {
 		return nil, nil, nil
 	}

@@ -23,20 +23,18 @@ var hunterHTTPKeylogSettings = []cmdutil.StringSetting{
 	{Key: "hunter.http.tls_keylog_pipe", Flag: "tls-keylog-pipe", Environment: "LIPPYCAT_HUNTER_HTTP_TLS_KEYLOG_PIPE"},
 }
 
-// validateHunterHTTPMode resolves explicit flags, documented environment and
-// native configuration before any file, capture or runtime resource is opened.
-// Empty is a clearing value; rejected paths never reach keylog file validation.
-func validateHunterHTTPKeylogMode(v *viper.Viper, flags *pflag.FlagSet) error {
+// Return the setting name for diagnostics without retaining a keylog path.
+func requestedHunterHTTPKeylog(v *viper.Viper, flags *pflag.FlagSet) (string, error) {
 	for _, setting := range hunterHTTPKeylogSettings {
 		value, err := setting.Resolve(v, flags)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if value != "" {
-			return fmt.Errorf("%s: HTTPS content mode is unsupported by the HTTP hunter; local matched-session decryption and authorized key delivery are not implemented", setting.Key)
+			return setting.Key, nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 var hunterHTTPPortsSetting = cmdutil.StringSetting{Key: "hunter.http.ports", Flag: "http-port", Environment: "LIPPYCAT_HUNTER_HTTP_PORTS", Default: "80,8080,8000,3000,8888"}
@@ -89,8 +87,12 @@ func validateHunterHTTPMode(v *viper.Viper, flags *pflag.FlagSet) error {
 
 func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPConfig, error) {
 	var result hunterHTTPConfig
-	if err := validateHunterHTTPKeylogMode(v, flags); err != nil {
+	keylogSetting, err := requestedHunterHTTPKeylog(v, flags)
+	if err != nil {
 		return result, err
+	}
+	if keylogSetting != "" {
+		return result, fmt.Errorf("%s: HTTPS content mode is unsupported by the HTTP hunter; local matched-session decryption and authorized key delivery are not implemented", keylogSetting)
 	}
 	text, err := hunterHTTPPortsSetting.Resolve(v, flags)
 	if err != nil {

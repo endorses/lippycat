@@ -36,6 +36,8 @@ func RetainedAncillarySize(items []any) (uint64, bool) {
 			n = uint64(unsafe.Sizeof(value)) + uint64(text)
 		case packetview.StatusStamp:
 			n = uint64(unsafe.Sizeof(value))
+		case fragmentOriginalStamp:
+			n = uint64(unsafe.Sizeof(value)) + value.group.RetainedBytes()
 		case originalRecordStamp:
 			retained, valid := RetainedOriginalRecordSize(value.record)
 			if !valid || retained > math.MaxUint64-uint64(unsafe.Sizeof(value)) {

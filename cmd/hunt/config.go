@@ -26,6 +26,7 @@ var eventPolicyFlags *pflag.FlagSet
 
 type hunterConfigSpec struct {
 	voIPConfig        *hunterVoIPConfig
+	httpFlags         *pflag.FlagSet
 	protocol          protocolcatalog.Spec
 	bpfFilter         string
 	voIPMode          bool
@@ -269,6 +270,13 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	config.Packets, err = config.Packets.Normalize()
 	if err != nil {
 		return hunter.Config{}, err
+	}
+	if config.Packets.DeliveryProfile == "reliable" {
+		keylogSetting, err := requestedHunterHTTPKeylog(viper.GetViper(), spec.httpFlags)
+		if err != nil {
+			return hunter.Config{}, err
+		}
+		config.SetHTTPKeylogRequested(keylogSetting != "")
 	}
 	config.Processors = endpoints
 	config.Failover = selection

@@ -59,7 +59,7 @@ func (g *finiteRawPayloadGate) acquire(ctx context.Context, info capture.PacketI
 				}
 				poolChanged := g.pool.Changes()
 				_, collectorChanged := g.snapshot()
-				lease, err = g.pool.TryAcquireWithExtra(info.OriginalRecord(), data, extra)
+				lease, err = g.pool.TryAcquireWithExtra(info.PhysicalBacking(), data, extra)
 				if !errors.Is(err, payloadbudget.ErrFull) {
 					break
 				}
@@ -79,7 +79,7 @@ func (g *finiteRawPayloadGate) acquire(ctx context.Context, info capture.PacketI
 			g.mu.Lock()
 			g.lease = lease
 			g.arrays = [][]byte{data, extra}
-			if original := info.OriginalRecord(); original != nil {
+			if original := info.PhysicalBacking(); original != nil {
 				g.arrays = append(g.arrays, original.Data())
 			}
 			close(g.changed)

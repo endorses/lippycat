@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"sync/atomic"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 )
 
 // ErrCaptureAdmissionStopped is a permanent source-admission fence for this
@@ -17,9 +19,10 @@ var ErrCaptureAdmissionStopped = fmt.Errorf("capture admission is stopped: %w", 
 // last accepted identity; a delayed source cannot publish a new one afterward.
 // Permits describe already-admitted irreversible policy callbacks, not workers.
 type captureAdmissionState struct {
-	stopped bool
-	epoch   *string
-	permits uint64
+	boundary clockdomain.CaptureBoundary
+	stopped  bool
+	epoch    *string
+	permits  uint64
 }
 
 type captureAdmissionGate struct {
@@ -78,6 +81,10 @@ func (m *Manager) publishCaptureEpoch(epoch *string) error {
 			return ErrCaptureAdmissionStopped
 		}
 		next.epoch = epoch
+		next.boundary.Epoch = ""
+		if epoch != nil {
+			next.boundary.Epoch = *epoch
+		}
 		if m.admission.state.CompareAndSwap(old, &next) {
 			return nil
 		}
@@ -109,4 +116,39 @@ func (m *Manager) withAdmissionCommit(commit func() error) error {
 		}
 	}()
 	return commit()
+}
+
+// retireCaptureSource fences analysis at the old reader's join. A denied
+// restart retains the last admitted capture identity for delivery finalization.
+// Policy publication separately requires revoking that identity at the join.
+func (m *Manager) retireCaptureSource(revokeIdentity bool) error {
+	if m.captureDone == nil || m.retiredSource == m.captureDone {
+		if revokeIdentity {
+			return m.publishCaptureEpoch(nil)
+		}
+		return nil
+	}
+	at := m.boundaryNow().Round(0)
+	for {
+		old := m.admission.state.Load()
+		next := admissionValue(old)
+		if next.stopped {
+			return ErrCaptureAdmissionStopped
+		}
+		if next.boundary.Generation == math.MaxUint64 {
+			return fmt.Errorf("capture generation exhausted")
+		}
+		b := &next.boundary
+		b.RequireEpoch = b.RequireEpoch || b.Generation != 0 && !at.After(b.At)
+		b.Generation++
+		b.At = at
+		b.Epoch = ""
+		if revokeIdentity {
+			next.epoch = nil
+		}
+		if m.admission.state.CompareAndSwap(old, &next) {
+			m.retiredSource = m.captureDone
+			return nil
+		}
+	}
 }

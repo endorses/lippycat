@@ -45386,3 +45386,11 @@ msgstr "Utilitzeu `hunt email --protocol smtp --forward-mode events` per enviar 
 #: src/part3-distributed/hunt.md:610
 msgid "The dedicated SMTP event profile binds reliable backlogs to its port and filter settings. Drain any retained events under their original profile before reusing the directory with different settings, or keep that directory and start the new profile in a separate one."
 msgstr "El perfil específic d’esdeveniments SMTP vincula els esdeveniments pendents de lliurament fiable a la seva configuració de ports i filtres. Envieu els esdeveniments retinguts amb el seu perfil original abans de reutilitzar el directori amb una configuració diferent, o bé conserveu aquest directori i inicieu el perfil nou en un altre."
+
+#: src/part3-distributed/hunt.md:115
+msgid "During file replay, the SIP priority queue uses the greatest observation time reached in the current pass. A record excluded by BPF still advances that time. A later packet with an earlier timestamp cannot extend an expired SIP priority entry. Its original capture timestamp stays available for output."
+msgstr "Durant la reproducció de fitxers, la cua de prioritat SIP utilitza el temps d’observació més avançat de la passada actual. Un registre exclòs per BPF també fa avançar aquest temps. Un paquet llegit més endavant amb una marca de temps anterior no pot allargar una entrada de prioritat SIP que ja ha caducat. La marca de temps de captura original es conserva per a la sortida."
+
+#: src/part3-distributed/hunt.md:733
+msgid "Reopening live hunter capture clears DNS and RADIUS correlation from the previous capture generation even if the wall clock moved backward. A queued record stamped with the old capture epoch cannot establish correlation in the new one. During a clock rollback, a record without an epoch cannot establish that it belongs to the reopened source."
+msgstr "Quan es reobre la captura en directe del hunter, s’esborra la correlació DNS i RADIUS de la generació de captura anterior, encara que el rellotge del sistema hagi retrocedit. Un registre en cua amb l’època de captura anterior no pot establir correlació en la nova. Si el rellotge ha retrocedit, un registre sense època no pot demostrar que pertany a la font reoberta."

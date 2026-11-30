@@ -16233,3 +16233,7 @@ Implemented and tested all four causes in private and encrypted stores, includin
 ### Reject delayed SIP callbacks after capture policy replacement
 
 A framed live TCP SIP message now has to match its original capture generation when the parser calls the hunter. Route replacement can preserve that generation. Replacing the capture policy closes it, so a delayed callback cannot match newly introduced rules or install media state. The queue-evidence and message-boundary recovery checklist items have also been verified through ordinary queue, signed replay, event and native tap tests. [Implementation and verification](../research/hunter-completeness-coverage.md#selection-across-publication-and-recovery).
+
+### Order replay scheduling and live correlation across capture changes
+
+The finite SIP scheduler uses the pass observation time, including progress from BPF-excluded records. A live source reopen now resets DNS and RADIUS correlation by capture generation even when the wall clock repeats or moves backward. The broader clock item remains open for live retention time sources. [Clock boundary verification](../research/hunter-completeness-coverage.md#replay-scheduling-and-live-correlation).

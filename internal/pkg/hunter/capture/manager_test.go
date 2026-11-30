@@ -366,3 +366,36 @@ func TestSIPPriorityManagerConfigOwnsPortsAndValidatesBeforeCapture(t *testing.T
 	require.Error(t, invalid.PrepareBuffer())
 	require.Nil(t, invalid.GetPacketBuffer())
 }
+
+func TestCaptureReopenGenerationOrdersBackwardAndEqualWallTimes(t *testing.T) {
+	m := New(Config{HunterID: "edge", BufferSize: 8, CaptureInterfaces: func() []pcaptypes.PcapInterface {
+		return []pcaptypes.PcapInterface{&startupTestInterface{path: startupCapturePath(t, 0)}}
+	}}, t.Context())
+	at := time.Unix(100, 0)
+	m.boundaryNow = func() time.Time { return at }
+	require.NoError(t, m.Start(nil))
+	defer m.Stop()
+	initial := m.CaptureReopenBoundary()
+	require.Zero(t, initial.Generation)
+	require.NotEmpty(t, initial.Epoch)
+	require.NoError(t, m.Restart(nil))
+	first := m.CaptureReopenBoundary()
+	require.EqualValues(t, 1, first.Generation)
+	require.NotEqual(t, initial.Epoch, first.Epoch)
+	require.False(t, first.RequireEpoch)
+	at = at.Add(-time.Minute)
+	require.NoError(t, m.Restart(nil))
+	second := m.CaptureReopenBoundary()
+	require.EqualValues(t, 2, second.Generation)
+	require.Equal(t, at, second.At)
+	require.NotEqual(t, first.Epoch, second.Epoch)
+	require.True(t, second.RequireEpoch)
+	require.Equal(t, second, m.CaptureReopenBoundary(), "sampling cannot create a reopen")
+	require.NoError(t, m.Quiesce(t.Context()))
+	require.NoError(t, m.Start(nil))
+	third := m.CaptureReopenBoundary()
+	require.EqualValues(t, 3, third.Generation)
+	require.Equal(t, second.At, third.At)
+	require.NotEqual(t, second.Epoch, third.Epoch)
+	require.True(t, third.RequireEpoch)
+}

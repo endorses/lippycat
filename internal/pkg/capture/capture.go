@@ -516,7 +516,11 @@ func (pb *PacketBuffer) isSIPPacketInfo(info PacketInfo) bool {
 	scope := packetSchedulingScope(info)
 	var t time.Time
 	if info.SourcePath != "" || info.Provenance != nil || scope.InputFile() != "" {
-		t = pkt.Metadata().Timestamp
+		if info.ObservationTimeKnown {
+			t = info.ObservationTime
+		} else {
+			t = pkt.Metadata().Timestamp
+		}
 	} else {
 		t = now()
 	}

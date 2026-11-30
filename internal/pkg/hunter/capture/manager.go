@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
@@ -44,7 +45,8 @@ type Manager struct {
 	onTerminalError       func(error)
 	captureOptions        capture.CaptureOptions
 	captureInterfaces     func() []pcaptypes.PcapInterface
-	radiusBoundary        atomic.Int64
+	boundaryNow           func() time.Time
+	retiredSource         <-chan struct{} // lifecycleMu; a joined source publishes one boundary
 	// Configuration
 	hunterID              string
 	offlineValidated      bool
@@ -157,6 +159,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 	}
 	m := &Manager{
 		admissionAllowed:      config.AdmissionAllowed,
+		boundaryNow:           time.Now,
 		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
@@ -413,10 +416,9 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	if len(m.offlineFiles) > 0 {
 		return m.startOffline(dynamicFilters)
 	}
-	// An actual source setup/reopen cannot inherit an older activation while
-	// its provider or handles are still opening. Keep this after the active-run
-	// rejection so a refused duplicate Start cannot erase the live epoch.
-	if err := m.publishCaptureEpoch(nil); err != nil {
+	// Direct Start after EOF or Quiesce also reopens a joined physical source.
+	// Retire the prior identity only after the active-run and admission checks.
+	if err := m.retireCaptureSource(true); err != nil {
 		return err
 	}
 	names, err := capture.NormalizeLiveInterfaceNames(m.interfaces)
@@ -615,10 +617,9 @@ func (m *Manager) PublishCapturePolicy(filters []*management.Filter, publish fun
 		}
 		// Old physical authority ends at the joined generation even if the
 		// callback fails. No replacement receiver exists during publication.
-		if err := m.publishCaptureEpoch(nil); err != nil {
+		if err := m.retireCaptureSource(true); err != nil {
 			return err
 		}
-		m.radiusBoundary.Store(time.Now().UnixNano())
 	}
 	if err := m.withAdmissionCommit(publish); err != nil {
 		return fmt.Errorf("publish capture policy: %w", err)
@@ -681,7 +682,9 @@ func (m *Manager) restart(dynamicFilters []*management.Filter) error {
 	// exclusion refresh. Publish only after old readers stop; queued old packets
 	// cannot seed or inherit association across that capture gap. An unchanged
 	// transport peer does not call restart and preserves the existing epoch.
-	m.radiusBoundary.Store(time.Now().UnixNano())
+	if err := m.retireCaptureSource(false); err != nil {
+		return err
+	}
 	logger.Debug("Starting new capture with updated filters")
 	return m.start(dynamicFilters)
 }
@@ -726,10 +729,9 @@ func (m *Manager) PublishInitialCapturePolicy(filters []*management.Filter, publ
 		if err := m.quiesce(ctx); err != nil {
 			return fmt.Errorf("join capture before initial policy publication: %w", err)
 		}
-		if err := m.publishCaptureEpoch(nil); err != nil {
+		if err := m.retireCaptureSource(true); err != nil {
 			return err
 		}
-		m.radiusBoundary.Store(time.Now().UnixNano())
 	}
 	if reservation != nil {
 		discarded, err := reservation.Discard(ctx)
@@ -1004,11 +1006,13 @@ func (m *Manager) buildCaptureBPFFilter(filters []*management.Filter, processorE
 
 // CaptureBoundary distinguishes queued packets from a previous capture configuration.
 func (m *Manager) CaptureBoundary() time.Time {
-	n := m.radiusBoundary.Load()
-	if n == 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, n)
+	return m.CaptureReopenBoundary().At
+}
+
+// CaptureReopenBoundary samples the reopen and its currently activated source
+// in one read, including the interval between retirement and new readiness.
+func (m *Manager) CaptureReopenBoundary() clockdomain.CaptureBoundary {
+	return admissionValue(m.admission.state.Load()).boundary
 }
 
 // captureGeneration is the local owner token, independent of optional physical

@@ -112,6 +112,8 @@ New PCAP files preserve nanosecond capture timestamps. Existing files are not re
 
 ### Ordered File Input {#ordered-file-input}
 
+During file replay, the SIP priority queue uses the greatest observation time reached in the current pass. A record excluded by BPF still advances that time. A later packet with an earlier timestamp cannot extend an expired SIP priority entry. Its original capture timestamp stays available for output.
+
 Repeat `--read-file PATH` to select ordered file input, or set `hunter.offline.files` to a YAML list. Each flag argument is a literal path: commas are part of the filename, not separators. A selected list replaces lower-priority lists and preserves duplicates.
 
 `LIPPYCAT_HUNTER_OFFLINE_FILES` accepts one CSV record; quote paths containing commas. Explicit flags override this environment variable, then YAML. For example, the YAML list `files: ["one.pcap", "segment,2.pcapng.gz", "one.pcap"]` reads the first file twice.
@@ -727,6 +729,8 @@ With `event_stream_registration_version` set to `1`, each ordinary event stream 
 Event producers and processor relays negotiate `loss_report_version: 1` during registration. This enables `ReportEventLosses` to carry an immutable original loss-only batch while `PAUSE` blocks ordinary event sending, even with earlier payload retained. Its receipt acknowledges only that report: it advances no ordinary batch/event frontier or cumulative ACK and removes no sender spool record. The original carrier remains pending and is sent unchanged in ordinary order after `RESUME`; only an ordinary cumulative ACK retires it. Reports do not release data admission or reset its `SLOW` timer. Peers selecting version `0` retain ordered loss delivery and provide no independent loss progress through `PAUSE`.
 
 ### Automatic Reconnection {#automatic-reconnection}
+
+Reopening live hunter capture clears DNS and RADIUS correlation from the previous capture generation even if the wall clock moved backward. A queued record stamped with the old capture epoch cannot establish correlation in the new one. During a clock rollback, a record without an epoch cannot establish that it belongs to the reopened source.
 
 When the connection to the processor is lost, the hunter reconnects automatically:
 

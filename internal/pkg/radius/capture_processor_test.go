@@ -1,6 +1,8 @@
 package radius
 
 import (
+	"errors"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -105,4 +107,46 @@ func TestCaptureProcessorCustomBounds(t *testing.T) {
 	require.NoError(t, p.AdvanceBoundary(timestamp.Add(time.Second)))
 	require.Equal(t, 2*time.Second, p.correlator.config.Lifetime)
 	require.Equal(t, 1, p.correlator.config.MaxCandidates)
+}
+
+func TestRADIUSGenerationalReopenAcrossRollback(t *testing.T) {
+	p, err := NewCaptureProcessor(CaptureScope{OriginNodeID: "edge"})
+	require.NoError(t, err)
+	defer p.Close()
+	raw := testIPPacket(false, 1812)
+	first := clockdomain.CaptureBoundary{Generation: 1, At: time.Unix(100, 0), Epoch: "original"}
+	process := func(epoch string, at time.Time) *Observation {
+		return p.ProcessLiveCapture(captureTestPacket(raw, at), layers.LinkTypeRaw, "eth0", nil, epoch, true)
+	}
+	require.NoError(t, p.AdvanceCaptureBoundary(first))
+	original := process(first.Epoch, first.At.Add(time.Second))
+	require.Equal(t, AssociationRequest, original.Association.Status)
+	second := clockdomain.CaptureBoundary{Generation: 2, At: first.At.Add(-time.Minute), RequireEpoch: true}
+	require.NoError(t, p.AdvanceCaptureBoundary(second))
+	for _, epoch := range []string{first.Epoch, ""} {
+		queued := process(epoch, first.At.Add(time.Second))
+		require.Equal(t, AssociationMissing, queued.Association.Status)
+		require.NotEqual(t, original.Scope.Epoch, queued.Scope.Epoch)
+	}
+	_, counts := p.Stats()
+	require.Zero(t, counts.Candidates)
+	second.Epoch = "replacement"
+	require.NoError(t, p.AdvanceCaptureBoundary(second))
+	fresh := process(second.Epoch, second.At.Add(time.Second))
+	require.Equal(t, AssociationRequest, fresh.Association.Status)
+	require.NoError(t, p.AdvanceCaptureBoundary(first))
+	require.NoError(t, p.AdvanceCaptureBoundary(second))
+	require.Equal(t, fresh.Scope.Epoch, process(second.Epoch, second.At.Add(2*time.Second)).Scope.Epoch)
+	_, counts = p.Stats()
+	require.Equal(t, 1, counts.Candidates)
+
+	third := clockdomain.CaptureBoundary{Generation: 3, At: second.At, Epoch: "third", RequireEpoch: true}
+	entropyErr := errors.New("test entropy unavailable")
+	p.newIngress = func(CaptureScope, ...uint16) (*Ingress, error) { return nil, entropyErr }
+	require.ErrorIs(t, p.AdvanceCaptureBoundary(third), entropyErr)
+	p.newIngress = NewIngress
+	require.NoError(t, p.AdvanceCaptureBoundary(second))
+	require.Nil(t, process(second.Epoch, second.At.Add(time.Second)), "an older notification cannot reopen failed state")
+	require.NoError(t, p.AdvanceCaptureBoundary(third))
+	require.Equal(t, AssociationRequest, process(third.Epoch, third.At.Add(time.Second)).Association.Status)
 }

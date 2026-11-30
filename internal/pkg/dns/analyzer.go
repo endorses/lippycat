@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -16,7 +17,7 @@ import (
 // conversion.
 type Analyzer struct {
 	mu        sync.RWMutex
-	boundary  time.Time
+	boundary  clockdomain.CaptureBoundary
 	stopped   bool
 	parser    *Parser
 	tunneling *TunnelingDetector
@@ -120,7 +121,7 @@ func (a *Analyzer) AnalyzeMessage(message PacketMessage) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	metadata := message.Metadata
-	if metadata == nil || a.tunneling == nil || a.stopped || !a.boundary.IsZero() && (!message.TimestampKnown || !message.CaptureInfo.Timestamp.After(a.boundary)) {
+	if metadata == nil || a.tunneling == nil || a.stopped || !a.boundary.Allows(scope.CaptureEpoch(), message.CaptureInfo.Timestamp, message.TimestampKnown) {
 		return
 	}
 	if !valid {
@@ -143,7 +144,7 @@ func (a *Analyzer) AnalyzeMessage(message PacketMessage) {
 func (a *Analyzer) AnalyzeMetadata(metadata *types.DNSMetadata, at time.Time, known bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	eligible := a.boundary.IsZero() || known && at.After(a.boundary)
+	eligible := a.boundary.Allows("", at, known)
 	if metadata != nil && a.tunneling != nil && !a.stopped && eligible {
 		if a.clock == nil {
 			a.tunneling.Analyze(metadata)
@@ -181,9 +182,28 @@ func (a *Analyzer) Stop() {
 func (a *Analyzer) AdvanceBoundary(boundary time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stopped || !boundary.After(a.boundary) {
+	if a.stopped || !boundary.After(a.boundary.At) {
 		return
 	}
+	a.resetCaptureBoundary(clockdomain.CaptureBoundary{At: boundary})
+}
+
+// AdvanceCaptureBoundary retires evidence exactly once per physical reopen,
+// including when a replacement's wall timestamp equals or precedes the last.
+func (a *Analyzer) AdvanceCaptureBoundary(boundary clockdomain.CaptureBoundary) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopped || boundary.Generation < a.boundary.Generation {
+		return
+	}
+	if boundary.Generation == a.boundary.Generation {
+		a.boundary.CompleteActivation(boundary)
+		return
+	}
+	a.resetCaptureBoundary(boundary)
+}
+
+func (a *Analyzer) resetCaptureBoundary(boundary clockdomain.CaptureBoundary) {
 	if a.tunneling != nil {
 		a.tunneling.Stop()
 		a.tunneling = a.newTunnelingDetector()

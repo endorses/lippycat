@@ -108,6 +108,32 @@ type dnsCaptureBoundaryProvider interface {
 	AdvanceBoundary(time.Time)
 }
 
+func (m *Manager) updateCaptureBoundary() {
+	if source, ok := m.packetBufferProv.(interface {
+		CaptureReopenBoundary() clockdomain.CaptureBoundary
+	}); ok {
+		b := source.CaptureReopenBoundary()
+		if err := m.radiusProcessor.AdvanceCaptureBoundary(b); err != nil {
+			logger.Error("Failed to reset RADIUS capture epoch", "error", err)
+		}
+		if provider, ok := m.dnsMetadataProvider.(interface {
+			AdvanceCaptureBoundary(clockdomain.CaptureBoundary)
+		}); ok {
+			provider.AdvanceCaptureBoundary(b)
+		} else if provider, ok := m.dnsMetadataProvider.(dnsCaptureBoundaryProvider); ok {
+			provider.AdvanceBoundary(b.At)
+		}
+	} else if source, ok := m.packetBufferProv.(interface{ CaptureBoundary() time.Time }); ok {
+		at := source.CaptureBoundary()
+		if err := m.radiusProcessor.AdvanceBoundary(at); err != nil {
+			logger.Error("Failed to reset RADIUS capture epoch", "error", err)
+		}
+		if provider, ok := m.dnsMetadataProvider.(dnsCaptureBoundaryProvider); ok {
+			provider.AdvanceBoundary(at)
+		}
+	}
+}
+
 // StatsCollector provides access to hunter statistics
 type StatsCollector interface {
 	IncrementCaptured()
@@ -799,6 +825,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 						return
 					}
 				}
+				m.updateCaptureBoundary()
 				// Replay admission time is stamped per accepted record; live clocks
 				// ignore this value and sample their own monotonic now.
 				m.advanceObservation(pktInfo.ObservationTime)
@@ -843,23 +870,19 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				var matchedFilterIDs []string
 				var localSelection *pipeline.LocalSelectionProof
 
-				if boundary, ok := m.packetBufferProv.(interface{ CaptureBoundary() time.Time }); ok {
-					at := boundary.CaptureBoundary()
-					if err := m.radiusProcessor.AdvanceBoundary(at); err != nil {
-						logger.Error("Failed to reset RADIUS capture epoch", "error", err)
-					}
-					if provider, ok := m.dnsMetadataProvider.(dnsCaptureBoundaryProvider); ok {
-						provider.AdvanceBoundary(at)
-					}
-				}
 				radiusMatcher, _ := m.applicationFilter.(radius.ObservationMatcher)
 				radiusMatcher = radius.CombineMatchers(radiusMatcher, m.config.RADIUSMatcher)
 				var radiusObservation *radius.Observation
 				radiusDomain := capture.ExpiryClockDomain(pktInfo)
 				if pktInfo.Provenance != nil && pktInfo.Provenance.Context.TimestampMissing {
 					radiusObservation = m.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
-				} else if radiusDomain == clockdomain.Live && pktInfo.Packet.Metadata().Timestamp.IsZero() && !pktInfo.ObservationTimeKnown {
-					radiusObservation = m.radiusProcessor.Process(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
+				} else if radiusDomain == clockdomain.Live {
+					scope := pktInfo.ObservationScope
+					if !scope.Available() {
+						scope = capture.PacketObservationScope(pktInfo.Packet)
+					}
+					explicit := !pktInfo.Packet.Metadata().Timestamp.IsZero() || pktInfo.ObservationTimeKnown
+					radiusObservation = m.radiusProcessor.ProcessLiveCapture(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, scope.CaptureEpoch(), explicit, capture.RADIUSAssociationNamespace(pktInfo))
 				} else {
 					radiusObservation = m.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
 				}

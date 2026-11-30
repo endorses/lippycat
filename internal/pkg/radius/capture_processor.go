@@ -27,7 +27,7 @@ type ObservationMatcher interface {
 // Process must run before selection, including for nonmatching competitors.
 type CaptureProcessor struct {
 	lastReport              time.Time
-	boundary                time.Time
+	boundary                clockdomain.CaptureBoundary
 	boundaryKnown           bool
 	nowKnown                bool
 	now                     time.Time
@@ -74,21 +74,28 @@ func NewCaptureProcessorWithConfig(scope CaptureScope, config CorrelatorConfig, 
 }
 
 func (p *CaptureProcessor) Process(packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, namespace ...AssociationNamespace) *Observation {
-	return p.processDomain(clockdomain.Live, packet, linkType, sourceID, matcher, false, true, namespace...)
+	return p.processDomain(clockdomain.Live, packet, linkType, sourceID, matcher, "", false, true, namespace...)
 }
 
 // ProcessDomain accepts an explicitly known packet timestamp, including Go-zero.
 // Source progress may be supplied separately with AdvanceDomain before selection.
 func (p *CaptureProcessor) ProcessDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, namespace ...AssociationNamespace) *Observation {
-	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, true, namespace...)
+	return p.processDomain(domain, packet, linkType, sourceID, matcher, "", true, true, namespace...)
 }
 
 // ProcessUnclockedDomain preserves direct selection but prevents an untimed
 // packet from seeding or inheriting transaction authority.
 func (p *CaptureProcessor) ProcessUnclockedDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, namespace ...AssociationNamespace) *Observation {
-	return p.processDomain(domain, packet, linkType, sourceID, matcher, true, false, namespace...)
+	return p.processDomain(domain, packet, linkType, sourceID, matcher, "", true, false, namespace...)
 }
-func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, explicit, known bool, namespace ...AssociationNamespace) *Observation {
+
+// ProcessLiveCapture checks the source-owned epoch at the same lock boundary
+// as correlation. Unstamped callers keep timestamp-based fencing when unambiguous.
+func (p *CaptureProcessor) ProcessLiveCapture(packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, epoch string, timestampExplicit bool, namespace ...AssociationNamespace) *Observation {
+	return p.processDomain(clockdomain.Live, packet, linkType, sourceID, matcher, epoch, timestampExplicit, true, namespace...)
+}
+
+func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopacket.Packet, linkType layers.LinkType, sourceID string, matcher ObservationMatcher, epoch string, explicit, known bool, namespace ...AssociationNamespace) *Observation {
 	if p == nil || packet == nil || !nativeClockDomain(domain) {
 		return nil
 	}
@@ -116,16 +123,6 @@ func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopac
 	if err != nil {
 		return nil
 	}
-	at := packet.Metadata().Timestamp
-	if !explicit {
-		if !p.nowKnown || at.After(p.now) {
-			p.now, p.nowKnown = at, true
-		}
-		if p.now.IsZero() {
-			p.now = time.Now()
-		}
-		at = p.now
-	}
 	if sourceID == "" {
 		sourceID = observation.Scope.SourceID
 	}
@@ -141,14 +138,34 @@ func (p *CaptureProcessor) processDomain(domain clockdomain.Domain, packet gopac
 	if matcher != nil {
 		_, _, observation.Direct = matcher.MatchRADIUSObservation(observation)
 	}
-	if domain == clockdomain.Live && p.boundaryKnown && !observation.Capture.Timestamp.After(p.boundary) {
+	if domain == clockdomain.Live && !p.allowsLiveObservation(epoch, observation.Capture.Timestamp, known) {
 		observation.Association.Status = AssociationMissing
 		return observation
 	}
 	if !known {
 		return p.correlator.ProcessUnclockedDomain(domain, observation)
 	}
+	at := packet.Metadata().Timestamp
+	if !explicit {
+		if !p.nowKnown || at.After(p.now) {
+			p.now, p.nowKnown = at, true
+		}
+		if p.now.IsZero() {
+			p.now = time.Now()
+		}
+		at = p.now
+	}
 	return p.correlator.ProcessDomain(domain, observation, at)
+}
+
+func (p *CaptureProcessor) allowsLiveObservation(epoch string, at time.Time, known bool) bool {
+	if !p.boundaryKnown {
+		return true
+	}
+	if p.boundary.Generation == 0 {
+		return at.After(p.boundary.At) // Preserve explicit zero in the timestamp-only API.
+	}
+	return p.boundary.Allows(epoch, at, known)
 }
 
 func (p *CaptureProcessor) Close() {
@@ -185,18 +202,47 @@ func (p *CaptureProcessor) AdvanceBoundary(boundary time.Time) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.boundaryKnown && !boundary.After(p.boundary) {
+	if p.boundaryKnown && !boundary.After(p.boundary.At) {
 		return nil
 	}
+	return p.resetCaptureBoundary(clockdomain.CaptureBoundary{At: boundary})
+}
+
+// AdvanceCaptureBoundary rotates only live state. A failed allocation leaves
+// that generation closed and a duplicate notification can retry it.
+func (p *CaptureProcessor) AdvanceCaptureBoundary(boundary clockdomain.CaptureBoundary) error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if boundary.Generation < p.boundary.Generation || boundary.Generation == 0 {
+		return nil
+	}
+	if boundary.Generation == p.boundary.Generation {
+		p.boundary.CompleteActivation(boundary)
+		if !p.domainFailed[clockdomain.Live] {
+			return nil
+		}
+		boundary = p.boundary
+	}
+	return p.resetCaptureBoundary(boundary)
+}
+
+func (p *CaptureProcessor) resetCaptureBoundary(boundary clockdomain.CaptureBoundary) error {
 	ingress, err := p.newIngress(p.ingress.Scope(), p.ingress.ports...)
 	if err != nil {
 		p.correlator.ResetDomain(clockdomain.Live)
+		if boundary.Generation != 0 {
+			p.boundary, p.boundaryKnown = boundary, true
+		}
 		p.domainFailed[clockdomain.Live] = true
 		return fmt.Errorf("rotate RADIUS live capture epoch: %w", err)
 	}
 	p.logStats()
 	p.correlator.ResetDomainStats(clockdomain.Live)
 	p.ingress, p.boundary, p.boundaryKnown = ingress, boundary, true
+	p.now, p.nowKnown = time.Time{}, false
 	p.domainFailed[clockdomain.Live] = false
 	p.lastReport = time.Time{}
 	return nil
@@ -315,6 +361,7 @@ func (p *CaptureProcessor) ResetDomain(domain clockdomain.Domain) error {
 	if domain == clockdomain.Live {
 		p.ingress = replacement
 		p.nowKnown, p.boundaryKnown = false, false
+		p.boundary = clockdomain.CaptureBoundary{}
 	} else {
 		p.replayIngress = replacement
 	}

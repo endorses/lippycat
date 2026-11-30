@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/google/gopacket"
 	"github.com/stretchr/testify/require"
 )
@@ -98,4 +99,33 @@ func TestAnalyzerConcurrentBoundaryObservationAndStop(t *testing.T) {
 	workers.Wait()
 	require.True(t, analyzer.stopped)
 	require.True(t, analyzer.tunneling.Stats().Stopped)
+}
+
+func TestAnalyzerGenerationalReopenFencesQueuedPreRollbackOriginals(t *testing.T) {
+	a := NewAnalyzer(true)
+	t.Cleanup(a.Stop)
+	message := evidenceMessage(t)
+	first := clockdomain.CaptureBoundary{Generation: 1, At: time.Unix(90, 0), Epoch: message.ObservationScope.CaptureEpoch()}
+	a.AdvanceCaptureBoundary(first)
+	a.AnalyzeMessage(message)
+	require.Len(t, a.GetSuspiciousDomains(0, 10), 1)
+	second := clockdomain.CaptureBoundary{Generation: 2, At: first.At.Add(-time.Minute), RequireEpoch: true}
+	a.AdvanceCaptureBoundary(second)
+	require.Empty(t, a.GetSuspiciousDomains(0, 10))
+	a.AnalyzeMessage(message)
+	a.AnalyzeMetadata(message.Metadata, message.CaptureInfo.Timestamp, true)
+	require.Empty(t, a.GetSuspiciousDomains(0, 10), "late pre-rollback and ambiguous originals cannot seed evidence")
+	facts := message.ObservationScope.Facts()
+	facts.CaptureEpoch = "replacement"
+	message.ObservationScope = evidenceScope(t, facts)
+	message.CaptureInfo.Timestamp = second.At.Add(time.Second)
+	second.Epoch = facts.CaptureEpoch
+	a.AdvanceCaptureBoundary(second)
+	a.AnalyzeMessage(message)
+	a.AdvanceCaptureBoundary(first)
+	a.AdvanceCaptureBoundary(second)
+	a.AnalyzeMessage(message)
+	reports := a.GetSuspiciousDomains(0, 10)
+	require.Len(t, reports, 1)
+	require.EqualValues(t, 2, reports[0].QueryCount)
 }

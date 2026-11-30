@@ -15,6 +15,11 @@ import (
 
 func (h *Hunter) observeDNSPacketMessage(message dnscapture.PacketMessage) {
 	if h.dnsProcessor != nil {
+		// A delayed native callback can arrive before the replacement's first
+		// packet has carried the joined source boundary through forwarding.
+		if h.captureManager != nil {
+			h.dnsProcessor.AdvanceCaptureBoundary(h.captureManager.CaptureReopenBoundary())
+		}
 		h.dnsProcessor.AnalyzeMessage(message)
 	}
 }

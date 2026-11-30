@@ -12,9 +12,12 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -197,3 +200,27 @@ func TestHunterDNSAnalyzerExclusionReopenSeparatesEvidence(t *testing.T) {
 }
 
 var _ data.DataService_StreamPacketsClient = (*dnsLifetimeStream)(nil)
+
+func TestHunterDNSDelayedNativeCallbackObservesJoinedReopen(t *testing.T) {
+	f := newDNSCaptureLifetimeFixture(t)
+	h := f.hunter
+	prefix, err := observationscope.New(observationscope.Facts{EncapsulationKnown: true})
+	require.NoError(t, err)
+	message := func(epoch string) dns.PacketMessage {
+		scope, err := observationscope.New(observationscope.Facts{NodeID: h.config.HunterID, CaptureEpoch: epoch, InterfaceName: "eth0"})
+		require.NoError(t, err)
+		return dns.PacketMessage{
+			Metadata:    &types.DNSMetadata{QueryName: "q83bc7v1zx294hj56nk0m4pt7res9w2ya.example.test", QueryType: "A"},
+			CaptureInfo: gopacket.CaptureInfo{Timestamp: time.Now().Add(time.Hour)}, TimestampKnown: true,
+			ObservationScope: scope, CheckedEncapsulationScope: prefix,
+		}
+	}
+	old := message(h.captureManager.ActiveCaptureEpoch())
+	h.observeDNSPacketMessage(old)
+	f.count(t, 1)
+	require.NoError(t, h.captureManager.Restart(nil))
+	h.observeDNSPacketMessage(old)
+	require.Empty(t, h.dnsProcessor.GetSuspiciousDomains(0, 10), "queued native completion before next forwarding packet")
+	h.observeDNSPacketMessage(message(h.captureManager.ActiveCaptureEpoch()))
+	f.count(t, 1)
+}

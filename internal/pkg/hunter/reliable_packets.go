@@ -187,9 +187,16 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 	// prepared storage. The spool then refuses the representation atomically;
 	// legacy encoding must never silently strip it.
 	for _, envelope := range batch.Packets {
-		if envelope != nil && (envelope.Source.PacketProvenance != nil || envelope.Source.OfflineRepresentation != 0) {
+		if envelope == nil {
+			continue
+		}
+		if envelope.FragmentOriginals != nil {
+			err := fmt.Errorf("encode retained raw packet batch: %w", packetwire.ErrFragmentOriginalsUnsupported)
+			h.failTerminal(err)
+			return err
+		}
+		if envelope.Source.PacketProvenance != nil || envelope.Source.OfflineRepresentation != 0 {
 			encode = grpcadapter.ToPacketBatchWithOfflineProvenance
-			break
 		}
 	}
 	wire, err := encode(batch)

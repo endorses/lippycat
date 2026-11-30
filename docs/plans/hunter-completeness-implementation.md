@@ -1136,7 +1136,7 @@ Verification:
 
 - [x] Exercise ordered repeated paths, multiple PCAPNG sections/interfaces, both timestamp precisions/byte orders, synthetic timestamps and backward time.
 - [x] Cover truncated/corrupt/oversized records, GZIP concatenation/checksum/trailing garbage, changing input, unsupported sorting, every reader limit and failed cleanup.
-- [ ] Pause/reconnect mid-pass, cancel during backpressure/pacing and replay multiple passes; assert identity, expiry, state reset, finalization and reservation recovery.
+- [x] Pause/reconnect mid-pass, cancel during backpressure/pacing and replay multiple passes; assert identity, expiry, state reset, finalization and reservation recovery.
 
 Finite completion must keep transport alive through source join, packet-input
 closure, protocol finalization, final batch publication and the applicable
@@ -16129,3 +16129,9 @@ native source. The plan has 399 checked items and 54 open at this point.
 [Replay authority](../../internal/pkg/hunter/replay_authorization_expiry_test.go),
 [reliable packet and event pass accounting](../../internal/pkg/hunter/offline_repeat_integration_test.go)
 and [local VoIP tap replay](../../cmd/tap/voip_file_isolation_test.go).
+
+An active-reader regression now disconnects a paused packet stream with unread
+DNS records, resumes the same file cursor over mTLS, and finishes a second
+pass. Both passes produce the expected records and release their reservations.
+This completes the offline capture section. The plan has 400 checked items
+and 53 open. [Reconnect and cancellation evidence](../research/hunter-completeness-coverage.md#reconnecting-a-paused-file-reader).

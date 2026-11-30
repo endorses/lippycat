@@ -6007,3 +6007,24 @@ reservations are released after refusal.
 [buffered RTP](../../internal/pkg/voip/buffered_rtp_hunter_test.go),
 [multipart SMS](../../internal/pkg/voip/hunter_sms_test.go) and
 [policy refusal under backpressure](../../internal/pkg/hunter/finite_policy_backpressure_integration_test.go).
+
+## Reconnecting a paused file reader
+
+The file-backed DNS integration test pauses a one-batch route until the native
+processor has retained selected input and the PCAP still has unread records.
+The peer then closes the packet stream before receiving a data batch. The
+replacement stream resumes the same cursor, capture epoch, producer and
+registration. DNS processing stays at the same record while the route is
+paused, and the physical reader still has unread input after reconnection.
+The subsequent configured pass starts with a new physical epoch and DNS owner.
+The receiver checks file ordinals, original packet bytes and timestamps, DNS
+query and filter ID for both passes. EOF releases native and forwarding
+reservations. [Active-reader reconnect test](../../internal/pkg/hunter/finite_best_effort_reconnect_integration_test.go).
+
+Cancellation while waiting for a capture queue and cancellation during a
+timestamp pacing interval have their own tests. They check the final accepted
+prefix and the source join. The independent authority-expiry test freezes
+capture time while allowing the authorization to expire.
+[Queue cancellation](../../internal/pkg/hunter/capture/offline_integration_test.go),
+[pacing cancellation](../../internal/pkg/capture/offline_pacing_test.go) and
+[authority expiry](../../internal/pkg/hunter/replay_authorization_expiry_test.go).

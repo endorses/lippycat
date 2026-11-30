@@ -91,6 +91,9 @@ func (p *Processor) ReportEventLosses(ctx context.Context, req *management.Event
 			return status.Error(codes.Unavailable, "loss ingress is closed")
 		}
 		if err := i.lossReceipts.admit(batch, req.EncodedBatch, req.BatchSha256, i.wal); err != nil {
+			if errors.Is(err, errEventWALUncertain) {
+				return status.Error(codes.FailedPrecondition, err.Error())
+			}
 			return status.Error(codes.ResourceExhausted, err.Error())
 		}
 		return nil

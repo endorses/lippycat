@@ -544,7 +544,9 @@ serveLoop:
 			return fmt.Errorf("serve event forwarding: destination owner: %w", err)
 		}
 		if blocked {
-			if err := c.withCustodyMutation(c.spool.MaintainRetention); err != nil {
+			if err := c.withCustodyMutation(func() error {
+				return c.spool.MaintainRetentionForSession(c.config.SourceNodeID, c.config.ProducerSessionID)
+			}); err != nil {
 				if nonCleanupError(err) != nil {
 					return fmt.Errorf("serve event forwarding: blocked retention: %w", err)
 				}

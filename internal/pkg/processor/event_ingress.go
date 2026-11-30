@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
@@ -24,12 +25,15 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventloss"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
+	"github.com/endorses/lippycat/internal/pkg/logger"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
 const defaultIngressMaxBatchBytes = protoadapter.MaxEncodedBatchBytes
+
+var errEventWALUncertain = errors.New("event ingress WAL durability uncertain; reopen the same store for recovery")
 
 const eventIngressRetryInterval = 10 * time.Millisecond
 
@@ -287,6 +291,12 @@ func (i *eventIngress) admit(_ context.Context, key ingressSessionKey, open *eve
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.closed {
+		return nil, status.Error(codes.Unavailable, "event ingress is closed")
+	}
+	if i.wal.uncertain() {
+		return nil, status.Error(codes.FailedPrecondition, errEventWALUncertain.Error())
+	}
 	if i.lossReceipts != nil && i.lossReceipts.fault != nil {
 		return nil, status.Error(codes.FailedPrecondition, "loss receipt state uncertain; restart required before ordinary admission")
 	}
@@ -382,6 +392,10 @@ func (i *eventIngress) admit(_ context.Context, key ingressSessionKey, open *eve
 	}
 	if i.wal != nil {
 		if err := i.wal.append(batch); err != nil {
+			if errors.Is(err, errEventWALUncertain) {
+				logger.Error("Event ingress WAL append rollback failed", "error", err)
+				return nil, status.Error(codes.FailedPrecondition, errEventWALUncertain.Error())
+			}
 			return nil, status.Errorf(codes.ResourceExhausted, "recoverable event admission failed: %v", err)
 		}
 	}
@@ -604,15 +618,24 @@ func (i *eventIngress) recover() error {
 	})
 }
 
+type eventWALFile interface {
+	io.ReadWriteSeeker
+	io.Closer
+	Sync() error
+	Truncate(int64) error
+	Stat() (os.FileInfo, error)
+}
+
 type eventWAL struct {
-	storageVersion uint32
-	walHeaderSize  int64
-	destinationID  string
-	receiptBytes   int64
-	lossReceipts   *lossReceiptStore
-	mu             sync.Mutex
-	file           *os.File
-	maxBytes       int64
+	storageVersion    uint32
+	walHeaderSize     int64
+	destinationID     string
+	receiptBytes      int64
+	lossReceipts      *lossReceiptStore
+	mu                sync.Mutex
+	file              eventWALFile
+	rollbackUncertain atomic.Bool // a failed append rollback fences this owner through close
+	maxBytes          int64
 	// maxRecordBytes mirrors the configured ingress batch limit so every
 	// batch accepted before a crash is also valid during recovery.
 	maxRecordBytes int
@@ -650,9 +673,16 @@ func openEventWALForDestination(dir string, max int64, destination string) (*eve
 	return w, nil
 }
 
+func (w *eventWAL) uncertain() bool {
+	return w != nil && w.rollbackUncertain.Load()
+}
+
 func (w *eventWAL) checkpoint(sessions map[ingressSessionKey]ingressSession) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.uncertain() {
+		return errEventWALUncertain
+	}
 	durable := durableIngressCheckpoint{Version: w.storageVersion, Sessions: make([]durableIngressSession, 0, len(sessions))}
 	if w.destinationID != "" {
 		durable.Version = 3
@@ -787,7 +817,10 @@ func (w *eventWAL) append(batch *eventsv1.ProtocolEventBatch) error {
 	recordSize := int64(8 + len(payload))
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.size+recordSize > w.maxBytes-w.receiptBytes {
+	if w.uncertain() {
+		return errEventWALUncertain
+	}
+	if recordSize > w.maxBytes-w.receiptBytes-w.size {
 		return fmt.Errorf("WAL byte limit exceeded")
 	}
 	var header [8]byte
@@ -796,11 +829,15 @@ func (w *eventWAL) append(batch *eventsv1.ProtocolEventBatch) error {
 	if _, err = w.file.Write(header[:]); err == nil {
 		_, err = w.file.Write(payload)
 	}
-	if err != nil {
-		return errors.Join(err, w.rollbackAppend())
+	if err == nil {
+		err = w.file.Sync()
 	}
-	if err = w.file.Sync(); err != nil {
-		return errors.Join(err, w.rollbackAppend())
+	if err != nil {
+		if rollbackErr := w.rollbackAppend(); rollbackErr != nil {
+			w.rollbackUncertain.Store(true)
+			return errors.Join(errEventWALUncertain, err, rollbackErr)
+		}
+		return err
 	}
 	w.size += recordSize
 	return nil
@@ -822,6 +859,16 @@ func (w *eventWAL) rollbackAppend() error {
 func (w *eventWAL) replay(fn func(*eventsv1.ProtocolEventBatch) error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.uncertain() {
+		return errEventWALUncertain
+	}
+	// A previous owner may have left a complete record after an uncertain sync.
+	// Establish durability before replay publishes any recovered work.
+	if w.size > w.walHeaderSize {
+		if err := w.file.Sync(); err != nil {
+			return fmt.Errorf("sync recovered event ingress WAL: %w", err)
+		}
+	}
 	if _, err := w.file.Seek(w.walHeaderSize, io.SeekStart); err != nil {
 		return err
 	}
@@ -897,8 +944,18 @@ func (w *eventWAL) reset() error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.uncertain() {
+		return errEventWALUncertain
+	}
 	if err := w.file.Truncate(w.walHeaderSize); err != nil {
 		return err
+	}
+	// A previous owner may have left a complete record after an uncertain sync.
+	// Establish durability before replay publishes any recovered work.
+	if w.size > w.walHeaderSize {
+		if err := w.file.Sync(); err != nil {
+			return fmt.Errorf("sync recovered event ingress WAL: %w", err)
+		}
 	}
 	if _, err := w.file.Seek(w.walHeaderSize, io.SeekStart); err != nil {
 		return err

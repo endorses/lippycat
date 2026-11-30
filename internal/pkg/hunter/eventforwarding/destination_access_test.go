@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -268,4 +269,79 @@ func TestIdleEventBlockWakesRetentionWithoutNewEnqueue(t *testing.T) {
 	require.Equal(t, destinationaccess.Blocked, f.spool.Status().DestinationAccess.Mode)
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
+}
+
+type delayedEventCustodyGate struct {
+	*eventspool.Spool
+	binding eventdest.Binding
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (g *delayedEventCustodyGate) DestinationBinding() eventdest.Binding { return g.binding }
+func (g *delayedEventCustodyGate) WithPayloadAdmission(admit func() error) error {
+	return admit()
+}
+func (g *delayedEventCustodyGate) WithCustodyMutation(mutate func() error) error {
+	close(g.entered)
+	<-g.resume
+	return mutate()
+}
+
+func TestDelayedBlockedSenderCannotExpireReplacementProducer(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Unix(1000, 0).UnixNano())
+	f := newAccessEventFixture(t, nil, func() time.Time { return time.Unix(0, now.Load()) }, time.Second)
+	require.NoError(t, f.spool.BlockDestination(destinationaccess.ReasonOperatorBlock))
+	config := f.client.config
+	gate := &delayedEventCustodyGate{
+		Spool: f.spool, binding: config.Destination, entered: make(chan struct{}), resume: make(chan struct{}),
+	}
+	config.SharedDestinationAccess = gate
+	old, err := New(config, f.spool)
+	require.NoError(t, err)
+	stream := f.stream(data.FlowControl_FLOW_PAUSE)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		done <- old.Serve(ctx, stream, fakeStreamCancel(stream.fakeStream))
+	}()
+	resume := sync.OnceFunc(func() { close(gate.resume) })
+	t.Cleanup(func() { cancel(); resume(); <-joined })
+	select {
+	case <-gate.entered:
+	case err := <-done:
+		t.Fatalf("sender stopped before retention: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("sender did not enter retention")
+	}
+
+	// Rotate the drained spool while the old sender still waits for mutation
+	// admission. Retain a new batch and advance its clock past expiry.
+	replacement, err := events.NewLiveProducer(config.SourceNodeID)
+	require.NoError(t, err)
+	next := f.policy
+	next.ProducerSessionID = replacement.SessionID()
+	require.NoError(t, f.spool.ResetSession(next))
+	require.NoError(t, f.spool.EnableDestinationAfterAuthentication(next, f.spool.Status().DestinationAccess))
+	batch, err := protoadapter.ToProtoBatch(next.SourceNodeID, next.ProducerSessionID, 1, []events.Event{negotiatedNTP(replacement)}, nil, 1)
+	require.NoError(t, err)
+	stored, err := f.spool.Enqueue(batch)
+	require.NoError(t, err)
+	require.True(t, stored.Stored)
+	require.NoError(t, f.spool.BlockDestination(destinationaccess.ReasonOperatorBlock))
+	now.Add(int64(2 * time.Second))
+	cancel()
+	resume()
+	serveErr := <-done
+	require.True(t, f.spool.Contains(next.SourceNodeID, next.ProducerSessionID, 1), "retired sender removed the replacement batch")
+	require.False(t, f.spool.HasPendingLosses())
+	require.ErrorIs(t, serveErr, destinationaccess.ErrStateChanged)
+	require.Len(t, stream.messages(), 1)
+
+	require.NoError(t, f.spool.MaintainRetentionForSession(next.SourceNodeID, next.ProducerSessionID))
+	require.False(t, f.spool.Contains(next.SourceNodeID, next.ProducerSessionID, 1))
+	require.True(t, f.spool.HasPendingLosses())
 }

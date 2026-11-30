@@ -168,6 +168,21 @@ func isLossOnlyBatch(batch *eventsv1.ProtocolEventBatch) bool {
 func (s *Spool) MaintainRetention() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.maintainRetentionLocked()
+}
+
+// MaintainRetentionForSession fences a forwarding client against reuse of its
+// spool by a new producer. Check ownership before any cleanup or expiry.
+func (s *Spool) MaintainRetentionForSession(source, session string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.identitySet || !s.singleSession(source, session) {
+		return destinationaccess.ErrStateChanged
+	}
+	return s.maintainRetentionLocked()
+}
+
+func (s *Spool) maintainRetentionLocked() error {
 	if err := s.mutable(); err != nil {
 		return err
 	}

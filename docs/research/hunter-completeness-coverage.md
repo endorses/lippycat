@@ -6041,3 +6041,9 @@ path. Tests compare the report with hunter flag resolution, exercise YAML
 and environment overrides, and verify explicit false pacing.
 [Command diagnostics](../../cmd/show/config_test.go)
 and [hunter flag precedence](../../cmd/hunt/reconstruction_report_test.go).
+
+### Event custody through rollback and producer replacement
+
+A reliable processor acknowledges ordinary event batches after their WAL record has been synced. If a write or sync fails, the processor may retry admission once it has durably restored the previous file length. A failed rollback now fences the open owner. The ordinary stream withholds acknowledgements, including duplicates. The loss-report RPC also withholds receipts, and status reports uncertainty. Shutdown preserves both the WAL and the last checkpoint. On reopening the directory, recovery syncs the WAL before dispatching complete records and truncates a torn tail. The storage format is unchanged. The [WAL rollback regressions](../../internal/pkg/processor/event_wal_rollback_test.go) exercise partial writes, failed syncs, both rollback outcomes, reopening, duplicate requests, the registered loss RPC and processor shutdown.
+
+An event sender waiting on a blocked destination checks its source and producer session under the spool lock before running retention. A delayed callback from the old producer can no longer expire a replacement producer's retained batch. The [sender rotation regression](../../internal/pkg/hunter/eventforwarding/destination_access_test.go) delays the old owner, rotates the producer, advances time past retention, then verifies that only the current owner can expire its batch and record the loss. Receiver-side stream registration binding remains open.

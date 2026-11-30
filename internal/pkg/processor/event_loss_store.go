@@ -134,6 +134,9 @@ func (s *lossReceiptStore) check(b *eventsv1.ProtocolEventBatch, digest []byte) 
 	return ok, nil
 }
 func (s *lossReceiptStore) admit(b *eventsv1.ProtocolEventBatch, payload, digest []byte, w *eventWAL) error {
+	if w.uncertain() {
+		return errEventWALUncertain
+	}
 	if known, err := s.check(b, digest); err != nil || known {
 		return err
 	}
@@ -259,7 +262,7 @@ func (p *Processor) eventLossReportStatus() *management.EventLossReportStatus {
 	if s == nil {
 		return nil
 	}
-	result := &management.EventLossReportStatus{Version: 1, Durable: i.wal != nil, UniqueReports: uint64(len(s.records)), RetainedReports: uint64(len(s.records)), RetainedBytes: uint64(s.bytes), MaxBytes: uint64(s.maxBytes), Uncertain: s.fault != nil}
+	result := &management.EventLossReportStatus{Version: 1, Durable: i.wal != nil, UniqueReports: uint64(len(s.records)), RetainedReports: uint64(len(s.records)), RetainedBytes: uint64(s.bytes), MaxBytes: uint64(s.maxBytes), Uncertain: s.fault != nil || i.wal.uncertain()}
 	add := func(target *uint64, count uint64) {
 		if ^uint64(0)-*target < count {
 			*target = ^uint64(0)

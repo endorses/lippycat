@@ -40,6 +40,7 @@ type ProcessorInfo struct {
 	mu sync.Mutex
 
 	bestEffortLiveFragmentOriginalsVersion uint32
+	bestEffortReplayRelayVersion           uint32
 
 	batchReportEpoch             string
 	batchReports                 map[string]packetBatchReportCell
@@ -91,6 +92,7 @@ type ForwardingContract struct {
 	SemanticProfileRevision      uint32
 
 	BestEffortLiveFragmentOriginalsVersion uint32
+	BestEffortReplayRelayVersion           uint32
 }
 
 // Registration publishes fresh per-product credentials and retires operations
@@ -137,6 +139,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		SemanticProfileRevision:      p.SemanticProfileRevision,
 
 		BestEffortLiveFragmentOriginalsVersion: p.bestEffortLiveFragmentOriginalsVersion,
+		BestEffortReplayRelayVersion:           p.bestEffortReplayRelayVersion,
 	}
 }
 
@@ -270,6 +273,12 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 			return errors.New("live physical fragment relay requires a supported version, original packet view, and authenticated packet registration")
 		}
 	}
+	if contract.BestEffortReplayRelayVersion != 0 && (contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
+		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile ||
+		contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
+		return errors.New("best-effort replay relay requires exact file provenance and an authenticated packet registration")
+	}
 
 	contract.PacketViewProfile = profile
 	contract.OfflineProvenanceVersion = offline
@@ -311,6 +320,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.FragmentViewRecipeVersion = contract.FragmentViewRecipeVersion
 		existing.LiveFragmentOriginalsVersion = contract.LiveFragmentOriginalsVersion
 		existing.bestEffortLiveFragmentOriginalsVersion = contract.BestEffortLiveFragmentOriginalsVersion
+		existing.bestEffortReplayRelayVersion = contract.BestEffortReplayRelayVersion
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -388,6 +398,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		conn:                         conn,
 
 		bestEffortLiveFragmentOriginalsVersion: contract.BestEffortLiveFragmentOriginalsVersion,
+		bestEffortReplayRelayVersion:           contract.BestEffortReplayRelayVersion,
 	}
 
 	proc.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)

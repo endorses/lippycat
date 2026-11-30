@@ -157,6 +157,19 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if forwardingContract.OfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || forwardingContract.PacketViewProfile() != packetwire.OriginalPacketViewProfile {
 				return status.Error(codes.FailedPrecondition, "best-effort replay requires registered offline provenance and original packet views")
 			}
+			if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
+				open := &data.BestEffortReplayRelayOpen{
+					Origin: hunterID, ProducerSessionId: replayIdentity.ProducerSessionID, CaptureEpoch: replayIdentity.CaptureEpoch,
+					OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, FragmentOriginalsVersion: forwardingContract.FragmentOriginalsVersion(), FragmentViewRecipeVersion: forwardingContract.FragmentViewRecipeVersion(),
+				}
+				return relayBestEffortReplay(p, stream, open, forwardingContract.RawLinkTypeBits(), forwardingContract.RawLinkTypeOffer(), forwardingContract.Retired(), func(b *data.PacketBatch) (*data.PacketBatch, error) { return b, nil }, func(b *data.PacketBatch, receivedAt time.Time) error {
+					if err := p.hunterManager.RecordPacketReceipt(ctx, hunterID, forwardingContract, 0); err != nil {
+						return replayRegistrationError(ctx, err)
+					}
+					reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(ctx, hunterID, forwardingContract, batchreport.New(b, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, hunterID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, nil), receivedAt))
+					return nil
+				})
+			}
 			return p.streamBestEffortReplay(stream, hunterID, forwardingContract, replayIdentity)
 		}
 
@@ -349,8 +362,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		if !radiusStreamSourceTrusted(ctx, hunterID) || len(lossPeerFingerprint(ctx)) == 0 {
 			return nil, status.Error(codes.Unauthenticated, "physical fragment registration must match verified client certificate")
 		}
-		if !req.ReliableFragmentReplay && p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
-			return nil, status.Error(codes.FailedPrecondition, "upstream packet output does not support best-effort physical fragment originals")
+		if !req.ReliableFragmentReplay && p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() &&
+			(req.PacketStreamRegistrationVersion != streamregistration.Version || !p.supportsBestEffortReplayRelay()) {
+			return nil, status.Error(codes.FailedPrecondition, "best-effort physical fragment originals require a compatible versioned replay relay")
 		}
 	}
 
@@ -1062,6 +1076,10 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 			return nil, status.Error(codes.InvalidArgument, "live physical fragment relay requires a supported version, original packet view, and versioned packet registration")
 		}
 	}
+	if req.BestEffortReplayRelayVersion != 0 && (req.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
+		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
+		return nil, status.Error(codes.InvalidArgument, "best-effort replay relay requires exact file provenance and versioned packet registration")
+	}
 
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
 	if negotiationErr != nil {
@@ -1119,9 +1137,9 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		return nil, err
 	}
 	peer := lossPeerFingerprint(ctx)
-	fragmentRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.BestEffortLiveFragmentOriginalsVersion != 0) &&
+	fragmentRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.BestEffortLiveFragmentOriginalsVersion != 0 || req.BestEffortReplayRelayVersion != 0) &&
 		packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId)
-	var fragments, recipe, liveFragments, bestEffortLiveFragments uint32
+	var fragments, recipe, liveFragments, bestEffortLiveFragments, bestEffortReplayRelay uint32
 	if req.FragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsReliableFragmentCustody() {
 		fragments, recipe = req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion
 	}
@@ -1130,6 +1148,9 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	}
 	if req.BestEffortLiveFragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsBestEffortLiveFragmentRoute() {
 		bestEffortLiveFragments = req.BestEffortLiveFragmentOriginalsVersion
+	}
+	if req.BestEffortReplayRelayVersion != 0 && fragmentRelayTrusted && p.supportsBestEffortReplayRelay() {
+		bestEffortReplayRelay = req.BestEffortReplayRelayVersion
 	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
@@ -1143,6 +1164,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
 		LiveFragmentOriginalsVersion:           liveFragments,
 		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
+		BestEffortReplayRelayVersion:           bestEffortReplayRelay,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1247,6 +1269,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
 		LiveFragmentOriginalsVersion:           liveFragments,
 		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
+		BestEffortReplayRelayVersion:           bestEffortReplayRelay,
 		AcceptedForwardingMode:                 mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }

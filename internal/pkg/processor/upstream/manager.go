@@ -86,6 +86,7 @@ type connection struct {
 	registrationRecipe                  uint32
 	registrationLiveFragments           uint32
 	registrationBestEffortLiveFragments uint32
+	replayRelayRoute                    ReplayRelayRoute
 	queue                               chan *data.PacketBatch
 	ctx                                 context.Context
 	cancel                              context.CancelFunc
@@ -353,6 +354,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var registeredProfile uint32
 	var registeredOffline uint32
 	var registeredFragments, registeredRecipe, registeredLiveFragments, registeredBestEffortLiveFragments uint32
+	var replayRelayRoute ReplayRelayRoute
 
 	// Register this processor with upstream
 	if m.config.ProcessorID != "" && m.config.ListenAddress != "" {
@@ -384,6 +386,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			request.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
 			request.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
 			request.BestEffortLiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+			request.BestEffortReplayRelayVersion = packetwire.BestEffortReplayRelayVersion
 		}
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, request)
 		if err != nil {
@@ -425,6 +428,12 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registeredBestEffortLiveFragments = regResp.GetBestEffortLiveFragmentOriginalsVersion()
 		if registeredBestEffortLiveFragments != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version || registeredBestEffortLiveFragments != request.BestEffortLiveFragmentOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
 			return fmt.Errorf("upstream best-effort fragment registration lacks its authenticated live profile: %w", packetwire.ErrLiveFragmentOriginalsUnsupported)
+		}
+		if selected := regResp.GetBestEffortReplayRelayVersion(); selected != 0 {
+			if !versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version || selected != request.BestEffortReplayRelayVersion || registeredProfile != packetwire.OriginalPacketViewProfile || registeredOffline != packetwire.OfflineProvenanceVersion {
+				return fmt.Errorf("upstream best-effort replay relay registration lacks its authenticated file profile: %w", packetwire.ErrOfflineProvenanceUnsupported)
+			}
+			replayRelayRoute = ReplayRelayRoute{marker: new(byte)}
 		}
 		packetStreamGeneration = append([]byte(nil), regResp.GetPacketStreamGeneration()...)
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
@@ -485,6 +494,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registrationFragments: registeredFragments, registrationRecipe: registeredRecipe,
 		registrationLiveFragments:           registeredLiveFragments,
 		registrationBestEffortLiveFragments: registeredBestEffortLiveFragments,
+		replayRelayRoute:                    replayRelayRoute,
 		queue:                               make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
 	}
 	if effectiveMode != "events" {

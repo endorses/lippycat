@@ -176,6 +176,8 @@ message ProcessorRegistration {
     uint32 live_fragment_originals_version = 12;
     // Independent capability for origin-scoped best-effort live fragment relay.
     uint32 best_effort_live_fragment_originals_version = 13;
+    // Independent capability for a finite file replay relay stream.
+    uint32 best_effort_replay_relay_version = 14;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -224,6 +226,8 @@ message ProcessorRegistrationResponse {
     uint32 live_fragment_originals_version = 21;
     // Frozen for best-effort live fragment streams on this registration.
     uint32 best_effort_live_fragment_originals_version = 22;
+    // Frozen for finite best-effort replay relay streams on this registration.
+    uint32 best_effort_replay_relay_version = 23;
 }
 
 // HunterCapabilities describes what a hunter can do

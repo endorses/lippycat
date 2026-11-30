@@ -48,6 +48,8 @@ For [best-effort live VoIP fragments](hunt.md#preserve-live-ip-fragments), confi
 
 The live profile uses a separate stream per origin, with readiness independent of ordinary relay traffic. Each processor admits one active best-effort live fragment stream per origin across its direct and relayed connections. It uses `processor.max_hunters` or `tap.max_hunters` as the limit for those streams, with a default of 100 when the setting is zero.
 
+For finite best-effort file replay, configure each processor relay's upstream endpoints under `processor.processors` and select `--forward-mode packets`. Use verified mutual TLS on each hop. At each receiver of relayed traffic, list the original hunter ID under the immediate relay ID in `processor.relay_origins`, as in the example above. Each hop must confirm versioned packet registration, original packet views, exact file provenance and the requested fragment profile before the hunter sends file packets. The terminal processor owns analysis and configured PCAP output. See [finite VoIP packet replay](hunt.md#ordered-file-input).
+
 ## Share Signed Filter Policy {#share-signed-filter-policy}
 
 The default `filter_policy.mode: processor` accepts each selected processor's policy. Optional `mode: shared` pins a domain, authority and signing certificate. Full signed snapshots preserve `shared/<domain>/<id>` identifiers and hunter targeting. Monotonic persisted revisions reject stale or conflicting restoration; an empty snapshot deletes the owned policy. Local operator filters remain separate and cannot overwrite the protected namespace.

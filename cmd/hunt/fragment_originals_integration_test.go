@@ -198,19 +198,24 @@ func configureReliableFragmentReplay(t *testing.T, config *processor.Config, dir
 }
 
 func TestHuntVoIPFragmentGroupKeepsItsIndependentRTPSelection(t *testing.T) {
-	testHuntVoIPFragmentGroupRTPSelection(t, false)
+	testHuntVoIPFragmentGroupRTPSelection(t, false, false)
 }
 
 func TestHuntVoIPReliableFragmentGroupKeepsItsIndependentRTPSelection(t *testing.T) {
-	testHuntVoIPFragmentGroupRTPSelection(t, true)
+	testHuntVoIPFragmentGroupRTPSelection(t, true, false)
 }
 
-func testHuntVoIPFragmentGroupRTPSelection(t *testing.T, reliable bool) {
+func TestHuntVoIPBestEffortFragmentRelayKeepsItsIndependentRTPSelection(t *testing.T) {
+	testHuntVoIPFragmentGroupRTPSelection(t, false, true)
+}
+
+func testHuntVoIPFragmentGroupRTPSelection(t *testing.T, reliable, relayed bool) {
 	t.Helper()
-	const hunterID = "fragment-rtp-edge"
+	const hunterID, centralID, relayID = "fragment-rtp-edge", "voip-file-receiver", "fragment-rtp-relay"
 	dir := t.TempDir()
 	input := filepath.Join(dir, "media.pcap")
-	certificate, key := voipReplayCertificate(t, dir, hunterID)
+	trust, identities := fragmentRelayTrust(t, hunterID, centralID, relayID)
+	hunter, terminal := identities[hunterID], identities[centralID]
 	at := time.Unix(1_700_000_000, 421)
 	invite := eventfixture.DialogMessage("origin", "media-dialog", "INVITE sip:peer@example.invalid SIP/2.0", "", "z9hG4bK-media", "1 INVITE", "", eventfixture.AudioSDP("192.0.2.1", 10000))
 	signalling, err := eventfixture.NetworkDatagram("192.0.2.1", "192.0.2.2", 5060, 5060, invite, at)
@@ -239,20 +244,28 @@ func testHuntVoIPFragmentGroupRTPSelection(t *testing.T, reliable bool) {
 			if independent {
 				filters = append(filters, &management.Filter{Id: "media-ip", Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.2", Enabled: true})
 			}
-			config := processor.Config{
-				ProcessorID: "voip-file-receiver", ListenAddr: "127.0.0.1:0", WriteFile: output,
-				FilterFile: filepath.Join(receiverDir, "filters", "filters.yaml"),
-				TLSEnabled: true, TLSClientAuth: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key,
-			}
-			args := []string{"--preserve-fragment-originals", "--sip-port=", "--rtp-port-range="}
+			config := fragmentRelayNodeConfig(receiverDir, trust, centralID, terminal)
+			config.WriteFile = output
+			args := []string{"--tls-ca=" + trust, "--preserve-fragment-originals", "--sip-port=", "--rtp-port-range="}
 			if reliable {
-				configureReliableFragmentReplay(t, &config, receiverDir, hunterID, certificate, key)
+				configureReliableFragmentReplay(t, &config, receiverDir, hunterID, terminal.cert, terminal.key)
 				args = append(args, "--packet-delivery-profile=reliable")
+			}
+			if relayed {
+				config.RelayOrigins = map[string][]string{relayID: {hunterID}}
 			}
 			p, err := processor.New(config)
 			require.NoError(t, err)
-			startVoIPReplayProcessor(t, p, filters...)
-			log, err := executeVoIPFileReplay(t, hunterID, p.ListenAddr(), input, certificate, key, 1, args...)
+			var terminalFilters []*management.Filter
+			if !relayed {
+				terminalFilters = filters
+			}
+			startVoIPReplayProcessor(t, p, terminalFilters...)
+			address := p.ListenAddr()
+			if relayed {
+				_, address = startFragmentReplayRelays(t, receiverDir, trust, hunterID, address, identities, []string{relayID}, filters...)
+			}
+			log, err := executeVoIPFileReplay(t, hunterID, address, input, hunter.cert, hunter.key, 1, args...)
 			wantFrames, wantProducts := frames, 2
 			if independent {
 				require.NoError(t, err, "%s", log)

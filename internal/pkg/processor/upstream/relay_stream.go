@@ -103,3 +103,10 @@ func (s *relayStream) Recv() (*data.StreamControl, error) {
 }
 
 func (s *relayStream) PacketViewProfile() uint32 { return s.profile }
+
+func relayOpenError(attempt context.Context, err error) error {
+	if attempt.Err() != nil {
+		return attempt.Err()
+	}
+	return err
+}

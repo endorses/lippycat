@@ -13,11 +13,44 @@ import (
 // physical file sidecar has independent observation-scope limits.
 const MaxTransportIdentifierBytes = 256
 
+const BestEffortReplayRelayVersion uint32 = 1
+
 // BestEffortReplayIdentity describes a single file pass on packet transport.
 // Its labels are independent of physical record facts and grant no authority.
 type BestEffortReplayIdentity struct {
 	ProducerSessionID string
 	CaptureEpoch      string
+}
+
+// ValidateBestEffortReplayRelayOpen checks the origin and separate finite
+// packet profiles before a relay can admit a pass or forward its open.
+func ValidateBestEffortReplayRelayOpen(open *data.BestEffortReplayRelayOpen) (BestEffortReplayIdentity, error) {
+	if open == nil || len(open.ProtoReflect().GetUnknown()) != 0 {
+		return BestEffortReplayIdentity{}, errors.New("invalid best-effort replay relay open")
+	}
+	id := BestEffortReplayIdentity{ProducerSessionID: open.ProducerSessionId, CaptureEpoch: open.CaptureEpoch}
+	if !id.valid(open.Origin) {
+		return BestEffortReplayIdentity{}, errors.New("best-effort replay relay requires an origin, producer session and capture epoch")
+	}
+	if open.OfflineProvenanceVersion != OfflineProvenanceVersion {
+		return BestEffortReplayIdentity{}, ErrOfflineProvenanceUnsupported
+	}
+	if open.FragmentOriginalsVersion != 0 && open.FragmentOriginalsVersion != FragmentOriginalsVersion {
+		return BestEffortReplayIdentity{}, ErrFragmentOriginalsUnsupported
+	}
+	if open.FragmentViewRecipeVersion != 0 && (open.FragmentOriginalsVersion == 0 || open.FragmentViewRecipeVersion != FragmentViewRecipeVersion) {
+		return BestEffortReplayIdentity{}, ErrFragmentViewRecipeUnsupported
+	}
+	return id, nil
+}
+
+func ValidateBestEffortReplayRelayBatchEnvelope(message *data.RelayPacketMessage, relayID string) (*data.PacketBatch, error) {
+	if message == nil || message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil ||
+		message.BestEffortReplayOpen != nil || message.LiveFragmentOriginalsVersion != 0 || message.LiveFragmentOrigin != "" ||
+		message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || len(message.LearnedEvidenceVersions) != 0 || len(message.ProtoReflect().GetUnknown()) != 0 {
+		return nil, errors.New("best-effort replay relay envelope changed after readiness")
+	}
+	return message.Batch, nil
 }
 
 // OpenBatch constructs the explicit payload-free replay request. Ordinary

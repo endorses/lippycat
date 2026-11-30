@@ -318,6 +318,7 @@ type Processor struct {
 	config                 Config
 
 	liveFragmentRelayStreams liveFragmentRelayAdmission
+	bestEffortReplayRoutes   bestEffortReplayRelayRegistry
 
 	enrichmentOwnerSequence atomic.Uint64
 	// Protocol detector (for centralized detection)

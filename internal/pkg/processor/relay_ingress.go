@@ -90,6 +90,37 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
+	if replay := open.BestEffortReplayOpen; replay != nil {
+		if liveVersion != 0 || liveOrigin != "" || len(open.LearnedEvidenceVersions) != 0 {
+			return status.Error(codes.InvalidArgument, "best-effort replay relay cannot combine stream profiles")
+		}
+		if _, err := packetwire.ValidateBestEffortReplayRelayOpen(replay); err != nil {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+		if contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion || !streamregistration.Packet.Presented(ctx) ||
+			profile != packetwire.OriginalPacketViewProfile || contract.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion || !p.supportsBestEffortReplayRelay() {
+			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineProvenanceUnsupported.Error())
+		}
+		if !p.relayOriginAuthorized(ctx, relayID, replay.Origin) {
+			return status.Error(codes.PermissionDenied, "relay is not delegated this capture origin")
+		}
+		if p.upstreamManager == nil || p.upstreamManager.ForwardingEvents() {
+			return p.streamRelayedBestEffortReplay(stream, replay, receiptContract, relayID, bits, open.RawLinkTypeBits)
+		}
+		return relayBestEffortReplay(p, stream, replay, bits, open.RawLinkTypeBits, receiptContract.Retired(), func(message *data.RelayPacketMessage) (*data.PacketBatch, error) {
+			batch, err := packetwire.ValidateBestEffortReplayRelayBatchEnvelope(message, relayID)
+			if err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+			return batch, nil
+		}, func(batch *data.PacketBatch, receivedAt time.Time) error {
+			if err := p.downstreamManager.RecordPacketReceipt(ctx, relayID, receiptContract); err != nil {
+				return replayRelayStatus(ctx, packetRegistrationRetired(ctx))
+			}
+			reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(ctx, relayID, receiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, relayID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, nil), receivedAt))
+			return nil
+		})
+	}
 	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
 	var liveRelay upstream.LiveFragmentRelay
 	if liveVersion != 0 {
@@ -136,7 +167,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			}
 			return err
 		}
-		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.LiveFragmentOriginalsVersion != 0 || message.LiveFragmentOrigin != "" {
+		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.LiveFragmentOriginalsVersion != 0 || message.LiveFragmentOrigin != "" || message.BestEffortReplayOpen != nil {
 			return status.Error(codes.InvalidArgument, "relay stream identity or envelope changed")
 		}
 		if err := p.downstreamManager.WithPacketCustodyRegistration(ctx, relayID, receiptContract, func() error { return nil }); err != nil {

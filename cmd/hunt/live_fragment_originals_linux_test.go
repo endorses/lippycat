@@ -369,7 +369,7 @@ func TestHuntVoIPReliableLiveFragmentRelayDenialKeepsPendingSpool(t *testing.T) 
 		"--tls-ca="+trust, "--packet-delivery-profile=reliable", "--packet-ack-scope=central",
 		"--shutdown-drain-timeout-ms=200", "--shutdown-timeout-ms=2000")
 	refused, done := make(chan struct{}), make(chan struct{})
-	output := &relayRefusalOutput{refused: refused}
+	output := &relayRefusalOutput{refused: refused, diagnostic: reliableFragmentRelayRefused}
 	child.Stdout, child.Stderr = output, output
 	require.NoError(t, child.Start())
 	var childErr error

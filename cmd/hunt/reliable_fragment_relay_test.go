@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -123,7 +124,42 @@ func terminalFragmentStore(t *testing.T, dir, id string, identity fragmentRelayI
 	return processor.PacketCustodyConfig{Enabled: true, Store: store, AuthorityID: id, SigningCertificate: identity.cert, SigningKey: identity.key}
 }
 
+type fragmentReplayRelay struct {
+	node *processor.Processor
+	join func()
+}
+
+func startFragmentReplayRelays(t *testing.T, dir, trust, hunterID, upstream string, ids map[string]fragmentRelayIdentity, relayIDs []string, filters ...*management.Filter) ([]fragmentReplayRelay, string) {
+	t.Helper()
+	var relays []fragmentReplayRelay
+	for i, id := range relayIDs {
+		config := fragmentRelayNodeConfig(dir, trust, id, ids[id])
+		config.UpstreamAddr = upstream
+		var localFilters []*management.Filter
+		if i+1 < len(relayIDs) {
+			config.RelayOrigins = map[string][]string{relayIDs[i+1]: {hunterID}}
+		} else {
+			localFilters = filters
+		}
+		p, err := processor.New(config)
+		require.NoError(t, err)
+		join := startVoIPReplayProcessor(t, p, localFilters...)
+		relays = append(relays, fragmentReplayRelay{p, join})
+		upstream = p.ListenAddr()
+	}
+	return relays, upstream
+}
+
+func TestHuntVoIPBestEffortFragmentRelayPreservesCentralPCAP(t *testing.T) {
+	testHuntVoIPFragmentRelay(t, false)
+}
+
 func TestHuntVoIPReliableFragmentRelayPreservesCentralCustody(t *testing.T) {
+	testHuntVoIPFragmentRelay(t, true)
+}
+
+func testHuntVoIPFragmentRelay(t *testing.T, reliable bool) {
+	t.Helper()
 	const hunterID, centralID = "fragment-edge", "fragment-central"
 	const passes = 2
 	for _, relayIDs := range [][]string{{"relay-near"}, {"relay-near", "relay-far"}} {
@@ -133,49 +169,35 @@ func TestHuntVoIPReliableFragmentRelayPreservesCentralCustody(t *testing.T) {
 			input := filepath.Join(dir, "input.pcap")
 			physical := writeRelayFragmentReplay(t, input, relayReplayGroups(t))
 			output := filepath.Join(dir, "central-output.pcap")
-			spoolConfig := initializeCentralFragmentOrigin(t, dir, hunterID, centralID, ids[centralID].cert)
 			cfg := fragmentRelayNodeConfig(dir, trust, centralID, ids[centralID])
 			cfg.RelayOrigins = map[string][]string{relayIDs[0]: {hunterID}}
 			cfg.WriteFile = output
 			cfg.PcapWriterConfig = processor.DefaultPcapWriterConfig()
 			cfg.PcapWriterConfig.Enabled = true
 			cfg.PcapWriterConfig.OutputDir = filepath.Join(dir, "calls")
-			cfg.PacketCustody = terminalFragmentStore(t, dir, centralID, ids[centralID])
+			args := []string{"--tls-ca=" + trust, "--preserve-fragment-originals", "--sip-port=", "--rtp-port-range="}
+			var spoolConfig packetspool.Config
+			if reliable {
+				spoolConfig = initializeCentralFragmentOrigin(t, dir, hunterID, centralID, ids[centralID].cert)
+				cfg.PacketCustody = terminalFragmentStore(t, dir, centralID, ids[centralID])
+				args = append(args, "--packet-delivery-profile=reliable", "--packet-ack-scope=central")
+			} else {
+				args = append(args, "--packet-delivery-profile=best-effort", "--batch-size=2")
+			}
 			central, err := processor.New(cfg)
 			require.NoError(t, err)
 			joinCentral := startVoIPReplayProcessor(t, central)
-			upstream := central.ListenAddr()
-			type runningRelay struct {
-				node *processor.Processor
-				join func()
+			var filters []*management.Filter
+			for _, user := range []string{"relay4", "relay6", "relay-vx"} {
+				filters = append(filters, &management.Filter{Id: user, Pattern: user, Type: management.FilterType_FILTER_SIP_USER, Enabled: true})
 			}
-			var relays []runningRelay
-			for i, id := range relayIDs {
-				config := fragmentRelayNodeConfig(dir, trust, id, ids[id])
-				config.UpstreamAddr = upstream
-				var filters []*management.Filter
-				if i+1 < len(relayIDs) {
-					config.RelayOrigins = map[string][]string{relayIDs[i+1]: {hunterID}}
-				} else {
-					for _, user := range []string{"relay4", "relay6", "relay-vx"} {
-						filters = append(filters, &management.Filter{Id: user, Pattern: user, Type: management.FilterType_FILTER_SIP_USER, Enabled: true})
-					}
-				}
-				p, err := processor.New(config)
-				require.NoError(t, err)
-				join := startVoIPReplayProcessor(t, p, filters...)
-				relays = append(relays, runningRelay{p, join})
-				upstream = p.ListenAddr()
-			}
-			runVoIPFileReplay(t, hunterID, upstream, input, ids[hunterID].cert, ids[hunterID].key, passes,
-				"--tls-ca="+trust, "--packet-delivery-profile=reliable", "--packet-ack-scope=central", "--preserve-fragment-originals", "--sip-port=", "--rtp-port-range=")
+			relays, upstream := startFragmentReplayRelays(t, dir, trust, hunterID, central.ListenAddr(), ids, relayIDs, filters...)
+			runVoIPFileReplay(t, hunterID, upstream, input, ids[hunterID].cert, ids[hunterID].key, passes, args...)
 
 			status, err := central.GetHunterStatus(t.Context(), &management.StatusRequest{})
 			require.NoError(t, err)
 			stats := status.GetProcessorStats()
-			require.Equal(t, centralID, stats.GetRawPackets().GetDestinationId())
-			require.EqualValues(t, passes*len(physical)/2, stats.GetRawPackets().GetReceiver().GetCheckpointedPacketProducts())
-			require.Zero(t, stats.GetRawPackets().GetReceiver().GetDuplicatePacketProducts())
+			require.EqualValues(t, passes*len(physical)/2, central.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
 			for _, relay := range relays {
 				status, err := relay.node.GetHunterStatus(t.Context(), &management.StatusRequest{})
 				require.NoError(t, err)
@@ -187,32 +209,41 @@ func TestHuntVoIPReliableFragmentRelayPreservesCentralCustody(t *testing.T) {
 			require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, report[0].GetIngress())
 			require.Equal(t, relayIDs[0], report[0].GetPeerId())
 			require.Equal(t, hunterID, report[0].GetSourceId())
-			require.NotNil(t, report[0].Duplicate)
-			require.False(t, report[0].GetDuplicate())
-
-			spool, err := packetspool.Open(spoolConfig)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, spool.Close()) })
-			require.Equal(t, packetwire.FragmentOriginalsVersion, spool.FragmentOriginalsVersion())
-			origin := spool.Status()
-			require.Equal(t, packetspool.Central, origin.Identity.AckScope)
-			require.Equal(t, centralID, origin.Identity.DestinationID)
-			require.EqualValues(t, 1, origin.AckedSequence, "only the central's pinned signing key can acknowledge the batch")
-			require.True(t, origin.RetirementConfirmed)
-			require.Zero(t, origin.PendingRecords)
-
-			for i := len(relays) - 1; i >= 0; i-- {
-				relays[i].join()
+			require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, report[0].GetReplay())
+			if reliable {
+				require.Equal(t, centralID, stats.GetRawPackets().GetDestinationId())
+				require.EqualValues(t, passes*len(physical)/2, stats.GetRawPackets().GetReceiver().GetCheckpointedPacketProducts())
+				require.Zero(t, stats.GetRawPackets().GetReceiver().GetDuplicatePacketProducts())
+				require.NotNil(t, report[0].Duplicate)
+				require.False(t, report[0].GetDuplicate())
+				spool, err := packetspool.Open(spoolConfig)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, spool.Close()) })
+				require.Equal(t, packetwire.FragmentOriginalsVersion, spool.FragmentOriginalsVersion())
+				origin := spool.Status()
+				require.Equal(t, packetspool.Central, origin.Identity.AckScope)
+				require.Equal(t, centralID, origin.Identity.DestinationID)
+				require.EqualValues(t, 1, origin.AckedSequence, "only the central's pinned signing key can acknowledge the batch")
+				require.True(t, origin.RetirementConfirmed)
+				require.Zero(t, origin.PendingRecords)
+				for i := len(relays) - 1; i >= 0; i-- {
+					relays[i].join()
+				}
+				joinCentral()
+				store, err := packetreceipt.Open(cfg.PacketCustody.Store)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				require.Equal(t, packetwire.FragmentOriginalsVersion, store.FragmentOriginalsVersion())
+				require.Equal(t, passes, store.Stats().Sessions)
+				require.Equal(t, passes, store.Stats().HistoryRecords)
+				require.Zero(t, store.Stats().PendingRecords)
+			} else {
+				require.Nil(t, stats.GetRawPackets().GetReceiver())
+				require.Nil(t, report[0].Duplicate)
 			}
-			joinCentral()
-			store, err := packetreceipt.Open(cfg.PacketCustody.Store)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			require.Equal(t, packetwire.FragmentOriginalsVersion, store.FragmentOriginalsVersion())
-			require.Equal(t, passes, store.Stats().Sessions)
-			require.Equal(t, passes, store.Stats().HistoryRecords)
-			require.Zero(t, store.Stats().PendingRecords)
 
+			// Best-effort pass completion must flush the writer before the
+			// hunter exits, while all processors are still serving.
 			var expected []relayFragmentFrame
 			for range passes {
 				expected = append(expected, physical...)
@@ -220,29 +251,96 @@ func TestHuntVoIPReliableFragmentRelayPreservesCentralCustody(t *testing.T) {
 			require.Equal(t, expected, readRelayFragmentReplay(t, output))
 			calls, err := filepath.Glob(filepath.Join(cfg.PcapWriterConfig.OutputDir, "*.pcap"))
 			require.NoError(t, err)
-			var byCall []relayFragmentFrame
+			var wantGroups, byCall [][]relayFragmentFrame
+			for i := 0; i < len(expected); i += 2 {
+				wantGroups = append(wantGroups, expected[i:i+2])
+			}
 			for _, call := range calls {
 				frames := readRelayFragmentReplay(t, call)
 				require.Zero(t, len(frames)%2, "physical group was split in %s", call)
-				byCall = append(byCall, frames...)
+				for i := 0; i < len(frames); i += 2 {
+					byCall = append(byCall, frames[i:i+2])
+				}
 			}
-			require.ElementsMatch(t, expected, byCall)
+			require.ElementsMatch(t, wantGroups, byCall)
 		})
 	}
 }
 
 type relayRefusalOutput struct {
-	log     bytes.Buffer
-	refused chan struct{}
+	log        bytes.Buffer
+	refused    chan struct{}
+	diagnostic string
 }
 
 func (w *relayRefusalOutput) Write(p []byte) (int, error) {
 	n, err := w.log.Write(p)
-	if w.refused != nil && bytes.Contains(w.log.Bytes(), []byte("reliable raw relay origin delegation rejected")) {
+	if w.refused != nil && bytes.Contains(w.log.Bytes(), []byte(w.diagnostic)) {
 		close(w.refused)
 		w.refused = nil
 	}
 	return n, err
+}
+
+const reliableFragmentRelayRefused = "reliable raw relay origin delegation rejected"
+
+func interruptReplayOnRefusal(t *testing.T, ctx context.Context, cancel context.CancelFunc, child *exec.Cmd, diagnostic string) string {
+	t.Helper()
+	refused, done := make(chan struct{}), make(chan struct{})
+	output := &relayRefusalOutput{refused: refused, diagnostic: diagnostic}
+	child.Stdout, child.Stderr = output, output
+	require.NoError(t, child.Start())
+	var childErr error
+	go func() {
+		defer close(done)
+		childErr = child.Wait()
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-refused:
+	case <-done:
+		require.Contains(t, output.log.String(), diagnostic, "hunter exited before central refused its delegated stream")
+	case <-ctx.Done():
+		<-done
+		t.Fatalf("central delegation refusal was not observed: %s", output.log.String())
+	}
+	if err := child.Process.Signal(os.Interrupt); err != nil {
+		require.ErrorIs(t, err, os.ErrProcessDone)
+	}
+	<-done
+	require.NoError(t, ctx.Err())
+	require.Error(t, childErr)
+	return output.log.String()
+}
+
+func TestHuntVoIPBestEffortFragmentRelayDenialKeepsReplayClosed(t *testing.T) {
+	const hunterID, relayID, centralID = "fragment-edge", "fragment-relay", "fragment-central"
+	dir := t.TempDir()
+	trust, ids := fragmentRelayTrust(t, hunterID, relayID, centralID)
+	input := filepath.Join(dir, "ready.pcap")
+	writeRelayFragmentReplay(t, input, relayReplayGroups(t))
+
+	cfg := fragmentRelayNodeConfig(dir, trust, centralID, ids[centralID])
+	cfg.RelayOrigins = map[string][]string{relayID: {"authorized-source"}}
+	central, err := processor.New(cfg)
+	require.NoError(t, err)
+	startVoIPReplayProcessor(t, central)
+	relays, upstream := startFragmentReplayRelays(t, dir, trust, hunterID, central.ListenAddr(), ids, []string{relayID})
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	hunter := ids[hunterID]
+	child := voipFileReplayCommand(ctx, hunterID, upstream, input, hunter.cert, hunter.key, 2,
+		"--tls-ca="+trust, "--packet-delivery-profile=best-effort", "--preserve-fragment-originals", "--sip-port=", "--rtp-port-range=",
+		"--shutdown-drain-timeout-ms=200", "--shutdown-timeout-ms=2000")
+	log := interruptReplayOnRefusal(t, ctx, cancel, child, "relay is not delegated this capture origin")
+	require.NotContains(t, log, "Hunter started successfully")
+	require.NotContains(t, log, "Offline fragment diagnostics")
+	for _, p := range []*processor.Processor{central, relays[0].node} {
+		status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+		require.NoError(t, err)
+		require.Empty(t, status.GetProcessorStats().GetPacketBatchReports().GetReports())
+		require.Zero(t, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+	}
 }
 
 func TestHuntVoIPReliableFragmentRelayDenialKeepsPendingSpool(t *testing.T) {
@@ -277,30 +375,7 @@ func TestHuntVoIPReliableFragmentRelayDenialKeepsPendingSpool(t *testing.T) {
 	child := voipFileReplayCommand(ctx, hunterID, relay.ListenAddr(), input, hunter.cert, hunter.key, 1,
 		"--tls-ca="+trust, "--packet-delivery-profile=reliable", "--packet-ack-scope=central", "--preserve-fragment-originals",
 		"--sip-port=", "--rtp-port-range=", "--shutdown-drain-timeout-ms=200", "--shutdown-timeout-ms=2000")
-	refused, done := make(chan struct{}), make(chan struct{})
-	output := &relayRefusalOutput{refused: refused}
-	child.Stdout, child.Stderr = output, output
-	require.NoError(t, child.Start())
-	var childErr error
-	go func() {
-		defer close(done)
-		childErr = child.Wait()
-	}()
-	defer func() { cancel(); <-done }()
-	select {
-	case <-refused:
-	case <-done:
-		t.Fatalf("hunter exited before central refused its delegated stream: %s", output.log.String())
-	case <-ctx.Done():
-		<-done
-		t.Fatalf("central delegation refusal was not observed: %s", output.log.String())
-	}
-	if err := child.Process.Signal(os.Interrupt); err != nil {
-		require.ErrorIs(t, err, os.ErrProcessDone)
-	}
-	<-done
-	require.NoError(t, ctx.Err())
-	require.Error(t, childErr)
+	interruptReplayOnRefusal(t, ctx, cancel, child, reliableFragmentRelayRefused)
 
 	status, err := central.GetHunterStatus(t.Context(), &management.StatusRequest{})
 	require.NoError(t, err)

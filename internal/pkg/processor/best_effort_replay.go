@@ -16,9 +16,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processor/downstream"
 	"github.com/endorses/lippycat/internal/pkg/processor/hunter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
-	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
@@ -36,7 +36,9 @@ type bestEffortReplayReceiver struct {
 
 type bestEffortReplayPass struct {
 	identity, previous        packetwire.BestEffortReplayIdentity
-	peer                      [sha256.Size]byte
+	peer                      bestEffortReplayPeer
+	relayRegistration         <-chan struct{}
+	rawLinkTypeBits           uint32
 	fragmentOriginalsVersion  uint32
 	fragmentViewRecipeVersion uint32
 	attached                  bool // lease and retirement channels are protected by the receiver mutex
@@ -47,6 +49,24 @@ type bestEffortReplayPass struct {
 	capture                   *preparedCallCapture
 	sealed, finished          bool
 	failed                    bool
+}
+
+type bestEffortReplayPeer struct {
+	relayID     string
+	certificate [sha256.Size]byte
+}
+
+type bestEffortReplayIngress struct {
+	origin                    string
+	peer                      bestEffortReplayPeer
+	retired                   <-chan struct{}
+	rawLinkTypeOffer          uint32
+	rawLinkTypeBits           uint32
+	fragmentOriginalsVersion  uint32
+	fragmentViewRecipeVersion uint32
+	admit                     replayAdmission
+	record                    func(uint64, func() error) error
+	report                    func(*data.PacketBatch, time.Time)
 }
 
 // replayAdmission pins short local changes to the registration that selected
@@ -60,7 +80,7 @@ func (p *Processor) replayAdmission(ctx context.Context, hunterID string, contra
 }
 
 func replayRegistrationError(ctx context.Context, err error) error {
-	if errors.Is(err, hunter.ErrPacketStreamRegistration) {
+	if errors.Is(err, hunter.ErrPacketStreamRegistration) || errors.Is(err, downstream.ErrPacketStreamRegistration) {
 		return packetRegistrationRetired(ctx)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -69,8 +89,9 @@ func replayRegistrationError(ctx context.Context, err error) error {
 	return err
 }
 
-func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string, id packetwire.BestEffortReplayIdentity, certificate [sha256.Size]byte, contract *hunter.PacketStreamContract, admit replayAdmission) (*bestEffortReplayPass, error) {
-	retired := contract.Retired()
+func (p *Processor) attachBestEffortReplay(ctx context.Context, id packetwire.BestEffortReplayIdentity, ingress bestEffortReplayIngress) (*bestEffortReplayPass, error) {
+	retired := ingress.retired
+	admit := ingress.admit
 	owners := &p.bestEffortReplay
 	owners.mu.Lock()
 	defer owners.mu.Unlock()
@@ -87,7 +108,7 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 			return nil, packetRegistrationRetired(ctx)
 		default:
 		}
-		previous := owners.passes[hunterID]
+		previous := owners.passes[ingress.origin]
 		if previous != nil {
 			if previous.attached {
 				// A just-published successor may arrive before the old handler
@@ -111,10 +132,14 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 				return nil, status.Error(codes.FailedPrecondition, "best-effort replay pass is retired")
 			}
 			if previous.identity == id {
-				if previous.peer != certificate {
+				if previous.peer != ingress.peer {
 					return nil, status.Error(codes.PermissionDenied, "best-effort replay peer changed")
 				}
-				if previous.fragmentOriginalsVersion != contract.FragmentOriginalsVersion() || previous.fragmentViewRecipeVersion != contract.FragmentViewRecipeVersion() {
+				if previous.relayRegistration != nil && previous.relayRegistration != retired {
+					return nil, status.Error(codes.FailedPrecondition, "best-effort replay relay registration changed")
+				}
+				if previous.fragmentOriginalsVersion != ingress.fragmentOriginalsVersion || previous.fragmentViewRecipeVersion != ingress.fragmentViewRecipeVersion ||
+					previous.relayRegistration != nil && previous.rawLinkTypeBits != ingress.rawLinkTypeBits {
 					return nil, status.Error(codes.FailedPrecondition, "best-effort replay physical fragment profile changed")
 				}
 				if previous.failed {
@@ -125,7 +150,7 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 				}
 				return previous, nil
 			}
-			if !previous.finished && previous.peer != certificate {
+			if !previous.finished && previous.peer != ingress.peer {
 				return nil, status.Error(codes.PermissionDenied, "best-effort replay peer changed before retirement")
 			}
 			// An expressly different pass may join the detached accepted prefix.
@@ -142,7 +167,13 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 			}
 			continue // A concurrent stream may have claimed the source during cleanup.
 		}
-		pass := &bestEffortReplayPass{identity: id, peer: certificate, fragmentOriginalsVersion: contract.FragmentOriginalsVersion(), fragmentViewRecipeVersion: contract.FragmentViewRecipeVersion()}
+		pass := &bestEffortReplayPass{
+			identity: id, peer: ingress.peer, rawLinkTypeBits: ingress.rawLinkTypeBits,
+			fragmentOriginalsVersion: ingress.fragmentOriginalsVersion, fragmentViewRecipeVersion: ingress.fragmentViewRecipeVersion,
+		}
+		if ingress.peer.relayID != "" {
+			pass.relayRegistration = retired
+		}
 		if err := admit(func() error {
 			pass.attachLocked(retired)
 			if previous != nil {
@@ -151,7 +182,7 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 			if owners.passes == nil {
 				owners.passes = make(map[string]*bestEffortReplayPass)
 			}
-			owners.passes[hunterID] = pass
+			owners.passes[ingress.origin] = pass
 			return nil
 		}); err != nil {
 			return nil, err
@@ -200,7 +231,7 @@ func (p *Processor) reclaimBestEffortReplaySlotLocked(ctx context.Context, retir
 		if pass.attached {
 			continue
 		}
-		if _, registered := p.hunterManager.Get(source); registered {
+		if p.bestEffortReplayPeerRegistered(source, pass) {
 			continue
 		}
 		if err := owners.finishDetachedLocked(ctx, pass, retired, admit); err != nil {
@@ -211,7 +242,7 @@ func (p *Processor) reclaimBestEffortReplaySlotLocked(ctx context.Context, retir
 		}
 		// A returning source may still query the outcome as long as its
 		// registration is back before the detached replay is forgotten.
-		if _, registered := p.hunterManager.Get(source); !registered {
+		if !p.bestEffortReplayPeerRegistered(source, pass) {
 			return admit(func() error {
 				delete(owners.passes, source)
 				return nil
@@ -220,6 +251,19 @@ func (p *Processor) reclaimBestEffortReplaySlotLocked(ctx context.Context, retir
 		break // The table may have changed while the receiver lock was released.
 	}
 	return status.Error(codes.ResourceExhausted, "best-effort replay receiver capacity unavailable")
+}
+
+func (p *Processor) bestEffortReplayPeerRegistered(source string, pass *bestEffortReplayPass) bool {
+	if pass.relayRegistration != nil {
+		select {
+		case <-pass.relayRegistration:
+			return false
+		default:
+			return true
+		}
+	}
+	_, registered := p.hunterManager.Get(source)
+	return registered
 }
 
 func (pass *bestEffortReplayPass) attachLocked(retired <-chan struct{}) {
@@ -263,22 +307,88 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 	if !ok || len(security.State.PeerCertificates) == 0 || len(security.State.PeerCertificates[0].Raw) == 0 {
 		return status.Error(codes.Unauthenticated, "best-effort replay peer has no certificate identity")
 	}
+	ingress := p.directBestEffortReplayIngress(ctx, hunterID, contract, sha256.Sum256(security.State.PeerCertificates[0].Raw))
+	recv, send, stop := packetStreamIO(ctx, ingress.retired, stream)
+	defer stop()
+	return p.streamPreparedBestEffortReplay(ctx, id, ingress, func() error { return confirmPacketStream(stream) }, recv, send)
+}
+
+func (p *Processor) directBestEffortReplayIngress(ctx context.Context, hunterID string, contract *hunter.PacketStreamContract, certificate [sha256.Size]byte) bestEffortReplayIngress {
+	return bestEffortReplayIngress{
+		origin: hunterID, peer: bestEffortReplayPeer{certificate: certificate}, retired: contract.Retired(),
+		rawLinkTypeOffer: contract.RawLinkTypeOffer(), rawLinkTypeBits: contract.RawLinkTypeBits(),
+		fragmentOriginalsVersion: contract.FragmentOriginalsVersion(), fragmentViewRecipeVersion: contract.FragmentViewRecipeVersion(),
+		admit: p.replayAdmission(ctx, hunterID, contract),
+		record: func(count uint64, prepare func() error) error {
+			return p.hunterManager.RecordPreparedPacketReceipt(ctx, hunterID, contract, count, prepare)
+		},
+		report: func(wire *data.PacketBatch, at time.Time) {
+			report := batchreport.New(wire, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, hunterID, at, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, nil)
+			reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(ctx, hunterID, contract, report, at))
+		},
+	}
+}
+
+// streamRelayedBestEffortReplay consumes a replay only at its terminal
+// processor. The relay registration and explicit origin delegation are checked
+// by StreamRelayPackets before dispatch.
+func (p *Processor) streamRelayedBestEffortReplay(stream data.RelayDataService_StreamRelayPacketsServer, open *data.BestEffortReplayRelayOpen, contract *downstream.PacketStreamContract, relayID string, bits, widthOffer uint32) error {
+	ctx := stream.Context()
+	id, err := packetwire.ValidateBestEffortReplayRelayOpen(open)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	retired := contract.Retired()
+	leaf := lossPeerFingerprint(ctx)
+	if retired == nil || len(leaf) != sha256.Size || !p.relayOriginAuthorized(ctx, relayID, open.Origin) {
+		return status.Error(codes.PermissionDenied, "best-effort replay relay requires verified origin delegation and registration")
+	}
+	ingress := bestEffortReplayIngress{
+		origin: open.Origin, peer: bestEffortReplayPeer{relayID: relayID, certificate: [sha256.Size]byte(leaf)}, retired: retired,
+		rawLinkTypeOffer: widthOffer, rawLinkTypeBits: bits,
+		fragmentOriginalsVersion: open.FragmentOriginalsVersion, fragmentViewRecipeVersion: open.FragmentViewRecipeVersion,
+		admit: func(apply func() error) error {
+			return replayRegistrationError(ctx, p.downstreamManager.WithPacketStreamRegistration(ctx, relayID, contract, apply))
+		},
+		record: func(_ uint64, prepare func() error) error {
+			return p.downstreamManager.RecordPreparedPacketReceipt(ctx, relayID, contract, prepare)
+		},
+		report: func(wire *data.PacketBatch, at time.Time) {
+			report := batchreport.New(wire, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, relayID, at, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, nil)
+			reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(ctx, relayID, contract, report, at))
+		},
+	}
+	recv, send, stop := packetStreamIO(ctx, retired, stream)
+	defer stop()
+	return p.streamPreparedBestEffortReplay(ctx, id, ingress, func() error { return confirmPacketStream(stream) }, func() (*data.PacketBatch, error) {
+		message, err := recv()
+		if err != nil {
+			return nil, err
+		}
+		batch, err := packetwire.ValidateBestEffortReplayRelayBatchEnvelope(message, relayID)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+		return batch, nil
+	}, send)
+}
+
+func (p *Processor) streamPreparedBestEffortReplay(ctx context.Context, id packetwire.BestEffortReplayIdentity, ingress bestEffortReplayIngress, confirm func() error, recv func() (*data.PacketBatch, error), send func(*data.StreamControl) error) error {
 	if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
 		return status.Error(codes.FailedPrecondition, "upstream packet output does not support offline provenance")
 	}
-	if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
+	if err := p.checkBestEffortReplayStream(ctx, ingress.admit); err != nil {
 		return err
 	}
-	admit := p.replayAdmission(ctx, hunterID, contract)
-	pass, err := p.attachBestEffortReplay(ctx, hunterID, id, sha256.Sum256(security.State.PeerCertificates[0].Raw), contract, admit)
+	pass, err := p.attachBestEffortReplay(ctx, id, ingress)
 	if err != nil {
 		return err
 	}
 	defer p.detachBestEffortReplay(pass)
-	if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
+	if err := p.checkBestEffortReplayStream(ctx, ingress.admit); err != nil {
 		return err
 	}
-	if err := admit(func() error {
+	if err := ingress.admit(func() error {
 		if err := p.prepareBestEffortCallScopes(); err != nil {
 			return replayProcessingStatus(ctx, err)
 		}
@@ -287,18 +397,16 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 		return err
 	}
 	flowControl := p.flowController.Determine()
-	if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
+	if err := p.checkBestEffortReplayStream(ctx, ingress.admit); err != nil {
 		return err
 	}
-	if err := confirmPacketStream(stream); err != nil {
+	if err := confirm(); err != nil {
 		return err
 	}
-	recv, send, stop := packetStreamIO(ctx, contract.Retired(), stream)
-	defer stop()
 	if err := send(&data.StreamControl{
 		FlowControl:               flowControl,
-		RawLinkTypeBits:           packetwire.WireLinkTypeSelection(contract.RawLinkTypeOffer(), contract.RawLinkTypeBits()),
-		PacketViewProfile:         contract.PacketViewProfile(),
+		RawLinkTypeBits:           packetwire.WireLinkTypeSelection(ingress.rawLinkTypeOffer, ingress.rawLinkTypeBits),
+		PacketViewProfile:         packetwire.OriginalPacketViewProfile,
 		OfflineProvenanceVersion:  packetwire.OfflineProvenanceVersion,
 		FragmentOriginalsVersion:  pass.fragmentOriginalsVersion,
 		FragmentViewRecipeVersion: pass.fragmentViewRecipeVersion,
@@ -307,7 +415,7 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 	}
 	for {
 		if flowControl == data.FlowControl_FLOW_PAUSE {
-			flowControl, err = p.waitBestEffortReplayFlow(ctx, hunterID, contract)
+			flowControl, err = p.waitBestEffortReplayFlow(ctx, ingress)
 			if err != nil {
 				return err
 			}
@@ -316,14 +424,14 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 			}
 		}
 		wire, readErr := recv()
-		if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
+		if err := p.checkBestEffortReplayStream(ctx, ingress.admit); err != nil {
 			return err
 		}
 		if errors.Is(readErr, io.EOF) {
-			if err := pass.finishStream(ctx, admit); err != nil {
+			if err := pass.finishStream(ctx, ingress.admit); err != nil {
 				return err
 			}
-			return p.checkBestEffortReplayStream(ctx, hunterID, contract)
+			return p.checkBestEffortReplayStream(ctx, ingress.admit)
 		}
 		if readErr != nil {
 			return readErr
@@ -331,13 +439,13 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 		if pass.sealed || pass.finished {
 			return status.Error(codes.FailedPrecondition, "best-effort replay pass is sealed")
 		}
-		if err := id.ValidateBatch(hunterID, wire); err != nil {
+		if err := id.ValidateBatch(ingress.origin, wire); err != nil {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 		if wire.Sequence <= pass.last {
 			return status.Error(codes.FailedPrecondition, "best-effort replay batch sequence was already accepted")
 		}
-		if err := p.acceptBestEffortReplayBatch(ctx, hunterID, contract, pass, wire, time.Now()); err != nil {
+		if err := p.acceptBestEffortReplayBatch(ctx, ingress, pass, wire, time.Now()); err != nil {
 			return err
 		}
 		flowControl = p.flowController.Determine()
@@ -350,17 +458,17 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 // When the peer pauses it cannot provide another batch to trigger a control
 // acknowledgment. Poll the existing queue pressure without a second stream
 // writer or a receive goroutine that could outlive this pass.
-func (p *Processor) waitBestEffortReplayFlow(ctx context.Context, hunterID string, contract *hunter.PacketStreamContract) (data.FlowControl, error) {
+func (p *Processor) waitBestEffortReplayFlow(ctx context.Context, ingress bestEffortReplayIngress) (data.FlowControl, error) {
 	ticker := time.NewTicker(constants.PollingInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return 0, status.FromContextError(ctx.Err()).Err()
-		case <-contract.Retired():
+		case <-ingress.retired:
 			return 0, packetRegistrationRetired(ctx)
 		case <-ticker.C:
-			if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
+			if err := p.checkBestEffortReplayStream(ctx, ingress.admit); err != nil {
 				return 0, err
 			}
 			if signal := p.flowController.Determine(); signal != data.FlowControl_FLOW_PAUSE {
@@ -370,7 +478,7 @@ func (p *Processor) waitBestEffortReplayFlow(ctx context.Context, hunterID strin
 	}
 }
 
-func (p *Processor) checkBestEffortReplayStream(ctx context.Context, hunterID string, contract *hunter.PacketStreamContract) error {
+func (p *Processor) checkBestEffortReplayStream(ctx context.Context, admit replayAdmission) error {
 	if err := ctx.Err(); err != nil {
 		return status.FromContextError(err).Err()
 	}
@@ -380,8 +488,8 @@ func (p *Processor) checkBestEffortReplayStream(ctx context.Context, hunterID st
 	if closed {
 		return status.Error(codes.Unavailable, "best-effort replay admission is closed")
 	}
-	if !p.hunterManager.ValidatePacketStream(hunterID, contract) {
-		return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "packet stream registration was replaced")
+	if err := admit(func() error { return nil }); err != nil {
+		return err
 	}
 	if p.filterProcessingBlocked() {
 		return status.Error(codes.Unavailable, "filter policy is faulted; packet processing blocked")
@@ -389,27 +497,40 @@ func (p *Processor) checkBestEffortReplayStream(ctx context.Context, hunterID st
 	return nil
 }
 
-func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID string, contract *hunter.PacketStreamContract, pass *bestEffortReplayPass, wire *data.PacketBatch, receivedAt time.Time) error {
-	if err := packetwire.ValidateBatchLinkTypes(wire, contract.RawLinkTypeBits()); err != nil {
-		return status.Error(codes.FailedPrecondition, err.Error())
+func decodeBestEffortReplayBatch(wire *data.PacketBatch, bits, fragments, recipe uint32) (*source.PacketBatch, error) {
+	if err := packetwire.ValidateBatchLinkTypes(wire, bits); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	decode := source.FromProtoBatchWithOfflineProvenanceE
-	if pass.fragmentOriginalsVersion != 0 {
+	if fragments != 0 {
 		decode = func(wire *data.PacketBatch) (*source.PacketBatch, error) {
-			return source.FromProtoBatchWithOfflineFragmentViewsE(wire, pass.fragmentViewRecipeVersion)
+			return source.FromProtoBatchWithOfflineFragmentViewsE(wire, recipe)
 		}
-	} else if err := packetwire.ValidateBatchRepresentations(wire, contract.PacketViewProfile(), packetwire.OfflineProvenanceVersion); err != nil {
-		return status.Error(codes.FailedPrecondition, err.Error())
+	} else if err := packetwire.ValidateBatchRepresentations(wire, packetwire.OriginalPacketViewProfile, packetwire.OfflineProvenanceVersion); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err := learnedwire.ValidateBatchEvidence(wire, nil); err != nil {
-		return status.Error(codes.FailedPrecondition, err.Error())
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	batch, err := decode(wire)
 	if errors.Is(err, packetwire.ErrFragmentViewRecipeUnsupported) {
-		return status.Error(codes.FailedPrecondition, err.Error())
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err != nil {
-		return status.Error(codes.InvalidArgument, err.Error())
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return batch, nil
+}
+
+func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, ingress bestEffortReplayIngress, pass *bestEffortReplayPass, wire *data.PacketBatch, receivedAt time.Time) error {
+	if ingress.peer.relayID != "" {
+		if err := p.checkReliableFragmentCustodyPolicy(wire); err != nil {
+			return status.Error(codes.PermissionDenied, err.Error())
+		}
+	}
+	batch, err := decodeBestEffortReplayBatch(wire, ingress.rawLinkTypeBits, pass.fragmentOriginalsVersion, pass.fragmentViewRecipeVersion)
+	if err != nil {
+		return err
 	}
 	batch.RADIUSSourceTrusted = true
 	batch.MediaSourceTrusted = true
@@ -420,7 +541,7 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID st
 	if pass.physicalEpoch != "" && pass.physicalEpoch != facts.physical {
 		return status.Error(codes.FailedPrecondition, "best-effort replay physical epoch changed")
 	}
-	err = p.hunterManager.RecordPreparedPacketReceipt(ctx, hunterID, contract, uint64(len(batch.Envelopes)), func() error {
+	err = ingress.record(uint64(len(batch.Envelopes)), func() error {
 		if pass.capture == nil {
 			capture, err := p.beginPreparedCallCaptureForBestEffort(batch, pass.identity)
 			if err != nil {
@@ -433,7 +554,7 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID st
 	if err != nil {
 		return replayRegistrationError(ctx, err)
 	}
-	reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(ctx, hunterID, contract, batchreport.New(wire, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, hunterID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, nil), receivedAt))
+	ingress.report(wire, receivedAt)
 	if err := pass.capture.ProcessBatch(batch); err != nil {
 		// Sinks can fail after processing an accepted prefix. Never replay the
 		// batch into the same analysis owner or report successful EOF for it.

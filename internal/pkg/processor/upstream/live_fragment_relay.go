@@ -65,7 +65,7 @@ func (m *Manager) OpenLiveFragmentRelay(ctx context.Context, origin string) (Liv
 
 	stream, err := data.NewRelayDataServiceClient(conn).StreamRelayPackets(streamCtx, grpc.MaxCallSendMsgSize(constants.MaxGRPCMessageSize))
 	if err != nil {
-		err = liveFragmentOpenError(attempt, err)
+		err = relayOpenError(attempt, err)
 		cleanup()
 		return nil, err
 	}
@@ -86,11 +86,11 @@ func (m *Manager) OpenLiveFragmentRelay(ctx context.Context, origin string) (Liv
 		LiveFragmentOrigin: origin,
 	}
 	if err := stream.Send(offer); err != nil {
-		return nil, liveFragmentOpenError(attempt, fmt.Errorf("send live fragment relay open: %w", err))
+		return nil, relayOpenError(attempt, fmt.Errorf("send live fragment relay open: %w", err))
 	}
 	ack, err := stream.Recv()
 	if err != nil {
-		return nil, liveFragmentOpenError(attempt, fmt.Errorf("live fragment relay open rejected: %w", err))
+		return nil, relayOpenError(attempt, fmt.Errorf("live fragment relay open rejected: %w", err))
 	}
 	if !liveFragmentRelayControlShape(ack) || ack.AckSequence != 0 || ack.Error != "" || ack.LiveFragmentOriginalsVersion != offer.LiveFragmentOriginalsVersion || ack.PacketViewProfile != offer.PacketViewProfile {
 		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
@@ -100,10 +100,10 @@ func (m *Manager) OpenLiveFragmentRelay(ctx context.Context, origin string) (Liv
 		return nil, err
 	}
 	if err := streamregistration.Packet.VerifyStream(streamCtx, stream); err != nil {
-		return nil, liveFragmentOpenError(attempt, err)
+		return nil, relayOpenError(attempt, err)
 	}
 	if !stopAttempt() || attempt.Err() != nil || streamCtx.Err() != nil || generation.ctx.Err() != nil {
-		return nil, liveFragmentOpenError(attempt, context.Canceled)
+		return nil, relayOpenError(attempt, context.Canceled)
 	}
 	ready = true
 	relay := &liveFragmentRelay{
@@ -113,13 +113,6 @@ func (m *Manager) OpenLiveFragmentRelay(ctx context.Context, origin string) (Liv
 	}
 	go relay.receiveControls(streamCtx)
 	return relay, nil
-}
-
-func liveFragmentOpenError(attempt context.Context, err error) error {
-	if attempt.Err() != nil {
-		return attempt.Err()
-	}
-	return err
 }
 
 type liveFragmentRelay struct {

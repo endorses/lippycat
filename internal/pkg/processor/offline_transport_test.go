@@ -177,6 +177,7 @@ func TestReliableOfflineRelayPreservesNegotiationAndDurableFacts(t *testing.T) {
 					registration.OfflineProvenanceVersion = selected
 					if selected == 0 {
 						registration.FragmentOriginalsVersion, registration.FragmentViewRecipeVersion = 0, 0
+						registration.BestEffortReplayRelayVersion = 0
 					}
 				}
 				return handler(ctx, request)

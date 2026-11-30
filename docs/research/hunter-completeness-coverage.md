@@ -5969,3 +5969,41 @@ the forwarding byte reservations.
 [DNS](../../internal/pkg/hunter/finite_best_effort_dns_test.go),
 [HTTP](../../internal/pkg/hunter/finite_best_effort_http_test.go) and
 [TLS](../../internal/pkg/hunter/tls_finite_publication_test.go).
+
+## Best-effort packet replay from the hunter command
+
+Packet-mode file input now uses the configured delivery profile, including the
+best-effort default. Command preflight requires verified mTLS and refuses disk
+overflow for best-effort files. The processor negotiates file provenance before
+capture starts. At EOF, the hunter waits for the processor to settle accepted
+output. Failed or uncertain transport handoffs fail the pass. [Command preflight](../../cmd/hunt/offline_config_test.go)
+and [receiver readiness and EOF](../../internal/pkg/processor/best_effort_replay_stream_test.go).
+
+A subprocess runs `hunt voip` against a processor with a SIP user filter and a
+PCAP writer. Across three file passes, the writer receives the exact selected
+SIP and associated RTP frames with their original timestamps. The unrelated
+SIP identity is excluded. The test reads the PCAP before processor shutdown.
+The RADIUS file regression pauses and resumes the sender and verifies that
+the response inherits the request's original attribution.
+[VoIP command and processor](../../cmd/hunt/voip_best_effort_integration_test.go)
+and [RADIUS file replay](../../internal/pkg/hunter/offline_best_effort_test.go).
+
+TCP SIP releases the capture-policy lock between messages from a single
+record. The replay owner can publish each accepted message while the parser
+finishes that record or an EOF flush. Tests cover 300 messages in one record
+and 300 released behind a TCP gap at EOF. An initially untimed record can
+publish before the first timestamp, and a later time advance waits for older
+SIP output before expiring its evidence.
+[TCP burst and cancellation cases](../../internal/pkg/voip/finite_sip_publication_hunter_test.go)
+and [replay clock regressions](../../cmd/hunt/voip_replay_clock_test.go).
+
+Immediate RTP borrows the current file record until admission. Buffered RTP
+retains the physical record and the call-selection evidence that selected it.
+Multipart SMS retains each contributor until the completing drain publishes
+or cancels it. A separate test keeps the route paused during a management
+policy replacement and checks that the cursor, producer, stream and byte
+reservations are released after refusal.
+[Immediate RTP](../../internal/pkg/hunter/finite_best_effort_rtp_test.go),
+[buffered RTP](../../internal/pkg/voip/buffered_rtp_hunter_test.go),
+[multipart SMS](../../internal/pkg/voip/hunter_sms_test.go) and
+[policy refusal under backpressure](../../internal/pkg/hunter/finite_policy_backpressure_integration_test.go).

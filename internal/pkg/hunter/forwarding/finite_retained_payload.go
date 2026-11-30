@@ -20,6 +20,14 @@ type finitePacketPublisher interface {
 	DrainFinitePublication(context.Context)
 }
 
+// A TCP parser can release earlier SIP messages when it observes a later
+// timestamp. Publish those messages before aging their selection evidence.
+type finiteReplayClock interface {
+	PrepareFiniteReplayObservation(context.Context, time.Time) error
+	CommitFiniteReplayObservation(time.Time) error
+	FinitePublicationError() error
+}
+
 // The synchronous drainer is the sole consumer of this buffer's raw holder.
 // Asynchronous native workers can wait for unrelated raw holders to retire.
 type finiteRawHolderKey struct{}
@@ -41,6 +49,11 @@ func (m *Manager) advanceFinitePublisher(observer replayObservationProcessor, at
 	defer release()
 	if !m.allowProduction() {
 		return 0, false, nil
+	}
+	if _, ok := observer.(finiteReplayClock); ok {
+		// The assembler may release more messages than its sink queue can
+		// hold. The caller joins it with a concurrent drain after unlocking.
+		return m.captureGeneration, false, nil
 	}
 	return m.captureGeneration, false, m.advanceNativeReplayObservation(observer, at)
 }

@@ -41,7 +41,7 @@ func (r *admissionHunterRouter) ProcessPacket(packet capture.PacketInfo) bool {
 	// all domains before the next raw record advances their retention clocks.
 	if packet.ObservationTimeKnown {
 		for _, domain := range r.domains {
-			if domain.owner.observationClock.Replay() {
+			if domain.owner.observationClock.Replay() && !domain.owner.finitePublication {
 				if err := domain.owner.AdvanceReplayObservation(packet.ObservationTime); err != nil {
 					return false
 				}
@@ -266,4 +266,49 @@ func (r *admissionHunterRouter) RecordFinalReplayObservation(at time.Time) error
 		errs = append(errs, scope.owner.RecordFinalReplayObservation(at))
 	}
 	return errors.Join(errs...)
+}
+
+func (r *admissionHunterRouter) SetFinitePublication(enabled bool) {
+	for _, scope := range r.domains {
+		scope.owner.SetFinitePublication(enabled)
+	}
+}
+
+func (r *admissionHunterRouter) PrepareFiniteReplayObservation(ctx context.Context, at time.Time) error {
+	var errs []error
+	for _, scope := range r.domains {
+		errs = append(errs, scope.owner.PrepareFiniteReplayObservation(ctx, at))
+	}
+	return errors.Join(errs...)
+}
+
+func (r *admissionHunterRouter) FinitePublicationError() error {
+	var errs []error
+	for _, scope := range r.domains {
+		errs = append(errs, scope.owner.FinitePublicationError())
+	}
+	return errors.Join(errs...)
+}
+
+func (r *admissionHunterRouter) CommitFiniteReplayObservation(at time.Time) error {
+	var errs []error
+	for _, scope := range r.domains {
+		errs = append(errs, scope.owner.CommitFiniteReplayObservation(at))
+	}
+	return errors.Join(errs...)
+}
+
+func (r *admissionHunterRouter) DrainFinitePublication(ctx context.Context) {
+	for _, scope := range r.domains {
+		scope.owner.DrainFinitePublication(ctx)
+	}
+}
+
+func (r *admissionHunterRouter) RetainsFiniteInput() bool {
+	for _, scope := range r.domains {
+		if scope.owner.RetainsFiniteInput() {
+			return true
+		}
+	}
+	return false
 }

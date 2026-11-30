@@ -213,9 +213,6 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if c.ForwardMode == "events" && c.EventDeliveryProfile == "reliable" && c.EventSpoolDir == "" {
 		return hunterCommonConfig{}, fmt.Errorf("hunter.events.spool.dir must be non-empty for reliable event delivery")
 	}
-	if len(c.OfflineFiles) > 0 && c.ForwardMode == "packets" && c.PacketDeliveryProfile != "reliable" {
-		return hunterCommonConfig{}, fmt.Errorf("hunter.offline.files requires reliable packet delivery in packet mode; file input does not change the delivery profile")
-	}
 	var priorityErr error
 	c.SIPPriority, priorityErr = resolveHunterSIPPriorityConfig(v, flags)
 	if priorityErr != nil {

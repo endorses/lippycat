@@ -278,9 +278,13 @@ func (cb *CallBuffer) addRetainedSIP(packet gopacket.Packet, result pipeline.SIP
 	return nil
 }
 func (cb *CallBuffer) addRetainedRTP(packet gopacket.Packet) error {
+	return cb.addRetainedRTPObservation(capture.PacketInfo{Packet: packet}, callregistry.MediaResolution{})
+}
+
+func (cb *CallBuffer) addRetainedRTPObservation(info capture.PacketInfo, resolution callregistry.MediaResolution) error {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
-	cost, err := packetBufferCost(packet)
+	cost, err := bufferedRTPRetentionCost(info, resolution)
 	if err != nil {
 		return err
 	}
@@ -309,7 +313,7 @@ func (cb *CallBuffer) addRetainedRTP(packet gopacket.Packet) error {
 		cb.rtpCapacityRetention.Release()
 		cb.rtpCapacityRetention = replacement
 	}
-	cb.rtpPackets = append(cb.rtpPackets, packet)
+	cb.rtpPackets = append(cb.rtpPackets, retainRTPPacketInfo(info, resolution))
 	cb.rtpRetention = append(cb.rtpRetention, lease)
 	return nil
 }

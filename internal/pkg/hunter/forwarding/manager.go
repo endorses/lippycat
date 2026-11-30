@@ -716,12 +716,18 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				defer func() { pktInfo.ReleaseForwardingPayload() }()
 				var pending *pipeline.PacketEnvelope
 				var pendingMetadata *data.PacketMetadata
+				publisher := m.finitePublication
+				clock, _ := publisher.(finiteReplayClock)
 				defer func() {
-					if publisher := m.finitePublication; publisher != nil {
-						if pending == nil {
+					if publisher != nil {
+						borrower, borrowsInput := publisher.(interface{ RetainsFiniteInput() bool })
+						if pending == nil && !(borrowsInput && borrower.RetainsFiniteInput()) {
 							pktInfo.ReleaseProcessedForwardingBytes()
 						}
 						publisher.DrainFinitePublication(context.WithValue(m.connCtx, finiteRawHolderKey{}, buffer))
+						if clock != nil && replayErr == nil {
+							replayErr = clock.FinitePublicationError()
+						}
 					}
 					if pending != nil {
 						m.admitFiniteRaw(buffer, pending, pendingMetadata)
@@ -730,12 +736,19 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				observer, observesReplay := m.packetProcessor.(replayObservationProcessor)
 				advanceReplay := observesReplay && pktInfo.ObservationTimeKnown && capture.ExpiryClockDomain(pktInfo) == clockdomain.Replay
 				var observedGeneration uint64
-				if advanceReplay && m.finitePublication != nil {
+				if advanceReplay && publisher != nil {
 					observedGeneration, retired, replayErr = m.advanceFinitePublisher(observer, pktInfo.ObservationTime)
 					if replayErr != nil || observedGeneration == 0 {
 						return
 					}
-					m.finitePublication.DrainFinitePublication(context.WithValue(m.connCtx, finiteRawHolderKey{}, buffer))
+					drainCtx := context.WithValue(m.connCtx, finiteRawHolderKey{}, buffer)
+					if clock != nil {
+						if replayErr = clock.PrepareFiniteReplayObservation(drainCtx, pktInfo.ObservationTime); replayErr != nil {
+							return
+						}
+					} else {
+						publisher.DrainFinitePublication(drainCtx)
+					}
 					advanceReplay = false
 				}
 				if advanceReplay {
@@ -762,6 +775,11 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 				defer releaseProducer()
 				if !m.allowProduction() {
 					return
+				}
+				if observedGeneration != 0 && clock != nil {
+					if replayErr = clock.CommitFiniteReplayObservation(pktInfo.ObservationTime); replayErr != nil {
+						return
+					}
 				}
 				if advanceReplay {
 					// Let older callbacks complete with their original policy while

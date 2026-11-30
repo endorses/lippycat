@@ -232,8 +232,11 @@ func (o *Orchestrator) ReportSIPRetentionError(err error) {
 		return
 	}
 	o.mu.RLock()
-	callback := o.cfg.OnSIPRetentionError
+	callback, detached := o.cfg.OnSIPRetentionError, o.detached
 	o.mu.RUnlock()
+	if detached {
+		o.recordDetachedFailure(err)
+	}
 	if callback != nil {
 		callback(err)
 	}

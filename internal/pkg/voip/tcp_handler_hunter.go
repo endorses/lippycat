@@ -5,7 +5,6 @@ package voip
 import (
 	"context"
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -15,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	mediaadaptor "github.com/endorses/lippycat/internal/pkg/voip/admission"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/google/gopacket"
@@ -121,16 +121,17 @@ type HunterForwardHandler struct {
 	sipRetention        *sipretention.Owner
 	onSIPRetentionError func(error)
 
-	ctx              context.Context
-	capturePolicy    *hunterCapturePolicy
-	admission        *mediaadaptor.Bridge
-	captureInterface string
-	tracker          *CallTracker
-	forwarder        PacketForwarder
-	bufferMgr        *BufferManager
-	appFilter        ApplicationFilter // Optional: for proper filter matching (supports phone_number, sip_user, etc.)
-	selectionPolicy  *hunterSelectionPolicy
-	orchestrator     *sipflow.Orchestrator
+	ctx               context.Context
+	capturePolicy     *hunterCapturePolicy
+	admission         *mediaadaptor.Bridge
+	captureInterface  string
+	tracker           *CallTracker
+	forwarder         PacketForwarder
+	bufferMgr         *BufferManager
+	appFilter         ApplicationFilter // Optional: for proper filter matching (supports phone_number, sip_user, etc.)
+	selectionPolicy   *hunterSelectionPolicy
+	orchestrator      *sipflow.Orchestrator
+	finitePublication *finiteTCPSIPPublication
 }
 
 // NewHunterForwardHandler creates a handler for hunter packet forwarding
@@ -216,12 +217,28 @@ func (h *HunterForwardHandler) HandleParsedSIPMessageFromSource(message []byte, 
 }
 
 func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {
-	if guarded, ok := h.forwarder.(PacketForwarderWithObservedCaptureBoundary); ok {
-		return guarded.WithObservedCaptureBoundary(source.CapturePolicyGeneration, func() bool {
-			return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source, retained...)
-		})
+	publication := h.finitePublication
+	if publication != nil {
+		if !publication.acquire(h.ctx) {
+			return false
+		}
+		defer publication.release()
 	}
-	return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source, retained...)
+	apply := func() bool {
+		return h.handleObservedSIPMessage(sipMessage, event, callID, srcEndpoint, dstEndpoint, netFlow, transportFlow, capturedAt, source, retained...)
+	}
+	var selected bool
+	if guarded, ok := h.forwarder.(PacketForwarderWithObservedCaptureBoundary); ok {
+		selected = guarded.WithObservedCaptureBoundary(source.CapturePolicyGeneration, apply)
+	} else {
+		selected = apply()
+	}
+	// A TCP parser may yield here, after the policy guard releases. Keep
+	// the parser's retained input charged until publication settles.
+	if publication != nil && !publication.awaitPublication(h.ctx) {
+		return false
+	}
+	return selected
 }
 
 func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, retained ...*sipretention.Lease) bool {

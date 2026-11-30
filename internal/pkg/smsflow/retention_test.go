@@ -119,7 +119,7 @@ func TestControllerControlReplacementPrechargesAllClonedKeys(t *testing.T) {
 	d := c.newDecision(first, observationTime)
 	require.NotNil(t, d)
 	m := control("control", 17).SMS
-	_, err := c.control("scope", first, d, m)
+	_, err := c.control(nil, "scope", first, d, m)
 	require.NoError(t, err)
 	next := c.newDecision(second, observationTime)
 	require.NotNil(t, next)
@@ -129,7 +129,7 @@ func TestControllerControlReplacementPrechargesAllClonedKeys(t *testing.T) {
 	free := state.MetadataLimit - state.MetadataBytes
 	blocker, err := owner.TryReserve(0, free-(cost-1)-sipretention.ClaimMetadataBytes-sipretention.LeaseMetadataBytes)
 	require.NoError(t, err)
-	_, err = c.control("scope", second, next, m)
+	_, err = c.control(nil, "scope", second, next, m)
 	require.ErrorIs(t, err, sipretention.ErrMetadataFull)
 	require.Equal(t, []string{first}, c.controls[rk])
 	require.True(t, next.rejected)

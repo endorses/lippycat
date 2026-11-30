@@ -27,6 +27,7 @@ type hunterVoIPCaptureOwner struct {
 	observationClock      *observationclock.Clock
 	observationKnown      bool
 	observationErr        error
+	finitePublication     bool
 	observationHigh       time.Time
 	finalObservation      time.Time
 	finalObservationKnown bool
@@ -93,18 +94,21 @@ func (o *hunterVoIPCaptureOwner) FinishCapture(ctx context.Context) error {
 		o.mu.Lock()
 		o.finishing = true
 		o.mu.Unlock()
-		o.finishErr = o.assembler.Close()
+		if o.finitePublication {
+			// Close publishes any final TCP callbacks. Their SIP and multipart
+			// owners must settle before the final observation expires them.
+			o.finishErr = o.JoinFiniteTCPPublication(o.ctx, o.assembler.Close)
+			o.drainFiniteOutput(o.ctx)
+		} else {
+			o.finishErr = o.assembler.Close()
+		}
 		o.feedMu.Lock()
 		if o.finalObservationKnown && o.observationErr == nil {
-			if err := o.VoIPPacketProcessor.DrainSIP(o.ctx); err != nil {
-				o.observationErr = err
-			} else {
-				o.observationHigh = o.observationClock.Advance(o.finalObservation)
-				o.observationKnown = true
-				o.tracker.AdvanceObservation(o.observationClock.Now())
-				o.buffer.AdvanceObservation(o.observationClock.Now())
-				o.ExpireSIPAnalysisCurrent()
-				o.ExpireSMSCurrent()
+			if !o.finitePublication {
+				o.observationErr = o.VoIPPacketProcessor.DrainSIP(o.ctx)
+			}
+			if o.observationErr == nil {
+				o.commitObservationLocked(o.finalObservation)
 			}
 		}
 		o.feedMu.Unlock()
@@ -179,18 +183,82 @@ func (o *hunterVoIPCaptureOwner) advanceReplayObservationLocked(at time.Time) er
 	if err := o.VoIPPacketProcessor.DrainSIP(o.ctx); err != nil {
 		return err
 	}
+	o.commitObservationLocked(at)
+	return nil
+}
+
+func (o *hunterVoIPCaptureOwner) commitObservationLocked(at time.Time) {
 	o.observationHigh = o.observationClock.Advance(at)
 	o.observationKnown = true
-	o.tracker.AdvanceObservation(o.observationClock.Now())
-	o.buffer.AdvanceObservation(o.observationClock.Now())
+	o.tracker.AdvanceObservation(o.observationHigh)
+	o.buffer.AdvanceObservation(o.observationHigh)
 	o.ExpireSIPAnalysisCurrent()
 	o.ExpireSMSCurrent()
-	return nil
+}
+
+func (o *hunterVoIPCaptureOwner) SetFinitePublication(enabled bool) {
+	o.feedMu.Lock()
+	defer o.feedMu.Unlock()
+	o.SetFiniteSIPPublication(enabled)
+	o.SetFiniteRTPPublication(enabled)
+	o.finitePublication = enabled
+}
+
+func (o *hunterVoIPCaptureOwner) PrepareFiniteReplayObservation(ctx context.Context, at time.Time) error {
+	o.feedMu.Lock()
+	err := o.observationErr
+	advances := !o.observationKnown || at.After(o.observationHigh)
+	o.feedMu.Unlock()
+	if err != nil || !advances {
+		return err
+	}
+	err = o.JoinFiniteTCPPublication(ctx, func() error { return o.assembler.DrainReplayObservation(ctx, at) })
+	o.recordFiniteError(err)
+	o.drainFiniteOutput(ctx)
+	return o.FinitePublicationError()
+}
+
+func (o *hunterVoIPCaptureOwner) CommitFiniteReplayObservation(at time.Time) error {
+	o.feedMu.Lock()
+	defer o.feedMu.Unlock()
+	if o.observationErr == nil && (!o.observationKnown || at.After(o.observationHigh)) {
+		o.commitObservationLocked(at)
+	}
+	return o.observationErr
+}
+
+func (o *hunterVoIPCaptureOwner) DrainFinitePublication(ctx context.Context) {
+	// Join callbacks for this input even when consecutive records have the
+	// same timestamp. Their output precedes the next packet's selection.
+	err := o.JoinFiniteTCPPublication(ctx, func() error { return o.assembler.DrainCapture(ctx) })
+	o.recordFiniteError(err)
+	o.drainFiniteOutput(ctx)
+}
+
+func (o *hunterVoIPCaptureOwner) drainFiniteOutput(ctx context.Context) {
+	o.recordFiniteError(o.DrainFiniteSIPPublication(ctx))
+	o.recordFiniteError(o.DrainFiniteRTPPublication(ctx))
+}
+
+func (o *hunterVoIPCaptureOwner) recordFiniteError(err error) {
+	if err != nil {
+		o.feedMu.Lock()
+		if o.observationErr == nil {
+			o.observationErr = err
+		}
+		o.feedMu.Unlock()
+	}
+}
+
+func (o *hunterVoIPCaptureOwner) FinitePublicationError() error {
+	o.feedMu.Lock()
+	defer o.feedMu.Unlock()
+	return o.observationErr
 }
 func (o *hunterVoIPCaptureOwner) ProcessPacket(info capture.PacketInfo) bool {
 	o.feedMu.Lock()
 	defer o.feedMu.Unlock()
-	if o.observationClock.Replay() {
+	if o.observationClock.Replay() && !o.finitePublication {
 		at := info.ObservationTime
 		if !info.ObservationTimeKnown && info.Packet != nil {
 			at = info.Packet.Metadata().Timestamp

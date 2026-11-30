@@ -1,10 +1,14 @@
 package smsflow
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/stretchr/testify/require"
 )
 
@@ -104,4 +108,89 @@ func TestFileSMSConfiguredDomainsCannotShareMultipartSelection(t *testing.T) {
 	lastZero.Packet.Source.NativeCallDomainKnown = true
 	process(t, c, rec.entry("last domain zero", lastZero))
 	expectLabels(t, rec, "first domain zero", "last domain zero")
+}
+
+func TestDetachedFileSMSReleasesOriginalsOnCompletingDrain(t *testing.T) {
+	for _, cancelRelease := range []bool{false, true} {
+		t.Run(map[bool]string{false: "resumed", true: "canceled"}[cancelRelease], func(t *testing.T) {
+			owner := sipretention.New(1<<20, 1<<20)
+			c := boundController(t, Config{Keywords: []string{"hello"}}, owner)
+			facts := smsFileFacts()
+			original := func(id string, ordinal uint64, part byte, content string) pipeline.SIPResult {
+				r := fileSMS(t, request(id, uint64(part), partMessage(part, content)), facts)
+				r.Packet.Source.LogicalSequence = ordinal
+				r.Packet.Source.PacketProvenance = &offline.PacketProvenance{SourcePath: facts.InputFile, SourceIndex: facts.FileArgumentIndex, LogicalSequence: ordinal}
+				return r
+			}
+			first, last := original("first", 0, 1, "hel"), original("last", 1, 2, "lo")
+			first.Timestamp = last.Timestamp.Add(time.Second)
+			prior, cancelPrior := context.WithCancel(t.Context())
+			defer cancelPrior()
+			current, cancelCurrent := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancelCurrent()
+			type delivered struct {
+				ctx            context.Context
+				id, assembled  string
+				retentionBytes uint64
+			}
+			received := make(chan delivered, 2)
+			discarded := make(chan string, 2)
+			resume := make(chan struct{})
+			entry := func(r pipeline.SIPResult) Entry {
+				return Entry{Result: r, Discard: func() { discarded <- r.CallID }, DeliverContext: func(ctx context.Context, got pipeline.SIPResult) error {
+					received <- delivered{ctx: ctx, id: got.CallID, assembled: got.SMS.Assembly.Text, retentionBytes: owner.Snapshot().PayloadBytes}
+					if got.CallID == "first" {
+						select {
+						case <-resume:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+					return nil
+				}}
+			}
+			forwarded, err := c.ProcessDetached(prior, entry(first))
+			require.NoError(t, err)
+			require.False(t, forwarded)
+			cancelPrior()
+			require.Equal(t, 1, c.Stats().PendingMessages)
+			finished := make(chan error, 1)
+			go func() { _, err := c.ProcessDetached(current, entry(last)); finished <- err }()
+			select {
+			case got := <-received:
+				require.Equal(t, "first", got.id)
+				require.Equal(t, "hello", got.assembled)
+				require.Same(t, current, got.ctx)
+				require.Positive(t, got.retentionBytes)
+			case <-current.Done():
+				t.Fatal("multipart release did not start")
+			}
+			stats := make(chan Stats, 1)
+			go func() { stats <- c.Stats() }()
+			select {
+			case snapshot := <-stats:
+				require.Zero(t, snapshot.PendingMessages)
+			case <-current.Done():
+				t.Fatal("multipart publication held the assembly mutex")
+			}
+			if cancelRelease {
+				cancelCurrent()
+				require.ErrorIs(t, <-finished, context.Canceled)
+				require.Equal(t, "last", <-discarded)
+				require.Empty(t, discarded)
+				require.Empty(t, received)
+			} else {
+				close(resume)
+				require.NoError(t, <-finished)
+				got := <-received
+				require.Equal(t, "last", got.id)
+				require.Equal(t, "hello", got.assembled)
+				require.Same(t, current, got.ctx)
+				require.Empty(t, discarded)
+			}
+			c.Close()
+			require.Zero(t, owner.Snapshot().PayloadBytes)
+			require.Zero(t, owner.Snapshot().MetadataBytes)
+		})
+	}
 }

@@ -34,8 +34,8 @@ type Config struct {
 }
 
 // Entry has already passed baseline capture selection. Current revalidates that
-// authority at release. Exactly one of Deliver or Discard is called per entry.
-// Callbacks execute synchronously and must not reenter this controller.
+// authority at release. A delivery callback or Discard is called per entry.
+// Callbacks execute synchronously and must not reenter processing or shutdown.
 // Size accounts for packet/envelope storage captured by the callbacks; the
 // controller additionally charges its retained SIP and SMS result metadata.
 type Entry struct {
@@ -47,7 +47,10 @@ type Entry struct {
 	Size               int
 	Current            func() bool
 	Deliver            func(pipeline.SIPResult) error
-	Discard            func()
+	// DeliverContext receives the context of the operation releasing this
+	// entry, including a segment retained during an earlier replay drain.
+	DeliverContext func(context.Context, pipeline.SIPResult) error
+	Discard        func()
 }
 
 type queuedEntry struct {
@@ -83,6 +86,7 @@ type Stats struct {
 // disabled mode it assembles text but never buffers or suppresses output.
 type Controller struct {
 	observationClock *observationclock.Clock
+	publicationMu    sync.Mutex
 	mu               sync.Mutex
 	retention        *sipretention.Owner
 	baseRetention    *sipretention.Lease
@@ -260,8 +264,27 @@ func contentFingerprint(r pipeline.SIPResult) [32]byte {
 // Process returns true if at least one output was delivered now. Pending and
 // rejected SMS return false without an error; counters distinguish those cases.
 func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
+	return c.process(entry, nil)
+}
+
+// ProcessDetached publishes selected output without the assembly mutex. The
+// releasing operation owns each contributor through its synchronous callback.
+func (c *Controller) ProcessDetached(ctx context.Context, entry Entry) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return c.process(entry, ctx)
+}
+
+func (c *Controller) process(entry Entry, detached context.Context) (forwarded bool, err error) {
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if detached != nil && detached.Err() != nil {
+		discard(entry)
+		return false, detached.Err()
+	}
 	if c.closed {
 		discard(entry)
 		return false, nil
@@ -330,10 +353,10 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 			}
 		}
 		entry.Result = r
-		return deliver(entry)
+		return c.publish(detached, entry)
 	}
 	if r.Method != "MESSAGE" && r.CSeqMethod != "MESSAGE" {
-		return deliver(entry)
+		return c.publish(detached, entry)
 	}
 	key := transaction(scope, r)
 	d := c.transactions[key]
@@ -348,7 +371,7 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 				discard(entry)
 				return false, c.retentionErr
 			}
-			return deliver(entry)
+			return c.publish(detached, entry)
 		}
 		if d.known && d.fingerprint != contentFingerprint(r) {
 			c.rejectGroup(d)
@@ -356,8 +379,8 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 			return false, nil
 		}
 		d.known, d.allowed, d.fingerprint = true, true, contentFingerprint(r)
-		forwarded, err := c.release([]*decision{d}, nil)
-		ok, next := deliver(entry)
+		forwarded, err := c.release(detached, []*decision{d}, nil)
+		ok, next := c.publish(detached, entry)
 		return forwarded || ok, errors.Join(err, next)
 	}
 	if d == nil {
@@ -370,7 +393,7 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 	}
 	if r.Method != "MESSAGE" {
 		entry.Result = r
-		return c.response(d, entry)
+		return c.response(detached, d, entry)
 	}
 	if d.rejected {
 		discard(entry)
@@ -409,7 +432,7 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 		return false, nil
 	}
 	if r.SMS.Status == sms.StatusControl {
-		return c.control(scope, key, d, r.SMS)
+		return c.control(detached, scope, key, d, r.SMS)
 	}
 	if r.SMS.Status != sms.StatusDecoded {
 		c.rejectGroup(d)
@@ -459,7 +482,7 @@ func (c *Controller) Process(entry Entry) (forwarded bool, err error) {
 	for _, candidate := range all {
 		candidate.allowed = true
 	}
-	return c.release(all, &r.SMS.Assembly)
+	return c.release(detached, all, &r.SMS.Assembly)
 }
 
 func (c *Controller) newDecision(key string, now time.Time) *decision {
@@ -549,7 +572,7 @@ func (c *Controller) rejectControls(group []*decision) {
 	}
 }
 
-func (c *Controller) control(scope, key string, d *decision, m *sms.Message) (bool, error) {
+func (c *Controller) control(detached context.Context, scope, key string, d *decision, m *sms.Message) (bool, error) {
 	rk := reference(scope, m, true)
 	if rk == "" {
 		c.reject(d)
@@ -568,7 +591,7 @@ func (c *Controller) control(scope, key string, d *decision, m *sms.Message) (bo
 			}
 			if parent.allowed {
 				d.allowed = true
-				return c.release([]*decision{d}, nil)
+				return c.release(detached, []*decision{d}, nil)
 			}
 		}
 	}
@@ -602,7 +625,7 @@ func (c *Controller) control(scope, key string, d *decision, m *sms.Message) (bo
 	return false, nil
 }
 
-func (c *Controller) response(d *decision, e Entry) (bool, error) {
+func (c *Controller) response(detached context.Context, d *decision, e Entry) (bool, error) {
 	if d.rejected {
 		discard(e)
 		return false, nil
@@ -623,7 +646,7 @@ func (c *Controller) response(d *decision, e Entry) (bool, error) {
 	}
 	d.responseSeen, d.responseFingerprint = true, fingerprint
 	if d.allowed {
-		return deliver(e)
+		return c.publish(detached, e)
 	}
 	if !c.retain(d, e) {
 		c.rejectGroup(d)
@@ -719,14 +742,37 @@ func (c *Controller) current(decisions []*decision) bool {
 	return true
 }
 
-func (c *Controller) release(decisions []*decision, assembly *sms.AssemblyInfo) (bool, error) {
+func (c *Controller) release(detached context.Context, decisions []*decision, assembly *sms.AssemblyInfo) (bool, error) {
 	if !c.current(decisions) {
 		for _, d := range decisions {
 			c.reject(d)
 		}
 		return false, nil
 	}
-	var entries []queuedEntry
+	count := 0
+	for _, d := range decisions {
+		count += len(d.entries)
+	}
+	if count == 0 {
+		return false, nil
+	}
+	var workspace *sipretention.Lease
+	if detached != nil {
+		size, representable := mulCost(uint64(count), uint64(unsafe.Sizeof(queuedEntry{})))
+		if !representable {
+			c.retentionErr = sipretention.ErrTooLarge
+		} else {
+			workspace = c.claim(0, size)
+		}
+		if c.retentionErr != nil {
+			for _, d := range decisions {
+				c.reject(d)
+			}
+			return false, c.retentionErr
+		}
+		defer workspace.Release()
+	}
+	entries := make([]queuedEntry, 0, count)
 	for _, d := range decisions {
 		entries = append(entries, d.entries...)
 		clear(d.entries)
@@ -734,23 +780,37 @@ func (c *Controller) release(decisions []*decision, assembly *sms.AssemblyInfo) 
 		d.entriesLease.Release()
 		d.entriesLease = nil
 	}
+	fileOrder := detached != nil && hasOriginalOrder(entries)
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
+		if fileOrder {
+			x, y := a.Result.Packet.Source.PacketProvenance, b.Result.Packet.Source.PacketProvenance
+			if x.LogicalSequence == y.LogicalSequence {
+				return a.sequence < b.sequence
+			}
+			return x.LogicalSequence < y.LogicalSequence
+		}
 		if a.Result.Timestamp.Equal(b.Result.Timestamp) {
 			return a.sequence < b.sequence
 		}
 		return a.Result.Timestamp.Before(b.Result.Timestamp)
 	})
+	for i := range entries {
+		c.account(entries[i].Entry)
+	}
+	if detached != nil {
+		c.mu.Unlock()
+		defer c.mu.Lock()
+	}
 	var err error
 	forwarded := false
 	for i := range entries {
 		e := entries[i]
 		entries[i] = queuedEntry{}
-		c.account(e.Entry)
 		if assembly != nil && e.Result.SMS != nil && e.Result.SMS.Status == sms.StatusDecoded {
 			e.Result.SMS.Assembly = *assembly
 		}
-		ok, next := deliver(e.Entry)
+		ok, next := deliver(detached, e.Entry)
 		forwarded = forwarded || ok
 		err = errors.Join(err, next)
 		lease := e.lease
@@ -758,6 +818,32 @@ func (c *Controller) release(decisions []*decision, assembly *sms.AssemblyInfo) 
 		lease.Release()
 	}
 	return forwarded, err
+}
+
+func hasOriginalOrder(entries []queuedEntry) bool {
+	var first observationscope.Scope
+	for i, entry := range entries {
+		packet := entry.Result.Packet
+		if packet == nil || packet.Source.PacketProvenance == nil {
+			return false
+		}
+		scope, provenance := packet.Source.ObservationScope, packet.Source.PacketProvenance
+		argument, known := scope.FileArgumentIndex()
+		if !known || scope.CaptureEpoch() == "" || scope.InputFile() == "" ||
+			provenance.SourcePath != scope.InputFile() || provenance.SourceIndex != argument || provenance.LogicalSequence != packet.Source.LogicalSequence {
+			return false
+		}
+		if i == 0 {
+			first = scope
+			continue
+		}
+		firstArgument, _ := first.FileArgumentIndex()
+		if scope.NodeID() != first.NodeID() || scope.ProducerSessionID() != first.ProducerSessionID() ||
+			scope.CaptureEpoch() != first.CaptureEpoch() || scope.InputFile() != first.InputFile() || argument != firstArgument {
+			return false
+		}
+	}
+	return true
 }
 func (c *Controller) account(e Entry) { c.stats.PendingMessages--; c.stats.PendingBytes -= e.Size }
 func (c *Controller) reject(d *decision) {
@@ -779,10 +865,25 @@ func (c *Controller) reject(d *decision) {
 	d.entriesLease.Release()
 	d.entriesLease = nil
 }
-func deliver(e Entry) (bool, error) {
+func (c *Controller) publish(detached context.Context, e Entry) (bool, error) {
+	if detached != nil {
+		c.mu.Unlock()
+		defer c.mu.Lock()
+	}
+	return deliver(detached, e)
+}
+
+func deliver(detached context.Context, e Entry) (bool, error) {
+	if detached != nil && detached.Err() != nil {
+		discard(e)
+		return false, detached.Err()
+	}
 	if e.Current != nil && !e.Current() {
 		discard(e)
 		return false, nil
+	}
+	if detached != nil && e.DeliverContext != nil {
+		return true, e.DeliverContext(detached, e.Result)
 	}
 	if e.Deliver == nil {
 		discard(e)
@@ -907,6 +1008,8 @@ func (c *Controller) Stats() Stats {
 
 // Close releases pending output and prevents later processing.
 func (c *Controller) Close() {
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -940,6 +1043,8 @@ func (c *Controller) clear() {
 // Reset drops pending output and assembly state at capture replacement or policy
 // generation change. It does not reopen a closed controller.
 func (c *Controller) Reset() {
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.used = true

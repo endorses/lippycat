@@ -286,6 +286,9 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err := validateHunterForwardingConfig(config); err != nil {
 		return hunter.Config{}, err
 	}
+	if err := hunter.ValidateOfflinePacketDelivery(config); err != nil {
+		return hunter.Config{}, fmt.Errorf("hunter.offline.files: %w", err)
+	}
 	return config, nil
 }
 

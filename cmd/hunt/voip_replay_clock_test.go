@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
@@ -33,6 +34,101 @@ func (f *guardedReplayCaptureForwarder) WithObservedCaptureBoundary(generation u
 type replayCaptureBuffer struct{ *capture.PacketBuffer }
 
 func (p replayCaptureBuffer) GetPacketBuffer() *capture.PacketBuffer { return p.PacketBuffer }
+
+type finiteClockForwarder struct {
+	guardedReplayCaptureForwarder
+	deliver func(context.Context, string) error
+}
+
+func (f *finiteClockForwarder) ForwardPacketInfoWithSelectionChecksContext(ctx context.Context, _ capture.PacketInfo, metadata *data.PacketMetadata, _, _ []string, _ []byte, _, _ func() bool, _ *pipeline.LocalSelectionProof, release func()) error {
+	if release != nil {
+		defer release()
+	}
+	return f.deliver(ctx, metadata.GetSip().GetCallId())
+}
+
+func TestFiniteVoIPPublishesBeforeFirstKnownTimestamp(t *testing.T) {
+	forwarder := &replayCaptureForwarder{}
+	owner := testCaptureOwner(t, t.Context(), forwarder)
+	owner.SetFinitePublication(true)
+	untimed := retirementTCPPacket(t, 1, captureOwnerMessage("untimed"))
+	untimed.SourcePath = "untimed.pcapng"
+	untimed.Packet.Metadata().Timestamp = time.Time{}
+	require.False(t, owner.ProcessPacket(untimed))
+	owner.DrainFinitePublication(t.Context())
+	require.NoError(t, owner.FinitePublicationError())
+	require.False(t, owner.observationKnown)
+	ids, _ := forwarder.snapshot()
+	require.Equal(t, []string{"untimed"}, ids)
+	at := time.Unix(42, 0)
+	require.NoError(t, owner.PrepareFiniteReplayObservation(t.Context(), at))
+	owner.DrainFinitePublication(t.Context())
+	require.NoError(t, owner.CommitFiniteReplayObservation(at))
+	require.Equal(t, at, owner.observationClock.Now())
+}
+
+func TestFiniteVoIPClockWaitsForTCPPublication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	forwarder := &finiteClockForwarder{}
+	owner := testCaptureOwner(t, ctx, forwarder)
+	buffer := capture.NewPacketBuffer(ctx, 4)
+	t.Cleanup(buffer.Close)
+	batches := make(chan *pipeline.PacketBatch, 1)
+	manager := forwarding.New(forwarding.Config{
+		BatchSize: 1, BatchTimeout: time.Hour, FiniteReplayQueue: forwarding.NewFiniteReplayQueue(batches),
+	}, stats.New(), replayCaptureBuffer{buffer}, ctx, batches)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	forwarder.manager = manager
+	manager.SetPacketProcessor(owner)
+	base := time.Unix(100, 0)
+	second := base.Add(time.Second)
+	final := second.Add(pipeline.DefaultReassemblyConfig().IdleTimeout)
+	type publication struct {
+		id    string
+		clock time.Time
+	}
+	var published []publication
+	entered, resume := make(chan struct{}), make(chan struct{})
+	forwarder.deliver = func(ctx context.Context, id string) error {
+		published = append(published, publication{id, owner.observationClock.Now()})
+		if id == "after-gap" {
+			close(entered)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go manager.ForwardPackets(&workers)
+	send := func(info capture.PacketInfo, at time.Time) {
+		t.Helper()
+		info.SourcePath = "clock.pcap"
+		info.Packet.Metadata().Timestamp = at
+		info.ObservationTime, info.ObservationTimeKnown = at, true
+		require.True(t, buffer.Send(info))
+	}
+	first := captureOwnerMessage("initial")
+	send(retirementTCPPacket(t, 1, first), base)
+	send(retirementTCPPacket(t, uint32(len(first))+10, captureOwnerMessage("after-gap")), second)
+	send(admissionUDPPacket(t, "example0", []byte("advance only")), final)
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("the time advance did not release the older TCP message")
+	}
+	require.Equal(t, second, owner.observationClock.Now())
+	require.NoError(t, manager.ApplySelectionPolicy(func() error { return nil }))
+	close(resume)
+	buffer.CloseInputs()
+	workers.Wait()
+	require.Equal(t, []publication{{"initial", base}, {"after-gap", second}}, published)
+	require.Equal(t, final, owner.observationClock.Now())
+}
 
 func TestHunterReplayLearnedSelectionWaitsForGuardedNativeSIPExpiry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

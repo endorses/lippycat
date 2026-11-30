@@ -3,7 +3,9 @@
 package voip
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -23,6 +25,27 @@ type PacketForwarderWithLocalSelection interface {
 // retain the conjunction at every existing selection check.
 type PacketForwarderWithSelectionChecks interface {
 	ForwardPacketInfoWithSelectionChecks(capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool, func() bool, *pipeline.LocalSelectionProof) error
+}
+
+// ErrDetachedPacketSelectionRejected denotes withdrawn capture-time authority.
+var ErrDetachedPacketSelectionRejected = errors.New("detached VoIP packet selection rejected")
+
+// PacketForwarderWithSelectionChecksContext is called outside native and policy
+// locks by the ordered finite file owner. The context identifies its raw holder.
+type PacketForwarderWithSelectionChecksContext interface {
+	ForwardPacketInfoWithSelectionChecksContext(context.Context, capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool, func() bool, *pipeline.LocalSelectionProof, func()) error
+}
+
+func forwardPacketInfoWithSelectionChecksContext(ctx context.Context, forwarder PacketForwarder, info capture.PacketInfo, metadata *data.PacketMetadata, direct, inherited []string, signedProof []byte, association, authority func() bool, local *pipeline.LocalSelectionProof, release func()) error {
+	if typed, ok := forwarder.(PacketForwarderWithSelectionChecksContext); ok {
+		checks := &pipeline.PacketEnvelope{LocalSelection: local.Clone()}
+		checks.SetCaptureSelectionChecks(association, authority)
+		return typed.ForwardPacketInfoWithSelectionChecksContext(ctx, info, metadata, append([]string(nil), direct...), append([]string(nil), inherited...), append([]byte(nil), signedProof...), checks.CurrentCaptureAssociation, checks.CurrentCaptureSelection, checks.LocalSelection, release)
+	}
+	if release != nil {
+		defer release()
+	}
+	return forwardPacketInfoWithSelectionChecks(forwarder, info, metadata, direct, inherited, signedProof, association, authority, local)
 }
 
 func forwardPacketInfoWithSelectionChecks(forwarder PacketForwarder, info capture.PacketInfo, metadata *data.PacketMetadata, direct, inherited []string, signedProof []byte, association, authority func() bool, local *pipeline.LocalSelectionProof) error {

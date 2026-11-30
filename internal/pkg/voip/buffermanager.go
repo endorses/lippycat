@@ -11,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
@@ -174,6 +175,21 @@ func (bm *BufferManager) CheckFilterWithTypedCallback(
 	filterFunc func(*CallMetadata) bool,
 	onMatch func(string, []BufferedSIPPacket, []gopacket.Packet, *CallMetadata, string, layers.LinkType),
 ) bool {
+	return bm.checkFilterWithOwnedCallback(callID, filterFunc, func(id string, sip []BufferedSIPPacket, rtp []gopacket.Packet, metadata *CallMetadata, iface string, link layers.LinkType, release func()) {
+		defer release()
+		if onMatch != nil {
+			onMatch(id, sip, rtp, metadata, iface, link)
+		}
+	})
+}
+
+// checkFilterWithOwnedCallback transfers the drained packet leases to onMatch.
+// The callback can retain them across a detached producer publication.
+func (bm *BufferManager) checkFilterWithOwnedCallback(
+	callID string,
+	filterFunc func(*CallMetadata) bool,
+	onMatch func(string, []BufferedSIPPacket, []gopacket.Packet, *CallMetadata, string, layers.LinkType, func()),
+) bool {
 	bm.mu.Lock()
 	bm.expireLocked()
 	buffer, exists := bm.buffers[callID]
@@ -205,7 +221,6 @@ func (bm *BufferManager) CheckFilterWithTypedCallback(
 		bm.retentionError(err)
 		return false
 	}
-	defer release()
 	bm.recordMatchLocked(callID)
 	interfaceName, linkType := buffer.GetInterfaceName(), buffer.GetLinkType()
 	bm.mu.Unlock()
@@ -213,9 +228,7 @@ func (bm *BufferManager) CheckFilterWithTypedCallback(
 	logger.Info("Call matched filter, invoking typed callback",
 		"call_id", bufferCallIDForLogging(buffer), "packet_count", len(sip)+len(rtp),
 		"from", metadata.From, "to", metadata.To)
-	if onMatch != nil {
-		onMatch(callID, sip, rtp, metadata, interfaceName, linkType)
-	}
+	onMatch(callID, sip, rtp, metadata, interfaceName, linkType, release)
 	return true
 }
 
@@ -707,6 +720,10 @@ func (bm *BufferManager) currentResolutionLocked(resolution callregistry.MediaRe
 // storage expires. No packet payloads or endpoint copies are retained for this
 // path: the live registry and the original selection lifetime authorize it.
 func (bm *BufferManager) AddResolvedRTPPacket(resolution callregistry.MediaResolution, source, destination string, packet gopacket.Packet) (forward, accepted bool, filterIDs []string) {
+	return bm.addResolvedRTPObservation(resolution, source, destination, capture.PacketInfo{Packet: packet})
+}
+
+func (bm *BufferManager) addResolvedRTPObservation(resolution callregistry.MediaResolution, source, destination string, info capture.PacketInfo) (forward, accepted bool, filterIDs []string) {
 	bm.mu.Lock()
 	bm.expireLocked()
 	defer bm.mu.Unlock()
@@ -724,7 +741,7 @@ func (bm *BufferManager) AddResolvedRTPPacket(resolution callregistry.MediaResol
 	if buffer == nil || (!buffer.IsRTPPort(source) && !buffer.IsRTPPort(destination)) {
 		return false, false, nil
 	}
-	if err := buffer.addRetainedRTP(packet); err != nil {
+	if err := buffer.addRetainedRTPObservation(info, resolution); err != nil {
 		bm.mu.Unlock()
 		bm.retentionError(err)
 		bm.mu.Lock()

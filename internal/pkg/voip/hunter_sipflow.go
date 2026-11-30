@@ -207,12 +207,22 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 			retentionTime = input.Result.Packet.Source.ObservationTime
 		}
 	}
-	_, err := s.capturePolicy.sms.Process(smsflow.Entry{RetentionTime: retentionTime, RetentionTimeKnown: retentionTimeKnown, Result: input.Result, Size: size, Current: current, Discard: release, Deliver: func(result pipeline.SIPResult) error {
+	entry := smsflow.Entry{RetentionTime: retentionTime, RetentionTimeKnown: retentionTimeKnown, Result: input.Result, Size: size, Current: current, Discard: release}
+	publish := func(publicationCtx context.Context, result pipeline.SIPResult) error {
 		defer release()
-		input.Result = result
-		out := s.deliverSIP(ctx, input)
+		publication := input
+		publication.Result, publication.Retention = result, retained
+		out := s.deliverSIP(publicationCtx, publication)
 		return out.Err
-	}})
+	}
+	var err error
+	if finiteSIPPublication(ctx) {
+		entry.DeliverContext = publish
+		_, err = s.capturePolicy.sms.ProcessDetached(ctx, entry)
+	} else {
+		entry.Deliver = func(result pipeline.SIPResult) error { return publish(ctx, result) }
+		_, err = s.capturePolicy.sms.Process(entry)
+	}
 	if err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomeRetryableFailure, Err: err}
 	}
@@ -235,7 +245,8 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 	if packet == nil {
 		return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: errMissingSIPPacket}
 	}
-	if receipt, ok := input.Attachment.(remoteSignallingReceipt); ok {
+	receipt, hasReceipt := input.Attachment.(remoteSignallingReceipt)
+	if hasReceipt {
 		var association RemoteCallAssociation
 		current := false
 		if s.capturePolicy != nil && s.capturePolicy.remote != nil {
@@ -264,7 +275,7 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 		ResponseCode: uint32(input.Result.ResponseCode), PAssertedIdentity: input.Result.PAssertedIdentity,
 	}}
 	selectionCurrent := env.CurrentCaptureSelection
-	if receipt, ok := input.Attachment.(remoteSignallingReceipt); ok && receipt.required {
+	if hasReceipt && receipt.required {
 		baseCurrent := selectionCurrent
 		selectionCurrent = func() bool {
 			if baseCurrent != nil && !baseCurrent() {
@@ -287,7 +298,26 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			}
 		}
 	}
-	if err := forwardPacketInfoWithSelectionChecks(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection); err != nil {
+	var err error
+	if finiteSIPPublication(ctx) {
+		var release func()
+		// The packet pool owns the local check's packet backing. A remote
+		// receipt additionally captures the native parsed event and its proof.
+		if input.Retention != nil && hasReceipt && receipt.required {
+			held, err := input.Retention.Retain()
+			if err != nil {
+				return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: err}
+			}
+			release = held.Release
+		}
+		err = forwardPacketInfoWithSelectionChecksContext(ctx, s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release)
+		if errors.Is(err, ErrDetachedPacketSelectionRejected) {
+			return pipeline.Result{Outcome: pipeline.OutcomeFiltered}
+		}
+	} else {
+		err = forwardPacketInfoWithSelectionChecks(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection)
+	}
+	if err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomeRetryableFailure, Err: err}
 	}
 	return pipeline.Result{Outcome: pipeline.OutcomeAccepted}
@@ -338,45 +368,50 @@ func envelopeForHunterPacket(info capture.PacketInfo) *pipeline.PacketEnvelope {
 func freezeSMSSelection(env *pipeline.PacketEnvelope, filter ApplicationFilter, buffer *BufferManager, packet gopacket.Packet, callID string, direct bool, proof capturepolicy.FilterSelectionProof, all bool) {
 	proof = capturepolicy.MergeProofs(nil, proof)
 	freezeHunterLocalSelection(env, buffer, callID, proof)
-	var inherited func() bool
-	if !direct && buffer != nil {
-		inherited = buffer.SIPSelectionCheck(callID)
+	if all {
+		env.CurrentCaptureSelection = func() bool { return true }
+		return
 	}
-	// Association remains live while multipart content is held, and is checked
-	// again at first producer admission. Subsequent publication checks only the
-	// original rule lifetimes, never the expired analysis cache.
-	var inheritedProof capturepolicy.FilterSelectionProof
-	if !direct && !all && inherited != nil && env.LocalSelection != nil && len(env.LocalSelection.Owners) > 0 {
-		if _, ok := filter.(capturepolicy.SelectionProofMatcher); ok {
-			inheritedProof = buffer.frozenSelectionProof(callID)
-			if len(inheritedProof) > 0 {
-				env.CurrentCaptureAssociation = inherited
-			}
-		}
-	}
-
-	env.CurrentCaptureSelection = func() bool {
-		if all {
-			return true
-		}
-		if filter == nil {
+	if filter == nil {
+		env.CurrentCaptureSelection = func() bool {
 			if packet == nil || packet.TransportLayer() == nil {
 				return false
 			}
 			event, err := sharedsip.Parse(packet.TransportLayer().LayerPayload(), sharedsip.ParseOptions{})
 			return err == nil && containsUserInHeaders(event.Headers)
 		}
-		if direct {
-			if matcher, ok := filter.(capturepolicy.SelectionProofMatcher); ok {
-				valid, _ := matcher.CurrentSelection(proof)
+		return
+	}
+	matcher, proofAware := filter.(capturepolicy.SelectionProofMatcher)
+	if direct {
+		if proofAware {
+			env.CurrentCaptureSelection = func() bool { valid, _ := matcher.CurrentSelection(proof); return valid }
+		} else {
+			env.CurrentCaptureSelection = func() bool { return filter.MatchPacket(packet) }
+		}
+		return
+	}
+	var inherited func() bool
+	if buffer != nil {
+		inherited = buffer.SIPSelectionCheck(callID)
+	}
+	if inherited == nil {
+		env.CurrentCaptureSelection = func() bool { return false }
+		return
+	}
+	// Association remains live while multipart content is held, and is checked
+	// again at first producer admission. Subsequent publication checks only the
+	// original rule lifetimes, never the expired analysis cache.
+	if proofAware && env.LocalSelection != nil && len(env.LocalSelection.Owners) > 0 {
+		inheritedProof := buffer.frozenSelectionProof(callID)
+		if len(inheritedProof) > 0 {
+			env.CurrentCaptureAssociation = inherited
+			env.CurrentCaptureSelection = func() bool {
+				valid, _ := matcher.CurrentSelection(inheritedProof)
 				return valid
 			}
-			return filter == nil || filter.MatchPacket(packet)
+			return
 		}
-		if len(inheritedProof) > 0 {
-			valid, _ := filter.(capturepolicy.SelectionProofMatcher).CurrentSelection(inheritedProof)
-			return valid
-		}
-		return inherited != nil && inherited()
 	}
+	env.CurrentCaptureSelection = inherited
 }

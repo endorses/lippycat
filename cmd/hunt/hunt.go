@@ -217,7 +217,7 @@ func init() {
 	var replayCount uint64
 	cmdutil.RegisterUint64CountFlag(HuntCmd.PersistentFlags(), &replayCount, hunterOfflinePassesSetting, "", "Total finite source-order file passes (positive integer; requires --read-file)")
 	cmdutil.WrapBoolFlag(HuntCmd.PersistentFlags().Lookup("replay-pace"), hunterOfflinePaceSetting)
-	HuntCmd.PersistentFlags().StringArrayVar(&offlineFiles, "read-file", nil, "Read capture files in argument order (repeatable). Packet mode requires reliable delivery")
+	HuntCmd.PersistentFlags().StringArrayVar(&offlineFiles, "read-file", nil, "Read capture files in argument order (repeatable). Packet replay requires verified mutual TLS")
 	HuntCmd.PersistentFlags().StringSliceVarP(&interfaces, "interface", "i", []string{"any"}, "Network interfaces to capture (comma-separated)")
 	HuntCmd.PersistentFlags().StringVarP(&bpfFilter, "filter", "f", "", "BPF filter expression")
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &promiscuous, promiscSetting, "p", "Enable promiscuous mode")

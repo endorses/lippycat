@@ -53,6 +53,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/sysmetrics"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/spf13/viper"
@@ -1967,12 +1968,24 @@ func (h *Hunter) forwardPacketInfoWithLocalSelection(info capture.PacketInfo, me
 // ForwardPacketInfoWithSelectionChecks admits the original local association
 // once, retaining continuing authority and immutable rule tokens for publication.
 func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof) error {
+	return h.ForwardPacketInfoWithSelectionChecksContext(nil, info, metadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local, nil)
+}
+
+// ForwardPacketInfoWithSelectionChecksContext lets the finite VoIP owner wait
+// outside the parser and policy locks with the original association and proof.
+func (h *Hunter) ForwardPacketInfoWithSelectionChecksContext(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, release func()) error {
 	if info.Packet == nil {
+		if release != nil {
+			release()
+		}
 		return fmt.Errorf("cannot forward nil packet")
 	}
 
 	forwardingManager := h.packetProducerForCallback()
 	if forwardingManager == nil {
+		if release != nil {
+			release()
+		}
 		return fmt.Errorf("forwarding manager not initialized")
 	}
 
@@ -1982,6 +1995,7 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 	}
 
 	envelope := h.convertPacket(info)
+	envelope.ReleaseCaptureSelection = release
 	envelope.LocalSelection = local.Clone()
 	envelope.SetCaptureSelectionChecks(association, selectionCurrent)
 	envelope.CaptureSelectionProof = append([]byte(nil), proof...)
@@ -1994,7 +2008,13 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 		envelope.Source.ObservationDomain, envelope.Source.ObservationDomainKnown = h.captureObservationDomain(info.Interface)
 	}
 
-	// Add to current batch and send if full
+	if ctx != nil {
+		err := forwardingManager.PublishDetachedRetainedPacket(ctx, envelope, metadata)
+		if errors.Is(err, forwarding.ErrCaptureProvenance) {
+			return errors.Join(voip.ErrDetachedPacketSelectionRejected, err)
+		}
+		return err
+	}
 	full, err := forwardingManager.AddObservedPacketWithPreparation(envelope, func() error {
 		if err := grpcadapter.SetMetadataWithPool(envelope, metadata, h.forwardingPayloadPool); err != nil {
 			return fmt.Errorf("normalize packet metadata: %w", err)

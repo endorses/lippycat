@@ -3,12 +3,17 @@
 package voip
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/smsflow"
@@ -94,6 +99,81 @@ func TestHunterSMSOptionalAndMultipartFiltering(t *testing.T) {
 			})
 		}
 	}
+}
+
+type smsFileDrainTag struct{}
+
+type smsFilePublication struct {
+	info     capture.PacketInfo
+	metadata *data.PacketMetadata
+	drain    string
+}
+
+type smsFileForwarder struct {
+	recordingHunterForwarder
+	published []smsFilePublication
+}
+
+func (f *smsFileForwarder) ForwardPacketInfoWithSelectionChecksContext(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, _, _ []string, _ []byte, _, _ func() bool, _ *pipeline.LocalSelectionProof, release func()) error {
+	if release != nil {
+		defer release()
+	}
+	tag, _ := ctx.Value(smsFileDrainTag{}).(string)
+	f.published = append(f.published, smsFilePublication{info: info, metadata: metadata, drain: tag})
+	return ctx.Err()
+}
+
+func TestHunterMultipartSMSUsesCompletingFiniteDrainForEachOriginal(t *testing.T) {
+	forwarder := &smsFileForwarder{}
+	buffer := NewBufferManager(time.Minute, 10)
+	processor := NewVoIPPacketProcessor(TestCallTracker(t), forwarder, buffer)
+	t.Cleanup(func() { processor.Close(); buffer.Close() })
+	clock := observationclock.NewReplay()
+	require.NoError(t, processor.SetSMSObservationClock(clock))
+	require.NoError(t, processor.SetSMSConfig(smsflow.Config{Keywords: []string{"secret"}}))
+	processor.SetApplicationFilter(&mutablePayloadFilter{needle: "alice"})
+	processor.SetFiniteSIPPublication(true)
+
+	const input = "sms.pcap"
+	scope, err := observationscope.New(observationscope.Facts{NodeID: "edge", ProducerSessionID: "session", CaptureEpoch: "pass", InputFile: input, FileArgumentIndexKnown: true, FileSectionIDKnown: true, FileInterfaceIDKnown: true})
+	require.NoError(t, err)
+	base := time.Unix(500, 13).UTC()
+	observations := []time.Time{base, base.Add(-time.Second)}
+	fixture := &udpSelectionHarness{t: t, ip: "192.0.2.1", peer: "198.51.100.2", family: "ipv4"}
+	var originals [][]byte
+	for i, text := range []string{"sec", "ret"} {
+		id := fmt.Sprintf("multipart-%d", i)
+		raw := hunterSMS(t, id, text, i+1, byte(i+1))
+		packet := fixture.packet(5060, 5060, raw)
+		packet.Metadata().Timestamp = observations[i]
+		ordinal := uint64(i)
+		info := capture.PacketInfo{Packet: packet, LinkType: layers.LinkTypeEthernet, Interface: "test0",
+			SourcePath: input, SourceSequence: ordinal, ObservationScope: scope,
+			ObservationTime: clock.Advance(observations[i]), ObservationTimeKnown: true,
+			Provenance: &offline.PacketProvenance{SourcePath: input, PhysicalOrdinal: ordinal, LogicalSequence: ordinal}}
+		originals = append(originals, append([]byte(nil), packet.Data()...))
+		processor.udpHandler.HandleUDPPacket(info, packet.TransportLayer().(*layers.UDP))
+		if i == 0 {
+			prior, stop := context.WithCancel(context.WithValue(t.Context(), smsFileDrainTag{}, "prior"))
+			require.NoError(t, processor.DrainFiniteSIPPublication(prior))
+			stop()
+			require.Empty(t, forwarder.published)
+			require.EqualValues(t, 1, processor.udpHandler.capturePolicy.sms.Stats().PendingMessages)
+		}
+	}
+	require.Empty(t, forwarder.published)
+	current := context.WithValue(t.Context(), smsFileDrainTag{}, "completing")
+	require.NoError(t, processor.DrainFiniteSIPPublication(current))
+	require.Len(t, forwarder.published, 2)
+	for i, published := range forwarder.published {
+		require.Equal(t, "completing", published.drain)
+		require.Equal(t, originals[i], published.info.Packet.Data())
+		require.Equal(t, observations[i], published.info.Packet.Metadata().Timestamp)
+		require.EqualValues(t, i, published.info.Provenance.LogicalSequence)
+		require.Equal(t, "secret", published.metadata.GetSip().GetSms().GetAssembly().GetText())
+	}
+	require.Zero(t, processor.udpHandler.capturePolicy.sms.Stats().PendingMessages)
+	require.Zero(t, forwarder.count(), "finite publication must use the context-aware forwarding boundary")
 }
 
 func TestHunterSMSDisabledPreservesRawAndMetadata(t *testing.T) {

@@ -51,15 +51,15 @@ func TestHunterFilesSelectionPreservesOrderedLiteralArgumentsAndOmitsLiveDefault
 	require.Equal(t, path, common.OfflineFiles[0])
 }
 
-func TestHunterFilesUnsupportedDefaultDeliveryAndLiveOptionsBeforeDebug(t *testing.T) {
-	for _, option := range []string{"default delivery", "interface", "snaplen", "promisc", "pcap-buffer-size", "rtp enabled"} {
+func TestHunterFilesRejectMissingClientCredentialsAndLiveOptionsBeforeDebug(t *testing.T) {
+	for _, option := range []string{"missing client credentials", "interface", "snaplen", "promisc", "pcap-buffer-size", "rtp enabled"} {
 		t.Run(option, func(t *testing.T) {
 			v, flags, path := hunterFilesFixture(t)
 			previous, previousFlags := *viper.GetViper(), eventPolicyFlags
 			t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags = previous, previousFlags })
 			*viper.GetViper(), eventPolicyFlags = *v, flags
 			require.NoError(t, flags.Set("read-file", path))
-			if option != "default delivery" {
+			if option != "missing client credentials" {
 				require.NoError(t, flags.Set("packet-delivery-profile", "reliable"))
 			}
 			switch option {
@@ -77,9 +77,39 @@ func TestHunterFilesUnsupportedDefaultDeliveryAndLiveOptionsBeforeDebug(t *testi
 			require.NoError(t, flags.Set("debug-listen", "invalid debug address"))
 			err := HuntCmd.PersistentPreRunE(HuntCmd, nil)
 			require.ErrorContains(t, err, "hunter.offline.files")
+			if option == "missing client credentials" {
+				require.ErrorContains(t, err, "verified mutual TLS")
+			}
 			require.NotContains(t, err.Error(), "debug")
 		})
 	}
+}
+
+func TestHunterFilesDefaultPacketProfileUsesVerifiedMemoryReplay(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	previous, previousFlags := *viper.GetViper(), eventPolicyFlags
+	t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags = previous, previousFlags })
+	*viper.GetViper(), eventPolicyFlags = *v, flags
+	require.NoError(t, flags.Set("read-file", path))
+	for key, value := range map[string]string{
+		"hunter.processor_addr": "receiver.example:55555", "hunter.tls.ca_file": "ca.pem",
+		"hunter.tls.cert_file": "source.pem", "hunter.tls.key_file": "source.key",
+	} {
+		viper.Set(key, value)
+	}
+	common, err := resolveHunterCommonConfig(viper.GetViper(), flags)
+	require.NoError(t, err)
+	for _, protocol := range []string{"generic", "dns", "http", "tls", "email", "radius", "voip"} {
+		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""), common)
+		require.NoError(t, err, protocol)
+		require.Equal(t, "best_effort", config.Packets.DeliveryProfile)
+		require.Equal(t, []string{path}, config.OfflineFiles)
+		require.Empty(t, config.Packets.Spool.Directory)
+		require.False(t, config.DiskBufferEnabled)
+	}
+	viper.Set(diskEnabledSetting.Key, true)
+	_, err = buildHunterConfigChecked(genericHunterConfigSpec(""), common)
+	require.ErrorContains(t, err, "disk overflow")
 }
 
 func TestHunterFilesRejectExplicitDefaultProgrammaticAndNativeConfiguration(t *testing.T) {

@@ -1116,7 +1116,7 @@ Authenticated raw source/session/capture identity owns bounded receiver replay l
 - [x] Prepare checked exact-time projections for PCAP, owned call analysis and remote presentation; preserve represented bytes/link/lengths, refuse unsupported file retention and classic-PCAP times, and verify failed output cannot settle duplicate admission.
 - [x] Synthesize effective timestamps for explicitly timestamp-less source-order PCAPNG records from the shared pass high-water, while retaining physical missing timestamps and explicit provenance; cover both byte orders, backward timed records, argument boundaries and fresh-pass reset.
 - [x] Wire actual hunter/tap application detectors and edge DNS analyzers to capture-owned live/replay clocks; carry ordered BPF-excluded progress and final EOF high-water, including event-only capture and synthetic-zero/pre-year-1 cases, without advancing authorization time.
-- [ ] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
+- [x] Apply high-water expiry before each valid record; backward timestamps cannot revive state. New passes revalidate inputs, get new capture epochs and reset fragments/TCP/detector/promotions/media/SMS/mail analysis without renewing authorization.
 - [x] Expire event-runtime connections, inventory and protocol associations before validated record reuse, including within batches; separate capture/watcher clocks, refuse expired DNS tunneling evidence and preserve backward observations without merging retired state.
 - [x] Provide an explicit internal next-pass source boundary requiring successful reader completion, joined consumer and drained queues; preserve historical completion tokens and pinned capture policy, retire the old epoch only at that boundary and revalidate inputs before a fresh activation. Reset owned replay detector/cache/flow/SIP promotion clocks while retaining policy, accelerator resources and cumulative telemetry.
 - [x] Provide internal settled-custody packet epoch rotation, fresh producer sessions, delivery-attempt frontier reset and joined payload-only stream replacement on the existing authenticated registration; retain original authority deadlines and cumulative delivery counters. Keep repeat-count exposure pending full run/native/event lifecycle integration.
@@ -1129,7 +1129,7 @@ Authenticated raw source/session/capture identity owns bounded receiver replay l
 - [x] Guard direct offline cursor reads with opened-file and named-path identity, size and modification-time checks before and after reads; preserve input-change errors at EOF and compare finite-runner execution against preflight metadata.
 - [x] Release all reader reservations and task-owned temporary files on failure/cancel/EOF. Deliver prior accepted records with an explicit final source failure if later input is corrupt.
 - [x] Retain a reachable, retryable cleanup owner when reader close fails, preserve its original terminal source error and charged reservations, and retry only after joined reader work in hunter and local tap shutdown. Keep locator registry cleanup behind retained scan-lease retirement.
-- [ ] Support packet/event and applicable reliable output without relabeling replay as new capture attempts; integrate equivalent local file-source behavior in tap.
+- [x] Support packet/event and applicable reliable output without relabeling replay as new capture attempts; integrate equivalent local file-source behavior in tap.
 - [x] Preserve supplied file provenance through hunter/forwarding normalization, immediate VoIP selection and derived SIP products; classify reliable file-source connections as historical even for newly produced sequences and verify processor learning remains disabled.
 
 Verification:
@@ -16110,3 +16110,22 @@ DNS, HTTP, TLS and hunter, including the hunter DNS reliable-custody regression.
 The all-tag host suite passed with the offline sniff stdout golden excluded.
 The LI tests, non-CUDA build matrix, vet and LI exclusion check passed. These
 runs used the committed event wire definitions through a Go overlay.
+
+## Execution update — best-effort packet replay from every hunter command
+
+The packet-mode commands now accept file input with their default best-effort
+profile. The VoIP subprocess test verifies three passes against a real mTLS
+processor with a SIP user filter. The output PCAP contains the selected
+signalling and media with their original bytes and times. RADIUS file replay
+also preserves direct and inherited request evidence. Native SIP, RTP and SMS
+tests cover forwarding pressure, ordered publication and cancellation.
+[Command and native evidence](../research/hunter-completeness-coverage.md#best-effort-packet-replay-from-the-hunter-command).
+
+Two offline capture items are complete. Capture time advances before BPF, each
+pass starts fresh native state, and a new pass still needs valid authority.
+Best-effort, reliable packet and event replay distinguish transport retries
+from physical reads. Local tap exercises the same file behavior through its
+native source. The plan has 399 checked items and 54 open at this point.
+[Replay authority](../../internal/pkg/hunter/replay_authorization_expiry_test.go),
+[reliable packet and event pass accounting](../../internal/pkg/hunter/offline_repeat_integration_test.go)
+and [local VoIP tap replay](../../cmd/tap/voip_file_isolation_test.go).

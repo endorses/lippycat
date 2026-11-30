@@ -181,13 +181,17 @@ type Orchestrator struct {
 	pending     map[*RetainedResult]struct{}
 	cfg         Config
 
-	mu      sync.RWMutex
-	sinks   []*sinkRegistration
-	started bool
-	closed  bool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	mu            sync.RWMutex
+	sinks         []*sinkRegistration
+	started       bool
+	closed        bool
+	ctx           context.Context
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
+	workerStop    chan struct{}
+	detached      bool
+	detachedDrain sync.Mutex
+	detachedFault atomic.Pointer[detachedDeliveryFault]
 }
 
 func New(cfg Config) (*Orchestrator, error) {
@@ -236,6 +240,7 @@ func (o *Orchestrator) Start(ctx context.Context) error {
 	}
 	o.started = true
 	o.ctx, o.cancel = context.WithCancel(ctx)
+	o.workerStop = make(chan struct{})
 	for _, registered := range o.sinks {
 		o.wg.Add(1)
 		go o.runSink(registered)
@@ -262,7 +267,13 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		}
 	}()
 	defer o.mu.RUnlock()
-	fail := func(err error) ProcessResult { resourceErr = err; return retentionFailure(err) }
+	fail := func(err error) ProcessResult {
+		resourceErr = err
+		if o.detached {
+			o.recordDetachedFailure(err)
+		}
+		return retentionFailure(err)
+	}
 	if !o.started {
 		return ProcessResult{Stage: pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: ErrNotStarted}}
 	}
@@ -565,9 +576,13 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 		analysis.Stage = pipeline.Result{Outcome: pipeline.OutcomeShutdown, DropReason: pipeline.DropShutdown, Err: ErrClosed}
 		return analysis
 	}
+	o.workStarted.Store(true)
 
 	if o.cfg.SIPRetention != nil && (analysis.retention == nil || analysis.retention.Owner() != o.cfg.SIPRetention) {
 		resourceErr = ErrRetentionContract
+		if o.detached {
+			o.recordDetachedFailure(resourceErr)
+		}
 		analysis.Stage = retentionFailure(resourceErr).Stage
 		return analysis
 	}
@@ -613,6 +628,9 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 			}
 			held.Release()
 			dropped := pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
+			if o.detached {
+				o.recordDetachedFailure(retainErr)
+			}
 			registered.stats.record(dropped)
 			responses[registered.name] = dropped
 			if analysis.Terminal {
@@ -629,6 +647,10 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 			responses[registered.name] = pipeline.Result{Outcome: pipeline.OutcomeAccepted}
 		default:
 			dropped := pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropQueueFull}
+			if o.detached {
+				dropped.Err = ErrDetachedQueueFull
+				o.recordDetachedFailure(dropped.Err)
+			}
 			registered.stats.record(dropped)
 			responses[registered.name] = dropped
 			item.input.Retention.Release()
@@ -660,31 +682,49 @@ func (o *Orchestrator) Process(message Message) ProcessResult {
 
 func (o *Orchestrator) runSink(registered *sinkRegistration) {
 	defer o.wg.Done()
-	for item := range registered.queue {
-		if item.drainDone != nil {
-			item.descriptor.Release()
-			close(item.drainDone)
-			continue
-		}
-		result := registered.sink.HandleSIP(o.ctx, item.input)
-		if IsRetentionError(result.Err) {
-			o.mu.RLock()
-			callback := o.cfg.OnSIPRetentionError
-			o.mu.RUnlock()
-			if callback != nil {
-				callback(result.Err)
+	for {
+		select {
+		case <-o.workerStop:
+			return
+		case item, ok := <-registered.queue:
+			if !ok {
+				return
 			}
+			o.handleSinkDelivery(o.ctx, registered, item)
 		}
-		registered.stats.record(result)
-		if item.done != nil {
-			item.done()
-		}
-		item.input.Retention.Release()
-		item.descriptor.Release()
 	}
 }
 
-// Close stops admission, drains all accepted sink work, and is idempotent.
+func (o *Orchestrator) handleSinkDelivery(ctx context.Context, registered *sinkRegistration, item delivery) error {
+	if item.drainDone != nil {
+		item.descriptor.Release()
+		close(item.drainDone)
+		return nil
+	}
+	result := registered.sink.HandleSIP(ctx, item.input)
+	if IsRetentionError(result.Err) {
+		o.mu.RLock()
+		callback := o.cfg.OnSIPRetentionError
+		o.mu.RUnlock()
+		if callback != nil {
+			callback(result.Err)
+		}
+	}
+	settleSinkDelivery(registered, item, result)
+	return result.Err
+}
+
+func settleSinkDelivery(registered *sinkRegistration, item delivery, result pipeline.Result) {
+	registered.stats.record(result)
+	if item.done != nil {
+		item.done()
+	}
+	item.input.Retention.Release()
+	item.descriptor.Release()
+}
+
+// Close stops admission and joins sink work. A detached owner must drain its
+// selected prefix before Close, which releases any remaining work as shutdown.
 func (o *Orchestrator) Close() {
 	o.dispatchMu.Lock()
 	o.mu.Lock()
@@ -695,11 +735,23 @@ func (o *Orchestrator) Close() {
 		return
 	}
 	o.closed = true
+	detached := o.detached
+	if detached {
+		o.wg.Add(1)
+	}
 	for _, registered := range o.sinks {
 		close(registered.queue)
 	}
 	o.mu.Unlock()
 	o.dispatchMu.Unlock()
+	if detached {
+		for _, registered := range o.sinks {
+			for item := range registered.queue {
+				settleSinkDelivery(registered, item, pipeline.Result{Outcome: pipeline.OutcomeShutdown, DropReason: pipeline.DropShutdown})
+			}
+		}
+		o.wg.Done()
+	}
 	// Release one pending root at a time; shutdown needs no uncharged
 	// temporary slice proportional to the number of undispatched analyses.
 	for {
@@ -802,6 +854,10 @@ func (o *Orchestrator) Drain(ctx context.Context) error {
 	if o.closed {
 		o.mu.RUnlock()
 		return ErrClosed
+	}
+	if o.detached {
+		o.mu.RUnlock()
+		return ErrDetachedDrainRequired
 	}
 	sinks, owner, ownerCtx := o.sinks, o.cfg.SIPRetention, o.ctx
 	o.mu.RUnlock()

@@ -49,6 +49,7 @@ type UDPPacketHandler struct {
 	orchestrator            *sipflow.Orchestrator
 	analysisMu              sync.Mutex
 	bufferedSIP             map[string][]bufferedSIPAnalysis
+	finiteRTP               finiteRTPPublication
 	rtpAttributionMu        sync.Mutex
 	rtpAttributionRecorder  func(uint64, uint64, uint64)
 	rtpAttributionSaturated atomic.Bool
@@ -136,6 +137,7 @@ func NewUDPPacketHandlerWithContext(ctx context.Context, tracker *CallTracker, f
 }
 
 func (h *UDPPacketHandler) Close() {
+	h.discardPendingRTP()
 	h.analysisMu.Lock()
 	for id, entries := range h.bufferedSIP {
 		for _, entry := range entries {
@@ -471,22 +473,7 @@ func (h *UDPPacketHandler) handleSIPPacket(pkt capture.PacketInfo, layer *layers
 		// Make the exact SDP endpoints visible to the shared authoritative
 		// resolver before any media can be stamped or forwarded.
 		h.tracker.ExtractPortFromSDP(metadata.SDPBody, callID)
-		// Use callback-based filter check for flexible handling
-		// Note: 'packet' is captured by the closure for ApplicationFilter matching
-		matched := h.bufferMgr.CheckFilterWithCallback(
-			callID,
-			// Analyze already applied direct or sticky call-level selection. Do not
-			// re-run a message-only filter against the SDP packet and lose an
-			// identity that appeared only on the earlier INVITE.
-			func(*CallMetadata) bool { return true },
-			func(callID string, packets []gopacket.Packet, metadata *CallMetadata, interfaceName string, linkType layers.LinkType) {
-				// Forward all buffered packets to processor
-				h.forwardBufferedPackets(callID, packets, h.takeAnalyses(callID), metadata, interfaceName, linkType)
-
-				// Extract RTP ports from SDP for future RTP association
-				h.tracker.ExtractPortFromSDP(metadata.SDPBody, callID)
-			},
-		)
+		matched := h.forwardSelectedBuffer(callID)
 
 		if matched {
 			logger.Info("UDP SIP call matched filter, packets forwarded",
@@ -622,7 +609,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 	}
 
 	// Buffer only after the same resolved call owns one of these exact endpoints.
-	shouldForward, accepted, inheritedFilterIDs := h.bufferMgr.AddResolvedRTPPacket(resolution, sourceEndpoint, destinationEndpoint, packet)
+	shouldForward, accepted, inheritedFilterIDs := h.bufferMgr.addResolvedRTPObservation(resolution, sourceEndpoint, destinationEndpoint, pkt)
 	if !accepted {
 		return false
 	}
@@ -656,37 +643,7 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 	// Forward all buffered packets (SIP + RTP) with appropriate metadata
 	sipIndex := 0
 	for _, pkt := range packets {
-		// Check if this is an RTP packet by looking for UDP layer
-		var packetMetadata *data.PacketMetadata
-
-		if udpLayer := pkt.Layer(layers.LayerTypeUDP); udpLayer != nil {
-			udp := udpLayer.(*layers.UDP)
-			payload := udp.Payload
-
-			// Try to parse as RTP (minimum 12 bytes, version 2)
-			if len(payload) >= 12 {
-				version := (payload[0] >> 6) & 0x03
-				if version == 2 {
-					// This is an RTP packet - extract RTP metadata
-					payloadType := payload[1] & 0x7F
-					sequence := uint32(payload[2])<<8 | uint32(payload[3])
-					timestamp := uint32(payload[4])<<24 | uint32(payload[5])<<16 | uint32(payload[6])<<8 | uint32(payload[7])
-					ssrc := uint32(payload[8])<<24 | uint32(payload[9])<<16 | uint32(payload[10])<<8 | uint32(payload[11])
-
-					packetMetadata = &data.PacketMetadata{
-						Sip: &data.SIPMetadata{
-							CallId: rawCallID,
-						},
-						Rtp: &data.RTPMetadata{
-							Ssrc:        ssrc,
-							PayloadType: uint32(payloadType),
-							Sequence:    sequence,
-							Timestamp:   timestamp,
-						},
-					}
-				}
-			}
-		}
+		packetMetadata := bufferedRTPMetadata(pkt, rawCallID)
 
 		// SIP packets re-enter the shared parser/selection path at release time so
 		// every buffered message gets its own typed result and sink outcome.
@@ -725,7 +682,14 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 		}
 		local := &pipeline.PacketEnvelope{}
 		freezeHunterLocalSelection(local, h.bufferMgr, callID, nil)
-		if err := forwardPacketInfoWithSelectionChecks(h.forwarder, capture.PacketInfo{Packet: pkt, Interface: interfaceName, LinkType: linkType}, packetMetadata, nil, h.bufferMgr.MatchedFilterIDsForResolution(resolution, source, destination), nil, current, nil, local.LocalSelection); err != nil {
+		info := capture.PacketInfo{Packet: pkt, Interface: interfaceName, LinkType: linkType}
+		if retained, ok := pkt.(*retainedFileRTPPacket); ok {
+			if retained.resolution != resolution {
+				continue
+			}
+			info = retained.info
+		}
+		if err := forwardPacketInfoWithSelectionChecks(h.forwarder, info, packetMetadata, nil, h.bufferMgr.MatchedFilterIDsForResolution(resolution, source, destination), nil, current, nil, local.LocalSelection); err != nil {
 			logger.Error("Failed to forward buffered UDP packet",
 				"call_id", SanitizeCallIDForLogging(rawCallID),
 				"error", err)
@@ -828,7 +792,13 @@ func (h *UDPPacketHandler) forwardRTPPacketWithChecks(callID string, info captur
 		}
 	}
 
-	// Forward with RTP metadata if available
+	if h.parkFiniteRTP(selectedRTPPublication{
+		info: info, metadata: pbMetadata, direct: directFilterIDs, inherited: inheritedFilterIDs,
+		proof: proof, association: association, authority: selectionCurrent, local: local,
+	}) {
+		return
+	}
+	// Forward with RTP metadata if available.
 	if err := forwardPacketInfoWithSelectionChecks(h.forwarder, info, pbMetadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local); err != nil {
 		logger.Error("Failed to forward RTP packet",
 			"call_id", SanitizeCallIDForLogging(callID),

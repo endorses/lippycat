@@ -66,6 +66,7 @@ type Resources struct {
 	packetSpool                                          PacketSpoolResources
 	forwardMode, eventProfile, packetProfile             selectedChoice
 	DiskEnabled, Promiscuous                             bool
+	esp                                                  ESPResolution
 	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
 	failover                                             failover.Config
@@ -298,6 +299,13 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r.Promiscuous, r.sources[PromiscuousSetting.Key], err = PromiscuousSetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err
+	}
+	r.esp, err = ResolveESP(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range r.esp.sources {
+		r.sources[key] = source
 	}
 	r.NoFilterPolicy, r.sources[NoFilterPolicySetting.Key], err = ResolveNoFilterPolicy(v, flags)
 	if err != nil {

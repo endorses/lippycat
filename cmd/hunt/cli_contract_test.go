@@ -181,12 +181,12 @@ func bindingFixture(flagType, original string) string {
 // explicit (default []) annotation for inventory-local-cidrs.
 func TestHuntRenderedHelpSnapshots(t *testing.T) {
 	want := map[string]string{
-		"hunt":  "638c2b96beadc1ee4ced1e0bfc2100963101464049644c509a6ef082816714fd",
-		"dns":   "2e3106503e90108295933d2838cbbea6d320a39f582e70ba5ea990766f4b9c65",
-		"http":  "143b986c3c4cc69ae9a032e4e6bb9fe22870b8bbc0e6f1b37fd151401cca1d33",
-		"tls":   "a9a172e63a698b479a4e59eecd08602a68a8197491b9494a091502b1a957d3f1",
-		"email": "cc944eef73272f212986dedbfc9c1e48bcd55e3120fda8a3d16b98464baad480",
-		"voip":  "9fc92af706c4ef8ff04f4ad1852f3b2dab975ebd2c18e7d9e078805bca92a04f",
+		"hunt":  "ebe08e7fb1d61208823d8c34affb68b0f570c00816c8d15d068c48a272e5b6ee",
+		"dns":   "7ca8c8c5bda40bf4e593c115a8bebf0057d25b78eed1a7686034096338cf9ecd",
+		"http":  "b2d4770a6cd7f7f5d15a0f227152dd5b519c9602a60aa72126cbed67cce3ba87",
+		"tls":   "4ed9cf46bf1d9b8f021a4da28217f188a7c4709e4f0d1b797cb2114770345513",
+		"email": "9f140f7894525d405556d0d6a644655e5fe57d5d7c6ed8f716db35d19bd70f7b",
+		"voip":  "d61676c61ef27f7c9821ec09f49f9b05e581d63b3824b497c5b9ed49c122817f",
 	}
 	commands := map[string]*cobra.Command{"hunt": HuntCmd, "dns": dnsHuntCmd, "http": httpHuntCmd, "tls": tlsHuntCmd, "email": emailHuntCmd, "voip": voipHuntCmd}
 	for name, cmd := range commands {

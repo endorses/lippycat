@@ -17,8 +17,9 @@ import (
 
 var (
 	promiscSetting            = hunterconfig.PromiscuousSetting
-	espNullSetting            = cmdutil.BoolSetting{Key: "esp_null", Flag: "esp-null", Environment: "LIPPYCAT_ESP_NULL"}
-	espHeuristicSetting       = cmdutil.BoolSetting{Key: "esp_heuristic", Flag: "esp-heuristic", Environment: "LIPPYCAT_ESP_HEURISTIC"}
+	espNullSetting            = hunterconfig.ESPNullSetting
+	espHeuristicSetting       = hunterconfig.ESPHeuristicSetting
+	hunterESPICVSetting       = hunterconfig.ESPICVSetting
 	diskEnabledSetting        = hunterconfig.DiskEnabledSetting
 	eventFallbackSetting      = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_packets", Flag: "event-fallback-to-packets", Environment: "LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS"}
 	debugAccessSetting        = cmdutil.BoolSetting{Key: "hunter.debug_allow_non_loopback", Flag: "debug-allow-non-loopback", Environment: "LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK"}
@@ -29,13 +30,17 @@ var (
 )
 
 func hunterBooleanSettings() []cmdutil.BoolSetting {
-	return []cmdutil.BoolSetting{promiscSetting, espNullSetting, espHeuristicSetting, diskEnabledSetting, eventFallbackSetting, debugAccessSetting, dnsNoticesSetting, inventorySetting, sshSetting}
+	return append(otherHunterBooleanSettings(), espNullSetting, espHeuristicSetting)
+}
+
+func otherHunterBooleanSettings() []cmdutil.BoolSetting {
+	return []cmdutil.BoolSetting{promiscSetting, diskEnabledSetting, eventFallbackSetting, debugAccessSetting, dnsNoticesSetting, inventorySetting, sshSetting}
 }
 
 type hunterBooleans struct {
 	values             map[string]bool
 	dnsNoticesProvided bool
-	espICVSize         int
+	espConfig          capture.OfflineESPConfig
 }
 
 func (values hunterBooleans) value(setting cmdutil.BoolSetting) bool {
@@ -53,6 +58,9 @@ func bindHunterBooleanSettings(v *viper.Viper, flags *pflag.FlagSet) error {
 			return fmt.Errorf("bind hunter boolean environment %s: %w", setting.Environment, err)
 		}
 	}
+	if err := v.BindEnv(hunterESPICVSetting.Key, hunterESPICVSetting.Environment); err != nil {
+		return fmt.Errorf("bind ESP ICV environment: %w", err)
+	}
 	if err := v.BindEnv(includeHTTPHeadersSetting.Key, includeHTTPHeadersSetting.Environment); err != nil {
 		return fmt.Errorf("bind hunter boolean environment %s: %w", includeHTTPHeadersSetting.Environment, err)
 	}
@@ -63,13 +71,13 @@ func resolveHunterBooleans(v *viper.Viper, flags *pflag.FlagSet) (hunterBooleans
 	if err := bindHunterBooleanSettings(v, flags); err != nil {
 		return hunterBooleans{}, err
 	}
-	icvSize, err := resolveHunterESPICV(v, flags)
+	esp, err := hunterconfig.ResolveESP(v, flags)
 	if err != nil {
 		return hunterBooleans{}, err
 	}
-	values := hunterBooleans{values: make(map[string]bool, len(hunterBooleanSettings())), espICVSize: icvSize}
+	values := hunterBooleans{values: map[string]bool{espNullSetting.Key: esp.Config.Explicit, espHeuristicSetting.Key: esp.Heuristic}, espConfig: esp.Config}
 	values.dnsNoticesProvided = hunterCanonicalDNSNoticesProvided(v, flags)
-	for _, setting := range hunterBooleanSettings() {
+	for _, setting := range otherHunterBooleanSettings() {
 		value, err := setting.Resolve(v, flags)
 		if err != nil {
 			return hunterBooleans{}, err
@@ -147,10 +155,7 @@ func hunterBooleanInvalidObject(v *viper.Viper, key string) bool {
 func (values hunterBooleans) apply(config *hunter.Config) {
 	promisc := values.value(promiscSetting)
 	config.Promiscuous = &promisc
-	esp := capture.OfflineESPConfig{ICVSize: values.espICVSize}
-	esp.Explicit = values.value(espNullSetting)
-	esp.Enabled = esp.Explicit || values.value(espHeuristicSetting)
-	config.ESPConfig = &esp
+	config.ESPConfig = &values.espConfig
 	config.DiskBufferEnabled = values.value(diskEnabledSetting)
 	config.EventFallbackToPackets = values.value(eventFallbackSetting)
 	config.IncludeHTTPHeaders = values.value(includeHTTPHeadersSetting)

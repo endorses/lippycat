@@ -89,9 +89,13 @@ func (s SecurityBoolSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (bool
 
 // ResolveWithSource preserves the authoritative boolean/alias validation path.
 func (s SecurityBoolSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (bool, SettingSource, error) {
+	return s.resolveWithSource(v, v, flags)
+}
+
+func (s SecurityBoolSetting) resolveWithSource(owner, v *viper.Viper, flags *pflag.FlagSet) (bool, SettingSource, error) {
 	source := fallbackSettingSource(v, s.Key)
-	file, present, fileSource := selectedSecurityBoolWithSource(v, s.Key)
-	legacy, legacyPresent, legacySource := selectedSecurityBoolWithSource(v, s.LegacyFileKey)
+	file, present, fileSource := selectedSecurityBoolWithSource(owner, v, s.Key)
+	legacy, legacyPresent, legacySource := selectedSecurityBoolWithSource(owner, v, s.LegacyFileKey)
 	if present && legacyPresent && file.valid && legacy.valid && file.value != legacy.value {
 		return false, source, fmt.Errorf("%s conflicts with %s in configuration file", s.Key, s.LegacyFileKey)
 	}
@@ -127,23 +131,23 @@ func (s SecurityBoolSetting) ResolveWithSource(v *viper.Viper, flags *pflag.Flag
 }
 
 func selectedSecurityBool(v *viper.Viper, key string) (securityBoolState, bool) {
-	state, present, _ := selectedSecurityBoolWithSource(v, key)
+	state, present, _ := selectedSecurityBoolWithSource(v, v, key)
 	return state, present
 }
-func selectedSecurityBoolWithSource(v *viper.Viper, key string) (securityBoolState, bool, SettingSource) {
+func selectedSecurityBoolWithSource(owner, v *viper.Viper, key string) (securityBoolState, bool, SettingSource) {
 	if key == "" {
 		return securityBoolState{}, false, SourceViper
 	}
 	selectedConfigSources.Lock()
-	source, found := selectedConfigSources.byOwner[weak.Make(v)]
+	source, found := selectedConfigSources.byOwner[weak.Make(owner)]
 	selectedConfigSources.Unlock()
-	runtime.KeepAlive(v)
-	if found && source.path == v.ConfigFileUsed() {
+	runtime.KeepAlive(owner)
+	if found && source.path == owner.ConfigFileUsed() {
 		if state, present := source.securityBools[key]; present {
 			return state, true, SourceConfiguration
 		}
 	}
-	if SelectedConfigExplicitlyNull(v, key) {
+	if SelectedConfigExplicitlyNull(owner, key) {
 		return securityBoolState{}, true, SourceViper
 	}
 	// Direct ReadConfig callers have no selected snapshot. Read an object's

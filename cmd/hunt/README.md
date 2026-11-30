@@ -439,7 +439,9 @@ Configure either a scalar processor or an ordered candidate list.
 - `-p, --promisc` - Enable promiscuous mode
 - `--esp-null` - Decapsulate ESP as NULL-encrypted using ESP trailer/SPI validation (off by default)
 - `--esp-heuristic` - Decapsulate ESP by sniffing payload content for SIP (off by default)
-- `--esp-icv-size` - ESP ICV size in bytes (0, 8, 12, 16; -1 = auto-detect). Requires `--esp-null`
+- `--esp-icv-size` - ESP integrity check value size for either decoding mode. Use `-1` for automatic detection or a fixed size of `0`, `8`, `12` or `16` bytes.
+
+Use `LIPPYCAT_ESP_NULL` and `LIPPYCAT_ESP_HEURISTIC` for environment overrides. The hunter ignores unprefixed variables with those names. When both switches are enabled, explicit ESP-NULL mode takes precedence.
 
 All hunter commands resolve ESP ICV size from an explicit `--esp-icv-size`, then `LIPPYCAT_ESP_ICV_SIZE`, then YAML `esp_icv_size`, then `-1` (automatic). Supported byte counts are `-1`, `0`, `8`, `12` and `16`; zero explicitly selects no ICV bytes. CLI, environment and quoted YAML values use signed decimal integers without whitespace, prefixes or fractional notation; native YAML values must be integers. Empty, null, wrongly typed, overflowing and unsupported values fail before debug listeners, capture or stores, even when ESP normalization is disabled. A valid higher-priority value may override an invalid lower-priority value. The unprefixed `ESP_ICV_SIZE` environment variable is not an alias. Other capture commands retain their existing ESP parsing.
 

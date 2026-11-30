@@ -263,7 +263,7 @@ func init() {
 	// ESP-NULL Decapsulation (persistent for voip subcommand)
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &espNull, espNullSetting, "", "Assume all ESP traffic is NULL-encrypted (skip content heuristics)")
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &espHeuristic, espHeuristicSetting, "", "Detect ESP-NULL traffic by sniffing payload content (off by default)")
-	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &espICVSize, hunterESPICVSetting, "", "ESP ICV size in bytes (0, 8, 12, 16; -1 = auto-detect). Requires --esp-null")
+	cmdutil.RegisterCountFlag(HuntCmd.PersistentFlags(), &espICVSize, hunterESPICVSetting, "", "ESP ICV size in bytes (0, 8, 12, 16; -1 = auto-detect). Used with --esp-null or --esp-heuristic")
 	HuntCmd.PersistentFlags().StringVar(&debugListen, "debug-listen", "", "Enable pprof debug HTTP listener on address (loopback only by default, e.g. 127.0.0.1:6060)")
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &debugAllowNonLoopback, debugAccessSetting, "", "Allow pprof debug listener to bind non-loopback addresses")
 

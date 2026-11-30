@@ -89,6 +89,10 @@ func (r Resources) Report(source string) (Report, error) {
 	add(SlowIntervalSetting.Key, int64(r.SlowInterval/time.Millisecond), int64(r.SlowInterval/time.Millisecond), "milliseconds", "milliseconds", "sender_slow_admission", "", true)
 	add(NoFilterPolicySetting.Key, r.NoFilterPolicy, r.NoFilterPolicy, "policy", "policy", "empty_application_selection", "", true)
 	add(PromiscuousSetting.Key, r.Promiscuous, r.Promiscuous, "boolean", "boolean", "per_live_capture_handle", "live", true)
+	esp := r.esp.Config
+	add(ESPNullSetting.Key, esp.Explicit, esp.Explicit, "boolean", "boolean", "capture_esp_normalization", "", true)
+	add(ESPHeuristicSetting.Key, r.esp.Heuristic, r.esp.Heuristic, "boolean", "boolean", "capture_esp_normalization", "", !esp.Explicit)
+	add(ESPICVSetting.Key, esp.ICVSize, esp.ICVSize, "bytes", "bytes", "capture_esp_normalization", "", esp.Enabled)
 	add(SnaplenSetting.Key, r.Snaplen, r.Snaplen, "bytes", "bytes", "live_capture_backend", "live", true)
 	add(PCAPBufferSetting.Key, r.KernelBufferBytes, kernel, "bytes", "bytes", "per_live_capture_handle", "live", true)
 	add(ReadTimeoutSetting.Key, r.ReadTimeoutMS, int64(timeout/time.Millisecond), "milliseconds", "milliseconds", "per_live_capture_handle", "live", true)

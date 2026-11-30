@@ -39,6 +39,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_READER_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_TEMP_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_FILES", "LIPPYCAT_HUNTER_OFFLINE_MAX_INTERFACES",
 		"LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", "LIPPYCAT_HUNTER_OFFLINE_PACE",
 		"LIPPYCAT_PROMISCUOUS", "LIPPYCAT_HUNTER_NO_FILTER_POLICY",
+		"LIPPYCAT_ESP_NULL", "LIPPYCAT_ESP_HEURISTIC", "LIPPYCAT_ESP_ICV_SIZE", "ESP_NULL", "ESP_HEURISTIC", "ESP_ICV_SIZE",
 	} {
 		if previous, found := os.LookupEnv(key); found {
 			require.NoError(t, os.Unsetenv(key))
@@ -83,6 +84,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.offline.max_packet_bytes", "hunter.offline.max_record_bytes", "hunter.offline.max_reader_bytes", "hunter.offline.max_temp_bytes", "hunter.offline.max_files", "hunter.offline.max_interfaces",
 		"hunter.offline.repeat_count", "hunter.offline.pace",
 		"hunter.failover.attempt_timeout", "hunter.failover.reconnect_attempts", "hunter.failover.retry_initial", "hunter.failover.retry_max",
+		"esp_null", "esp_heuristic", "esp_icv_size",
 		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
 	} {
 		expected[key] = true

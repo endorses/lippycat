@@ -16304,3 +16304,7 @@ A missing stream and a local encoding or validation failure now have separate pa
 ### Share IPv4 reassembly capacity across live domains and open files
 
 The configured IPv4 datagram, fragment and payload limits now apply once per capture producer or offline pass. Timestamp-ordered replay also keeps each reader’s expiry clock independent for IPv4 and IPv6, so reading ahead in another file cannot expire an earlier datagram. [Live admission, file replay and configuration checks](../research/hunter-completeness-coverage.md#share-fragment-capacity-and-preserve-reader-expiry-clocks).
+
+### Inspect the hunter’s ESP decoding settings before capture
+
+The effective configuration report covers 60 settings. It shows both ESP mode switches and the requested integrity check value size for live and offline input. Validation matches hunter startup, including when decoding is disabled. [Configuration projection and CLI tests](../research/hunter-completeness-coverage.md#effective-esp-decoding-settings).

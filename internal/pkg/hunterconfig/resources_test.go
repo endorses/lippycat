@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func resourcesViper(t *testing.T) *viper.Viper {
 		t.Setenv(setting.Environment, "")
 		require.NoError(t, os.Unsetenv(setting.Environment))
 	}
-	for _, e := range []string{OfflinePassesSetting.Environment, OfflinePaceSetting.Environment, PromiscuousSetting.Environment, "LIPPYCAT_HUNTER_NO_FILTER_POLICY"} {
+	for _, e := range []string{OfflinePassesSetting.Environment, OfflinePaceSetting.Environment, PromiscuousSetting.Environment, ESPNullSetting.Environment, ESPHeuristicSetting.Environment, ESPICVSetting.Environment, "LIPPYCAT_HUNTER_NO_FILTER_POLICY"} {
 		t.Setenv(e, "")
 		require.NoError(t, os.Unsetenv(e))
 	}
@@ -73,7 +74,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 57)
+	require.Len(t, report.Resources, 60)
 	sip := reportResource(t, report, SIPSetting.Key)
 	require.Equal(t, 0, sip.Requested)
 	require.Equal(t, 10000, sip.Effective)
@@ -181,6 +182,77 @@ func TestResourceDiagnosticsDoNotMutateViperBindingsOrSettings(t *testing.T) {
 	require.Equal(t, before, v.AllSettings())
 }
 
+func TestESPSwitchesUseOnlyCanonicalEnvironment(t *testing.T) {
+	v := resourcesViper(t)
+	v.AutomaticEnv()
+	for _, name := range []string{"ESP_NULL", "ESP_HEURISTIC", "ESP_ICV_SIZE"} {
+		t.Setenv(name, "PRIVATE-invalid")
+	}
+	selected, err := ResolveESP(v, nil)
+	require.NoError(t, err)
+	require.False(t, selected.Config.Enabled)
+	require.Equal(t, -1, selected.Config.ICVSize)
+	require.Equal(t, cmdutil.SourceDefault, selected.sources[ESPNullSetting.Key])
+	require.Equal(t, cmdutil.SourceDefault, selected.sources[ESPHeuristicSetting.Key])
+	require.Equal(t, "PRIVATE-invalid", v.Get(ESPNullSetting.Key), "the caller retains its existing environment prefix")
+	v.Set(ESPHeuristicSetting.Key, true)
+	selected, err = ResolveESP(v, nil)
+	require.NoError(t, err)
+	require.True(t, selected.Heuristic)
+	require.Equal(t, cmdutil.SourceViper, selected.sources[ESPHeuristicSetting.Key])
+	path := filepath.Join(t.TempDir(), "esp.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("esp_heuristic: false\nesp_null: true\n"), 0600))
+	require.NoError(t, cmdutil.LoadConfigFile(v, path))
+	selected, err = ResolveESP(v, nil)
+	require.NoError(t, err)
+	require.True(t, selected.Config.Explicit)
+	require.False(t, selected.Heuristic)
+	require.Equal(t, cmdutil.SourceConfiguration, selected.sources[ESPHeuristicSetting.Key])
+	require.Equal(t, cmdutil.SourceConfiguration, selected.sources[ESPNullSetting.Key])
+}
+
+func TestESPReportOwnsStartupFlagSelections(t *testing.T) {
+	v := resourcesViper(t)
+	flags := pflag.NewFlagSet("capture", pflag.ContinueOnError)
+	var explicit, heuristic bool
+	var size int
+	cmdutil.RegisterBoolFlag(flags, &explicit, ESPNullSetting, "", "")
+	cmdutil.RegisterBoolFlag(flags, &heuristic, ESPHeuristicSetting, "", "")
+	cmdutil.RegisterCountFlag(flags, &size, ESPICVSetting, "", "")
+	t.Setenv(ESPNullSetting.Environment, "true")
+	t.Setenv(ESPHeuristicSetting.Environment, "true")
+	t.Setenv(ESPICVSetting.Environment, "PRIVATE-invalid")
+	require.NoError(t, flags.Set(ESPNullSetting.Flag, "false"))
+	require.NoError(t, flags.Set(ESPICVSetting.Flag, "0"))
+	selected, err := Resolve(v, flags)
+	require.NoError(t, err)
+	require.False(t, selected.esp.Config.Explicit)
+	require.True(t, selected.esp.Config.Enabled)
+	require.Zero(t, selected.esp.Config.ICVSize)
+	require.NoError(t, flags.Set(ESPNullSetting.Flag, "true"))
+	require.NoError(t, flags.Set(ESPICVSetting.Flag, "16"))
+	t.Setenv(ESPHeuristicSetting.Environment, "false")
+	for _, source := range []string{"live", "offline"} {
+		report, err := selected.Report(source)
+		require.NoError(t, err)
+		for _, want := range []struct {
+			key    string
+			value  any
+			source cmdutil.SettingSource
+		}{
+			{ESPNullSetting.Key, false, cmdutil.SourceFlag},
+			{ESPHeuristicSetting.Key, true, cmdutil.SourceEnvironment},
+			{ESPICVSetting.Key, 0, cmdutil.SourceFlag},
+		} {
+			row := reportResource(t, report, want.key)
+			require.Equal(t, want.value, row.Requested)
+			require.Equal(t, want.value, row.Effective)
+			require.Equal(t, want.source, row.Source)
+			require.Equal(t, "active", row.Status)
+			require.Nil(t, row.Backend)
+		}
+	}
+}
 func TestForwardingProfileReportOwnsFlagSelections(t *testing.T) {
 	v := resourcesViper(t)
 	flags := pflag.NewFlagSet("hunt", pflag.ContinueOnError)

@@ -23,6 +23,15 @@ func (s BoolSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (bo
 	return (SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}).ResolveWithSource(v, flags)
 }
 
+// ResolveWithEnvPrefix keeps root AutomaticEnv lookups on the named prefix
+// while retaining the original owner's selected-file boolean metadata.
+func (s BoolSetting) ResolveWithEnvPrefix(v *viper.Viper, flags *pflag.FlagSet, prefix string) (bool, SettingSource, error) {
+	lookup := *v
+	lookup.SetEnvPrefix(prefix)
+	setting := SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}
+	return setting.resolveWithSource(v, &lookup, flags)
+}
+
 // RegisterBoolFlag preserves the bool/GetBool and bare-flag contracts, including
 // a true default, while rejecting numeric or abbreviated boolean spellings.
 // InstallSecurityFlagErrors also sanitizes errors from these flags.

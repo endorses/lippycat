@@ -31,3 +31,18 @@ func TestBatchRetirementPresenceAndCompatibilityRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscardStageAvailabilityRoundTrip(t *testing.T) {
+	for _, shutdown := range []*uint64{nil, proto.Uint64(0), proto.Uint64(5)} {
+		for _, retirement := range []*uint64{nil, proto.Uint64(0), proto.Uint64(2)} {
+			original := &data.PacketBatch{Stats: &data.BatchStats{Dropped: 11, ShutdownDiscardedPacketProducts: shutdown, ManagerRetirementDiscardedPacketProducts: retirement}}
+			batch, err := FromPacketBatch(original)
+			require.NoError(t, err)
+			wire, err := ToPacketBatch(batch)
+			require.NoError(t, err)
+			require.Equal(t, shutdown, wire.Stats.ShutdownDiscardedPacketProducts)
+			require.Equal(t, retirement, wire.Stats.ManagerRetirementDiscardedPacketProducts)
+			require.Equal(t, original.Stats.Dropped, wire.Stats.Dropped)
+		}
+	}
+}

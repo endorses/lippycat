@@ -14,7 +14,7 @@ func TestLocalSourceBatchPublishesSeparateRetirementStage(t *testing.T) {
 	defer s.radiusProcessor.Close()
 	s.ctx = t.Context()
 	s.stats.AddDropped(3)
-	s.stats.AddRetirementDiscards(2)
+	s.stats.addShutdownDiscards(2)
 	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("packet")}, nil, nil, nil)
 	batch := <-s.Batches()
 	require.NotNil(t, batch.Stats.BatchQueueRefusedPacketProducts)
@@ -26,6 +26,8 @@ func TestLocalSourceBatchPublishesSeparateRetirementStage(t *testing.T) {
 	wire, err := batch.ToProtoBatchE()
 	require.NoError(t, err)
 	require.EqualValues(t, 2, wire.Stats.GetRetirementDiscards())
+	require.Equal(t, proto.Uint64(2), wire.Stats.ShutdownDiscardedPacketProducts)
+	require.Nil(t, wire.Stats.ManagerRetirementDiscardedPacketProducts)
 	require.EqualValues(t, 5, wire.Stats.Dropped)
 }
 
@@ -36,5 +38,18 @@ func TestLocalBatchConversionPreservesLegacyRetirementAvailability(t *testing.T)
 		require.NoError(t, err)
 		require.Equal(t, count != nil, wire.Stats.RetirementDiscards != nil)
 		require.Equal(t, batch.Stats.GetRetirementDiscards(), wire.Stats.GetRetirementDiscards())
+	}
+}
+
+func TestBatchConversionPreservesIndependentDiscardCauses(t *testing.T) {
+	for _, stats := range []*data.BatchStats{
+		{}, {RetirementDiscards: proto.Uint64(2)},
+		{ShutdownDiscardedPacketProducts: proto.Uint64(0)},
+		{ManagerRetirementDiscardedPacketProducts: proto.Uint64(4)},
+		{ShutdownDiscardedPacketProducts: proto.Uint64(5), ManagerRetirementDiscardedPacketProducts: proto.Uint64(0)},
+	} {
+		wire, err := (&PacketBatch{Stats: stats}).ToProtoBatchE()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(stats, wire.Stats))
 	}
 }

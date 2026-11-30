@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -176,4 +177,49 @@ func TestFiniteDrainRefusesAnImpossibleInputAndOutputReservation(t *testing.T) {
 	require.Empty(t, queue.batches)
 	held.ReleaseProcessedForwardingBytes()
 	require.Zero(t, pool.Snapshot().Bytes)
+}
+
+func TestDetachedFiniteCanceledProductCountsOnlyActualOwnerRetirement(t *testing.T) {
+	for _, owner := range []string{"operation", "manager", "shutdown"} {
+		t.Run(owner, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				candidate := replayQueuePacket(t, 1)
+				pool := payloadbudget.New(uint64(len(candidate.Data)))
+				occupied, err := pool.TryCredit(uint64(len(candidate.Data)))
+				require.NoError(t, err)
+				defer occupied.Close()
+				q := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+				c := stats.New()
+				lifetime, stop := context.WithCancel(t.Context())
+				defer stop()
+				var shutdown atomic.Bool
+				m, err := NewChecked(Config{BatchSize: 1, FiniteReplayQueue: q, ForwardingPayloadPool: pool, ShutdownCutoff: shutdown.Load}, c, nil, lifetime, q.batches)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, m.Close()) }()
+				candidate.Source.CapturePolicyGeneration = m.captureGeneration
+				candidate.ReleaseCaptureSelection = stop // cleanup can retire the manager after an unrelated refusal
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan error, 1)
+				go func() { result <- m.PublishDetachedRetainedPacket(ctx, candidate, nil) }()
+				synctest.Wait()
+				require.Empty(t, result)
+				switch owner {
+				case "operation":
+					cancel()
+				case "manager":
+					stop()
+				case "shutdown":
+					shutdown.Store(true)
+					stop()
+				}
+				require.ErrorIs(t, <-result, context.Canceled)
+				s := c.ToProto(0)
+				require.EqualValues(t, 1, s.BatchChannelDrops)
+				require.Zero(t, s.GetRetirementDiscards())
+				require.Equal(t, owner == "shutdown", s.GetShutdownDiscardedPacketProducts() == 1)
+				require.Equal(t, owner == "manager", s.GetManagerRetirementDiscardedPacketProducts() == 1)
+			})
+		})
+	}
 }

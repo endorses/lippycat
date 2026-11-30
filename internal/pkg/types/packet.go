@@ -559,7 +559,11 @@ type HunterInfo struct {
 	BatchQueueRefusedPacketProductsKnown             bool
 	CaptureQueueRetiredPacketProductsKnown           bool
 	RetirementDiscards                               uint64
+	ShutdownDiscardedPacketProducts                  uint64
+	ManagerRetirementDiscardedPacketProducts         uint64
 	RetirementDiscardsKnown                          bool // false: unavailable from legacy or absent source statistics
+	ShutdownDiscardedPacketProductsKnown             bool // false: unavailable from legacy or absent source statistics
+	ManagerRetirementDiscardedPacketProductsKnown    bool // false: unavailable from legacy or absent source statistics
 	BatchChannelDrops                                uint64
 	CaptureBufferRegularLen                          uint64
 	CaptureBufferRegularCapacity                     uint64

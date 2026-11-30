@@ -32,7 +32,7 @@ func (s *LocalSource) closeForwardingPayloads(retiring bool) {
 				return
 			}
 			if batch != nil {
-				s.stats.AddRetirementDiscards(uint64(len(batch.Envelopes)))
+				s.stats.addShutdownDiscards(uint64(len(batch.Envelopes)))
 				batch.ReleaseForwardingPayloads()
 			}
 		default:

@@ -97,6 +97,35 @@ func TestRetirementJSONKeepsUnknownDistinctFromReportedZero(t *testing.T) {
 	}
 }
 
+func TestDiscardCauseJSONPreservesOptionalCountsWithoutIncrementingLegacyTotals(t *testing.T) {
+	for _, stats := range []*management.HunterStats{
+		{}, {ShutdownDiscardedPacketProducts: proto.Uint64(0)},
+		{ManagerRetirementDiscardedPacketProducts: proto.Uint64(7)},
+		{ShutdownDiscardedPacketProducts: proto.Uint64(5), ManagerRetirementDiscardedPacketProducts: proto.Uint64(0)},
+	} {
+		wire, err := HunterToJSON(&management.ConnectedHunter{Stats: stats}, false)
+		require.NoError(t, err)
+		var got struct {
+			Stats map[string]json.RawMessage `json:"stats"`
+		}
+		require.NoError(t, json.Unmarshal(wire, &got))
+		for key, want := range map[string]*uint64{
+			"shutdown_discarded_packet_products":           stats.ShutdownDiscardedPacketProducts,
+			"manager_retirement_discarded_packet_products": stats.ManagerRetirementDiscardedPacketProducts,
+		} {
+			raw, present := got.Stats[key]
+			require.Equal(t, want != nil, present, key)
+			if present {
+				var count uint64
+				require.NoError(t, json.Unmarshal(raw, &count))
+				require.Equal(t, *want, count)
+			}
+		}
+		require.NotContains(t, got.Stats, "retirement_discards")
+		require.JSONEq(t, "0", string(got.Stats["packets_dropped"]))
+	}
+}
+
 func TestBatchQueueRefusalJSONKeepsUnknownDistinctFromReportedZero(t *testing.T) {
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(7)} {
 		wire, err := HunterToJSON(&management.ConnectedHunter{Stats: &management.HunterStats{BatchQueueRefusedPacketProducts: count, PacketsDropped: 10, BatchChannelDrops: 10}}, false)

@@ -50,7 +50,10 @@ func (c *Collector) RecordSelectedPacketProducts(count uint64) {
 func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
+	discardsKnown := c.discardStagesKnown.Load()
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
+		ShutdownDiscardedPacketProducts: c.shutdownDiscardedPacketProducts.Load(), ShutdownDiscardedPacketProductsKnown: discardsKnown,
+		ManagerRetirementDiscardedPacketProducts: c.managerRetirementDiscardedPacketProducts.Load(), ManagerRetirementDiscardedPacketProductsKnown: discardsKnown,
 		BestEffortHandedOffPacketProducts: c.bestEffortHandedOffPacketProducts.Load(), BestEffortHandedOffPacketProductsKnown: c.bestEffortHandedOffKnown,
 		RawDestinationRefusedPacketProducts:      c.rawDestinationRefusedPacketProducts.Load(),
 		RawDestinationRefusedPacketProductsKnown: c.rawDestinationRefusedKnown,

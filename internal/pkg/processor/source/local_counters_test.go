@@ -39,7 +39,7 @@ func TestNativeCounterEpochCanonicalStatusBatchAndForeignAbsence(t *testing.T) {
 	s.stats.AddCaptured()
 	s.stats.AddCaptured()
 	s.stats.AddDropped(3)
-	s.stats.AddRetirementDiscards(2)
+	s.stats.addShutdownDiscards(2)
 	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("packet")}, nil, nil, nil)
 	batch := <-s.Batches()
 	st := s.Stats()
@@ -74,6 +74,7 @@ func TestNativeCounterEpochCanonicalStatusBatchAndForeignAbsence(t *testing.T) {
 	require.Empty(t, remote.Stats().CounterEpoch)
 	require.False(t, remote.Stats().CountersSaturatedKnown)
 	require.False(t, remote.Stats().SelectedPacketProductsKnown)
+	require.Nil(t, remote.Stats().ShutdownDiscardedPacketProducts)
 }
 
 func TestNativeCountersAndDerivedSumSaturateSticky(t *testing.T) {
@@ -88,7 +89,7 @@ func TestNativeCountersAndDerivedSumSaturateSticky(t *testing.T) {
 		{"bytes", func(s *AtomicStats) { s.bytesReceived.Store(math.MaxUint64 - 1) }, func(s *AtomicStats) { s.AddForwarded(1) }, func(s Stats) uint64 { return s.BytesReceived }},
 		{"batches", func(s *AtomicStats) { s.batchesReceived.Store(math.MaxUint64 - 1) }, func(s *AtomicStats) { s.AddBatch() }, func(s Stats) uint64 { return s.BatchesReceived }},
 		{"drop", func(s *AtomicStats) { s.packetsDropped.Store(math.MaxUint64 - 1) }, func(s *AtomicStats) { s.AddDropped(1) }, func(s Stats) uint64 { return s.BatchChannelDrops }},
-		{"retirement", func(s *AtomicStats) { s.retirementDiscards.Store(math.MaxUint64 - 1) }, func(s *AtomicStats) { s.AddRetirementDiscards(1) }, func(s Stats) uint64 { return s.RetirementDiscards }},
+		{"shutdown", func(s *AtomicStats) { s.shutdownDiscards.Store(math.MaxUint64 - 1) }, func(s *AtomicStats) { s.addShutdownDiscards(1) }, func(s Stats) uint64 { return *s.ShutdownDiscardedPacketProducts }},
 		{"queue refusal", func(s *AtomicStats) { s.batchQueueRefusedPacketProducts.Store(math.MaxUint64 - 1) }, func(s *AtomicStats) { s.AddBatchQueueRefusedPacketProducts(1) }, func(s Stats) uint64 { return s.BatchQueueRefusedPacketProducts }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,7 +108,7 @@ func TestNativeCountersAndDerivedSumSaturateSticky(t *testing.T) {
 	}
 	s := nativeCounterSource(t)
 	s.stats.AddDropped(math.MaxUint64 - 1)
-	s.stats.AddRetirementDiscards(2)
+	s.stats.addShutdownDiscards(2)
 	st := s.Stats()
 	require.Equal(t, uint64(math.MaxUint64), st.PacketsDropped)
 	require.True(t, st.CountersSaturated)

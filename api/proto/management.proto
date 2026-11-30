@@ -536,6 +536,14 @@ message HunterStats {
     // or custody admission. Replay and sends do not increment it. Absent means
     // unavailable, and a present zero is measured in the source counter epoch.
     optional uint64 selected_packet_products = 61;
+    // Packet products discarded during source shutdown. A concrete envelope refused
+    // at the closed producer can contribute before selection. Nonadditive with
+    // legacy drop totals. Source counter_epoch; absent is unavailable, zero measured.
+    optional uint64 shutdown_discarded_packet_products = 62;
+    // Packet products discarded when a forwarding manager retires while the source
+    // continues. Nonadditive with legacy drop totals. Source counter_epoch; absent
+    // is unavailable (including native tap), zero measured.
+    optional uint64 manager_retirement_discarded_packet_products = 63;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

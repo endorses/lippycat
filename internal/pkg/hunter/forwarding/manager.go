@@ -209,6 +209,9 @@ type Config struct {
 	// forwarding worker joins the protocol owner and seals its accepted tail.
 	ReplayObservationFailed func(error)
 	ProductionAllowed       func() bool
+	// ShutdownCutoff reports that the run owner has ended accepted work.
+	// A route cancellation or the initial graceful stop request alone does not.
+	ShutdownCutoff func() bool
 	// SendAllowed is an optional final handoff gate, independent of capture
 	// production. It must be passive and nonblocking; false retires pending
 	// best-effort work without attempting an RPC or deleting reliable custody.
@@ -288,12 +291,14 @@ type Manager struct {
 	replayObservationMu sync.Mutex
 
 	// Batching
-	batchMu       sync.Mutex
-	processingMu  sync.Mutex
-	capturePolicy []byte
-	currentBatch  []*pipeline.PacketEnvelope
-	batchClosed   bool // batchMu; terminal admission fence
-	batchSequence uint64
+	batchMu           sync.Mutex
+	processingMu      sync.Mutex
+	capturePolicy     []byte
+	currentBatch      []*pipeline.PacketEnvelope
+	batchClosed       bool // batchMu; terminal admission fence
+	ownerClosed       bool // batchMu; excludes a policy-publication fence
+	closedForShutdown bool // batchMu; frozen at first owner Close
+	batchSequence     uint64
 
 	// productionDone covers protocol EOF finalization and the final batch seal.
 	productionDone chan struct{}
@@ -446,6 +451,11 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		m.stagingHolding = registry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_STAGING, &capacity, &one)
 		if startSender && config.DurableSendNext == nil {
 			m.senderHolding = registry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_SENDER, nil, &one)
+		}
+	}
+	if config.DurableSendNext == nil {
+		if recorder, ok := statsCollector.(interface{ EnablePacketDiscardCounters() }); ok {
+			recorder.EnablePacketDiscardCounters()
 		}
 	}
 	if startSender && config.DurableSendNext == nil {
@@ -1078,6 +1088,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var handedOffKnown bool
 	var rawDestinationRefused uint64
 	var rawDestinationRefusedKnown bool
+	var shutdownDiscarded, managerDiscarded uint64
+	var shutdownDiscardedKnown, managerDiscardedKnown bool
 	var selected uint64
 	var selectedKnown bool
 	var observedRefusals uint64
@@ -1148,6 +1160,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		handedOffKnown = snapshot.BestEffortHandedOffPacketProductsKnown
 		rawDestinationRefused = snapshot.RawDestinationRefusedPacketProducts
 		rawDestinationRefusedKnown = snapshot.RawDestinationRefusedPacketProductsKnown
+		shutdownDiscarded, shutdownDiscardedKnown = snapshot.ShutdownDiscardedPacketProducts, snapshot.ShutdownDiscardedPacketProductsKnown
+		managerDiscarded, managerDiscardedKnown = snapshot.ManagerRetirementDiscardedPacketProducts, snapshot.ManagerRetirementDiscardedPacketProductsKnown
 		selected, selectedKnown = snapshot.SelectedPacketProducts, snapshot.SelectedPacketProductsKnown
 		observedRefusals = snapshot.ObservedCaptureBoundaryRefusedAttempts
 		epoch, saturated, counterKnown = snapshot.Epoch, snapshot.Saturated, true
@@ -1178,6 +1192,10 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			CaptureQueueRetiredPacketProductsKnown:           captureRetiredKnown,
 			BatchQueueRefusedPacketProducts:                  queueRefused,
 			BatchQueueRefusedPacketProductsKnown:             queueRefusedKnown,
+			ShutdownDiscardedPacketProducts:                  shutdownDiscarded,
+			ShutdownDiscardedPacketProductsKnown:             shutdownDiscardedKnown,
+			ManagerRetirementDiscardedPacketProducts:         managerDiscarded,
+			ManagerRetirementDiscardedPacketProductsKnown:    managerDiscardedKnown,
 			RetirementDiscards:                               retirementDiscards,
 			RetirementDiscardsKnown:                          true,
 			SelectionRevalidationRejectedPacketProducts:      selectionRejected,
@@ -1223,7 +1241,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	if queue := m.config.FiniteReplayQueue; queue != nil {
 		if !queue.enqueue(m.connCtx, batch) {
 			m.markDeliveryIncomplete()
-			m.statsCollector.IncrementRetirementDiscards(uint64(len(batch.Packets)))
+			m.recordCustodyDiscard(uint64(len(batch.Packets)), m.shutdownCutoff())
 			releasePayloads(batch.Packets)
 			return m.connCtx.Err()
 		}
@@ -1369,7 +1387,7 @@ func (m *Manager) durableSender() {
 		if err := m.waitDataAdmission(ctx); err != nil {
 			return err
 		}
-		if m.config.SendAllowed != nil && !m.config.SendAllowed() {
+		if m.shutdownCutoff() || m.config.SendAllowed != nil && !m.config.SendAllowed() {
 			return context.Canceled
 		}
 		m.pacer.Admit()
@@ -1415,6 +1433,46 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 	m.diskBacklog = true
 	logger.Debug("Batch queued to disk overflow buffer",
 		"sequence", batch.Sequence, "packets", len(batch.Packets))
+}
+
+func (m *Manager) shutdownCutoff() bool {
+	return m.config.ShutdownCutoff != nil && m.config.ShutdownCutoff()
+}
+
+func (m *Manager) recordCustodyDiscard(count uint64, shutdown bool) {
+	if measured, ok := m.statsCollector.(interface{ RecordCustodyDiscard(uint64, bool) }); ok {
+		measured.RecordCustodyDiscard(count, shutdown)
+	} else {
+		m.statsCollector.IncrementRetirementDiscards(count)
+	}
+}
+
+// Called with batchMu held. A policy-publication fault can also close batch
+// admission before the owner retires. That fence alone gives no lifecycle cause.
+func (m *Manager) recordClosedProducer(current bool) {
+	if m.ownerClosed || !current {
+		m.recordRetiredProducerRefusal(m.ownerClosed && m.closedForShutdown)
+	} else {
+		m.statsCollector.IncrementDropped(1)
+	}
+}
+
+func (m *Manager) recordRetiredProducerRefusal(shutdown bool) {
+	if measured, ok := m.statsCollector.(interface{ RecordRetiredProducerRefusal(uint64, bool) }); ok {
+		measured.RecordRetiredProducerRefusal(1, shutdown)
+	} else {
+		m.statsCollector.IncrementDropped(1)
+	}
+}
+
+// Finite callers may also cancel their own operation while this producer is
+// still live. Only the manager's canceled lifetime establishes retirement.
+func (m *Manager) recordFiniteAdmissionFailure(err error) {
+	if ctxErr := m.connCtx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+		m.recordRetiredProducerRefusal(m.shutdownCutoff())
+	} else {
+		m.statsCollector.IncrementDropped(1)
+	}
 }
 
 // recordBatchQueueRefusal records the precise stage without adding it twice to
@@ -1490,7 +1548,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				m.senderHolding = nil
 				return
 			}
-			m.statsCollector.IncrementRetirementDiscards(uint64(len(pending.Packets)))
+			m.recordCustodyDiscard(uint64(len(pending.Packets)), m.shutdownCutoff())
 			releasePayloads(pending.Packets)
 		}
 	}()
@@ -1667,10 +1725,18 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	// Check the absolute shutdown boundary after selection and encoding, not
 	// merely before a pacing wait or dequeue. A delayed cancellation observer
 	// must not admit another RPC. A send already admitted retains its owner.
-	if err == nil && m.config.SendAllowed != nil && !m.config.SendAllowed() {
-		m.markDeliveryIncomplete()
-		m.statsCollector.IncrementRetirementDiscards(uint64(len(batch.Packets)))
-		return false
+	if err == nil {
+		if m.shutdownCutoff() {
+			m.markDeliveryIncomplete()
+			m.recordCustodyDiscard(uint64(len(batch.Packets)), true)
+			return false
+		}
+		if m.config.SendAllowed != nil && !m.config.SendAllowed() {
+			// A custom publication gate supplies no discard cause.
+			m.markDeliveryIncomplete()
+			m.statsCollector.IncrementRetirementDiscards(uint64(len(batch.Packets)))
+			return false
+		}
 	}
 	timedOut := atomic.Bool{}
 	timer := time.AfterFunc(m.config.SendTimeout, func() {
@@ -1992,9 +2058,11 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		defer releaseProducer()
 	}
 	if !current || m.batchClosed || envelope == nil {
+		if envelope != nil {
+			m.recordClosedProducer(current)
+		}
 		m.batchMu.Unlock()
 		if envelope != nil {
-			m.statsCollector.IncrementDropped(1)
 			envelope.ReleaseLocalSelection()
 			envelope.ReleasePreparedMetadata()
 		}
@@ -2081,7 +2149,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		return false, ErrCaptureProvenance
 	}
 	if !current || m.batchClosed {
-		m.statsCollector.IncrementDropped(1)
+		m.recordClosedProducer(current)
 		return false, ErrCaptureProvenance
 	}
 	if m.config.ObservationDomain != nil && !envelope.Source.ObservationDomainKnown {
@@ -2176,6 +2244,15 @@ func (m *Manager) IsPaused() bool {
 // Close retires producer and disk custody. Callers must cancel and join sender
 // and capture owners first; shared memory-queue custody belongs to the successor.
 func (m *Manager) Close() error {
+	return m.close(m.shutdownCutoff())
+}
+
+// CloseForShutdown settles a run-owned producer after all its workers join.
+func (m *Manager) CloseForShutdown() error {
+	return m.close(true)
+}
+
+func (m *Manager) close(shutdown bool) error {
 	if m.initErr != nil {
 		return m.initErr
 	}
@@ -2191,6 +2268,11 @@ func (m *Manager) Close() error {
 	m.replayObservationMu.Lock()
 	m.processingMu.Lock()
 	m.batchMu.Lock()
+	if !m.ownerClosed {
+		m.ownerClosed = true
+		m.closedForShutdown = shutdown
+	}
+	shutdown = m.closedForShutdown
 	m.batchClosed = true
 	m.batchMu.Unlock()
 	m.processingMu.Unlock()
@@ -2211,13 +2293,13 @@ func (m *Manager) Close() error {
 	m.currentBatch = nil
 	m.observeStaging()
 	m.batchMu.Unlock()
-	m.statsCollector.IncrementRetirementDiscards(uint64(len(pending)))
+	m.recordCustodyDiscard(uint64(len(pending)), shutdown)
 	if m.diskBuffer != nil {
 		m.overflowMu.Lock()
 		settled, err := m.diskBuffer.CloseWithOutcome()
 		m.closeErr = err
 		m.overflowMu.Unlock()
-		m.statsCollector.IncrementRetirementDiscards(settled.PacketProducts)
+		m.recordCustodyDiscard(settled.PacketProducts, shutdown)
 		if settled.UnknownRecords != 0 {
 			logger.Warn("Retired disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
 		}

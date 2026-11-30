@@ -226,6 +226,10 @@ Best-effort route cleanup joins the sender and producer before settling admitted
 
 Disk read, corruption or normalization failures with known packet-product counts contribute to the legacy mixed post-capture drop aggregate, separately from retirement and actual queue admission refusals. When corrupt records have no trustworthy packet count, logs identify the affected records without guessing packet counts. Failed cleanup retains the live owner’s disk-byte charge and blocks further disk admission for that owner; errors remain visible without inventing packet counts. This accounting does not change the transient disk format or provide a new delivery guarantee.
 
+`shutdown_discarded_packet_products` counts forwarding products discarded at the final publication cutoff or during final cleanup. A graceful stop can still drain accepted work. `manager_retirement_discarded_packet_products` counts products discarded when a forwarding manager retires during the run. A batch carried over to its successor counts only if a later owner discards it. Native tap reports its local shutdown count and omits the manager count.
+
+Both counters use the source counter epoch and can overlap the legacy drop and retirement totals. Read them separately from queue refusals and selection revalidation. In processor status and received-batch reports, zero means the source measured no discards of that cause. An omitted value means unavailable. A batch sealed before cleanup can report less than a later heartbeat.
+
 ### Normalized event transport {#normalized-event-transport}
 
 Confirm event-mode negotiation in node logs, generate a known DNS or HTTP

@@ -85,6 +85,8 @@ func TestVoIPProtocolPassAttributionRetainsRunCountersAcrossRebuild(t *testing.T
 				// A packet producer makes the selection count available, even
 				// before it seals any packet products.
 				after.SelectedPacketProductsKnown = true
+				after.ShutdownDiscardedPacketProductsKnown = true
+				after.ManagerRetirementDiscardedPacketProductsKnown = true
 				require.Equal(t, after, collector.CounterSnapshot())
 				manager.SetPacketProcessor(pass.Processor)
 				manager.SetPacketProcessor(pass.Processor)

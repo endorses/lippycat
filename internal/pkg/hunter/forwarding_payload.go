@@ -18,7 +18,7 @@ func (h *Hunter) ForwardingPayloadSnapshot() payloadbudget.Snapshot {
 func (h *Hunter) closeForwardingPayloads() {
 	h.forwardingPayloadPool.CloseAdmission()
 	if h.bestEffortReplay != nil {
-		h.statsCollector.IncrementRetirementDiscards(h.bestEffortReplay.queue.DiscardPending())
+		h.statsCollector.RecordCustodyDiscard(h.bestEffortReplay.queue.DiscardPending(), true)
 	}
 drain:
 	for {
@@ -28,7 +28,7 @@ drain:
 				break drain
 			}
 			if batch != nil {
-				h.statsCollector.IncrementRetirementDiscards(uint64(len(batch.Packets)))
+				h.statsCollector.RecordCustodyDiscard(uint64(len(batch.Packets)), true)
 				for _, packet := range batch.Packets {
 					packet.ReleaseForwardingPayload()
 				}

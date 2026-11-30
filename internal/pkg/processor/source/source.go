@@ -234,13 +234,14 @@ type Stats struct {
 	// RetirementDiscards counts finite-source packets abandoned before batch
 	// publication because their owner was canceled. Backpressure alone adds none.
 	// This local-only stage is included in PacketsDropped, not BatchChannelDrops.
-	RetirementDiscards           uint64
-	CaptureBufferRegularLen      uint64
-	CaptureBufferRegularCapacity uint64
-	CaptureBufferSIPLen          uint64
-	CaptureBufferSIPCapacity     uint64
-	CaptureBufferOutputLen       uint64
-	CaptureBufferOutputCapacity  uint64
+	RetirementDiscards              uint64
+	ShutdownDiscardedPacketProducts *uint64
+	CaptureBufferRegularLen         uint64
+	CaptureBufferRegularCapacity    uint64
+	CaptureBufferSIPLen             uint64
+	CaptureBufferSIPCapacity        uint64
+	CaptureBufferOutputLen          uint64
+	CaptureBufferOutputCapacity     uint64
 
 	// IdentityInheritanceSuppressed counts classified media packets for which
 	// identity-filter inheritance was denied because call ownership was not
@@ -325,7 +326,7 @@ type AtomicStats struct {
 	selectedPacketProducts                      atomic.Uint64
 	queuedBoundaryRefusedPacketProducts         atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
-	retirementDiscards                          atomic.Uint64
+	shutdownDiscards                            atomic.Uint64
 	bytesReceived                               atomic.Uint64
 	batchesReceived                             atomic.Uint64
 	identityInheritanceSuppressed               atomic.Uint64
@@ -416,9 +417,9 @@ func (s *AtomicStats) AddQueuedBoundaryRefusedPacketProducts(count uint64) {
 	counterutil.Add(&s.queuedBoundaryRefusedPacketProducts, count, &s.countersSaturated)
 }
 
-// AddRetirementDiscards records packets abandoned by a canceled finite owner,
-// separately from the legacy batch-channel/local-rejection counter.
-func (s *AtomicStats) AddRetirementDiscards(count uint64) { s.add(&s.retirementDiscards, count) }
+// addShutdownDiscards records concrete products abandoned on source cancellation.
+// The local source also includes these products in its legacy retirement counter.
+func (s *AtomicStats) addShutdownDiscards(count uint64) { s.add(&s.shutdownDiscards, count) }
 
 // AddBatch records a received batch.
 func (s *AtomicStats) AddBatch() {
@@ -462,14 +463,19 @@ func (s *AtomicStats) snapshotLocked() Stats {
 	}
 
 	legacyDrops := s.packetsDropped.Load()
-	retirementDiscards := s.retirementDiscards.Load()
-	dropped := s.sum(legacyDrops, retirementDiscards)
+	shutdownDiscards := s.shutdownDiscards.Load()
+	var shutdownSample *uint64
+	if s.counterEpoch != "" {
+		shutdownSample = &shutdownDiscards
+	}
+	dropped := s.sum(legacyDrops, shutdownDiscards)
 	return Stats{
 		CounterEpoch: s.counterEpoch, CountersSaturated: s.countersSaturated.Load(), CountersSaturatedKnown: s.counterEpoch != "",
 		PacketsCaptured:                                  s.packetsCaptured.Load(),
 		PacketsForwarded:                                 s.packetsForwarded.Load(),
 		PacketsDropped:                                   dropped,
-		RetirementDiscards:                               retirementDiscards,
+		RetirementDiscards:                               shutdownDiscards,
+		ShutdownDiscardedPacketProducts:                  shutdownSample,
 		BatchChannelDrops:                                legacyDrops,
 		BatchQueueRefusedPacketProducts:                  s.batchQueueRefusedPacketProducts.Load(),
 		CaptureQueueRetiredPacketProducts:                s.captureQueueRetired.Load(),
@@ -613,6 +619,10 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		normalized.HasStats = true
 		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, QueuedBoundaryRefusedPacketProducts: b.Stats.GetQueuedBoundaryRefusedPacketProducts(), QueuedBoundaryRefusedPacketProductsKnown: b.Stats.QueuedBoundaryRefusedPacketProducts != nil, BestEffortHandedOffPacketProducts: b.Stats.GetBestEffortHandedOffPacketProducts(), BestEffortHandedOffPacketProductsKnown: b.Stats.BestEffortHandedOffPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 		normalized.Stats.RawDestinationRefusedPacketProducts = b.Stats.GetRawDestinationRefusedPacketProducts()
+		normalized.Stats.ShutdownDiscardedPacketProducts = b.Stats.GetShutdownDiscardedPacketProducts()
+		normalized.Stats.ShutdownDiscardedPacketProductsKnown = b.Stats.ShutdownDiscardedPacketProducts != nil
+		normalized.Stats.ManagerRetirementDiscardedPacketProducts = b.Stats.GetManagerRetirementDiscardedPacketProducts()
+		normalized.Stats.ManagerRetirementDiscardedPacketProductsKnown = b.Stats.ManagerRetirementDiscardedPacketProducts != nil
 		normalized.Stats.SelectedPacketProducts = b.Stats.GetSelectedPacketProducts()
 		normalized.Stats.RawDestinationRefusedPacketProductsKnown = b.Stats.RawDestinationRefusedPacketProducts != nil
 		normalized.Stats.SelectedPacketProductsKnown = b.Stats.SelectedPacketProducts != nil

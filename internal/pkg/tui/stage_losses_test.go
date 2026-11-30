@@ -20,10 +20,11 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 					hunter.Stats = &management.HunterStats{}
 				}
 				if state == "reported" {
-					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15, RetirementDiscards: proto.Uint64(7)}
+					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15, RetirementDiscards: proto.Uint64(7), ShutdownDiscardedPacketProducts: proto.Uint64(4), ManagerRetirementDiscardedPacketProducts: proto.Uint64(8)}
 				}
 				if state == "zero" {
 					hunter.Stats.RetirementDiscards = proto.Uint64(0)
+					hunter.Stats.ManagerRetirementDiscardedPacketProducts = proto.Uint64(0)
 				}
 				owner := "root"
 				switch path {
@@ -40,6 +41,10 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 				require.Len(t, m.connectionMgr.HuntersByProcessor[owner], 1)
 				got := m.connectionMgr.HuntersByProcessor[owner][0]
 				require.Equal(t, state == "unavailable", got.StatsUnavailable)
+				require.Equal(t, state == "reported", got.ShutdownDiscardedPacketProductsKnown)
+				require.Equal(t, state == "reported" || state == "zero", got.ManagerRetirementDiscardedPacketProductsKnown)
+				require.Equal(t, hunter.Stats.GetShutdownDiscardedPacketProducts(), got.ShutdownDiscardedPacketProducts)
+				require.Equal(t, hunter.Stats.GetManagerRetirementDiscardedPacketProducts(), got.ManagerRetirementDiscardedPacketProducts)
 				require.Equal(t, state == "reported" || state == "zero", got.RetirementDiscardsKnown)
 				if state == "reported" {
 					require.EqualValues(t, 7, got.RetirementDiscards)

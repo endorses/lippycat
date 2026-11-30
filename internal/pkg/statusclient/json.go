@@ -93,6 +93,8 @@ type HunterStatsJSON struct {
 	SelectedPacketProducts                      *uint64                               `json:"selected_packet_products,omitempty"`
 	BatchQueueRefusedPacketProducts             *uint64                               `json:"batch_queue_refused_packet_products,omitempty"`
 	CaptureQueueRetiredPacketProducts           *uint64                               `json:"capture_queue_retired_packet_products,omitempty"`
+	ShutdownDiscardedPacketProducts             *uint64                               `json:"shutdown_discarded_packet_products,omitempty"`
+	ManagerRetirementDiscardedPacketProducts    *uint64                               `json:"manager_retirement_discarded_packet_products,omitempty"`
 	RetirementDiscards                          *uint64                               `json:"retirement_discards,omitempty"`
 	BatchChannelDrops                           uint64                                `json:"batch_channel_drops"`
 	CaptureBufferRegularLen                     uint64                                `json:"capture_buffer_regular_len"`
@@ -321,6 +323,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			SelectedPacketProducts:                      types.CloneOptionalUint64(h.Stats.SelectedPacketProducts),
 			BatchQueueRefusedPacketProducts:             h.Stats.BatchQueueRefusedPacketProducts,
 			CaptureQueueRetiredPacketProducts:           h.Stats.CaptureQueueRetiredPacketProducts,
+			ShutdownDiscardedPacketProducts:             types.CloneOptionalUint64(h.Stats.ShutdownDiscardedPacketProducts),
+			ManagerRetirementDiscardedPacketProducts:    types.CloneOptionalUint64(h.Stats.ManagerRetirementDiscardedPacketProducts),
 			RetirementDiscards:                          h.Stats.RetirementDiscards,
 			CaptureBufferRegularLen:                     h.Stats.CaptureBufferRegularLen,
 			CaptureBufferRegularCapacity:                h.Stats.CaptureBufferRegularCapacity,

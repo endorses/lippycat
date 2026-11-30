@@ -16217,3 +16217,7 @@ When a graceful stop interrupts live capture startup after shared policy is read
 ### Show raw packet spool limits
 
 The effective configuration report now covers all six reliable packet spool limits for live capture and file replay. Startup and diagnostics use the same strict resolver, including the read-size default derived from the configured record size. The fixed resource report contains 50 rows. The broader configuration diagnostics checklist item remains open. [Packet spool verification](../research/hunter-completeness-coverage.md#effective-raw-packet-spool-limits).
+
+### Distinguish shutdown from forwarding-manager retirement
+
+Both causes now reach processor status and received-batch reports for the originating hunter. Native tap reports shutdown discards. The broad stage-accounting item stays open for pre-RPC failures such as an unsupported packet representation and for refusals where the cause of invalidation is unknown. [Implementation and regressions](../research/hunter-completeness-coverage.md#forwarding-discard-causes).

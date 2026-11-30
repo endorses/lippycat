@@ -85,7 +85,7 @@ func (s *LocalSource) appendEnvelopeWithPolicyCheck(envelope *pipeline.PacketEnv
 					s.cancel()
 				}
 			} else {
-				s.stats.AddRetirementDiscards(1)
+				s.stats.addShutdownDiscards(1)
 			}
 		} else if recordDrop {
 			s.stats.AddDropped(1)

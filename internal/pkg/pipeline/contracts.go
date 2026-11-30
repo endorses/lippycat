@@ -274,8 +274,12 @@ type BatchStats struct {
 	QueuedBoundaryRefusedPacketProductsKnown bool
 	// BestEffortHandedOffPacketProducts counts successful local whole-message
 	// Send products, not remote receipt/custody. Absence is not measured zero.
-	BestEffortHandedOffPacketProducts      uint64
-	BestEffortHandedOffPacketProductsKnown bool
+	ShutdownDiscardedPacketProducts               uint64
+	ShutdownDiscardedPacketProductsKnown          bool
+	ManagerRetirementDiscardedPacketProducts      uint64
+	ManagerRetirementDiscardedPacketProductsKnown bool
+	BestEffortHandedOffPacketProducts             uint64
+	BestEffortHandedOffPacketProductsKnown        bool
 	// RawDestinationRefusedPacketProducts counts selected products refused by
 	// the reliable raw destination gate before custody admission.
 	RawDestinationRefusedPacketProducts      uint64

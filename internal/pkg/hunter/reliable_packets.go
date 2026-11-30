@@ -279,7 +279,7 @@ func (h *Hunter) startPacketAuthorityWatcher() {
 
 func (h *Hunter) closeReliablePackets() {
 	if producer := h.reliablePacketProducer(); producer != nil {
-		if err := producer.Close(); err != nil {
+		if err := producer.CloseForShutdown(); err != nil {
 			h.failPolicyBoundary(h.recordShutdownCleanupError(fmt.Errorf("close raw packet producer: %w", err)))
 			logger.Error("Close raw packet producer", "error", err)
 		}
@@ -304,7 +304,7 @@ func (h *Hunter) closeResources() error {
 	h.closeOwnedHTTPProcessor()
 	err := errors.Join(h.CloseCaptureProtocolPass(), h.closeMediaRules())
 	if producer := h.reliablePacketProducer(); producer != nil {
-		err = errors.Join(err, producer.Close())
+		err = errors.Join(err, producer.CloseForShutdown())
 	}
 	h.closeForwardingPayloads()
 	h.closeRADIUSCapture()
@@ -318,7 +318,7 @@ func (h *Hunter) closeResources() error {
 }
 
 func (h *Hunter) packetForwardingConfig() forwarding.Config {
-	return forwarding.Config{CapturePolicyState: h.packetCapturePolicy, SendAllowed: h.shutdownPublicationAllowed, ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, ValidateRemoteMedia: h.remoteMediaSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, ReplayObservationFailed: h.failPolicyBoundary, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
+	return forwarding.Config{CapturePolicyState: h.packetCapturePolicy, ShutdownCutoff: h.shutdownPublicationEnded, ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, ValidateRemoteMedia: h.remoteMediaSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, ReplayObservationFailed: h.failPolicyBoundary, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
 }
 
 // ApplyCaptureSnapshotWithHistoricalReplay preserves the event producer boundary

@@ -33,6 +33,7 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 	if !h.StatsUnavailable && (h.SourceStatsReported == nil || *h.SourceStatsReported) && h.SelectedPacketProductsKnown {
 		selected = fmt.Sprint(h.SelectedPacketProducts)
 	}
+	available := !h.StatsUnavailable && (h.SourceStatsReported == nil || *h.SourceStatsReported)
 	lines := []string{
 		"Selected packet products: " + selected,
 		"Best-effort handed-off packet products: " + handoff,
@@ -42,6 +43,9 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Queued-boundary refused packet products: " + count,
 		"Queued validation refusals outside ordinary selection revalidation.",
 		"Nonadditive legacy dropped subset; not unique packet loss or custody.",
+		"Shutdown discarded packet products: " + stageProductCount(h.ShutdownDiscardedPacketProducts, available && h.ShutdownDiscardedPacketProductsKnown),
+		"Manager-retirement discarded packet products: " + stageProductCount(h.ManagerRetirementDiscardedPacketProducts, available && h.ManagerRetirementDiscardedPacketProductsKnown),
+		"These discard counts can overlap legacy drop and retirement counters.",
 		"Source counter epoch: " + batchReportText(h.CounterEpoch),
 		"Cumulative counts saturated (lower bounds): " + batchReportBool(h.CountersSaturated),
 	}

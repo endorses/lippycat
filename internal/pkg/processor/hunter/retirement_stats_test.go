@@ -41,3 +41,32 @@ func TestRetirementStatsAreOptionalDetachedCumulativeSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, snapshot().RetirementDiscards, "registration starts a new source observation lifetime")
 }
+
+func TestHeartbeatDiscardCausesReplaceIndependentlyAndOwnTheirSamples(t *testing.T) {
+	m := NewManager("processor", 1, nil)
+	_, _, err := m.Register("edge", "host", nil, nil)
+	require.NoError(t, err)
+	snapshot := func() *ConnectedHunter { return m.GetAll("edge")[0] }
+	update := func(stats *management.HunterStats) {
+		m.UpdateHeartbeat("edge", 1, management.HunterStatus_STATUS_HEALTHY, stats)
+	}
+	for _, stats := range []*management.HunterStats{
+		{ShutdownDiscardedPacketProducts: proto.Uint64(0), ManagerRetirementDiscardedPacketProducts: proto.Uint64(7)},
+		{ManagerRetirementDiscardedPacketProducts: proto.Uint64(0)},
+		{ShutdownDiscardedPacketProducts: proto.Uint64(8)},
+		{},
+	} {
+		input := proto.Clone(stats).(*management.HunterStats)
+		update(input)
+		first := snapshot()
+		for _, ptr := range []*uint64{input.ShutdownDiscardedPacketProducts, input.ManagerRetirementDiscardedPacketProducts, first.ShutdownDiscardedPacketProducts, first.ManagerRetirementDiscardedPacketProducts} {
+			if ptr != nil {
+				*ptr = 99
+			}
+		}
+		update(nil)
+		got := snapshot()
+		require.Equal(t, stats.ShutdownDiscardedPacketProducts, got.ShutdownDiscardedPacketProducts)
+		require.Equal(t, stats.ManagerRetirementDiscardedPacketProducts, got.ManagerRetirementDiscardedPacketProducts)
+	}
+}

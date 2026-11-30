@@ -150,7 +150,11 @@ type HunterContribution struct {
 	BatchQueueRefusedPacketProductsKnown             bool
 	CaptureQueueRetiredPacketProductsKnown           bool
 	RetirementDiscards                               uint64
+	ShutdownDiscardedPacketProducts                  uint64
+	ManagerRetirementDiscardedPacketProducts         uint64
 	RetirementDiscardsKnown                          bool // false: unavailable from legacy or absent source statistics
+	ShutdownDiscardedPacketProductsKnown             bool // false: unavailable from legacy or absent source statistics
+	ManagerRetirementDiscardedPacketProductsKnown    bool // false: unavailable from legacy or absent source statistics
 	BatchChannelDrops                                uint64
 	CaptureBufferRegularLen                          uint64
 	CaptureBufferRegularCapacity                     uint64
@@ -786,7 +790,11 @@ func (s *StatisticsView) prepareDistributedStats() {
 			BatchQueueRefusedPacketProductsKnown:             hunter.BatchQueueRefusedPacketProductsKnown,
 			CaptureQueueRetiredPacketProductsKnown:           hunter.CaptureQueueRetiredPacketProductsKnown,
 			RetirementDiscards:                               hunter.RetirementDiscards,
+			ShutdownDiscardedPacketProducts:                  hunter.ShutdownDiscardedPacketProducts,
+			ManagerRetirementDiscardedPacketProducts:         hunter.ManagerRetirementDiscardedPacketProducts,
 			RetirementDiscardsKnown:                          hunter.RetirementDiscardsKnown,
+			ShutdownDiscardedPacketProductsKnown:             hunter.ShutdownDiscardedPacketProductsKnown,
+			ManagerRetirementDiscardedPacketProductsKnown:    hunter.ManagerRetirementDiscardedPacketProductsKnown,
 			CaptureBufferRegularLen:                          hunter.CaptureBufferRegularLen,
 			CaptureBufferRegularCapacity:                     hunter.CaptureBufferRegularCapacity,
 			CaptureBufferSIPLen:                              hunter.CaptureBufferSIPLen,

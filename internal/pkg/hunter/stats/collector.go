@@ -49,6 +49,9 @@ type Collector struct {
 	admissionProvider                           atomic.Value // stores func() *management.MediaAdmissionStatus
 	packetsCaptured, packetsMatched             atomic.Uint64
 	packetsForwarded, packetsDropped            atomic.Uint64
+	discardStagesKnown                          atomic.Bool
+	shutdownDiscardedPacketProducts             atomic.Uint64
+	managerRetirementDiscardedPacketProducts    atomic.Uint64
 	retirementDiscards                          atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
@@ -236,6 +239,37 @@ func (c *Collector) IncrementRetirementDiscards(count uint64) {
 	c.add(&c.retirementDiscards, count)
 }
 
+// EnablePacketDiscardCounters publishes measured zero once this run owns a packet path.
+func (c *Collector) EnablePacketDiscardCounters() {
+	c.discardStagesKnown.Store(true)
+}
+
+// RecordCustodyDiscard preserves the retirement aggregate for abandoned custody.
+func (c *Collector) RecordCustodyDiscard(count uint64, shutdown bool) {
+	c.recordPacketDiscard(count, shutdown, &c.retirementDiscards)
+}
+
+// RecordRetiredProducerRefusal preserves the historical drop aggregate for a
+// concrete product refused before the producer took custody.
+func (c *Collector) RecordRetiredProducerRefusal(count uint64, shutdown bool) {
+	c.recordPacketDiscard(count, shutdown, &c.packetsDropped)
+}
+
+func (c *Collector) recordPacketDiscard(count uint64, shutdown bool, legacy *atomic.Uint64) {
+	if count == 0 {
+		return
+	}
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	c.discardStagesKnown.Store(true)
+	counterutil.Add(legacy, count, &c.counterSaturated)
+	stage := &c.managerRetirementDiscardedPacketProducts
+	if shutdown {
+		stage = &c.shutdownDiscardedPacketProducts
+	}
+	counterutil.Add(stage, count, &c.counterSaturated)
+}
+
 func (c *Collector) GetRetirementDiscards() uint64 { return c.retirementDiscards.Load() }
 
 // GetDropCounts samples each stage once. Legacy batch-channel accounting still
@@ -332,6 +366,13 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	if counts.RawDestinationRefusedPacketProductsKnown {
 		rawDestinationRefused = proto.Uint64(counts.RawDestinationRefusedPacketProducts)
 	}
+	var shutdownDiscarded, managerDiscarded *uint64
+	if counts.ShutdownDiscardedPacketProductsKnown {
+		shutdownDiscarded = proto.Uint64(counts.ShutdownDiscardedPacketProducts)
+	}
+	if counts.ManagerRetirementDiscardedPacketProductsKnown {
+		managerDiscarded = proto.Uint64(counts.ManagerRetirementDiscardedPacketProducts)
+	}
 	var selected *uint64
 	if counts.SelectedPacketProductsKnown {
 		selected = proto.Uint64(counts.SelectedPacketProducts)
@@ -358,6 +399,8 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		CaptureBufferRegularDrops:                   counts.RegularDropped,
 		CaptureBufferSipDrops:                       counts.SIPDropped,
 		CaptureBufferSipDemotions:                   counts.SIPDemoted,
+		ShutdownDiscardedPacketProducts:             shutdownDiscarded,
+		ManagerRetirementDiscardedPacketProducts:    managerDiscarded,
 		RetirementDiscards:                          &retirementDiscards,
 		BatchChannelDrops:                           batchDrops,
 		BatchQueueRefusedPacketProducts:             &queueRefused,

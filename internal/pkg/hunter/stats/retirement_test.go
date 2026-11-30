@@ -3,6 +3,7 @@
 package stats
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,4 +32,26 @@ func TestRetirementDiscardsPreserveCompatibilityWithoutBatchChannelAlias(t *test
 	require.Zero(t, collector.GetCaptured())
 	require.Zero(t, collector.GetMatched())
 	require.Zero(t, collector.GetForwarded())
+}
+
+func TestDiscardStagesSaturateWithinLegacySourceSnapshot(t *testing.T) {
+	c := New()
+	require.Nil(t, c.ToProto(0).ShutdownDiscardedPacketProducts)
+	require.Nil(t, c.ToProto(0).ManagerRetirementDiscardedPacketProducts)
+	c.EnablePacketDiscardCounters()
+	before := c.ToProto(0)
+	require.NotNil(t, before.ShutdownDiscardedPacketProducts)
+	require.NotNil(t, before.ManagerRetirementDiscardedPacketProducts)
+	c.RecordCustodyDiscard(math.MaxUint64, false)
+	c.RecordRetiredProducerRefusal(1, false)
+	c.RecordCustodyDiscard(2, true)
+	c.RecordRetiredProducerRefusal(3, true)
+	s := c.ToProto(0)
+	require.Equal(t, uint64(math.MaxUint64), s.GetManagerRetirementDiscardedPacketProducts())
+	require.EqualValues(t, 5, s.GetShutdownDiscardedPacketProducts())
+	require.Equal(t, uint64(math.MaxUint64), s.GetRetirementDiscards())
+	require.EqualValues(t, 4, s.BatchChannelDrops)
+	require.Equal(t, uint64(math.MaxUint64), s.PacketsDropped)
+	require.True(t, s.GetCountersSaturated())
+	require.False(t, before.GetCountersSaturated())
 }

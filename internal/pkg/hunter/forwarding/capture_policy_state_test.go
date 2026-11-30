@@ -125,6 +125,10 @@ func TestCapturePolicyStateSupersededProducerCannotMutateOrSeal(t *testing.T) {
 	require.Equal(t, 3, releases, "queued custody releases once at the actual retired owner")
 	require.NoError(t, first.Close())
 	require.Equal(t, 3, releases)
+	snapshot := first.statsCollector.(*stats.Collector).ToProto(0)
+	require.EqualValues(t, 3, snapshot.GetManagerRetirementDiscardedPacketProducts())
+	require.EqualValues(t, 1, snapshot.GetObservedCaptureBoundaryRefusedAttempts())
+	require.Zero(t, snapshot.GetShutdownDiscardedPacketProducts())
 	require.True(t, second.WithObservedCaptureBoundary(second.captureGeneration, func() bool { mutations++; return true }))
 	require.Equal(t, 1, mutations)
 }
@@ -172,6 +176,12 @@ func TestCapturePolicyStateFailedPublicationKeepsInvalidationAcrossReconnect(t *
 			policy := "old"
 			if published {
 				policy = "new"
+				_, err := first.AddObservedPacket(packet())
+				require.ErrorIs(t, err, ErrCaptureProvenance)
+				snapshot := first.statsCollector.(*stats.Collector).ToProto(0)
+				require.EqualValues(t, 1, snapshot.BatchChannelDrops)
+				require.Zero(t, snapshot.GetManagerRetirementDiscardedPacketProducts())
+				require.Zero(t, snapshot.GetShutdownDiscardedPacketProducts())
 			}
 			second := captureStateManager(t, state, policy, false)
 			require.Equal(t, first.captureGeneration, second.captureGeneration)

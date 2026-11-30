@@ -93,7 +93,7 @@ func TestStatisticsStageLossSourceAvailabilityTriStateAndOwnedSnapshot(t *testin
 
 func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	reported, unreported := true, false
-	current := HunterInfo{ID: "current", SourceStatsReported: &reported, PacketsCaptured: 20, PacketsDropped: 7, RetirementDiscards: 7, RetirementDiscardsKnown: true}
+	current := HunterInfo{ID: "current", SourceStatsReported: &reported, PacketsCaptured: 20, PacketsDropped: 7, RetirementDiscards: 7, RetirementDiscardsKnown: true, ShutdownDiscardedPacketProductsKnown: true, ManagerRetirementDiscardedPacketProducts: 3, ManagerRetirementDiscardedPacketProductsKnown: true}
 	view := NewStatisticsView()
 	for _, tc := range []struct {
 		name    string
@@ -122,8 +122,23 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.InDelta(t, 35, stats.OverallDropRate, 1e-12)
 	require.Contains(t, ansi.Strip(view.renderDistributedSubView()), "Retirement discards: 7")
 	require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Retirement discards (packet envelopes): 7")
+	require.Contains(t, view.renderHunterStageLosses(), "Shutdown discarded packet products: 0")
+	require.Contains(t, view.renderHunterStageLosses(), "Manager-retirement discarded packet products: 3")
+	nodes := NewNodesView()
+	nodes.SetSize(160, 100)
+	nodes.SetHunters([]HunterInfo{current})
+	nodes.selectedIndex = 0
+	nodes.PreparePresentation()
+	require.Contains(t, ansi.Strip(nodes.View()), "Shutdown discarded packet products: 0")
+	require.Contains(t, ansi.Strip(nodes.View()), "Manager-retirement discarded packet products: 3")
+	current.SourceStatsReported = &unreported
+	nodes.SetHunters([]HunterInfo{current})
+	nodes.PreparePresentation()
+	require.Contains(t, ansi.Strip(nodes.View()), "Manager-retirement discarded packet products: unavailable")
 	view.UpdateDistributedStats([]HunterInfo{{ID: "legacy", SourceStatsReported: &reported}}, nil)
 	view.GetDistributedStats()
+	require.Contains(t, view.renderHunterStageLosses(), "Shutdown discarded packet products: unavailable")
+	require.Contains(t, view.renderHunterStageLosses(), "Manager-retirement discarded packet products: unavailable")
 	require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Retirement discards (packet envelopes): unavailable")
 }
 

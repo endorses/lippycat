@@ -798,6 +798,14 @@ message BatchStats {
     // or custody admission. Replay and sends do not increment it. Absent means
     // unavailable, and a present zero is measured in the source counter epoch.
     optional uint64 selected_packet_products = 29;
+    // Packet products discarded during source shutdown. A concrete envelope refused
+    // at the closed producer can contribute before selection. Nonadditive with
+    // legacy drop totals. Source counter_epoch; absent is unavailable, zero measured.
+    optional uint64 shutdown_discarded_packet_products = 30;
+    // Packet products discarded when a forwarding manager retires while the source
+    // continues. Nonadditive with legacy drop totals. Source counter_epoch; absent
+    // is unavailable (including native tap), zero measured.
+    optional uint64 manager_retirement_discarded_packet_products = 31;
 }
 
 // StreamControl messages from processor to hunter

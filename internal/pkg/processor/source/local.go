@@ -1768,7 +1768,7 @@ func (s *LocalSource) publishBatch() (completion func()) {
 		case s.batches <- batch:
 			return nil
 		case <-s.ctx.Done():
-			s.stats.AddRetirementDiscards(uint64(len(batch.Envelopes)))
+			s.stats.addShutdownDiscards(uint64(len(batch.Envelopes)))
 			return func() { batch.ReleaseForwardingPayloads(); batch.RunAfterProcess() }
 		}
 	}

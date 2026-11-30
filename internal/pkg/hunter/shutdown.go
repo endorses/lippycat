@@ -399,8 +399,14 @@ func (h *Hunter) shutdownResult(state *hunterShutdownState, joined bool) error {
 }
 
 func (h *Hunter) shutdownPublicationAllowed() bool {
+	return !h.shutdownPublicationEnded()
+}
+
+// A stop request still permits draining. Only a finished/aborted drain or an
+// elapsed budget ends publication for every forwarding generation.
+func (h *Hunter) shutdownPublicationEnded() bool {
 	state := h.shutdown.Load()
-	return state == nil || !state.coordinator.Aborted() && !state.coordinator.TotalExpired()
+	return state != nil && (state.coordinator.Aborted() || state.coordinator.TotalExpired())
 }
 
 // A changed authority cannot reopen source admission during drain. Fail closed

@@ -10,6 +10,13 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+func stageProductCount(count uint64, known bool) string {
+	if !known {
+		return "unavailable"
+	}
+	return strconv.FormatUint(count, 10)
+}
+
 func (s *StatisticsView) renderHunterStageLosses() string {
 	if s.distributedStats == nil || len(s.distributedStats.HunterContributions) == 0 {
 		return ""
@@ -107,6 +114,8 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 			retirement = strconv.FormatUint(hunter.RetirementDiscards, 10)
 		}
 		result.WriteString("    Retirement discards (packet envelopes): " + retirement + "\n")
+		result.WriteString("    Shutdown discarded packet products: " + stageProductCount(hunter.ShutdownDiscardedPacketProducts, hunter.ShutdownDiscardedPacketProductsKnown) + "\n")
+		result.WriteString("    Manager-retirement discarded packet products: " + stageProductCount(hunter.ManagerRetirementDiscardedPacketProducts, hunter.ManagerRetirementDiscardedPacketProductsKnown) + "\n")
 		for _, field := range []struct {
 			name  string
 			value uint64

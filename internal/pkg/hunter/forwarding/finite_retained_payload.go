@@ -116,12 +116,12 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 				}
 			}
 		}
-		envelope.ReleaseLocalSelection()
-		envelope.ReleasePreparedMetadata()
 		if !errors.Is(err, ErrCaptureProvenance) {
 			m.markFiniteReplayProductionIncomplete(err)
-			m.statsCollector.IncrementDropped(1)
+			m.recordFiniteAdmissionFailure(err)
 		}
+		envelope.ReleaseLocalSelection()
+		envelope.ReleasePreparedMetadata()
 		return err
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -269,10 +270,12 @@ func TestFiniteReplayQueueRefusesToDowngradeFileSidecars(t *testing.T) {
 func TestFiniteReplayQueueCancellationSettlesBlockedProducerOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
-		stats := &flowStats{}
+		collector := stats.New()
+		var cutoff atomic.Bool
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		producer := newFiniteReplayProducer(t, ctx, queue, stats)
+		producer, err := NewChecked(Config{BatchSize: 1, HunterID: "edge", FiniteReplayQueue: queue, ShutdownCutoff: cutoff.Load}, collector, nil, ctx, queue.batches)
+		require.NoError(t, err)
 		defer func() { require.NoError(t, producer.Close()) }()
 		first, second := replayQueuePacket(t, 1), replayQueuePacket(t, 2)
 		var released atomic.Int32
@@ -284,10 +287,14 @@ func TestFiniteReplayQueueCancellationSettlesBlockedProducerOnce(t *testing.T) {
 		go func() { producer.SendBatch(); close(sealed) }()
 		synctest.Wait()
 		require.Zero(t, released.Load())
+		cutoff.Store(true)
 		cancel()
 		<-sealed
 		require.EqualValues(t, 1, released.Load())
-		require.EqualValues(t, 1, stats.retirement.Load())
+		snapshot := collector.ToProto(0)
+		require.EqualValues(t, 1, snapshot.GetRetirementDiscards())
+		require.EqualValues(t, 1, snapshot.GetShutdownDiscardedPacketProducts())
+		require.Zero(t, snapshot.GetManagerRetirementDiscardedPacketProducts())
 		require.True(t, queue.Incomplete())
 		require.Len(t, queue.batches, 1)
 		batch := <-queue.batches

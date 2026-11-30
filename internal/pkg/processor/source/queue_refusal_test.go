@@ -13,7 +13,7 @@ import (
 func TestBatchQueueRefusalCounterSaturatesWithoutCountingOtherDrops(t *testing.T) {
 	s := NewAtomicStats()
 	s.AddDropped(4)
-	s.AddRetirementDiscards(2)
+	s.addShutdownDiscards(2)
 	require.True(t, s.Snapshot().BatchQueueRefusedPacketProductsKnown)
 	require.Zero(t, s.Snapshot().BatchQueueRefusedPacketProducts)
 	s.AddBatchQueueRefusedPacketProducts(math.MaxUint64 - 1)

@@ -4,6 +4,7 @@ package forwarding
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,6 +66,8 @@ func TestBestEffortPendingBatchRetiresBeforeAdmission(t *testing.T) {
 				manager.Wait()
 				require.Empty(t, stream.sent)
 				require.EqualValues(t, 2, collector.GetRetirementDiscards())
+				require.EqualValues(t, 2, collector.ToProto(0).GetManagerRetirementDiscardedPacketProducts())
+				require.Zero(t, collector.ToProto(0).GetShutdownDiscardedPacketProducts())
 				require.Zero(t, collector.ToProto(0).BatchChannelDrops)
 				require.Len(t, queue, 1, "the successor still owns queued work")
 				require.NoError(t, manager.Close())
@@ -213,4 +216,82 @@ func TestBestEffortPausedPendingDoesNotConsumeLaterDiskTicks(t *testing.T) {
 			require.Zero(t, manager.GetDiskBufferMetrics().PendingBatches)
 		})
 	}
+}
+
+// A concrete product refused by a retired callback has always contributed to
+// the legacy post-capture total. Staged and pending custody has a different
+// legacy owner. Both must carry the same frozen lifecycle stage.
+func TestRetiredProducerDiscardsKeepClosureReasonAndLegacyOwners(t *testing.T) {
+	for _, shutdown := range []bool{true, false} {
+		t.Run(map[bool]string{true: "shutdown", false: "replacement"}[shutdown], func(t *testing.T) {
+			var cutoff atomic.Bool
+			c := stats.New()
+			q := make(chan *pipeline.PacketBatch, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			m := New(Config{BatchSize: 3, ShutdownCutoff: cutoff.Load, DeferAdmission: true}, c, nil, ctx, q)
+			t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+			require.False(t, m.AddPacketToBatch(packet()))
+			require.False(t, m.AddPacketToBatch(packet()))
+			before := c.ToProto(0)
+			require.NotNil(t, before.ShutdownDiscardedPacketProducts)
+			require.NotNil(t, before.ManagerRetirementDiscardedPacketProducts)
+			cutoff.Store(shutdown)
+			cancel()
+			m.Wait()
+			require.NoError(t, m.Close())
+			cutoff.Store(!shutdown)
+			require.NoError(t, m.Close())
+			require.False(t, m.AddPacketToBatch(packet()))
+			_, err := m.AddObservedPacket(packet())
+			require.ErrorIs(t, err, ErrCaptureProvenance)
+			require.False(t, m.AddPacketToBatch(nil))
+			after := c.ToProto(0)
+			require.EqualValues(t, 2, after.BatchChannelDrops)
+			require.EqualValues(t, 2, after.GetRetirementDiscards())
+			require.EqualValues(t, 4, after.PacketsDropped)
+			require.Zero(t, after.GetSelectedPacketProducts())
+			wantShutdown, wantManager := uint64(0), uint64(4)
+			if shutdown {
+				wantShutdown, wantManager = wantManager, wantShutdown
+			}
+			require.Equal(t, wantShutdown, after.GetShutdownDiscardedPacketProducts())
+			require.Equal(t, wantManager, after.GetManagerRetirementDiscardedPacketProducts())
+
+			nextCtx, cancelNext := context.WithCancel(t.Context())
+			next := New(Config{DeferAdmission: true, BatchSize: 1}, c, nil, nextCtx, q)
+			t.Cleanup(func() { cancelNext(); next.Wait(); require.NoError(t, next.Close()) })
+			require.True(t, next.AddPacketToBatch(packet()))
+			next.SendBatch()
+			batch := <-q
+			defer releasePayloads(batch.Packets)
+			require.True(t, batch.Stats.ShutdownDiscardedPacketProductsKnown)
+			require.True(t, batch.Stats.ManagerRetirementDiscardedPacketProductsKnown)
+			require.Equal(t, wantShutdown, batch.Stats.ShutdownDiscardedPacketProducts)
+			require.Equal(t, wantManager, batch.Stats.ManagerRetirementDiscardedPacketProducts)
+			require.Equal(t, after.CounterEpoch, batch.Stats.CounterEpoch)
+			require.Zero(t, before.GetManagerRetirementDiscardedPacketProducts())
+			require.Zero(t, before.GetShutdownDiscardedPacketProducts())
+		})
+	}
+}
+
+func TestShutdownCutoffCountsOnlyQueuedSurvivorsBeforeTransport(t *testing.T) {
+	c := stats.New()
+	ctx, cancel := context.WithCancel(t.Context())
+	m := New(Config{DeferAdmission: true, ShutdownCutoff: func() bool { return true }}, c, nil, ctx, make(chan *pipeline.PacketBatch, 1))
+	t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+	sent := make(chan *data.PacketBatch, 1)
+	m.SetStream(&sendErrorTestStream{recordingStream: recordingStream{ctx: ctx}, batches: sent})
+	m.SetApplicationFilter(&revalidationFilter{})
+	kept, rejected := selectedRevalidationPacket(), selectedRevalidationPacket()
+	rejected.LocalSelection.Direct["surviving"] = [32]byte{2}
+	require.False(t, m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{kept, rejected}}))
+	require.Empty(t, sent)
+	s := c.ToProto(0)
+	require.EqualValues(t, 1, s.GetSelectionRevalidationRejectedPacketProducts())
+	require.EqualValues(t, 1, s.GetShutdownDiscardedPacketProducts())
+	require.Zero(t, s.GetManagerRetirementDiscardedPacketProducts())
+	require.EqualValues(t, 1, s.GetRetirementDiscards())
+	require.EqualValues(t, 2, s.PacketsDropped)
+	require.Zero(t, s.GetSendErrorPacketProducts())
 }

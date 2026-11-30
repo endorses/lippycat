@@ -54,13 +54,13 @@ func (m *Manager) admitFiniteRaw(buffer *capture.PacketBuffer, envelope *pipelin
 				err = m.connCtx.Err()
 			}
 		}
-		envelope.ReleaseLocalSelection()
-		envelope.ReleasePreparedMetadata()
 		if !errors.Is(err, ErrCaptureProvenance) {
 			m.markFiniteReplayProductionIncomplete(err)
-			m.statsCollector.IncrementDropped(1)
+			m.recordFiniteAdmissionFailure(err)
 			logger.Error("Failed to admit finite raw packet", "error", err)
 		}
+		envelope.ReleaseLocalSelection()
+		envelope.ReleasePreparedMetadata()
 		return
 	}
 }

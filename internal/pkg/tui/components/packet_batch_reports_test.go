@@ -24,7 +24,10 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	report := receiverReportFixture()
 	zero := uint64(0)
 	report.Reports[0].Stats.RawDestinationRefusedPacketProducts = &zero
+	report.Reports[0].Stats.ShutdownDiscardedPacketProducts = &zero
 	text := strings.Join(packetBatchReportLines(report), "\n")
+	require.Contains(t, text, "Shutdown discarded packet products: 0")
+	require.Contains(t, text, "Manager-retirement discarded packet products: unavailable")
 	require.Contains(t, text, "Raw destination refused packet products: 0")
 	for _, want := range []string{"Last received batch report", "receiver receiver", "relay peer relay", "Ingress owner epoch: owner", "Source origin unsafe", "Producer session: session", "Capture epoch: capture", "batch sequence 5", "1970-01-01T00:00:01Z", "1970-01-01T00:00:02Z", "historical", "duplicate: true", "counter epoch: collector", "saturated lower-bound counts: true", "Captured packets 100", "legacy dropped aggregate 3", "queue-refused subset 0 (not additive)", "SIP demotions 0 (not loss)", "regular 0/0", "buffer usage: 0%"} {
 		require.Contains(t, text, want)

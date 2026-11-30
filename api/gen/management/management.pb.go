@@ -2272,8 +2272,16 @@ type HunterStats struct {
 	// or custody admission. Replay and sends do not increment it. Absent means
 	// unavailable, and a present zero is measured in the source counter epoch.
 	SelectedPacketProducts *uint64 `protobuf:"varint,61,opt,name=selected_packet_products,json=selectedPacketProducts,proto3,oneof" json:"selected_packet_products,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Packet products discarded during source shutdown. A concrete envelope refused
+	// at the closed producer can contribute before selection. Nonadditive with
+	// legacy drop totals. Source counter_epoch; absent is unavailable, zero measured.
+	ShutdownDiscardedPacketProducts *uint64 `protobuf:"varint,62,opt,name=shutdown_discarded_packet_products,json=shutdownDiscardedPacketProducts,proto3,oneof" json:"shutdown_discarded_packet_products,omitempty"`
+	// Packet products discarded when a forwarding manager retires while the source
+	// continues. Nonadditive with legacy drop totals. Source counter_epoch; absent
+	// is unavailable (including native tap), zero measured.
+	ManagerRetirementDiscardedPacketProducts *uint64 `protobuf:"varint,63,opt,name=manager_retirement_discarded_packet_products,json=managerRetirementDiscardedPacketProducts,proto3,oneof" json:"manager_retirement_discarded_packet_products,omitempty"`
+	unknownFields                            protoimpl.UnknownFields
+	sizeCache                                protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2729,6 +2737,20 @@ func (x *HunterStats) GetRawDestinationRefusedPacketProducts() uint64 {
 func (x *HunterStats) GetSelectedPacketProducts() uint64 {
 	if x != nil && x.SelectedPacketProducts != nil {
 		return *x.SelectedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetShutdownDiscardedPacketProducts() uint64 {
+	if x != nil && x.ShutdownDiscardedPacketProducts != nil {
+		return *x.ShutdownDiscardedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetManagerRetirementDiscardedPacketProducts() uint64 {
+	if x != nil && x.ManagerRetirementDiscardedPacketProducts != nil {
+		return *x.ManagerRetirementDiscardedPacketProducts
 	}
 	return 0
 }
@@ -13116,7 +13138,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x8a!\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x99#\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -13184,7 +13206,9 @@ const file_management_proto_rawDesc = "" +
 	"&best_effort_handed_off_packet_products\x18; \x01(\x04H\bR!bestEffortHandedOffPacketProducts\x88\x01\x01\x12Y\n" +
 	"'raw_destination_refused_packet_products\x18< \x01(\x04H\tR#rawDestinationRefusedPacketProducts\x88\x01\x01\x12=\n" +
 	"\x18selected_packet_products\x18= \x01(\x04H\n" +
-	"R\x16selectedPacketProducts\x88\x01\x01B\x16\n" +
+	"R\x16selectedPacketProducts\x88\x01\x01\x12P\n" +
+	"\"shutdown_discarded_packet_products\x18> \x01(\x04H\vR\x1fshutdownDiscardedPacketProducts\x88\x01\x01\x12c\n" +
+	",manager_retirement_discarded_packet_products\x18? \x01(\x04H\fR(managerRetirementDiscardedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -13195,7 +13219,9 @@ const file_management_proto_rawDesc = "" +
 	"(_queued_boundary_refused_packet_productsB)\n" +
 	"'_best_effort_handed_off_packet_productsB*\n" +
 	"(_raw_destination_refused_packet_productsB\x1b\n" +
-	"\x19_selected_packet_products\"\x95\x02\n" +
+	"\x19_selected_packet_productsB%\n" +
+	"#_shutdown_discarded_packet_productsB/\n" +
+	"-_manager_retirement_discarded_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

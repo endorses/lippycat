@@ -97,6 +97,8 @@ type ConnectedHunter struct {
 	SendErrorPacketProducts                     *uint64 // nil: peer did not report RPC send diagnostics
 	BatchQueueRefusedPacketProducts             *uint64 // nil: legacy peer did not report this measurement
 	CaptureQueueRetiredPacketProducts           *uint64 // nil: legacy peer did not report this measurement
+	ShutdownDiscardedPacketProducts             *uint64
+	ManagerRetirementDiscardedPacketProducts    *uint64
 	RetirementDiscards                          *uint64 // nil: legacy peer did not report this stage
 	BatchChannelDrops                           uint64
 	CaptureBufferRegularLen                     uint64
@@ -526,6 +528,8 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			if stats.CaptureQueueRetiredPacketProducts != nil {
 				hunter.CaptureQueueRetiredPacketProducts = proto.Uint64(*stats.CaptureQueueRetiredPacketProducts)
 			}
+			hunter.ShutdownDiscardedPacketProducts = types.CloneOptionalUint64(stats.ShutdownDiscardedPacketProducts)
+			hunter.ManagerRetirementDiscardedPacketProducts = types.CloneOptionalUint64(stats.ManagerRetirementDiscardedPacketProducts)
 			hunter.RetirementDiscards = nil
 			if stats.RetirementDiscards != nil {
 				hunter.RetirementDiscards = proto.Uint64(*stats.RetirementDiscards)
@@ -751,6 +755,8 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		if hunter.CaptureQueueRetiredPacketProducts != nil {
 			snapshot.CaptureQueueRetiredPacketProducts = proto.Uint64(*hunter.CaptureQueueRetiredPacketProducts)
 		}
+		snapshot.ShutdownDiscardedPacketProducts = types.CloneOptionalUint64(hunter.ShutdownDiscardedPacketProducts)
+		snapshot.ManagerRetirementDiscardedPacketProducts = types.CloneOptionalUint64(hunter.ManagerRetirementDiscardedPacketProducts)
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
 		}

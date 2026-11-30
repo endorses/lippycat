@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
@@ -49,9 +51,9 @@ type offlineCursor struct {
 	closer             io.Closer
 	decompressor       io.Closer
 	linkType           layers.LinkType
-	bpf                *pcap.BPF
-	filter             string
-	bpfByLink          map[layers.LinkType]*pcap.BPF
+	bpf                *bpfutil.OfflinePredicate
+	predicate          *bpfutil.Predicate
+	bpfByLink          map[layers.LinkType]*bpfutil.OfflinePredicate
 	sectionKnown       bool
 	sectionID          uint32
 	fragmentNamespaces map[uint32]string
@@ -74,6 +76,30 @@ type offlineCursor struct {
 }
 
 func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter string, sourceIndex uint32) (_ *offlineCursor, err error) {
+	return newOfflinePredicateCursor(ctx, dev, sourceIndex, scalarOfflinePredicate(filter))
+}
+
+func scalarOfflinePredicate(filter string) *bpfutil.Predicate {
+	if strings.TrimSpace(filter) == "" {
+		return nil
+	}
+	return &bpfutil.Predicate{All: []string{filter}}
+}
+
+func offlinePredicate(filter string, options CaptureOptions) (*bpfutil.Predicate, error) {
+	if options.OfflinePredicate != nil {
+		if filter != "" {
+			return nil, errors.New("offline capture cannot supply both scalar and structured filters")
+		}
+		if len(options.OfflinePredicate.All) == 0 && len(options.OfflinePredicate.Any) == 0 {
+			return nil, nil
+		}
+		return options.OfflinePredicate, nil
+	}
+	return scalarOfflinePredicate(filter), nil
+}
+
+func newOfflinePredicateCursor(ctx context.Context, dev pcaptypes.PcapInterface, sourceIndex uint32, predicate *bpfutil.Predicate) (_ *offlineCursor, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -225,9 +251,9 @@ func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter s
 		c.reader, c.linkType = r, r.LinkType()
 	}
 
-	c.filter = filter
-	if filter != "" {
-		c.bpfByLink = make(map[layers.LinkType]*pcap.BPF)
+	c.predicate = predicate
+	if predicate != nil {
+		c.bpfByLink = make(map[layers.LinkType]*bpfutil.OfflinePredicate)
 		if err := c.selectBPF(c.linkType); err != nil {
 			return nil, err
 		}
@@ -667,7 +693,7 @@ func (c *offlineCursor) selectRecordDomain(info offline.CaptureContext) error {
 		if c.sectionKnown {
 			c.resetESPCaches()
 			c.fragmentEstimate = 0
-			c.bpfByLink = make(map[layers.LinkType]*pcap.BPF)
+			c.bpfByLink = make(map[layers.LinkType]*bpfutil.OfflinePredicate)
 		}
 		c.fragmentNamespaces = make(map[uint32]string)
 		c.ip6Domains = make(map[uint32]*IPv6Defragmenter)
@@ -681,7 +707,7 @@ func (c *offlineCursor) selectRecordDomain(info offline.CaptureContext) error {
 	return c.selectBPF(c.linkType)
 }
 func (c *offlineCursor) selectBPF(link layers.LinkType) error {
-	if c.filter == "" {
+	if c.predicate == nil {
 		return nil
 	}
 	if filter, ok := c.bpfByLink[link]; ok {
@@ -696,9 +722,9 @@ func (c *offlineCursor) selectBPF(link layers.LinkType) error {
 	if c.readerReservation != nil {
 		snaplen = int(c.readerReservation.budget.limits.MaxPacketBytes)
 	}
-	filter, err := pcap.NewBPF(native, snaplen, c.filter)
+	filter, err := c.predicate.CompileOffline(native, snaplen)
 	if err != nil {
-		return fmt.Errorf("compile BPF %q for link type %d: %w", c.filter, link, err)
+		return fmt.Errorf("compile BPF for link type %d: %w", link, err)
 	}
 	c.bpfByLink[link], c.bpf = filter, filter
 	return nil

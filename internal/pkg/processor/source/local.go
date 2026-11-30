@@ -284,6 +284,7 @@ type LocalSource struct {
 	boundaryMu         sync.Mutex
 	captureLinks       []layers.LinkType // Confirmed live link types, protected by mu.
 	captureError       chan error
+	offlinePredicate   *bpfutil.Predicate
 	offlineErrorMu     sync.Mutex
 	offlineError       error
 	offlineCleanupMu   sync.Mutex
@@ -1880,7 +1881,7 @@ func (s *LocalSource) SetTransportBPFFilter(filter string) error {
 
 func (s *LocalSource) setBPFFilter(filter string, policyBoundary bool) error {
 	if len(s.config.OfflineFiles) > 0 {
-		return s.setOfflineBPFFilter(filter, policyBoundary)
+		return s.setOfflineBPFFilter(filter, policyBoundary, nil)
 	}
 	s.boundaryMu.Lock()
 	defer s.boundaryMu.Unlock()
@@ -2020,8 +2021,12 @@ func validateConfiguredLiveBPFFilter(filter string, links []layers.LinkType, int
 // with filter. It serializes live policy changes so callers can safely reset
 // stateful analysis and rotate producer identity in apply.
 func (s *LocalSource) ApplyPolicyBoundary(ctx context.Context, filter string, apply func() error) error {
+	return s.ApplyCapturePolicyBoundary(ctx, filter, nil, apply)
+}
+
+func (s *LocalSource) ApplyCapturePolicyBoundary(ctx context.Context, filter string, predicate *bpfutil.Predicate, apply func() error) error {
 	if len(s.config.OfflineFiles) > 0 {
-		return s.applyInitialOfflinePolicy(ctx, filter, apply)
+		return s.applyInitialOfflinePolicy(ctx, filter, predicate, apply)
 	}
 	if apply == nil {
 		return nil

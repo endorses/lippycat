@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -731,6 +732,10 @@ func (pb *PacketBuffer) CloseInputs() {
 // preserves original fragments so validation and packet sinks see captured bytes.
 // Dedicated VoIP capture opts into reassembly for SIP messages exceeding the MTU.
 type CaptureOptions struct {
+	// OfflinePredicate supplies independently authored clauses for managed
+	// finite capture. The scalar filter argument must be empty when supplied.
+	OfflinePredicate *bpfutil.Predicate
+
 	// OnOfflineFragmentDiagnostics observes one terminal physical read-pass summary.
 	// It excludes header preflight and prepared replay; see OfflineFragmentObserver.
 	OnOfflineFragmentDiagnostics OfflineFragmentObserver

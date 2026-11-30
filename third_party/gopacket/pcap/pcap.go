@@ -641,6 +641,15 @@ func (b *BPF) Matches(ci gopacket.CaptureInfo, data []byte) bool {
 	return b.pcapOfflineFilter(ci, data)
 }
 
+// PCAP allows a record with a nonzero wire length and no captured bytes.
+// libpcap evaluates length tests from the header even for such records.
+func packetDataPointer(data []byte) unsafe.Pointer {
+	if len(data) == 0 {
+		return nil
+	}
+	return unsafe.Pointer(&data[0])
+}
+
 // Version returns pcap_lib_version.
 func Version() string {
 	return pcapLibVersion()

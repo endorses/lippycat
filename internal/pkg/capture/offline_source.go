@@ -40,6 +40,10 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 		return fmt.Errorf("offline capture supports at most %d sources (got %d)", maxFiles, len(paths))
 	}
 	options = options.Clone()
+	predicate, err := offlinePredicate(filter, options)
+	if err != nil {
+		return err
+	}
 	if options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {
 		return errors.New("offline source runner does not support live socket or dynamic capture options")
 	}
@@ -80,7 +84,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 	// opening the next; execution must match these retained metadata baselines.
 	baselines := make([]os.FileInfo, len(devices))
 	for i, dev := range devices {
-		cursor, err := newOfflineCursor(ctx, dev, filter, uint32(i))
+		cursor, err := newOfflinePredicateCursor(ctx, dev, uint32(i), predicate)
 		if err != nil {
 			return err
 		}
@@ -126,7 +130,7 @@ func RunOfflineSourceOrderStream(ctx context.Context, paths []string, filter str
 		}
 		inputCtx := context.WithValue(ctx, offlineInputBaselineKey{}, baselines[i])
 		inputCtx = context.WithValue(inputCtx, offlineRuntimeErrorKey{}, reportRuntime)
-		cursor, err := newOfflineCursor(inputCtx, dev, filter, uint32(i))
+		cursor, err := newOfflinePredicateCursor(inputCtx, dev, uint32(i), predicate)
 		if err != nil {
 			reportRuntime(err)
 			producerErr = err

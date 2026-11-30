@@ -52,7 +52,7 @@ type Manager struct {
 	hunterID              string
 	offlineValidated      bool
 	offlineNextPrepared   bool
-	offlineExpression     string
+	offlinePredicate      *bpfutil.Predicate
 	offlineFiles          []string
 	interfaces            []string
 	baseFilter            string
@@ -309,7 +309,9 @@ func (m *Manager) validateCaptureFiltersLocked(filters []*management.Filter) ([]
 		if err := m.validateOfflineConfig(); err != nil {
 			return nil, "", err
 		}
-		if err := capture.ValidateOfflineSourceFilters(m.mainCtx, m.offlineFiles, expression, m.captureOptions); err != nil {
+		options := m.captureOptions.Clone()
+		options.OfflinePredicate = m.offlineCapturePredicate(effective)
+		if err := capture.ValidateOfflineSourceFilters(m.mainCtx, m.offlineFiles, "", options); err != nil {
 			return nil, "", err
 		}
 	} else {
@@ -418,7 +420,7 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 		return err
 	}
 	if len(m.offlineFiles) > 0 {
-		return m.startOffline(dynamicFilters)
+		return m.startOffline(effective)
 	}
 	// Direct Start after EOF or Quiesce also reopens a joined physical source.
 	// Retire the prior identity only after the active-run and admission checks.
@@ -933,35 +935,48 @@ func (m *Manager) buildCombinedBPFFilter(filters []*management.Filter) string {
 	return m.buildCaptureBPFFilter(filters, exclusion)
 }
 
-// CapturePolicyEquivalent compares effective kernel restrictions using one
-// processor-exclusion snapshot. Branch order and duplicate terms are preserved:
-// encapsulation primitives can change libpcap decoding offsets for later terms.
-// Base constraints, targeting and processor exclusions stay included.
+// CapturePolicyEquivalent compares independent file clauses or the expression
+// installed on a live handle, including a consistent transport exclusion.
 func (m *Manager) CapturePolicyEquivalent(previous, current []*management.Filter) bool {
-	exclusion := ""
-	if len(m.offlineFiles) == 0 {
-		exclusion = m.buildProcessorPortExclusionFilter()
+	if len(m.offlineFiles) > 0 {
+		return m.offlineCapturePredicate(previous).Equal(m.offlineCapturePredicate(current))
 	}
+	exclusion := m.buildProcessorPortExclusionFilter()
 	return m.buildCaptureBPFFilter(previous, exclusion) == m.buildCaptureBPFFilter(current, exclusion)
 }
 
-func (m *Manager) buildCaptureBPFFilter(filters []*management.Filter, processorExclusion string) string {
-	var dynamicFilters []string
+func (m *Manager) remoteBPFPatterns(filters []*management.Filter) []string {
+	var patterns []string
 
-	// Collect dynamic BPF filters (only enabled ones)
 	for _, filter := range filters {
 		if filter == nil || !filter.Enabled || !sharedfilter.IsDistributedFilter(filter) ||
 			(len(filter.TargetHunters) > 0 && (m.hunterID == "" || !slices.Contains(filter.TargetHunters, m.hunterID))) {
 			continue
 		}
 
-		// Only BPF type filters are applied directly
-		// Other filter types (SIP user, phone, IP, etc.) would need different handling
-		if filter.Type == management.FilterType_FILTER_BPF {
-			if filter.Pattern != "" {
-				dynamicFilters = append(dynamicFilters, fmt.Sprintf("(%s)", filter.Pattern))
-			}
+		if filter.Type == management.FilterType_FILTER_BPF && filter.Pattern != "" {
+			patterns = append(patterns, filter.Pattern)
 		}
+	}
+
+	return patterns
+}
+
+func (m *Manager) offlineCapturePredicate(filters []*management.Filter) *bpfutil.Predicate {
+	predicate := &bpfutil.Predicate{Any: m.remoteBPFPatterns(filters)}
+	// Clause order cannot change which independently evaluated programs match.
+	slices.Sort(predicate.Any)
+	predicate.Any = slices.Compact(predicate.Any)
+	if m.baseFilter != "" {
+		predicate.All = []string{m.baseFilter}
+	}
+	return predicate
+}
+
+func (m *Manager) buildCaptureBPFFilter(filters []*management.Filter, processorExclusion string) string {
+	var dynamicFilters []string
+	for _, pattern := range m.remoteBPFPatterns(filters) {
+		dynamicFilters = append(dynamicFilters, "("+pattern+")")
 	}
 
 	// Build final filter
@@ -1270,7 +1285,7 @@ func (m *Manager) validateOfflineConfig() error {
 
 // startOffline launches one source owner. It never implicitly rewinds a pass.
 // Requires lifecycleMu, like the live start path.
-func (m *Manager) startOffline(filters []*management.Filter) error {
+func (m *Manager) startOffline(effective []*management.Filter) error {
 	if err := m.checkAdmission(); err != nil {
 		return err
 	}
@@ -1280,19 +1295,15 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 	if m.captureDone != nil && !m.offlineNextPrepared {
 		return errors.New("finite offline capture cannot be started again")
 	}
-	effective, err := sharedfilter.ProjectCapturePolicy(filters, sharedfilter.CapturePolicyOptions{SourceID: m.hunterID})
-	if err != nil {
-		return fmt.Errorf("validate capture filters: %w", err)
-	}
-	filter := m.buildCaptureBPFFilter(effective, "")
-	if m.offlineNextPrepared && filter != m.offlineExpression {
+	predicate := m.offlineCapturePredicate(effective)
+	if m.offlineNextPrepared && !predicate.Equal(m.offlinePredicate) {
 		return errors.New("finite offline capture cannot change capture policy between passes")
 	}
 	if err := m.prepareBuffer(); err != nil {
 		return err
 	}
 	m.offlineNextPrepared = false
-	m.offlineExpression = filter
+	m.offlinePredicate = predicate
 	m.captureCtx, m.captureCancel = context.WithCancel(m.mainCtx)
 	if err := m.publishCaptureCancellation(); err != nil {
 		return err
@@ -1308,6 +1319,7 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 	m.resultMu.Unlock()
 	m.captureDone = generation.done
 	options := m.captureOptions.Clone()
+	options.OfflinePredicate = predicate
 	ready := make(chan error, 1)
 	options.OnCaptureActivation = func(epoch string) error {
 		err := m.withAdmissionCommit(func() error {
@@ -1355,7 +1367,7 @@ func (m *Manager) startOffline(filters []*management.Filter) error {
 			defer m.resultMu.Unlock()
 			m.finalObservation, m.finalObservationKnown = at, known
 		}
-		err := capture.RunOfflineSourceOrderStream(generation.ctx, paths, filter, options, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
+		err := capture.RunOfflineSourceOrderStream(generation.ctx, paths, "", options, func(ctx context.Context, packets <-chan capture.PacketInfo) error {
 			for packet := range packets {
 				if err := buffer.SendBlockingContext(ctx, packet); err != nil {
 					if !captureCancellationOnly(err) {

@@ -1191,7 +1191,7 @@ func (p *Processor) reconcileLocalFilterChange(change filtering.LocalFilterChang
 		defer rotation.Abort()
 	}
 	applicationPublished := false
-	err := localSource.ApplyPolicyBoundary(boundaryCtx, change.Next.BPFExpression, func() error {
+	err := localSource.ApplyCapturePolicyBoundary(boundaryCtx, change.Next.BPFExpression, change.Next.OfflinePredicate, func() error {
 		if err := p.resetEventAnalysis(); err != nil {
 			return fmt.Errorf("reset event analysis: %w", err)
 		}

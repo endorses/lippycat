@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/fragmenttelemetry"
@@ -14,32 +15,34 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/google/gopacket/layers"
 )
 
 var ErrOfflinePolicyReplacement = errors.New("finite offline sources do not support capture-policy replacement or replay")
 
 // Initial policy composition precedes the one owned pass. It does not open a
 // source, alter an executing cursor, or authorize transport self-exclusion.
-func (s *LocalSource) setOfflineBPFFilter(filter string, policyBoundary bool) error {
+func (s *LocalSource) setOfflineBPFFilter(filter string, policyBoundary bool, predicate *bpfutil.Predicate) error {
 	s.boundaryMu.Lock()
 	defer s.boundaryMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if filter == s.config.BPFFilter {
+	if filter == s.config.BPFFilter && predicate.Equal(s.offlinePredicate) {
 		return nil
 	}
 	if s.started || s.stopped || !policyBoundary {
 		return ErrOfflinePolicyReplacement
 	}
-	if err := validateLocalBPFFilter(filter, nil); err != nil {
+	if err := validateOfflinePredicate(filter, predicate, nil); err != nil {
 		return err
 	}
 	s.config.BPFFilter = filter
+	s.offlinePredicate = predicate.Clone()
 	s.learnedBaseUnrestricted = filter == ""
 	return nil
 }
 
-func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter string, apply func() error) error {
+func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter string, predicate *bpfutil.Predicate, apply func() error) error {
 	if apply == nil {
 		return nil
 	}
@@ -54,7 +57,7 @@ func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter stri
 		s.mu.Unlock()
 		return err
 	}
-	if err := validateLocalBPFFilter(filter, nil); err != nil {
+	if err := validateOfflinePredicate(filter, predicate, nil); err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -63,6 +66,7 @@ func (s *LocalSource) applyInitialOfflinePolicy(ctx context.Context, filter stri
 	if err == nil || sharedfilter.IsPolicyPublished(err) {
 		s.mu.Lock()
 		s.config.BPFFilter = filter
+		s.offlinePredicate = predicate.Clone()
 		s.learnedBaseUnrestricted = filter == ""
 		s.mu.Unlock()
 	}
@@ -167,12 +171,48 @@ func (s *LocalSource) retryOfflineCleanup() {
 	}
 }
 
+func validateOfflinePredicate(filter string, predicate *bpfutil.Predicate, links []layers.LinkType) error {
+	if predicate == nil {
+		return validateLocalBPFFilter(filter, links)
+	}
+	for _, family := range [][]string{predicate.All, predicate.Any} {
+		for _, clause := range family {
+			if err := validateLocalBPFFilter(clause, links); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// SetCapturePredicate retains the managed clause boundaries for file replay.
+func (s *LocalSource) SetCapturePredicate(filter string, predicate *bpfutil.Predicate) error {
+	if s.IsFiniteReplay() {
+		return s.setOfflineBPFFilter(filter, true, predicate)
+	}
+	return s.SetBPFFilter(filter)
+}
+
+func (s *LocalSource) ValidateCapturePredicate(filter string, predicate *bpfutil.Predicate) error {
+	if s.IsFiniteReplay() && predicate != nil {
+		s.mu.Lock()
+		links := append([]layers.LinkType(nil), s.captureLinks...)
+		s.mu.Unlock()
+		return validateOfflinePredicate(filter, predicate, links)
+	}
+	return s.ValidateBPFFilter(filter)
+}
+
 func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, ready chan<- captureStartResult) {
 	buffer := s.packetBuffer.Load()
 	defer buffer.CloseInputs()
 	activated := false
 	var fragments *sourceFragmentOwner
+	if s.offlinePredicate != nil {
+		filter = ""
+	}
 	err := capture.RunOfflineSourceOrderStream(ctx, s.config.OfflineFiles, filter, capture.CaptureOptions{
+		OfflinePredicate:             s.offlinePredicate,
 		OfflineReaderLimits:          s.config.OfflineReaderLimits,
 		OnOfflineObservationComplete: s.recordFinalObservation,
 		OfflinePace:                  s.config.OfflinePace,

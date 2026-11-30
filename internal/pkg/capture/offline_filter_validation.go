@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/endorses/lippycat/internal/pkg/bpfutil"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
-	"github.com/google/gopacket/layers"
 )
 
 // ValidateOfflineSourceFilters opens and closes each source's initial capture
@@ -28,6 +26,10 @@ func ValidateOfflineSourceFilters(ctx context.Context, paths []string, expressio
 		return errors.New("invalid offline capture source count")
 	}
 	options = options.Clone()
+	predicate, err := offlinePredicate(expression, options)
+	if err != nil {
+		return err
+	}
 	// Detached candidate inspection must not report a source runtime failure.
 	ctx = context.WithValue(ctx, offlineRuntimeErrorKey{}, func(error) {})
 	if options.FilterInstaller != nil || options.Promiscuous != nil || options.Snaplen != 0 || options.ReassembleIPFragmentsWhen != nil {
@@ -46,22 +48,14 @@ func ValidateOfflineSourceFilters(ctx context.Context, paths []string, expressio
 		if path == "" {
 			return errors.New("offline source path is empty")
 		}
-		cursor, err := newOfflineCursor(ctx, pcaptypes.CreateOfflinePathInterface(path), "", uint32(i))
+		cursor, err := newOfflinePredicateCursor(ctx, pcaptypes.CreateOfflinePathInterface(path), uint32(i), predicate)
 		if err == nil {
-			if expression != "" {
-				var link layers.LinkType
-				link, err = offlineBPFLinkType(cursor.linkType)
-				if err == nil {
-					err = bpfutil.ValidateExpression(expression, []layers.LinkType{link})
-				}
-			}
-			err = errors.Join(err, cursor.inputGuard.Validate(), closeOfflineCursor(cursor))
+			err = errors.Join(cursor.inputGuard.Validate(), closeOfflineCursor(cursor))
 		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// The cursor receives no expression; shared validation scrubs compiler errors.
 			return fmt.Errorf("validate offline capture header or filter: %w", err)
 		}
 	}

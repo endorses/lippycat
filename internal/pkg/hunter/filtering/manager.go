@@ -383,7 +383,7 @@ func (m *Manager) sameEffectiveFilters(left, right []*management.Filter) bool {
 	if filtersEqual(left, right) {
 		return true
 	}
-	if m.sharedPolicy != nil || len(left) != len(right) || !sameBPFPatterns(left, right) {
+	if m.sharedPolicy != nil || len(left) != len(right) {
 		return false
 	}
 	// Both effective snapshots have already passed unique-ID validation.
@@ -396,7 +396,9 @@ func (m *Manager) sameEffectiveFilters(left, right []*management.Filter) bool {
 			return false
 		}
 	}
-	return true
+	// Active live compilers can observe term order. File replay evaluates each
+	// configured clause separately and can accept an ordinary reordered echo.
+	return sameBPFPatterns(left, right) || capturePolicyEquivalent(m.captureRestarter, left, right)
 }
 
 func containsAnyBPF(filters []*management.Filter) bool {

@@ -5,6 +5,7 @@ import "github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 // Clone detaches the optional typed scalar settings from the caller. Backend
 // interfaces and callbacks retain their existing ownership contracts.
 func (options CaptureOptions) Clone() CaptureOptions {
+	options.OfflinePredicate = options.OfflinePredicate.Clone()
 	if options.OfflineReaderLimits != nil {
 		value := *options.OfflineReaderLimits
 		options.OfflineReaderLimits = &value
@@ -34,6 +35,9 @@ func cloneCaptureOptions(options []CaptureOptions) []CaptureOptions {
 
 func validateTypedCaptureOptions(options []CaptureOptions) error {
 	for _, option := range options {
+		if option.OfflinePredicate != nil {
+			return newStartupError("", "configure capture filter", nil, "structured offline predicates require finite file capture")
+		}
 		if option.OfflineReaderLimits != nil {
 			if _, err := option.OfflineReaderLimits.Resolve(); err != nil {
 				return err

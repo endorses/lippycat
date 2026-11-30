@@ -16240,7 +16240,7 @@ The finite SIP scheduler uses the pass observation time, including progress from
 
 ### Keep equivalent ordinary filter snapshots from restarting capture
 
-The processor sends registration and initial subscription snapshots in stable filter-ID order. The hunter accepts reordering of identical ordinary application definitions from older peers. A changed ordered sequence of BPF expressions still requires a capture-policy change. [Finite command regression and filter tests](../research/hunter-completeness-coverage.md#registration-and-subscription-policy-order).
+The processor sends registration and initial subscription snapshots in stable filter-ID order. The hunter accepts reordering of identical ordinary application definitions from older peers. The live backend still distinguishes order-sensitive BPF changes. [Finite command regression and filter tests](../research/hunter-completeness-coverage.md#registration-and-subscription-policy-order).
 
 ### Count packet products refused by the peer representation before send
 
@@ -16261,3 +16261,7 @@ Hunter and tap now separate local RADIUS retention from physical request and res
 ### Bind queued diagnostic media to the original rule instance
 
 Hunter and native tap check the uninterrupted lifetime of learned diagnostic bindings at final handoff. Removing and restoring an identical binding no longer releases earlier buffered packets. [Memory, disk and tap evidence](../research/hunter-completeness-coverage.md#local-lifetime-of-queued-learned-media-bindings).
+
+### Evaluate managed file capture predicates independently
+
+Hunter and tap file readers evaluate each managed BPF clause against the same physical record. VLAN decoding and truncation in one clause no longer affect its siblings or the local restriction. The live backend still requires separate qualification. [PCAP, PCAPNG and native output tests](../research/hunter-completeness-coverage.md#independent-bpf-clauses-in-file-replay).

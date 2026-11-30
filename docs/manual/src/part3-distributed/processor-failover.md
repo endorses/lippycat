@@ -50,7 +50,9 @@ The default `filter_policy.mode: processor` accepts each selected processor's po
 
 In processor-managed mode, the hunter and processor negotiate the direct filter subscription when the hunter registers. With version 1, re-registering the same hunter ID retires the old subscription. A delayed request from the earlier registration cannot disconnect the current subscriber. The hunter checks the processor’s confirmation before applying filters from the stream. Older peers use version 0 and cannot distinguish two delayed requests for the same hunter ID.
 
-The processor lists applicable filters by ID in its registration and initial subscription snapshots. An ordinary application policy can arrive again with identical definitions in a different order. The hunter continues finite replay without reinstalling that policy. A change to the order of effective BPF terms still counts as a capture-policy change.
+The processor lists applicable filters by ID in its registration and initial subscription snapshots. An ordinary application policy can arrive again with identical definitions in a different order. The hunter continues finite replay without reinstalling that policy. Live capture preserves the order of BPF terms when comparing policies.
+
+In hunter and tap file replay, each managed BPF rule evaluates the original frame independently. The frame must pass the local capture filter and at least one enabled managed BPF rule when that family is present. A VLAN decoder in one rule cannot change how another rule reads the frame. Within one operator-authored expression, libpcap retains its usual decoding order.
 
 The authority publishes complete snapshots through `FilterPolicyService.PublishSnapshot` and configures all candidate `replicas`, including cold backups with no connected hunter. Shared-policy RPCs require mutual TLS; publication additionally requires the pinned authority's verified client key and applicable administrative authorization. An arbitrary transport-trusted client cannot mint policy. Signing keys stay on the authority.
 

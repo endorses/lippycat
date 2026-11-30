@@ -2225,6 +2225,25 @@ message RawPacketStatus {
  RawPacketDeliveryCounters delivery = 21;
  // Available only in processor statistics for an opened terminal custody store.
  RawPacketReceiverCounters receiver = 22;
+ // Sender-local packet products retired by the reliable spool.
+ RawPacketSpoolLossCounters spool_losses = 23;
+}
+
+// Version 1 is scoped to one initialized sender store across reopen and
+// capture-epoch rotation. Each count advances with a committed loss checkpoint.
+message RawPacketSpoolLossCounters {
+ uint32 version = 1;
+ string counter_epoch = 2;
+ // Previously discarded batch records whose packet cardinality is unknown.
+ uint64 unmeasured_records = 3;
+ uint64 oversized_packet_products = 4;
+ uint64 exhausted_packet_products = 5;
+ uint64 expired_packet_products = 6;
+ uint64 purged_packet_products = 7;
+ bool oversized_saturated = 8;
+ bool exhausted_saturated = 9;
+ bool expired_saturated = 10;
+ bool purged_saturated = 11;
 }
 
 // Local observations during one terminal custody owner lifetime. These counters

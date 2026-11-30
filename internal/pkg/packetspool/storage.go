@@ -178,10 +178,12 @@ func openCheckpoint(config Config, requireRetirement bool) (_ *Spool, result err
 	// the sole authority for the current epoch and session.
 	id = s.state.Identity
 	active := make(map[string]bool, len(s.state.Records))
-	for _, record := range s.state.Records {
-		if _, err := s.readBatch(record); err != nil {
+	for i, record := range s.state.Records {
+		batch, err := s.readBatch(record)
+		if err != nil {
 			return nil, err
 		}
+		s.state.Records[i].products = uint64(len(batch.Packets))
 		active[recordName(record.Sequence)] = true
 	}
 	if err := s.dir.WalkEntries(func(name string) error {

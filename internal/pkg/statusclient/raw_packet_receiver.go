@@ -29,6 +29,7 @@ func processorRawPacketStatusToJSON(raw *management.RawPacketStatus) *ProcessorR
 	}
 	out := &ProcessorRawPacketStatusJSON{RawPacketStatus: proto.CloneOf(raw)}
 	out.RawPacketStatus.Receiver = nil
+	out.RawPacketStatus.SpoolLosses = nil
 	if r := raw.Receiver; r.GetVersion() == 1 && r.GetCounterEpoch() != "" {
 		out.Receiver = &RawPacketReceiverJSON{
 			Version: r.Version, CounterEpoch: r.CounterEpoch,

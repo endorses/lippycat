@@ -16,6 +16,10 @@ import (
 )
 
 func cloneState(current state) state {
+	if current.LossProducts != nil {
+		counts := *current.LossProducts
+		current.LossProducts = &counts
+	}
 	if current.DestinationAccess != nil {
 		access := *current.DestinationAccess
 		current.DestinationAccess = &access
@@ -44,6 +48,9 @@ func logicalBytes(records []record) (uint64, error) {
 	return total, nil
 }
 func (s *Spool) validateState(next state) error {
+	if next.LossProducts != nil && !next.LossProducts.valid(next.LossVersion) {
+		return errors.New("invalid packet spool loss-product checkpoint")
+	}
 	if next.DestinationAccess != nil {
 		if err := next.DestinationAccess.Validate(); err != nil {
 			return fmt.Errorf("packet spool destination access: %w", err)
@@ -105,7 +112,7 @@ func (s *Spool) validateState(next state) error {
 	return nil
 }
 
-func addLoss(next *state, sequence uint64, reason string, limit int) error {
+func addLoss(next *state, sequence, products uint64, reason string, limit int) error {
 	if next.LossVersion == math.MaxUint64 {
 		return errors.New("packet spool loss version exhausted")
 	}
@@ -128,6 +135,9 @@ func addLoss(next *state, sequence uint64, reason string, limit int) error {
 	if len(merged) > limit {
 		return ErrLossCapacity
 	}
+	if err := next.recordProductLoss(reason, products); err != nil {
+		return err
+	}
 	next.Losses = merged
 	next.LossVersion++
 	return nil
@@ -139,7 +149,7 @@ func (s *Spool) expire(next *state, now time.Time) error {
 	retained := make([]record, 0, len(next.Records))
 	for _, r := range next.Records {
 		if !now.Before(time.Unix(0, r.Created).Add(s.config.MaxAge)) {
-			if err := addLoss(next, r.Sequence, "expired", s.config.MaxLossRanges); err != nil {
+			if err := addLoss(next, r.Sequence, r.products, "expired", s.config.MaxLossRanges); err != nil {
 				return err
 			}
 		} else {
@@ -263,7 +273,7 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 					break
 				}
 				oldest := next.Records[0]
-				if err := addLoss(&next, oldest.Sequence, "exhausted", s.config.MaxLossRanges); err != nil {
+				if err := addLoss(&next, oldest.Sequence, oldest.products, "exhausted", s.config.MaxLossRanges); err != nil {
 					return Result{}, err
 				}
 				total -= oldest.Size
@@ -273,13 +283,13 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	}
 	name := recordName(result.Sequence)
 	if result.Dropped {
-		if err := addLoss(&next, result.Sequence, reason, s.config.MaxLossRanges); err != nil {
+		if err := addLoss(&next, result.Sequence, uint64(len(batch.Packets)), reason, s.config.MaxLossRanges); err != nil {
 			return Result{}, err
 		}
 		result.Batch = nil
 	} else {
 		digest := sha256.Sum256(encoded)
-		next.Records = append(next.Records, record{Sequence: result.Sequence, Created: now.UnixNano(), Size: uint64(len(encoded)), Digest: hex.EncodeToString(digest[:])})
+		next.Records = append(next.Records, record{products: uint64(len(batch.Packets)), Sequence: result.Sequence, Created: now.UnixNano(), Size: uint64(len(encoded)), Digest: hex.EncodeToString(digest[:])})
 		if err := s.validateState(next); err != nil {
 			return Result{}, err
 		}
@@ -645,6 +655,14 @@ func (s *Spool) Status() Status {
 	status.DestinationAccessPresent = s.state.DestinationAccess != nil
 	status.DestinationAccessPending = s.destinationBlockUncommitted
 	status.DroppedRecords = s.state.LossVersion
+	if !s.uncertain {
+		counts := LossProductCounters{UnmeasuredRecords: s.state.LossVersion}
+		if s.state.LossProducts != nil {
+			counts = s.state.LossProducts.LossProductCounters
+		}
+		counts.CounterEpoch = s.originIdentity.SessionID
+		status.LossProducts = &counts
+	}
 	if s.cleanupErr != nil {
 		status.CleanupError = s.cleanupErr.Error()
 	}

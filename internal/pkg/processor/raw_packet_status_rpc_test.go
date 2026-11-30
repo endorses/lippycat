@@ -32,6 +32,7 @@ func TestRawPacketCustodyHeartbeatReachesStatusTopologyAndJSON(t *testing.T) {
 		require.NoError(t, err)
 		topology, err := client.GetTopology(ctx, &management.TopologyRequest{})
 		require.NoError(t, err)
+		require.Nil(t, status.GetProcessorStats().GetRawPackets().GetSpoolLosses(), "terminal receiver cannot inherit sender spool loss counts")
 		require.Len(t, status.Hunters, 1)
 		require.Len(t, topology.Processor.Hunters, 1)
 		for _, source := range []*management.ConnectedHunter{status.Hunters[0], topology.Processor.Hunters[0]} {
@@ -48,7 +49,15 @@ func TestRawPacketCustodyHeartbeatReachesStatusTopologyAndJSON(t *testing.T) {
 				require.Contains(t, output.Stats, "raw_packets")
 				var raw management.RawPacketStatus
 				require.NoError(t, json.Unmarshal(output.Stats["raw_packets"], &raw))
-				require.True(t, proto.Equal(want, &raw))
+				public := proto.CloneOf(want)
+				if losses := want.SpoolLosses; losses != nil && (want.DurabilityUncertain || losses.Version != 1 || losses.CounterEpoch == "" || want.SpoolStateReported != nil && !*want.SpoolStateReported) {
+					public.SpoolLosses = nil
+				}
+				require.True(t, proto.Equal(public, &raw))
+				if source.Stats.RawPackets.SpoolLosses != nil {
+					source.Stats.RawPackets.SpoolLosses.CounterEpoch = "mutated"
+					source.Stats.RawPackets.SpoolLosses.ExpiredPacketProducts++
+				}
 				source.Stats.RawPackets.AckedSequence = 999
 				if source.Stats.RawPackets.SpoolStateReported != nil {
 					*source.Stats.RawPackets.SpoolStateReported = !*source.Stats.RawPackets.SpoolStateReported
@@ -67,6 +76,15 @@ func TestRawPacketCustodyHeartbeatReachesStatusTopologyAndJSON(t *testing.T) {
 	send(&management.HunterStats{RawPackets: zero})
 	check(zero)
 	for _, state := range []*management.RawPacketStatus{
+		{Dropped: 72},
+		{SpoolStateReported: proto.Bool(true), SpoolLosses: &management.RawPacketSpoolLossCounters{Version: 1, CounterEpoch: "fresh"}},
+		{SpoolStateReported: proto.Bool(true), Dropped: 91, SpoolLosses: &management.RawPacketSpoolLossCounters{
+			Version: 1, CounterEpoch: "durable-store", UnmeasuredRecords: 2, OversizedPacketProducts: 7,
+			ExpiredPacketProducts: 11, ExhaustedPacketProducts: 9, PurgedPacketProducts: ^uint64(0), PurgedSaturated: true,
+		}},
+		{SpoolLosses: &management.RawPacketSpoolLossCounters{Version: 2, CounterEpoch: "future", ExpiredPacketProducts: 17}},
+		{SpoolLosses: &management.RawPacketSpoolLossCounters{Version: 1, ExpiredPacketProducts: 17}},
+		{SpoolStateReported: proto.Bool(true), DurabilityUncertain: true, SpoolLosses: &management.RawPacketSpoolLossCounters{Version: 1, CounterEpoch: "last-known", ExpiredPacketProducts: 17}},
 		{SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"},
 		{SpoolStateReported: proto.Bool(true), OldestAgeState: "empty"},
 		{SpoolStateReported: proto.Bool(true), OldestAgeState: "empty", Delivery: &management.RawPacketDeliveryCounters{Epoch: "current-process"}},

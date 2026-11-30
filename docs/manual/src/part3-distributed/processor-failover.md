@@ -137,6 +137,10 @@ In `raw_packets`, optional `spool_state_reported` distinguishes a spool snapshot
 
 Interpret `oldest_age_ns` only when `oldest_age_state` is `known`; a known age can be zero. `empty` means no retained records, `restored_unknown` means restored records lack a process-local elapsed-time anchor, and `unavailable` means age cannot be established. An absent or empty state from an older peer is unknown. Newly committed records use local elapsed time, so wall-clock jumps do not distort this age; persisted creation times and expiry rules are unchanged. Older clients see zero for unknown age and must be upgraded to display availability.
 
+For a reliable hunter, `raw_packets.spool_losses` counts packet products discarded by its local spool because a record was too large, capacity was exhausted, retention expired or an operator purged records. The counters advance with the committed loss and survive restart and capture-epoch rotation. Compare values within the same `counter_epoch`. Each saturation flag marks its count as a lower bound. `raw_packets.dropped` counts lost batch records. `unmeasured_records` counts earlier lost records whose packet counts are unknown. The source omits `spool_losses` when durability is uncertain.
+
+The first newly measured spool loss adds a field to the sender checkpoint. Earlier binaries with a strict checkpoint reader cannot reopen that store. To roll back after such a loss, keep the directory for a compatible binary, or use the newer binary to drain and retire it before initializing a fresh store.
+
 ### Delivery Attempts and Receipts {#delivery-attempts-and-receipts}
 
 `raw_packets.delivery` is a process-local counter snapshot. A missing message or empty `epoch` is unavailable, not zero; a valid epoch makes zero counters meaningful. The random epoch belongs to the spool’s metrics object, survives reconnects and changes on hunter construction or restart, even when the restored producer/session identity is unchanged. History is not durably reconstructed: a restored batch’s first observed attempt is first in this epoch, not proof of first-ever delivery.

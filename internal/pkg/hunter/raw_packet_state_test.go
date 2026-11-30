@@ -25,6 +25,7 @@ func TestRawPacketStatusReportsNoSpoolOwnerExplicitly(t *testing.T) {
 	require.Zero(t, got.OldestAgeNs)
 	require.False(t, got.Closed)
 	require.Nil(t, got.Delivery)
+	require.Nil(t, got.SpoolLosses)
 }
 
 func TestRawPacketStatusPreservesRetainedStateWithoutExpiring(t *testing.T) {
@@ -40,8 +41,11 @@ func TestRawPacketStatusPreservesRetainedStateWithoutExpiring(t *testing.T) {
 	require.Equal(t, proto.Bool(true), empty.SpoolStateReported)
 	require.Equal(t, string(packetspool.OldestAgeEmpty), empty.OldestAgeState)
 	require.Zero(t, empty.OldestAgeNs)
+	require.NotNil(t, empty.SpoolLosses)
+	require.EqualValues(t, 1, empty.SpoolLosses.Version)
+	require.NotEmpty(t, empty.SpoolLosses.CounterEpoch)
 	for range 4 {
-		_, err := spool.Enqueue(&data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte{1}}}})
+		_, err := spool.Enqueue(&data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte{1}}, {Data: []byte{2}}}})
 		require.NoError(t, err)
 	}
 	now = now.Add(2 * time.Hour) // Diagnostic reads must not perform expiry work.
@@ -54,6 +58,9 @@ func TestRawPacketStatusPreservesRetainedStateWithoutExpiring(t *testing.T) {
 		require.Equal(t, uint64(4), got.LastSequence)
 		require.Equal(t, uint64(1), got.PendingLossRanges, "three dropped sequences are one contiguous range")
 		require.Equal(t, uint64(3), got.Dropped)
+		require.True(t, proto.Equal(&management.RawPacketSpoolLossCounters{
+			Version: 1, CounterEpoch: empty.SpoolLosses.CounterEpoch, ExhaustedPacketProducts: 6,
+		}, got.SpoolLosses))
 		require.Zero(t, got.AckedSequence)
 		require.False(t, got.DurabilityUncertain)
 		require.False(t, got.CleanupFault)
@@ -104,6 +111,7 @@ func TestRawPacketDeliveryCounterOwnerSnapshotIsDetached(t *testing.T) {
 	require.True(t, proto.Equal(first, second))
 	first.Delivery.Epoch = "mutated"
 	first.Delivery.BatchSendAttempts = 999
+	first.SpoolLosses.ExhaustedPacketProducts = 42
 	third := h.rawPacketStatus()
 	require.True(t, proto.Equal(second, third), "diagnostic snapshot must not borrow the counter owner's state")
 	replacement, err := packetforwarding.NewDeliveryCounters(spool)

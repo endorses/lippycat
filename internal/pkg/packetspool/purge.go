@@ -44,6 +44,11 @@ func (s *Spool) PurgeForIdentity(expected Identity, expectedAccess destinationac
 		if len(next.Losses) > s.config.MaxLossRanges {
 			return ErrLossCapacity
 		}
+		for _, r := range next.Records {
+			if err := next.recordProductLoss("purged", r.products); err != nil {
+				return err
+			}
+		}
 		next.LossVersion += uint64(len(next.Records))
 		next.Records = nil
 	}

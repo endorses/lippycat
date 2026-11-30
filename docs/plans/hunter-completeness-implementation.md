@@ -16221,3 +16221,11 @@ The effective configuration report now covers all six reliable packet spool limi
 ### Distinguish shutdown from forwarding-manager retirement
 
 Both causes now reach processor status and received-batch reports for the originating hunter. Native tap reports shutdown discards. The broad stage-accounting item stays open for pre-RPC failures such as an unsupported packet representation and for refusals where the cause of invalidation is unknown. [Implementation and regressions](../research/hunter-completeness-coverage.md#forwarding-discard-causes).
+
+### Compatibility decision for reliable spool packet-product loss
+
+Persist packet-product counts for exhaustion, oversized records, expiry and operator purge in an optional block of the existing sender checkpoint. Write the block in the same transaction as the first newly measured loss. Opening a store, reading status or acknowledging retained data does not activate the extension. A strict older reader can open the old format until that first measured loss. To roll back afterward, retain the store for a compatible reader or drain and retire it with the newer binary before initializing a new store. Prior loss records whose packet counts are unrecoverable must remain visible in batch-record units.
+
+Scope the counts to one initialized spool across reopen and capture-epoch rotation. Report them separately from current pending ranges, delivery acknowledgements and receiver counters. Use an additive optional block in sender status. Existing loss ranges, signed receipts, batch identity and packet payloads keep their wire formats.
+
+Implemented and tested all four causes in private and encrypted stores, including failed publication, uncertain commit, receipt compaction and capture-epoch rotation. Hunter status now reports the store's measurements through the processor to the CLI and TUI. Legacy batch records with unknown packet counts remain explicit. [Storage and status verification](../research/hunter-completeness-coverage.md#reliable-spool-loss-in-packet-products).

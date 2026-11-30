@@ -67,7 +67,7 @@ type HunterStatsJSON struct {
 	CountersSaturated                           *bool                                 `json:"counters_saturated,omitempty"`
 	LearnedRules                                *management.LearnedRuleStatus         `json:"learned_rules,omitempty"`
 	MediaRules                                  *management.MediaRuleStatus           `json:"media_rules,omitempty"`
-	RawPackets                                  *management.RawPacketStatus           `json:"raw_packets,omitempty"`
+	RawPackets                                  *HunterRawPacketStatusJSON            `json:"raw_packets,omitempty"`
 	EventLossStatus                             *management.EventLossStatus           `json:"event_loss_status,omitempty"`
 	ProcessorSelection                          *management.ProcessorSelectionStatus  `json:"processor_selection,omitempty"`
 	RTPEBPF                                     *management.MediaAdmissionStatus      `json:"rtp_ebpf,omitempty"`
@@ -292,7 +292,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			PCAPWriter:                types.ClonePCAPWriterTelemetry(h.Stats.PcapWriter),
 			MediaRules:                types.CloneMediaRuleStatus(h.Stats.MediaRules),
 			LearnedRules:              types.CloneLearnedRuleStatus(h.Stats.LearnedRules),
-			RawPackets:                types.CloneHunterRawPacketStatus(h.Stats.RawPackets),
+			RawPackets:                hunterRawPacketStatusToJSON(h.Stats.RawPackets),
 			PacketQueues:              types.ClonePacketQueueTelemetry(h.Stats.PacketQueues),
 			Fragments:                 types.CloneFragmentTelemetry(h.Stats.Fragments),
 			EventLossStatus:           types.CloneEventLossStatus(h.Stats.EventLossStatus),

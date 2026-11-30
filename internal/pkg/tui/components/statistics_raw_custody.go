@@ -10,6 +10,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/tui/components/nodesview"
+	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 func (s *StatisticsView) renderHunterRawCustody() string {
@@ -65,6 +67,9 @@ func (s *StatisticsView) renderHunterRawCustody() string {
 		result.WriteString("    Acknowledged sequence: " + strconv.FormatUint(raw.AckedSequence, 10) + "\n")
 		result.WriteString(fmt.Sprintf("    Retained records: %d; retained bytes: %d\n", raw.QueuedRecords, raw.QueuedBytes))
 		result.WriteString("    Oldest retained age: " + rawCustodyAge(raw) + "\n")
+		for _, line := range rawSpoolLossLines(raw) {
+			result.WriteString("    " + line + "\n")
+		}
 		result.WriteString(renderRawDeliveryCounters(raw.Delivery))
 	}
 	return result.String()
@@ -117,4 +122,36 @@ func rawCustodyAge(raw *management.RawPacketStatus) string {
 	default:
 		return "unknown (unsupported state)"
 	}
+}
+
+func rawSpoolLossLines(raw *management.RawPacketStatus) []string {
+	losses := types.ReportedRawSpoolLosses(raw)
+	if losses == nil {
+		return []string{"Sender spool loss counters: unavailable"}
+	}
+	return []string{
+		"Sender spool loss counter epoch: " + sanitizeEventText(losses.CounterEpoch),
+		"Spool records discarded with unknown packet count: " + strconv.FormatUint(losses.UnmeasuredRecords, 10),
+		"Oversized packet products: " + diagnosticWorkCount(losses.OversizedPacketProducts, losses.OversizedSaturated),
+		"Capacity-exhausted packet products: " + diagnosticWorkCount(losses.ExhaustedPacketProducts, losses.ExhaustedSaturated),
+		"Expired packet products: " + diagnosticWorkCount(losses.ExpiredPacketProducts, losses.ExpiredSaturated),
+		"Purged packet products: " + diagnosticWorkCount(losses.PurgedPacketProducts, losses.PurgedSaturated),
+	}
+}
+
+func (n *NodesView) renderRawSpoolLosses() string {
+	if n.selectedProcessorAddr != "" {
+		return ""
+	}
+	h := n.GetSelectedHunter()
+	if h == nil || h.RawPackets == nil || h.StatsUnavailable || h.SourceStatsReported != nil && !*h.SourceStatsReported {
+		return ""
+	}
+	var result strings.Builder
+	result.WriteByte('\n')
+	for _, line := range rawSpoolLossLines(h.RawPackets) {
+		result.WriteString(nodesview.TruncateString(line, n.width))
+		result.WriteByte('\n')
+	}
+	return result.String()
 }

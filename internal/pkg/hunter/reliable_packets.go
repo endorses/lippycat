@@ -424,6 +424,15 @@ func (h *Hunter) rawPacketStatus() *management.RawPacketStatus {
 	status.AckedSequence = spool.AckedSequence
 	status.Replayed = h.packetReplay.Load()
 	status.Dropped = spool.DroppedRecords
+	if losses := spool.LossProducts; losses != nil {
+		status.SpoolLosses = &management.RawPacketSpoolLossCounters{
+			Version: 1, CounterEpoch: losses.CounterEpoch, UnmeasuredRecords: losses.UnmeasuredRecords,
+			OversizedPacketProducts: losses.Oversized, ExhaustedPacketProducts: losses.Exhausted,
+			ExpiredPacketProducts: losses.Expired, PurgedPacketProducts: losses.Purged,
+			OversizedSaturated: losses.OversizedSaturated, ExhaustedSaturated: losses.ExhaustedSaturated,
+			ExpiredSaturated: losses.ExpiredSaturated, PurgedSaturated: losses.PurgedSaturated,
+		}
+	}
 	return status
 }
 

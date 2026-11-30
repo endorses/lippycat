@@ -11,7 +11,7 @@ import (
 
 func TestRawCustodyConversionOwnsAvailabilityAndFaultSnapshot(t *testing.T) {
 	client := &Client{addr: "processor"}
-	for _, raw := range []*management.RawPacketStatus{nil, {}, {SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"}, {SpoolStateReported: proto.Bool(true), OldestAgeState: "known", QueuedRecords: 1, DurabilityUncertain: true, Delivery: &management.RawPacketDeliveryCounters{Epoch: "epoch", AcknowledgedPacketProducts: 7}}} {
+	for _, raw := range []*management.RawPacketStatus{nil, {}, {SpoolStateReported: proto.Bool(false), OldestAgeState: "unavailable"}, {SpoolStateReported: proto.Bool(true), OldestAgeState: "known", QueuedRecords: 1, DurabilityUncertain: true, SpoolLosses: &management.RawPacketSpoolLossCounters{Version: 1, CounterEpoch: "sender-store", UnmeasuredRecords: 3, PurgedPacketProducts: 7}, Delivery: &management.RawPacketDeliveryCounters{Epoch: "epoch", AcknowledgedPacketProducts: 7}}} {
 		want := proto.CloneOf(raw)
 		if raw != nil {
 			raw.Receiver = &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "foreign"}
@@ -29,6 +29,10 @@ func TestRawCustodyConversionOwnsAvailabilityAndFaultSnapshot(t *testing.T) {
 		require.NotSame(t, got.RawPackets, list[0].RawPackets)
 		raw.OldestAgeState = "mutated wire"
 		got.RawPackets.Closed = !got.RawPackets.Closed
+		if raw.SpoolLosses != nil {
+			raw.SpoolLosses.CounterEpoch = "replaced"
+			got.RawPackets.SpoolLosses.PurgedPacketProducts++
+		}
 		if raw.Delivery != nil {
 			raw.Delivery.Epoch = "mutated wire epoch"
 			got.RawPackets.Delivery.AcknowledgedPacketProducts++

@@ -171,7 +171,23 @@ const (
 	OldestAgeRestoredUnknown OldestAgeState = "restored_unknown"
 )
 
+// LossProductCounters count packets in durably discarded batches. Earlier
+// losses without a known batch size remain in UnmeasuredRecords, in records.
+// The counter epoch identifies the original store and survives producer rotation.
+type LossProductCounters struct {
+	CounterEpoch                                                              string `json:"-"`
+	UnmeasuredRecords                                                         uint64
+	Oversized, Exhausted, Expired, Purged                                     uint64
+	OversizedSaturated, ExhaustedSaturated, ExpiredSaturated, PurgedSaturated bool
+}
+
+type lossProductCheckpoint struct {
+	Version uint32
+	LossProductCounters
+}
+
 type Status struct {
+	LossProducts                             *LossProductCounters
 	DestinationAccess                        destinationaccess.State
 	DestinationAccessPresent                 bool
 	DestinationAccessPending                 bool
@@ -188,12 +204,16 @@ type Status struct {
 }
 
 type record struct {
+	// Loaded from the batch during existing recovery validation. This field
+	// never changes a stored record or the per-record checkpoint format.
+	products uint64
 	Sequence uint64
 	Created  int64
 	Size     uint64
 	Digest   string
 }
 type state struct {
+	LossProducts *lossProductCheckpoint `json:",omitempty"`
 	// Optional versioned extension: strict older readers reject this field.
 	DestinationAccess                        *destinationaccess.State `json:",omitempty"`
 	OfflineProvenanceVersion                 uint32                   `json:",omitempty"`

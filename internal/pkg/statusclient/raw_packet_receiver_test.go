@@ -26,7 +26,8 @@ func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			raw := &management.RawPacketStatus{
 				Profile: "reliable", Replayed: 31, Duplicates: 11, Late: 5, Receiver: tc.receiver,
-				Delivery: &management.RawPacketDeliveryCounters{Epoch: "sender", AcknowledgedPacketProducts: 13},
+				SpoolLosses: &management.RawPacketSpoolLossCounters{Version: 1, CounterEpoch: "sender-store", ExpiredPacketProducts: 11},
+				Delivery:    &management.RawPacketDeliveryCounters{Epoch: "sender", AcknowledgedPacketProducts: 13},
 			}
 			bytes, err := StatusResponseToJSON(&management.StatusResponse{ProcessorStats: &management.ProcessorStats{RawPackets: raw}}, false)
 			require.NoError(t, err)
@@ -34,6 +35,7 @@ func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T)
 				Raw map[string]json.RawMessage `json:"raw_packets"`
 			}
 			require.NoError(t, json.Unmarshal(bytes, &output))
+			require.NotContains(t, output.Raw, "spool_losses", "processor receiver cannot report the sender spool")
 			require.JSONEq(t, `{"epoch":"sender","acknowledged_packet_products":13}`, string(output.Raw["delivery"]))
 			require.Equal(t, "31", string(output.Raw["replayed"]))
 			require.Equal(t, "11", string(output.Raw["duplicates"]))

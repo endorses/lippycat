@@ -204,6 +204,13 @@ func TestPurgePublicationOutcomesPreserveCustodyUntilCommitted(t *testing.T) {
 					wantOutcome = securestore.Uncertain
 				}
 				require.Equal(t, wantOutcome, securestore.OutcomeOf(err))
+				if wantOutcome == securestore.Uncertain {
+					require.Nil(t, s.Status().LossProducts, "an uncertain checkpoint cannot report either total")
+				} else if wantOutcome == securestore.Committed {
+					require.EqualValues(t, 1, s.Status().LossProducts.Purged)
+				} else {
+					require.Zero(t, s.Status().LossProducts.Purged)
+				}
 				if wantOutcome == securestore.Committed {
 					require.Equal(t, 2, removals)
 					require.False(t, s.Status().DestinationAccessPending)
@@ -246,6 +253,7 @@ func TestPurgePublicationOutcomesPreserveCustodyUntilCommitted(t *testing.T) {
 				require.EqualValues(t, 1, lossVersion)
 				require.NoError(t, s.PurgeForIdentity(id, s.Status().DestinationAccess, 1))
 				require.Equal(t, lossVersion, s.Status().DroppedRecords, "retry cannot count retired payload twice")
+				require.EqualValues(t, 1, s.Status().LossProducts.Purged)
 			})
 		}
 	}

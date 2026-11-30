@@ -95,3 +95,39 @@ func TestStatisticsRawCustodyPreservesAvailabilityAndAgeStates(t *testing.T) {
 		})
 	}
 }
+
+func TestSenderSpoolLossViewsKeepProductCountsSeparateFromRecordLoss(t *testing.T) {
+	h := HunterInfo{ID: "sender", PacketsCaptured: 50, PacketsDropped: 2, RawPackets: &management.RawPacketStatus{
+		SpoolStateReported: proto.Bool(true), Dropped: 991,
+		SpoolLosses: &management.RawPacketSpoolLossCounters{
+			Version: 1, CounterEpoch: "store\nepoch", UnmeasuredRecords: 7, ExhaustedPacketProducts: 2,
+			ExpiredPacketProducts: 3, PurgedPacketProducts: math.MaxUint64, PurgedSaturated: true,
+		},
+	}}
+	stats := NewStatisticsView()
+	stats.UpdateDistributedStats([]HunterInfo{h}, nil)
+	nodes := NewNodesView()
+	nodes.SetSize(170, 140)
+	nodes.SetHunters([]HunterInfo{h})
+	nodes.selectedIndex = 0
+	h.RawPackets.SpoolLosses.ExpiredPacketProducts = 875
+	require.EqualValues(t, 2, stats.GetDistributedStats().TotalPacketsDropped)
+	nodes.PreparePresentation()
+	for _, display := range []string{stats.renderHunterRawCustody(), ansi.Strip(nodes.View())} {
+		for _, text := range []string{
+			"Sender spool loss counter epoch: store epoch", "Spool records discarded with unknown packet count: 7",
+			"Oversized packet products: 0", "Capacity-exhausted packet products: 2", "Expired packet products: 3",
+			"Purged packet products: at least 18446744073709551615",
+		} {
+			require.Contains(t, display, text)
+		}
+		require.NotContains(t, display, "991", "record loss cannot supply missing packet cardinality")
+		require.NotContains(t, display, "875", "views must own the original snapshot")
+	}
+	for _, losses := range []*management.RawPacketSpoolLossCounters{
+		nil, {Version: 2, CounterEpoch: "future", PurgedPacketProducts: 9}, {Version: 1, PurgedPacketProducts: 9},
+	} {
+		h.RawPackets.SpoolLosses = losses
+		require.Equal(t, []string{"Sender spool loss counters: unavailable"}, rawSpoolLossLines(h.RawPackets))
+	}
+}

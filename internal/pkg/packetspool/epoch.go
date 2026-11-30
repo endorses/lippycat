@@ -107,7 +107,7 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 	if session == s.state.Identity.SessionID || session == s.originIdentity.SessionID {
 		return errors.New("packet spool producer session collision")
 	}
-	next := state{Version: 2, Identity: s.state.Identity, LossVersion: s.state.LossVersion, EpochGeneration: s.state.EpochGeneration + 1}
+	next := state{Version: 2, Identity: s.state.Identity, LossVersion: s.state.LossVersion, LossProducts: s.state.LossProducts, EpochGeneration: s.state.EpochGeneration + 1}
 	if s.state.OfflineProvenanceVersion != 0 {
 		next.Version, next.OfflineProvenanceVersion = 3, s.state.OfflineProvenanceVersion
 	}

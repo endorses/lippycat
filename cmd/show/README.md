@@ -137,6 +137,8 @@ and do not wait for filesystem synchronization.
 
 Show details for a specific hunter.
 
+For a reliable packet sender, `stats.raw_packets.spool_losses` reports packet products lost to spool exhaustion, an oversized record, expiry or operator purge. The spool retains the counts across restarts. Check `unmeasured_records` for earlier losses with unknown packet counts and compare snapshots within the same `counter_epoch`. [Retained custody diagnostics](../../docs/manual/src/part3-distributed/processor-failover.md#inspect-retained-custody).
+
 ```bash
 # Show a specific hunter (TLS with CA verification)
 lc show hunter --id edge-01 -P processor.example.com:55555 --tls-ca ca.crt

@@ -5,6 +5,9 @@ import (
 	"errors"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // PacketStreamContract pins the exact packet-mode registration of a relay.
@@ -12,6 +15,22 @@ import (
 type PacketStreamContract struct {
 	processor  *ProcessorInfo
 	generation uint64
+	retired    <-chan struct{}
+}
+
+// Retired is nil for legacy packet streams. The channel belongs to the pinned
+// registration even if a later registration reuses the same processor record.
+func (c *PacketStreamContract) Retired() <-chan struct{} { return c.retired }
+
+func (p *ProcessorInfo) setPacketStreamGenerationLocked(generation []byte) {
+	if p.packetStreamRetired != nil {
+		close(p.packetStreamRetired)
+		p.packetStreamRetired = nil
+	}
+	p.packetStreamGeneration = append([]byte(nil), generation...)
+	if len(generation) != 0 {
+		p.packetStreamRetired = make(chan struct{})
+	}
 }
 
 // ErrPacketStreamRegistration means the relay registration was removed, replaced
@@ -78,4 +97,23 @@ func (m *Manager) WithPacketCustodyRegistration(ctx context.Context, id string, 
 		return ErrPacketStreamRegistration
 	}
 	return fn()
+}
+
+// PinPacketOpen takes the registration identity and profile under the same
+// record lock. The returned profile never contains the credential or peer leaf.
+func (m *Manager) PinPacketOpen(ctx context.Context, id string, peerLeaf []byte) (*PacketStreamContract, ForwardingContract, error) {
+	relay := m.lockRegisteredRelay(id)
+	if relay != nil {
+		defer relay.mu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, ForwardingContract{}, status.FromContextError(err).Err()
+	}
+	if relay == nil || relay.ForwardingMode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
+		return nil, ForwardingContract{}, streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "relay requires a current packet-mode registration")
+	}
+	if err := streamregistration.Packet.ValidatePeer(ctx, relay.packetStreamGeneration, relay.lossReportPeerFingerprint, peerLeaf); err != nil {
+		return nil, ForwardingContract{}, err
+	}
+	return &PacketStreamContract{processor: relay, generation: relay.PacketGeneration, retired: relay.packetStreamRetired}, relay.forwardingContractLocked(), nil
 }

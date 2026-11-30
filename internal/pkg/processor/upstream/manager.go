@@ -23,6 +23,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -71,18 +72,19 @@ type upstreamStream interface {
 // connection owns all outbound operations for exactly one stream generation.
 // In particular, only sender calls Send and CloseSend.
 type connection struct {
-	eventStreamGeneration []byte
-	lossReportGeneration  []byte
-	lossReportClient      management.ManagementServiceClient
-	stream                upstreamStream
-	rawLinkTypeBits       uint32
-	packetViewProfile     uint32
-	registrationProfile   uint32
-	registrationOffline   uint32
-	registrationBits      uint32
-	queue                 chan *data.PacketBatch
-	ctx                   context.Context
-	cancel                context.CancelFunc
+	packetStreamGeneration []byte
+	eventStreamGeneration  []byte
+	lossReportGeneration   []byte
+	lossReportClient       management.ManagementServiceClient
+	stream                 upstreamStream
+	rawLinkTypeBits        uint32
+	packetViewProfile      uint32
+	registrationProfile    uint32
+	registrationOffline    uint32
+	registrationBits       uint32
+	queue                  chan *data.PacketBatch
+	ctx                    context.Context
+	cancel                 context.CancelFunc
 
 	accepting      atomic.Bool
 	inFlight       atomic.Int64
@@ -342,7 +344,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var acceptedKinds []eventsv1.EventKind
 	var upstreamID string
 	var rawRelayVersion uint32
-	var lossReportGeneration, eventStreamGeneration []byte
+	var lossReportGeneration, eventStreamGeneration, packetStreamGeneration []byte
 	registeredBits := packetwire.LegacyLinkTypeBits
 	var registeredProfile uint32
 	var registeredOffline uint32
@@ -359,8 +361,9 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		}
 		allowFallback := m.config.EventFallbackToPackets && !m.modeNegotiated.Load()
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, &management.ProcessorRegistration{
-			RawLinkTypeBits:   packetwire.FullLinkTypeBits,
-			PacketViewProfile: packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+			PacketStreamRegistrationVersion: streamregistration.Version,
+			RawLinkTypeBits:                 packetwire.FullLinkTypeBits,
+			PacketViewProfile:               packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
 			ProcessorId:   m.config.ProcessorID,
 			ListenAddress: m.config.ListenAddress,
 			Version:       "dev", // TODO: Use actual version
@@ -391,6 +394,12 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		}
 
 		acceptedMode := regResp.GetAcceptedForwardingMode()
+		rawRelayVersion = regResp.GetRawRelayVersion()
+		versionedPacketRoute := acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS && rawRelayVersion == 1
+		if err := streamregistration.Packet.ValidateSelection(regResp.GetPacketStreamRegistrationVersion(), regResp.GetPacketStreamGeneration(), versionedPacketRoute); err != nil {
+			return err
+		}
+		packetStreamGeneration = append([]byte(nil), regResp.GetPacketStreamGeneration()...)
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 			acceptedMode = management.ForwardingMode_FORWARDING_MODE_PACKETS
 		}
@@ -432,7 +441,6 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 
 		// Store the upstream processor ID for topology reporting
 		upstreamID = regResp.UpstreamProcessorId
-		rawRelayVersion = regResp.GetRawRelayVersion()
 		logger.Info("Successfully registered with upstream processor",
 			"upstream_processor_id", regResp.UpstreamProcessorId)
 	} else {
@@ -444,23 +452,25 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	generationCtx, generationCancel := context.WithCancel(m.ctx)
 	stopAttempt := context.AfterFunc(attemptCtx, generationCancel)
 	generation := &connection{
-		eventStreamGeneration: eventStreamGeneration, lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient,
+		packetStreamGeneration: packetStreamGeneration,
+		eventStreamGeneration:  eventStreamGeneration, lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient,
 		registrationBits: registeredBits, registrationProfile: registeredProfile, registrationOffline: registeredOffline,
 		queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
 	}
 	if effectiveMode != "events" {
+		packetCtx := streamregistration.Packet.WithGeneration(generationCtx, packetStreamGeneration)
 		var stream upstreamStream
 		var err error
 		switch rawRelayVersion {
 		case 0:
 			logger.Warn("Upstream does not advertise authenticated raw relay ingress; using legacy packet forwarding", "address", endpoint.Address, "notice", "legacy admission may reject relayed hunter origins")
 			var legacy data.DataService_StreamPacketsClient
-			legacy, err = dataClient.StreamPackets(generationCtx)
+			legacy, err = dataClient.StreamPackets(packetCtx)
 			if err == nil {
 				stream = learnedwire.NewPacketStream(legacy, nil)
 			}
 		case 1:
-			stream, err = openRelayStream(generationCtx, conn, m.config.ProcessorID, registeredBits, registeredProfile)
+			stream, err = openRelayStream(packetCtx, conn, m.config.ProcessorID, registeredBits, registeredProfile)
 		default:
 			err = fmt.Errorf("unsupported upstream raw relay version %d", rawRelayVersion)
 		}

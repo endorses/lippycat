@@ -8,6 +8,7 @@ import (
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/grpc"
 )
 
@@ -75,6 +76,9 @@ func openRelayStream(ctx context.Context, conn *grpc.ClientConn, relayID string,
 	}
 	if ack.GetAckSequence() != 0 {
 		return nil, fmt.Errorf("relay open returned unexpected acknowledgment %d", ack.GetAckSequence())
+	}
+	if err := streamregistration.Packet.VerifyStream(ctx, stream); err != nil {
+		return nil, err
 	}
 	ready = true
 	return &relayStream{RelayDataService_StreamRelayPacketsClient: stream, relayID: relayID, bits: bits, profile: profile, evidenceVersions: learnedwire.AcceptEvidenceVersions(ack.LearnedEvidenceVersions)}, nil

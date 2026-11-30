@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/downstream"
 	"github.com/endorses/lippycat/internal/pkg/processor/hunter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -270,45 +272,40 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	var registeredProfile uint32
 	var registeredOffline uint32
 	var contract *hunter.PacketStreamContract
-	var relayGeneration uint64
-	var relayRegistration *downstream.ProcessorInfo
 	var relayReceiptContract *downstream.PacketStreamContract
+	ctx := stream.Context()
 	if open.RelayId == "" {
-		if !radiusStreamSourceTrusted(stream.Context(), id.SourceId) {
+		trusted := radiusStreamSourceTrusted(ctx, id.SourceId)
+		if !trusted && !streamregistration.Packet.Presented(ctx) {
 			return status.Error(codes.Unauthenticated, "reliable raw source must match verified client certificate")
 		}
-		var ok bool
-		contract, ok = p.hunterManager.AdmitPacketStream(id.SourceId)
-		if !ok {
-			return status.Error(codes.FailedPrecondition, "reliable raw stream requires packet-mode registration")
+		contract, err = p.hunterManager.PinPacketOpen(ctx, id.SourceId, lossPeerFingerprint(ctx))
+		if err != nil {
+			return err
+		}
+		if !trusted {
+			return status.Error(codes.Unauthenticated, "reliable raw source must match verified client certificate")
 		}
 		registeredBits = contract.RawLinkTypeBits()
 		registeredProfile = contract.PacketViewProfile()
 		registeredOffline = contract.OfflineProvenanceVersion()
-	} else if !p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId) {
-		return status.Error(codes.PermissionDenied, "reliable raw relay origin delegation rejected")
 	} else {
-		var ok bool
-		relayReceiptContract, ok = p.downstreamManager.AdmitPacketStream(open.RelayId)
-		if !ok {
-			return status.Error(codes.FailedPrecondition, "raw relay requires current packet-mode registration")
+		if !p.reliableRelayAuthorized(ctx, open.RelayId, id.SourceId) {
+			return status.Error(codes.PermissionDenied, "reliable raw relay origin delegation rejected")
 		}
-		registered := p.downstreamManager.Get(open.RelayId)
-		if registered == nil {
-			return status.Error(codes.FailedPrecondition, "raw relay registration expired")
+		var relayContract downstream.ForwardingContract
+		relayReceiptContract, relayContract, err = p.downstreamManager.PinPacketOpen(ctx, open.RelayId, lossPeerFingerprint(ctx))
+		if err != nil {
+			if status.Code(err) == codes.FailedPrecondition {
+				// Legacy reliable relays treated an unavailable registration as
+				// a delegation refusal. Versioned stale Opens return Aborted.
+				return status.Error(codes.PermissionDenied, "reliable raw relay origin delegation rejected")
+			}
+			return err
 		}
-		relayRegistration = registered
-		relayContract := registered.GetForwardingContract()
-		relayGeneration = relayContract.PacketGeneration
 		registeredBits = relayContract.RawLinkTypeBits
 		registeredProfile = relayContract.PacketViewProfile
 		registeredOffline = relayContract.OfflineProvenanceVersion
-		if err := p.downstreamManager.WithPacketStreamRegistration(stream.Context(), open.RelayId, relayReceiptContract, func() error { return nil }); err != nil {
-			if errors.Is(err, downstream.ErrPacketStreamRegistration) {
-				return status.Error(codes.FailedPrecondition, "raw relay registration replaced")
-			}
-			return status.FromContextError(err).Err()
-		}
 	}
 	bits, err := packetwire.NegotiateLinkTypeBits(open.RawLinkTypeBits, registeredBits, packetwire.FullLinkTypeBits)
 	if err != nil {
@@ -322,12 +319,17 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if err != nil || offline != 0 && (profile != packetwire.OriginalPacketViewProfile || retirementVersion == 0) {
 		return status.Error(codes.InvalidArgument, "offline provenance requires original packet view and session retirement")
 	}
+	var retired <-chan struct{}
+	if contract != nil {
+		retired = contract.Retired()
+	} else {
+		retired = relayReceiptContract.Retired()
+	}
 	validateGeneration := func() bool {
 		if contract != nil {
 			return p.hunterManager.ValidatePacketStream(id.SourceId, contract)
 		}
-		current := p.downstreamManager.Get(open.RelayId)
-		return current == relayRegistration && current != nil && current.GetForwardingContract().PacketGeneration == relayGeneration && p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId)
+		return p.downstreamManager.WithPacketCustodyRegistration(ctx, open.RelayId, relayReceiptContract, func() error { return nil }) == nil
 	}
 	// Only validated network receipts refresh their immediate registration.
 	// Local custody consumers never use this observer. Relayed origin identity
@@ -336,7 +338,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if contract != nil {
 			if err := p.hunterManager.RecordPacketReceipt(stream.Context(), id.SourceId, contract, packets); err != nil {
 				if errors.Is(err, hunter.ErrPacketStreamRegistration) {
-					return status.Error(codes.FailedPrecondition, "raw source registration replaced")
+					return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw source registration replaced")
 				}
 				return status.FromContextError(err).Err()
 			}
@@ -344,7 +346,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		}
 		if err := p.downstreamManager.RecordPacketReceipt(stream.Context(), open.RelayId, relayReceiptContract); err != nil {
 			if errors.Is(err, downstream.ErrPacketStreamRegistration) {
-				return status.Error(codes.FailedPrecondition, "raw relay registration replaced")
+				return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw relay registration replaced")
 			}
 			return status.FromContextError(err).Err()
 		}
@@ -363,7 +365,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	// Central scope traverses relays without claiming local custody. Only the
 	// configured destination can sign the receipt that retires origin data.
 	if id.AckScope == "central" && (p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId) {
-		return p.proxyReliablePacketsWithReport(stream, open, validateGeneration, recordReceipt, recordReport, bits, profile, offline)
+		return p.proxyReliablePackets(stream, open, validateGeneration, recordReceipt, recordReport, retired, bits, profile, offline)
 	}
 	if p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId {
 		return status.Error(codes.FailedPrecondition, "requested durable raw destination unavailable")
@@ -379,6 +381,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			err = p.hunterManager.WithPacketStreamRegistration(stream.Context(), id.SourceId, contract, fn)
 		} else {
 			err = p.downstreamManager.WithPacketCustodyRegistration(stream.Context(), open.RelayId, relayReceiptContract, fn)
+		}
+		if errors.Is(err, hunter.ErrPacketStreamRegistration) || errors.Is(err, downstream.ErrPacketStreamRegistration) {
+			return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "raw source registration replaced")
 		}
 		return rawDestinationRegistrationError(err)
 	}
@@ -397,11 +402,16 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	}); err != nil {
 		return err
 	}
-	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, OfflineProvenanceVersion: offline, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
+	if err := confirmPacketStream(stream); err != nil {
+		return err
+	}
+	recv, send, stop := packetStreamIO(ctx, retired, stream)
+	defer stop()
+	if err := send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: ready, SessionRetirementVersion: retirementVersion, RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, OfflineProvenanceVersion: offline, LearnedEvidenceVersions: learnedEvidenceVersions, Control: &data.StreamControl{FlowControl: p.flowController.Determine()}}); err != nil {
 		return err
 	}
 	for {
-		message, err := stream.Recv()
+		message, err := recv()
 		receivedAt := time.Now()
 		if err == io.EOF {
 			return nil
@@ -413,7 +423,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return status.Error(codes.InvalidArgument, "reliable raw stream contract changed")
 		}
 		if !validateGeneration() {
-			return status.Error(codes.FailedPrecondition, "raw source registration replaced")
+			return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw source registration replaced")
 		}
 		if open.RelayId != "" && !p.reliableRelayAuthorized(stream.Context(), open.RelayId, id.SourceId) {
 			return status.Error(codes.PermissionDenied, "raw origin delegation revoked")
@@ -488,7 +498,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		}); err != nil {
 			return err
 		}
-		if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: receipt, Control: &data.StreamControl{AckSequence: receipt.Sequence, FlowControl: p.flowController.Determine()}}); err != nil {
+		if err := send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: id, Receipt: receipt, Control: &data.StreamControl{AckSequence: receipt.Sequence, FlowControl: p.flowController.Determine()}}); err != nil {
 			return err
 		}
 	}
@@ -531,55 +541,59 @@ func (p *Processor) acceptRawCustody(ctx context.Context, message *data.Reliable
 	return receipt, duplicate, err
 }
 
+// Registration ownership is checked separately by the exact stream contract.
 func (p *Processor) reliableRelayAuthorized(ctx context.Context, relayID, origin string) bool {
-	if !radiusStreamSourceTrusted(ctx, relayID) {
-		return false
-	}
-	registered := p.downstreamManager.Get(relayID)
-	if registered == nil || registered.GetForwardingContract().Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
-		return false
-	}
-	for _, allowed := range p.config.RelayOrigins[relayID] {
-		if origin == allowed {
-			return true
-		}
-	}
-	return false
+	return radiusStreamSourceTrusted(ctx, relayID) && slices.Contains(p.config.RelayOrigins[relayID], origin)
 }
 
-func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, limits ...uint32) error {
-	return p.proxyReliablePacketsWithReceipt(stream, open, validateGeneration, nil, limits...)
-}
-
-func (p *Processor) proxyReliablePacketsWithReceipt(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, limits ...uint32) error {
-	return p.proxyReliablePacketsWithReport(stream, open, validateGeneration, recordReceipt, nil, limits...)
-}
-
-func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, recordReport func(*data.PacketBatch, time.Time, bool, *bool), limits ...uint32) error {
-	limit := packetwire.LegacyLinkTypeBits
-	if len(limits) > 0 {
-		limit = limits[0]
-	}
-	var profileLimit uint32
-	if len(limits) > 1 {
-		profileLimit = limits[1]
-	}
-	var offlineLimit uint32
-	if len(limits) > 2 {
-		offlineLimit = limits[2]
-	}
+func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, recordReport func(*data.PacketBatch, time.Time, bool, *bool), retired <-chan struct{}, bits, profile, offline uint32) error {
 	if p.upstreamManager == nil {
 		return status.Error(codes.FailedPrecondition, "central receipt route unavailable")
 	}
-	upstream, err := p.upstreamManager.OpenReliablePacketStream(stream.Context())
+	downstreamCtx := stream.Context()
+	ctx, cancel := context.WithCancel(downstreamCtx)
+	defer cancel()
+	upstream, err := p.upstreamManager.OpenReliablePacketStream(ctx)
 	if err != nil {
 		return status.Error(codes.Unavailable, "central receipt route unavailable")
 	}
-	defer func() {
-		if err := upstream.CloseSend(); err != nil {
-			logger.Error("Close reliable relay upstream", "error", err)
+	// Returning the handler closes the gRPC server stream, which releases a
+	// blocked downstream Recv or Send. Waiting for the worker here on retirement
+	// would deadlock. The upstream generation joins it through CloseSend.
+	finished := make(chan error, 1)
+	routeDone := upstream.RouteDone()
+	go func() {
+		err := p.forwardReliablePackets(stream, upstream, open, validateGeneration, recordReceipt, recordReport, bits, profile, offline)
+		if closeErr := upstream.CloseSend(); closeErr != nil {
+			logger.Error("Close reliable relay upstream", "error", closeErr)
 		}
+		finished <- err
 	}()
+	select {
+	case <-retired:
+	case <-routeDone:
+	case <-downstreamCtx.Done():
+	case err = <-finished:
+	}
+	// A cancelled transport can wake the worker before this handler observes
+	// retirement. Report the actual route state even when both are ready.
+	select {
+	case <-retired:
+		return streamregistration.Packet.Retired(downstreamCtx, codes.FailedPrecondition, "raw source registration replaced")
+	default:
+	}
+	select {
+	case <-routeDone:
+		return status.Error(codes.Unavailable, "central receipt route retired")
+	default:
+	}
+	if ctxErr := downstreamCtx.Err(); ctxErr != nil {
+		return status.FromContextError(ctxErr).Err()
+	}
+	return err
+}
+
+func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer, upstream data.ReliablePacketService_StreamReliablePacketsClient, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, recordReport func(*data.PacketBatch, time.Time, bool, *bool), limit, profileLimit, offlineLimit uint32) error {
 	message := proto.Clone(open).(*data.ReliablePacketMessage)
 	message.RelayId = p.config.ProcessorID
 	message.RawLinkTypeBits = packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, limit)
@@ -635,6 +649,18 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 		learnedEvidenceVersions = nil
 	}
 	ready.LearnedEvidenceVersions = learnedEvidenceVersions
+	if streamregistration.Packet.Presented(stream.Context()) {
+		r := ready.GetReceipt()
+		if ready.GetControl().GetAckSequence() != 0 || len(ready.GetControl().GetLearnedEvidenceVersions()) != 0 || r == nil || r.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(r.Identity, open.Identity) || r.AuthorityId != open.Identity.DestinationId || len(r.Signature) == 0 || len(r.ProtoReflect().GetUnknown()) != 0 {
+			return status.Error(codes.FailedPrecondition, "invalid central raw readiness receipt")
+		}
+	}
+	if !validateGeneration() {
+		return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw source registration replaced")
+	}
+	if err := confirmPacketStream(stream); err != nil {
+		return err
+	}
 	if err := stream.Send(ready); err != nil {
 		return err
 	}
@@ -647,11 +673,14 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 		if err != nil {
 			return err
 		}
+		if err := upstream.Context().Err(); err != nil {
+			return status.FromContextError(err).Err()
+		}
 		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.ProtocolVersion != 1 || !proto.Equal(message.Identity, open.Identity) || message.RelayId != open.RelayId || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.OfflineProvenanceVersion != 0 || message.SessionRetirementVersion != 0 {
 			return status.Error(codes.InvalidArgument, "raw relay stream contract changed")
 		}
 		if !validateGeneration() {
-			return status.Error(codes.FailedPrecondition, "raw source registration replaced")
+			return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw source registration replaced")
 		}
 		if open.RelayId != "" && !p.reliableRelayAuthorized(stream.Context(), open.RelayId, open.Identity.SourceId) {
 			return status.Error(codes.PermissionDenied, "raw relay delegation revoked")
@@ -708,6 +737,12 @@ func (p *Processor) proxyReliablePacketsWithReport(stream data.ReliablePacketSer
 		}
 		if !proto.Equal(receipt.Identity, open.Identity) {
 			return fmt.Errorf("central raw receipt route identity mismatch")
+		}
+		if !validateGeneration() {
+			return streamregistration.Packet.Retired(stream.Context(), codes.FailedPrecondition, "raw source registration replaced")
+		}
+		if err := upstream.Context().Err(); err != nil {
+			return status.FromContextError(err).Err()
 		}
 		if err := stream.Send(receipt); err != nil {
 			return err

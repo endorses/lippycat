@@ -7,30 +7,57 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 )
+
+// ReliablePacketStream is enrolled in one upstream generation until CloseSend.
+type ReliablePacketStream interface {
+	data.ReliablePacketService_StreamReliablePacketsClient
+	RouteDone() <-chan struct{}
+}
 
 // OpenReliablePacketStream uses the committed management route and registration.
 // It never establishes an independent unauthenticated destination or falls back.
-func (m *Manager) OpenReliablePacketStream(ctx context.Context) (data.ReliablePacketService_StreamReliablePacketsClient, error) {
+func (m *Manager) OpenReliablePacketStream(ctx context.Context) (ReliablePacketStream, error) {
 	m.mu.Lock()
 	conn, generation := m.conn, m.generation
-	m.mu.Unlock()
-	if conn == nil || generation == nil || !generation.accepting.Load() {
+	if conn == nil || generation == nil || !generation.accepting.Load() || generation.ctx.Err() != nil {
+		m.mu.Unlock()
 		return nil, errors.New("upstream route unavailable")
 	}
-	streamCtx, cancel := context.WithCancel(ctx)
+	// cleanup detaches the generation under the same lock before waiting.
+	generation.wg.Add(1)
+	m.mu.Unlock()
+	streamCtx, cancel := context.WithCancel(streamregistration.Packet.WithGeneration(ctx, generation.packetStreamGeneration))
 	stop := context.AfterFunc(generation.ctx, cancel)
 	stream, err := data.NewReliablePacketServiceClient(conn).StreamReliablePackets(streamCtx)
 	if err != nil {
 		stop()
 		cancel()
+		generation.wg.Done()
 		return nil, err
 	}
-	return &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: stream, registrationBits: generation.registrationBits, registrationProfile: generation.registrationProfile, registrationOffline: generation.registrationOffline, cleanup: func() { stop(); cancel() }}, nil
+	relay := &reliableGenerationStream{
+		ReliablePacketService_StreamReliablePacketsClient: stream,
+		registrationBits: generation.registrationBits, registrationProfile: generation.registrationProfile,
+		registrationOffline: generation.registrationOffline,
+		routeDone:           generation.ctx.Done(),
+		cleanup: func() {
+			stop()
+			cancel()
+			generation.wg.Done()
+		},
+	}
+	if streamregistration.Packet.Required(streamCtx) {
+		relay.registrationCtx = streamCtx
+	}
+	return relay, nil
 }
 
 type reliableGenerationStream struct {
 	data.ReliablePacketService_StreamReliablePacketsClient
+	routeDone           <-chan struct{}
+	registrationCtx     context.Context
 	mu                  sync.Mutex
 	offered             uint32
 	selected            uint32
@@ -47,8 +74,16 @@ type reliableGenerationStream struct {
 	cleanup             func()
 }
 
+func (s *reliableGenerationStream) RouteDone() <-chan struct{} { return s.routeDone }
+
 func (s *reliableGenerationStream) Send(message *data.ReliablePacketMessage) error {
 	s.mu.Lock()
+	if s.registrationCtx != nil && !s.ready {
+		if s.opened || message == nil || message.Batch != nil || len(message.Losses) != 0 || message.LossGeneration != 0 || message.RetireSession || message.CurrentCapture {
+			s.mu.Unlock()
+			return errors.New("reliable relay requires a confirmed payload-free open")
+		}
+	}
 	if message != nil {
 		if len(message.ProtoReflect().GetUnknown()) != 0 {
 			s.mu.Unlock()
@@ -105,9 +140,6 @@ func (s *reliableGenerationStream) CloseSend() error {
 }
 func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 	message, err := s.ReliablePacketService_StreamReliablePacketsClient.Recv()
-	if err != nil {
-		s.once.Do(s.cleanup)
-	}
 	if err == nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -142,6 +174,14 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 			}
 			if offline != 0 && profile != packetwire.OriginalPacketViewProfile {
 				return nil, errors.New("offline provenance requires original packet view")
+			}
+			if s.registrationCtx != nil {
+				if !s.opened {
+					return nil, errors.New("unexpected reliable relay readiness before open")
+				}
+				if err := streamregistration.Packet.VerifyStream(s.registrationCtx, s); err != nil {
+					return nil, err
+				}
 			}
 			s.selectedOffline = offline
 			s.selectedProfile = profile

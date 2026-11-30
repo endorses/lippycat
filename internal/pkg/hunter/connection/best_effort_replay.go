@@ -92,7 +92,11 @@ func (m *Manager) replayPacketPass() (*packetPass, *packetwire.BestEffortReplayI
 
 func (m *Manager) packetStreamProbe(pinned *packetwire.BestEffortReplayIdentity) (*data.PacketBatch, *packetwire.BestEffortReplayIdentity, error) {
 	if m.config.BestEffortReplayIdentity == nil {
-		return &data.PacketBatch{HunterId: m.config.HunterID, TimestampNs: time.Now().UnixNano(), LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}}, nil, nil
+		probe := &data.PacketBatch{HunterId: m.config.HunterID, LearnedEvidenceVersions: []uint32{learnedwire.EvidenceVersion}}
+		if m.registration.GetPacketStreamRegistrationVersion() == 0 {
+			probe.TimestampNs = time.Now().UnixNano()
+		}
+		return probe, nil, nil
 	}
 	if m.config.OpenPacketStream != nil || m.registration.GetOfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || m.registration.GetPacketViewProfile() != packetwire.OriginalPacketViewProfile {
 		return nil, nil, fmt.Errorf("best-effort replay stream open: %w", packetwire.ErrOfflineProvenanceUnsupported)

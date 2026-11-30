@@ -20,9 +20,12 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 )
+
+var errRegistrationNotReady = errors.New("raw packet stream registration has not been confirmed")
 
 type Stream struct {
 	pendingHolding, expectedHolding *packetqueuetelemetry.HoldingToken
@@ -59,6 +62,7 @@ type Stream struct {
 	packetViewProfile     uint32
 	cancel                context.CancelFunc
 	sendAllowed           func() bool // immutable final wire handoff gate; nil preserves legacy admission
+	confirmRegistration   func() error
 }
 
 func Open(ctx context.Context, conn grpc.ClientConnInterface, spool *packetspool.Spool, verifier *packetreceipt.Verifier) (*Stream, error) {
@@ -111,6 +115,12 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 		cancel()
 		return nil, err
 	}
+	var confirmRegistration func() error
+	if streamregistration.Packet.Required(ctx) {
+		confirmRegistration = sync.OnceValue(func() error {
+			return streamregistration.Packet.VerifyStream(ctx, stream)
+		})
+	}
 	id := spool.Identity()
 	identity := &data.RawPacketIdentity{SourceId: id.SourceID, ProducerSessionId: id.SessionID, CaptureEpoch: id.CaptureEpoch, DestinationId: id.DestinationID, AckScope: id.AckScope}
 	if err := packetreceipt.ValidIdentity(identity); err != nil {
@@ -126,7 +136,7 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	one := uint64(1)
 	pendingHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_REPLAY_PENDING, nil, &one)
 	expectedHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_RECEIPT_EXPECTED, nil, &one)
-	return &Stream{pendingHolding: pendingHolding, expectedHolding: expectedHolding, payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, retirementOffer: retirementOffer, offlineOffer: offlineOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	return &Stream{pendingHolding: pendingHolding, expectedHolding: expectedHolding, payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, confirmRegistration: confirmRegistration, retirementOffer: retirementOffer, offlineOffer: offlineOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
 }
 
 // sendMessage is the final local admission for every wire message, including
@@ -175,6 +185,10 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 		return errors.New("durable raw batch producer identity mismatch")
 	}
 	s.mu.Lock()
+	if s.confirmRegistration != nil && !s.ready {
+		s.mu.Unlock()
+		return errRegistrationNotReady
+	}
 	if s.transportRetired || s.retirementExpected || s.retired {
 		s.mu.Unlock()
 		return errors.New("raw data admission crossed session retirement")
@@ -224,6 +238,11 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 	}
 	if control == nil || control.ProtocolVersion != 1 || !proto.Equal(control.Identity, s.identity) || len(control.ProtoReflect().GetUnknown()) != 0 || control.Control == nil && control.Receipt == nil {
 		return nil, errors.New("raw receipt transport contract mismatch")
+	}
+	if s.confirmRegistration != nil {
+		if err := s.confirmRegistration(); err != nil {
+			return nil, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -405,6 +424,10 @@ func (s *Stream) SendNext(ctx context.Context, wait func(context.Context) error,
 	defer func() { pending = nil; pendingCredit.release(); s.observePending(nil) }()
 	for {
 		s.mu.Lock()
+		if s.confirmRegistration != nil && !s.ready {
+			s.mu.Unlock()
+			return 0, errRegistrationNotReady
+		}
 		retired := s.transportRetired
 		s.mu.Unlock()
 		if retired {

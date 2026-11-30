@@ -14,6 +14,7 @@ import (
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -44,37 +45,29 @@ func normalizeRelayOrigins(config map[string][]string) (map[string][]string, err
 // StreamRelayPackets authorizes the immediate processor and each original
 // capture source separately. Direct StreamPackets admission is unchanged.
 func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayPacketsServer) error {
-	detectionOwner := p.nextEnrichmentOwner()
+	var detectionOwner string
+	ctx := stream.Context()
 	open, err := stream.Recv()
 	if err != nil {
 		return err
 	}
-	if open.GetProtocolVersion() != 1 || open.GetRelayId() == "" || open.GetBatch() != nil {
+	if open.GetProtocolVersion() != 1 || open.GetRelayId() == "" || open.GetBatch() != nil || streamregistration.Packet.Presented(ctx) && len(open.ProtoReflect().GetUnknown()) != 0 {
 		return status.Error(codes.InvalidArgument, "relay stream requires version 1 open without a packet batch")
 	}
 	relayID := open.GetRelayId()
-	if !radiusStreamSourceTrusted(stream.Context(), relayID) {
+	trusted := radiusStreamSourceTrusted(ctx, relayID)
+	if !trusted && !streamregistration.Packet.Presented(ctx) {
 		return status.Error(codes.Unauthenticated, "relay identity must match a verified client certificate")
 	}
 	if len(p.config.RelayOrigins[relayID]) == 0 {
 		return status.Error(codes.PermissionDenied, "relay has no configured origin delegation")
 	}
-	receiptContract, ok := p.downstreamManager.AdmitPacketStream(relayID)
-	if !ok {
-		return status.Error(codes.FailedPrecondition, "relay requires current processor registration")
+	receiptContract, contract, err := p.downstreamManager.PinPacketOpen(ctx, relayID, lossPeerFingerprint(ctx))
+	if err != nil {
+		return err
 	}
-	registered := p.downstreamManager.Get(relayID)
-	if registered == nil {
-		return status.Error(codes.FailedPrecondition, "relay requires current processor registration")
-	}
-	contract := registered.GetForwardingContract()
-	// The negotiated profile and receipt owner must describe the same exact
-	// registration even if its record was reused while taking the snapshot.
-	if err := p.downstreamManager.WithPacketStreamRegistration(stream.Context(), relayID, receiptContract, func() error { return nil }); err != nil {
-		if contextErr := stream.Context().Err(); contextErr != nil {
-			return status.FromContextError(contextErr).Err()
-		}
-		return status.Error(codes.FailedPrecondition, "relay registration was replaced")
+	if !trusted {
+		return status.Error(codes.Unauthenticated, "relay identity must match a verified client certificate")
 	}
 	bits, err := packetwire.NegotiateLinkTypeBits(open.RawLinkTypeBits, contract.RawLinkTypeBits, packetwire.FullLinkTypeBits)
 	if err != nil {
@@ -85,11 +78,16 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
 	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
-	if err := stream.Send(&data.StreamControl{RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine()}); err != nil {
+	if err := confirmPacketStream(stream); err != nil {
+		return err
+	}
+	recv, send, stop := packetStreamIO(ctx, receiptContract.Retired(), stream)
+	defer stop()
+	if err := send(&data.StreamControl{RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine()}); err != nil {
 		return err
 	}
 	for {
-		message, err := stream.Recv()
+		message, err := recv()
 		receivedAt := time.Now()
 		if err == io.EOF {
 			return nil
@@ -100,9 +98,8 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 {
 			return status.Error(codes.InvalidArgument, "relay stream identity or envelope changed")
 		}
-		current := p.downstreamManager.Get(relayID)
-		if current != registered || current.GetForwardingContract().PacketGeneration != contract.PacketGeneration || current.GetForwardingContract().Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
-			return status.Error(codes.FailedPrecondition, "relay registration was replaced")
+		if err := p.downstreamManager.WithPacketCustodyRegistration(ctx, relayID, receiptContract, func() error { return nil }); err != nil {
+			return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "relay registration was replaced")
 		}
 		batch := message.GetBatch()
 		allowed := false
@@ -133,6 +130,9 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		}
 		// Verified relay-to-origin delegation establishes transport origin trust;
 		// the normal RADIUS decoder and LI admission still validate each claim.
+		if detectionOwner == "" {
+			detectionOwner = p.nextEnrichmentOwner()
+		}
 		internal.DetectionOwner = detectionOwner
 		internal.RADIUSSourceTrusted = true
 		internal.MediaSourceTrusted = true
@@ -143,14 +143,14 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			if contextErr := stream.Context().Err(); contextErr != nil {
 				return status.FromContextError(contextErr).Err()
 			}
-			return status.Error(codes.FailedPrecondition, "relay registration was replaced")
+			return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "relay registration was replaced")
 		}
 		reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(stream.Context(), relayID, receiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, relayID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, nil), receivedAt))
 		p.processBatch(internal)
 		if p.filterProcessingBlocked() {
 			return status.Error(codes.Unavailable, "filter policy is faulted")
 		}
-		if err := stream.Send(&data.StreamControl{AckSequence: batch.Sequence, FlowControl: p.flowController.Determine()}); err != nil {
+		if err := send(&data.StreamControl{AckSequence: batch.Sequence, FlowControl: p.flowController.Determine()}); err != nil {
 			return err
 		}
 	}

@@ -14,9 +14,17 @@ import (
 // Stream ownership is private to a registration and never appears in public snapshots.
 type streamRegistration struct {
 	admission        sync.RWMutex
+	packetGeneration []byte
 	eventGeneration  []byte
 	filterGeneration []byte
-	filterRetired    chan struct{}
+	retired          chan struct{}
+}
+
+// Publishing a replacement or removing a record wakes its versioned streams.
+func (h *ConnectedHunter) retireStreamsLocked() {
+	if h != nil && h.streamRegistration != nil && h.streamRegistration.retired != nil {
+		close(h.streamRegistration.retired)
+	}
 }
 
 // drainStreamAdmissionsLocked requires publicationMu and mu. Publication keeps the

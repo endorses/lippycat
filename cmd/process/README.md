@@ -576,6 +576,8 @@ producer explicitly enables it; otherwise failure is closed and visible.
 Mixed deployments are supported: older nodes continue using packet mode while
 new event-capable nodes opt in independently.
 
+Packet-mode peers negotiate `packet_stream_registration_version` independently for direct and relayed packet streams. With version 1, the processor checks the immediate peer’s generation before returning readiness. A stale opening request receives `Aborted` and must reconnect. The [failover guide](../../docs/manual/src/part3-distributed/processor-failover.md) describes older-peer behavior.
+
 With `event_stream_registration_version` set to `1`, each ordinary event stream presents the generation issued at registration. The sender waits for confirmation before offering a retained batch. When a registration is replaced, an old stream or a delayed `Open` can return `ABORTED`. The sender retries under a fresh registration. With version `0`, an updated receiver binds the stream to the registration current when `Open` arrives. A delayed legacy request can therefore bind to a replacement with the same peer and profile.
 
 With an empty `processor.relay_origins` map, registered event relays can forward ordinary events from other sources. Once the map has entries, a relay may forward its own events and events from the origins listed for it. Several relays may carry the same source and producer session concurrently. `ReportEventLosses` requires explicit delegation for another source. Authenticated raw packet relays require explicit delegation for each packet origin.

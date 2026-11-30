@@ -62,6 +62,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"google.golang.org/grpc/codes"
@@ -73,11 +74,14 @@ import (
 
 // StreamPackets handles packet streaming from hunters (Data Service)
 func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) error {
-	detectionOwner := p.nextEnrichmentOwner()
+	var detectionOwner string
+	ctx := stream.Context()
+	versioned := streamregistration.Packet.Presented(ctx)
 	var hunterID string // Track which hunter this stream belongs to
 	var forwardingContract *hunter.PacketStreamContract
 	var learnedEvidenceVersions []uint32
 	first := true
+	recv, send := stream.Recv, stream.Send
 
 	defer func() {
 		if hunterID != "" {
@@ -86,7 +90,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 	}()
 
 	for {
-		batch, err := stream.Recv()
+		batch, err := recv()
 		receivedAt := time.Now()
 		if err != nil {
 			logger.Debug("Stream ended", "error", err, "hunter_id", hunterID)
@@ -105,10 +109,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		// can never send packets and events under one accepted contract.
 		if hunterID == "" {
 			hunterID = batch.HunterId
-			var ok bool
-			forwardingContract, ok = p.hunterManager.AdmitPacketStream(hunterID)
-			if !ok {
-				return status.Error(codes.FailedPrecondition, "packet stream requires a current packet-mode hunter registration")
+			forwardingContract, err = p.hunterManager.PinPacketOpen(ctx, hunterID, lossPeerFingerprint(ctx))
+			if err != nil {
+				return err
 			}
 			if radiusStreamSourceTrusted(stream.Context(), hunterID) {
 				learnedEvidenceVersions = p.acceptLearnedEvidenceVersions(batch.LearnedEvidenceVersions)
@@ -117,7 +120,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		} else if batch.HunterId != hunterID {
 			return status.Error(codes.InvalidArgument, "packet stream hunter ID changed")
 		} else if !p.hunterManager.ValidatePacketStream(hunterID, forwardingContract) {
-			return status.Error(codes.FailedPrecondition, "packet stream registration was replaced")
+			return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "packet stream registration was replaced")
 		}
 
 		replayIdentity, replayOpen, err := packetwire.ParseBestEffortReplayOpen(batch)
@@ -137,6 +140,32 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return p.streamBestEffortReplay(stream, hunterID, forwardingContract, replayIdentity)
 		}
 
+		if versioned && first {
+			probe := &data.PacketBatch{HunterId: hunterID, LearnedEvidenceVersions: batch.LearnedEvidenceVersions}
+			if !proto.Equal(batch, probe) {
+				return status.Error(codes.InvalidArgument, "versioned packet stream requires a payload-free readiness open")
+			}
+			ready := &data.StreamControl{
+				RawLinkTypeBits:   packetwire.WireLinkTypeSelection(forwardingContract.RawLinkTypeOffer(), forwardingContract.RawLinkTypeBits()),
+				PacketViewProfile: forwardingContract.PacketViewProfile(), LearnedEvidenceVersions: learnedEvidenceVersions,
+				FlowControl: p.flowController.Determine(),
+			}
+			if err := confirmPacketStream(stream); err != nil {
+				return err
+			}
+			var stop func()
+			recv, send, stop = packetStreamIO(ctx, forwardingContract.Retired(), stream)
+			defer stop()
+			if err := send(ready); err != nil {
+				return err
+			}
+			first = false
+			continue
+		}
+		if versioned && batch.Sequence == 0 && proto.Equal(batch, &data.PacketBatch{HunterId: hunterID, LearnedEvidenceVersions: batch.LearnedEvidenceVersions}) {
+			return status.Error(codes.InvalidArgument, "packet stream readiness open repeated")
+		}
+
 		if err := packetwire.ValidateBatchLinkTypes(batch, forwardingContract.RawLinkTypeBits()); err != nil {
 			return status.Error(codes.FailedPrecondition, err.Error())
 		}
@@ -153,6 +182,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		if err != nil {
 			return status.Errorf(codes.InvalidArgument, "invalid packet batch: %v", err)
 		}
+		if detectionOwner == "" {
+			detectionOwner = p.nextEnrichmentOwner()
+		}
 		internalBatch.DetectionOwner = detectionOwner
 		internalBatch.RADIUSSourceTrusted = radiusStreamSourceTrusted(stream.Context(), batch.HunterId)
 		internalBatch.MediaSourceTrusted = internalBatch.RADIUSSourceTrusted
@@ -160,7 +192,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		// later processing or local replay of retained packet products.
 		if err := p.hunterManager.RecordPacketReceipt(stream.Context(), hunterID, forwardingContract, uint64(len(internalBatch.Envelopes))); err != nil {
 			if errors.Is(err, hunter.ErrPacketStreamRegistration) {
-				return status.Error(codes.FailedPrecondition, "packet stream registration was replaced")
+				return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "packet stream registration was replaced")
 			}
 			return status.FromContextError(err).Err()
 		}
@@ -186,7 +218,10 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			first = false
 		}
 
-		if err := stream.Send(ack); err != nil {
+		if err := send(ack); err != nil {
+			if versioned {
+				return err
+			}
 			// Log error but don't close stream - hunter may recover
 			// Closing stream would disconnect the hunter unnecessarily
 			logger.Warn("Failed to send flow control acknowledgment, continuing",
@@ -244,6 +279,10 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if lossErr != nil {
 		return nil, lossErr
 	}
+	packetVersion, packetGeneration, err := streamregistration.Packet.Negotiate(req.GetPacketStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_PACKETS)
+	if err != nil {
+		return nil, err
+	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
 		return nil, err
@@ -257,6 +296,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		HeartbeatGenerationVersion:   req.HeartbeatGenerationVersion,
 		FilterSubscriptionGeneration: subscriptionGeneration,
 		LossReportVersion:            lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
+		PacketStreamGeneration:  packetGeneration,
 		EventStreamGeneration:   streamGeneration,
 		Mode:                    mode,
 		EventAPIMajor:           apiMajor,
@@ -283,7 +323,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 
 	return &management.RegistrationResponse{
 		FilterSubscriptionVersion: subscriptionVersion, FilterSubscriptionGeneration: subscriptionGeneration,
-		EventStreamRegistrationVersion: streamVersion, EventStreamGeneration: streamGeneration,
+		PacketStreamRegistrationVersion: packetVersion,
+		PacketStreamGeneration:          packetGeneration,
+		EventStreamRegistrationVersion:  streamVersion, EventStreamGeneration: streamGeneration,
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration,
 		HeartbeatGenerationVersion: registered.HeartbeatGenerationVersion(),
 		HeartbeatGeneration:        registered.HeartbeatGeneration(),
@@ -946,14 +988,19 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if lossErr != nil {
 		return nil, lossErr
 	}
+	packetVersion, packetGeneration, err := streamregistration.Packet.Negotiate(req.GetPacketStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_PACKETS)
+	if err != nil {
+		return nil, err
+	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
 		return nil, err
 	}
 	err = p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
-		EventStreamGeneration: streamGeneration,
-		Mode:                  mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
+		PacketStreamGeneration: packetGeneration,
+		EventStreamGeneration:  streamGeneration,
+		Mode:                   mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1046,9 +1093,11 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	p.proxyManager.PublishTopologyUpdate(topologyUpdate)
 
 	return &management.ProcessorRegistrationResponse{
-		Accepted:                       true,
-		UpstreamProcessorId:            p.config.ProcessorID,
-		EventStreamRegistrationVersion: streamVersion, EventStreamGeneration: streamGeneration,
+		Accepted:                        true,
+		UpstreamProcessorId:             p.config.ProcessorID,
+		PacketStreamRegistrationVersion: packetVersion,
+		PacketStreamGeneration:          packetGeneration,
+		EventStreamRegistrationVersion:  streamVersion, EventStreamGeneration: streamGeneration,
 		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration,
 		RawRelayVersion:   1,
 		RawLinkTypeBits:   packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),

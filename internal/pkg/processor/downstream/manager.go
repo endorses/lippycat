@@ -23,6 +23,8 @@ import (
 
 // ProcessorInfo holds information about a downstream processor
 type ProcessorInfo struct {
+	packetStreamGeneration    []byte
+	packetStreamRetired       chan struct{}
 	eventStreamGeneration     []byte
 	lossReportVersion         uint32
 	lossReportGeneration      []byte
@@ -64,6 +66,7 @@ type ProcessorInfo struct {
 // ForwardingContract records the event profile accepted for a downstream
 // processor registration. Event ingress must remain within this contract.
 type ForwardingContract struct {
+	PacketStreamGeneration    []byte
 	EventStreamGeneration     []byte
 	LossReportVersion         uint32
 	LossReportGeneration      []byte
@@ -249,6 +252,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.Version = version
 		existing.mu.Lock()
 		existing.PacketGeneration++
+		existing.setPacketStreamGenerationLocked(contract.PacketStreamGeneration)
 		existing.eventStreamGeneration = append([]byte(nil), contract.EventStreamGeneration...)
 		existing.batchReportEpoch = rand.Text()
 		existing.batchReports = nil
@@ -332,6 +336,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		conn:                     conn,
 	}
 
+	proc.setPacketStreamGenerationLocked(contract.PacketStreamGeneration)
 	m.downstreams[processorID] = proc
 
 	// Automatically subscribe to topology updates from this downstream processor
@@ -355,6 +360,7 @@ func (m *Manager) Unregister(processorID string) {
 
 		// Cancel topology subscription (protected by proc.mu)
 		proc.mu.Lock()
+		proc.setPacketStreamGenerationLocked(nil)
 		if proc.TopologyCancel != nil {
 			proc.TopologyCancel()
 		}
@@ -788,6 +794,7 @@ func (m *Manager) Shutdown(timeout time.Duration) {
 
 		// Cancel topology subscription (protected by proc.mu)
 		proc.mu.Lock()
+		proc.setPacketStreamGenerationLocked(nil)
 		if proc.TopologyCancel != nil {
 			proc.TopologyCancel()
 		}
@@ -1148,6 +1155,7 @@ func (m *Manager) Close() {
 	for _, proc := range m.downstreams {
 		// Cancel topology subscription (protected by proc.mu)
 		proc.mu.Lock()
+		proc.setPacketStreamGenerationLocked(nil)
 		if proc.TopologyCancel != nil {
 			proc.TopologyCancel()
 		}

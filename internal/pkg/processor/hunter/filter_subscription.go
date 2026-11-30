@@ -11,14 +11,6 @@ import (
 
 var ErrFilterSubscriptionRetired = status.Error(codes.Aborted, "filter subscription registration is no longer current")
 
-// Called under the registry write lock only when publishing a replacement or
-// removing a registration. Idle versioned streams wake without another update.
-func (h *ConnectedHunter) retireFilterSubscription() {
-	if h != nil && h.streamRegistration != nil && h.streamRegistration.filterRetired != nil {
-		close(h.streamRegistration.filterRetired)
-	}
-}
-
 // FilterSubscription binds channel installation and distribution outcomes to the
 // registration that authorized the subscription. A nil hunter is a legacy
 // subscription requested before registration and may never update hunter counters.
@@ -88,7 +80,9 @@ func (m *Manager) PinFilterSubscription(ctx context.Context, id string, generati
 	var expected []byte
 	if h != nil && h.streamRegistration != nil {
 		expected = h.streamRegistration.filterGeneration
-		subscription.retired = h.streamRegistration.filterRetired
+		if len(expected) > 0 {
+			subscription.retired = h.streamRegistration.retired
+		}
 	}
 	if err := filterregistration.ValidateRequest(generation, expected); err != nil {
 		return nil, err

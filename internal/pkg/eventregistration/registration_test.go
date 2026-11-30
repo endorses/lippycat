@@ -11,6 +11,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+const generationKey = "lippycat-event-stream-generation-bin"
+const confirmationKey = "lippycat-event-stream-registration"
+
 type responseHeaders metadata.MD
 
 func (h responseHeaders) Header() (metadata.MD, error) { return metadata.MD(h), nil }

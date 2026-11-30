@@ -40,6 +40,8 @@ With an empty `processor.relay_origins` map, registered event relays can forward
 
 Raw relay v1 requires an authenticated open and readiness ACK. A refusal never falls back to legacy admission. Older upstreams retain the warned legacy best-effort path, which may reject relayed origins. Upgrade receivers and relays before sources rely on multi-origin handover or reliable raw v1 receipts.
 
+With packet stream registration version 1, a hunter or relay sends a payload-free opening request on each packet stream. The receiver checks the registration and confirms it before the sender forwards captured packets. This applies to live capture, file replay and reliable delivery. A relay uses its own registration on each hop. After re-registration, an opening request carrying the old generation receives `Aborted`. Version 0 cannot distinguish a delayed opening request from a new one with the same peer identity.
+
 ## Share Signed Filter Policy {#share-signed-filter-policy}
 
 The default `filter_policy.mode: processor` accepts each selected processor's policy. Optional `mode: shared` pins a domain, authority and signing certificate. Full signed snapshots preserve `shared/<domain>/<id>` identifiers and hunter targeting. Monotonic persisted revisions reject stale or conflicting restoration; an empty snapshot deletes the owned policy. Local operator filters remain separate and cannot overwrite the protected namespace.

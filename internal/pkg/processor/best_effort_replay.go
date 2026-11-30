@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor/hunter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
@@ -36,7 +37,9 @@ type bestEffortReplayReceiver struct {
 type bestEffortReplayPass struct {
 	identity, previous packetwire.BestEffortReplayIdentity
 	peer               [sha256.Size]byte
-	attached           bool // protected by the receiver mutex
+	attached           bool // lease and retirement channels are protected by the receiver mutex
+	retired            <-chan struct{}
+	released           chan struct{}
 	last               uint64
 	physicalEpoch      string
 	capture            *preparedCallCapture
@@ -44,7 +47,27 @@ type bestEffortReplayPass struct {
 	failed             bool
 }
 
-func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string, id packetwire.BestEffortReplayIdentity, certificate [sha256.Size]byte) (*bestEffortReplayPass, error) {
+// replayAdmission pins short local changes to the registration that selected
+// the pass. Its exclusive lease then owns any admitted output through completion.
+type replayAdmission func(func() error) error
+
+func (p *Processor) replayAdmission(ctx context.Context, hunterID string, contract *hunter.PacketStreamContract) replayAdmission {
+	return func(apply func() error) error {
+		return replayRegistrationError(ctx, p.hunterManager.WithPacketStreamRegistration(ctx, hunterID, contract, apply))
+	}
+}
+
+func replayRegistrationError(ctx context.Context, err error) error {
+	if errors.Is(err, hunter.ErrPacketStreamRegistration) {
+		return packetRegistrationRetired(ctx)
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return status.FromContextError(err).Err()
+	}
+	return err
+}
+
+func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string, id packetwire.BestEffortReplayIdentity, certificate [sha256.Size]byte, retired <-chan struct{}, admit replayAdmission) (*bestEffortReplayPass, error) {
 	owners := &p.bestEffortReplay
 	owners.mu.Lock()
 	defer owners.mu.Unlock()
@@ -56,10 +79,30 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 		if err := owners.admissionErrorLocked(ctx); err != nil {
 			return nil, err
 		}
+		select {
+		case <-retired:
+			return nil, packetRegistrationRetired(ctx)
+		default:
+		}
 		previous := owners.passes[hunterID]
 		if previous != nil {
 			if previous.attached {
-				return nil, status.Error(codes.Aborted, "best-effort replay source already has an active stream")
+				// A just-published successor may arrive before the old handler
+				// has observed retirement. Wait for its exact lease to detach.
+				select {
+				case <-previous.retired:
+					released := previous.released
+					owners.mu.Unlock()
+					select {
+					case <-released:
+					case <-ctx.Done():
+					case <-retired:
+					}
+					owners.mu.Lock()
+					continue
+				default:
+					return nil, status.Error(codes.Aborted, "best-effort replay source already has an active stream")
+				}
 			}
 			if previous.previous == id {
 				return nil, status.Error(codes.FailedPrecondition, "best-effort replay pass is retired")
@@ -71,7 +114,9 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 				if previous.failed {
 					return nil, status.Error(codes.FailedPrecondition, "best-effort replay pass did not settle")
 				}
-				previous.attached = true
+				if err := admit(func() error { previous.attachLocked(retired); return nil }); err != nil {
+					return nil, err
+				}
 				return previous, nil
 			}
 			if !previous.finished && previous.peer != certificate {
@@ -79,26 +124,32 @@ func (p *Processor) attachBestEffortReplay(ctx context.Context, hunterID string,
 			}
 			// An expressly different pass may join the detached accepted prefix.
 			// This transfer does not confirm EOF for the earlier transport.
-			if err := owners.finishDetachedLocked(ctx, previous); err != nil {
-				return nil, replayProcessingStatus(ctx, err)
+			if err := owners.finishDetachedLocked(ctx, previous, retired, admit); err != nil {
+				return nil, err
 			}
 			if err := owners.admissionErrorLocked(ctx); err != nil {
 				return nil, err
 			}
 		} else if len(owners.passes) >= limit {
-			if err := p.reclaimBestEffortReplaySlotLocked(ctx); err != nil {
+			if err := p.reclaimBestEffortReplaySlotLocked(ctx, retired, admit); err != nil {
 				return nil, err
 			}
 			continue // A concurrent stream may have claimed the source during cleanup.
 		}
-		pass := &bestEffortReplayPass{identity: id, peer: certificate, attached: true}
-		if previous != nil {
-			pass.previous = previous.identity
+		pass := &bestEffortReplayPass{identity: id, peer: certificate}
+		if err := admit(func() error {
+			pass.attachLocked(retired)
+			if previous != nil {
+				pass.previous = previous.identity
+			}
+			if owners.passes == nil {
+				owners.passes = make(map[string]*bestEffortReplayPass)
+			}
+			owners.passes[hunterID] = pass
+			return nil
+		}); err != nil {
+			return nil, err
 		}
-		if owners.passes == nil {
-			owners.passes = make(map[string]*bestEffortReplayPass)
-		}
-		owners.passes[hunterID] = pass
 		return pass, nil
 	}
 }
@@ -115,20 +166,29 @@ func (r *bestEffortReplayReceiver) admissionErrorLocked(ctx context.Context) err
 
 // finishDetachedLocked pins the old pass while its output joins without the
 // receiver lock. It is entered and returns with the lock held.
-func (r *bestEffortReplayReceiver) finishDetachedLocked(ctx context.Context, pass *bestEffortReplayPass) error {
+func (r *bestEffortReplayReceiver) finishDetachedLocked(ctx context.Context, pass *bestEffortReplayPass, retired <-chan struct{}, admit replayAdmission) error {
 	if pass.finished {
 		return nil
 	}
-	pass.attached, pass.failed = true, true
+	if err := admit(func() error {
+		pass.attachLocked(retired)
+		pass.failed, pass.sealed = true, true
+		return nil
+	}); err != nil {
+		return err
+	}
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
-		pass.attached = false
+		pass.detachLocked()
 	}()
-	return finishBestEffortReplayCapture(ctx, pass)
+	if err := finishBestEffortReplayCapture(ctx, pass); err != nil {
+		return replayProcessingStatus(ctx, err)
+	}
+	return nil
 }
 
-func (p *Processor) reclaimBestEffortReplaySlotLocked(ctx context.Context) error {
+func (p *Processor) reclaimBestEffortReplaySlotLocked(ctx context.Context, retired <-chan struct{}, admit replayAdmission) error {
 	owners := &p.bestEffortReplay
 	for source, pass := range owners.passes {
 		if pass.attached {
@@ -137,8 +197,8 @@ func (p *Processor) reclaimBestEffortReplaySlotLocked(ctx context.Context) error
 		if _, registered := p.hunterManager.Get(source); registered {
 			continue
 		}
-		if err := owners.finishDetachedLocked(ctx, pass); err != nil {
-			return replayProcessingStatus(ctx, err)
+		if err := owners.finishDetachedLocked(ctx, pass, retired, admit); err != nil {
+			return err
 		}
 		if err := owners.admissionErrorLocked(ctx); err != nil {
 			return err
@@ -146,18 +206,37 @@ func (p *Processor) reclaimBestEffortReplaySlotLocked(ctx context.Context) error
 		// A returning source may still query the outcome as long as its
 		// registration is back before the detached replay is forgotten.
 		if _, registered := p.hunterManager.Get(source); !registered {
-			delete(owners.passes, source)
-			return nil
+			return admit(func() error {
+				delete(owners.passes, source)
+				return nil
+			})
 		}
 		break // The table may have changed while the receiver lock was released.
 	}
 	return status.Error(codes.ResourceExhausted, "best-effort replay receiver capacity unavailable")
 }
 
+func (pass *bestEffortReplayPass) attachLocked(retired <-chan struct{}) {
+	pass.attached = true
+	pass.retired = retired
+	if retired != nil {
+		pass.released = make(chan struct{})
+	}
+}
+
 func (p *Processor) detachBestEffortReplay(pass *bestEffortReplayPass) {
 	p.bestEffortReplay.mu.Lock()
 	defer p.bestEffortReplay.mu.Unlock()
+	pass.detachLocked()
+}
+
+func (pass *bestEffortReplayPass) detachLocked() {
 	pass.attached = false
+	pass.retired = nil
+	if pass.released != nil {
+		close(pass.released)
+		pass.released = nil
+	}
 }
 
 // Close replay admission before shutdown joins the shared prepared owners.
@@ -184,7 +263,8 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 	if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
 		return err
 	}
-	pass, err := p.attachBestEffortReplay(ctx, hunterID, id, sha256.Sum256(security.State.PeerCertificates[0].Raw))
+	admit := p.replayAdmission(ctx, hunterID, contract)
+	pass, err := p.attachBestEffortReplay(ctx, hunterID, id, sha256.Sum256(security.State.PeerCertificates[0].Raw), contract.Retired(), admit)
 	if err != nil {
 		return err
 	}
@@ -192,11 +272,24 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 	if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
 		return err
 	}
-	if err := p.prepareBestEffortCallScopes(); err != nil {
-		return replayProcessingStatus(ctx, err)
+	if err := admit(func() error {
+		if err := p.prepareBestEffortCallScopes(); err != nil {
+			return replayProcessingStatus(ctx, err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	flowControl := p.flowController.Determine()
-	if err := stream.Send(&data.StreamControl{
+	if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
+		return err
+	}
+	if err := confirmPacketStream(stream); err != nil {
+		return err
+	}
+	recv, send, stop := packetStreamIO(ctx, contract.Retired(), stream)
+	defer stop()
+	if err := send(&data.StreamControl{
 		FlowControl:              flowControl,
 		RawLinkTypeBits:          packetwire.WireLinkTypeSelection(contract.RawLinkTypeOffer(), contract.RawLinkTypeBits()),
 		PacketViewProfile:        contract.PacketViewProfile(),
@@ -210,17 +303,17 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 			if err != nil {
 				return err
 			}
-			if err := stream.Send(&data.StreamControl{FlowControl: flowControl}); err != nil {
+			if err := send(&data.StreamControl{FlowControl: flowControl}); err != nil {
 				return err
 			}
 		}
-		wire, readErr := stream.Recv()
+		wire, readErr := recv()
 		if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
 			return err
 		}
 		if errors.Is(readErr, io.EOF) {
-			if err := finishBestEffortReplayCapture(ctx, pass); err != nil {
-				return replayProcessingStatus(ctx, err)
+			if err := pass.finishStream(ctx, admit); err != nil {
+				return err
 			}
 			return p.checkBestEffortReplayStream(ctx, hunterID, contract)
 		}
@@ -240,7 +333,7 @@ func (p *Processor) streamBestEffortReplay(stream data.DataService_StreamPackets
 			return err
 		}
 		flowControl = p.flowController.Determine()
-		if err := stream.Send(&data.StreamControl{AckSequence: wire.Sequence, FlowControl: flowControl}); err != nil {
+		if err := send(&data.StreamControl{AckSequence: wire.Sequence, FlowControl: flowControl}); err != nil {
 			return err
 		}
 	}
@@ -256,6 +349,8 @@ func (p *Processor) waitBestEffortReplayFlow(ctx context.Context, hunterID strin
 		select {
 		case <-ctx.Done():
 			return 0, status.FromContextError(ctx.Err()).Err()
+		case <-contract.Retired():
+			return 0, packetRegistrationRetired(ctx)
 		case <-ticker.C:
 			if err := p.checkBestEffortReplayStream(ctx, hunterID, contract); err != nil {
 				return 0, err
@@ -278,7 +373,7 @@ func (p *Processor) checkBestEffortReplayStream(ctx context.Context, hunterID st
 		return status.Error(codes.Unavailable, "best-effort replay admission is closed")
 	}
 	if !p.hunterManager.ValidatePacketStream(hunterID, contract) {
-		return status.Error(codes.FailedPrecondition, "packet stream registration was replaced")
+		return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "packet stream registration was replaced")
 	}
 	if p.filterProcessingBlocked() {
 		return status.Error(codes.Unavailable, "filter policy is faulted; packet processing blocked")
@@ -309,18 +404,18 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID st
 	if pass.physicalEpoch != "" && pass.physicalEpoch != facts.physical {
 		return status.Error(codes.FailedPrecondition, "best-effort replay physical epoch changed")
 	}
-	if pass.capture == nil {
-		pass.capture, err = p.beginPreparedCallCaptureForBestEffort(batch, pass.identity)
-		if err != nil {
-			return replayProcessingStatus(ctx, err)
+	err = p.hunterManager.RecordPreparedPacketReceipt(ctx, hunterID, contract, uint64(len(batch.Envelopes)), func() error {
+		if pass.capture == nil {
+			capture, err := p.beginPreparedCallCaptureForBestEffort(batch, pass.identity)
+			if err != nil {
+				return replayProcessingStatus(ctx, err)
+			}
+			pass.capture, pass.physicalEpoch = capture, facts.physical
 		}
-		pass.physicalEpoch = facts.physical
-	}
-	if err := p.hunterManager.RecordPacketReceipt(ctx, hunterID, contract, uint64(len(batch.Envelopes))); err != nil {
-		if errors.Is(err, hunter.ErrPacketStreamRegistration) {
-			return status.Error(codes.FailedPrecondition, "packet stream registration was replaced")
-		}
-		return status.FromContextError(err).Err()
+		return nil
+	})
+	if err != nil {
+		return replayRegistrationError(ctx, err)
 	}
 	reportPacketBatchError(p.hunterManager.RecordPacketBatchReport(ctx, hunterID, contract, batchreport.New(wire, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, hunterID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, nil), receivedAt))
 	if err := pass.capture.ProcessBatch(batch); err != nil {
@@ -333,11 +428,25 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, hunterID st
 	return nil
 }
 
+func (pass *bestEffortReplayPass) finishStream(ctx context.Context, admit replayAdmission) error {
+	if err := admit(func() error {
+		pass.sealed = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	// The seal committed under the registration. The lease stays attached
+	// while its accepted output finishes without blocking re-registration.
+	if err := finishBestEffortReplayCapture(ctx, pass); err != nil {
+		return replayProcessingStatus(ctx, err)
+	}
+	return nil
+}
+
 func finishBestEffortReplayCapture(ctx context.Context, pass *bestEffortReplayPass) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	pass.sealed = true
 	if pass.capture != nil {
 		if err := pass.capture.Finish(ctx); err != nil {
 			return err

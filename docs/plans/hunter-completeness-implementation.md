@@ -93,7 +93,7 @@ Primary files: [assessment](../research/hunter-completeness-assessment.md),
 - [x] Identify consumers of shared capture/parser/policy APIs in tap, sniff, watch and processor so each change has an explicit integration owner.
 - [x] Define upgrade behavior for changed defaults, ordinary queued selection proofs, legacy destination-less event spools, receipt/media signing inputs and producer identity. Record old/new peer and retained-data compatibility in this plan before changing a format.
 - [x] Define reusable deterministic fixtures and observation barriers for configuration, publication, queue admission, actual send, durable receipt, final loss and shutdown. Reuse current test helpers and captures.
-- [ ] Check the latest stable release of any dependency/tool actually added or updated during implementation; retain an older version only for a recorded compatibility reason. Inspect applicable CI notices without introducing unrelated upgrades.
+- [x] Check the latest stable release of any dependency/tool actually added or updated during implementation; retain an older version only for a recorded compatibility reason. Inspect applicable CI notices without introducing unrelated upgrades.
 
 Exit evidence: the affected call sites and storage/wire transitions are named,
 with compatibility outcomes and a bounded test list for each. No whole-project
@@ -16176,7 +16176,7 @@ The effective configuration report now shows the hunter event spool byte limit a
 
 ### Bind reliable packet custody to the registration that opened the stream
 
-Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. The LI retirement regression now reaches the delivery callback with SIP-authorized RTP and verifies the signed retirement receipt after callback completion. Delayed first packet Opens remain open under the cross-route ownership item. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).
+Direct and relayed reliable packet streams now pin their registration while the receiver accepts packets, records loss, prepares offline storage and settles session retirement. A write already admitted may finish before replacement. Work still waiting for admission rechecks ownership and cancellation. The LI retirement regression now reaches the delivery callback with SIP-authorized RTP and verifies the signed retirement receipt after callback completion. The subsequent packet stream registration change covers delayed first Opens. [Reliable packet handover tests](../research/hunter-completeness-coverage.md#registration-ownership-during-reliable-packet-custody).
 
 ### Show the configured event spool retention age
 
@@ -16185,3 +16185,13 @@ Direct and relayed reliable packet streams now pin their registration while the 
 ### Bind direct filter subscriptions to hunter registration
 
 In processor-managed policy mode, new peers negotiate the direct filter subscription in the hunter registration. A new registration retires its predecessor’s versioned subscription. A delayed request cannot displace the current subscriber. A delayed delivery outcome cannot update the replacement hunter’s failure counters. [Handover and compatibility evidence](../research/hunter-completeness-coverage.md#direct-filter-subscription-handover).
+
+### Bind packet stream readiness to the immediate registration
+
+Hunters and relays negotiate packet stream registration independently of event and filter subscriptions. With version 1, each live, replay or reliable stream must complete its own payload-free Open before sending data. A receiver rejects an Open from a replaced registration, including on the same connection. Relays use the registration of their upstream hop. [Packet handover evidence](../research/hunter-completeness-coverage.md#packet-stream-registration-and-readiness).
+
+Re-registration also retires silent packet streams and streams blocked writing a control. Replay registration owns pass attachment, first-batch admission and EOF. An upstream route replacement now joins the central reliable proxy worker before publishing its successor. The cross-route invariant also covers event and filter control writes.
+
+### Verify dependency and generator versions
+
+The management API was regenerated with protoc 36.2 and protoc-gen-go 1.36.12. The dependency audit covers the implementation history, the local gopacket patches and the available CI runs. [Tool and compatibility evidence](../research/hunter-completeness-coverage.md#dependency-and-generator-verification).

@@ -100,6 +100,8 @@ message HunterRegistration {
     // Direct filter subscriptions can bind to this hunter registration in either
     // forwarding mode. Zero uses the legacy subscription protocol.
     uint32 filter_subscription_version = 11;
+    // Offer version 1 to bind packet streams to this registration.
+    uint32 packet_stream_registration_version = 12;
 }
 
 enum ForwardingMode {
@@ -152,6 +154,8 @@ message ProcessorRegistration {
     // Offer/selection is immutable for this registration or stream; version 1
     // also requires original packet-view profile 1. It grants no live authority.
     uint32 offline_provenance_version = 8;
+    // Offer version 1 for immediate-hop packet streams.
+    uint32 packet_stream_registration_version = 9;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -189,6 +193,9 @@ message ProcessorRegistrationResponse {
     // Version 1 supplies a fresh 32-byte generation for ordinary event Open.
     uint32 event_stream_registration_version = 15;
     bytes event_stream_generation = 16;
+    // Selected only for packet-mode registrations with authenticated relay protocol v1.
+    uint32 packet_stream_registration_version = 17;
+    bytes packet_stream_generation = 18;
 }
 
 // HunterCapabilities describes what a hunter can do
@@ -256,6 +263,9 @@ message RegistrationResponse {
     // Version 1 issues a fresh 32-byte generation for SubscribeFilters.
     uint32 filter_subscription_version = 20;
     bytes filter_subscription_generation = 21;
+    // Version 1 supplies a fresh 32-byte generation for payload-free packet Open.
+    uint32 packet_stream_registration_version = 22;
+    bytes packet_stream_generation = 23;
 }
 
 message EventLossReportRequest {

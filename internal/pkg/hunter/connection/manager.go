@@ -35,6 +35,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/version"
 	"google.golang.org/grpc"
@@ -1016,15 +1017,16 @@ func (m *Manager) register() error {
 		features = append(features, protoadapter.InventoryProductionFeature)
 	}
 	req := &management.HunterRegistration{
-		FilterSubscriptionVersion:  filterregistration.Version,
-		HeartbeatGenerationVersion: heartbeat.Version,
-		RawLinkTypeBits:            packetwire.FullLinkTypeBits,
-		PacketViewProfile:          packetwire.OriginalPacketViewProfile,
-		OfflineProvenanceVersion:   packetwire.OfflineProvenanceVersion,
-		HunterId:                   m.config.HunterID,
-		Hostname:                   hostname,
-		Interfaces:                 m.config.Interfaces,
-		Version:                    version.GetVersion(),
+		PacketStreamRegistrationVersion: streamregistration.Version,
+		FilterSubscriptionVersion:       filterregistration.Version,
+		HeartbeatGenerationVersion:      heartbeat.Version,
+		RawLinkTypeBits:                 packetwire.FullLinkTypeBits,
+		PacketViewProfile:               packetwire.OriginalPacketViewProfile,
+		OfflineProvenanceVersion:        packetwire.OfflineProvenanceVersion,
+		HunterId:                        m.config.HunterID,
+		Hostname:                        hostname,
+		Interfaces:                      m.config.Interfaces,
+		Version:                         version.GetVersion(),
 		Capabilities: &management.HunterCapabilities{
 			FilterTypes:         filterTypes,
 			RadiusFilterVersion: radiusVersion,
@@ -1097,6 +1099,9 @@ func (m *Manager) register() error {
 		return errors.New("registration assigned an incompatible hunter identity")
 	}
 	accepted := resp.GetAcceptedForwardingMode()
+	if err := streamregistration.Packet.ValidateSelection(resp.GetPacketStreamRegistrationVersion(), resp.GetPacketStreamGeneration(), accepted == management.ForwardingMode_FORWARDING_MODE_PACKETS); err != nil {
+		return fmt.Errorf("registration packet stream selection: %w", err)
+	}
 	if accepted == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 		accepted = management.ForwardingMode_FORWARDING_MODE_PACKETS
 	}
@@ -1236,7 +1241,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if err := setup.Err(); err != nil {
 		return err
 	}
-	lifetime := m.packetContext()
+	lifetime := streamregistration.Packet.WithGeneration(m.packetContext(), m.registration.GetPacketStreamGeneration())
 	pass := m.packetPassSnapshot()
 	m.packetMu.Lock()
 	identity := pass.replayIdentity
@@ -1286,6 +1291,14 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	}
 	if err := validatePacketControl(control); err != nil {
 		return err
+	}
+	if streamregistration.Packet.Required(lifetime) {
+		if control.AckSequence != 0 {
+			return errors.New("packet ingress readiness must acknowledge only the empty probe")
+		}
+		if err := streamregistration.Packet.VerifyStream(lifetime, stream); err != nil {
+			return fmt.Errorf("packet ingress readiness: %w", err)
+		}
 	}
 	bits, err := packetwire.ValidateLinkTypeSelection(m.registration.GetRawLinkTypeBits(), control.RawLinkTypeBits)
 	if err != nil {

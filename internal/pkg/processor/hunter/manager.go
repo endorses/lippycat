@@ -126,6 +126,7 @@ type ConnectedHunter struct {
 // ForwardingContract is the processor-authoritative transport contract
 // accepted during registration. It is replaced atomically on re-registration.
 type ForwardingContract struct {
+	PacketStreamGeneration       []byte
 	FilterSubscriptionGeneration []byte
 	EventStreamGeneration        []byte
 	LossReportVersion            uint32
@@ -354,17 +355,18 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		SemanticProfileRevision:  contract.SemanticProfileRevision,
 	}
 	hunter.streamRegistration = &streamRegistration{
+		packetGeneration: append([]byte(nil), contract.PacketStreamGeneration...),
 		eventGeneration:  append([]byte(nil), contract.EventStreamGeneration...),
 		filterGeneration: append([]byte(nil), contract.FilterSubscriptionGeneration...),
 	}
-	if len(hunter.streamRegistration.filterGeneration) > 0 {
-		hunter.streamRegistration.filterRetired = make(chan struct{})
+	if len(hunter.streamRegistration.filterGeneration) > 0 || len(hunter.streamRegistration.packetGeneration) > 0 {
+		hunter.streamRegistration.retired = make(chan struct{})
 	}
 	if hunter.ForwardingMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
 		hunter.packetReceiptEpoch = rand.Text()
 	}
 	initialReceiptCounters := receiptCountersLocked(hunter)
-	m.hunters[hunterID].retireFilterSubscription()
+	m.hunters[hunterID].retireStreamsLocked()
 	m.hunters[hunterID] = hunter
 
 	// Note: We need to trigger stats callback after releasing lock to avoid deadlock
@@ -899,7 +901,7 @@ func (m *Manager) RemoveStale(gracePeriod time.Duration) []string {
 				if hunter.Status != management.HunterStatus_STATUS_ERROR || now.Sub(hunter.receivedAt) <= gracePeriod {
 					continue
 				}
-				hunter.retireFilterSubscription()
+				hunter.retireStreamsLocked()
 				delete(m.hunters, hunterID)
 				toRemove = append(toRemove, hunterID)
 			}

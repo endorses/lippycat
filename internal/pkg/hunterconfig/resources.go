@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -71,6 +72,7 @@ type Resources struct {
 	esp                                                  ESPResolution
 	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
+	sipRetention                                         sipretentionconfig.Resolution
 	detector                                             detector.Limits
 	failover                                             failover.Config
 	Shutdown                                             huntershutdown.Limits
@@ -325,6 +327,12 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	for key, source := range r.SIPPriority.Sources {
 		r.sources[key] = source
 	}
+	r.sipRetention, err = sipretentionconfig.Resolve(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.sources[sipretentionconfig.PayloadKey] = r.sipRetention.PayloadSource
+	r.sources[sipretentionconfig.MetadataKey] = r.sipRetention.MetadataSource
 	var sources map[string]cmdutil.SettingSource
 	r.detector, sources, err = detector.ResolveLimitsWithSource(v)
 	if err != nil {

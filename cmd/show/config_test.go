@@ -89,6 +89,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.failover.attempt_timeout", "hunter.failover.reconnect_attempts", "hunter.failover.retry_initial", "hunter.failover.retry_max",
 		"esp_null", "esp_heuristic", "esp_icv_size",
 		"detector.max_flows", "detector.max_cache_entries", "detector.max_sip_ip_pairs",
+		"voip.sip_retained_payload_bytes", "voip.sip_retained_metadata_bytes",
 		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
 	} {
 		expected[key] = true
@@ -1057,6 +1058,33 @@ func TestShowConfigEffectiveDetectorLimits(t *testing.T) {
 	out, _, err := executeShowConfig(t, "--effective")
 	require.ErrorContains(t, err, "detector.max_flows")
 	require.Empty(t, out)
+}
+
+func TestShowConfigEffectiveSIPRetention(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, "voip:\n  sip_retained_payload_bytes: '13'\n  sip_retained_metadata_bytes: [PRIVATE_invalid]\n")
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "voip.sip_retained_metadata_bytes")
+	require.Empty(t, stdout)
+	require.NotContains(t, err.Error()+stderr, "PRIVATE_invalid")
+	t.Setenv("LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES", "18446744073709551615")
+	for _, source := range []string{"live", "offline"} {
+		stdout, stderr, err := executeShowConfig(t, "--effective", "--source", source)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		require.NotContains(t, stdout, "PRIVATE_invalid")
+		_, rows := decodeShowResources(t, stdout)
+		for _, want := range []struct{ key, bytes, source string }{
+			{"voip.sip_retained_payload_bytes", "13", "viper"},
+			{"voip.sip_retained_metadata_bytes", "18446744073709551615", "environment"},
+		} {
+			require.Equal(t, map[string]any{
+				"key": want.key, "requested": json.Number(want.bytes), "effective": json.Number(want.bytes),
+				"requested_unit": "bytes", "unit": "bytes", "status": "active",
+				"scope": "producer_sip_retention", "source": want.source,
+			}, rows[want.key])
+		}
+	}
 }
 
 func TestEffectiveTransportPolicyValuesAndSources(t *testing.T) {

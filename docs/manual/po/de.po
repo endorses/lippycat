@@ -45575,6 +45575,10 @@ msgstr "Ein Hunter mit zuverlässiger Zustellung kann während des Herunterfahre
 msgid "The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs."
 msgstr "Der Bericht zeigt drei unabhängige Obergrenzen des Protokolldetektors für Live- und Offline-Mitschnitte. `detector.max_flows` zählt Netzwerkflüsse, `detector.max_cache_entries` zwischengespeicherte Ergebnisse und `detector.max_sip_ip_pairs` SIP-Endpunktpaare."
 
+#: src/part4-administration/cli-admin.md
+msgid "For hunters that process SIP, `voip.sip_retained_payload_bytes` and `voip.sip_retained_metadata_bytes` show the separate byte limits shared across the producer’s SIP buffers. The report shows the configured limits for both live capture and file replay."
+msgstr "Bei Huntern, die SIP verarbeiten, zeigen `voip.sip_retained_payload_bytes` und `voip.sip_retained_metadata_bytes` die getrennten Byte-Obergrenzen, die für alle SIP-Puffer eines Producers gemeinsam gelten. Der Bericht zeigt die konfigurierten Grenzwerte für Live-Mitschnitte und die Dateiwiedergabe."
+
 #: src/appendices/config-reference.md:588
 msgid "The hunter reads `LIPPYCAT_PROMISCUOUS` and `LIPPYCAT_PCAP_BUFFER_SIZE` when resolving live capture settings. It ignores the unprefixed `PROMISCUOUS` and `PCAP_BUFFER_SIZE` variables, including when checking a file replay command for conflicting live options. Each live interface receives the buffer size selected at startup."
 msgstr "Beim Auflösen der Einstellungen für Live-Mitschnitte liest der Hunter `LIPPYCAT_PROMISCUOUS` und `LIPPYCAT_PCAP_BUFFER_SIZE`. Er ignoriert die Variablen `PROMISCUOUS` und `PCAP_BUFFER_SIZE` ohne Präfix, auch wenn er bei der Dateiwiedergabe auf widersprüchliche Live-Optionen prüft. Jede Live-Schnittstelle erhält die beim Start gewählte Puffergröße."

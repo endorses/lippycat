@@ -7,6 +7,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 )
 
 // Report contains only this fixed resource allowlist. It is a local resolved
@@ -140,6 +141,8 @@ func (r Resources) Report(source string) (Report, error) {
 	add("detector.max_flows", r.detector.MaxFlows, r.detector.MaxFlows, "flows", "flows", "protocol_detector", "", true)
 	add("detector.max_cache_entries", r.detector.MaxCacheEntries, r.detector.MaxCacheEntries, "entries", "entries", "protocol_detector", "", true)
 	add("detector.max_sip_ip_pairs", r.detector.MaxSIPIPPairs, r.detector.MaxSIPIPPairs, "ip_pairs", "ip_pairs", "protocol_detector", "", true)
+	add(sipretentionconfig.PayloadKey, r.sipRetention.PayloadBytes, r.sipRetention.PayloadBytes, "bytes", "bytes", "producer_sip_retention", "", true)
+	add(sipretentionconfig.MetadataKey, r.sipRetention.MetadataBytes, r.sipRetention.MetadataBytes, "bytes", "bytes", "producer_sip_retention", "", true)
 	sipPriority := r.SIPPriority.Config
 	add(SIPPromotionFlowsSetting.Key, sipPriority.PromotionMaxFlows, sipPriority.PromotionMaxFlows, "flows", "flows", "producer_bidirectional_sip_promotions", "", true)
 	add(SIPPromotionIdleSetting.Key, sipPriority.PromotionIdleTimeout.String(), int64(sipPriority.PromotionIdleTimeout), "Go_duration", "nanoseconds", "producer_bidirectional_sip_promotions", "", true)

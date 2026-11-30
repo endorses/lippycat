@@ -250,6 +250,7 @@ Primary files: [root variants](../../cmd/root_hunter.go),
 - [x] Add a hunter API-key setting with 1–4,096 printable ASCII bytes; redact before formatting errors and attach `x-api-key` to registration, heartbeat, filters, policy/media controls, packet/event streams and reconnect RPCs. Keep credential use within the required transport policy.
 - [ ] Expose requested/effective values, units, scope and active/inapplicable/unsupported status in configuration diagnostics without secrets.
 - [x] Extend side-effect-free `show config --effective --source live|offline` to existing hunter SIP scheduling and IPv4/IPv6 reconstruction settings using runtime resolvers, detached allowlisted values, strict precedence, provenance, exact duration units, owner scopes and inactive port hints.
+- [x] Report both producer-wide SIP retention byte limits through the same typed resolver as startup, with source provenance and applicability to live capture and file replay. [SIP retention settings](../research/hunter-completeness-coverage.md#effective-sip-retention-limits).
 - [x] Introduce new settings with their owning implementation phases; until functional, reject explicit requests instead of exposing accepted but ineffective flags. [Hunter setting ownership](../research/hunter-completeness-coverage.md#runtime-owners-of-new-hunter-settings).
 
 Unsigned event-spool byte compatibility decision before implementation:

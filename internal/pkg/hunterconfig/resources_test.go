@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -46,6 +48,10 @@ func resourcesViper(t *testing.T) *viper.Viper {
 		t.Setenv(setting, "")
 		require.NoError(t, os.Unsetenv(setting))
 	}
+	for _, env := range []string{"LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES", "LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES"} {
+		t.Setenv(env, "")
+		require.NoError(t, os.Unsetenv(env))
+	}
 	for _, prefix := range []string{"LIPPYCAT_IPV4_DEFRAG_", "LIPPYCAT_IPV6_DEFRAG_"} {
 		for _, suffix := range []string{"MAX_DATAGRAMS", "MAX_FRAGMENTS", "MAX_PAYLOAD_BYTES", "MAX_FRAGMENTS_PER_DATAGRAM", "STALE_AGE", "SWEEP_INTERVAL"} {
 			key := prefix + suffix
@@ -74,7 +80,13 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 66)
+	require.Len(t, report.Resources, 68)
+	for key, value := range map[string]uint64{sipretentionconfig.PayloadKey: sipretention.DefaultPayloadBytes, sipretentionconfig.MetadataKey: sipretention.DefaultMetadataBytes} {
+		item := reportResource(t, report, key)
+		require.Equal(t, value, item.Requested)
+		require.Equal(t, value, item.Effective)
+		require.Equal(t, cmdutil.SourceDefault, item.Source)
+	}
 	sip := reportResource(t, report, SIPSetting.Key)
 	require.Equal(t, 0, sip.Requested)
 	require.Equal(t, 10000, sip.Effective)

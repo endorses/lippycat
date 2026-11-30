@@ -6542,3 +6542,7 @@ Remote transport still uses its negotiated single-record representation. Native 
 ### Cleared HTTP keylog settings in reliable hunter startup
 
 An explicitly empty canonical keylog setting clears a lower-priority YAML path for both the file and pipe controls. Previously the reliable constructor re-read those settings and could reject the original path after command validation had accepted the clearing override. The command now passes its resolved decision to the constructor. An effective keylog request still fails before opening a reliable spool. Direct callers retain the independent shared HTTP checks. [Configured spool and preflight tests](../../cmd/hunt/http_reliable_config_test.go).
+
+### Effective SIP retention limits
+
+The effective configuration report now covers 68 settings. The SIP retention rows use the same typed resolver as capture startup and report separate payload and metadata byte limits shared across the producer’s SIP buffers. Tests verify both defaults, a selected YAML value, the environment override of a malformed lower-priority value, and preservation of the largest unsigned byte count in both capture modes. [Runtime resolver](../../internal/pkg/sipretentionconfig/config.go) and [command report](../../cmd/show/config_test.go).

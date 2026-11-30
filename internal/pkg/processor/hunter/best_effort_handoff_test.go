@@ -56,3 +56,24 @@ func TestBestEffortHandoffHeartbeatAndReportOwners(t *testing.T) {
 	require.Empty(t, m.PacketBatchReports())
 	require.ErrorIs(t, m.RecordPacketBatchReport(t.Context(), "edge", contract, &management.PacketBatchReport{}, at.Add(time.Hour)), ErrPacketStreamRegistration)
 }
+
+func TestBestEffortPreSendHeartbeatOwnsSnapshot(t *testing.T) {
+	m := NewManager("processor", 1, nil)
+	_, _, err := m.Register("edge", "host", nil, nil)
+	require.NoError(t, err)
+	stats := &management.HunterStats{
+		BestEffortNoStreamPacketProducts:      proto.Uint64(0),
+		BestEffortEncodingErrorPacketProducts: proto.Uint64(8),
+	}
+	m.UpdateHeartbeat("edge", 1, management.HunterStatus_STATUS_HEALTHY, stats)
+	*stats.BestEffortNoStreamPacketProducts = 20
+	*stats.BestEffortEncodingErrorPacketProducts = 21
+	snapshot := m.GetAll("edge")[0]
+	require.Equal(t, proto.Uint64(0), snapshot.BestEffortNoStreamPacketProducts)
+	require.Equal(t, proto.Uint64(8), snapshot.BestEffortEncodingErrorPacketProducts)
+	*snapshot.BestEffortNoStreamPacketProducts = 22
+	*snapshot.BestEffortEncodingErrorPacketProducts = 23
+	snapshot = m.GetAll("edge")[0]
+	require.Equal(t, proto.Uint64(0), snapshot.BestEffortNoStreamPacketProducts)
+	require.Equal(t, proto.Uint64(8), snapshot.BestEffortEncodingErrorPacketProducts)
+}

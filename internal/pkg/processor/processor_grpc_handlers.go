@@ -832,6 +832,8 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 				TransportLosses:                             h.TransportLosses,
 
 				ForwardingRepresentationRefusedPacketProducts: types.CloneOptionalUint64(h.ForwardingRepresentationRefusedPacketProducts),
+				BestEffortNoStreamPacketProducts:              types.CloneOptionalUint64(h.BestEffortNoStreamPacketProducts),
+				BestEffortEncodingErrorPacketProducts:         types.CloneOptionalUint64(h.BestEffortEncodingErrorPacketProducts),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities, // Hunter capabilities (filter types, etc.)
@@ -1201,6 +1203,8 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 				TransportLosses:                             h.TransportLosses,
 
 				ForwardingRepresentationRefusedPacketProducts: types.CloneOptionalUint64(h.ForwardingRepresentationRefusedPacketProducts),
+				BestEffortNoStreamPacketProducts:              types.CloneOptionalUint64(h.BestEffortNoStreamPacketProducts),
+				BestEffortEncodingErrorPacketProducts:         types.CloneOptionalUint64(h.BestEffortEncodingErrorPacketProducts),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities,

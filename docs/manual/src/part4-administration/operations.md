@@ -232,6 +232,10 @@ Both counters use the source counter epoch and can overlap the legacy drop and r
 
 `forwarding_representation_refused_packet_products` counts selected packets discarded before a best-effort send when the peer cannot represent a link type, original packet view or replay provenance. If one packet makes the batch unsendable, the count includes every packet still in that batch. Check the hunter heartbeat or the next received batch report for the cumulative count. An absent field means this source does not report the measurement.
 
+A best-effort hunter reports two causes of packet drops before a send starts. `best_effort_no_stream_packet_products` counts every packet product in a dequeued batch discarded because the sender had no stream. `best_effort_encoding_error_packet_products` counts the products left after selection when the sender discards a batch because local encoding or validation failed. An unsupported peer format has its own counter, `forwarding_representation_refused_packet_products`. A call to `Send` that returns an error contributes to `send_error_packet_products`. Each cause is already included in the legacy drop total.
+
+Read the two counters in the hunter heartbeat to see the latest report available to the processor. The received-batch report shows their values when the hunter sealed that batch. Compare values within the same source counter epoch. Zero records a measured absence of drops for that cause. An omitted field means the measurement is unavailable, including on native tap and reliable-only sources.
+
 ### Normalized event transport {#normalized-event-transport}
 
 Confirm event-mode negotiation in node logs, generate a known DNS or HTTP

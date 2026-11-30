@@ -117,6 +117,9 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		result.WriteString("    Shutdown discarded packet products: " + stageProductCount(hunter.ShutdownDiscardedPacketProducts, hunter.ShutdownDiscardedPacketProductsKnown) + "\n")
 		result.WriteString("    Manager-retirement discarded packet products: " + stageProductCount(hunter.ManagerRetirementDiscardedPacketProducts, hunter.ManagerRetirementDiscardedPacketProductsKnown) + "\n")
 		result.WriteString("    Peer representation refused packet products: " + stageProductCount(hunter.ForwardingRepresentationRefusedPacketProducts, hunter.ForwardingRepresentationRefusedPacketProductsKnown) + "\n")
+		result.WriteString("    Best-effort discards without a stream (packet products): " + stageProductCount(hunter.BestEffortNoStreamPacketProducts, hunter.BestEffortNoStreamPacketProductsKnown) + "\n")
+		result.WriteString("    Best-effort encoding or validation discards (packet products): " + stageProductCount(hunter.BestEffortEncodingErrorPacketProducts, hunter.BestEffortEncodingErrorPacketProductsKnown) + "\n")
+		result.WriteString("    Legacy drops include both pre-send counts.\n")
 		for _, field := range []struct {
 			name  string
 			value uint64

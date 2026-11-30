@@ -126,6 +126,8 @@ type ConnectedHunter struct {
 	Detector            *management.DetectorTelemetry
 
 	ForwardingRepresentationRefusedPacketProducts *uint64
+	BestEffortNoStreamPacketProducts              *uint64
+	BestEffortEncodingErrorPacketProducts         *uint64
 }
 
 // ForwardingContract is the processor-authoritative transport contract
@@ -533,6 +535,8 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.ShutdownDiscardedPacketProducts = types.CloneOptionalUint64(stats.ShutdownDiscardedPacketProducts)
 			hunter.ManagerRetirementDiscardedPacketProducts = types.CloneOptionalUint64(stats.ManagerRetirementDiscardedPacketProducts)
 			hunter.ForwardingRepresentationRefusedPacketProducts = types.CloneOptionalUint64(stats.ForwardingRepresentationRefusedPacketProducts)
+			hunter.BestEffortNoStreamPacketProducts = types.CloneOptionalUint64(stats.BestEffortNoStreamPacketProducts)
+			hunter.BestEffortEncodingErrorPacketProducts = types.CloneOptionalUint64(stats.BestEffortEncodingErrorPacketProducts)
 			hunter.RetirementDiscards = nil
 			if stats.RetirementDiscards != nil {
 				hunter.RetirementDiscards = proto.Uint64(*stats.RetirementDiscards)
@@ -761,6 +765,8 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.ShutdownDiscardedPacketProducts = types.CloneOptionalUint64(hunter.ShutdownDiscardedPacketProducts)
 		snapshot.ManagerRetirementDiscardedPacketProducts = types.CloneOptionalUint64(hunter.ManagerRetirementDiscardedPacketProducts)
 		snapshot.ForwardingRepresentationRefusedPacketProducts = types.CloneOptionalUint64(hunter.ForwardingRepresentationRefusedPacketProducts)
+		snapshot.BestEffortNoStreamPacketProducts = types.CloneOptionalUint64(hunter.BestEffortNoStreamPacketProducts)
+		snapshot.BestEffortEncodingErrorPacketProducts = types.CloneOptionalUint64(hunter.BestEffortEncodingErrorPacketProducts)
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
 		}

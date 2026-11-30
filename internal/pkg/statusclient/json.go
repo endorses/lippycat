@@ -124,6 +124,8 @@ type HunterStatsJSON struct {
 	TCPReplacementDroppedBytes                  uint64                                `json:"tcp_replacement_dropped_bytes"`
 
 	ForwardingRepresentationRefusedPacketProducts *uint64 `json:"forwarding_representation_refused_packet_products,omitempty"`
+	BestEffortNoStreamPacketProducts              *uint64 `json:"best_effort_no_stream_packet_products,omitempty"`
+	BestEffortEncodingErrorPacketProducts         *uint64 `json:"best_effort_encoding_error_packet_products,omitempty"`
 }
 
 // CapabilitiesJSON represents hunter capabilities in JSON-friendly format
@@ -355,6 +357,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			TCPReplacementDroppedBytes:                  h.Stats.TcpReplacementDroppedBytes,
 
 			ForwardingRepresentationRefusedPacketProducts: types.CloneOptionalUint64(h.Stats.ForwardingRepresentationRefusedPacketProducts),
+			BestEffortNoStreamPacketProducts:              types.CloneOptionalUint64(h.Stats.BestEffortNoStreamPacketProducts),
+			BestEffortEncodingErrorPacketProducts:         types.CloneOptionalUint64(h.Stats.BestEffortEncodingErrorPacketProducts),
 		}
 	}
 

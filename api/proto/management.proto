@@ -549,6 +549,14 @@ message HunterStats {
     // Includes otherwise representable members. Source counter epoch and sticky
     // saturation apply. Absent is unavailable; present zero is measured.
     optional uint64 forwarding_representation_refused_packet_products = 64;
+    // Products discarded by a best-effort sender that dequeued a batch with
+    // no stream. Source counter epoch and saturation apply. Already included
+    // in legacy drop totals. Absent means unavailable, zero is measured.
+    optional uint64 best_effort_no_stream_packet_products = 65;
+    // Products remaining in a best-effort batch discarded on local encoding
+    // or validation error before Send. Peer capability refusals are counted
+    // separately. Same lifetime, availability and legacy inclusion as above.
+    optional uint64 best_effort_encoding_error_packet_products = 66;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

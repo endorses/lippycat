@@ -26,7 +26,9 @@ type Collector struct {
 	representationRefusedPacketProducts         atomic.Uint64
 	representationRefusedKnown                  bool
 	bestEffortHandedOffPacketProducts           atomic.Uint64
-	bestEffortHandedOffKnown                    bool
+	bestEffortNoStreamPacketProducts            atomic.Uint64
+	bestEffortEncodingErrorPacketProducts       atomic.Uint64
+	bestEffortSenderKnown                       bool
 	rawDestinationRefusedPacketProducts         atomic.Uint64
 	rawDestinationRefusedKnown                  bool
 	selectedPacketProducts                      atomic.Uint64
@@ -379,6 +381,11 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	}
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
 	queuedRefusals := counts.QueuedBoundaryRefusedPacketProducts
+	var noStream, encodingError *uint64
+	if counts.BestEffortPreSendDropsKnown {
+		noStream = proto.Uint64(counts.BestEffortNoStreamPacketProducts)
+		encodingError = proto.Uint64(counts.BestEffortEncodingErrorPacketProducts)
+	}
 	var handedOff *uint64
 	if counts.BestEffortHandedOffPacketProductsKnown {
 		handedOff = proto.Uint64(counts.BestEffortHandedOffPacketProducts)
@@ -432,6 +439,8 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		SendErrorPacketProducts:                     &sendErrors,
 		ObservedCaptureBoundaryRefusedAttempts:      &observedRefusals,
 		QueuedBoundaryRefusedPacketProducts:         &queuedRefusals,
+		BestEffortNoStreamPacketProducts:            noStream,
+		BestEffortEncodingErrorPacketProducts:       encodingError,
 		BestEffortHandedOffPacketProducts:           handedOff,
 		RawDestinationRefusedPacketProducts:         rawDestinationRefused,
 		SelectedPacketProducts:                      selected,

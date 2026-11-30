@@ -268,6 +268,12 @@ type BatchStats struct {
 	// its packet representation was unsupported by the negotiated peer.
 	ForwardingRepresentationRefusedPacketProducts      uint64
 	ForwardingRepresentationRefusedPacketProductsKnown bool
+	// Products lost before a best-effort send because no stream was available
+	// or the surviving batch could not be encoded, respectively.
+	BestEffortNoStreamPacketProducts           uint64
+	BestEffortNoStreamPacketProductsKnown      bool
+	BestEffortEncodingErrorPacketProducts      uint64
+	BestEffortEncodingErrorPacketProductsKnown bool
 	// ObservedCaptureBoundaryRefusedAttempts counts refused observed-boundary
 	// calls, not packet products. It is a nonadditive legacy dropped subset.
 	ObservedCaptureBoundaryRefusedAttempts      uint64

@@ -20,12 +20,14 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 					hunter.Stats = &management.HunterStats{}
 				}
 				if state == "reported" {
-					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15, RetirementDiscards: proto.Uint64(7), ShutdownDiscardedPacketProducts: proto.Uint64(4), ManagerRetirementDiscardedPacketProducts: proto.Uint64(8), ForwardingRepresentationRefusedPacketProducts: proto.Uint64(9)}
+					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15, RetirementDiscards: proto.Uint64(7), ShutdownDiscardedPacketProducts: proto.Uint64(4), ManagerRetirementDiscardedPacketProducts: proto.Uint64(8), ForwardingRepresentationRefusedPacketProducts: proto.Uint64(9), BestEffortNoStreamPacketProducts: proto.Uint64(2), BestEffortEncodingErrorPacketProducts: proto.Uint64(6)}
 				}
 				if state == "zero" {
 					hunter.Stats.RetirementDiscards = proto.Uint64(0)
 					hunter.Stats.ManagerRetirementDiscardedPacketProducts = proto.Uint64(0)
 					hunter.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(0)
+					hunter.Stats.BestEffortNoStreamPacketProducts = proto.Uint64(0)
+					hunter.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(0)
 				}
 				owner := "root"
 				switch path {
@@ -45,9 +47,13 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 				require.Equal(t, state == "reported", got.ShutdownDiscardedPacketProductsKnown)
 				require.Equal(t, state == "reported" || state == "zero", got.ManagerRetirementDiscardedPacketProductsKnown)
 				require.Equal(t, state == "reported" || state == "zero", got.ForwardingRepresentationRefusedPacketProductsKnown)
+				require.Equal(t, state == "reported" || state == "zero", got.BestEffortNoStreamPacketProductsKnown)
+				require.Equal(t, state == "reported" || state == "zero", got.BestEffortEncodingErrorPacketProductsKnown)
 				require.Equal(t, hunter.Stats.GetShutdownDiscardedPacketProducts(), got.ShutdownDiscardedPacketProducts)
 				require.Equal(t, hunter.Stats.GetManagerRetirementDiscardedPacketProducts(), got.ManagerRetirementDiscardedPacketProducts)
 				require.Equal(t, hunter.Stats.GetForwardingRepresentationRefusedPacketProducts(), got.ForwardingRepresentationRefusedPacketProducts)
+				require.Equal(t, hunter.Stats.GetBestEffortNoStreamPacketProducts(), got.BestEffortNoStreamPacketProducts)
+				require.Equal(t, hunter.Stats.GetBestEffortEncodingErrorPacketProducts(), got.BestEffortEncodingErrorPacketProducts)
 				require.Equal(t, state == "reported" || state == "zero", got.RetirementDiscardsKnown)
 				if state == "reported" {
 					require.EqualValues(t, 7, got.RetirementDiscards)

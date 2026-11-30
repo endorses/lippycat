@@ -93,7 +93,7 @@ func TestStatisticsStageLossSourceAvailabilityTriStateAndOwnedSnapshot(t *testin
 
 func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	reported, unreported := true, false
-	current := HunterInfo{ID: "current", SourceStatsReported: &reported, PacketsCaptured: 20, PacketsDropped: 7, RetirementDiscards: 7, RetirementDiscardsKnown: true, ShutdownDiscardedPacketProductsKnown: true, ManagerRetirementDiscardedPacketProducts: 3, ManagerRetirementDiscardedPacketProductsKnown: true, ForwardingRepresentationRefusedPacketProducts: 6, ForwardingRepresentationRefusedPacketProductsKnown: true}
+	current := HunterInfo{ID: "current", SourceStatsReported: &reported, PacketsCaptured: 20, PacketsDropped: 7, RetirementDiscards: 7, RetirementDiscardsKnown: true, ShutdownDiscardedPacketProductsKnown: true, ManagerRetirementDiscardedPacketProducts: 3, ManagerRetirementDiscardedPacketProductsKnown: true, ForwardingRepresentationRefusedPacketProducts: 6, ForwardingRepresentationRefusedPacketProductsKnown: true, BestEffortNoStreamPacketProductsKnown: true, BestEffortEncodingErrorPacketProductsKnown: true, BestEffortEncodingErrorPacketProducts: 5}
 	view := NewStatisticsView()
 	for _, tc := range []struct {
 		name    string
@@ -125,6 +125,8 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, view.renderHunterStageLosses(), "Shutdown discarded packet products: 0")
 	require.Contains(t, view.renderHunterStageLosses(), "Manager-retirement discarded packet products: 3")
 	require.Contains(t, view.renderHunterStageLosses(), "Peer representation refused packet products: 6")
+	require.Contains(t, view.renderHunterStageLosses(), "Best-effort discards without a stream (packet products): 0")
+	require.Contains(t, view.renderHunterStageLosses(), "Best-effort encoding or validation discards (packet products): 5")
 	nodes := NewNodesView()
 	nodes.SetSize(160, 100)
 	nodes.SetHunters([]HunterInfo{current})
@@ -133,16 +135,22 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, ansi.Strip(nodes.View()), "Shutdown discarded packet products: 0")
 	require.Contains(t, ansi.Strip(nodes.View()), "Manager-retirement discarded packet products: 3")
 	require.Contains(t, ansi.Strip(nodes.View()), "Peer representation refused packet products: 6")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort discards without a stream (packet products): 0")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort encoding or validation discards (packet products): 5")
 	current.SourceStatsReported = &unreported
 	nodes.SetHunters([]HunterInfo{current})
 	nodes.PreparePresentation()
 	require.Contains(t, ansi.Strip(nodes.View()), "Manager-retirement discarded packet products: unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "Peer representation refused packet products: unavailable")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort discards without a stream (packet products): unavailable")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort encoding or validation discards (packet products): unavailable")
 	view.UpdateDistributedStats([]HunterInfo{{ID: "legacy", SourceStatsReported: &reported}}, nil)
 	view.GetDistributedStats()
 	require.Contains(t, view.renderHunterStageLosses(), "Shutdown discarded packet products: unavailable")
 	require.Contains(t, view.renderHunterStageLosses(), "Manager-retirement discarded packet products: unavailable")
 	require.Contains(t, view.renderHunterStageLosses(), "Peer representation refused packet products: unavailable")
+	require.Contains(t, view.renderHunterStageLosses(), "Best-effort discards without a stream (packet products): unavailable")
+	require.Contains(t, view.renderHunterStageLosses(), "Best-effort encoding or validation discards (packet products): unavailable")
 	require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Retirement discards (packet envelopes): unavailable")
 }
 

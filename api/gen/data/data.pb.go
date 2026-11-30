@@ -3825,8 +3825,16 @@ type BatchStats struct {
 	// Includes otherwise representable members. Source counter epoch and sticky
 	// saturation apply. Absent is unavailable; present zero is measured.
 	ForwardingRepresentationRefusedPacketProducts *uint64 `protobuf:"varint,32,opt,name=forwarding_representation_refused_packet_products,json=forwardingRepresentationRefusedPacketProducts,proto3,oneof" json:"forwarding_representation_refused_packet_products,omitempty"`
-	unknownFields                                 protoimpl.UnknownFields
-	sizeCache                                     protoimpl.SizeCache
+	// Products discarded by a best-effort sender that dequeued a batch with
+	// no stream. Source counter epoch and saturation apply. Already included
+	// in legacy drop totals. Absent means unavailable, zero is measured.
+	BestEffortNoStreamPacketProducts *uint64 `protobuf:"varint,33,opt,name=best_effort_no_stream_packet_products,json=bestEffortNoStreamPacketProducts,proto3,oneof" json:"best_effort_no_stream_packet_products,omitempty"`
+	// Products remaining in a best-effort batch discarded on local encoding
+	// or validation error before Send. Peer capability refusals are counted
+	// separately. Same lifetime, availability and legacy inclusion as above.
+	BestEffortEncodingErrorPacketProducts *uint64 `protobuf:"varint,34,opt,name=best_effort_encoding_error_packet_products,json=bestEffortEncodingErrorPacketProducts,proto3,oneof" json:"best_effort_encoding_error_packet_products,omitempty"`
+	unknownFields                         protoimpl.UnknownFields
+	sizeCache                             protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -4079,6 +4087,20 @@ func (x *BatchStats) GetManagerRetirementDiscardedPacketProducts() uint64 {
 func (x *BatchStats) GetForwardingRepresentationRefusedPacketProducts() uint64 {
 	if x != nil && x.ForwardingRepresentationRefusedPacketProducts != nil {
 		return *x.ForwardingRepresentationRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetBestEffortNoStreamPacketProducts() uint64 {
+	if x != nil && x.BestEffortNoStreamPacketProducts != nil {
+		return *x.BestEffortNoStreamPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetBestEffortEncodingErrorPacketProducts() uint64 {
+	if x != nil && x.BestEffortEncodingErrorPacketProducts != nil {
+		return *x.BestEffortEncodingErrorPacketProducts
 	}
 	return 0
 }
@@ -6156,7 +6178,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xdf\x15\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xee\x17\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -6192,7 +6214,9 @@ const file_data_proto_rawDesc = "" +
 	"\x18selected_packet_products\x18\x1d \x01(\x04H\fR\x16selectedPacketProducts\x88\x01\x01\x12P\n" +
 	"\"shutdown_discarded_packet_products\x18\x1e \x01(\x04H\rR\x1fshutdownDiscardedPacketProducts\x88\x01\x01\x12c\n" +
 	",manager_retirement_discarded_packet_products\x18\x1f \x01(\x04H\x0eR(managerRetirementDiscardedPacketProducts\x88\x01\x01\x12m\n" +
-	"1forwarding_representation_refused_packet_products\x18  \x01(\x04H\x0fR-forwardingRepresentationRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"1forwarding_representation_refused_packet_products\x18  \x01(\x04H\x0fR-forwardingRepresentationRefusedPacketProducts\x88\x01\x01\x12T\n" +
+	"%best_effort_no_stream_packet_products\x18! \x01(\x04H\x10R bestEffortNoStreamPacketProducts\x88\x01\x01\x12^\n" +
+	"*best_effort_encoding_error_packet_products\x18\" \x01(\x04H\x11R%bestEffortEncodingErrorPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -6208,7 +6232,9 @@ const file_data_proto_rawDesc = "" +
 	"\x19_selected_packet_productsB%\n" +
 	"#_shutdown_discarded_packet_productsB/\n" +
 	"-_manager_retirement_discarded_packet_productsB4\n" +
-	"2_forwarding_representation_refused_packet_products\"\xde\x02\n" +
+	"2_forwarding_representation_refused_packet_productsB(\n" +
+	"&_best_effort_no_stream_packet_productsB-\n" +
+	"+_best_effort_encoding_error_packet_products\"\xde\x02\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

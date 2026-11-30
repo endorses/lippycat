@@ -74,6 +74,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	batch.Stats.ShutdownDiscardedPacketProducts = proto.Uint64(3)
 	batch.Stats.ManagerRetirementDiscardedPacketProducts = proto.Uint64(7)
 	batch.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(11)
+	batch.Stats.BestEffortNoStreamPacketProducts = proto.Uint64(19)
+	batch.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(0)
 	direct, err := data.NewDataServiceClient(directConn).StreamPackets(ctx)
 	require.NoError(t, err)
 	require.NoError(t, direct.Send(batch))
@@ -93,12 +95,27 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.Equal(t, proto.Uint64(3), first.Stats.ShutdownDiscardedPacketProducts)
 	require.Equal(t, proto.Uint64(7), first.Stats.ManagerRetirementDiscardedPacketProducts)
 	require.Equal(t, proto.Uint64(11), first.Stats.ForwardingRepresentationRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(19), first.Stats.BestEffortNoStreamPacketProducts)
+	require.Equal(t, proto.Uint64(0), first.Stats.BestEffortEncodingErrorPacketProducts)
 	require.EqualValues(t, -123, first.BatchCreatedNs)
 	require.NotZero(t, first.ReceivedAtNs)
 	ownerEpoch := first.OwnerEpoch
 	beat, err := managementClient.Heartbeat(ctx)
 	require.NoError(t, err)
-	require.NoError(t, beat.Send(&management.HunterHeartbeat{HunterId: "edge", HeartbeatGeneration: registration.HeartbeatGeneration, Stats: &management.HunterStats{ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0), ShutdownDiscardedPacketProducts: proto.Uint64(0), BestEffortHandedOffPacketProducts: proto.Uint64(0), ObservedCaptureBoundaryRefusedAttempts: proto.Uint64(0), SendErrorPacketProducts: proto.Uint64(0), SelectionRevalidationRejectedPacketProducts: proto.Uint64(0), PacketsCaptured: 900, CounterEpoch: "heartbeat-counter"}}))
+	require.NoError(t, beat.Send(&management.HunterHeartbeat{
+		HunterId: "edge", HeartbeatGeneration: registration.HeartbeatGeneration,
+		Stats: &management.HunterStats{
+			PacketsCaptured: 900, CounterEpoch: "heartbeat-counter",
+			BestEffortNoStreamPacketProducts:              proto.Uint64(0),
+			BestEffortEncodingErrorPacketProducts:         proto.Uint64(13),
+			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0),
+			ShutdownDiscardedPacketProducts:               proto.Uint64(0),
+			BestEffortHandedOffPacketProducts:             proto.Uint64(0),
+			ObservedCaptureBoundaryRefusedAttempts:        proto.Uint64(0),
+			SendErrorPacketProducts:                       proto.Uint64(0),
+			SelectionRevalidationRejectedPacketProducts:   proto.Uint64(0),
+		},
+	}))
 	_, err = beat.Recv()
 	require.NoError(t, err)
 	require.True(t, proto.Equal(reports, check()), "heartbeat does not merge or refresh packet snapshots")
@@ -117,9 +134,25 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Equal(t, proto.Uint64(0), stats.ShutdownDiscardedPacketProducts)
 		require.Nil(t, stats.ManagerRetirementDiscardedPacketProducts)
 		require.Equal(t, proto.Uint64(0), stats.ForwardingRepresentationRefusedPacketProducts)
+		require.Equal(t, proto.Uint64(0), stats.BestEffortNoStreamPacketProducts)
+		require.Equal(t, proto.Uint64(13), stats.BestEffortEncodingErrorPacketProducts)
 		require.Zero(t, stats.PacketsDropped)
 		require.Zero(t, stats.BatchChannelDrops)
 	}
+	require.NoError(t, beat.Send(&management.HunterHeartbeat{HunterId: "edge", HeartbeatGeneration: registration.HeartbeatGeneration, Stats: &management.HunterStats{CounterEpoch: "legacy", BatchChannelDrops: 77}}))
+	_, err = beat.Recv()
+	require.NoError(t, err)
+	response, err = managementClient.GetHunterStatus(ctx, &management.StatusRequest{HunterId: "edge"})
+	require.NoError(t, err)
+	topology, err = managementClient.GetTopology(ctx, &management.TopologyRequest{})
+	require.NoError(t, err)
+	for _, stats := range []*management.HunterStats{response.Hunters[0].Stats, topology.Processor.Hunters[0].Stats} {
+		require.Equal(t, "legacy", stats.CounterEpoch)
+		require.EqualValues(t, 77, stats.BatchChannelDrops)
+		require.Nil(t, stats.BestEffortNoStreamPacketProducts)
+		require.Nil(t, stats.BestEffortEncodingErrorPacketProducts)
+	}
+	require.True(t, proto.Equal(reports, check()))
 	batch.Sequence, batch.TimestampNs, batch.Stats = 1, 1<<62, nil
 	require.NoError(t, direct.Send(batch))
 	_, err = direct.Recv()
@@ -136,6 +169,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	relayed := &data.PacketBatch{HunterId: "origin", ProducerSessionId: "relayed-session", CaptureEpoch: "relayed-capture", Sequence: 7, Stats: &data.BatchStats{TotalCaptured: 31, CounterEpoch: "relayed-counter", QueueGaugesAvailable: proto.Bool(true)}}
 	relayed.Stats.ManagerRetirementDiscardedPacketProducts = proto.Uint64(0)
 	relayed.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(0)
+	relayed.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(4)
 	require.NoError(t, relay.Send(&data.RelayPacketMessage{ProtocolVersion: 1, RelayId: "relay", Batch: relayed}))
 	_, err = relay.Recv()
 	require.NoError(t, err)
@@ -147,6 +181,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.Nil(t, reports.Reports[1].Stats.ShutdownDiscardedPacketProducts)
 	require.Equal(t, proto.Uint64(0), reports.Reports[1].Stats.ManagerRetirementDiscardedPacketProducts)
 	require.Equal(t, proto.Uint64(0), reports.Reports[1].Stats.ForwardingRepresentationRefusedPacketProducts)
+	require.Nil(t, reports.Reports[1].Stats.BestEffortNoStreamPacketProducts)
+	require.Equal(t, proto.Uint64(4), reports.Reports[1].Stats.BestEffortEncodingErrorPacketProducts)
 	reliable, err := data.NewReliablePacketServiceClient(relayConn).StreamReliablePackets(ctx)
 	require.NoError(t, err)
 	id := &data.RawPacketIdentity{SourceId: "origin", ProducerSessionId: "durable-session", CaptureEpoch: "durable-capture", DestinationId: "central", AckScope: "central"}
@@ -155,6 +191,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.NoError(t, err)
 	retained := &data.PacketBatch{HunterId: id.SourceId, ProducerSessionId: id.ProducerSessionId, CaptureEpoch: id.CaptureEpoch, Sequence: 1, Stats: &data.BatchStats{ObservedCaptureBoundaryRefusedAttempts: proto.Uint64(3), SelectionRevalidationRejectedPacketProducts: proto.Uint64(0), TotalCaptured: 73, CounterEpoch: "durable-counter"}}
 	retained.Stats.ShutdownDiscardedPacketProducts = proto.Uint64(8)
+	retained.Stats.BestEffortNoStreamPacketProducts = proto.Uint64(0)
 	for _, duplicate := range []bool{false, true} {
 		require.NoError(t, reliable.Send(&data.ReliablePacketMessage{ProtocolVersion: 1, Identity: id, RelayId: "relay", Batch: retained, CurrentCapture: true}))
 		_, err = reliable.Recv()
@@ -169,6 +206,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Equal(t, proto.Uint64(8), report.Stats.ShutdownDiscardedPacketProducts)
 		require.Nil(t, report.Stats.ManagerRetirementDiscardedPacketProducts)
 		require.Nil(t, report.Stats.ForwardingRepresentationRefusedPacketProducts)
+		require.Equal(t, proto.Uint64(0), report.Stats.BestEffortNoStreamPacketProducts)
+		require.Nil(t, report.Stats.BestEffortEncodingErrorPacketProducts)
 		require.EqualValues(t, 73, report.Stats.TotalCaptured)
 		require.NotNil(t, report.Stats.SelectionRevalidationRejectedPacketProducts)
 		require.Zero(t, report.Stats.GetSelectionRevalidationRejectedPacketProducts())
@@ -239,6 +278,11 @@ func TestPacketBatchReportNativeLocalHandoffUsesActualActivation(t *testing.T) {
 	require.Equal(t, proto.Uint64(0), report.Stats.ShutdownDiscardedPacketProducts)
 	require.Nil(t, report.Stats.ManagerRetirementDiscardedPacketProducts)
 	require.Nil(t, report.Stats.ForwardingRepresentationRefusedPacketProducts)
+	require.Nil(t, report.Stats.BestEffortNoStreamPacketProducts)
+	require.Nil(t, report.Stats.BestEffortEncodingErrorPacketProducts)
+	nativeStats := p.SynthesizeVirtualHunter().Stats
+	require.Nil(t, nativeStats.BestEffortNoStreamPacketProducts)
+	require.Nil(t, nativeStats.BestEffortEncodingErrorPacketProducts)
 	require.EqualValues(t, 3, report.Stats.TotalCaptured)
 	report.Stats.TotalCaptured = 999
 	require.EqualValues(t, 3, p.packetBatchReports().Reports[0].Stats.TotalCaptured)

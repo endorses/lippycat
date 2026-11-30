@@ -46,6 +46,8 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Shutdown discarded packet products: " + stageProductCount(h.ShutdownDiscardedPacketProducts, available && h.ShutdownDiscardedPacketProductsKnown),
 		"Manager-retirement discarded packet products: " + stageProductCount(h.ManagerRetirementDiscardedPacketProducts, available && h.ManagerRetirementDiscardedPacketProductsKnown),
 		"Peer representation refused packet products: " + stageProductCount(h.ForwardingRepresentationRefusedPacketProducts, available && h.ForwardingRepresentationRefusedPacketProductsKnown),
+		"Best-effort discards without a stream (packet products): " + stageProductCount(h.BestEffortNoStreamPacketProducts, available && h.BestEffortNoStreamPacketProductsKnown),
+		"Best-effort encoding or validation discards (packet products): " + stageProductCount(h.BestEffortEncodingErrorPacketProducts, available && h.BestEffortEncodingErrorPacketProductsKnown),
 		"These discard counts can overlap legacy drop and retirement counters.",
 		"Source counter epoch: " + batchReportText(h.CounterEpoch),
 		"Cumulative counts saturated (lower bounds): " + batchReportBool(h.CountersSaturated),

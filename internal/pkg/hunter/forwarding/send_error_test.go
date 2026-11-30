@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	hunterstats "github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/google/gopacket/layers"
@@ -29,7 +30,7 @@ func (s *sendErrorTestStream) Send(batch *data.PacketBatch) error {
 }
 
 func TestSendErrorCountsOnlyProductsPassedToFailedSend(t *testing.T) {
-	for _, outcome := range []string{"send error", "empty send error", "partial selection", "success", "missing stream", "local conversion", "wide peer", "selection", "retirement", "queue refusal", "reliable sink error"} {
+	for _, outcome := range []string{"send error", "empty send error", "partial selection", "success", "missing stream", "local conversion", "partial conversion", "shutdown", "wide peer", "selection", "retirement", "queue refusal", "reliable sink error"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			collector := hunterstats.New()
@@ -39,6 +40,7 @@ func TestSendErrorCountsOnlyProductsPassedToFailedSend(t *testing.T) {
 			stream := &sendErrorTestStream{recordingStream: recordingStream{ctx: ctx}, batches: make(chan *data.PacketBatch, 2)}
 			m.SetStream(stream)
 			batch := &pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet(), packet()}}
+			var wantNoStream, wantEncodingError uint64
 			wantAttempts, wantErrors, wantDropped := 0, uint64(0), uint64(2)
 			switch outcome {
 			case "send error", "empty send error":
@@ -58,8 +60,21 @@ func TestSendErrorCountsOnlyProductsPassedToFailedSend(t *testing.T) {
 				wantAttempts, wantErrors = 1, 1
 			case "missing stream":
 				m.SetStream(nil)
-			case "local conversion":
+				m.SetApplicationFilter(&revalidationFilter{})
+				// The sender discards before it can revalidate either product.
+				batch.Packets = []*pipeline.PacketEnvelope{selectedRevalidationPacket(), selectedRevalidationPacket()}
+				wantNoStream = 2
+			case "local conversion", "partial conversion":
 				batch.CreatedAt = time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
+				wantEncodingError = 2
+				if outcome == "partial conversion" {
+					m.SetApplicationFilter(&revalidationFilter{})
+					batch.Packets = []*pipeline.PacketEnvelope{selectedRevalidationPacket(), selectedRevalidationPacket()}
+					batch.Packets[1].LocalSelection.Direct["surviving"] = [32]byte{2}
+					wantEncodingError = 1
+				}
+			case "shutdown":
+				m.config.ShutdownCutoff = func() bool { return true }
 			case "wide peer":
 				batch.Packets[1].LinkType = layers.LinkType(276)
 			case "selection":
@@ -95,6 +110,27 @@ func TestSendErrorCountsOnlyProductsPassedToFailedSend(t *testing.T) {
 				}
 			}
 			heartbeat := collector.ToProto(0)
+			require.NotNil(t, heartbeat.BestEffortNoStreamPacketProducts)
+			require.Equal(t, wantNoStream, heartbeat.GetBestEffortNoStreamPacketProducts())
+			require.NotNil(t, heartbeat.BestEffortEncodingErrorPacketProducts)
+			require.Equal(t, wantEncodingError, heartbeat.GetBestEffortEncodingErrorPacketProducts())
+			if outcome == "partial conversion" {
+				require.EqualValues(t, 1, heartbeat.GetSelectionRevalidationRejectedPacketProducts())
+			}
+			if wantNoStream+wantEncodingError != 0 {
+				var sealed *pipeline.PacketBatch
+				next := New(Config{BatchSink: func(b *pipeline.PacketBatch) error { sealed = b; return nil }}, collector, nil, ctx, nil)
+				t.Cleanup(func() { require.NoError(t, next.Close()) })
+				next.AddPacketToBatch(packet())
+				next.SendBatch()
+				require.NotNil(t, sealed)
+				wire, err := grpcadapter.ToPacketBatch(sealed)
+				require.NoError(t, err)
+				require.Equal(t, heartbeat.BestEffortNoStreamPacketProducts, wire.Stats.BestEffortNoStreamPacketProducts)
+				require.Equal(t, heartbeat.BestEffortEncodingErrorPacketProducts, wire.Stats.BestEffortEncodingErrorPacketProducts)
+				require.Equal(t, heartbeat.CounterEpoch, wire.Stats.CounterEpoch)
+				require.Equal(t, heartbeat.BatchChannelDrops, wire.Stats.BatchChannelDrops)
+			}
 			require.NotNil(t, heartbeat.SendErrorPacketProducts)
 			require.Equal(t, wantErrors, heartbeat.GetSendErrorPacketProducts())
 			require.NotNil(t, heartbeat.ForwardingRepresentationRefusedPacketProducts)
@@ -104,7 +140,7 @@ func TestSendErrorCountsOnlyProductsPassedToFailedSend(t *testing.T) {
 				require.Zero(t, heartbeat.GetForwardingRepresentationRefusedPacketProducts())
 			}
 			require.Equal(t, wantDropped, heartbeat.PacketsDropped)
-			if outcome == "retirement" {
+			if outcome == "retirement" || outcome == "shutdown" {
 				require.EqualValues(t, 2, heartbeat.GetRetirementDiscards())
 				require.Zero(t, heartbeat.BatchChannelDrops)
 			} else {
@@ -161,6 +197,8 @@ func TestRepresentationRefusalCountsOnlySurvivingProductsBeforeRPC(t *testing.T)
 			require.EqualValues(t, 3, after.BatchChannelDrops)
 			require.Equal(t, after.BatchChannelDrops, after.PacketsDropped)
 			require.Zero(t, after.GetSendErrorPacketProducts())
+			require.Zero(t, after.GetBestEffortNoStreamPacketProducts())
+			require.Zero(t, after.GetBestEffortEncodingErrorPacketProducts())
 			require.Zero(t, after.GetBatchQueueRefusedPacketProducts())
 			require.Nil(t, after.RawDestinationRefusedPacketProducts)
 			require.Zero(t, before.GetForwardingRepresentationRefusedPacketProducts())
@@ -243,10 +281,54 @@ func TestSendErrorLegacyCollectorFallbackRemainsUnavailable(t *testing.T) {
 	m.SetStream(stream)
 	t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
 	require.False(t, m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet()}}))
-	require.EqualValues(t, 1, legacy.dropped.Load())
+	badTime := &pipeline.PacketBatch{CreatedAt: time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC), Packets: []*pipeline.PacketEnvelope{packet(), packet()}}
+	require.False(t, m.sendBatch(badTime))
+	m.SetStream(nil)
+	require.True(t, m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet()}}))
+	require.EqualValues(t, 4, legacy.dropped.Load())
 	m.AddPacketToBatch(packet())
 	m.SendBatch()
 	batch := <-queue
+	require.False(t, batch.Stats.BestEffortNoStreamPacketProductsKnown)
+	require.False(t, batch.Stats.BestEffortEncodingErrorPacketProductsKnown)
 	require.False(t, batch.Stats.SendErrorPacketProductsKnown)
 	require.Zero(t, batch.Stats.SendErrorPacketProducts)
+}
+
+type retiredReplayStream struct{ finiteReplayStream }
+
+func (*retiredReplayStream) SendReplayBatch(*data.PacketBatch, func()) error {
+	return ErrReplayTransportRetired
+}
+
+func TestPreSendDropsSeparateFiniteReplayValidationFromTransfer(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	collector := hunterstats.New()
+	queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+	m := New(Config{FiniteReplayQueue: queue, ExternalProducer: true, DeferAdmission: true}, collector, nil, ctx, queue.batches)
+	t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+	stream := &retiredReplayStream{finiteReplayStream{recordingStream: recordingStream{ctx: ctx}, version: packetwire.OfflineProvenanceVersion, batches: make(chan *data.PacketBatch, 1)}}
+	m.SetStream(stream)
+	batch := &pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{replayQueuePacket(t, 1), replayQueuePacket(t, 2)}}
+	require.False(t, m.sendBatch(batch))
+	pending := queue.takePending()
+	require.Same(t, batch, pending)
+	defer releasePayloads(pending.Packets)
+	require.Empty(t, stream.batches)
+	heartbeat := collector.ToProto(0)
+	require.Zero(t, heartbeat.GetBestEffortNoStreamPacketProducts())
+	require.Zero(t, heartbeat.GetBestEffortEncodingErrorPacketProducts())
+	require.Zero(t, heartbeat.GetSendErrorPacketProducts())
+	require.Zero(t, heartbeat.PacketsDropped)
+
+	// A different batch lacking required file provenance fails local validation
+	// on the same capable stream, before reaching its replay handoff.
+	require.False(t, m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet(), packet()}}))
+	require.Nil(t, queue.takePending())
+	require.Empty(t, stream.batches)
+	heartbeat = collector.ToProto(0)
+	require.EqualValues(t, 2, heartbeat.GetBestEffortEncodingErrorPacketProducts())
+	require.Equal(t, heartbeat.GetBestEffortEncodingErrorPacketProducts(), heartbeat.PacketsDropped)
+	require.Zero(t, heartbeat.GetForwardingRepresentationRefusedPacketProducts())
+	require.Zero(t, heartbeat.GetSendErrorPacketProducts())
 }

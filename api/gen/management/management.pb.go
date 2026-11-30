@@ -2285,8 +2285,16 @@ type HunterStats struct {
 	// Includes otherwise representable members. Source counter epoch and sticky
 	// saturation apply. Absent is unavailable; present zero is measured.
 	ForwardingRepresentationRefusedPacketProducts *uint64 `protobuf:"varint,64,opt,name=forwarding_representation_refused_packet_products,json=forwardingRepresentationRefusedPacketProducts,proto3,oneof" json:"forwarding_representation_refused_packet_products,omitempty"`
-	unknownFields                                 protoimpl.UnknownFields
-	sizeCache                                     protoimpl.SizeCache
+	// Products discarded by a best-effort sender that dequeued a batch with
+	// no stream. Source counter epoch and saturation apply. Already included
+	// in legacy drop totals. Absent means unavailable, zero is measured.
+	BestEffortNoStreamPacketProducts *uint64 `protobuf:"varint,65,opt,name=best_effort_no_stream_packet_products,json=bestEffortNoStreamPacketProducts,proto3,oneof" json:"best_effort_no_stream_packet_products,omitempty"`
+	// Products remaining in a best-effort batch discarded on local encoding
+	// or validation error before Send. Peer capability refusals are counted
+	// separately. Same lifetime, availability and legacy inclusion as above.
+	BestEffortEncodingErrorPacketProducts *uint64 `protobuf:"varint,66,opt,name=best_effort_encoding_error_packet_products,json=bestEffortEncodingErrorPacketProducts,proto3,oneof" json:"best_effort_encoding_error_packet_products,omitempty"`
+	unknownFields                         protoimpl.UnknownFields
+	sizeCache                             protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2763,6 +2771,20 @@ func (x *HunterStats) GetManagerRetirementDiscardedPacketProducts() uint64 {
 func (x *HunterStats) GetForwardingRepresentationRefusedPacketProducts() uint64 {
 	if x != nil && x.ForwardingRepresentationRefusedPacketProducts != nil {
 		return *x.ForwardingRepresentationRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetBestEffortNoStreamPacketProducts() uint64 {
+	if x != nil && x.BestEffortNoStreamPacketProducts != nil {
+		return *x.BestEffortNoStreamPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetBestEffortEncodingErrorPacketProducts() uint64 {
+	if x != nil && x.BestEffortEncodingErrorPacketProducts != nil {
+		return *x.BestEffortEncodingErrorPacketProducts
 	}
 	return 0
 }
@@ -13297,7 +13319,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xbe$\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xcd&\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -13368,7 +13390,9 @@ const file_management_proto_rawDesc = "" +
 	"R\x16selectedPacketProducts\x88\x01\x01\x12P\n" +
 	"\"shutdown_discarded_packet_products\x18> \x01(\x04H\vR\x1fshutdownDiscardedPacketProducts\x88\x01\x01\x12c\n" +
 	",manager_retirement_discarded_packet_products\x18? \x01(\x04H\fR(managerRetirementDiscardedPacketProducts\x88\x01\x01\x12m\n" +
-	"1forwarding_representation_refused_packet_products\x18@ \x01(\x04H\rR-forwardingRepresentationRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"1forwarding_representation_refused_packet_products\x18@ \x01(\x04H\rR-forwardingRepresentationRefusedPacketProducts\x88\x01\x01\x12T\n" +
+	"%best_effort_no_stream_packet_products\x18A \x01(\x04H\x0eR bestEffortNoStreamPacketProducts\x88\x01\x01\x12^\n" +
+	"*best_effort_encoding_error_packet_products\x18B \x01(\x04H\x0fR%bestEffortEncodingErrorPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -13382,7 +13406,9 @@ const file_management_proto_rawDesc = "" +
 	"\x19_selected_packet_productsB%\n" +
 	"#_shutdown_discarded_packet_productsB/\n" +
 	"-_manager_retirement_discarded_packet_productsB4\n" +
-	"2_forwarding_representation_refused_packet_products\"\x95\x02\n" +
+	"2_forwarding_representation_refused_packet_productsB(\n" +
+	"&_best_effort_no_stream_packet_productsB-\n" +
+	"+_best_effort_encoding_error_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

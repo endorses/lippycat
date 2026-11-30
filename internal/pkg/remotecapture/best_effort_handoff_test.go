@@ -14,6 +14,8 @@ func TestRawDestinationRefusalAndBestEffortHandoffRemoteOptionalAvailability(t *
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		h := &management.ConnectedHunter{Stats: &management.HunterStats{BestEffortHandedOffPacketProducts: count, SendErrorPacketProducts: proto.Uint64(3), CounterEpoch: "source", CountersSaturated: proto.Bool(true), PacketsDropped: 7}}
 		h.Stats.RawDestinationRefusedPacketProducts = count
+		h.Stats.BestEffortNoStreamPacketProducts = count
+		h.Stats.BestEffortEncodingErrorPacketProducts = count
 		h.Stats.SelectedPacketProducts = count
 		wire, err := proto.Marshal(h)
 		require.NoError(t, err)
@@ -23,7 +25,11 @@ func TestRawDestinationRefusalAndBestEffortHandoffRemoteOptionalAvailability(t *
 		require.Equal(t, count != nil, got.BestEffortHandedOffPacketProductsKnown)
 		require.Equal(t, h.Stats.GetBestEffortHandedOffPacketProducts(), got.BestEffortHandedOffPacketProducts)
 		require.Equal(t, count != nil, got.RawDestinationRefusedPacketProductsKnown)
+		require.Equal(t, count != nil, got.BestEffortNoStreamPacketProductsKnown)
+		require.Equal(t, count != nil, got.BestEffortEncodingErrorPacketProductsKnown)
 		require.Equal(t, h.Stats.GetRawDestinationRefusedPacketProducts(), got.RawDestinationRefusedPacketProducts)
+		require.Equal(t, h.Stats.GetBestEffortNoStreamPacketProducts(), got.BestEffortNoStreamPacketProducts)
+		require.Equal(t, h.Stats.GetBestEffortEncodingErrorPacketProducts(), got.BestEffortEncodingErrorPacketProducts)
 		require.Equal(t, count != nil, got.SelectedPacketProductsKnown)
 		require.Equal(t, h.Stats.GetSelectedPacketProducts(), got.SelectedPacketProducts)
 		require.EqualValues(t, 3, got.SendErrorPacketProducts)
@@ -36,6 +42,8 @@ func TestRawDestinationRefusalAndBestEffortHandoffRemoteOptionalAvailability(t *
 	for _, h := range []*management.ConnectedHunter{{}, {Stats: &management.HunterStats{CounterEpoch: "native"}}} {
 		require.False(t, c.convertToHunterInfo(h).BestEffortHandedOffPacketProductsKnown)
 		require.False(t, c.convertToHunterInfo(h).RawDestinationRefusedPacketProductsKnown)
+		require.False(t, c.convertToHunterInfo(h).BestEffortNoStreamPacketProductsKnown)
+		require.False(t, c.convertToHunterInfo(h).BestEffortEncodingErrorPacketProductsKnown)
 		require.False(t, c.convertToHunterInfo(h).SelectedPacketProductsKnown)
 	}
 }

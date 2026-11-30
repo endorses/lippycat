@@ -30,3 +30,26 @@ func TestBestEffortHandoffRoundTripPresence(t *testing.T) {
 		}
 	}
 }
+
+func TestBestEffortPreSendCounterAvailability(t *testing.T) {
+	for _, noStream := range []*uint64{nil, proto.Uint64(0), proto.Uint64(^uint64(0))} {
+		for _, encodeError := range []*uint64{nil, proto.Uint64(0), proto.Uint64(17)} {
+			wire := &data.PacketBatch{Stats: &data.BatchStats{BestEffortNoStreamPacketProducts: noStream, BestEffortEncodingErrorPacketProducts: encodeError, Dropped: 3, BatchChannelDrops: 2, CounterEpoch: "sender"}}
+			batch, err := FromPacketBatch(wire)
+			require.NoError(t, err)
+			require.Equal(t, noStream != nil, batch.Stats.BestEffortNoStreamPacketProductsKnown)
+			require.Equal(t, encodeError != nil, batch.Stats.BestEffortEncodingErrorPacketProductsKnown)
+			out, err := ToPacketBatch(batch)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(wire, out))
+			if noStream != nil {
+				*out.Stats.BestEffortNoStreamPacketProducts = 43
+				require.Equal(t, *noStream, batch.Stats.BestEffortNoStreamPacketProducts)
+			}
+			if encodeError != nil {
+				*out.Stats.BestEffortEncodingErrorPacketProducts = 44
+				require.Equal(t, *encodeError, batch.Stats.BestEffortEncodingErrorPacketProducts)
+			}
+		}
+	}
+}

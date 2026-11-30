@@ -75,8 +75,11 @@ func TestBestEffortHandoffAbsentWithoutBestEffortSender(t *testing.T) {
 			}
 			m := New(cfg, c, nil, ctx, make(chan *pipeline.PacketBatch, 1))
 			t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
-			require.Nil(t, c.ToProto(0).BestEffortHandedOffPacketProducts)
-			require.Nil(t, c.ToProto(0).ForwardingRepresentationRefusedPacketProducts)
+			heartbeat := c.ToProto(0)
+			require.Nil(t, heartbeat.BestEffortNoStreamPacketProducts)
+			require.Nil(t, heartbeat.BestEffortEncodingErrorPacketProducts)
+			require.Nil(t, heartbeat.BestEffortHandedOffPacketProducts)
+			require.Nil(t, heartbeat.ForwardingRepresentationRefusedPacketProducts)
 		})
 	}
 }

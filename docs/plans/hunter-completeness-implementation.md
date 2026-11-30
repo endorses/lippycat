@@ -16296,3 +16296,7 @@ IPv4 and IPv6 fragment reassembly now uses the physical capture scope and encaps
 ### Preserve a physical VXLAN frame containing one IPv4 fragment
 
 A complete VXLAN frame carrying a valid IPv4 fragment now retains its physical bytes, capture facts and one extraction step. Hunter selection still uses the inner view. Processor and watch PCAP output can preserve the physical record. Multi-record contributor retention remains open. [Hunter, tap, wire, indexed replay and watch export verification](../research/hunter-completeness-coverage.md#preserve-one-physical-vxlan-frame-carrying-an-ipv4-fragment).
+
+### Distinguish best-effort drops before an RPC starts
+
+A missing stream and a local encoding or validation failure now have separate packet-product counters. The processor keeps the latest hunter heartbeat and the snapshot carried in each reported batch distinct. Both counters reach CLI JSON and the remote Nodes and Statistics views. The broader loss-accounting item remains open. [Sender, transport and display verification](../research/hunter-completeness-coverage.md#best-effort-drops-before-an-rpc-starts).

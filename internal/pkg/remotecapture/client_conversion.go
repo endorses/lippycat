@@ -412,7 +412,11 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		Capabilities:                                     h.Capabilities, // Hunter capabilities (filter types, etc.)
 
 		ForwardingRepresentationRefusedPacketProducts:      stats.GetForwardingRepresentationRefusedPacketProducts(),
+		BestEffortNoStreamPacketProducts:                   stats.GetBestEffortNoStreamPacketProducts(),
+		BestEffortEncodingErrorPacketProducts:              stats.GetBestEffortEncodingErrorPacketProducts(),
 		ForwardingRepresentationRefusedPacketProductsKnown: stats.ForwardingRepresentationRefusedPacketProducts != nil,
+		BestEffortNoStreamPacketProductsKnown:              stats.BestEffortNoStreamPacketProducts != nil,
+		BestEffortEncodingErrorPacketProductsKnown:         stats.BestEffortEncodingErrorPacketProducts != nil,
 	}
 }
 

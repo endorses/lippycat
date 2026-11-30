@@ -625,6 +625,10 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		normalized.Stats.ForwardingRepresentationRefusedPacketProducts = b.Stats.GetForwardingRepresentationRefusedPacketProducts()
 		normalized.Stats.ManagerRetirementDiscardedPacketProductsKnown = b.Stats.ManagerRetirementDiscardedPacketProducts != nil
 		normalized.Stats.ForwardingRepresentationRefusedPacketProductsKnown = b.Stats.ForwardingRepresentationRefusedPacketProducts != nil
+		normalized.Stats.BestEffortNoStreamPacketProducts = b.Stats.GetBestEffortNoStreamPacketProducts()
+		normalized.Stats.BestEffortNoStreamPacketProductsKnown = b.Stats.BestEffortNoStreamPacketProducts != nil
+		normalized.Stats.BestEffortEncodingErrorPacketProducts = b.Stats.GetBestEffortEncodingErrorPacketProducts()
+		normalized.Stats.BestEffortEncodingErrorPacketProductsKnown = b.Stats.BestEffortEncodingErrorPacketProducts != nil
 		normalized.Stats.SelectedPacketProducts = b.Stats.GetSelectedPacketProducts()
 		normalized.Stats.RawDestinationRefusedPacketProductsKnown = b.Stats.RawDestinationRefusedPacketProducts != nil
 		normalized.Stats.SelectedPacketProductsKnown = b.Stats.SelectedPacketProducts != nil

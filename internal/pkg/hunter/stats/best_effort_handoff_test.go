@@ -89,3 +89,56 @@ func TestBestEffortHandoffConcurrentCoherentSnapshots(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 4000, c.ToProto(0).GetBestEffortHandedOffPacketProducts())
 }
+
+func TestBestEffortPreSendDropsShareSourceBarrierAndEpoch(t *testing.T) {
+	c := New()
+	initial := c.ToProto(0)
+	require.Nil(t, initial.BestEffortNoStreamPacketProducts)
+	require.Nil(t, initial.BestEffortEncodingErrorPacketProducts)
+	c.EnableBestEffortHandoffCounters()
+	before := c.ToProto(0)
+	require.NotNil(t, before.BestEffortNoStreamPacketProducts)
+	require.NotNil(t, before.BestEffortEncodingErrorPacketProducts)
+	var wg sync.WaitGroup
+	for _, add := range []func(uint64){c.RecordBestEffortNoStreamPacketProducts, c.RecordBestEffortEncodingErrorPacketProducts} {
+		wg.Go(func() {
+			for range 1000 {
+				add(1)
+			}
+		})
+	}
+	for range 100 {
+		s := c.CounterSnapshot()
+		require.Equal(t, s.BestEffortNoStreamPacketProducts+s.BestEffortEncodingErrorPacketProducts, s.PostCaptureDropped)
+	}
+	wg.Wait()
+	c.EnableBestEffortHandoffCounters()
+	heartbeat := c.ToProto(0)
+	require.EqualValues(t, 1000, heartbeat.GetBestEffortNoStreamPacketProducts())
+	require.EqualValues(t, 1000, heartbeat.GetBestEffortEncodingErrorPacketProducts())
+	require.EqualValues(t, 2000, heartbeat.BatchChannelDrops)
+	require.Equal(t, heartbeat.BatchChannelDrops, heartbeat.PacketsDropped)
+	require.Equal(t, initial.CounterEpoch, heartbeat.CounterEpoch)
+	require.Zero(t, before.GetBestEffortNoStreamPacketProducts())
+	require.Zero(t, before.GetBestEffortEncodingErrorPacketProducts())
+
+	for _, kind := range []string{"no stream", "encoding error"} {
+		t.Run(kind, func(t *testing.T) {
+			c := New()
+			c.EnableBestEffortHandoffCounters()
+			add := c.RecordBestEffortNoStreamPacketProducts
+			if kind == "encoding error" {
+				add = c.RecordBestEffortEncodingErrorPacketProducts
+			}
+			add(math.MaxUint64)
+			add(0)
+			require.False(t, c.CounterSnapshot().Saturated)
+			add(1)
+			add(0)
+			s := c.CounterSnapshot()
+			require.True(t, s.Saturated)
+			require.Equal(t, uint64(math.MaxUint64), s.PostCaptureDropped)
+			require.Equal(t, s.PostCaptureDropped, s.BestEffortNoStreamPacketProducts+s.BestEffortEncodingErrorPacketProducts)
+		})
+	}
+}

@@ -170,7 +170,11 @@ type HunterContribution struct {
 	MemoryLimitBytes                                 uint64
 
 	ForwardingRepresentationRefusedPacketProducts      uint64
+	BestEffortNoStreamPacketProducts                   uint64
+	BestEffortEncodingErrorPacketProducts              uint64
 	ForwardingRepresentationRefusedPacketProductsKnown bool // false: unavailable from legacy or absent source statistics
+	BestEffortNoStreamPacketProductsKnown              bool // false: unavailable from legacy or absent source statistics
+	BestEffortEncodingErrorPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
 }
 
 // ProcessorSummary represents aggregated stats for a processor.
@@ -811,7 +815,11 @@ func (s *StatisticsView) prepareDistributedStats() {
 			MemoryLimitBytes:                                 hunter.MemoryLimitBytes,
 
 			ForwardingRepresentationRefusedPacketProducts:      hunter.ForwardingRepresentationRefusedPacketProducts,
+			BestEffortNoStreamPacketProducts:                   hunter.BestEffortNoStreamPacketProducts,
+			BestEffortEncodingErrorPacketProducts:              hunter.BestEffortEncodingErrorPacketProducts,
 			ForwardingRepresentationRefusedPacketProductsKnown: hunter.ForwardingRepresentationRefusedPacketProductsKnown,
+			BestEffortNoStreamPacketProductsKnown:              hunter.BestEffortNoStreamPacketProductsKnown,
+			BestEffortEncodingErrorPacketProductsKnown:         hunter.BestEffortEncodingErrorPacketProductsKnown,
 		}
 		ds.HunterContributions = append(ds.HunterContributions, contrib)
 	}

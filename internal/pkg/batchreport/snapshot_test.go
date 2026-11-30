@@ -73,9 +73,13 @@ func TestNewProjectsOnlyKnownStatisticsAndBatchHeader(t *testing.T) {
 	*stats.ShutdownDiscardedPacketProducts = 87
 	*stats.ManagerRetirementDiscardedPacketProducts = 88
 	*stats.ForwardingRepresentationRefusedPacketProducts = 88
+	*stats.BestEffortNoStreamPacketProducts = 97
+	*stats.BestEffortEncodingErrorPacketProducts = 98
 	require.Equal(t, expected.(*data.BatchStats).ShutdownDiscardedPacketProducts, report.Stats.ShutdownDiscardedPacketProducts)
 	require.Equal(t, expected.(*data.BatchStats).ManagerRetirementDiscardedPacketProducts, report.Stats.ManagerRetirementDiscardedPacketProducts)
 	require.Equal(t, expected.(*data.BatchStats).ForwardingRepresentationRefusedPacketProducts, report.Stats.ForwardingRepresentationRefusedPacketProducts)
+	require.Equal(t, expected.(*data.BatchStats).BestEffortNoStreamPacketProducts, report.Stats.BestEffortNoStreamPacketProducts)
+	require.Equal(t, expected.(*data.BatchStats).BestEffortEncodingErrorPacketProducts, report.Stats.BestEffortEncodingErrorPacketProducts)
 	duplicate = true
 	require.False(t, *report.Stats.CountersSaturated)
 	require.False(t, *report.Stats.QueueGaugesAvailable)

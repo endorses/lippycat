@@ -25,8 +25,13 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	zero := uint64(0)
 	report.Reports[0].Stats.RawDestinationRefusedPacketProducts = &zero
 	report.Reports[0].Stats.ShutdownDiscardedPacketProducts = &zero
+	seven := uint64(7)
+	report.Reports[0].Stats.BestEffortNoStreamPacketProducts = &zero
+	report.Reports[0].Stats.BestEffortEncodingErrorPacketProducts = &seven
 	text := strings.Join(packetBatchReportLines(report), "\n")
 	require.Contains(t, text, "Shutdown discarded packet products: 0")
+	require.Contains(t, text, "Best-effort discards without a stream (packet products): 0")
+	require.Contains(t, text, "Best-effort encoding or validation discards (packet products): 7")
 	require.Contains(t, text, "Manager-retirement discarded packet products: unavailable")
 	require.Contains(t, text, "Raw destination refused packet products: 0")
 	for _, want := range []string{"Last received batch report", "receiver receiver", "relay peer relay", "Ingress owner epoch: owner", "Source origin unsafe", "Producer session: session", "Capture epoch: capture", "batch sequence 5", "1970-01-01T00:00:01Z", "1970-01-01T00:00:02Z", "historical", "duplicate: true", "counter epoch: collector", "saturated lower-bound counts: true", "Captured packets 100", "legacy dropped aggregate 3", "queue-refused subset 0 (not additive)", "SIP demotions 0 (not loss)", "regular 0/0", "buffer usage: 0%"} {
@@ -36,8 +41,12 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	report.Reports[0].Stats.QueueGaugesAvailable = nil
 	report.Reports[0].Stats.BufferUsageAvailable = nil
 	report.Reports[0].Stats.RawDestinationRefusedPacketProducts = nil
+	report.Reports[0].Stats.BestEffortNoStreamPacketProducts = nil
+	report.Reports[0].Stats.BestEffortEncodingErrorPacketProducts = nil
 	text = strings.Join(packetBatchReportLines(report), "\n")
 	require.Contains(t, text, "Raw destination refused packet products: unavailable")
+	require.Contains(t, text, "Best-effort discards without a stream (packet products): unavailable")
+	require.Contains(t, text, "Best-effort encoding or validation discards (packet products): unavailable")
 	require.Contains(t, text, "queue gauges: availability unknown")
 	require.Contains(t, text, "buffer usage: availability unknown")
 	no := false

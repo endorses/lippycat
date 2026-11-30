@@ -1108,6 +1108,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	}
 	var captureRetired uint64
 	var sendErrors uint64
+	var noStream, encodingError uint64
+	var preSendDropsKnown bool
 	var representationRefused uint64
 	var representationRefusedKnown bool
 	var handedOff uint64
@@ -1182,6 +1184,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		selectionRejected = snapshot.SelectionRevalidationRejected
 		queuedBoundaryRefused = snapshot.QueuedBoundaryRefusedPacketProducts
 		sendErrors = snapshot.SendErrorPacketProducts
+		noStream = snapshot.BestEffortNoStreamPacketProducts
+		encodingError = snapshot.BestEffortEncodingErrorPacketProducts
+		preSendDropsKnown = snapshot.BestEffortPreSendDropsKnown
 		representationRefused = snapshot.ForwardingRepresentationRefusedPacketProducts
 		representationRefusedKnown = snapshot.ForwardingRepresentationRefusedPacketProductsKnown
 		handedOff = snapshot.BestEffortHandedOffPacketProducts
@@ -1237,6 +1242,10 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			RawDestinationRefusedPacketProductsKnown:         rawDestinationRefusedKnown,
 			SelectedPacketProducts:                           selected,
 			SelectedPacketProductsKnown:                      selectedKnown,
+			BestEffortNoStreamPacketProducts:                 noStream,
+			BestEffortNoStreamPacketProductsKnown:            preSendDropsKnown,
+			BestEffortEncodingErrorPacketProducts:            encodingError,
+			BestEffortEncodingErrorPacketProductsKnown:       preSendDropsKnown,
 			SendErrorPacketProducts:                          sendErrors,
 			BestEffortHandedOffPacketProducts:                handedOff, BestEffortHandedOffPacketProductsKnown: handedOffKnown,
 			SendErrorPacketProductsKnown:                sendErrorsKnown,
@@ -1700,7 +1709,12 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		m.markDeliveryIncomplete()
 		logger.Warn("Stream not available, dropping batch",
 			"sequence", batch.Sequence)
-		m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+		count := uint64(len(batch.Packets))
+		if recorder, ok := m.statsCollector.(interface{ RecordBestEffortNoStreamPacketProducts(uint64) }); ok {
+			recorder.RecordBestEffortNoStreamPacketProducts(count)
+		} else {
+			m.statsCollector.IncrementDropped(count)
+		}
 		return true
 	}
 	// Data-flow and pacing waits precede this admission. Serialize the final
@@ -1806,10 +1820,13 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		m.markDeliveryIncomplete()
 		logger.Error("Failed to send batch", "error", err, "sequence", batch.Sequence,
 			"timed_out", timedOut.Load())
+		count := uint64(len(batch.Packets))
 		if measured, ok := m.statsCollector.(sendErrorStats); sendAttempted && ok {
 			measured.RecordSendErrorPacketProducts(sendProducts)
+		} else if recorder, ok := m.statsCollector.(interface{ RecordBestEffortEncodingErrorPacketProducts(uint64) }); !sendAttempted && ok {
+			recorder.RecordBestEffortEncodingErrorPacketProducts(count)
 		} else {
-			m.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
+			m.statsCollector.IncrementDropped(count)
 		}
 		m.recordSendFailure()
 		return false

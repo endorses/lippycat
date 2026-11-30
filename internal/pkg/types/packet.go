@@ -586,5 +586,9 @@ type HunterInfo struct {
 	Capabilities                                     *management.HunterCapabilities // Hunter capabilities (filter types, etc.)
 
 	ForwardingRepresentationRefusedPacketProducts      uint64
+	BestEffortNoStreamPacketProducts                   uint64
+	BestEffortEncodingErrorPacketProducts              uint64
 	ForwardingRepresentationRefusedPacketProductsKnown bool // false: unavailable from legacy or absent source statistics
+	BestEffortNoStreamPacketProductsKnown              bool // false: unavailable from legacy or absent source statistics
+	BestEffortEncodingErrorPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
 }

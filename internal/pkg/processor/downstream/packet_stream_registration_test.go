@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -65,4 +66,98 @@ func TestPacketOpenRegistrationOwnership(t *testing.T) {
 		t.Fatal("re-created relay admitted old registration")
 		return nil
 	}), ErrPacketStreamRegistration)
+}
+
+func TestPacketOpenPinsReliableFragmentVersions(t *testing.T) {
+	m := NewManager(true, "", "", "", false, "")
+	t.Cleanup(func() { m.Shutdown(time.Second) })
+	const relay = "relay"
+	const address = "127.0.0.1:1"
+	ctx := t.Context()
+	registered := ForwardingContract{
+		Mode:                      management.ForwardingMode_FORWARDING_MODE_PACKETS,
+		PacketViewProfile:         packetwire.OriginalPacketViewProfile,
+		OfflineProvenanceVersion:  packetwire.OfflineProvenanceVersion,
+		FragmentOriginalsVersion:  packetwire.FragmentOriginalsVersion,
+		FragmentViewRecipeVersion: packetwire.FragmentViewRecipeVersion,
+		PacketStreamGeneration:    bytes.Repeat([]byte{1}, streamregistration.GenerationSize),
+		LossReportPeerFingerprint: bytes.Repeat([]byte{2}, 32),
+	}
+	openContext := func(generation []byte) context.Context {
+		md, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(ctx, generation))
+		return metadata.NewIncomingContext(ctx, md)
+	}
+	assertPin := func(generation, leaf []byte, want codes.Code) (*PacketStreamContract, ForwardingContract) {
+		t.Helper()
+		pin, contract, err := m.PinPacketOpen(openContext(generation), relay, leaf)
+		require.Equal(t, want, status.Code(err), "%v", err)
+		return pin, contract
+	}
+
+	require.NoError(t, m.Register(relay, address, "grouped", registered))
+	first, original := assertPin(registered.PacketStreamGeneration, registered.LossReportPeerFingerprint, codes.OK)
+	require.Equal(t, m.Get(relay).GetForwardingContract(), original)
+	require.Equal(t, registered.FragmentOriginalsVersion, original.FragmentOriginalsVersion)
+	require.Equal(t, registered.FragmentViewRecipeVersion, original.FragmentViewRecipeVersion)
+	require.Empty(t, original.PacketStreamGeneration)
+	require.Empty(t, original.LossReportPeerFingerprint)
+	assertPin(nil, registered.LossReportPeerFingerprint, codes.Aborted)
+	assertPin(registered.PacketStreamGeneration, nil, codes.PermissionDenied)
+
+	for _, invalid := range []struct {
+		name   string
+		change func(*ForwardingContract)
+	}{
+		{"base only", func(c *ForwardingContract) { c.FragmentViewRecipeVersion = 0 }},
+		{"recipe only", func(c *ForwardingContract) { c.FragmentOriginalsVersion = 0 }},
+		{"future version", func(c *ForwardingContract) { c.FragmentViewRecipeVersion++ }},
+		{"no file provenance", func(c *ForwardingContract) { c.OfflineProvenanceVersion = 0 }},
+		{"no original view", func(c *ForwardingContract) { c.PacketViewProfile = 0 }},
+		{"event mode", func(c *ForwardingContract) { c.Mode = management.ForwardingMode_FORWARDING_MODE_EVENTS }},
+		{"legacy stream", func(c *ForwardingContract) { c.PacketStreamGeneration = nil }},
+		{"malformed generation", func(c *ForwardingContract) { c.PacketStreamGeneration = []byte{1} }},
+		{"unverified peer", func(c *ForwardingContract) { c.LossReportPeerFingerprint = nil }},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			candidate := registered
+			invalid.change(&candidate)
+			require.Error(t, m.Register(relay, address, "invalid", candidate))
+			require.Error(t, m.Register("never-admitted", address, "invalid", candidate))
+			require.Nil(t, m.Get("never-admitted"))
+			require.Equal(t, original, m.Get(relay).GetForwardingContract())
+			select {
+			case <-first.Retired():
+				t.Fatal("an invalid registration retired the active relay")
+			default:
+			}
+		})
+	}
+
+	ungrouped := registered
+	ungrouped.FragmentOriginalsVersion, ungrouped.FragmentViewRecipeVersion = 0, 0
+	ungrouped.PacketStreamGeneration = bytes.Repeat([]byte{3}, streamregistration.GenerationSize)
+	ungrouped.LossReportPeerFingerprint = bytes.Repeat([]byte{4}, 32)
+	require.NoError(t, m.Register(relay, address, "ungrouped", ungrouped))
+	select {
+	case <-first.Retired():
+	default:
+		t.Fatal("replacement left the previous relay active")
+	}
+	assertPin(registered.PacketStreamGeneration, registered.LossReportPeerFingerprint, codes.Aborted)
+	assertPin(ungrouped.PacketStreamGeneration, registered.LossReportPeerFingerprint, codes.PermissionDenied)
+	second, updated := assertPin(ungrouped.PacketStreamGeneration, ungrouped.LossReportPeerFingerprint, codes.OK)
+	require.Greater(t, updated.PacketGeneration, original.PacketGeneration)
+	require.Zero(t, updated.FragmentOriginalsVersion)
+	require.Zero(t, updated.FragmentViewRecipeVersion)
+	require.Equal(t, packetwire.OfflineProvenanceVersion, updated.OfflineProvenanceVersion)
+	require.ErrorIs(t, m.WithPacketCustodyRegistration(ctx, relay, first, func() error {
+		t.Fatal("the replaced relay still had custody authority")
+		return nil
+	}), ErrPacketStreamRegistration)
+	current := false
+	require.NoError(t, m.WithPacketCustodyRegistration(ctx, relay, second, func() error {
+		current = true
+		return nil
+	}))
+	require.True(t, current)
 }

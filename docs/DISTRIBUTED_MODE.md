@@ -65,9 +65,9 @@ admission and acknowledgement boundary at each hop.
 
 Nonfragment packet capture uses an explicitly negotiated original-packet view profile (`packet_view_profile: 1`). Packet bytes, link type, capture lengths and timestamp describe the physical observation. A bounded, versioned recipe records validated VXLAN extraction or ESP-NULL transport rewriting; receivers replay that recipe for analysis without borrowing local configuration or earlier confirmation traffic. The recipe grants no capture, selection or LI authority. Invalid supplied recipes are rejected without falling back to another interpretation.
 
-With packet view profile `1`, a complete physical frame can carry an IPv4 fragment through up to 16 validated VXLAN and ESP-NULL decoding steps. The last step extracts the fragment’s Ethernet frame from VXLAN. The hunter matches the inner fragment, and the processor writes the physical outer frame with its original link type, lengths and capture time. Each forwarding hop needs profile `1`. A datagram assembled from several physical records still travels as one derived packet.
+With packet view profile `1`, a complete physical frame can carry an IPv4 fragment through up to 16 validated VXLAN and ESP-NULL decoding steps. The last step extracts the fragment’s Ethernet frame from VXLAN. The hunter matches the inner fragment, and the processor writes the physical outer frame with its original link type, lengths and capture time. Each forwarding hop needs profile `1`.
 
-The representation stays fixed for each registration and stream, including relays and monitoring subscriptions. A peer that selects legacy profile `0` cannot receive original-plus-recipe products: best-effort forwarding rejects and counts the whole batch, reliable delivery retains custody, and an incompatible monitoring subscription fails explicitly. Existing retained packets without a recipe keep their historical interpretation. Reconstructed fragment products remain on the legacy representation until their original contributor chain can be preserved; a completing fragment is not presented as the original of a reconstructed packet.
+The representation stays fixed for each registration and stream, including relays and monitoring subscriptions. A peer that selects legacy profile `0` cannot receive original-plus-recipe products: best-effort forwarding rejects and counts the whole batch, reliable delivery retains custody, and an incompatible monitoring subscription fails explicitly. Existing retained packets without a recipe keep their historical interpretation. A reconstructed datagram travels as a derived packet unless the route negotiates physical fragment groups for finite VoIP replay.
 
 ### Processor failover
 
@@ -100,13 +100,16 @@ or reorder traffic. Existing reliable event spools retain their own receipt and
 retention semantics. Independent processors retain separate filters, analysis
 state, files, and deduplication stores. Configure compatible policy where needed.
 
-A hierarchical deployment can route through alternative relay processors to a
-common central processor, but candidate selection alone does not establish
-authenticated
-multiplexed raw relay ingress or central receipts. That relay admission contract
-and real multi-origin handover validation remain separate work. Do not infer
-production raw relay support or end-to-end durability from upstream selection
-tests. Tap's local capture and outputs do not require a local gRPC connection.
+Reliable raw delivery can route through authenticated relays to the configured
+central receipt authority. Configure verified mutual TLS and explicit
+`processor.relay_origins` delegation at each processor that receives from a
+relay, including the terminal processor. The source retains raw batches until
+the central destination signs committed coverage. With finite
+`hunt voip --preserve-fragment-originals`, every selected hop must accept the
+group and recipe versions before file input starts. An incompatible route leaves
+pending records in the origin spool. [Reliable raw packet setup](manual/src/part3-distributed/processor-failover.md#retain-reliable-raw-packets).
+
+Tap keeps its capture and local outputs in the same process.
 
 ## Architecture
 

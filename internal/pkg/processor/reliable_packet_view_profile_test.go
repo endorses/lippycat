@@ -58,6 +58,8 @@ func TestCentralReliablePacketViewIntersectsReadinessAndPreservesCustody(t *test
 						req.PacketViewProfile = route.registered
 						if route.registered == 0 {
 							req.OfflineProvenanceVersion = 0
+							req.FragmentOriginalsVersion = 0
+							req.FragmentViewRecipeVersion = 0
 						}
 					}
 					return handler(ctx, req)

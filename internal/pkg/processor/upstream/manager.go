@@ -82,6 +82,8 @@ type connection struct {
 	registrationProfile    uint32
 	registrationOffline    uint32
 	registrationBits       uint32
+	registrationFragments  uint32
+	registrationRecipe     uint32
 	queue                  chan *data.PacketBatch
 	ctx                    context.Context
 	cancel                 context.CancelFunc
@@ -348,6 +350,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	registeredBits := packetwire.LegacyLinkTypeBits
 	var registeredProfile uint32
 	var registeredOffline uint32
+	var registeredFragments, registeredRecipe uint32
 
 	// Register this processor with upstream
 	if m.config.ProcessorID != "" && m.config.ListenAddress != "" {
@@ -360,7 +363,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			requestedMode = management.ForwardingMode_FORWARDING_MODE_EVENTS
 		}
 		allowFallback := m.config.EventFallbackToPackets && !m.modeNegotiated.Load()
-		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, &management.ProcessorRegistration{
+		request := &management.ProcessorRegistration{
 			PacketStreamRegistrationVersion: streamregistration.Version,
 			RawLinkTypeBits:                 packetwire.FullLinkTypeBits,
 			PacketViewProfile:               packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
@@ -373,7 +376,12 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 				EventApiMajors: []uint32{1}, EventKinds: protoadapter.SupportedKindIDs(true),
 				SemanticProfileRevision: 1, StatefulAnalysisFeatures: m.eventAnalysisFeatures(),
 			},
-		})
+		}
+		if requestedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS && m.config.TLSEnabled && m.config.TLSCertFile != "" && m.config.TLSKeyFile != "" {
+			request.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
+			request.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
+		}
+		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, request)
 		if err != nil {
 			return fmt.Errorf("failed to register with upstream processor: %w", err)
 		}
@@ -398,6 +406,13 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		versionedPacketRoute := acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS && rawRelayVersion == 1
 		if err := streamregistration.Packet.ValidateSelection(regResp.GetPacketStreamRegistrationVersion(), regResp.GetPacketStreamGeneration(), versionedPacketRoute); err != nil {
 			return err
+		}
+		registeredFragments, registeredRecipe = regResp.GetFragmentOriginalsVersion(), regResp.GetFragmentViewRecipeVersion()
+		if err := packetwire.ValidateReliableFragmentVersions(registeredFragments, registeredRecipe); err != nil {
+			return fmt.Errorf("upstream fragment custody registration: %w", err)
+		}
+		if registeredFragments != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version || registeredFragments != request.FragmentOriginalsVersion || registeredRecipe != request.FragmentViewRecipeVersion || registeredOffline != packetwire.OfflineProvenanceVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
+			return fmt.Errorf("upstream fragment custody registration lacks its authenticated file profile: %w", packetwire.ErrFragmentOriginalsUnsupported)
 		}
 		packetStreamGeneration = append([]byte(nil), regResp.GetPacketStreamGeneration()...)
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
@@ -455,6 +470,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		packetStreamGeneration: packetStreamGeneration,
 		eventStreamGeneration:  eventStreamGeneration, lossReportGeneration: lossReportGeneration, lossReportClient: mgmtClient,
 		registrationBits: registeredBits, registrationProfile: registeredProfile, registrationOffline: registeredOffline,
+		registrationFragments: registeredFragments, registrationRecipe: registeredRecipe,
 		queue: make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
 	}
 	if effectiveMode != "events" {

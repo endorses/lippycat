@@ -89,6 +89,8 @@ Raw packets default to best effort. Enable `--packet-delivery-profile reliable` 
 
 `--packet-ack-scope` defaults to `receiver` inside the reliable profile. Receiver custody currently requires a terminal receiver; a processor with an external upstream rejects it. Use `central` scope for relay processors feeding one central receiver. The source pins the logical destination and receipt-signing certificate and retains records until that destination signs committed coverage; transit acknowledgments cannot retire central-scope records.
 
+Central scope supports [finite VoIP fragment replay](hunt.md#ordered-file-input) through relays that negotiate the physical group and recipe versions before input starts. Configure explicit `processor.relay_origins` delegation at each processor that receives from a relay. The terminal processor verifies the physical records and signs custody for the original hunter.
+
 <!-- i18n:skip -->
 
 ```yaml

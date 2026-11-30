@@ -1130,8 +1130,12 @@ type ProcessorRegistration struct {
 	OfflineProvenanceVersion uint32 `protobuf:"varint,8,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
 	// Offer version 1 for immediate-hop packet streams.
 	PacketStreamRegistrationVersion uint32 `protobuf:"varint,9,opt,name=packet_stream_registration_version,json=packetStreamRegistrationVersion,proto3" json:"packet_stream_registration_version,omitempty"`
-	unknownFields                   protoimpl.UnknownFields
-	sizeCache                       protoimpl.SizeCache
+	// Independent reliable physical group and reassembled-view capabilities.
+	// Both require exact file provenance and an authenticated packet registration.
+	FragmentOriginalsVersion  uint32 `protobuf:"varint,10,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
+	FragmentViewRecipeVersion uint32 `protobuf:"varint,11,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ProcessorRegistration) Reset() {
@@ -1227,6 +1231,20 @@ func (x *ProcessorRegistration) GetPacketStreamRegistrationVersion() uint32 {
 	return 0
 }
 
+func (x *ProcessorRegistration) GetFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.FragmentOriginalsVersion
+	}
+	return 0
+}
+
+func (x *ProcessorRegistration) GetFragmentViewRecipeVersion() uint32 {
+	if x != nil {
+		return x.FragmentViewRecipeVersion
+	}
+	return 0
+}
+
 // ProcessorRegistrationResponse from upstream after processor registration
 type ProcessorRegistrationResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1264,8 +1282,12 @@ type ProcessorRegistrationResponse struct {
 	// Selected only for packet-mode registrations with authenticated relay protocol v1.
 	PacketStreamRegistrationVersion uint32 `protobuf:"varint,17,opt,name=packet_stream_registration_version,json=packetStreamRegistrationVersion,proto3" json:"packet_stream_registration_version,omitempty"`
 	PacketStreamGeneration          []byte `protobuf:"bytes,18,opt,name=packet_stream_generation,json=packetStreamGeneration,proto3" json:"packet_stream_generation,omitempty"`
-	unknownFields                   protoimpl.UnknownFields
-	sizeCache                       protoimpl.SizeCache
+	// Frozen for reliable packet streams on this registration. A relay still
+	// needs confirmation from the eventual custody authority at readiness.
+	FragmentOriginalsVersion  uint32 `protobuf:"varint,19,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
+	FragmentViewRecipeVersion uint32 `protobuf:"varint,20,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ProcessorRegistrationResponse) Reset() {
@@ -1422,6 +1444,20 @@ func (x *ProcessorRegistrationResponse) GetPacketStreamGeneration() []byte {
 		return x.PacketStreamGeneration
 	}
 	return nil
+}
+
+func (x *ProcessorRegistrationResponse) GetFragmentOriginalsVersion() uint32 {
+	if x != nil {
+		return x.FragmentOriginalsVersion
+	}
+	return 0
+}
+
+func (x *ProcessorRegistrationResponse) GetFragmentViewRecipeVersion() uint32 {
+	if x != nil {
+		return x.FragmentViewRecipeVersion
+	}
+	return 0
 }
 
 // HunterCapabilities describes what a hunter can do
@@ -13308,7 +13344,7 @@ const file_management_proto_rawDesc = "" +
 	"\x15allow_packet_fallback\x18\t \x01(\bR\x13allowPacketFallback\x12.\n" +
 	"\x13loss_report_version\x18\n" +
 	" \x01(\rR\x11lossReportVersion\x12I\n" +
-	"!event_stream_registration_version\x18\v \x01(\rR\x1eeventStreamRegistrationVersion\"\xe7\x03\n" +
+	"!event_stream_registration_version\x18\v \x01(\rR\x1eeventStreamRegistrationVersion\"\xe6\x04\n" +
 	"\x15ProcessorRegistration\x12!\n" +
 	"\fprocessor_id\x18\x01 \x01(\tR\vprocessorId\x12%\n" +
 	"\x0elisten_address\x18\x02 \x01(\tR\rlistenAddress\x12\x18\n" +
@@ -13318,7 +13354,10 @@ const file_management_proto_rawDesc = "" +
 	"\x12raw_link_type_bits\x18\x06 \x01(\rR\x0frawLinkTypeBits\x12.\n" +
 	"\x13packet_view_profile\x18\a \x01(\rR\x11packetViewProfile\x12<\n" +
 	"\x1aoffline_provenance_version\x18\b \x01(\rR\x18offlineProvenanceVersion\x12K\n" +
-	"\"packet_stream_registration_version\x18\t \x01(\rR\x1fpacketStreamRegistrationVersion\"\x80\b\n" +
+	"\"packet_stream_registration_version\x18\t \x01(\rR\x1fpacketStreamRegistrationVersion\x12<\n" +
+	"\x1afragment_originals_version\x18\n" +
+	" \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
+	"\x1cfragment_view_recipe_version\x18\v \x01(\rR\x19fragmentViewRecipeVersion\"\xff\b\n" +
 	"\x1dProcessorRegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x122\n" +
@@ -13338,7 +13377,9 @@ const file_management_proto_rawDesc = "" +
 	"!event_stream_registration_version\x18\x0f \x01(\rR\x1eeventStreamRegistrationVersion\x126\n" +
 	"\x17event_stream_generation\x18\x10 \x01(\fR\x15eventStreamGeneration\x12K\n" +
 	"\"packet_stream_registration_version\x18\x11 \x01(\rR\x1fpacketStreamRegistrationVersion\x128\n" +
-	"\x18packet_stream_generation\x18\x12 \x01(\fR\x16packetStreamGeneration\"\xd5\x01\n" +
+	"\x18packet_stream_generation\x18\x12 \x01(\fR\x16packetStreamGeneration\x12<\n" +
+	"\x1afragment_originals_version\x18\x13 \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
+	"\x1cfragment_view_recipe_version\x18\x14 \x01(\rR\x19fragmentViewRecipeVersion\"\xd5\x01\n" +
 	"\x12HunterCapabilities\x12!\n" +
 	"\ffilter_types\x18\x01 \x03(\tR\vfilterTypes\x12&\n" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +

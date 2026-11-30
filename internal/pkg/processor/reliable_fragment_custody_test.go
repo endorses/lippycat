@@ -114,7 +114,7 @@ func TestReliableFragmentCustodyVerifiesBeforeReceiptAndRecoversPCAP(t *testing.
 			require.NoError(t, stream.Send(upstreamOpen))
 			_, err = stream.Recv()
 			require.Equal(t, codes.FailedPrecondition, status.Code(err))
-			require.ErrorContains(t, err, "relay does not support physical fragment custody")
+			require.ErrorContains(t, err, "central receipt route unavailable")
 			require.Zero(t, p.packetCustody.store.FragmentOriginalsVersion())
 
 			replacementPair, _, _ := pki.identity(t, edge)

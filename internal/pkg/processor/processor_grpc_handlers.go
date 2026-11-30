@@ -279,9 +279,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		if !radiusStreamSourceTrusted(ctx, hunterID) || len(lossPeerFingerprint(ctx)) == 0 {
 			return nil, status.Error(codes.Unauthenticated, "physical fragment registration must match verified client certificate")
 		}
-		if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
-			return nil, status.Error(codes.FailedPrecondition, "upstream packet output does not support physical fragment originals")
-		}
+		// The payload-free stream open resolves the actual route. Ordinary file
+		// replay refuses a packet upstream. Reliable central replay must negotiate
+		// the exact profile with every hop before the source can activate.
 	}
 
 	logger.Info("Hunter registration request",
@@ -959,6 +959,9 @@ func (p *Processor) ListAvailableHunters(ctx context.Context, req *management.Li
 
 // RegisterProcessor registers a downstream processor that forwards packets to this processor
 func (p *Processor) RegisterProcessor(ctx context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "processor registration is required")
+	}
 	bits, err := packetwire.NegotiateLinkTypeBits(req.RawLinkTypeBits, packetwire.FullLinkTypeBits)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
@@ -970,6 +973,12 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	offline, err := packetwire.NegotiateOfflineProvenanceVersion(req.OfflineProvenanceVersion, packetwire.OfflineProvenanceVersion)
 	if err != nil || offline != 0 && profile != packetwire.OriginalPacketViewProfile {
 		return nil, status.Error(codes.InvalidArgument, "offline provenance requires original packet view")
+	}
+	if err := packetwire.ValidateReliableFragmentVersions(req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if req.FragmentOriginalsVersion != 0 && (offline != packetwire.OfflineProvenanceVersion || req.PacketStreamRegistrationVersion != streamregistration.Version) {
+		return nil, status.Error(codes.InvalidArgument, "physical fragment relay requires exact file provenance and versioned packet registration")
 	}
 
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
@@ -1027,15 +1036,21 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if err != nil {
 		return nil, err
 	}
+	peer := lossPeerFingerprint(ctx)
+	var fragments, recipe uint32
+	if req.FragmentOriginalsVersion != 0 && packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId) && p.supportsReliableFragmentCustody() {
+		fragments, recipe = req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion
+	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
 		return nil, err
 	}
 	err = p.downstreamManager.Register(req.ProcessorId, req.ListenAddress, req.Version, downstream.ForwardingContract{
-		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: lossPeerFingerprint(ctx),
+		LossReportVersion: lossVersion, LossReportGeneration: lossGeneration, LossReportPeerFingerprint: peer,
 		PacketStreamGeneration: packetGeneration,
 		EventStreamGeneration:  streamGeneration,
 		Mode:                   mode, EventAPIMajor: apiMajor, EventKinds: kinds, SemanticProfileRevision: profileRevision, RawLinkTypeBits: bits, PacketViewProfile: profile, OfflineProvenanceVersion: offline,
+		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1137,6 +1152,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		RawRelayVersion:   1,
 		RawLinkTypeBits:   packetwire.WireLinkTypeSelection(req.RawLinkTypeBits, bits),
 		PacketViewProfile: profile, OfflineProvenanceVersion: offline,
+		FragmentOriginalsVersion: fragments, FragmentViewRecipeVersion: recipe,
 		AcceptedForwardingMode: mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }

@@ -20,6 +20,19 @@ const FragmentViewRecipeVersion uint32 = 1
 var ErrFragmentOriginalsUnsupported = errors.New("physical fragment originals require a compatible finite replay profile")
 var ErrFragmentViewRecipeUnsupported = fmt.Errorf("reassembled fragment view recipe is unavailable: %w", ErrFragmentOriginalsUnsupported)
 
+// ValidateReliableFragmentVersions checks the indivisible reliable replay
+// capability. A prepared origin must be able to replay any supported recipe
+// still on disk, so the stream either accepts both versions or accepts neither.
+func ValidateReliableFragmentVersions(fragments, recipe uint32) error {
+	if fragments == 0 && recipe == 0 {
+		return nil
+	}
+	if fragments != FragmentOriginalsVersion || recipe != FragmentViewRecipeVersion {
+		return ErrFragmentOriginalsUnsupported
+	}
+	return nil
+}
+
 // ValidateBatchWithOfflineFragmentOriginals validates exact file envelopes and
 // the on-wire group framing. The receiver separately verifies reconstruction
 // before admitting any packet or crossing an output boundary.

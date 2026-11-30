@@ -160,6 +160,10 @@ message ProcessorRegistration {
     uint32 offline_provenance_version = 8;
     // Offer version 1 for immediate-hop packet streams.
     uint32 packet_stream_registration_version = 9;
+    // Independent reliable physical group and reassembled-view capabilities.
+    // Both require exact file provenance and an authenticated packet registration.
+    uint32 fragment_originals_version = 10;
+    uint32 fragment_view_recipe_version = 11;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -200,6 +204,10 @@ message ProcessorRegistrationResponse {
     // Selected only for packet-mode registrations with authenticated relay protocol v1.
     uint32 packet_stream_registration_version = 17;
     bytes packet_stream_generation = 18;
+    // Frozen for reliable packet streams on this registration. A relay still
+    // needs confirmation from the eventual custody authority at readiness.
+    uint32 fragment_originals_version = 19;
+    uint32 fragment_view_recipe_version = 20;
 }
 
 // HunterCapabilities describes what a hunter can do

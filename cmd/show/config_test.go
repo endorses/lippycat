@@ -28,7 +28,9 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_PCAP_TIMEOUT_MS", "PCAP_TIMEOUT_MS", "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES",
 		"LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
-		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY",
+		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE",
+		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_READ_BYTES",
+		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_LOSS_RANGES",
 		"LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", "LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS",
 		"LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", "LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS", "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS",
 		"LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV4_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV4_DEFRAG_STALE_AGE", "LIPPYCAT_IPV4_DEFRAG_SWEEP_INTERVAL",
@@ -69,7 +71,9 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.capture_payload_bytes": true, "hunter.forwarding_payload_bytes": true,
 		"hunter.events.spool.max_bytes": true, "hunter.events.spool.max_age": true,
 		"hunter.events.spool.exhaustion_policy": true,
-		"hunter.disk_buffer.enabled":            true, "hunter.disk_buffer.max_mb": true,
+		"hunter.packets.spool.max_bytes":        true, "hunter.packets.spool.max_record_bytes": true, "hunter.packets.spool.max_read_bytes": true,
+		"hunter.packets.spool.max_age": true, "hunter.packets.spool.max_records": true, "hunter.packets.spool.max_loss_ranges": true,
+		"hunter.disk_buffer.enabled": true, "hunter.disk_buffer.max_mb": true,
 	}
 	for _, key := range []string{
 		"hunter.sip_priority.promotion_max_flows", "hunter.sip_priority.promotion_idle_timeout", "hunter.sip_priority.port_hints", "hunter.sip_priority.partial_prefix_hints", "hunter.sip_priority.cleartext_ports",
@@ -681,4 +685,63 @@ func TestShowConfigEffectiveInvalidEmptySelectionAndPromiscuousAreRedacted(t *te
 			require.NotContains(t, stderr+err.Error(), "PRIVATE_INVALID_VALUE")
 		})
 	}
+}
+
+func TestShowConfigEffectivePacketSpool(t *testing.T) {
+	isolatedShowConfig(t)
+	const prefix = "hunter.packets.spool."
+	for _, mode := range []string{"packets", "events"} {
+		t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", mode)
+		for _, source := range []string{"live", "offline"} {
+			out, _, err := executeShowConfig(t, "--effective", "--source", source)
+			require.NoError(t, err)
+			_, rows := decodeShowResources(t, out)
+			for name, row := range rows {
+				if strings.HasPrefix(name, prefix) {
+					require.Equal(t, "inactive", row["status"])
+					require.Equal(t, "default", row["source"])
+					require.Nil(t, row["effective"])
+				}
+			}
+		}
+	}
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "packets")
+	loadShowConfig(t, "packets:\n  delivery_profile: RELIABLE\n  trusted_cert: PRIVATE_CERT\n  spool:\n    dir: PRIVATE_DIR\n    max_record_bytes: 20971520\n    max_records: 0\n    max_age: 2m\n    max_bytes: null\n    keys: PRIVATE_KEY\n")
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "18446744073709551615")
+	for _, source := range []string{"live", "offline"} {
+		out, stderr, err := executeShowConfig(t, "--effective", "--source", source)
+		require.NoError(t, err)
+		require.NotContains(t, out+stderr, "PRIVATE")
+		_, rows := decodeShowResources(t, out)
+		for _, tt := range []struct {
+			name                        string
+			requested                   any
+			effective                   json.Number
+			requestedUnit, unit, origin string
+		}{
+			{"max_bytes", json.Number("18446744073709551615"), "18446744073709551615", "bytes", "bytes", "environment"},
+			{"max_record_bytes", json.Number("20971520"), "20971520", "bytes", "bytes", "viper"},
+			{"max_read_bytes", json.Number("0"), "20971520", "bytes", "bytes", "default"},
+			{"max_age", "2m0s", "120000000000", "Go_duration", "nanoseconds", "viper"},
+			{"max_records", json.Number("0"), "4096", "records", "records", "viper"},
+			{"max_loss_ranges", json.Number("0"), "4096", "ranges", "ranges", "default"},
+		} {
+			require.Equal(t, map[string]any{"key": prefix + tt.name, "requested": tt.requested, "effective": tt.effective, "requested_unit": tt.requestedUnit, "unit": tt.unit, "scope": "hunter_packet_spool", "status": "active", "source": tt.origin}, rows[prefix+tt.name])
+		}
+	}
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "0")
+	require.Equal(t, json.Number("0"), effectiveResourceRow(t, prefix+"max_bytes", "live")["effective"])
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+	out, _, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "require packet mode")
+	require.Empty(t, out)
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best-effort")
+	out, _, err = executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "require reliable")
+	require.Empty(t, out)
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "PRIVATE_BAD")
+	out, stderr, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, prefix+"max_bytes")
+	require.Empty(t, out)
+	require.NotContains(t, stderr+err.Error(), "PRIVATE")
 }

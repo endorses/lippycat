@@ -23,9 +23,14 @@ func resourcesViper(t *testing.T) *viper.Viper {
 			require.NoError(t, os.Unsetenv(s.Environment))
 		}
 	}
-	for _, e := range []string{CapturePayloadSetting.Environment, ForwardingPayloadSetting.Environment, EventSpoolBytesSetting.Environment, EventSpoolMaxAgeEnvironment, EventSpoolExhaustionPolicySetting.Environment, ForwardModeSetting.Environment, DiskEnabledSetting.Environment, LegacyReadTimeoutEnvironment, ShutdownDrainTimeoutSetting.Environment, ShutdownTimeoutSetting.Environment} {
+	for _, e := range []string{CapturePayloadSetting.Environment, ForwardingPayloadSetting.Environment, EventSpoolBytesSetting.Environment, EventSpoolMaxAgeEnvironment, EventSpoolExhaustionPolicySetting.Environment, ForwardModeSetting.Environment, PacketDeliveryProfileSetting.Environment, DiskEnabledSetting.Environment, LegacyReadTimeoutEnvironment, ShutdownDrainTimeoutSetting.Environment, ShutdownTimeoutSetting.Environment} {
 		t.Setenv(e, "")
 		require.NoError(t, os.Unsetenv(e))
+	}
+	for _, name := range []string{"MAX_BYTES", "MAX_RECORD_BYTES", "MAX_READ_BYTES", "MAX_AGE", "MAX_RECORDS", "MAX_LOSS_RANGES"} {
+		key := "LIPPYCAT_HUNTER_PACKETS_SPOOL_" + name
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
 	}
 	for _, setting := range OfflineReaderSettings.Settings() {
 		t.Setenv(setting.Environment, "")
@@ -67,7 +72,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 44)
+	require.Len(t, report.Resources, 50)
 	sip := reportResource(t, report, SIPSetting.Key)
 	require.Equal(t, 0, sip.Requested)
 	require.Equal(t, 10000, sip.Effective)

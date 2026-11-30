@@ -242,7 +242,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	spoolResources, err := resolveHunterPacketSpoolResources(viper.GetViper(), common.PacketDeliveryProfile)
+	spoolResources, err := hunterconfig.ResolvePacketSpoolResources(viper.GetViper(), common.ForwardMode, common.PacketDeliveryProfile)
 	if err != nil {
 		return hunter.Config{}, err
 	}
@@ -250,12 +250,12 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	config.Packets.Spool.MaxBytes = spoolResources.MaxBytes
-	config.Packets.Spool.MaxRecordBytes = spoolResources.MaxRecordBytes
-	config.Packets.Spool.MaxReadBytes = spoolResources.MaxReadBytes
-	config.Packets.Spool.MaxAge = spoolResources.MaxAge
-	config.Packets.Spool.MaxRecords = spoolResources.MaxRecords
-	config.Packets.Spool.MaxLossRanges = spoolResources.MaxLossRanges
+	config.Packets.Spool.MaxBytes = spoolResources.Effective.MaxBytes
+	config.Packets.Spool.MaxRecordBytes = spoolResources.Effective.MaxRecordBytes
+	config.Packets.Spool.MaxReadBytes = spoolResources.Effective.MaxReadBytes
+	config.Packets.Spool.MaxAge = spoolResources.Effective.MaxAge
+	config.Packets.Spool.MaxRecords = spoolResources.Effective.MaxRecords
+	config.Packets.Spool.MaxLossRanges = spoolResources.Effective.MaxLossRanges
 	config.Packets.DeliveryProfile = common.PacketDeliveryProfile
 	config.Packets.AckScope = common.PacketAckScope
 	config.Packets, err = config.Packets.Normalize()

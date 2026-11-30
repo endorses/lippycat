@@ -12,10 +12,21 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
+
+const hunterPacketSpoolPrefix = "hunter.packets.spool."
+
+var hunterPacketSpoolResourceNames = []string{"max_bytes", "max_record_bytes", "max_read_bytes", "max_age", "max_records", "max_loss_ranges"}
+
+func resolveHunterPacketSpoolResources(v *viper.Viper, profile string) (packetspool.Config, error) {
+	limits, err := hunterconfig.ResolvePacketSpoolResources(v, "packets", profile)
+	return limits.Effective, err
+}
 
 func packetSpoolFixture(t *testing.T) *viper.Viper {
 	t.Helper()
@@ -122,7 +133,7 @@ func TestHunterPacketSpoolExplicitInapplicableEvenZero(t *testing.T) {
 	v := packetSpoolFixture(t)
 	got, err := resolveHunterPacketSpoolResources(v, "best_effort")
 	require.NoError(t, err)
-	require.Equal(t, packetforwarding.SpoolConfig{}, got)
+	require.Equal(t, packetspool.Config{}, got)
 	for _, name := range hunterPacketSpoolResourceNames {
 		t.Run(name, func(t *testing.T) {
 			v := packetSpoolFixture(t)
@@ -184,4 +195,38 @@ func TestHunterPacketSpoolRejectsBeforeDebugAndResourceKeyLoading(t *testing.T) 
 	require.NotContains(t, err.Error(), "receipt.pem")
 	_, err = os.Stat(root)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestHunterPacketSpoolReportMatchesCheckedFlagCandidate(t *testing.T) {
+	previous, previousFlags := *viper.GetViper(), eventPolicyFlags
+	t.Cleanup(func() { *viper.GetViper() = previous; eventPolicyFlags = previousFlags })
+	*viper.GetViper() = *packetSpoolFixture(t)
+	v := viper.GetViper()
+	eventPolicyFlags = pflag.NewFlagSet("packets", pflag.ContinueOnError)
+	eventPolicyFlags.String("packet-delivery-profile", "best-effort", "")
+	eventPolicyFlags.String("forward-mode", "packets", "")
+	loadEventSpoolAgeYAML(t, v, reliablePacketSpoolYAML+"      max_record_bytes: 20971520\n      max_age: 3s\n")
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS", "19")
+	require.NoError(t, eventPolicyFlags.Parse([]string{"--packet-delivery-profile=RELIABLE", "--forward-mode=PACKETS"}))
+	config, err := buildHunterConfigChecked(genericHunterConfigSpec(""))
+	require.NoError(t, err)
+	resources, err := hunterconfig.Resolve(v, eventPolicyFlags)
+	require.NoError(t, err)
+	report, err := resources.Report("live")
+	require.NoError(t, err)
+	spool := config.Packets.Spool
+	values := map[string]any{
+		"max_bytes": spool.MaxBytes, "max_record_bytes": spool.MaxRecordBytes, "max_read_bytes": spool.MaxReadBytes,
+		"max_age": int64(spool.MaxAge), "max_records": spool.MaxRecords, "max_loss_ranges": spool.MaxLossRanges,
+	}
+	for _, row := range report.Resources {
+		if name, found := strings.CutPrefix(row.Key, hunterPacketSpoolPrefix); found {
+			require.Equal(t, "active", row.Status)
+			require.Equal(t, values[name], row.Effective, row.Key)
+			delete(values, name)
+		}
+	}
+	require.Empty(t, values)
 }

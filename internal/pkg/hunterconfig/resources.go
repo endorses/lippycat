@@ -59,6 +59,7 @@ type Resources struct {
 	EventSpoolMaxBytes                                   uint64
 	EventSpoolMaxAge                                     time.Duration
 	requestedSpoolPolicy, effectiveSpoolPolicy           string
+	packetSpool                                          PacketSpoolResources
 	forwardMode                                          string
 	DiskEnabled, Promiscuous                             bool
 	NoFilterPolicy                                       string
@@ -257,6 +258,21 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r.forwardMode, err = NormalizeForwardMode(mode)
 	if err != nil {
 		return Resources{}, err
+	}
+	profile, err := PacketDeliveryProfileSetting.Resolve(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	profile, err = NormalizePacketDeliveryProfile(profile)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.packetSpool, err = ResolvePacketSpoolResources(v, r.forwardMode, profile)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range r.packetSpool.sources {
+		r.sources[key] = source
 	}
 	r.Promiscuous, r.sources[PromiscuousSetting.Key], err = PromiscuousSetting.ResolveWithSource(v, flags)
 	if err != nil {

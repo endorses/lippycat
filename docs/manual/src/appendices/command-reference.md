@@ -1278,6 +1278,10 @@ Both rows report the source of the selected value. An explicit flag has highest 
 
 `hunter.events.spool.exhaustion_policy` controls which event batches the hunter drops when a spool limit is reached. `drop_oldest` (the default) removes the oldest retained batches to make room. `drop_new` rejects the incoming batch. The report preserves the requested spelling and shows the effective policy in lowercase. An explicit empty string selects `drop_oldest`. The policy applies to live and offline event forwarding with either `reliable` or `memory_only` delivery. Packet forwarding shows a null effective policy. Set it with `--event-spool-exhaustion-policy`, `LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY` or the configuration file, in that order of precedence.
 
+For reliable packet forwarding, the six limits under `hunter.packets.spool` apply to live capture and file replay. A requested `0` for `max_bytes` or `max_age` means unlimited. The report shows age as a Go duration and the effective value in nanoseconds. For `max_record_bytes`, zero selects 4 MiB. For `max_read_bytes`, zero selects the larger of 16 MiB and the effective record limit. For `max_records` and `max_loss_ranges`, zero selects 4096 each.
+
+Use the configuration file or a `LIPPYCAT_HUNTER_PACKETS_SPOOL_` environment variable with the setting name in uppercase, such as `LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS`. The environment takes precedence. Best-effort packet delivery and event forwarding show these rows as inactive with null effective values. Setting a packet spool limit explicitly requires reliable packet forwarding.
+
 The effective view uses the same strict common-resource resolver as hunter startup. It does not query a running hunter or open capture devices, stores or listeners. Backend measurements remain unavailable before capture starts. A `viper` source means the public configuration API cannot determine whether the selected value came from a file, a programmatic override or a registered default. Protocol-specific resources and other roles are outside this view.
 
 If configuration cannot be serialized safely, the command fails without printing its values.

@@ -16213,3 +16213,7 @@ The processor publishes a versioned counter epoch for checkpointed packet produc
 ### Drain acknowledged output when live startup is interrupted
 
 When a graceful stop interrupts live capture startup after shared policy is ready, the hunter drains accepted work before joining workers. The regression holds capture startup open, waits for the signed packet acknowledgement, requests stop and verifies clean shutdown. [Reproduction and verification](../research/hunter-completeness-coverage.md#graceful-stop-during-live-capture-startup).
+
+### Show raw packet spool limits
+
+The effective configuration report now covers all six reliable packet spool limits for live capture and file replay. Startup and diagnostics use the same strict resolver, including the read-size default derived from the configured record size. The fixed resource report contains 50 rows. The broader configuration diagnostics checklist item remains open. [Packet spool verification](../research/hunter-completeness-coverage.md#effective-raw-packet-spool-limits).

@@ -97,6 +97,13 @@ func (r Resources) Report(source string) (Report, error) {
 	add(EventSpoolBytesSetting.Key, r.EventSpoolMaxBytes, r.EventSpoolMaxBytes, "bytes", "bytes", "hunter_event_spool", "", r.forwardMode == "events")
 	add(EventSpoolMaxAgeKey, r.EventSpoolMaxAge.String(), int64(r.EventSpoolMaxAge), "Go_duration", "nanoseconds", "hunter_event_spool", "", r.forwardMode == "events")
 	add(EventSpoolExhaustionPolicySetting.Key, r.requestedSpoolPolicy, r.effectiveSpoolPolicy, "policy", "policy", "hunter_event_spool", "", r.forwardMode == "events")
+	requested, effective := r.packetSpool.requested, r.packetSpool.Effective
+	add(packetSpoolPrefix+"max_bytes", requested.MaxBytes, effective.MaxBytes, "bytes", "bytes", "hunter_packet_spool", "", r.packetSpool.active)
+	add(packetSpoolPrefix+"max_record_bytes", requested.MaxRecordBytes, effective.MaxRecordBytes, "bytes", "bytes", "hunter_packet_spool", "", r.packetSpool.active)
+	add(packetSpoolPrefix+"max_read_bytes", requested.MaxReadBytes, effective.MaxReadBytes, "bytes", "bytes", "hunter_packet_spool", "", r.packetSpool.active)
+	add(packetSpoolPrefix+"max_age", requested.MaxAge.String(), int64(effective.MaxAge), "Go_duration", "nanoseconds", "hunter_packet_spool", "", r.packetSpool.active)
+	add(packetSpoolPrefix+"max_records", requested.MaxRecords, effective.MaxRecords, "records", "records", "hunter_packet_spool", "", r.packetSpool.active)
+	add(packetSpoolPrefix+"max_loss_ranges", requested.MaxLossRanges, effective.MaxLossRanges, "ranges", "ranges", "hunter_packet_spool", "", r.packetSpool.active)
 	add(DiskEnabledSetting.Key, r.DiskEnabled, r.DiskEnabled, "boolean", "boolean", "generation_disk_overflow", "", true)
 	add(DiskBufferSetting.Key, r.DiskMaxMB, disk, "MiB", "bytes", "generation_disk_overflow", "", r.DiskEnabled)
 	sipPriority := r.SIPPriority.Config

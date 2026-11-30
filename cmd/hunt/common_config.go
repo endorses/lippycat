@@ -67,7 +67,7 @@ func (c *hunterCommonConfig) stringFields() []hunterCommonStringField {
 		{cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", Default: "reliable"}, &c.EventDeliveryProfile},
 		{cmdutil.StringSetting{Key: "hunter.events.spool.dir", Flag: "event-spool-dir", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR", Default: "/var/tmp/lippycat-event-spool"}, &c.EventSpoolDir},
 		{hunterconfig.EventSpoolExhaustionPolicySetting, &c.EventSpoolExhaustionPolicy},
-		{cmdutil.StringSetting{Key: "hunter.packets.delivery_profile", Flag: "packet-delivery-profile", Environment: "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", Default: "best-effort"}, &c.PacketDeliveryProfile},
+		{hunterconfig.PacketDeliveryProfileSetting, &c.PacketDeliveryProfile},
 		{cmdutil.StringSetting{Key: "hunter.packets.ack_scope", Flag: "packet-ack-scope", Environment: "LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE"}, &c.PacketAckScope},
 		{cmdutil.StringSetting{Key: "hunter.debug_listen", Flag: "debug-listen", Environment: "LIPPYCAT_HUNTER_DEBUG_LISTEN"}, &c.DebugListen},
 	}
@@ -182,19 +182,18 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if err != nil {
 		return hunterCommonConfig{}, err
 	}
-	c.PacketDeliveryProfile = strings.ReplaceAll(strings.ToLower(c.PacketDeliveryProfile), "-", "_")
+	c.PacketDeliveryProfile, err = hunterconfig.NormalizePacketDeliveryProfile(c.PacketDeliveryProfile)
+	if err != nil {
+		return hunterCommonConfig{}, err
+	}
 	if c.EventDeliveryProfile == "" {
 		c.EventDeliveryProfile = "reliable"
-	}
-	if c.PacketDeliveryProfile == "" {
-		c.PacketDeliveryProfile = "best_effort"
 	}
 	for _, enum := range []struct {
 		key, value string
 		allowed    []string
 	}{
 		{"hunter.events.delivery_profile", c.EventDeliveryProfile, []string{"reliable", "memory_only"}},
-		{"hunter.packets.delivery_profile", c.PacketDeliveryProfile, []string{"best_effort", "reliable"}},
 		{"hunter.packets.ack_scope", c.PacketAckScope, []string{"", "receiver", "central"}},
 	} {
 		valid := false

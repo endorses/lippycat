@@ -1085,6 +1085,12 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			}
 		}
 		if err := h.startCaptureAfterPolicy(); err != nil {
+			if !h.captureManager.IsOffline() && h.shutdown.Load().coordinator.Stopped() && onlyCancellation(err) {
+				// Stop can fence a live source while its handles are opening.
+				// Settle accepted output before waiting for the run workers.
+				h.drainAcceptedWork()
+				return nil
+			}
 			failure := fmt.Errorf("start capture after shared policy: %w", err)
 			h.failPolicyBoundary(failure)
 			h.captureManager.StopAdmission()

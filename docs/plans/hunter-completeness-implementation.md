@@ -16209,3 +16209,7 @@ Checklist accounting is 404 checked and 49 open. Among the open telemetry items 
 ### Qualify terminal receiver counters
 
 The processor publishes a versioned counter epoch for checkpointed packet products, duplicate products and late observations. Each has an independent sticky overflow marker. The management RPC and CLI expose the terminal store's snapshot, and sender-reported status keeps its own acknowledgement counters. Tests cover store restart, reconnect, duplicate submission, legacy wire compatibility and measured zero. [Terminal receiver verification](../research/hunter-completeness-coverage.md#terminal-reliable-packet-receiver-counters).
+
+### Drain acknowledged output when live startup is interrupted
+
+When a graceful stop interrupts live capture startup after shared policy is ready, the hunter drains accepted work before joining workers. The regression holds capture startup open, waits for the signed packet acknowledgement, requests stop and verifies clean shutdown. [Reproduction and verification](../research/hunter-completeness-coverage.md#graceful-stop-during-live-capture-startup).

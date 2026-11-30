@@ -46,6 +46,7 @@ func TestTapVoIPNegotiatedMediaFileReplay(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", child, "voip", "--read-file="+input, "--write-file="+output, "--log-dir="+dir, "--log-streams=conn", "--log-format=json", "--filter-file="+path, "--no-filter-policy=deny", "--sip-port=5060", "--rtp-port-range=10000-32768", "--listen=127.0.0.1:0", "--insecure")
+			cmd.Dir = dir // The native VoIP writer may also create per-call files.
 			cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=false")
 			log, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", log)

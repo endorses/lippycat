@@ -752,7 +752,13 @@ func (p *Processor) CallIDsForEndpoint(endpoint string) []string {
 // ResolveMediaEndpoints returns the registry's atomic exact-endpoint result.
 func (p *Processor) ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint string) callregistry.MediaResolution {
 	p.cleanupExpiredCalls()
-	return p.registry.ResolveMediaEndpoints(p.endpointKey(sourceEndpoint, ""), p.endpointKey(destinationEndpoint, ""))
+	return p.resolveCaptureMedia(sourceEndpoint, destinationEndpoint, "")
+}
+
+func (p *Processor) resolveCaptureMedia(sourceEndpoint, destinationEndpoint, scope string) callregistry.MediaResolution {
+	p.eventMu.Lock()
+	defer p.eventMu.Unlock()
+	return p.registry.ResolveMediaEndpointsForCapture(p.endpointKey(sourceEndpoint, scope), p.endpointKey(destinationEndpoint, scope), p.pendingCompletion)
 }
 
 // AssociateEndpoint associates a media endpoint with an existing call.

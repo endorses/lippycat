@@ -55,7 +55,7 @@ func (p *Processor) detectRTPInEnvelope(packet gopacket.Packet, udp *layers.UDP,
 	if dstIP != "" {
 		destinationEndpoint = net.JoinHostPort(dstIP, dstPort)
 	}
-	resolution := p.registry.ResolveMediaEndpoints(p.endpointKey(sourceEndpoint, scope), p.endpointKey(destinationEndpoint, scope))
+	resolution := p.resolveCaptureMedia(sourceEndpoint, destinationEndpoint, scope)
 	callID := resolution.CallID
 	key := resolution.PrivateCallKey
 	if key == "" {

@@ -82,3 +82,25 @@ func TestMediaResolutionKeepsOriginalLifetimeAcrossReuse(t *testing.T) {
 	require.NotEqual(t, old.Lifetime, current.Lifetime)
 	require.Equal(t, old.Lifetime.Session, current.Lifetime.Session)
 }
+
+func TestCaptureMediaResolutionFiltersPendingOwnersBeforeIntersection(t *testing.T) {
+	c := New(Config{MaxCalls: 3, MaxEndpointsPerCall: 2})
+	for _, id := range []string{"expired", "selected", "competitor"} {
+		require.True(t, c.Upsert(Call{CallID: id}))
+	}
+	require.True(t, c.TryAssociateEndpoint("expired", "a"))
+	require.True(t, c.TryAssociateEndpoint("expired", "b"))
+	require.True(t, c.TryAssociateEndpoint("selected", "a"))
+	for _, reason := range []EndReason{EndTimeout, EndEvicted} {
+		pending := map[string]EndReason{"expired": reason}
+		require.Equal(t, "selected", c.ResolveMediaEndpointsForCapture("a", "b", pending).CallID)
+		require.Equal(t, "selected", c.ResolveMediaEndpointsForCapture("b", "a", pending).CallID)
+	}
+	pending := map[string]EndReason{"expired": EndTimeout}
+	require.True(t, c.TryAssociateEndpoint("competitor", "b"))
+	require.Equal(t, MediaUnresolved, c.ResolveMediaEndpointsForCapture("a", "b", pending).Status, "disjoint active owners conflict")
+	require.True(t, c.TryAssociateEndpoint("competitor", "a"))
+	require.Equal(t, MediaAmbiguous, c.ResolveMediaEndpointsForCapture("a", "unused", pending).Status, "a competing live owner still counts")
+	require.Equal(t, "competitor", c.ResolveMediaEndpointsForCapture("a", "b", pending).CallID)
+	require.Equal(t, []string{"a", "b"}, c.EndpointsForCall("expired"), "old output still owns its associations")
+}

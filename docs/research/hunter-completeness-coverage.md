@@ -6398,3 +6398,7 @@ The effective report covers 66 settings. Tests exercise explicit false, omitted 
 ### Event capture queue retirement at the processor
 
 An mTLS integration checks status and topology before and after failover and restart. Two inputs dequeued while the destination is blocked produce two retirements and zero legacy drops. After restart, a stale input and a current blocked input produce two retirements and one legacy drop. Receiver custody is unchanged. [Failover integration](../../internal/pkg/hunter/event_destination_failover_integration_test.go) and [snapshot consistency](../../internal/pkg/hunter/stats/capture_retirement_test.go).
+
+### Negotiated media and endpoint reuse in packet replay
+
+A shared finite capture exercises forked provisional responses, PRACK, a late offer answered by ACK, UPDATE, re-INVITE and endpoint reuse after expiry. The hunter integration checks original bytes and timestamps in the processor subscription and PCAP, and checks filter attribution in the subscription. Local tap writes the expected original packets, including the successor’s RTP. Registry tests preserve competing active owners and access to the old endpoints for finalization. Event-path coverage remains open. [Hunter](../../cmd/hunt/voip_negotiation_replay_test.go), [tap](../../cmd/tap/voip_negotiation_replay_test.go) and [registry](../../internal/pkg/callregistry/media_resolution_test.go).

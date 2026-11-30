@@ -487,50 +487,67 @@ func (c *Core) CallIDsForEndpoint(endpoint string) []string {
 // candidate set; otherwise the non-empty side is used. No registry or caller
 // lock may be held while calling this method.
 func (c *Core) ResolveMediaEndpoints(sourceEndpoint, destinationEndpoint string) MediaResolution {
+	return c.ResolveMediaEndpointsForCapture(sourceEndpoint, destinationEndpoint, nil)
+}
+
+// ResolveMediaEndpointsForCapture skips timed-out and evicted owners still held
+// for output finalization. A protocol-completed call remains eligible for its
+// trailing media grace. The caller owns pending and must keep it stable during
+// this read. No callbacks run under the registry lock.
+func (c *Core) ResolveMediaEndpointsForCapture(sourceEndpoint, destinationEndpoint string, pending map[string]EndReason) MediaResolution {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-
-	source := c.endpointCalls[sourceEndpoint]
-	destination := c.endpointCalls[destinationEndpoint]
-	candidateCount := 0
-	resolvedID := ""
+	type candidates struct {
+		count int
+		id    string
+	}
+	var src, dst, both candidates
+	source, destination := c.endpointCalls[sourceEndpoint], c.endpointCalls[destinationEndpoint]
+	var destinationOwners map[string]struct{}
 	if len(source) > 0 && len(destination) > 0 {
-		destinationOwners := make(map[string]struct{}, len(destination))
-		for _, callID := range destination {
-			if _, active := c.calls[callID]; active {
-				destinationOwners[callID] = struct{}{}
-			}
+		destinationOwners = make(map[string]struct{}, len(destination))
+	}
+	eligible := func(key string) bool {
+		_, active := c.calls[key]
+		reason := pending[key]
+		return active && reason != EndTimeout && reason != EndEvicted
+	}
+	for _, key := range destination {
+		if !eligible(key) {
+			continue
 		}
-		for _, callID := range source {
-			if _, active := c.calls[callID]; !active {
-				continue
-			}
-			if _, ownsDestination := destinationOwners[callID]; ownsDestination {
-				candidateCount++
-				resolvedID = callID
-			}
-		}
-	} else {
-		owners := source
-		if len(owners) == 0 {
-			owners = destination
-		}
-		for _, callID := range owners {
-			if _, active := c.calls[callID]; active {
-				candidateCount++
-				resolvedID = callID
-			}
+		dst.count++
+		dst.id = key
+		if destinationOwners != nil {
+			destinationOwners[key] = struct{}{}
 		}
 	}
+	for _, key := range source {
+		if !eligible(key) {
+			continue
+		}
+		src.count++
+		src.id = key
+		if _, ok := destinationOwners[key]; ok {
+			both.count++
+			both.id = key
+		}
+	}
+	result := both
+	if src.count == 0 {
+		result = dst
+	} else if dst.count == 0 {
+		result = src
+	}
 
-	switch candidateCount {
+	switch result.count {
 	case 0:
 		return MediaResolution{Status: MediaUnresolved}
 	case 1:
-		call := c.calls[resolvedID]
+		call := c.calls[result.id]
 		privateKey := ""
-		if resolvedID != call.CallID {
-			privateKey = resolvedID
+		if result.id != call.CallID {
+			privateKey = result.id
 		}
 		return MediaResolution{Status: MediaResolved, CallID: call.CallID, PrivateCallKey: privateKey, CorrelationKey: call.CorrelationKey, Lifetime: call.Lifetime}
 	default:

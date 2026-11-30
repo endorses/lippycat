@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -21,19 +22,9 @@ import (
 )
 
 func retirementMessage(callID, start, tag, branch, cseq, extra, body string) []byte {
-	to := "<sip:peer@example.invalid>"
-	if tag != "" {
-		to += ";tag=" + tag
-	}
-	content := ""
-	if body != "" {
-		content = "Content-Type: application/sdp\r\n"
-	}
-	return []byte(fmt.Sprintf("%s\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=%s\r\nFrom: <sip:origin@example.invalid>;tag=origin\r\nTo: %s\r\nCall-ID: %s\r\nCSeq: %s\r\n%s%sContent-Length: %d\r\n\r\n%s", start, branch, to, callID, cseq, extra, content, len(body), body))
+	return eventfixture.DialogMessage("origin", callID, start, tag, branch, cseq, extra, body)
 }
-func retirementSDP(ip string, port int) string {
-	return fmt.Sprintf("v=0\r\nc=IN IP4 %s\r\nm=audio %d RTP/AVP 0\r\n", ip, port)
-}
+func retirementSDP(ip string, port int) string { return eventfixture.AudioSDP(ip, port) }
 func retirementRTPPacket(t *testing.T) capture.PacketInfo {
 	t.Helper()
 	ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: net.ParseIP("192.0.2.1"), DstIP: net.ParseIP("192.0.2.2")}

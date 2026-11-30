@@ -105,6 +105,8 @@ When a packet matches both a learned media rule and ordinary application filters
 
 In native tap, a reassembled TCP SIP message keeps the direct filters that matched it and the call that supplied any inherited filters. While the message waits, a replacement filter or a later call with the same Call-ID cannot select it. A direct filter that remains active can still release the message after the call expires.
 
+When a call times out or is evicted, tap stops assigning newly captured RTP to that call while its PCAP finishes writing. A new call can receive media on the reused endpoint when it is the only eligible owner. Calls completed by SIP BYE retain their trailing-media grace period.
+
 Reopening live tap capture clears DNS tunneling evidence and RADIUS request associations from the retired handles. Queued records from those handles cannot seed the replacement state. Records from the new handles can correlate even when their timestamps repeat or move backward. Reapplying an unchanged filter keeps the existing handles and their evidence.
 
 `--snaplen` sets captured bytes per packet for hunt and tap (default: `262144`; accepted range: `1..1048576`). Hunter configuration uses `hunter.capture.snaplen` or `LIPPYCAT_HUNTER_CAPTURE_SNAPLEN`; tap uses `tap.capture.snaplen` or `LIPPYCAT_TAP_CAPTURE_SNAPLEN`. Explicit flags override the documented environment variable, YAML, then the default. CLI, environment and quoted YAML counts require decimal digits without signs or whitespace; native YAML values must be integers. Zero, fractions, units and overflow are rejected. Startup reports requested and effective snaplen for each source. Unsupported requests or backend clamping fail startup and close the capture generation.

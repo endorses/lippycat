@@ -16344,3 +16344,5 @@ Native tap protocol processing now shares the local capture clock, including TCP
 Hunter transport diagnostics now report the source and applicability of production mode, plaintext and certificate verification settings. Startup and diagnostics agree on documented environment overrides. [Coverage](../research/hunter-completeness-coverage.md#effective-hunter-transport-settings).
 
 Event analysis now records packets retired at dequeue. Processor status and topology preserve the count across failover and report a fresh count after hunter restart. [Coverage](../research/hunter-completeness-coverage.md#event-capture-queue-retirement-at-the-processor).
+
+Hunter and tap packet replay now cover forked and renegotiated SIP media and endpoint reuse after call expiry. The combined packet and event requirement remains open. [Coverage](../research/hunter-completeness-coverage.md#negotiated-media-and-endpoint-reuse-in-packet-replay).

@@ -89,6 +89,7 @@ func TestDeferredCompletionRetainsAttributionUntilFinalCleanup(t *testing.T) {
 	p.CompleteCall("deferred-call")
 	require.Equal(t, []string{"deferred-call"}, completed)
 	require.Equal(t, []string{"deferred-call"}, p.CallIDsForEndpoint("192.0.2.20:12000"))
+	require.Equal(t, "deferred-call", p.ResolveMediaEndpoints("192.0.2.20:12000", "").CallID, "trailing media remains eligible during protocol completion")
 	_, exists := p.Call("deferred-call")
 	require.True(t, exists)
 
@@ -117,6 +118,7 @@ func TestDeferredTimeoutRetainsAttributionUntilFinalCleanup(t *testing.T) {
 	require.Equal(t, []string{"timed-out"}, p.CallIDsForEndpoint("192.0.2.21:12002"),
 		"timeout must retain attribution until the shared finalization boundary")
 
+	require.Equal(t, callregistry.MediaUnresolved, p.ResolveMediaEndpoints("192.0.2.21:12002", "").Status)
 	p.FinalizeCallCleanup("timed-out")
 	require.Empty(t, p.CallIDsForEndpoint("192.0.2.21:12002"))
 	_, exists := p.Call("timed-out")
@@ -145,6 +147,7 @@ func TestDeferredCapacityEvictionRetainsAttributionAndSkipsPendingCalls(t *testi
 		{callID: "middle", reason: callregistry.EndEvicted},
 	}, completed, "capacity checks must not repeatedly schedule an already pending call")
 
+	require.Equal(t, callregistry.MediaUnresolved, p.ResolveMediaEndpoints("192.0.2.22:12004", "").Status)
 	p.FinalizeCallCleanup("oldest")
 	require.Empty(t, p.CallIDsForEndpoint("192.0.2.22:12004"))
 	_, exists := p.Call("oldest")

@@ -1102,7 +1102,10 @@ func (p *Processor) sipRetryTelemetryProto() *management.SIPRetryTelemetry {
 // This allows overriding the default GRPCSource for standalone/tap mode.
 // Must be called before Start().
 func (p *Processor) SetPacketSource(packetSource source.PacketSource) {
+	p.eventAnalysisMu.Lock()
 	p.packetSource = packetSource
+	p.bindLocalEventClockLocked()
+	p.eventAnalysisMu.Unlock()
 	if localSource, ok := packetSource.(*source.LocalSource); ok {
 		localSource.SetPacketDemand(p.needsPacketProcessing)
 	}

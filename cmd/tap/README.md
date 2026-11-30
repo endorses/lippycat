@@ -99,6 +99,8 @@ Compatible remote monitors negotiate the file profile and retain physical file f
 
 Hunter and tap application filtering and edge DNS tunneling analysis own their retention clocks for the capture lifetime. Live capture uses monotonic current time; file input advances a capture-time high-water clock in processing order, including prior filtered records and the final valid observation at EOF. Backward timestamps cannot revive expired evidence, and replay starts no wall-clock cleanup worker for these owners. Reconnect retains capture state. Original packet timestamps and authorization expiry remain separate. Other protocol retention owners and processor enrichment are governed by their own policies.
 
+During live tap capture, DNS, TLS, HTTP, mail and VoIP use the local source’s elapsed time to expire incomplete messages and other retained protocol state. A hardware clock jump on another flow cannot discard a locally captured partial SMTP message. During file replay, each pass uses recorded time. In both modes, packets keep their original capture timestamps.
+
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
 
 Tap file input supports local processing and output. EOF joins protocol finalizers and local processing before exit; a later corrupt record preserves the accepted prefix and returns an error. File input with `--processor` or configured upstream processors is currently rejected because legacy upstream delivery cannot preserve replay provenance.

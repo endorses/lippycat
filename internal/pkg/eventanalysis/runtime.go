@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/conntrack"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/dhcp"
 	dnsparser "github.com/endorses/lippycat/internal/pkg/dns"
 	emailparser "github.com/endorses/lippycat/internal/pkg/email"
@@ -201,6 +202,7 @@ type Runtime struct {
 	identity             *flowid.Cache
 	connections          *conntrack.Tracker
 	liveTCP              liveTCPRetention
+	localSourceClock     *observationclock.Clock
 	tcpAssembler         *capture.TCPAssembler
 	activeTCPFlows       map[reassemblyFlowKey]*applicationStream
 	namespaceSource      reassemblySourceKey
@@ -346,6 +348,9 @@ func New(cfg Config) (*Runtime, error) {
 }
 
 func (r *Runtime) liveExpiryNow() time.Time {
+	if r.localSourceClock != nil {
+		return r.localSourceClock.Now()
+	}
 	if r.cfg.LiveExpiryNow != nil {
 		return r.cfg.LiveExpiryNow()
 	}
@@ -359,7 +364,7 @@ func (r *Runtime) runLiveExpiry() {
 	for {
 		select {
 		case <-ticker.C:
-			r.expireIdle(r.liveExpiryNow())
+			r.expireIdleWithClock(r.liveExpiryNow)
 		case <-r.expiryStop:
 			return
 		}
@@ -1301,12 +1306,17 @@ func (r *Runtime) resetSelectedClock() {
 }
 
 func (r *Runtime) expireIdle(now time.Time) {
+	r.expireIdleWithClock(func() time.Time { return now })
+}
+
+func (r *Runtime) expireIdleWithClock(sample func() time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.notifyCounterObserversLocked()
 	if r.closed {
 		return
 	}
+	now := sample()
 	restore := r.selectDomain(clockdomain.Live)
 	defer restore()
 	if r.separateLiveTCP() {

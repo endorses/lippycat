@@ -9,7 +9,6 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
-	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -26,10 +25,7 @@ func tapTLSProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFilt
 	config.Selectors.JA4Fingerprints = slices.Clone(config.Selectors.JA4Fingerprints)
 	return func(ctx context.Context) (tapCapturePass, error) {
 		cfg := config.Native
-		cfg.ObservationClock = observationclock.NewLive(nil)
-		if s.IsFiniteReplay() {
-			cfg.ObservationClock = observationclock.NewReplay()
-		}
+		cfg.ObservationClock = tapNativeProtocolClock(s)
 		provider := hunter.NewTLSPacketSelectionProvider(af, tls.NewContentFilter(config.Selectors), func(info capture.PacketInfo, metadata *data.PacketMetadata, validate func(*pipeline.PacketEnvelope) bool, release func()) error {
 			err := s.PublishRetainedPacket(info, metadata, validate, release)
 			if errors.Is(err, source.ErrRetainedSelectionRejected) {

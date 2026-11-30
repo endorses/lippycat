@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 )
 
 // Both kinds of live input use one bounded assembler. Their expiry cutoffs
@@ -15,8 +16,19 @@ type liveTCPRetention struct {
 	localKnown, remoteKnown                            bool
 }
 
+// BindNativeLiveTCPClock connects an installed capture source before ingress
+// starts. A nil or replay clock leaves live retention on its configured clock.
+func (r *Runtime) BindNativeLiveTCPClock(clock *observationclock.Clock) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if clock != nil && clock.Replay() {
+		clock = nil
+	}
+	r.localSourceClock = clock
+}
+
 func (r *Runtime) separateLiveTCP() bool {
-	return r.cfg.NativeLiveTCPRetention && r.domain == clockdomain.Live
+	return (r.localSourceClock != nil || r.cfg.NativeLiveTCPRetention) && r.domain == clockdomain.Live
 }
 
 const (

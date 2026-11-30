@@ -202,7 +202,9 @@ func TestHunterEventDNSIdleExpiryUsesLiveObservationClock(t *testing.T) {
 	require.NoError(t, h.initializeEventForwarding())
 	t.Cleanup(func() { closeDNSEventPipeline(t, h) })
 
-	packet := dnsLifetimePacket(t, "clock.test", time.Unix(100, 0))
+	query := sharedDNSSelectionWire(t, "clock.test")
+	packet, err := eventfixture.NetworkDatagram("192.0.2.1", "192.0.2.53", 40000, 53, query, time.Unix(100, 0))
+	require.NoError(t, err)
 	require.NoError(t, h.eventRuntime.ObservePacket(eventanalysis.Source{NodeID: cfg.HunterID}, packet))
 	require.EqualValues(t, 1, h.eventRuntime.Stats().DNSQueries.Entries)
 	elapsed.Store(3600)

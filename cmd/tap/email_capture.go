@@ -133,6 +133,9 @@ func tapEmailProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFi
 		if err != nil {
 			return tapCapturePass{}, err
 		}
+		if clock := s.ObservationClock(); !s.IsFiniteReplay() && clock != nil && !clock.Replay() {
+			cfg.LiveObservationNow = clock.Now
+		}
 		provider := hunter.NewMailPacketSelectionProvider(af, tapEmailPublisher(s), s.RecordNativeAnalysisLoss)
 		create := func(ctx context.Context) (*email.EmailPacketProcessor, error) {
 			return email.NewNativeMailPacketProcessorChecked(ctx, provider, email.NewContentFilter(config.Content), cfg, config.NativePorts)

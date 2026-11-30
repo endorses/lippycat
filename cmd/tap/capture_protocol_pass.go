@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
 )
 
 // tapCapturePass owns native parser workers for one capture pass. Close must
@@ -18,6 +21,16 @@ type tapCapturePass struct {
 }
 
 type tapCapturePassFactory func(context.Context) (tapCapturePass, error)
+
+// Native replay consumers advance only after earlier parser work drains.
+// Each pass therefore owns its recorded time, while live consumers share the
+// capture source's monotonic observation time.
+func tapNativeProtocolClock(s *source.LocalSource) *observationclock.Clock {
+	if s.IsFiniteReplay() {
+		return observationclock.NewReplay()
+	}
+	return s.ObservationClock()
+}
 
 type tapCapturePasses struct {
 	mu       sync.Mutex

@@ -73,10 +73,7 @@ func tapDNSProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFilt
 
 func newTapDNSNativeOwner(ctx context.Context, s *source.LocalSource, af *hunter.ApplicationFilter, config tapDNSConfig) (*tapDNSNativeOwner, error) {
 	cfg := config.Native
-	clock := observationclock.NewLive(nil)
-	if s.IsFiniteReplay() {
-		clock = observationclock.NewReplay()
-	}
+	clock := tapNativeProtocolClock(s)
 	cfg.ObservationClock = clock
 	analysis := dns.NewAnalyzerWithObservationClock(config.DetectTunneling, clock)
 	provider := hunter.NewDNSPacketSelectionProvider(af, config.Domains, func(message dns.PacketMessage) {

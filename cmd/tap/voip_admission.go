@@ -205,6 +205,9 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 			}
 			reassemblyConfig := pipeline.DefaultReassemblyConfig()
 			reassemblyConfig.ShardCount = shards
+			if clock := procConfig.ObservationClock; clock != nil && !clock.Replay() {
+				reassemblyConfig.Clock = pipeline.WithObservationNow(reassemblyConfig.Clock, clock.Now)
+			}
 			return handler, pipeline.NewReassemblyEngine(factory, reassemblyConfig), nil
 		}
 		handler, engine, createErr := r.newGeneration[domain](workerCtx)

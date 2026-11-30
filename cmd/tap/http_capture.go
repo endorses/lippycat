@@ -110,6 +110,9 @@ func tapHTTPProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFil
 		if err != nil {
 			return tapCapturePass{}, err
 		}
+		if clock := s.ObservationClock(); !s.IsFiniteReplay() && clock != nil && !clock.Replay() {
+			cfg.Reassembly.Clock = pipeline.WithObservationNow(cfg.Reassembly.Clock, clock.Now)
+		}
 		provider := hunter.NewHTTPPacketSelectionProvider(af, func(info capture.PacketInfo, metadata *data.PacketMetadata, validate func(*pipeline.PacketEnvelope) bool, release func()) error {
 			err := s.PublishRetainedPacket(info, metadata, validate, release)
 			if errors.Is(err, source.ErrRetainedSelectionRejected) {

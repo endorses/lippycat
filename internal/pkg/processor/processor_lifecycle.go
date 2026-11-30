@@ -62,6 +62,10 @@ func (p *Processor) Start(ctx context.Context) (startErr error) {
 		}
 	}()
 	if local, ok := p.packetSource.(*source.LocalSource); ok {
+		// The source clock may have been configured after SetPacketSource.
+		p.eventAnalysisMu.Lock()
+		p.bindLocalEventClockLocked()
+		p.eventAnalysisMu.Unlock()
 		if local.IsFiniteReplay() {
 			if err := local.EnableReplayPassBoundaries(); err != nil {
 				return fmt.Errorf("enable local replay pass boundaries: %w", err)

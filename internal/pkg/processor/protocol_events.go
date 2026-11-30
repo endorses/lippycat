@@ -7,10 +7,12 @@ import (
 	"fmt"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/fileanalysis"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
 )
 
 // monitorEventMode follows negotiated forwarding when an upstream exists, and
@@ -81,7 +83,21 @@ func (p *Processor) initializeEventAnalysisLocked() error {
 		return fmt.Errorf("initialize event analysis runtime: %w", err)
 	}
 	p.eventRuntime = runtime
+	p.bindLocalEventClockLocked()
 	return nil
+}
+
+// The tap source can be installed after eager event setup in New, or before
+// a subscriber creates the runtime. Both paths bind the same pre-start owner.
+func (p *Processor) bindLocalEventClockLocked() {
+	if p.eventRuntime == nil {
+		return
+	}
+	var clock *observationclock.Clock
+	if local, ok := p.packetSource.(*source.LocalSource); ok && !local.IsFiniteReplay() {
+		clock = local.ObservationClock()
+	}
+	p.eventRuntime.BindNativeLiveTCPClock(clock)
 }
 
 func (p *Processor) emitProtocolEvents(batchSource string, packets []*data.CapturedPacket) {

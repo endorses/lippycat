@@ -189,6 +189,7 @@ type RTPQualityStats struct {
 
 // CallAggregator aggregates call state from packet streams
 type CallAggregator struct {
+	nativeLiveClock    *observationclock.Clock
 	analysisClocks     map[string]*observationclock.Clock
 	smsAssembler       types.SMSDisplayAssembler
 	calls              map[string]*AggregatedCall            // callID -> call state
@@ -301,6 +302,27 @@ func (ca *CallAggregator) SetClock(now func() time.Time) {
 	ca.mu.Lock()
 	ca.now = observationclock.NewLive(now).Now
 	ca.mu.Unlock()
+}
+
+// NativeLiveCallClockOwner is assigned locally after verifying native live
+// provenance. It never names a file session or a remote capture.
+const NativeLiveCallClockOwner = "native-live-call"
+
+func (ca *CallAggregator) BindNativeLiveClock(clock *observationclock.Clock) bool {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if clock == nil || clock.Replay() || ca.nativeLiveClock != nil && ca.nativeLiveClock != clock {
+		return false
+	}
+	ca.nativeLiveClock = clock
+	return true
+}
+
+func (ca *CallAggregator) analysisClockLocked(owner string) *observationclock.Clock {
+	if owner == NativeLiveCallClockOwner {
+		return ca.nativeLiveClock
+	}
+	return ca.analysisClocks[owner]
 }
 
 // BeginCaptureAnalysis registers one pass-owned clock without manufacturing
@@ -721,8 +743,8 @@ func (ca *CallAggregator) CanProcessPacketAnalysis(packet *data.CapturedPacket, 
 	}
 	ca.mu.RLock()
 	defer ca.mu.RUnlock()
-	clock := ca.analysisClocks[clockOwner]
-	if (clockOwner != "" || packet.OfflineProvenance != nil) && (clockOwner == "" || clock == nil) {
+	clock := ca.analysisClockLocked(clockOwner)
+	if (clockOwner != "" || packet.OfflineProvenance != nil) && clock == nil || packet.OfflineProvenance != nil && (clockOwner == "" || !clock.Replay()) {
 		return false
 	}
 	if packet.Metadata.Sip != nil {
@@ -753,8 +775,8 @@ func (ca *CallAggregator) processPacketAnalysis(packet *data.CapturedPacket, hun
 	}
 	var expected *observationclock.Clock
 	ca.mu.Lock()
-	clock := ca.analysisClocks[clockOwner]
-	if (strict && clockOwner != "" || packet.OfflineProvenance != nil) && (clockOwner == "" || clock == nil) {
+	clock := ca.analysisClockLocked(clockOwner)
+	if (strict && clockOwner != "" || packet.OfflineProvenance != nil) && clock == nil || packet.OfflineProvenance != nil && (clockOwner == "" || !clock.Replay()) {
 		ca.mu.Unlock()
 		return false
 	}
@@ -770,7 +792,7 @@ func (ca *CallAggregator) processPacketAnalysis(packet *data.CapturedPacket, hun
 		if known {
 			ca.advanceCaptureAnalysisLocked(clockOwner, clock, observation)
 		}
-	} else if clock != nil && clock.Known() {
+	} else if clock != nil && (!clock.Replay() || clock.Known()) {
 		ca.expireSMSDomainLocked(clockOwner, clock.Now())
 	}
 	ca.mu.Unlock()
@@ -960,7 +982,7 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
-	if (packet.OfflineProvenance != nil || len(expectedClock) == 1 && expectedClock[0] != nil) && !ca.fileClockCurrentLocked(analysisScope, expectedClock) {
+	if (packet.OfflineProvenance != nil || len(expectedClock) == 1 && expectedClock[0] != nil) && !ca.analysisClockCurrentLocked(analysisScope, expectedClock) {
 		logger.Warn("Rejected file SIP packet after analysis scope retirement")
 		return false
 	}
@@ -995,10 +1017,11 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 			to = sip.ToUser
 		}
 
+		clock := ca.analysisClockLocked(analysisScope)
 		call = &AggregatedCall{
 			CallID:             sip.CallId,
-			analysisClock:      ca.analysisClocks[analysisScope],
-			unclockedRetention: ca.analysisClocks[analysisScope] != nil && !ca.analysisClocks[analysisScope].Known(),
+			analysisClock:      clock,
+			unclockedRetention: clock != nil && !clock.Known(),
 			From:               from,
 			To:                 to,
 			State:              CallStateNew,
@@ -1122,7 +1145,7 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 			}
 		} else {
 			retainedAt := timestamp
-			if clock := ca.analysisClocks[analysisScope]; clock != nil {
+			if clock := ca.analysisClockLocked(analysisScope); clock != nil {
 				retainedAt = clock.Now()
 			}
 			message = ca.smsAssembler.AddDomain(analysisScope, scope, message, retainedAt)
@@ -1386,10 +1409,10 @@ func (ca *CallAggregator) updateCallState(call *AggregatedCall, method, cseqMeth
 	}
 }
 
-// fileClockCurrentLocked prevents queued file work from falling back to wall
+// analysisClockCurrentLocked prevents queued file work from falling back to wall
 // time or borrowing a replacement owner that reused the same scope string.
-func (ca *CallAggregator) fileClockCurrentLocked(scope string, expected []*observationclock.Clock) bool {
-	return scope != "" && len(expected) == 1 && expected[0] != nil && ca.analysisClocks[scope] == expected[0]
+func (ca *CallAggregator) analysisClockCurrentLocked(scope string, expected []*observationclock.Clock) bool {
+	return scope != "" && len(expected) == 1 && expected[0] != nil && ca.analysisClockLocked(scope) == expected[0]
 }
 
 // processRTPPacketWithCodec processes an RTP packet with pre-extracted codec information
@@ -1424,7 +1447,7 @@ func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, 
 
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
-	if (packet.OfflineProvenance != nil || len(expectedClock) == 1 && expectedClock[0] != nil) && !ca.fileClockCurrentLocked(analysisScope, expectedClock) {
+	if (packet.OfflineProvenance != nil || len(expectedClock) == 1 && expectedClock[0] != nil) && !ca.analysisClockCurrentLocked(analysisScope, expectedClock) {
 		logger.Warn("Rejected file RTP packet after analysis scope retirement")
 		return false
 	}
@@ -1453,10 +1476,11 @@ func (ca *CallAggregator) processRTPPacketInternal(packet *data.CapturedPacket, 
 		}
 
 		// Create a minimal call entry from RTP
+		clock := ca.analysisClockLocked(analysisScope)
 		call = &AggregatedCall{
 			CallID:             callID,
-			analysisClock:      ca.analysisClocks[analysisScope],
-			unclockedRetention: ca.analysisClocks[analysisScope] != nil && !ca.analysisClocks[analysisScope].Known(),
+			analysisClock:      clock,
+			unclockedRetention: clock != nil && !clock.Known(),
 			State:              callState,
 			From:               from,
 			To:                 to,

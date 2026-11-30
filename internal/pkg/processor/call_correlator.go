@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 )
 
 // CallState represents the state of a correlated call
@@ -95,6 +96,7 @@ func DefaultPhoneCorrelationConfig() PhoneCorrelationConfig {
 
 // CallCorrelator correlates call legs based on SIP dialog tags and phone number suffixes
 type CallCorrelator struct {
+	nativeLiveClock  *observationclock.Clock
 	analysisClocks   map[string]*observationclock.Clock
 	now              func() time.Time
 	calls            map[string]*CorrelatedCall // Key: CorrelationID
@@ -211,12 +213,17 @@ func (cc *CallCorrelator) processPacketAnalysis(packet *data.CapturedPacket, hun
 	var retainedAt time.Time
 	windowAt := timestamp
 	clock := cc.analysisClocks[clockOwner]
-	if (clockOwner != "" && clock == nil) || (packet.OfflineProvenance != nil && clockOwner == "") {
+	if clockOwner == voip.NativeLiveCallClockOwner {
+		clock = cc.nativeLiveClock
+	}
+	if (clockOwner != "" && clock == nil) || (packet.OfflineProvenance != nil && (clock == nil || !clock.Replay())) {
 		logger.Warn("Rejected file call correlation without an owned analysis scope")
 		return false
 	}
 	if clock != nil {
-		if observationKnown {
+		if !clock.Replay() {
+			cc.expireLocked(clockOwner, true, 20*time.Minute)
+		} else if observationKnown {
 			cc.advanceCaptureAnalysisLocked(clockOwner, clock, observation)
 		}
 		retainedAt = clock.Now()
@@ -590,6 +597,16 @@ func (cc *CallCorrelator) cleanupStaleCalls(maxAge time.Duration) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 	cc.expireLocked("", false, maxAge)
+}
+
+func (cc *CallCorrelator) bindNativeLiveClock(clock *observationclock.Clock) bool {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	if clock == nil || clock.Replay() || cc.nativeLiveClock != nil && cc.nativeLiveClock != clock {
+		return false
+	}
+	cc.nativeLiveClock = clock
+	return true
 }
 
 // BeginCaptureAnalysis reserves an unclocked pass owner without inventing

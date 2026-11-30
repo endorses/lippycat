@@ -40,6 +40,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -357,7 +358,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	earlyCallWrites := make([]bool, len(packets))
 	earlyLIHandled := make([]bool, len(packets))
 	writeReplayCallPacket := func(index int) error {
-		if callOwners[index] == "" || !voipAllowed[index] {
+		if callOwners[index] == "" || callOwners[index] == voip.NativeLiveCallClockOwner || !voipAllowed[index] {
 			return nil
 		}
 		packet := callPackets[index]

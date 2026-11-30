@@ -3,14 +3,20 @@
 package processor
 
 import (
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -50,7 +56,7 @@ func TestNativeLiveCallOutputAndCleanupUseExactPrivateOwner(t *testing.T) {
 		batch.Envelopes[0].Source = captureadapter.FromPacketInfo(info).Source
 		scope, owner, err := p.callPacketScope(batch, 0)
 		require.NoError(t, err)
-		require.Empty(t, owner, "local live shares existing wall-clock ownership")
+		require.Equal(t, voip.NativeLiveCallClockOwner, owner)
 		expected, err := liveCallScopeFromKey(correlation)
 		require.NoError(t, err)
 		require.Equal(t, expected, scope)
@@ -85,4 +91,174 @@ func TestNativeLiveCallOutputAndCleanupUseExactPrivateOwner(t *testing.T) {
 	require.NoError(t, p.sessionOutputManager.FinishCaptureScope(scopes[1]))
 	_, exists = native.CallScope("same-native-live", correlations[1])
 	require.False(t, exists)
+}
+
+func TestNativeLiveCallCompletionUsesSourceClockAlongsideTransport(t *testing.T) {
+	for _, scoped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("scoped=%t", scoped), func(t *testing.T) {
+			at := time.Unix(1000, 0)
+			var localElapsed, peerElapsed atomic.Int64
+			clock := observationclock.NewLive(func() time.Time { return at.Add(time.Duration(localElapsed.Load())) })
+			local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "native"})
+			require.NoError(t, local.SetObservationClock(clock))
+			cfg := voipprocessor.DefaultConfig()
+			cfg.ObservationClock, cfg.LiveCorrelationIsolation = clock, true
+			left := voipprocessor.New(cfg)
+			adapter := voipprocessor.NewSourceAdapter(left)
+			if scoped {
+				domains := mediaadmission.DefaultConfig()
+				domains.InterfaceDomains = map[string]mediaadmission.DomainID{"left": 0, "right": 1}
+				var err error
+				adapter, err = voipprocessor.NewScopedSourceAdapter(domains, map[mediaadmission.DomainID]*voipprocessor.SourceAdapter{0: adapter, 1: voipprocessor.NewSourceAdapter(voipprocessor.New(cfg))}, time.Minute)
+				require.NoError(t, err)
+			}
+			defer adapter.Close()
+			local.SetVoIPProcessor(adapter)
+			p := preparedCallProcessor(t)
+			p.SetPacketSource(local)
+			peerNow := func() time.Time { return at.Add(time.Hour + time.Duration(peerElapsed.Load())) }
+			p.callAggregator.SetClock(peerNow)
+			p.callCorrelator.mu.Lock()
+			p.callCorrelator.now = peerNow
+			p.callCorrelator.mu.Unlock()
+			monitor := p.sessionOutputManager.monitor.(*CallCompletionMonitor)
+			p.sessionOutputManager.SetVoIPPortCleaner(replayCallPortCleaner{local: local})
+			physical, err := observationscope.New(observationscope.Facts{NodeID: local.SourceID(), ProducerSessionID: "capture", CaptureEpoch: "run", InterfaceName: "left", IPVersion: 4, EncapsulationKnown: true})
+			require.NoError(t, err)
+			const id = "same-live-call"
+			prepare := func(callID, method string, timestamp time.Time) (*source.PacketBatch, string) {
+				body := ""
+				if method == "INVITE" {
+					body = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 20000 RTP/AVP 0\r\n"
+				}
+				startLine := method + " sip:b@example.test SIP/2.0"
+				if method == "200 CANCEL" {
+					startLine, method = "SIP/2.0 200 OK", "CANCEL"
+				}
+				raw := liTestSIPFrame(t, []byte(fmt.Sprintf("%s\r\nCall-ID: %s\r\nFrom: <sip:a@example.test>;tag=from\r\nTo: <sip:b@example.test>;tag=to\r\nCSeq: 1 %s\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", startLine, callID, method, len(body), body)), false)
+				packet := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
+				packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: timestamp, CaptureLength: len(raw), Length: len(raw)}
+				info := capture.PacketInfo{Packet: packet, LinkType: layers.LinkTypeEthernet, Interface: "left", ObservationScope: physical}
+				result := adapter.ProcessPacketInfo(info)
+				require.NotNil(t, result)
+				defer result.Release()
+				batch, err := source.FromProtoBatchE(&data.PacketBatch{HunterId: local.SourceID(), Packets: []*data.CapturedPacket{{Data: raw, LinkType: uint32(layers.LinkTypeEthernet), TimestampNs: timestamp.UnixNano(), CaptureLength: uint32(len(raw)), OriginalLength: uint32(len(raw)), Metadata: result.GetMetadata()}}})
+				require.NoError(t, err)
+				envelope := batch.Envelopes[0]
+				envelope.Source = captureadapter.FromPacketInfo(info).Source
+				if scoped {
+					envelope.Source.NativeCallDomainKnown = true
+				}
+				return batch, result.GetCorrelationKey()
+			}
+			if !scoped {
+				// Single-child tap may observe terminal signalling before that call
+				// ever reaches central aggregation. Its local callback owns grace.
+				_, key := prepare("observer-first", "INVITE", at)
+				call, ok := left.CallScope("observer-first", key)
+				require.True(t, ok)
+				_, terminalKey := prepare("observer-first", "200 CANCEL", at)
+				require.Equal(t, key, terminalKey)
+				private, err := liveCallScopeFromKey(key)
+				require.NoError(t, err)
+				centralKey := scopedCallKey(private, "observer-first")
+				var outputCompletions atomic.Int64
+				p.callLifecycle.Subscribe(func(event CallFinalizationEvent) {
+					if event.CallID == centralKey {
+						outputCompletions.Add(1)
+					}
+				})
+				peerElapsed.Store(int64(2 * time.Hour))
+				monitor.processPendingClose()
+				_, ok = left.CallScope("observer-first", key)
+				require.True(t, ok)
+				localElapsed.Store(int64(monitor.config.GracePeriod))
+				_, ok = left.CallScope("observer-first", key)
+				require.False(t, ok, "the native lookup must expire even before central monitor maintenance")
+				_, replacementKey := prepare("observer-first", "INVITE", at)
+				require.Equal(t, key, replacementKey)
+				replacement, ok := left.CallScope("observer-first", key)
+				require.True(t, ok)
+				require.NotEqual(t, call.Lifetime, replacement.Lifetime)
+				// Central output can wait beyond local port expiry for trailing RTP.
+				localElapsed.Store(int64(monitor.config.RTPWaitTimeout))
+				monitor.processPendingClose()
+				require.True(t, p.callLifecycle.IsFinalized(centralKey))
+				require.EqualValues(t, 1, outputCompletions.Load())
+				remaining, ok := left.CallScope("observer-first", key)
+				require.True(t, ok, "delayed central finalization belongs to the old call")
+				require.Equal(t, replacement.Lifetime, remaining.Lifetime)
+				left.FinalizeCallScopeLifetime("observer-first", key, replacement.Lifetime)
+			}
+			start := localElapsed.Load()
+			firstBatch, correlation := prepare(id, "INVITE", at.Add(12*time.Hour))
+			require.NoError(t, p.processBatchChecked(firstBatch))
+			scope, err := liveCallScopeFromKey(correlation)
+			require.NoError(t, err)
+			key := scopedCallKey(scope, id)
+			// A transported sender with identical visible IDs cannot take the local clock.
+			require.NoError(t, p.processBatchChecked(replayCallBatch(t, local.SourceID(), "run", id, false, at)))
+			peerKey := scopedCallKey("live", id)
+			require.Equal(t, peerNow(), p.callAggregator.DecisionTime(peerKey))
+			require.Equal(t, clock.Now(), p.callAggregator.DecisionTime(key))
+			terminal, terminalCorrelation := prepare(id, "CANCEL", at.Add(-time.Hour))
+			require.Equal(t, correlation, terminalCorrelation)
+			require.NoError(t, p.processBatchChecked(terminal))
+			call, ok := p.callAggregator.GetCall(key)
+			require.True(t, ok)
+			require.Equal(t, voip.CallStateCancelled, call.State)
+			require.True(t, call.LastPacketTime.Equal(at.Add(-time.Hour)))
+			monitor.checkEndedCalls()
+			monitor.ScheduleClose(peerKey, false)
+			require.Len(t, p.callCorrelator.GetCorrelatedCalls(), 2)
+			peerElapsed.Store(int64(24 * time.Hour))
+			p.callCorrelator.cleanupStaleCalls(20 * time.Minute)
+			remaining := p.callCorrelator.GetCorrelatedCalls()
+			require.Len(t, remaining, 1)
+			require.True(t, remaining[0].LastSeen.Equal(at.Add(-time.Hour)))
+			monitor.processPendingClose()
+			require.True(t, p.callLifecycle.IsFinalized(peerKey))
+			require.False(t, p.callLifecycle.IsFinalized(key))
+			localElapsed.Store(start + int64(monitor.config.GracePeriod-time.Nanosecond))
+			monitor.processPendingClose()
+			_, ok = left.CallScope(id, correlation)
+			require.True(t, ok)
+			require.Positive(t, left.EndpointAssociationCount())
+			localElapsed.Store(start + int64(monitor.config.GracePeriod))
+			monitor.processPendingClose()
+			require.True(t, p.callLifecycle.IsFinalized(key))
+			_, ok = left.CallScope(id, correlation)
+			require.False(t, ok, "the central lifecycle cleaner retires the exact native call")
+			require.Zero(t, left.EndpointAssociationCount())
+		})
+	}
+}
+
+func TestDelayedNativeCompletionCannotCloseNewCentralWriterGeneration(t *testing.T) {
+	p := preparedCallProcessor(t)
+	monitor := p.sessionOutputManager.monitor.(*CallCompletionMonitor)
+	var elapsed atomic.Int64
+	at := time.Unix(1000, 0)
+	p.callAggregator.SetClock(func() time.Time { return at.Add(time.Duration(elapsed.Load())) })
+	const key = "native-writer"
+	writer, err := p.sessionOutputManager.writer.GetOrCreateWriter(key, "alice", "bob")
+	require.NoError(t, err)
+	lifetime := callregistry.Lifetime{Session: 1, Generation: 1}
+	monitor.scheduleCloseReason(key, false, CallFinalizationProtocolComplete, &lifetime)
+	require.Equal(t, writer.generation, monitor.pendingClose[key].outputGeneration)
+	require.True(t, p.callLifecycle.FinalizeGeneration(key, writer.generation, CallFinalizationManual).Finalized)
+	current, err := p.callLifecycle.RestartInvite(key)
+	require.NoError(t, err)
+	generation := current.Generation()
+	current.Release()
+	replacement, err := p.sessionOutputManager.writer.GetOrCreateWriter(key, "alice", "bob")
+	require.NoError(t, err)
+	require.Equal(t, generation, replacement.generation)
+	elapsed.Store(int64(monitor.config.GracePeriod))
+	monitor.processPendingClose()
+	require.False(t, p.callLifecycle.IsFinalized(key))
+	reused, err := p.sessionOutputManager.writer.GetOrCreateWriter(key, "alice", "bob")
+	require.NoError(t, err)
+	require.Same(t, replacement, reused)
+	require.Empty(t, monitor.pendingClose)
 }

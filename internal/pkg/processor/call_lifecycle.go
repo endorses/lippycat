@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/uuid"
@@ -95,11 +96,12 @@ type CallLifecycleConfig struct {
 // CallFinalizationEvent is delivered once for each successful semantic call
 // finalization. Shutdown deliberately does not produce these events.
 type CallFinalizationEvent struct {
-	CallID          string
-	Generation      uint64
-	CallIncarnation uuid.UUID
-	Reason          CallFinalizationReason
-	FinalizedAt     time.Time
+	nativePortLifetime *callregistry.Lifetime // local cleanup only, never persisted or serialized
+	CallID             string
+	Generation         uint64
+	CallIncarnation    uuid.UUID
+	Reason             CallFinalizationReason
+	FinalizedAt        time.Time
 }
 
 // CallLifecycleTelemetry is a snapshot of shared lifecycle state.
@@ -418,16 +420,16 @@ func (r *CallLifecycleRegistry) SubscribeFinalizer(callback func(CallFinalizatio
 // Finalize closes the currently active generation, or creates terminal state
 // when completion arrives before the first packet.
 func (r *CallLifecycleRegistry) Finalize(callID string, reason CallFinalizationReason) CallFinalizationResult {
-	return r.finalize(callID, 0, reason)
+	return r.finalize(callID, 0, reason, nil)
 }
 
 // FinalizeGeneration finalizes only generation. It prevents stale idle sweeps
 // or delayed callbacks from terminating a later reuse of the same Call-ID.
 func (r *CallLifecycleRegistry) FinalizeGeneration(callID string, generation uint64, reason CallFinalizationReason) CallFinalizationResult {
-	return r.finalize(callID, generation, reason)
+	return r.finalize(callID, generation, reason, nil)
 }
 
-func (r *CallLifecycleRegistry) finalize(callID string, requiredGeneration uint64, reason CallFinalizationReason) CallFinalizationResult {
+func (r *CallLifecycleRegistry) finalize(callID string, requiredGeneration uint64, reason CallFinalizationReason, nativePortLifetime *callregistry.Lifetime) CallFinalizationResult {
 	result := CallFinalizationResult{CallID: callID, Reason: reason}
 	if r == nil || callID == "" || reason == CallFinalizationShutdown {
 		return result
@@ -475,7 +477,7 @@ func (r *CallLifecycleRegistry) finalize(callID string, requiredGeneration uint6
 	r.totalFinalizing++
 	subscribers := append([]func(CallFinalizationEvent){}, r.subscribers...)
 	finalizers := append([]func(CallFinalizationEvent) error{}, r.finalizers...)
-	event := CallFinalizationEvent{CallID: callID, Generation: call.generation, CallIncarnation: call.incarnation, Reason: reason, FinalizedAt: now}
+	event := CallFinalizationEvent{nativePortLifetime: nativePortLifetime, CallID: callID, Generation: call.generation, CallIncarnation: call.incarnation, Reason: reason, FinalizedAt: now}
 	result.Finalized = true
 	result.FinalizedAt = now
 	r.mu.Unlock()

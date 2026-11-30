@@ -1126,7 +1126,11 @@ func (p *Processor) RefreshLocalCallLifecycleObserver() {
 			if localSource.IsFiniteReplay() || owner.LiveCorrelationIsolationEnabled() {
 				observer := replayCallObserver{p: p, local: localSource}
 				owner.AddLifecycleObserver(observer)
-				owner.SetCompletionHandler(observer.OnCallEnded)
+				if monitor, ok := p.sessionOutputManager.monitor.(*CallCompletionMonitor); ok && !localSource.IsFiniteReplay() {
+					owner.SetLiveCompletionHandler(monitor.config.GracePeriod, observer.OnCallEnded)
+				} else {
+					owner.SetCompletionHandler(observer.OnCallEnded)
+				}
 			} else {
 				owner.AddLifecycleObserver(p.sessionOutputManager)
 				owner.SetCompletionHandler(p.sessionOutputManager.OnCallEnded)

@@ -28,9 +28,20 @@ func TestKernelCaptureEthernetEvidence(t *testing.T) {
 	}
 	interfaces, err := net.Interfaces()
 	require.NoError(t, err)
-	require.Len(t, interfaces, 1, "run in a fresh network namespace")
-	require.Equal(t, "lo", interfaces[0].Name)
-	require.Zero(t, interfaces[0].Flags&net.FlagUp, "the fresh namespace has an inactive loopback")
+	loopback, err := net.InterfaceByName("lo")
+	require.NoError(t, err)
+	require.Zero(t, loopback.Flags&net.FlagUp, "the fresh namespace has an inactive loopback")
+	for _, iface := range interfaces {
+		if iface.Name == "lo" {
+			continue
+		}
+		// Linux can expose its down default IP-in-IP tunnel in a new namespace.
+		require.Equal(t, "tunl0", iface.Name, "run in a fresh network namespace")
+		require.Zero(t, iface.Flags&net.FlagUp)
+		link, err := netlink.LinkByName(iface.Name)
+		require.NoError(t, err)
+		require.IsType(t, &netlink.Iptun{}, link)
+	}
 
 	attr := netlink.NewLinkAttrs()
 	attr.Name = "lc-wire-rx"

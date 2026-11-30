@@ -1,6 +1,8 @@
 package processor
 
 import (
+	"time"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
@@ -172,6 +174,53 @@ func (a *SourceAdapter) SetCompletionHandler(handler func(callregistry.Call, cal
 		return
 	}
 	a.proc.SetCompletionHandler(handler)
+}
+
+// SetLiveCompletionHandler lets a native single-child tap notify the output
+// owner while retiring media at its own inclusive observation deadline.
+// A multi-domain adapter already installs each child's completion handler.
+func (a *SourceAdapter) SetLiveCompletionHandler(grace time.Duration, handler func(callregistry.Call, callregistry.EndReason)) {
+	if a == nil || a.scoped != nil || a.proc == nil {
+		return
+	}
+	p := a.proc
+	p.SetCompletionHandler(func(call callregistry.Call, reason callregistry.EndReason) {
+		handler(call, reason)
+		if reason == callregistry.EndEvicted || reason == callregistry.EndShutdown {
+			p.FinalizeCallScopeLifetime(call.CallID, call.CorrelationKey, call.Lifetime)
+			return
+		}
+		p.scheduleScopedCompletion(p.callKey(call.CallID, call.CorrelationKey), call.Lifetime, reason, grace)
+	})
+}
+
+// LivePortLifetime snapshots the call generation visible to a newly scheduled
+// central output decision. Physical live correlation keys include the domain.
+func (a *SourceAdapter) LivePortLifetime(callID, scope string) callregistry.Lifetime {
+	if a.scoped != nil {
+		for _, child := range a.scoped.children {
+			if life := child.LivePortLifetime(callID, scope); life.Session != 0 {
+				return life
+			}
+		}
+	} else if call, ok := a.proc.CallScope(callID, scope); ok {
+		return call.Lifetime
+	}
+	return callregistry.Lifetime{}
+}
+
+// CleanupLivePortLifetime ignores a later incarnation with the same visible ID.
+func (a *SourceAdapter) CleanupLivePortLifetime(callID, scope string, lifetime callregistry.Lifetime) {
+	if lifetime.Session == 0 {
+		return
+	}
+	if a.scoped != nil {
+		for _, child := range a.scoped.children {
+			child.CleanupLivePortLifetime(callID, scope, lifetime)
+		}
+		return
+	}
+	a.proc.FinalizeCallScopeLifetime(callID, scope, lifetime)
 }
 
 // CleanupCallPorts removes all port-to-callID mappings for a given callID.

@@ -411,7 +411,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Isolate native hunter/tap and prepared-file RADIUS association by supplied physical source and independently checked path without relabeling public capture provenance or extending authority.
 - [x] Require source-validated DNS correlation metadata for display RTT; preserve domain counts and average only correlated response samples.
 - [ ] Preserve original and derived packet representations explicitly, including original lengths/time/link type and transformation provenance. Define the decoded view used for matching.
-- [ ] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks.
+- [x] Inject a coherent monotonic live clock and a per-pass capture-time high-water clock for replay. Keep credential validity, authorization, reconnect/pacing and shutdown on their own appropriate clocks. [Live and file clock evidence](../research/hunter-completeness-coverage.md#capture-clock-verification-across-hunter-and-tap).
 - [x] Share an injectable high-water observation clock across detector results, flows, SIP pairs and state helpers; give offline classification and SIP continuation labeling independent per-pass capture-time ownership, inclusive expiry before refresh and no wall-clock cleanup workers.
 - [ ] Introduce shared producer-wide reservations for retained payload and separately bounded metadata; specify transfer/release ownership between input lanes, merger output, collector, decoder and transport/spool.
 - [ ] Define counter units, owner/reset lifetimes and observation boundaries now: original capture, selected product, intentional rejection, best-effort send, unique custody commit, event loss and final local packet loss.
@@ -8982,10 +8982,11 @@ apply to generic SMTP. Completing that scope needs protocol-aware connection/pag
 ownership, including pre-classification queued pages, plus control/parser/event
 projection workspace; enabling a profile-global ledger must not filter other
 protocols. No new SMTP default is claimed or introduced by this SMS increment.
-Direct `forwarding.New` also still allocates batch capacity and later constructs
-a ticker without its own checked boundary, despite checked CLI/hunter entry
-points; a checked constructor must reject invalid direct configuration before
-persistent stores or workers. Existing configuration rows retain that work.
+At this checkpoint, direct `forwarding.New` could still allocate batch capacity
+without validation. The checked constructor added later rejects negative
+capacities, invalid timing and overflowing allocations before activation. The
+legacy constructor returns an inert manager for invalid input. [Constructor and
+startup tests](../research/hunter-completeness-coverage.md#checked-hunter-batch-capacity-and-reconnect-inputs).
 
 
 ### SIP-carried SMS retained-state increment
@@ -16335,9 +16336,9 @@ A finite hunter-to-processor capture now verifies that two dialogs claiming the 
 
 ### Share elapsed time across native hunter protocol passes
 
-Native DNS, TLS, HTTP, mail and VoIP processing now share the hunter’s live observation clock. Idle event expiry uses that clock as well. File replay still advances on input timestamps. Event retention on packet arrival requires separate verification across the stateful trackers. [Native protocol and event expiry checks](../research/hunter-completeness-coverage.md#live-hunter-clocks-at-native-protocol-boundaries).
+Native DNS, TLS, HTTP, mail and VoIP processing now share the hunter’s live observation clock. Idle event expiry uses that clock as well. File replay still advances on input timestamps. The stateful tracker and deadline checks are recorded below. [Native protocol and event expiry checks](../research/hunter-completeness-coverage.md#live-hunter-clocks-at-native-protocol-boundaries).
 
-The hunter now times live TCP event reassembly from locally elapsed time. A processor regression checks delivery of an SMTP message across a hardware timestamp jump, including its final-byte timestamp. Transported and replayed TCP retain their own identities and expiry timelines. Clock ownership for other event trackers remains open. [TCP retention and mixed-input checks](../research/hunter-completeness-coverage.md#live-tcp-event-reassembly-across-a-hardware-clock-jump).
+The hunter now times live TCP event reassembly from locally elapsed time. A processor regression checks delivery of an SMTP message across a hardware timestamp jump, including its final-byte timestamp. Transported and replayed TCP retain their own identities and expiry timelines. The DHCP, NTP, inventory and SIP clock checks are recorded below. [TCP retention and mixed-input checks](../research/hunter-completeness-coverage.md#live-tcp-event-reassembly-across-a-hardware-clock-jump).
 
 Native tap protocol processing now shares the local capture clock, including TCP event analysis when structured logs or a subscriber starts the runtime. The local processor regression verifies SMTP completion before the deadline and expiry at equality while transported traffic advances independently. [Tap clock verification](../research/hunter-completeness-coverage.md#live-native-protocol-clocks-on-tap).
 
@@ -16347,7 +16348,7 @@ Event analysis now records packets retired at dequeue. Processor status and topo
 
 Hunter and tap packet replay now cover forked and renegotiated SIP media and endpoint reuse after call expiry. The combined packet and event requirement remains open. [Coverage](../research/hunter-completeness-coverage.md#negotiated-media-and-endpoint-reuse-in-packet-replay).
 
-Live TCP, UDP, ICMPv4 and ICMPv6 connection summaries and reusable flow UIDs now follow the source clock across arrival, idle maintenance and cache lookup. The wider clock requirement remains open for other event owners. [Coverage](../research/hunter-completeness-coverage.md#live-clocks-for-connection-summaries-and-flow-uids).
+Live TCP, UDP, ICMPv4 and ICMPv6 connection summaries and reusable flow UIDs now follow the source clock across arrival, idle maintenance and cache lookup. The additional event clock evidence is recorded below. [Coverage](../research/hunter-completeness-coverage.md#live-clocks-for-connection-summaries-and-flow-uids).
 
 Local tap now produces connection summaries for selected RTP in the same replay that verifies SIP negotiation and original packet output. [Coverage](../research/hunter-completeness-coverage.md#selected-rtp-in-local-connection-logs).
 
@@ -16365,7 +16366,7 @@ The integration fixtures cover activation, policy change, scope collision, resou
 
 Local RADIUS correlation and provisional SIP proof now expire on the installed source clock. ESP decoding expires its per-capture context at the deadline in live and file modes. [RADIUS and SIP regressions](../research/hunter-completeness-coverage.md#local-radius-and-provisional-sip-proof-expiry) and [ESP capture regressions](../research/hunter-completeness-coverage.md#expiry-of-esp-decoding-context).
 
-File replay now retains qualifying DHCP, DNS and in-flight TCP and connection state against pass progress while reporting physical event times. Native SIP completion timers on hunter and scoped tap sources now consult the owning clock. The clock requirement remains open for central tap monitoring, which can still retire native live call ports using an independent timer. [Replay and spool recovery](../research/hunter-completeness-coverage.md#file-replay-activity-and-event-identity) and [native SIP completion](../research/hunter-completeness-coverage.md#sip-completion-timers-on-native-capture).
+File replay now retains qualifying DHCP, DNS and in-flight TCP and connection state against pass progress while reporting physical event times. Native SIP completion on hunter and tap now uses the owning clock, including central tap monitoring. Delayed effects are fenced by the native call lifetime and central writer generation. [Replay and spool recovery](../research/hunter-completeness-coverage.md#file-replay-activity-and-event-identity) and [native SIP completion](../research/hunter-completeness-coverage.md#sip-completion-timers-on-native-capture).
 
 RTP eBPF now composes supported capture predicates before live reception. The real kernel tests check the physical VLAN view and the snapshot length enforced before bytes reach userspace. A mixed supported and unsupported input fails startup on both roles. [Kernel attachment, snapshot and startup tests](../research/hunter-completeness-coverage.md#exact-kernel-filtering-on-live-hunter-and-tap-interfaces).
 

@@ -4,10 +4,14 @@ package processor
 
 import (
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 )
@@ -35,11 +39,13 @@ func DefaultCallCompletionMonitorConfig() *CallCompletionMonitorConfig {
 
 // pendingCallInfo tracks timing for a call pending closure
 type pendingCallInfo struct {
-	scheduledAt    time.Time // When the call was first scheduled for closure
-	rtpExpected    bool      // Whether RTP is expected (call was ACTIVE)
-	reason         CallFinalizationReason
-	attemptVersion uint64
-	retryFailure   bool
+	outputGeneration   uint64
+	nativePortLifetime *callregistry.Lifetime
+	scheduledAt        time.Time // When the call was first scheduled for closure
+	rtpExpected        bool      // Whether RTP is expected (call was ACTIVE)
+	reason             CallFinalizationReason
+	attemptVersion     uint64
+	retryFailure       bool
 }
 
 // VoIPPortCleaner is an interface for cleaning up VoIP port-to-call mappings.
@@ -51,22 +57,23 @@ type VoIPPortCleaner interface {
 
 // CallCompletionMonitor monitors call state and closes PCAP files after grace period
 type CallCompletionMonitor struct {
-	config         *CallCompletionMonitorConfig
-	aggregator     *voip.CallAggregator
-	pcapManager    *PcapWriterManager
-	lifecycle      *CallLifecycleRegistry
-	voipCleaner    VoIPPortCleaner             // Optional voip processor for port cleanup
-	pendingClose   map[string]*pendingCallInfo // callID -> pending closure info
-	mu             sync.Mutex
-	transitionMu   sync.Mutex
-	finishingScope string // protected by transitionMu; one joined capture boundary at a time
-	now            func() time.Time
-	checkTicker    *time.Ticker
-	stopChan       chan struct{}
-	wg             sync.WaitGroup
-	startOnce      sync.Once
-	stopOnce       sync.Once
-	cleanerOnce    sync.Once
+	nativeLiveClock atomic.Pointer[observationclock.Clock]
+	config          *CallCompletionMonitorConfig
+	aggregator      *voip.CallAggregator
+	pcapManager     *PcapWriterManager
+	lifecycle       *CallLifecycleRegistry
+	voipCleaner     VoIPPortCleaner             // Optional voip processor for port cleanup
+	pendingClose    map[string]*pendingCallInfo // callID -> pending closure info
+	mu              sync.Mutex
+	transitionMu    sync.Mutex
+	finishingScope  string // protected by transitionMu; one joined capture boundary at a time
+	now             func() time.Time
+	checkTicker     *time.Ticker
+	stopChan        chan struct{}
+	wg              sync.WaitGroup
+	startOnce       sync.Once
+	stopOnce        sync.Once
+	cleanerOnce     sync.Once
 }
 
 // NewCallCompletionMonitor creates a new call completion monitor
@@ -215,6 +222,13 @@ func (m *CallCompletionMonitor) processPacketAnalysis(packet *data.CapturedPacke
 }
 
 func (m *CallCompletionMonitor) callDecisionTime(callID string) time.Time {
+	// Native completion can arrive before the first central packet or after
+	// aggregate eviction. Its checked physical key still selects the same clock.
+	if clock := m.nativeLiveClock.Load(); clock != nil {
+		if scope, _, ok := splitScopedCallKey(callID); ok && strings.HasPrefix(scope, liveCallScopePrefix) {
+			return clock.Now()
+		}
+	}
 	if m.aggregator != nil {
 		return m.aggregator.DecisionTime(callID)
 	}
@@ -269,7 +283,11 @@ func (m *CallCompletionMonitor) SetVoIPPortCleaner(cleaner VoIPPortCleaner) {
 				m.mu.Lock()
 				currentCleaner := m.voipCleaner
 				m.mu.Unlock()
-				if currentCleaner != nil {
+				if event.nativePortLifetime != nil {
+					if scoped, ok := currentCleaner.(replayCallPortCleaner); ok {
+						scoped.cleanupLivePortLifetime(event.CallID, *event.nativePortLifetime)
+					}
+				} else if currentCleaner != nil {
 					currentCleaner.CleanupCallPorts(event.CallID)
 				}
 			})
@@ -335,13 +353,17 @@ func (m *CallCompletionMonitor) checkEndedCalls() {
 			// because RTP packets may arrive after the SIP BYE.
 			rtpExpected := call.State == voip.CallStateEnded
 
-			m.pendingClose[call.CallID] = &pendingCallInfo{
+			pending := &pendingCallInfo{
 				scheduledAt:    now,
 				rtpExpected:    rtpExpected,
 				reason:         CallFinalizationProtocolComplete,
 				attemptVersion: call.AttemptVersion,
 				retryFailure:   call.State == voip.CallStateFailed && !call.RetryDeadline.IsZero(),
 			}
+			if !m.bindNativeFinalizationLocked(call.CallID, pending, m.livePortLifetimeLocked(call.CallID)) {
+				continue
+			}
+			m.pendingClose[call.CallID] = pending
 
 			logger.Debug("Scheduled call PCAP closure",
 				"call_id", call.CallID,
@@ -362,6 +384,37 @@ func (m *CallCompletionMonitor) ScheduleClose(callID string, rtpExpected bool) {
 
 // ScheduleCloseReason records completion while preserving its lifecycle cause.
 func (m *CallCompletionMonitor) ScheduleCloseReason(callID string, rtpExpected bool, reason CallFinalizationReason) {
+	m.scheduleCloseReason(callID, rtpExpected, reason, nil)
+}
+
+func (m *CallCompletionMonitor) livePortLifetimeLocked(key string) *callregistry.Lifetime {
+	if cleaner, ok := m.voipCleaner.(replayCallPortCleaner); ok {
+		return cleaner.livePortLifetime(key)
+	}
+	return nil
+}
+
+// A native terminal notification can precede the first output packet. Claim
+// its exact output generation now, so a delayed decision cannot close a newer
+// writer. The admission is released immediately and never blocks finalization.
+func (m *CallCompletionMonitor) bindNativeFinalizationLocked(callID string, pending *pendingCallInfo, lifetime *callregistry.Lifetime) bool {
+	if lifetime == nil || pending.nativePortLifetime != nil {
+		return true
+	}
+	admission, err := m.lifecycle.Admit(callID)
+	if err != nil {
+		if !IsCallFinalized(err) {
+			logger.Error("Cannot bind native call output generation", "error", err)
+		}
+		return false
+	}
+	pending.outputGeneration = admission.Generation()
+	pending.nativePortLifetime = lifetime
+	admission.Release()
+	return true
+}
+
+func (m *CallCompletionMonitor) scheduleCloseReason(callID string, rtpExpected bool, reason CallFinalizationReason, nativePortLifetime *callregistry.Lifetime) {
 	if m == nil || callID == "" {
 		return
 	}
@@ -370,10 +423,19 @@ func (m *CallCompletionMonitor) ScheduleCloseReason(callID string, rtpExpected b
 	if m.lifecycle != nil && m.lifecycle.IsFinalized(callID) {
 		return
 	}
-	if _, pending := m.pendingClose[callID]; pending {
+	if pending := m.pendingClose[callID]; pending != nil {
+		if !m.bindNativeFinalizationLocked(callID, pending, nativePortLifetime) {
+			delete(m.pendingClose, callID)
+		}
 		return
 	}
-	m.pendingClose[callID] = &pendingCallInfo{scheduledAt: m.callDecisionTime(callID), rtpExpected: rtpExpected, reason: reason}
+	if nativePortLifetime == nil {
+		nativePortLifetime = m.livePortLifetimeLocked(callID)
+	}
+	pending := &pendingCallInfo{scheduledAt: m.callDecisionTime(callID), rtpExpected: rtpExpected, reason: reason}
+	if m.bindNativeFinalizationLocked(callID, pending, nativePortLifetime) {
+		m.pendingClose[callID] = pending
+	}
 }
 
 // processPendingClose closes PCAP files for calls whose grace period has expired
@@ -382,10 +444,12 @@ func (m *CallCompletionMonitor) processPendingClose() {
 	defer m.transitionMu.Unlock()
 	m.mu.Lock()
 	type pendingFinalization struct {
-		callID         string
-		reason         CallFinalizationReason
-		attemptVersion uint64
-		retryFailure   bool
+		outputGeneration   uint64
+		nativePortLifetime *callregistry.Lifetime
+		callID             string
+		reason             CallFinalizationReason
+		attemptVersion     uint64
+		retryFailure       bool
 	}
 	toClose := make([]pendingFinalization, 0)
 	for callID, info := range m.pendingClose {
@@ -431,7 +495,7 @@ func (m *CallCompletionMonitor) processPendingClose() {
 		}
 
 		if shouldClose {
-			toClose = append(toClose, pendingFinalization{callID: callID, reason: info.reason, attemptVersion: info.attemptVersion, retryFailure: info.retryFailure})
+			toClose = append(toClose, pendingFinalization{outputGeneration: info.outputGeneration, nativePortLifetime: info.nativePortLifetime, callID: callID, reason: info.reason, attemptVersion: info.attemptVersion, retryFailure: info.retryFailure})
 			logger.Debug("Call ready to close",
 				"call_id", callID,
 				"reason", reason,
@@ -452,7 +516,7 @@ func (m *CallCompletionMonitor) processPendingClose() {
 				continue
 			}
 		}
-		if m.finalizeCall(pending.callID, pending.reason) && pending.retryFailure && m.aggregator != nil {
+		if m.finalizePendingCall(pending.callID, pending.outputGeneration, pending.reason, pending.nativePortLifetime) && pending.retryFailure && m.aggregator != nil {
 			m.aggregator.RecordRetryExpiry()
 		}
 	}
@@ -460,10 +524,14 @@ func (m *CallCompletionMonitor) processPendingClose() {
 
 // closeCallPcap closes the PCAP files for a call and fires the voipcommand callback
 func (m *CallCompletionMonitor) finalizeCall(callID string, reason CallFinalizationReason) bool {
+	return m.finalizePendingCall(callID, 0, reason, nil)
+}
+
+func (m *CallCompletionMonitor) finalizePendingCall(callID string, outputGeneration uint64, reason CallFinalizationReason, nativePortLifetime *callregistry.Lifetime) bool {
 	if m.lifecycle == nil {
 		return false
 	}
-	result := m.lifecycle.Finalize(callID, reason)
+	result := m.lifecycle.finalize(callID, outputGeneration, reason, nativePortLifetime)
 	if result.Err != nil {
 		logger.Error("Call lifecycle finalization failed", "error", result.Err)
 		return false

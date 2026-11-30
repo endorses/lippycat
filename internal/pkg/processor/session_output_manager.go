@@ -32,17 +32,22 @@ func (m *SessionOutputManager) OnCallStarted(callregistry.Call) {}
 // OnCallEnded schedules output closure without transferring registry state or
 // writer ownership into the analyzer.
 func (m *SessionOutputManager) OnCallEnded(call callregistry.Call, reason callregistry.EndReason) {
+	m.scheduleCallEnd(call, reason, nil)
+}
+
+func (m *SessionOutputManager) scheduleCallEnd(call callregistry.Call, reason callregistry.EndReason, nativeLifetime *callregistry.Lifetime) {
 	if m == nil {
 		return
 	}
 	m.lifecycleMu.RLock()
 	defer m.lifecycleMu.RUnlock()
 	if !m.closed && m.monitor != nil && reason != callregistry.EndShutdown {
-		m.monitor.ScheduleCloseReason(
-			call.CallID,
-			call.State == "ACTIVE" || call.State == "ENDED",
-			mapRegistryEndReason(reason),
-		)
+		expectRTP := call.State == "ACTIVE" || call.State == "ENDED"
+		if monitor, ok := m.monitor.(*CallCompletionMonitor); ok {
+			monitor.scheduleCloseReason(call.CallID, expectRTP, mapRegistryEndReason(reason), nativeLifetime)
+		} else {
+			m.monitor.ScheduleCloseReason(call.CallID, expectRTP, mapRegistryEndReason(reason))
+		}
 	}
 }
 

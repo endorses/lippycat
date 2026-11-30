@@ -1057,6 +1057,7 @@ func (m *Manager) register() error {
 	if m.config.PreserveFragmentOriginals {
 		req.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
 		req.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
+		req.ReliableFragmentReplay = m.config.OpenPacketStream != nil
 	}
 	if err := m.lockRegistrationAdmission(m.registrationContext()); err != nil {
 		return err

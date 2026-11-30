@@ -840,12 +840,15 @@ type HunterRegistration struct {
 	FilterSubscriptionVersion uint32 `protobuf:"varint,11,opt,name=filter_subscription_version,json=filterSubscriptionVersion,proto3" json:"filter_subscription_version,omitempty"`
 	// Offer version 1 to bind packet streams to this registration.
 	PacketStreamRegistrationVersion uint32 `protobuf:"varint,12,opt,name=packet_stream_registration_version,json=packetStreamRegistrationVersion,proto3" json:"packet_stream_registration_version,omitempty"`
-	// Offer version 1 for verified file fragment groups in finite best-effort replay.
+	// Offer version 1 for verified physical groups during finite file replay.
 	FragmentOriginalsVersion uint32 `protobuf:"varint,13,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
 	// Optional reassembled-view recipe capability for finite fragment replay.
 	FragmentViewRecipeVersion uint32 `protobuf:"varint,14,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// A reliable fragment offer can reach central custody through compatible
+	// relays. The payload-free reliable stream still confirms the actual route.
+	ReliableFragmentReplay bool `protobuf:"varint,15,opt,name=reliable_fragment_replay,json=reliableFragmentReplay,proto3" json:"reliable_fragment_replay,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *HunterRegistration) Reset() {
@@ -974,6 +977,13 @@ func (x *HunterRegistration) GetFragmentViewRecipeVersion() uint32 {
 		return x.FragmentViewRecipeVersion
 	}
 	return 0
+}
+
+func (x *HunterRegistration) GetReliableFragmentReplay() bool {
+	if x != nil {
+		return x.ReliableFragmentReplay
+	}
+	return false
 }
 
 type EventForwardingCapabilities struct {
@@ -1587,7 +1597,7 @@ type RegistrationResponse struct {
 	// Version 1 supplies a fresh 32-byte generation for payload-free packet Open.
 	PacketStreamRegistrationVersion uint32 `protobuf:"varint,22,opt,name=packet_stream_registration_version,json=packetStreamRegistrationVersion,proto3" json:"packet_stream_registration_version,omitempty"`
 	PacketStreamGeneration          []byte `protobuf:"bytes,23,opt,name=packet_stream_generation,json=packetStreamGeneration,proto3" json:"packet_stream_generation,omitempty"`
-	// Selected version for finite best-effort replay only. Zero is legacy.
+	// Selected version for finite fragment replay. Zero is legacy.
 	FragmentOriginalsVersion uint32 `protobuf:"varint,24,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
 	// Selected reassembled-view recipe capability. Zero accepts plain groups.
 	FragmentViewRecipeVersion uint32 `protobuf:"varint,25,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
@@ -13312,7 +13322,7 @@ var File_management_proto protoreflect.FileDescriptor
 const file_management_proto_rawDesc = "" +
 	"\n" +
 	"\x10management.proto\x12\x13lippycat.management\x1a\n" +
-	"data.proto\"\x9a\x06\n" +
+	"data.proto\"\xd4\x06\n" +
 	"\x12HunterRegistration\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1e\n" +
@@ -13330,7 +13340,8 @@ const file_management_proto_rawDesc = "" +
 	"\x1bfilter_subscription_version\x18\v \x01(\rR\x19filterSubscriptionVersion\x12K\n" +
 	"\"packet_stream_registration_version\x18\f \x01(\rR\x1fpacketStreamRegistrationVersion\x12<\n" +
 	"\x1afragment_originals_version\x18\r \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
-	"\x1cfragment_view_recipe_version\x18\x0e \x01(\rR\x19fragmentViewRecipeVersion\"\xeb\x04\n" +
+	"\x1cfragment_view_recipe_version\x18\x0e \x01(\rR\x19fragmentViewRecipeVersion\x128\n" +
+	"\x18reliable_fragment_replay\x18\x0f \x01(\bR\x16reliableFragmentReplay\"\xeb\x04\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +

@@ -269,6 +269,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
+	if req.ReliableFragmentReplay && (req.FragmentOriginalsVersion == 0 || req.PacketStreamRegistrationVersion != streamregistration.Version || packetwire.ValidateReliableFragmentVersions(req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion) != nil) {
+		return nil, status.Error(codes.InvalidArgument, "reliable fragment replay requires both versions and a versioned packet registration")
+	}
 	if req.FragmentViewRecipeVersion != 0 && (req.FragmentViewRecipeVersion != packetwire.FragmentViewRecipeVersion || req.FragmentOriginalsVersion != packetwire.FragmentOriginalsVersion) {
 		return nil, status.Error(codes.InvalidArgument, "fragment view recipes require version 1 physical fragment originals")
 	}
@@ -279,9 +282,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		if !radiusStreamSourceTrusted(ctx, hunterID) || len(lossPeerFingerprint(ctx)) == 0 {
 			return nil, status.Error(codes.Unauthenticated, "physical fragment registration must match verified client certificate")
 		}
-		// The payload-free stream open resolves the actual route. Ordinary file
-		// replay refuses a packet upstream. Reliable central replay must negotiate
-		// the exact profile with every hop before the source can activate.
+		if !req.ReliableFragmentReplay && p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
+			return nil, status.Error(codes.FailedPrecondition, "upstream packet output does not support best-effort physical fragment originals")
+		}
 	}
 
 	logger.Info("Hunter registration request",

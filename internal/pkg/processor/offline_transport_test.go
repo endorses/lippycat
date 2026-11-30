@@ -175,6 +175,9 @@ func TestReliableOfflineRelayPreservesNegotiationAndDurableFacts(t *testing.T) {
 			address := serveRelayTestProcessor(t, central, pair, pki.pool, grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 				if registration, ok := request.(*management.ProcessorRegistration); ok {
 					registration.OfflineProvenanceVersion = selected
+					if selected == 0 {
+						registration.FragmentOriginalsVersion, registration.FragmentViewRecipeVersion = 0, 0
+					}
 				}
 				return handler(ctx, request)
 			}))

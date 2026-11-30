@@ -102,10 +102,13 @@ message HunterRegistration {
     uint32 filter_subscription_version = 11;
     // Offer version 1 to bind packet streams to this registration.
     uint32 packet_stream_registration_version = 12;
-    // Offer version 1 for verified file fragment groups in finite best-effort replay.
+    // Offer version 1 for verified physical groups during finite file replay.
     uint32 fragment_originals_version = 13;
     // Optional reassembled-view recipe capability for finite fragment replay.
     uint32 fragment_view_recipe_version = 14;
+    // A reliable fragment offer can reach central custody through compatible
+    // relays. The payload-free reliable stream still confirms the actual route.
+    bool reliable_fragment_replay = 15;
 }
 
 enum ForwardingMode {
@@ -278,7 +281,7 @@ message RegistrationResponse {
     // Version 1 supplies a fresh 32-byte generation for payload-free packet Open.
     uint32 packet_stream_registration_version = 22;
     bytes packet_stream_generation = 23;
-    // Selected version for finite best-effort replay only. Zero is legacy.
+    // Selected version for finite fragment replay. Zero is legacy.
     uint32 fragment_originals_version = 24;
     // Selected reassembled-view recipe capability. Zero accepts plain groups.
     uint32 fragment_view_recipe_version = 25;

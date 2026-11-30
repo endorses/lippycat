@@ -60,6 +60,15 @@ func TestFragmentOriginalsRegistrationAndPassIdentity(t *testing.T) {
 	p.upstreamManager = &upstream.Manager{}
 	_, err := p.RegisterHunter(ctx, req)
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	reliable := proto.CloneOf(req)
+	reliable.ReliableFragmentReplay = true
+	_, err = p.RegisterHunter(ctx, reliable)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	reliable.PacketStreamRegistrationVersion, reliable.FragmentViewRecipeVersion = 1, 1
+	reliableRegistration, err := p.RegisterHunter(ctx, reliable)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, reliableRegistration.FragmentOriginalsVersion)
+	require.Len(t, reliableRegistration.PacketStreamGeneration, 32)
 	p.upstreamManager = nil
 	reg, err := p.RegisterHunter(ctx, req)
 	require.NoError(t, err)

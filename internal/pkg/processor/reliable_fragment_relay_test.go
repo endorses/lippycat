@@ -92,7 +92,7 @@ func TestReliableFragmentRelayRefusesDowngradesAndInvalidGroups(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			registration, err := management.NewManagementServiceClient(conn).RegisterHunter(ctx, &management.HunterRegistration{
-				HunterId: edgeID, RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1, FragmentOriginalsVersion: 1, FragmentViewRecipeVersion: 1, PacketStreamRegistrationVersion: 1,
+				HunterId: edgeID, RawLinkTypeBits: 32, PacketViewProfile: 1, OfflineProvenanceVersion: 1, FragmentOriginalsVersion: 1, FragmentViewRecipeVersion: 1, PacketStreamRegistrationVersion: 1, ReliableFragmentReplay: true,
 			})
 			require.NoError(t, err)
 			require.True(t, registration.Accepted)

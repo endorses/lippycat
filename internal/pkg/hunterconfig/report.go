@@ -117,6 +117,8 @@ func (r Resources) Report(source string) (Report, error) {
 	add("ipv4_defrag.sweep_interval", r.IPv4Defrag.SweepInterval.String(), int64(r.IPv4Defrag.SweepInterval), "Go_duration", "nanoseconds", "per_ipv4_reassembler", "", true)
 	add(ShutdownDrainTimeoutSetting.Key, int64(r.Shutdown.DrainTimeout/time.Millisecond), int64(r.Shutdown.DrainTimeout/time.Millisecond), "milliseconds", "milliseconds", "hunter_run_shutdown_drain_subbudget", "", true)
 	add(ShutdownTimeoutSetting.Key, int64(r.Shutdown.Timeout/time.Millisecond), int64(r.Shutdown.Timeout/time.Millisecond), "milliseconds", "milliseconds", "hunter_run_shutdown_total_budget", "", true)
+	add(OfflinePassesSetting.Key, r.OfflinePasses, r.OfflinePasses, "passes", "passes", "offline_replay_run", "offline", true)
+	add(OfflinePaceSetting.Key, r.OfflinePace, r.OfflinePace, "boolean", "boolean", "offline_replay_pacing", "offline", true)
 	limits := r.OfflineReader
 	for _, field := range []struct {
 		name, unit, scope string

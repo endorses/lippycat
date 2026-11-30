@@ -31,6 +31,10 @@ func resourcesViper(t *testing.T) *viper.Viper {
 		t.Setenv(setting.Environment, "")
 		require.NoError(t, os.Unsetenv(setting.Environment))
 	}
+	for _, e := range []string{OfflinePassesSetting.Environment, OfflinePaceSetting.Environment} {
+		t.Setenv(e, "")
+		require.NoError(t, os.Unsetenv(e))
+	}
 	for _, setting := range []string{SIPPromotionFlowsSetting.Environment, SIPPromotionIdleSetting.Environment, SIPPortHintsSetting.Environment, SIPPartialHintsSetting.Environment, SIPCleartextPortsSetting.Environment} {
 		t.Setenv(setting, "")
 		require.NoError(t, os.Unsetenv(setting))
@@ -63,7 +67,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 37)
+	require.Len(t, report.Resources, 39)
 	sip := reportResource(t, report, SIPSetting.Key)
 	require.Equal(t, 0, sip.Requested)
 	require.Equal(t, 10000, sip.Effective)

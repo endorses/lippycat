@@ -3,10 +3,13 @@
 package hunt
 
 import (
+	"testing"
+
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestHunterSIPPriorityEffectiveReportMatchesActualCommonCandidate(t *testing.T) {
@@ -51,4 +54,41 @@ func TestHunterSIPPriorityEffectiveReportMatchesActualCommonCandidate(t *testing
 	resources.SIPPriority.Config.CleartextPorts[0] = 1
 	require.Equal(t, []uint16{5090, 5091}, checked.SIPPriority.CleartextPorts, "diagnostic ownership cannot mutate the installed candidate")
 
+}
+
+func TestHunterReplayEffectiveReportMatchesActualFlagCandidate(t *testing.T) {
+	v, flags, path := hunterFilesFixture(t)
+	var count uint64
+	var pace bool
+	cmdutil.RegisterUint64CountFlag(flags, &count, hunterOfflinePassesSetting, "", "")
+	cmdutil.RegisterBoolFlag(flags, &pace, hunterOfflinePaceSetting, "", "")
+	loadEventSpoolAgeYAML(t, v, "hunter:\n  offline:\n    repeat_count: 3\n    pace: true\n")
+	t.Setenv(hunterOfflinePassesSetting.Environment, "PRIVATE_INVALID_COUNT")
+	t.Setenv(hunterOfflinePaceSetting.Environment, "PRIVATE_INVALID_PACE")
+	require.NoError(t, flags.Parse([]string{"--read-file", path, "--replay-count=007", "--replay-pace=false"}))
+
+	common, err := resolveHunterCommonConfig(v, flags)
+	require.NoError(t, err)
+	var config hunter.Config
+	common.apply(&config)
+	require.NotNil(t, config.OfflinePasses)
+	require.EqualValues(t, 7, *config.OfflinePasses)
+	require.False(t, config.OfflinePace)
+
+	resources, err := hunterconfig.Resolve(v, flags)
+	require.NoError(t, err)
+	report, err := resources.Report("offline")
+	require.NoError(t, err)
+	values := map[string]any{
+		hunterOfflinePassesSetting.Key: *config.OfflinePasses,
+		hunterOfflinePaceSetting.Key:   config.OfflinePace,
+	}
+	for _, row := range report.Resources {
+		if want, ok := values[row.Key]; ok {
+			require.Equal(t, want, row.Effective)
+			require.Equal(t, cmdutil.SourceFlag, row.Source)
+			delete(values, row.Key)
+		}
+	}
+	require.Empty(t, values)
 }

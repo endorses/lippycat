@@ -350,7 +350,7 @@ lc show filter --id myfilter -P processor:55555 --tls-ca ca.crt
 lc show config
 ```
 
-`show config --effective --source live` prints version 1 diagnostics for common hunter resources: requested and effective values, their units, source, scope and applicability. Use `--source offline` for file capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
+The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
 
 The offline view includes all six `hunter.offline.max_*` reader limits. It shows the temporary storage limit as inactive because hunter file replay streams in source order. The live view marks the reader limits inapplicable. The report displays configured limits without opening or printing input paths.
 

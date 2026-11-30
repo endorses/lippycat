@@ -32,6 +32,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_IPV4_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV4_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV4_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV4_DEFRAG_STALE_AGE", "LIPPYCAT_IPV4_DEFRAG_SWEEP_INTERVAL",
 		"LIPPYCAT_IPV6_DEFRAG_MAX_DATAGRAMS", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS", "LIPPYCAT_IPV6_DEFRAG_MAX_PAYLOAD_BYTES", "LIPPYCAT_IPV6_DEFRAG_MAX_FRAGMENTS_PER_DATAGRAM", "LIPPYCAT_IPV6_DEFRAG_STALE_AGE",
 		"LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_READER_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_TEMP_BYTES", "LIPPYCAT_HUNTER_OFFLINE_MAX_FILES", "LIPPYCAT_HUNTER_OFFLINE_MAX_INTERFACES",
+		"LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", "LIPPYCAT_HUNTER_OFFLINE_PACE",
 	} {
 		if previous, found := os.LookupEnv(key); found {
 			require.NoError(t, os.Unsetenv(key))
@@ -70,6 +71,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"ipv4_defrag.max_datagrams", "ipv4_defrag.max_fragments", "ipv4_defrag.max_payload_bytes", "ipv4_defrag.max_fragments_per_datagram", "ipv4_defrag.stale_age", "ipv4_defrag.sweep_interval",
 		"ipv6_defrag.max_datagrams", "ipv6_defrag.max_fragments", "ipv6_defrag.max_payload_bytes", "ipv6_defrag.max_fragments_per_datagram", "ipv6_defrag.stale_age",
 		"hunter.offline.max_packet_bytes", "hunter.offline.max_record_bytes", "hunter.offline.max_reader_bytes", "hunter.offline.max_temp_bytes", "hunter.offline.max_files", "hunter.offline.max_interfaces",
+		"hunter.offline.repeat_count", "hunter.offline.pace",
 	} {
 		expected[key] = true
 	}
@@ -157,6 +159,74 @@ func TestShowConfigEffectiveOfflineReaderRejectsInvalidSelectedValues(t *testing
 			t.Setenv("LIPPYCAT_HUNTER_OFFLINE_MAX_PACKET_BYTES", tc.value)
 			stdout, stderr, err := executeShowConfig(t, "--effective", "--source", "offline")
 			require.ErrorContains(t, err, tc.reason)
+			require.Empty(t, stdout)
+			require.NotContains(t, err.Error()+stderr, "PRIVATE_")
+		})
+	}
+}
+
+func TestShowConfigEffectiveReplaySettingsAndApplicability(t *testing.T) {
+	isolatedShowConfig(t)
+	check := func(source, passes, passSource, paceSource string, pace bool) {
+		t.Helper()
+		before := viper.AllSettings()
+		stdout, stderr, err := executeShowConfig(t, "--effective", "--source", source)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		require.NotContains(t, stdout, "PRIVATE_REPLAY_FILE_NAME")
+		report, rows := decodeShowResources(t, stdout)
+		require.Equal(t, source, report.Source)
+		for _, want := range []struct {
+			key, unit, scope, provenance string
+			value                        any
+		}{
+			{"hunter.offline.repeat_count", "passes", "offline_replay_run", passSource, json.Number(passes)},
+			{"hunter.offline.pace", "boolean", "offline_replay_pacing", paceSource, pace},
+		} {
+			row := rows[want.key]
+			require.Equal(t, want.value, row["requested"])
+			require.Equal(t, want.unit, row["requested_unit"])
+			require.Equal(t, want.unit, row["unit"])
+			require.Equal(t, want.scope, row["scope"])
+			require.Equal(t, want.provenance, row["source"])
+			require.NotContains(t, row, "backend")
+			if source == "offline" {
+				require.Equal(t, "active", row["status"])
+				require.Equal(t, want.value, row["effective"])
+			} else {
+				require.Equal(t, "inapplicable", row["status"])
+				require.Nil(t, row["effective"])
+			}
+		}
+		require.Equal(t, before, viper.AllSettings())
+	}
+	check("offline", "1", "default", "default", false)
+	loadShowConfig(t, `hunter:
+  offline:
+    files: [PRIVATE_REPLAY_FILE_NAME]
+    repeat_count: 3
+    pace: true
+`)
+	check("offline", "3", "viper", "configuration", true)
+	t.Setenv("LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", "007")
+	t.Setenv("LIPPYCAT_HUNTER_OFFLINE_PACE", "false")
+	check("offline", "7", "environment", "environment", false)
+	check("live", "7", "environment", "environment", false)
+}
+
+func TestShowConfigEffectiveReplayRejectsInvalidSelectedValues(t *testing.T) {
+	for _, tc := range []struct{ name, key, env, value string }{
+		{"zero count", "hunter.offline.repeat_count", "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", "0"},
+		{"oversized count", "hunter.offline.repeat_count", "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", "4294967296"},
+		{"malformed count", "hunter.offline.repeat_count", "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", "PRIVATE_INVALID_COUNT"},
+		{"malformed pace", "hunter.offline.pace", "LIPPYCAT_HUNTER_OFFLINE_PACE", "PRIVATE_INVALID_PACE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedShowConfig(t)
+			loadShowConfig(t, "hunter:\n  offline:\n    files: [PRIVATE_REPLAY_FILE_NAME]\n    repeat_count: 2\n    pace: true\n")
+			t.Setenv(tc.env, tc.value)
+			stdout, stderr, err := executeShowConfig(t, "--effective", "--source", "offline")
+			require.ErrorContains(t, err, tc.key)
 			require.Empty(t, stdout)
 			require.NotContains(t, err.Error()+stderr, "PRIVATE_")
 		})

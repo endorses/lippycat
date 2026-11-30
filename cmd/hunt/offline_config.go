@@ -15,9 +15,9 @@ import (
 
 var hunterOfflineReaderSettings = hunterconfig.OfflineReaderSettings
 
-var hunterOfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
+var hunterOfflinePaceSetting = hunterconfig.OfflinePaceSetting
 
-var hunterOfflinePassesSetting = cmdutil.Uint64Setting{Key: "hunter.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", Default: 1}
+var hunterOfflinePassesSetting = hunterconfig.OfflinePassesSetting
 
 var hunterOfflineFilesSetting = cmdutil.StringListSetting{Key: "hunter.offline.files", Flag: "read-file", Environment: "LIPPYCAT_HUNTER_OFFLINE_FILES"}
 

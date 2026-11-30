@@ -6028,3 +6028,16 @@ capture time while allowing the authorization to expire.
 [Queue cancellation](../../internal/pkg/hunter/capture/offline_integration_test.go),
 [pacing cancellation](../../internal/pkg/capture/offline_pacing_test.go) and
 [authority expiry](../../internal/pkg/hunter/replay_authorization_expiry_test.go).
+
+## Effective replay count and pacing
+
+`lc show config --effective --source offline` reports the requested and
+effective total pass count and timestamp pacing flag from the hunter settings.
+The defaults are one pass and unpaced input. With `--source live`, both
+rows retain the requested values and their source, with status
+`inapplicable` and a null effective value. The report can inspect a
+configuration that names a nonexistent PCAP without opening or printing its
+path. Tests compare the report with hunter flag resolution, exercise YAML
+and environment overrides, and verify explicit false pacing.
+[Command diagnostics](../../cmd/show/config_test.go)
+and [hunter flag precedence](../../cmd/hunt/reconstruction_report_test.go).

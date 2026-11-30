@@ -41,6 +41,8 @@ var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_b
 var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
+var OfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
+var OfflinePassesSetting = cmdutil.Uint64Setting{Key: "hunter.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", Default: 1}
 
 // Resources retains selected semantic requests. Runtime inheritance and unit
 // conversion are projected separately by Report, never mistaken for measurement.
@@ -55,6 +57,8 @@ type Resources struct {
 	IPv4Defrag                                           capture.IPv4DefragConfig
 	IPv6Defrag                                           capture.IPv6DefragConfig
 	OfflineReader                                        capture.OfflineReaderLimits
+	OfflinePasses                                        uint32
+	OfflinePace                                          bool
 	sources                                              map[string]cmdutil.SettingSource
 }
 
@@ -234,6 +238,21 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	}
 	for key, source := range sources {
 		r.sources[key] = source
+	}
+	// Diagnostics resolve replay options for a hypothetical file source, then
+	// report applicability separately. No input paths are required or inspected.
+	passes, passSource, err := cmdutil.ResolveOfflinePassCountWithSource(v, flags, OfflinePassesSetting, true)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.OfflinePasses = uint32(OfflinePassesSetting.Default)
+	if passes != nil {
+		r.OfflinePasses = *passes
+	}
+	r.sources[OfflinePassesSetting.Key] = passSource
+	r.OfflinePace, r.sources[OfflinePaceSetting.Key], err = OfflinePaceSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
 	}
 	return r, nil
 }

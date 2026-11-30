@@ -16135,3 +16135,19 @@ DNS records, resumes the same file cursor over mTLS, and finishes a second
 pass. Both passes produce the expected records and release their reservations.
 This completes the offline capture section. The plan has 400 checked items
 and 53 open. [Reconnect and cancellation evidence](../research/hunter-completeness-coverage.md#reconnecting-a-paused-file-reader).
+
+## Execution update — effective replay settings
+
+The local effective configuration report now includes
+`hunter.offline.repeat_count` and `hunter.offline.pace`. It reports their
+resolved values for offline input and identifies both as inapplicable for live
+capture. The command, tests and translated manual now cover these settings.
+The broader configuration diagnostics item remains open.
+[Replay settings evidence](../research/hunter-completeness-coverage.md#effective-replay-count-and-pacing).
+
+The active-reader reconnect test passed 20 race-enabled runs. The CLI smoke
+test read the replay settings from YAML and from environment overrides.
+Manual validation and builds passed for English, Catalan and German.
+The all-tag suite passed with the existing offline sniff stdout golden excluded.
+The LI suite, non-CUDA build matrix, vet and LI exclusion check also passed
+using the committed event definitions.

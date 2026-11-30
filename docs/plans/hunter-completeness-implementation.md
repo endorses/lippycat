@@ -16283,7 +16283,7 @@ Default live tap TCP reassembly also retains the original direct selection and t
 
 ### Enforce independent filters before live capture
 
-The hunter and tap install exact filters on supported Linux interfaces before enabling reception. Unsupported configurations fail before capture. Independent managed alternatives can be reordered or repeated without changing admission. The [kernel and live-role regressions](../research/hunter-completeness-coverage.md#exact-kernel-filtering-on-live-hunter-and-tap-interfaces) cover initial startup, a first filter on an active source, rejected replacements, VLAN offload and actual output bytes. Together with finite-file and application-selection coverage, this closes both BPF composition requirements.
+The hunter and tap install exact filters on supported Linux interfaces before enabling reception. Unsupported configurations fail before capture. Independent managed alternatives can be reordered or repeated without changing admission. The [kernel and live-role regressions](../research/hunter-completeness-coverage.md#exact-kernel-filtering-on-live-hunter-and-tap-interfaces) cover initial startup, a first filter on an active source, rejected and successful replacements, VLAN offload and actual output bytes. Together with finite-file and application-selection coverage, this closes both BPF composition requirements.
 
 ### Inspect forwarding profiles and processor failover settings
 

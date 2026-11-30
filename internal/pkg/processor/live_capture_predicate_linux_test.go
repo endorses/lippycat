@@ -74,6 +74,13 @@ func TestLiveHunterAndTapEnforceManagedKernelPolicy(t *testing.T) {
 	local := source.NewLocalSource(source.LocalSourceConfig{Interfaces: []string{rx.Name}, BPFFilter: base, BufferSize: 8, BatchSize: 1})
 	target := filtering.NewLocalTarget(filtering.LocalTargetConfig{SourceID: local.SourceID(), BaseBPF: base})
 	target.SetBPFUpdater(local)
+	// Install the production capture coordinator; the fixture is the local
+	// consumer and needs no management listener or persistent filter store.
+	tap := &Processor{ctx: ctx}
+	tap.SetPacketSource(local)
+	tap.SetFilterTarget(target)
+	// This test consumes batches directly, including the policy drain barrier.
+	local.SetPacketDemand(func() bool { return true })
 	_, err = target.ApplyFilterBatch(managed)
 	require.NoError(t, err)
 	finished := make(chan error, 1)
@@ -100,17 +107,15 @@ func TestLiveHunterAndTapEnforceManagedKernelPolicy(t *testing.T) {
 	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, unix.Close(fd)) }()
-	for _, sample := range []struct {
+	type sample struct {
 		tagged, wrongSource bool
 		protocol            layers.IPProtocol
 		selected            bool
-	}{
-		{false, true, layers.IPProtocolTCP, false},
-		{true, false, layers.IPProtocolTCP, false},
-		{false, false, layers.IPProtocolUDP, false},
-		{false, false, layers.IPProtocolTCP, true},
-		{true, false, layers.IPProtocolUDP, true},
-	} {
+	}
+	var frameID uint16
+	checkFrame := func(sample sample) {
+		t.Helper()
+		frameID++
 		frame := gopacket.NewSerializeBuffer()
 		ether := &layers.Ethernet{SrcMAC: tx.HardwareAddr, DstMAC: rx.HardwareAddr, EthernetType: layers.EthernetTypeIPv4}
 		if sample.wrongSource {
@@ -121,12 +126,12 @@ func TestLiveHunterAndTapEnforceManagedKernelPolicy(t *testing.T) {
 			ether.EthernetType = layers.EthernetTypeDot1Q
 			headers = append(headers, &layers.Dot1Q{VLANIdentifier: 23, Type: layers.EthernetTypeIPv4})
 		}
-		ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(198, 51, 100, 1), Protocol: sample.protocol}
+		ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Id: frameID, SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(198, 51, 100, 1), Protocol: sample.protocol}
 		headers = append(headers, ip, gopacket.Payload(make([]byte, 48)))
 		require.NoError(t, gopacket.SerializeLayers(frame, gopacket.SerializeOptions{FixLengths: true}, headers...))
 		require.NoError(t, unix.Sendto(fd, frame.Bytes(), 0, &unix.SockaddrLinklayer{Ifindex: tx.Index}))
 		if !sample.selected {
-			continue
+			return
 		}
 		select {
 		case info := <-hunter.GetPacketBuffer().Receive():
@@ -144,4 +149,59 @@ func TestLiveHunterAndTapEnforceManagedKernelPolicy(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
+
+	// Queue rejected candidates before the admitted marker. Each read must
+	// return the marker's exact physical bytes on the respective capture path.
+	checkFrame(sample{false, true, layers.IPProtocolTCP, false})
+	checkFrame(sample{true, false, layers.IPProtocolTCP, false})
+	checkFrame(sample{false, false, layers.IPProtocolUDP, false})
+	checkFrame(sample{false, false, layers.IPProtocolTCP, true})
+	checkFrame(sample{true, false, layers.IPProtocolUDP, true})
+
+	replacement := filters("vlan and tcp", "udp")
+	published := false
+	require.NoError(t, hunter.PublishCapturePolicy(replacement, func() error {
+		published = true
+		return nil
+	}))
+	require.True(t, published)
+	// The tap's policy coordinator waits for the downstream batch consumer
+	// to acknowledge all old input before publishing the replacement.
+	replaced := make(chan error, 1)
+	go func() {
+		_, err := target.ApplyFilterBatch(replacement)
+		replaced <- err
+	}()
+	select {
+	case barrier := <-local.Batches():
+		require.NotNil(t, barrier)
+		require.Empty(t, barrier.Envelopes, "previously admitted frames must already be drained")
+		barrier.RunBeforeProcess()
+		barrier.RunAfterProcess()
+	case err := <-replaced:
+		t.Fatalf("tap replacement returned before draining the old generation: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case err := <-replaced:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	require.True(t, hunter.CaptureActive())
+	require.True(t, local.CaptureReady())
+
+	active := target.GetActiveFilters()
+	require.Len(t, active, len(replacement))
+	for i, filter := range replacement {
+		require.Equal(t, filter.Id, active[i].Id)
+		require.Equal(t, filter.Pattern, active[i].Pattern)
+	}
+	checkFrame(sample{false, true, layers.IPProtocolUDP, false})
+	checkFrame(sample{false, false, layers.IPProtocolTCP, false})
+	checkFrame(sample{true, false, layers.IPProtocolUDP, false})
+	checkFrame(sample{true, false, layers.IPProtocolTCP, true})
+	checkFrame(sample{false, false, layers.IPProtocolUDP, true})
+	require.EqualValues(t, 4, local.Stats().PacketsCaptured)
 }

@@ -223,6 +223,8 @@ type Stats struct {
 	// subset of BatchChannelDrops, not an additional loss stage to sum.
 	SelectionRevalidationRejectedPacketProducts      uint64
 	SelectionRevalidationRejectedPacketProductsKnown bool
+	// ForwardingPayloadRefusedPacketProducts is present for a native staging owner.
+	ForwardingPayloadRefusedPacketProducts *uint64
 	// QueuedBoundaryRefusedPacketProducts counts queued products terminally
 	// refused by other boundary checks. It is a nonadditive legacy-drop subset.
 	QueuedBoundaryRefusedPacketProducts      uint64
@@ -322,6 +324,7 @@ type AtomicStats struct {
 	packetsCaptured                             atomic.Uint64
 	packetsForwarded                            atomic.Uint64
 	packetsDropped                              atomic.Uint64
+	forwardingPayloadRefused                    atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
 	selectedPacketProducts                      atomic.Uint64
 	queuedBoundaryRefusedPacketProducts         atomic.Uint64
@@ -388,6 +391,18 @@ func (s *AtomicStats) AddForwarded(bytes uint64) {
 // AddDropped records a dropped packet.
 func (s *AtomicStats) AddDropped(count uint64) {
 	s.add(&s.packetsDropped, count)
+}
+
+// The checked native parser path reports its own refused originals and finite
+// files preserve their completion error. Only the ordinary live collector
+// owns a legacy packet-drop increment here.
+func (s *AtomicStats) recordPayloadRefusal(legacyDrop bool) {
+	s.counterMu.RLock()
+	defer s.counterMu.RUnlock()
+	counterutil.Add(&s.forwardingPayloadRefused, 1, &s.countersSaturated)
+	if legacyDrop {
+		counterutil.Add(&s.packetsDropped, 1, &s.countersSaturated)
+	}
 }
 
 // AddBatchQueueRefusedPacketProducts records a definitive full batch queue refusal.
@@ -629,9 +644,11 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		normalized.Stats.BestEffortNoStreamPacketProductsKnown = b.Stats.BestEffortNoStreamPacketProducts != nil
 		normalized.Stats.BestEffortEncodingErrorPacketProducts = b.Stats.GetBestEffortEncodingErrorPacketProducts()
 		normalized.Stats.BestEffortDiskReplayDiscardedPacketProducts = b.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
+		normalized.Stats.ForwardingPayloadRefusedPacketProducts = b.Stats.GetForwardingPayloadRefusedPacketProducts()
 		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecords = b.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 		normalized.Stats.BestEffortEncodingErrorPacketProductsKnown = b.Stats.BestEffortEncodingErrorPacketProducts != nil
 		normalized.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
+		normalized.Stats.ForwardingPayloadRefusedPacketProductsKnown = b.Stats.ForwardingPayloadRefusedPacketProducts != nil
 		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 		normalized.Stats.SelectedPacketProducts = b.Stats.GetSelectedPacketProducts()
 		normalized.Stats.RawDestinationRefusedPacketProductsKnown = b.Stats.RawDestinationRefusedPacketProducts != nil

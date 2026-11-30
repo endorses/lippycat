@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -101,10 +102,10 @@ func TestFiniteRawPoolWaitRevalidatesAuthorityBeforePublishing(t *testing.T) {
 		allowed := atomic.Bool{}
 		allowed.Store(true)
 		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
-		stats := &flowStats{}
+		collector := stats.New()
 		producer, err := NewChecked(Config{BatchSize: 1, BatchTimeout: time.Hour, HunterID: "edge", FiniteReplayQueue: queue,
 			ForwardingPayloadPool: pool, CaptureAllowed: func(time.Time) bool { return allowed.Load() }},
-			stats, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
+			collector, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, producer.Close()) }()
 		var wg sync.WaitGroup
@@ -112,14 +113,16 @@ func TestFiniteRawPoolWaitRevalidatesAuthorityBeforePublishing(t *testing.T) {
 		go producer.ForwardPackets(&wg)
 		require.NoError(t, buffer.SendBlockingContext(t.Context(), packet))
 		synctest.Wait()
-		require.Zero(t, stats.GetDropped(), "the selected packet should be waiting for capacity")
+		require.Zero(t, collector.GetDropped(), "the selected packet should be waiting for capacity")
 		require.NoError(t, producer.WithCaptureBoundary(func() error { allowed.Store(false); return nil }))
 		occupied.Close()
 		buffer.CloseInputs()
 		wg.Wait()
 		require.Empty(t, queue.batches)
 		require.False(t, queue.Incomplete(), "authority refusal is deliberate")
-		require.EqualValues(t, 1, stats.GetDropped())
+		require.EqualValues(t, 1, collector.GetDropped())
+		require.NotNil(t, collector.ToProto(0).ForwardingPayloadRefusedPacketProducts)
+		require.Zero(t, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
 		require.Zero(t, pool.Snapshot().Bytes)
 	})
 }

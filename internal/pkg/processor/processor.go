@@ -1409,6 +1409,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			CaptureBufferSipDemotions:                   stats.CaptureBufferSIPDemotions,
 			BatchChannelDrops:                           stats.BatchChannelDrops,
 			BatchQueueRefusedPacketProducts:             proto.Uint64(stats.BatchQueueRefusedPacketProducts),
+			ForwardingPayloadRefusedPacketProducts:      stats.ForwardingPayloadRefusedPacketProducts,
 			SelectedPacketProducts:                      proto.Uint64(stats.SelectedPacketProducts),
 			CaptureQueueRetiredPacketProducts:           proto.Uint64(stats.CaptureQueueRetiredPacketProducts),
 			SelectionRevalidationRejectedPacketProducts: selectionRevalidationRejected,

@@ -2301,8 +2301,13 @@ type HunterStats struct {
 	// replay reader reports measured zero; absent means unavailable.
 	BestEffortDiskReplayDiscardedPacketProducts *uint64 `protobuf:"varint,67,opt,name=best_effort_disk_replay_discarded_packet_products,json=bestEffortDiskReplayDiscardedPacketProducts,proto3,oneof" json:"best_effort_disk_replay_discarded_packet_products,omitempty"`
 	BestEffortDiskReplayDiscardedUnknownRecords *uint64 `protobuf:"varint,68,opt,name=best_effort_disk_replay_discarded_unknown_records,json=bestEffortDiskReplayDiscardedUnknownRecords,proto3,oneof" json:"best_effort_disk_replay_discarded_unknown_records,omitempty"`
-	unknownFields                               protoimpl.UnknownFields
-	sizeCache                                   protoimpl.SizeCache
+	// Selected packet products terminally refused by the forwarding staging
+	// byte allowance. Temporary waits, canceled operations, policy refusals and
+	// disk replay are excluded. The source counter epoch and saturation apply.
+	// Present once a producer owns the allowance, including measured zero.
+	ForwardingPayloadRefusedPacketProducts *uint64 `protobuf:"varint,69,opt,name=forwarding_payload_refused_packet_products,json=forwardingPayloadRefusedPacketProducts,proto3,oneof" json:"forwarding_payload_refused_packet_products,omitempty"`
+	unknownFields                          protoimpl.UnknownFields
+	sizeCache                              protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -2807,6 +2812,13 @@ func (x *HunterStats) GetBestEffortDiskReplayDiscardedPacketProducts() uint64 {
 func (x *HunterStats) GetBestEffortDiskReplayDiscardedUnknownRecords() uint64 {
 	if x != nil && x.BestEffortDiskReplayDiscardedUnknownRecords != nil {
 		return *x.BestEffortDiskReplayDiscardedUnknownRecords
+	}
+	return 0
+}
+
+func (x *HunterStats) GetForwardingPayloadRefusedPacketProducts() uint64 {
+	if x != nil && x.ForwardingPayloadRefusedPacketProducts != nil {
+		return *x.ForwardingPayloadRefusedPacketProducts
 	}
 	return 0
 }
@@ -13341,7 +13353,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x93)\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xa3*\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -13416,7 +13428,8 @@ const file_management_proto_rawDesc = "" +
 	"%best_effort_no_stream_packet_products\x18A \x01(\x04H\x0eR bestEffortNoStreamPacketProducts\x88\x01\x01\x12^\n" +
 	"*best_effort_encoding_error_packet_products\x18B \x01(\x04H\x0fR%bestEffortEncodingErrorPacketProducts\x88\x01\x01\x12k\n" +
 	"1best_effort_disk_replay_discarded_packet_products\x18C \x01(\x04H\x10R+bestEffortDiskReplayDiscardedPacketProducts\x88\x01\x01\x12k\n" +
-	"1best_effort_disk_replay_discarded_unknown_records\x18D \x01(\x04H\x11R+bestEffortDiskReplayDiscardedUnknownRecords\x88\x01\x01B\x16\n" +
+	"1best_effort_disk_replay_discarded_unknown_records\x18D \x01(\x04H\x11R+bestEffortDiskReplayDiscardedUnknownRecords\x88\x01\x01\x12_\n" +
+	"*forwarding_payload_refused_packet_products\x18E \x01(\x04H\x12R&forwardingPayloadRefusedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -13434,7 +13447,8 @@ const file_management_proto_rawDesc = "" +
 	"&_best_effort_no_stream_packet_productsB-\n" +
 	"+_best_effort_encoding_error_packet_productsB4\n" +
 	"2_best_effort_disk_replay_discarded_packet_productsB4\n" +
-	"2_best_effort_disk_replay_discarded_unknown_records\"\x95\x02\n" +
+	"2_best_effort_disk_replay_discarded_unknown_recordsB-\n" +
+	"+_forwarding_payload_refused_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

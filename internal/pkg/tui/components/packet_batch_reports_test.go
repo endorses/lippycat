@@ -30,11 +30,13 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	report.Reports[0].Stats.BestEffortEncodingErrorPacketProducts = &seven
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedUnknownRecords = &seven
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedPacketProducts = &zero
+	report.Reports[0].Stats.ForwardingPayloadRefusedPacketProducts = &zero
 	text := strings.Join(packetBatchReportLines(report), "\n")
 	require.Contains(t, text, "Shutdown discarded packet products: 0")
 	require.Contains(t, text, "Best-effort discards without a stream (packet products): 0")
 	require.Contains(t, text, "Best-effort encoding or validation discards (packet products): 7")
 	require.Contains(t, text, "Best-effort disk replay discarded packet products: 0")
+	require.Contains(t, text, "Forwarding payload capacity refusals (packet products): 0")
 	require.Contains(t, text, "Best-effort disk replay discarded records with unknown packet counts: 7")
 	require.Contains(t, text, "Manager-retirement discarded packet products: unavailable")
 	require.Contains(t, text, "Raw destination refused packet products: 0")
@@ -49,11 +51,13 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	report.Reports[0].Stats.BestEffortEncodingErrorPacketProducts = nil
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedUnknownRecords = nil
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedPacketProducts = nil
+	report.Reports[0].Stats.ForwardingPayloadRefusedPacketProducts = nil
 	text = strings.Join(packetBatchReportLines(report), "\n")
 	require.Contains(t, text, "Raw destination refused packet products: unavailable")
 	require.Contains(t, text, "Best-effort discards without a stream (packet products): unavailable")
 	require.Contains(t, text, "Best-effort encoding or validation discards (packet products): unavailable")
 	require.Contains(t, text, "Best-effort disk replay discarded packet products: unavailable")
+	require.Contains(t, text, "Forwarding payload capacity refusals (packet products): unavailable")
 	require.Contains(t, text, "Best-effort disk replay discarded records with unknown packet counts: unavailable")
 	require.Contains(t, text, "queue gauges: availability unknown")
 	require.Contains(t, text, "buffer usage: availability unknown")

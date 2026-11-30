@@ -29,13 +29,13 @@ func TestDetachedFiniteRetainedPublicationFlushesAndWaitsWithoutPartialCharge(t 
 		productBytes := uint64(len(first.Data)) + metadataBytes
 		pool := payloadbudget.New(productBytes)
 		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
-		stats := &flowStats{}
-		producer, err := NewChecked(Config{BatchSize: 10, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, stats, nil, t.Context(), queue.batches)
+		collector := stats.New()
+		producer, err := NewChecked(Config{BatchSize: 10, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, collector, nil, t.Context(), queue.batches)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, producer.Close()) }()
 		first.Source.CapturePolicyGeneration = producer.captureGeneration
 		second.Source.CapturePolicyGeneration = producer.captureGeneration
-		sender, stream, stop := newFiniteReplaySender(t, queue, stats, packetwire.OfflineProvenanceVersion)
+		sender, stream, stop := newFiniteReplaySender(t, queue, &flowStats{}, packetwire.OfflineProvenanceVersion)
 		defer stop()
 		sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
 		sender.ReleaseAdmission()
@@ -61,7 +61,9 @@ func TestDetachedFiniteRetainedPublicationFlushesAndWaitsWithoutPartialCharge(t 
 			require.Equal(t, "detached mail", batch.GetPackets()[0].GetMetadata().GetEmail().GetSubject())
 		}
 		require.Zero(t, time.Since(started))
-		require.Zero(t, stats.GetDropped())
+		require.Zero(t, collector.GetDropped())
+		require.NotNil(t, collector.ToProto(0).ForwardingPayloadRefusedPacketProducts)
+		require.Zero(t, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
 		require.Zero(t, pool.Snapshot().Bytes)
 	})
 }
@@ -165,7 +167,8 @@ func TestFiniteDrainRefusesAnImpossibleInputAndOutputReservation(t *testing.T) {
 	held := <-buffer.Receive()
 	defer held.ReleaseForwardingPayload()
 	queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
-	producer, err := NewChecked(Config{BatchSize: 1, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, &flowStats{}, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
+	collector := stats.New()
+	producer, err := NewChecked(Config{BatchSize: 1, BatchTimeout: time.Hour, FiniteReplayQueue: queue, ForwardingPayloadPool: pool}, collector, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, producer.Close()) }()
 	product.Source.CapturePolicyGeneration = producer.captureGeneration
@@ -173,6 +176,8 @@ func TestFiniteDrainRefusesAnImpossibleInputAndOutputReservation(t *testing.T) {
 	defer cancel()
 	err = producer.PublishDetachedRetainedPacket(context.WithValue(ctx, finiteRawHolderKey{}, buffer), product, nil)
 	require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+	require.EqualValues(t, 1, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
+	require.EqualValues(t, 1, collector.GetDropped())
 	require.True(t, queue.Incomplete())
 	require.Empty(t, queue.batches)
 	held.ReleaseProcessedForwardingBytes()
@@ -215,6 +220,8 @@ func TestDetachedFiniteCanceledProductCountsOnlyActualOwnerRetirement(t *testing
 				}
 				require.ErrorIs(t, <-result, context.Canceled)
 				s := c.ToProto(0)
+				require.NotNil(t, s.ForwardingPayloadRefusedPacketProducts)
+				require.Zero(t, s.GetForwardingPayloadRefusedPacketProducts())
 				require.EqualValues(t, 1, s.BatchChannelDrops)
 				require.Zero(t, s.GetRetirementDiscards())
 				require.Equal(t, owner == "shutdown", s.GetShutdownDiscardedPacketProducts() == 1)

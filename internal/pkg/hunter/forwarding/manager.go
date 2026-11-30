@@ -505,6 +505,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		}
 	}
 	if !config.ExternalProducer && config.DurableSendNext == nil {
+		if recorder, ok := statsCollector.(interface{ EnableForwardingPayloadCounters() }); ok && config.ForwardingPayloadPool != nil {
+			recorder.EnableForwardingPayloadCounters()
+		}
 		if recorder, ok := statsCollector.(interface{ EnableSelectionCounters() }); ok {
 			recorder.EnableSelectionCounters()
 		}
@@ -1142,6 +1145,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var noStream, encodingError uint64
 	var preSendDropsKnown bool
 	var diskReplayProducts, diskReplayUnknown uint64
+	var payloadRefused uint64
+	var payloadRefusedKnown bool
 	var diskReplayKnown bool
 	var representationRefused uint64
 	var representationRefusedKnown bool
@@ -1222,6 +1227,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		preSendDropsKnown = snapshot.BestEffortPreSendDropsKnown
 		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
 		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
+		payloadRefused = snapshot.ForwardingPayloadRefusedPacketProducts
+		payloadRefusedKnown = snapshot.ForwardingPayloadRefusedPacketProductsKnown
 		diskReplayKnown = snapshot.BestEffortDiskReplayDiscardsKnown
 		representationRefused = snapshot.ForwardingRepresentationRefusedPacketProducts
 		representationRefusedKnown = snapshot.ForwardingRepresentationRefusedPacketProductsKnown
@@ -1282,6 +1289,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			BestEffortNoStreamPacketProductsKnown:            preSendDropsKnown,
 			BestEffortEncodingErrorPacketProducts:            encodingError,
 			BestEffortEncodingErrorPacketProductsKnown:       preSendDropsKnown,
+			ForwardingPayloadRefusedPacketProducts:           payloadRefused,
+			ForwardingPayloadRefusedPacketProductsKnown:      payloadRefusedKnown,
 			BestEffortDiskReplayDiscardedPacketProducts:      diskReplayProducts,
 			BestEffortDiskReplayDiscardedPacketProductsKnown: diskReplayKnown,
 			BestEffortDiskReplayDiscardedUnknownRecords:      diskReplayUnknown,
@@ -1559,11 +1568,30 @@ func (m *Manager) recordRetiredProducerRefusal(shutdown bool) {
 	}
 }
 
+// Finite staging can retry temporary pressure and can also fail while sealing
+// predecessors or preparing separate metadata. Carry the originating boundary
+// to the point where the caller actually abandons this product.
+type stagingPayloadError struct{ error }
+
+func (e stagingPayloadError) Unwrap() error { return e.error }
+
+func (m *Manager) recordPayloadAdmissionFailure(err error) {
+	if payloadbudget.IsCapacityError(err) {
+		if measured, ok := m.statsCollector.(interface{ RecordForwardingPayloadRefusal() }); ok {
+			measured.RecordForwardingPayloadRefusal()
+			return
+		}
+	}
+	m.statsCollector.IncrementDropped(1)
+}
+
 // Finite callers may also cancel their own operation while this producer is
 // still live. Only the manager's canceled lifetime establishes retirement.
 func (m *Manager) recordFiniteAdmissionFailure(err error) {
 	if ctxErr := m.connCtx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 		m.recordRetiredProducerRefusal(m.shutdownCutoff())
+	} else if errors.As(err, new(stagingPayloadError)) {
+		m.recordPayloadAdmissionFailure(err)
 	} else {
 		m.statsCollector.IncrementDropped(1)
 	}
@@ -2202,7 +2230,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 	if err := envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool); err != nil {
 		m.markFiniteReplayProductionIncomplete(fmt.Errorf("reserve selected packet payload: %w", err))
 		m.batchMu.Unlock()
-		m.statsCollector.IncrementDropped(1)
+		m.recordPayloadAdmissionFailure(err)
 		envelope.ReleaseLocalSelection()
 		envelope.ReleasePreparedMetadata()
 		return false
@@ -2321,10 +2349,10 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		failure := fmt.Errorf("reserve selected packet payload: %w", err)
 		if !retrying {
 			m.markFiniteReplayProductionIncomplete(failure)
-			m.statsCollector.IncrementDropped(1)
+			m.recordPayloadAdmissionFailure(err)
 			return false, err
 		}
-		return false, failure
+		return false, stagingPayloadError{failure}
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
 	m.observeStaging()

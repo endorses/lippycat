@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
+	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -158,4 +159,46 @@ func TestDiskReplayImpossibleCreditSettlesAdmittedRecordOnce(t *testing.T) {
 	require.Nil(t, batch)
 	require.Zero(t, settled.PacketProducts)
 	require.Zero(t, pool.Snapshot().Bytes)
+}
+
+func TestForwardingPayloadRefusalCountsOnlyCapacityAtSelectedStaging(t *testing.T) {
+	collector := stats.New()
+	require.Nil(t, collector.ToProto(0).ForwardingPayloadRefusedPacketProducts)
+	var sealed *pipeline.PacketBatch
+	cfg := Config{BatchSize: 1, ForwardingPayloadPool: payloadbudget.New(8), BatchSink: func(b *pipeline.PacketBatch) error { sealed = b; return nil }}
+	cfg.ExternalProducer = true
+	sender := New(cfg, collector, nil, t.Context(), nil)
+	require.Nil(t, collector.ToProto(0).ForwardingPayloadRefusedPacketProducts)
+	require.NoError(t, sender.Close())
+	cfg.ExternalProducer = false
+	producer := New(cfg, collector, nil, t.Context(), nil)
+	defer func() { require.NoError(t, producer.Close()) }()
+	initial := collector.ToProto(0)
+	require.NotNil(t, initial.ForwardingPayloadRefusedPacketProducts)
+	require.Zero(t, initial.GetForwardingPayloadRefusedPacketProducts())
+	holder, err := cfg.ForwardingPayloadPool.TryCredit(8)
+	require.NoError(t, err)
+	defer holder.Close()
+	require.False(t, producer.AddPacketToBatch(&pipeline.PacketEnvelope{Data: []byte("full")}))
+	_, err = producer.AddObservedPacket(&pipeline.PacketEnvelope{Data: make([]byte, 9)})
+	require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+	require.EqualValues(t, 2, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
+	require.EqualValues(t, 2, collector.GetDropped())
+	_, err = producer.AddObservedPacket(&pipeline.PacketEnvelope{Data: make([]byte, 9), CurrentCaptureSelection: func() bool { return false }})
+	require.ErrorIs(t, err, ErrCaptureProvenance)
+	holder.Close()
+	require.True(t, producer.AddPacketToBatch(&pipeline.PacketEnvelope{Data: []byte("ok")}))
+	producer.SendBatch()
+	require.True(t, sealed.Stats.ForwardingPayloadRefusedPacketProductsKnown)
+	require.EqualValues(t, 2, sealed.Stats.ForwardingPayloadRefusedPacketProducts)
+	require.EqualValues(t, 3, sealed.Stats.BatchChannelDrops)
+	require.Equal(t, initial.CounterEpoch, sealed.Stats.CounterEpoch)
+	cfg.ForwardingPayloadPool.CloseAdmission()
+	_, err = producer.AddObservedPacket(&pipeline.PacketEnvelope{Data: []byte("closed")})
+	require.ErrorIs(t, err, payloadbudget.ErrClosed)
+	after := collector.ToProto(0)
+	require.EqualValues(t, 4, after.BatchChannelDrops)
+	require.EqualValues(t, 2, after.GetForwardingPayloadRefusedPacketProducts())
+	require.Zero(t, after.GetBatchQueueRefusedPacketProducts())
+	require.Zero(t, initial.GetForwardingPayloadRefusedPacketProducts())
 }

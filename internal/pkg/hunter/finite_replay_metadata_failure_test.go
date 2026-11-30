@@ -19,7 +19,8 @@ func TestFiniteReplayNativeMetadataRefusalFollowsSelection(t *testing.T) {
 			pool := payloadbudget.New(1)
 			batches := make(chan *pipeline.PacketBatch, 1)
 			queue := forwarding.NewFiniteReplayQueue(batches)
-			manager, err := forwarding.NewChecked(forwarding.Config{BatchSize: 1, ForwardingPayloadPool: pool, FiniteReplayQueue: queue}, stats.New(), nil, t.Context(), batches)
+			collector := stats.New()
+			manager, err := forwarding.NewChecked(forwarding.Config{BatchSize: 1, ForwardingPayloadPool: pool, FiniteReplayQueue: queue}, collector, nil, t.Context(), batches)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, manager.Close()) })
 			h := &Hunter{packetProducer: manager, forwardingPayloadPool: pool}
@@ -37,6 +38,8 @@ func TestFiniteReplayNativeMetadataRefusalFollowsSelection(t *testing.T) {
 			require.False(t, queue.Incomplete(), "revoked selection has no admitted output to lose")
 			require.ErrorIs(t, forward(true), payloadbudget.ErrTooLarge)
 			require.True(t, queue.Incomplete())
+			require.NotNil(t, collector.ToProto(0).ForwardingPayloadRefusedPacketProducts)
+			require.Zero(t, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts(), "separate metadata preparation failed before collector staging")
 			require.Empty(t, batches)
 			require.Zero(t, pool.Snapshot().Bytes)
 			if native == "retained" {

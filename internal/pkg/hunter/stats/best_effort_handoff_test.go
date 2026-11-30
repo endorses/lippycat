@@ -188,3 +188,35 @@ func TestDiskReplayDiscardsAvailabilityCoherenceAndSaturation(t *testing.T) {
 		require.Equal(t, records, s.GetBestEffortDiskReplayDiscardedUnknownRecords())
 	}
 }
+
+func TestForwardingPayloadRefusalCoherentSnapshotsAndSaturation(t *testing.T) {
+	c := New()
+	c.EnableForwardingPayloadCounters()
+	before := c.ToProto(0)
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			for range 100 {
+				c.RecordForwardingPayloadRefusal()
+			}
+		})
+	}
+	for range 50 {
+		s := c.CounterSnapshot()
+		require.Equal(t, s.PostCaptureDropped, s.ForwardingPayloadRefusedPacketProducts)
+	}
+	wg.Wait()
+	require.EqualValues(t, 300, c.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
+	c.forwardingPayloadRefused.Store(math.MaxUint64 - 1)
+	c.packetsDropped.Store(math.MaxUint64 - 1)
+	c.RecordForwardingPayloadRefusal()
+	require.False(t, c.CounterSnapshot().Saturated)
+	c.RecordForwardingPayloadRefusal()
+	c.EnableForwardingPayloadCounters()
+	after := c.ToProto(0)
+	require.True(t, after.GetCountersSaturated())
+	require.Equal(t, uint64(math.MaxUint64), after.GetForwardingPayloadRefusedPacketProducts())
+	require.Equal(t, after.BatchChannelDrops, after.GetForwardingPayloadRefusedPacketProducts())
+	require.Equal(t, before.CounterEpoch, after.CounterEpoch)
+	require.Zero(t, before.GetForwardingPayloadRefusedPacketProducts())
+}

@@ -47,6 +47,20 @@ func (c *Collector) RecordSelectedPacketProducts(count uint64) {
 	}
 }
 
+// EnableForwardingPayloadCounters qualifies the stage for the source lifetime.
+func (c *Collector) EnableForwardingPayloadCounters() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.forwardingPayloadKnown = true
+}
+
+func (c *Collector) RecordForwardingPayloadRefusal() {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.forwardingPayloadRefused, 1, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, 1, &c.counterSaturated)
+}
+
 func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
@@ -61,6 +75,8 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 		BestEffortDiskReplayDiscardedPacketProducts: c.diskReplayDiscardedPacketProducts.Load(),
 		BestEffortDiskReplayDiscardedUnknownRecords: c.diskReplayDiscardedUnknownRecords.Load(),
 		BestEffortDiskReplayDiscardsKnown:           c.bestEffortDiskReplayKnown,
+		ForwardingPayloadRefusedPacketProducts:      c.forwardingPayloadRefused.Load(),
+		ForwardingPayloadRefusedPacketProductsKnown: c.forwardingPayloadKnown,
 		BestEffortPreSendDropsKnown:                 c.bestEffortSenderKnown,
 		BestEffortHandedOffPacketProducts:           c.bestEffortHandedOffPacketProducts.Load(), BestEffortHandedOffPacketProductsKnown: c.bestEffortSenderKnown,
 		RawDestinationRefusedPacketProducts:      c.rawDestinationRefusedPacketProducts.Load(),

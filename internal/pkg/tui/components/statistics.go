@@ -173,11 +173,13 @@ type HunterContribution struct {
 	BestEffortNoStreamPacketProducts                   uint64
 	BestEffortEncodingErrorPacketProducts              uint64
 	BestEffortDiskReplayDiscardedPacketProducts        uint64
+	ForwardingPayloadRefusedPacketProducts             uint64
 	BestEffortDiskReplayDiscardedUnknownRecords        uint64
 	ForwardingRepresentationRefusedPacketProductsKnown bool // false: unavailable from legacy or absent source statistics
 	BestEffortNoStreamPacketProductsKnown              bool // false: unavailable from legacy or absent source statistics
 	BestEffortEncodingErrorPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskReplayDiscardedPacketProductsKnown   bool // false: unavailable from legacy or absent source statistics
+	ForwardingPayloadRefusedPacketProductsKnown        bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskReplayDiscardedUnknownRecordsKnown   bool // false: unavailable from legacy or absent source statistics
 }
 
@@ -822,11 +824,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 			BestEffortNoStreamPacketProducts:                   hunter.BestEffortNoStreamPacketProducts,
 			BestEffortEncodingErrorPacketProducts:              hunter.BestEffortEncodingErrorPacketProducts,
 			BestEffortDiskReplayDiscardedPacketProducts:        hunter.BestEffortDiskReplayDiscardedPacketProducts,
+			ForwardingPayloadRefusedPacketProducts:             hunter.ForwardingPayloadRefusedPacketProducts,
 			BestEffortDiskReplayDiscardedUnknownRecords:        hunter.BestEffortDiskReplayDiscardedUnknownRecords,
 			ForwardingRepresentationRefusedPacketProductsKnown: hunter.ForwardingRepresentationRefusedPacketProductsKnown,
 			BestEffortNoStreamPacketProductsKnown:              hunter.BestEffortNoStreamPacketProductsKnown,
 			BestEffortEncodingErrorPacketProductsKnown:         hunter.BestEffortEncodingErrorPacketProductsKnown,
 			BestEffortDiskReplayDiscardedPacketProductsKnown:   hunter.BestEffortDiskReplayDiscardedPacketProductsKnown,
+			ForwardingPayloadRefusedPacketProductsKnown:        hunter.ForwardingPayloadRefusedPacketProductsKnown,
 			BestEffortDiskReplayDiscardedUnknownRecordsKnown:   hunter.BestEffortDiskReplayDiscardedUnknownRecordsKnown,
 		}
 		ds.HunterContributions = append(ds.HunterContributions, contrib)

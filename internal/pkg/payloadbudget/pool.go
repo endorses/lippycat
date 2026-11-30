@@ -17,6 +17,12 @@ var ErrFull = errors.New("forwarding payload allowance is full")
 var ErrTooLarge = errors.New("packet exceeds forwarding payload allowance")
 var ErrClosed = errors.New("forwarding payload admission is closed")
 
+// IsCapacityError identifies the current or intrinsic byte-limit failures.
+// A caller that can retry must determine whether the product was abandoned.
+func IsCapacityError(err error) bool {
+	return errors.Is(err, ErrFull) || errors.Is(err, ErrTooLarge)
+}
+
 type allocationKey struct {
 	address uintptr
 	length  uint64

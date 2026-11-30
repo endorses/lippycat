@@ -68,6 +68,7 @@ func TestNativeForwardingPayloadRefusalAndPolicyTrimRelease(t *testing.T) {
 	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("12345678")}, nil, nil, nil)
 	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("overflow")}, nil, nil, nil)
 	require.EqualValues(t, 1, s.Stats().BatchChannelDrops)
+	require.EqualValues(t, 1, s.localBatchStats().GetForwardingPayloadRefusedPacketProducts())
 	(<-s.Batches()).RunAfterProcess()
 	s.config.BatchSize = 2
 	s.appendEnvelopeDirect(&pipeline.PacketEnvelope{Data: []byte("trim")}, nil, nil, func(*pipeline.PacketEnvelope) bool { return false })
@@ -131,6 +132,7 @@ func TestNativeForwardingPayloadFiniteBackpressureAndCancellation(t *testing.T) 
 		t.Fatal("finite cancellation stranded admission")
 	}
 	s.closeForwardingPayloads(true)
+	require.Zero(t, s.localBatchStats().GetForwardingPayloadRefusedPacketProducts())
 	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 }
 
@@ -201,6 +203,7 @@ func TestNativeFiniteDerivedCoexistenceFailurePreservesPublishedPrefix(t *testin
 			err := finiteLocalResult(t, done)
 			require.ErrorIs(t, err, ErrFinitePayloadCoexistence)
 			require.Equal(t, 1, assembler.completed)
+			require.EqualValues(t, 1, s.localBatchStats().GetForwardingPayloadRefusedPacketProducts())
 			require.Zero(t, s.Stats().BatchChannelDrops, "resource refusal must not masquerade as a transient live drop")
 			batches := finiteLocalCollect(t, s)
 			require.Equal(t, []byte{17}, finiteLocalMarkers(t, batches))
@@ -244,4 +247,22 @@ func TestNativeFiniteMetadataFailureDrainsAcceptedPrefix(t *testing.T) {
 			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 		})
 	}
+}
+
+func TestNativeRetainedPayloadRefusalLeavesOriginalAccountingToPublisher(t *testing.T) {
+	info := buildUDPPacket(t, 9999, "retained original")
+	s := payloadSource(t, 1)
+	before := s.Stats()
+	require.NotNil(t, before.ForwardingPayloadRefusedPacketProducts)
+	require.Zero(t, *before.ForwardingPayloadRefusedPacketProducts)
+	released := 0
+	err := s.PublishRetainedPacket(info, nil, func(*pipeline.PacketEnvelope) bool { return true }, func() { released++ })
+	require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+	require.Equal(t, 1, released)
+	require.EqualValues(t, 1, s.localBatchStats().GetForwardingPayloadRefusedPacketProducts())
+	require.Zero(t, s.Stats().BatchChannelDrops)
+	s.RecordNativeAnalysisLoss("refused retained original", 1)
+	require.EqualValues(t, 1, s.Stats().BatchChannelDrops)
+	require.EqualValues(t, 1, s.localBatchStats().GetForwardingPayloadRefusedPacketProducts())
+	require.Zero(t, *before.ForwardingPayloadRefusedPacketProducts)
 }

@@ -936,6 +936,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.BestEffortNoStreamPacketProducts = hunter.Stats.GetBestEffortNoStreamPacketProducts()
 		hunterInfo.BestEffortEncodingErrorPacketProducts = hunter.Stats.GetBestEffortEncodingErrorPacketProducts()
 		hunterInfo.BestEffortDiskReplayDiscardedPacketProducts = hunter.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
+		hunterInfo.ForwardingPayloadRefusedPacketProducts = hunter.Stats.GetForwardingPayloadRefusedPacketProducts()
 		hunterInfo.BestEffortDiskReplayDiscardedUnknownRecords = hunter.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 		hunterInfo.RetirementDiscardsKnown = hunter.Stats.RetirementDiscards != nil
 		hunterInfo.ShutdownDiscardedPacketProductsKnown = hunter.Stats.ShutdownDiscardedPacketProducts != nil
@@ -944,6 +945,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.BestEffortNoStreamPacketProductsKnown = hunter.Stats.BestEffortNoStreamPacketProducts != nil
 		hunterInfo.BestEffortEncodingErrorPacketProductsKnown = hunter.Stats.BestEffortEncodingErrorPacketProducts != nil
 		hunterInfo.BestEffortDiskReplayDiscardedPacketProductsKnown = hunter.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
+		hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = hunter.Stats.ForwardingPayloadRefusedPacketProducts != nil
 		hunterInfo.BestEffortDiskReplayDiscardedUnknownRecordsKnown = hunter.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 		hunterInfo.CounterEpoch = hunter.Stats.CounterEpoch
 		hunterInfo.CountersSaturated = types.CloneOptionalBool(hunter.Stats.CountersSaturated)
@@ -1125,6 +1127,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.BestEffortNoStreamPacketProducts = h.Stats.GetBestEffortNoStreamPacketProducts()
 				hunterInfo.BestEffortEncodingErrorPacketProducts = h.Stats.GetBestEffortEncodingErrorPacketProducts()
 				hunterInfo.BestEffortDiskReplayDiscardedPacketProducts = h.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
+				hunterInfo.ForwardingPayloadRefusedPacketProducts = h.Stats.GetForwardingPayloadRefusedPacketProducts()
 				hunterInfo.BestEffortDiskReplayDiscardedUnknownRecords = h.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 				hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 				hunterInfo.ShutdownDiscardedPacketProductsKnown = h.Stats.ShutdownDiscardedPacketProducts != nil
@@ -1133,6 +1136,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.BestEffortNoStreamPacketProductsKnown = h.Stats.BestEffortNoStreamPacketProducts != nil
 				hunterInfo.BestEffortEncodingErrorPacketProductsKnown = h.Stats.BestEffortEncodingErrorPacketProducts != nil
 				hunterInfo.BestEffortDiskReplayDiscardedPacketProductsKnown = h.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
+				hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = h.Stats.ForwardingPayloadRefusedPacketProducts != nil
 				hunterInfo.BestEffortDiskReplayDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 				hunterInfo.CounterEpoch = h.Stats.CounterEpoch
 				hunterInfo.CountersSaturated = types.CloneOptionalBool(h.Stats.CountersSaturated)
@@ -1315,6 +1319,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.BestEffortNoStreamPacketProducts = h.Stats.GetBestEffortNoStreamPacketProducts()
 			hunterInfo.BestEffortEncodingErrorPacketProducts = h.Stats.GetBestEffortEncodingErrorPacketProducts()
 			hunterInfo.BestEffortDiskReplayDiscardedPacketProducts = h.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
+			hunterInfo.ForwardingPayloadRefusedPacketProducts = h.Stats.GetForwardingPayloadRefusedPacketProducts()
 			hunterInfo.BestEffortDiskReplayDiscardedUnknownRecords = h.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 			hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 			hunterInfo.ShutdownDiscardedPacketProductsKnown = h.Stats.ShutdownDiscardedPacketProducts != nil
@@ -1323,6 +1328,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.BestEffortNoStreamPacketProductsKnown = h.Stats.BestEffortNoStreamPacketProducts != nil
 			hunterInfo.BestEffortEncodingErrorPacketProductsKnown = h.Stats.BestEffortEncodingErrorPacketProducts != nil
 			hunterInfo.BestEffortDiskReplayDiscardedPacketProductsKnown = h.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
+			hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = h.Stats.ForwardingPayloadRefusedPacketProducts != nil
 			hunterInfo.BestEffortDiskReplayDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
 			hunterInfo.CounterEpoch = h.Stats.CounterEpoch
 			hunterInfo.CountersSaturated = types.CloneOptionalBool(h.Stats.CountersSaturated)

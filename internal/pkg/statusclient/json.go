@@ -127,6 +127,7 @@ type HunterStatsJSON struct {
 	BestEffortNoStreamPacketProducts              *uint64 `json:"best_effort_no_stream_packet_products,omitempty"`
 	BestEffortEncodingErrorPacketProducts         *uint64 `json:"best_effort_encoding_error_packet_products,omitempty"`
 	BestEffortDiskReplayDiscardedPacketProducts   *uint64 `json:"best_effort_disk_replay_discarded_packet_products,omitempty"`
+	ForwardingPayloadRefusedPacketProducts        *uint64 `json:"forwarding_payload_refused_packet_products,omitempty"`
 	BestEffortDiskReplayDiscardedUnknownRecords   *uint64 `json:"best_effort_disk_replay_discarded_unknown_records,omitempty"`
 }
 
@@ -362,6 +363,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			BestEffortNoStreamPacketProducts:              types.CloneOptionalUint64(h.Stats.BestEffortNoStreamPacketProducts),
 			BestEffortEncodingErrorPacketProducts:         types.CloneOptionalUint64(h.Stats.BestEffortEncodingErrorPacketProducts),
 			BestEffortDiskReplayDiscardedPacketProducts:   types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedPacketProducts),
+			ForwardingPayloadRefusedPacketProducts:        types.CloneOptionalUint64(h.Stats.ForwardingPayloadRefusedPacketProducts),
 			BestEffortDiskReplayDiscardedUnknownRecords:   types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedUnknownRecords),
 		}
 	}

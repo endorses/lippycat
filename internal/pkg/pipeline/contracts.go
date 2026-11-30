@@ -277,6 +277,9 @@ type BatchStats struct {
 	BestEffortNoStreamPacketProductsKnown      bool
 	BestEffortEncodingErrorPacketProducts      uint64
 	BestEffortEncodingErrorPacketProductsKnown bool
+	// Terminal capacity refusals at selected packet staging.
+	ForwardingPayloadRefusedPacketProducts      uint64
+	ForwardingPayloadRefusedPacketProductsKnown bool
 	// Terminal disk replay settlements carry separate units for known products
 	// and records whose original product count is unknown.
 	BestEffortDiskReplayDiscardedPacketProducts      uint64

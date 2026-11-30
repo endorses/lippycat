@@ -85,7 +85,13 @@ func (s *LocalSource) appendEnvelopeWithPolicyCheck(envelope *pipeline.PacketEnv
 		err = s.waitFiniteForwardingPayload(envelope)
 	}
 	if err != nil {
-		if len(s.config.OfflineFiles) > 0 {
+		finite := len(s.config.OfflineFiles) > 0
+		if payloadbudget.IsCapacityError(err) || errors.Is(err, ErrFinitePayloadCoexistence) {
+			s.stats.recordPayloadRefusal(recordDrop && !finite)
+		} else if recordDrop && !finite {
+			s.stats.AddDropped(1)
+		}
+		if finite {
 			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				s.finitePayloadFailed.Store(true)
 				s.recordOfflineError(fmt.Errorf("finite forwarding payload admission: %w", err))
@@ -100,8 +106,6 @@ func (s *LocalSource) appendEnvelopeWithPolicyCheck(envelope *pipeline.PacketEnv
 			} else {
 				s.stats.addShutdownDiscards(1)
 			}
-		} else if recordDrop {
-			s.stats.AddDropped(1)
 		}
 		envelope.ReleaseForwardingPayload()
 		if after != nil {

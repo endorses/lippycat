@@ -25,7 +25,7 @@ func (m *Manager) admitFiniteRaw(buffer *capture.PacketBuffer, envelope *pipelin
 			return nil
 		}
 		if err := m.checkFiniteRawCoexistence(buffer, envelope, metadata); err != nil {
-			return err
+			return stagingPayloadError{err}
 		}
 		if metadata != nil {
 			if err := grpcadapter.SetMetadataWithPool(envelope, metadata, m.config.ForwardingPayloadPool); err != nil {

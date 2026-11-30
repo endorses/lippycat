@@ -29,6 +29,10 @@ func (s *LocalSource) localCounterSnapshotWithQueue() (Stats, bool) {
 	buffer := s.packetBuffer.Load()
 	observed := s.observeCaptureLocked(buffer)
 	st := s.stats.snapshotLocked()
+	if s.forwardingPayloadPool != nil {
+		refused := s.stats.forwardingPayloadRefused.Load()
+		st.ForwardingPayloadRefusedPacketProducts = &refused
+	}
 	st.SelectedPacketProducts = s.stats.selectedPacketProducts.Load()
 	st.SelectedPacketProductsKnown = true
 	st.CaptureQueueRetiredPacketProducts = s.stats.captureQueueRetired.Load()
@@ -125,6 +129,7 @@ func (s *LocalSource) localBatchStats() *data.BatchStats {
 		CaptureBufferRegularDrops:                   counts.CaptureBufferRegularDrops,
 		CaptureBufferSipDrops:                       counts.CaptureBufferSIPDrops,
 		CaptureBufferSipDemotions:                   counts.CaptureBufferSIPDemotions,
+		ForwardingPayloadRefusedPacketProducts:      counts.ForwardingPayloadRefusedPacketProducts,
 		BatchChannelDrops:                           counts.BatchChannelDrops,
 		BatchQueueRefusedPacketProducts:             &batchQueueRefusedPacketProducts,
 		SelectionRevalidationRejectedPacketProducts: &selectionRevalidationRejected,

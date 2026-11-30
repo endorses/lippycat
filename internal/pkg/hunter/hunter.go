@@ -1418,6 +1418,10 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 		if analysis.Inventory.Enabled || datagramAssociations {
 			base = "native-live-network-expiry-v1:" + base
 		}
+		esp := h.config.ESPConfig
+		if (esp != nil && esp.Enabled) || (esp == nil && capture.ESPDecapEnabled()) {
+			base = "native-live-esp-context-v1:" + base
+		}
 	} else {
 		base = eventconfig.ReplayActivityRevision + ":" + base
 	}

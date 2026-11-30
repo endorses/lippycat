@@ -2,8 +2,30 @@ package capture
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/logger"
 )
+
+// One capacity is shared by the SPI and fragment caches of a capture owner.
+type espContextBudget struct {
+	limit   int64
+	used    atomic.Int64
+	refused atomic.Bool
+}
+
+func (b *espContextBudget) reserve() bool {
+	for used := b.used.Load(); used < b.limit; used = b.used.Load() {
+		if b.used.CompareAndSwap(used, used+1) {
+			return true
+		}
+	}
+	if b.refused.CompareAndSwap(false, true) {
+		logger.Warn("ESP context admission reached its entry limit", "limit", b.limit)
+	}
+	return false
+}
 
 // ttlEntry holds a value with its insertion timestamp.
 type ttlEntry[V any] struct {
@@ -18,26 +40,36 @@ type ttlCache[K comparable, V any] struct {
 	entries map[K]ttlEntry[V]
 	ttl     time.Duration
 	now     func() time.Time
+	budget  *espContextBudget
+	refused bool
 }
 
 // newTTLCache creates a cache where entries expire after the given TTL.
 func newTTLCache[K comparable, V any](ttl time.Duration) *ttlCache[K, V] {
-	return newTTLCacheWithClock[K, V](ttl, time.Now)
+	return newTTLCacheWithClock[K, V](ttl, time.Now, newESPContextBudget())
 }
 
-func newTTLCacheWithClock[K comparable, V any](ttl time.Duration, now func() time.Time) *ttlCache[K, V] {
+func newTTLCacheWithClock[K comparable, V any](ttl time.Duration, now func() time.Time, budget *espContextBudget) *ttlCache[K, V] {
 	return &ttlCache[K, V]{
-		entries: make(map[K]ttlEntry[V]),
-		ttl:     ttl,
-		now:     now,
+		ttl:    ttl,
+		now:    now,
+		budget: budget,
 	}
 }
 
-// Store adds or updates an entry.
-func (c *ttlCache[K, V]) Store(key K, value V) {
+// Store refuses new context at capacity. Current evidence can still refresh.
+func (c *ttlCache[K, V]) Store(key K, value V) bool {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; !exists && !c.budget.reserve() {
+		c.refused = true
+		return false
+	}
+	if c.entries == nil {
+		c.entries = make(map[K]ttlEntry[V])
+	}
 	c.entries[key] = ttlEntry[V]{value: value, timestamp: c.now()}
-	c.mu.Unlock()
+	return true
 }
 
 // Load retrieves an entry if it exists and is not expired.
@@ -68,7 +100,26 @@ func (c *ttlCache[K, V]) Sweep() int {
 			removed++
 		}
 	}
+	c.budget.used.Add(-int64(removed))
+	if len(c.entries) == 0 {
+		c.entries = nil
+	}
 	return removed
+}
+
+// Clear releases the entire namespace at a section or source boundary.
+func (c *ttlCache[K, V]) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.budget.used.Add(-int64(len(c.entries)))
+	c.entries = nil
+	c.refused = false
+}
+
+func (c *ttlCache[K, V]) Refused() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.refused
 }
 
 // Len returns the number of entries (including potentially expired ones).

@@ -274,8 +274,8 @@ func (c *Collector) RecordRetiredProducerRefusal(count uint64, shutdown bool) {
 	c.recordPacketDiscard(count, shutdown, &c.packetsDropped)
 }
 
-// RecordUnassignedShutdownDiscard counts sealed products refused at the raw
-// publication cutoff, before spool custody. This gate has no legacy drop total.
+// RecordUnassignedShutdownDiscard counts selected products refused at the
+// publication cutoff before staging or reliable custody. These gates have no legacy drop total.
 func (c *Collector) RecordUnassignedShutdownDiscard(count uint64) {
 	c.recordPacketDiscard(count, true, nil)
 }

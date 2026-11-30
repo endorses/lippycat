@@ -195,6 +195,15 @@ type PacketBufferProvider interface {
 	GetPacketBuffer() *capture.PacketBuffer
 }
 
+// ProductionDecision describes the gate observation that admitted or refused work.
+type ProductionDecision uint8
+
+const (
+	ProductionRefused ProductionDecision = iota
+	ProductionAdmitted
+	ProductionShutdown
+)
+
 // Config contains forwarding configuration
 type Config struct {
 	ForwardingPayloadPool *payloadbudget.Pool
@@ -234,7 +243,7 @@ type Config struct {
 	// ReplayObservationFailed latches a native analysis failure before the
 	// forwarding worker joins the protocol owner and seals its accepted tail.
 	ReplayObservationFailed func(error)
-	ProductionAllowed       func() bool
+	ProductionDecision      func() ProductionDecision
 	// ShutdownCutoff reports that the run owner has ended accepted work.
 	// A route cancellation or the initial graceful stop request alone does not.
 	ShutdownCutoff func() bool
@@ -813,7 +822,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					return
 				}
 				defer releaseProducer()
-				if !m.allowProduction() {
+				if !m.allowCaptureInput() {
 					return
 				}
 				if observedGeneration != 0 && clock != nil {
@@ -826,7 +835,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					// Let older callbacks complete with their original policy while
 					// retaining the capture producer through the whole observation.
 					replayErr = m.advanceNativeReplayObservation(observer, pktInfo.ObservationTime)
-					if replayErr != nil || !m.allowProduction() {
+					if replayErr != nil || !m.allowCaptureInput() {
 						return
 					}
 				}
@@ -1025,8 +1034,15 @@ func (m *Manager) advanceNativeReplayObservation(observer replayObservationProce
 	return err
 }
 
-func (m *Manager) allowProduction() bool {
-	if m.config.ProductionAllowed == nil || m.config.ProductionAllowed() {
+func (m *Manager) productionDecision() ProductionDecision {
+	if m.config.ProductionDecision == nil {
+		return ProductionAdmitted
+	}
+	return m.config.ProductionDecision()
+}
+
+func (m *Manager) allowCaptureInput() bool {
+	if m.productionDecision() == ProductionAdmitted {
 		return true
 	}
 	m.countCaptureQueueRetirement()

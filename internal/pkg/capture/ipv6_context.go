@@ -55,6 +55,7 @@ func withOfflineFragmentPools(ctx context.Context) (context.Context, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx = context.WithValue(ctx, offlineESPContextBudgetKey{}, newESPContextBudget())
 	ctx = context.WithValue(ctx, offlineIPv4PoolKey{}, ipv4Pool)
 	ctx = WithIPv4DefragConfig(ctx, v4)
 	return context.WithValue(ctx, offlineIPv6PoolKey{}, ipv6Pool), nil

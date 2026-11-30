@@ -30,6 +30,8 @@ const offlineMaxPacketBytes = 16 << 20
 const offlineMaxFragmentBytes = 16 << 20
 const offlineMaxFragmentFlows = 4096
 
+type offlineESPContextBudgetKey struct{}
+
 // An indexed scan keeps source locators alongside admitted IP fragments. The
 // original record bytes remain in the backing. A completed group transfers
 // to the cursor before the datagram returns its fragment slots.
@@ -103,6 +105,7 @@ type offlineCursor struct {
 	spiCache         *ttlCache[espAssociationKey, layers.IPProtocol]
 	fragCache        *ttlCache[espFragmentKey, ipv6FragInfo]
 	espClock         offlineObservationClock
+	espBudget        *espContextBudget
 	fragmentEstimate int
 	espConfig        OfflineESPConfig
 }
@@ -165,6 +168,10 @@ func newOfflinePredicateCursor(ctx context.Context, dev pcaptypes.PcapInterface,
 		return nil, err
 	}
 	c := &offlineCursor{readerReservation: readerClaim, espConfig: espConfig, path: dev.Name(), sourceIndex: sourceIndex, ip4: ipv4Defrag, ip6: v6}
+	c.espBudget, _ = ctx.Value(offlineESPContextBudgetKey{}).(*espContextBudget)
+	if c.espBudget == nil {
+		c.espBudget = newESPContextBudget()
+	}
 	claimTransferred = true
 	c.fragmentDiagnostics, _ = ctx.Value(offlineFragmentPassKey{}).(*offlineFragmentPass)
 	defer func() {
@@ -355,8 +362,11 @@ func (c *offlineCursor) Close() error {
 		c.ip6.Close()
 	}
 	c.ip6 = nil
-	c.spiCache = nil
-	c.fragCache = nil
+	if c.spiCache != nil {
+		c.spiCache.Clear()
+		c.fragCache.Clear()
+		c.spiCache, c.fragCache = nil, nil
+	}
 	c.reader = nil
 	c.bpf = nil
 	err := metadataErr
@@ -652,8 +662,8 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 		if observationScope.Available() {
 			StampObservationScope(newPacket, observationScope)
 		}
-		if c.spiCache.Len()+c.fragCache.Len() > offlineMaxFragmentFlows {
-			return PacketInfo{}, fmt.Errorf("offline source %q ESP state limit exceeded (%d entries)", c.path, offlineMaxFragmentFlows)
+		if c.spiCache.Refused() || c.fragCache.Refused() {
+			return PacketInfo{}, fmt.Errorf("offline source %q ESP state limit exceeded (%d entries across this pass)", c.path, c.espBudget.limit)
 		}
 		if !c.allowRegression && c.hasPrevious && newPacket.Metadata().Timestamp.Before(c.previous) {
 			return PacketInfo{}, &offline.TimestampRegressionError{Source: offline.SourcePosition{Path: c.path, ArgumentIndex: c.sourceIndex, Sequence: c.sequence}, Previous: c.previous, Current: newPacket.Metadata().Timestamp}
@@ -729,10 +739,15 @@ func (c *offlineCursor) checkFragments() error {
 }
 
 func (c *offlineCursor) resetESPCaches() {
+	if c.spiCache != nil {
+		c.spiCache.Clear()
+		c.fragCache.Clear()
+		return
+	}
 	// Continuous cursor progress ages associations even when the next frame is
 	// excluded by BPF or carries an earlier physical timestamp.
 	now := func() time.Time { return c.espClock.high }
-	c.spiCache, c.fragCache = newESPCaches(now)
+	c.spiCache, c.fragCache = newESPCaches(now, c.espBudget)
 }
 
 // A section ending retires all its pending datagrams. Inside a section the

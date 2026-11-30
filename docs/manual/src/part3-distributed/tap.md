@@ -172,7 +172,7 @@ Hunter and tap application filtering and edge DNS tunneling analysis own their r
 
 During live tap capture, DNS, TLS, HTTP, mail and VoIP use the local source’s elapsed time to expire incomplete messages and other retained protocol state. A hardware clock jump on another flow cannot discard a locally captured partial SMTP message. During file replay, each pass uses recorded time. In both modes, packets keep their original capture timestamps.
 
-ESP-NULL capture remembers a confirmed inner protocol for five minutes and IPv6 fragment continuation context for 30 seconds. At either deadline a continuation needs fresh evidence to decode. Live capture measures elapsed time within the capture generation. File replay ages these entries only when the capture timeline advances.
+ESP-NULL capture remembers a confirmed inner protocol for five minutes and IPv6 fragment continuation context for 30 seconds. At either deadline a continuation needs fresh evidence to decode. Live capture measures elapsed time within the capture generation. File replay ages these entries only when the capture timeline advances. Both kinds of context share 4,096 entries across the live interfaces or files in one pass. Live capture logs when the limit is reached and declines new context while the table is full. File replay stops at the record that would exceed the limit.
 
 For locally captured TCP, UDP, ICMPv4 and ICMPv6, connection summaries and flow UIDs use the source’s elapsed time for idle expiry. A hardware timestamp jump on another flow cannot split the connection or rotate its UID. Summary timestamps and durations still come from the captured packets. Transported packets and file replay use their own timelines.
 

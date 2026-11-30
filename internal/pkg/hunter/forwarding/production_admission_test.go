@@ -26,7 +26,7 @@ func TestClosedProductionDoesNotAdvanceObservationOrEnterNativeProcessor(t *test
 	t.Cleanup(buffer.Close)
 	clock := observationclock.NewReplay()
 	refused := make(chan struct{}, 1)
-	manager := New(Config{BatchSize: 1, ProductionAllowed: func() bool { refused <- struct{}{}; return false }}, &flowStats{}, testPacketBufferProvider{buffer: buffer}, context.Background(), nil)
+	manager := New(Config{BatchSize: 1, ProductionDecision: func() ProductionDecision { refused <- struct{}{}; return ProductionRefused }}, &flowStats{}, testPacketBufferProvider{buffer: buffer}, context.Background(), nil)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 	manager.SetApplicationFilter(&observationFilter{clock})
 	processor := &productionAdmissionProcessor{}

@@ -48,8 +48,13 @@ func TestNativeReplayObservationPrecedesShortCircuitSelection(t *testing.T) {
 		InitialCapturePolicy:     []byte("initial"),
 		RequireCaptureProvenance: true,
 		ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true },
-		ProductionAllowed:        production.Load,
-		CaptureAllowed:           func(time.Time) bool { return authority.Load() },
+		ProductionDecision: func() ProductionDecision {
+			if production.Load() {
+				return ProductionAdmitted
+			}
+			return ProductionRefused
+		},
+		CaptureAllowed: func(time.Time) bool { return authority.Load() },
 		LearnedCapture: func(info capture.PacketInfo) (*pipeline.PacketEnvelope, error) {
 			if info.ObservationTime.Equal(learningTime) {
 				progressAtSelection = advancingAt

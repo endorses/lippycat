@@ -47,7 +47,7 @@ func (m *Manager) advanceFinitePublisher(observer replayObservationProcessor, at
 		return 0, true, nil
 	}
 	defer release()
-	if !m.allowProduction() {
+	if !m.allowCaptureInput() {
 		return 0, false, nil
 	}
 	if _, ok := observer.(finiteReplayClock); ok {
@@ -130,8 +130,20 @@ func (m *Manager) tryPublishDetachedRetainedPacket(ctx context.Context, envelope
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if !m.allowProduction() {
+	if !m.allowSelectedProduct(envelope) {
 		return false, ErrCaptureProvenance
 	}
 	return m.tryAddObservedPacket(envelope, nil, reserve, true)
+}
+
+// A finite caller already owns this selected envelope while waiting to stage
+// it. Only a shutdown decision identifies the cause of its disposal.
+func (m *Manager) allowSelectedProduct(envelope *pipeline.PacketEnvelope) bool {
+	decision := m.productionDecision()
+	if decision == ProductionShutdown && envelope != nil {
+		if recorder, ok := m.statsCollector.(interface{ RecordUnassignedShutdownDiscard(uint64) }); ok {
+			recorder.RecordUnassignedShutdownDiscard(1)
+		}
+	}
+	return decision == ProductionAdmitted
 }

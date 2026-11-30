@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
@@ -41,6 +42,9 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "previous replay DHCP activity pending", change: "replay DHCP", reject: true},
 		{name: "previous replay DHCP activity drained", change: "replay DHCP", drained: true, rotate: true},
 		{name: "previous replay dedicated DNS CONN pending", change: "replay DNS", inventory: true, reject: true},
+		{name: "previous replay activity pending", change: "replay activity", reject: true},
+		{name: "previous ESP context pending", change: "ESP context", reject: true},
+		{name: "previous ESP context drained", change: "ESP context", drained: true, rotate: true},
 		{name: "previous live datagram clock pending", change: "network clock", reject: true},
 		{name: "previous live datagram clock drained", change: "network clock", drained: true, rotate: true},
 		{name: "previous live inventory clock pending", change: "network clock", inventory: true, reject: true},
@@ -85,7 +89,7 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			}
 			config := Config{ProcessorAddr: "processor:55555", HunterID: node, ForwardMode: "events", EventSpoolDir: dir, EventDeliveryProfile: "reliable", EventAnalysis: &old}
 			switch tc.change {
-			case "replay DHCP", "replay DNS":
+			case "replay DHCP", "replay DNS", "replay activity":
 				config.OfflineFiles = []string{input.Name()}
 				if tc.change == "replay DNS" {
 					config.DNSEvents = &DNSEventConfig{Ports: old.EffectiveDNS().Ports}
@@ -100,6 +104,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				config.HTTPEvents = httpEventConfigFixture()
 			case "SMTP clock":
 				config.SMTPEvents = smtpEventHunterConfig().SMTPEvents
+			case "ESP context":
+				config.ESPConfig = &capture.OfflineESPConfig{Enabled: true, Explicit: true, ICVSize: 12}
 			}
 			h, err := New(eventFixtureConfig(t, config))
 			require.NoError(t, err)
@@ -107,6 +113,10 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			switch tc.change {
 			case "replay DNS":
 				policy.AnalysisFingerprint = h.dnsEventAnalysisFingerprint(h.config.EventAnalysis.Fingerprint())
+			case "replay activity":
+				policy.AnalysisFingerprint = "replay-activity-v1:" + h.config.EventAnalysis.Fingerprint()
+			case "ESP context":
+				policy.AnalysisFingerprint = "native-live-network-expiry-v1:" + h.config.EventAnalysis.Fingerprint()
 			case "DNS clock", "network clock", "replay DHCP":
 				policy.AnalysisFingerprint = old.Fingerprint()
 			case "VoIP clock":

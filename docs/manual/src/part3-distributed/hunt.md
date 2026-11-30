@@ -54,7 +54,7 @@ Hunter startup diagnostics report the configured ESP mode (`disabled`, `explicit
 
 ESP normalization reuses heuristic confirmation only within the same observation source, ordered VLAN/VXLAN/ESP path, directed IP endpoints and SPI. IPv6 continuation context also requires the matching fragment ID; a continuation without that context stays opaque. Matching SPI or fragment IDs from another source, tunnel or endpoint do not transfer interpretation state. These checks isolate local decoding state and do not authenticate encrypted traffic.
 
-ESP-NULL capture remembers a confirmed inner protocol for five minutes and IPv6 fragment continuation context for 30 seconds. At either deadline a continuation needs fresh evidence to decode. Live capture measures elapsed time within the capture generation. File replay ages these entries only when the capture timeline advances.
+ESP-NULL capture remembers a confirmed inner protocol for five minutes and IPv6 fragment continuation context for 30 seconds. At either deadline a continuation needs fresh evidence to decode. Live capture measures elapsed time within the capture generation. File replay ages these entries only when the capture timeline advances. Both kinds of context share 4,096 entries across the live interfaces or files in one pass. Live capture logs when the limit is reached and declines new context while the table is full. File replay stops at the record that would exceed the limit.
 
 ### What's New {#whats-new}
 
@@ -175,7 +175,7 @@ During file replay, an accepted DNS query starts its response window at the furt
 
 In live hunter and tap event analysis, the local capture clock controls how long a DHCP or NTP request can match a reply and when the same host or service can appear in inventory again. A reply timestamped before its request cannot establish a match. At the configured deadline the association expires. Events retain the physical capture times. Packets received from another node and packets read from a file advance separate clocks.
 
-Before upgrading a hunter with pending spooled events, drain the spool with the previous build and configuration for every file replay profile. For live capture, drain it when inventory is enabled or the event analysis profile can process DHCP/NTP datagrams. The hunter refuses to resume pending events under a different analysis policy. After the spool drains, the new build can start a fresh producer session. This applies to reliable and memory-only event delivery when a spool is in use.
+Before upgrading a hunter with pending spooled events, drain the spool with the previous build and configuration for every file replay profile. For live capture, drain it when ESP normalization or inventory is enabled, or when the event analysis profile can process DHCP/NTP datagrams. The hunter refuses to resume pending events under a different analysis policy. After the spool drains, the new build can start a fresh producer session. This applies to reliable and memory-only event delivery when a spool is in use.
 
 File input suppresses omitted live interface, snaplen and promiscuous-mode defaults. Explicit live settings conflict with files, including `--interface any`, an explicit snaplen or promiscuous value, and `--pcap-buffer-size`, even at their defaults. Live eBPF admission cannot be combined with file input.
 

@@ -121,7 +121,7 @@ func TestEventDNSFingerprintSeparatesOnlyLiveRetention(t *testing.T) {
 		h := &Hunter{config: Config{EventAnalysis: &policy}}
 		require.Equal(t, "native-live-network-expiry-v1:native-live-dns-expiry-v1:"+policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
 		h.config.OfflineFiles = []string{"recording.pcap"}
-		require.Equal(t, "replay-activity-v1:"+policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
+		require.Equal(t, eventconfig.ReplayActivityRevision+":"+policy.Fingerprint(), h.eventSessionPolicy("session").AnalysisFingerprint)
 		h.config.DNSEvents = dnsEventConfigFixture()
 		require.Equal(t, h.dnsEventAnalysisFingerprint(eventconfig.ReplayActivityRevision+":"+policy.Fingerprint()), h.eventSessionPolicy("session").AnalysisFingerprint)
 	}

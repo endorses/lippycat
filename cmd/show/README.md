@@ -236,7 +236,9 @@ lc show config --effective --source live
 lc show config --effective --source offline
 ```
 
-The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
+The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Live capture settings are inapplicable offline.
+
+For live best-effort packet delivery, `hunter.disk_buffer.enabled` controls whether `hunter.disk_buffer.max_mb` takes effect. Reliable packet delivery uses its own spool, and best-effort file replay uses a memory queue. For those profiles both legacy disk buffer rows are inactive. Enabling the legacy buffer produces the same configuration error as hunter startup.
 
 For `hunter.capture_payload_bytes`, `regular_input_payload_limit_bytes` shows how much of the configured pool regular input can occupy. A one-byte pool reports zero for regular input. The SIP priority lane can use the full pool. Both limits are available before capture starts.
 

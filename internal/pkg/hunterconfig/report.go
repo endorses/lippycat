@@ -41,6 +41,15 @@ func (r Resources) Report(source string) (Report, error) {
 	if err := r.validateTransportPolicy(source); err != nil {
 		return Report{}, err
 	}
+	eventMode := r.forwardMode.effective == "events"
+	diskAvailable := true
+	if !eventMode {
+		err := CheckPacketDiskOverflow(r.packetProfile.effective, source == "offline")
+		if r.DiskEnabled && err != nil {
+			return Report{}, err
+		}
+		diskAvailable = err == nil
+	}
 	report := Report{Version: 1, Role: "hunter", Source: source}
 	add := func(key string, requested, effective any, requestedUnit, unit, scope, requiredSource string, active bool) *Resource {
 		status := "active"
@@ -113,7 +122,6 @@ func (r Resources) Report(source string) (Report, error) {
 	add(FailoverReconnectAttemptsSetting.Key, r.failover.ReconnectAttempts, r.failover.ReconnectAttempts, "attempts", "attempts", "active_processor_reconnect", "", true)
 	add(FailoverRetryInitialKey, r.failover.RetryInitial.String(), int64(r.failover.RetryInitial), "Go_duration", "nanoseconds", "per_processor_cooldown", "", true)
 	add(FailoverRetryMaxKey, r.failover.RetryMax.String(), int64(r.failover.RetryMax), "Go_duration", "nanoseconds", "per_processor_cooldown", "", true)
-	eventMode := r.forwardMode.effective == "events"
 	add(ForwardModeSetting.Key, r.forwardMode.requested, r.forwardMode.effective, "mode", "mode", "hunter_forwarding", "", true)
 	add(EventDeliveryProfileSetting.Key, r.eventProfile.requested, r.eventProfile.effective, "profile", "profile", "hunter_event_forwarding", "", eventMode)
 	add(PacketDeliveryProfileSetting.Key, r.packetProfile.requested, r.packetProfile.effective, "profile", "profile", "hunter_packet_forwarding", "", !eventMode)
@@ -127,7 +135,7 @@ func (r Resources) Report(source string) (Report, error) {
 	add(packetSpoolPrefix+"max_age", requested.MaxAge.String(), int64(effective.MaxAge), "Go_duration", "nanoseconds", "hunter_packet_spool", "", r.packetSpool.active)
 	add(packetSpoolPrefix+"max_records", requested.MaxRecords, effective.MaxRecords, "records", "records", "hunter_packet_spool", "", r.packetSpool.active)
 	add(packetSpoolPrefix+"max_loss_ranges", requested.MaxLossRanges, effective.MaxLossRanges, "ranges", "ranges", "hunter_packet_spool", "", r.packetSpool.active)
-	add(DiskEnabledSetting.Key, r.DiskEnabled, r.DiskEnabled, "boolean", "boolean", "generation_disk_overflow", "", true)
+	add(DiskEnabledSetting.Key, r.DiskEnabled, r.DiskEnabled, "boolean", "boolean", "generation_disk_overflow", "", diskAvailable)
 	add(DiskBufferSetting.Key, r.DiskMaxMB, disk, "MiB", "bytes", "generation_disk_overflow", "", r.DiskEnabled)
 	add("detector.max_flows", r.detector.MaxFlows, r.detector.MaxFlows, "flows", "flows", "protocol_detector", "", true)
 	add("detector.max_cache_entries", r.detector.MaxCacheEntries, r.detector.MaxCacheEntries, "entries", "entries", "protocol_detector", "", true)

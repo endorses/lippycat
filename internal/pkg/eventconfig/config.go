@@ -18,9 +18,9 @@ import (
 
 const AnalysisRevision = "network-observations-v13"
 
-// ReplayActivityRevision identifies pass high-water semantics for connection,
-// stream and DHCP retention and DNS query ownership windows.
-const ReplayActivityRevision = "replay-activity-v1"
+// ReplayActivityRevision identifies offline analysis semantics including pass
+// high-water retention and the shared limit on ESP decoding context.
+const ReplayActivityRevision = "replay-activity-v2"
 
 type Inventory struct {
 	Enabled                        bool

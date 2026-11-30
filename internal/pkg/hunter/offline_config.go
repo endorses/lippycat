@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 )
 
 // Validate finite source selection before constructing stores or live backends.
@@ -105,7 +106,9 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		return errors.New("best-effort file replay requires verified mutual TLS")
 	}
 	if config.DiskBufferEnabled {
-		return errors.New("best-effort file replay uses a memory queue and does not support disk overflow")
+		if err := hunterconfig.CheckPacketDiskOverflow(config.Packets.DeliveryProfile, true); err != nil {
+			return err
+		}
 	}
 	if config.LearnedRuntime != nil || len(config.LearnedAdapters) != 0 {
 		return errors.New("best-effort file replay does not negotiate learned packet evidence")

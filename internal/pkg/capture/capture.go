@@ -71,7 +71,7 @@ type ipv6FragInfo struct {
 
 // The standalone packet helpers share legacy ESP context. Capture sessions
 // allocate their own caches for validated SPI and initial fragment evidence.
-var espNullSPICache, ipv6FragIDCache = newESPCaches(time.Now)
+var espNullSPICache, ipv6FragIDCache = newESPCaches(time.Now, newESPContextBudget())
 
 // espNullConfig caches the --esp-null and --esp-icv-size configuration.
 // Initialized once on first use via sync.Once to avoid per-packet Viper reads.
@@ -1058,6 +1058,8 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		for _, state := range domainStates {
 			state.ipv4.Close()
 			state.ipv6.Close()
+			state.esp.Clear()
+			state.fragments.Clear()
 		}
 	}()
 
@@ -1588,16 +1590,26 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 	var scopeESP *ttlCache[espAssociationKey, layers.IPProtocol]
 	var scopeFragments *ttlCache[espFragmentKey, ipv6FragInfo]
 	var fileClock offlineObservationClock
+	var domain *captureDomainState
+	if len(options) > 0 {
+		domain = options[len(options)-1].domainState
+	}
 	switch {
 	case offlineInput:
 		// Each reader owns a capture-time high-water mark, including readers
 		// using this shared capture entry point without the ordered file runner.
-		scopeESP, scopeFragments = newESPCaches(func() time.Time { return fileClock.high })
-	case len(options) > 0 && options[len(options)-1].domainState != nil:
-		state := options[len(options)-1].domainState
-		scopeESP, scopeFragments = state.esp, state.fragments
+		budget := newESPContextBudget()
+		if domain != nil {
+			budget = domain.espBudget
+		}
+		scopeESP, scopeFragments = newESPCaches(func() time.Time { return fileClock.high }, budget)
+		defer scopeESP.Clear()
+		defer scopeFragments.Clear()
+	case domain != nil:
+		scopeESP, scopeFragments = domain.esp, domain.fragments
 	default:
-		scopeESP, scopeFragments = newESPCaches(buffer.liveObservationTime)
+		budget := newESPContextBudget()
+		scopeESP, scopeFragments = newESPCaches(buffer.liveObservationTime, budget)
 	}
 	var lastOfflineSweep time.Time
 

@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
@@ -59,7 +60,9 @@ func (h *Hunter) configureReliablePackets() error {
 		return errors.New("reliable raw packets require verified mutual TLS")
 	}
 	if h.config.DiskBufferEnabled {
-		return errors.New("reliable raw packets cannot use legacy destructive disk overflow; preserve/migrate it explicitly")
+		if err := hunterconfig.CheckPacketDiskOverflow(config.DeliveryProfile, h.IsOfflineCapture()); err != nil {
+			return err
+		}
 	}
 	verifier, err := packetreceipt.LoadVerifier(config.DestinationID, config.TrustedCert)
 	if err != nil {
@@ -321,8 +324,19 @@ func (h *Hunter) closeResources() error {
 	return err
 }
 
+func (h *Hunter) forwardingProductionDecision() forwarding.ProductionDecision {
+	switch h.packetDestinationProductionDecision() {
+	case packetProductionAllowed:
+		return forwarding.ProductionAdmitted
+	case packetProductionShutdown:
+		return forwarding.ProductionShutdown
+	default:
+		return forwarding.ProductionRefused
+	}
+}
+
 func (h *Hunter) packetForwardingConfig() forwarding.Config {
-	return forwarding.Config{CapturePolicyState: h.packetCapturePolicy, ShutdownCutoff: h.shutdownPublicationEnded, ProductionAllowed: h.packetDestinationProductionAllowed, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, ValidateRemoteMedia: h.remoteMediaSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, ReplayObservationFailed: h.failPolicyBoundary, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
+	return forwarding.Config{CapturePolicyState: h.packetCapturePolicy, ShutdownCutoff: h.shutdownPublicationEnded, ProductionDecision: h.forwardingProductionDecision, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, ValidateRemoteMedia: h.remoteMediaSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, ReplayObservationFailed: h.failPolicyBoundary, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
 }
 
 // ApplyCaptureSnapshotWithHistoricalReplay preserves the event producer boundary

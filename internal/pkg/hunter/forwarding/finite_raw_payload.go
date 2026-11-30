@@ -71,7 +71,7 @@ func (m *Manager) tryAddFiniteRaw(envelope *pipeline.PacketEnvelope, prepare fun
 	if err := m.connCtx.Err(); err != nil {
 		return false, err
 	}
-	if !m.allowProduction() {
+	if !m.allowSelectedProduct(envelope) {
 		return false, ErrCaptureProvenance
 	}
 	return m.tryAddObservedPacket(envelope, prepare, nil, true)

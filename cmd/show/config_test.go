@@ -343,6 +343,66 @@ func TestShowConfigEffectiveOfflineApplicabilityAndFreshFlags(t *testing.T) {
 	require.Equal(t, "live", report.Source, "fresh commands must not inherit earlier diagnostic flags")
 }
 
+func TestShowConfigEffectiveDiskOverflowMatchesPacketDelivery(t *testing.T) {
+	const replayConflict = "best-effort file replay uses a memory queue and does not support disk overflow"
+	const reliableConflict = "reliable raw packets cannot use legacy destructive disk overflow; preserve/migrate it explicitly"
+	for _, tc := range []struct{ source, profile, conflict string }{
+		{"live", "best-effort", ""},
+		{"offline", "best-effort", replayConflict},
+		{"live", "reliable", reliableConflict},
+		{"offline", "reliable", reliableConflict},
+	} {
+		t.Run(tc.source+"/"+tc.profile, func(t *testing.T) {
+			isolatedShowConfig(t)
+			loadShowConfig(t, "hunter:\n  packets:\n    delivery_profile: "+tc.profile+"\n  disk_buffer:\n    enabled: true\n    max_mb: 7\n")
+			stdout, stderr, err := executeShowConfig(t, "--effective", "--source", tc.source)
+			if tc.conflict != "" {
+				require.EqualError(t, err, tc.conflict)
+				require.Empty(t, stdout)
+			} else {
+				require.NoError(t, err)
+				require.Empty(t, stderr)
+				_, rows := decodeShowResources(t, stdout)
+				require.Equal(t, true, rows["hunter.disk_buffer.enabled"]["effective"])
+				require.Equal(t, json.Number("7340032"), rows["hunter.disk_buffer.max_mb"]["effective"])
+			}
+
+			t.Setenv("LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED", "false")
+			stdout, stderr, err = executeShowConfig(t, "--effective", "--source", tc.source)
+			require.NoError(t, err)
+			require.Empty(t, stderr)
+			_, rows := decodeShowResources(t, stdout)
+			enabled, size := rows["hunter.disk_buffer.enabled"], rows["hunter.disk_buffer.max_mb"]
+			require.Equal(t, false, enabled["requested"])
+			require.Equal(t, "environment", enabled["source"])
+			if tc.conflict != "" {
+				require.Equal(t, "inactive", enabled["status"])
+				require.Nil(t, enabled["effective"])
+			} else {
+				require.Equal(t, "active", enabled["status"])
+				require.Equal(t, false, enabled["effective"])
+			}
+			require.Equal(t, json.Number("7"), size["requested"])
+			require.Equal(t, "inactive", size["status"])
+			require.Nil(t, size["effective"])
+		})
+	}
+}
+
+func TestShowConfigEffectiveDiskOverflowIsHunterScoped(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, "hunter:\n  packets:\n    delivery_profile: reliable\ntap:\n  disk_buffer:\n    enabled: true\n")
+	stdout, _, err := executeShowConfig(t, "--effective")
+	require.NoError(t, err)
+	report, rows := decodeShowResources(t, stdout)
+	require.Equal(t, "hunter", report.Role)
+	require.Equal(t, "default", rows["hunter.disk_buffer.enabled"]["source"])
+	require.Nil(t, rows["hunter.disk_buffer.enabled"]["effective"])
+	stdout, _, err = executeShowConfig(t, "--effective", "--source", "tap")
+	require.EqualError(t, err, "--source must be live or offline")
+	require.Empty(t, stdout)
+}
+
 func TestShowConfigEffectiveValidationDoesNotEchoInvalidResourceOrSecrets(t *testing.T) {
 	isolatedShowConfig(t)
 	loadShowConfig(t, "api_key: PRIVATE_FAILURE_CREDENTIAL\nhunter:\n  batch_size: 12\n")

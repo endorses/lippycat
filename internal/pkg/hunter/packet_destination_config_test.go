@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,6 +12,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,6 +28,31 @@ func packetAccessPreflightConfig(t *testing.T, root string) Config {
 			Spool: packetforwarding.SpoolConfig{Directory: filepath.Join(root, "raw"), Protection: "private"}},
 		EventSpoolDir: filepath.Join(root, "events"), DiskBufferDir: filepath.Join(root, "overflow"),
 		FilterPolicy: filterpolicy.Config{Mode: "shared", Domain: "shared", AuthorityID: "authority", TrustedCertFile: "not-opened-policy-certificate.pem", StateFile: filepath.Join(root, "policy")},
+	}
+}
+
+func TestReliablePacketStartupRejectsLegacyDiskOverflow(t *testing.T) {
+	for _, source := range []string{"live", "offline"} {
+		t.Run(source, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "persistent")
+			cfg := packetAccessPreflightConfig(t, root)
+			cfg.FilterPolicy = filterpolicy.Config{}
+			cfg.DiskBufferEnabled = true
+			if source == "offline" {
+				input, err := os.Create(filepath.Join(t.TempDir(), "empty.pcap"))
+				require.NoError(t, err)
+				require.NoError(t, pcapgo.NewWriter(input).WriteFileHeader(65535, layers.LinkTypeEthernet))
+				require.NoError(t, input.Close())
+				cfg.OfflineFiles = []string{input.Name()}
+			}
+			spool, err := cfg.Packets.SpoolConfig(cfg.HunterID)
+			require.NoError(t, err)
+			require.NoError(t, packetspool.Initialize(spool))
+			h, err := New(cfg)
+			require.Nil(t, h)
+			require.EqualError(t, err, "reliable raw packets cannot use legacy destructive disk overflow; preserve/migrate it explicitly")
+			require.NoDirExists(t, cfg.DiskBufferDir)
+		})
 	}
 }
 

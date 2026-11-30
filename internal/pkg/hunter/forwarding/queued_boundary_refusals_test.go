@@ -31,13 +31,13 @@ func TestDequeuedCaptureGateRefusalRecordsRetirementOnly(t *testing.T) {
 			var productionCalls, captureCalls, derivedCalls, handoffs atomic.Int32
 			refused := make(chan struct{})
 			manager := New(Config{BatchSize: 1, BatchTimeout: time.Hour,
-				ProductionAllowed: func() bool {
+				ProductionDecision: func() ProductionDecision {
 					productionCalls.Add(1)
 					if gate == "production" {
 						close(refused)
-						return false
+						return ProductionRefused
 					}
-					return true
+					return ProductionAdmitted
 				},
 				CaptureAllowed: func(time.Time) bool { captureCalls.Add(1); close(refused); return false },
 				LearnedCapture: func(capture.PacketInfo) (*pipeline.PacketEnvelope, error) {

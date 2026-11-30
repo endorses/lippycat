@@ -2,6 +2,7 @@ package capture
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -41,38 +42,36 @@ type offlineCursor struct {
 	onOriginalRecord    func()
 	highWater           *offlineObservationClock // Shared pass clock, independent of the original record timestamp.
 
-	scanBuffer         []byte // Borrowed only by synchronous locator preparation.
-	backings           *offline.BackingRegistry
-	backingID          uint32
-	backingInput       *offline.BackingInput
-	ngFraming          *checkedNGReader
-	readerEOF          bool
-	reader             offlinePacketReader
-	closer             io.Closer
-	decompressor       io.Closer
-	linkType           layers.LinkType
-	bpf                *bpfutil.OfflinePredicate
-	predicate          *bpfutil.Predicate
-	bpfByLink          map[layers.LinkType]*bpfutil.OfflinePredicate
-	sectionKnown       bool
-	sectionID          uint32
-	fragmentNamespaces map[uint32]string
-	ip6Domains         map[uint32]*IPv6Defragmenter
-	path               string
-	sourceIndex        uint32
-	sequence           uint64
-	previous           time.Time
-	hasPrevious        bool
-	allowRegression    bool // External sorting and finite source-order replay accept backward timestamps.
-	ip4                *IPv4Defragmenter
-	ip6                *IPv6Defragmenter
-	cleanup            time.Time
-	closed             bool
-	spiCache           *ttlCache[espAssociationKey, layers.IPProtocol]
-	fragCache          *ttlCache[espFragmentKey, ipv6FragInfo]
-	espClock           offlineObservationClock
-	fragmentEstimate   int
-	espConfig          OfflineESPConfig
+	scanBuffer       []byte // Borrowed only by synchronous locator preparation.
+	backings         *offline.BackingRegistry
+	backingID        uint32
+	backingInput     *offline.BackingInput
+	ngFraming        *checkedNGReader
+	readerEOF        bool
+	reader           offlinePacketReader
+	closer           io.Closer
+	decompressor     io.Closer
+	linkType         layers.LinkType
+	bpf              *bpfutil.OfflinePredicate
+	predicate        *bpfutil.Predicate
+	bpfByLink        map[layers.LinkType]*bpfutil.OfflinePredicate
+	sectionKnown     bool
+	sectionID        uint32
+	path             string
+	sourceIndex      uint32
+	sequence         uint64
+	previous         time.Time
+	hasPrevious      bool
+	allowRegression  bool // External sorting and finite source-order replay accept backward timestamps.
+	ip4              *IPv4Defragmenter
+	ip6              *IPv6Defragmenter
+	cleanup          time.Time
+	closed           bool
+	spiCache         *ttlCache[espAssociationKey, layers.IPProtocol]
+	fragCache        *ttlCache[espFragmentKey, ipv6FragInfo]
+	espClock         offlineObservationClock
+	fragmentEstimate int
+	espConfig        OfflineESPConfig
 }
 
 func newOfflineCursor(ctx context.Context, dev pcaptypes.PcapInterface, filter string, sourceIndex uint32) (_ *offlineCursor, err error) {
@@ -320,10 +319,7 @@ func (c *offlineCursor) Close() error {
 	}
 	c.fragmentDiagnostics.retireIPv4(c.ip4)
 	c.ip4 = nil
-	for _, domain := range c.ip6Domains {
-		domain.Close()
-	}
-	c.ip6Domains, c.fragmentNamespaces, c.bpfByLink = nil, nil, nil
+	c.bpfByLink = nil
 	if c.ip6 != nil {
 		c.ip6.Close()
 	}
@@ -412,9 +408,6 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 				}
 				// No later record can complete this file's fragments. Release its
 				// shared-pool reservations before priming another input argument.
-				for _, domain := range c.ip6Domains {
-					domain.Close()
-				}
 				if c.ip6 != nil {
 					c.ip6.Close()
 				}
@@ -534,7 +527,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 					if int(ip4.Length) < int(ip4.IHL)*4 || int(ip4.Length)-int(ip4.IHL)*4 > len(ip4.Payload) {
 						return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv4 fragment", c.path)
 					}
-					reassembledIP, err := c.ip4.DefragIPv4ScopedWithTimestamp(ip4, effectiveTimestamp, c.fragmentNamespaces[location.Context.InterfaceID])
+					namespace, err := fragmentNamespace(newPacket, ip4, "")
+					if err != nil {
+						return PacketInfo{}, err
+					}
+					reassembledIP, err := c.ip4.DefragIPv4ScopedWithTimestamp(ip4, effectiveTimestamp, namespace)
 					if err != nil {
 						return PacketInfo{}, fmt.Errorf("offline source %q IPv4 reassembly: %w", c.path, err)
 					}
@@ -571,7 +568,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 						if int(ip6.Length) > capturedPayload {
 							return PacketInfo{}, fmt.Errorf("offline source %q contains a truncated IPv6 fragment", c.path)
 						}
-						reassembledIP6, err := c.ip6Domains[location.Context.InterfaceID].DefragIPv6WithTimestamp(ip6, frag, effectiveTimestamp)
+						namespace, err := fragmentNamespace(newPacket, ip6, "")
+						if err != nil {
+							return PacketInfo{}, err
+						}
+						reassembledIP6, err := c.ip6.DefragIPv6ScopedWithTimestamp(ip6, frag, effectiveTimestamp, namespace)
 						if err != nil {
 							return PacketInfo{}, fmt.Errorf("offline source %q IPv6 reassembly: %w", c.path, err)
 						}
@@ -597,6 +598,11 @@ func (c *offlineCursor) next(ctx context.Context, decoder *offlinePacketDecoder)
 			newPacket, effectiveLinkType, original = normalized, effectiveLink, record
 			if original != nil && len(original.Recipe().Steps) > 0 {
 				derived = true
+			} else if original == nil && !derived {
+				// Legacy fragment normalization can extract a tunneled fragment
+				// or synthesize transport bytes without an original/recipe owner.
+				// Equal sizes do not establish that a source locator is valid.
+				derived = effectiveLinkType != c.linkType || !bytes.Equal(newPacket.Data(), data)
 			}
 		}
 
@@ -679,30 +685,19 @@ func (c *offlineCursor) resetESPCaches() {
 	c.fragCache = newTTLCacheWithClock[espFragmentKey, ipv6FragInfo](30*time.Second, now)
 }
 
-// selectRecordDomain keeps packet decoding and native fragment state within the
-// physical section/interface. All IPv4 keys and IPv6 scopes share their original
-// aggregate owner limits; an interface never creates another resource allowance.
+// A section ending retires all its pending datagrams. Inside a section the
+// checked physical namespace separates interfaces and encapsulations under
+// the same retained-state limits, without a permanent entry for each VLAN.
 func (c *offlineCursor) selectRecordDomain(info offline.CaptureContext) error {
-	if !c.sectionKnown || c.sectionID != info.SectionID {
-		for _, namespace := range c.fragmentNamespaces {
-			c.ip4.DiscardNamespace(namespace)
-		}
-		for _, domain := range c.ip6Domains {
-			domain.Close()
-		}
-		if c.sectionKnown {
-			c.resetESPCaches()
-			c.fragmentEstimate = 0
-			c.bpfByLink = make(map[layers.LinkType]*bpfutil.OfflinePredicate)
-		}
-		c.fragmentNamespaces = make(map[uint32]string)
-		c.ip6Domains = make(map[uint32]*IPv6Defragmenter)
-		c.sectionID, c.sectionKnown = info.SectionID, true
+	if c.sectionKnown && c.sectionID != info.SectionID {
+		c.ip4.discardPending()
+		c.ip6.Close()
+		c.ip6 = c.ip6.NewScope()
+		c.resetESPCaches()
+		c.fragmentEstimate = 0
+		c.bpfByLink = make(map[layers.LinkType]*bpfutil.OfflinePredicate)
 	}
-	if _, ok := c.fragmentNamespaces[info.InterfaceID]; !ok {
-		c.fragmentNamespaces[info.InterfaceID] = fmt.Sprintf("%d/%d", info.SectionID, info.InterfaceID)
-		c.ip6Domains[info.InterfaceID] = c.ip6.NewScope()
-	}
+	c.sectionID, c.sectionKnown = info.SectionID, true
 	c.linkType = layers.LinkType(info.LinkType)
 	return c.selectBPF(c.linkType)
 }

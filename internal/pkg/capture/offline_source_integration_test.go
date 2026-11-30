@@ -345,6 +345,16 @@ func TestOfflineSourceOrderExpiresESPContextAtCaptureHighWater(t *testing.T) {
 			require.Equal(t, fresh, got[1].ObservationTime)
 			require.Nil(t, got[2].Packet.Layer(scenario.transport), "the older timestamp cannot restore expired ESP evidence")
 			require.Equal(t, scenario.continuation, got[2].Packet.Data())
+			if scenario.name == "fragment context" {
+				require.True(t, got[0].Provenance.Derived)
+				require.True(t, got[1].Provenance.Derived)
+				require.Nil(t, got[1].OriginalRecord())
+				// The removed fragment header and the synthetic UDP header
+				// are both eight bytes. Length alone cannot detect this rewrite.
+				require.Len(t, got[1].Packet.Data(), len(scenario.continuation))
+				require.NotEqual(t, scenario.continuation, got[1].Packet.Data())
+				require.False(t, got[2].Provenance.Derived, "expired context leaves the physical fragment unchanged")
+			}
 			require.Equal(t, backwards, got[2].Packet.Metadata().Timestamp)
 			require.Equal(t, backwards, got[2].Provenance.OriginalCapture.Timestamp)
 			require.Equal(t, high, got[2].ObservationTime)

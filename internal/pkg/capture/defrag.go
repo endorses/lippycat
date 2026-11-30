@@ -351,6 +351,16 @@ func (d *IPv4Defragmenter) DiscardOlderThan(t time.Time) int {
 	return d.discardThroughLocked(t)
 }
 
+// discardPending retires the current file section's retained datagrams while
+// preserving the cursor's aggregate counters and high-water clock.
+func (d *IPv4Defragmenter) discardPending() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, fragments := range d.ipFlows {
+		d.removeLocked(fragments)
+	}
+}
+
 // DiscardNamespace retires retained fragments from one observation domain.
 // Other domains, shared clock progress and cumulative expiry statistics remain
 // unchanged. It returns the number of retired datagrams.

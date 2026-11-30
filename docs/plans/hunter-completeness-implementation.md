@@ -16288,3 +16288,7 @@ The hunter and tap install exact filters on supported Linux interfaces before en
 ### Inspect forwarding profiles and processor failover settings
 
 The hunter effective configuration report now covers 57 settings. It shows the configured forwarding mode, both delivery profiles, the connection deadline, reconnect attempts and the two per-processor cooldown bounds. This advances the configuration diagnostics item. [CLI output and startup checks](../research/hunter-completeness-coverage.md#effective-forwarding-profiles-and-failover-settings).
+
+### Isolate replay fragments by VLAN and identify transformed records
+
+IPv4 and IPv6 fragment reassembly now uses the physical capture scope and encapsulation up to the fragmented header. Hunter and native tap both reconstruct separate datagrams when the same IP tuple and fragment ID appear on two VLANs. Indexed replay and processor PCAP output also preserve the bytes of transformed fragment views. Retaining all contributing physical records of a reassembled datagram remains open. [Role, capacity and output regressions](../research/hunter-completeness-coverage.md#offline-fragment-isolation-and-derived-records).

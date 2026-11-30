@@ -395,3 +395,85 @@ func TestOfflineMultiDomainIndexedBackingResolution(t *testing.T) {
 		})
 	}
 }
+
+// OfflineFragmentVLANFixture is shared with the external hunter/tap entry-point test.
+func OfflineFragmentVLANFixture(t *testing.T, ipv6 bool, firstPayload, secondPayload []byte) []byte {
+	t.Helper()
+	first := udpFragmentFrames(t, ipv6, 2000, firstPayload)
+	second := udpFragmentFrames(t, ipv6, 2000, secondPayload)
+	fixture := multidomainFixture{}
+	fixture.section(binary.LittleEndian)
+	fixture.intf(layers.LinkTypeEthernet, 6, 0)
+	add := func(seq uint32, vlan uint16, ip []byte) {
+		frame := fragmentEthernet(t, ip, ipv6)
+		fixture.packet(6, 0, uint64(seq), espCacheVLAN(t, frame.Data(), vlan))
+	}
+	add(1, 10, first[0])
+	add(2, 20, second[1])
+	add(3, 10, first[1])
+	add(4, 20, second[0])
+	return fixture.raw
+}
+
+// Interleave fragments with identical IP tuples and IDs on one file interface.
+// A mixed datagram is syntactically valid, so assert the selected payload and
+// completing physical ordinal as well as the number of emitted packets.
+func TestOfflineFragmentVLANIsolation(t *testing.T) {
+	for _, ipv6 := range []bool{false, true} {
+		t.Run(map[bool]string{false: "IPv4", true: "IPv6"}[ipv6], func(t *testing.T) {
+			firstPayload := bytes.Repeat([]byte("a"), 64)
+			secondPayload := bytes.Repeat([]byte("b"), 64)
+			fixture := OfflineFragmentVLANFixture(t, ipv6, firstPayload, secondPayload)
+			cursor, err := cursorFromBytes(t, fixture)
+			require.NoError(t, err)
+			for i, want := range [][]byte{firstPayload, secondPayload} {
+				info, err := cursor.Next(t.Context())
+				require.NoError(t, err)
+				require.EqualValues(t, i+2, info.Provenance.PhysicalOrdinal)
+				require.Equal(t, want, info.Packet.TransportLayer().LayerPayload())
+				require.EqualValues(t, 10*(i+1), info.Packet.Layer(layers.LayerTypeDot1Q).(*layers.Dot1Q).VLANIdentifier)
+			}
+			_, err = cursor.Next(t.Context())
+			require.ErrorIs(t, err, io.EOF)
+		})
+	}
+}
+
+func TestOfflineFragmentVLANSharesCapacityUntilSectionRetires(t *testing.T) {
+	for _, ipv6 := range []bool{false, true} {
+		for _, newSection := range []bool{false, true} {
+			t.Run(map[bool]string{false: "IPv4", true: "IPv6"}[ipv6]+"/"+map[bool]string{false: "shared limit", true: "released section"}[newSection], func(t *testing.T) {
+				frames := udpFragmentFrames(t, ipv6, 2000, bytes.Repeat([]byte("x"), 64))
+				fixture := multidomainFixture{}
+				section := func() { fixture.section(binary.LittleEndian); fixture.intf(layers.LinkTypeEthernet, 6, 0) }
+				add := func(tick uint64, vlan uint16, part int) {
+					fixture.packet(6, 0, tick, espCacheVLAN(t, fragmentEthernet(t, frames[part], ipv6).Data(), vlan))
+				}
+				section()
+				add(1, 10, 0)
+				if newSection {
+					section()
+				}
+				add(2, 20, 0)
+				add(3, 20, 1)
+				options := CaptureOptions{ReassembleIPFragments: true, IPv4Defrag: IPv4DefragConfig{MaxDatagrams: 1}, IPv6Defrag: IPv6DefragConfig{MaxDatagrams: 1}}
+				var got []PacketInfo
+				err := RunOfflineSourceOrderStream(t.Context(), []string{multidomainPath(t, fixture.raw)}, "", options, func(_ context.Context, in <-chan PacketInfo) error {
+					for info := range in {
+						got = append(got, info)
+					}
+					return nil
+				})
+				if !newSection {
+					require.ErrorContains(t, err, "capacity exhausted")
+					require.Empty(t, got)
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				require.EqualValues(t, 1, got[0].Provenance.Context.SectionID)
+				require.EqualValues(t, 20, got[0].Packet.Layer(layers.LayerTypeDot1Q).(*layers.Dot1Q).VLANIdentifier)
+			})
+		}
+	}
+}

@@ -550,7 +550,7 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 			local = &pipeline.LocalSelectionProof{RemoteMedia: association.MediaSelectionToken}
 		}
 		h.forwardRTPPacketWithProofAndLocal(association.CallID, pkt, layer, nil, association.InheritedFilterIDs, association.CaptureSelectionProof, func() bool {
-			current, valid := h.capturePolicy.remote.ResolveMedia(packet, interfaceName)
+			current, valid := association.ResolveCurrent(h.capturePolicy.remote, nil, packet, interfaceName)
 			return valid && association.SameSelection(current)
 		}, local)
 		return true

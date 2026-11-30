@@ -83,6 +83,14 @@ type InjectedPacket struct {
 	LocalSIPSelected bool
 	injectionBarrier *tcpInjectionBarrier
 
+	// A native SIP producer records its remote lookup even when it found no
+	// rule. The queued injection cannot acquire later dialog attribution.
+	RemoteSignallingEvaluated bool
+	RemoteSignalling          *capturepolicy.RemoteCallAssociation
+	// DirectSignallingProof records only predicates matched by the native
+	// parser on this SIP message. It shares the injected result's lifetime.
+	DirectSignallingProof capturepolicy.FilterSelectionProof
+
 	// ReleaseSIPResult ends buffer ownership on delivery or retirement without
 	// completing a call. AfterProcess is reserved for processed lifecycle work.
 	ReleaseSIPResult func()

@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -145,6 +146,43 @@ func (m *retentionProofMatcher) CurrentSelection(proof capturepolicy.FilterSelec
 		}
 	}
 	return len(ids) > 0, ids
+}
+
+func TestNativeTapTCPInjectionOwnsBoundedOriginalDirectProof(t *testing.T) {
+	for _, exhausted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "owned", true: "quota"}[exhausted], func(t *testing.T) {
+			owner := sipretention.New(32<<10, 1<<20)
+			queue := make(chan source.InjectedPacket, 1)
+			handler := NewTapTCPHandler(queue)
+			t.Cleanup(handler.Close)
+			require.NoError(t, handler.SetSIPRetention(owner))
+			require.NoError(t, handler.SetCapturePolicies(CapturePolicies{Signalling: SignallingMatched, Media: MediaProcessor}, nil))
+			id := "original"
+			if exhausted {
+				id = strings.Repeat("x", 32<<10)
+			}
+			matcher := &retentionProofMatcher{proof: capturepolicy.FilterSelectionProof{id: {1}}}
+			handler.SetApplicationFilter(matcher)
+			accepted := handler.HandleSIPMessageAt(tapPolicyMessage(), "policy", "192.0.2.1:5060", "198.51.100.2:5060", testNetFlow(t, "192.0.2.1", "198.51.100.2"), testTransportFlow(t, 5060, 5060), time.Unix(1, 0))
+			require.Equal(t, !exhausted, accepted)
+			handler.Close()
+			if exhausted {
+				require.Empty(t, queue)
+				require.Positive(t, owner.Snapshot().PayloadRejected)
+			} else {
+				require.Len(t, queue, 1)
+				item := <-queue
+				matcher.proof[id] = [32]byte{2}
+				require.True(t, item.RemoteSignallingEvaluated)
+				require.Equal(t, capturepolicy.FilterSelectionProof{id: {1}}, item.DirectSignallingProof)
+				require.Positive(t, owner.Snapshot().PayloadBytes)
+				item.AfterProcess()
+				item.ReleaseSIPResult()
+			}
+			require.Zero(t, owner.Snapshot().PayloadBytes)
+			require.Zero(t, owner.Snapshot().MetadataBytes)
+		})
+	}
 }
 
 func TestTapProofMergePrechargesReplacementAndPreservesDirectMatchOnRefusal(t *testing.T) {

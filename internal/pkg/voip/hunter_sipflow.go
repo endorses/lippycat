@@ -190,7 +190,7 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 			if s.capturePolicy.remote == nil {
 				return false
 			}
-			association, valid := s.capturePolicy.remote.ResolveSignalling(receipt.event, captureadapter.ToPacketInfo(env).Packet, env.Source.InterfaceName)
+			association, valid := receipt.proof.ResolveCurrent(s.capturePolicy.remote, &receipt.event, captureadapter.ToPacketInfo(env).Packet, env.Source.InterfaceName)
 			return valid && receipt.proof.SameSelection(association)
 		}
 		return true
@@ -250,7 +250,7 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 		var association RemoteCallAssociation
 		current := false
 		if s.capturePolicy != nil && s.capturePolicy.remote != nil {
-			association, current = s.capturePolicy.remote.ResolveSignalling(receipt.event, packet, env.Source.InterfaceName)
+			association, current = receipt.proof.ResolveCurrent(s.capturePolicy.remote, &receipt.event, packet, env.Source.InterfaceName)
 		}
 		if !current || association.CallID != input.Result.CallID || !receipt.proof.SameSelection(association) {
 			if receipt.required {
@@ -284,7 +284,7 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			if s.capturePolicy == nil || s.capturePolicy.remote == nil {
 				return false
 			}
-			current, valid := s.capturePolicy.remote.ResolveSignalling(receipt.event, packet, env.Source.InterfaceName)
+			current, valid := receipt.proof.ResolveCurrent(s.capturePolicy.remote, &receipt.event, packet, env.Source.InterfaceName)
 			return valid && receipt.proof.SameSelection(current)
 		}
 	}

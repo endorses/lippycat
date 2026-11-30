@@ -242,6 +242,17 @@ func tapRemoteAssociation(call mediarules.CallAssociation, session mediarules.Se
 }
 
 func (r *tapMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {
+	return r.resolveMedia(packet, iface, [32]byte{})
+}
+
+func (r *tapMediaRules) ResolveOriginalRule(token [32]byte, event *sip.Event, packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {
+	if event == nil {
+		return r.resolveMedia(packet, iface, token)
+	}
+	return r.resolveSignalling(*event, packet, iface, token)
+}
+
+func (r *tapMediaRules) resolveMedia(packet gopacket.Packet, iface string, original [32]byte) (voip.RemoteCallAssociation, bool) {
 	domain, mapped := r.domains[iface]
 	sequence := r.store.Status().Sequence
 	if !mapped || !r.ready(sequence) || packet == nil || packet.NetworkLayer() == nil {
@@ -251,7 +262,7 @@ func (r *tapMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (voip
 	if !ok {
 		return voip.RemoteCallAssociation{}, false
 	}
-	resolved := voiprules.ResolvePacket(r.store.Core(), facts, max(1, r.maxCandidates))
+	resolved := voiprules.ResolvePacketForRule(r.store.Core(), facts, max(1, r.maxCandidates), r.store.OrdinarySelection(sequence, original))
 	if !resolved.Resolved || resolved.Rule == nil {
 		return voip.RemoteCallAssociation{}, false
 	}
@@ -270,6 +281,12 @@ func (r *tapMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (voip
 		for _, ref := range rule.Call.SelectionGrants {
 			association.InheritedFilterIDs = append(association.InheritedFilterIDs, ref.ID)
 		}
+	} else {
+		token, valid := r.store.Core().CurrentSelectionToken(rule.ID, rule.Revision, sequence)
+		if !valid {
+			return voip.RemoteCallAssociation{}, false
+		}
+		association.MediaSelectionToken = token
 	}
 	if !r.ready(sequence) {
 		return voip.RemoteCallAssociation{}, false
@@ -278,16 +295,27 @@ func (r *tapMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (voip
 }
 
 func (r *tapMediaRules) ResolveSignalling(event sip.Event, packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {
+	return r.resolveSignalling(event, packet, iface, [32]byte{})
+}
+
+func (r *tapMediaRules) resolveSignalling(event sip.Event, packet gopacket.Packet, iface string, original [32]byte) (voip.RemoteCallAssociation, bool) {
 	domain, mapped := r.domains[iface]
 	sequence := r.store.Status().Sequence
 	if !mapped || !r.ready(sequence) || event.CallID == "" || event.FromTag == "" || event.ToTag == "" || event.CSeqMethod == "" || packet == nil || packet.NetworkLayer() == nil || (event.Method != "RESPONSE" && event.Method != event.CSeqMethod) {
 		return voip.RemoteCallAssociation{}, false
 	}
-	resolved := r.store.ResolveDialogInDomain(domain, event.CallID, event.FromTag, event.ToTag)
-	if resolved.Resolved && r.ready(sequence) {
-		return tapRemoteAssociation(resolved.Call, r.store.Status().Session), true
+	resolved := r.store.ResolveDialogForRule(domain, event.CallID, event.FromTag, event.ToTag, sequence, original)
+	if !resolved.Resolved || resolved.Rule == nil {
+		return voip.RemoteCallAssociation{}, false
 	}
-	return voip.RemoteCallAssociation{}, false
+	rule := resolved.Rule
+	token, valid := r.store.Core().CurrentSelectionToken(rule.ID, rule.Revision, sequence)
+	if !valid {
+		return voip.RemoteCallAssociation{}, false
+	}
+	association := tapRemoteAssociation(rule.Call, rule.Session)
+	association.MediaSelectionToken = token
+	return association, true
 }
 
 // ValidateMediaProof preserves original capture time during queued release.

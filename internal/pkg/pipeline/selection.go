@@ -10,6 +10,7 @@ type RemoteSignallingSelection struct {
 	Session, Generation, SelectionRevision, CapturePolicyRevision, ControlGeneration uint64
 	ProcessorID                                                                      string
 	ProofDigest                                                                      [32]byte
+	RuleLifetime                                                                     [32]byte
 	InheritedFilterIDs                                                               []string
 }
 

@@ -67,7 +67,7 @@ type Rule struct {
 }
 
 type Resolution struct {
-	// Rule is an owned exact media rule for the unambiguous resolved owner.
+	// Rule is an owned exact rule for the unambiguous media or dialog owner.
 	Rule      *Rule
 	Call      CallAssociation
 	Resolved  bool

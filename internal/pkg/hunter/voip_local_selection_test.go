@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
@@ -38,6 +39,77 @@ func (f voipQueuedForwarder) LocalSignallingSelectionProof() *pipeline.LocalSele
 
 func queuedVoIPSIP(method, user string) []byte {
 	return []byte(fmt.Sprintf("%s sip:bob@example.test SIP/2.0\r\nFrom: <sip:%s@example.test>;tag=original\r\nTo: <sip:bob@example.test>;tag=peer\r\nCall-ID: queued-lifetime\r\nCSeq: 1 %s\r\nContent-Length: 0\r\n\r\n", method, user, method))
+}
+
+func TestHunterQueuedRemoteSignallingRequiresOriginalRuleLifetime(t *testing.T) {
+	for _, update := range []string{"renew", "equivalent peer", "remove and re-add"} {
+		t.Run(update, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			owner := mediaRuleHunterFixture(t)
+			rule := currentMediaRule()
+			rule.Call.CallID, rule.Call.FromTag, rule.Call.ToTag = "queued-lifetime", "original", "peer"
+			rule.Call.FilterIDs = []string{"selected", "other"}
+			store := owner.mediaRules.store
+			control, err := store.StartSession(rule.Session.ProcessorID, rule.Session)
+			require.NoError(t, err)
+			require.NoError(t, store.ApplySnapshot(control, 1, []mediarules.Rule{rule}))
+			collector := stats.New()
+			queue := make(chan *pipeline.PacketBatch, 3)
+			manager := forwarding.New(forwarding.Config{BatchSize: 1, DeferAdmission: true, ValidateRemoteSignalling: owner.remoteSignallingSelectionCurrent}, collector, nil, ctx, queue)
+			t.Cleanup(func() { cancel(); manager.Wait(); require.NoError(t, manager.Close()) })
+			af, err := NewApplicationFilter(nil)
+			require.NoError(t, err)
+			t.Cleanup(af.Close)
+			require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "direct", Enabled: true, Type: management.FilterType_FILTER_SIP_USER, Pattern: "direct"}}))
+			manager.SetApplicationFilter(af)
+			owner.packetProducer, owner.applicationFilter, owner.statsCollector = manager, af, collector
+			buffers := voip.NewBufferManager(time.Minute, 10)
+			t.Cleanup(buffers.Close)
+			tracker := voip.NewCallTracker()
+			t.Cleanup(tracker.Shutdown)
+			handler := voip.NewHunterForwardHandler(tracker, voipQueuedForwarder{owner}, buffers)
+			t.Cleanup(handler.Close)
+			handler.SetApplicationFilter(af)
+			require.NoError(t, handler.SetCapturePolicies(voip.CapturePolicies{Signalling: voip.SignallingMatched, Media: voip.MediaProcessor}, owner.mediaRules))
+			nf := gopacket.NewFlow(layers.EndpointIPv4, []byte{192, 0, 2, 1}, []byte{198, 51, 100, 2})
+			tf := gopacket.NewFlow(layers.EndpointTCPPort, []byte{0x13, 0xc4}, []byte{0x13, 0xc4})
+			for i, user := range []string{"remote", "direct"} {
+				require.True(t, handler.HandleSIPMessageAt(queuedVoIPSIP("BYE", user), rule.Call.CallID, "192.0.2.1:5060", "198.51.100.2:5060", nf, tf, time.Now()))
+				require.Eventually(t, func() bool { return len(queue) == i+1 }, time.Second, time.Millisecond)
+			}
+			if update == "renew" {
+				rule.Revision++
+				rule.ExpiresAt = rule.ExpiresAt.Add(time.Second)
+				require.NoError(t, store.ApplyDelta(control, 2, []mediarules.Rule{rule}, nil))
+			} else if update == "equivalent peer" {
+				peer := rule
+				peer.ID, peer.Revision = "another", 2
+				peer.Call.FilterIDs = []string{"other", "selected"}
+				require.NoError(t, store.ApplyDelta(control, 2, []mediarules.Rule{peer}, nil))
+			} else {
+				require.NoError(t, store.ApplyDelta(control, 2, nil, []string{rule.ID}))
+				require.NoError(t, store.ApplySnapshot(control, 3, []mediarules.Rule{rule}))
+			}
+			stream := &queuedSelectionStream{ctx: ctx, sent: make(chan *data.PacketBatch, 3)}
+			manager.SetStream(stream)
+			manager.ReleaseAdmission()
+			wait, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			require.NoError(t, manager.WaitDelivery(wait))
+			if update != "remove and re-add" {
+				require.Len(t, stream.sent, 2)
+				for range 2 {
+					require.ElementsMatch(t, []string{"selected", "other"}, (<-stream.sent).Packets[0].InheritedMatchedFilterIds)
+				}
+			} else {
+				require.Len(t, stream.sent, 1)
+				packet := (<-stream.sent).Packets[0]
+				require.Equal(t, []string{"direct"}, packet.MatchedFilterIds)
+				require.Empty(t, packet.InheritedMatchedFilterIds)
+			}
+		})
+	}
 }
 func TestVoIPInheritedAlternativesReachRealQueueWithOriginalLifetimes(t *testing.T) {
 	for _, change := range []string{"partial", "equivalent", "remove-readd", "replacement"} {

@@ -98,7 +98,7 @@ func TestHunterQueuedLearnedBindingCannotReviveAfterIdenticalReadd(t *testing.T)
 
 func TestMixedLearnedHunterRechecksCallOwnershipAtTransport(t *testing.T) {
 	for _, tier := range []string{"memory", "disk"} {
-		for _, update := range []string{"unrelated", "competing"} {
+		for _, update := range []string{"unrelated", "competing", "equivalent"} {
 			t.Run(tier+"/"+update, func(t *testing.T) {
 				h := &Hunter{config: Config{
 					HunterID: "edge", Interfaces: []string{"capture0"}, VoIPMode: true, VoIPMediaPolicy: "processor",
@@ -147,10 +147,14 @@ func TestMixedLearnedHunterRechecksCallOwnershipAtTransport(t *testing.T) {
 				other.Call.FilterIDs = []string{"another-filter"}
 				if update == "unrelated" {
 					other.Endpoints[0].Key.Port++
+				} else if update == "equivalent" {
+					other = original
+					other.ID = "a-new-equivalent"
+					other.Revision = 2
 				}
 				require.NoError(t, h.mediaRules.store.ApplyDelta(control, 2, []mediarules.Rule{other}, nil))
 				_, unique := h.mediaRules.ResolveMedia(raw, "capture0")
-				require.Equal(t, update == "unrelated", unique)
+				require.Equal(t, update != "competing", unique)
 				stream := &queuedSelectionStream{ctx: ctx, sent: make(chan *data.PacketBatch, 1)}
 				manager.SetStream(stream)
 				manager.ReleaseAdmission()

@@ -113,6 +113,22 @@ func (s *Store) ResolveDialogInDomain(domain mediaadmission.DomainID, callID, fr
 	return voiprules.ResolveDialogInDomain(s.ActiveRules(), s.config.HunterID, domain, callID, fromTag, toTag)
 }
 
+func (s *Store) ResolveDialogForRule(domain mediaadmission.DomainID, callID, fromTag, toTag string, sequence uint64, token [32]byte) Resolution {
+	return voiprules.ResolveDialogForRule(s.ActiveRules(), s.config.HunterID, domain, callID, fromTag, toTag, s.OrdinarySelection(sequence, token))
+}
+
+// OrdinarySelection restricts a resolved candidate to a previously observed
+// local lifetime. A zero token requests initial selection without a restriction.
+func (s *Store) OrdinarySelection(sequence uint64, token [32]byte) func(Rule) bool {
+	if token == ([32]byte{}) {
+		return nil
+	}
+	return func(rule Rule) bool {
+		current, valid := s.core.CurrentSelectionToken(rule.ID, rule.Revision, sequence)
+		return valid && len(rule.Call.SelectionGrants) == 0 && current == token
+	}
+}
+
 func ToBinding(rule Rule) core.Binding               { return voiprules.ToBinding(rule) }
 func FromBinding(binding core.Binding) (Rule, error) { return voiprules.FromBinding(binding) }
 func toBindings(rules []Rule) []core.Binding {

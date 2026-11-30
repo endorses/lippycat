@@ -62,7 +62,9 @@ type RemoteCallAssociation struct {
 	ToTag                 string
 	InheritedFilterIDs    []string
 	CaptureSelectionProof []byte
-	// MediaSelectionToken is the current resolver's ordinary media rule lifetime.
+	// MediaSelectionToken identifies the ordinary rule selecting media or a SIP
+	// dialog. A custom resolver can instead rotate its own call lifetime when
+	// a selection ends. Signed media continues to require its original proof.
 	MediaSelectionToken [32]byte
 }
 
@@ -80,6 +82,25 @@ func (a RemoteCallAssociation) Clone() RemoteCallAssociation {
 type RemoteMediaResolver interface {
 	ResolveMedia(gopacket.Packet, string) (RemoteCallAssociation, bool)
 	ResolveSignalling(sharedsip.Event, gopacket.Packet, string) (RemoteCallAssociation, bool)
+}
+
+// ResolveCurrent rechecks the originally selected rule when the resolver owns
+// local lifetimes. Custom resolvers retain their ordinary association checks.
+func (a RemoteCallAssociation) ResolveCurrent(resolver RemoteMediaResolver, event *sharedsip.Event, packet gopacket.Packet, iface string) (RemoteCallAssociation, bool) {
+	if resolver == nil {
+		return RemoteCallAssociation{}, false
+	}
+	if a.MediaSelectionToken != ([32]byte{}) && len(a.CaptureSelectionProof) == 0 {
+		if pinned, ok := resolver.(interface {
+			ResolveOriginalRule([32]byte, *sharedsip.Event, gopacket.Packet, string) (RemoteCallAssociation, bool)
+		}); ok {
+			return pinned.ResolveOriginalRule(a.MediaSelectionToken, event, packet, iface)
+		}
+	}
+	if event != nil {
+		return resolver.ResolveSignalling(*event, packet, iface)
+	}
+	return resolver.ResolveMedia(packet, iface)
 }
 
 // RemoteMediaProofValidator rechecks original capture-time proof separately

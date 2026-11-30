@@ -104,21 +104,41 @@ func resolveOwners(owners map[owner]CallAssociation) Resolution {
 // direction. Initial/early dialogs without both verified tags cannot be matched
 // by Call-ID alone. The processor still validates the message and transaction.
 func ResolveDialog(rules []Rule, hunterID string, callID, fromTag, toTag string) Resolution {
-	return resolveDialog(rules, hunterID, nil, callID, fromTag, toTag)
+	return resolveDialog(rules, hunterID, nil, callID, fromTag, toTag, nil)
 }
 
 // ResolveDialogInDomain additionally requires a rule scoped to this observation
 // domain and configured hunter. Equal tags in another domain cannot select SIP.
 func ResolveDialogInDomain(rules []Rule, hunterID string, domain mediaadmission.DomainID, callID, fromTag, toTag string) Resolution {
-	return resolveDialog(rules, hunterID, &domain, callID, fromTag, toTag)
+	return resolveDialog(rules, hunterID, &domain, callID, fromTag, toTag, nil)
 }
 
-func resolveDialog(rules []Rule, hunterID string, domain *mediaadmission.DomainID, callID, fromTag, toTag string) Resolution {
+// ResolveDialogForRule keeps the full ownership check when an earlier dialog
+// selection must still be backed by its original ordinary rule.
+func ResolveDialogForRule(rules []Rule, hunterID string, domain mediaadmission.DomainID, callID, fromTag, toTag string, eligibleRule func(Rule) bool) Resolution {
+	return resolveDialog(rules, hunterID, &domain, callID, fromTag, toTag, eligibleRule)
+}
+
+func sameFilterIDs(a, b []string) bool {
+	if slices.Equal(a, b) {
+		return true
+	}
+	if len(a) != len(b) {
+		return false
+	}
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
+}
+
+func resolveDialog(rules []Rule, hunterID string, domain *mediaadmission.DomainID, callID, fromTag, toTag string, eligibleRule func(Rule) bool) Resolution {
 	if callID == "" || fromTag == "" || toTag == "" {
 		return Resolution{}
 	}
-	owners := make(map[owner]CallAssociation)
-	for _, rule := range rules {
+	var authority, selected *Rule
+	for i := range rules {
+		rule := &rules[i]
 		if len(rule.Call.SelectionGrants) > 0 {
 			continue
 		}
@@ -135,9 +155,25 @@ func resolveDialog(rules []Rule, hunterID string, domain *mediaadmission.DomainI
 			}
 		}
 		call := rule.Call
-		if call.CallID == callID && ((call.FromTag == fromTag && call.ToTag == toTag) || (call.FromTag == toTag && call.ToTag == fromTag)) {
-			owners[owner{lifetime: call.Lifetime, callID: call.CallID}] = call
+		if call.CallID != callID || !((call.FromTag == fromTag && call.ToTag == toTag) || (call.FromTag == toTag && call.ToTag == fromTag)) {
+			continue
+		}
+		if authority != nil && (call.Lifetime != authority.Call.Lifetime || call.SelectionRevision != authority.Call.SelectionRevision || call.CapturePolicyRevision != authority.Call.CapturePolicyRevision || !sameFilterIDs(call.FilterIDs, authority.Call.FilterIDs)) {
+			return Resolution{Ambiguous: true}
+		}
+		authority = rule
+		if eligibleRule != nil && !eligibleRule(*rule) {
+			continue
+		}
+		// Equivalent placements use a stable rule so queued evidence can follow
+		// the uninterrupted lifetime of the rule that actually selected it.
+		if selected == nil || rule.ID < selected.ID {
+			selected = rule
 		}
 	}
-	return resolveOwners(owners)
+	if selected == nil {
+		return Resolution{}
+	}
+	rule := CloneRule(*selected)
+	return Resolution{Call: rule.Call, Rule: &rule, Resolved: true}
 }

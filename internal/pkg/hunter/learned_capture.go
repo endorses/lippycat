@@ -148,7 +148,7 @@ func (h *Hunter) learnedCaptureAllowed(envelope *pipeline.PacketEnvelope) bool {
 	var callCurrent bool
 	if recheckCall && h.mediaRules != nil {
 		callSequence = runtime.Store.PublicationSequence()
-		current, unique := h.mediaRules.resolveMedia(envelope.Packet(), envelope.Source.InterfaceName, true)
+		current, unique := h.mediaRules.resolveMediaRule(envelope.Packet(), envelope.Source.InterfaceName, true, local.RemoteMedia)
 		callCurrent = unique && current.MediaSelectionToken == local.RemoteMedia
 	}
 	if !captureadapter.ValidateLocalCurrent(runtime.Store, envelope, h.config.HunterID) {

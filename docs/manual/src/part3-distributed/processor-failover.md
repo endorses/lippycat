@@ -54,6 +54,8 @@ The processor lists applicable filters by ID in its registration and initial sub
 
 In hunter and tap file replay, each managed BPF rule evaluates the original frame independently. The frame must pass the local capture filter and at least one enabled managed BPF rule when that family is present. A VLAN decoder in one rule cannot change how another rule reads the frame. Within one operator-authored expression, libpcap retains its usual decoding order.
 
+Live hunter and tap capture currently pass the combined filter to libpcap. A `vlan` clause can change how a later clause reads the frame. For example, combining separate managed rules `vlan and udp` and `tcp` in that order can admit tagged TCP and miss plain TCP. This affects which frames reach live capture.
+
 The authority publishes complete snapshots through `FilterPolicyService.PublishSnapshot` and configures all candidate `replicas`, including cold backups with no connected hunter. Shared-policy RPCs require mutual TLS; publication additionally requires the pinned authority's verified client key and applicable administrative authorization. An arbitrary transport-trusted client cannot mint policy. Signing keys stay on the authority.
 
 <!-- i18n:skip -->

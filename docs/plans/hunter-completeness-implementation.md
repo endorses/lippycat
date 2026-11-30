@@ -16273,3 +16273,7 @@ Native tap now observes the actual replacement capture identity when a live hand
 ### Recheck media ownership when an endpoint becomes ambiguous
 
 Hunter and tap now verify that mixed learned-media references and any call attributed to the packet belong to a consistent rule publication. A new competing owner strips stale call metadata and inherited filter IDs before handoff. [Actual hunter queues and native tap checks](../research/hunter-completeness-coverage.md#recheck-call-ownership-for-mixed-learned-media).
+
+### Check the original ordinary media rule at SIP and RTP handoff
+
+Hunter and native tap retain the local rule lifetime that selected a queued SIP message or RTP packet. Restoring an identical rule cannot release earlier traffic. A renewal and an independent surviving direct SIP filter keep their respective selections. [Rule replacement and handoff tests](../research/hunter-completeness-coverage.md#queued-sip-and-rtp-across-ordinary-media-rule-replacement).

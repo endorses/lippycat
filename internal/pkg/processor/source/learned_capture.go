@@ -158,7 +158,7 @@ func (s *LocalSource) learnedPacket(info capture.PacketInfo) (*policyCapture, er
 		var callCurrent bool
 		if recheckCall {
 			callSequence = runtime.Store.PublicationSequence()
-			now, ok := remote.ResolveMedia(current.Packet(), current.Source.InterfaceName)
+			now, ok := media.ResolveCurrent(remote, nil, current.Packet(), current.Source.InterfaceName)
 			callCurrent = ok && media.SameSelection(now)
 		}
 		direct := s.projectLearnedDirect(current, directProof)

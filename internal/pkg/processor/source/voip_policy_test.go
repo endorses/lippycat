@@ -148,6 +148,49 @@ func TestLocalSourceRemoteMediaRevalidatesOpaqueSelectionAtBatchRelease(t *testi
 		})
 	}
 }
+
+func TestDelayedTCPInjectionUsesOriginalRemoteDialog(t *testing.T) {
+	for _, test := range []struct {
+		name                           string
+		original                       *capturepolicy.RemoteCallAssociation
+		direct, lateDirect, wantRemote bool
+	}{
+		{name: "current", original: &capturepolicy.RemoteCallAssociation{CallID: "policy", MediaSelectionToken: [32]byte{2}}, wantRemote: true},
+		{name: "removed and re-added", original: &capturepolicy.RemoteCallAssociation{CallID: "policy", MediaSelectionToken: [32]byte{1}}},
+		{name: "new direct match after remote withdrawal", original: &capturepolicy.RemoteCallAssociation{CallID: "policy", MediaSelectionToken: [32]byte{1}}, lateDirect: true},
+		{name: "direct survivor without prior remote match", direct: true},
+		{name: "later remote rule alone"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip", BatchSize: 1})
+			s.ctx = t.Context()
+			f := &sourceProofFilter{sourcePolicyFilter: sourcePolicyFilter{direct: test.direct || test.lateDirect}, epoch: 1, target: "alice"}
+			s.SetApplicationFilter(f)
+			remote := &sourcePolicyResolver{active: true, proof: capturepolicy.RemoteCallAssociation{CallID: "policy", MediaSelectionToken: [32]byte{2}, InheritedFilterIDs: []string{"remote"}}}
+			require.NoError(t, s.SetCapturePolicies(capturepolicy.CapturePolicies{Signalling: capturepolicy.SignallingMatched, Media: capturepolicy.MediaProcessor}, remote))
+			injected := InjectedPacket{PacketInfo: sourcePolicyPacket(t, sourcePolicyMessage(), 5060), RemoteSignallingEvaluated: true, RemoteSignalling: test.original}
+			if test.direct {
+				_, _, injected.DirectSignallingProof = f.MatchPacketWithSelectionProof(injected.PacketInfo.Packet)
+			}
+			s.processTCPInjection(injected)
+			if !test.direct && !test.wantRemote {
+				require.Empty(t, s.batches)
+				return
+			}
+			require.Len(t, s.batches, 1)
+			batch := <-s.batches
+			defer batch.RunAfterProcess()
+			batch.RunBeforeProcess()
+			require.Len(t, batch.Envelopes, 1)
+			if test.wantRemote {
+				require.Equal(t, []string{"remote"}, batch.Envelopes[0].MatchedFilterIDs)
+			} else {
+				require.Equal(t, []string{"same-id"}, batch.Envelopes[0].MatchedFilterIDs)
+				require.Empty(t, batch.Envelopes[0].InheritedMatchedFilterIDs)
+			}
+		})
+	}
+}
 func TestLocalSourceAllSIPExportClearsExpiredInheritedEvidence(t *testing.T) {
 	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip"})
 	s.SetApplicationFilter(&sourcePolicyFilter{})

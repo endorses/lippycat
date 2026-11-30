@@ -102,6 +102,11 @@ func TestTapTCPRemoteDialogPreservesActualSource(t *testing.T) {
 	handler.Close()
 	require.Len(t, ch, 1)
 	injected := <-ch
+	require.True(t, injected.RemoteSignallingEvaluated)
+	require.NotNil(t, injected.RemoteSignalling)
+	require.True(t, resolver.proof.SameSelection(*injected.RemoteSignalling))
+	resolver.proof.InheritedFilterIDs[0] = "replacement"
+	require.Equal(t, []string{"remote"}, injected.RemoteSignalling.InheritedFilterIDs)
 	require.Equal(t, "media", injected.PacketInfo.Interface)
 	require.Equal(t, scope, injected.PacketInfo.ObservationScope)
 	require.Equal(t, scope, capture.PacketObservationScope(injected.PacketInfo.Packet))

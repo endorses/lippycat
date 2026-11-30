@@ -786,6 +786,8 @@ For learned diagnostic media, the hunter and tap retain a local record of the ru
 
 A packet selected by learned capture can carry a call ID only while the same call has unique ownership of the media endpoint. If another call claims the endpoint before handoff, the hunter or tap clears the call ID and inherited filter IDs. A still-valid diagnostic observation or independent direct match can pass without claiming either call.
 
+Queued SIP signalling and RTP selected by an ordinary processor media rule require that rule to stay active until handoff. A renewal of the same selection preserves queued packets. Removing the rule and restoring it with the same ID ends the earlier selection. A SIP message with a surviving direct match can still pass with that filter ID.
+
 The best-effort overflow buffer belongs to its current process owner. Startup discards earlier batch files; this buffer does not provide restart recovery. Replay requires the original local admission sidecar, bound to the exact stored bytes and packet count. Missing or changed ordinary selection evidence fails closed. Use the separate reliable packet or event stores for their documented restart guarantees.
 
 For the disk directory, an explicit `--disk-buffer-dir` overrides `LIPPYCAT_HUNTER_DISK_BUFFER_DIR`, then selected YAML `hunter.disk_buffer.dir`, then `/var/tmp/lippycat-buffer`. The selected value must be a nonempty string without a NUL byte. Spaces in paths are preserved; values are not trimmed. A selected wrong type, empty string or NUL byte is rejected before debug listeners, stores or capture start. A valid higher-priority value can override an invalid lower-priority value.

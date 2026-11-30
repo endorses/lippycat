@@ -103,7 +103,7 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 		result.CaptureSelectionProof = append([]byte(nil), association.CaptureSelectionProof...)
 		result.InheritedMatchedFilterIds = composeFilterIDs(association.InheritedFilterIDs, nil)
 		result.MatchedFilterIds = append([]string(nil), result.InheritedMatchedFilterIds...)
-		return true, &policyCapture{packet: result, observed: info, check: s.policyReleaseCheck(info, nil, &association, true)}
+		return true, &policyCapture{packet: result, observed: info, check: s.policyReleaseCheck(info, nil, &association, true, nil)}
 	}
 	options := sharedsip.ParseOptions{Timestamp: packet.Metadata().Timestamp, SourceIP: packet.NetworkLayer().NetworkFlow().Src().String(), DestinationIP: packet.NetworkLayer().NetworkFlow().Dst().String()}
 	owner := s.sipRetention
@@ -138,7 +138,12 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	}
 	direct := true
 	var directIDs, inherited []string
-	if filter != nil {
+	var originalDirect *capturepolicy.FilterSelectionProof
+	if injected != nil && policies.Media == capturepolicy.MediaProcessor && injected.RemoteSignallingEvaluated {
+		frozen := injected.DirectSignallingProof
+		originalDirect = &frozen
+		direct, directIDs = currentTCPDirect(filter, frozen)
+	} else if filter != nil {
 		direct, directIDs = filter.MatchPacketWithIDs(packet)
 	}
 	selected := direct
@@ -167,10 +172,20 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 			inherited = s.cachedFilterIDsForCall(key)
 		}
 	} else if remote != nil {
-		if association, ok := remote.ResolveSignalling(event, packet, info.Interface); ok && association.CallID == event.CallID {
+		var association capturepolicy.RemoteCallAssociation
+		var ok bool
+		if injected != nil && injected.RemoteSignallingEvaluated {
+			if original := injected.RemoteSignalling; original != nil {
+				association, ok = original.ResolveCurrent(remote, &event, packet, info.Interface)
+				ok = ok && original.SameSelection(association)
+			}
+		} else {
+			association, ok = remote.ResolveSignalling(event, packet, info.Interface)
+		}
+		if ok && association.CallID == event.CallID {
 			selected = true
 			inherited = association.InheritedFilterIDs
-			current := association
+			current := association.Clone()
 			proof = &current
 		}
 	}
@@ -193,9 +208,17 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	transferred = true
 	accepted := &policyCapture{packet: result, observed: info, retention: parsedClaim, metadataOwner: owner}
 	if policies.Media == capturepolicy.MediaProcessor {
-		accepted.check = s.policyReleaseCheck(info, &event, proof, !direct && policies.Signalling == capturepolicy.SignallingMatched)
+		required := policies.Signalling == capturepolicy.SignallingMatched && (originalDirect != nil || !direct)
+		accepted.check = s.policyReleaseCheck(info, &event, proof, required, originalDirect)
 	}
 	return true, accepted
+}
+
+func currentTCPDirect(filter ApplicationFilter, frozen capturepolicy.FilterSelectionProof) (bool, []string) {
+	if matcher, ok := filter.(capturepolicy.SelectionProofMatcher); ok && len(frozen) != 0 {
+		return matcher.CurrentSelection(frozen)
+	}
+	return false, nil
 }
 
 func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) {
@@ -276,26 +299,31 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 
 // Each check lives only as long as its queued packet. A replacement rule for the
 // same visible Call-ID cannot relabel that packet as a new call incarnation.
-func (s *LocalSource) policyReleaseCheck(info capture.PacketInfo, event *sharedsip.Event, proof *capturepolicy.RemoteCallAssociation, required bool) func(*pipeline.PacketEnvelope) bool {
+func (s *LocalSource) policyReleaseCheck(info capture.PacketInfo, event *sharedsip.Event, proof *capturepolicy.RemoteCallAssociation, required bool, originalDirect *capturepolicy.FilterSelectionProof) func(*pipeline.PacketEnvelope) bool {
 	s.mu.Lock()
 	resolver := s.remoteMediaResolver
 	s.mu.Unlock()
 	return func(envelope *pipeline.PacketEnvelope) bool {
 		var current capturepolicy.RemoteCallAssociation
 		valid := false
-		if resolver != nil {
-			if event == nil {
-				current, valid = resolver.ResolveMedia(info.Packet, info.Interface)
-			} else {
-				current, valid = resolver.ResolveSignalling(*event, info.Packet, info.Interface)
-			}
+		if proof != nil {
+			current, valid = proof.ResolveCurrent(resolver, event, info.Packet, info.Interface)
 		}
 		valid = valid && proof != nil && proof.SameSelection(current)
 		if valid && event == nil && len(proof.CaptureSelectionProof) > 0 {
 			verifier, ok := resolver.(capturepolicy.RemoteMediaProofValidator)
 			valid = ok && bytes.Equal(envelope.CaptureSelectionProof, proof.CaptureSelectionProof) && verifier.ValidateMediaProof(info.Packet, info.Interface, proof.CaptureSelectionProof, envelope.CaptureTime)
 		}
-		if !valid && required {
+		direct := false
+		if originalDirect != nil {
+			s.mu.Lock()
+			filter := s.appFilter
+			s.mu.Unlock()
+			var ids []string
+			direct, ids = currentTCPDirect(filter, *originalDirect)
+			envelope.DirectMatchedFilterIDs = composeFilterIDs(ids, nil)
+		}
+		if !valid && !direct && required {
 			return false
 		}
 		envelope.InheritedMatchedFilterIDs = nil

@@ -9,7 +9,13 @@ import (
 // ownership intersection independently. Unqualified owners are still considered
 // for ambiguity; an RTP/RTCP heuristic cannot silently select a different call.
 func ResolvePacket(store *core.Store, packet core.Packet, maxCandidates int) Resolution {
-	return resolvePacket(store, "", packet, maxCandidates)
+	return resolvePacket(store, "", packet, maxCandidates, nil)
+}
+
+// ResolvePacketForRule checks the original ordinary rule after resolving all
+// current endpoint owners, including conflicting and unqualified candidates.
+func ResolvePacketForRule(store *core.Store, packet core.Packet, maxCandidates int, eligibleRule func(Rule) bool) Resolution {
+	return resolvePacket(store, "", packet, maxCandidates, eligibleRule)
 }
 
 // ResolvePacketForSource considers every authoritative owner eligible for the
@@ -19,10 +25,10 @@ func ResolvePacketForSource(store *core.Store, sourceID string, packet core.Pack
 	if sourceID == "" {
 		return Resolution{}
 	}
-	return resolvePacket(store, sourceID, packet, maxCandidates)
+	return resolvePacket(store, sourceID, packet, maxCandidates, nil)
 }
 
-func resolvePacket(store *core.Store, sourceID string, packet core.Packet, maxCandidates int) Resolution {
+func resolvePacket(store *core.Store, sourceID string, packet core.Packet, maxCandidates int, eligibleRule func(Rule) bool) Resolution {
 	eligible := func(b core.Binding) bool {
 		return store.InScope(b, packet.Domain) && (sourceID == "" || store.InScopeForSource(b, sourceID, packet.Domain))
 	}
@@ -64,6 +70,9 @@ func resolvePacket(store *core.Store, sourceID string, packet core.Packet, maxCa
 			continue
 		}
 		if len(resolved.Call.SelectionGrants) > 0 && rule.ID != resolved.Rule.ID {
+			continue
+		}
+		if eligibleRule != nil && !eligibleRule(rule) {
 			continue
 		}
 		return Resolution{Resolved: true, Rule: &rule, Call: rule.Call}

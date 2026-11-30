@@ -119,7 +119,7 @@ func freezeRemoteSignalling(env *pipeline.PacketEnvelope, receipt remoteSignalli
 		Session: association.Lifetime.Session, Generation: association.Lifetime.Generation,
 		SelectionRevision: association.SelectionRevision, CapturePolicyRevision: association.CapturePolicyRevision,
 		ProcessorID: association.ProcessorID, ControlGeneration: association.ControlGeneration,
-		ProofDigest: sha256.Sum256(association.CaptureSelectionProof), InheritedFilterIDs: association.InheritedFilterIDs,
+		ProofDigest: sha256.Sum256(association.CaptureSelectionProof), RuleLifetime: association.MediaSelectionToken, InheritedFilterIDs: association.InheritedFilterIDs,
 	}
 	env.LocalSelection = env.LocalSelection.Clone()
 }

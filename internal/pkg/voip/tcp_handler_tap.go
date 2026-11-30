@@ -208,6 +208,7 @@ type tapInjectionSink struct {
 
 type tapAttachment struct {
 	localSIPSelected bool
+	directProof      capturepolicy.FilterSelectionProof
 	remote           *tapRemoteReceipt
 	lifetime         callregistry.Lifetime
 	metadata         *data.PacketMetadata
@@ -234,7 +235,7 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 		var association RemoteCallAssociation
 		current := false
 		if s.capturePolicy != nil && s.capturePolicy.remote != nil && in.Result.Packet != nil {
-			association, current = s.capturePolicy.remote.ResolveSignalling(receipt.event, captureadapter.ToPacketInfo(in.Result.Packet).Packet, in.Result.Packet.Source.InterfaceName)
+			association, current = receipt.proof.ResolveCurrent(s.capturePolicy.remote, &receipt.event, captureadapter.ToPacketInfo(in.Result.Packet).Packet, in.Result.Packet.Source.InterfaceName)
 		}
 		if !current || association.CallID != in.Result.CallID || !receipt.proof.SameSelection(association) {
 			if receipt.required {
@@ -300,6 +301,14 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 		}
 	}
 	injected := source.InjectedPacket{PacketInfo: captureadapter.ToPacketInfo(in.Result.Packet), Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: func() { retained.Release(); metadataLease.Release() }}
+	if s.capturePolicy != nil && s.capturePolicy.policies.Media == MediaProcessor {
+		injected.RemoteSignallingEvaluated = true
+		injected.DirectSignallingProof = attachment.directProof
+		if receipt := attachment.remote; receipt != nil {
+			proof := receipt.proof.Clone()
+			injected.RemoteSignalling = &proof
+		}
+	}
 	select {
 	case s.ch <- injected:
 		transferred = true
@@ -592,7 +601,9 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 				}
 			}
 		}
-		r.Attachment = tapAttachment{lifetime: attachment.lifetime, metadata: metadata, terminal: r.Terminal, complete: complete, accepted: accepted, remote: attachment.remote, localSIPSelected: true}
+		attachment.metadata, attachment.terminal = metadata, r.Terminal
+		attachment.complete, attachment.accepted, attachment.localSIPSelected = complete, accepted, true
+		r.Attachment = attachment
 		r = o.Dispatch(r)
 		if sinkResult, ok := r.Sinks["tap_processor"]; ok && sinkResult.Outcome == pipeline.OutcomeAccepted {
 			<-accepted

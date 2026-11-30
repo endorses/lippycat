@@ -199,6 +199,17 @@ func (r *hunterMediaRules) ResolveMedia(packet gopacket.Packet, iface string) (v
 // Learned capture also binds ordinary call attribution to its local rule
 // lifetime when a separate signed capture policy controls packet admission.
 func (r *hunterMediaRules) resolveMedia(packet gopacket.Packet, iface string, learnedAttribution bool) (voip.RemoteCallAssociation, bool) {
+	return r.resolveMediaRule(packet, iface, learnedAttribution, [32]byte{})
+}
+
+func (r *hunterMediaRules) ResolveOriginalRule(token [32]byte, event *sharedsip.Event, packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {
+	if event == nil {
+		return r.resolveMediaRule(packet, iface, false, token)
+	}
+	return r.resolveSignalling(*event, packet, iface, token)
+}
+
+func (r *hunterMediaRules) resolveMediaRule(packet gopacket.Packet, iface string, learnedAttribution bool, original [32]byte) (voip.RemoteCallAssociation, bool) {
 	sequence := r.store.Status().Sequence
 	if !r.ready() {
 		return voip.RemoteCallAssociation{}, false
@@ -208,7 +219,7 @@ func (r *hunterMediaRules) resolveMedia(packet gopacket.Packet, iface string, le
 	if !ok {
 		return voip.RemoteCallAssociation{}, false
 	}
-	resolution := voiprules.ResolvePacket(r.store.Core(), facts, min(max(1, r.settings.MaxRules), learnedwire.DefaultEvidenceLimits.MaxCandidates))
+	resolution := voiprules.ResolvePacketForRule(r.store.Core(), facts, min(max(1, r.settings.MaxRules), learnedwire.DefaultEvidenceLimits.MaxCandidates), r.store.OrdinarySelection(sequence, original))
 	if !resolution.Resolved || resolution.Rule == nil || r.capturePolicyCurrent != nil && !r.capturePolicyCurrent(resolution.Call.CapturePolicyRevision) {
 		return voip.RemoteCallAssociation{}, false
 	}
@@ -246,7 +257,7 @@ func (h *Hunter) remoteMediaSelectionCurrent(envelope *pipeline.PacketEnvelope, 
 	if h.mediaRules == nil || envelope == nil || token == ([32]byte{}) {
 		return nil, false
 	}
-	current, valid := h.mediaRules.ResolveMedia(envelope.Packet(), envelope.Source.InterfaceName)
+	current, valid := h.mediaRules.ResolveOriginalRule(token, nil, envelope.Packet(), envelope.Source.InterfaceName)
 	if !valid || current.MediaSelectionToken != token || len(current.CaptureSelectionProof) != 0 {
 		return nil, false
 	}
@@ -254,6 +265,10 @@ func (h *Hunter) remoteMediaSelectionCurrent(envelope *pipeline.PacketEnvelope, 
 }
 
 func (r *hunterMediaRules) ResolveSignalling(event sharedsip.Event, packet gopacket.Packet, iface string) (voip.RemoteCallAssociation, bool) {
+	return r.resolveSignalling(event, packet, iface, [32]byte{})
+}
+
+func (r *hunterMediaRules) resolveSignalling(event sharedsip.Event, packet gopacket.Packet, iface string, original [32]byte) (voip.RemoteCallAssociation, bool) {
 	sequence := r.store.Status().Sequence
 	if !r.ready() || event.CallID == "" || event.FromTag == "" || event.ToTag == "" || event.CSeqMethod == "" || packet == nil || packet.NetworkLayer() == nil {
 		return voip.RemoteCallAssociation{}, false
@@ -262,11 +277,18 @@ func (r *hunterMediaRules) ResolveSignalling(event sharedsip.Event, packet gopac
 		return voip.RemoteCallAssociation{}, false
 	}
 	domain := r.domains.DomainForInterface(iface)
-	resolution := r.store.ResolveDialogInDomain(domain, event.CallID, event.FromTag, event.ToTag)
-	if !resolution.Resolved || r.capturePolicyCurrent != nil && !r.capturePolicyCurrent(resolution.Call.CapturePolicyRevision) || r.store.Status().Sequence != sequence || !r.ready() {
+	resolution := r.store.ResolveDialogForRule(domain, event.CallID, event.FromTag, event.ToTag, sequence, original)
+	if !resolution.Resolved || resolution.Rule == nil || r.capturePolicyCurrent != nil && !r.capturePolicyCurrent(resolution.Call.CapturePolicyRevision) {
 		return voip.RemoteCallAssociation{}, false
 	}
-	return remoteAssociation(resolution.Call, r.store.Status().Session), true
+	rule := resolution.Rule
+	token, valid := r.store.Core().CurrentSelectionToken(rule.ID, rule.Revision, sequence)
+	if !valid {
+		return voip.RemoteCallAssociation{}, false
+	}
+	association := remoteAssociation(rule.Call, rule.Session)
+	association.MediaSelectionToken = token
+	return association, true
 }
 
 // verifiedMediaIssuer binds the configured logical issuer to the already

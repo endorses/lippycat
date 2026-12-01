@@ -6909,3 +6909,7 @@ The tap command honors explicit boolean flags and the canonical tap environment 
 ### Effective configuration for VoIP originals
 
 The effective report resolves fragment, TCP and fragmented TCP original-preservation options only for the VoIP context, matching startup. Other contexts retain the configured value and source, with an unsupported status and null effective value. The CLI-only and full role tests cover default false, explicit overrides and live or replay profiles. [Effective report regressions](../../cmd/show/config_test.go).
+
+### Tap event ingress byte limits
+
+The tap command resolves the receiver WAL and serialized batch limits as decimal counts before debug or storage startup. Explicit WAL zero selects the established 1 GiB default. The batch limit begins at 4 MiB, and both settings are bounded by their destination integer widths. CLI, canonical environment and selected YAML share the same runtime resolution. [Tap limit regressions](../../cmd/tap/event_ingress_limits_test.go).

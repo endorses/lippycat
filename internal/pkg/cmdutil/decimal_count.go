@@ -138,6 +138,7 @@ func (f *decimalCountFlag) Set(text string) error {
 type Uint64Setting struct {
 	Key, Flag, Environment string
 	Default                uint64
+	Max                    uint64 // Zero permits the full uint64 range.
 	EnvironmentPrefix      string
 }
 
@@ -192,18 +193,21 @@ func (s Uint64Setting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (
 			return s.Default, SourceDefault, nil
 		}
 	}
-	value, err := parseDecimalUint64(raw)
-	if err != nil {
-		return 0, source, s.invalid()
-	}
-	return value, source, nil
+	value, err := s.parse(raw)
+	return value, source, err
 }
 
 // Uint64CountError identifies a safe diagnostic without retaining the rejected
 // value. CLI callers can unwrap pflag's value-echoing error to this cause.
-type Uint64CountError struct{ key string }
+type Uint64CountError struct {
+	key string
+	max uint64
+}
 
 func (e *Uint64CountError) Error() string {
+	if e.max != 0 {
+		return fmt.Sprintf("%s must be an unsigned decimal integer no greater than %d", e.key, e.max)
+	}
 	return e.key + " must be an unsigned decimal integer within the uint64 range"
 }
 
@@ -220,7 +224,15 @@ func InstallUint64CountFlagErrors(cmd *cobra.Command) {
 	})
 }
 
-func (s Uint64Setting) invalid() error { return &Uint64CountError{key: s.Key} }
+func (s Uint64Setting) invalid() error { return &Uint64CountError{key: s.Key, max: s.Max} }
+
+func (s Uint64Setting) parse(raw any) (uint64, error) {
+	value, err := parseDecimalUint64(raw)
+	if err != nil || s.Max != 0 && value > s.Max {
+		return 0, s.invalid()
+	}
+	return value, nil
+}
 
 func parseDecimalUint64(raw any) (uint64, error) {
 	var text string
@@ -268,10 +280,29 @@ type decimalUint64Flag struct {
 func (f *decimalUint64Flag) String() string { return strconv.FormatUint(*f.target, 10) }
 func (f *decimalUint64Flag) Type() string   { return "uint64" }
 func (f *decimalUint64Flag) Set(text string) error {
-	value, err := parseDecimalUint64(text)
+	value, err := f.setting.parse(text)
 	if err != nil {
-		return f.setting.invalid()
+		return err
 	}
 	*f.target = value
 	return nil
+}
+
+// WrapUnsignedCountFlag preserves an existing signed integer flag's type and
+// storage while enforcing unsigned decimal input and the setting's width.
+func WrapUnsignedCountFlag(flag *pflag.Flag, setting Uint64Setting) {
+	flag.Value = &unsignedCountFlag{Value: flag.Value, setting: setting}
+}
+
+type unsignedCountFlag struct {
+	pflag.Value
+	setting Uint64Setting
+}
+
+func (f *unsignedCountFlag) Set(text string) error {
+	value, err := f.setting.parse(text)
+	if err != nil {
+		return err
+	}
+	return f.Value.Set(strconv.FormatUint(value, 10))
 }

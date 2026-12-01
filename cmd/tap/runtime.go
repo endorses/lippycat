@@ -265,8 +265,6 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 	config.UpstreamEventSpoolExhaustionPolicy = strings.ToLower(viper.GetString("tap.events.spool.exhaustion_policy"))
 	config.EventIngressProfile = normalizeEventProfile(viper.GetString("tap.events.ingress.profile"))
 	config.EventIngressWALDirectory = cmdutil.GetStringConfig("tap.events.ingress.wal_dir", eventIngressWALDir)
-	config.EventIngressWALMaxBytes = viper.GetInt64("tap.events.ingress.wal_max_bytes")
-	config.EventIngressMaxBatchBytes = cmdutil.GetIntConfig("tap.events.ingress.max_batch_bytes", eventIngressMaxBatchBytes)
 
 	if config.UpstreamForwardMode != "packets" && config.UpstreamForwardMode != "events" {
 		return fmt.Errorf("invalid forward mode %q: must be packets or events", config.UpstreamForwardMode)
@@ -290,10 +288,24 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 	if config.EventIngressProfile == "reliable" && config.EventIngressWALDirectory == "" {
 		return fmt.Errorf("reliable event ingress requires --event-ingress-wal-dir")
 	}
-	if config.EventIngressWALMaxBytes < 0 || config.EventIngressMaxBatchBytes < protoadapter.MaxEncodedBatchBytes {
-		return fmt.Errorf("event ingress WAL bytes must be non-negative and max batch bytes must be at least %d", protoadapter.MaxEncodedBatchBytes)
+	config.EventIngressWALMaxBytes, config.EventIngressMaxBatchBytes, err = resolveTapEventIngressLimits()
+	return err
+}
+
+func resolveTapEventIngressLimits() (int64, int, error) {
+	wal, err := tapEventIngressWALBytes.Resolve(viper.GetViper(), eventTransportFlags)
+	if err != nil {
+		return 0, 0, err
 	}
-	return nil
+	batch, err := tapEventIngressBatchBytes.Resolve(viper.GetViper(), eventTransportFlags)
+	if err != nil {
+		return 0, 0, err
+	}
+	if batch < protoadapter.MaxEncodedBatchBytes {
+		return 0, 0, fmt.Errorf("%s: max batch bytes must be at least %d", tapEventIngressBatchBytes.Key, protoadapter.MaxEncodedBatchBytes)
+	}
+	// The settings bound the selected unsigned counts to their target widths.
+	return int64(wal), int(batch), nil
 }
 
 func normalizeEventProfile(profile string) string {

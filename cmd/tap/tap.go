@@ -7,6 +7,7 @@ package tap
 import (
 	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
+	"math"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/auth"
@@ -16,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/debugserver"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
@@ -160,6 +162,9 @@ Examples:
 			return err
 		}
 		if _, err := tapEventSpoolBytesSetting.Resolve(viper.GetViper(), eventTransportFlags); err != nil {
+			return err
+		}
+		if _, _, err := resolveTapEventIngressLimits(); err != nil {
 			return err
 		}
 		if err := validateEventAccessIntent(cmd); err != nil {
@@ -318,6 +323,16 @@ var tapEventSpoolBytesSetting = cmdutil.Uint64Setting{
 	Environment: "LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: 1 << 30,
 }
 
+var tapEventIngressWALBytes = cmdutil.Uint64Setting{
+	Key: "tap.events.ingress.wal_max_bytes", Flag: "event-ingress-wal-max-bytes",
+	Environment: "LIPPYCAT_TAP_EVENTS_INGRESS_WAL_MAX_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: 1 << 30, Max: math.MaxInt64,
+}
+
+var tapEventIngressBatchBytes = cmdutil.Uint64Setting{
+	Key: "tap.events.ingress.max_batch_bytes", Flag: "event-ingress-max-batch-bytes",
+	Environment: "LIPPYCAT_TAP_EVENTS_INGRESS_MAX_BATCH_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: protoadapter.MaxEncodedBatchBytes, Max: math.MaxInt,
+}
+
 var eventTransportFlags *pflag.FlagSet
 
 func init() {
@@ -392,8 +407,8 @@ func init() {
 	TapCmd.PersistentFlags().StringVar(&eventSpoolExhaustionPolicy, "event-spool-exhaustion-policy", "drop_oldest", "Upstream event spool exhaustion policy: drop_oldest or drop_new")
 	TapCmd.PersistentFlags().StringVar(&eventIngressProfile, "event-ingress-profile", "memory-only", "Event ingestion acknowledgement profile: reliable or memory-only")
 	TapCmd.PersistentFlags().StringVar(&eventIngressWALDir, "event-ingress-wal-dir", "", "Event ingress WAL directory (required for reliable profile)")
-	TapCmd.PersistentFlags().Int64Var(&eventIngressWALMaxBytes, "event-ingress-wal-max-bytes", 1<<30, "Maximum event ingress WAL size in bytes")
-	TapCmd.PersistentFlags().IntVar(&eventIngressMaxBatchBytes, "event-ingress-max-batch-bytes", 4<<20, "Maximum accepted event batch size in bytes")
+	TapCmd.PersistentFlags().Int64Var(&eventIngressWALMaxBytes, tapEventIngressWALBytes.Flag, int64(tapEventIngressWALBytes.Default), "Maximum event ingress WAL size in bytes")
+	TapCmd.PersistentFlags().IntVar(&eventIngressMaxBatchBytes, tapEventIngressBatchBytes.Flag, int(tapEventIngressBatchBytes.Default), "Maximum accepted event batch size in bytes")
 
 	// ============================================================
 	// PCAP Writing Configuration (persistent for voip subcommand)
@@ -531,8 +546,16 @@ func init() {
 	_ = viper.BindPFlag("tap.events.spool.exhaustion_policy", TapCmd.PersistentFlags().Lookup("event-spool-exhaustion-policy"))
 	_ = viper.BindPFlag("tap.events.ingress.profile", TapCmd.PersistentFlags().Lookup("event-ingress-profile"))
 	_ = viper.BindPFlag("tap.events.ingress.wal_dir", TapCmd.PersistentFlags().Lookup("event-ingress-wal-dir"))
-	_ = viper.BindPFlag("tap.events.ingress.wal_max_bytes", TapCmd.PersistentFlags().Lookup("event-ingress-wal-max-bytes"))
-	_ = viper.BindPFlag("tap.events.ingress.max_batch_bytes", TapCmd.PersistentFlags().Lookup("event-ingress-max-batch-bytes"))
+	for _, setting := range []cmdutil.Uint64Setting{tapEventIngressWALBytes, tapEventIngressBatchBytes} {
+		flag := eventTransportFlags.Lookup(setting.Flag)
+		cmdutil.WrapUnsignedCountFlag(flag, setting)
+		if err := viper.BindPFlag(setting.Key, flag); err != nil {
+			panic(err)
+		}
+		if err := viper.BindEnv(setting.Key, setting.Environment); err != nil {
+			panic(err)
+		}
+	}
 
 	// PCAP configuration
 	_ = viper.BindPFlag("tap.write_file", TapCmd.PersistentFlags().Lookup("write-file"))

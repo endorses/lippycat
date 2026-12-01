@@ -15,7 +15,7 @@ import (
 )
 
 func TestNativeLiveTCPOriginalsSettleOneEnvelopeOnlyAfterVerification(t *testing.T) {
-	for _, change := range []string{"valid", "retired", "wrong epoch", "wrong handle", "wrong completion", "wrong interface", "duplicate ordinal", "missing record", "legacy logical packet"} {
+	for _, change := range []string{"valid", "retired", "wrong epoch", "wrong handle", "wrong completion", "wrong interface", "duplicate ordinal", "missing record", "legacy logical packet", "valid fragmented", "forged fragment group"} {
 		t.Run(change, func(t *testing.T) {
 			runtime, dispatcher, _ := testRuntime(t, 16)
 			t.Cleanup(func() {
@@ -23,6 +23,9 @@ func TestNativeLiveTCPOriginalsSettleOneEnvelopeOnlyAfterVerification(t *testing
 				require.NoError(t, dispatcher.Close(context.Background()))
 			})
 			envelope := nativeLiveTCPOriginalEnvelope(t)
+			if change == "valid fragmented" || change == "forged fragment group" {
+				addNativeLiveTCPFragmentOriginals(t, envelope)
+			}
 			switch change {
 			case "retired":
 				envelope.NativeLiveTCPOriginalsRetired = true
@@ -44,10 +47,12 @@ func TestNativeLiveTCPOriginalsSettleOneEnvelopeOnlyAfterVerification(t *testing
 			case "legacy logical packet":
 				envelope.NativeLiveTCPProvenance = packetview.LiveTCPProvenance{}
 				envelope.TCPOriginals, envelope.TCPOriginalOrdinals = nil, nil
+			case "forged fragment group":
+				envelope.TCPOriginalFragmentCompletions[0].Ordinal = 0
 			}
 			accepted, err := runtime.ObserveEnvelopesAccepted(Source{NodeID: "edge"}, []*pipeline.PacketEnvelope{envelope})
 			switch change {
-			case "valid":
+			case "valid", "valid fragmented":
 				require.NoError(t, err)
 				require.Equal(t, []bool{true}, accepted)
 				require.EqualValues(t, 2, runtime.Stats().Observed)
@@ -66,6 +71,26 @@ func TestNativeLiveTCPOriginalsSettleOneEnvelopeOnlyAfterVerification(t *testing
 			}
 		})
 	}
+}
+
+func addNativeLiveTCPFragmentOriginals(t *testing.T, e *pipeline.PacketEnvelope) {
+	t.Helper()
+	packet := e.Packet()
+	tcp := packet.TransportLayer().(*layers.TCP)
+	frames := eventfixture.TCPFragmentFrames(t, false, 1, tcp.Seq, tcp.Payload)
+	e.TCPOriginals = nil
+	for i, frame := range [][]byte{frames[1], frames[0]} {
+		at := e.CaptureTime
+		if i == 0 {
+			at = at.Add(time.Second)
+		}
+		ci := gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(frame), Length: len(frame), InterfaceIndex: int(e.Source.InterfaceIndex)}
+		original, err := packetview.NewOriginalRecord(frame, layers.LinkTypeEthernet, ci, packetview.Recipe{Version: packetview.Version})
+		require.NoError(t, err)
+		e.TCPOriginals = append(e.TCPOriginals, original)
+	}
+	e.TCPOriginalFragmentCompletions = []packetview.TCPFragmentCompletion{{Ordinal: 1, Known: true}, {Ordinal: 1, Known: true}}
+	e.NativeLiveTCPProvenance.CompletionOrdinal = 1
 }
 
 func nativeLiveTCPOriginalEnvelope(t *testing.T) *pipeline.PacketEnvelope {

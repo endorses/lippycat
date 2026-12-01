@@ -124,6 +124,9 @@ func TestFragmentTCPOriginalGroupsRejectDuplicateOrdinalsAndFenceLiveWire(t *tes
 	require.NotNil(t, group)
 	t.Cleanup(group.Release)
 	require.Nil(t, group.FiniteOrdinals())
+	ordinals, membership := group.finiteReplayObservation()
+	require.Equal(t, []uint64{0, 1, 2}, ordinals)
+	require.Equal(t, []packetview.TCPFragmentCompletion{{Ordinal: 2, Known: true}, {}, {Ordinal: 2, Known: true}}, membership)
 	want := [][]byte{pair[1], whole.Packet.Data(), pair[0]}
 	require.Len(t, group.Records(), len(want))
 	for i, record := range group.Records() {
@@ -207,6 +210,25 @@ func TestFragmentTCPOriginalGroupsRejectDuplicateOrdinalsAndFenceLiveWire(t *tes
 	require.Nil(t, group)
 	require.Equal(t, originalUsage.PayloadBytes, owner.Snapshot().PayloadBytes)
 	require.Equal(t, originalUsage.MetadataBytes, owner.Snapshot().MetadataBytes)
+}
+
+func TestTapTCPFragmentsOutsideExactEventExtentKeepPCAPOwnership(t *testing.T) {
+	payload := bytes.Repeat([]byte{0xaa}, 80)
+	pair := eventfixture.TCPFragmentFrames(t, false, 24, 321, payload)
+	pair[0] = append(pair[0], 0xff)
+	info, _ := replayFragmentTCPFixture(t, pair, []byte("complete segment"))
+	owner := sipretention.New(0, 0)
+	native, release, err := RetainFiniteFragmentTCPOriginal(info, owner)
+	require.NoError(t, err)
+	require.NotNil(t, native)
+	t.Cleanup(release)
+	require.False(t, native.(*tcpOriginalMarker).wireFragment)
+	require.Equal(t, pair[0], native.(*tcpOriginalMarker).fragments[1].record.Data())
+
+	wire, releaseWire, err := retainFiniteWireFragmentTCPOriginal(info, owner)
+	require.NoError(t, err)
+	require.Nil(t, wire)
+	require.Nil(t, releaseWire)
 }
 
 func replayFragmentTCPFixture(t *testing.T, pair [2][]byte, tail []byte) (fragments, whole capture.PacketInfo) {

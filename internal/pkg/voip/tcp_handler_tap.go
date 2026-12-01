@@ -321,10 +321,11 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 	var nativeLiveTCP packetview.LiveTCPProvenance
 	if originals != nil {
 		info.TCPOriginals = originals.Records()
-		info.TCPOriginalOrdinals = originals.FiniteOrdinals()
 		originalsGeneration = originals.LiveCaptureGeneration()
-		if originalsGeneration != 0 {
-			nativeLiveTCP, info.TCPOriginalOrdinals = originals.LiveObservation()
+		if originalsGeneration == 0 {
+			info.TCPOriginalOrdinals, info.TCPOriginalFragmentCompletions = originals.finiteReplayObservation()
+		} else {
+			nativeLiveTCP, info.TCPOriginalOrdinals, info.TCPOriginalFragmentCompletions = originals.liveWireObservation()
 		}
 	}
 	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release, TCPOriginalsGeneration: originalsGeneration}

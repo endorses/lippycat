@@ -199,13 +199,17 @@ func retainLiveFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.
 
 func retainVerifiedFragmentTCPOriginal(info capture.PacketInfo, group *packetview.FragmentOriginals, tcp *layers.TCP, encapsulation observationscope.Scope, observation tcpOriginalObservation, owner *sipretention.Owner, wire bool) (any, func(), error) {
 	payload := uint64(0)
+	exact := true
 	for i := 0; i < group.Len(); i++ {
 		raw, link, ci, _, known := group.Record(i)
 		if !known || ci.Timestamp.IsZero() || ci.Length != len(raw) {
 			return nil, nil, nil
 		}
-		if wire && (observation.liveGeneration == 0 && !capture.OfflineTCPFragmentRecordEligible(raw, link, ci, info.Provenance.Context) ||
-			observation.liveGeneration != 0 && !capture.LiveTCPFragmentRecordEligible(raw, link, ci)) {
+		// Native PCAP can keep additional physical layouts. Only complete,
+		// exact fragment membership can also prove per-record TCP accounting.
+		exact = exact && (observation.liveGeneration == 0 && capture.OfflineTCPFragmentRecordEligible(raw, link, ci, info.Provenance.Context) ||
+			observation.liveGeneration != 0 && capture.LiveTCPFragmentRecordEligible(raw, link, ci))
+		if wire && !exact {
 			return nil, nil, nil
 		}
 		payload += uint64(len(raw))
@@ -220,7 +224,7 @@ func retainVerifiedFragmentTCPOriginal(info capture.PacketInfo, group *packetvie
 		return nil, nil, err
 	}
 	original := newTCPOriginalMarker(info, tcp, encapsulation, observation, claim)
-	original.wireFragment = wire
+	original.wireFragment = exact
 	original.fragments = make([]tcpPhysicalOriginal, group.Len())
 	for i := range original.fragments {
 		raw, link, ci, ordinal, _ := group.Record(i)

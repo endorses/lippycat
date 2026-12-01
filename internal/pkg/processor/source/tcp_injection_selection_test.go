@@ -40,6 +40,8 @@ func TestLiveTCPOriginalsRequireTheirPhysicalPublicationThroughDequeue(t *testin
 				require.NoError(t, err)
 				info.TCPOriginals = []*packetview.OriginalRecord{record}
 				info.TCPOriginalOrdinals = []uint64{0}
+				membership := []packetview.TCPFragmentCompletion{{Ordinal: 0, Known: true}}
+				info.TCPOriginalFragmentCompletions = membership
 				proof := packetview.LiveTCPProvenance{CaptureEpoch: "live", PolicyGeneration: generation}
 				_, _, direct := filter.MatchPacketWithSelectionProof(info.Packet)
 				if change == "before injection" {
@@ -67,11 +69,13 @@ func TestLiveTCPOriginalsRequireTheirPhysicalPublicationThroughDequeue(t *testin
 				if change == "current" {
 					require.Equal(t, []*packetview.OriginalRecord{record}, batch.Envelopes[0].TCPOriginals)
 					require.Equal(t, []uint64{0}, batch.Envelopes[0].TCPOriginalOrdinals)
+					require.Equal(t, membership, batch.Envelopes[0].TCPOriginalFragmentCompletions)
 					require.Equal(t, proof, batch.Envelopes[0].NativeLiveTCPProvenance)
 					require.False(t, batch.Envelopes[0].NativeLiveTCPOriginalsRetired)
 				} else {
 					require.Empty(t, batch.Envelopes[0].TCPOriginals)
 					require.Empty(t, batch.Envelopes[0].TCPOriginalOrdinals)
+					require.Empty(t, batch.Envelopes[0].TCPOriginalFragmentCompletions)
 					require.Zero(t, batch.Envelopes[0].NativeLiveTCPProvenance)
 					require.True(t, batch.Envelopes[0].NativeLiveTCPOriginalsRetired)
 				}

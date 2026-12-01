@@ -53,10 +53,10 @@ func TestTapVoIPFileTCPConnectionCountsPhysicalOriginals(t *testing.T) {
 	for _, path := range []string{output, tapFragmentPCAPIn(t, calls)} {
 		checkTapLocalSIPOriginals(t, tapLocalSIPReadOutput(t, path), frames)
 	}
-	checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), at, at.Add(2*time.Second), ipBytes, len(message), 0)
+	checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), at, at.Add(2*time.Second), len(frames), ipBytes, len(message), 0)
 }
 
-func checkTapTCPOriginalConnection(t *testing.T, path string, first, last time.Time, ipBytes uint64, payloadBytes int, tolerance time.Duration) {
+func checkTapTCPOriginalConnection(t *testing.T, path string, first, last time.Time, packets int, ipBytes uint64, payloadBytes int, tolerance time.Duration) {
 	t.Helper()
 	log, err := os.Open(path)
 	require.NoError(t, err)
@@ -71,14 +71,20 @@ func checkTapTCPOriginalConnection(t *testing.T, path string, first, last time.T
 		OriginPackets uint64  `json:"orig_pkts"`
 		OriginIPBytes uint64  `json:"orig_ip_bytes"`
 		OriginBytes   uint64  `json:"orig_bytes"`
+		ResponsePkts  uint64  `json:"resp_pkts"`
+		ResponseIP    uint64  `json:"resp_ip_bytes"`
+		ResponseBytes uint64  `json:"resp_bytes"`
 	}
 	require.NoError(t, decoder.Decode(&row))
 	require.Equal(t, "tcp", row.Protocol)
 	require.Equal(t, "filtered", row.Scope)
 	require.True(t, row.Partial)
-	require.EqualValues(t, 2, row.OriginPackets)
+	require.EqualValues(t, packets, row.OriginPackets)
 	require.Equal(t, ipBytes, row.OriginIPBytes)
 	require.EqualValues(t, payloadBytes, row.OriginBytes)
+	require.Zero(t, row.ResponsePkts)
+	require.Zero(t, row.ResponseIP)
+	require.Zero(t, row.ResponseBytes)
 	require.InDelta(t, float64(first.UnixNano())/1e9, row.First, tolerance.Seconds())
 	require.InDelta(t, last.Sub(first).Seconds(), row.Duration, tolerance.Seconds())
 	require.ErrorIs(t, decoder.Decode(&row), io.EOF)

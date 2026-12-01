@@ -63,6 +63,7 @@ func (s *LocalSource) liveTCPSelection(callID string, info capture.PacketInfo, l
 		if !direct && (!original.Unfiltered || filter != nil) {
 			envelope.TCPOriginals = nil
 			envelope.TCPOriginalOrdinals = nil
+			envelope.TCPOriginalFragmentCompletions = nil
 		}
 		return policy.Select(callregistry.SelectionInput{
 			FilterConfigured: !original.Unfiltered || filter != nil,
@@ -78,6 +79,7 @@ func (s *LocalSource) checkInjectedTCPOriginals(injected *InjectedPacket) {
 	if !s.config.RetainLiveTCPOriginals || !s.fragmentPolicy.allows(injected.TCPOriginalsGeneration) {
 		injected.PacketInfo.TCPOriginals = nil
 		injected.PacketInfo.TCPOriginalOrdinals = nil
+		injected.PacketInfo.TCPOriginalFragmentCompletions = nil
 	}
 }
 
@@ -97,6 +99,7 @@ func (s *LocalSource) withTCPOriginalsCheck(injected InjectedPacket, check func(
 		if !s.fragmentPolicy.allows(generation) {
 			packet.TCPOriginals = nil
 			packet.TCPOriginalOrdinals = nil
+			packet.TCPOriginalFragmentCompletions = nil
 		}
 		if attested {
 			if len(packet.TCPOriginals) == 0 || generation != proof.PolicyGeneration {

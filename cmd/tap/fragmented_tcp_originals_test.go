@@ -28,6 +28,7 @@ func TestTapVoIPFilePCAPPreservesFragmentedTCPContributors(t *testing.T) {
 				coalesced bool
 			}{{"whole segments", false}, {"coalesced neighbor", true}} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Setenv("LIPPYCAT_TAP_PACKET_DEDUP_ENABLED", "true")
 					dir := t.TempDir()
 					input := filepath.Join(dir, "input.pcap")
 					selected := tapLocalSIPMessage("alice", "fragmented-tcp", "INVITE", "")
@@ -69,8 +70,22 @@ func TestTapVoIPFilePCAPPreservesFragmentedTCPContributors(t *testing.T) {
 							checkTapFragmentPCAP(t, path, physical)
 						}
 					}
+					if !tc.coalesced {
+						checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), base.Add(-time.Millisecond), base.Add(3*time.Millisecond),
+							len(physical), tapFragmentedSIPConnectionIPBytes(family.ipv6, len(selected)), len(selected), 0)
+					}
 				})
 			}
 		})
 	}
+}
+
+func tapFragmentedSIPConnectionIPBytes(ipv6 bool, payloadBytes int) uint64 {
+	// Five physical records encode three TCP segments without TCP options.
+	// The four IPv6 fragment records each include a fragment header.
+	ipHeader, fragmentHeaders := 20, 0
+	if ipv6 {
+		ipHeader, fragmentHeaders = 40, 4*8
+	}
+	return uint64(5*ipHeader + fragmentHeaders + 3*20 + payloadBytes)
 }

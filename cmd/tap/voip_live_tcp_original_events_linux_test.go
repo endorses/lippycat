@@ -48,5 +48,5 @@ func TestTapVoIPLiveTCPConnectionCountsPhysicalOriginals(t *testing.T) {
 	checkTapFragmentPCAP(t, tapFragmentPCAPIn(t, calls), expected)
 	// Legacy PCAP stores timestamps at microsecond precision, so the exact
 	// native event time can differ by one output tick per original.
-	checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), frames[0].ci.Timestamp, frames[1].ci.Timestamp, ipBytes, len(message), 2*time.Microsecond)
+	checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), frames[0].ci.Timestamp, frames[1].ci.Timestamp, len(frames), ipBytes, len(message), 2*time.Microsecond)
 }

@@ -381,7 +381,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if tcpOriginals != 0 && (!packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(tcpOriginals) || len(open.LearnedEvidenceVersions) != 0) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
-	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && (open.RelayId != "" || fragments != 0 || recipe != 0 || liveFragments != 0 || liveTCP != 0 || !p.supportsReliableOfflineTCPOriginals()) {
+	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && (fragments != 0 || recipe != 0 || liveFragments != 0 || liveTCP != 0) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	if liveTCP != 0 && (liveTCP != packetwire.LiveTCPOriginalsVersion || len(open.LearnedEvidenceVersions) != 0) {
@@ -450,7 +450,8 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if liveFragments != 0 && (id.AckScope != "central" || liveFragments != relayContract.LiveFragmentOriginalsVersion) {
 			return status.Error(codes.FailedPrecondition, "live physical fragment relay requires central scope and an exact registered version")
 		}
-		if tcpOriginals != 0 && (id.AckScope != "central" || tcpOriginals != relayContract.ReliableOfflineTCPOriginalsVersion) {
+		if tcpOriginals != 0 && (id.AckScope != "central" || relayContract.ReliableOfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+			tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && !relayContract.ReliableOfflineTCPOriginalsV2) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
 		if liveTCP != 0 && (id.AckScope != "central" || liveTCP != relayContract.ReliableLiveTCPOriginalsVersion) {
@@ -532,7 +533,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	// Central scope traverses relays without claiming local custody. Only the
 	// configured destination can sign the receipt that retires origin data.
 	if id.AckScope == "central" && (p.packetCustody == nil || p.config.PacketCustody.Store.DestinationID != id.DestinationId) {
-		if tcpOriginals != 0 && (tcpOriginals != packetwire.OfflineTCPOriginalsVersion || !p.supportsReliableOfflineTCPPacketRelay() || !p.upstreamManager.SupportsReliableOfflineTCPOriginals()) {
+		if tcpOriginals != 0 && (!p.supportsReliableOfflineTCPPacketRelay() || !p.upstreamManager.SupportsReliableOfflineTCPOriginalsVersion(tcpOriginals)) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
 		if liveTCP != 0 && (!p.supportsLiveFragmentPacketRelay() || !p.upstreamManager.SupportsReliableLiveTCPOriginals()) {
@@ -645,6 +646,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			return status.Error(codes.Unavailable, "raw policy not ready")
 		}
 		if message.Batch != nil {
+			if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && message.CurrentCapture {
+				return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+			}
 			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
@@ -660,7 +664,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 				if tcpOriginals == 0 || message.CurrentCapture {
 					return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 				}
-				if err := p.verifyReliableOfflineTCPBatchForVersion(message.Batch, bits, tcpOriginals); err != nil {
+				if err := p.verifyReliableOfflineTCPBatch(message.Batch, bits, tcpOriginals); err != nil {
 					return err
 				}
 			case packetwire.HasLiveFragmentOriginals(message.Batch):
@@ -858,7 +862,7 @@ func (p *Processor) proxyReliablePackets(stream data.ReliablePacketService_Strea
 func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_StreamReliablePacketsServer, upstream data.ReliablePacketService_StreamReliablePacketsClient, open *data.ReliablePacketMessage, validateGeneration func() bool, recordReceipt func(uint64) error, recordReport func(*data.PacketBatch, time.Time, bool, *bool), limit, profileLimit, offlineLimit uint32) error {
 	tcpOriginals := open.OfflineTcpOriginalsVersion
 	liveTCP := open.LiveTcpOriginalsVersion
-	if tcpOriginals != 0 && (tcpOriginals != packetwire.OfflineTCPOriginalsVersion || open.Identity.AckScope != "central" || !p.supportsReliableOfflineTCPPacketRelay()) {
+	if tcpOriginals != 0 && (!packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(tcpOriginals) || open.Identity.AckScope != "central" || !p.supportsReliableOfflineTCPPacketRelay()) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	if liveTCP != 0 && (liveTCP != packetwire.LiveTCPOriginalsVersion || open.Identity.AckScope != "central" || !p.supportsLiveFragmentPacketRelay()) {
@@ -899,6 +903,13 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 	retirementVersion := ready.SessionRetirementVersion
 	if r := ready.Receipt; r != nil && (r.SessionRetirementVersion != 0 || r.Retired || r.Sequence != 0 || r.LossGeneration != 0 || len(r.Losses) != 0 || len(r.ContentSha256) != 0) {
 		return status.Error(codes.FailedPrecondition, "invalid upstream retirement readiness receipt")
+	}
+	var signedTCPVersion uint32
+	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion {
+		signedTCPVersion = tcpOriginals
+	}
+	if ready.GetReceipt().GetOfflineTcpOriginalsVersion() != signedTCPVersion {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	bits, err := packetwire.ValidateLinkTypeSelection(message.RawLinkTypeBits, ready.RawLinkTypeBits)
 	if err != nil {
@@ -991,6 +1002,9 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 		if message.Batch != nil {
+			if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && message.CurrentCapture {
+				return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+			}
 			if err := packetwire.ValidateBatchLinkTypes(message.Batch, bits); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
@@ -1006,7 +1020,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 				if tcpOriginals == 0 || message.CurrentCapture {
 					return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 				}
-				if err := p.verifyReliableOfflineTCPBatch(message.Batch, bits); err != nil {
+				if err := p.verifyReliableOfflineTCPBatch(message.Batch, bits, tcpOriginals); err != nil {
 					return err
 				}
 			case packetwire.HasLiveFragmentOriginals(message.Batch):
@@ -1062,7 +1076,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 		if receipt.LiveTcpOriginalsVersion != 0 {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
-		if receipt.OfflineTcpOriginalsVersion != 0 {
+		if receipt.OfflineTcpOriginalsVersion != 0 || receipt.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
 		if tcpOriginals != 0 {

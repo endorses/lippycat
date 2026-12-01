@@ -23,11 +23,23 @@ type ReliablePacketStream interface {
 // SupportsReliableOfflineTCPOriginals reports whether the committed upstream
 // registration can open a central reliable TCP SIP original replay stream.
 func (m *Manager) SupportsReliableOfflineTCPOriginals() bool {
+	return m.SupportsReliableOfflineTCPOriginalsVersion(packetwire.OfflineTCPOriginalsVersion)
+}
+
+// SupportsReliableOfflineTCPOriginalsVersion checks the exact central reliable
+// finite TCP capability selected on the current upstream registration.
+func (m *Manager) SupportsReliableOfflineTCPOriginalsVersion(version uint32) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	generation := m.generation
 	return m.conn != nil && generation != nil && generation.accepting.Load() && generation.ctx.Err() == nil &&
-		generation.registrationReliableOfflineTCPOriginals == packetwire.OfflineTCPOriginalsVersion
+		len(generation.packetStreamGeneration) == streamregistration.GenerationSize &&
+		supportsReliableOfflineTCPVersion(generation.registrationReliableOfflineTCPOriginals, generation.registrationReliableOfflineTCPV2, version)
+}
+
+func supportsReliableOfflineTCPVersion(base uint32, v2 bool, version uint32) bool {
+	return base == packetwire.OfflineTCPOriginalsVersion &&
+		(version == packetwire.OfflineTCPOriginalsVersion || version == packetwire.OfflineTCPFragmentOriginalsVersion && v2)
 }
 
 // SupportsReliableLiveTCPOriginals reports whether the committed upstream
@@ -71,6 +83,7 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (ReliablePacketS
 		registrationRecipe:        generation.registrationRecipe,
 		registrationLiveFragments: generation.registrationLiveFragments,
 		registrationTCPOriginals:  generation.registrationReliableOfflineTCPOriginals,
+		registrationTCPV2:         generation.registrationReliableOfflineTCPV2,
 		registrationLiveTCP:       generation.registrationReliableLiveTCPOriginals,
 		routeDone:                 generation.ctx.Done(),
 		cleanup: func() {
@@ -99,6 +112,7 @@ type reliableGenerationStream struct {
 	registrationRecipe        uint32
 	registrationLiveFragments uint32
 	registrationTCPOriginals  uint32
+	registrationTCPV2         bool
 	registrationLiveTCP       uint32
 	offeredOffline            uint32
 	selectedOffline           uint32
@@ -150,9 +164,12 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 		return errors.New("unknown reliable relay control fields")
 	}
 	tcpOriginals := message.OfflineTcpOriginalsVersion
-	if tcpOriginals != 0 && (tcpOriginals != packetwire.OfflineTCPOriginalsVersion ||
-		tcpOriginals != s.registrationTCPOriginals || !s.validTCPOriginalsOpen(message) ||
+	if tcpOriginals != 0 && (!supportsReliableOfflineTCPVersion(s.registrationTCPOriginals, s.registrationTCPV2, tcpOriginals) || !s.validTCPOriginalsOpen(message) ||
 		message.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion || message.SessionRetirementVersion != packetreceipt.SessionRetirementVersion) {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && (message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 ||
+		message.LiveFragmentOriginalsVersion != 0 || message.LiveTcpOriginalsVersion != 0) {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	liveTCP := message.LiveTcpOriginalsVersion
@@ -163,7 +180,8 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 	}
 	if unsupported := s.selectedTCPProfileError(); unsupported != nil {
 		if !proto.Equal(message.Identity, s.tcpOriginalsIdentity) || message.RelayId != s.tcpOriginalsRelayID ||
-			len(message.LearnedEvidenceVersions) != 0 || len(message.Batch.GetLearnedEvidenceVersions()) != 0 {
+			len(message.LearnedEvidenceVersions) != 0 || len(message.Batch.GetLearnedEvidenceVersions()) != 0 ||
+			s.selectedTCPOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && message.CurrentCapture {
 			return unsupported
 		}
 		if err := packetreceipt.ValidateIngressShape(message); err != nil {
@@ -233,7 +251,7 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 		return packetwire.ValidateDurablePacketBatchWithOriginals(message.Batch, s.selectedOffline, s.selectedFragments, s.selectedLiveFragments, s.selectedTCPOriginals, s.selectedLiveTCP)
 	}
 	if packetwire.HasOfflineTCPOriginals(message.Batch) {
-		if s.selectedTCPOriginals != packetwire.OfflineTCPOriginalsVersion || message.CurrentCapture {
+		if s.selectedTCPOriginals == 0 || message.CurrentCapture {
 			return packetwire.ErrOfflineTCPOriginalsUnsupported
 		}
 		if proto.Size(message) > constants.MaxGRPCMessageSize {
@@ -279,6 +297,9 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 		}
 		fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion
 		liveFragments, tcpOriginals, liveTCP := message.LiveFragmentOriginalsVersion, message.OfflineTcpOriginalsVersion, message.LiveTcpOriginalsVersion
+		if message.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 && (s.ready || s.offeredTCPOriginals != packetwire.OfflineTCPFragmentOriginalsVersion) {
+			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
 		if s.ready {
 			if tcpOriginals != 0 {
 				return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
@@ -386,7 +407,12 @@ func (s *reliableGenerationStream) validTCPOriginalsOpen(message *data.ReliableP
 
 func (s *reliableGenerationStream) validTCPOriginalsReadiness(message *data.ReliablePacketControl) bool {
 	receipt := message.GetReceipt()
+	var receiptVersion uint32
+	if message.OfflineTcpOriginalsVersion == packetwire.OfflineTCPFragmentOriginalsVersion {
+		receiptVersion = packetwire.OfflineTCPFragmentOriginalsVersion
+	}
 	return s.validTCPOriginalsControl(message) && s.validTCPOriginalsReceipt(receipt) &&
+		receipt.GetOfflineTcpOriginalsVersion() == receiptVersion &&
 		message.PacketViewProfile == packetwire.OriginalPacketViewProfile && message.GetControl().GetAckSequence() == 0 &&
 		receipt.Sequence == 0 && len(receipt.ContentSha256) == 0 && receipt.LossGeneration == 0 &&
 		len(receipt.Losses) == 0 && !receipt.Retired && receipt.SessionRetirementVersion == 0

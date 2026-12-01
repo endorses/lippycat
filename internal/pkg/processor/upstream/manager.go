@@ -91,6 +91,7 @@ type connection struct {
 	registrationOfflineTCPOriginals         uint32
 	registrationBestEffortOfflineTCPV2      bool
 	registrationReliableOfflineTCPOriginals uint32
+	registrationReliableOfflineTCPV2        bool
 	registrationReliableLiveTCPOriginals    uint32
 	replayRelayRoute                        ReplayRelayRoute
 	queue                                   chan *data.PacketBatch
@@ -364,6 +365,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var registeredBestEffortLiveTCPV2 bool
 	var registeredOfflineTCPOriginals, registeredReliableOfflineTCPOriginals, registeredReliableLiveTCPOriginals uint32
 	var registeredBestEffortOfflineTCPV2 bool
+	var registeredReliableOfflineTCPV2 bool
 	var replayRelayRoute ReplayRelayRoute
 
 	// Register this processor with upstream
@@ -402,6 +404,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			request.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
 			request.BestEffortOfflineTcpOriginalsV2 = true
 			request.ReliableOfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+			request.ReliableOfflineTcpOriginalsV2 = true
 			request.ReliableLiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
 		}
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, request)
@@ -474,6 +477,10 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			registeredProfile != packetwire.OriginalPacketViewProfile || registeredOffline != packetwire.OfflineProvenanceVersion) {
 			return fmt.Errorf("upstream reliable TCP SIP original registration lacks its authenticated file profile: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
 		}
+		registeredReliableOfflineTCPV2 = regResp.GetReliableOfflineTcpOriginalsV2()
+		if registeredReliableOfflineTCPV2 && (!request.GetReliableOfflineTcpOriginalsV2() || registeredReliableOfflineTCPOriginals != packetwire.OfflineTCPOriginalsVersion) {
+			return fmt.Errorf("upstream reliable TCP SIP fragment registration lacks its offered authenticated file profile: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
+		}
 		registeredReliableLiveTCPOriginals = regResp.GetReliableLiveTcpOriginalsVersion()
 		if registeredReliableLiveTCPOriginals != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version ||
 			registeredReliableLiveTCPOriginals != request.ReliableLiveTcpOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
@@ -543,6 +550,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registrationOfflineTCPOriginals:         registeredOfflineTCPOriginals,
 		registrationBestEffortOfflineTCPV2:      registeredBestEffortOfflineTCPV2,
 		registrationReliableOfflineTCPOriginals: registeredReliableOfflineTCPOriginals,
+		registrationReliableOfflineTCPV2:        registeredReliableOfflineTCPV2,
 		registrationReliableLiveTCPOriginals:    registeredReliableLiveTCPOriginals,
 		replayRelayRoute:                        replayRelayRoute,
 		queue:                                   make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,

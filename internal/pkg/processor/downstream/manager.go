@@ -45,6 +45,7 @@ type ProcessorInfo struct {
 	bestEffortReplayRelayVersion           uint32
 	bestEffortOfflineTCPOriginalsV2        bool
 	reliableOfflineTCPOriginalsVersion     uint32
+	reliableOfflineTCPOriginalsV2          bool
 	reliableLiveTCPOriginalsVersion        uint32
 
 	batchReportEpoch             string
@@ -104,6 +105,7 @@ type ForwardingContract struct {
 	BestEffortReplayRelayVersion           uint32
 	BestEffortOfflineTCPOriginalsV2        bool
 	ReliableOfflineTCPOriginalsVersion     uint32
+	ReliableOfflineTCPOriginalsV2          bool
 	ReliableLiveTCPOriginalsVersion        uint32
 }
 
@@ -157,6 +159,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		BestEffortReplayRelayVersion:           p.bestEffortReplayRelayVersion,
 		BestEffortOfflineTCPOriginalsV2:        p.bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTCPOriginalsVersion:     p.reliableOfflineTCPOriginalsVersion,
+		ReliableOfflineTCPOriginalsV2:          p.reliableOfflineTCPOriginalsV2,
 		ReliableLiveTCPOriginalsVersion:        p.reliableLiveTCPOriginalsVersion,
 	}
 }
@@ -315,6 +318,9 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
 		return errors.New("reliable TCP SIP relay requires a supported version and an authenticated original-view file packet registration")
 	}
+	if contract.ReliableOfflineTCPOriginalsV2 && contract.ReliableOfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
 
 	contract.PacketViewProfile = profile
 	contract.OfflineProvenanceVersion = offline
@@ -362,6 +368,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.bestEffortReplayRelayVersion = contract.BestEffortReplayRelayVersion
 		existing.bestEffortOfflineTCPOriginalsV2 = contract.BestEffortOfflineTCPOriginalsV2
 		existing.reliableOfflineTCPOriginalsVersion = contract.ReliableOfflineTCPOriginalsVersion
+		existing.reliableOfflineTCPOriginalsV2 = contract.ReliableOfflineTCPOriginalsV2
 		existing.reliableLiveTCPOriginalsVersion = contract.ReliableLiveTCPOriginalsVersion
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
@@ -446,6 +453,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		bestEffortReplayRelayVersion:           contract.BestEffortReplayRelayVersion,
 		bestEffortOfflineTCPOriginalsV2:        contract.BestEffortOfflineTCPOriginalsV2,
 		reliableOfflineTCPOriginalsVersion:     contract.ReliableOfflineTCPOriginalsVersion,
+		reliableOfflineTCPOriginalsV2:          contract.ReliableOfflineTCPOriginalsV2,
 		reliableLiveTCPOriginalsVersion:        contract.ReliableLiveTCPOriginalsVersion,
 	}
 

@@ -1253,6 +1253,8 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		(p.supportsReliableOfflineTCPOriginals() || p.supportsReliableOfflineTCPPacketRelay()) {
 		reliableOfflineTCPOriginals = req.ReliableOfflineTcpOriginalsVersion
 	}
+	reliableOfflineTCPV2 := req.ReliableOfflineTcpOriginalsV2 && reliableOfflineTCPOriginals == packetwire.OfflineTCPOriginalsVersion &&
+		p.supportsReliableOfflineTCPVersion(packetwire.OfflineTCPFragmentOriginalsVersion)
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
 		return nil, err
@@ -1269,6 +1271,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		OfflineTCPOriginalsVersion:             offlineTCPOriginals,
 		BestEffortOfflineTCPOriginalsV2:        bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTCPOriginalsVersion:     reliableOfflineTCPOriginals,
+		ReliableOfflineTCPOriginalsV2:          reliableOfflineTCPV2,
 		BestEffortLiveTCPOriginalsVersion:      bestEffortLiveTCP,
 		BestEffortLiveTCPOriginalsV2:           bestEffortLiveTCPV2,
 		ReliableLiveTCPOriginalsVersion:        reliableLiveTCP,
@@ -1383,6 +1386,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		OfflineTcpOriginalsVersion:             offlineTCPOriginals,
 		BestEffortOfflineTcpOriginalsV2:        bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTcpOriginalsVersion:     reliableOfflineTCPOriginals,
+		ReliableOfflineTcpOriginalsV2:          reliableOfflineTCPV2,
 		BestEffortLiveTcpOriginalsVersion:      bestEffortLiveTCP,
 		BestEffortLiveTcpOriginalsV2:           bestEffortLiveTCPV2,
 		ReliableLiveTcpOriginalsVersion:        reliableLiveTCP,

@@ -46,7 +46,7 @@ func (p *Processor) supportsReliableOfflineTCPVersion(version uint32) bool {
 	case packetwire.OfflineTCPOriginalsVersion:
 		return p.supportsReliableOfflineTCPReplayRoute()
 	case packetwire.OfflineTCPFragmentOriginalsVersion:
-		return p.supportsReliableOfflineTCPOriginals()
+		return p.supportsReliableOfflineTCPOriginals() || p.supportsReliableOfflineTCPPacketRelay() && p.upstreamManager.SupportsReliableOfflineTCPOriginalsVersion(version)
 	default:
 		return false
 	}
@@ -85,12 +85,8 @@ func (p *Processor) checkReliableOfflineTCPPolicy(batch *data.PacketBatch, bits 
 	return checkOfflineTCPReplayBatch(batch, bits)
 }
 
-func (p *Processor) verifyReliableOfflineTCPBatch(batch *data.PacketBatch, bits uint32) error {
-	return p.verifyReliableOfflineTCPBatchForVersion(batch, bits, packetwire.OfflineTCPOriginalsVersion)
-}
-
-func (p *Processor) verifyReliableOfflineTCPBatchForVersion(batch *data.PacketBatch, bits, version uint32) error {
-	if !p.supportsReliableOfflineTCPOriginals() && (version != packetwire.OfflineTCPOriginalsVersion || !p.supportsReliableOfflineTCPPacketRelay()) {
+func (p *Processor) verifyReliableOfflineTCPBatch(batch *data.PacketBatch, bits, version uint32) error {
+	if !p.supportsReliableOfflineTCPOriginals() && !p.supportsReliableOfflineTCPPacketRelay() {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	if err := checkOfflineTCPReplayBatch(batch, bits); err != nil {

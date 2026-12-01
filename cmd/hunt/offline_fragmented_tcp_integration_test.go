@@ -33,9 +33,18 @@ func TestHuntVoIPReliableFileReplayPreservesFragmentedTCPOriginals(t *testing.T)
 }
 
 func TestHuntVoIPFileReplayPreservesFragmentedTCPOriginalsThroughRelays(t *testing.T) {
+	testFragmentedTCPOriginalsReplayThroughRelays(t, false)
+}
+
+func TestHuntVoIPReliableFileReplayPreservesFragmentedTCPOriginalsThroughRelays(t *testing.T) {
+	testFragmentedTCPOriginalsReplayThroughRelays(t, true)
+}
+
+func testFragmentedTCPOriginalsReplayThroughRelays(t *testing.T, reliable bool) {
+	t.Helper()
 	for _, relays := range [][]string{{"fragmented-tcp-near"}, {"fragmented-tcp-near", "fragmented-tcp-far"}} {
 		t.Run(fmt.Sprintf("%d relays", len(relays)), func(t *testing.T) {
-			testFragmentedTCPOriginalsReplay(t, relays, false)
+			testFragmentedTCPOriginalsReplay(t, relays, reliable)
 		})
 	}
 }
@@ -59,8 +68,14 @@ func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string, reliable 
 			var origin packetspool.Config
 			if reliable {
 				terminal := ids[tcpReplayCentral]
-				origin = configureReliableFragmentReplay(t, &cfg, dir, tcpReplayHunter, terminal.cert, terminal.key)
 				args = append(args, "--packet-delivery-profile=reliable")
+				if len(relayIDs) == 0 {
+					origin = configureReliableFragmentReplay(t, &cfg, dir, tcpReplayHunter, terminal.cert, terminal.key)
+				} else {
+					origin = initializeCentralFragmentOrigin(t, dir, tcpReplayHunter, tcpReplayCentral, terminal.cert)
+					cfg.PacketCustody = terminalFragmentStore(t, dir, tcpReplayCentral, terminal)
+					args = append(args, "--packet-ack-scope=central")
+				}
 			}
 			filters := []*management.Filter{{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true}}
 			terminalFilters := filters
@@ -97,6 +112,9 @@ func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string, reliable 
 				require.Equal(t, tcpReplayHunter, reports[0].GetSourceId())
 				for _, relay := range relays {
 					require.Zero(t, relay.node.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+					status, err := relay.node.GetHunterStatus(t.Context(), &management.StatusRequest{})
+					require.NoError(t, err)
+					require.Nil(t, status.GetProcessorStats().GetRawPackets().GetReceiver())
 				}
 			}
 			require.Equal(t, passes, checkFragmentedTCPReplayOutput(t, output, originals, fallback, fallbackAt))
@@ -113,6 +131,9 @@ func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string, reliable 
 				receiver := status.GetProcessorStats().GetRawPackets().GetReceiver()
 				require.EqualValues(t, passes*2, receiver.GetCommittedPacketProducts())
 				require.EqualValues(t, passes*2, receiver.GetCheckpointedPacketProducts())
+				for i := len(relays) - 1; i >= 0; i-- {
+					relays[i].join()
+				}
 				join()
 
 				spool, err := packetspool.Open(origin)
@@ -165,6 +186,37 @@ func TestHuntVoIPFileReplayFragmentedTCPOriginalsRefuseLegacyPacketRelay(t *test
 	require.Zero(t, peer.replayOpens.Load())
 	require.Zero(t, peer.payloads.Load())
 	assertNoTCPReplayProducts(t, relays[0].node)
+}
+
+func TestHuntVoIPReliableFileReplayFragmentedTCPOriginalsRequireDelegation(t *testing.T) {
+	const relayID = "fragmented-tcp-reliable-relay"
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.pcap")
+	writeFragmentedTCPReplayFixture(t, input, false)
+	trust, ids := fragmentRelayTrust(t, tcpReplayHunter, tcpReplayCentral, relayID)
+	terminal := ids[tcpReplayCentral]
+	origin := initializeCentralFragmentOrigin(t, dir, tcpReplayHunter, tcpReplayCentral, terminal.cert)
+	cfg := fragmentRelayNodeConfig(dir, trust, tcpReplayCentral, terminal)
+	cfg.PacketCustody = terminalFragmentStore(t, dir, tcpReplayCentral, terminal)
+	cfg.RelayOrigins = map[string][]string{relayID: {"another-origin"}}
+	central, err := processor.New(cfg)
+	require.NoError(t, err)
+	startVoIPReplayProcessor(t, central)
+	relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, central.ListenAddr(), ids, []string{relayID})
+	hunter := ids[tcpReplayHunter]
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	child := voipFileReplayCommand(ctx, tcpReplayHunter, upstream, input, hunter.cert, hunter.key, 1,
+		"--tls-ca="+trust, "--packet-delivery-profile=reliable", "--packet-ack-scope=central", "--preserve-fragmented-tcp-originals",
+		"--shutdown-drain-timeout-ms=200", "--shutdown-timeout-ms=2000")
+	log := interruptReplayOnRefusal(t, ctx, cancel, child, "reliable raw relay origin delegation rejected")
+	require.NotContains(t, log, "Hunter started successfully")
+	assertNoTCPReplayProducts(t, central, relays[0].node)
+	spool, err := packetspool.Open(origin)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, spool.Close()) }()
+	require.Zero(t, spool.Status().LastSequence)
+	require.Zero(t, spool.Status().PendingRecords)
 }
 
 func TestHuntVoIPFileReplayFragmentedTCPOriginalsCarryReassembledUDP(t *testing.T) {

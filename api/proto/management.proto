@@ -201,6 +201,8 @@ message ProcessorRegistration {
     // Additive live best-effort TCP profile 2 capability. The base live TCP
     // offer stays at version 1 for peers that do not know this field.
     bool best_effort_live_tcp_originals_v2 = 20;
+    // Additive finite TCP profile 2 capability for central reliable custody.
+    bool reliable_offline_tcp_originals_v2 = 21;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -266,6 +268,9 @@ message ProcessorRegistrationResponse {
     // Frozen until registration replacement. Live readiness confirms the
     // exact offered TCP version and route to the terminal.
     bool best_effort_live_tcp_originals_v2 = 29;
+    // Frozen until registration replacement. Terminal signed readiness
+    // confirms the exact profile for a reliable origin session.
+    bool reliable_offline_tcp_originals_v2 = 30;
 }
 
 // HunterCapabilities describes what a hunter can do

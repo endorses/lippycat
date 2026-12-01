@@ -82,7 +82,8 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
 	expected := map[string]bool{
-		"LIPPYCAT_PRODUCTION": true, "hunter.insecure": true, "hunter.tls.skip_verify": true,
+		"hunter.events.fallback_to_packets": true,
+		"LIPPYCAT_PRODUCTION":               true, "hunter.insecure": true, "hunter.tls.skip_verify": true,
 		"hunter.shutdown_drain_timeout_ms": true, "hunter.shutdown_timeout_ms": true,
 		"hunter.buffer_size": true, "hunter.sip_buffer_size": true, "hunter.batch_size": true,
 		"hunter.batch_timeout_ms": true, "hunter.batch_queue_size": true, "hunter.slow_interval_ms": true,

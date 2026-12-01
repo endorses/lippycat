@@ -50,7 +50,7 @@ var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max
 var EventSpoolExhaustionPolicySetting = cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", EnvironmentPrefix: "LIPPYCAT", Default: "drop_oldest"}
 var EventDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", EnvironmentPrefix: "LIPPYCAT", Default: "reliable"}
 var ForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", EnvironmentPrefix: "LIPPYCAT", Default: "packets"}
-var EventFallbackSetting = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_packets", Flag: "event-fallback-to-packets", Environment: "LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS"}
+var EventFallbackSetting = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_packets", Flag: "event-fallback-to-packets", Environment: "LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS", EnvironmentPrefix: "LIPPYCAT"}
 var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS", EnvironmentPrefix: "LIPPYCAT"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
@@ -64,6 +64,7 @@ type selectedChoice struct{ requested, effective string }
 // Resources retains selected semantic requests. Runtime inheritance and unit
 // conversion are projected separately by Report, never mistaken for measurement.
 type Resources struct {
+	eventFallback, eventFallbackRequiresBinding          bool
 	tcpSIP                                               *tcpSIPResources
 	email                                                *EmailResources
 	dns                                                  *DNSResources
@@ -321,6 +322,21 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		if err != nil {
 			return Resources{}, err
 		}
+	}
+	r.eventFallback, r.sources[EventFallbackSetting.Key], err = EventFallbackSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	if r.forwardMode.effective == "events" && r.eventProfile.effective == "memory_only" {
+		bound, err := cmdutil.EventDestinationConfigured(v, flags, "hunter")
+		if err != nil {
+			return Resources{}, err
+		}
+		access, err := cmdutil.ResolveEventDestinationAccess(v, flags, "hunter")
+		if err != nil {
+			return Resources{}, err
+		}
+		r.eventFallbackRequiresBinding = bound || access.Explicit
 	}
 	r.packetSpool, err = ResolvePacketSpoolResources(v, r.forwardMode.effective, r.packetProfile.effective)
 	if err != nil {

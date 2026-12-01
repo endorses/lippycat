@@ -265,8 +265,8 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		return hunter.Config{}, err
 	}
 	if len(config.OfflineFiles) > 0 {
-		if config.EventFallbackToPackets {
-			return hunter.Config{}, fmt.Errorf("hunter.offline.files does not support event fallback to packets")
+		if err := hunterconfig.ValidateEventFallbackRoute(config.ForwardMode, true, config.EventFallbackToPackets); err != nil {
+			return hunter.Config{}, err
 		}
 		// Source selection rejected every explicit live-only setting. These
 		// values can therefore only be omitted live defaults.
@@ -398,8 +398,8 @@ func validateHunterForwardingConfig(config hunter.Config) error {
 	if _, err := hunterconfig.NormalizeEventSpoolExhaustionPolicy(config.EventSpoolExhaustionPolicy); err != nil {
 		return err
 	}
-	if config.EventFallbackToPackets && config.ForwardMode != "events" {
-		return fmt.Errorf("event fallback to packets is only valid with --forward-mode=events")
+	if err := hunterconfig.ValidateEventFallbackRoute(config.ForwardMode, false, config.EventFallbackToPackets); err != nil {
+		return err
 	}
 	if config.ForwardMode == "events" && config.EventDeliveryProfile == "reliable" && config.EventSpoolDir == "" {
 		return fmt.Errorf("reliable event delivery requires a non-empty event spool directory")

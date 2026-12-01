@@ -44,6 +44,10 @@ func (r Resources) Report(source string) (Report, error) {
 	if err := r.validateTransportPolicy(source); err != nil {
 		return Report{}, err
 	}
+	fallbackAvailable, err := r.eventFallbackAvailable(source)
+	if err != nil {
+		return Report{}, err
+	}
 	eventMode := r.forwardMode.effective == "events"
 	diskAvailable := true
 	if !eventMode {
@@ -128,6 +132,10 @@ func (r Resources) Report(source string) (Report, error) {
 	add(FailoverRetryMaxKey, r.failover.RetryMax.String(), int64(r.failover.RetryMax), "Go_duration", "nanoseconds", "per_processor_cooldown", "", true)
 	add(ForwardModeSetting.Key, r.forwardMode.requested, r.forwardMode.effective, "mode", "mode", "hunter_forwarding", "", true)
 	add(EventDeliveryProfileSetting.Key, r.eventProfile.requested, r.eventProfile.effective, "profile", "profile", "hunter_event_forwarding", "", eventMode)
+	fallback := add(EventFallbackSetting.Key, r.eventFallback, r.eventFallback, "boolean", "boolean", "event_negotiation_packet_fallback_permission", "", fallbackAvailable)
+	if eventMode && !fallbackAvailable {
+		fallback.Status = "inapplicable"
+	}
 	add(PacketDeliveryProfileSetting.Key, r.packetProfile.requested, r.packetProfile.effective, "profile", "profile", "hunter_packet_forwarding", "", !eventMode)
 	add(PacketAckScopeSetting.Key, r.packetAckScope.requested, r.packetAckScope.effective, "receipt_scope", "receipt_scope", "hunter_reliable_packet_custody", "", r.packetSpool.active)
 	voipContext := r.tcpSIP != nil
@@ -318,4 +326,44 @@ func (r Resources) validateTransportPolicy(source string) error {
 		return fmt.Errorf("best-effort file replay requires verified mutual TLS")
 	}
 	return nil
+}
+
+// ValidateEventFallbackRoute checks the source and mode restrictions shared by
+// packet forwarding startup and its local configuration report.
+func ValidateEventFallbackRoute(mode string, offline, enabled bool) error {
+	if !enabled {
+		return nil
+	}
+	if offline {
+		return fmt.Errorf("hunter.offline.files does not support event fallback to packets")
+	}
+	if mode != "events" {
+		return fmt.Errorf("event fallback to packets is only valid with --forward-mode=events")
+	}
+	return nil
+}
+
+// eventFallbackAvailable describes permission at negotiation. Actual packet
+// handoff and current negotiation state belong to connection diagnostics.
+func (r Resources) eventFallbackAvailable(source string) (bool, error) {
+	offline := source == "offline"
+	if err := ValidateEventFallbackRoute(r.forwardMode.effective, offline, r.eventFallback); err != nil {
+		return false, err
+	}
+	if offline || r.forwardMode.effective != "events" {
+		return false, nil
+	}
+	if r.dns != nil || r.http != nil || r.tlsPorts != nil || r.email != nil || r.tcpSIP != nil {
+		if r.eventFallback {
+			return false, fmt.Errorf("dedicated protocol event selection does not support packet fallback")
+		}
+		return false, nil
+	}
+	if r.eventProfile.effective != "memory_only" || r.eventFallbackRequiresBinding {
+		if r.eventFallback {
+			return false, fmt.Errorf("authenticated event destination does not support packet fallback")
+		}
+		return false, nil
+	}
+	return true, nil
 }

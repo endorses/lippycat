@@ -29,7 +29,7 @@ func (s BoolSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (bo
 // while retaining the original owner's selected-file boolean metadata.
 func (s BoolSetting) ResolveWithEnvPrefix(v *viper.Viper, flags *pflag.FlagSet, prefix string) (bool, SettingSource, error) {
 	setting := SecurityBoolSetting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: s.Default}
-	return setting.resolveWithSource(v, environmentLookup(v, prefix), flags)
+	return setting.resolveWithSource(v, canonicalEnvironmentLookup(v, prefix), flags)
 }
 
 // RegisterBoolFlag preserves the bool/GetBool and bare-flag contracts, including

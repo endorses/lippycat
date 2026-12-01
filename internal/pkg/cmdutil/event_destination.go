@@ -14,27 +14,12 @@ import (
 // Omitting both settings retains an explicitly unbound compatibility profile;
 // callers enforce whether their delivery profile permits that omission.
 func ResolveEventDestination(v *viper.Viper, flags *pflag.FlagSet, namespace string) (eventdest.Binding, error) {
-	resolve := func(leaf, flag string) (string, error) {
-		key := namespace + ".events." + leaf
-		setting := StringSetting{Key: key, Flag: flag, Environment: "LIPPYCAT_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))}
-		if namespace == "hunter" {
-			setting.EnvironmentPrefix = "LIPPYCAT"
-		}
-		return setting.Resolve(v, flags)
-	}
-	id, err := resolve("destination_id", "event-destination-id")
-	if err != nil {
-		return eventdest.Binding{}, err
-	}
-	cert, err := resolve("trusted_cert", "event-trusted-cert")
+	id, cert, err := eventDestinationSettings(v, flags, namespace)
 	if err != nil {
 		return eventdest.Binding{}, err
 	}
 	if id == "" && cert == "" {
 		return eventdest.Binding{}, nil
-	}
-	if id == "" || cert == "" {
-		return eventdest.Binding{}, fmt.Errorf("%s.events.destination_id and trusted_cert must be configured together", namespace)
 	}
 	return eventdest.LoadBinding(id, cert)
 }
@@ -52,4 +37,34 @@ func ResolveEventIngressDestination(v *viper.Viper, flags *pflag.FlagSet, namesp
 		}
 	}
 	return id, nil
+}
+
+// EventDestinationConfigured reports whether the selected settings request a
+// receiver binding. It validates the pair without opening the certificate.
+func EventDestinationConfigured(v *viper.Viper, flags *pflag.FlagSet, namespace string) (bool, error) {
+	id, _, err := eventDestinationSettings(v, flags, namespace)
+	return id != "", err
+}
+
+func eventDestinationSettings(v *viper.Viper, flags *pflag.FlagSet, namespace string) (string, string, error) {
+	resolve := func(leaf, flag string) (string, error) {
+		key := namespace + ".events." + leaf
+		setting := StringSetting{Key: key, Flag: flag, Environment: "LIPPYCAT_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))}
+		if namespace == "hunter" {
+			setting.EnvironmentPrefix = "LIPPYCAT"
+		}
+		return setting.Resolve(v, flags)
+	}
+	id, err := resolve("destination_id", "event-destination-id")
+	if err != nil {
+		return "", "", err
+	}
+	cert, err := resolve("trusted_cert", "event-trusted-cert")
+	if err != nil {
+		return "", "", err
+	}
+	if (id == "") != (cert == "") {
+		return "", "", fmt.Errorf("%s.events.destination_id and trusted_cert must be configured together", namespace)
+	}
+	return id, cert, nil
 }

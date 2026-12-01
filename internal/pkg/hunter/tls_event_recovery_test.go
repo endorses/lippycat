@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -36,9 +38,7 @@ func testTLSEventPendingEarlierCustody(t *testing.T, dedicated bool) {
 	cfg.EventDeliveryProfile = "reliable"
 	previousConfig := cfg
 	if dedicated {
-		input := filepath.Join(t.TempDir(), "tls-recovery.pcap")
-		shutdownNativePCAP(t, input, nil)
-		cfg.OfflineFiles = []string{input}
+		cfg.OfflineFiles = []string{completedEventRecoveryPCAP(t)}
 		previousConfig = cfg
 	} else {
 		previousConfig.TLSEvents = nil
@@ -90,6 +90,16 @@ func testTLSEventPendingEarlierCustody(t *testing.T, dedicated bool) {
 	got, known = reopened.SessionPolicy()
 	require.True(t, known)
 	require.Equal(t, current, got)
+}
+
+func completedEventRecoveryPCAP(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "event-recovery.pcap")
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, pcapgo.NewWriterNanos(file).WriteFileHeader(65535, layers.LinkTypeEthernet))
+	require.NoError(t, file.Close())
+	return path
 }
 
 func TestTLSEventPolicyBoundaryCannotSelectHistoricalPrefix(t *testing.T) {

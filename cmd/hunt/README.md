@@ -695,7 +695,7 @@ lc hunt dns --no-filter-policy allow \
 
 Use `hunt email --protocol smtp --forward-mode events` to send selected SMTP transactions. The hunter reconstructs the message on the configured SMTP port and applies sender, recipient and subject filters after the server approves DATA. A subject split across TCP segments can match. Without the server’s approval, or after a successful STARTTLS upgrade, payload text cannot supply an SMTP subject. Local content filters still apply when a remote IP rule matches.
 
-The dedicated SMTP event profile binds reliable backlogs to its port and filter settings. Drain any retained events under their original profile before reusing the directory with different settings, or keep that directory and start the new profile in a separate one.
+Dedicated SMTP event framing requires complete physical capture records. The `smtp-completed-selection-v2` profile binds reliable backlogs to its port and filter settings. Drain pending version 1 records with the previous build and configuration before switching, or use a separate spool.
 
 Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols.
 
@@ -783,6 +783,8 @@ HTTP hunter mode captures and forwards HTTP traffic to the processor for content
 HTTP hunter filtering reconstructs complete messages across TCP segments using captured request/response association. Selected original packets retain their bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters; remote HTTP evidence must cover every owner. Independent IP or explicit empty-policy selection may forward unavailable HTTP payload only without local content filters. Unknown payload never acquires HTTP field evidence. HTTPS content filtering and TLS key delivery are unavailable: nonempty `--tls-keylog` or `--tls-keylog-pipe` settings fail before startup. HTTP event mode is available with `--forward-mode events`; it selects completed HTTP and associated file-metadata events while retaining independent connection and inventory observations. HTTP event mode rejects raw packet fallback.
 
 Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match.
+
+Dedicated HTTP event framing requires complete physical capture records. The `http-completed-selection-v2` profile leaves pending version 1 records in their original spool. Drain them with the previous build and configuration before switching, or use a separate spool.
 
 HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. Supported suffixes/keys are `PORTS`/`ports`, `HOST`/`host`, `PATH`/`path`, `METHOD`/`method`, `STATUS`/`status`, `KEYWORDS`/`keywords`, `CAPTURE_BODY`/`capture_body`, `MAX_BODY_SIZE`/`max_body_size`, `BUFFER_BYTES`/`buffer_bytes`, `MAX_SESSIONS`/`max_sessions`, `MAX_HEADER_BYTES`/`max_header_bytes`, `TLS_KEYLOG`/`tls_keylog`, and `TLS_KEYLOG_PIPE`/`tls_keylog_pipe`. Empty selector values clear lower-priority selectors. Ports must be distinct decimal values from 1 through 65535; the preview byte limit must be positive.
 

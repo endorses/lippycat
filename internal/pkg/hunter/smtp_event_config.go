@@ -76,8 +76,9 @@ func (h *Hunter) smtpEventAnalysisFingerprint(base string) string {
 	if err != nil {
 		panic(fmt.Sprintf("encode SMTP event selection configuration: %v", err))
 	}
-	digest := sha256.Sum256(append([]byte(base+"\x00smtp-completed-selection-v1\x00"), encoded...))
-	return "smtp-completed-selection-v1:" + hex.EncodeToString(digest[:])
+	const revision = "smtp-completed-selection-v2"
+	digest := sha256.Sum256(append([]byte(base+"\x00"+revision+"\x00"), encoded...))
+	return revision + ":" + hex.EncodeToString(digest[:])
 }
 
 func smtpEventFilterCatalog(requested []string) []string {

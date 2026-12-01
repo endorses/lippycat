@@ -86,8 +86,9 @@ func (h *Hunter) eventAnalysisFingerprint(base string) string {
 	if err != nil {
 		panic(fmt.Sprintf("encode HTTP event selection configuration: %v", err))
 	}
-	digest := sha256.Sum256(append([]byte(base+"\x00http-completed-selection-v1\x00"), encoded...))
-	return "http-completed-selection-v1:" + hex.EncodeToString(digest[:])
+	const revision = "http-completed-selection-v2"
+	digest := sha256.Sum256(append([]byte(base+"\x00"+revision+"\x00"), encoded...))
+	return revision + ":" + hex.EncodeToString(digest[:])
 }
 
 func validHTTPEventStatus(text string) bool {

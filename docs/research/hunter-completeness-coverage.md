@@ -6874,6 +6874,12 @@ Dedicated TLS event framing excludes physically truncated bytes after recording 
 
 The dedicated TLS selection profile advances to `tls-completed-selection-v2`. Recovery tests reopen pending generic and version 1 spools through the new hunter initialization and confirm the stored event and session policy remain intact. Each can drain under its saved profile and rotate to a fresh producer session. [Spool migration regression](../../internal/pkg/hunter/tls_event_recovery_test.go).
 
+### Complete physical records for dedicated TCP events
+
+Dedicated HTTP, SMTP and TLS framing excludes sequence bytes from short physical records after connection accounting. The check uses original capture lengths when a verified recipe yields a complete-looking inner TCP view. Direct, native-envelope and wire tests use plain and VXLAN captures, include the short record in connection counts, and recover the missing prefix from a fully captured retransmission. The actual HTTP hunter and SMTP command tests verify that complete records reach the receiver while short records provide no message fields. [Analysis coverage](../../internal/pkg/eventanalysis/complete_physical_tcp_test.go), [HTTP transport](../../internal/pkg/hunter/http_event_path_test.go) and [SMTP command](../../cmd/hunt/smtp_events_integration_test.go).
+
+The HTTP and SMTP selection fingerprints advance to version 2. Startup preserves version 1 pending events and their policy. Tests reopen the spool, drain under its original profile and bind a fresh producer session. The hunter-only build exercises the same recovery fixture. [HTTP and SMTP migration](../../internal/pkg/hunter/http_event_recovery_test.go).
+
 ### Native original conversion attempts
 
 The tap source increments an attempt counter when an original and its analysis representation cannot form a checked packet carrier. Ordinary capture, TCP injection, learned capture and both VoIP policy paths preserve their existing legacy drop accounting. Retained publication leaves lost-record reporting with its analyzer. A single conversion may refer to a group of originals. The source epoch and saturation apply to the attempt count. [Local conversion and ownership tests](../../internal/pkg/processor/source/packet_conversion_test.go).

@@ -37,17 +37,25 @@ func TestHuntEmailSMTPEventsSelectAfterReassembly(t *testing.T) {
 	require.NoError(t, err)
 	w := pcapgo.NewWriterNanos(f)
 	require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	for i, turn := range []struct{ approval, first, tail string }{
-		{"354 continue\r\n", "ordinary", " complete"},
-		{"354 continue\r\n", "selected", " remote miss"},
-		{"", "selected without approval", " complete"},
-		{"starttls", "", ""},
-		{"354 continue\r\n", "selec", "ted complete"},
+	for i, turn := range []struct {
+		approval, first, tail string
+		shortSubject          bool
+	}{
+		{approval: "354 continue\r\n", first: "ordinary", tail: " complete"},
+		{approval: "354 continue\r\n", first: "selected", tail: " remote miss"},
+		{first: "selected without approval", tail: " complete"},
+		{approval: "starttls"},
+		{approval: "354 continue\r\n", first: "selected short", tail: " complete", shortSubject: true},
+		{approval: "354 continue\r\n", first: "selec", tail: "ted complete"},
 	} {
 		packets, err := eventfixture.SMTPExchangeOnPorts(turn.approval, time.Unix(1700000000+int64(i), 0), layers.TCPPort(41000+i), 2525, turn.first, turn.tail)
 		require.NoError(t, err)
 		for _, info := range packets {
-			require.NoError(t, w.WritePacket(info.Packet.Metadata().CaptureInfo, info.Packet.Data()))
+			ci := info.Packet.Metadata().CaptureInfo
+			if turn.shortSubject && string(info.Packet.TransportLayer().LayerPayload()) == "Subject: "+turn.first {
+				ci.Length++
+			}
+			require.NoError(t, w.WritePacket(ci, info.Packet.Data()))
 		}
 	}
 	require.NoError(t, f.Close())

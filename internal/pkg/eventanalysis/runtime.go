@@ -821,21 +821,19 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 			r.emitConnection(ev)
 		}
 	}
-	if r.cfg.TLS != nil {
-		// Connection accounting includes truncated observations. Only complete
-		// captures can supply sequence bytes to the dedicated hello selector.
-		tcp, ok := packet.TransportLayer().(*layers.TCP)
-		if truncated || !ok || !r.configuredTLSFlow(tcp.TransportFlow()) {
+	tcp, isTCP := packet.TransportLayer().(*layers.TCP)
+	if r.cfg.TLS != nil && (!isTCP || !r.configuredTLSFlow(tcp.TransportFlow())) ||
+		r.cfg.SMTP != nil && (!isTCP || !r.configuredSMTPFlow(tcp.TransportFlow())) {
+		return ts, nil
+	}
+	if isTCP {
+		// Connection accounting includes short observations. Dedicated TCP
+		// framing only accepts complete physical records, even when a checked
+		// recipe exposes an apparently complete analysis view.
+		physicalTruncated := truncated || native != nil && native.physicalTruncated
+		if physicalTruncated && (r.cfg.TLS != nil || r.cfg.SMTP != nil || r.configuredHTTPFlow(tcp.TransportFlow())) {
 			return ts, nil
 		}
-	}
-	if r.cfg.SMTP != nil {
-		tcp, ok := packet.TransportLayer().(*layers.TCP)
-		if !ok || !r.configuredSMTPFlow(tcp.TransportFlow()) {
-			return ts, nil
-		}
-	}
-	if _, tcp := packet.TransportLayer().(*layers.TCP); tcp {
 		// Packet-local analyzers may recognize an incomplete TCP segment. Wait
 		// for bounded reassembly so all paths emit the same canonical event at
 		// the final-byte timestamp. The result remains useful as a parser hint

@@ -640,6 +640,8 @@ Use `--forward-mode events` to send selected normalized HTTP and file-metadata e
 
 Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match.
 
+Dedicated HTTP event framing requires complete physical capture records. The `http-completed-selection-v2` profile leaves pending version 1 records in their original spool. Drain them with the previous build and configuration before switching, or use a separate spool.
+
 `--http-buffer-bytes` defaults to 67108864 bytes and bounds aggregate active HTTP retention across interfaces and sessions. In packet mode it covers retained originals, framing, metadata and selection evidence; in event mode it covers active framing, provenance and parser workspace. This is logical accounting, not an RSS limit. The byte limit can refuse another session before `--http-max-sessions` is reached. Connection/inventory trackers, event queues, accepted file analysis and transport custody retain their separate limits.
 
 Event mode has a combined 1 MiB framing envelope per connection. Body keyword matching requires `--capture-body` and inspects at most `--max-body-size` preview bytes; header and preview limits above the event envelope are rejected before startup. Resource exhaustion stops affected HTTP framing rather than skipping ahead to another header; new admission can require a fresh TCP connection. Reservation refusals contribute to analysis-loss diagnostics without inventing packet loss or missing-event sequence ranges.
@@ -681,7 +683,7 @@ sudo lc hunt tls --no-filter-policy allow --processor processor:55555 -i eth0 \
 
 Use `hunt email --protocol smtp --forward-mode events` to send selected SMTP transactions. The hunter reconstructs the message on the configured SMTP port and applies sender, recipient and subject filters after the server approves DATA. A subject split across TCP segments can match. Without the server’s approval, or after a successful STARTTLS upgrade, payload text cannot supply an SMTP subject. Local content filters still apply when a remote IP rule matches.
 
-The dedicated SMTP event profile binds reliable backlogs to its port and filter settings. Drain any retained events under their original profile before reusing the directory with different settings, or keep that directory and start the new profile in a separate one.
+Dedicated SMTP event framing requires complete physical capture records. The `smtp-completed-selection-v2` profile binds reliable backlogs to its port and filter settings. Drain pending version 1 records with the previous build and configuration before switching, or use a separate spool.
 
 Hunter email packet mode supports plaintext `smtp`, `pop3`, `imap` and `all`. SMTP remains the default with ports `25,587`; POP3 defaults to `110` and IMAP to `143`. Combined mode requires disjoint server ports and shares one aggregate mail buffer, worker budget and observation clock across all three protocols.
 

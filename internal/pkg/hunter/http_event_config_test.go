@@ -70,7 +70,7 @@ func TestHTTPEventConfigRejectsUnsupportedCombinationsBeforeCapture(t *testing.T
 	}
 }
 
-func TestHTTPEventLegacyUnboundedFingerprintCompatibility(t *testing.T) {
+func TestHTTPEventLegacyUnboundedFingerprintShape(t *testing.T) {
 	profile := httpEventConfigFixture()
 	profile.MaxRetainedBytes = 0
 	h, err := New(eventFixtureConfig(t, Config{HunterID: "http-edge", ProcessorAddr: "processor:55555", ForwardMode: "events", HTTPEvents: profile}))
@@ -78,6 +78,6 @@ func TestHTTPEventLegacyUnboundedFingerprintCompatibility(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, h.Close()) })
 	// Check the pre-ledger HTTP selection shape independently of capture clock policy.
 	legacy := `{"HTTP":{"Ports":[18080],"MaxHeaderBytes":4096,"MaxBodySize":64,"MaxSessions":4,"Content":{"HostPatterns":null,"URLPatterns":null,"Methods":["GET"],"StatusCodes":null,"UserAgentPatterns":null,"ContentTypePatterns":null,"CaptureBody":false,"Keywords":null}},"NoFilterPolicy":"deny","CaptureBPF":""}`
-	sum := sha256.Sum256(append([]byte(eventconfig.Default().Fingerprint()+"\x00http-completed-selection-v1\x00"), []byte(legacy)...))
-	require.Equal(t, fmt.Sprintf("http-completed-selection-v1:%x", sum), h.eventAnalysisFingerprint(eventconfig.Default().Fingerprint()))
+	sum := sha256.Sum256(append([]byte(eventconfig.Default().Fingerprint()+"\x00http-completed-selection-v2\x00"), []byte(legacy)...))
+	require.Equal(t, fmt.Sprintf("http-completed-selection-v2:%x", sum), h.eventAnalysisFingerprint(eventconfig.Default().Fingerprint()))
 }

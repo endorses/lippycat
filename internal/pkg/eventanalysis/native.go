@@ -22,6 +22,7 @@ type nativeObservation struct {
 	progress                time.Time
 	progressKnown           bool
 	supplied, physicalKnown bool
+	physicalTruncated       bool
 	radius                  *radius.Observation
 }
 
@@ -32,7 +33,12 @@ func nativeObservationForInfo(info capture.PacketInfo, at time.Time) nativeObser
 	if info.Provenance != nil && info.Provenance.Context.TimestampMissing {
 		physical = false
 	}
-	return nativeObservation{at: at, progress: info.ObservationTime, progressKnown: info.ObservationTimeKnown, supplied: supplied, physicalKnown: physical, radius: info.RADIUS}
+	var physicalTruncated bool
+	if original := info.OriginalRecord(); original != nil {
+		captureInfo := original.CaptureInfo()
+		physicalTruncated = captureInfo.CaptureLength < captureInfo.Length
+	}
+	return nativeObservation{at: at, progress: info.ObservationTime, progressKnown: info.ObservationTimeKnown, supplied: supplied, physicalKnown: physical, physicalTruncated: physicalTruncated, radius: info.RADIUS}
 }
 
 // ObserveEnvelopes observes verified native capture values without a packet-wire
@@ -150,7 +156,7 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 			raw.Metadata, hint = protocolmeta.EnrichForReassembly(packet)
 		}
 	}
-	info := capture.PacketInfo{Packet: packet, SourcePath: e.Source.InputFile, Provenance: e.Source.PacketProvenance, ObservationScope: e.Source.ObservationScope, ObservationTime: e.Source.ObservationTime, ObservationTimeKnown: e.Source.ObservationTimeKnown, RADIUS: e.RADIUS}
+	info := capture.PacketInfo{Packet: packet, Original: e.Original, SourcePath: e.Source.InputFile, Provenance: e.Source.PacketProvenance, ObservationScope: e.Source.ObservationScope, ObservationTime: e.Source.ObservationTime, ObservationTimeKnown: e.Source.ObservationTimeKnown, RADIUS: e.RADIUS}
 	native := nativeObservationForInfo(info, e.CaptureTime)
 	if e.Original != nil {
 		view, viewErr := packetview.Apply(e.Original.Data(), e.Original.LinkType(), e.Original.Recipe())

@@ -47,9 +47,13 @@ func TestHTTPActualHunterCompletedSelectionTransport(t *testing.T) {
 	t.Cleanup(stop)
 	require.Eventually(t, func() bool { return h.statsCollector.ToProto(0).GetProcessorSelection().GetState() == "connected" }, 5*time.Second, time.Millisecond)
 	seq := uint32(100)
-	send := func(payload string, syn bool) {
-		packet, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: 42000, DstPort: 18080, Seq: seq, SYN: syn, ACK: !syn}, []byte(payload), time.Now())
+	sourcePort := layers.TCPPort(41999)
+	send := func(payload string, syn, short bool) {
+		packet, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: sourcePort, DstPort: 18080, Seq: seq, SYN: syn, ACK: !syn}, []byte(payload), time.Now())
 		require.NoError(t, err)
+		if short {
+			packet.Packet.Metadata().CaptureInfo.Length++
+		}
 		packet.Interface = "http-fixture0"
 		require.True(t, h.captureManager.GetPacketBuffer().Send(eventFixtureInActiveCapture(t, h, packet)))
 		seq += uint32(len(payload))
@@ -57,13 +61,16 @@ func TestHTTPActualHunterCompletedSelectionTransport(t *testing.T) {
 			seq++
 		}
 	}
-	send("", true)
-	send("G", false)
-	send("ET /split HTTP/1.1\r\nHo", false)
-	send("st: selected.test\r\n\r\n", false)
+	send("", true, false)
+	send("GET /short HTTP/1.1\r\nHost: selected.test\r\n\r\n", false, true)
+	sourcePort, seq = 42000, 100
+	send("", true, false)
+	send("G", false, false)
+	send("ET /split HTTP/1.1\r\nHo", false, false)
+	send("st: selected.test\r\n\r\n", false, false)
 	// Independent completed messages sharing one original are selected separately
 	// for events. Rejected messages must still advance framing to the barrier.
-	send("GET /wrong-host HTTP/1.1\r\nHost: other.test\r\n\r\nPOST /wrong-method HTTP/1.1\r\nHost: selected.test\r\nContent-Length: 0\r\n\r\nGET /barrier HTTP/1.1\r\nHost: selected.test\r\n\r\n", false)
+	send("GET /wrong-host HTTP/1.1\r\nHost: other.test\r\n\r\nPOST /wrong-method HTTP/1.1\r\nHost: selected.test\r\nContent-Length: 0\r\n\r\nGET /barrier HTTP/1.1\r\nHost: selected.test\r\n\r\n", false, false)
 	for _, uri := range []string{"/split", "/barrier"} {
 		select {
 		case e := <-receiver.sink.received:

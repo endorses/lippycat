@@ -112,8 +112,10 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		if !p.relayOriginAuthorized(ctx, relayID, replay.Origin) {
 			return status.Error(codes.PermissionDenied, "relay is not delegated this capture origin")
 		}
-		if replay.OfflineTcpOriginalsVersion != 0 &&
-			(replay.OfflineTcpOriginalsVersion != contract.OfflineTCPOriginalsVersion || !p.supportsOfflineTCPReplayRoute()) {
+		if version := replay.OfflineTcpOriginalsVersion; version != 0 &&
+			(contract.OfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+				version == packetwire.OfflineTCPFragmentOriginalsVersion && !contract.BestEffortOfflineTCPOriginalsV2 ||
+				!p.supportsOfflineTCPReplayVersion(version)) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
 		if p.upstreamManager == nil || p.upstreamManager.ForwardingEvents() {

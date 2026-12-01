@@ -1220,7 +1220,7 @@ func TestShowConfigEffectiveFragmentedTCPOriginals(t *testing.T) {
 				require.Equal(t, map[string]any{"availability": "unavailable", "reason": "capture_not_started"}, rows[key]["backend"])
 			}
 		} else {
-			require.Equal(t, "voip_tcp_direct_file_replay", rows[key]["scope"])
+			require.Equal(t, "voip_tcp_file_replay", rows[key]["scope"])
 		}
 		return rows[legacy]
 	}

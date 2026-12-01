@@ -199,6 +199,7 @@ message BestEffortReplayRelayOpen {
     uint32 offline_provenance_version = 4;
     uint32 fragment_originals_version = 5;
     uint32 fragment_view_recipe_version = 6;
+    // Exact negotiated TCP sidecar version for this best-effort replay pass.
     uint32 offline_tcp_originals_version = 7;
 }
 

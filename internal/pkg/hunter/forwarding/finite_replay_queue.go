@@ -160,7 +160,7 @@ func (m *Manager) markDeliveryIncomplete() {
 
 func (c Config) offlineTCPOriginalsVersion() uint32 {
 	if c.PreserveFragmentedTCPOriginals {
-		return packetwire.DirectOfflineTCPOriginalsVersion
+		return packetwire.OfflineTCPFragmentOriginalsVersion
 	}
 	if c.PreserveTCPOriginals {
 		return packetwire.OfflineTCPOriginalsVersion

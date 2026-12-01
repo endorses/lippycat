@@ -15,7 +15,7 @@ import (
 )
 
 const OfflineTCPOriginalsVersion uint32 = 1
-const DirectOfflineTCPOriginalsVersion uint32 = 2
+const OfflineTCPFragmentOriginalsVersion uint32 = 2
 const OfflineTCPOriginalsFieldNumber protowire.Number = 22
 
 // Use the existing maximum number of physical contributors for a packet group.
@@ -82,7 +82,7 @@ func ValidateBatchWithOfflineTCPOriginals(batch *data.PacketBatch, view uint32) 
 // ValidateBatchWithOfflineTCPOriginalsForVersion checks exactly the selected
 // finite replay profile. The direct v2 profile may represent IP fragments.
 func ValidateBatchWithOfflineTCPOriginalsForVersion(batch *data.PacketBatch, view, version uint32) error {
-	if view != OriginalPacketViewProfile || !SupportsDirectOfflineTCPOriginalsVersion(version) {
+	if view != OriginalPacketViewProfile || !SupportsBestEffortOfflineTCPOriginalsVersion(version) {
 		return ErrOfflineTCPOriginalsUnsupported
 	}
 	if proto.Size(batch) > constants.MaxGRPCMessageSize {
@@ -103,7 +103,7 @@ func ValidateBatchWithOfflineTCPOriginalsForVersion(batch *data.PacketBatch, vie
 }
 
 func validateOfflineTCPPacket(packet *data.CapturedPacket, version uint32) (OfflineProvenance, error) {
-	if !SupportsDirectOfflineTCPOriginalsVersion(version) {
+	if !SupportsBestEffortOfflineTCPOriginalsVersion(version) {
 		return OfflineProvenance{}, ErrOfflineTCPOriginalsUnsupported
 	}
 	if packet.GetOfflineFragmentOriginals() != nil {
@@ -173,7 +173,7 @@ func visitOfflineTCPRecords(group *data.OfflineTCPOriginals, value OfflineProven
 		}
 		var completion packetview.TCPFragmentCompletion
 		if record.FragmentCompletionOrdinal != nil {
-			if version != DirectOfflineTCPOriginalsVersion || *record.FragmentCompletionOrdinal < record.PhysicalOrdinal {
+			if version != OfflineTCPFragmentOriginalsVersion || *record.FragmentCompletionOrdinal < record.PhysicalOrdinal {
 				return errors.New("invalid TCP SIP fragment membership for the finite replay profile")
 			}
 			completion = packetview.TCPFragmentCompletion{Ordinal: *record.FragmentCompletionOrdinal, Known: true}
@@ -201,7 +201,7 @@ func BorrowOfflineTCPOriginals(packet *data.CapturedPacket, originals []*packetv
 // BorrowOfflineTCPOriginalsForVersion builds the immutable direct finite wire
 // view, including optional fragment membership parallel to the native records.
 func BorrowOfflineTCPOriginalsForVersion(packet *data.CapturedPacket, originals []*packetview.OriginalRecord, ordinals []uint64, completions []packetview.TCPFragmentCompletion, version uint32) (*data.OfflineTCPOriginals, error) {
-	if !SupportsDirectOfflineTCPOriginalsVersion(version) || len(completions) != 0 && version != DirectOfflineTCPOriginalsVersion {
+	if !SupportsBestEffortOfflineTCPOriginalsVersion(version) || len(completions) != 0 && version != OfflineTCPFragmentOriginalsVersion {
 		return nil, ErrOfflineTCPOriginalsUnsupported
 	}
 	if len(originals) == 0 || len(originals) > MaxOfflineTCPOriginalRecords || len(originals) != len(ordinals) {

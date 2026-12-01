@@ -86,8 +86,9 @@ func TestBestEffortReplayRelayOpenSeparatesTCPAndIPOriginals(t *testing.T) {
 	}{
 		{name: "plain"},
 		{name: "TCP originals", tcp: OfflineTCPOriginalsVersion},
+		{name: "fragmented TCP originals", tcp: OfflineTCPFragmentOriginalsVersion},
 		{name: "IP fragments", ip: FragmentOriginalsVersion, recipe: FragmentViewRecipeVersion},
-		{name: "future TCP originals", tcp: OfflineTCPOriginalsVersion + 1, err: ErrOfflineTCPOriginalsUnsupported},
+		{name: "future TCP originals", tcp: OfflineTCPFragmentOriginalsVersion + 1, err: ErrOfflineTCPOriginalsUnsupported},
 		{name: "mixed physical groups", tcp: OfflineTCPOriginalsVersion, ip: FragmentOriginalsVersion, err: ErrOfflineTCPOriginalsUnsupported},
 		{name: "TCP with a fragment recipe", tcp: OfflineTCPOriginalsVersion, recipe: FragmentViewRecipeVersion, err: ErrOfflineTCPOriginalsUnsupported},
 	} {

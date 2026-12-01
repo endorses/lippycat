@@ -36,7 +36,7 @@ func ValidateBestEffortReplayRelayOpen(open *data.BestEffortReplayRelayOpen) (Be
 		return BestEffortReplayIdentity{}, ErrOfflineProvenanceUnsupported
 	}
 	if version := open.GetOfflineTcpOriginalsVersion(); version != 0 &&
-		(version != OfflineTCPOriginalsVersion || open.FragmentOriginalsVersion != 0 || open.FragmentViewRecipeVersion != 0) {
+		(!SupportsBestEffortOfflineTCPOriginalsVersion(version) || open.FragmentOriginalsVersion != 0 || open.FragmentViewRecipeVersion != 0) {
 		return BestEffortReplayIdentity{}, ErrOfflineTCPOriginalsUnsupported
 	}
 	if open.FragmentOriginalsVersion != 0 && open.FragmentOriginalsVersion != FragmentOriginalsVersion {
@@ -107,8 +107,8 @@ func (id BestEffortReplayIdentity) valid(hunterID string) bool {
 	return true
 }
 
-// SupportsDirectOfflineTCPOriginalsVersion reports which exact TCP sidecar
-// versions a direct best-effort file replay can negotiate.
-func SupportsDirectOfflineTCPOriginalsVersion(version uint32) bool {
-	return version == OfflineTCPOriginalsVersion || version == DirectOfflineTCPOriginalsVersion
+// SupportsBestEffortOfflineTCPOriginalsVersion reports which exact TCP sidecar
+// versions a best-effort file replay can negotiate.
+func SupportsBestEffortOfflineTCPOriginalsVersion(version uint32) bool {
+	return version == OfflineTCPOriginalsVersion || version == OfflineTCPFragmentOriginalsVersion
 }

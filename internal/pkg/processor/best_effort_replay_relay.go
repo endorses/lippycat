@@ -122,7 +122,7 @@ func relayBestEffortReplay[M any](p *Processor, stream grpc.BidiStreamingServer[
 	if !p.supportsLiveFragmentPacketRelay() {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineProvenanceUnsupported.Error())
 	}
-	if open.OfflineTcpOriginalsVersion != 0 && !p.upstreamManager.SupportsOfflineTCPOriginals() {
+	if version := open.OfflineTcpOriginalsVersion; version != 0 && !p.upstreamManager.SupportsOfflineTCPOriginalsVersion(version) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	pass, detach, err := p.attachBestEffortReplayRoute(ctx, open, id, retired)
@@ -251,11 +251,11 @@ func (p *Processor) forwardBestEffortReplayBatch(ctx context.Context, route upst
 	if wire.Sequence <= last {
 		return status.Error(codes.FailedPrecondition, "best-effort replay sequence did not increase on the relay stream")
 	}
-	if open.OfflineTcpOriginalsVersion != 0 {
+	if version := open.OfflineTcpOriginalsVersion; version != 0 {
 		if err := checkOfflineTCPReplayBatch(wire, bits); err != nil {
 			return err
 		}
-		if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(wire); err != nil {
+		if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginalsForVersion(wire, version); err != nil {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 	} else {

@@ -1243,6 +1243,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		(p.supportsOfflineTCPOriginals() || p.supportsLiveFragmentPacketRelay()) {
 		offlineTCPOriginals = req.OfflineTcpOriginalsVersion
 	}
+	bestEffortOfflineTCPOriginalsV2 := req.BestEffortOfflineTcpOriginalsV2 && offlineTCPOriginals == packetwire.OfflineTCPOriginalsVersion
 	if req.ReliableOfflineTcpOriginalsVersion != 0 && physicalRelayTrusted &&
 		(p.supportsReliableOfflineTCPOriginals() || p.supportsReliableOfflineTCPPacketRelay()) {
 		reliableOfflineTCPOriginals = req.ReliableOfflineTcpOriginalsVersion
@@ -1261,6 +1262,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
 		BestEffortReplayRelayVersion:           bestEffortReplayRelay,
 		OfflineTCPOriginalsVersion:             offlineTCPOriginals,
+		BestEffortOfflineTCPOriginalsV2:        bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTCPOriginalsVersion:     reliableOfflineTCPOriginals,
 		BestEffortLiveTCPOriginalsVersion:      bestEffortLiveTCP,
 		ReliableLiveTCPOriginalsVersion:        reliableLiveTCP,
@@ -1373,6 +1375,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
 		BestEffortReplayRelayVersion:           bestEffortReplayRelay,
 		OfflineTcpOriginalsVersion:             offlineTCPOriginals,
+		BestEffortOfflineTcpOriginalsV2:        bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTcpOriginalsVersion:     reliableOfflineTCPOriginals,
 		BestEffortLiveTcpOriginalsVersion:      bestEffortLiveTCP,
 		ReliableLiveTcpOriginalsVersion:        reliableLiveTCP,

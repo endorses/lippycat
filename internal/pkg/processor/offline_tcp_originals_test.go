@@ -78,7 +78,7 @@ func TestDirectOfflineTCPOriginalsPinVersionBeforeReceipt(t *testing.T) {
 	offer := &management.HunterRegistration{
 		HunterId: hunterID, PacketStreamRegistrationVersion: streamregistration.Version,
 		PacketViewProfile: packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
-		OfflineTcpOriginalsVersion: packetwire.DirectOfflineTCPOriginalsVersion,
+		OfflineTcpOriginalsVersion: packetwire.OfflineTCPFragmentOriginalsVersion,
 	}
 	_, err := p.RegisterHunter(t.Context(), offer)
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
@@ -92,7 +92,7 @@ func TestDirectOfflineTCPOriginalsPinVersionBeforeReceipt(t *testing.T) {
 	offer.FragmentOriginalsVersion = 0
 	registration, err := p.RegisterHunter(peer, offer)
 	require.NoError(t, err)
-	require.Equal(t, packetwire.DirectOfflineTCPOriginalsVersion, registration.OfflineTcpOriginalsVersion)
+	require.Equal(t, packetwire.OfflineTCPFragmentOriginalsVersion, registration.OfflineTcpOriginalsVersion)
 	md, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(peer, registration.PacketStreamGeneration))
 	ctx := metadata.NewIncomingContext(peer, md)
 	live := &mockStreamPacketsServer{ctx: ctx, recvBatches: []*data.PacketBatch{{HunterId: hunterID}}}
@@ -112,7 +112,7 @@ func TestDirectOfflineTCPOriginalsPinVersionBeforeReceipt(t *testing.T) {
 	require.Equal(t, codes.InvalidArgument, status.Code(p.StreamPackets(stream)))
 	require.Len(t, stream.sentControls, 1)
 	require.Zero(t, stream.sentControls[0].AckSequence)
-	require.Equal(t, packetwire.DirectOfflineTCPOriginalsVersion, stream.sentControls[0].OfflineTcpOriginalsVersion)
+	require.Equal(t, packetwire.OfflineTCPFragmentOriginalsVersion, stream.sentControls[0].OfflineTcpOriginalsVersion)
 	pass := p.bestEffortReplay.passes[hunterID]
 	require.NotNil(t, pass)
 	require.Zero(t, pass.last)

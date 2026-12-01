@@ -141,7 +141,7 @@ func (r Resources) Report(source string) (Report, error) {
 	if source == "live" && tcpOriginals.Status == "active" {
 		tcpOriginals.Backend = &Backend{Availability: "unavailable", Reason: "capture_not_started"}
 	}
-	fragmentedTCPScope := "voip_tcp_direct_file_replay"
+	fragmentedTCPScope := "voip_tcp_file_replay"
 	if source == "live" {
 		fragmentedTCPScope = "voip_tcp_direct_live_capture"
 	}

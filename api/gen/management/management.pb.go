@@ -1214,6 +1214,9 @@ type ProcessorRegistration struct {
 	BestEffortLiveTcpOriginalsVersion uint32 `protobuf:"varint,17,opt,name=best_effort_live_tcp_originals_version,json=bestEffortLiveTcpOriginalsVersion,proto3" json:"best_effort_live_tcp_originals_version,omitempty"`
 	// Independent capability for original live TCP SIP records in custody.
 	ReliableLiveTcpOriginalsVersion uint32 `protobuf:"varint,18,opt,name=reliable_live_tcp_originals_version,json=reliableLiveTcpOriginalsVersion,proto3" json:"reliable_live_tcp_originals_version,omitempty"`
+	// Additive finite best-effort TCP profile 2 capability. The base TCP
+	// offer stays at version 1 for peers that do not know this field.
+	BestEffortOfflineTcpOriginalsV2 bool `protobuf:"varint,19,opt,name=best_effort_offline_tcp_originals_v2,json=bestEffortOfflineTcpOriginalsV2,proto3" json:"best_effort_offline_tcp_originals_v2,omitempty"`
 	unknownFields                   protoimpl.UnknownFields
 	sizeCache                       protoimpl.SizeCache
 }
@@ -1374,6 +1377,13 @@ func (x *ProcessorRegistration) GetReliableLiveTcpOriginalsVersion() uint32 {
 	return 0
 }
 
+func (x *ProcessorRegistration) GetBestEffortOfflineTcpOriginalsV2() bool {
+	if x != nil {
+		return x.BestEffortOfflineTcpOriginalsV2
+	}
+	return false
+}
+
 // ProcessorRegistrationResponse from upstream after processor registration
 type ProcessorRegistrationResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1430,6 +1440,9 @@ type ProcessorRegistrationResponse struct {
 	BestEffortLiveTcpOriginalsVersion uint32 `protobuf:"varint,26,opt,name=best_effort_live_tcp_originals_version,json=bestEffortLiveTcpOriginalsVersion,proto3" json:"best_effort_live_tcp_originals_version,omitempty"`
 	// Frozen until registration replacement. The terminal confirms readiness.
 	ReliableLiveTcpOriginalsVersion uint32 `protobuf:"varint,27,opt,name=reliable_live_tcp_originals_version,json=reliableLiveTcpOriginalsVersion,proto3" json:"reliable_live_tcp_originals_version,omitempty"`
+	// Frozen until registration replacement. Replay readiness selects the
+	// exact offered TCP version and confirms the route to the terminal.
+	BestEffortOfflineTcpOriginalsV2 bool `protobuf:"varint,28,opt,name=best_effort_offline_tcp_originals_v2,json=bestEffortOfflineTcpOriginalsV2,proto3" json:"best_effort_offline_tcp_originals_v2,omitempty"`
 	unknownFields                   protoimpl.UnknownFields
 	sizeCache                       protoimpl.SizeCache
 }
@@ -1651,6 +1664,13 @@ func (x *ProcessorRegistrationResponse) GetReliableLiveTcpOriginalsVersion() uin
 		return x.ReliableLiveTcpOriginalsVersion
 	}
 	return 0
+}
+
+func (x *ProcessorRegistrationResponse) GetBestEffortOfflineTcpOriginalsV2() bool {
+	if x != nil {
+		return x.BestEffortOfflineTcpOriginalsV2
+	}
+	return false
 }
 
 // HunterCapabilities describes what a hunter can do
@@ -13629,7 +13649,7 @@ const file_management_proto_rawDesc = "" +
 	"\x15allow_packet_fallback\x18\t \x01(\bR\x13allowPacketFallback\x12.\n" +
 	"\x13loss_report_version\x18\n" +
 	" \x01(\rR\x11lossReportVersion\x12I\n" +
-	"!event_stream_registration_version\x18\v \x01(\rR\x1eeventStreamRegistrationVersion\"\x8a\t\n" +
+	"!event_stream_registration_version\x18\v \x01(\rR\x1eeventStreamRegistrationVersion\"\xd9\t\n" +
 	"\x15ProcessorRegistration\x12!\n" +
 	"\fprocessor_id\x18\x01 \x01(\tR\vprocessorId\x12%\n" +
 	"\x0elisten_address\x18\x02 \x01(\tR\rlistenAddress\x12\x18\n" +
@@ -13649,7 +13669,8 @@ const file_management_proto_rawDesc = "" +
 	"\x1doffline_tcp_originals_version\x18\x0f \x01(\rR\x1aofflineTcpOriginalsVersion\x12R\n" +
 	"&reliable_offline_tcp_originals_version\x18\x10 \x01(\rR\"reliableOfflineTcpOriginalsVersion\x12Q\n" +
 	"&best_effort_live_tcp_originals_version\x18\x11 \x01(\rR!bestEffortLiveTcpOriginalsVersion\x12L\n" +
-	"#reliable_live_tcp_originals_version\x18\x12 \x01(\rR\x1freliableLiveTcpOriginalsVersion\"\xa3\r\n" +
+	"#reliable_live_tcp_originals_version\x18\x12 \x01(\rR\x1freliableLiveTcpOriginalsVersion\x12M\n" +
+	"$best_effort_offline_tcp_originals_v2\x18\x13 \x01(\bR\x1fbestEffortOfflineTcpOriginalsV2\"\xf2\r\n" +
 	"\x1dProcessorRegistrationResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x122\n" +
@@ -13678,7 +13699,8 @@ const file_management_proto_rawDesc = "" +
 	"\x1doffline_tcp_originals_version\x18\x18 \x01(\rR\x1aofflineTcpOriginalsVersion\x12R\n" +
 	"&reliable_offline_tcp_originals_version\x18\x19 \x01(\rR\"reliableOfflineTcpOriginalsVersion\x12Q\n" +
 	"&best_effort_live_tcp_originals_version\x18\x1a \x01(\rR!bestEffortLiveTcpOriginalsVersion\x12L\n" +
-	"#reliable_live_tcp_originals_version\x18\x1b \x01(\rR\x1freliableLiveTcpOriginalsVersion\"\xd5\x01\n" +
+	"#reliable_live_tcp_originals_version\x18\x1b \x01(\rR\x1freliableLiveTcpOriginalsVersion\x12M\n" +
+	"$best_effort_offline_tcp_originals_v2\x18\x1c \x01(\bR\x1fbestEffortOfflineTcpOriginalsV2\"\xd5\x01\n" +
 	"\x12HunterCapabilities\x12!\n" +
 	"\ffilter_types\x18\x01 \x03(\tR\vfilterTypes\x12&\n" +
 	"\x0fmax_buffer_size\x18\x02 \x01(\x04R\rmaxBufferSize\x12)\n" +

@@ -261,12 +261,13 @@ type legacyTCPReplayProcessor struct {
 	management.UnimplementedManagementServiceServer
 	data.UnimplementedRelayDataServiceServer
 	data.UnimplementedReliablePacketServiceServer
-	ready         chan struct{}
-	offer         atomic.Uint32
-	reliableOffer atomic.Uint32
-	replayOpens   atomic.Uint64
-	reliableOpens atomic.Uint64
-	payloads      atomic.Uint64
+	ready          chan struct{}
+	offlineVersion uint32
+	offer          atomic.Uint32
+	reliableOffer  atomic.Uint32
+	replayOpens    atomic.Uint64
+	reliableOpens  atomic.Uint64
+	payloads       atomic.Uint64
 }
 
 func (p *legacyTCPReplayProcessor) RegisterProcessor(_ context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
@@ -276,6 +277,7 @@ func (p *legacyTCPReplayProcessor) RegisterProcessor(_ context.Context, req *man
 		Accepted: true, UpstreamProcessorId: tcpReplayCentral, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
 		RawRelayVersion: 1, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile,
 		OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, BestEffortReplayRelayVersion: packetwire.BestEffortReplayRelayVersion,
+		OfflineTcpOriginalsVersion:      p.offlineVersion,
 		PacketStreamRegistrationVersion: streamregistration.Version, PacketStreamGeneration: make([]byte, streamregistration.GenerationSize),
 	}, nil
 }
@@ -327,6 +329,11 @@ func (p *legacyTCPReplayProcessor) StreamRelayPackets(stream data.RelayDataServi
 
 func startLegacyTCPReplayProcessor(t *testing.T, trust string, identity fragmentRelayIdentity) (string, *legacyTCPReplayProcessor) {
 	t.Helper()
+	return startLegacyTCPReplayProcessorWithProfile(t, trust, identity, 0)
+}
+
+func startLegacyTCPReplayProcessorWithProfile(t *testing.T, trust string, identity fragmentRelayIdentity, offlineVersion uint32) (string, *legacyTCPReplayProcessor) {
+	t.Helper()
 	cert, err := tls.LoadX509KeyPair(identity.cert, identity.key)
 	require.NoError(t, err)
 	bundle, err := os.ReadFile(trust)
@@ -338,7 +345,7 @@ func startLegacyTCPReplayProcessor(t *testing.T, trust string, identity fragment
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
 	})))
-	peer := &legacyTCPReplayProcessor{ready: make(chan struct{}, 1)}
+	peer := &legacyTCPReplayProcessor{ready: make(chan struct{}, 1), offlineVersion: offlineVersion}
 	management.RegisterManagementServiceServer(server, peer)
 	data.RegisterRelayDataServiceServer(server, peer)
 	data.RegisterReliablePacketServiceServer(server, peer)

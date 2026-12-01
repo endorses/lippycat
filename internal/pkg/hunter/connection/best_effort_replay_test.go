@@ -104,10 +104,10 @@ func TestBestEffortReplayConnectFencesPolicyAndForwardingUntilFileIngressReady(t
 
 func TestTCPOriginalsRequireExactRegistrationAndEveryReadiness(t *testing.T) {
 	t.Run("v1", func(t *testing.T) {
-		checkTCPOriginalsRegistrationAndReadiness(t, packetwire.OfflineTCPOriginalsVersion, packetwire.DirectOfflineTCPOriginalsVersion)
+		checkTCPOriginalsRegistrationAndReadiness(t, packetwire.OfflineTCPOriginalsVersion, packetwire.OfflineTCPFragmentOriginalsVersion)
 	})
 	t.Run("v2", func(t *testing.T) {
-		checkTCPOriginalsRegistrationAndReadiness(t, packetwire.DirectOfflineTCPOriginalsVersion, packetwire.OfflineTCPOriginalsVersion)
+		checkTCPOriginalsRegistrationAndReadiness(t, packetwire.OfflineTCPFragmentOriginalsVersion, packetwire.OfflineTCPOriginalsVersion)
 	})
 }
 
@@ -133,7 +133,7 @@ func checkTCPOriginalsRegistrationAndReadiness(t *testing.T, version, otherVersi
 			m.connCtx = t.Context()
 			m.config.VoIPMode = true
 			m.config.PreserveTCPOriginals = row.offered && version == packetwire.OfflineTCPOriginalsVersion
-			m.config.PreserveFragmentedTCPOriginals = row.offered && version == packetwire.DirectOfflineTCPOriginalsVersion
+			m.config.PreserveFragmentedTCPOriginals = row.offered && version == packetwire.OfflineTCPFragmentOriginalsVersion
 			m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
 			id := packetwire.BestEffortReplayIdentity{ProducerSessionID: "finite-pass", CaptureEpoch: "transport-epoch"}
 			m.config.BestEffortReplayIdentity = func() (packetwire.BestEffortReplayIdentity, error) { return id, nil }

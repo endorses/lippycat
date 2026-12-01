@@ -88,6 +88,7 @@ type connection struct {
 	registrationBestEffortLiveFragments     uint32
 	registrationBestEffortLiveTCPOriginals  uint32
 	registrationOfflineTCPOriginals         uint32
+	registrationBestEffortOfflineTCPV2      bool
 	registrationReliableOfflineTCPOriginals uint32
 	registrationReliableLiveTCPOriginals    uint32
 	replayRelayRoute                        ReplayRelayRoute
@@ -360,6 +361,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var registeredFragments, registeredRecipe, registeredLiveFragments, registeredBestEffortLiveFragments uint32
 	var registeredBestEffortLiveTCPOriginals uint32
 	var registeredOfflineTCPOriginals, registeredReliableOfflineTCPOriginals, registeredReliableLiveTCPOriginals uint32
+	var registeredBestEffortOfflineTCPV2 bool
 	var replayRelayRoute ReplayRelayRoute
 
 	// Register this processor with upstream
@@ -395,6 +397,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			request.BestEffortLiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
 			request.BestEffortReplayRelayVersion = packetwire.BestEffortReplayRelayVersion
 			request.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+			request.BestEffortOfflineTcpOriginalsV2 = true
 			request.ReliableOfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
 			request.ReliableLiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
 		}
@@ -453,6 +456,10 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registeredOfflineTCPOriginals = regResp.GetOfflineTcpOriginalsVersion()
 		if registeredOfflineTCPOriginals != 0 && (replayRelayRoute.marker == nil || registeredOfflineTCPOriginals != request.OfflineTcpOriginalsVersion) {
 			return fmt.Errorf("upstream TCP SIP original registration lacks its authenticated finite replay profile: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
+		}
+		registeredBestEffortOfflineTCPV2 = regResp.GetBestEffortOfflineTcpOriginalsV2()
+		if registeredBestEffortOfflineTCPV2 && (!request.GetBestEffortOfflineTcpOriginalsV2() || registeredOfflineTCPOriginals != packetwire.OfflineTCPOriginalsVersion) {
+			return fmt.Errorf("upstream TCP SIP fragment registration lacks its offered authenticated finite replay profile: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
 		}
 		registeredReliableOfflineTCPOriginals = regResp.GetReliableOfflineTcpOriginalsVersion()
 		if registeredReliableOfflineTCPOriginals != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version ||
@@ -526,6 +533,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registrationBestEffortLiveFragments:     registeredBestEffortLiveFragments,
 		registrationBestEffortLiveTCPOriginals:  registeredBestEffortLiveTCPOriginals,
 		registrationOfflineTCPOriginals:         registeredOfflineTCPOriginals,
+		registrationBestEffortOfflineTCPV2:      registeredBestEffortOfflineTCPV2,
 		registrationReliableOfflineTCPOriginals: registeredReliableOfflineTCPOriginals,
 		registrationReliableLiveTCPOriginals:    registeredReliableLiveTCPOriginals,
 		replayRelayRoute:                        replayRelayRoute,

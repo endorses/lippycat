@@ -1421,14 +1421,15 @@ func (x *RelayPacketMessage) GetLiveTcpOrigin() string {
 }
 
 type BestEffortReplayRelayOpen struct {
-	state                      protoimpl.MessageState `protogen:"open.v1"`
-	Origin                     string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`
-	ProducerSessionId          string                 `protobuf:"bytes,2,opt,name=producer_session_id,json=producerSessionId,proto3" json:"producer_session_id,omitempty"`
-	CaptureEpoch               string                 `protobuf:"bytes,3,opt,name=capture_epoch,json=captureEpoch,proto3" json:"capture_epoch,omitempty"`
-	OfflineProvenanceVersion   uint32                 `protobuf:"varint,4,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
-	FragmentOriginalsVersion   uint32                 `protobuf:"varint,5,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
-	FragmentViewRecipeVersion  uint32                 `protobuf:"varint,6,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
-	OfflineTcpOriginalsVersion uint32                 `protobuf:"varint,7,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
+	state                     protoimpl.MessageState `protogen:"open.v1"`
+	Origin                    string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`
+	ProducerSessionId         string                 `protobuf:"bytes,2,opt,name=producer_session_id,json=producerSessionId,proto3" json:"producer_session_id,omitempty"`
+	CaptureEpoch              string                 `protobuf:"bytes,3,opt,name=capture_epoch,json=captureEpoch,proto3" json:"capture_epoch,omitempty"`
+	OfflineProvenanceVersion  uint32                 `protobuf:"varint,4,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	FragmentOriginalsVersion  uint32                 `protobuf:"varint,5,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
+	FragmentViewRecipeVersion uint32                 `protobuf:"varint,6,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
+	// Exact negotiated TCP sidecar version for this best-effort replay pass.
+	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,7,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }

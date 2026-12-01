@@ -77,7 +77,7 @@ func TestDirectFiniteTCPOriginalsRoundTripMixedFragments(t *testing.T) {
 	}{{name: "IPv4"}, {name: "IPv6", ipv6: true}} {
 		t.Run(family.name, func(t *testing.T) {
 			batch := finiteFragmentedTCPBatch(t, family.ipv6)
-			const version = packetwire.DirectOfflineTCPOriginalsVersion
+			const version = packetwire.OfflineTCPFragmentOriginalsVersion
 			wire, err := grpcadapter.ToPacketBatchWithOfflineTCPOriginalsForVersion(batch, version)
 			require.NoError(t, err)
 			group := wire.Packets[0].OfflineTcpOriginals
@@ -107,7 +107,7 @@ func TestDirectFiniteTCPOriginalsRoundTripMixedFragments(t *testing.T) {
 }
 
 func TestDirectFiniteTCPOriginalsRejectForgedGroupsAndLegacyProfiles(t *testing.T) {
-	const version = packetwire.DirectOfflineTCPOriginalsVersion
+	const version = packetwire.OfflineTCPFragmentOriginalsVersion
 	wire, err := grpcadapter.ToPacketBatchWithOfflineTCPOriginalsForVersion(finiteFragmentedTCPBatch(t, false), version)
 	require.NoError(t, err)
 	require.Error(t, grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(wire))
@@ -164,7 +164,7 @@ func TestDirectFiniteTCPOriginalsKnownZeroCompletesAtomicIPv6(t *testing.T) {
 	logical := eventfixture.TCPFragmentFixtureWholeFrame(t, true, 0, 100, message)
 	atomic := atomicIPv6TCPFrame(logical)
 	batch := finiteTCPBatchFromFrames(t, [][]byte{atomic}, []packetview.TCPFragmentCompletion{{Known: true}}, logical, 0)
-	const version = packetwire.DirectOfflineTCPOriginalsVersion
+	const version = packetwire.OfflineTCPFragmentOriginalsVersion
 	wire, err := grpcadapter.ToPacketBatchWithOfflineTCPOriginalsForVersion(batch, version)
 	require.NoError(t, err)
 	require.Equal(t, proto.Uint64(0), wire.Packets[0].OfflineTcpOriginals.Records[0].FragmentCompletionOrdinal)

@@ -195,6 +195,9 @@ message ProcessorRegistration {
     uint32 best_effort_live_tcp_originals_version = 17;
     // Independent capability for original live TCP SIP records in custody.
     uint32 reliable_live_tcp_originals_version = 18;
+    // Additive finite best-effort TCP profile 2 capability. The base TCP
+    // offer stays at version 1 for peers that do not know this field.
+    bool best_effort_offline_tcp_originals_v2 = 19;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -254,6 +257,9 @@ message ProcessorRegistrationResponse {
     uint32 best_effort_live_tcp_originals_version = 26;
     // Frozen until registration replacement. The terminal confirms readiness.
     uint32 reliable_live_tcp_originals_version = 27;
+    // Frozen until registration replacement. Replay readiness selects the
+    // exact offered TCP version and confirms the route to the terminal.
+    bool best_effort_offline_tcp_originals_v2 = 28;
 }
 
 // HunterCapabilities describes what a hunter can do

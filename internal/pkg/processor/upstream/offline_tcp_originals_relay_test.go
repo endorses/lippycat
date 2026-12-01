@@ -24,22 +24,28 @@ func testOfflineTCPRelayOpen() *data.BestEffortReplayRelayOpen {
 }
 
 func TestOfflineTCPReplayRelayRegistration(t *testing.T) {
+	const v2 = packetwire.OfflineTCPFragmentOriginalsVersion
 	for _, test := range []struct {
 		name             string
 		baseVersion      uint32
 		tcpVersion       uint32
 		authenticated    bool
 		wantRegistration bool
+		v2Echo           bool
 	}{
-		{"selected", 1, 1, true, true},
-		{"ordinary finite route", 1, 0, true, true},
-		{"no finite route", 0, 1, true, false},
-		{"future TCP version", 1, 2, true, false},
-		{"insecure unsolicited selection", 0, 1, false, false},
+		{"legacy TCP peer omits v2", 1, 1, true, true, false},
+		{"additive v2 selection", 1, 1, true, true, true},
+		{"ordinary finite route", 1, 0, true, true, false},
+		{"v2 without base TCP selection", 1, 0, true, false, true},
+		{"no finite route", 0, 1, true, false, false},
+		{"future numeric TCP version", 1, 2, true, false, true},
+		{"insecure unsolicited selection", 0, 1, false, false, false},
+		{"insecure unsolicited v2 selection", 0, 0, false, false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newReplayRelayFixture(test.baseVersion)
 			f.registration.OfflineTcpOriginalsVersion = test.tcpVersion
+			f.registration.BestEffortOfflineTcpOriginalsV2 = test.v2Echo
 			var manager *Manager
 			if test.authenticated {
 				manager = startAuthenticatedPacketRegistrationService(t, f.packetRegistrationService, time.Second)
@@ -47,7 +53,9 @@ func TestOfflineTCPReplayRelayRegistration(t *testing.T) {
 				manager = startPacketRegistrationService(t, f.packetRegistrationService)
 			}
 			require.False(t, manager.SupportsOfflineTCPOriginals())
+			require.False(t, manager.SupportsOfflineTCPOriginalsVersion(v2))
 			err := manager.connectAndRegister()
+			require.Equal(t, test.authenticated, f.offlineTCPReplayV2Offer.Load())
 			if test.authenticated {
 				require.Equal(t, packetwire.OfflineTCPOriginalsVersion, f.offlineTCPReplayOffer.Load())
 			} else {
@@ -57,12 +65,23 @@ func TestOfflineTCPReplayRelayRegistration(t *testing.T) {
 				require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
 				require.False(t, manager.IsConnected())
 				require.False(t, manager.SupportsOfflineTCPOriginals())
+				require.False(t, manager.SupportsOfflineTCPOriginalsVersion(v2))
 				return
 			}
 			require.NoError(t, err)
 			require.Equal(t, test.tcpVersion != 0, manager.SupportsOfflineTCPOriginals())
+			require.Equal(t, test.v2Echo, manager.SupportsOfflineTCPOriginalsVersion(v2))
+			require.False(t, manager.SupportsOfflineTCPOriginalsVersion(v2+1))
 			if test.tcpVersion == 0 {
 				relay, _, err := manager.OpenBestEffortReplayRelay(t.Context(), testOfflineTCPRelayOpen(), ReplayRelayRoute{})
+				require.Equal(t, codes.FailedPrecondition, status.Code(err))
+				require.Nil(t, relay)
+				require.Empty(t, f.opens)
+			}
+			if !test.v2Echo {
+				open := testOfflineTCPRelayOpen()
+				open.OfflineTcpOriginalsVersion = v2
+				relay, _, err := manager.OpenBestEffortReplayRelay(t.Context(), open, ReplayRelayRoute{})
 				require.Equal(t, codes.FailedPrecondition, status.Code(err))
 				require.Nil(t, relay)
 				require.Empty(t, f.opens)
@@ -72,6 +91,7 @@ func TestOfflineTCPReplayRelayRegistration(t *testing.T) {
 }
 
 func TestOfflineTCPReplayRelayProfileRemainsPinnedAfterReadiness(t *testing.T) {
+	const v2 = packetwire.OfflineTCPFragmentOriginalsVersion
 	for _, test := range []struct {
 		name           string
 		request        uint32
@@ -81,10 +101,15 @@ func TestOfflineTCPReplayRelayProfileRemainsPinnedAfterReadiness(t *testing.T) {
 		{"readiness downgrade", 1, 0, false},
 		{"unsolicited readiness", 0, 1, false},
 		{"late TCP profile", 1, 1, true},
+		{"missing v2 readiness", v2, 0, false},
+		{"v2 readiness downgraded to v1", v2, 1, false},
+		{"unsolicited v2 readiness on v1", 1, v2, false},
+		{"v2 route rejects late TCP profile", v2, v2, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newReplayRelayFixture(1)
 			f.registration.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+			f.registration.BestEffortOfflineTcpOriginalsV2 = true
 			f.serve = func(stream data.RelayDataService_StreamRelayPacketsServer, open *data.RelayPacketMessage) error {
 				ready := replayRelayReady(open)
 				ready.OfflineTcpOriginalsVersion = test.ready
@@ -112,6 +137,55 @@ func TestOfflineTCPReplayRelayProfileRemainsPinnedAfterReadiness(t *testing.T) {
 			require.Empty(t, f.payloads)
 		})
 	}
+}
+
+func TestOfflineTCPReplayRelayV2SendsOnlyItsSelectedVersion(t *testing.T) {
+	const v2 = packetwire.OfflineTCPFragmentOriginalsVersion
+	f := newReplayRelayFixture(packetwire.BestEffortReplayRelayVersion)
+	f.registration.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+	f.registration.BestEffortOfflineTcpOriginalsV2 = true
+	manager := startAuthenticatedPacketRegistrationService(t, f.packetRegistrationService, time.Second)
+	require.NoError(t, manager.connectAndRegister())
+	open := testOfflineTCPRelayOpen()
+	open.OfflineTcpOriginalsVersion = v2
+	relay, ready, err := manager.OpenBestEffortReplayRelay(t.Context(), open, ReplayRelayRoute{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, relay.Close()) })
+	require.Equal(t, v2, ready.OfflineTcpOriginalsVersion)
+	require.True(t, proto.Equal(open, (<-f.opens).GetBestEffortReplayOpen()))
+
+	v1Batch := testOfflineTCPRelayBatch(t, open)
+	v2Batch := proto.CloneOf(v1Batch)
+	v2Batch.Packets[0].OfflineTcpOriginals.Version = v2
+	require.Error(t, relay.Send(v1Batch))
+	wrongEpoch := proto.CloneOf(v2Batch)
+	wrongEpoch.CaptureEpoch = "foreign-epoch"
+	require.Error(t, relay.Send(wrongEpoch))
+	require.Empty(t, f.payloads)
+	require.NoError(t, relay.Send(v2Batch))
+	require.True(t, proto.Equal(v2Batch, (<-f.payloads).GetBatch()))
+
+	require.NoError(t, relay.CloseSend())
+	flow, err := relay.Recv()
+	require.NoError(t, err)
+	require.Zero(t, flow.AckSequence)
+	ack, err := relay.Recv()
+	require.NoError(t, err)
+	require.Equal(t, v2Batch.Sequence, ack.AckSequence)
+	_, err = relay.Recv()
+	require.ErrorIs(t, err, io.EOF)
+
+	legacy, ready, err := manager.OpenBestEffortReplayRelay(t.Context(), testOfflineTCPRelayOpen(), relay.Route())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, legacy.Close()) })
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, ready.OfflineTcpOriginalsVersion)
+	require.Error(t, legacy.Send(v2Batch))
+	v1WithV2Field := proto.CloneOf(v1Batch)
+	v1WithV2Field.Packets[0].OfflineTcpOriginals.Records[0].FragmentCompletionOrdinal = proto.Uint64(0)
+	require.Error(t, legacy.Send(v1WithV2Field))
+	require.Empty(t, f.payloads)
+	require.NoError(t, legacy.Send(v1Batch))
+	require.True(t, proto.Equal(v1Batch, (<-f.payloads).GetBatch()))
 }
 
 func TestOfflineTCPReplayRelayHandsOffPhysicalRecordsAndJoinsEOF(t *testing.T) {

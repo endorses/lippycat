@@ -39,7 +39,7 @@ func VerifyOfflineFragmentedTCPSIPOriginals(records []packetview.TCPOriginalReco
 	var noScope observationscope.Scope
 	if len(records) > constants.MaxIPFragmentRecords || len(records) != 0 &&
 		(provenance.OriginalLinkType != layers.LinkTypeEthernet || provenance.EffectiveLinkType != layers.LinkTypeEthernet) {
-		return sip.Event{}, noScope, errors.New("invalid direct finite TCP SIP record count or link type")
+		return sip.Event{}, noScope, errors.New("invalid finite TCP SIP record count or link type")
 	}
 	segments, err := projectFragmentedTCPOriginals(records, func(record packetview.TCPOriginalRecord) bool {
 		return OfflineTCPFragmentRecordEligible(record.Data, layers.LinkTypeEthernet, record.Capture, provenance.Context)

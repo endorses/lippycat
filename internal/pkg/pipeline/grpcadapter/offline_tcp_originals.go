@@ -167,7 +167,7 @@ func verifiedOfflineTCPPacket(packet *data.CapturedPacket, version uint32) (veri
 		}
 	}
 	verify := capture.VerifyOfflineTCPSIPOriginals
-	if version == packetwire.DirectOfflineTCPOriginalsVersion {
+	if version == packetwire.OfflineTCPFragmentOriginalsVersion {
 		verify = capture.VerifyOfflineFragmentedTCPSIPOriginals
 	}
 	event, path, err := verify(records, packet.Data, value.Packet)

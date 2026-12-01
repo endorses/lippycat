@@ -5,6 +5,7 @@ package hunt
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +23,19 @@ import (
 )
 
 func TestHuntVoIPFileReplayPreservesFragmentedTCPOriginalsAtProcessor(t *testing.T) {
+	testFragmentedTCPOriginalsReplay(t, nil)
+}
+
+func TestHuntVoIPFileReplayPreservesFragmentedTCPOriginalsThroughRelays(t *testing.T) {
+	for _, relays := range [][]string{{"fragmented-tcp-near"}, {"fragmented-tcp-near", "fragmented-tcp-far"}} {
+		t.Run(fmt.Sprintf("%d relays", len(relays)), func(t *testing.T) {
+			testFragmentedTCPOriginalsReplay(t, relays)
+		})
+	}
+}
+
+func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string) {
+	t.Helper()
 	for _, family := range []struct {
 		name string
 		ipv6 bool
@@ -30,19 +44,38 @@ func TestHuntVoIPFileReplayPreservesFragmentedTCPOriginalsAtProcessor(t *testing
 			dir := t.TempDir()
 			input, output, calls := filepath.Join(dir, "input.pcap"), filepath.Join(dir, "output.pcap"), filepath.Join(dir, "calls")
 			originals, fallback, fallbackAt := writeFragmentedTCPReplayFixture(t, input, family.ipv6)
-			trust, ids := fragmentRelayTrust(t, tcpReplayHunter, tcpReplayCentral)
+			trust, ids := fragmentRelayTrust(t, append([]string{tcpReplayHunter, tcpReplayCentral}, relayIDs...)...)
 			cfg := fragmentRelayNodeConfig(dir, trust, tcpReplayCentral, ids[tcpReplayCentral])
 			cfg.WriteFile = output
 			cfg.PcapWriterConfig = processor.DefaultPcapWriterConfig()
 			cfg.PcapWriterConfig.Enabled, cfg.PcapWriterConfig.OutputDir = true, calls
+			filters := []*management.Filter{{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true}}
+			terminalFilters := filters
+			if len(relayIDs) != 0 {
+				cfg.RelayOrigins = map[string][]string{relayIDs[0]: {tcpReplayHunter}}
+				terminalFilters = nil
+			}
 			p, err := processor.New(cfg)
 			require.NoError(t, err)
-			startVoIPReplayProcessor(t, p, &management.Filter{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true})
+			startVoIPReplayProcessor(t, p, terminalFilters...)
+			relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, p.ListenAddr(), ids, relayIDs, filters...)
 			hunter := ids[tcpReplayHunter]
 			const passes = 2
-			runVoIPFileReplay(t, tcpReplayHunter, p.ListenAddr(), input, hunter.cert, hunter.key, passes,
+			runVoIPFileReplay(t, tcpReplayHunter, upstream, input, hunter.cert, hunter.key, passes,
 				"--tls-ca="+trust, "--preserve-fragmented-tcp-originals", "--batch-size=2")
 			require.EqualValues(t, passes*2, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+			if len(relays) != 0 {
+				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+				require.NoError(t, err)
+				reports := status.GetProcessorStats().GetPacketBatchReports().GetReports()
+				require.Len(t, reports, 1)
+				require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, reports[0].GetIngress())
+				require.Equal(t, relayIDs[0], reports[0].GetPeerId())
+				require.Equal(t, tcpReplayHunter, reports[0].GetSourceId())
+				for _, relay := range relays {
+					require.Zero(t, relay.node.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+				}
+			}
 			require.Equal(t, passes, checkFragmentedTCPReplayOutput(t, output, originals, fallback, fallbackAt))
 			paths, err := filepath.Glob(filepath.Join(calls, "*.pcap"))
 			require.NoError(t, err)
@@ -55,18 +88,25 @@ func TestHuntVoIPFileReplayPreservesFragmentedTCPOriginalsAtProcessor(t *testing
 	}
 }
 
-func TestHuntVoIPFileReplayFragmentedTCPOriginalsRefusePacketRelay(t *testing.T) {
+func TestHuntVoIPFileReplayFragmentedTCPOriginalsRefuseLegacyPacketRelay(t *testing.T) {
 	const relayID = "fragmented-tcp-relay"
 	dir := t.TempDir()
 	input := filepath.Join(dir, "input.pcap")
 	writeFragmentedTCPReplayFixture(t, input, false)
 	trust, ids := fragmentRelayTrust(t, tcpReplayHunter, tcpReplayCentral, relayID)
-	cfg := fragmentRelayNodeConfig(dir, trust, tcpReplayCentral, ids[tcpReplayCentral])
-	cfg.RelayOrigins = map[string][]string{relayID: {tcpReplayHunter}}
-	central, err := processor.New(cfg)
-	require.NoError(t, err)
-	startVoIPReplayProcessor(t, central)
-	relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, central.ListenAddr(), ids, []string{relayID})
+	legacy, peer := startLegacyTCPReplayProcessorWithProfile(t, trust, ids[tcpReplayCentral], packetwire.OfflineTCPOriginalsVersion)
+	relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, legacy, ids, []string{relayID})
+	select {
+	case <-peer.ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("relay did not establish the ordinary upstream packet stream")
+	}
+	require.Eventually(t, func() bool {
+		status, err := relays[0].node.GetHunterStatus(t.Context(), &management.StatusRequest{})
+		route := status.GetProcessorStats().GetUpstreamRoute()
+		return err == nil && route.GetConnected() && route.GetUpstreamProcessorId() == tcpReplayCentral
+	}, time.Second, time.Millisecond, "relay did not publish its base v1 packet registration")
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, peer.offer.Load())
 	hunter := ids[tcpReplayHunter]
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
@@ -74,7 +114,9 @@ func TestHuntVoIPFileReplayFragmentedTCPOriginalsRefusePacketRelay(t *testing.T)
 		"--tls-ca="+trust, "--preserve-fragmented-tcp-originals", "--shutdown-drain-timeout-ms=200", "--shutdown-timeout-ms=2000")
 	log := interruptReplayOnRefusal(t, ctx, cancel, child, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	require.NotContains(t, log, "Hunter started successfully")
-	assertNoTCPReplayProducts(t, central, relays[0].node)
+	require.Zero(t, peer.replayOpens.Load())
+	require.Zero(t, peer.payloads.Load())
+	assertNoTCPReplayProducts(t, relays[0].node)
 }
 
 func TestHuntVoIPFileReplayFragmentedTCPOriginalsCarryReassembledUDP(t *testing.T) {

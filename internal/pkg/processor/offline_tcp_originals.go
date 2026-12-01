@@ -21,20 +21,9 @@ func (p *Processor) supportsOfflineTCPOriginals() bool {
 	return p.upstreamManager == nil && !p.isLIEnabled() && !p.config.LIEnabled && !p.config.LIHandover.Enabled
 }
 
-func (p *Processor) supportsOfflineTCPReplayRoute() bool {
-	return p.supportsOfflineTCPOriginals() ||
-		p.supportsLiveFragmentPacketRelay() && p.upstreamManager.SupportsOfflineTCPOriginals()
-}
-
 func (p *Processor) supportsOfflineTCPReplayVersion(version uint32) bool {
-	switch version {
-	case packetwire.OfflineTCPOriginalsVersion:
-		return p.supportsOfflineTCPReplayRoute()
-	case packetwire.DirectOfflineTCPOriginalsVersion:
-		return p.supportsOfflineTCPOriginals()
-	default:
-		return false
-	}
+	return packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(version) && (p.supportsOfflineTCPOriginals() ||
+		p.supportsLiveFragmentPacketRelay() && p.upstreamManager.SupportsOfflineTCPOriginalsVersion(version))
 }
 
 func (p *Processor) supportsReliableOfflineTCPOriginals() bool {
@@ -60,10 +49,10 @@ func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *manage
 		}
 		return nil
 	}
-	if !packetwire.SupportsDirectOfflineTCPOriginalsVersion(version) ||
+	if !packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(version) ||
 		packetVersion != streamregistration.Version || offline != packetwire.OfflineProvenanceVersion ||
 		mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
-		version == packetwire.DirectOfflineTCPOriginalsVersion && (req.ReliableOfflineTcpOriginals || req.LiveTcpOriginalsVersion != 0) ||
+		version == packetwire.OfflineTCPFragmentOriginalsVersion && (req.ReliableOfflineTcpOriginals || req.LiveTcpOriginalsVersion != 0) ||
 		req.FragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableFragmentReplay) ||
 		req.LiveFragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableLiveFragmentCapture) {
 		return status.Error(codes.InvalidArgument, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())

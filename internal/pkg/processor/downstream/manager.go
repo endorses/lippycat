@@ -42,6 +42,7 @@ type ProcessorInfo struct {
 	bestEffortLiveFragmentOriginalsVersion uint32
 	bestEffortLiveTCPOriginalsVersion      uint32
 	bestEffortReplayRelayVersion           uint32
+	bestEffortOfflineTCPOriginalsV2        bool
 	reliableOfflineTCPOriginalsVersion     uint32
 	reliableLiveTCPOriginalsVersion        uint32
 
@@ -99,6 +100,7 @@ type ForwardingContract struct {
 	BestEffortLiveFragmentOriginalsVersion uint32
 	BestEffortLiveTCPOriginalsVersion      uint32
 	BestEffortReplayRelayVersion           uint32
+	BestEffortOfflineTCPOriginalsV2        bool
 	ReliableOfflineTCPOriginalsVersion     uint32
 	ReliableLiveTCPOriginalsVersion        uint32
 }
@@ -150,6 +152,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		BestEffortLiveFragmentOriginalsVersion: p.bestEffortLiveFragmentOriginalsVersion,
 		BestEffortLiveTCPOriginalsVersion:      p.bestEffortLiveTCPOriginalsVersion,
 		BestEffortReplayRelayVersion:           p.bestEffortReplayRelayVersion,
+		BestEffortOfflineTCPOriginalsV2:        p.bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTCPOriginalsVersion:     p.reliableOfflineTCPOriginalsVersion,
 		ReliableLiveTCPOriginalsVersion:        p.reliableLiveTCPOriginalsVersion,
 	}
@@ -299,6 +302,9 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion) {
 		return errors.New("physical TCP SIP relay requires a supported version and an authenticated best-effort file replay registration")
 	}
+	if contract.BestEffortOfflineTCPOriginalsV2 && contract.OfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
 	if contract.ReliableOfflineTCPOriginalsVersion != 0 && (contract.ReliableOfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
 		return errors.New("reliable TCP SIP relay requires a supported version and an authenticated original-view file packet registration")
@@ -347,6 +353,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.bestEffortLiveFragmentOriginalsVersion = contract.BestEffortLiveFragmentOriginalsVersion
 		existing.bestEffortLiveTCPOriginalsVersion = contract.BestEffortLiveTCPOriginalsVersion
 		existing.bestEffortReplayRelayVersion = contract.BestEffortReplayRelayVersion
+		existing.bestEffortOfflineTCPOriginalsV2 = contract.BestEffortOfflineTCPOriginalsV2
 		existing.reliableOfflineTCPOriginalsVersion = contract.ReliableOfflineTCPOriginalsVersion
 		existing.reliableLiveTCPOriginalsVersion = contract.ReliableLiveTCPOriginalsVersion
 		existing.ForwardingMode = contract.Mode
@@ -429,6 +436,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		bestEffortLiveFragmentOriginalsVersion: contract.BestEffortLiveFragmentOriginalsVersion,
 		bestEffortLiveTCPOriginalsVersion:      contract.BestEffortLiveTCPOriginalsVersion,
 		bestEffortReplayRelayVersion:           contract.BestEffortReplayRelayVersion,
+		bestEffortOfflineTCPOriginalsV2:        contract.BestEffortOfflineTCPOriginalsV2,
 		reliableOfflineTCPOriginalsVersion:     contract.ReliableOfflineTCPOriginalsVersion,
 		reliableLiveTCPOriginalsVersion:        contract.ReliableLiveTCPOriginalsVersion,
 	}

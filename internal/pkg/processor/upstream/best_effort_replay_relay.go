@@ -38,11 +38,24 @@ type BestEffortReplayRelay interface {
 // SupportsOfflineTCPOriginals reports whether the committed upstream
 // registration can open a dedicated finite TCP SIP original replay stream.
 func (m *Manager) SupportsOfflineTCPOriginals() bool {
+	return m.SupportsOfflineTCPOriginalsVersion(packetwire.OfflineTCPOriginalsVersion)
+}
+
+// SupportsOfflineTCPOriginalsVersion checks the exact finite best-effort
+// capability selected on the current authenticated upstream registration.
+func (m *Manager) SupportsOfflineTCPOriginalsVersion(version uint32) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	generation := m.generation
 	return m.conn != nil && generation != nil && generation.accepting.Load() && generation.ctx.Err() == nil &&
-		generation.registrationOfflineTCPOriginals == packetwire.OfflineTCPOriginalsVersion
+		generation.supportsOfflineTCPOriginalsVersion(version)
+}
+
+func (c *connection) supportsOfflineTCPOriginalsVersion(version uint32) bool {
+	if c.registrationOfflineTCPOriginals != packetwire.OfflineTCPOriginalsVersion {
+		return false
+	}
+	return version == packetwire.OfflineTCPOriginalsVersion || version == packetwire.OfflineTCPFragmentOriginalsVersion && c.registrationBestEffortOfflineTCPV2
 }
 
 // OpenBestEffortReplayRelay confirms the file replay contract before returning
@@ -72,7 +85,7 @@ func (m *Manager) OpenBestEffortReplayRelay(ctx context.Context, open *data.Best
 		m.mu.Unlock()
 		return nil, nil, status.Error(codes.FailedPrecondition, "upstream replay route has no finite replay capability")
 	}
-	if tcpOriginals != 0 && tcpOriginals != generation.registrationOfflineTCPOriginals {
+	if tcpOriginals != 0 && !generation.supportsOfflineTCPOriginalsVersion(tcpOriginals) {
 		m.mu.Unlock()
 		return nil, nil, status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
@@ -184,14 +197,14 @@ func (s *bestEffortReplayRelay) Send(batch *data.PacketBatch) error {
 			}
 		}
 	}
-	if s.tcpOriginals == packetwire.OfflineTCPOriginalsVersion {
+	if s.tcpOriginals != 0 {
 		if signed := batch.GetSignedCapturePolicy(); len(signed) != 0 {
 			policy, err := filterpolicy.DecodeSignedSnapshot(signed)
 			if err != nil || policy.GetSnapshot().GetOwnerKind() == "li" {
 				return packetwire.ErrOfflineTCPOriginalsUnsupported
 			}
 		}
-		if err := packetwire.ValidateBatchWithOfflineTCPOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+		if err := packetwire.ValidateBatchWithOfflineTCPOriginalsForVersion(batch, packetwire.OriginalPacketViewProfile, s.tcpOriginals); err != nil {
 			return err
 		}
 	} else if s.fragments == packetwire.FragmentOriginalsVersion {

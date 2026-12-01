@@ -20,7 +20,7 @@ import (
 
 func (c Config) offlineTCPOriginalsVersion() uint32 {
 	if c.PreserveFragmentedTCPOriginals && !c.PreserveLiveTCPOriginals {
-		return packetwire.DirectOfflineTCPOriginalsVersion
+		return packetwire.OfflineTCPFragmentOriginalsVersion
 	}
 	if c.PreserveTCPOriginals {
 		return packetwire.OfflineTCPOriginalsVersion

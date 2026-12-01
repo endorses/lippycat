@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRawDestinationRefusalCarriedBatchSnapshots(t *testing.T) {
@@ -31,10 +32,13 @@ func TestRawDestinationRefusalCarriedBatchSnapshots(t *testing.T) {
 
 	publish()
 	c.EnableRawDestinationRefusalCounters()
+	c.EnableCaptureQueueGateCounters()
 	publish()
 	c.RecordRawDestinationRefusedPacketProducts(3)
+	c.RecordCaptureQueueGateRefusal(false)
 	publish()
 	c.RecordRawDestinationRefusedPacketProducts(2)
+	c.RecordCaptureQueueGateRefusal(true)
 
 	require.Len(t, carried, 3)
 	require.Nil(t, carried[0].RawDestinationRefusedPacketProducts)
@@ -43,6 +47,14 @@ func TestRawDestinationRefusalCarriedBatchSnapshots(t *testing.T) {
 	require.EqualValues(t, 3, carried[2].GetRawDestinationRefusedPacketProducts())
 	heartbeat := c.ToProto(0)
 	require.EqualValues(t, 5, heartbeat.GetRawDestinationRefusedPacketProducts())
+	require.Nil(t, carried[0].CaptureQueueDestinationRefusedPacketProducts)
+	require.Nil(t, carried[0].CaptureQueueShutdownRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(0), carried[1].CaptureQueueDestinationRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(0), carried[1].CaptureQueueShutdownRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(1), carried[2].CaptureQueueDestinationRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(0), carried[2].CaptureQueueShutdownRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(1), heartbeat.CaptureQueueDestinationRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(1), heartbeat.CaptureQueueShutdownRefusedPacketProducts)
 	for _, batch := range carried {
 		require.Equal(t, heartbeat.CounterEpoch, batch.CounterEpoch)
 		require.Zero(t, batch.GetDropped())

@@ -1016,6 +1016,8 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 
 				ForwardingMetadataEncodingErrorPacketProducts: types.CloneOptionalUint64(h.ForwardingMetadataEncodingErrorPacketProducts),
 				NativeOriginalConversionFailedAttempts:        types.CloneOptionalUint64(h.NativeOriginalConversionFailedAttempts),
+				CaptureQueueDestinationRefusedPacketProducts:  types.CloneOptionalUint64(h.CaptureQueueDestinationRefusedPacketProducts),
+				CaptureQueueShutdownRefusedPacketProducts:     types.CloneOptionalUint64(h.CaptureQueueShutdownRefusedPacketProducts),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities, // Hunter capabilities (filter types, etc.)
@@ -1500,6 +1502,8 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 
 				ForwardingMetadataEncodingErrorPacketProducts: types.CloneOptionalUint64(h.ForwardingMetadataEncodingErrorPacketProducts),
 				NativeOriginalConversionFailedAttempts:        types.CloneOptionalUint64(h.NativeOriginalConversionFailedAttempts),
+				CaptureQueueDestinationRefusedPacketProducts:  types.CloneOptionalUint64(h.CaptureQueueDestinationRefusedPacketProducts),
+				CaptureQueueShutdownRefusedPacketProducts:     types.CloneOptionalUint64(h.CaptureQueueShutdownRefusedPacketProducts),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities,

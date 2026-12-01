@@ -102,3 +102,8 @@ func testStageCountersLegacyReaders(t *testing.T, fieldName string, batchNumber,
 		}
 	}
 }
+
+func TestCaptureQueueGateLegacyHeartbeatAndBatchReports(t *testing.T) {
+	testStageCountersLegacyReaders(t, "capture_queue_destination_refused_packet_products", 45, 77)
+	testStageCountersLegacyReaders(t, "capture_queue_shutdown_refused_packet_products", 46, 78)
+}

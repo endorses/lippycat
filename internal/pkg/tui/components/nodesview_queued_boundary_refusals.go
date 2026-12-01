@@ -55,6 +55,8 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Native analysis lost original records: " + stageProductCount(h.NativeAnalysisLostOriginalRecords, available && h.NativeAnalysisLostOriginalRecordsKnown),
 		"Forwarding metadata encoding errors (packet products): " + stageProductCount(h.ForwardingMetadataEncodingErrorPacketProducts, available && h.ForwardingMetadataEncodingErrorPacketProductsKnown),
 		"Native original conversion failures (attempts): " + stageProductCount(h.NativeOriginalConversionFailedAttempts, available && h.NativeOriginalConversionFailedAttemptsKnown),
+		"Dequeued packet products refused by destination policy: " + stageProductCount(h.CaptureQueueDestinationRefusedPacketProducts, available && h.CaptureQueueDestinationRefusedPacketProductsKnown),
+		"Dequeued packet products refused by shutdown: " + stageProductCount(h.CaptureQueueShutdownRefusedPacketProducts, available && h.CaptureQueueShutdownRefusedPacketProductsKnown),
 		"Best-effort disk replay discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskReplayDiscardedUnknownRecords, available && h.BestEffortDiskReplayDiscardedUnknownRecordsKnown),
 		"Best-effort disk shutdown discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskShutdownDiscardedUnknownRecords, available && h.BestEffortDiskShutdownDiscardedUnknownRecordsKnown),
 		"Best-effort disk route retirement discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskRetirementDiscardedUnknownRecords, available && h.BestEffortDiskRetirementDiscardedUnknownRecordsKnown),

@@ -108,6 +108,8 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Native analysis lost original records: " + batchReportCount(s.NativeAnalysisLostOriginalRecords) + " (included in legacy drops)",
 		"Forwarding metadata encoding errors (packet products): " + batchReportCount(s.ForwardingMetadataEncodingErrorPacketProducts),
 		"Native original conversion failures (attempts): " + batchReportCount(s.NativeOriginalConversionFailedAttempts),
+		"Dequeued packet products refused by destination policy: " + batchReportCount(s.CaptureQueueDestinationRefusedPacketProducts),
+		"Dequeued packet products refused by shutdown: " + batchReportCount(s.CaptureQueueShutdownRefusedPacketProducts),
 		"Best-effort disk replay discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskReplayDiscardedUnknownRecords),
 		"Best-effort disk shutdown discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskShutdownDiscardedUnknownRecords),
 		"Best-effort disk route retirement discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskRetirementDiscardedUnknownRecords),

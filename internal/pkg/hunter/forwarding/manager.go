@@ -548,6 +548,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		}
 	}
 	if !config.ExternalProducer && config.DurableSendNext == nil {
+		if recorder, ok := statsCollector.(interface{ EnableCaptureQueueGateCounters() }); ok && packetBufferProv != nil && config.ProductionDecision != nil {
+			recorder.EnableCaptureQueueGateCounters()
+		}
 		if recorder, ok := statsCollector.(interface{ EnableForwardingPayloadCounters() }); ok && config.ForwardingPayloadPool != nil {
 			recorder.EnableForwardingPayloadCounters()
 		}
@@ -1094,8 +1097,14 @@ func (m *Manager) productionDecision() ProductionDecision {
 }
 
 func (m *Manager) allowCaptureInput() bool {
-	if m.productionDecision() == ProductionAdmitted {
+	switch decision := m.productionDecision(); decision {
+	case ProductionAdmitted:
 		return true
+	case ProductionShutdown, ProductionDestinationRefused:
+		if recorder, ok := m.statsCollector.(interface{ RecordCaptureQueueGateRefusal(shutdown bool) }); ok {
+			recorder.RecordCaptureQueueGateRefusal(decision == ProductionShutdown)
+			return false
+		}
 	}
 	m.countCaptureQueueRetirement()
 	return false
@@ -1226,6 +1235,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var representationRefusedKnown bool
 	var handedOff uint64
 	var handedOffKnown bool
+	var captureQueueDestinationRefused, captureQueueShutdownRefused uint64
+	var captureQueueDestinationKnown, captureQueueShutdownKnown bool
 	var rawDestinationRefused uint64
 	var rawDestinationRefusedKnown bool
 	var shutdownDiscarded, managerDiscarded uint64
@@ -1297,6 +1308,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		batchDrops, retirementDiscards, queueRefused = snapshot.PostCaptureDropped, snapshot.Retirement, snapshot.QueueRefusals
 		regularDrops, sipDrops, captureObservation.SIPDemoted = snapshot.RegularDropped, snapshot.SIPDropped, snapshot.SIPDemoted
 		captureRetired = snapshot.CaptureQueueRetired
+		captureQueueDestinationRefused, captureQueueDestinationKnown = snapshot.CaptureQueueDestinationRefusedPacketProducts, snapshot.CaptureQueueDestinationRefusedPacketProductsKnown
+		captureQueueShutdownRefused, captureQueueShutdownKnown = snapshot.CaptureQueueShutdownRefusedPacketProducts, snapshot.CaptureQueueShutdownRefusedPacketProductsKnown
 		captureRetiredKnown = true
 		selectionRejected = snapshot.SelectionRevalidationRejected
 		prequeueBoundaryRefused = snapshot.PrequeueBoundaryRefusedPacketProducts
@@ -1348,6 +1361,11 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			BestEffortDiskShutdownDiscardedUnknownRecordsKnown:   diskRetirementKnown,
 			BestEffortDiskRetirementDiscardedUnknownRecords:      diskRetirementUnknown,
 			BestEffortDiskRetirementDiscardedUnknownRecordsKnown: diskRetirementKnown,
+
+			CaptureQueueDestinationRefusedPacketProducts:      captureQueueDestinationRefused,
+			CaptureQueueDestinationRefusedPacketProductsKnown: captureQueueDestinationKnown,
+			CaptureQueueShutdownRefusedPacketProducts:         captureQueueShutdownRefused,
+			CaptureQueueShutdownRefusedPacketProductsKnown:    captureQueueShutdownKnown,
 
 			PacketQueues:                                     packetQueues,
 			TotalCaptured:                                    captured,

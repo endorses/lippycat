@@ -137,6 +137,8 @@ type HunterStatsJSON struct {
 
 	ForwardingMetadataEncodingErrorPacketProducts *uint64 `json:"forwarding_metadata_encoding_error_packet_products,omitempty"`
 	NativeOriginalConversionFailedAttempts        *uint64 `json:"native_original_conversion_failed_attempts,omitempty"`
+	CaptureQueueDestinationRefusedPacketProducts  *uint64 `json:"capture_queue_destination_refused_packet_products,omitempty"`
+	CaptureQueueShutdownRefusedPacketProducts     *uint64 `json:"capture_queue_shutdown_refused_packet_products,omitempty"`
 }
 
 // CapabilitiesJSON represents hunter capabilities in JSON-friendly format
@@ -382,6 +384,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 
 			ForwardingMetadataEncodingErrorPacketProducts: types.CloneOptionalUint64(h.Stats.ForwardingMetadataEncodingErrorPacketProducts),
 			NativeOriginalConversionFailedAttempts:        types.CloneOptionalUint64(h.Stats.NativeOriginalConversionFailedAttempts),
+			CaptureQueueDestinationRefusedPacketProducts:  types.CloneOptionalUint64(h.Stats.CaptureQueueDestinationRefusedPacketProducts),
+			CaptureQueueShutdownRefusedPacketProducts:     types.CloneOptionalUint64(h.Stats.CaptureQueueShutdownRefusedPacketProducts),
 		}
 	}
 

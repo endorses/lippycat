@@ -194,8 +194,12 @@ type HunterContribution struct {
 
 	ForwardingMetadataEncodingErrorPacketProducts      uint64
 	NativeOriginalConversionFailedAttempts             uint64
+	CaptureQueueDestinationRefusedPacketProducts       uint64
+	CaptureQueueShutdownRefusedPacketProducts          uint64
 	ForwardingMetadataEncodingErrorPacketProductsKnown bool
 	NativeOriginalConversionFailedAttemptsKnown        bool
+	CaptureQueueDestinationRefusedPacketProductsKnown  bool
+	CaptureQueueShutdownRefusedPacketProductsKnown     bool
 }
 
 // ProcessorSummary represents aggregated stats for a processor.
@@ -863,8 +867,12 @@ func (s *StatisticsView) prepareDistributedStats() {
 
 			ForwardingMetadataEncodingErrorPacketProducts:      hunter.ForwardingMetadataEncodingErrorPacketProducts,
 			NativeOriginalConversionFailedAttempts:             hunter.NativeOriginalConversionFailedAttempts,
+			CaptureQueueDestinationRefusedPacketProducts:       hunter.CaptureQueueDestinationRefusedPacketProducts,
+			CaptureQueueShutdownRefusedPacketProducts:          hunter.CaptureQueueShutdownRefusedPacketProducts,
 			ForwardingMetadataEncodingErrorPacketProductsKnown: hunter.ForwardingMetadataEncodingErrorPacketProductsKnown,
 			NativeOriginalConversionFailedAttemptsKnown:        hunter.NativeOriginalConversionFailedAttemptsKnown,
+			CaptureQueueDestinationRefusedPacketProductsKnown:  hunter.CaptureQueueDestinationRefusedPacketProductsKnown,
+			CaptureQueueShutdownRefusedPacketProductsKnown:     hunter.CaptureQueueShutdownRefusedPacketProductsKnown,
 		}
 		ds.HunterContributions = append(ds.HunterContributions, contrib)
 	}

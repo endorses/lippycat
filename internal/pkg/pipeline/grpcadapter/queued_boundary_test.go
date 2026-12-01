@@ -13,8 +13,10 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 		for _, sat := range []bool{false, true} {
 			input := &data.PacketBatch{Stats: &data.BatchStats{
 				QueuedBoundaryRefusedPacketProducts: count, PrequeueBoundaryRefusedPacketProducts: count, NativeAnalysisLostOriginalRecords: count,
-				NativeOriginalConversionFailedAttempts: count,
-				CounterEpoch:                           "source", CountersSaturated: proto.Bool(sat), Dropped: 11, BatchChannelDrops: 9,
+				NativeOriginalConversionFailedAttempts:       count,
+				CaptureQueueDestinationRefusedPacketProducts: count,
+				CaptureQueueShutdownRefusedPacketProducts:    count,
+				CounterEpoch: "source", CountersSaturated: proto.Bool(sat), Dropped: 11, BatchChannelDrops: 9,
 			}}
 			domain, err := FromPacketBatch(input)
 			require.NoError(t, err)
@@ -25,7 +27,11 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 			require.Equal(t, count != nil, domain.Stats.NativeAnalysisLostOriginalRecordsKnown)
 			require.Equal(t, input.Stats.GetNativeAnalysisLostOriginalRecords(), domain.Stats.NativeAnalysisLostOriginalRecords)
 			require.Equal(t, count != nil, domain.Stats.NativeOriginalConversionFailedAttemptsKnown)
+			require.Equal(t, count != nil, domain.Stats.CaptureQueueDestinationRefusedPacketProductsKnown)
+			require.Equal(t, count != nil, domain.Stats.CaptureQueueShutdownRefusedPacketProductsKnown)
 			require.Equal(t, input.Stats.GetNativeOriginalConversionFailedAttempts(), domain.Stats.NativeOriginalConversionFailedAttempts)
+			require.Equal(t, input.Stats.GetCaptureQueueDestinationRefusedPacketProducts(), domain.Stats.CaptureQueueDestinationRefusedPacketProducts)
+			require.Equal(t, input.Stats.GetCaptureQueueShutdownRefusedPacketProducts(), domain.Stats.CaptureQueueShutdownRefusedPacketProducts)
 			wire, err := ToPacketBatch(domain)
 			require.NoError(t, err)
 			require.True(t, proto.Equal(input, wire))
@@ -34,10 +40,14 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 				*wire.Stats.PrequeueBoundaryRefusedPacketProducts = 8
 				*wire.Stats.NativeAnalysisLostOriginalRecords = 9
 				*wire.Stats.NativeOriginalConversionFailedAttempts = 10
+				*wire.Stats.CaptureQueueDestinationRefusedPacketProducts = 10
+				*wire.Stats.CaptureQueueShutdownRefusedPacketProducts = 10
 				require.Equal(t, *count, domain.Stats.QueuedBoundaryRefusedPacketProducts)
 				require.Equal(t, *count, domain.Stats.PrequeueBoundaryRefusedPacketProducts)
 				require.Equal(t, *count, domain.Stats.NativeAnalysisLostOriginalRecords)
 				require.Equal(t, *count, domain.Stats.NativeOriginalConversionFailedAttempts)
+				require.Equal(t, *count, domain.Stats.CaptureQueueDestinationRefusedPacketProducts)
+				require.Equal(t, *count, domain.Stats.CaptureQueueShutdownRefusedPacketProducts)
 			}
 			require.Equal(t, "source", domain.Stats.CounterEpoch)
 			require.True(t, domain.Stats.CountersSaturatedKnown)

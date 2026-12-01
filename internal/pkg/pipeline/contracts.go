@@ -328,8 +328,12 @@ type BatchStats struct {
 	NativeAnalysisLostOriginalRecordsKnown             bool
 	ForwardingMetadataEncodingErrorPacketProducts      uint64
 	NativeOriginalConversionFailedAttempts             uint64
+	CaptureQueueDestinationRefusedPacketProducts       uint64
+	CaptureQueueShutdownRefusedPacketProducts          uint64
 	ForwardingMetadataEncodingErrorPacketProductsKnown bool
 	NativeOriginalConversionFailedAttemptsKnown        bool
+	CaptureQueueDestinationRefusedPacketProductsKnown  bool
+	CaptureQueueShutdownRefusedPacketProductsKnown     bool
 	// BestEffortHandedOffPacketProducts counts successful local whole-message
 	// Send products, not remote receipt/custody. Absence is not measured zero.
 	ShutdownDiscardedPacketProducts               uint64

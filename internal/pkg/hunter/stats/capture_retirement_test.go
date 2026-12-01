@@ -88,3 +88,59 @@ func TestDroppedCaptureQueueRetirementPreservesPairedSnapshotAndOverflow(t *test
 	require.Equal(t, s.CaptureQueueRetired, s.PostCaptureDropped)
 	require.True(t, s.Saturated)
 }
+
+func TestCaptureQueueGatePresenceAndSaturation(t *testing.T) {
+	c := New()
+	status := c.ToProto(0)
+	require.Nil(t, status.CaptureQueueDestinationRefusedPacketProducts)
+	require.Nil(t, status.CaptureQueueShutdownRefusedPacketProducts)
+	c.EnableCaptureQueueGateCounters()
+	status = c.ToProto(0)
+	require.Nil(t, status.CaptureQueueDestinationRefusedPacketProducts)
+	require.NotNil(t, status.CaptureQueueShutdownRefusedPacketProducts)
+	require.Zero(t, status.GetCaptureQueueShutdownRefusedPacketProducts())
+	c.EnableRawDestinationRefusalCounters()
+	require.NotNil(t, c.ToProto(0).CaptureQueueDestinationRefusedPacketProducts)
+	c.captureQueueRetired.Store(math.MaxUint64 - 1)
+	c.captureQueueDestinationRefused.Store(math.MaxUint64 - 1)
+	c.RecordCaptureQueueGateRefusal(false)
+	atLimit := c.ToProto(0)
+	require.False(t, atLimit.GetCountersSaturated())
+	require.EqualValues(t, uint64(math.MaxUint64), atLimit.GetCaptureQueueRetiredPacketProducts())
+	require.Equal(t, atLimit.GetCaptureQueueRetiredPacketProducts(), atLimit.GetCaptureQueueDestinationRefusedPacketProducts())
+	c.RecordCaptureQueueGateRefusal(false)
+	c.RecordCaptureQueueGateRefusal(true)
+	c.EnableCaptureQueueGateCounters()
+	s := c.ToProto(0)
+	require.True(t, s.GetCountersSaturated())
+	require.Equal(t, atLimit.CounterEpoch, s.CounterEpoch)
+	require.Equal(t, atLimit.GetCaptureQueueDestinationRefusedPacketProducts(), s.GetCaptureQueueDestinationRefusedPacketProducts())
+	require.EqualValues(t, 1, s.GetCaptureQueueShutdownRefusedPacketProducts())
+	require.Zero(t, atLimit.GetCaptureQueueShutdownRefusedPacketProducts())
+	require.Zero(t, s.PacketsDropped)
+	require.Zero(t, s.BatchChannelDrops)
+}
+
+func TestCaptureQueueGateSubsetsShareAggregateSnapshot(t *testing.T) {
+	c := New()
+	c.EnableCaptureQueueGateCounters()
+	c.EnableRawDestinationRefusalCounters()
+	var writers sync.WaitGroup
+	for _, shutdown := range []bool{false, true} {
+		writers.Go(func() {
+			for range 1024 {
+				c.RecordCaptureQueueGateRefusal(shutdown)
+			}
+		})
+	}
+	for range 100 {
+		s := c.CounterSnapshot()
+		require.Equal(t, s.CaptureQueueRetired, s.CaptureQueueDestinationRefusedPacketProducts+s.CaptureQueueShutdownRefusedPacketProducts)
+		require.Zero(t, s.Dropped)
+	}
+	writers.Wait()
+	s := c.CounterSnapshot()
+	require.EqualValues(t, 2048, s.CaptureQueueRetired)
+	require.EqualValues(t, 1024, s.CaptureQueueDestinationRefusedPacketProducts)
+	require.EqualValues(t, 1024, s.CaptureQueueShutdownRefusedPacketProducts)
+}

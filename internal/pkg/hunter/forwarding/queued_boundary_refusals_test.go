@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDequeuedCaptureGateRefusalRecordsRetirementOnly(t *testing.T) {
-	for _, gate := range []string{"production", "capture"} {
+func TestDequeuedCaptureGateRefusalReportsOnlyObservedCause(t *testing.T) {
+	for _, gate := range []string{"production", "capture", "shutdown", "blocked"} {
 		t.Run(gate, func(t *testing.T) {
 			pool := payloadbudget.New(4096)
 			buffer, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{
@@ -27,15 +27,23 @@ func TestDequeuedCaptureGateRefusalRecordsRetirementOnly(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(buffer.Close)
 			collector := hunterstats.New()
+			collector.EnableRawDestinationRefusalCounters()
 			clock := observationclock.NewReplay()
 			var productionCalls, captureCalls, derivedCalls, handoffs atomic.Int32
 			refused := make(chan struct{})
 			manager := New(Config{BatchSize: 1, BatchTimeout: time.Hour,
 				ProductionDecision: func() ProductionDecision {
 					productionCalls.Add(1)
-					if gate == "production" {
+					if gate != "capture" {
 						close(refused)
-						return ProductionRefused
+						switch gate {
+						case "shutdown":
+							return ProductionShutdown
+						case "blocked":
+							return ProductionDestinationRefused
+						default:
+							return ProductionRefused
+						}
 					}
 					return ProductionAdmitted
 				},
@@ -65,7 +73,7 @@ func TestDequeuedCaptureGateRefusalRecordsRetirementOnly(t *testing.T) {
 			buffer.CloseInputs()
 			workers.Wait()
 			require.EqualValues(t, 1, productionCalls.Load())
-			if gate == "production" {
+			if gate != "capture" {
 				require.Zero(t, captureCalls.Load())
 				require.True(t, clock.Now().IsZero())
 			} else {
@@ -83,6 +91,22 @@ func TestDequeuedCaptureGateRefusalRecordsRetirementOnly(t *testing.T) {
 			require.Zero(t, collector.GetDropped(), "this boundary previously contributed no legacy drop")
 			require.Zero(t, collector.GetQueuedBoundaryRefusedPacketProducts())
 			require.Zero(t, collector.GetRetirementDiscards())
+			snapshot := collector.ToProto(0)
+			require.NotNil(t, snapshot.CaptureQueueShutdownRefusedPacketProducts)
+			require.NotNil(t, snapshot.CaptureQueueDestinationRefusedPacketProducts)
+			var shutdown, destination uint64
+			switch gate {
+			case "shutdown":
+				shutdown = 1
+			case "blocked":
+				destination = 1
+			}
+			require.Equal(t, shutdown, snapshot.GetCaptureQueueShutdownRefusedPacketProducts())
+			require.Equal(t, destination, snapshot.GetCaptureQueueDestinationRefusedPacketProducts())
+			require.Zero(t, snapshot.GetRawDestinationRefusedPacketProducts())
+			require.Zero(t, snapshot.GetShutdownDiscardedPacketProducts())
+			require.Zero(t, snapshot.GetManagerRetirementDiscardedPacketProducts())
+			require.Zero(t, snapshot.GetSelectedPacketProducts())
 			require.NoError(t, manager.Close())
 			require.NoError(t, manager.Close())
 			require.EqualValues(t, 1, collector.GetCaptureQueueRetiredPacketProducts())

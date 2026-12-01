@@ -436,8 +436,12 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 
 		ForwardingMetadataEncodingErrorPacketProducts:      stats.GetForwardingMetadataEncodingErrorPacketProducts(),
 		NativeOriginalConversionFailedAttempts:             stats.GetNativeOriginalConversionFailedAttempts(),
+		CaptureQueueDestinationRefusedPacketProducts:       stats.GetCaptureQueueDestinationRefusedPacketProducts(),
+		CaptureQueueShutdownRefusedPacketProducts:          stats.GetCaptureQueueShutdownRefusedPacketProducts(),
 		ForwardingMetadataEncodingErrorPacketProductsKnown: stats.ForwardingMetadataEncodingErrorPacketProducts != nil,
 		NativeOriginalConversionFailedAttemptsKnown:        stats.NativeOriginalConversionFailedAttempts != nil,
+		CaptureQueueDestinationRefusedPacketProductsKnown:  stats.CaptureQueueDestinationRefusedPacketProducts != nil,
+		CaptureQueueShutdownRefusedPacketProductsKnown:     stats.CaptureQueueShutdownRefusedPacketProducts != nil,
 	}
 }
 

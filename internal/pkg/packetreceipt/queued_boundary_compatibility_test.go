@@ -183,3 +183,38 @@ func TestNativeOriginalConversionLegacySignedCustodyCompatibility(t *testing.T) 
 		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
 	}
 }
+
+func TestCaptureQueueGateLegacySignedCustodyCompatibility(t *testing.T) {
+	legacy := legacyStatsDescriptor(t, "capture_queue_destination_refused_packet_products", "capture_queue_shutdown_refused_packet_products").Messages().ByName("PacketBatch")
+	signer, verifier := receiptAuthority(t, "capture-gate-authority")
+	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
+		message := custodyTestMessage(4)
+		message.Batch.Stats = &data.BatchStats{
+			CounterEpoch: "capture-run", CaptureQueueDestinationRefusedPacketProducts: count, CaptureQueueShutdownRefusedPacketProducts: count,
+			ForwardingMetadataEncodingErrorPacketProducts: proto.Uint64(2),
+		}
+		digest, err := BatchDigest(message.Batch)
+		require.NoError(t, err)
+		receipt := &data.RawPacketReceipt{Identity: message.Identity, Sequence: message.Batch.Sequence, ContentSha256: digest}
+		require.NoError(t, signer.Sign(receipt))
+		wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(message.Batch)
+		require.NoError(t, err)
+		older := dynamicpb.NewMessage(legacy)
+		require.NoError(t, proto.Unmarshal(wire, older))
+		require.Equal(t, count != nil, len(older.Get(legacy.Fields().ByName("stats")).Message().GetUnknown()) != 0)
+		replayed, err := proto.MarshalOptions{Deterministic: true}.Marshal(older)
+		require.NoError(t, err)
+		require.Equal(t, wire, replayed)
+		require.NoError(t, signedwire.Validate(replayed, legacy))
+		restored := &data.PacketBatch{}
+		require.NoError(t, proto.Unmarshal(replayed, restored))
+		require.NoError(t, verifier.Verify(receipt, message.Identity, restored))
+		require.Equal(t, count, restored.Stats.CaptureQueueDestinationRefusedPacketProducts)
+		require.Equal(t, count, restored.Stats.CaptureQueueShutdownRefusedPacketProducts)
+		restored.Stats.CaptureQueueShutdownRefusedPacketProducts = proto.Uint64(1)
+		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
+		restored.Stats.CaptureQueueShutdownRefusedPacketProducts = count
+		restored.Stats.CaptureQueueDestinationRefusedPacketProducts = proto.Uint64(1)
+		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
+	}
+}

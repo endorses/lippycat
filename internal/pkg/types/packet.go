@@ -610,6 +610,10 @@ type HunterInfo struct {
 
 	ForwardingMetadataEncodingErrorPacketProducts      uint64
 	NativeOriginalConversionFailedAttempts             uint64
+	CaptureQueueDestinationRefusedPacketProducts       uint64
+	CaptureQueueShutdownRefusedPacketProducts          uint64
 	ForwardingMetadataEncodingErrorPacketProductsKnown bool
 	NativeOriginalConversionFailedAttemptsKnown        bool
+	CaptureQueueDestinationRefusedPacketProductsKnown  bool
+	CaptureQueueShutdownRefusedPacketProductsKnown     bool
 }

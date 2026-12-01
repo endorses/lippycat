@@ -204,9 +204,13 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.NativeAnalysisLostOriginalRecords = b.Stats.GetNativeAnalysisLostOriginalRecords()
 		out.Stats.ForwardingMetadataEncodingErrorPacketProducts = b.Stats.GetForwardingMetadataEncodingErrorPacketProducts()
 		out.Stats.NativeOriginalConversionFailedAttempts = b.Stats.GetNativeOriginalConversionFailedAttempts()
+		out.Stats.CaptureQueueDestinationRefusedPacketProducts = b.Stats.GetCaptureQueueDestinationRefusedPacketProducts()
+		out.Stats.CaptureQueueShutdownRefusedPacketProducts = b.Stats.GetCaptureQueueShutdownRefusedPacketProducts()
 		out.Stats.NativeAnalysisLostOriginalRecordsKnown = b.Stats.NativeAnalysisLostOriginalRecords != nil
 		out.Stats.ForwardingMetadataEncodingErrorPacketProductsKnown = b.Stats.ForwardingMetadataEncodingErrorPacketProducts != nil
 		out.Stats.NativeOriginalConversionFailedAttemptsKnown = b.Stats.NativeOriginalConversionFailedAttempts != nil
+		out.Stats.CaptureQueueDestinationRefusedPacketProductsKnown = b.Stats.CaptureQueueDestinationRefusedPacketProducts != nil
+		out.Stats.CaptureQueueShutdownRefusedPacketProductsKnown = b.Stats.CaptureQueueShutdownRefusedPacketProducts != nil
 		out.Stats.BestEffortHandedOffPacketProducts = b.Stats.GetBestEffortHandedOffPacketProducts()
 		out.Stats.ObservedCaptureBoundaryRefusedAttemptsKnown = b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 		out.Stats.QueuedBoundaryRefusedPacketProductsKnown = b.Stats.QueuedBoundaryRefusedPacketProducts != nil
@@ -294,6 +298,12 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.NativeOriginalConversionFailedAttemptsKnown {
 			out.Stats.NativeOriginalConversionFailedAttempts = proto.Uint64(b.Stats.NativeOriginalConversionFailedAttempts)
+		}
+		if b.Stats.CaptureQueueDestinationRefusedPacketProductsKnown {
+			out.Stats.CaptureQueueDestinationRefusedPacketProducts = proto.Uint64(b.Stats.CaptureQueueDestinationRefusedPacketProducts)
+		}
+		if b.Stats.CaptureQueueShutdownRefusedPacketProductsKnown {
+			out.Stats.CaptureQueueShutdownRefusedPacketProducts = proto.Uint64(b.Stats.CaptureQueueShutdownRefusedPacketProducts)
 		}
 		if b.Stats.BestEffortHandedOffPacketProductsKnown {
 			out.Stats.BestEffortHandedOffPacketProducts = proto.Uint64(b.Stats.BestEffortHandedOffPacketProducts)

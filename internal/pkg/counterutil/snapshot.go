@@ -12,6 +12,10 @@ package counterutil
 // and slot gauges, detector counters and independent raw-custody epochs are not
 // part of this lifetime.
 type Snapshot struct {
+	CaptureQueueDestinationRefusedPacketProducts                             uint64
+	CaptureQueueShutdownRefusedPacketProducts                                uint64
+	CaptureQueueDestinationRefusedPacketProductsKnown                        bool
+	CaptureQueueShutdownRefusedPacketProductsKnown                           bool
 	ForwardingRepresentationRefusedPacketProducts                            uint64
 	ForwardingRepresentationRefusedPacketProductsKnown                       bool
 	ShutdownDiscardedPacketProducts                                          uint64

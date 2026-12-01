@@ -689,6 +689,14 @@ message HunterStats {
     // capture source. A single attempt may refer to several originals.
     // Uses the source epoch and sticky saturation. Present zero is measured.
     optional uint64 native_original_conversion_failed_attempts = 76;
+    // Dequeued capture packet products refused by a reliable destination before
+    // selection. Subset of capture_queue_retired_packet_products. Uses the
+    // source epoch and sticky saturation; a reporting owner can measure zero.
+    optional uint64 capture_queue_destination_refused_packet_products = 77;
+    // Dequeued capture packet products refused at the production gate by
+    // shutdown before selection. Same units, aggregate and lifetime as above.
+    // Absent if the source has no reporting gate.
+    optional uint64 capture_queue_shutdown_refused_packet_products = 78;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

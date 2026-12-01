@@ -41,6 +41,9 @@ type Collector struct {
 	diskRetirementDiscardedUnknownRecords       atomic.Uint64
 	rawDestinationRefusedPacketProducts         atomic.Uint64
 	rawDestinationRefusedKnown                  bool
+	captureQueueGateKnown                       bool
+	captureQueueDestinationRefused              atomic.Uint64
+	captureQueueShutdownRefused                 atomic.Uint64
 	selectedPacketProducts                      atomic.Uint64
 	selectedPacketProductsKnown                 bool
 	holdings                                    *packetqueuetelemetry.HoldingRegistry
@@ -462,6 +465,13 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	if counts.BestEffortHandedOffPacketProductsKnown {
 		handedOff = proto.Uint64(counts.BestEffortHandedOffPacketProducts)
 	}
+	var captureQueueDestinationRefused, captureQueueShutdownRefused *uint64
+	if counts.CaptureQueueDestinationRefusedPacketProductsKnown {
+		captureQueueDestinationRefused = proto.Uint64(counts.CaptureQueueDestinationRefusedPacketProducts)
+	}
+	if counts.CaptureQueueShutdownRefusedPacketProductsKnown {
+		captureQueueShutdownRefused = proto.Uint64(counts.CaptureQueueShutdownRefusedPacketProducts)
+	}
 	var rawDestinationRefused *uint64
 	if counts.RawDestinationRefusedPacketProductsKnown {
 		rawDestinationRefused = proto.Uint64(counts.RawDestinationRefusedPacketProducts)
@@ -507,6 +517,8 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		BatchChannelDrops:                               batchDrops,
 		BatchQueueRefusedPacketProducts:                 &queueRefused,
 		CaptureQueueRetiredPacketProducts:               &captureRetired,
+		CaptureQueueDestinationRefusedPacketProducts:    captureQueueDestinationRefused,
+		CaptureQueueShutdownRefusedPacketProducts:       captureQueueShutdownRefused,
 		SelectionRevalidationRejectedPacketProducts:     &selectionRejected,
 		SendErrorPacketProducts:                         &sendErrors,
 		ObservedCaptureBoundaryRefusedAttempts:          &observedRefusals,

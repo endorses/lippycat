@@ -2705,8 +2705,16 @@ type HunterStats struct {
 	// capture source. A single attempt may refer to several originals.
 	// Uses the source epoch and sticky saturation. Present zero is measured.
 	NativeOriginalConversionFailedAttempts *uint64 `protobuf:"varint,76,opt,name=native_original_conversion_failed_attempts,json=nativeOriginalConversionFailedAttempts,proto3,oneof" json:"native_original_conversion_failed_attempts,omitempty"`
-	unknownFields                          protoimpl.UnknownFields
-	sizeCache                              protoimpl.SizeCache
+	// Dequeued capture packet products refused by a reliable destination before
+	// selection. Subset of capture_queue_retired_packet_products. Uses the
+	// source epoch and sticky saturation; a reporting owner can measure zero.
+	CaptureQueueDestinationRefusedPacketProducts *uint64 `protobuf:"varint,77,opt,name=capture_queue_destination_refused_packet_products,json=captureQueueDestinationRefusedPacketProducts,proto3,oneof" json:"capture_queue_destination_refused_packet_products,omitempty"`
+	// Dequeued capture packet products refused at the production gate by
+	// shutdown before selection. Same units, aggregate and lifetime as above.
+	// Absent if the source has no reporting gate.
+	CaptureQueueShutdownRefusedPacketProducts *uint64 `protobuf:"varint,78,opt,name=capture_queue_shutdown_refused_packet_products,json=captureQueueShutdownRefusedPacketProducts,proto3,oneof" json:"capture_queue_shutdown_refused_packet_products,omitempty"`
+	unknownFields                             protoimpl.UnknownFields
+	sizeCache                                 protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -3267,6 +3275,20 @@ func (x *HunterStats) GetForwardingMetadataEncodingErrorPacketProducts() uint64 
 func (x *HunterStats) GetNativeOriginalConversionFailedAttempts() uint64 {
 	if x != nil && x.NativeOriginalConversionFailedAttempts != nil {
 		return *x.NativeOriginalConversionFailedAttempts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetCaptureQueueDestinationRefusedPacketProducts() uint64 {
+	if x != nil && x.CaptureQueueDestinationRefusedPacketProducts != nil {
+		return *x.CaptureQueueDestinationRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetCaptureQueueShutdownRefusedPacketProducts() uint64 {
+	if x != nil && x.CaptureQueueShutdownRefusedPacketProducts != nil {
+		return *x.CaptureQueueShutdownRefusedPacketProducts
 	}
 	return 0
 }
@@ -13869,7 +13891,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xd32\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x925\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -13952,7 +13974,9 @@ const file_management_proto_rawDesc = "" +
 	"5best_effort_disk_retirement_discarded_unknown_records\x18I \x01(\x04H\x16R/bestEffortDiskRetirementDiscardedUnknownRecords\x88\x01\x01\x12U\n" +
 	"%native_analysis_lost_original_records\x18J \x01(\x04H\x17R!nativeAnalysisLostOriginalRecords\x88\x01\x01\x12n\n" +
 	"2forwarding_metadata_encoding_error_packet_products\x18K \x01(\x04H\x18R-forwardingMetadataEncodingErrorPacketProducts\x88\x01\x01\x12_\n" +
-	"*native_original_conversion_failed_attempts\x18L \x01(\x04H\x19R&nativeOriginalConversionFailedAttempts\x88\x01\x01B\x16\n" +
+	"*native_original_conversion_failed_attempts\x18L \x01(\x04H\x19R&nativeOriginalConversionFailedAttempts\x88\x01\x01\x12l\n" +
+	"1capture_queue_destination_refused_packet_products\x18M \x01(\x04H\x1aR,captureQueueDestinationRefusedPacketProducts\x88\x01\x01\x12f\n" +
+	".capture_queue_shutdown_refused_packet_products\x18N \x01(\x04H\x1bR)captureQueueShutdownRefusedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -13978,7 +14002,9 @@ const file_management_proto_rawDesc = "" +
 	"6_best_effort_disk_retirement_discarded_unknown_recordsB(\n" +
 	"&_native_analysis_lost_original_recordsB5\n" +
 	"3_forwarding_metadata_encoding_error_packet_productsB-\n" +
-	"+_native_original_conversion_failed_attempts\"\x95\x02\n" +
+	"+_native_original_conversion_failed_attemptsB4\n" +
+	"2_capture_queue_destination_refused_packet_productsB1\n" +
+	"/_capture_queue_shutdown_refused_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

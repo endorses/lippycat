@@ -147,6 +147,8 @@ type ConnectedHunter struct {
 
 	ForwardingMetadataEncodingErrorPacketProducts *uint64 // nil: peer did not report metadata encoding errors
 	NativeOriginalConversionFailedAttempts        *uint64 // nil: peer did not report original conversion failures
+	CaptureQueueDestinationRefusedPacketProducts  *uint64 // nil: peer did not report this capture gate
+	CaptureQueueShutdownRefusedPacketProducts     *uint64 // nil: peer did not report this capture gate
 }
 
 // ForwardingContract is the processor-authoritative transport contract
@@ -632,6 +634,8 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(stats.NativeAnalysisLostOriginalRecords)
 			hunter.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(stats.ForwardingMetadataEncodingErrorPacketProducts)
 			hunter.NativeOriginalConversionFailedAttempts = types.CloneOptionalUint64(stats.NativeOriginalConversionFailedAttempts)
+			hunter.CaptureQueueDestinationRefusedPacketProducts = types.CloneOptionalUint64(stats.CaptureQueueDestinationRefusedPacketProducts)
+			hunter.CaptureQueueShutdownRefusedPacketProducts = types.CloneOptionalUint64(stats.CaptureQueueShutdownRefusedPacketProducts)
 			if stats.BestEffortHandedOffPacketProducts != nil {
 				hunter.BestEffortHandedOffPacketProducts = proto.Uint64(*stats.BestEffortHandedOffPacketProducts)
 			}
@@ -877,6 +881,8 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(hunter.NativeAnalysisLostOriginalRecords)
 		snapshot.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(hunter.ForwardingMetadataEncodingErrorPacketProducts)
 		snapshot.NativeOriginalConversionFailedAttempts = types.CloneOptionalUint64(hunter.NativeOriginalConversionFailedAttempts)
+		snapshot.CaptureQueueDestinationRefusedPacketProducts = types.CloneOptionalUint64(hunter.CaptureQueueDestinationRefusedPacketProducts)
+		snapshot.CaptureQueueShutdownRefusedPacketProducts = types.CloneOptionalUint64(hunter.CaptureQueueShutdownRefusedPacketProducts)
 		if hunter.BestEffortHandedOffPacketProducts != nil {
 			snapshot.BestEffortHandedOffPacketProducts = proto.Uint64(*hunter.BestEffortHandedOffPacketProducts)
 		}

@@ -21,3 +21,27 @@ func (c *Collector) RecordRawDestinationRefusedPacketProducts(count uint64) {
 		counterutil.Add(&c.rawDestinationRefusedPacketProducts, count, &c.counterSaturated)
 	}
 }
+
+// EnableCaptureQueueGateCounters marks an installed preselection gate. A
+// destination refusal is observable only when the reliable raw owner is present.
+func (c *Collector) EnableCaptureQueueGateCounters() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.captureQueueGateKnown = true
+}
+
+// RecordCaptureQueueGateRefusal adds the dequeued product to its existing total
+// and to the directly observed subset under the same source snapshot barrier.
+func (c *Collector) RecordCaptureQueueGateRefusal(shutdown bool) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.captureQueueRetired, 1, &c.counterSaturated)
+	if !c.captureQueueGateKnown {
+		return
+	}
+	if shutdown {
+		counterutil.Add(&c.captureQueueShutdownRefused, 1, &c.counterSaturated)
+	} else if c.rawDestinationRefusedKnown {
+		counterutil.Add(&c.captureQueueDestinationRefused, 1, &c.counterSaturated)
+	}
+}

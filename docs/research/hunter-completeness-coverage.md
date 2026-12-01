@@ -6883,3 +6883,7 @@ Virtual hunter status and sealed batches carry their own snapshots. CLI JSON and
 ### Tap upstream event spool age
 
 The tap startup and runtime use the same strict duration resolver as the hunter, with the tap flag, environment and YAML sources. It preserves the 24-hour default and explicit unlimited zero. Malformed selected values, including nonzero durations below one nanosecond, fail before debug or storage startup. Tests exercise real command preflight, YAML nulls, invalid lower-priority values and the applied processor configuration. [Tap command regression](../../cmd/tap/event_spool_age_test.go).
+
+### Processor scope for legacy raw RADIUS
+
+The processor uses the receiving stream owner for fallback correlation when a packet arrives without a usable typed observation and the capture owner is unverified. It reconstructs the physical path from the original capture bytes and any checked recipe. A verified capture session and epoch can preserve continuity across a reconnect. Tests verify same-stream association, a fresh unverified stream, verified continuity and ordinary packet output with the existing public source identity. [Processor fallback](../../internal/pkg/processor/processor_radius.go) and [ordinary output regressions](../../internal/pkg/processor/processor_radius_outputs_test.go).

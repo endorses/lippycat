@@ -36,7 +36,8 @@ func (p *Processor) normalizeRADIUS(sourceID string, packets []*data.CapturedPac
 	}
 }
 
-func (p *Processor) normalizeRADIUSLegacyLocked(sourceID string, packets []*data.CapturedPacket) {
+func (p *Processor) normalizeRADIUSLegacyLocked(batch *source.PacketBatch, packets []*data.CapturedPacket) {
+	sourceID := batch.SourceID
 	for _, packet := range packets {
 		if packet == nil {
 			continue
@@ -68,11 +69,15 @@ func (p *Processor) normalizeRADIUSLegacyLocked(sourceID string, packets []*data
 			}
 			decoded.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(0, packet.TimestampNs), CaptureLength: int(analysis.CaptureLength), Length: int(analysis.OriginalLength)}
 			captureSource := fmt.Sprintf("%d:%s:%d:%d:%s", len(sourceID), sourceID, packet.InterfaceIndex, len(packet.InterfaceName), packet.InterfaceName)
+			var namespace radius.AssociationNamespace
+			if radius.IsCaptureCandidate(decoded) {
+				namespace = rawRADIUSAssociationNamespace(batch, packet)
+			}
 			if packet.TimestampNs == 0 {
-				observation = p.radiusCapture.ProcessUnclockedDomain(clockdomain.Live, decoded, layers.LinkType(analysis.LinkType), captureSource, nil)
+				observation = p.radiusCapture.ProcessUnclockedDomain(clockdomain.Live, decoded, layers.LinkType(analysis.LinkType), captureSource, nil, namespace)
 			} else {
 				p.radiusCapture.AdvanceDomain(clockdomain.Live, time.Unix(0, packet.TimestampNs))
-				observation = p.radiusCapture.Process(decoded, layers.LinkType(analysis.LinkType), captureSource, nil)
+				observation = p.radiusCapture.Process(decoded, layers.LinkType(analysis.LinkType), captureSource, nil, namespace)
 			}
 		}
 		if observation != nil || claimed {
@@ -94,6 +99,27 @@ func (p *Processor) normalizeRADIUSLegacyLocked(sourceID string, packets []*data
 		packet.Metadata.Sip, packet.Metadata.Rtp = nil, nil
 		packet.Metadata.Dns, packet.Metadata.Email, packet.Metadata.Tls, packet.Metadata.Http = nil, nil, nil, nil
 	}
+}
+
+func rawRADIUSAssociationNamespace(batch *source.PacketBatch, packet *data.CapturedPacket) radius.AssociationNamespace {
+	// Legacy packets belong to the stream that supplied them. A verified capture
+	// owner can also establish continuity across transport reconnects.
+	facts := observationscope.Facts{NodeID: batch.SourceID, ProducerSessionID: batch.DetectionOwner, InterfaceName: packet.InterfaceName, InterfaceIndex: packet.InterfaceIndex, InterfaceIndexKnown: packet.InterfaceIndex != 0}
+	if batch.RADIUSSourceTrusted && batch.ProducerSessionID != "" && batch.CaptureEpoch != "" {
+		facts.ProducerSessionID, facts.CaptureEpoch = batch.ProducerSessionID, batch.CaptureEpoch
+	}
+	scope, err := observationscope.New(facts)
+	var prefix observationscope.Scope
+	if err == nil && packet.CaptureLength == packet.OriginalLength && uint64(packet.CaptureLength) == uint64(len(packet.Data)) {
+		recipe := packetview.Recipe{Version: packetview.Version}
+		if packet.PacketViewRecipe != nil {
+			recipe, err = packetwire.RecipeFromProto(packet.PacketViewRecipe)
+		}
+		if err == nil {
+			prefix, _ = capture.OriginalDataEncapsulation(packet.Data, layers.LinkType(packet.LinkType), recipe)
+		}
+	}
+	return radius.NewAssociationNamespace(scope, prefix)
 }
 
 // radiusFileInput borrows one validated effective view for this synchronous
@@ -214,7 +240,7 @@ func (p *Processor) normalizeRADIUSBatch(batch *source.PacketBatch, packets []*d
 		}
 		input := files[i]
 		if input.packet == nil {
-			p.normalizeRADIUSLegacyLocked(batch.SourceID, []*data.CapturedPacket{packet})
+			p.normalizeRADIUSLegacyLocked(batch, []*data.CapturedPacket{packet})
 			continue
 		}
 		if input.provenance.ObservationTimeKnown {

@@ -115,6 +115,43 @@ func TestRADIUSLegacySourceIsolation(t *testing.T) {
 	p.radiusCapture.Close()
 }
 
+func TestRADIUSLegacyAssociationUsesReceivingStream(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		trusted  bool
+		request  string
+		response string
+		want     string
+	}{
+		{name: "one stream", request: "stream-1", response: "stream-1", want: "unique"},
+		{name: "new stream", request: "stream-1", response: "stream-2", want: "missing"},
+		{name: "verified capture continues", trusted: true, request: "stream-1", response: "stream-2", want: "unique"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Processor{config: Config{ProcessorID: "radius-legacy"}}
+			t.Cleanup(func() {
+				if p.radiusCapture != nil {
+					p.radiusCapture.Close()
+				}
+			})
+			packets := radiusOutputFixtures(t)
+			for i, owner := range []string{tc.request, tc.response} {
+				batch := source.FromProtoBatch(&data.PacketBatch{
+					HunterId: "edge", ProducerSessionId: "capture-session", CaptureEpoch: "activation",
+					Sequence: uint64(i + 1), Packets: packets[i : i+1],
+				})
+				batch.DetectionOwner = owner
+				batch.RADIUSSourceTrusted = tc.trusted
+				require.NoError(t, p.normalizeRADIUSBatch(batch, packets[i:i+1]))
+				require.NotNil(t, packets[i].Radius)
+			}
+			require.Equal(t, "request", packets[0].Radius.AssociationStatus)
+			require.Equal(t, tc.want, packets[1].Radius.AssociationStatus)
+			require.Equal(t, packets[0].Radius.GetScope().GetSourceId(), packets[1].Radius.GetScope().GetSourceId())
+		})
+	}
+}
+
 func TestRADIUSSlowSubscriberDoesNotThrottleHunters(t *testing.T) {
 	p, err := newTestProcessor(t, Config{ProcessorID: "radius-test", ListenAddr: "127.0.0.1:0"})
 	require.NoError(t, err)

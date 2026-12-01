@@ -55,6 +55,8 @@ credential-redacted projection. See
 [RADIUS capture and POI](../part5-advanced/radius.md) for distributed scope and
 optional LI delivery requirements.
 
+For legacy raw RADIUS without a usable observation, the processor correlates transactions within the receiving stream and the checked physical capture path. A verified capture session with a known capture epoch can continue across a stream reconnect. Records with an unavailable path can still appear in ordinary output without a request association.
+
 Registration negotiates the event API, kinds, stateful-analysis profile,
 enrichment, and limits. An incompatible request is rejected unless the producer
 explicitly allows visible packet fallback. This lets older packet-only nodes

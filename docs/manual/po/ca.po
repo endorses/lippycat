@@ -45789,3 +45789,7 @@ msgstr "La selecció nativa de camps HTTP requereix registres físics de captura
 #: src/part3-distributed/hunt.md
 msgid "TLS event selection uses bytes from complete physical capture records. A shortened observation can still contribute to connection summaries. A later fully captured retransmission can supply the needed TLS bytes."
 msgstr "La selecció d’esdeveniments TLS fa servir bytes de registres físics de captura complets. Una observació escurçada encara pot contribuir als resums de connexió. Una retransmissió posterior capturada completament pot aportar els bytes TLS necessaris."
+
+#: src/part3-distributed/process.md
+msgid "For legacy raw RADIUS without a usable observation, the processor correlates transactions within the receiving stream and the checked physical capture path. A verified capture session with a known capture epoch can continue across a stream reconnect. Records with an unavailable path can still appear in ordinary output without a request association."
+msgstr "Per al trànsit RADIUS brut de nodes antics sense una observació utilitzable, el processador correlaciona les transaccions dins del flux receptor i del camí físic de captura verificat. Una sessió de captura verificada amb una època de captura coneguda pot continuar després que es reconnecti el flux. Els registres amb un camí no disponible encara poden aparèixer a la sortida ordinària sense una associació amb una petició."

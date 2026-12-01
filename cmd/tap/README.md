@@ -566,6 +566,8 @@ With local media selection and both LI and LI handover disabled, `lc tap voip` f
 
 Live `lc tap voip` also retains original TCP records in local unified and per-call PCAP when all configured sources support native Ethernet capture with kernel filtering, local media selection is active, and both LI and LI handover are disabled. The direct match must still be valid at handoff, and all complete TCP segments must come from the same capture handle in the current capture policy generation. If exact whole records are unavailable for an accepted SIP message, such as with coalesced segments, truncation, or inherited selection, PCAP writes a synthesized packet containing only the selected SIP message.
 
+For replay from a single Ethernet capture file, a complete TCP segment can also come from IPv4 or IPv6 reassembly. Unified and per-call PCAP preserve the original fragment records in capture order alongside any unfragmented segments that contributed to the same selected SIP message.
+
 Live `tap voip` uses the same local PCAP behavior for selected IPv4 and IPv6 datagrams that it reconstructs from fragments. All live interfaces share one allowance for retaining fragments. A group can reach PCAP output only when the capture reader observed all its members on the same handle under the same policy generation and that generation is still current at handoff. A policy change can discard an incomplete or queued group. Kernel capture filters must admit the contributing fragments for reconstruction to complete.
 
 #### Unified PCAP

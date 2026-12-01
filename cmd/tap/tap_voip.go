@@ -74,7 +74,11 @@ func (a *TapTCPAssembler) AssemblePacket(pktInfo capture.PacketInfo) bool {
 		return false
 	}
 	if a.originalsOwner != nil && a.supportsOriginalLink(pktInfo) {
-		original, release, err := voip.RetainTCPOriginal(pktInfo, a.originalsOwner)
+		retain := voip.RetainTCPOriginal
+		if a.singleReplayFile && pktInfo.LinkType == layers.LinkTypeEthernet && pktInfo.FragmentOriginalRecords() != nil {
+			retain = voip.RetainFiniteFragmentTCPOriginal
+		}
+		original, release, err := retain(pktInfo, a.originalsOwner)
 		if release != nil {
 			defer release()
 		}

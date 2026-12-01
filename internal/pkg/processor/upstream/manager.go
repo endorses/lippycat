@@ -93,6 +93,7 @@ type connection struct {
 	registrationReliableOfflineTCPOriginals uint32
 	registrationReliableOfflineTCPV2        bool
 	registrationReliableLiveTCPOriginals    uint32
+	registrationReliableLiveTCPV2           bool
 	replayRelayRoute                        ReplayRelayRoute
 	queue                                   chan *data.PacketBatch
 	ctx                                     context.Context
@@ -366,6 +367,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var registeredOfflineTCPOriginals, registeredReliableOfflineTCPOriginals, registeredReliableLiveTCPOriginals uint32
 	var registeredBestEffortOfflineTCPV2 bool
 	var registeredReliableOfflineTCPV2 bool
+	var registeredReliableLiveTCPV2 bool
 	var replayRelayRoute ReplayRelayRoute
 
 	// Register this processor with upstream
@@ -406,6 +408,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			request.ReliableOfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
 			request.ReliableOfflineTcpOriginalsV2 = true
 			request.ReliableLiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
+			request.ReliableLiveTcpOriginalsV2 = true
 		}
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, request)
 		if err != nil {
@@ -486,6 +489,10 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			registeredReliableLiveTCPOriginals != request.ReliableLiveTcpOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
 			return fmt.Errorf("upstream reliable TCP SIP original registration lacks its authenticated live profile: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
 		}
+		registeredReliableLiveTCPV2 = regResp.GetReliableLiveTcpOriginalsV2()
+		if registeredReliableLiveTCPV2 && (!request.GetReliableLiveTcpOriginalsV2() || registeredReliableLiveTCPOriginals != packetwire.LiveTCPOriginalsVersion) {
+			return fmt.Errorf("upstream reliable live TCP fragment registration lacks its offered base profile: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
+		}
 		packetStreamGeneration = append([]byte(nil), regResp.GetPacketStreamGeneration()...)
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 			acceptedMode = management.ForwardingMode_FORWARDING_MODE_PACKETS
@@ -552,6 +559,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registrationReliableOfflineTCPOriginals: registeredReliableOfflineTCPOriginals,
 		registrationReliableOfflineTCPV2:        registeredReliableOfflineTCPV2,
 		registrationReliableLiveTCPOriginals:    registeredReliableLiveTCPOriginals,
+		registrationReliableLiveTCPV2:           registeredReliableLiveTCPV2,
 		replayRelayRoute:                        replayRelayRoute,
 		queue:                                   make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
 	}

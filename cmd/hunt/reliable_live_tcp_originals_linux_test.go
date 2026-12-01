@@ -4,6 +4,12 @@ package hunt
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +24,8 @@ import (
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -31,7 +39,12 @@ func TestHuntVoIPReliableLiveTCPRelayRefusalPreservesPendingRecords(t *testing.T
 }
 
 func TestHuntVoIPReliableLiveFragmentedTCPRelayRefusalPreservesPendingRecords(t *testing.T) {
-	testReliableLiveTCPRelayRefusal(t, false, packetwire.ErrLiveTCPOriginalsUnsupported.Error(), packetwire.LiveTCPFragmentOriginalsVersion)
+	t.Run("authenticated v1-only peer", func(t *testing.T) {
+		testReliableLiveTCPRelayRefusal(t, true, packetwire.ErrLiveTCPOriginalsUnsupported.Error(), packetwire.LiveTCPFragmentOriginalsVersion)
+	})
+	t.Run("undelegated origin", func(t *testing.T) {
+		testReliableLiveTCPRelayRefusal(t, false, "reliable raw relay origin delegation rejected", packetwire.LiveTCPFragmentOriginalsVersion)
+	})
 }
 
 func testReliableLiveTCPRelayRefusal(t *testing.T, legacy bool, diagnostic string, version uint32) {
@@ -46,11 +59,17 @@ func testReliableLiveTCPRelayRefusal(t *testing.T, legacy bool, diagnostic strin
 
 	var address string
 	var legacyPeer *legacyTCPReplayProcessor
+	var legacyLivePeer *reliableLiveTCPV1Peer
 	var config processor.Config
 	var receiver *processor.Processor
 	var joinReceiver func()
 	if legacy {
-		address, legacyPeer = startLegacyTCPReplayProcessor(t, trust, identities[terminal])
+		if version == packetwire.LiveTCPFragmentOriginalsVersion {
+			address, legacyLivePeer = startReliableLiveTCPV1Peer(t, trust, identities[terminal])
+			legacyPeer = legacyLivePeer.legacyTCPReplayProcessor
+		} else {
+			address, legacyPeer = startLegacyTCPReplayProcessor(t, trust, identities[terminal])
+		}
 	} else {
 		config = fragmentRelayNodeConfig(dir, trust, terminal, identities[terminal])
 		config.RelayOrigins = map[string][]string{relayID: {"another-origin"}}
@@ -82,6 +101,10 @@ func testReliableLiveTCPRelayRefusal(t *testing.T, legacy bool, diagnostic strin
 		require.Zero(t, legacyPeer.reliableOpens.Load())
 		require.Zero(t, legacyPeer.payloads.Load())
 	}
+	if legacyLivePeer != nil {
+		require.True(t, legacyLivePeer.sawV2Offer.Load())
+		require.True(t, legacyLivePeer.selectedV1.Load())
+	}
 	relays[0].join()
 	if receiver != nil {
 		assertNoTCPReplayProducts(t, receiver)
@@ -109,6 +132,55 @@ func testReliableLiveTCPRelayRefusal(t *testing.T, legacy bool, diagnostic strin
 	actual, err := packetreceipt.BatchDigest(retained[0])
 	require.NoError(t, err)
 	require.Equal(t, digest, actual)
+}
+
+type reliableLiveTCPV1Peer struct {
+	*legacyTCPReplayProcessor
+	sawV2Offer atomic.Bool
+	selectedV1 atomic.Bool
+}
+
+func (p *reliableLiveTCPV1Peer) RegisterProcessor(ctx context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
+	reply, err := p.legacyTCPReplayProcessor.RegisterProcessor(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetReliableLiveTcpOriginalsV2() {
+		p.sawV2Offer.Store(true)
+	}
+	if req.GetReliableLiveTcpOriginalsVersion() == packetwire.LiveTCPOriginalsVersion {
+		reply.ReliableLiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
+		p.selectedV1.Store(true)
+	}
+	return reply, nil
+}
+
+func startReliableLiveTCPV1Peer(t *testing.T, trust string, identity fragmentRelayIdentity) (string, *reliableLiveTCPV1Peer) {
+	t.Helper()
+	cert, err := tls.LoadX509KeyPair(identity.cert, identity.key)
+	require.NoError(t, err)
+	bundle, err := os.ReadFile(trust)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(bundle))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
+	})))
+	peer := &reliableLiveTCPV1Peer{legacyTCPReplayProcessor: &legacyTCPReplayProcessor{ready: make(chan struct{}, 1)}}
+	management.RegisterManagementServiceServer(server, peer)
+	data.RegisterRelayDataServiceServer(server, peer)
+	data.RegisterReliablePacketServiceServer(server, peer)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		if err := <-done; !errors.Is(err, grpc.ErrServerStopped) {
+			require.NoError(t, err)
+		}
+	})
+	return listener.Addr().String(), peer
 }
 
 func seedReliableLiveTCPOriginals(t *testing.T, origin packetspool.Config, ipv6 bool, version uint32) (*data.PacketBatch, []relayFragmentFrame) {

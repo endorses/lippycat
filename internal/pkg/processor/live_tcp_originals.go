@@ -49,7 +49,7 @@ func (p *Processor) supportsReliableLiveTCPVersion(version uint32) bool {
 	case packetwire.LiveTCPOriginalsVersion:
 		return p.supportsReliableLiveTCPRoute()
 	case packetwire.LiveTCPFragmentOriginalsVersion:
-		return p.supportsReliableLiveTCPIngress()
+		return p.supportsReliableLiveTCPIngress() || p.supportsLiveFragmentPacketRelay() && p.upstreamManager.SupportsReliableLiveTCPOriginalsVersion(version)
 	default:
 		return false
 	}

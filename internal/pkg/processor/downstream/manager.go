@@ -47,6 +47,7 @@ type ProcessorInfo struct {
 	reliableOfflineTCPOriginalsVersion     uint32
 	reliableOfflineTCPOriginalsV2          bool
 	reliableLiveTCPOriginalsVersion        uint32
+	reliableLiveTCPOriginalsV2             bool
 
 	batchReportEpoch             string
 	batchReports                 map[string]packetBatchReportCell
@@ -107,6 +108,7 @@ type ForwardingContract struct {
 	ReliableOfflineTCPOriginalsVersion     uint32
 	ReliableOfflineTCPOriginalsV2          bool
 	ReliableLiveTCPOriginalsVersion        uint32
+	ReliableLiveTCPOriginalsV2             bool
 }
 
 // Registration publishes fresh per-product credentials and retires operations
@@ -161,6 +163,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		ReliableOfflineTCPOriginalsVersion:     p.reliableOfflineTCPOriginalsVersion,
 		ReliableOfflineTCPOriginalsV2:          p.reliableOfflineTCPOriginalsV2,
 		ReliableLiveTCPOriginalsVersion:        p.reliableLiveTCPOriginalsVersion,
+		ReliableLiveTCPOriginalsV2:             p.reliableLiveTCPOriginalsV2,
 	}
 }
 
@@ -303,6 +306,9 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	if contract.BestEffortLiveTCPOriginalsV2 && contract.BestEffortLiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
 	}
+	if contract.ReliableLiveTCPOriginalsV2 && contract.ReliableLiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	if contract.BestEffortReplayRelayVersion != 0 && (contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
 		return errors.New("best-effort replay relay requires exact file provenance and an authenticated packet registration")
@@ -370,6 +376,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.reliableOfflineTCPOriginalsVersion = contract.ReliableOfflineTCPOriginalsVersion
 		existing.reliableOfflineTCPOriginalsV2 = contract.ReliableOfflineTCPOriginalsV2
 		existing.reliableLiveTCPOriginalsVersion = contract.ReliableLiveTCPOriginalsVersion
+		existing.reliableLiveTCPOriginalsV2 = contract.ReliableLiveTCPOriginalsV2
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -455,6 +462,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		reliableOfflineTCPOriginalsVersion:     contract.ReliableOfflineTCPOriginalsVersion,
 		reliableOfflineTCPOriginalsV2:          contract.ReliableOfflineTCPOriginalsV2,
 		reliableLiveTCPOriginalsVersion:        contract.ReliableLiveTCPOriginalsVersion,
+		reliableLiveTCPOriginalsV2:             contract.ReliableLiveTCPOriginalsV2,
 	}
 
 	proc.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)

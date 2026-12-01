@@ -61,7 +61,7 @@ func ValidateBatchWithLiveTCPOriginals(batch *data.PacketBatch, view uint32) err
 }
 
 // ValidateBatchWithLiveTCPOriginalsForVersion checks exactly the selected live
-// profile. The direct v2 profile may represent IP fragments.
+// profile. The v2 profile can represent IP fragments.
 func ValidateBatchWithLiveTCPOriginalsForVersion(batch *data.PacketBatch, view, version uint32) error {
 	if view != OriginalPacketViewProfile || !SupportsBestEffortLiveTCPOriginalsVersion(version) {
 		return ErrLiveTCPOriginalsUnsupported

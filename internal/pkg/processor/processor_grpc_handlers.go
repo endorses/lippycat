@@ -1239,6 +1239,8 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if req.ReliableLiveTcpOriginalsVersion != 0 && physicalRelayTrusted && p.supportsReliableLiveTCPRoute() {
 		reliableLiveTCP = req.ReliableLiveTcpOriginalsVersion
 	}
+	reliableLiveTCPV2 := req.ReliableLiveTcpOriginalsV2 && reliableLiveTCP == packetwire.LiveTCPOriginalsVersion &&
+		p.supportsReliableLiveTCPVersion(packetwire.LiveTCPFragmentOriginalsVersion)
 	if req.BestEffortReplayRelayVersion != 0 && physicalRelayTrusted && p.supportsBestEffortReplayRelay() {
 		bestEffortReplayRelay = req.BestEffortReplayRelayVersion
 	}
@@ -1275,6 +1277,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		BestEffortLiveTCPOriginalsVersion:      bestEffortLiveTCP,
 		BestEffortLiveTCPOriginalsV2:           bestEffortLiveTCPV2,
 		ReliableLiveTCPOriginalsVersion:        reliableLiveTCP,
+		ReliableLiveTCPOriginalsV2:             reliableLiveTCPV2,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1390,6 +1393,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		BestEffortLiveTcpOriginalsVersion:      bestEffortLiveTCP,
 		BestEffortLiveTcpOriginalsV2:           bestEffortLiveTCPV2,
 		ReliableLiveTcpOriginalsVersion:        reliableLiveTCP,
+		ReliableLiveTcpOriginalsV2:             reliableLiveTCPV2,
 		AcceptedForwardingMode:                 mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }

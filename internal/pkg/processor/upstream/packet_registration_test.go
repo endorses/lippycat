@@ -40,6 +40,7 @@ type packetRegistrationService struct {
 	reliableOfflineTCPReplayOffer atomic.Uint32
 	reliableOfflineTCPV2Offer     atomic.Bool
 	reliableLiveTCPOffer          atomic.Uint32
+	reliableLiveTCPV2Offer        atomic.Bool
 	reliablePayloads              atomic.Int64
 	relayHandler                  func(data.RelayDataService_StreamRelayPacketsServer) error
 	reliableHandler               func(data.ReliablePacketService_StreamReliablePacketsServer, *data.ReliablePacketMessage) error
@@ -56,6 +57,7 @@ func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *
 	s.reliableOfflineTCPReplayOffer.Store(req.ReliableOfflineTcpOriginalsVersion)
 	s.reliableOfflineTCPV2Offer.Store(req.GetReliableOfflineTcpOriginalsV2())
 	s.reliableLiveTCPOffer.Store(req.ReliableLiveTcpOriginalsVersion)
+	s.reliableLiveTCPV2Offer.Store(req.GetReliableLiveTcpOriginalsV2())
 	return s.candidateService.RegisterProcessor(ctx, req)
 }
 

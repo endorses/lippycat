@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -32,15 +33,19 @@ func TestReliableLiveTCPRelayRegistrationIsIndependent(t *testing.T) {
 		name             string
 		live, view       uint32
 		mtls, registered bool
+		v2               bool
 	}{
-		{"live without file or fragment agreement", 1, 1, true, true},
-		{"older peer", 0, 1, true, true},
-		{"unsolicited insecure selection", 1, 1, false, false},
-		{"future version", 2, 1, true, false},
-		{"missing original view", 1, 0, true, false},
+		{"live without file or fragment agreement", 1, 1, true, true, false},
+		{"fragmented TCP with base profile", 1, 1, true, true, true},
+		{"fragmented TCP without base profile", 0, 1, true, false, true},
+		{"older peer", 0, 1, true, true, false},
+		{"unsolicited insecure selection", 1, 1, false, false, true},
+		{"numeric v2 cannot replace base", 2, 1, true, false, true},
+		{"missing original view", 1, 0, true, false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service := reliableLiveTCPRegistration(token, test.live, test.view)
+			service.registration.ReliableLiveTcpOriginalsV2 = test.v2
 			var manager *Manager
 			if test.mtls {
 				manager = startAuthenticatedPacketRegistrationService(t, service, time.Second)
@@ -49,6 +54,7 @@ func TestReliableLiveTCPRelayRegistrationIsIndependent(t *testing.T) {
 			}
 			require.False(t, manager.SupportsReliableLiveTCPOriginals())
 			err := manager.connectAndRegister()
+			require.Equal(t, test.mtls, service.reliableLiveTCPV2Offer.Load())
 			if test.mtls {
 				require.Equal(t, packetwire.LiveTCPOriginalsVersion, service.reliableLiveTCPOffer.Load())
 			} else {
@@ -61,10 +67,13 @@ func TestReliableLiveTCPRelayRegistrationIsIndependent(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, test.live != 0, manager.SupportsReliableLiveTCPOriginals())
+			require.Equal(t, test.v2, manager.SupportsReliableLiveTCPOriginalsVersion(packetwire.LiveTCPFragmentOriginalsVersion))
+			require.False(t, manager.SupportsReliableLiveTCPOriginalsVersion(3))
 			require.False(t, manager.SupportsBestEffortLiveTCPOriginals())
 			require.False(t, manager.SupportsReliableOfflineTCPOriginals())
 			manager.Disconnect()
 			require.False(t, manager.SupportsReliableLiveTCPOriginals())
+			require.False(t, manager.SupportsReliableLiveTCPOriginalsVersion(packetwire.LiveTCPFragmentOriginalsVersion))
 		})
 	}
 }
@@ -101,6 +110,117 @@ func TestReliableLiveTCPRelayRequiresExactSignedReadiness(t *testing.T) {
 			require.Len(t, sink.sent, 1)
 		})
 	}
+}
+
+func reliableLiveTCPV2Fixture(t *testing.T) (*reliableGenerationStream, *fragmentReliableSink, *data.ReliablePacketMessage, *data.ReliablePacketControl) {
+	t.Helper()
+	stream, sink, open, ready := reliableTCPRelayFixture(t)
+	stream.registrationLiveTCP, stream.registrationLiveTCPV2 = packetwire.LiveTCPOriginalsVersion, true
+	open.OfflineTcpOriginalsVersion, ready.OfflineTcpOriginalsVersion = 0, 0
+	open.OfflineProvenanceVersion, ready.OfflineProvenanceVersion = 0, 0
+	open.SessionRetirementVersion, ready.SessionRetirementVersion = 0, 0
+	open.LiveTcpOriginalsVersion, ready.LiveTcpOriginalsVersion = packetwire.LiveTCPFragmentOriginalsVersion, packetwire.LiveTCPFragmentOriginalsVersion
+	ready.Receipt.LiveTcpOriginalsVersion = open.LiveTcpOriginalsVersion
+	return stream, sink, open, ready
+}
+
+func TestReliableLiveTCPRelayV2FencesOpenAndSignedReadiness(t *testing.T) {
+	for name, damage := range map[string]func(*reliableGenerationStream, *data.ReliablePacketMessage){
+		"base-only registration": func(s *reliableGenerationStream, _ *data.ReliablePacketMessage) { s.registrationLiveTCPV2 = false },
+		"receiver scope":         func(_ *reliableGenerationStream, m *data.ReliablePacketMessage) { m.Identity.AckScope = "receiver" },
+		"file profile": func(_ *reliableGenerationStream, m *data.ReliablePacketMessage) {
+			m.OfflineProvenanceVersion, m.SessionRetirementVersion = packetwire.OfflineProvenanceVersion, packetreceipt.SessionRetirementVersion
+		},
+		"standalone live fragments": func(_ *reliableGenerationStream, m *data.ReliablePacketMessage) {
+			m.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stream, sink, open, _ := reliableLiveTCPV2Fixture(t)
+			damage(stream, open)
+			require.ErrorIs(t, stream.Send(open), packetwire.ErrLiveTCPOriginalsUnsupported)
+			require.False(t, stream.opened)
+			require.Empty(t, sink.sent)
+		})
+	}
+	for name, damage := range map[string]func(*data.ReliablePacketControl){
+		"absent signed version": func(m *data.ReliablePacketControl) { m.Receipt.LiveTcpOriginalsVersion = 0 },
+		"wrong signed version":  func(m *data.ReliablePacketControl) { m.Receipt.LiveTcpOriginalsVersion = 1 },
+		"wrong selection":       func(m *data.ReliablePacketControl) { m.LiveTcpOriginalsVersion = 1 },
+		"nested selector": func(m *data.ReliablePacketControl) {
+			m.Control = &data.StreamControl{LiveTcpOriginalsVersion: packetwire.LiveTCPFragmentOriginalsVersion}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stream, _, open, ready := reliableLiveTCPV2Fixture(t)
+			require.NoError(t, stream.Send(open))
+			damage(ready)
+			_, err := stream.Recv()
+			require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
+			require.False(t, stream.ready)
+		})
+	}
+}
+
+func TestReliableLiveTCPRelayV2VerifiesGroupAndPreservesCurrentFallback(t *testing.T) {
+	stream, sink, open, ready := reliableLiveTCPV2Fixture(t)
+	require.NoError(t, stream.Send(open))
+	before := proto.CloneOf(ready)
+	control, err := stream.Recv()
+	require.NoError(t, err)
+	require.True(t, proto.Equal(before, control))
+	batch := testLiveTCPRelayBatch(t)
+	batch.ProducerSessionId, batch.CaptureEpoch = open.Identity.ProducerSessionId, open.Identity.CaptureEpoch
+	msg := &data.ReliablePacketMessage{Identity: open.Identity, RelayId: open.RelayId, ProtocolVersion: open.ProtocolVersion, Batch: batch}
+	require.Error(t, stream.Send(msg), "v1 group on v2 stream")
+	p := batch.Packets[0]
+	group := p.LiveTcpOriginals
+	group.Version, group.CompletionOrdinal = packetwire.LiveTCPFragmentOriginalsVersion, 1
+	payload := []byte("INVITE sip:relay@example.test SIP/2.0\r\nCall-ID: relay-test\r\nContent-Length: 0\r\n\r\n")
+	p.Data = eventfixture.TCPFragmentFixtureWholeFrame(t, true, 12, 1, payload)
+	p.CaptureLength, p.OriginalLength = uint32(len(p.Data)), uint32(len(p.Data))
+	facts := group.Records[0].Capture
+	group.Records = nil
+	for index, frame := range eventfixture.TCPFragmentFrames(t, true, 12, 1, payload) {
+		capture := proto.CloneOf(facts)
+		capture.CaptureLength, capture.OriginalLength = uint32(len(frame)), uint32(len(frame))
+		group.Records = append(group.Records, &data.LiveTCPRecord{
+			PhysicalOrdinal: uint64(index), FragmentCompletionOrdinal: proto.Uint64(group.CompletionOrdinal), Data: frame, Capture: capture,
+		})
+	}
+	for name, damage := range map[string]func(*data.ReliablePacketMessage){
+		"current physical group": func(m *data.ReliablePacketMessage) { m.CurrentCapture = true },
+		"changed physical bytes": func(m *data.ReliablePacketMessage) {
+			frame := m.Batch.Packets[0].LiveTcpOriginals.Records[0].Data
+			frame[len(frame)-1] ^= 1
+		},
+		"fallback with proof": func(m *data.ReliablePacketMessage) {
+			m.Batch.Packets[0].LiveTcpOriginals = nil
+			m.Batch.Packets[0].CaptureSelectionProof = []byte{1}
+		},
+		"fallback with malformed policy": func(m *data.ReliablePacketMessage) {
+			m.Batch.Packets[0].LiveTcpOriginals = nil
+			m.Batch.SignedCapturePolicy = []byte{0xff}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := proto.CloneOf(msg)
+			damage(bad)
+			require.Error(t, stream.Send(bad))
+			require.Len(t, sink.sent, 1)
+		})
+	}
+	unchanged := proto.CloneOf(msg)
+	require.NoError(t, stream.Send(msg))
+	require.True(t, proto.Equal(unchanged, sink.sent[1]))
+	fallback := proto.CloneOf(msg)
+	fallback.Batch.Packets[0].LiveTcpOriginals = nil
+	fallback.CurrentCapture = true
+	require.NoError(t, stream.Send(fallback))
+	require.Same(t, fallback, sink.sent[2])
+	sink.control = &data.ReliablePacketControl{ProtocolVersion: open.ProtocolVersion, Identity: open.Identity, Receipt: proto.CloneOf(ready.Receipt)}
+	_, err = stream.Recv()
+	require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
 }
 
 func TestReliableLiveTCPRelayCarriesPreparedProfilesAndTerminalReceipts(t *testing.T) {

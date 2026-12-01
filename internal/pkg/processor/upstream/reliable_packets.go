@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/protobuf/proto"
 )
@@ -45,12 +46,23 @@ func supportsReliableOfflineTCPVersion(base uint32, v2 bool, version uint32) boo
 // SupportsReliableLiveTCPOriginals reports whether the committed upstream
 // registration can open a central reliable live TCP SIP original stream.
 func (m *Manager) SupportsReliableLiveTCPOriginals() bool {
+	return m.SupportsReliableLiveTCPOriginalsVersion(packetwire.LiveTCPOriginalsVersion)
+}
+
+// SupportsReliableLiveTCPOriginalsVersion checks the exact profile against the
+// currently committed authenticated upstream registration.
+func (m *Manager) SupportsReliableLiveTCPOriginalsVersion(version uint32) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	generation := m.generation
 	return m.conn != nil && generation != nil && generation.accepting.Load() && generation.ctx.Err() == nil &&
-		generation.registrationReliableLiveTCPOriginals == packetwire.LiveTCPOriginalsVersion &&
+		supportsReliableLiveTCPVersion(generation.registrationReliableLiveTCPOriginals, generation.registrationReliableLiveTCPV2, version) &&
 		len(generation.packetStreamGeneration) == streamregistration.GenerationSize
+}
+
+func supportsReliableLiveTCPVersion(base uint32, v2 bool, version uint32) bool {
+	return base == packetwire.LiveTCPOriginalsVersion &&
+		(version == packetwire.LiveTCPOriginalsVersion || version == packetwire.LiveTCPFragmentOriginalsVersion && v2)
 }
 
 // OpenReliablePacketStream uses the committed management route and registration.
@@ -85,6 +97,7 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (ReliablePacketS
 		registrationTCPOriginals:  generation.registrationReliableOfflineTCPOriginals,
 		registrationTCPV2:         generation.registrationReliableOfflineTCPV2,
 		registrationLiveTCP:       generation.registrationReliableLiveTCPOriginals,
+		registrationLiveTCPV2:     generation.registrationReliableLiveTCPV2,
 		routeDone:                 generation.ctx.Done(),
 		cleanup: func() {
 			stop()
@@ -114,6 +127,7 @@ type reliableGenerationStream struct {
 	registrationTCPOriginals  uint32
 	registrationTCPV2         bool
 	registrationLiveTCP       uint32
+	registrationLiveTCPV2     bool
 	offeredOffline            uint32
 	selectedOffline           uint32
 	offeredProfile            uint32
@@ -173,9 +187,13 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	liveTCP := message.LiveTcpOriginalsVersion
-	if liveTCP != 0 && (liveTCP != packetwire.LiveTCPOriginalsVersion || liveTCP != s.registrationLiveTCP || !s.validTCPOriginalsOpen(message) ||
+	if liveTCP != 0 && (!supportsReliableLiveTCPVersion(s.registrationLiveTCP, s.registrationLiveTCPV2, liveTCP) || !s.validTCPOriginalsOpen(message) ||
 		message.OfflineProvenanceVersion > s.registrationOffline || packetreceipt.ValidateSessionRetirementVersion(message.SessionRetirementVersion) != nil ||
 		message.OfflineProvenanceVersion != 0 && message.SessionRetirementVersion != packetreceipt.SessionRetirementVersion) {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
+	if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion && (message.OfflineProvenanceVersion != 0 || tcpOriginals != 0 ||
+		message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 || message.LiveFragmentOriginalsVersion != 0) {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
 	}
 	if unsupported := s.selectedTCPProfileError(); unsupported != nil {
@@ -241,6 +259,18 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 	if err := packetwire.ValidateBatchLinkTypes(message.Batch, s.selected); err != nil {
 		return err
 	}
+	if s.selectedLiveTCP == packetwire.LiveTCPFragmentOriginalsVersion && message.Batch != nil {
+		if err := packetwire.ValidateDurableLiveTCPBatch(message.Batch, s.selectedLiveTCP); err != nil {
+			return err
+		}
+		if packetwire.HasLiveTCPOriginals(message.Batch) {
+			if message.CurrentCapture || proto.Size(message) > constants.MaxGRPCMessageSize {
+				return packetwire.ErrLiveTCPOriginalsUnsupported
+			}
+			return grpcadapter.VerifyPacketBatchWithLiveTCPOriginalsForVersion(message.Batch, s.selectedLiveTCP)
+		}
+		return nil
+	}
 	if packetwire.HasLiveTCPOriginals(message.Batch) {
 		if s.selectedLiveTCP != packetwire.LiveTCPOriginalsVersion || message.CurrentCapture {
 			return packetwire.ErrLiveTCPOriginalsUnsupported
@@ -297,7 +327,7 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 		}
 		fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion
 		liveFragments, tcpOriginals, liveTCP := message.LiveFragmentOriginalsVersion, message.OfflineTcpOriginalsVersion, message.LiveTcpOriginalsVersion
-		if message.GetReceipt().GetLiveTcpOriginalsVersion() != 0 {
+		if message.GetReceipt().GetLiveTcpOriginalsVersion() != 0 && (s.ready || s.offeredLiveTCP != packetwire.LiveTCPFragmentOriginalsVersion) {
 			return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 		}
 		if message.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 && (s.ready || s.offeredTCPOriginals != packetwire.OfflineTCPFragmentOriginalsVersion) {
@@ -410,12 +440,15 @@ func (s *reliableGenerationStream) validTCPOriginalsOpen(message *data.ReliableP
 
 func (s *reliableGenerationStream) validTCPOriginalsReadiness(message *data.ReliablePacketControl) bool {
 	receipt := message.GetReceipt()
-	var receiptVersion uint32
+	var receiptVersion, liveReceiptVersion uint32
 	if message.OfflineTcpOriginalsVersion == packetwire.OfflineTCPFragmentOriginalsVersion {
 		receiptVersion = packetwire.OfflineTCPFragmentOriginalsVersion
 	}
+	if message.LiveTcpOriginalsVersion == packetwire.LiveTCPFragmentOriginalsVersion {
+		liveReceiptVersion = packetwire.LiveTCPFragmentOriginalsVersion
+	}
 	return s.validTCPOriginalsControl(message) && s.validTCPOriginalsReceipt(receipt) &&
-		receipt.GetOfflineTcpOriginalsVersion() == receiptVersion &&
+		receipt.GetOfflineTcpOriginalsVersion() == receiptVersion && receipt.GetLiveTcpOriginalsVersion() == liveReceiptVersion &&
 		message.PacketViewProfile == packetwire.OriginalPacketViewProfile && message.GetControl().GetAckSequence() == 0 &&
 		receipt.Sequence == 0 && len(receipt.ContentSha256) == 0 && receipt.LossGeneration == 0 &&
 		len(receipt.Losses) == 0 && !receipt.Retired && receipt.SessionRetirementVersion == 0

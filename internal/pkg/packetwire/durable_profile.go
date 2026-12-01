@@ -192,6 +192,15 @@ func validateDurableTCPBatch(batch *data.PacketBatch) error {
 	return nil
 }
 
+// ValidateDurableLiveTCPBatch checks a selected live stream, including ordinary
+// fallback batches that carry no physical TCP groups.
+func ValidateDurableLiveTCPBatch(batch *data.PacketBatch, version uint32) error {
+	if batch == nil || !SupportsBestEffortLiveTCPOriginalsVersion(version) {
+		return ErrLiveTCPOriginalsUnsupported
+	}
+	return validateDurableLiveTCPBatch(batch, true, version)
+}
+
 func validateDurableLiveTCPBatch(batch *data.PacketBatch, requireIdentity bool, version uint32) error {
 	if len(batch.ProtoReflect().GetUnknown()) != 0 || !ordinaryTCPPolicy(batch.SignedCapturePolicy) ||
 		batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_UNSPECIFIED || len(batch.LearnedEvidenceVersions) != 0 {

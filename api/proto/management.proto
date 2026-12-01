@@ -203,6 +203,8 @@ message ProcessorRegistration {
     bool best_effort_live_tcp_originals_v2 = 20;
     // Additive finite TCP profile 2 capability for central reliable custody.
     bool reliable_offline_tcp_originals_v2 = 21;
+    // Additive live TCP profile 2 capability for central reliable custody.
+    bool reliable_live_tcp_originals_v2 = 22;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -271,6 +273,9 @@ message ProcessorRegistrationResponse {
     // Frozen until registration replacement. Terminal signed readiness
     // confirms the exact profile for a reliable origin session.
     bool reliable_offline_tcp_originals_v2 = 30;
+    // Frozen until registration replacement. Terminal signed readiness
+    // confirms the exact live profile for a reliable origin session.
+    bool reliable_live_tcp_originals_v2 = 31;
 }
 
 // HunterCapabilities describes what a hunter can do

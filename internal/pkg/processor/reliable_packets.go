@@ -391,7 +391,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if liveTCP != 0 && (!packetwire.SupportsBestEffortLiveTCPOriginalsVersion(liveTCP) || len(open.LearnedEvidenceVersions) != 0) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
-	if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion && (open.RelayId != "" || open.OfflineProvenanceVersion != 0 ||
+	if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion && (open.OfflineProvenanceVersion != 0 ||
 		fragments != 0 || recipe != 0 || liveFragments != 0 || tcpOriginals != 0) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
@@ -462,7 +462,8 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 			tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && !relayContract.ReliableOfflineTCPOriginalsV2) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
-		if liveTCP != 0 && (id.AckScope != "central" || liveTCP != relayContract.ReliableLiveTCPOriginalsVersion) {
+		if liveTCP != 0 && (id.AckScope != "central" || relayContract.ReliableLiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion ||
+			liveTCP == packetwire.LiveTCPFragmentOriginalsVersion && !relayContract.ReliableLiveTCPOriginalsV2) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
 	}
@@ -544,7 +545,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if tcpOriginals != 0 && (!p.supportsReliableOfflineTCPPacketRelay() || !p.upstreamManager.SupportsReliableOfflineTCPOriginalsVersion(tcpOriginals)) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
-		if liveTCP != 0 && (liveTCP != packetwire.LiveTCPOriginalsVersion || !p.supportsLiveFragmentPacketRelay() || !p.upstreamManager.SupportsReliableLiveTCPOriginals()) {
+		if liveTCP != 0 && (!p.supportsLiveFragmentPacketRelay() || !p.upstreamManager.SupportsReliableLiveTCPOriginalsVersion(liveTCP)) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
 		return p.proxyReliablePackets(stream, open, validateGeneration, recordReceipt, recordReport, retired, bits, profile, offline)
@@ -686,6 +687,11 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 					return err
 				}
 			default:
+				if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion {
+					if err := packetwire.ValidateDurableLiveTCPBatch(message.Batch, liveTCP); err != nil {
+						return status.Error(codes.FailedPrecondition, err.Error())
+					}
+				}
 				if err := p.validateReliableCustodyBatch(message.Batch, profile, offline, fragments, recipe, learnedEvidenceVersions); err != nil {
 					return err
 				}
@@ -876,7 +882,11 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 	if tcpOriginals != 0 && (!packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(tcpOriginals) || open.Identity.AckScope != "central" || !p.supportsReliableOfflineTCPPacketRelay()) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
-	if liveTCP != 0 && (liveTCP != packetwire.LiveTCPOriginalsVersion || open.Identity.AckScope != "central" || !p.supportsLiveFragmentPacketRelay()) {
+	if liveTCP != 0 && (!packetwire.SupportsBestEffortLiveTCPOriginalsVersion(liveTCP) || open.Identity.AckScope != "central" || !p.supportsLiveFragmentPacketRelay()) {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+	}
+	if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion && (offlineLimit != 0 || open.OfflineProvenanceVersion != 0 ||
+		open.FragmentOriginalsVersion != 0 || open.FragmentViewRecipeVersion != 0 || open.LiveFragmentOriginalsVersion != 0 || tcpOriginals != 0) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	message := proto.Clone(open).(*data.ReliablePacketMessage)
@@ -919,8 +929,15 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion {
 		signedTCPVersion = tcpOriginals
 	}
-	if ready.GetReceipt().GetOfflineTcpOriginalsVersion() != signedTCPVersion || ready.GetReceipt().GetLiveTcpOriginalsVersion() != 0 {
+	if ready.GetReceipt().GetOfflineTcpOriginalsVersion() != signedTCPVersion {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
+	var signedLiveTCPVersion uint32
+	if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion {
+		signedLiveTCPVersion = liveTCP
+	}
+	if ready.GetReceipt().GetLiveTcpOriginalsVersion() != signedLiveTCPVersion {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	bits, err := packetwire.ValidateLinkTypeSelection(message.RawLinkTypeBits, ready.RawLinkTypeBits)
 	if err != nil {
@@ -1046,6 +1063,11 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 					return err
 				}
 			default:
+				if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion {
+					if err := packetwire.ValidateDurableLiveTCPBatch(message.Batch, liveTCP); err != nil {
+						return status.Error(codes.FailedPrecondition, err.Error())
+					}
+				}
 				if err := packetwire.ValidateBatchRepresentations(message.Batch, profile, offline); err != nil {
 					return status.Error(codes.FailedPrecondition, err.Error())
 				}
@@ -1084,13 +1106,13 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 		if receipt == nil || len(receipt.ProtoReflect().GetUnknown()) != 0 || receipt.ProtocolVersion != packetreceipt.ProtocolVersion || len(receipt.LearnedEvidenceVersions) != 0 || receipt.RawLinkTypeBits != 0 || receipt.PacketViewProfile != 0 || receipt.OfflineProvenanceVersion != 0 || receipt.SessionRetirementVersion != 0 || receipt.FragmentOriginalsVersion != 0 || receipt.FragmentViewRecipeVersion != 0 || receipt.LiveFragmentOriginalsVersion != 0 || receipt.Control != nil && (len(receipt.Control.ProtoReflect().GetUnknown()) != 0 || len(receipt.Control.LearnedEvidenceVersions) != 0 || receipt.Control.RawLinkTypeBits != 0 || receipt.Control.PacketViewProfile != 0 || receipt.Control.OfflineProvenanceVersion != 0 || receipt.Control.FragmentOriginalsVersion != 0 || receipt.Control.FragmentViewRecipeVersion != 0 || receipt.Control.LiveFragmentOriginalsVersion != 0 || receipt.Control.OfflineTcpOriginalsVersion != 0 || receipt.Control.LiveTcpOriginalsVersion != 0) {
 			return status.Error(codes.FailedPrecondition, "upstream packet view negotiation changed after readiness")
 		}
-		if receipt.LiveTcpOriginalsVersion != 0 {
+		if receipt.LiveTcpOriginalsVersion != 0 || receipt.GetReceipt().GetLiveTcpOriginalsVersion() != 0 {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
-		if receipt.OfflineTcpOriginalsVersion != 0 || receipt.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 || receipt.GetReceipt().GetLiveTcpOriginalsVersion() != 0 {
+		if receipt.OfflineTcpOriginalsVersion != 0 || receipt.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
-		if tcpOriginals != 0 {
+		if tcpOriginals != 0 || liveTCP == packetwire.LiveTCPFragmentOriginalsVersion {
 			r := receipt.GetReceipt()
 			if r == nil || r.ProtocolVersion != packetreceipt.ProtocolVersion || !proto.Equal(r.Identity, open.Identity) || r.AuthorityId != open.Identity.DestinationId ||
 				len(r.Signature) == 0 || len(r.ProtoReflect().GetUnknown()) != 0 || r.Retired != message.RetireSession || receipt.GetControl().GetAckSequence() != r.Sequence {

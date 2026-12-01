@@ -81,6 +81,15 @@ func newLiveTCPCapturePair(t *testing.T) (recv, tx netlink.Link, fd int) {
 }
 
 func TestHuntVoIPLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
+	testHuntVoIPLiveFragmentedTCPOriginalRoutes(t, false)
+}
+
+func TestHuntVoIPReliableLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
+	testHuntVoIPLiveFragmentedTCPOriginalRoutes(t, true)
+}
+
+func testHuntVoIPLiveFragmentedTCPOriginalRoutes(t *testing.T, reliable bool) {
+	t.Helper()
 	recv, tx, fd := newLiveTCPCapturePair(t)
 	for _, route := range []struct {
 		name   string
@@ -91,14 +100,9 @@ func TestHuntVoIPLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
 		{name: "two relays", relays: []string{"live-fragmented-tcp-near", "live-fragmented-tcp-far"}},
 	} {
 		t.Run(route.name, func(t *testing.T) {
-			testHuntVoIPLiveFragmentedTCPOriginals(t, recv, tx, fd, route.relays, false)
+			testHuntVoIPLiveFragmentedTCPOriginals(t, recv, tx, fd, route.relays, reliable)
 		})
 	}
-}
-
-func TestHuntVoIPReliableLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
-	recv, tx, fd := newLiveTCPCapturePair(t)
-	testHuntVoIPLiveFragmentedTCPOriginals(t, recv, tx, fd, nil, true)
 }
 
 func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link, fd int, relayIDs []string, reliable bool) {
@@ -123,15 +127,23 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 				terminalFilters = nil
 			}
 			const version = packetwire.LiveTCPFragmentOriginalsVersion
-			flags := []string{"--tls-ca=" + trust, "--sip-port=5060", "--preserve-fragmented-tcp-originals"}
+			flags := []string{"--tls-ca=" + trust, "--sip-port=5060"}
 			var origin packetspool.Config
 			var retained []relayFragmentFrame
 			if reliable {
 				id := ids[terminal]
-				origin = configureReliableFragmentReplay(t, &config, dir, edge, id.cert, id.key)
+				if len(relayIDs) == 0 {
+					origin = configureReliableFragmentReplay(t, &config, dir, edge, id.cert, id.key)
+				} else {
+					origin = initializeCentralFragmentOrigin(t, dir, edge, terminal, id.cert)
+					config.PacketCustody = terminalFragmentStore(t, dir, terminal, id)
+					flags = append(flags, "--packet-ack-scope=central")
+				}
 				_, retained = seedReliableLiveTCPOriginals(t, origin, family.ipv6, version)
 				// Reopen a prepared spool without the flag.
-				flags[2] = "--packet-delivery-profile=reliable"
+				flags = append(flags, "--packet-delivery-profile=reliable")
+			} else {
+				flags = append(flags, "--preserve-fragmented-tcp-originals")
 			}
 			p, err := processor.New(config)
 			require.NoError(t, err)
@@ -157,8 +169,14 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 					status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
 					stats := status.GetProcessorStats()
 					reports := stats.GetPacketBatchReports().GetReports()
-					return err == nil && len(reports) == 1 && reports[0].GetReplay() == management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL &&
-						stats.GetRawPackets().GetReceiver().GetCheckpointedPacketProducts() == 1
+					if err != nil || len(reports) != 1 || reports[0].GetReplay() != management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL ||
+						stats.GetRawPackets().GetReceiver().GetCheckpointedPacketProducts() != 1 || reports[0].GetSourceId() != edge {
+						return false
+					}
+					if len(relayIDs) == 0 {
+						return reports[0].GetIngress() == management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT
+					}
+					return reports[0].GetIngress() == management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY && reports[0].GetPeerId() == relayIDs[0]
 				}, 5*time.Second, 20*time.Millisecond, "processor did not checkpoint the reopened v2 batch as historical")
 			}
 
@@ -209,9 +227,19 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 				require.Equal(t, relayIDs[0], reports[0].GetPeerId())
 				require.Equal(t, edge, reports[0].GetSourceId())
 			}
+			if reliable {
+				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+				require.NoError(t, err)
+				receiver := status.GetProcessorStats().GetRawPackets().GetReceiver()
+				require.Equal(t, products, receiver.GetCommittedPacketProducts())
+				require.Zero(t, receiver.GetDuplicatePacketProducts())
+			}
 			stop()
 			for i := len(relays) - 1; i >= 0; i-- {
 				require.Zero(t, relays[i].node.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+				status, err := relays[i].node.GetHunterStatus(t.Context(), &management.StatusRequest{})
+				require.NoError(t, err)
+				require.Nil(t, status.GetProcessorStats().GetRawPackets().GetReceiver())
 				relays[i].join()
 			}
 			join()

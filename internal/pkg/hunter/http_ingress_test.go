@@ -25,7 +25,7 @@ func httpIngressOriginal(t *testing.T, seq uint32, payload string) capture.Packe
 	b := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(b, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &layers.Ethernet{SrcMAC: []byte{0, 1, 2, 3, 4, 5}, DstMAC: []byte{5, 4, 3, 2, 1, 0}, EthernetType: layers.EthernetTypeIPv4}, ip, tcp, gopacket.Payload(payload)))
 	pkt := gopacket.NewPacket(b.Bytes(), layers.LinkTypeEthernet, gopacket.Default)
-	pkt.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(123, int64(seq)), Length: len(b.Bytes()) + 7, CaptureLength: len(b.Bytes())}
+	pkt.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: time.Unix(123, int64(seq)), Length: len(b.Bytes()), CaptureLength: len(b.Bytes())}
 	return capture.PacketInfo{Packet: pkt, Interface: "mirror", LinkType: layers.LinkTypeEthernet}
 }
 
@@ -49,6 +49,9 @@ func TestConcreteHTTPHunterPreservesOriginalsThroughProducerSeal(t *testing.T) {
 	var batches []*pipeline.PacketBatch
 	producer := forwarding.New(forwarding.Config{HunterID: "http-edge", BatchSize: 16, BatchTimeout: time.Hour, BatchSink: func(b *pipeline.PacketBatch) error { batches = append(batches, b); return nil }}, h.statsCollector, nil, context.Background(), nil)
 	h.packetProducer = producer
+	short := httpIngressOriginal(t, 1, "GET /short HTTP/1.1\r\nHost: example.test\r\n\r\n")
+	short.Packet.Metadata().Length += 7
+	require.False(t, h.packetProcessor.ProcessPacket(short))
 	first := httpIngressOriginal(t, 100, "GET /split HTTP/1.1\r\nHo")
 	second := httpIngressOriginal(t, 100+uint32(len(first.Packet.TransportLayer().LayerPayload())), "st: example.test\r\n\r\n")
 	// One matching owner must never lend authority to the other owner's bytes.

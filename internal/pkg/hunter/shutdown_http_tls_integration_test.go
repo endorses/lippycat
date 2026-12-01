@@ -70,11 +70,6 @@ func TestConfiguredShutdownJoinsBlockedHTTPAndTLSBeforeStoreRelease(t *testing.T
 				} else {
 					first := "GET /shutdown HTTP/1.1\r\nHo"
 					originals = []capture.PacketInfo{httpIngressOriginal(t, 100, first), httpIngressOriginal(t, 100+uint32(len(first)), "st: selected.test\r\n\r\n")}
-					for _, original := range originals {
-						// This PCAP contains complete wire records, unlike the separate
-						// truncation-provenance exercise in httpIngressOriginal.
-						original.Packet.Metadata().Length = original.Packet.Metadata().CaptureLength
-					}
 				}
 				shutdownNativePCAP(t, f.config.OfflineFiles[0], originals)
 				clock := manualclock.New()

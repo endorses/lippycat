@@ -435,8 +435,6 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		ProcessorID:                 effectiveTapID,
 		RelayOrigins:                viper.GetStringMapStringSlice("tap.relay_origins"),
 		UpstreamAddr:                cmdutil.GetStringConfig("tap.processor_addr", processorAddr),
-		MaxHunters:                  cmdutil.GetIntConfig("tap.max_hunters", maxHunters),
-		MaxSubscribers:              cmdutil.GetIntConfig("tap.max_subscribers", maxSubscribers),
 		EventAllowSensitiveFields:   cmdutil.GetBoolConfig("tap.events.allow_sensitive_fields", eventAllowSensitiveFields),
 		EventAllowFileMetadata:      cmdutil.GetBoolConfig("tap.events.allow_file_metadata", eventAllowFileMetadata),
 		WriteFile:                   cmdutil.GetStringConfig("tap.write_file", writeFile),
@@ -460,6 +458,9 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		VifDropPrivilegesUser:       cmdutil.GetStringConfig("tap.vif_drop_privileges", vifDropPrivileges),
 	}
 
+	if err := applyTapManagementLimits(cmd, &config); err != nil {
+		return err
+	}
 	if err := applyTapUpstreamConfig(cmd, &config); err != nil {
 		return err
 	}
@@ -529,6 +530,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	retainTCPOriginals := !config.LIEnabled && !config.LIHandover.Enabled && policies.Media == voip.MediaLocal &&
 		policies.Signalling != voip.SignallingNone && (config.WriteFile != "" || pcapWriterConfig != nil)
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("voip"), tapRuntimeHooks{
+		NoFilterPolicy:         tapPreparedNoFilterPolicy(cmd),
 		EventTransport:         tapPreparedEventTransport(cmd),
 		PacketDedup:            tapPreparedPacketDedup(cmd),
 		MediaRuleConfig:        &mediaRuleConfig,

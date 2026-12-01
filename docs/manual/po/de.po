@@ -9710,6 +9710,10 @@ msgstr ""
 msgid "`tap.no_filter_policy`"
 msgstr "`tap.no_filter_policy`"
 
+#: src/appendices/config-reference.md:912
+msgid "Tap uses `--no-filter-policy`, then `LIPPYCAT_TAP_NO_FILTER_POLICY`, then the selected YAML `tap.no_filter_policy`. The default is `deny`. The selected value must be `allow` or `deny`. An explicit `allow` applies when the effective selection has no applicable filters. Active selectors and capture authorization still apply."
+msgstr "Der Tap verwendet `--no-filter-policy`, dann `LIPPYCAT_TAP_NO_FILTER_POLICY` und anschließend `tap.no_filter_policy` aus der ausgewählten YAML-Datei. Der Standardwert ist `deny`. Der ausgewählte Wert muss `allow` oder `deny` sein. Ein ausdrückliches `allow` gilt, wenn die wirksame Auswahl keine anwendbaren Filter enthält. Aktive Selektoren und die Erfassungsautorisierung gelten weiterhin."
+
 #: src/appendices/config-reference.md:711
 msgid ""
 "Optional pprof debug HTTP listen address. Loopback-only unless "
@@ -9749,6 +9753,10 @@ msgstr "`tap.max_hunters`"
 #: src/appendices/config-reference.md:720
 msgid "`tap.max_subscribers`"
 msgstr "`tap.max_subscribers`"
+
+#: src/appendices/config-reference.md:932
+msgid "Tap uses explicit `--max-hunters` and `--max-subscribers` values first, then `LIPPYCAT_TAP_MAX_HUNTERS` and `LIPPYCAT_TAP_MAX_SUBSCRIBERS`, then the corresponding selected YAML values. Counts must use unsigned decimal notation. Zero preserves the existing unlimited setting for ordinary connections. Invalid values stop startup before opening listeners or starting capture."
+msgstr "Der Tap verwendet zuerst die ausdrücklich angegebenen Werte für `--max-hunters` und `--max-subscribers`, dann `LIPPYCAT_TAP_MAX_HUNTERS` und `LIPPYCAT_TAP_MAX_SUBSCRIBERS` und anschließend die entsprechenden Werte aus der ausgewählten YAML-Datei. Anzahlen müssen als vorzeichenlose Dezimalzahlen angegeben werden. Null behält die bisherige Einstellung ohne Begrenzung für gewöhnliche Verbindungen bei. Ungültige Werte brechen den Start ab, bevor der Tap Listener öffnet oder die Erfassung beginnt."
 
 #: src/appendices/config-reference.md:721
 msgid ""
@@ -28398,13 +28406,16 @@ msgstr "Erfassungsverluste nach Stufe zuordnen"
 
 #: src/part5-advanced/troubleshooting.md:49
 msgid ""
-"Loss counters are cumulative for one capture session and reset when that "
-"capture source restarts. Classify the first non-zero local stage before "
-"assigning a root cause:"
+"Compare cumulative loss counters from the same source and `counter_epoch`. A "
+"reported zero is a measurement. An omitted optional counter means the "
+"measurement is unavailable. A saturation marker means the affected totals "
+"are lower bounds. Use these signals to locate a loss or delay."
 msgstr ""
-"Verlustzähler sind innerhalb einer Erfassungssitzung kumulativ und werden "
-"beim Neustart der Erfassungsquelle zurückgesetzt. Ordnen Sie vor der "
-"Ursachenbestimmung die erste lokale Stufe mit einem Wert ungleich null zu:"
+"Vergleichen Sie kumulative Verlustzähler derselben Quelle mit derselben "
+"`counter_epoch`. Eine gemeldete Null ist ein Messwert. Fehlt ein optionaler "
+"Zähler, ist der Messwert nicht verfügbar. Die Sättigungsmarkierung weist die "
+"betroffenen Summen als Untergrenzen aus. Nutzen Sie diese Angaben, um "
+"Verluste oder Verzögerungen einzugrenzen."
 
 #: src/part5-advanced/troubleshooting.md:53
 msgid "kernel/interface drops occur before lippycat receives a packet;"
@@ -28430,14 +28441,6 @@ msgid ""
 msgstr ""
 "SIP-Erfassungspufferverluste kennzeichnen von beiden Eingangskanälen "
 "abgewiesene SIP-Pakete;"
-
-#: src/part5-advanced/troubleshooting.md:58
-msgid ""
-"batch-channel drops occur while handing captured packets to processing or "
-"forwarding;"
-msgstr ""
-"Batchkanalverluste treten bei Übergabe erfasster Pakete an Verarbeitung oder "
-"Weiterleitung auf;"
 
 #: src/part5-advanced/troubleshooting.md:60
 msgid ""
@@ -28468,19 +28471,46 @@ msgstr ""
 "Anzeigestichproben oder Warteschlangenverluste betreffen die Sichtbarkeit "
 "von Paketdetails, nicht den Eingang."
 
-#: src/part5-advanced/troubleshooting.md:66
+#: src/part5-advanced/troubleshooting.md:65
 msgid ""
-"The compatible aggregate packet-drop counter is the sum of the named local "
-"packet drop stages. Do not infer an external capture-source fault merely "
-"because TCP sequence space is missing: first check every locally measured "
-"stage. Batch and heartbeat values are cumulative snapshots and must not be "
-"summed across reports."
+"The legacy drop total (`packets_dropped` in status and `dropped` in batch "
+"reports) combines regular and SIP capture-buffer drops, "
+"`batch_channel_drops`, and `retirement_discards` where reported. The "
+"`batch_channel_drops` field covers failures in preparation, policy checks, "
+"delivery, retention, and queue admission. To isolate actual batch queue "
+"refusals, use `batch_queue_refused_packet_products`. It counts envelopes "
+"rejected at final bounded queue admission, including failed overflow "
+"encoding or writes when disk overflow is enabled."
 msgstr ""
-"Der kompatible Gesamtpaketverlustzähler ist die Summe der benannten lokalen "
-"Paketverluststufen. Leiten Sie nicht allein aus fehlendem TCP-Sequenzraum "
-"einen externen Erfassungsquellenfehler ab: Prüfen Sie zuerst jede lokal "
-"gemessene Stufe. Batch- und Heartbeat-Werte sind kumulative Momentaufnahmen "
-"und dürfen nicht über Meldungen hinweg summiert werden."
+"Die bisherige Verlustsumme (`packets_dropped` im Status und `dropped` in "
+"Batch-Berichten) umfasst Verluste im regulären und im SIP-Kanal des "
+"Erfassungspuffers, `batch_channel_drops` und, soweit gemeldet, "
+"`retirement_discards`. Das Feld `batch_channel_drops` umfasst Fehler bei "
+"Vorbereitung, Richtlinienprüfung, Übertragung, Aufbewahrung und Aufnahme in "
+"die Warteschlange. Verwenden Sie `batch_queue_refused_packet_products` für "
+"Abweisungen an der Batch-Warteschlange. Dieser Zähler erfasst Hüllen, die "
+"bei der endgültigen Aufnahme in die begrenzte Warteschlange abgewiesen "
+"werden, einschließlich Fehlern beim Codieren oder Schreiben von "
+"Überlaufdaten bei aktivierter Auslagerung auf Datenträger."
+
+#: src/part5-advanced/troubleshooting.md:74
+msgid ""
+"Read shutdown and forwarding-manager retirement counts separately. "
+"Individual stage counts can overlap the legacy drop and retirement totals. "
+"Interpret each in its reported unit, such as packet-product envelopes, "
+"original records, or refused callback attempts. Read batch and heartbeat "
+"counters as separate cumulative snapshots. Check the relevant local "
+"measurements before attributing missing TCP sequence bytes to an external "
+"capture source."
+msgstr ""
+"Lesen Sie die Zähler für das Herunterfahren und die Stilllegung des "
+"Weiterleitungsmanagers getrennt. Einzelne Stufenzähler können sich mit den "
+"bisherigen Verlust- und Stilllegungssummen überschneiden. Berücksichtigen "
+"Sie jeweils die gemeldete Einheit, etwa Paketprodukt-Hüllen, "
+"Originaldatensätze oder abgewiesene Callback-Versuche. Lesen Sie Batch- und "
+"Heartbeat-Zähler als getrennte kumulative Momentaufnahmen. Prüfen Sie die "
+"relevanten lokalen Messwerte, bevor Sie fehlende TCP-Sequenzbytes einer "
+"externen Erfassungsquelle zuschreiben."
 
 #: src/part5-advanced/troubleshooting.md:71
 msgid ""
@@ -46068,8 +46098,8 @@ msgid "With `tap email --protocol=smtp`, a local content selector, configured ev
 msgstr "Mit `tap email --protocol=smtp`, einem lokalen Inhaltsselektor, konfigurierter Ereignisweiterleitung oder strukturierten Protokollen und deaktivierter Paket-Deduplizierung kann eine ausgewählte vollständige DATA-Übertragung ein SMTP-Ereignis liefern, auch wenn ihre akzeptierte `354`-Antwort ein TCP-Original mit unselektiertem Steuerverkehr teilt. Das Ereignis verwendet die Erfassungszeit des abschließenden Bytes und die akzeptierten SMTP-Absender- und Empfängerangaben. Die üblichen MIME-Grenzen und die Richtlinie für Dateimetadaten gelten. Bei Paket-Deduplizierung und einer separat für Protokolle konfigurierten Nachrichtentextvorschau mit anderen Erfassungsgrenzen werden die akzeptierten Rohpakete verwendet."
 
 #: src/part3-distributed/hunt.md:180
-msgid "A receiver with structured connection analysis uses complete unfragmented live TCP SIP originals for physical packet counts, IP and TCP payload bytes, and capture times. The packet stream still accepts one logical SIP product. Each connection summary keeps the verified capture epoch and handle."
-msgstr "Ein Empfänger mit strukturierter Verbindungsanalyse verwendet vollständige unfragmentierte Live-TCP-SIP-Originale für physische Paketanzahlen, IP- und TCP-Nutzlastbytes sowie Erfassungszeiten. Der Paketstrom nimmt weiterhin ein logisches SIP-Produkt an. Jede Verbindungszusammenfassung behält die verifizierte Erfassungsepoche und den Erfassungs-Handle."
+msgid "A receiver with structured connection analysis uses complete live TCP SIP originals, including verified IPv4 and IPv6 fragment groups, for physical packet counts, IP and TCP payload bytes, and capture times. The packet stream still accepts one logical SIP product. Each connection summary keeps the verified capture epoch and handle."
+msgstr "Ein Empfänger mit strukturierter Verbindungsanalyse verwendet vollständige Live-TCP-SIP-Originale einschließlich verifizierter IPv4- und IPv6-Fragmentgruppen für physische Paketanzahlen, IP- und TCP-Nutzlastbytes sowie Erfassungszeiten. Der Paketstrom nimmt weiterhin ein logisches SIP-Produkt an. Jede Verbindungszusammenfassung behält die verifizierte Erfassungsepoche und den Erfassungs-Handle."
 
 #: src/part4-administration/watch-remote.md:220
 msgid "Nodes shows `-` before the first source heartbeat, `0` for a measured zero, and `≥` for a saturated packet counter. Statistics marks processor and fleet totals as partial when some sources have yet to report. Saturated totals are lower bounds. Capture-lane occupancy is shown for its reporting owner, and current heartbeat and received-batch views keep separate snapshots."

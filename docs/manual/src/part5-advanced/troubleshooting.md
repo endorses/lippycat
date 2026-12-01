@@ -46,27 +46,37 @@ After setting capabilities, any non-root user can run captures. Note that `setca
 
 ### Attribute Capture Loss by Stage {#attribute-capture-loss-by-stage}
 
-Loss counters are cumulative for one capture session and reset when that capture
-source restarts. Classify the first non-zero local stage before assigning a root
-cause:
+Compare cumulative loss counters from the same source and `counter_epoch`. A
+reported zero is a measurement. An omitted optional counter means the
+measurement is unavailable. A saturation marker means the affected totals are
+lower bounds. Use these signals to locate a loss or delay.
 
 - kernel/interface drops occur before lippycat receives a packet;
 - regular capture-buffer drops identify regular-lane loss;
 - SIP demotions identify priority-lane pressure where the packet was retained
   by the regular lane and therefore are not packet loss;
 - SIP capture-buffer drops identify SIP packets rejected by both input lanes;
-- batch-channel drops occur while handing captured packets to processing or
-  forwarding;
 - normal/page-pressure and explicit-flush TCP gaps both count absent TCP sequence
   bytes, but remain separately attributed;
 - post-reassembly chunk/byte drops mean the SIP stream queue saturated;
 - parser discontinuity and recovery counters describe framing recovery; and
 - display sampling or queue loss affects packet detail visibility, not ingress.
 
-The compatible aggregate packet-drop counter is the sum of the named local packet
-drop stages. Do not infer an external capture-source fault merely because TCP
-sequence space is missing: first check every locally measured stage. Batch and
-heartbeat values are cumulative snapshots and must not be summed across reports.
+The legacy drop total (`packets_dropped` in status and `dropped` in batch
+reports) combines regular and SIP capture-buffer drops, `batch_channel_drops`,
+and `retirement_discards` where reported. The `batch_channel_drops` field covers
+failures in preparation, policy checks, delivery, retention, and queue admission.
+To isolate actual batch queue refusals, use
+`batch_queue_refused_packet_products`. It counts envelopes rejected at final
+bounded queue admission, including failed overflow encoding or writes when
+disk overflow is enabled.
+
+Read shutdown and forwarding-manager retirement counts separately. Individual
+stage counts can overlap the legacy drop and retirement totals. Interpret each
+in its reported unit, such as packet-product envelopes, original records, or
+refused callback attempts. Read batch and heartbeat counters as separate
+cumulative snapshots. Check the relevant local measurements before attributing
+missing TCP sequence bytes to an external capture source.
 
 When capture-buffer pressure appears, compare the regular, SIP, and output lane
 lengths with their capacities. A full SIP lane with demotions but no SIP drops

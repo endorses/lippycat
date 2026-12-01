@@ -185,15 +185,24 @@ func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packet
 				current.InterfaceIndex, _ = scope.InterfaceIndex()
 			}
 			observations := []*data.CapturedPacket{packet}
-			if envelope.LiveTCPProvenance != nil && len(envelope.TCPOriginalFragmentCompletions) == 0 {
-				originals, err := liveTCPOriginalEventPackets(envelope)
+			if envelope.LiveTCPProvenance != nil {
+				originals, err := prepareLiveTCPOriginalEvents(envelope)
 				if err != nil {
 					finishPacketConsumer(selected.claims[i], false)
 					logger.Warn("Failed to prepare live TCP original events", "source_id", batch.SourceID, "error", err)
 					continue
 				}
-				if len(originals) != 0 {
-					observations = originals
+				if originals.fragmented.Len() != 0 {
+					current.CaptureScope, current.Partial = events.CaptureScopeFiltered, true
+					err := p.eventRuntime.ObserveReceivedTCPConnection(current, originals.fragmented)
+					finishPacketConsumer(selected.claims[i], err == nil)
+					if err != nil {
+						logger.Warn("Failed to analyze live TCP original connection", "source_id", batch.SourceID, "error", err)
+					}
+					continue
+				}
+				if len(originals.packets) != 0 {
+					observations = originals.packets
 					current.CaptureScope, current.Partial = events.CaptureScopeFiltered, true
 				}
 			}

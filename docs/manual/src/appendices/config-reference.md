@@ -909,6 +909,8 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 
 Tap uses `--detect`, then `LIPPYCAT_TAP_ENABLE_DETECTION`, then the selected YAML `tap.enable_detection`, and defaults to `true`. Use `true` or `false`. The setting controls optional centralized classification and packet enrichment across all tap profiles. Native analyzers continue to process their configured protocols.
 
+Tap uses `--no-filter-policy`, then `LIPPYCAT_TAP_NO_FILTER_POLICY`, then the selected YAML `tap.no_filter_policy`. The default is `deny`. The selected value must be `allow` or `deny`. An explicit `allow` applies when the effective selection has no applicable filters. Active selectors and capture authorization still apply.
+
 For tap debug settings, `--debug-listen` and `--debug-allow-non-loopback` override `LIPPYCAT_TAP_DEBUG_LISTEN` and `LIPPYCAT_TAP_DEBUG_ALLOW_NON_LOOPBACK`, then the selected YAML values. The address must be a string and the non-loopback option accepts `true` or `false`. An empty resolved address uses `LC_PPROF_ADDR` if set. Tap validates the selected values before opening the listener.
 
 #### Tap TLS and Serving {#tap-tls-and-serving}
@@ -930,6 +932,8 @@ For tap debug settings, `--debug-listen` and `--debug-allow-non-loopback` overri
 | `tap.tls.ca_file`                    | string  | `""`            | CA certificate for client verification.                                                    |
 | `tap.tls.client_auth`                | boolean | `false`         | Require client certificates.                                                               |
 | `tap.insecure`                       | boolean | `false`         | Disable TLS for local testing. Blocked when `LIPPYCAT_PRODUCTION=true`.                    |
+
+Tap uses explicit `--max-hunters` and `--max-subscribers` values first, then `LIPPYCAT_TAP_MAX_HUNTERS` and `LIPPYCAT_TAP_MAX_SUBSCRIBERS`, then the corresponding selected YAML values. Counts must use unsigned decimal notation. Zero preserves the existing unlimited setting for ordinary connections. Invalid values stop startup before opening listeners or starting capture.
 
 Tap resolves `--event-spool-dir`, `--event-ingress-wal-dir` and `--event-ingress-profile` before storage setup. Their environment variables are `LIPPYCAT_TAP_EVENTS_SPOOL_DIR`, `LIPPYCAT_TAP_EVENTS_INGRESS_WAL_DIR` and `LIPPYCAT_TAP_EVENTS_INGRESS_PROFILE`. An explicit flag takes precedence over its environment variable and the corresponding selected YAML value. Directory values must be strings. An empty path is allowed when unused. An active event upstream needs a spool directory, and reliable ingress needs a WAL directory.
 

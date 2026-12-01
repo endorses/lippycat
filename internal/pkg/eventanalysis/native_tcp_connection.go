@@ -25,6 +25,18 @@ func (r *Runtime) ObserveSelectedTCPConnection(source Source, group capture.Veri
 	return r.observeSelectedTCPConnectionLocked(source, group, progress, progressKnown, domain, true)
 }
 
+// ObserveReceivedTCPConnection counts a verified transported SIP group in the
+// receiver's remote live clock domain.
+func (r *Runtime) ObserveReceivedTCPConnection(source Source, group capture.VerifiedTCPConnection) error {
+	if !group.Live() {
+		return fmt.Errorf("received TCP connection requires live contributors")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	defer r.notifyCounterObserversLocked()
+	return r.observeSelectedTCPConnectionLocked(source, group, time.Time{}, false, clockdomain.Live, false)
+}
+
 // ObservePreparedSelectedTCPConnection counts a verified file group inside
 // the same admitted timeline as its logical packet product.
 func (r *Runtime) ObservePreparedSelectedTCPConnection(owner string, source Source, info capture.PacketInfo, group capture.VerifiedTCPConnection) error {
@@ -117,11 +129,18 @@ func (r *Runtime) observeSelectedTCPConnectionLocked(source Source, group captur
 	}
 	// Advance the established capture frontier once. The entire group has one
 	// admission decision, and its individual timestamps still bound the row.
-	r.advanceObservation(newest, true, &nativeObservation{progress: progress, progressKnown: !group.Live() && progressKnown})
+	var observation *nativeObservation
+	if native || !group.Live() {
+		observation = &nativeObservation{progress: progress, progressKnown: !group.Live() && progressKnown}
+	}
+	r.advanceObservation(newest, true, observation)
 	flowDomain := r.flowRetentionDomain(source)
 	retention := &r.watermark
-	if source.nativeLive {
+	switch flowDomain {
+	case clockdomain.NativeLiveFlow:
 		retention = &r.liveFlowClocks.local
+	case clockdomain.RemoteLiveFlow:
+		retention = &r.liveFlowClocks.remoteCapture
 	}
 	env, err := r.envelope(source, meta, first, captureScope, partial)
 	if err != nil {

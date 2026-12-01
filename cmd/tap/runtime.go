@@ -29,6 +29,7 @@ import (
 // tapRuntimeHooks binds flag-derived setup hooks to a catalog protocol. It is
 // topology wiring, not a second protocol specification.
 type tapRuntimeHooks struct {
+	NoFilterPolicy         hunter.NoFilterPolicy
 	EventTransport         *tapEventTransportSettings
 	PacketDedup            *packetdedup.Settings
 	MediaRuleConfig        *processor.MediaRulesConfig
@@ -55,6 +56,14 @@ type tapRuntime struct {
 // newTapRuntime constructs the shared processor/source/filter graph used by tap
 // protocol commands.
 func newTapRuntime(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec, hooks tapRuntimeHooks) (*tapRuntime, error) {
+	policy := hooks.NoFilterPolicy
+	if policy == "" {
+		var err error
+		policy, err = resolveTapNoFilterPolicy(viper.GetViper(), filterStoreFlags)
+		if err != nil {
+			return nil, err
+		}
+	}
 	gpuConfig, err := resolveTapGPUConfig(protocol)
 	if err != nil {
 		return nil, err
@@ -208,7 +217,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 		}
 	}
 
-	appFilter, err := createApplicationFilterWithObservationClock(gpuConfig, obsClock)
+	appFilter, err := createApplicationFilterWithObservationClock(gpuConfig, obsClock, policy)
 	if err != nil {
 		return nil, errors.Join(err, p.Shutdown())
 	}

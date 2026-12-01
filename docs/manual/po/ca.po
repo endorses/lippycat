@@ -10272,6 +10272,10 @@ msgstr ""
 msgid "`tap.no_filter_policy`"
 msgstr "`tap.no_filter_policy`"
 
+#: src/appendices/config-reference.md:912
+msgid "Tap uses `--no-filter-policy`, then `LIPPYCAT_TAP_NO_FILTER_POLICY`, then the selected YAML `tap.no_filter_policy`. The default is `deny`. The selected value must be `allow` or `deny`. An explicit `allow` applies when the effective selection has no applicable filters. Active selectors and capture authorization still apply."
+msgstr "El tap fa servir `--no-filter-policy`, després `LIPPYCAT_TAP_NO_FILTER_POLICY` i finalment `tap.no_filter_policy` del YAML seleccionat. El valor predeterminat és `deny`. El valor seleccionat ha de ser `allow` o `deny`. Un `allow` explícit s’aplica quan la selecció efectiva no té cap filtre aplicable. Els selectors actius i l’autorització de captura continuen vigents."
+
 #: src/appendices/config-reference.md:715
 msgid ""
 "Optional pprof debug HTTP listen address. Loopback-only unless "
@@ -10311,6 +10315,10 @@ msgstr "`tap.max_hunters`"
 #: src/appendices/config-reference.md:724
 msgid "`tap.max_subscribers`"
 msgstr "`tap.max_subscribers`"
+
+#: src/appendices/config-reference.md:932
+msgid "Tap uses explicit `--max-hunters` and `--max-subscribers` values first, then `LIPPYCAT_TAP_MAX_HUNTERS` and `LIPPYCAT_TAP_MAX_SUBSCRIBERS`, then the corresponding selected YAML values. Counts must use unsigned decimal notation. Zero preserves the existing unlimited setting for ordinary connections. Invalid values stop startup before opening listeners or starting capture."
+msgstr "El tap fa servir primer els valors explícits de `--max-hunters` i `--max-subscribers`, després els de `LIPPYCAT_TAP_MAX_HUNTERS` i `LIPPYCAT_TAP_MAX_SUBSCRIBERS` i finalment els valors corresponents del YAML seleccionat. Els recomptes s’han d’escriure en notació decimal sense signe. El zero manté el comportament sense límit de les connexions ordinàries. Si un valor és invàlid, el tap atura l’arrencada abans d’obrir els ports d’escolta o iniciar la captura."
 
 #: src/appendices/config-reference.md:725
 msgid ""
@@ -29921,13 +29929,16 @@ msgstr "Atribució de les pèrdues de captura per etapa"
 
 #: src/part5-advanced/troubleshooting.md:49
 msgid ""
-"Loss counters are cumulative for one capture session and reset when that "
-"capture source restarts. Classify the first non-zero local stage before "
-"assigning a root cause:"
+"Compare cumulative loss counters from the same source and `counter_epoch`. A "
+"reported zero is a measurement. An omitted optional counter means the "
+"measurement is unavailable. A saturation marker means the affected totals "
+"are lower bounds. Use these signals to locate a loss or delay."
 msgstr ""
-"Els comptadors de pèrdues són acumulatius dins d’una sessió de captura i es "
-"reinicien quan es reinicia aquella font de captura. Classifiqueu la primera "
-"etapa local amb un valor diferent de zero abans d’atribuir una causa arrel:"
+"Compareu els comptadors acumulatius de pèrdues d’una mateixa font i amb el "
+"mateix `counter_epoch`. Un zero publicat és un valor mesurat. Si s’omet un "
+"comptador opcional, la mesura no està disponible. L’indicador de saturació "
+"assenyala que els totals afectats són cotes inferiors. Feu servir aquests "
+"indicadors per localitzar una pèrdua o un retard."
 
 #: src/part5-advanced/troubleshooting.md:53
 msgid "kernel/interface drops occur before lippycat receives a packet;"
@@ -29955,14 +29966,6 @@ msgid ""
 msgstr ""
 "les pèrdues del búfer de captura SIP identifiquen paquets SIP rebutjats per "
 "tots dos canals d’entrada;"
-
-#: src/part5-advanced/troubleshooting.md:58
-msgid ""
-"batch-channel drops occur while handing captured packets to processing or "
-"forwarding;"
-msgstr ""
-"les pèrdues del canal de lots es produeixen en lliurar els paquets capturats "
-"al processament o al reenviament;"
 
 #: src/part5-advanced/troubleshooting.md:60
 msgid ""
@@ -29993,20 +29996,45 @@ msgstr ""
 "el mostreig de visualització o les pèrdues de la cua afecten la visibilitat "
 "dels detalls dels paquets, no l’entrada."
 
-#: src/part5-advanced/troubleshooting.md:66
+#: src/part5-advanced/troubleshooting.md:65
 msgid ""
-"The compatible aggregate packet-drop counter is the sum of the named local "
-"packet drop stages. Do not infer an external capture-source fault merely "
-"because TCP sequence space is missing: first check every locally measured "
-"stage. Batch and heartbeat values are cumulative snapshots and must not be "
-"summed across reports."
+"The legacy drop total (`packets_dropped` in status and `dropped` in batch "
+"reports) combines regular and SIP capture-buffer drops, "
+"`batch_channel_drops`, and `retirement_discards` where reported. The "
+"`batch_channel_drops` field covers failures in preparation, policy checks, "
+"delivery, retention, and queue admission. To isolate actual batch queue "
+"refusals, use `batch_queue_refused_packet_products`. It counts envelopes "
+"rejected at final bounded queue admission, including failed overflow "
+"encoding or writes when disk overflow is enabled."
 msgstr ""
-"El comptador agregat compatible de paquets descartats és la suma de les "
-"etapes locals de pèrdua de paquets amb nom. No deduïu una fallada externa de "
-"la font de captura només perquè falti espai de seqüència TCP: comproveu "
-"primer totes les etapes mesurades localment. Els valors dels lots i dels "
-"senyals de vida són instantànies acumulatives i no s’han de sumar entre "
-"informes."
+"El total de descartaments heretat (`packets_dropped` a l’estat i `dropped` "
+"als informes de lots) suma les pèrdues dels canals ordinari i SIP del búfer "
+"de captura, `batch_channel_drops` i `retirement_discards` quan es publica. "
+"El camp `batch_channel_drops` inclou errors de preparació, comprovació de "
+"polítiques, lliurament, retenció i admissió a la cua. Per identificar els "
+"rebutjos a la cua de lots, feu servir `batch_queue_refused_packet_products`. "
+"Compta els embolcalls rebutjats en l’admissió final a la cua acotada, "
+"inclosos els errors de codificació o d’escriptura de lots de desbordament "
+"quan es permet l’escriptura a disc."
+
+#: src/part5-advanced/troubleshooting.md:74
+msgid ""
+"Read shutdown and forwarding-manager retirement counts separately. "
+"Individual stage counts can overlap the legacy drop and retirement totals. "
+"Interpret each in its reported unit, such as packet-product envelopes, "
+"original records, or refused callback attempts. Read batch and heartbeat "
+"counters as separate cumulative snapshots. Check the relevant local "
+"measurements before attributing missing TCP sequence bytes to an external "
+"capture source."
+msgstr ""
+"Consulteu per separat els comptadors d’aturada i de retirada del gestor de "
+"reenviament. Els comptadors de cada etapa es poden solapar amb els totals "
+"heretats de descartaments i retirades. Interpreteu cada valor en la unitat "
+"indicada, com ara embolcalls de productes de paquet, registres originals o "
+"intents de crida rebutjats. Llegiu els comptadors dels lots i dels senyals "
+"de vida com a instantànies acumulatives independents. Comproveu les mesures "
+"locals pertinents abans d’atribuir a una font de captura externa els bytes "
+"que falten a la seqüència TCP."
 
 #: src/part5-advanced/troubleshooting.md:71
 msgid ""
@@ -45890,8 +45918,8 @@ msgid "With `tap email --protocol=smtp`, a local content selector, configured ev
 msgstr "Amb `tap email --protocol=smtp`, un selector local de contingut, el reenviament d’esdeveniments o els registres estructurats configurats i la deduplicació de paquets desactivada, una transferència DATA completa i seleccionada pot generar un esdeveniment SMTP encara que la resposta `354` acceptada comparteixi un original TCP amb trànsit de control no seleccionat. L’esdeveniment utilitza l’hora de captura del byte de terminació i el remitent i els destinataris SMTP acceptats. S’apliquen els límits MIME i la política habitual de metadades de fitxers. La deduplicació de paquets i una previsualització del cos configurada separadament per als registres amb límits de captura diferents utilitzen la via dels paquets originals acceptats."
 
 #: src/part3-distributed/hunt.md:180
-msgid "A receiver with structured connection analysis uses complete unfragmented live TCP SIP originals for physical packet counts, IP and TCP payload bytes, and capture times. The packet stream still accepts one logical SIP product. Each connection summary keeps the verified capture epoch and handle."
-msgstr "Un receptor amb anàlisi estructurada de connexions utilitza els originals SIP sobre TCP en directe, complets i sense fragmentar, per calcular el nombre de paquets físics, els bytes IP i de càrrega útil TCP i les hores de captura. El flux de paquets continua acceptant un únic producte SIP lògic. Cada resum de connexió conserva l’època de captura i el descriptor verificats."
+msgid "A receiver with structured connection analysis uses complete live TCP SIP originals, including verified IPv4 and IPv6 fragment groups, for physical packet counts, IP and TCP payload bytes, and capture times. The packet stream still accepts one logical SIP product. Each connection summary keeps the verified capture epoch and handle."
+msgstr "Un receptor amb anàlisi estructurada de connexions utilitza els originals SIP sobre TCP en directe complets, inclosos els grups de fragments IPv4 i IPv6 verificats, per calcular el nombre de paquets físics, els bytes IP i de càrrega útil TCP i les hores de captura. El flux de paquets continua acceptant un únic producte SIP lògic. Cada resum de connexió conserva l’època de captura i el descriptor verificats."
 
 #: src/part4-administration/watch-remote.md:220
 msgid "Nodes shows `-` before the first source heartbeat, `0` for a measured zero, and `≥` for a saturated packet counter. Statistics marks processor and fleet totals as partial when some sources have yet to report. Saturated totals are lower bounds. Capture-lane occupancy is shown for its reporting owner, and current heartbeat and received-batch views keep separate snapshots."

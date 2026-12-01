@@ -20,6 +20,7 @@ import (
 	pcapwriter "github.com/endorses/lippycat/internal/pkg/processor/pcap"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -336,7 +337,6 @@ func TestLiveTCPOriginalsEventAnalysisKeepsCheckedPhysicalScope(t *testing.T) {
 		require.NoError(t, p.eventDispatcher.Close(context.Background()))
 	})
 	wire := liveTCPOriginalsFixture(t, "scope-edge")
-	records := wire.Packets[0].LiveTcpOriginals.Records
 	for handle := range uint32(2) {
 		wire.Sequence = uint64(handle) + 1
 		wire.Packets[0].LiveTcpOriginals.HandleIndex = handle
@@ -355,7 +355,7 @@ func TestLiveTCPOriginalsEventAnalysisKeepsCheckedPhysicalScope(t *testing.T) {
 	for _, event := range sink.events {
 		conn, ok := event.(events.ConnEvent)
 		require.True(t, ok)
-		assertLiveTCPConnectionCounts(t, conn, records)
+		assertLiveTCPConnectionCounts(t, conn, wire.Packets[0])
 		envelope := conn.Envelope()
 		scope := envelope.Provenance.ObservationScope
 		require.Equal(t, "native", scope.CaptureEpoch())
@@ -369,6 +369,63 @@ func TestLiveTCPOriginalsEventAnalysisKeepsCheckedPhysicalScope(t *testing.T) {
 }
 
 func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(t *testing.T) {
+	testLiveTCPOriginalsMutualTLS(t, liveTCPOriginalsFixture, packetwire.LiveTCPOriginalsVersion)
+}
+
+func TestLiveFragmentedTCPOriginalsMutualTLSCountsPhysicalRecords(t *testing.T) {
+	for _, family := range []struct {
+		name string
+		ipv6 bool
+	}{{"IPv4", false}, {"IPv6", true}} {
+		t.Run(family.name, func(t *testing.T) {
+			testLiveTCPOriginalsMutualTLS(t, func(t *testing.T, hunterID string) *data.PacketBatch {
+				return liveFragmentedTCPOriginalsFixture(t, hunterID, family.ipv6)
+			}, packetwire.LiveTCPFragmentOriginalsVersion)
+		})
+	}
+}
+
+func TestLiveFragmentedTCPOriginalsRetainAmbiguousAtOneDedupBoundary(t *testing.T) {
+	p := duplicateTestProcessor(t, true)
+	sink := &collectingSink{}
+	require.NoError(t, p.RegisterEventSink(sink, events.KindConn))
+	require.NoError(t, p.eventDispatcher.Start(t.Context()))
+	t.Cleanup(func() {
+		p.eventRuntime.Close()
+		require.NoError(t, p.eventDispatcher.Close(context.Background()))
+	})
+
+	wire := liveFragmentedTCPOriginalsFixture(t, "edge", false)
+	wire.Packets[0].InterfaceName = "mirror"
+	for _, hunter := range []string{"edge", "mirror-edge"} {
+		input := proto.CloneOf(wire)
+		input.HunterId = hunter
+		batch, err := p.decodeLiveTCPIngress(input, packetwire.LiveTCPFragmentOriginalsVersion)
+		require.NoError(t, err)
+		batch.MediaSourceTrusted = true
+		logical, err := batch.ToProcessingProtoBatchE()
+		require.NoError(t, err)
+		p.emitConsumerProtocolEvents(batch, logical.Packets)
+	}
+	dedup := p.packetDuplicates.Stats()
+	require.EqualValues(t, 2, dedup.Attempts)
+	require.EqualValues(t, 2, dedup.Ambiguous)
+	require.Zero(t, dedup.Claims)
+	require.Zero(t, dedup.Duplicates)
+
+	p.eventRuntime.Close()
+	require.NoError(t, p.eventDispatcher.Flush(t.Context()))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	require.Len(t, sink.events, 2)
+	for _, observation := range sink.events {
+		assertLiveTCPConnectionCounts(t, observation.(events.ConnEvent), wire.Packets[0])
+	}
+	require.NotEqual(t, sink.events[0].Envelope().UID, sink.events[1].Envelope().UID)
+}
+
+func testLiveTCPOriginalsMutualTLS(t *testing.T, fixture func(*testing.T, string) *data.PacketBatch, version uint32) {
+	t.Helper()
 	const hunterID = "live-edge"
 	dir := t.TempDir()
 	path := filepath.Join(dir, "unified.pcap")
@@ -403,7 +460,7 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 	mgr, client := management.NewManagementServiceClient(conn), data.NewDataServiceClient(conn)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	wire := liveTCPOriginalsFixture(t, hunterID)
+	wire := fixture(t, hunterID)
 	open := func(client data.DataServiceClient, registration *management.RegistrationResponse, probe *data.PacketBatch) data.DataService_StreamPacketsClient {
 		t.Helper()
 		streamCtx := streamregistration.Packet.WithGeneration(ctx, registration.PacketStreamGeneration)
@@ -427,9 +484,10 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 	require.Zero(t, p.hunterManager.GetAll(hunterID)[0].PacketsReceived)
 
 	offer := liveTCPOriginalsRequest(hunterID)
+	offer.LiveTcpOriginalsVersion = version
 	registration, err := mgr.RegisterHunter(ctx, offer)
 	require.NoError(t, err)
-	require.Equal(t, packetwire.LiveTCPOriginalsVersion, registration.LiveTcpOriginalsVersion)
+	require.Equal(t, version, registration.LiveTcpOriginalsVersion)
 	foreign := open(data.NewDataServiceClient(connect()), registration, probe)
 	_, err = foreign.Recv()
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
@@ -449,7 +507,7 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 		ready, err := stream.Recv()
 		require.NoError(t, err)
 		require.Zero(t, ready.AckSequence)
-		require.Equal(t, packetwire.LiveTCPOriginalsVersion, ready.LiveTcpOriginalsVersion)
+		require.Equal(t, version, ready.LiveTcpOriginalsVersion)
 		require.Zero(t, ready.OfflineProvenanceVersion)
 		require.Empty(t, ready.LearnedEvidenceVersions)
 		return stream
@@ -462,7 +520,11 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 
 	bad := proto.CloneOf(wire)
 	record := bad.Packets[0].LiveTcpOriginals.Records[0]
-	record.Data[len(record.Data)-1] ^= 0xff
+	if version == packetwire.LiveTCPFragmentOriginalsVersion {
+		record.FragmentCompletionOrdinal = proto.Uint64(record.PhysicalOrdinal)
+	} else {
+		record.Data[len(record.Data)-1] ^= 0xff
+	}
 	stream = admit()
 	require.NoError(t, stream.Send(bad))
 	_, err = stream.Recv()
@@ -501,7 +563,7 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 	require.Len(t, reported, 1)
 	connection, ok := reported[0].(events.ConnEvent)
 	require.True(t, ok)
-	assertLiveTCPConnectionCounts(t, connection, records)
+	assertLiveTCPConnectionCounts(t, connection, wire.Packets[0])
 	assertLiveTCPPCAP(t, path, records)
 	files, err := filepath.Glob(filepath.Join(callDir, "*.pcap"))
 	require.NoError(t, err)
@@ -509,28 +571,78 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 	assertLiveTCPPCAP(t, files[0], records)
 }
 
-func assertLiveTCPConnectionCounts(t *testing.T, conn events.ConnEvent, records []*data.LiveTCPRecord) {
+func assertLiveTCPConnectionCounts(t *testing.T, conn events.ConnEvent, packet *data.CapturedPacket) {
 	t.Helper()
-	var ipBytes, payloadBytes uint64
+	records := packet.LiveTcpOriginals.Records
+	var ipBytes uint64
+	var first, last time.Time
 	for _, record := range records {
-		packet := gopacket.NewPacket(record.Data, layers.LinkTypeEthernet, gopacket.Default)
-		ipBytes += uint64(packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4).Length)
-		payloadBytes += uint64(len(packet.TransportLayer().LayerPayload()))
+		original := gopacket.NewPacket(record.Data, layers.LinkTypeEthernet, gopacket.Default)
+		switch ip := original.NetworkLayer().(type) {
+		case *layers.IPv4:
+			ipBytes += uint64(ip.Length)
+		case *layers.IPv6:
+			ipBytes += 40 + uint64(ip.Length)
+		default:
+			t.Fatalf("unexpected original network layer %T", ip)
+		}
+		stamp := time.Unix(record.Capture.Timestamp.Seconds, int64(record.Capture.Timestamp.Nanoseconds))
+		if first.IsZero() || stamp.Before(first) {
+			first = stamp
+		}
+		if stamp.After(last) {
+			last = stamp
+		}
 	}
-	first := time.Unix(records[1].Capture.Timestamp.Seconds, int64(records[1].Capture.Timestamp.Nanoseconds))
+	logical := gopacket.NewPacket(packet.Data, layers.LinkTypeEthernet, gopacket.Default)
 	envelope := conn.Envelope()
 	require.Equal(t, events.CaptureScopeFiltered, envelope.CaptureScope)
 	require.True(t, envelope.Partial)
 	require.True(t, first.Equal(envelope.Timestamp))
-	require.Equal(t, time.Nanosecond, conn.Duration)
+	require.Equal(t, last.Sub(first), conn.Duration)
 	require.EqualValues(t, len(records), conn.OriginPackets)
 	require.Equal(t, ipBytes, conn.OriginIPBytes)
-	require.Equal(t, payloadBytes, conn.OriginBytes)
+	require.EqualValues(t, len(logical.TransportLayer().LayerPayload()), conn.OriginBytes)
+	require.Zero(t, conn.ResponsePackets)
+}
+
+const liveTCPFixtureMessage = "MESSAGE sip:local@example.test SIP/2.0\r\nCall-ID: live-tcp\r\nCSeq: 13 MESSAGE\r\nContent-Length: 0\r\n\r\n"
+
+func liveFragmentedTCPOriginalsFixture(t *testing.T, hunterID string, ipv6 bool) *data.PacketBatch {
+	t.Helper()
+	wire := liveTCPOriginalsFixture(t, hunterID)
+	packet := wire.Packets[0]
+	const seq, split = 100, 30
+	message := []byte(liveTCPFixtureMessage)
+	packet.Data = eventfixture.TCPFragmentFixtureWholeFrame(t, ipv6, 40, seq, message)
+	packet.CaptureLength, packet.OriginalLength = uint32(len(packet.Data)), uint32(len(packet.Data))
+	fragments := eventfixture.TCPFragmentFrames(t, ipv6, 41, seq+split, message[split:])
+	first := eventfixture.TCPFragmentFixtureWholeFrame(t, ipv6, 42, seq, message[:split])
+	group := packet.LiveTcpOriginals
+	group.Version = packetwire.LiveTCPFragmentOriginalsVersion
+	group.CompletionOrdinal = 1
+	group.Records = nil
+	at := time.Unix(0, packet.TimestampNs)
+	for i, frame := range [][]byte{fragments[1], fragments[0], first} {
+		stamp := at.Add(time.Duration(1-i) * time.Nanosecond)
+		record := &data.LiveTCPRecord{
+			Data: frame, PhysicalOrdinal: uint64(i),
+			Capture: &data.OfflineCaptureInfo{
+				Timestamp:     &data.OfflineCaptureTime{Seconds: stamp.Unix(), Nanoseconds: uint32(stamp.Nanosecond())},
+				CaptureLength: uint32(len(frame)), OriginalLength: uint32(len(frame)), InterfaceIndex: packet.InterfaceIndex,
+			},
+		}
+		if i < 2 {
+			record.FragmentCompletionOrdinal = proto.Uint64(group.CompletionOrdinal)
+		}
+		group.Records = append(group.Records, record)
+	}
+	return wire
 }
 
 func liveTCPOriginalsFixture(t *testing.T, hunterID string) *data.PacketBatch {
 	t.Helper()
-	const message = "MESSAGE sip:local@example.test SIP/2.0\r\nCall-ID: live-tcp\r\nCSeq: 13 MESSAGE\r\nContent-Length: 0\r\n\r\n"
+	const message = liveTCPFixtureMessage
 	frame := func(seq uint32, payload string) []byte {
 		link := &layers.Ethernet{SrcMAC: net.HardwareAddr{2, 0, 0, 0, 0, 1}, DstMAC: net.HardwareAddr{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
 		ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(192, 0, 2, 2)}

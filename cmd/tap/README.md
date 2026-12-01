@@ -34,7 +34,7 @@ sudo lc tap --no-filter-policy allow -i eth0 --processor central-processor:55555
 
 ## Capture Selection and Snaplen
 
-Tap also defaults to `--no-filter-policy deny`. For intentional broad capture without applicable managed filters, use `--no-filter-policy allow` or YAML `tap.no_filter_policy: allow`. Active selectors and explicit protocol/BPF restrictions still apply. Disabled filters and rules targeted to another exact source ID cannot grant selection; conflicting duplicate IDs and unsupported active selectors are rejected.
+Tap also defaults to `--no-filter-policy deny`. For intentional broad capture without applicable managed filters, set `--no-filter-policy allow`, `LIPPYCAT_TAP_NO_FILTER_POLICY=allow`, or YAML `tap.no_filter_policy: allow`. Tap selects an explicit flag first, then the environment, then the selected YAML, and validates the value before startup. Active selectors and explicit protocol/BPF restrictions still apply. Disabled filters and rules targeted to another exact source ID cannot grant selection; conflicting duplicate IDs and unsupported active selectors are rejected.
 
 GPU flags are available in CUDA builds. In all builds, generic and VoIP tap commands also accept `tap.voip_filter.enabled`, `tap.voip_filter.gpu_backend` and `tap.voip_filter.gpu_batch_size` in the configuration file; `cpu-simd` works without CUDA. Other protocol subcommands reject explicit `tap.voip_filter` settings. Backend names must be `auto`, `cuda`, `opencl` or `cpu-simd`; invalid names and malformed settings fail before debug listeners, stores or capture start. Valid but unavailable backends retain CPU fallback. Live interface names are checked early; device availability remains a capture activation check.
 
@@ -438,6 +438,8 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 - `--max-subscribers` - Maximum concurrent TUI subscribers (default: 100, 0 = unlimited)
 - `--event-allow-sensitive-fields` - Allow subscribers to request sensitive HTTP, SMTP, and file fields (default: false)
 - `--event-allow-file-metadata` - Allow subscribers to request file metadata, never file content (default: false)
+
+`--max-hunters` and `--max-subscribers` take precedence over `LIPPYCAT_TAP_MAX_HUNTERS` and `LIPPYCAT_TAP_MAX_SUBSCRIBERS`, then the selected YAML `tap.max_hunters` and `tap.max_subscribers`. Use unsigned decimal counts. Zero keeps ordinary connections unlimited. Invalid values fail before startup.
 
 ### Upstream Forwarding
 

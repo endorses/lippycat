@@ -116,6 +116,9 @@ Examples:
 		if err := prepareTapCommandHookLimits(cmd); err != nil {
 			return err
 		}
+		if err := prepareTapManagementLimits(cmd); err != nil {
+			return err
+		}
 		if err := validateTapOfflineCommand(cmd); err != nil {
 			return err
 		}
@@ -140,6 +143,9 @@ Examples:
 			return err
 		}
 		if _, err := resolveTapSIPPriorityConfig(viper.GetViper(), filterStoreFlags); err != nil {
+			return err
+		}
+		if err := prepareTapNoFilterPolicy(cmd); err != nil {
 			return err
 		}
 		protocol := protocolcatalog.MustLookup("generic")
@@ -248,8 +254,6 @@ var (
 	listenAddr                string
 	tapID                     string // renamed from tap-id, now --id
 	tapIDDeprecated           string // deprecated, use tapID
-	maxHunters                int
-	maxSubscribers            int
 	eventAllowSensitiveFields bool
 	eventAllowFileMetadata    bool
 
@@ -311,9 +315,6 @@ var (
 
 	// Security flags
 	insecureAllowed bool
-
-	// Filter policy
-	noFilterPolicy string
 
 	// TLS keylog (for decryption support)
 	tlsKeylogDir string
@@ -408,8 +409,7 @@ func init() {
 	TapCmd.PersistentFlags().StringVar(&tapIDDeprecated, "tap-id", "", "")
 	TapCmd.PersistentFlags().Lookup("tap-id").Deprecated = "use --id instead"
 	TapCmd.PersistentFlags().Lookup("tap-id").Hidden = true
-	TapCmd.PersistentFlags().IntVar(&maxHunters, "max-hunters", 0, "Maximum concurrent hunter connections (0 = unlimited)")
-	TapCmd.PersistentFlags().IntVar(&maxSubscribers, "max-subscribers", constants.DefaultMaxSubscribers, "Maximum concurrent TUI subscribers (0 = unlimited)")
+	registerTapManagementLimitFlags(TapCmd.PersistentFlags())
 	TapCmd.PersistentFlags().BoolVar(&eventAllowSensitiveFields, "event-allow-sensitive-fields", false, "Allow event subscribers to request sensitive HTTP, SMTP, and file fields")
 	TapCmd.PersistentFlags().BoolVar(&eventAllowFileMetadata, "event-allow-file-metadata", false, "Allow event subscribers to request file metadata (never file content)")
 
@@ -504,7 +504,7 @@ func init() {
 	// ============================================================
 	// Filter Policy Configuration (persistent for voip subcommand)
 	// ============================================================
-	TapCmd.PersistentFlags().StringVar(&noFilterPolicy, "no-filter-policy", "deny", "Behavior when no filters are configured: 'allow' (match all) or 'deny' (match none)")
+	TapCmd.PersistentFlags().String(tapNoFilterPolicySetting.Flag, tapNoFilterPolicySetting.Default, "Behavior when no filters are configured: 'allow' (match all) or 'deny' (match none)")
 	TapCmd.PersistentFlags().StringVar(&debugListen, tapDebugListenSetting.Flag, tapDebugListenSetting.Default, "Enable pprof debug HTTP listener on address (loopback only by default, e.g. 127.0.0.1:6060)")
 	logflags.Register(TapCmd.PersistentFlags(), &structuredLogFlags, true)
 	cmdutil.RegisterBoolFlag(TapCmd.PersistentFlags(), &debugAllowNonLoopback, tapDebugAccessSetting, "", "Allow pprof debug listener to bind non-loopback addresses")
@@ -540,6 +540,8 @@ func init() {
 	_ = viper.BindPFlag("tap.tap_id", TapCmd.PersistentFlags().Lookup("id"))
 	_ = viper.BindPFlag("tap.max_hunters", TapCmd.PersistentFlags().Lookup("max-hunters"))
 	_ = viper.BindPFlag("tap.max_subscribers", TapCmd.PersistentFlags().Lookup("max-subscribers"))
+	_ = viper.BindEnv(tapMaxHuntersSetting.Key, tapMaxHuntersSetting.Environment)
+	_ = viper.BindEnv(tapMaxSubscribersSetting.Key, tapMaxSubscribersSetting.Environment)
 	_ = viper.BindPFlag("tap.events.allow_sensitive_fields", TapCmd.PersistentFlags().Lookup("event-allow-sensitive-fields"))
 	_ = viper.BindPFlag("tap.events.allow_file_metadata", TapCmd.PersistentFlags().Lookup("event-allow-file-metadata"))
 	_ = viper.BindPFlag("tap.processor_addr", TapCmd.PersistentFlags().Lookup("processor"))
@@ -623,7 +625,7 @@ func init() {
 	_ = viper.BindPFlag("security.api_keys.enabled", TapCmd.PersistentFlags().Lookup("api-key-auth"))
 
 	// Filter policy
-	_ = viper.BindPFlag("tap.no_filter_policy", TapCmd.PersistentFlags().Lookup("no-filter-policy"))
+	_ = viper.BindPFlag(tapNoFilterPolicySetting.Key, TapCmd.PersistentFlags().Lookup(tapNoFilterPolicySetting.Flag))
 	_ = viper.BindPFlag(tapDebugListenSetting.Key, TapCmd.PersistentFlags().Lookup(tapDebugListenSetting.Flag))
 	_ = viper.BindPFlag(tapDebugAccessSetting.Key, TapCmd.PersistentFlags().Lookup(tapDebugAccessSetting.Flag))
 
@@ -743,8 +745,6 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 		ProcessorID:               effectiveTapID,
 		RelayOrigins:              viper.GetStringMapStringSlice("tap.relay_origins"),
 		UpstreamAddr:              cmdutil.GetStringConfig("tap.processor_addr", processorAddr),
-		MaxHunters:                cmdutil.GetIntConfig("tap.max_hunters", maxHunters),
-		MaxSubscribers:            cmdutil.GetIntConfig("tap.max_subscribers", maxSubscribers),
 		EventAllowSensitiveFields: cmdutil.GetBoolConfig("tap.events.allow_sensitive_fields", eventAllowSensitiveFields),
 		EventAllowFileMetadata:    cmdutil.GetBoolConfig("tap.events.allow_file_metadata", eventAllowFileMetadata),
 		WriteFile:                 cmdutil.GetStringConfig("tap.write_file", writeFile),
@@ -772,6 +772,9 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 		TLSKeylogConfig: tlsKeylogConfig,
 	}
 
+	if err := applyTapManagementLimits(cmd, &config); err != nil {
+		return err
+	}
 	if err := applyTapUpstreamConfig(cmd, &config); err != nil {
 		return err
 	}
@@ -834,6 +837,7 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 
 	// The shared runtime builds the processor/source/filter graph and applies
 	// own-traffic exclusions consistently with protocol-specific tap commands.
+	hooks.NoFilterPolicy = tapPreparedNoFilterPolicy(cmd)
 	runtime, err := newTapRuntime(config, effectiveBPF, protocol, hooks)
 	if err != nil {
 		return err
@@ -855,14 +859,14 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 // This is a shared helper for all tap subcommands to avoid duplication.
 // The gpuConfig parameter controls GPU acceleration for VoIP filtering.
 func createApplicationFilter(gpuConfig GPUConfig) (*hunter.ApplicationFilter, error) {
-	return createApplicationFilterWithObservationClock(gpuConfig, nil)
+	policy, err := resolveTapNoFilterPolicy(viper.GetViper(), filterStoreFlags)
+	if err != nil {
+		return nil, err
+	}
+	return createApplicationFilterWithObservationClock(gpuConfig, nil, policy)
 }
 
-func createApplicationFilterWithObservationClock(gpuConfig GPUConfig, clock *observationclock.Clock) (*hunter.ApplicationFilter, error) {
-	effectiveNoFilterPolicy := cmdutil.GetStringConfig("tap.no_filter_policy", noFilterPolicy)
-	if effectiveNoFilterPolicy != "allow" && effectiveNoFilterPolicy != "deny" {
-		return nil, fmt.Errorf("tap.no_filter_policy must be allow or deny")
-	}
+func createApplicationFilterWithObservationClock(gpuConfig GPUConfig, clock *observationclock.Clock, policy hunter.NoFilterPolicy) (*hunter.ApplicationFilter, error) {
 	// Convert tap GPUConfig to gpuaccel.GPUConfig.
 	var acceleratorConfig *gpuaccel.GPUConfig
 	if gpuConfig.EnableVoIPFilter {
@@ -888,7 +892,7 @@ func createApplicationFilterWithObservationClock(gpuConfig GPUConfig, clock *obs
 		return nil, fmt.Errorf("failed to create application filter: %w", err)
 	}
 
-	appFilter.SetNoFilterPolicy(hunter.NoFilterPolicy(effectiveNoFilterPolicy))
+	appFilter.SetNoFilterPolicy(policy)
 
 	return appFilter, nil
 }

@@ -32,8 +32,9 @@ import (
 )
 
 type tapHTTPTestPart struct {
-	server  bool
-	payload string
+	server      bool
+	payload     string
+	shortRecord bool
 }
 
 func tapNativeHTTPInput(t *testing.T, path string, port int, parts []tapHTTPTestPart) ([][]byte, []time.Time) {
@@ -60,7 +61,11 @@ func tapNativeHTTPInput(t *testing.T, path string, port int, parts []tapHTTPTest
 		require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, eth, ip, tcp, gopacket.Payload(part.payload)))
 		frame := append([]byte(nil), buffer.Bytes()...)
 		at := time.Unix(100+int64(i), 456789)
-		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(frame), Length: len(frame)}, frame))
+		length := len(frame)
+		if part.shortRecord {
+			length += 16 // The TCP request is decodable, but the capture record is short.
+		}
+		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(frame), Length: length}, frame))
 		frames, timestamps = append(frames, frame), append(timestamps, at)
 		sequence[direction] += uint32(len(part.payload))
 		if i == 0 {
@@ -166,6 +171,7 @@ func TestTapNativeHTTPOriginalSelection(t *testing.T) {
 		{name: "keyword past preview boundary", policy: "allow", content: allFields, bodyLimit: 3},
 		{name: "keyword exact preview boundary", policy: "allow", content: allFields, bodyLimit: 6, want: []int{1, 2}},
 		{name: "remote host and local conjunction", policy: "deny", remote: "localhost", kind: management.FilterType_FILTER_HTTP_HOST, content: allFields, want: []int{1, 2}},
+		{name: "short capture cannot select completed request", policy: "deny", remote: "localhost", kind: management.FilterType_FILTER_HTTP_HOST, content: allFields, parts: []tapHTTPTestPart{split[0], {payload: split[1].payload, shortRecord: true}}},
 		{name: "remote URL and local conjunction", policy: "deny", remote: "/api/*", kind: management.FilterType_FILTER_HTTP_URL, content: allFields, want: []int{1, 2}},
 		{name: "local cannot bypass remote miss", policy: "deny", remote: "elsewhere.test", kind: management.FilterType_FILTER_HTTP_HOST, content: allFields},
 		{name: "remote IP and local match", policy: "deny", remote: "192.0.2.1", kind: management.FilterType_FILTER_IP_ADDRESS, content: allFields, want: []int{1, 2}},

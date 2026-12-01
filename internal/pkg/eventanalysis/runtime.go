@@ -822,8 +822,10 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		}
 	}
 	if r.cfg.TLS != nil {
+		// Connection accounting includes truncated observations. Only complete
+		// captures can supply sequence bytes to the dedicated hello selector.
 		tcp, ok := packet.TransportLayer().(*layers.TCP)
-		if !ok || !r.configuredTLSFlow(tcp.TransportFlow()) {
+		if truncated || !ok || !r.configuredTLSFlow(tcp.TransportFlow()) {
 			return ts, nil
 		}
 	}

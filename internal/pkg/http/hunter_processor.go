@@ -391,8 +391,16 @@ func httpHunterPacketKey(info capture.PacketInfo, tcp *layers.TCP) (HunterSessio
 		return HunterSessionKey{}, fmt.Errorf("conflicting or unavailable HTTP encapsulation")
 	}
 	md := info.Packet.Metadata()
-	if md == nil || md.Truncated {
+	if md == nil || md.Truncated || md.CaptureLength < md.Length {
 		return HunterSessionKey{}, fmt.Errorf("incomplete HTTP original")
+	}
+	// A normalized view can report its own complete length while the physical
+	// record has uncaptured bytes. Both records must support message selection.
+	if original := info.OriginalRecord(); original != nil {
+		physical := original.CaptureInfo()
+		if physical.CaptureLength < physical.Length {
+			return HunterSessionKey{}, fmt.Errorf("incomplete HTTP original")
+		}
 	}
 	var parent gopacket.Layer
 	complete := false

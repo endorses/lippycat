@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -311,6 +312,60 @@ func TestHTTPHunterProcessorUnknownPayloadIndependentEvidenceNeedsNoLocalPositiv
 			}
 			p.Close()
 			require.Zero(t, p.GetBufferStats().RetainedBytes)
+		})
+	}
+}
+
+func TestHTTPHunterProcessorPhysicalTruncationCannotSelectMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		shortView   bool
+		shortRecord bool
+		independent bool
+	}{
+		{name: "complete selected request"},
+		{name: "short capture metadata", shortView: true},
+		{name: "short physical record behind a complete view", shortRecord: true},
+		{name: "independent raw selection survives", shortView: true, independent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newHunterHTTPTestProvider()
+			filter := NewContentFilter(ContentFilterConfig{HostPatterns: []string{"allowed.test"}})
+			provider.host = "allowed.test"
+			if tc.independent {
+				filter = nil
+				provider.independent = true
+			}
+			processor := hunterHTTPTestProcessor(t, provider, filter, hunterHTTPTestConfig())
+			request := hunterHTTPTestPacket(t, false, 100, true, "GET / HTTP/1.1\r\nHost: allowed.test\r\n\r\n")
+			metadata := request.Packet.Metadata()
+			require.False(t, metadata.Truncated, "capture record lengths can be the only indication")
+			if tc.shortView {
+				metadata.Length += 16
+			}
+			if tc.shortRecord {
+				physical := metadata.CaptureInfo
+				physical.Length += 16
+				original, err := capture.NewOriginalRecord(request.Packet.Data(), request.LinkType, physical, packetview.Recipe{Version: packetview.Version})
+				require.NoError(t, err)
+				capture.StampOriginalRecord(request.Packet, original)
+			}
+			processor.ProcessPacket(request)
+			processor.Close()
+			if tc.independent || !tc.shortView && !tc.shortRecord {
+				require.Equal(t, [][]byte{request.Packet.Data()}, provider.wire())
+			} else {
+				require.Empty(t, provider.wire())
+			}
+			if tc.shortView || tc.shortRecord {
+				require.Empty(t, provider.messages)
+			} else {
+				require.Len(t, provider.messages, 1)
+			}
+			stats := processor.GetBufferStats()
+			require.Zero(t, stats.RetainedBytes)
+			require.Zero(t, stats.RetainedPackets)
+			require.Zero(t, stats.ActiveSessions)
 		})
 	}
 }

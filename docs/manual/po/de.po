@@ -45951,3 +45951,11 @@ msgstr "Das optionale Feld `forwarding_metadata_encoding_error_packet_products` 
 #: src/part5-advanced/voip.md
 msgid "Call details group pending SMS parts by the producer’s assembly ID when available. Terminal updates stay with that group even when another message reuses the same SIP transaction ID. Older records without an assembly ID use locally observed parts."
 msgstr "Die Anrufdetails gruppieren ausstehende SMS-Teile nach der Zusammenbau-ID des Erzeugers, sofern sie verfügbar ist. Abschließende Aktualisierungen bleiben bei dieser Gruppe, auch wenn eine andere Nachricht dieselbe SIP-Transaktions-ID wiederverwendet. Ältere Datensätze ohne Zusammenbau-ID verwenden lokal beobachtete Teile."
+
+#: src/part3-distributed/hunt.md src/part3-distributed/tap.md
+msgid "Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match."
+msgstr "Die native HTTP-Feldauswahl erfordert vollständige physische Erfassungsdatensätze. Eine unabhängige Übereinstimmung für Rohpakete kann einen gekürzten Datensatz weiterhin übernehmen, wenn kein lokaler Inhaltsfilter zutreffen muss."
+
+#: src/part3-distributed/hunt.md
+msgid "TLS event selection uses bytes from complete physical capture records. A shortened observation can still contribute to connection summaries. A later fully captured retransmission can supply the needed TLS bytes."
+msgstr "Die TLS-Ereignisauswahl verwendet Bytes aus vollständigen physischen Erfassungsdatensätzen. Eine gekürzte Beobachtung kann weiterhin zu Verbindungsübersichten beitragen. Eine spätere, vollständig erfasste Neuübertragung kann die benötigten TLS-Bytes liefern."

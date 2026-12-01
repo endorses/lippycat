@@ -45773,3 +45773,11 @@ msgstr "El camp opcional `forwarding_metadata_encoding_error_packet_products` co
 #: src/part5-advanced/voip.md
 msgid "Call details group pending SMS parts by the producer’s assembly ID when available. Terminal updates stay with that group even when another message reuses the same SIP transaction ID. Older records without an assembly ID use locally observed parts."
 msgstr "Els detalls de la trucada agrupen les parts SMS pendents segons l’identificador de muntatge del productor quan està disponible. Les actualitzacions finals romanen amb aquest grup encara que un altre missatge reutilitzi el mateix identificador de transacció SIP. Els registres antics sense identificador de muntatge fan servir les parts observades localment."
+
+#: src/part3-distributed/hunt.md src/part3-distributed/tap.md
+msgid "Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match."
+msgstr "La selecció nativa de camps HTTP requereix registres físics de captura complets. Una coincidència independent de paquet brut encara pot retenir un registre escurçat quan no ha de coincidir cap filtre de contingut local."
+
+#: src/part3-distributed/hunt.md
+msgid "TLS event selection uses bytes from complete physical capture records. A shortened observation can still contribute to connection summaries. A later fully captured retransmission can supply the needed TLS bytes."
+msgstr "La selecció d’esdeveniments TLS fa servir bytes de registres físics de captura complets. Una observació escurçada encara pot contribuir als resums de connexió. Una retransmissió posterior capturada completament pot aportar els bytes TLS necessaris."

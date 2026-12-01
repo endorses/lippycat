@@ -780,6 +780,8 @@ HTTP hunter mode captures and forwards HTTP traffic to the processor for content
 
 HTTP hunter filtering reconstructs complete messages across TCP segments using captured request/response association. Selected original packets retain their bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters; remote HTTP evidence must cover every owner. Independent IP or explicit empty-policy selection may forward unavailable HTTP payload only without local content filters. Unknown payload never acquires HTTP field evidence. HTTPS content filtering and TLS key delivery are unavailable: nonempty `--tls-keylog` or `--tls-keylog-pipe` settings fail before startup. HTTP event mode is available with `--forward-mode events`; it selects completed HTTP and associated file-metadata events while retaining independent connection and inventory observations. HTTP event mode rejects raw packet fallback.
 
+Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match.
+
 HTTP settings use explicit flags, then `LIPPYCAT_HUNTER_HTTP_*` environment variables, then `hunter.http.*` YAML values, then defaults. Supported suffixes/keys are `PORTS`/`ports`, `HOST`/`host`, `PATH`/`path`, `METHOD`/`method`, `STATUS`/`status`, `KEYWORDS`/`keywords`, `CAPTURE_BODY`/`capture_body`, `MAX_BODY_SIZE`/`max_body_size`, `BUFFER_BYTES`/`buffer_bytes`, `MAX_SESSIONS`/`max_sessions`, `MAX_HEADER_BYTES`/`max_header_bytes`, `TLS_KEYLOG`/`tls_keylog`, and `TLS_KEYLOG_PIPE`/`tls_keylog_pipe`. Empty selector values clear lower-priority selectors. Ports must be distinct decimal values from 1 through 65535; the preview byte limit must be positive.
 
 Body preview matching requires `--capture-body` and inspects at most `--max-body-size` bytes (default 65536) across reconstructed body segments. Bytes from a coalesced next message are excluded. Selection waits for complete body framing and trailers; excess body bytes stream without enlarging the preview. Positive filters require available fields. Host matching folds ASCII case and removes numeric ports and terminal dots. Local path matching remains case-insensitive over the escaped origin path and optional query; remote `HTTP_URL` matching is case-sensitive. Only `*` is a wildcard; `?` is a literal query delimiter. Absolute remote URL patterns are rejected.
@@ -821,6 +823,8 @@ Event mode uses a combined 1 MiB framing envelope per connection. Header and bod
 TLS hunter mode captures TLS handshakes and forwards them to the processor for fingerprint analysis.
 
 TLS event mode (`--forward-mode events`) reconstructs complete native hellos before applying SNI or JA3/JA3S/JA4 selection. It supports TCP splits, handshakes spanning TLS records and several hellos in one record or TCP payload. The configured `--tls-port` values govern both capture and this dedicated event profile; each completed hello is selected separately.
+
+TLS event selection uses bytes from complete physical capture records. A shortened observation can still contribute to connection summaries. A later fully captured retransmission can supply the needed TLS bytes.
 
 Pending TLS event framing uses the existing shared `events.reassembly.max_retained_bytes` allowance and connection bounds. A capture-policy generation change resets pending interpretation, so earlier bytes cannot supply a later generation’s positive match. Missing, conflicting or refused bytes cannot establish hello fields.
 

@@ -6865,3 +6865,9 @@ Hunter and tap count an actual typed metadata serialization error at the termina
 ### SMS display grouping
 
 The display assembles pending parts under a producer’s supplied assembly ID and keeps distinct groups even when their SIP transaction IDs repeat. Terminal replies update the same group. Late pending metadata leaves retired groups and their displayed text intact. Older records without a supplied ID use existing local assembly. Display aliases have bounded ownership and release on expiry and replay-domain retirement. [Display regressions](../../internal/pkg/types/events_sms_supplied_group_test.go).
+
+### HTTP and TLS selection with truncated captures
+
+The native HTTP parser checks capture lengths in both the decoded view and its original record before accepting bytes for HTTP field selection. An independent raw match can retain a short record without HTTP field evidence. A native tap command test exercises the classic PCAP reader and unchanged complete-record output. [HTTP admission regression](../../internal/pkg/http/hunter_processor_test.go) and [tap command verification](../../cmd/tap/http_native_path_test.go).
+
+Dedicated TLS event framing excludes physically truncated bytes after recording the connection observation. The source clock and connection summaries include the short record. A fully captured retransmission can supply the missing evidence on the same connection. [TLS event runtime tests](../../internal/pkg/eventanalysis/tls_selection_test.go) and [hunter event selection](../../internal/pkg/hunter/tls_event_path_test.go).

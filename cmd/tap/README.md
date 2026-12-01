@@ -314,6 +314,8 @@ HTTP capture with bounded native message reconstruction and content filtering.
 
 Dedicated `tap http` reconstructs complete split and coalesced TCP messages and delivers each selected original once in capture order, preserving bytes, lengths, timestamps and source identity. Every message sharing an original must satisfy local content filters and current management selection. Remote alternatives remain grouped per message; flat inherited IDs contain only IDs common to every owner. Independent IP or explicit no-filter selection may forward unavailable HTTP payload only without local content filters. Captured predicate lifetimes are checked again at admission and final sealing.
 
+Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match.
+
 Local HTTP filter categories are conjunctive; patterns within a category are alternatives. Body keyword matching requires `--capture-body` and examines only the bounded body preview (default 65536 bytes); URL, query-string and User-Agent keyword matches remain available without body capture. Selection waits for complete framing, including chunks and trailers. EOF drains pending work; each replay pass recreates native framing state, and live policy boundaries join the old parser before admitting a fresh generation.
 
 ```bash

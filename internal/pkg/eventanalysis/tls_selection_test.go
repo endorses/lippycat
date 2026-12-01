@@ -128,6 +128,55 @@ func TestTLSCompletedSelectionRefusesUnavailableOrUntrustedMetadata(t *testing.T
 	require.Empty(t, finishSelectedTLS(t, r, d, sink))
 }
 
+func TestTLSCompletedSelectionRequiresCompleteCaptureRecords(t *testing.T) {
+	for _, path := range []string{"native lengths", "native decoder flag", "transported lengths"} {
+		t.Run(path, func(t *testing.T) {
+			calls := 0
+			r, d, sink := selectedTLSRuntime(t, &TLSConfig{Ports: []uint16{18443}, Selector: TLSMessageSelectorFunc(func(TLSMessageSelectionInput) bool { calls++; return true })})
+			source, at := Source{NodeID: "selected-tls"}, time.Unix(103, 0)
+			observe := func(src uint16, seq uint32, syn bool, payload []byte, truncated bool) {
+				info := tcpPacket(t, src, 18443, seq, syn, payload, at)
+				ci := info.Packet.Metadata()
+				ci.CaptureLength, ci.Length = len(info.Packet.Data()), len(info.Packet.Data())
+				if truncated && path == "native decoder flag" {
+					ci.Truncated = true
+				} else if truncated {
+					ci.Length += 16
+				}
+				if path == "transported lengths" {
+					raw := &data.CapturedPacket{Data: info.Packet.Data(), LinkType: uint32(info.LinkType), CaptureLength: uint32(ci.CaptureLength), OriginalLength: uint32(ci.Length), TimestampNs: at.UnixNano(), Metadata: capturedTransportMetadata(info.Packet)}
+					require.NoError(t, r.ObserveCaptured(source, []*data.CapturedPacket{raw}))
+				} else {
+					require.NoError(t, r.ObservePacket(source, info))
+				}
+				at = at.Add(time.Second)
+			}
+			hello := testClientHello()
+			observe(40000, 1000, true, nil, false)
+			observe(40000, 1001, false, hello, true)
+			require.Zero(t, calls, "a complete-looking hello in a truncated record cannot select")
+
+			split := len(hello) / 2
+			observe(40001, 2000, true, nil, false)
+			observe(40001, 2001, false, hello[:split], true)
+			observe(40001, 2001+uint32(split), false, hello[split:], false)
+			require.Zero(t, calls, "clean final bytes cannot validate a truncated predecessor")
+			observe(40001, 2001, false, hello[:split], false)
+			require.Equal(t, 1, calls, "a complete retransmission can fill the gap")
+
+			require.Len(t, finishSelectedTLS(t, r, d, sink), 1)
+			var packets uint64
+			for _, event := range sink.events {
+				if conn, ok := event.(events.ConnEvent); ok && conn.Envelope().Flow.SourcePort == 40000 {
+					packets += conn.OriginPackets
+					require.Equal(t, time.Second, conn.Duration)
+				}
+			}
+			require.EqualValues(t, 2, packets, "connection observation includes the truncated capture")
+		})
+	}
+}
+
 func TestTLSCompletedProfileDoesNotInvokeCallerLazyApplicationDecoder(t *testing.T) {
 	r, d, sink := selectedTLSRuntime(t, &TLSConfig{Ports: []uint16{18443}})
 	base := tcpPacket(t, 40000, 18443, 1000, true, nil, time.Unix(104, 0))

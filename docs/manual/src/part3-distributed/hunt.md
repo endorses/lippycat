@@ -638,6 +638,8 @@ sudo lc hunt http --no-filter-policy allow --processor processor:55555 -i eth0 \
 
 Use `--forward-mode events` to send selected normalized HTTP and file-metadata events instead of original packets. Local content predicates and remote IP/host/URL alternatives select complete reconstructed messages, including captured request authority for responses. HTTP content selectors do not suppress independent connection and inventory observations about capture-eligible traffic. Packet mode retains its original-byte and shared-message ownership rules.
 
+Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match.
+
 `--http-buffer-bytes` defaults to 67108864 bytes and bounds aggregate active HTTP retention across interfaces and sessions. In packet mode it covers retained originals, framing, metadata and selection evidence; in event mode it covers active framing, provenance and parser workspace. This is logical accounting, not an RSS limit. The byte limit can refuse another session before `--http-max-sessions` is reached. Connection/inventory trackers, event queues, accepted file analysis and transport custody retain their separate limits.
 
 Event mode has a combined 1 MiB framing envelope per connection. Body keyword matching requires `--capture-body` and inspects at most `--max-body-size` preview bytes; header and preview limits above the event envelope are rejected before startup. Resource exhaustion stops affected HTTP framing rather than skipping ahead to another header; new admission can require a fresh TCP connection. Reservation refusals contribute to analysis-loss diagnostics without inventing packet loss or missing-event sequence ranges.
@@ -649,6 +651,8 @@ HTTP event mode rejects `--event-fallback-to-packets`. HTTPS content decryption 
 Captures TLS handshakes for fingerprint analysis (JA3/JA3S/JA4).
 
 TLS event mode (`--forward-mode events`) reconstructs complete native hellos before applying SNI or JA3/JA3S/JA4 selection. It supports TCP splits, handshakes spanning TLS records and several hellos in one record or TCP payload. The configured `--tls-port` values govern both capture and this dedicated event profile; each completed hello is selected separately.
+
+TLS event selection uses bytes from complete physical capture records. A shortened observation can still contribute to connection summaries. A later fully captured retransmission can supply the needed TLS bytes.
 
 Pending TLS event framing uses the existing shared `events.reassembly.max_retained_bytes` allowance and connection bounds. A capture-policy generation change resets pending interpretation, so earlier bytes cannot supply a later generation’s positive match. Missing, conflicting or refused bytes cannot establish hello fields.
 

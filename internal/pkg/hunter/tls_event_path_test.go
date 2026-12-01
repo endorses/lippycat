@@ -35,7 +35,7 @@ func (s *tlsCompletedEventSink) HandleEvent(_ context.Context, event events.Even
 func (*tlsCompletedEventSink) Flush(context.Context) error { return nil }
 func (*tlsCompletedEventSink) Close(context.Context) error { return nil }
 func TestTLSEventHunterReconstructsBeforeSelectionOnConfiguredPorts(t *testing.T) {
-	for _, mode := range []string{"split", "coalesced", "wrongport"} {
+	for _, mode := range []string{"split", "coalesced", "wrongport", "physically truncated"} {
 		t.Run(mode, func(t *testing.T) {
 			h, probe := eventCaptureAdmissionHunter(t)
 			h.config.ForwardMode = "events"
@@ -63,6 +63,9 @@ func TestTLSEventHunterReconstructsBeforeSelectionOnConfiguredPorts(t *testing.T
 			feed := func(syn bool, payload []byte) {
 				info, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: 42000, DstPort: port, Seq: seq, SYN: syn, ACK: !syn}, payload, time.Unix(100, 0))
 				require.NoError(t, err)
+				if mode == "physically truncated" && !syn {
+					info.Packet.Metadata().CaptureInfo.Length++
+				}
 				h.analyzeEventPacket(eventFixtureInActiveCapture(t, h, info))
 				seq += uint32(len(payload))
 				if syn {
@@ -81,7 +84,7 @@ func TestTLSEventHunterReconstructsBeforeSelectionOnConfiguredPorts(t *testing.T
 			require.NoError(t, d.Flush(context.Background()))
 			sink.mu.Lock()
 			defer sink.mu.Unlock()
-			if mode == "wrongport" {
+			if mode == "wrongport" || mode == "physically truncated" {
 				require.Empty(t, sink.hellos)
 			} else {
 				require.Len(t, sink.hellos, 1)

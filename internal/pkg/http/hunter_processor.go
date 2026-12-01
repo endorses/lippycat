@@ -202,6 +202,23 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	namespace = binary.BigEndian.AppendUint64(namespace, key.PolicyGeneration)
 	namespace = binary.BigEndian.AppendUint64(namespace, generation)
 	ac := &hunterHTTPContext{namespace: string(namespace), info: info, key: key, localGeneration: generation, filter: filter, replay: offline, retentionTime: p.highWater, retentionKnown: p.highWaterKnown, physicalKnown: !info.Packet.Metadata().Timestamp.IsZero()}
+	if observer, ok := p.store.provider.(RequestCompletionObserver); ok && observer.ObservesHTTPRequestCompletions() {
+		// Keep the physical scope supplied to ordinary event analysis. The
+		// parser's key may group interfaces or fill parser-only file indices.
+		facts := scope.Facts()
+		if facts.InterfaceName == "" {
+			facts.InterfaceName = info.Interface
+		}
+		if facts.InputFile == "" {
+			facts.InputFile = info.SourcePath
+		}
+		physicalScope, err := observationscope.New(facts)
+		if err != nil {
+			p.recordLoss("request_completion_scope", 0)
+		} else {
+			ac.physicalScope = physicalScope
+		}
+	}
 	if md := info.Packet.Metadata(); md != nil {
 		ac.captureInfo = md.CaptureInfo
 		// Native pages need only immutable capture values and projected HTTP flags.
@@ -215,6 +232,8 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	}
 	if offline {
 		ac.physicalKnown = info.Provenance == nil || !info.Provenance.Context.TimestampMissing
+	}
+	if offline || ac.physicalScope.Available() {
 		index := 0
 		if ac.flags.partial || ac.flags.filtered {
 			index = 1
@@ -431,6 +450,7 @@ type hunterHTTPContext struct {
 	retentionTime   time.Time
 	retentionKnown  bool
 	physicalKnown   bool
+	physicalScope   observationscope.Scope
 	namespace       string
 	info            capture.PacketInfo
 	key             HunterSessionKey
@@ -458,6 +478,8 @@ func (c *hunterHTTPContext) GetCaptureInfo() gopacket.CaptureInfo {
 	}
 	if c.replay {
 		ci.Timestamp = c.retentionTime
+	}
+	if c.replay || c.physicalScope.Available() {
 		n++
 	}
 	if n > 0 {
@@ -505,6 +527,9 @@ func (f *hunterHTTPFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, i
 		return nil
 	}
 	g := &hunterHTTPConnection{processor: f.processor, session: session, quota: quota, filter: ac.filter, localGeneration: ac.localGeneration, first: ac, namespace: ac.namespace, netFlow: net, transportFlow: transport, replay: ac.replay, lastRetention: ac.retentionTime, lastRetentionKnown: ac.retentionKnown}
+	if observer, ok := f.processor.store.provider.(RequestCompletionObserver); ok && observer.ObservesHTTPRequestCompletions() {
+		g.requestObserver = observer
+	}
 	session.publicationOwner = g
 	ac.owner = g
 	ac.key = session.Key()

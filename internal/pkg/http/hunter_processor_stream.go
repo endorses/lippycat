@@ -46,6 +46,10 @@ type hunterHTTPConnection struct {
 	known               [2]bool
 	delivered, released [2]int64
 	mappings            *hunterHTTPOriginalMapping
+	requestObserver     RequestCompletionObserver
+	requestMarks        [2]*requestCompletionMark
+	requestMarksTail    [2]*requestCompletionMark
+	requestMarksFailed  [2]bool
 	failed              atomic.Bool
 	replay              bool
 	lastRetention       time.Time
@@ -317,6 +321,9 @@ func (g *hunterHTTPConnection) ObserveHTTPStream(sg reassembly.ScatterGather, _ 
 			}
 		}
 	}
+	if native, ok := g.Stream.(*nativeHTTPConnection); ok && native.firstIsServer == (dir == reassembly.TCPDirServerToClient) {
+		g.recordRequestCompletionMarks(index, sg)
+	}
 	g.delivered[index] += int64(n)
 	return nil
 }
@@ -356,6 +363,14 @@ func (g *hunterHTTPConnection) CompleteHTTPMessage(dir reassembly.TCPFlowDirecti
 		return
 	}
 	accepted := !g.positive() || g.filter.Match(m)
+	if accepted && g.requestObserver != nil && !m.IsServer {
+		if _, valid := httpMetadataSize(m, g.processor.store.cfg.MaxBodySize); valid {
+			// Keep the request owner unresolved until event admission. The
+			// ordered raw publisher can then reach a response only after its
+			// request has reached downstream transaction coalescing.
+			g.observeHTTPRequest(id, end, m)
+		}
+	}
 	if err := g.processor.store.Resolve(g.session, id, m, accepted); err != nil {
 		g.fail("completion")
 		return
@@ -374,6 +389,7 @@ func (g *hunterHTTPConnection) ReleaseHTTPMessage(dir reassembly.TCPFlowDirectio
 	if end > g.released[index] {
 		g.released[index] = end
 	}
+	g.releaseRequestCompletionMarks(index, end)
 	g.mu.Unlock()
 	if err := g.processor.store.RetireReleasedThrough(g.session, index, end); err != nil {
 		g.fail("history_retirement")
@@ -386,6 +402,9 @@ func (g *hunterHTTPConnection) EndHTTPStream() {
 		g.processor.store.WorkerDone(g.session)
 		g.drain()
 		g.mu.Lock()
+		for dir := range g.requestMarks {
+			g.releaseRequestCompletionMarks(dir, math.MaxInt64)
+		}
 		for g.mappings != nil {
 			record := g.mappings
 			g.mappings = record.next

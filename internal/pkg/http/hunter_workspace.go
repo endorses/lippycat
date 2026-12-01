@@ -69,7 +69,7 @@ func (p *HTTPPacketProcessor) ReservePages(count int, ac reassembly.AssemblerCon
 	}
 	per := uint64(0)
 	if c, ok := ac.(*hunterHTTPContext); ok {
-		per = uint64(unsafe.Sizeof(hunterHTTPContext{})) + uint64(len(c.namespace)+c.key.Scope.RetainedTextBytes()+c.key.Prefix.RetainedTextBytes())
+		per = uint64(unsafe.Sizeof(hunterHTTPContext{})) + uint64(len(c.namespace)+c.key.Scope.RetainedTextBytes()+c.key.Prefix.RetainedTextBytes()+c.physicalScope.RetainedTextBytes())
 	}
 	if count > 0 && per > (math.MaxUint64-uint64(size))/uint64(count) {
 		return false
@@ -83,7 +83,7 @@ func (p *HTTPPacketProcessor) ReleasePages(count int, ac reassembly.AssemblerCon
 	}
 	per := uint64(0)
 	if c, ok := ac.(*hunterHTTPContext); ok {
-		per = uint64(unsafe.Sizeof(hunterHTTPContext{})) + uint64(len(c.namespace)+c.key.Scope.RetainedTextBytes()+c.key.Prefix.RetainedTextBytes())
+		per = uint64(unsafe.Sizeof(hunterHTTPContext{})) + uint64(len(c.namespace)+c.key.Scope.RetainedTextBytes()+c.key.Prefix.RetainedTextBytes()+c.physicalScope.RetainedTextBytes())
 	}
 	p.store.releaseGlobal(uint64(size) + uint64(count)*per)
 }

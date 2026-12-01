@@ -30,12 +30,50 @@ type HTTPPacketSelectionProvider struct {
 	publish         HTTPPacketPublisher
 	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
 	report          func(string, uint64)
+	request         func(httpcapture.RequestCompletion, bool)
 }
 
 // NewHTTPPacketSelectionProvider borrows the matcher and publisher for one run.
 // Native workers and pending publications must join before those owners close.
 func NewHTTPPacketSelectionProvider(af *ApplicationFilter, publish HTTPPacketPublisher, report func(string, uint64)) *HTTPPacketSelectionProvider {
 	return &HTTPPacketSelectionProvider{filter: af, publish: publish, report: report}
+}
+
+// SetHTTPRequestPublisher installs normalized request output before capture.
+// The publisher runs under current application authority.
+func (p *HTTPPacketSelectionProvider) SetHTTPRequestPublisher(publish func(httpcapture.RequestCompletion, bool)) {
+	p.request = publish
+}
+
+func (p *HTTPPacketSelectionProvider) ObservesHTTPRequestCompletions() bool {
+	return p.request != nil
+}
+
+func (p *HTTPPacketSelectionProvider) ObserveHTTPRequestCompletion(snapshot httpcapture.HTTPSelectionSnapshot, request httpcapture.RequestCompletion) {
+	s, ok := snapshot.(*httpSelectionSnapshot)
+	if !ok || s == nil || !s.requests || s.owner != p.filter || p.request == nil || request.Metadata == nil {
+		return
+	}
+	af := s.owner
+	af.mu.RLock()
+	defer af.mu.RUnlock()
+	for _, candidate := range s.direct {
+		if candidate.lifetime != ([32]byte{}) && af.selectionFingerprints[candidate.id] == candidate.lifetime {
+			p.request(request, true)
+			return
+		}
+	}
+	for _, candidate := range s.candidates {
+		if candidate.lifetime != ([32]byte{}) && af.selectionFingerprints[candidate.id] == candidate.lifetime &&
+			httpCandidateMatches(candidate, request.Metadata) {
+			p.request(request, true)
+			return
+		}
+	}
+	if s.unfiltered && s.unfilteredLifetime != ([32]byte{}) && af.allowsUnfilteredLocked() &&
+		af.unfilteredSelectionFingerprint == s.unfilteredLifetime {
+		p.request(request, false)
+	}
 }
 
 var errHTTPSelectionScope = errors.New("http selection belongs to another matcher or input")
@@ -52,6 +90,7 @@ type httpSelectionSnapshot struct {
 	unfiltered         bool
 	unfilteredLifetime [32]byte
 	bytes              int
+	requests           bool
 }
 
 const httpSelectionBaseBytes = int(unsafe.Sizeof(httpSelectionSnapshot{}))
@@ -120,7 +159,7 @@ func (p *HTTPPacketSelectionProvider) SnapshotHTTPSelection(info capture.PacketI
 		return nil, err
 	}
 	source, destination := httpPacketAddresses(info)
-	s := &httpSelectionSnapshot{owner: af, bytes: total, candidates: make([]httpSelectionCandidate, 0, candidateCount), direct: make([]httpSelectionIdentity, 0, directCount)}
+	s := &httpSelectionSnapshot{owner: af, bytes: total, candidates: make([]httpSelectionCandidate, 0, candidateCount), direct: make([]httpSelectionIdentity, 0, directCount), requests: p.request != nil}
 	if af.allowsUnfilteredLocked() {
 		s.unfiltered, s.unfilteredLifetime = true, af.unfilteredSelectionFingerprint
 	}
@@ -142,11 +181,12 @@ func sameHTTPCandidate(a, b httpSelectionCandidate) bool {
 	return a.id == b.id && a.lifetime == b.lifetime && a.kind == b.kind && a.pattern == b.pattern
 }
 
-// Intersect retains only common message predicates. Direct IP evidence belongs
-// to its original packet and is deliberately never inherited by another packet.
+// Intersect retains common message predicates. A native request may use an IP
+// lifetime present in every contributor. Original selection still uses only
+// the IP evidence from its own original.
 func (s *httpSelectionSnapshot) Intersect(other httpcapture.HTTPSelectionSnapshot, limit int) (httpcapture.HTTPSelectionSnapshot, error) {
 	next, ok := other.(*httpSelectionSnapshot)
-	if !ok || s == nil || next == nil || s.owner != next.owner {
+	if !ok || s == nil || next == nil || s.owner != next.owner || s.requests != next.requests {
 		return nil, errHTTPSelectionScope
 	}
 	total, count := 0, 0
@@ -178,7 +218,44 @@ func (s *httpSelectionSnapshot) Intersect(other httpcapture.HTTPSelectionSnapsho
 	}) {
 		return nil, errHTTPSelectionLimit
 	}
-	result := &httpSelectionSnapshot{owner: s.owner, bytes: total, candidates: make([]httpSelectionCandidate, 0, count), unfiltered: s.unfiltered && next.unfiltered && s.unfilteredLifetime == next.unfilteredLifetime, unfilteredLifetime: s.unfilteredLifetime}
+	visitDirect := func(apply func(httpSelectionIdentity) bool) bool {
+		if !s.requests {
+			return true
+		}
+		for i, j := 0, 0; i < len(s.direct) && j < len(next.direct); {
+			a, b := s.direct[i], next.direct[j]
+			if a.id < b.id {
+				i++
+				continue
+			}
+			if b.id < a.id {
+				j++
+				continue
+			}
+			if a == b && !apply(a) {
+				return false
+			}
+			i++
+			j++
+		}
+		return true
+	}
+	direct := 0
+	if !visitDirect(func(c httpSelectionIdentity) bool {
+		direct++
+		return chargeHTTPSelection(&total, limit, httpSelectionIdentityBytes, len(c.id))
+	}) {
+		return nil, errHTTPSelectionLimit
+	}
+	result := &httpSelectionSnapshot{owner: s.owner, bytes: total, candidates: make([]httpSelectionCandidate, 0, count), unfiltered: s.unfiltered && next.unfiltered && s.unfilteredLifetime == next.unfilteredLifetime, unfilteredLifetime: s.unfilteredLifetime, requests: s.requests}
+	if direct != 0 {
+		result.direct = make([]httpSelectionIdentity, 0, direct)
+		visitDirect(func(c httpSelectionIdentity) bool {
+			c.id = strings.Clone(c.id)
+			result.direct = append(result.direct, c)
+			return true
+		})
+	}
 	visit(func(c httpSelectionCandidate) bool {
 		c.id, c.pattern = strings.Clone(c.id), strings.Clone(c.pattern)
 		result.candidates = append(result.candidates, c)

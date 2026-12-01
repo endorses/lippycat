@@ -49,6 +49,8 @@ type Source struct {
 	// NativeTCPDNSCompleted suppresses DNS application output from selected
 	// local packets when the native validated-message owner publishes it.
 	NativeTCPDNSCompleted bool
+	// NativeHTTPRequests suppresses the raw-derived request product only.
+	NativeHTTPRequests bool
 	// ObservationScope is a supplied local capture fact, never an authorization
 	// or a replacement for the analysis runtime's current correlation keys.
 	ObservationScope observationscope.Scope

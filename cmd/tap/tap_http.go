@@ -311,6 +311,7 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	config.NativeHTTPRequests = http.NewContentFilter(effective.Content).HasFilters()
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("http"), tapRuntimeHooks{
 		EventTransport:         tapPreparedEventTransport(cmd),
 		PacketDedup:            tapPreparedPacketDedup(cmd),
@@ -320,6 +321,9 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if runtime.processor.UsesNativeHTTPRequests() {
+		effective.publishRequest = runtime.processor.ObserveNativeHTTPRequest
 	}
 
 	runtime.capturePass = tapHTTPProtocolPassFactory(runtime.localSource, runtime.appFilter, effective, runtime.sourceConfig.BufferSize)

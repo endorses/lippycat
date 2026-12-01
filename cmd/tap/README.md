@@ -318,6 +318,8 @@ Dedicated `tap http` reconstructs complete split and coalesced TCP messages and 
 
 Native HTTP field selection requires complete physical capture records. An independent raw packet match can still retain a short record when no local content filter must match.
 
+With a local HTTP content selector, configured event forwarding or structured logs, and packet deduplication disabled, a complete selected request can produce an event even when its original contains another request that PCAP selection rejects. The event keeps the capture time of its final byte. Accepted raw responses still supply response fields and file observations. Structured logs join requests and responses with the same connection identity. Dedup-enabled capture and analysis started only by a remote subscriber use the accepted raw packet path.
+
 Local HTTP filter categories are conjunctive; patterns within a category are alternatives. Body keyword matching requires `--capture-body` and examines only the bounded body preview (default 65536 bytes); URL, query-string and User-Agent keyword matches remain available without body capture. Selection waits for complete framing, including chunks and trailers. EOF drains pending work; each replay pass recreates native framing state, and live policy boundaries join the old parser before admitting a fresh generation.
 
 ```bash

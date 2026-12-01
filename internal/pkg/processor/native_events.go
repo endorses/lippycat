@@ -80,6 +80,7 @@ func (p *Processor) emitConsumerNativeProtocolEvents(batch *source.PacketBatch) 
 	eventSource := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}
 	if local, ok := p.packetSource.(*source.LocalSource); ok && batch.SourceID == local.SourceID() {
 		eventSource.NativeTCPDNSCompleted = p.UsesNativeTCPDNSCompletions()
+		eventSource.NativeHTTPRequests = p.UsesNativeHTTPRequests()
 	}
 	if p.packetDuplicates == nil {
 		if err := p.eventRuntime.ObserveEnvelopes(eventSource, batch.Envelopes); err != nil {

@@ -120,6 +120,7 @@ func tapHTTPProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFil
 			}
 			return err
 		}, s.RecordNativeAnalysisLoss)
+		provider.SetHTTPRequestPublisher(config.publishRequest)
 		create := func(ctx context.Context) (*httpcapture.HTTPPacketProcessor, error) {
 			return httpcapture.NewHTTPPacketProcessor(ctx, provider, httpcapture.NewContentFilter(config.Content), cfg)
 		}

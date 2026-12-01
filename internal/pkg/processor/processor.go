@@ -104,7 +104,9 @@ type Config struct {
 	// TLSAnalysis supplies immutable ports for admitted native TLS capture.
 	TLSAnalysis *eventanalysis.TLSConfig
 	// NativeTCPDNSCompletions installs a local completed-message source for DNS.
-	NativeTCPDNSCompletions            bool
+	NativeTCPDNSCompletions bool
+	// NativeHTTPRequests installs a local completed-request source for HTTP.
+	NativeHTTPRequests                 bool
 	ListenAddr                         string
 	ProcessorID                        string
 	UpstreamAddr                       string

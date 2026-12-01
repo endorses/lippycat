@@ -34,6 +34,7 @@ func tapHTTPTextSetting(leaf, flag, fallback string) cmdutil.StringSetting {
 }
 
 type tapHTTPConfig struct {
+	publishRequest                                                       func(http.RequestCompletion, bool)
 	Ports                                                                []int
 	CaptureBody                                                          bool
 	MaxBodySize, BufferBytes, MaxSessions, MaxHeaderBytes                int

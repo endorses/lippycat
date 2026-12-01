@@ -550,7 +550,7 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	pkt.SourcePath = provenance.InputFile
 	pkt.SourceIndex = provenance.ArgumentIndex
 	pkt.SourceSequence = provenance.LogicalSequence
-	pkt.ObservationTime, pkt.ObservationTimeKnown = provenance.ObservationTime, provenance.ObservationTimeKnown
+	pkt.ObservationTime, pkt.ObservationTimeKnown = tcpSIPObservationProgress(provenance, originals)
 	pkt.NativeEncapsulationScope = provenance.NativeEncapsulationScope
 	if pkt.NativeEncapsulationScope.Available() {
 		if err := capture.StampDerivedEncapsulation(pkt.Packet, pkt.NativeEncapsulationScope); err != nil {

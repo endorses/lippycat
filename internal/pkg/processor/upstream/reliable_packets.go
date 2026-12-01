@@ -3,18 +3,31 @@ package upstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
+	"google.golang.org/protobuf/proto"
 )
 
 // ReliablePacketStream is enrolled in one upstream generation until CloseSend.
 type ReliablePacketStream interface {
 	data.ReliablePacketService_StreamReliablePacketsClient
 	RouteDone() <-chan struct{}
+}
+
+// SupportsReliableOfflineTCPOriginals reports whether the committed upstream
+// registration can open a central reliable TCP SIP original replay stream.
+func (m *Manager) SupportsReliableOfflineTCPOriginals() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	generation := m.generation
+	return m.conn != nil && generation != nil && generation.accepting.Load() && generation.ctx.Err() == nil &&
+		generation.registrationReliableOfflineTCPOriginals == packetwire.OfflineTCPOriginalsVersion
 }
 
 // OpenReliablePacketStream uses the committed management route and registration.
@@ -46,6 +59,7 @@ func (m *Manager) OpenReliablePacketStream(ctx context.Context) (ReliablePacketS
 		registrationFragments:     generation.registrationFragments,
 		registrationRecipe:        generation.registrationRecipe,
 		registrationLiveFragments: generation.registrationLiveFragments,
+		registrationTCPOriginals:  generation.registrationReliableOfflineTCPOriginals,
 		routeDone:                 generation.ctx.Done(),
 		cleanup: func() {
 			stop()
@@ -72,6 +86,7 @@ type reliableGenerationStream struct {
 	registrationFragments     uint32
 	registrationRecipe        uint32
 	registrationLiveFragments uint32
+	registrationTCPOriginals  uint32
 	offeredOffline            uint32
 	selectedOffline           uint32
 	offeredProfile            uint32
@@ -82,6 +97,10 @@ type reliableGenerationStream struct {
 	selectedRecipe            uint32
 	offeredLiveFragments      uint32
 	selectedLiveFragments     uint32
+	offeredTCPOriginals       uint32
+	selectedTCPOriginals      uint32
+	tcpOriginalsIdentity      *data.RawPacketIdentity
+	tcpOriginalsRelayID       string
 	opened                    bool
 	ready                     bool
 	once                      sync.Once
@@ -114,8 +133,23 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 	if len(message.ProtoReflect().GetUnknown()) != 0 {
 		return errors.New("unknown reliable relay control fields")
 	}
-	if message.OfflineTcpOriginalsVersion != 0 || packetwire.HasOfflineTCPOriginals(message.Batch) {
+	tcpOriginals := message.OfflineTcpOriginalsVersion
+	if tcpOriginals != 0 && (tcpOriginals != packetwire.OfflineTCPOriginalsVersion ||
+		s.opened || s.ready || s.registrationCtx == nil || tcpOriginals != s.registrationTCPOriginals ||
+		message.ProtocolVersion != packetreceipt.ProtocolVersion || packetreceipt.ValidIdentity(message.Identity) != nil ||
+		message.Identity.GetAckScope() != "central" || message.RelayId == "" ||
+		message.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion || message.PacketViewProfile != packetwire.OriginalPacketViewProfile ||
+		message.SessionRetirementVersion != packetreceipt.SessionRetirementVersion || len(message.LearnedEvidenceVersions) != 0) {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	if s.selectedTCPOriginals != 0 {
+		if !proto.Equal(message.Identity, s.tcpOriginalsIdentity) || message.RelayId != s.tcpOriginalsRelayID ||
+			len(message.LearnedEvidenceVersions) != 0 || len(message.Batch.GetLearnedEvidenceVersions()) != 0 {
+			return packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
+		if err := packetreceipt.ValidateIngressShape(message); err != nil {
+			return err
+		}
 	}
 	liveFragments := message.LiveFragmentOriginalsVersion
 	if liveFragments != 0 && (liveFragments != packetwire.LiveFragmentOriginalsVersion || s.opened || s.ready || s.registrationCtx == nil || liveFragments != s.registrationLiveFragments ||
@@ -151,10 +185,24 @@ func (s *reliableGenerationStream) admitMessage(message *data.ReliablePacketMess
 		s.offered = message.RawLinkTypeBits
 		s.offeredFragments, s.offeredRecipe = fragments, recipe
 		s.offeredLiveFragments = liveFragments
+		s.offeredTCPOriginals = tcpOriginals
+		if tcpOriginals != 0 {
+			s.tcpOriginalsIdentity = proto.CloneOf(message.Identity)
+			s.tcpOriginalsRelayID = message.RelayId
+		}
 		s.opened = true
 	}
 	if err := packetwire.ValidateBatchLinkTypes(message.Batch, s.selected); err != nil {
 		return err
+	}
+	if packetwire.HasOfflineTCPOriginals(message.Batch) {
+		if s.selectedTCPOriginals != packetwire.OfflineTCPOriginalsVersion || message.CurrentCapture {
+			return packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
+		if proto.Size(message) > constants.MaxGRPCMessageSize {
+			return fmt.Errorf("%w: reliable TCP SIP relay message exceeds the gRPC message limit", packetwire.ErrOfflineTCPOriginalsUnsupported)
+		}
+		return packetwire.ValidateDurablePacketBatchWithTCPOriginals(message.Batch, s.selectedOffline, s.selectedFragments, s.selectedLiveFragments, s.selectedTCPOriginals)
 	}
 	if packetwire.HasLiveFragmentOriginals(message.Batch) {
 		if s.selectedLiveFragments != packetwire.LiveFragmentOriginalsVersion || message.CurrentCapture {
@@ -189,12 +237,13 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 		if message == nil || len(message.ProtoReflect().GetUnknown()) != 0 || message.Control != nil && (len(message.Control.ProtoReflect().GetUnknown()) != 0 || message.Control.RawLinkTypeBits != 0 || message.Control.PacketViewProfile != 0 || message.Control.OfflineProvenanceVersion != 0 || message.Control.FragmentOriginalsVersion != 0 || message.Control.FragmentViewRecipeVersion != 0 || message.Control.LiveFragmentOriginalsVersion != 0 || message.Control.OfflineTcpOriginalsVersion != 0 || message.Control.LiveTcpOriginalsVersion != 0) {
 			return nil, errors.New("invalid reliable relay width control")
 		}
-		if message.OfflineTcpOriginalsVersion != 0 {
-			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
-		}
 		fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion
-		liveFragments := message.LiveFragmentOriginalsVersion
+		liveFragments, tcpOriginals := message.LiveFragmentOriginalsVersion, message.OfflineTcpOriginalsVersion
 		if s.ready {
+			if tcpOriginals != 0 || s.selectedTCPOriginals != 0 && (message.SessionRetirementVersion != 0 ||
+				!s.validTCPOriginalsControl(message) || message.Receipt != nil && !s.validTCPOriginalsReceipt(message.Receipt)) {
+				return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+			}
 			if liveFragments != 0 || s.selectedLiveFragments != 0 && (len(message.LearnedEvidenceVersions) != 0 || len(message.GetControl().GetLearnedEvidenceVersions()) != 0) {
 				return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
 			}
@@ -205,6 +254,9 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 				return nil, errors.New("reliable relay width changed after readiness")
 			}
 		} else {
+			if tcpOriginals != s.offeredTCPOriginals || tcpOriginals != 0 && !s.validTCPOriginalsReadiness(message) {
+				return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+			}
 			if liveFragments != s.offeredLiveFragments || liveFragments != 0 && (len(message.LearnedEvidenceVersions) != 0 || len(message.GetControl().GetLearnedEvidenceVersions()) != 0) {
 				return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
 			}
@@ -257,10 +309,34 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 			s.selected = bits
 			s.selectedFragments, s.selectedRecipe = fragments, recipe
 			s.selectedLiveFragments = liveFragments
+			s.selectedTCPOriginals = tcpOriginals
 			s.ready = true
 		}
 	}
 	return message, err
+}
+
+func (s *reliableGenerationStream) validTCPOriginalsReadiness(message *data.ReliablePacketControl) bool {
+	receipt := message.GetReceipt()
+	return s.validTCPOriginalsControl(message) && s.validTCPOriginalsReceipt(receipt) &&
+		message.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion && message.PacketViewProfile == packetwire.OriginalPacketViewProfile &&
+		message.SessionRetirementVersion == packetreceipt.SessionRetirementVersion && message.GetControl().GetAckSequence() == 0 &&
+		receipt.Sequence == 0 && len(receipt.ContentSha256) == 0 && receipt.LossGeneration == 0 &&
+		len(receipt.Losses) == 0 && !receipt.Retired && receipt.SessionRetirementVersion == 0
+}
+
+func (s *reliableGenerationStream) validTCPOriginalsControl(message *data.ReliablePacketControl) bool {
+	control := message.GetControl()
+	return message.ProtocolVersion == packetreceipt.ProtocolVersion && proto.Equal(message.Identity, s.tcpOriginalsIdentity) &&
+		len(message.LearnedEvidenceVersions) == 0 && control.GetError() == "" && len(control.GetLearnedEvidenceVersions()) == 0
+}
+
+// This validates the signed envelope's binding. The origin verifies the
+// signature with its pinned terminal authority before advancing custody.
+func (s *reliableGenerationStream) validTCPOriginalsReceipt(receipt *data.RawPacketReceipt) bool {
+	return receipt != nil && len(receipt.ProtoReflect().GetUnknown()) == 0 && receipt.ProtocolVersion == packetreceipt.ProtocolVersion &&
+		proto.Equal(receipt.Identity, s.tcpOriginalsIdentity) && receipt.AuthorityId == s.tcpOriginalsIdentity.GetDestinationId() &&
+		len(receipt.Signature) != 0
 }
 
 func (s *reliableGenerationStream) PacketViewProfile() uint32 {

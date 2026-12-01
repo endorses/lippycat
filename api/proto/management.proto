@@ -186,6 +186,8 @@ message ProcessorRegistration {
     uint32 best_effort_replay_relay_version = 14;
     // Offer version 1 for original TCP SIP records in finite replay relay streams.
     uint32 offline_tcp_originals_version = 15;
+    // Independent capability for original TCP SIP records in reliable custody.
+    uint32 reliable_offline_tcp_originals_version = 16;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -238,6 +240,9 @@ message ProcessorRegistrationResponse {
     uint32 best_effort_replay_relay_version = 23;
     // Selected TCP SIP profile for finite best-effort replay relay streams.
     uint32 offline_tcp_originals_version = 24;
+    // Frozen until registration replacement. Reliable stream readiness still
+    // requires confirmation from the terminal custody authority.
+    uint32 reliable_offline_tcp_originals_version = 25;
 }
 
 // HunterCapabilities describes what a hunter can do

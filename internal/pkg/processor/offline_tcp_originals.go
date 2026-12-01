@@ -30,6 +30,17 @@ func (p *Processor) supportsReliableOfflineTCPOriginals() bool {
 	return p.supportsOfflineTCPOriginals() && p.packetCustody != nil
 }
 
+func (p *Processor) supportsReliableOfflineTCPPacketRelay() bool {
+	// These profiles share the ordinary authenticated relay transport.
+	// A committed upstream registration separately selects their versions.
+	return p.supportsLiveFragmentPacketRelay()
+}
+
+func (p *Processor) supportsReliableOfflineTCPReplayRoute() bool {
+	return p.supportsReliableOfflineTCPOriginals() ||
+		p.supportsReliableOfflineTCPPacketRelay() && p.upstreamManager.SupportsReliableOfflineTCPOriginals()
+}
+
 func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, offline uint32, mode management.ForwardingMode) error {
 	if req.OfflineTcpOriginalsVersion == 0 {
 		if req.ReliableOfflineTcpOriginals {
@@ -47,7 +58,7 @@ func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *manage
 	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
 		return status.Error(codes.Unauthenticated, "TCP SIP original registration must match the verified client certificate")
 	}
-	if req.ReliableOfflineTcpOriginals && !p.supportsReliableOfflineTCPOriginals() ||
+	if req.ReliableOfflineTcpOriginals && !p.supportsReliableOfflineTCPReplayRoute() ||
 		!req.ReliableOfflineTcpOriginals && !p.supportsOfflineTCPReplayRoute() {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
@@ -62,7 +73,10 @@ func (p *Processor) checkReliableOfflineTCPPolicy(batch *data.PacketBatch, bits 
 }
 
 func (p *Processor) verifyReliableOfflineTCPBatch(batch *data.PacketBatch, bits uint32) error {
-	if err := p.checkReliableOfflineTCPPolicy(batch, bits); err != nil {
+	if !p.supportsReliableOfflineTCPOriginals() && !p.supportsReliableOfflineTCPPacketRelay() {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
+	if err := checkOfflineTCPReplayBatch(batch, bits); err != nil {
 		return err
 	}
 	if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch); err != nil {

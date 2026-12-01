@@ -41,6 +41,7 @@ type ProcessorInfo struct {
 
 	bestEffortLiveFragmentOriginalsVersion uint32
 	bestEffortReplayRelayVersion           uint32
+	reliableOfflineTCPOriginalsVersion     uint32
 
 	batchReportEpoch             string
 	batchReports                 map[string]packetBatchReportCell
@@ -95,6 +96,7 @@ type ForwardingContract struct {
 
 	BestEffortLiveFragmentOriginalsVersion uint32
 	BestEffortReplayRelayVersion           uint32
+	ReliableOfflineTCPOriginalsVersion     uint32
 }
 
 // Registration publishes fresh per-product credentials and retires operations
@@ -143,6 +145,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 
 		BestEffortLiveFragmentOriginalsVersion: p.bestEffortLiveFragmentOriginalsVersion,
 		BestEffortReplayRelayVersion:           p.bestEffortReplayRelayVersion,
+		ReliableOfflineTCPOriginalsVersion:     p.reliableOfflineTCPOriginalsVersion,
 	}
 }
 
@@ -264,27 +267,29 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 	if err := packetwire.ValidateReliableFragmentVersions(contract.FragmentOriginalsVersion, contract.FragmentViewRecipeVersion); err != nil {
 		return err
 	}
-	if contract.FragmentOriginalsVersion != 0 && (offline != packetwire.OfflineProvenanceVersion ||
-		contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
-		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
+	authenticatedPacket := contract.Mode == management.ForwardingMode_FORWARDING_MODE_PACKETS &&
+		len(contract.PacketStreamGeneration) == streamregistration.GenerationSize &&
+		len(contract.LossReportPeerFingerprint) == sha256.Size
+	if contract.FragmentOriginalsVersion != 0 && (offline != packetwire.OfflineProvenanceVersion || !authenticatedPacket) {
 		return errors.New("physical fragment relay requires an authenticated file packet registration")
 	}
 	for _, liveVersion := range [...]uint32{contract.LiveFragmentOriginalsVersion, contract.BestEffortLiveFragmentOriginalsVersion} {
 		if liveVersion != 0 && (liveVersion != packetwire.LiveFragmentOriginalsVersion ||
-			profile != packetwire.OriginalPacketViewProfile || contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
-			len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
+			profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
 			return errors.New("live physical fragment relay requires a supported version, original packet view, and authenticated packet registration")
 		}
 	}
 	if contract.BestEffortReplayRelayVersion != 0 && (contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
-		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile ||
-		contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
-		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
+		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
 		return errors.New("best-effort replay relay requires exact file provenance and an authenticated packet registration")
 	}
 	if contract.OfflineTCPOriginalsVersion != 0 && (contract.OfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
 		contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion) {
 		return errors.New("physical TCP SIP relay requires a supported version and an authenticated best-effort file replay registration")
+	}
+	if contract.ReliableOfflineTCPOriginalsVersion != 0 && (contract.ReliableOfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
+		return errors.New("reliable TCP SIP relay requires a supported version and an authenticated original-view file packet registration")
 	}
 
 	contract.PacketViewProfile = profile
@@ -329,6 +334,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.LiveFragmentOriginalsVersion = contract.LiveFragmentOriginalsVersion
 		existing.bestEffortLiveFragmentOriginalsVersion = contract.BestEffortLiveFragmentOriginalsVersion
 		existing.bestEffortReplayRelayVersion = contract.BestEffortReplayRelayVersion
+		existing.reliableOfflineTCPOriginalsVersion = contract.ReliableOfflineTCPOriginalsVersion
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -408,6 +414,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 
 		bestEffortLiveFragmentOriginalsVersion: contract.BestEffortLiveFragmentOriginalsVersion,
 		bestEffortReplayRelayVersion:           contract.BestEffortReplayRelayVersion,
+		reliableOfflineTCPOriginalsVersion:     contract.ReliableOfflineTCPOriginalsVersion,
 	}
 
 	proc.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)

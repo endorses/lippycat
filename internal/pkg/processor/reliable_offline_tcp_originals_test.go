@@ -126,15 +126,18 @@ func TestReliableOfflineTCPOriginalsCustodyRecoversAndJoinsRetirement(t *testing
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), "open must match the pinned TCP SIP version")
 	require.Zero(t, p.packetCustody.store.OfflineTCPOriginalsVersion())
 	open.OfflineTcpOriginalsVersion = offer.OfflineTcpOriginalsVersion
-	for _, mutate := range []func(*data.ReliablePacketMessage){
-		func(open *data.ReliablePacketMessage) { open.LearnedEvidenceVersions = []uint32{1} },
-		func(open *data.ReliablePacketMessage) { open.RelayId = "relay" },
-		func(open *data.ReliablePacketMessage) { open.Identity.DestinationId = "upstream" },
+	for _, tc := range []struct {
+		code   codes.Code
+		mutate func(*data.ReliablePacketMessage)
+	}{
+		{codes.FailedPrecondition, func(open *data.ReliablePacketMessage) { open.LearnedEvidenceVersions = []uint32{1} }},
+		{codes.PermissionDenied, func(open *data.ReliablePacketMessage) { open.RelayId = "relay" }},
+		{codes.FailedPrecondition, func(open *data.ReliablePacketMessage) { open.Identity.DestinationId = "upstream" }},
 	} {
 		wrong := proto.CloneOf(open)
-		mutate(wrong)
+		tc.mutate(wrong)
 		_, err := openStream(registered, wrong).Recv()
-		require.Equal(t, codes.FailedPrecondition, status.Code(err))
+		require.Equal(t, tc.code, status.Code(err))
 	}
 	require.Zero(t, p.packetCustody.store.OfflineTCPOriginalsVersion())
 

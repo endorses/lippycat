@@ -27,16 +27,17 @@ import (
 type packetRegistrationService struct {
 	candidateService
 	data.UnimplementedReliablePacketServiceServer
-	expected              []byte
-	omitRelayHeader       bool
-	omitReliableHeader    bool
-	offer                 atomic.Uint32
-	liveOffer             atomic.Uint32
-	bestEffortLiveOffer   atomic.Uint32
-	bestEffortReplayOffer atomic.Uint32
-	offlineTCPReplayOffer atomic.Uint32
-	reliablePayloads      atomic.Int64
-	relayHandler          func(data.RelayDataService_StreamRelayPacketsServer) error
+	expected                      []byte
+	omitRelayHeader               bool
+	omitReliableHeader            bool
+	offer                         atomic.Uint32
+	liveOffer                     atomic.Uint32
+	bestEffortLiveOffer           atomic.Uint32
+	bestEffortReplayOffer         atomic.Uint32
+	offlineTCPReplayOffer         atomic.Uint32
+	reliableOfflineTCPReplayOffer atomic.Uint32
+	reliablePayloads              atomic.Int64
+	relayHandler                  func(data.RelayDataService_StreamRelayPacketsServer) error
 }
 
 func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
@@ -45,6 +46,7 @@ func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *
 	s.bestEffortLiveOffer.Store(req.BestEffortLiveFragmentOriginalsVersion)
 	s.bestEffortReplayOffer.Store(req.BestEffortReplayRelayVersion)
 	s.offlineTCPReplayOffer.Store(req.OfflineTcpOriginalsVersion)
+	s.reliableOfflineTCPReplayOffer.Store(req.ReliableOfflineTcpOriginalsVersion)
 	return s.candidateService.RegisterProcessor(ctx, req)
 }
 

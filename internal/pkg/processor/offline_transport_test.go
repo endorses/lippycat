@@ -179,6 +179,7 @@ func TestReliableOfflineRelayPreservesNegotiationAndDurableFacts(t *testing.T) {
 						registration.FragmentOriginalsVersion, registration.FragmentViewRecipeVersion = 0, 0
 						registration.BestEffortReplayRelayVersion = 0
 						registration.OfflineTcpOriginalsVersion = 0
+						registration.ReliableOfflineTcpOriginalsVersion = 0
 					}
 				}
 				return handler(ctx, request)

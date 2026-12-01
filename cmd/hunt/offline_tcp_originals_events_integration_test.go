@@ -21,34 +21,39 @@ import (
 
 func TestHuntVoIPFileTCPOriginalsCountAtPacketReceiver(t *testing.T) {
 	t.Run("direct-best-effort-ipv4", func(t *testing.T) {
-		testHuntVoIPFileTCPOriginalAccounting(t, false, nil)
+		testHuntVoIPFileTCPOriginalAccounting(t, false, false, nil)
 	})
 	t.Run("central-reliable-ipv6", func(t *testing.T) {
-		testHuntVoIPFileTCPOriginalAccounting(t, true, []string{"tcp-original-relay"})
+		testHuntVoIPFileTCPOriginalAccounting(t, true, false, []string{"tcp-original-relay"})
+	})
+	t.Run("fragmented-direct-best-effort-ipv4", func(t *testing.T) {
+		testHuntVoIPFileTCPOriginalAccounting(t, false, true, nil)
+	})
+	t.Run("fragmented-central-reliable-ipv6", func(t *testing.T) {
+		testHuntVoIPFileTCPOriginalAccounting(t, true, true, []string{"tcp-original-relay"})
 	})
 }
 
-func testHuntVoIPFileTCPOriginalAccounting(t *testing.T, ipv6 bool, relayIDs []string) {
+func testHuntVoIPFileTCPOriginalAccounting(t *testing.T, ipv6, fragmented bool, relayIDs []string) {
 	t.Helper()
 	dir := t.TempDir()
 	input, output := filepath.Join(dir, "input.pcap"), filepath.Join(dir, "selected.pcap")
+	records, messageBytes := packetReceiverTCPRecords(t, dir, ipv6, fragmented)
 	file, err := os.Create(input)
 	require.NoError(t, err)
 	writer := pcapgo.NewWriterNanos(file)
 	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	message := eventfixture.DialogMessage("selected", "count-original-frames", "INVITE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-1", "1 INVITE", "", "")
-	split := len(message) / 2
-	at := time.Unix(1_700_000_000, 942_143_567)
-	var records []tcpReplayRecord
 	var ipBytes int
-	sequence := uint32(109)
-	for idx, payload := range [][]byte{message[:split], message[split:]} {
-		frame := replayTCPEthernetFrame(t, ipv6, sequence, payload)
-		sequence += uint32(len(payload))
-		info := gopacket.CaptureInfo{Timestamp: at.Add(time.Duration(idx) * 2 * time.Second), CaptureLength: len(frame), Length: len(frame)}
-		records = append(records, tcpReplayRecord{data: frame, info: info})
-		ipBytes += len(frame) - 14
-		require.NoError(t, writer.WritePacket(info, frame))
+	first, last := records[0].info.Timestamp, records[0].info.Timestamp
+	for _, record := range records {
+		ipBytes += len(record.data) - 14
+		if record.info.Timestamp.Before(first) {
+			first = record.info.Timestamp
+		}
+		if record.info.Timestamp.After(last) {
+			last = record.info.Timestamp
+		}
+		require.NoError(t, writer.WritePacket(record.info, record.data))
 	}
 	require.NoError(t, file.Close())
 
@@ -60,7 +65,11 @@ func testHuntVoIPFileTCPOriginalAccounting(t *testing.T, ipv6 bool, relayIDs []s
 	}
 	filter := &management.Filter{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true}
 	terminalFilters := []*management.Filter{filter}
-	args := []string{"--tls-ca=" + trust, "--preserve-tcp-originals"}
+	originalsFlag := "--preserve-tcp-originals"
+	if fragmented {
+		originalsFlag = "--preserve-fragmented-tcp-originals"
+	}
+	args := []string{"--tls-ca=" + trust, originalsFlag}
 	if len(relayIDs) != 0 {
 		initializeCentralFragmentOrigin(t, dir, tcpReplayHunter, tcpReplayCentral, identities[tcpReplayCentral].cert)
 		config.PacketCustody = terminalFragmentStore(t, dir, tcpReplayCentral, identities[tcpReplayCentral])
@@ -120,10 +129,34 @@ func testHuntVoIPFileTCPOriginalAccounting(t *testing.T, ipv6 bool, relayIDs []s
 	require.Equal(t, "tcp", conn.Protocol)
 	require.Equal(t, "filtered", conn.Scope)
 	require.True(t, conn.Partial)
-	require.InDelta(t, float64(at.UnixNano())/1e9, conn.Started, 0.000001)
-	require.EqualValues(t, 2, conn.Duration)
+	require.InDelta(t, float64(first.UnixNano())/1e9, conn.Started, 0.000001)
+	require.InDelta(t, last.Sub(first).Seconds(), conn.Duration, 0.000001)
 	require.EqualValues(t, len(records), conn.OriginPackets)
 	require.EqualValues(t, ipBytes, conn.OriginIPBytes)
-	require.EqualValues(t, len(message), conn.OriginBytes)
+	require.EqualValues(t, messageBytes, conn.OriginBytes)
 	require.ErrorIs(t, decoder.Decode(&conn), io.EOF)
+}
+
+func packetReceiverTCPRecords(t *testing.T, dir string, ipv6, fragmented bool) ([]tcpReplayRecord, int) {
+	t.Helper()
+	callID := "count-original-frames"
+	if fragmented {
+		callID = "fragmented-tcp-replay"
+	}
+	message := eventfixture.DialogMessage("selected", callID, "INVITE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-1", "1 INVITE", "", "")
+	if fragmented {
+		records, _, _ := writeFragmentedTCPReplayFixture(t, filepath.Join(dir, "fragment-fixture.pcap"), ipv6)
+		return records, len(message)
+	}
+	split := len(message) / 2
+	at := time.Unix(1_700_000_000, 942_143_567)
+	records := make([]tcpReplayRecord, 0, 2)
+	sequence := uint32(109)
+	for idx, payload := range [][]byte{message[:split], message[split:]} {
+		frame := replayTCPEthernetFrame(t, ipv6, sequence, payload)
+		sequence += uint32(len(payload))
+		info := gopacket.CaptureInfo{Timestamp: at.Add(time.Duration(idx) * 2 * time.Second), CaptureLength: len(frame), Length: len(frame)}
+		records = append(records, tcpReplayRecord{data: frame, info: info})
+	}
+	return records, len(message)
 }

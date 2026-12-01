@@ -20,7 +20,12 @@ import (
 type preparedPacketEvent struct {
 	file         bool
 	info         capture.PacketInfo
-	tcpOriginals []capture.PacketInfo
+	tcpOriginals preparedTCPOriginalEvent
+}
+
+type preparedTCPOriginalEvent struct {
+	whole      []capture.PacketInfo
+	fragmented capture.VerifiedTCPConnection
 }
 
 // validatePreparedPacketFacts validates the entire physical projection before any
@@ -217,17 +222,24 @@ func (p *Processor) emitPreparedProtocolEvents(batch *source.PacketBatch, packet
 }
 
 func (p *Processor) observePreparedFileEvent(owner string, source eventanalysis.Source, input preparedPacketEvent) error {
+	remoteOwner := isRemotePreparedOwner(owner)
+	if input.tcpOriginals.fragmented.Len() != 0 {
+		if !remoteOwner {
+			owner = ""
+		}
+		return p.eventRuntime.ObservePreparedSelectedTCPConnection(owner, source, input.info, input.tcpOriginals.fragmented)
+	}
 	observe := p.eventRuntime.ObservePreparedPacket
-	if isRemotePreparedOwner(owner) {
+	if remoteOwner {
 		observe = func(source eventanalysis.Source, info capture.PacketInfo) error {
 			return p.eventRuntime.ObservePreparedPacketForOwner(owner, source, info)
 		}
 	}
-	if len(input.tcpOriginals) == 0 {
+	if len(input.tcpOriginals.whole) == 0 {
 		return observe(source, input.info)
 	}
 	source.CaptureScope, source.Partial = events.CaptureScopeFiltered, true
-	for _, original := range input.tcpOriginals {
+	for _, original := range input.tcpOriginals.whole {
 		if err := observe(source, original); err != nil {
 			return err
 		}

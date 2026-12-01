@@ -18,6 +18,47 @@ func (r *Runtime) ObserveSelectedTCPConnection(source Source, group capture.Veri
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.notifyCounterObserversLocked()
+	domain := clockdomain.Replay
+	if group.Live() {
+		domain = clockdomain.Live
+	}
+	return r.observeSelectedTCPConnectionLocked(source, group, progress, progressKnown, domain, true)
+}
+
+// ObservePreparedSelectedTCPConnection counts a verified file group inside
+// the same admitted timeline as its logical packet product.
+func (r *Runtime) ObservePreparedSelectedTCPConnection(owner string, source Source, info capture.PacketInfo, group capture.VerifiedTCPConnection) error {
+	physical, err := validatePreparedPacket(info)
+	if err != nil {
+		return err
+	}
+	if group.Live() || group.Len() == 0 || info.ObservationScope != source.ObservationScope {
+		return fmt.Errorf("verified TCP file connection differs from the prepared capture source")
+	}
+	for i := 0; i < group.Len(); i++ {
+		if group.Record(i).Timestamp.After(info.ObservationTime) {
+			return fmt.Errorf("TCP connection record exceeds prepared observation progress")
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	defer r.notifyCounterObserversLocked()
+	if r.closed {
+		return fmt.Errorf("event analysis runtime is closed")
+	}
+	domain := clockdomain.Replay
+	if owner == "" {
+		err = r.admitPreparedReplay(physical)
+	} else {
+		domain, err = r.preparedSessionDomain(owner, physical, true)
+	}
+	if err != nil {
+		return err
+	}
+	return r.observeSelectedTCPConnectionLocked(source, group, info.ObservationTime, true, domain, false)
+}
+
+func (r *Runtime) observeSelectedTCPConnectionLocked(source Source, group capture.VerifiedTCPConnection, progress time.Time, progressKnown bool, domain clockdomain.Domain, native bool) error {
 	if r.closed {
 		return fmt.Errorf("event analysis runtime is closed")
 	}
@@ -25,12 +66,10 @@ func (r *Runtime) ObserveSelectedTCPConnection(source Source, group capture.Veri
 	if group.Len() == 0 || !scope.Available() || source.InputFile != scope.InputFile() {
 		return fmt.Errorf("TCP connection requires verified contributors with a known capture source")
 	}
-	domain := clockdomain.Replay
 	if group.Live() {
 		if source.InputFile != "" || scope.CaptureEpoch() == "" || source.InterfaceName == "" || source.InterfaceName != scope.InterfaceName() {
 			return fmt.Errorf("TCP connection requires a named live capture source")
 		}
-		domain = clockdomain.Live
 	} else if source.InputFile == "" {
 		return fmt.Errorf("TCP connection requires a known file capture source")
 	}
@@ -43,19 +82,24 @@ func (r *Runtime) ObserveSelectedTCPConnection(source Source, group capture.Veri
 	source.CheckedEncapsulationScope = group.Scope()
 	src, dst, srcPort, dstPort := group.Endpoints()
 	meta := &data.PacketMetadata{SrcIp: src, DstIp: dst, SrcPort: uint32(srcPort), DstPort: uint32(dstPort), Transport: "tcp"}
+	captureScope := source.CaptureScope
+	if captureScope == "" {
+		captureScope = events.CaptureScopeFiltered
+	}
+	partial := source.Partial || captureScope == events.CaptureScopeFiltered
 	first := group.Record(0).Timestamp
-	base, err := baseEnvelope(source, meta, first, events.CaptureScopeFiltered, true)
+	base, err := baseEnvelope(source, meta, first, captureScope, partial)
 	if err != nil {
 		return err
 	}
-	if domain == clockdomain.Replay {
+	if domain == clockdomain.Replay && native {
 		if err := r.admitNativeReplay(); err != nil {
 			return err
 		}
 	}
 	restore := r.selectDomain(domain)
 	defer restore()
-	source.nativeLive = r.separateLiveRetention()
+	source.nativeLive = native && r.separateLiveRetention()
 	identityScope, err := r.observationIdentityScope(source, base)
 	if err != nil {
 		return fmt.Errorf("TCP connection identity scope: %w", err)
@@ -73,13 +117,13 @@ func (r *Runtime) ObserveSelectedTCPConnection(source Source, group capture.Veri
 	}
 	// Advance the established capture frontier once. The entire group has one
 	// admission decision, and its individual timestamps still bound the row.
-	r.advanceObservation(newest, true, &nativeObservation{progress: progress, progressKnown: domain == clockdomain.Replay && progressKnown})
+	r.advanceObservation(newest, true, &nativeObservation{progress: progress, progressKnown: !group.Live() && progressKnown})
 	flowDomain := r.flowRetentionDomain(source)
 	retention := &r.watermark
 	if source.nativeLive {
 		retention = &r.liveFlowClocks.local
 	}
-	env, err := r.envelope(source, meta, first, events.CaptureScopeFiltered, true)
+	env, err := r.envelope(source, meta, first, captureScope, partial)
 	if err != nil {
 		return err
 	}

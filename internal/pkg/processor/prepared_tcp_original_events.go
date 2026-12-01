@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -14,15 +15,18 @@ import (
 
 // preparedTCPOriginalEventInputs borrows one verified packet product's physical
 // observations. Packet custody and duplicate selection still own the product as
-// a group. Fragmented records use their existing logical analysis path.
-func preparedTCPOriginalEventInputs(envelope *pipeline.PacketEnvelope, input capture.PacketInfo) ([]capture.PacketInfo, error) {
-	if len(envelope.TCPOriginals) == 0 || len(envelope.TCPOriginalFragmentCompletions) != 0 {
-		return nil, nil
+// a group. Fragmented members supply connection facts after whole-group proof.
+func preparedTCPOriginalEventInputs(envelope *pipeline.PacketEnvelope, input capture.PacketInfo) (preparedTCPOriginalEvent, error) {
+	var out preparedTCPOriginalEvent
+	if len(envelope.TCPOriginals) == 0 {
+		return out, nil
 	}
+	fragmentMembership := envelope.TCPOriginalFragmentCompletions
 	if input.Provenance == nil || !input.Provenance.Derived || input.Original != nil ||
 		len(envelope.TCPOriginals) != len(envelope.TCPOriginalOrdinals) ||
-		len(envelope.TCPOriginals) > packetwire.MaxOfflineTCPOriginalRecords {
-		return nil, fmt.Errorf("physical TCP SIP event records differ from their admitted group")
+		len(envelope.TCPOriginals) > packetwire.MaxOfflineTCPOriginalRecords ||
+		len(fragmentMembership) != 0 && len(fragmentMembership) != len(envelope.TCPOriginals) {
+		return out, fmt.Errorf("physical TCP SIP event records differ from their admitted group")
 	}
 	records := make([]packetview.TCPOriginalRecord, len(envelope.TCPOriginals))
 	for i, original := range envelope.TCPOriginals {
@@ -31,22 +35,35 @@ func preparedTCPOriginalEventInputs(envelope *pipeline.PacketEnvelope, input cap
 			len(original.Recipe().Steps) != 0 || ci.Timestamp.IsZero() || ci.Timestamp.After(input.ObservationTime) ||
 			ci.InterfaceIndex != input.Provenance.OriginalCapture.InterfaceIndex ||
 			i > 0 && ordinal <= records[i-1].PhysicalOrdinal {
-			return nil, fmt.Errorf("physical TCP SIP event record %d differs from its admitted original", i)
+			return out, fmt.Errorf("physical TCP SIP event record %d differs from its admitted original", i)
 		}
 		records[i] = packetview.TCPOriginalRecord{Data: original.Data(), Capture: ci, PhysicalOrdinal: ordinal}
+		if len(fragmentMembership) != 0 {
+			records[i].FragmentCompletion = fragmentMembership[i]
+		}
 	}
-	_, path, err := capture.VerifyOfflineTCPSIPOriginals(records, envelope.Data, *input.Provenance)
+	var path observationscope.Scope
+	var err error
+	if len(fragmentMembership) == 0 {
+		_, path, err = capture.VerifyOfflineTCPSIPOriginals(records, envelope.Data, *input.Provenance)
+	} else {
+		out.fragmented, err = capture.VerifyFiniteFragmentedTCPSIPConnection(records, envelope.Data, *input.Provenance)
+		path = out.fragmented.Scope()
+	}
 	if err != nil {
-		return nil, fmt.Errorf("verify physical TCP SIP event coverage: %w", err)
+		return out, fmt.Errorf("verify physical TCP SIP event coverage: %w", err)
 	}
 	pathLayers, pathKnown := path.Encapsulation()
 	scopeLayers, scopeKnown := input.ObservationScope.Encapsulation()
 	if pathKnown != scopeKnown || !slices.Equal(pathLayers, scopeLayers) ||
 		path.IPVersion() != input.ObservationScope.IPVersion() {
-		return nil, fmt.Errorf("physical TCP SIP event records differ from the admitted encapsulation")
+		return out, fmt.Errorf("physical TCP SIP event records differ from the admitted encapsulation")
+	}
+	if out.fragmented.Len() != 0 {
+		return out, nil
 	}
 
-	physical := make([]capture.PacketInfo, len(records))
+	out.whole = make([]capture.PacketInfo, len(records))
 	for i, record := range records {
 		original := envelope.TCPOriginals[i]
 		decoded := packetview.DecodeOuter(original.Data(), original.LinkType()).Packet
@@ -56,10 +73,10 @@ func preparedTCPOriginalEventInputs(envelope *pipeline.PacketEnvelope, input cap
 		provenance.PhysicalOrdinal = record.PhysicalOrdinal
 		provenance.OriginalCapture, provenance.EffectiveCapture = record.Capture, record.Capture
 		provenance.EffectiveLinkType = original.LinkType()
-		physical[i] = input
-		physical[i].Packet, physical[i].LinkType = decoded, original.LinkType()
-		physical[i].Original, physical[i].Provenance = original, &provenance
-		physical[i].NativeEncapsulationScope = path
+		out.whole[i] = input
+		out.whole[i].Packet, out.whole[i].LinkType = decoded, original.LinkType()
+		out.whole[i].Original, out.whole[i].Provenance = original, &provenance
+		out.whole[i].NativeEncapsulationScope = path
 	}
-	return physical, nil
+	return out, nil
 }

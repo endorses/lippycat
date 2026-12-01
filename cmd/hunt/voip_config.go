@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
@@ -65,6 +66,14 @@ func resolveHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterVoIPCo
 		}
 	}
 	c.SIPPorts, c.RTPPortRanges = values[0], values[1]
+	// The shared parser skips blank members. Only exactly empty text clears this setting.
+	if c.SIPPorts != "" {
+		for member := range strings.SplitSeq(c.SIPPorts, ",") {
+			if strings.TrimSpace(member) == "" {
+				return c, fmt.Errorf("hunter.voip.sip_ports must not contain empty port entries")
+			}
+		}
+	}
 	c.Ports, err = voip.ParsePorts(c.SIPPorts)
 	if err != nil {
 		return c, fmt.Errorf("hunter.voip.sip_ports must contain valid comma-separated ports in 1-65535")

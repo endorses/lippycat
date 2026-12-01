@@ -302,6 +302,8 @@ sudo lc tap voip --no-filter-policy allow -i eth0 --sip-user alicent --insecure
 
 For live `tap voip`, `--tcp-sip-idle-timeout` controls reader inactivity after the TCP SIP reader receives data. The flag overrides `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, then YAML `voip.tcp_sip_idle_timeout`. Use an explicit unit such as `2s`, or zero for the 120-second default. File replay uses its capture clock. `--tcp-max-streams` overrides `LIPPYCAT_VOIP_MAX_STREAMS`, then YAML `voip.max_streams`. Supply an unsigned decimal count. Both directions share one connection slot, and zero means unlimited.
 
+In ordinary `tap voip`, an active `conn` log can count whole original TCP segments that contribute to an eligible selected SIP message even when no PCAP output is configured. The connection row uses original packet counts, IP and TCP payload bytes, and capture times.
+
 VoIP capture with TLS and a per-call PCAP directory:
 
 <!-- i18n:skip -->

@@ -205,7 +205,24 @@ Give each raw-packet or event destination its own directory with one process own
 
 A bound configuration refuses an unbound version-1 event backlog before mutation. Drain it with a matching older release and its original configuration, or retain/quarantine the complete directory; there is no trusted automatic migration. An empty version-1 event store may bind as version 2. Any destination-access mutation selects event storage version 3 permanently, including after re-enabling the destination.
 
-Raw packet stores preserve their immutable initialization anchor. Checkpoints start at version 1; capture-epoch rotation selects version 2, offline provenance version 3, and sender retirement version 4. Higher versions retain earlier applicable features. The destination-access extension remains present across enable and epoch rotation; older strict readers that do not support it reject the store. Roll back the binary only before an incompatible format mutation or to a release supporting the exact store. No downgrade utility is available.
+Raw packet stores preserve their immutable initialization anchor. Hunter spool checkpoints start at version 1. Capture-epoch rotation requires version 2 or later, exact file provenance requires version 3 or later, and sender retirement requires version 4 or later. Processor custody starts at version 1. Exact file provenance requires version 2 or later, and session retirement requires version 3 or later.
+
+Each profile that preserves original records requires a minimum on-disk checkpoint version.
+
+| Preserved packet profile | Hunter spool minimum | Processor custody minimum |
+| --- | ---: | ---: |
+| File replay with IP fragment originals | 5 | 4 |
+| Live capture with IP fragment originals | 6 | 5 |
+| File replay with TCP SIP originals | 7 | 6 |
+| Live capture with TCP SIP originals | 8 | 7 |
+| File replay with fragmented TCP SIP originals | 9 | 8 |
+| Live capture with fragmented TCP SIP originals | 10 | 9 |
+
+Reliable routes negotiate the stored packet profile separately from the checkpoint version. A reopened hunter spool offers its stored profile even if the capture flag is omitted. Upgrade the terminal processor and applicable relays before enabling a new profile at the hunter. The terminal processor prepares its custody store before signing readiness. An incompatible route refuses the profile before batch data is sent.
+
+Preparing a fragmented TCP SIP profile on the hunter for the first time requires a capture epoch with no assigned sequences or retirement request. Use a separate spool when the existing spool is already prepared for an incompatible profile. Preparing a profile can advance a checkpoint before any batch is delivered.
+
+The destination-access extension persists across re-enabling the destination and rotating the capture epoch. The first committed spool loss with a measured packet-product count adds `LossProducts`. The extension has its own version and can be added without advancing the enclosing checkpoint version. An older strict reader can refuse a checkpoint with either extension even when it recognizes the enclosing version. Before rolling back, verify that the target release supports the committed checkpoint format and every extension present in the store.
 
 ## Observe and Recover {#observe-and-recover}
 

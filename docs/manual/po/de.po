@@ -8732,6 +8732,10 @@ msgstr "Reine UDP-VoIP-Erfassung."
 msgid "`hunter.voip.udp_only`"
 msgstr "`hunter.voip.udp_only`"
 
+#: src/appendices/config-reference.md:700
+msgid "Set hunter SIP ports with `--sip-port`, then `LIPPYCAT_HUNTER_VOIP_SIP_PORTS`, then the selected YAML `hunter.voip.sip_ports`. Use a comma-separated list of ports from 1 through 65535. Whitespace around a port is allowed. Empty list members cause a startup error. An exact empty string clears the port restriction."
+msgstr "Der Hunter verwendet für SIP-Ports zuerst `--sip-port`, dann `LIPPYCAT_HUNTER_VOIP_SIP_PORTS` und anschließend `hunter.voip.sip_ports` aus der ausgewählten YAML-Datei. Geben Sie eine durch Kommas getrennte Liste von Ports zwischen 1 und 65535 an. Leerzeichen um einen Port sind zulässig. Leere Listeneinträge führen zu einem Startfehler. Eine vollständig leere Zeichenfolge hebt die Portbeschränkung auf."
+
 #: src/appendices/config-reference.md:492
 msgid "**`hunter.voip_filter` — GPU-accelerated VoIP filtering:**"
 msgstr "**`hunter.voip_filter` — GPU-beschleunigte VoIP-Filterung:**"
@@ -18533,6 +18537,10 @@ msgstr "Der häufigste Tap-Modus. PCAP pro Anruf ist standardmäßig aktiviert:"
 #: src/part3-distributed/tap.md:137
 msgid "VoIP capture with SIP user filtering:"
 msgstr "VoIP-Erfassung mit SIP-Benutzerfilterung:"
+
+#: src/part3-distributed/tap.md:305
+msgid "In ordinary `tap voip`, an active `conn` log can count whole original TCP segments that contribute to an eligible selected SIP message even when no PCAP output is configured. The connection row uses original packet counts, IP and TCP payload bytes, and capture times."
+msgstr "Im gewöhnlichen Modus `tap voip` kann ein aktives `conn`-Protokoll vollständige ursprüngliche TCP-Segmente zählen, die zu einer geeigneten ausgewählten SIP-Nachricht beitragen, auch wenn keine PCAP-Ausgabe eingerichtet ist. Der Verbindungseintrag verwendet die ursprünglichen Paketanzahlen, IP- und TCP-Nutzlastbytes sowie die Erfassungszeiten."
 
 #: src/part3-distributed/tap.md:145
 msgid "VoIP capture with TLS and a per-call PCAP directory:"
@@ -44201,9 +44209,129 @@ msgstr "Geben Sie jedem Rohpaket- oder Ereignisziel ein eigenes Verzeichnis mit 
 msgid "A bound configuration refuses an unbound version-1 event backlog before mutation. Drain it with a matching older release and its original configuration, or retain/quarantine the complete directory; there is no trusted automatic migration. An empty version-1 event store may bind as version 2. Any destination-access mutation selects event storage version 3 permanently, including after re-enabling the destination."
 msgstr "Eine gebundene Konfiguration lehnt einen ungebundenen Ereignisrückstau der Version 1 vor jeder Änderung ab. Übermitteln Sie ihn vollständig mit einer passenden älteren Version und seiner ursprünglichen Konfiguration, oder bewahren Sie das vollständige Verzeichnis auf beziehungsweise isolieren Sie es; es gibt keine vertrauenswürdige automatische Migration. Ein leerer Ereignisspeicher der Version 1 kann als Version 2 gebunden werden. Jede Änderung des Zielzugriffs wählt dauerhaft Ereignisspeicherversion 3, auch nach erneutem Aktivieren des Ziels."
 
-#: src/part3-distributed/processor-failover.md:176
-msgid "Raw packet stores preserve their immutable initialization anchor. Checkpoints start at version 1; capture-epoch rotation selects version 2, offline provenance version 3, and sender retirement version 4. Higher versions retain earlier applicable features. The destination-access extension remains present across enable and epoch rotation; older strict readers that do not support it reject the store. Roll back the binary only before an incompatible format mutation or to a release supporting the exact store. No downgrade utility is available."
-msgstr "Rohpaketspeicher bewahren ihren unveränderlichen Initialisierungsanker. Prüfpunkte beginnen mit Version 1; die Rotation der Erfassungsepoche wählt Version 2, Offline-Provenienz Version 3 und der Abschluss der Senderverwahrung Version 4. Höhere Versionen behalten zuvor geltende Funktionen bei. Die Zielzugriffserweiterung bleibt beim Aktivieren und bei Epochenrotation erhalten; ältere strikte Leser ohne deren Unterstützung lehnen den Speicher ab. Kehren Sie nur vor einer inkompatiblen Formatänderung zu einer älteren Binärversion zurück oder verwenden Sie eine Version, die den exakten Speicher unterstützt. Ein Werkzeug zum Herabstufen ist nicht verfügbar."
+#: src/part3-distributed/processor-failover.md:208
+msgid ""
+"Raw packet stores preserve their immutable initialization anchor. Hunter "
+"spool checkpoints start at version 1. Capture-epoch rotation requires "
+"version 2 or later, exact file provenance requires version 3 or later, and "
+"sender retirement requires version 4 or later. Processor custody starts at "
+"version 1. Exact file provenance requires version 2 or later, and session "
+"retirement requires version 3 or later."
+msgstr ""
+"Rohpaketspeicher behalten ihren unveränderlichen Initialisierungsanker. Die "
+"Prüfpunkte des Hunter-Spools beginnen mit Version 1. Die Rotation der "
+"Erfassungsepoche erfordert mindestens Version 2, die exakte Dateiprovenienz "
+"mindestens Version 3 und der Abschluss der Senderverwahrung mindestens "
+"Version 4. Die Verwahrung beim Prozessor beginnt mit Version 1. Exakte "
+"Dateiprovenienz erfordert mindestens Version 2 und der Abschluss einer "
+"Sitzung mindestens Version 3."
+
+#: src/part3-distributed/processor-failover.md:210
+msgid ""
+"Each profile that preserves original records requires a minimum on-disk "
+"checkpoint version."
+msgstr ""
+"Jedes Profil zur Aufbewahrung von Originaldatensätzen erfordert eine "
+"Mindestversion des Prüfpunkts auf dem Datenträger."
+
+#: src/part3-distributed/processor-failover.md:212
+msgid "Preserved packet profile"
+msgstr "Profil für Originalpakete"
+
+#: src/part3-distributed/processor-failover.md:212
+msgid "Hunter spool minimum"
+msgstr "Mindestversion des Hunter-Spools"
+
+#: src/part3-distributed/processor-failover.md:212
+msgid "Processor custody minimum"
+msgstr "Mindestversion der Prozessorverwahrung"
+
+#: src/part3-distributed/processor-failover.md:214
+msgid "File replay with IP fragment originals"
+msgstr "Dateiwiedergabe mit Original-IP-Fragmenten"
+
+#: src/part3-distributed/processor-failover.md:215
+msgid "Live capture with IP fragment originals"
+msgstr "Live-Erfassung mit Original-IP-Fragmenten"
+
+#: src/part3-distributed/processor-failover.md:216
+msgid "File replay with TCP SIP originals"
+msgstr "Dateiwiedergabe mit TCP-SIP-Originalen"
+
+#: src/part3-distributed/processor-failover.md:217
+msgid "Live capture with TCP SIP originals"
+msgstr "Live-Erfassung mit TCP-SIP-Originalen"
+
+#: src/part3-distributed/processor-failover.md:218
+msgid "File replay with fragmented TCP SIP originals"
+msgstr "Dateiwiedergabe mit fragmentierten TCP-SIP-Originalen"
+
+#: src/part3-distributed/processor-failover.md:219
+msgid "Live capture with fragmented TCP SIP originals"
+msgstr "Live-Erfassung mit fragmentierten TCP-SIP-Originalen"
+
+#: src/part3-distributed/processor-failover.md:221
+msgid ""
+"Reliable routes negotiate the stored packet profile separately from the "
+"checkpoint version. A reopened hunter spool offers its stored profile even "
+"if the capture flag is omitted. Upgrade the terminal processor and "
+"applicable relays before enabling a new profile at the hunter. The terminal "
+"processor prepares its custody store before signing readiness. An "
+"incompatible route refuses the profile before batch data is sent."
+msgstr ""
+"Zuverlässige Routen handeln das gespeicherte Paketprofil getrennt von der "
+"Prüfpunktversion aus. Nach dem erneuten Öffnen des Spools bietet der Hunter "
+"das gespeicherte Profil auch dann an, wenn die Erfassungsoption fehlt. "
+"Aktualisieren Sie den Zielprozessor und die beteiligten Relays, bevor Sie "
+"ein neues Profil am Hunter aktivieren. Der Zielprozessor bereitet seinen "
+"Verwahrungsspeicher vor, bevor er die Empfangsbereitschaft signiert. Eine "
+"inkompatible Route lehnt das Profil vor dem Senden von Batch-Daten ab."
+
+#: src/part3-distributed/processor-failover.md:223
+msgid ""
+"Preparing a fragmented TCP SIP profile on the hunter for the first time "
+"requires a capture epoch with no assigned sequences or retirement request. "
+"Use a separate spool when the existing spool is already prepared for an "
+"incompatible profile. Preparing a profile can advance a checkpoint before "
+"any batch is delivered."
+msgstr ""
+"Bei der erstmaligen Vorbereitung eines fragmentierten TCP-SIP-Profils am "
+"Hunter muss die Erfassungsepoche frei von zugewiesenen Sequenzen und "
+"Abschlussanforderungen sein. Verwenden Sie einen separaten Spool, falls der "
+"vorhandene Spool bereits für ein inkompatibles Profil vorbereitet ist. Die "
+"Profilvorbereitung kann die Prüfpunktversion erhöhen, bevor ein Batch "
+"übertragen wurde."
+
+#: src/part3-distributed/processor-failover.md:225
+msgid ""
+"The destination-access extension persists across re-enabling the destination "
+"and rotating the capture epoch. The first committed spool loss with a "
+"measured packet-product count adds `LossProducts`. The extension has its own "
+"version and can be added without advancing the enclosing checkpoint version. "
+"An older strict reader can refuse a checkpoint with either extension even "
+"when it recognizes the enclosing version. Before rolling back, verify that "
+"the target release supports the committed checkpoint format and every "
+"extension present in the store."
+msgstr ""
+"Die Erweiterung für den Zielzugriff bleibt bei einer erneuten Aktivierung "
+"des Ziels und bei der Rotation der Erfassungsepoche erhalten. Beim ersten "
+"dauerhaft bestätigten Verlust im Spool mit gemessener Anzahl an "
+"Paketprodukten kommt `LossProducts` hinzu. Die Erweiterung hat eine eigene "
+"Version und lässt sich hinzufügen, ohne die Version des umgebenden "
+"Prüfpunkts zu erhöhen. Ein älterer strikter Leser kann einen Prüfpunkt mit "
+"einer dieser Erweiterungen ablehnen, obwohl er die Prüfpunktversion erkennt. "
+"Prüfen Sie vor der Rückkehr zu einer älteren Version, ob sie das dauerhaft "
+"gespeicherte Prüfpunktformat und alle Erweiterungen im Speicher unterstützt."
+
+#: src/part3-distributed/processor-failover.md:216
+#: src/part3-distributed/processor-failover.md:217
+msgid "7"
+msgstr "7"
+
+#: src/part3-distributed/processor-failover.md:218
+#: src/part3-distributed/processor-failover.md:219
+msgid "9"
+msgstr "9"
 
 #: src/appendices/command-reference.md:774
 #: src/appendices/config-reference.md:555

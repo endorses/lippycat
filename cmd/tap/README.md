@@ -226,6 +226,8 @@ sudo lc tap voip --no-filter-policy allow -i eth0 --tcp-performance-mode high_pe
 sudo lc tap voip --no-filter-policy allow -i eth0 --tcp-max-streams 2000 --insecure
 ```
 
+An active `conn` log in ordinary VoIP tap can count whole original TCP segments that contributed to eligible selected SIP messages when no PCAP output is configured.
+
 `--sip-user` supplies a local SIP user/phone restriction for completed UDP and reassembled TCP messages. It checks `From`, `To` and `P-Asserted-Identity`, supports comma-separated wildcard patterns, and uses the existing phone-number normalization. A matching call can retain local eligibility only within its scoped call lifetime; unrelated or ambiguous media cannot borrow it. Managed selection and authorization still apply. `--no-filter-policy allow` permits standalone selection when no managed filters exist; a local user does not override the default `deny` policy. `--signalling-policy all` also remains subject to this local restriction.
 
 The local user setting resolves explicit `--sip-user` (or deprecated `--sipuser`), then `LIPPYCAT_TAP_VOIP_SIP_USER`, then selected YAML `tap.voip.sip_user` (legacy `tap.voip.sipuser`), then an empty default. An explicit empty string clears the lower-precedence user setting. Conflicting aliases at the same source are rejected; the two CLI aliases cannot be supplied together. Settings are validated and detached before startup, and separate tap runs do not share a surveillance list.

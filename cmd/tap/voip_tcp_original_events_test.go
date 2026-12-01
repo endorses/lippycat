@@ -12,6 +12,8 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -20,7 +22,7 @@ import (
 
 func TestTapVoIPFileTCPConnectionCountsPhysicalOriginals(t *testing.T) {
 	dir := t.TempDir()
-	input, output, calls := filepath.Join(dir, "input.pcap"), filepath.Join(dir, "output.pcap"), filepath.Join(dir, "calls")
+	input := filepath.Join(dir, "input.pcap")
 	at := time.Unix(1_700_000_000, 0)
 	message := tapLocalSIPMessage("alice", "tcp-original-events", "INVITE", "")
 	cut := len(message) / 2
@@ -49,11 +51,59 @@ func TestTapVoIPFileTCPConnectionCountsPhysicalOriginals(t *testing.T) {
 	filters := map[string]*management.Filter{
 		"selected": {Id: "selected", Type: management.FilterType_FILTER_SIP_USER, Enabled: true, Pattern: "alice", Revision: 1},
 	}
-	runTapVoIPFileWithCaptureArgs(t, dir, input, output, filters, "--sip-port=5060", "--per-call-pcap-dir="+calls)
-	for _, path := range []string{output, tapFragmentPCAPIn(t, calls)} {
-		checkTapLocalSIPOriginals(t, tapLocalSIPReadOutput(t, path), frames)
+	t.Run("PCAP and conn log", func(t *testing.T) {
+		dir := t.TempDir()
+		output, calls := filepath.Join(dir, "output.pcap"), filepath.Join(dir, "calls")
+		runTapVoIPFileWithCaptureArgs(t, dir, input, output, filters, "--sip-port=5060", "--per-call-pcap-dir="+calls)
+		for _, path := range []string{output, tapFragmentPCAPIn(t, calls)} {
+			checkTapLocalSIPOriginals(t, tapLocalSIPReadOutput(t, path), frames)
+		}
+		checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), at, at.Add(2*time.Second), len(frames), ipBytes, len(message), 0)
+	})
+	for _, test := range []struct {
+		name, streams string
+	}{
+		{name: "conn log only", streams: "conn"},
+		{name: "default log streams"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			runTapVoIPFileWithCaptureArgs(t, dir, input, "", filters, "--sip-port=5060", "--per-call-pcap=false", "--log-streams="+test.streams)
+			checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), at, at.Add(2*time.Second), len(frames), ipBytes, len(message), 0)
+			pcapFiles, err := filepath.Glob(filepath.Join(dir, "*.pcap"))
+			require.NoError(t, err)
+			require.Empty(t, pcapFiles)
+			require.NoDirExists(t, filepath.Join(dir, "pcaps"))
+		})
 	}
-	checkTapTCPOriginalConnection(t, filepath.Join(dir, "conn.log"), at, at.Add(2*time.Second), len(frames), ipBytes, len(message), 0)
+}
+
+func TestTapVoIPConnLogRetentionDemand(t *testing.T) {
+	for _, test := range []struct {
+		name, stage, upstream string
+		streams               []string
+		endpoints             []failover.Endpoint
+		want                  bool
+	}{
+		{name: "default streams at terminal", want: true},
+		{name: "conn among explicit streams", streams: []string{"dns", "conn"}, want: true},
+		{name: "other streams only", streams: []string{"dns", "notice"}},
+		{name: "terminal with upstream", stage: "terminal", upstream: "upstream:55555"},
+		{name: "terminal with endpoint list", stage: "terminal", endpoints: []failover.Endpoint{{Address: "upstream:55555"}}},
+		{name: "all stages with upstream", stage: "all", upstream: "upstream:55555", want: true},
+		{name: "no stage", stage: "none"},
+		{name: "unknown stage", stage: "unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			logs := &processor.StructuredLogConfig{Enabled: true, Directory: "logs", Streams: test.streams, EmitStage: test.stage}
+			config := processor.Config{LogConfig: logs, UpstreamAddr: test.upstream, UpstreamProcessors: test.endpoints}
+			require.Equal(t, test.want, tapVoIPWritesConnLog(config))
+		})
+	}
+
+	require.False(t, tapVoIPWritesConnLog(processor.Config{}))
+	require.False(t, tapVoIPWritesConnLog(processor.Config{LogConfig: &processor.StructuredLogConfig{Directory: "logs"}}))
+	require.False(t, tapVoIPWritesConnLog(processor.Config{LogConfig: &processor.StructuredLogConfig{Enabled: true}}))
 }
 
 func checkTapTCPOriginalConnection(t *testing.T, path string, first, last time.Time, packets int, ipBytes uint64, payloadBytes int, tolerance time.Duration) {

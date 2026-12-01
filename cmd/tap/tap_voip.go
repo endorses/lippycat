@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -528,7 +529,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	}
 
 	retainTCPOriginals := !config.LIEnabled && !config.LIHandover.Enabled && policies.Media == voip.MediaLocal &&
-		policies.Signalling != voip.SignallingNone && (config.WriteFile != "" || pcapWriterConfig != nil)
+		policies.Signalling != voip.SignallingNone && (config.WriteFile != "" || pcapWriterConfig != nil || tapVoIPWritesConnLog(config))
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("voip"), tapRuntimeHooks{
 		NoFilterPolicy:         tapPreparedNoFilterPolicy(cmd),
 		EventTransport:         tapPreparedEventTransport(cmd),
@@ -672,6 +673,22 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	}
 	runtimeStarted = true
 	return runtime.run("VoIP Tap node", config)
+}
+
+func tapVoIPWritesConnLog(config processor.Config) bool {
+	logs := config.LogConfig
+	if logs == nil || !logs.Enabled || logs.Directory == "" ||
+		len(logs.Streams) != 0 && !slices.Contains(logs.Streams, "conn") {
+		return false
+	}
+	switch logs.EmitStage {
+	case "all":
+		return true
+	case "", "terminal":
+		return config.UpstreamAddr == "" && len(config.UpstreamProcessors) == 0
+	default:
+		return false
+	}
 }
 
 func tapVoIPCompletionConfig() *processor.CallCompletionMonitorConfig {

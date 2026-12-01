@@ -9291,6 +9291,10 @@ msgstr "Captura VoIP només UDP."
 msgid "`hunter.voip.udp_only`"
 msgstr "`hunter.voip.udp_only`"
 
+#: src/appendices/config-reference.md:700
+msgid "Set hunter SIP ports with `--sip-port`, then `LIPPYCAT_HUNTER_VOIP_SIP_PORTS`, then the selected YAML `hunter.voip.sip_ports`. Use a comma-separated list of ports from 1 through 65535. Whitespace around a port is allowed. Empty list members cause a startup error. An exact empty string clears the port restriction."
+msgstr "El hunter resol els ports SIP amb `--sip-port`, després amb `LIPPYCAT_HUNTER_VOIP_SIP_PORTS` i finalment amb `hunter.voip.sip_ports` del YAML seleccionat. Feu servir una llista de ports de l’1 al 65535 separats per comes. Es permeten espais al voltant d’un port. Els elements buits de la llista provoquen un error d’arrencada. Una cadena completament buida elimina la restricció de ports."
+
 #: src/appendices/config-reference.md:546
 msgid "**`hunter.voip_filter` — GPU-accelerated VoIP filtering:**"
 msgstr "**`hunter.voip_filter` — Filtratge VoIP accelerat per GPU:**"
@@ -19466,6 +19470,10 @@ msgstr ""
 #: src/part3-distributed/tap.md:137
 msgid "VoIP capture with SIP user filtering:"
 msgstr "Captura VoIP amb filtratge d'usuari SIP:"
+
+#: src/part3-distributed/tap.md:305
+msgid "In ordinary `tap voip`, an active `conn` log can count whole original TCP segments that contribute to an eligible selected SIP message even when no PCAP output is configured. The connection row uses original packet counts, IP and TCP payload bytes, and capture times."
+msgstr "En el mode ordinari `tap voip`, un registre `conn` actiu pot comptar els segments TCP originals sencers que contribueixen a un missatge SIP seleccionat i apte, encara que no hi hagi cap sortida PCAP configurada. La fila de connexió utilitza els recomptes dels paquets originals, els bytes IP i de càrrega útil TCP i les hores de captura."
 
 #: src/part3-distributed/tap.md:145
 msgid "VoIP capture with TLS and a per-call PCAP directory:"
@@ -44029,9 +44037,129 @@ msgstr "Assigneu a cada destinació de paquets en brut o d’esdeveniments un di
 msgid "A bound configuration refuses an unbound version-1 event backlog before mutation. Drain it with a matching older release and its original configuration, or retain/quarantine the complete directory; there is no trusted automatic migration. An empty version-1 event store may bind as version 2. Any destination-access mutation selects event storage version 3 permanently, including after re-enabling the destination."
 msgstr "Una configuració vinculada rebutja una cua pendent d’esdeveniments no vinculada de la versió 1 abans de modificar-la. Buideu-la mitjançant una versió antiga compatible i la configuració original, o conserveu el directori complet, si cal en quarantena; no hi ha cap migració automàtica de confiança. Un magatzem d’esdeveniments buit de la versió 1 es pot vincular com a versió 2. Qualsevol modificació de l’accés a la destinació selecciona permanentment la versió 3 del magatzem d’esdeveniments, també després de tornar a activar la destinació."
 
-#: src/part3-distributed/processor-failover.md:176
-msgid "Raw packet stores preserve their immutable initialization anchor. Checkpoints start at version 1; capture-epoch rotation selects version 2, offline provenance version 3, and sender retirement version 4. Higher versions retain earlier applicable features. The destination-access extension remains present across enable and epoch rotation; older strict readers that do not support it reject the store. Roll back the binary only before an incompatible format mutation or to a release supporting the exact store. No downgrade utility is available."
-msgstr "Els magatzems de paquets en brut conserven l’ancoratge d’inicialització immutable. Els punts de control comencen amb la versió 1; la rotació de l’època de captura selecciona la versió 2, la procedència fora de línia la versió 3 i la retirada de l’emissor la versió 4. Les versions superiors conserven les funcions anteriors aplicables. L’extensió d’accés a la destinació es manté després de l’activació i de la rotació d’època; els lectors estrictes antics que no l’admeten rebutgen el magatzem. Torneu a un binari anterior només abans d’una modificació de format incompatible o a una versió que admeti el magatzem exacte. No hi ha cap utilitat de retorn a versions anteriors."
+#: src/part3-distributed/processor-failover.md:208
+msgid ""
+"Raw packet stores preserve their immutable initialization anchor. Hunter "
+"spool checkpoints start at version 1. Capture-epoch rotation requires "
+"version 2 or later, exact file provenance requires version 3 or later, and "
+"sender retirement requires version 4 or later. Processor custody starts at "
+"version 1. Exact file provenance requires version 2 or later, and session "
+"retirement requires version 3 or later."
+msgstr ""
+"Els magatzems de paquets en brut conserven l’ancoratge d’inicialització "
+"immutable. Els punts de control de la cua persistent del hunter comencen a "
+"la versió 1. La rotació de l’època de captura requereix la versió 2 o "
+"posterior, la procedència exacta de fitxer requereix la versió 3 o posterior "
+"i la retirada de l’emissor requereix la versió 4 o posterior. La custòdia "
+"del processador comença a la versió 1. La procedència exacta de fitxer "
+"requereix la versió 2 o posterior i la retirada de sessió requereix la "
+"versió 3 o posterior."
+
+#: src/part3-distributed/processor-failover.md:210
+msgid ""
+"Each profile that preserves original records requires a minimum on-disk "
+"checkpoint version."
+msgstr ""
+"Cada perfil que conserva registres originals requereix una versió mínima del "
+"punt de control al disc."
+
+#: src/part3-distributed/processor-failover.md:212
+msgid "Preserved packet profile"
+msgstr "Perfil de conservació de paquets"
+
+#: src/part3-distributed/processor-failover.md:212
+msgid "Hunter spool minimum"
+msgstr "Mínim de la cua persistent del hunter"
+
+#: src/part3-distributed/processor-failover.md:212
+msgid "Processor custody minimum"
+msgstr "Mínim de la custòdia del processador"
+
+#: src/part3-distributed/processor-failover.md:214
+msgid "File replay with IP fragment originals"
+msgstr "Reproducció de fitxers amb fragments IP originals"
+
+#: src/part3-distributed/processor-failover.md:215
+msgid "Live capture with IP fragment originals"
+msgstr "Captura en directe amb fragments IP originals"
+
+#: src/part3-distributed/processor-failover.md:216
+msgid "File replay with TCP SIP originals"
+msgstr "Reproducció de fitxers amb registres SIP sobre TCP originals"
+
+#: src/part3-distributed/processor-failover.md:217
+msgid "Live capture with TCP SIP originals"
+msgstr "Captura en directe amb registres SIP sobre TCP originals"
+
+#: src/part3-distributed/processor-failover.md:218
+msgid "File replay with fragmented TCP SIP originals"
+msgstr "Reproducció de fitxers amb registres SIP sobre TCP fragmentats originals"
+
+#: src/part3-distributed/processor-failover.md:219
+msgid "Live capture with fragmented TCP SIP originals"
+msgstr "Captura en directe amb registres SIP sobre TCP fragmentats originals"
+
+#: src/part3-distributed/processor-failover.md:221
+msgid ""
+"Reliable routes negotiate the stored packet profile separately from the "
+"checkpoint version. A reopened hunter spool offers its stored profile even "
+"if the capture flag is omitted. Upgrade the terminal processor and "
+"applicable relays before enabling a new profile at the hunter. The terminal "
+"processor prepares its custody store before signing readiness. An "
+"incompatible route refuses the profile before batch data is sent."
+msgstr ""
+"Les rutes fiables negocien el perfil de paquets desat per separat de la "
+"versió del punt de control. En reobrir la cua persistent, el hunter ofereix "
+"el perfil desat encara que s’ometi l’opció de captura. Actualitzeu el "
+"processador terminal i els relés corresponents abans d’activar un perfil nou "
+"al hunter. El processador terminal prepara el seu magatzem de custòdia abans "
+"de signar la confirmació que està a punt. Una ruta incompatible rebutja el "
+"perfil abans que s’enviïn dades de lots."
+
+#: src/part3-distributed/processor-failover.md:223
+msgid ""
+"Preparing a fragmented TCP SIP profile on the hunter for the first time "
+"requires a capture epoch with no assigned sequences or retirement request. "
+"Use a separate spool when the existing spool is already prepared for an "
+"incompatible profile. Preparing a profile can advance a checkpoint before "
+"any batch is delivered."
+msgstr ""
+"Per preparar per primera vegada un perfil SIP sobre TCP fragmentat al hunter "
+"cal una època de captura sense seqüències assignades ni cap sol·licitud de "
+"retirada. Feu servir una cua persistent separada si l’existent ja està "
+"preparada per a un perfil incompatible. Preparar un perfil pot incrementar "
+"la versió del punt de control abans que es lliuri cap lot."
+
+#: src/part3-distributed/processor-failover.md:225
+msgid ""
+"The destination-access extension persists across re-enabling the destination "
+"and rotating the capture epoch. The first committed spool loss with a "
+"measured packet-product count adds `LossProducts`. The extension has its own "
+"version and can be added without advancing the enclosing checkpoint version. "
+"An older strict reader can refuse a checkpoint with either extension even "
+"when it recognizes the enclosing version. Before rolling back, verify that "
+"the target release supports the committed checkpoint format and every "
+"extension present in the store."
+msgstr ""
+"L’extensió d’accés a la destinació es conserva en tornar a activar la "
+"destinació i en rotar l’època de captura. La primera pèrdua confirmada a la "
+"cua persistent amb un recompte mesurat de productes de paquet afegeix "
+"`LossProducts`. L’extensió té la seva pròpia versió i es pot afegir sense "
+"incrementar la versió del punt de control que la conté. Un lector estricte "
+"antic pot rebutjar un punt de control que contingui qualsevol de les dues "
+"extensions, encara que en reconegui la versió. Abans de tornar a una versió "
+"anterior, comproveu que admet el format confirmat del punt de control i "
+"totes les extensions presents al magatzem."
+
+#: src/part3-distributed/processor-failover.md:216
+#: src/part3-distributed/processor-failover.md:217
+msgid "7"
+msgstr "7"
+
+#: src/part3-distributed/processor-failover.md:218
+#: src/part3-distributed/processor-failover.md:219
+msgid "9"
+msgstr "9"
 
 #: src/appendices/command-reference.md:774
 #: src/appendices/config-reference.md:555

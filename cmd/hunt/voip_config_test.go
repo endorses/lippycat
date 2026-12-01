@@ -240,3 +240,60 @@ func TestHunterVoIPExplicitSourcesOverrideMalformedLowerLeaves(t *testing.T) {
 		})
 	}
 }
+
+func TestHunterVoIPSIPPortListEmptyMembers(t *testing.T) {
+	previous, previousFlags := *viper.GetViper(), hunterVoIPFlags
+	t.Cleanup(func() {
+		*viper.GetViper() = previous
+		hunterVoIPFlags = previousFlags
+	})
+	t.Setenv("LIPPYCAT_PRODUCTION", "false")
+	for _, tc := range []struct {
+		name, file, env string
+		flag            *string
+		invalid         bool
+		want            []int
+	}{
+		{name: "leading comma flag", flag: new(",5060"), invalid: true},
+		{name: "trailing comma flag", flag: new("5060,"), invalid: true},
+		{name: "doubled comma environment", env: "5060,,5080", invalid: true},
+		{name: "whitespace-only environment", env: "  ", invalid: true},
+		{name: "comma-only YAML", file: "  voip:\n    sip_ports: ', ,'\n", invalid: true},
+		{name: "blank YAML alias member", file: "voip:\n  sip_ports: '5060, ,5080'\n", invalid: true},
+		{name: "valid YAML alias spaces", file: "voip:\n  sip_ports: ' 5060 , 5080 '\n", want: []int{5060, 5080}},
+		{name: "valid environment overrides malformed YAML", file: "  voip:\n    sip_ports: ', ,'\n", env: "5070, 5080", want: []int{5070, 5080}},
+		{name: "exact empty flag clears malformed environment", env: ", ,", flag: new("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := hunterVoIPTextSettings[0].Environment
+			t.Setenv(env, tc.env)
+			if tc.env == "" {
+				require.NoError(t, os.Unsetenv(env))
+			}
+			v, flags := voipConfigFixture(t)
+			*viper.GetViper() = *v
+			hunterVoIPFlags = flags
+			path := filepath.Join(t.TempDir(), "hunter.yaml")
+			input := "hunter:\n  insecure: true\n  debug_listen: '0.0.0.0:0'\n" + tc.file
+			require.NoError(t, os.WriteFile(path, []byte(input), 0600))
+			require.NoError(t, cmdutil.LoadConfigFile(viper.GetViper(), path))
+			if tc.flag != nil {
+				require.NoError(t, flags.Set("sip-port", *tc.flag))
+			}
+			_, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
+			if tc.invalid {
+				const diagnostic = "hunter.voip.sip_ports must not contain empty port entries"
+				require.EqualError(t, err, diagnostic)
+				require.EqualError(t, HuntCmd.PersistentPreRunE(voipHuntCmd, nil), diagnostic)
+				return
+			}
+			require.NoError(t, err)
+			candidate, err := resolveHunterVoIPConfig(viper.GetViper(), flags)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, candidate.Ports)
+			if tc.flag != nil && *tc.flag == "" {
+				require.Equal(t, "ip", candidate.captureFilter("ip"))
+			}
+		})
+	}
+}

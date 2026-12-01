@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,7 +118,10 @@ func executeTapVoIPFile(t *testing.T, dir, input, output string, filters map[str
 	require.NoError(t, store.Close())
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	args := []string{"-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", tapVoIPReplayChild, "voip", "--read-file=" + input, "--write-file=" + output, "--log-dir=" + dir, "--log-streams=conn", "--log-format=json", "--filter-file=" + path, "--no-filter-policy=deny", "--listen=127.0.0.1:0", "--insecure"}
+	args := []string{"-test.run=^TestTapVoIPNegotiatedMediaFileReplay$", "--", tapVoIPReplayChild, "voip", "--read-file=" + input, "--write-file=" + output, "--log-dir=" + dir, "--log-format=json", "--filter-file=" + path, "--no-filter-policy=deny", "--listen=127.0.0.1:0", "--insecure"}
+	if !slices.ContainsFunc(captureArgs, func(arg string) bool { return strings.HasPrefix(arg, "--log-streams=") }) {
+		args = append(args, "--log-streams=conn")
+	}
 	cmd := exec.CommandContext(ctx, os.Args[0], append(args, captureArgs...)...)
 	cmd.Dir = dir // The native VoIP writer may also create per-call files.
 	cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=false")

@@ -3,9 +3,12 @@
 package tap
 
 import (
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -16,6 +19,10 @@ func tapVoIPTestFlags() *pflag.FlagSet {
 	flags := pflag.NewFlagSet("voip", pflag.ContinueOnError)
 	flags.String("sip-user", "", "")
 	flags.String("sipuser", "", "")
+	var udpOnlyTest bool
+	cmdutil.RegisterBoolFlag(flags, &udpOnlyTest, tapVoIPUDPOnlySetting, "", "")
+	flags.String(tapVoIPSIPPortsSetting.Flag, "", "")
+	flags.String(tapVoIPRTPRangesSetting.Flag, "", "")
 	return flags
 }
 func tapVoIPTestYAML(t *testing.T, v *viper.Viper, body string) {
@@ -111,4 +118,69 @@ func TestTapVoIPSelectorEnvironmentClearsAndOverridesInvalidFile(t *testing.T) {
 	config, err = resolveTapVoIPConfig(v, flags)
 	require.NoError(t, err)
 	require.True(t, config.Users.Configured())
+}
+
+func clearTapVoIPCaptureEnvironment(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{tapVoIPUDPOnlySetting.Environment, tapVoIPSIPPortsSetting.Environment, tapVoIPRTPRangesSetting.Environment} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+}
+
+func TestTapVoIPCaptureConstraintsUseSelectedValues(t *testing.T) {
+	clearTapVoIPCaptureEnvironment(t)
+	v := viper.New()
+	flags := tapVoIPTestFlags()
+	config, err := resolveTapVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, voip.VoIPFilterConfig{}, config.Filter)
+	tapVoIPTestYAML(t, v, `tap:
+  voip:
+    udp_only: true
+    sip_ports: '5060, 5080'
+    rtp_port_ranges: '10000-12000'
+`)
+	config, err = resolveTapVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, voip.VoIPFilterConfig{UDPOnly: true, SIPPorts: []int{5060, 5080}, RTPPortRanges: []voip.PortRange{{Start: 10000, End: 12000}}}, config.Filter)
+
+	t.Setenv(tapVoIPUDPOnlySetting.Environment, "false")
+	t.Setenv(tapVoIPSIPPortsSetting.Environment, "")
+	t.Setenv(tapVoIPRTPRangesSetting.Environment, "20000-22000")
+	config, err = resolveTapVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, voip.VoIPFilterConfig{RTPPortRanges: []voip.PortRange{{Start: 20000, End: 22000}}}, config.Filter)
+
+	t.Setenv(tapVoIPUDPOnlySetting.Environment, "true")
+	t.Setenv(tapVoIPSIPPortsSetting.Environment, "PRIVATE-invalid")
+	require.NoError(t, flags.Set("udp-only", "false"))
+	require.NoError(t, flags.Set("sip-port", "18060"))
+	require.NoError(t, flags.Set("rtp-port-range", ""))
+	config, err = resolveTapVoIPConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, voip.VoIPFilterConfig{SIPPorts: []int{18060}}, config.Filter)
+	filter := config.Filter
+	filter.BaseFilter = "ip"
+	admission, err := voip.BuildAdmissionFilter(filter)
+	require.NoError(t, err)
+	require.Equal(t, voip.AdmissionFilter{Expression: "ip", SIPPorts: []uint16{18060}}, admission)
+	require.Contains(t, voip.NewVoIPFilterBuilder().Build(filter), "port 18060")
+	require.ErrorContains(t, flags.Set("udp-only", "1"), tapVoIPUDPOnlySetting.Key)
+}
+
+func TestTapVoIPCaptureConstraintsRemainInPreflightSnapshot(t *testing.T) {
+	clearTapVoIPCaptureEnvironment(t)
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	viper.Reset()
+	command := &cobra.Command{}
+	command.Flags().AddFlagSet(tapVoIPTestFlags())
+	t.Setenv(tapVoIPSIPPortsSetting.Environment, "15060")
+	require.NoError(t, prepareTapVoIPCommand(command))
+	t.Setenv(tapVoIPSIPPortsSetting.Environment, "16060")
+	require.NoError(t, command.Flags().Set("udp-only", "true"))
+	config, err := tapVoIPCommandConfig(command)
+	require.NoError(t, err)
+	require.Equal(t, voip.VoIPFilterConfig{SIPPorts: []int{15060}}, config.Filter)
 }

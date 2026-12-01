@@ -12,16 +12,23 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
+var tapVoIPUDPOnlySetting = cmdutil.BoolSetting{Key: "tap.voip.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_TAP_VOIP_UDP_ONLY", EnvironmentPrefix: "LIPPYCAT"}
+var tapVoIPSIPPortsSetting = cmdutil.StringSetting{Key: "tap.voip.sip_ports", Flag: "sip-port", Environment: "LIPPYCAT_TAP_VOIP_SIP_PORTS", EnvironmentPrefix: "LIPPYCAT"}
+var tapVoIPRTPRangesSetting = cmdutil.StringSetting{Key: "tap.voip.rtp_port_ranges", Flag: "rtp-port-range", Environment: "LIPPYCAT_TAP_VOIP_RTP_PORT_RANGES", EnvironmentPrefix: "LIPPYCAT"}
+
 type tapVoIPConfig struct {
-	Users      *sipusers.Selector
-	TCPIdle    time.Duration
-	MaxStreams int
+	Users                   *sipusers.Selector
+	TCPIdle                 time.Duration
+	MaxStreams              int
+	Filter                  voip.VoIPFilterConfig
+	SIPPorts, RTPPortRanges string
 }
 type tapVoIPConfigKey struct{}
 
@@ -125,5 +132,26 @@ func resolveTapVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (tapVoIPConfig, 
 	if err != nil {
 		return tapVoIPConfig{}, err
 	}
-	return tapVoIPConfig{Users: users, TCPIdle: idle.Effective(), MaxStreams: limit}, nil
+	config := tapVoIPConfig{Users: users, TCPIdle: idle.Effective(), MaxStreams: limit}
+	config.Filter.UDPOnly, err = tapVoIPUDPOnlySetting.Resolve(v, flags)
+	if err != nil {
+		return tapVoIPConfig{}, err
+	}
+	config.SIPPorts, err = tapVoIPSIPPortsSetting.Resolve(v, flags)
+	if err != nil {
+		return tapVoIPConfig{}, err
+	}
+	config.RTPPortRanges, err = tapVoIPRTPRangesSetting.Resolve(v, flags)
+	if err != nil {
+		return tapVoIPConfig{}, err
+	}
+	config.Filter.SIPPorts, err = voip.ParsePorts(config.SIPPorts)
+	if err != nil {
+		return tapVoIPConfig{}, fmt.Errorf("%s must contain valid comma-separated ports in 1-65535", tapVoIPSIPPortsSetting.Key)
+	}
+	config.Filter.RTPPortRanges, err = voip.ParsePortRanges(config.RTPPortRanges)
+	if err != nil {
+		return tapVoIPConfig{}, fmt.Errorf("%s must contain valid comma-separated start-end ranges in 1-65535", tapVoIPRTPRangesSetting.Key)
+	}
+	return config, nil
 }

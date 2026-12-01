@@ -320,6 +320,8 @@ VoIP capture narrowed to a SIP port:
 sudo lc tap voip --no-filter-policy allow -i eth0 --sip-port 5060 --insecure
 ```
 
+Tap VoIP resolves `--udp-only`, `--sip-port`, and `--rtp-port-range` before opening debug listeners or capture. Explicit flags override `LIPPYCAT_TAP_VOIP_UDP_ONLY`, `LIPPYCAT_TAP_VOIP_SIP_PORTS`, and `LIPPYCAT_TAP_VOIP_RTP_PORT_RANGES`, respectively, then the matching `tap.voip` YAML settings. Use `true` or `false` for UDP-only mode and quoted comma-separated ports or ranges in YAML. Empty port or range strings clear lower-priority values. Regular capture and eBPF admission use the same validated settings.
+
 Selective media capture on Linux:
 
 <!-- i18n:skip -->

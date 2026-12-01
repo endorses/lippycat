@@ -905,6 +905,8 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 | `tap.debug_listen`             | string   | `""`      | Optional pprof debug HTTP listen address. Loopback-only unless `tap.debug_allow_non_loopback` is true.    |
 | `tap.debug_allow_non_loopback` | boolean  | `false`   | Allow the pprof listener to bind non-loopback addresses.                                                  |
 
+For tap debug settings, `--debug-listen` and `--debug-allow-non-loopback` override `LIPPYCAT_TAP_DEBUG_LISTEN` and `LIPPYCAT_TAP_DEBUG_ALLOW_NON_LOOPBACK`, then the selected YAML values. The address must be a string and the non-loopback option accepts `true` or `false`. An empty resolved address uses `LC_PPROF_ADDR` if set. Tap validates the selected values before opening the listener.
+
 #### Tap TLS and Serving {#tap-tls-and-serving}
 
 | Key                                  | Type    | Default         | Description                                                                                |

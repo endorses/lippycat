@@ -193,11 +193,11 @@ func init() {
 	voipTapCmd.Flags().Lookup("sipuser").Hidden = true
 
 	// BPF Filter Optimization Flags
-	voipTapCmd.Flags().BoolVarP(&udpOnly, "udp-only", "U", false, "")
+	cmdutil.RegisterBoolFlag(voipTapCmd.Flags(), &udpOnly, tapVoIPUDPOnlySetting, "U", "")
 	voipTapCmd.Flags().Lookup("udp-only").Deprecated = "this flag misses TCP SIP traffic; use --sip-port instead for proper BPF filtering"
 	voipTapCmd.Flags().Lookup("udp-only").Hidden = true
-	voipTapCmd.Flags().StringVarP(&sipPorts, "sip-port", "S", "", "Restrict SIP capture to specific port(s), comma-separated (e.g., '5060' or '5060,5061,5080')")
-	voipTapCmd.Flags().StringVarP(&rtpPortRanges, "rtp-port-range", "R", "", "Custom RTP port range(s), comma-separated (e.g., '8000-9000' or '8000-9000,40000-50000')")
+	voipTapCmd.Flags().StringVarP(&sipPorts, tapVoIPSIPPortsSetting.Flag, "S", tapVoIPSIPPortsSetting.Default, "Restrict SIP capture to specific port(s), comma-separated (e.g., '5060' or '5060,5061,5080')")
+	voipTapCmd.Flags().StringVarP(&rtpPortRanges, tapVoIPRTPRangesSetting.Flag, "R", tapVoIPRTPRangesSetting.Default, "Custom RTP port range(s), comma-separated (e.g., '8000-9000' or '8000-9000,40000-50000')")
 
 	// Pattern Matching Algorithm Flags
 	voipTapCmd.Flags().StringVar(&patternAlgorithm, "pattern-algorithm", "auto", "Pattern matching algorithm: 'auto', 'linear', 'aho-corasick'")
@@ -224,9 +224,18 @@ func init() {
 	_ = viper.BindPFlag("tap.voip.sip_user", voipTapCmd.Flags().Lookup("sip-user"))
 	// Also bind to old key for backward compatibility with config files
 	_ = viper.BindPFlag("tap.voip.sipuser", voipTapCmd.Flags().Lookup("sip-user"))
-	_ = viper.BindPFlag("tap.voip.udp_only", voipTapCmd.Flags().Lookup("udp-only"))
-	_ = viper.BindPFlag("tap.voip.sip_ports", voipTapCmd.Flags().Lookup("sip-port"))
-	_ = viper.BindPFlag("tap.voip.rtp_port_ranges", voipTapCmd.Flags().Lookup("rtp-port-range"))
+	for _, setting := range []struct{ key, flag, environment string }{
+		{tapVoIPUDPOnlySetting.Key, tapVoIPUDPOnlySetting.Flag, tapVoIPUDPOnlySetting.Environment},
+		{tapVoIPSIPPortsSetting.Key, tapVoIPSIPPortsSetting.Flag, tapVoIPSIPPortsSetting.Environment},
+		{tapVoIPRTPRangesSetting.Key, tapVoIPRTPRangesSetting.Flag, tapVoIPRTPRangesSetting.Environment},
+	} {
+		if err := viper.BindPFlag(setting.key, voipTapCmd.Flags().Lookup(setting.flag)); err != nil {
+			panic(err)
+		}
+		if err := viper.BindEnv(setting.key, setting.environment); err != nil {
+			panic(err)
+		}
+	}
 	_ = viper.BindPFlag("tap.voip.pattern_algorithm", voipTapCmd.Flags().Lookup("pattern-algorithm"))
 	_ = viper.BindPFlag("tap.voip.pattern_buffer_mb", voipTapCmd.Flags().Lookup("pattern-buffer-mb"))
 	_ = viper.BindPFlag("tap.voip.tcp_performance_mode", voipTapCmd.Flags().Lookup("tcp-performance-mode"))
@@ -294,45 +303,25 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	baseBPFFilter := cmdutil.GetStringConfig("tap.bpf_filter", bpfFilter)
 	effectiveBPFFilter := baseBPFFilter
 
-	// Parse BPF filter optimization flags
-	voipUDPOnly := viper.GetBool("tap.voip.udp_only")
-	voipSIPPorts := viper.GetString("tap.voip.sip_ports")
-	voipRTPPortRanges := viper.GetString("tap.voip.rtp_port_ranges")
+	filterConfig := localConfig.Filter
+	filterConfig.BaseFilter = baseBPFFilter
 
-	// Warn if no SIP port filter is specified - all TCP will be captured
-	if voipSIPPorts == "" && !voipUDPOnly {
+	if localConfig.SIPPorts == "" && !filterConfig.UDPOnly {
 		logger.Warn("No --sip-port specified: capturing all TCP traffic for SIP detection")
 		logger.Warn("For better performance, use: --sip-port 5060 (or your SIP port)")
 	}
 
-	// Build VoIP filter if optimization flags are set
-	if voipUDPOnly || voipSIPPorts != "" || voipRTPPortRanges != "" {
-		parsedSIPPorts, err := voip.ParsePorts(voipSIPPorts)
-		if err != nil {
-			return fmt.Errorf("invalid --sip-port value: %w", err)
+	if filterConfig.UDPOnly || localConfig.SIPPorts != "" || localConfig.RTPPortRanges != "" {
+		classicFilter := filterConfig
+		if policies.Media == voip.MediaProcessor && len(classicFilter.RTPPortRanges) == 0 {
+			classicFilter.RTPPortRanges = []voip.PortRange{{Start: 1, End: 65535}}
 		}
-
-		parsedRTPRanges, err := voip.ParsePortRanges(voipRTPPortRanges)
-		if err != nil {
-			return fmt.Errorf("invalid --rtp-port-range value: %w", err)
-		}
-
-		if policies.Media == voip.MediaProcessor && len(parsedRTPRanges) == 0 {
-			parsedRTPRanges = []voip.PortRange{{Start: 1, End: 65535}}
-		}
-		builder := voip.NewVoIPFilterBuilder()
-		filterConfig := voip.VoIPFilterConfig{
-			SIPPorts:      parsedSIPPorts,
-			RTPPortRanges: parsedRTPRanges,
-			UDPOnly:       voipUDPOnly,
-			BaseFilter:    baseBPFFilter,
-		}
-		effectiveBPFFilter = builder.Build(filterConfig)
+		effectiveBPFFilter = voip.NewVoIPFilterBuilder().Build(classicFilter)
 
 		logger.Info("VoIP BPF filter optimization enabled",
-			"udp_only", voipUDPOnly,
-			"sip_ports", voipSIPPorts,
-			"rtp_port_ranges", voipRTPPortRanges,
+			"udp_only", filterConfig.UDPOnly,
+			"sip_ports", localConfig.SIPPorts,
+			"rtp_port_ranges", localConfig.RTPPortRanges,
 			"effective_filter", effectiveBPFFilter)
 	} else if baseBPFFilter != "" && capture.ESPDecapEnabled() {
 		// No VoIP optimization flags were set, so the VoIPFilterBuilder (which
@@ -351,15 +340,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 
 	var admissionPolicy voip.AdmissionFilter
 	if admissionConfig.Enabled {
-		ports, err := voip.ParsePorts(voipSIPPorts)
-		if err != nil {
-			return err
-		}
-		ranges, err := voip.ParsePortRanges(voipRTPPortRanges)
-		if err != nil {
-			return err
-		}
-		admissionPolicy, err = voip.BuildAdmissionFilter(voip.VoIPFilterConfig{BaseFilter: baseBPFFilter, UDPOnly: voipUDPOnly, SIPPorts: ports, RTPPortRanges: ranges})
+		admissionPolicy, err = voip.BuildAdmissionFilter(filterConfig)
 		if err != nil {
 			return err
 		}

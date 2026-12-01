@@ -176,6 +176,14 @@ Examples:
 		if err := prepareTapPacketDedup(cmd); err != nil {
 			return err
 		}
+		debugAddress, err := tapDebugListenSetting.Resolve(viper.GetViper(), filterStoreFlags)
+		if err != nil {
+			return err
+		}
+		allowDebugNonLoopback, err := tapDebugAccessSetting.Resolve(viper.GetViper(), filterStoreFlags)
+		if err != nil {
+			return err
+		}
 		if cmd.Name() == "voip" {
 			if err := prepareTapMediaAdmission(cmd); err != nil {
 				return err
@@ -189,10 +197,7 @@ Examples:
 				return err
 			}
 		}
-		if err := debugserver.StartPprofFromConfig(
-			cmdutil.GetStringConfig("tap.debug_listen", debugListen),
-			cmdutil.GetBoolConfig("tap.debug_allow_non_loopback", debugAllowNonLoopback),
-		); err != nil {
+		if err := debugserver.StartPprofFromConfig(debugAddress, allowDebugNonLoopback); err != nil {
 			clearTapMediaAdmission(cmd)
 			clearTapSMS(cmd)
 			return err
@@ -319,6 +324,16 @@ var (
 var tapEventFallbackSetting = cmdutil.BoolSetting{
 	Key: "tap.events.fallback_to_packets", Flag: "event-fallback-to-packets",
 	Environment: "LIPPYCAT_TAP_EVENTS_FALLBACK_TO_PACKETS", EnvironmentPrefix: "LIPPYCAT",
+}
+
+var tapDebugListenSetting = cmdutil.StringSetting{
+	Key: "tap.debug_listen", Flag: "debug-listen",
+	Environment: "LIPPYCAT_TAP_DEBUG_LISTEN", EnvironmentPrefix: "LIPPYCAT",
+}
+
+var tapDebugAccessSetting = cmdutil.BoolSetting{
+	Key: "tap.debug_allow_non_loopback", Flag: "debug-allow-non-loopback",
+	Environment: "LIPPYCAT_TAP_DEBUG_ALLOW_NON_LOOPBACK", EnvironmentPrefix: "LIPPYCAT",
 }
 
 var tapEventSpoolBytesSetting = cmdutil.Uint64Setting{
@@ -484,9 +499,9 @@ func init() {
 	// Filter Policy Configuration (persistent for voip subcommand)
 	// ============================================================
 	TapCmd.PersistentFlags().StringVar(&noFilterPolicy, "no-filter-policy", "deny", "Behavior when no filters are configured: 'allow' (match all) or 'deny' (match none)")
-	TapCmd.PersistentFlags().StringVar(&debugListen, "debug-listen", "", "Enable pprof debug HTTP listener on address (loopback only by default, e.g. 127.0.0.1:6060)")
+	TapCmd.PersistentFlags().StringVar(&debugListen, tapDebugListenSetting.Flag, tapDebugListenSetting.Default, "Enable pprof debug HTTP listener on address (loopback only by default, e.g. 127.0.0.1:6060)")
 	logflags.Register(TapCmd.PersistentFlags(), &structuredLogFlags, true)
-	TapCmd.PersistentFlags().BoolVar(&debugAllowNonLoopback, "debug-allow-non-loopback", false, "Allow pprof debug listener to bind non-loopback addresses")
+	cmdutil.RegisterBoolFlag(TapCmd.PersistentFlags(), &debugAllowNonLoopback, tapDebugAccessSetting, "", "Allow pprof debug listener to bind non-loopback addresses")
 
 	// ============================================================
 	// Viper Bindings
@@ -602,8 +617,8 @@ func init() {
 
 	// Filter policy
 	_ = viper.BindPFlag("tap.no_filter_policy", TapCmd.PersistentFlags().Lookup("no-filter-policy"))
-	_ = viper.BindPFlag("tap.debug_listen", TapCmd.PersistentFlags().Lookup("debug-listen"))
-	_ = viper.BindPFlag("tap.debug_allow_non_loopback", TapCmd.PersistentFlags().Lookup("debug-allow-non-loopback"))
+	_ = viper.BindPFlag(tapDebugListenSetting.Key, TapCmd.PersistentFlags().Lookup(tapDebugListenSetting.Flag))
+	_ = viper.BindPFlag(tapDebugAccessSetting.Key, TapCmd.PersistentFlags().Lookup(tapDebugAccessSetting.Flag))
 
 	// ============================================================
 	// GPU Acceleration (CUDA build only)

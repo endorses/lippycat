@@ -1228,6 +1228,17 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	physicalRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.BestEffortLiveFragmentOriginalsVersion != 0 ||
 		req.BestEffortReplayRelayVersion != 0 || req.ReliableOfflineTcpOriginalsVersion != 0 || req.BestEffortLiveTcpOriginalsVersion != 0 || req.ReliableLiveTcpOriginalsVersion != 0) &&
 		packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId)
+	// These v2 selections are pinned for the downstream registration. Let a
+	// concurrent cold start resolve its initial upstream route before sampling
+	// them, or a healthy chain can stay on v1 until a relay reconnects.
+	needsRoute := req.ReliableOfflineTcpOriginalsV2 && req.ReliableOfflineTcpOriginalsVersion != 0 ||
+		req.BestEffortLiveTcpOriginalsV2 && req.BestEffortLiveTcpOriginalsVersion != 0 ||
+		req.ReliableLiveTcpOriginalsV2 && req.ReliableLiveTcpOriginalsVersion != 0
+	if physicalRelayTrusted && needsRoute && p.supportsLiveFragmentPacketRelay() {
+		if err := p.upstreamManager.WaitInitialPacketRoute(ctx); err != nil {
+			return nil, status.FromContextError(err).Err()
+		}
+	}
 	var fragments, recipe, liveFragments, bestEffortLiveFragments, bestEffortReplayRelay, offlineTCPOriginals, reliableOfflineTCPOriginals, bestEffortLiveTCP, reliableLiveTCP uint32
 	if req.FragmentOriginalsVersion != 0 && physicalRelayTrusted && p.supportsReliableFragmentCustody() {
 		fragments, recipe = req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion

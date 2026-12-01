@@ -170,7 +170,7 @@ func executeVoIPFileReplay(t *testing.T, hunterID, address, input, certificate, 
 	defer cancel()
 	command := voipFileReplayCommand(ctx, hunterID, address, input, certificate, key, passes, extra...)
 	log, err := command.CombinedOutput()
-	require.NoError(t, ctx.Err())
+	require.NoError(t, ctx.Err(), "%s", log)
 	return log, err
 }
 

@@ -115,12 +115,13 @@ type Manager struct {
 	configErr     error
 
 	// gRPC connection
-	conn        *grpc.ClientConn
-	dataClient  data.DataServiceClient
-	mgmtClient  management.ManagementServiceClient
-	eventClient eventsv1.EventServiceClient
-	generation  *connection
-	mu          sync.Mutex
+	conn               *grpc.ClientConn
+	dataClient         data.DataServiceClient
+	mgmtClient         management.ManagementServiceClient
+	eventClient        eventsv1.EventServiceClient
+	generation         *connection
+	initialPacketRoute chan struct{}
+	mu                 sync.Mutex
 
 	// Connection pooling
 	connPool *grpcpool.ConnectionPool
@@ -215,10 +216,39 @@ func (m *Manager) Start() error {
 		}
 	}
 
+	var initialRoute chan struct{}
+	if !initialConnected && m.config.ForwardMode != "events" {
+		initialRoute = make(chan struct{})
+		m.mu.Lock()
+		m.initialPacketRoute = initialRoute
+		m.mu.Unlock()
+	}
 	m.wg.Add(1)
-	go m.connectionManager(initialConnected)
+	go m.connectionManager(initialConnected, initialRoute)
 
 	return nil
+}
+
+// WaitInitialPacketRoute lets a downstream registration select route-dependent
+// capabilities after the first route connects or all configured candidates
+// have been tried. When none connects the relay can register its base profile.
+func (m *Manager) WaitInitialPacketRoute(ctx context.Context) error {
+	m.mu.Lock()
+	attempt := m.initialPacketRoute
+	m.mu.Unlock()
+	if attempt != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-m.ctx.Done():
+			return m.ctx.Err()
+		case <-attempt:
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return m.ctx.Err()
 }
 
 // SetEventFallbackGuard installs a check that reports whether switching to
@@ -238,11 +268,21 @@ func (m *Manager) canFallbackToPackets() bool {
 }
 
 // connectionManager manages upstream connection lifecycle with automatic reconnection
-func (m *Manager) connectionManager(initialConnected bool) {
+func (m *Manager) connectionManager(initialConnected bool, initialRoute chan struct{}) {
 	defer m.wg.Done()
+	remainingCandidates := len(m.config.Endpoints)
 	for m.ctx.Err() == nil {
 		if !initialConnected {
-			if err := m.connectNext(); err != nil {
+			err := m.connectNext()
+			if initialRoute != nil {
+				// Before the first success the selector tries each endpoint in order.
+				remainingCandidates--
+				if err == nil || remainingCandidates == 0 {
+					close(initialRoute)
+					initialRoute = nil
+				}
+			}
+			if err != nil {
 				if m.ctx.Err() == nil && !errors.Is(err, errCandidatesCoolingDown) {
 					logger.Warn("Upstream candidate failed", "error", err)
 				}

@@ -173,6 +173,9 @@ Examples:
 		if err := prepareTapMediaRuleSettings(cmd); err != nil {
 			return err
 		}
+		if err := prepareTapPacketDedup(cmd); err != nil {
+			return err
+		}
 		if cmd.Name() == "voip" {
 			if err := prepareTapMediaAdmission(cmd); err != nil {
 				return err
@@ -637,6 +640,7 @@ func runTap(cmd *cobra.Command, args []string) error {
 func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.Spec, effectiveBPF string, hooks tapRuntimeHooks) error {
 	hooks.MediaRuleConfig = tapPreparedMediaRuleConfig(cmd)
 	hooks.EventTransport = tapPreparedEventTransport(cmd)
+	hooks.PacketDedup = tapPreparedPacketDedup(cmd)
 	logger.Info("Starting lippycat in standalone tap mode", "protocol", protocol.Name)
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)

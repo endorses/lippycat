@@ -317,6 +317,7 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 	}
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("email"), tapRuntimeHooks{
 		EventTransport:         tapPreparedEventTransport(cmd),
+		PacketDedup:            tapPreparedPacketDedup(cmd),
 		MediaRuleConfig:        tapPreparedMediaRuleConfig(cmd),
 		ApplicationIPSelectors: true,
 	})

@@ -289,6 +289,8 @@ Suppression requires distinct authenticated capture origins and an explicit comm
 observation-domain mapping. Same-source repeats remain eligible. Unmapped or
 untrusted sources retain their packets.
 
+For tap, `LIPPYCAT_TAP_PACKET_DEDUP_ENABLED`, `LIPPYCAT_TAP_PACKET_DEDUP_WINDOW`, `LIPPYCAT_TAP_PACKET_DEDUP_MAX_ENTRIES` and `LIPPYCAT_TAP_PACKET_DEDUP_MAX_BYTES` override the corresponding YAML fields. An explicit false turns suppression off. The window uses a Go duration with units. Entry and byte limits use unsigned decimal counts. Zero for any limit selects its default. Tap validates the selected values before opening capture or storage.
+
 Supported comparisons use complete nonfragmented IPv4 without options, or IPv6
 without extension headers. They strip Ethernet/VLAN framing and normalize the
 hop count and IPv4 header checksum, while verifying the remaining packet bytes.

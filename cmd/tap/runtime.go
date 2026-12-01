@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetdedup"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -29,6 +30,7 @@ import (
 // topology wiring, not a second protocol specification.
 type tapRuntimeHooks struct {
 	EventTransport         *tapEventTransportSettings
+	PacketDedup            *packetdedup.Settings
 	MediaRuleConfig        *processor.MediaRulesConfig
 	ProcessorMedia         bool
 	HTTPSelection          bool
@@ -101,8 +103,13 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if err != nil {
 		return nil, err
 	}
-	if err := viper.UnmarshalKey("tap.packet_dedup", &config.PacketDedup); err != nil {
-		return nil, fmt.Errorf("decode packet duplicate suppression: %w", err)
+	if hooks.PacketDedup != nil {
+		config.PacketDedup = *hooks.PacketDedup
+	} else {
+		config.PacketDedup, err = resolveTapPacketDedup(viper.GetViper())
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := viper.UnmarshalKey("li.handover", &config.LIHandover); err != nil {
 		return nil, fmt.Errorf("decode LI handover policy: %w", err)

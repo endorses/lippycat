@@ -568,6 +568,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		policies.Signalling != voip.SignallingNone && (config.WriteFile != "" || pcapWriterConfig != nil)
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("voip"), tapRuntimeHooks{
 		EventTransport:         tapPreparedEventTransport(cmd),
+		PacketDedup:            tapPreparedPacketDedup(cmd),
 		MediaRuleConfig:        &mediaRuleConfig,
 		ApplicationIPSelectors: admissionSession != nil,
 		ProcessorMedia:         policies.Media == voip.MediaProcessor,

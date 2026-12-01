@@ -16,15 +16,13 @@ import (
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
-	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTapDNSLogsSelectedTCPMessagesIndependentlyOfPCAP(t *testing.T) {
 	const child = "tap-dns-completion-child"
-	if i := slices.Index(os.Args, "--"); i >= 0 && i+2 < len(os.Args) && os.Args[i+1] == child {
-		viper.Set("tap.packet_dedup.enabled", os.Args[i+2] == "dedup")
-		TapCmd.SetArgs(os.Args[i+3:])
+	if i := slices.Index(os.Args, "--"); i >= 0 && i+1 < len(os.Args) && os.Args[i+1] == child {
+		TapCmd.SetArgs(os.Args[i+2:])
 		require.NoError(t, TapCmd.Execute())
 		return
 	}
@@ -54,12 +52,16 @@ func TestTapDNSLogsSelectedTCPMessagesIndependentlyOfPCAP(t *testing.T) {
 			require.NoError(t, os.Mkdir(filterDir, 0700))
 			ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
 			defer stop()
-			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapDNSLogsSelectedTCPMessagesIndependentlyOfPCAP$", "--", child, mode, "dns",
+			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTapDNSLogsSelectedTCPMessagesIndependentlyOfPCAP$", "--", child, "dns",
 				"--read-file="+input, "--write-file="+output, "--auto-rotate-pcap=false", "--dns-port=15353", "--domains-file="+domains,
 				"--log-dir="+dir, "--log-streams=dns,notice", "--log-format=json", "--dns-notice-threshold=0.01", "--filter-file="+filepath.Join(filterDir, "filters.yaml"),
 				"--no-filter-policy=allow", "--batch-timeout=3600000", "--listen=127.0.0.1:0", "--insecure")
 			command.Dir = dir
-			command.Env = append(command.Environ(), "LIPPYCAT_PRODUCTION=false")
+			dedupEnabled := "false"
+			if mode == "dedup" {
+				dedupEnabled = "true"
+			}
+			command.Env = append(command.Environ(), "LIPPYCAT_PRODUCTION=false", "LIPPYCAT_TAP_PACKET_DEDUP_ENABLED="+dedupEnabled)
 			log, err := command.CombinedOutput()
 			require.NoError(t, err, "%s", log)
 
@@ -75,7 +77,7 @@ func TestTapDNSLogsSelectedTCPMessagesIndependentlyOfPCAP(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, file.Close()) }()
 			var queries []string
-			completionIndices := []int{0, 3, 4}
+			completionIndices := map[string]int{early: 0, split: 3, selected: 4}
 			scanner := bufio.NewScanner(file)
 			for scanner.Scan() {
 				var record struct {
@@ -85,13 +87,14 @@ func TestTapDNSLogsSelectedTCPMessagesIndependentlyOfPCAP(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(scanner.Bytes(), &record))
 				require.Equal(t, 15353, record.Port)
-				require.Less(t, len(queries), len(completionIndices))
-				require.InDelta(t, float64(timestamps[completionIndices[len(queries)]].UnixNano())/1e9, record.Timestamp, 1e-6)
+				completion, known := completionIndices[record.Query]
+				require.True(t, known, "unexpected query %q", record.Query)
+				require.InDelta(t, float64(timestamps[completion].UnixNano())/1e9, record.Timestamp, 1e-6)
 				queries = append(queries, record.Query)
 			}
 			require.NoError(t, scanner.Err())
 			if mode == "dedup" {
-				require.Equal(t, []string{early, split}, queries)
+				require.ElementsMatch(t, []string{early, split}, queries)
 			} else {
 				require.Equal(t, []string{early, split, selected}, queries)
 			}

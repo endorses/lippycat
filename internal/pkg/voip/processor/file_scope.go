@@ -32,11 +32,7 @@ func (p *Processor) correlationKey(envelope *pipeline.PacketEnvelope) (string, e
 	if !p.config.FileCorrelationIsolation {
 		return "", nil
 	}
-	scope, err := NativeCorrelationKey(envelope)
-	if err != nil || scope == "" || !p.fileCorrelationDomainKnown {
-		return scope, err
-	}
-	return observationscope.FileCorrelationDomainKey(scope, p.fileCorrelationDomain)
+	return NativeFileAssociationKey(envelope, p.fileCorrelationDomain, p.fileCorrelationDomainKnown, p.config.CheckedFileCorrelationIsolation)
 }
 func (p *Processor) callKey(callID, scope string) string {
 	if !p.correlationIsolationEnabled() {
@@ -225,6 +221,36 @@ func NativeCorrelationKey(envelope *pipeline.PacketEnvelope) (string, error) {
 	return observationscope.FileCorrelationKey(scope)
 }
 
+// NativeFileAssociationKey qualifies a tap's private SIP/media ownership.
+// The physical output key and public Call-ID keep their existing contract.
+func NativeFileAssociationKey(envelope *pipeline.PacketEnvelope, domain uint32, domainKnown, checkedPath bool) (string, error) {
+	physical, err := NativeCorrelationKey(envelope)
+	if err != nil || physical == "" {
+		return physical, err
+	}
+	if domainKnown {
+		physical, err = observationscope.FileCorrelationDomainKey(physical, domain)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !checkedPath {
+		return physical, nil
+	}
+	prefix := envelope.Source.NativeEncapsulationScope
+	if prefix.Available() {
+		if err := captureadapter.ValidateNativeEncapsulationScope(prefix); err != nil {
+			return "", fmt.Errorf("tap file encapsulation: %w", err)
+		}
+	}
+	// Unavailable paths still share their former physical equivalence. Give
+	// them a private namespace so a grouped output closure cannot end them.
+	local := binary.BigEndian.AppendUint32([]byte("tap-file-association-v1\x00"), uint32(len(physical)))
+	local = append(local, physical...)
+	local = append(local, prefix.LocalKey()...)
+	return string(local), nil
+}
+
 // CorrelationKeyForPacketInfo resolves the same private identity used by native SIP/RTP processing.
 func (a *SourceAdapter) CorrelationKeyForPacketInfo(info capture.PacketInfo) (string, error) {
 	child := a.correlationChild(info.Interface)
@@ -285,6 +311,23 @@ func (a *SourceAdapter) LiveCorrelationIsolationEnabled() bool {
 		return false
 	}
 	return a.proc != nil && a.proc.config.LiveCorrelationIsolation
+}
+
+// CheckedFileCorrelationEnabled identifies a tap that retires private file
+// associations independently of its grouped output lifecycle.
+func (a *SourceAdapter) CheckedFileCorrelationEnabled() bool {
+	if a == nil {
+		return false
+	}
+	if a.scoped != nil {
+		for _, child := range a.scoped.children {
+			if child.CheckedFileCorrelationEnabled() {
+				return true
+			}
+		}
+		return false
+	}
+	return a.proc != nil && a.proc.config.FileCorrelationIsolation && a.proc.config.CheckedFileCorrelationIsolation
 }
 
 // NativeEndpointKey encodes a local processor endpoint in its call namespace.

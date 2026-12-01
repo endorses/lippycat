@@ -6841,3 +6841,7 @@ The active DNS, HTTP, TLS and email tap owners send the number of original recor
 ### RADIUS effective configuration
 
 The local report and RADIUS capture share strict resolution of UDP ports, durations and transaction association limits. Effective capture ports include 1812 and 1813 and preserve the order of the first occurrence of extra ports. The report preserves requested values and provenance with the same mode applicability as startup. Transaction association rows are inactive in event mode. [Resource resolver](../../internal/pkg/radiusconfig/resources.go) and [CLI regressions](../../cmd/show/protocol_config_test.go).
+
+### Finite VoIP encapsulation isolation
+
+Ordinary hunter and tap file replay derive private SIP and RTP association keys from the file capture context and the verified encapsulation path. Reused call IDs and media endpoints on different paths keep separate selection lifetimes. Same-path IPv4 SIP can still select advertised IPv6 media, and a packet with an independent match qualifies on its own path. Tap retires each private association on the replay clock. Its SIP and RTP PCAP writers group accepted output using the file capture context and public Call-ID. [Hunter command verification](../../cmd/hunt/voip_file_encapsulation_test.go), [tap output verification](../../cmd/tap/voip_file_encapsulation_test.go), and [tap lifecycle regression](../../internal/pkg/voip/processor/tap_file_path_test.go).

@@ -45749,3 +45749,7 @@ msgstr "Afegiu `--protocol radius` per mostrar els ports UDP de captura seleccio
 #: src/appendices/command-reference.md
 msgid "Use `--protocol radius` with `--effective` to include RADIUS UDP capture ports and transaction association limits."
 msgstr "Feu servir `--protocol radius` amb `--effective` per incloure els ports UDP de captura RADIUS i els límits d’associació de transaccions."
+
+#: src/part3-distributed/hunt.md src/part3-distributed/tap.md
+msgid "Ordinary VoIP file replay with local media selection uses the checked encapsulation path for SIP call selection and inherited RTP. Independent matches remain eligible on every path. SIP signalling in one IP family can select media in another when the checked path matches."
+msgstr "La reproducció ordinària de fitxers VoIP amb selecció local de mitjans fa servir el camí d’encapsulació verificat per a la selecció de trucades SIP i l’RTP heretat. Les coincidències independents continuen sent admissibles en tots els camins. La senyalització SIP d’una família IP pot seleccionar mitjans d’una altra quan el camí verificat coincideix."

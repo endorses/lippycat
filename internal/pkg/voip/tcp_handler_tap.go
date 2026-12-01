@@ -15,7 +15,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
-	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -379,6 +378,7 @@ type TapTCPHandler struct {
 	localSIPSelector           *sipusers.Selector
 	liveCorrelationIsolation   bool
 	fileCorrelationIsolation   bool
+	checkedFileCorrelation     bool
 	singleReplayPCAPLayout     bool
 	fileCorrelationDomain      uint32
 	fileCorrelationDomainKnown bool
@@ -727,11 +727,14 @@ func (h *TapTCPHandler) matchWithProof(id string, packet gopacket.Packet) (bool,
 	if h.fileCorrelationIsolation {
 		scope := ""
 		if observed := capture.PacketObservationScope(packet); observed.InputFile() != "" {
-			var err error
-			scope, err = observationscope.FileCorrelationKey(observed)
-			if err == nil && h.fileCorrelationDomainKnown {
-				scope, err = observationscope.FileCorrelationDomainKey(scope, h.fileCorrelationDomain)
+			origin := pipeline.SourceProvenance{Kind: pipeline.SourcePCAPReplay, ObservationScope: observed}
+			if h.checkedFileCorrelation {
+				if prefix, known := capture.PacketEncapsulationScope(packet); known {
+					origin.NativeEncapsulationScope = prefix
+				}
 			}
+			var err error
+			scope, err = h.correlationKey(&pipeline.PacketEnvelope{Source: origin})
 			if err != nil {
 				return false, nil
 			}
@@ -830,6 +833,18 @@ func (h *TapTCPHandler) SetFileCorrelationIsolation(enabled bool) error {
 	return nil
 }
 
+// SetCheckedFileCorrelation binds tap's checked private replay scope before
+// startup. Legacy file callers can keep the physical-only association.
+func (h *TapTCPHandler) SetCheckedFileCorrelation(enabled bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.flow != nil || enabled && !h.fileCorrelationIsolation {
+		return fmt.Errorf("checked correlation requires startup-bound file isolation")
+	}
+	h.checkedFileCorrelation = enabled
+	return nil
+}
+
 // SetSingleReplayPCAPLayout lets a native tap preserve the common Raw framing
 // of physical records and synthetic fallback in a single classic capture.
 func (h *TapTCPHandler) SetSingleReplayPCAPLayout(enabled bool) error {
@@ -851,11 +866,7 @@ func (h *TapTCPHandler) correlationKey(envelope *pipeline.PacketEnvelope) (strin
 	if !h.fileCorrelationIsolation {
 		return "", nil
 	}
-	scope, err := voipprocessor.NativeCorrelationKey(envelope)
-	if err != nil || scope == "" || !h.fileCorrelationDomainKnown {
-		return scope, err
-	}
-	return observationscope.FileCorrelationDomainKey(scope, h.fileCorrelationDomain)
+	return voipprocessor.NativeFileAssociationKey(envelope, h.fileCorrelationDomain, h.fileCorrelationDomainKnown, h.checkedFileCorrelation)
 }
 func (h *TapTCPHandler) selectionKey(result pipeline.SIPResult) (string, error) {
 	if !h.fileCorrelationIsolation && !h.liveCorrelationIsolation {

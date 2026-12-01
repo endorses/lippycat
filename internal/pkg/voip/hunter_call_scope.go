@@ -1,7 +1,10 @@
 package voip
 
 import (
+	"encoding/binary"
 	"fmt"
+	"time"
+
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
@@ -12,11 +15,10 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket/layers"
-	"time"
 )
 
-// HunterCallKey separates private file ownership from the original SIP Call-ID.
-// Live and legacy callers retain their established unscoped identity.
+// HunterCallKey separates private ownership from the original SIP Call-ID.
+// Callers without a scope retain their established identity.
 func HunterCallKey(rawID, scope string) string {
 	if scope == "" {
 		return rawID
@@ -53,7 +55,22 @@ func HunterCorrelationKey(source pipeline.SourceProvenance) (string, error) {
 			}
 		}
 	}
-	return voipprocessor.NativeCorrelationKey(&pipeline.PacketEnvelope{Source: source})
+	key, err := voipprocessor.NativeCorrelationKey(&pipeline.PacketEnvelope{Source: source})
+	// Legacy file callers without a checked path retain the physical key,
+	// which cannot collide with any key that has checked encapsulation.
+	if err != nil || source.Kind != pipeline.SourcePCAPReplay || !source.NativeEncapsulationScope.Available() {
+		return key, err
+	}
+	if err := captureadapter.ValidateNativeEncapsulationScope(source.NativeEncapsulationScope); err != nil {
+		return "", fmt.Errorf("hunter file encapsulation: %w", err)
+	}
+	// The physical key omits the packet's IP version so an SDP endpoint can
+	// associate media from another family. Bind the checked path only in the
+	// hunter's private selection and endpoint keys.
+	local := binary.BigEndian.AppendUint32([]byte("hunter-file-correlation-v1\x00"), uint32(len(key)))
+	local = append(local, key...)
+	local = append(local, source.NativeEncapsulationScope.LocalKey()...)
+	return string(local), nil
 }
 func HunterPacketCorrelationKey(info capture.PacketInfo) (string, error) {
 	kind := pipeline.SourceLiveCapture

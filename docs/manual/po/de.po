@@ -45927,3 +45927,7 @@ msgstr "Ergänzen Sie `--protocol radius`, um die ausgewählten UDP-Erfassungspo
 #: src/appendices/command-reference.md
 msgid "Use `--protocol radius` with `--effective` to include RADIUS UDP capture ports and transaction association limits."
 msgstr "Verwenden Sie `--protocol radius` mit `--effective`, um UDP-Erfassungsports und Zuordnungsgrenzen für RADIUS-Transaktionen einzubeziehen."
+
+#: src/part3-distributed/hunt.md src/part3-distributed/tap.md
+msgid "Ordinary VoIP file replay with local media selection uses the checked encapsulation path for SIP call selection and inherited RTP. Independent matches remain eligible on every path. SIP signalling in one IP family can select media in another when the checked path matches."
+msgstr "Die gewöhnliche Wiedergabe von VoIP-Dateien mit lokaler Medienauswahl verwendet den geprüften Kapselungspfad für die SIP-Anrufauswahl und für geerbtes RTP. Unabhängige Übereinstimmungen sind auf jedem Pfad zulässig. SIP-Signalisierung in einer IP-Familie kann Medien in einer anderen auswählen, wenn der geprüfte Pfad übereinstimmt."

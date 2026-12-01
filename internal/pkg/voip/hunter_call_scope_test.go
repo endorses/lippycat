@@ -1,6 +1,7 @@
 package voip
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -87,4 +88,48 @@ func TestHunterCorrelationRejectsContradictoryPhysicalFacts(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestHunterReplayCorrelationKeyIncludesCheckedPathAndAllowsMixedIP(t *testing.T) {
+	physical, err := observationscope.New(observationscope.Facts{
+		InputFile: "same.pcap", CaptureEpoch: "pass", FileArgumentIndexKnown: true,
+		IPVersion: observationscope.IPv4, EncapsulationKnown: true,
+	})
+	require.NoError(t, err)
+	source := pipeline.SourceProvenance{Kind: pipeline.SourcePCAPReplay, ObservationScope: physical}
+	legacy, err := HunterCorrelationKey(source)
+	require.NoError(t, err)
+	fileKey, err := observationscope.FileCorrelationKey(physical)
+	require.NoError(t, err)
+	require.Equal(t, fileKey, legacy)
+
+	vlan10, err := observationscope.NewVLANLayer(0x8100, 10)
+	require.NoError(t, err)
+	vlan20, err := observationscope.NewVLANLayer(0x8100, 20)
+	require.NoError(t, err)
+	from, to := netip.MustParseAddrPort("198.51.100.1:19000"), netip.MustParseAddrPort("198.51.100.2:4789")
+	tunnel10, err := observationscope.NewVXLANLayer(from, to, 10)
+	require.NoError(t, err)
+	tunnel20, err := observationscope.NewVXLANLayer(from, to, 20)
+	require.NoError(t, err)
+	seen := map[string]bool{legacy: true}
+	for _, path := range [][]observationscope.Layer{
+		nil, {vlan10}, {vlan20}, {vlan10, vlan20}, {vlan20, vlan10}, {tunnel10}, {tunnel20},
+	} {
+		source.NativeEncapsulationScope, err = observationscope.New(observationscope.Facts{EncapsulationKnown: true, Layers: path})
+		require.NoError(t, err)
+		source.ObservationScope = physical
+		key, err := HunterCorrelationKey(source)
+		require.NoError(t, err)
+		require.False(t, seen[key])
+		seen[key] = true
+		source.ObservationScope = physical.WithOriginalIPv6()
+		otherFamily, err := HunterCorrelationKey(source)
+		require.NoError(t, err)
+		require.Equal(t, key, otherFamily, "one path can carry SIP and negotiated media of different IP families")
+	}
+
+	source.NativeEncapsulationScope = physical
+	_, err = HunterCorrelationKey(source)
+	require.ErrorIs(t, err, observationscope.ErrInvalidScope)
 }

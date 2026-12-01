@@ -180,12 +180,26 @@ func (a *SourceAdapter) SetCompletionHandler(handler func(callregistry.Call, cal
 // owner while retiring media at its own inclusive observation deadline.
 // A multi-domain adapter already installs each child's completion handler.
 func (a *SourceAdapter) SetLiveCompletionHandler(grace time.Duration, handler func(callregistry.Call, callregistry.EndReason)) {
+	a.setScopedCompletionHandler(grace, handler)
+}
+
+// SetCheckedFileCompletion installs replay-time cleanup for a single native
+// tap owner. Scoped adapters already install each child's cleanup.
+func (a *SourceAdapter) SetCheckedFileCompletion(grace time.Duration) {
+	if a.CheckedFileCorrelationEnabled() {
+		a.setScopedCompletionHandler(grace, nil)
+	}
+}
+
+func (a *SourceAdapter) setScopedCompletionHandler(grace time.Duration, handler func(callregistry.Call, callregistry.EndReason)) {
 	if a == nil || a.scoped != nil || a.proc == nil {
 		return
 	}
 	p := a.proc
 	p.SetCompletionHandler(func(call callregistry.Call, reason callregistry.EndReason) {
-		handler(call, reason)
+		if handler != nil {
+			handler(call, reason)
+		}
 		if reason == callregistry.EndEvicted || reason == callregistry.EndShutdown {
 			p.FinalizeCallScopeLifetime(call.CallID, call.CorrelationKey, call.Lifetime)
 			return

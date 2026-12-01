@@ -158,6 +158,9 @@ type Config struct {
 	LocalSIPSelector *sipusers.Selector
 	// FileCorrelationIsolation isolates native file records within shared configured budgets.
 	FileCorrelationIsolation bool
+	// CheckedFileCorrelationIsolation bounds ordinary tap selection and media
+	// to the checked packet path within a physical file.
+	CheckedFileCorrelationIsolation bool `json:"-" yaml:"-" mapstructure:"-"`
 	// LiveCorrelationIsolation isolates supplied local live capture generations.
 	LiveCorrelationIsolation bool
 	// ObservationClock is a startup-bound retention owner. Nil keeps live

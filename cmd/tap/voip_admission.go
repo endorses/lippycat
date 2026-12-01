@@ -69,6 +69,7 @@ func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource,
 	procConfig.ObservationClock = localSource.ProtocolObservationClock()
 	procConfig.FileCorrelationIsolation = localSource.IsFiniteReplay()
 	procConfig.LiveCorrelationIsolation = !localSource.IsFiniteReplay()
+	procConfig.CheckedFileCorrelationIsolation = procConfig.FileCorrelationIsolation && procConfig.CheckedFileCorrelationIsolation
 	routing, err := newTapVoIPRouting(procConfig, streamConfig, shards, session, grace, interfaces, policies)
 	if err != nil {
 		return tapCapturePass{}, err
@@ -191,6 +192,9 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 				if err := handler.SetFileCorrelationIsolation(procConfig.FileCorrelationIsolation); err != nil {
 					return nil, nil, err
 				}
+				if err := handler.SetCheckedFileCorrelation(procConfig.CheckedFileCorrelationIsolation); err != nil {
+					return nil, nil, err
+				}
 				if err := handler.SetSingleReplayPCAPLayout(r.singleFile); err != nil {
 					return nil, nil, err
 				}
@@ -236,6 +240,7 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 	}
 	if session == nil && len(domains) == 1 {
 		r.adapter = r.children[0]
+		r.adapter.SetCheckedFileCompletion(grace)
 	} else {
 		r.adapter, err = voipprocessor.NewScopedSourceAdapter(cfg, r.children, grace)
 		if err != nil {

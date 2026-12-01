@@ -1127,6 +1127,12 @@ func (p *Processor) RefreshLocalCallLifecycleObserver() {
 			if owner == p.localCallObserverOwner {
 				return
 			}
+			if owner.CheckedFileCorrelationEnabled() {
+				// The native association has its own replay deadline. Grouped
+				// writers retain their packet-driven completion and pass EOF.
+				p.localCallObserverOwner = owner
+				return
+			}
 			if localSource.IsFiniteReplay() || owner.LiveCorrelationIsolationEnabled() {
 				observer := replayCallObserver{p: p, local: localSource}
 				owner.AddLifecycleObserver(observer)
@@ -1143,6 +1149,12 @@ func (p *Processor) RefreshLocalCallLifecycleObserver() {
 		}
 	}
 
+}
+
+// AllowsCheckedFileVoIPCorrelation selects ordinary native tap ownership from
+// the resolved runtime configuration.
+func (p *Processor) AllowsCheckedFileVoIPCorrelation() bool {
+	return !p.isLIEnabled() && !p.config.LIEnabled && !p.config.LIHandover.Enabled
 }
 
 // SetFilterTarget sets the filter target for the processor.

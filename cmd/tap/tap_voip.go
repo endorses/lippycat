@@ -653,6 +653,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	// the IDs regardless of LI: they also key the CallID->filterIDs cache that lets
 	// RTP inherit its call's filter association.
 	voipProcConfig.NeedFilterIDs = true
+	voipProcConfig.CheckedFileCorrelationIsolation = policies.Media == voip.MediaLocal && runtime.processor.AllowsCheckedFileVoIPCorrelation()
 	// Concurrent tracked calls are capped; beyond the cap the oldest call is
 	// evicted, which drops its SDP-learned RTP port mapping. Only filter-matched
 	// calls are tracked, so the default suits a normal target set — make it

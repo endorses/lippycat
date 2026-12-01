@@ -244,7 +244,7 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 	var encodedClaim *sipretention.Lease
 	if accepted.packet != nil && accepted.envelope == nil {
 		var reserveErr error
-		encodedClaim, reserveErr = reserveSIPMetadata(accepted.metadataOwner, accepted.packet.Metadata)
+		encodedClaim, reserveErr = s.reserveSIPMetadata(accepted.metadataOwner, accepted.packet.Metadata, false)
 		if reserveErr != nil {
 			s.ReportSIPRetentionError(reserveErr)
 			accepted.retention.Release()

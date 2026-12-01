@@ -127,6 +127,7 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		result.WriteString("    Native analysis lost original records: " + stageProductCount(hunter.NativeAnalysisLostOriginalRecords, hunter.NativeAnalysisLostOriginalRecordsKnown) + "\n")
 		result.WriteString("    Forwarding metadata encoding errors (packet products): " + stageProductCount(hunter.ForwardingMetadataEncodingErrorPacketProducts, hunter.ForwardingMetadataEncodingErrorPacketProductsKnown) + "\n")
 		result.WriteString("    Native original conversion failures (attempts): " + stageProductCount(hunter.NativeOriginalConversionFailedAttempts, hunter.NativeOriginalConversionFailedAttemptsKnown) + "\n")
+		result.WriteString("    Native SIP metadata retention refusals (packet products): " + stageProductCount(hunter.NativeSIPMetadataRetentionRefusedPacketProducts, hunter.NativeSIPMetadataRetentionRefusedPacketProductsKnown) + "\n")
 		result.WriteString("    Dequeued packet products refused by destination policy: " + stageProductCount(hunter.CaptureQueueDestinationRefusedPacketProducts, hunter.CaptureQueueDestinationRefusedPacketProductsKnown) + "\n")
 		result.WriteString("    Dequeued packet products refused by shutdown: " + stageProductCount(hunter.CaptureQueueShutdownRefusedPacketProducts, hunter.CaptureQueueShutdownRefusedPacketProductsKnown) + "\n")
 		result.WriteString("    Best-effort disk replay discarded records with unknown packet counts: " + stageProductCount(hunter.BestEffortDiskReplayDiscardedUnknownRecords, hunter.BestEffortDiskReplayDiscardedUnknownRecordsKnown) + "\n")

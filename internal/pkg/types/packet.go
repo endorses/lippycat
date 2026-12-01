@@ -608,12 +608,14 @@ type HunterInfo struct {
 	BestEffortDiskShutdownDiscardedUnknownRecordsKnown   bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskRetirementDiscardedUnknownRecordsKnown bool // false: unavailable from legacy or absent source statistics
 
-	ForwardingMetadataEncodingErrorPacketProducts      uint64
-	NativeOriginalConversionFailedAttempts             uint64
-	CaptureQueueDestinationRefusedPacketProducts       uint64
-	CaptureQueueShutdownRefusedPacketProducts          uint64
-	ForwardingMetadataEncodingErrorPacketProductsKnown bool
-	NativeOriginalConversionFailedAttemptsKnown        bool
-	CaptureQueueDestinationRefusedPacketProductsKnown  bool
-	CaptureQueueShutdownRefusedPacketProductsKnown     bool
+	ForwardingMetadataEncodingErrorPacketProducts        uint64
+	NativeOriginalConversionFailedAttempts               uint64
+	NativeSIPMetadataRetentionRefusedPacketProducts      uint64
+	CaptureQueueDestinationRefusedPacketProducts         uint64
+	CaptureQueueShutdownRefusedPacketProducts            uint64
+	ForwardingMetadataEncodingErrorPacketProductsKnown   bool
+	NativeOriginalConversionFailedAttemptsKnown          bool
+	NativeSIPMetadataRetentionRefusedPacketProductsKnown bool
+	CaptureQueueDestinationRefusedPacketProductsKnown    bool
+	CaptureQueueShutdownRefusedPacketProductsKnown       bool
 }

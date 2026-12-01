@@ -145,10 +145,11 @@ type ConnectedHunter struct {
 	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64
 	BestEffortDiskRetirementDiscardedUnknownRecords *uint64
 
-	ForwardingMetadataEncodingErrorPacketProducts *uint64 // nil: peer did not report metadata encoding errors
-	NativeOriginalConversionFailedAttempts        *uint64 // nil: peer did not report original conversion failures
-	CaptureQueueDestinationRefusedPacketProducts  *uint64 // nil: peer did not report this capture gate
-	CaptureQueueShutdownRefusedPacketProducts     *uint64 // nil: peer did not report this capture gate
+	ForwardingMetadataEncodingErrorPacketProducts   *uint64 // nil: peer did not report metadata encoding errors
+	NativeOriginalConversionFailedAttempts          *uint64 // nil: peer did not report original conversion failures
+	NativeSIPMetadataRetentionRefusedPacketProducts *uint64 // nil: no native SIP metadata retention measurement
+	CaptureQueueDestinationRefusedPacketProducts    *uint64 // nil: peer did not report this capture gate
+	CaptureQueueShutdownRefusedPacketProducts       *uint64 // nil: peer did not report this capture gate
 }
 
 // ForwardingContract is the processor-authoritative transport contract
@@ -634,6 +635,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(stats.NativeAnalysisLostOriginalRecords)
 			hunter.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(stats.ForwardingMetadataEncodingErrorPacketProducts)
 			hunter.NativeOriginalConversionFailedAttempts = types.CloneOptionalUint64(stats.NativeOriginalConversionFailedAttempts)
+			hunter.NativeSIPMetadataRetentionRefusedPacketProducts = types.CloneOptionalUint64(stats.NativeSipMetadataRetentionRefusedPacketProducts)
 			hunter.CaptureQueueDestinationRefusedPacketProducts = types.CloneOptionalUint64(stats.CaptureQueueDestinationRefusedPacketProducts)
 			hunter.CaptureQueueShutdownRefusedPacketProducts = types.CloneOptionalUint64(stats.CaptureQueueShutdownRefusedPacketProducts)
 			if stats.BestEffortHandedOffPacketProducts != nil {
@@ -881,6 +883,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(hunter.NativeAnalysisLostOriginalRecords)
 		snapshot.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(hunter.ForwardingMetadataEncodingErrorPacketProducts)
 		snapshot.NativeOriginalConversionFailedAttempts = types.CloneOptionalUint64(hunter.NativeOriginalConversionFailedAttempts)
+		snapshot.NativeSIPMetadataRetentionRefusedPacketProducts = types.CloneOptionalUint64(hunter.NativeSIPMetadataRetentionRefusedPacketProducts)
 		snapshot.CaptureQueueDestinationRefusedPacketProducts = types.CloneOptionalUint64(hunter.CaptureQueueDestinationRefusedPacketProducts)
 		snapshot.CaptureQueueShutdownRefusedPacketProducts = types.CloneOptionalUint64(hunter.CaptureQueueShutdownRefusedPacketProducts)
 		if hunter.BestEffortHandedOffPacketProducts != nil {

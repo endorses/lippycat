@@ -4167,8 +4167,12 @@ type BatchStats struct {
 	// shutdown before selection. Same units, aggregate and lifetime as above.
 	// Absent if the source has no reporting gate.
 	CaptureQueueShutdownRefusedPacketProducts *uint64 `protobuf:"varint,46,opt,name=capture_queue_shutdown_refused_packet_products,json=captureQueueShutdownRefusedPacketProducts,proto3,oneof" json:"capture_queue_shutdown_refused_packet_products,omitempty"`
-	unknownFields                             protoimpl.UnknownFields
-	sizeCache                                 protoimpl.SizeCache
+	// Native packet products abandoned before publication when SIP metadata retention
+	// exhausts its payload or descriptor allowance. Source epoch and saturation apply.
+	// Absent without a reporting owner. May overlap legacy drops; never add to them.
+	NativeSipMetadataRetentionRefusedPacketProducts *uint64 `protobuf:"varint,47,opt,name=native_sip_metadata_retention_refused_packet_products,json=nativeSipMetadataRetentionRefusedPacketProducts,proto3,oneof" json:"native_sip_metadata_retention_refused_packet_products,omitempty"`
+	unknownFields                                   protoimpl.UnknownFields
+	sizeCache                                       protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -4519,6 +4523,13 @@ func (x *BatchStats) GetCaptureQueueDestinationRefusedPacketProducts() uint64 {
 func (x *BatchStats) GetCaptureQueueShutdownRefusedPacketProducts() uint64 {
 	if x != nil && x.CaptureQueueShutdownRefusedPacketProducts != nil {
 		return *x.CaptureQueueShutdownRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetNativeSipMetadataRetentionRefusedPacketProducts() uint64 {
+	if x != nil && x.NativeSipMetadataRetentionRefusedPacketProducts != nil {
+		return *x.NativeSipMetadataRetentionRefusedPacketProducts
 	}
 	return 0
 }
@@ -7183,7 +7194,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xb3&\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xe2'\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -7233,7 +7244,8 @@ const file_data_proto_rawDesc = "" +
 	"2forwarding_metadata_encoding_error_packet_products\x18+ \x01(\x04H\x1aR-forwardingMetadataEncodingErrorPacketProducts\x88\x01\x01\x12_\n" +
 	"*native_original_conversion_failed_attempts\x18, \x01(\x04H\x1bR&nativeOriginalConversionFailedAttempts\x88\x01\x01\x12l\n" +
 	"1capture_queue_destination_refused_packet_products\x18- \x01(\x04H\x1cR,captureQueueDestinationRefusedPacketProducts\x88\x01\x01\x12f\n" +
-	".capture_queue_shutdown_refused_packet_products\x18. \x01(\x04H\x1dR)captureQueueShutdownRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	".capture_queue_shutdown_refused_packet_products\x18. \x01(\x04H\x1dR)captureQueueShutdownRefusedPacketProducts\x88\x01\x01\x12s\n" +
+	"5native_sip_metadata_retention_refused_packet_products\x18/ \x01(\x04H\x1eR/nativeSipMetadataRetentionRefusedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -7263,7 +7275,8 @@ const file_data_proto_rawDesc = "" +
 	"3_forwarding_metadata_encoding_error_packet_productsB-\n" +
 	"+_native_original_conversion_failed_attemptsB4\n" +
 	"2_capture_queue_destination_refused_packet_productsB1\n" +
-	"/_capture_queue_shutdown_refused_packet_products\"\xa4\x05\n" +
+	"/_capture_queue_shutdown_refused_packet_productsB8\n" +
+	"6_native_sip_metadata_retention_refused_packet_products\"\xa4\x05\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

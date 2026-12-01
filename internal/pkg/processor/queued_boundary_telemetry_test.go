@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/heartbeat"
 	hunterstats "github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/statusclient"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -38,6 +39,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 			require.Equal(t, want.PrequeueBoundaryRefusedPacketProducts, h.Stats.PrequeueBoundaryRefusedPacketProducts)
 			require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, h.Stats.QueuedBoundaryRefusedPacketProducts)
 			require.Equal(t, want.NativeAnalysisLostOriginalRecords, h.Stats.NativeAnalysisLostOriginalRecords)
+			require.Equal(t, want.NativeSipMetadataRetentionRefusedPacketProducts, h.Stats.NativeSipMetadataRetentionRefusedPacketProducts)
 			require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, h.Stats.SelectionRevalidationRejectedPacketProducts)
 			require.Equal(t, want.ObservedCaptureBoundaryRefusedAttempts, h.Stats.ObservedCaptureBoundaryRefusedAttempts)
 			require.Equal(t, want.CounterEpoch, h.Stats.CounterEpoch)
@@ -51,9 +53,10 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 			}
 			require.NoError(t, json.Unmarshal(body, &decoded))
 			for key, count := range map[string]*uint64{
-				"prequeue_boundary_refused_packet_products":       want.PrequeueBoundaryRefusedPacketProducts,
-				"queued_boundary_refused_packet_products":         want.QueuedBoundaryRefusedPacketProducts,
-				"selection_revalidation_rejected_packet_products": want.SelectionRevalidationRejectedPacketProducts,
+				"native_sip_metadata_retention_refused_packet_products": want.NativeSipMetadataRetentionRefusedPacketProducts,
+				"prequeue_boundary_refused_packet_products":             want.PrequeueBoundaryRefusedPacketProducts,
+				"queued_boundary_refused_packet_products":               want.QueuedBoundaryRefusedPacketProducts,
+				"selection_revalidation_rejected_packet_products":       want.SelectionRevalidationRejectedPacketProducts,
 			} {
 				if count == nil {
 					require.NotContains(t, decoded.Stats, key)
@@ -73,11 +76,15 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 			if h.Stats.NativeAnalysisLostOriginalRecords != nil {
 				*h.Stats.NativeAnalysisLostOriginalRecords = 96
 			}
+			if h.Stats.NativeSipMetadataRetentionRefusedPacketProducts != nil {
+				*h.Stats.NativeSipMetadataRetentionRefusedPacketProducts = 95
+			}
 		}
 		stored := p.hunterManager.GetAll("")[0]
 		require.Equal(t, want.PrequeueBoundaryRefusedPacketProducts, stored.PrequeueBoundaryRefusedPacketProducts)
 		require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, stored.QueuedBoundaryRefusedPacketProducts, "RPC result mutation cannot change the source observation")
 		require.Equal(t, want.NativeAnalysisLostOriginalRecords, stored.NativeAnalysisLostOriginalRecords)
+		require.Equal(t, want.NativeSipMetadataRetentionRefusedPacketProducts, stored.NativeSIPMetadataRetentionRefusedPacketProducts)
 		require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, stored.SelectionRevalidationRejectedPacketProducts)
 	}
 	send := func(stats *management.HunterStats) {
@@ -93,6 +100,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	measured := collector.ToProto(0)
 	require.Equal(t, proto.Uint64(0), measured.PrequeueBoundaryRefusedPacketProducts)
 	measured.NativeAnalysisLostOriginalRecords = proto.Uint64(0)
+	measured.NativeSipMetadataRetentionRefusedPacketProducts = proto.Uint64(0)
 	send(measured)
 	collector.RecordQueuedBoundaryRefusedPacketProducts(2)
 	collector.RecordSelectionRevalidationRejectedPacketProducts(3)
@@ -105,6 +113,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	require.EqualValues(t, 5, actual.GetPrequeueBoundaryRefusedPacketProducts())
 	require.EqualValues(t, 14, actual.PacketsDropped, "classified subsets must not be added a second time")
 	actual.NativeAnalysisLostOriginalRecords = proto.Uint64(6)
+	actual.NativeSipMetadataRetentionRefusedPacketProducts = proto.Uint64(7)
 	send(actual)
 	send(actual)
 	// Typed boundary publication is separate from the producer's actual recording
@@ -113,6 +122,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	maximum.QueuedBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.PrequeueBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.NativeAnalysisLostOriginalRecords = proto.Uint64(math.MaxUint64)
+	maximum.NativeSipMetadataRetentionRefusedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.PacketsDropped, maximum.BatchChannelDrops = math.MaxUint64, math.MaxUint64
 	maximum.CountersSaturated = proto.Bool(true)
 	send(maximum)
@@ -127,6 +137,8 @@ func TestNativeVirtualHunterQueuedBoundaryRefusalMeasuredZeroWithSharedSourceOve
 	t.Cleanup(func() { require.Error(t, local.Start(t.Context())) })
 	p := &Processor{packetSource: local, config: Config{ProcessorID: "native"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
 	first := p.SynthesizeVirtualHunter().Stats
+	require.Nil(t, first.NativeSipMetadataRetentionRefusedPacketProducts)
+	require.NoError(t, local.SetSIPRetention(sipretention.New(4096, 4096)))
 	require.Nil(t, first.PrequeueBoundaryRefusedPacketProducts)
 	require.NotEmpty(t, first.CounterEpoch)
 	require.NotNil(t, first.CountersSaturated)
@@ -136,6 +148,7 @@ func TestNativeVirtualHunterQueuedBoundaryRefusalMeasuredZeroWithSharedSourceOve
 	require.Zero(t, first.GetQueuedBoundaryRefusedPacketProducts(), "native owner measures this population")
 	p.finalEventStats = eventanalysis.Stats{OwnedCountersSaturated: true}
 	second := p.SynthesizeVirtualHunter().Stats
+	require.Equal(t, proto.Uint64(0), second.NativeSipMetadataRetentionRefusedPacketProducts)
 	require.Equal(t, first.CounterEpoch, second.CounterEpoch)
 	require.True(t, second.GetCountersSaturated())
 	require.NotNil(t, second.QueuedBoundaryRefusedPacketProducts)

@@ -1327,7 +1327,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	if owner == nil {
 		owner = s.sipRetention
 	}
-	metadataClaim, reserveErr := reserveSIPMetadata(owner, pbPkt.Metadata)
+	metadataClaim, reserveErr := s.reserveSIPMetadata(owner, pbPkt.Metadata, false)
 	if reserveErr != nil {
 		s.ReportSIPRetentionError(reserveErr)
 		if injectedPkt.AfterProcess != nil {
@@ -1712,9 +1712,8 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	var metadataClaim *sipretention.Lease
 	if retainedVoIP != nil {
 		var reserveErr error
-		metadataClaim, reserveErr = reserveSIPMetadata(retainedVoIP.RetentionOwner(), pbPkt.Metadata)
+		metadataClaim, reserveErr = s.reserveSIPMetadata(retainedVoIP.RetentionOwner(), pbPkt.Metadata, true)
 		if reserveErr != nil {
-			s.stats.AddDropped(1)
 			s.ReportSIPRetentionError(reserveErr)
 			return
 		}

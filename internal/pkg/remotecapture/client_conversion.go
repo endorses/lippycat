@@ -434,14 +434,16 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		BestEffortDiskShutdownDiscardedUnknownRecordsKnown:   stats.BestEffortDiskShutdownDiscardedUnknownRecords != nil,
 		BestEffortDiskRetirementDiscardedUnknownRecordsKnown: stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil,
 
-		ForwardingMetadataEncodingErrorPacketProducts:      stats.GetForwardingMetadataEncodingErrorPacketProducts(),
-		NativeOriginalConversionFailedAttempts:             stats.GetNativeOriginalConversionFailedAttempts(),
-		CaptureQueueDestinationRefusedPacketProducts:       stats.GetCaptureQueueDestinationRefusedPacketProducts(),
-		CaptureQueueShutdownRefusedPacketProducts:          stats.GetCaptureQueueShutdownRefusedPacketProducts(),
-		ForwardingMetadataEncodingErrorPacketProductsKnown: stats.ForwardingMetadataEncodingErrorPacketProducts != nil,
-		NativeOriginalConversionFailedAttemptsKnown:        stats.NativeOriginalConversionFailedAttempts != nil,
-		CaptureQueueDestinationRefusedPacketProductsKnown:  stats.CaptureQueueDestinationRefusedPacketProducts != nil,
-		CaptureQueueShutdownRefusedPacketProductsKnown:     stats.CaptureQueueShutdownRefusedPacketProducts != nil,
+		ForwardingMetadataEncodingErrorPacketProducts:        stats.GetForwardingMetadataEncodingErrorPacketProducts(),
+		NativeOriginalConversionFailedAttempts:               stats.GetNativeOriginalConversionFailedAttempts(),
+		NativeSIPMetadataRetentionRefusedPacketProducts:      stats.GetNativeSipMetadataRetentionRefusedPacketProducts(),
+		CaptureQueueDestinationRefusedPacketProducts:         stats.GetCaptureQueueDestinationRefusedPacketProducts(),
+		CaptureQueueShutdownRefusedPacketProducts:            stats.GetCaptureQueueShutdownRefusedPacketProducts(),
+		ForwardingMetadataEncodingErrorPacketProductsKnown:   stats.ForwardingMetadataEncodingErrorPacketProducts != nil,
+		NativeOriginalConversionFailedAttemptsKnown:          stats.NativeOriginalConversionFailedAttempts != nil,
+		NativeSIPMetadataRetentionRefusedPacketProductsKnown: stats.NativeSipMetadataRetentionRefusedPacketProducts != nil,
+		CaptureQueueDestinationRefusedPacketProductsKnown:    stats.CaptureQueueDestinationRefusedPacketProducts != nil,
+		CaptureQueueShutdownRefusedPacketProductsKnown:       stats.CaptureQueueShutdownRefusedPacketProducts != nil,
 	}
 }
 

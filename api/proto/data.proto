@@ -924,6 +924,10 @@ message BatchStats {
     // shutdown before selection. Same units, aggregate and lifetime as above.
     // Absent if the source has no reporting gate.
     optional uint64 capture_queue_shutdown_refused_packet_products = 46;
+    // Native packet products abandoned before publication when SIP metadata retention
+    // exhausts its payload or descriptor allowance. Source epoch and saturation apply.
+    // Absent without a reporting owner. May overlap legacy drops; never add to them.
+    optional uint64 native_sip_metadata_retention_refused_packet_products = 47;
 }
 
 // StreamControl messages from processor to hunter

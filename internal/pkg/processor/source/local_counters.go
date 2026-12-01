@@ -128,8 +128,9 @@ func (s *LocalSource) localBatchStats() *data.BatchStats {
 		PacketQueues: packetqueuetelemetry.Clone(counts.PacketQueues),
 		CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
 		QueueGaugesAvailable: &queueAvailable, BufferUsageAvailable: &usageAvailable, BufferUsage: usage,
-		ForwardingMetadataEncodingErrorPacketProducts: counts.ForwardingMetadataEncodingErrorPacketProducts,
-		NativeOriginalConversionFailedAttempts:        counts.NativeOriginalConversionFailedAttempts,
+		ForwardingMetadataEncodingErrorPacketProducts:   counts.ForwardingMetadataEncodingErrorPacketProducts,
+		NativeOriginalConversionFailedAttempts:          counts.NativeOriginalConversionFailedAttempts,
+		NativeSipMetadataRetentionRefusedPacketProducts: counts.NativeSIPMetadataRetentionRefusedPacketProducts,
 
 		TotalCaptured:                               counts.PacketsCaptured,
 		FilteredMatched:                             counts.PacketsForwarded,

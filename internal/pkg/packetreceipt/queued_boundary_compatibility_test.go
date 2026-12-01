@@ -153,14 +153,15 @@ func TestForwardingMetadataEncodingLegacySignedCustodyCompatibility(t *testing.T
 	}
 }
 
-func TestNativeOriginalConversionLegacySignedCustodyCompatibility(t *testing.T) {
-	legacy := legacyStatsDescriptor(t, "native_original_conversion_failed_attempts").Messages().ByName("PacketBatch")
+func TestNativePublicationLegacySignedCustodyCompatibility(t *testing.T) {
+	legacy := legacyStatsDescriptor(t, "native_original_conversion_failed_attempts", "native_sip_metadata_retention_refused_packet_products").Messages().ByName("PacketBatch")
 	signer, verifier := receiptAuthority(t, "native-conversion-authority")
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		message := custodyTestMessage(4)
 		message.Batch.Stats = &data.BatchStats{
 			CounterEpoch: "native-run", NativeOriginalConversionFailedAttempts: count,
-			ForwardingMetadataEncodingErrorPacketProducts: proto.Uint64(2),
+			NativeSipMetadataRetentionRefusedPacketProducts: count,
+			ForwardingMetadataEncodingErrorPacketProducts:   proto.Uint64(2),
 		}
 		digest, err := BatchDigest(message.Batch)
 		require.NoError(t, err)
@@ -179,11 +180,14 @@ func TestNativeOriginalConversionLegacySignedCustodyCompatibility(t *testing.T) 
 		require.NoError(t, proto.Unmarshal(replayed, restored))
 		require.NoError(t, verifier.Verify(receipt, message.Identity, restored))
 		require.Equal(t, count, restored.Stats.NativeOriginalConversionFailedAttempts)
+		require.Equal(t, count, restored.Stats.NativeSipMetadataRetentionRefusedPacketProducts)
+		restored.Stats.NativeSipMetadataRetentionRefusedPacketProducts = proto.Uint64(1)
+		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
+		restored.Stats.NativeSipMetadataRetentionRefusedPacketProducts = count
 		restored.Stats.NativeOriginalConversionFailedAttempts = proto.Uint64(1)
 		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
 	}
 }
-
 func TestCaptureQueueGateLegacySignedCustodyCompatibility(t *testing.T) {
 	legacy := legacyStatsDescriptor(t, "capture_queue_destination_refused_packet_products", "capture_queue_shutdown_refused_packet_products").Messages().ByName("PacketBatch")
 	signer, verifier := receiptAuthority(t, "capture-gate-authority")

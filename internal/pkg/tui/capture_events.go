@@ -920,6 +920,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.NativeAnalysisLostOriginalRecords = hunter.Stats.GetNativeAnalysisLostOriginalRecords()
 		hunterInfo.ForwardingMetadataEncodingErrorPacketProducts = hunter.Stats.GetForwardingMetadataEncodingErrorPacketProducts()
 		hunterInfo.NativeOriginalConversionFailedAttempts = hunter.Stats.GetNativeOriginalConversionFailedAttempts()
+		hunterInfo.NativeSIPMetadataRetentionRefusedPacketProducts = hunter.Stats.GetNativeSipMetadataRetentionRefusedPacketProducts()
 		hunterInfo.CaptureQueueDestinationRefusedPacketProducts = hunter.Stats.GetCaptureQueueDestinationRefusedPacketProducts()
 		hunterInfo.CaptureQueueShutdownRefusedPacketProducts = hunter.Stats.GetCaptureQueueShutdownRefusedPacketProducts()
 		hunterInfo.QueuedBoundaryRefusedPacketProducts = hunter.Stats.GetQueuedBoundaryRefusedPacketProducts()
@@ -931,6 +932,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.NativeAnalysisLostOriginalRecordsKnown = hunter.Stats.NativeAnalysisLostOriginalRecords != nil
 		hunterInfo.ForwardingMetadataEncodingErrorPacketProductsKnown = hunter.Stats.ForwardingMetadataEncodingErrorPacketProducts != nil
 		hunterInfo.NativeOriginalConversionFailedAttemptsKnown = hunter.Stats.NativeOriginalConversionFailedAttempts != nil
+		hunterInfo.NativeSIPMetadataRetentionRefusedPacketProductsKnown = hunter.Stats.NativeSipMetadataRetentionRefusedPacketProducts != nil
 		hunterInfo.CaptureQueueDestinationRefusedPacketProductsKnown = hunter.Stats.CaptureQueueDestinationRefusedPacketProducts != nil
 		hunterInfo.CaptureQueueShutdownRefusedPacketProductsKnown = hunter.Stats.CaptureQueueShutdownRefusedPacketProducts != nil
 		hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = hunter.Stats.QueuedBoundaryRefusedPacketProducts != nil
@@ -1130,6 +1132,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.NativeAnalysisLostOriginalRecords = h.Stats.GetNativeAnalysisLostOriginalRecords()
 				hunterInfo.ForwardingMetadataEncodingErrorPacketProducts = h.Stats.GetForwardingMetadataEncodingErrorPacketProducts()
 				hunterInfo.NativeOriginalConversionFailedAttempts = h.Stats.GetNativeOriginalConversionFailedAttempts()
+				hunterInfo.NativeSIPMetadataRetentionRefusedPacketProducts = h.Stats.GetNativeSipMetadataRetentionRefusedPacketProducts()
 				hunterInfo.CaptureQueueDestinationRefusedPacketProducts = h.Stats.GetCaptureQueueDestinationRefusedPacketProducts()
 				hunterInfo.CaptureQueueShutdownRefusedPacketProducts = h.Stats.GetCaptureQueueShutdownRefusedPacketProducts()
 				hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
@@ -1141,6 +1144,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.NativeAnalysisLostOriginalRecordsKnown = h.Stats.NativeAnalysisLostOriginalRecords != nil
 				hunterInfo.ForwardingMetadataEncodingErrorPacketProductsKnown = h.Stats.ForwardingMetadataEncodingErrorPacketProducts != nil
 				hunterInfo.NativeOriginalConversionFailedAttemptsKnown = h.Stats.NativeOriginalConversionFailedAttempts != nil
+				hunterInfo.NativeSIPMetadataRetentionRefusedPacketProductsKnown = h.Stats.NativeSipMetadataRetentionRefusedPacketProducts != nil
 				hunterInfo.CaptureQueueDestinationRefusedPacketProductsKnown = h.Stats.CaptureQueueDestinationRefusedPacketProducts != nil
 				hunterInfo.CaptureQueueShutdownRefusedPacketProductsKnown = h.Stats.CaptureQueueShutdownRefusedPacketProducts != nil
 				hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil
@@ -1341,6 +1345,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.NativeAnalysisLostOriginalRecords = h.Stats.GetNativeAnalysisLostOriginalRecords()
 			hunterInfo.ForwardingMetadataEncodingErrorPacketProducts = h.Stats.GetForwardingMetadataEncodingErrorPacketProducts()
 			hunterInfo.NativeOriginalConversionFailedAttempts = h.Stats.GetNativeOriginalConversionFailedAttempts()
+			hunterInfo.NativeSIPMetadataRetentionRefusedPacketProducts = h.Stats.GetNativeSipMetadataRetentionRefusedPacketProducts()
 			hunterInfo.CaptureQueueDestinationRefusedPacketProducts = h.Stats.GetCaptureQueueDestinationRefusedPacketProducts()
 			hunterInfo.CaptureQueueShutdownRefusedPacketProducts = h.Stats.GetCaptureQueueShutdownRefusedPacketProducts()
 			hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
@@ -1352,6 +1357,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.NativeAnalysisLostOriginalRecordsKnown = h.Stats.NativeAnalysisLostOriginalRecords != nil
 			hunterInfo.ForwardingMetadataEncodingErrorPacketProductsKnown = h.Stats.ForwardingMetadataEncodingErrorPacketProducts != nil
 			hunterInfo.NativeOriginalConversionFailedAttemptsKnown = h.Stats.NativeOriginalConversionFailedAttempts != nil
+			hunterInfo.NativeSIPMetadataRetentionRefusedPacketProductsKnown = h.Stats.NativeSipMetadataRetentionRefusedPacketProducts != nil
 			hunterInfo.CaptureQueueDestinationRefusedPacketProductsKnown = h.Stats.CaptureQueueDestinationRefusedPacketProducts != nil
 			hunterInfo.CaptureQueueShutdownRefusedPacketProductsKnown = h.Stats.CaptureQueueShutdownRefusedPacketProducts != nil
 			hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil

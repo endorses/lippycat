@@ -135,10 +135,11 @@ type HunterStatsJSON struct {
 	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64 `json:"best_effort_disk_shutdown_discarded_unknown_records,omitempty"`
 	BestEffortDiskRetirementDiscardedUnknownRecords *uint64 `json:"best_effort_disk_retirement_discarded_unknown_records,omitempty"`
 
-	ForwardingMetadataEncodingErrorPacketProducts *uint64 `json:"forwarding_metadata_encoding_error_packet_products,omitempty"`
-	NativeOriginalConversionFailedAttempts        *uint64 `json:"native_original_conversion_failed_attempts,omitempty"`
-	CaptureQueueDestinationRefusedPacketProducts  *uint64 `json:"capture_queue_destination_refused_packet_products,omitempty"`
-	CaptureQueueShutdownRefusedPacketProducts     *uint64 `json:"capture_queue_shutdown_refused_packet_products,omitempty"`
+	ForwardingMetadataEncodingErrorPacketProducts   *uint64 `json:"forwarding_metadata_encoding_error_packet_products,omitempty"`
+	NativeOriginalConversionFailedAttempts          *uint64 `json:"native_original_conversion_failed_attempts,omitempty"`
+	NativeSIPMetadataRetentionRefusedPacketProducts *uint64 `json:"native_sip_metadata_retention_refused_packet_products,omitempty"`
+	CaptureQueueDestinationRefusedPacketProducts    *uint64 `json:"capture_queue_destination_refused_packet_products,omitempty"`
+	CaptureQueueShutdownRefusedPacketProducts       *uint64 `json:"capture_queue_shutdown_refused_packet_products,omitempty"`
 }
 
 // CapabilitiesJSON represents hunter capabilities in JSON-friendly format
@@ -382,10 +383,11 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			BestEffortDiskShutdownDiscardedUnknownRecords:   types.CloneOptionalUint64(h.Stats.BestEffortDiskShutdownDiscardedUnknownRecords),
 			BestEffortDiskRetirementDiscardedUnknownRecords: types.CloneOptionalUint64(h.Stats.BestEffortDiskRetirementDiscardedUnknownRecords),
 
-			ForwardingMetadataEncodingErrorPacketProducts: types.CloneOptionalUint64(h.Stats.ForwardingMetadataEncodingErrorPacketProducts),
-			NativeOriginalConversionFailedAttempts:        types.CloneOptionalUint64(h.Stats.NativeOriginalConversionFailedAttempts),
-			CaptureQueueDestinationRefusedPacketProducts:  types.CloneOptionalUint64(h.Stats.CaptureQueueDestinationRefusedPacketProducts),
-			CaptureQueueShutdownRefusedPacketProducts:     types.CloneOptionalUint64(h.Stats.CaptureQueueShutdownRefusedPacketProducts),
+			ForwardingMetadataEncodingErrorPacketProducts:   types.CloneOptionalUint64(h.Stats.ForwardingMetadataEncodingErrorPacketProducts),
+			NativeOriginalConversionFailedAttempts:          types.CloneOptionalUint64(h.Stats.NativeOriginalConversionFailedAttempts),
+			NativeSIPMetadataRetentionRefusedPacketProducts: types.CloneOptionalUint64(h.Stats.NativeSipMetadataRetentionRefusedPacketProducts),
+			CaptureQueueDestinationRefusedPacketProducts:    types.CloneOptionalUint64(h.Stats.CaptureQueueDestinationRefusedPacketProducts),
+			CaptureQueueShutdownRefusedPacketProducts:       types.CloneOptionalUint64(h.Stats.CaptureQueueShutdownRefusedPacketProducts),
 		}
 	}
 

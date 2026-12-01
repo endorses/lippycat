@@ -29,7 +29,11 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		if current || !batch.HasLiveTransportTCPOriginals() || batch.OfflineProvenanceVersion != 0 || batch.FragmentOriginalsVersion != 0 {
 			return errors.New("custody live TCP SIP original observations must remain historical")
 		}
-		if err := packetwire.ValidateDurablePacketBatchWithOriginals(raw, 0, 0, 0, 0, packetwire.LiveTCPOriginalsVersion); err != nil {
+		version, err := packetwire.LiveTCPOriginalsBatchVersion(raw)
+		if err != nil {
+			return err
+		}
+		if err := packetwire.ValidateDurablePacketBatchWithOriginals(raw, 0, 0, 0, 0, version); err != nil {
 			return err
 		}
 	case packetwire.HasOfflineTCPOriginals(raw):

@@ -37,6 +37,23 @@ func HasLiveTCPOriginals(batch *data.PacketBatch) bool {
 	return false
 }
 
+// LiveTCPOriginalsBatchVersion returns the common live TCP group version,
+// or zero for a batch without groups. It does not validate packet contents.
+func LiveTCPOriginalsBatchVersion(batch *data.PacketBatch) (uint32, error) {
+	var version uint32
+	for _, packet := range batch.GetPackets() {
+		group := packet.GetLiveTcpOriginals()
+		if group == nil {
+			continue
+		}
+		if !SupportsBestEffortLiveTCPOriginalsVersion(group.Version) || version != 0 && version != group.Version {
+			return 0, ErrLiveTCPOriginalsUnsupported
+		}
+		version = group.Version
+	}
+	return version, nil
+}
+
 // ValidateBatchWithLiveTCPOriginals checks bounds and capture facts. The
 // receiving adapter independently verifies the selected SIP message.
 func ValidateBatchWithLiveTCPOriginals(batch *data.PacketBatch, view uint32) error {

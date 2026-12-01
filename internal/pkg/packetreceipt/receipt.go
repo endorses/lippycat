@@ -138,14 +138,15 @@ func receiptBytes(receipt *data.RawPacketReceipt) ([]byte, error) {
 	return append([]byte("lippycat/raw-packet-receipt/v1\x00"), encoded...), err
 }
 
-func validateOfflineTCPReadinessReceipt(receipt *data.RawPacketReceipt) error {
-	version := receipt.GetOfflineTcpOriginalsVersion()
-	if version == 0 {
+func validateTCPReadinessReceipt(receipt *data.RawPacketReceipt) error {
+	offline, live := receipt.GetOfflineTcpOriginalsVersion(), receipt.GetLiveTcpOriginalsVersion()
+	if offline == 0 && live == 0 {
 		return nil
 	}
-	if version != packetwire.OfflineTCPFragmentOriginalsVersion || receipt.Sequence != 0 || len(receipt.ContentSha256) != 0 ||
+	if offline != 0 && (offline != packetwire.OfflineTCPFragmentOriginalsVersion || live != 0) ||
+		live != 0 && live != packetwire.LiveTCPFragmentOriginalsVersion || receipt.Sequence != 0 || len(receipt.ContentSha256) != 0 ||
 		receipt.LossGeneration != 0 || len(receipt.Losses) != 0 || receipt.Retired || receipt.SessionRetirementVersion != 0 {
-		return errors.New("finite TCP fragment profile requires a readiness receipt without custody or retirement")
+		return errors.New("a TCP fragment profile requires an exclusive readiness receipt without custody or retirement")
 	}
 	return nil
 }
@@ -157,7 +158,7 @@ func (s *Signer) Sign(receipt *data.RawPacketReceipt) error {
 	if err := ValidateSessionRetirementReceipt(receipt); err != nil {
 		return err
 	}
-	if err := validateOfflineTCPReadinessReceipt(receipt); err != nil {
+	if err := validateTCPReadinessReceipt(receipt); err != nil {
 		return err
 	}
 	receipt.ProtocolVersion = ProtocolVersion
@@ -186,7 +187,7 @@ func (v *Verifier) Verify(receipt *data.RawPacketReceipt, id *data.RawPacketIden
 	if err := ValidateSessionRetirementReceipt(receipt); err != nil {
 		return err
 	}
-	if err := validateOfflineTCPReadinessReceipt(receipt); err != nil {
+	if err := validateTCPReadinessReceipt(receipt); err != nil {
 		return err
 	}
 	encoded, err := receiptBytes(receipt)

@@ -219,7 +219,7 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 				SignedCapturePolicy: batch.SignedCapturePolicy,
 			}
 		}
-		if err := grpcadapter.VerifyPacketBatchWithLiveTCPOriginals(verification); err != nil {
+		if err := grpcadapter.VerifyPacketBatchWithLiveTCPOriginalsForVersion(verification, s.state.LiveTCPOriginalsVersion); err != nil {
 			return Result{}, err
 		}
 	}

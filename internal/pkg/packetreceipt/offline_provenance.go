@@ -193,17 +193,24 @@ func (s *Store) PrepareLiveTCPOriginals(version uint32) (resultErr error) {
 	if version == s.state.LiveTCPOriginalsVersion {
 		return nil
 	}
-	if version != packetwire.LiveTCPOriginalsVersion {
+	if !packetwire.SupportsBestEffortLiveTCPOriginalsVersion(version) {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
 	}
+	if version < s.state.LiveTCPOriginalsVersion {
+		return nil
+	}
+	format := liveTCPCustodyFormat
+	if version == packetwire.LiveTCPFragmentOriginalsVersion {
+		format = liveTCPFragmentCustodyFormat
+	}
 	next := s.clone()
-	next.Version = max(next.Version, liveTCPCustodyFormat)
+	next.Version = max(next.Version, format)
 	next.LiveTCPOriginalsVersion = version
 	outcome, resultErr = s.commitOutcome(next)
 	return resultErr
 }
 
-// LiveTCPOriginalsVersion returns the committed storage capability.
+// LiveTCPOriginalsVersion returns the maximum committed storage version.
 func (s *Store) LiveTCPOriginalsVersion() uint32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()

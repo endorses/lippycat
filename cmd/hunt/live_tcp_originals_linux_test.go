@@ -91,12 +91,17 @@ func TestHuntVoIPLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
 		{name: "two relays", relays: []string{"live-fragmented-tcp-near", "live-fragmented-tcp-far"}},
 	} {
 		t.Run(route.name, func(t *testing.T) {
-			testHuntVoIPLiveFragmentedTCPOriginals(t, recv, tx, fd, route.relays)
+			testHuntVoIPLiveFragmentedTCPOriginals(t, recv, tx, fd, route.relays, false)
 		})
 	}
 }
 
-func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link, fd int, relayIDs []string) {
+func TestHuntVoIPReliableLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
+	recv, tx, fd := newLiveTCPCapturePair(t)
+	testHuntVoIPLiveFragmentedTCPOriginals(t, recv, tx, fd, nil, true)
+}
+
+func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link, fd int, relayIDs []string, reliable bool) {
 	t.Helper()
 	for _, family := range []struct {
 		name string
@@ -117,6 +122,17 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 				config.RelayOrigins = map[string][]string{relayIDs[0]: {edge}}
 				terminalFilters = nil
 			}
+			const version = packetwire.LiveTCPFragmentOriginalsVersion
+			flags := []string{"--tls-ca=" + trust, "--sip-port=5060", "--preserve-fragmented-tcp-originals"}
+			var origin packetspool.Config
+			var retained []relayFragmentFrame
+			if reliable {
+				id := ids[terminal]
+				origin = configureReliableFragmentReplay(t, &config, dir, edge, id.cert, id.key)
+				_, retained = seedReliableLiveTCPOriginals(t, origin, family.ipv6, version)
+				// Reopen a prepared spool without the flag.
+				flags[2] = "--packet-delivery-profile=reliable"
+			}
 			p, err := processor.New(config)
 			require.NoError(t, err)
 			join := startVoIPReplayProcessor(t, p, terminalFilters...)
@@ -127,7 +143,7 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 			}
 			hunter := ids[edge]
 			stop := startLiveVoIPHunter(t, dir, recv.Attrs().Name, upstream, edge, hunter.cert, hunter.key,
-				func(err error) { assert.NoError(t, err) }, "--tls-ca="+trust, "--sip-port=5060", "--preserve-fragmented-tcp-originals")
+				func(err error) { assert.NoError(t, err) }, flags...)
 			require.Eventually(t, func() bool {
 				status, err := ingress.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: edge})
 				if err != nil || len(status.GetHunters()) != 1 || status.Hunters[0].Status != management.HunterStatus_STATUS_HEALTHY {
@@ -136,6 +152,15 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 				log, err := os.ReadFile(filepath.Join(dir, "hunter.log"))
 				return err == nil && strings.Contains(string(log), "Packet capture started")
 			}, 12*time.Second, 25*time.Millisecond, "hunter did not reach v2 readiness and native capture")
+			if reliable {
+				require.Eventually(t, func() bool {
+					status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+					stats := status.GetProcessorStats()
+					reports := stats.GetPacketBatchReports().GetReports()
+					return err == nil && len(reports) == 1 && reports[0].GetReplay() == management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL &&
+						stats.GetRawPackets().GetReceiver().GetCheckpointedPacketProducts() == 1
+				}, 5*time.Second, 20*time.Millisecond, "processor did not checkpoint the reopened v2 batch as historical")
+			}
 
 			fixture := filepath.Join(dir, "fixture.pcap")
 			originals, fallback, _ := writeFragmentedTCPReplayFixture(t, fixture, family.ipv6)
@@ -153,15 +178,27 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 			for _, record := range originals {
 				minimum += int64(16 + len(record.data))
 			}
+			products := uint64(2)
+			if reliable {
+				products++
+				for _, record := range retained {
+					minimum += int64(16 + len(record.frame))
+				}
+			}
 			require.Eventually(t, func() bool {
 				stat, err := os.Stat(output)
-				return err == nil && stat.Size() >= minimum && p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == 2
+				return err == nil && stat.Size() >= minimum && p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == products
 			}, 5*time.Second, 20*time.Millisecond, "processor did not write the original TCP contributors and selected fallback")
 			udp := eventfixture.SIPFragmentFrames(t, family.ipv6, 70, "selected")
 			send(udp[1])
 			send(udp[0])
+			products++
 			require.Eventually(t, func() bool {
-				return p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == 3
+				if reliable {
+					status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+					return err == nil && status.GetProcessorStats().GetRawPackets().GetReceiver().GetCheckpointedPacketProducts() == products
+				}
+				return p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == products
 			}, 5*time.Second, 20*time.Millisecond, "processor did not receive reassembled UDP while TCP originals v2 was active")
 			if len(relays) != 0 {
 				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
@@ -178,9 +215,16 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 				relays[i].join()
 			}
 			join()
+			if reliable {
+				assertLiveTCPDurableState(t, origin, config.PacketCustody.Store, version, products)
+			}
 
 			actual := readRelayFragmentReplay(t, output)
-			require.Len(t, actual, len(originals)+2)
+			require.Len(t, actual, len(retained)+len(originals)+2)
+			if reliable {
+				require.Equal(t, retained, actual[:len(retained)])
+			}
+			actual = actual[len(retained):]
 			for i, frame := range actual {
 				require.Equal(t, len(frame.frame), frame.captured)
 				require.Equal(t, len(frame.frame), frame.length)
@@ -204,7 +248,11 @@ func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link,
 			for _, path := range paths {
 				callRecords = append(callRecords, readRelayFragmentReplay(t, path))
 			}
-			require.ElementsMatch(t, [][]relayFragmentFrame{actual[:len(originals)+1], actual[len(originals)+1:]}, callRecords)
+			wantCalls := [][]relayFragmentFrame{actual[:len(originals)+1], actual[len(originals)+1:]}
+			if reliable {
+				wantCalls = append(wantCalls, retained)
+			}
+			require.ElementsMatch(t, wantCalls, callRecords)
 		})
 	}
 }
@@ -239,7 +287,7 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 			config.PacketCustody = terminalFragmentStore(t, dir, terminal, id)
 			flags = append(flags, "--packet-ack-scope=central")
 		}
-		_, retained = seedReliableLiveTCPOriginals(t, origin, ipv6)
+		_, retained = seedReliableLiveTCPOriginals(t, origin, ipv6, packetwire.LiveTCPOriginalsVersion)
 	} else {
 		flags = append(flags, "--packet-delivery-profile=best-effort")
 	}
@@ -339,7 +387,7 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 	join()
 
 	if reliable {
-		assertLiveTCPDurableState(t, origin, config.PacketCustody.Store, wantProducts)
+		assertLiveTCPDurableState(t, origin, config.PacketCustody.Store, packetwire.LiveTCPOriginalsVersion, wantProducts)
 	}
 	actual := readRelayFragmentReplay(t, output)
 	require.Len(t, actual, len(retained)+4)
@@ -376,12 +424,12 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 	require.ElementsMatch(t, wantCalls, actualCalls)
 }
 
-func assertLiveTCPDurableState(t *testing.T, origin packetspool.Config, receiver packetreceipt.StoreConfig, products uint64) {
+func assertLiveTCPDurableState(t *testing.T, origin packetspool.Config, receiver packetreceipt.StoreConfig, version uint32, products uint64) {
 	t.Helper()
 	spool, err := packetspool.Open(origin)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, spool.Close()) }()
-	require.Equal(t, packetwire.LiveTCPOriginalsVersion, spool.LiveTCPOriginalsVersion())
+	require.Equal(t, version, spool.LiveTCPOriginalsVersion())
 	require.Zero(t, spool.OfflineProvenanceVersion())
 	require.Zero(t, spool.LiveFragmentOriginalsVersion())
 	status := spool.Status()
@@ -394,7 +442,7 @@ func assertLiveTCPDurableState(t *testing.T, origin packetspool.Config, receiver
 	store, err := packetreceipt.Open(receiver)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
-	require.Equal(t, packetwire.LiveTCPOriginalsVersion, store.LiveTCPOriginalsVersion())
+	require.Equal(t, version, store.LiveTCPOriginalsVersion())
 	require.Zero(t, store.OfflineProvenanceVersion())
 	require.Zero(t, store.LiveFragmentOriginalsVersion())
 	require.EqualValues(t, products, store.Stats().HistoryRecords)

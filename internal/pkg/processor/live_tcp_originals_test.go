@@ -130,7 +130,7 @@ func (s *liveTCPReliableOpen) Recv() (*data.ReliablePacketMessage, error) {
 	return s.open, nil
 }
 
-func TestDirectLiveTCPOriginalsRegistrationExcludesRelayAndReliableRoutes(t *testing.T) {
+func TestLiveFragmentedTCPRegistrationRejectsIncompatibleContracts(t *testing.T) {
 	const hunterID = "edge.example.test"
 	p, _ := prepareReplayIngress(t, hunterID)
 	auth := replayPeerContext(t.Context(), hunterID, "direct-live-tcp-leaf")
@@ -138,15 +138,22 @@ func TestDirectLiveTCPOriginalsRegistrationExcludesRelayAndReliableRoutes(t *tes
 	offer.LiveTcpOriginalsVersion = packetwire.LiveTCPFragmentOriginalsVersion
 	_, err := p.RegisterHunter(t.Context(), offer)
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
+	reliableOffer := proto.CloneOf(offer)
+	reliableOffer.ReliableLiveTcpCapture = true
+	_, err = p.RegisterHunter(auth, reliableOffer)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "reliable capture needs a custody route")
 	for _, test := range []struct {
 		name   string
 		mutate func(*management.HunterRegistration)
 	}{
-		{"reliable TCP", func(req *management.HunterRegistration) { req.ReliableLiveTcpCapture = true }},
 		{"live fragments", func(req *management.HunterRegistration) {
 			req.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
 		}},
 		{"file provenance", func(req *management.HunterRegistration) {
+			req.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
+		}},
+		{"reliable file provenance", func(req *management.HunterRegistration) {
+			req.ReliableLiveTcpCapture = true
 			req.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
 		}},
 		{"legacy view", func(req *management.HunterRegistration) { req.PacketViewProfile = 0 }},

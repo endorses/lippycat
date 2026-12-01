@@ -985,13 +985,13 @@ func (m *Manager) register() error {
 	}
 	tcpOriginalsVersion := m.config.offlineTCPOriginalsVersion()
 	liveTCPOriginalsVersion := m.config.liveTCPOriginalsVersion()
-	if m.config.PreserveFragmentedTCPOriginals && m.config.OpenPacketStream != nil {
-		if liveTCPOriginalsVersion != 0 {
-			return packetwire.ErrLiveTCPOriginalsUnsupported
-		}
-		if m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals {
-			return packetwire.ErrOfflineTCPOriginalsUnsupported
-		}
+	if liveTCPOriginalsVersion == packetwire.LiveTCPFragmentOriginalsVersion &&
+		(tcpOriginalsVersion != 0 || m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals) {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
+	if tcpOriginalsVersion == packetwire.OfflineTCPFragmentOriginalsVersion && m.config.OpenPacketStream != nil &&
+		(m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals) {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if tcpOriginalsVersion != 0 && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
 		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveLiveTCPOriginals) || m.config.EventFallbackToPackets ||
@@ -1106,7 +1106,7 @@ func (m *Manager) register() error {
 	if liveTCPOriginalsVersion != 0 {
 		req.LiveTcpOriginalsVersion = liveTCPOriginalsVersion
 		req.ReliableLiveTcpCapture = m.config.OpenPacketStream != nil
-		if !req.ReliableLiveTcpCapture {
+		if !req.ReliableLiveTcpCapture || liveTCPOriginalsVersion == packetwire.LiveTCPFragmentOriginalsVersion {
 			req.OfflineProvenanceVersion = 0
 		}
 	}

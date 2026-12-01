@@ -71,6 +71,14 @@ func validCheckpointProfile(next state) bool {
 			next.FragmentOriginalsVersion <= packetwire.FragmentOriginalsVersion &&
 			next.LiveFragmentOriginalsVersion <= packetwire.LiveFragmentOriginalsVersion &&
 			next.LiveTCPOriginalsVersion <= packetwire.LiveTCPOriginalsVersion
+	case liveTCPFragmentCheckpointVersion:
+		return next.LiveTCPOriginalsVersion == packetwire.LiveTCPFragmentOriginalsVersion &&
+			next.OfflineProvenanceVersion <= packetwire.OfflineProvenanceVersion &&
+			next.FragmentOriginalsVersion <= packetwire.FragmentOriginalsVersion &&
+			next.LiveFragmentOriginalsVersion <= packetwire.LiveFragmentOriginalsVersion &&
+			next.OfflineTCPOriginalsVersion <= packetwire.OfflineTCPFragmentOriginalsVersion &&
+			(next.FragmentOriginalsVersion == 0 && next.OfflineTCPOriginalsVersion == 0 ||
+				next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion)
 	default:
 		return false
 	}

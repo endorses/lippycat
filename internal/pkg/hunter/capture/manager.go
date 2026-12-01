@@ -391,6 +391,21 @@ func (m *Manager) RetainOfflineTCPFragmentOriginals() error {
 	return nil
 }
 
+// RetainLiveTCPFragmentOriginals applies an opened live spool's sticky profile
+// before any buffer or capture handle can be published.
+func (m *Manager) RetainLiveTCPFragmentOriginals() error {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	if m.IsOffline() || !m.captureOptions.ReassembleIPFragments || m.captureOptions.RetainFragmentOriginals ||
+		m.offlineValidated || m.packetBuffer != nil {
+		return errors.New("live TCP fragment retention requires an unprepared live capture owner")
+	}
+	m.captureOptions.RetainLiveTCPOriginals = true
+	m.captureOptions.RequireLiveTCPOriginals = true
+	m.captureOptions.RetainLiveTCPFragmentOriginals = true
+	return nil
+}
+
 func (m *Manager) newPacketBuffer() (*capture.PacketBuffer, error) {
 	return capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{
 		RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority,

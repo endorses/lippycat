@@ -25,7 +25,7 @@ func ValidateDurablePacketBatchWireWithTCPOriginals(raw []byte, file, fileGroups
 // ValidateDurablePacketBatchWireWithOriginals bounds prepared representations
 // before protobuf decoding. Each batch must use a single physical profile.
 func ValidateDurablePacketBatchWireWithOriginals(raw []byte, file, fileGroups, liveGroups, offlineTCP, liveTCP uint32) error {
-	_, err := validateDurablePacketBatchWire(raw, file, fileGroups, liveGroups, offlineTCP, liveTCP, false)
+	_, _, err := validateDurablePacketBatchWire(raw, file, fileGroups, liveGroups, durableTCPProfile{version: offlineTCP}, durableTCPProfile{version: liveTCP})
 	return err
 }
 
@@ -34,24 +34,32 @@ func ValidateDurablePacketBatchWireWithOriginals(raw []byte, file, fileGroups, l
 // v2 may recover v1 and v2 batches independently. A negotiated stream should
 // use the exact ValidateDurablePacketBatchWireWithOriginals validator.
 func DurablePacketBatchOfflineTCPVersion(raw []byte, file, fileGroups, liveGroups, maxOfflineTCP, liveTCP uint32) (uint32, error) {
-	return validateDurablePacketBatchWire(raw, file, fileGroups, liveGroups, maxOfflineTCP, liveTCP, true)
+	version, _, err := validateDurablePacketBatchWire(raw, file, fileGroups, liveGroups, durableTCPProfile{version: maxOfflineTCP, allowOlder: true}, durableTCPProfile{version: liveTCP})
+	return version, err
 }
 
-func validateDurablePacketBatchWire(raw []byte, file, fileGroups, liveGroups, offlineTCP, liveTCP uint32, allowOlderOfflineTCP bool) (uint32, error) {
-	if offlineTCP == 0 && liveGroups == 0 && liveTCP == 0 {
-		return 0, ValidateDurableOfflineBatchWire(raw, file, fileGroups)
+// DurablePacketBatchTCPVersions preflights a stored batch and returns its
+// actual finite and live TCP versions. Each prepared maximum permits older
+// batches of that profile during recovery. The absent profile returns zero.
+func DurablePacketBatchTCPVersions(raw []byte, file, fileGroups, liveGroups, maxOfflineTCP, maxLiveTCP uint32) (offlineTCP, liveTCP uint32, err error) {
+	return validateDurablePacketBatchWire(raw, file, fileGroups, liveGroups, durableTCPProfile{version: maxOfflineTCP, allowOlder: true}, durableTCPProfile{version: maxLiveTCP, allowOlder: true})
+}
+
+func validateDurablePacketBatchWire(raw []byte, file, fileGroups, liveGroups uint32, offlineTCP, liveTCP durableTCPProfile) (uint32, uint32, error) {
+	if offlineTCP.version == 0 && liveGroups == 0 && liveTCP.version == 0 {
+		return 0, 0, ValidateDurableOfflineBatchWire(raw, file, fileGroups)
 	}
-	if err := validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP); err != nil {
-		return 0, err
+	if err := validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP.version, liveTCP.version); err != nil {
+		return 0, 0, err
 	}
 	scan := durableProfileScan{
-		file: file != 0, fileGroups: fileGroups != 0, liveGroups: liveGroups != 0, liveTCP: liveTCP != 0,
-		offlineTCP: offlineTCP, allowOlderOfflineTCP: allowOlderOfflineTCP,
+		file: file != 0, fileGroups: fileGroups != 0, liveGroups: liveGroups != 0,
+		offlineTCP: offlineTCP, liveTCP: liveTCP,
 	}
 	if err := scan.scan(raw, offlineBatchSchema); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return scan.detectedOfflineTCP, nil
+	return scan.offlineTCP.detected, scan.liveTCP.detected, nil
 }
 
 func ValidateDurablePacketBatchHeaders(batch *data.PacketBatch, file, fileGroups, liveGroups uint32) error {
@@ -74,7 +82,7 @@ func ValidateDurablePacketBatchHeadersWithOriginals(batch *data.PacketBatch, fil
 		return err
 	}
 	if liveTCP != 0 && HasLiveTCPOriginals(batch) {
-		return validateDurableLiveTCPBatch(batch, false)
+		return validateDurableLiveTCPBatch(batch, false, liveTCP)
 	}
 	if offlineTCP != 0 && HasOfflineTCPOriginals(batch) {
 		if err := validateDurableTCPBatch(batch); err != nil {
@@ -121,7 +129,7 @@ func ValidateDurablePacketBatchWithOriginals(batch *data.PacketBatch, file, file
 		return err
 	}
 	if liveTCP != 0 && HasLiveTCPOriginals(batch) {
-		return validateDurableLiveTCPBatch(batch, true)
+		return validateDurableLiveTCPBatch(batch, true, liveTCP)
 	}
 	if offlineTCP != 0 && HasOfflineTCPOriginals(batch) {
 		if err := validateDurableTCPBatch(batch); err != nil {
@@ -139,7 +147,7 @@ func validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP u
 	if offlineTCP != 0 && (offlineTCP != OfflineTCPOriginalsVersion && offlineTCP != OfflineTCPFragmentOriginalsVersion || file != OfflineProvenanceVersion) {
 		return ErrOfflineTCPOriginalsUnsupported
 	}
-	if liveTCP != 0 && liveTCP != LiveTCPOriginalsVersion {
+	if liveTCP != 0 && liveTCP != LiveTCPOriginalsVersion && liveTCP != LiveTCPFragmentOriginalsVersion {
 		return ErrLiveTCPOriginalsUnsupported
 	}
 	if liveGroups != 0 && liveGroups != LiveFragmentOriginalsVersion {
@@ -184,7 +192,7 @@ func validateDurableTCPBatch(batch *data.PacketBatch) error {
 	return nil
 }
 
-func validateDurableLiveTCPBatch(batch *data.PacketBatch, requireIdentity bool) error {
+func validateDurableLiveTCPBatch(batch *data.PacketBatch, requireIdentity bool, version uint32) error {
 	if len(batch.ProtoReflect().GetUnknown()) != 0 || !ordinaryTCPPolicy(batch.SignedCapturePolicy) ||
 		batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_UNSPECIFIED || len(batch.LearnedEvidenceVersions) != 0 {
 		return ErrLiveTCPOriginalsUnsupported
@@ -198,7 +206,7 @@ func validateDurableLiveTCPBatch(batch *data.PacketBatch, requireIdentity bool) 
 			return fmt.Errorf("packet %d: invalid live TCP SIP custody annotations", i)
 		}
 	}
-	return validateLiveTCPBatch(batch, requireIdentity, LiveTCPOriginalsVersion)
+	return validateLiveTCPBatch(batch, requireIdentity, version)
 }
 
 func ordinaryTCPPolicy(raw []byte) bool {

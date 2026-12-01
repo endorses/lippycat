@@ -112,6 +112,10 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	if source != pipeline.SourceLiveCapture && source != pipeline.SourcePCAPReplay {
 		return nil, errors.New("reliable raw transport requires an explicit live or file capture source")
 	}
+	liveTCPOffer := spool.LiveTCPOriginalsVersion()
+	if liveTCPOffer == packetwire.LiveTCPFragmentOriginalsVersion && source != pipeline.SourceLiveCapture {
+		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	if source == pipeline.SourcePCAPReplay {
 		if err := spool.PrepareOfflineProvenance(packetwire.OfflineProvenanceVersion); err != nil {
 			return nil, fmt.Errorf("prepare file packet storage: %w", err)
@@ -121,7 +125,6 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	fragmentOffer := spool.FragmentOriginalsVersion()
 	liveFragmentOffer := spool.LiveFragmentOriginalsVersion()
 	offlineTCPOffer := spool.OfflineTCPOriginalsVersion()
-	liveTCPOffer := spool.LiveTCPOriginalsVersion()
 	if liveFragmentOffer != 0 && !streamregistration.Packet.Required(ctx) {
 		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
@@ -133,6 +136,9 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if liveTCPOffer != 0 && (!streamregistration.Packet.Required(ctx) || verifier == nil) {
+		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+	}
+	if liveTCPOffer == packetwire.LiveTCPFragmentOriginalsVersion && (offlineOffer != 0 || offlineTCPOffer != 0 || fragmentOffer != 0 || liveFragmentOffer != 0) {
 		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -210,7 +216,7 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 	hasLiveTCP := packetwire.HasLiveTCPOriginals(batch)
 	switch {
 	case hasLiveTCP:
-		if liveTCP != packetwire.LiveTCPOriginalsVersion {
+		if liveTCP != packetwire.LiveTCPOriginalsVersion && liveTCP != packetwire.LiveTCPFragmentOriginalsVersion {
 			return packetwire.ErrLiveTCPOriginalsUnsupported
 		}
 		representationErr = packetwire.ValidateDurablePacketBatchWithOriginals(batch, offline, fragments, liveFragments, offlineTCP, liveTCP)
@@ -385,12 +391,18 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 			if receipt.Sequence != 0 || receipt.LossGeneration != 0 || receipt.Retired || len(receipt.Losses) > 0 || len(receipt.ContentSha256) > 0 {
 				return nil, errors.New("invalid durable raw stream readiness")
 			}
-			var signedSelection uint32
+			var signedOffline, signedLive uint32
 			if s.offlineTCPOffer == packetwire.OfflineTCPFragmentOriginalsVersion {
-				signedSelection = s.offlineTCPOffer
+				signedOffline = s.offlineTCPOffer
 			}
-			if receipt.GetOfflineTcpOriginalsVersion() != signedSelection {
+			if receipt.GetOfflineTcpOriginalsVersion() != signedOffline {
 				return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+			}
+			if s.liveTCPOffer == packetwire.LiveTCPFragmentOriginalsVersion {
+				signedLive = s.liveTCPOffer
+			}
+			if receipt.GetLiveTcpOriginalsVersion() != signedLive {
+				return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 			}
 		}
 		s.offlineVersion = offlineVersion

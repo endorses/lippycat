@@ -223,7 +223,7 @@ func validateBatchWireWithOriginals(encoded []byte, maxBytes int, profile, fragm
 	if offlineTCP != 0 && (!packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(offlineTCP) || profile != packetwire.OfflineProvenanceVersion) {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
-	if liveTCP > packetwire.LiveTCPOriginalsVersion {
+	if liveTCP != 0 && !packetwire.SupportsBestEffortLiveTCPOriginalsVersion(liveTCP) {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
 	}
 	if len(encoded) > maxBytes {
@@ -234,7 +234,7 @@ func validateBatchWireWithOriginals(encoded []byte, maxBytes int, profile, fragm
 	if err := scanProtoProfile(encoded, descriptor, &budget, 0, profile, fragments, liveFragments, offlineTCP, liveTCP); err != nil {
 		return err
 	}
-	if _, err := packetwire.DurablePacketBatchOfflineTCPVersion(encoded, profile, fragments, liveFragments, offlineTCP, liveTCP); err != nil {
+	if _, _, err := packetwire.DurablePacketBatchTCPVersions(encoded, profile, fragments, liveFragments, offlineTCP, liveTCP); err != nil {
 		return err
 	}
 	return signedwire.Validate(encoded, descriptor)

@@ -108,9 +108,6 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		if err != nil {
 			return err
 		}
-		if config.PreserveFragmentedTCPOriginals && profile == "reliable" && len(config.OfflineFiles) == 0 {
-			return errors.New("preserve-fragmented-tcp-originals requires file replay with reliable packet delivery")
-		}
 		if config.PreserveFragmentOriginals {
 			return errors.New("preserve-tcp-originals conflicts with preserve-fragment-originals")
 		}

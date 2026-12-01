@@ -8,6 +8,7 @@ const (
 	offlineTCPCustodyFormat         = 6
 	liveTCPCustodyFormat            = 7
 	offlineTCPFragmentCustodyFormat = 8
+	liveTCPFragmentCustodyFormat    = 9
 )
 
 // v3 seals retirement requests until the local consumer joins its output work.
@@ -16,6 +17,7 @@ const (
 // v6 independently prepares custody of finite TCP SIP originals.
 // v7 independently prepares custody of live TCP SIP originals.
 // v8 adds custody of fragmented finite TCP SIP originals beside v1 records.
+// v9 adds custody of fragmented live TCP SIP originals beside v1 records.
 func validCustodyFormat(version int, offline, fragments, liveFragments, offlineTCP, liveTCP uint32) bool {
 	if version < fragmentCustodyFormat && fragments != 0 || version < liveFragmentCustodyFormat && liveFragments != 0 ||
 		version < offlineTCPCustodyFormat && offlineTCP != 0 || version < liveTCPCustodyFormat && liveTCP != 0 {
@@ -45,6 +47,11 @@ func validCustodyFormat(version int, offline, fragments, liveFragments, offlineT
 		return offlineTCP == packetwire.OfflineTCPFragmentOriginalsVersion && offline == packetwire.OfflineProvenanceVersion &&
 			fragments <= packetwire.FragmentOriginalsVersion && liveFragments <= packetwire.LiveFragmentOriginalsVersion &&
 			liveTCP <= packetwire.LiveTCPOriginalsVersion
+	case liveTCPFragmentCustodyFormat:
+		return liveTCP == packetwire.LiveTCPFragmentOriginalsVersion && offline <= packetwire.OfflineProvenanceVersion &&
+			fragments <= packetwire.FragmentOriginalsVersion && liveFragments <= packetwire.LiveFragmentOriginalsVersion &&
+			offlineTCP <= packetwire.OfflineTCPFragmentOriginalsVersion &&
+			(fragments == 0 && offlineTCP == 0 || offline == packetwire.OfflineProvenanceVersion)
 	default:
 		return false
 	}

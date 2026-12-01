@@ -1,6 +1,7 @@
 package packetspool
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,22 +10,27 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
 func liveTCPOriginalsSpoolBatch(t *testing.T) *data.PacketBatch {
 	t.Helper()
-	batch := tcpOriginalsSpoolBatch(t)
+	return liveTCPSpoolBatch(tcpOriginalsSpoolBatch(t), packetwire.LiveTCPOriginalsVersion)
+}
+
+func liveTCPSpoolBatch(batch *data.PacketBatch, version uint32) *data.PacketBatch {
 	packet := batch.Packets[0]
 	originals := packet.OfflineTcpOriginals.Records
 	group := &data.LiveTCPOriginals{
-		Version: packetwire.LiveTCPOriginalsVersion, CaptureEpoch: "native-capture-activation", HandleIndex: 2,
-		PolicyGeneration: 7, OriginalLinkType: packet.LinkType, CompletionOrdinal: originals[len(originals)-1].PhysicalOrdinal,
+		Version: version, CaptureEpoch: "native-capture-activation", HandleIndex: 2,
+		PolicyGeneration: 7, OriginalLinkType: packet.LinkType, CompletionOrdinal: packet.OfflineProvenance.PhysicalOrdinal,
 	}
 	for _, record := range originals {
 		group.Records = append(group.Records, &data.LiveTCPRecord{
 			Data: record.Data, Capture: record.Capture, PhysicalOrdinal: record.PhysicalOrdinal,
+			FragmentCompletionOrdinal: record.FragmentCompletionOrdinal,
 		})
 	}
 	packet.LiveTcpOriginals, packet.OfflineTcpOriginals, packet.OfflineProvenance = group, nil, nil
@@ -66,7 +72,7 @@ func TestPacketSpoolLiveTCPProfilePreservesBacklogAndRotation(t *testing.T) {
 			require.Equal(t, Result{}, refused)
 			require.Equal(t, before, s.state)
 			require.NoError(t, s.PrepareLiveTCPOriginals(0))
-			require.ErrorIs(t, s.PrepareLiveTCPOriginals(2), packetwire.ErrLiveTCPOriginalsUnsupported)
+			require.ErrorIs(t, s.PrepareLiveTCPOriginals(packetwire.LiveTCPFragmentOriginalsVersion), packetwire.ErrLiveTCPOriginalsUnsupported)
 			require.NoError(t, s.PrepareLiveTCPOriginals(packetwire.LiveTCPOriginalsVersion))
 			require.NoError(t, s.PrepareLiveTCPOriginals(packetwire.LiveTCPOriginalsVersion))
 			require.ErrorIs(t, s.PrepareLiveTCPOriginals(0), packetwire.ErrLiveTCPOriginalsUnsupported)
@@ -78,6 +84,7 @@ func TestPacketSpoolLiveTCPProfilePreservesBacklogAndRotation(t *testing.T) {
 			require.Equal(t, oldBytes, sameBytes)
 
 			retain(live)
+			require.ErrorIs(t, s.PrepareLiveTCPOriginals(packetwire.LiveTCPFragmentOriginalsVersion), packetwire.ErrLiveTCPOriginalsUnsupported)
 			liveStored := accepted[len(accepted)-1]
 			require.Equal(t, id.CaptureEpoch, liveStored.CaptureEpoch)
 			require.Equal(t, "native-capture-activation", liveStored.Packets[0].LiveTcpOriginals.CaptureEpoch)
@@ -116,12 +123,112 @@ func TestPacketSpoolLiveTCPProfilePreservesBacklogAndRotation(t *testing.T) {
 			s = reopenEpochSpool(t, cfg, s)
 			require.EqualValues(t, liveTCPCheckpointVersion, s.state.Version)
 			require.Equal(t, packetwire.LiveTCPOriginalsVersion, s.LiveTCPOriginalsVersion())
+			require.ErrorIs(t, s.PrepareLiveTCPOriginals(packetwire.LiveTCPFragmentOriginalsVersion), packetwire.ErrLiveTCPOriginalsUnsupported)
 			require.Equal(t, packetwire.OfflineTCPOriginalsVersion, s.OfflineTCPOriginalsVersion())
 			require.Equal(t, packetwire.LiveFragmentOriginalsVersion, s.LiveFragmentOriginalsVersion())
 			require.Equal(t, packetwire.FragmentOriginalsVersion, s.FragmentOriginalsVersion())
 			require.NotEqual(t, id.SessionID, s.Identity().SessionID)
 			retain(live)
 			require.EqualValues(t, 1, s.Status().LastSequence)
+		})
+	}
+}
+
+func TestPacketSpoolLiveFragmentedTCPProfileIsStickyAcrossReopen(t *testing.T) {
+	const liveV2 = packetwire.LiveTCPFragmentOriginalsVersion
+	const finiteV2 = packetwire.OfflineTCPFragmentOriginalsVersion
+	for _, finiteFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("finite_first=%t", finiteFirst), func(t *testing.T) {
+			cfg := epochConfig(t, finiteFirst)
+			s := createSpool(t, cfg)
+			live := liveTCPSpoolBatch(fragmentedTCPSpoolBatch(t), liveV2)
+			_, err := s.Enqueue(live)
+			require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
+			require.Zero(t, s.Status().LastSequence)
+			if finiteFirst {
+				require.NoError(t, s.PrepareOfflineTCPOriginals(finiteV2))
+			}
+			require.NoError(t, s.PrepareLiveTCPOriginals(liveV2))
+			if !finiteFirst {
+				require.NoError(t, s.PrepareOfflineTCPOriginals(finiteV2))
+			}
+			require.EqualValues(t, liveTCPFragmentCheckpointVersion, s.state.Version)
+			legacy := cloneState(s.state)
+			legacy.Version = offlineTCPFragmentCheckpointVersion
+			require.False(t, validCheckpointProfile(legacy))
+			_, err = s.Enqueue(liveTCPOriginalsSpoolBatch(t))
+			require.ErrorContains(t, err, "invalid live TCP SIP original group fields")
+			require.Zero(t, s.Status().LastSequence)
+			var batches []*data.PacketBatch
+			for _, input := range []*data.PacketBatch{live, fragmentedTCPSpoolBatch(t)} {
+				retained, err := s.Enqueue(input)
+				require.NoError(t, err)
+				require.True(t, retained.Stored)
+				batches = append(batches, retained.Batch)
+			}
+			id := s.Identity()
+			require.NoError(t, s.SealForRetirement(t.Context(), id, uint64(len(batches))))
+			s = reopenEpochSpool(t, cfg, s)
+			require.Equal(t, liveV2, s.LiveTCPOriginalsVersion())
+			require.Equal(t, finiteV2, s.OfflineTCPOriginalsVersion())
+			require.NoError(t, s.PrepareLiveTCPOriginals(liveV2))
+			require.ErrorIs(t, s.PrepareLiveTCPOriginals(packetwire.LiveTCPOriginalsVersion), packetwire.ErrLiveTCPOriginalsUnsupported)
+			recovered, err := s.BatchesAfter(0, len(batches))
+			require.NoError(t, err)
+			require.Len(t, recovered, len(batches))
+			for i, batch := range batches {
+				require.True(t, proto.Equal(batch, recovered[i]))
+				before, err := packetreceipt.BatchDigest(batch)
+				require.NoError(t, err)
+				after, err := packetreceipt.BatchDigest(recovered[i])
+				require.NoError(t, err)
+				require.Equal(t, before, after)
+			}
+			ack(t, s, uint64(len(batches)))
+			require.NoError(t, s.ConfirmRetirement(id))
+			require.NoError(t, s.RotateCaptureEpoch(t.Context(), "next-pass"))
+			s = reopenEpochSpool(t, cfg, s)
+			require.NotEqual(t, id.SessionID, s.Identity().SessionID)
+			retained, err := s.Enqueue(live)
+			require.NoError(t, err)
+			require.True(t, retained.Stored)
+			require.EqualValues(t, 1, retained.Sequence)
+		})
+	}
+}
+
+func TestPacketSpoolLiveFragmentedTCPPreparationRecoversAtomicCheckpoint(t *testing.T) {
+	const liveV2 = packetwire.LiveTCPFragmentOriginalsVersion
+	const finiteV2 = packetwire.OfflineTCPFragmentOriginalsVersion
+	for _, publish := range []bool{false, true} {
+		t.Run(fmt.Sprintf("published=%t", publish), func(t *testing.T) {
+			cfg := testConfig(t)
+			s := createSpool(t, cfg)
+			require.NoError(t, s.PrepareOfflineTCPOriginals(finiteV2))
+			injected := errors.New("unconfirmed live TCP v2 preparation")
+			replace := s.fs.replace
+			s.fs.replace = func(name string, raw []byte) (securestore.Outcome, error) {
+				require.Equal(t, stateName, name)
+				if publish {
+					outcome, err := replace(name, raw)
+					require.NoError(t, err)
+					require.Equal(t, securestore.Committed, outcome)
+				}
+				return securestore.Uncertain, injected
+			}
+			err := s.PrepareLiveTCPOriginals(liveV2)
+			require.ErrorIs(t, err, injected)
+			require.Equal(t, securestore.Uncertain, securestore.OutcomeOf(err))
+			require.Zero(t, s.LiveTCPOriginalsVersion())
+			require.ErrorIs(t, s.PrepareLiveTCPOriginals(liveV2), ErrUncertain)
+			s = reopenEpochSpool(t, cfg, s)
+			require.Equal(t, finiteV2, s.OfflineTCPOriginalsVersion())
+			if publish {
+				require.Equal(t, liveV2, s.LiveTCPOriginalsVersion())
+			} else {
+				require.Zero(t, s.LiveTCPOriginalsVersion())
+			}
+			require.NoError(t, s.PrepareLiveTCPOriginals(liveV2))
 		})
 	}
 }

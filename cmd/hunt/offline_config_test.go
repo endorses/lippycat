@@ -395,7 +395,7 @@ func TestPreserveFragmentedTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	live, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
 	require.NoError(t, err)
 	live.Packets.DeliveryProfile = "reliable"
-	require.ErrorContains(t, hunter.ValidateOfflinePacketDelivery(live), "requires file replay with reliable packet delivery")
+	require.NoError(t, hunter.ValidateOfflinePacketDelivery(live))
 	require.NoError(t, commonFlags.Set("read-file", path))
 	configured, err = resolve()
 	require.NoError(t, err)

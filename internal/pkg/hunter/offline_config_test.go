@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
+	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -143,4 +144,42 @@ func TestReliableFragmentedTCPSpoolDoesNotActivateLiveCapture(t *testing.T) {
 	require.NoError(t, h.prepareReliableFragmentedTCPReplay(spool))
 	require.False(t, h.PreserveFragmentedTCPOriginals(), "retirement recovery must not enable new capture")
 	require.Equal(t, version, spool.OfflineTCPOriginalsVersion())
+}
+
+func TestReliableLiveFragmentedTCPDoesNotSwitchPreparedV1(t *testing.T) {
+	spool := finiteCompletionSpool(t, packetspool.DropNew)
+	require.NoError(t, spool.PrepareLiveTCPOriginals(packetwire.LiveTCPOriginalsVersion))
+	before := spool.Status()
+	h := &Hunter{config: Config{PreserveFragmentedTCPOriginals: true}}
+	err := h.prepareReliableLiveFragmentedTCP(spool)
+	require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
+	require.Equal(t, packetwire.LiveTCPOriginalsVersion, spool.LiveTCPOriginalsVersion())
+	require.Equal(t, before, spool.Status())
+}
+
+func TestReliableLiveFragmentedTCPAdoptsOnlyUnmixedCapture(t *testing.T) {
+	const version = packetwire.LiveTCPFragmentOriginalsVersion
+	spool := finiteCompletionSpool(t, packetspool.DropNew)
+	require.NoError(t, spool.PrepareLiveTCPOriginals(version))
+	h := &Hunter{config: Config{OfflineFiles: []string{"must-not-read.pcap"}}}
+	require.ErrorIs(t, h.prepareReliableLiveFragmentedTCP(spool), packetwire.ErrLiveTCPOriginalsUnsupported)
+	require.False(t, h.PreserveFragmentedTCPOriginals())
+
+	h = &Hunter{
+		config: Config{
+			VoIPMode: true, TLSEnabled: true, TLSCertFile: "source.pem", TLSKeyFile: "source.key",
+			Packets: packetforwarding.Config{DeliveryProfile: "reliable"},
+		},
+		captureManager: huntercapture.New(huntercapture.Config{
+			HunterID: "edge", ReassembleIPFragments: true, FragmentApplicationPolicy: func() uint64 { return 1 },
+		}, t.Context()),
+	}
+	require.NoError(t, h.prepareReliableLiveFragmentedTCP(spool))
+	require.True(t, h.PreserveFragmentedTCPOriginals())
+	require.True(t, h.PreserveLiveTCPOriginals())
+	require.False(t, h.PreserveTCPOriginals())
+	require.NoError(t, h.captureManager.PrepareBuffer())
+	t.Cleanup(h.captureManager.StopAdmission)
+	require.Equal(t, version, spool.LiveTCPOriginalsVersion())
+	require.Zero(t, spool.OfflineProvenanceVersion())
 }

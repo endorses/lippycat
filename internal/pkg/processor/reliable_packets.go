@@ -111,10 +111,14 @@ func (runtime *packetCustody) retainedOfflineTCPVersion(batch *data.PacketBatch)
 // reconstructing the exact retained batch representation.
 func (runtime *packetCustody) decodePending(batch *data.PacketBatch) (*source.PacketBatch, error) {
 	if packetwire.HasLiveTCPOriginals(batch) {
-		if runtime.store.LiveTCPOriginalsVersion() != packetwire.LiveTCPOriginalsVersion {
+		version, err := packetwire.LiveTCPOriginalsBatchVersion(batch)
+		if err != nil {
+			return nil, err
+		}
+		if version > runtime.store.LiveTCPOriginalsVersion() {
 			return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 		}
-		return source.FromProtoBatchWithLiveTCPOriginalsE(batch)
+		return source.FromProtoBatchWithLiveTCPOriginalsForVersionE(batch, version)
 	}
 	if packetwire.HasOfflineTCPOriginals(batch) {
 		version, err := runtime.retainedOfflineTCPVersion(batch)
@@ -384,7 +388,11 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion && (fragments != 0 || recipe != 0 || liveFragments != 0 || liveTCP != 0) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
-	if liveTCP != 0 && (liveTCP != packetwire.LiveTCPOriginalsVersion || len(open.LearnedEvidenceVersions) != 0) {
+	if liveTCP != 0 && (!packetwire.SupportsBestEffortLiveTCPOriginalsVersion(liveTCP) || len(open.LearnedEvidenceVersions) != 0) {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+	}
+	if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion && (open.RelayId != "" || open.OfflineProvenanceVersion != 0 ||
+		fragments != 0 || recipe != 0 || liveFragments != 0 || tcpOriginals != 0) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	if err := packetwire.ValidateReliableFragmentVersions(fragments, recipe); err != nil {
@@ -483,7 +491,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		retirementVersion != packetreceipt.SessionRetirementVersion || !streamregistration.Packet.Presented(ctx)) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
-	if liveTCP != 0 && (profile != packetwire.OriginalPacketViewProfile || !streamregistration.Packet.Presented(ctx) || !p.supportsReliableLiveTCPRoute()) {
+	if liveTCP != 0 && (profile != packetwire.OriginalPacketViewProfile || !streamregistration.Packet.Presented(ctx) || !p.supportsReliableLiveTCPVersion(liveTCP)) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	var retired <-chan struct{}
@@ -536,7 +544,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		if tcpOriginals != 0 && (!p.supportsReliableOfflineTCPPacketRelay() || !p.upstreamManager.SupportsReliableOfflineTCPOriginalsVersion(tcpOriginals)) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
-		if liveTCP != 0 && (!p.supportsLiveFragmentPacketRelay() || !p.upstreamManager.SupportsReliableLiveTCPOriginals()) {
+		if liveTCP != 0 && (liveTCP != packetwire.LiveTCPOriginalsVersion || !p.supportsLiveFragmentPacketRelay() || !p.upstreamManager.SupportsReliableLiveTCPOriginals()) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
 		return p.proxyReliablePackets(stream, open, validateGeneration, recordReceipt, recordReport, retired, bits, profile, offline)
@@ -577,6 +585,9 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 	ready := &data.RawPacketReceipt{Identity: proto.Clone(id).(*data.RawPacketIdentity)}
 	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion {
 		ready.OfflineTcpOriginalsVersion = tcpOriginals
+	}
+	if liveTCP == packetwire.LiveTCPFragmentOriginalsVersion {
+		ready.LiveTcpOriginalsVersion = liveTCP
 	}
 	if err := p.packetCustody.withRegistration(stream.Context(), withRegistration, func() error {
 		if liveTCP != 0 {
@@ -908,7 +919,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 	if tcpOriginals == packetwire.OfflineTCPFragmentOriginalsVersion {
 		signedTCPVersion = tcpOriginals
 	}
-	if ready.GetReceipt().GetOfflineTcpOriginalsVersion() != signedTCPVersion {
+	if ready.GetReceipt().GetOfflineTcpOriginalsVersion() != signedTCPVersion || ready.GetReceipt().GetLiveTcpOriginalsVersion() != 0 {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	bits, err := packetwire.ValidateLinkTypeSelection(message.RawLinkTypeBits, ready.RawLinkTypeBits)
@@ -1076,7 +1087,7 @@ func (p *Processor) forwardReliablePackets(stream data.ReliablePacketService_Str
 		if receipt.LiveTcpOriginalsVersion != 0 {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
-		if receipt.OfflineTcpOriginalsVersion != 0 || receipt.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 {
+		if receipt.OfflineTcpOriginalsVersion != 0 || receipt.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 || receipt.GetReceipt().GetLiveTcpOriginalsVersion() != 0 {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
 		if tcpOriginals != 0 {

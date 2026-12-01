@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // ValidateOfflineProvenanceBatchWire performs only structural preflight for an
@@ -253,10 +254,26 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 	return 0, 0, false
 }
 
+type durableTCPProfile struct {
+	version, detected uint32
+	allowOlder        bool
+}
+
+func (p *durableTCPProfile) detect(raw []byte, descriptor protoreflect.MessageDescriptor, recordsField protowire.Number, versionError error) error {
+	version, err := durableTCPGroupWireVersion(raw, descriptor, recordsField, p.version, versionError)
+	if err != nil {
+		return err
+	}
+	if !p.allowOlder && version != p.version || p.detected != 0 && version != p.detected {
+		return versionError
+	}
+	p.detected = version
+	return nil
+}
+
 type durableProfileScan struct {
-	file, fileGroups, liveGroups, liveTCP    bool
-	offlineTCP, detectedOfflineTCP           uint32
-	allowOlderOfflineTCP                     bool
+	file, fileGroups, liveGroups             bool
+	offlineTCP, liveTCP                      durableTCPProfile
 	seenFile, seenFileGroups, seenOfflineTCP bool
 	seenLiveGroups, seenLiveTCP              bool
 }
@@ -268,18 +285,9 @@ func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error
 	case liveFragmentSchema:
 		return signedwire.Validate(raw, (&data.LiveFragmentOriginals{}).ProtoReflect().Descriptor())
 	case offlineTCPSchema:
-		version, err := durableTCPGroupWireVersion(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor(), 2, s.offlineTCP, ErrOfflineTCPOriginalsUnsupported)
-		if err != nil {
-			return err
-		}
-		if !s.allowOlderOfflineTCP && version != s.offlineTCP || s.detectedOfflineTCP != 0 && version != s.detectedOfflineTCP {
-			return ErrOfflineTCPOriginalsUnsupported
-		}
-		s.detectedOfflineTCP = version
-		return nil
+		return s.offlineTCP.detect(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor(), 2, ErrOfflineTCPOriginalsUnsupported)
 	case liveTCPSchema:
-		_, err := durableTCPGroupWireVersion(raw, (&data.LiveTCPOriginals{}).ProtoReflect().Descriptor(), 6, LiveTCPOriginalsVersion, ErrLiveTCPOriginalsUnsupported)
-		return err
+		return s.liveTCP.detect(raw, (&data.LiveTCPOriginals{}).ProtoReflect().Descriptor(), 6, ErrLiveTCPOriginalsUnsupported)
 	}
 	closed := schema >= offlineSidecarSchema
 	var seen uint32
@@ -362,12 +370,12 @@ func (s *durableProfileScan) allowPacketSidecar(number protowire.Number) error {
 	seenLive := s.seenLiveGroups || s.seenLiveTCP
 	switch number {
 	case OfflineTCPOriginalsFieldNumber:
-		if s.offlineTCP == 0 || seenLive || s.seenFileGroups {
+		if s.offlineTCP.version == 0 || seenLive || s.seenFileGroups {
 			return ErrOfflineTCPOriginalsUnsupported
 		}
 		s.seenFile, s.seenOfflineTCP = true, true
 	case LiveTCPOriginalsFieldNumber:
-		if !s.liveTCP || s.seenFile || s.seenLiveGroups {
+		if s.liveTCP.version == 0 || s.seenFile || s.seenLiveGroups {
 			return ErrLiveTCPOriginalsUnsupported
 		}
 		s.seenLiveTCP = true

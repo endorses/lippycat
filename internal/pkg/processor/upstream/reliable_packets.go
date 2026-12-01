@@ -297,6 +297,9 @@ func (s *reliableGenerationStream) Recv() (*data.ReliablePacketControl, error) {
 		}
 		fragments, recipe := message.FragmentOriginalsVersion, message.FragmentViewRecipeVersion
 		liveFragments, tcpOriginals, liveTCP := message.LiveFragmentOriginalsVersion, message.OfflineTcpOriginalsVersion, message.LiveTcpOriginalsVersion
+		if message.GetReceipt().GetLiveTcpOriginalsVersion() != 0 {
+			return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+		}
 		if message.GetReceipt().GetOfflineTcpOriginalsVersion() != 0 && (s.ready || s.offeredTCPOriginals != packetwire.OfflineTCPFragmentOriginalsVersion) {
 			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 		}

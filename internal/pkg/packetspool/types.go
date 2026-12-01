@@ -53,6 +53,7 @@ const (
 	offlineTCPCheckpointVersion         = 7
 	liveTCPCheckpointVersion            = 8
 	offlineTCPFragmentCheckpointVersion = 9
+	liveTCPFragmentCheckpointVersion    = 10
 )
 
 var (

@@ -143,24 +143,7 @@ func offlineFragmentedTCPCustodyMessage(t *testing.T, sequence uint64) *data.Rel
 	t.Helper()
 	message := offlineTCPCustodyMessage(t, sequence)
 	packet := message.Batch.Packets[0]
-	decoded := gopacket.NewPacket(packet.Data, layers.LinkTypeEthernet, gopacket.Default)
-	ip, ok := decoded.NetworkLayer().(*layers.IPv4)
-	require.True(t, ok)
-	link, ok := decoded.LinkLayer().(*layers.Ethernet)
-	require.True(t, ok)
-	const split = 64
-	var fragments [2][]byte
-	for i, payload := range [][]byte{ip.Payload[:split], ip.Payload[split:]} {
-		header := *ip
-		if i == 0 {
-			header.Flags = layers.IPv4MoreFragments
-		} else {
-			header.FragOffset = split / 8
-		}
-		buf := gopacket.NewSerializeBuffer()
-		require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, link, &header, gopacket.Payload(payload)))
-		fragments[i] = buf.Bytes()
-	}
+	fragments := ipv4TCPCustodyFragments(t, packet.Data, 64)
 	group, provenance := packet.OfflineTcpOriginals, packet.OfflineProvenance
 	group.Version = packetwire.OfflineTCPFragmentOriginalsVersion
 	ordinal := group.Records[1].PhysicalOrdinal
@@ -176,6 +159,28 @@ func offlineFragmentedTCPCustodyMessage(t *testing.T, sequence uint64) *data.Rel
 	provenance.OriginalCapture = proto.CloneOf(completion)
 	provenance.EffectiveCapture = &data.OfflineCaptureInfo{Timestamp: proto.CloneOf(completion.Timestamp), CaptureLength: packet.CaptureLength, OriginalLength: packet.OriginalLength}
 	return message
+}
+
+func ipv4TCPCustodyFragments(t *testing.T, frame []byte, split int) [2][]byte {
+	t.Helper()
+	decoded := gopacket.NewPacket(frame, layers.LinkTypeEthernet, gopacket.Default)
+	ip, ok := decoded.NetworkLayer().(*layers.IPv4)
+	require.True(t, ok)
+	link, ok := decoded.LinkLayer().(*layers.Ethernet)
+	require.True(t, ok)
+	var fragments [2][]byte
+	for i, payload := range [][]byte{ip.Payload[:split], ip.Payload[split:]} {
+		header := *ip
+		if i == 0 {
+			header.Flags = layers.IPv4MoreFragments
+		} else {
+			header.FragOffset = uint16(split / 8)
+		}
+		buf := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, link, &header, gopacket.Payload(payload)))
+		fragments[i] = buf.Bytes()
+	}
+	return fragments
 }
 
 func TestCustodyFragmentedTCPPreparationPreservesLegacyPendingReceipts(t *testing.T) {

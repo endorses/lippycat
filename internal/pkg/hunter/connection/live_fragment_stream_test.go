@@ -166,3 +166,30 @@ func TestReliableRegistrationOffersStoredLiveAndFileProfiles(t *testing.T) {
 	require.Equal(t, packetwire.LiveFragmentOriginalsVersion, client.request.LiveFragmentOriginalsVersion)
 	require.Equal(t, packetwire.OfflineProvenanceVersion, client.request.OfflineProvenanceVersion)
 }
+
+func TestReliableLiveTCPFragmentedRegistrationOffersOnlyLiveV2(t *testing.T) {
+	m, client := newLegacyProcessorManager("packets", false)
+	m.config.OpenPacketStream = func(context.Context, context.Context, grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error) {
+		t.Fatal("registration must precede raw stream opening")
+		return nil, nil
+	}
+	m.config.VoIPMode = true
+	m.config.PreserveLiveTCPOriginals, m.config.PreserveFragmentedTCPOriginals = true, true
+	m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
+	version := packetwire.LiveTCPFragmentOriginalsVersion
+	client.response = &management.RegistrationResponse{
+		Accepted: true, AssignedId: m.config.HunterID, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
+		PacketViewProfile: packetwire.OriginalPacketViewProfile, LiveTcpOriginalsVersion: version,
+		RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketStreamRegistrationVersion: streamregistration.Version,
+		PacketStreamGeneration: make([]byte, streamregistration.GenerationSize),
+	}
+	require.NoError(t, m.register())
+	require.True(t, client.request.ReliableLiveTcpCapture)
+	require.Equal(t, version, client.request.GetLiveTcpOriginalsVersion())
+	require.Zero(t, client.request.GetOfflineProvenanceVersion())
+	require.Zero(t, client.request.GetOfflineTcpOriginalsVersion())
+	require.Zero(t, client.request.GetFragmentOriginalsVersion())
+	require.Zero(t, client.request.GetLiveFragmentOriginalsVersion())
+	m.config.PreserveLiveFragmentOriginals = true
+	require.ErrorIs(t, m.register(), packetwire.ErrLiveTCPOriginalsUnsupported)
+}

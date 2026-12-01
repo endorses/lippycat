@@ -103,7 +103,8 @@ func (s *Spool) PrepareOfflineTCPOriginals(version uint32) error {
 }
 
 // PrepareLiveTCPOriginals enables retention of live physical TCP SIP groups.
-// The checkpoint keeps this profile across reopen and capture epoch rotation.
+// The selected version persists across reopen and capture epoch rotation.
+// Fragmented TCP requires an unprepared live profile with a pristine epoch.
 func (s *Spool) PrepareLiveTCPOriginals(version uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,11 +114,18 @@ func (s *Spool) PrepareLiveTCPOriginals(version uint32) error {
 	if version == s.state.LiveTCPOriginalsVersion {
 		return nil
 	}
-	if version != packetwire.LiveTCPOriginalsVersion {
+	if s.state.LiveTCPOriginalsVersion != 0 || !packetwire.SupportsBestEffortLiveTCPOriginalsVersion(version) {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
 	}
+	checkpoint := uint32(liveTCPCheckpointVersion)
+	if version == packetwire.LiveTCPFragmentOriginalsVersion {
+		if s.state.LastSequence != 0 || s.state.RetirementRequested {
+			return packetwire.ErrLiveTCPOriginalsUnsupported
+		}
+		checkpoint = liveTCPFragmentCheckpointVersion
+	}
 	next := cloneState(s.state)
-	next.Version = max(next.Version, liveTCPCheckpointVersion)
+	next.Version = max(next.Version, checkpoint)
 	next.LiveTCPOriginalsVersion = version
 	return s.commitMetadata(next, "prepare packet spool live TCP originals")
 }

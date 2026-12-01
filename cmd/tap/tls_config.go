@@ -30,6 +30,7 @@ type tapTLSConfig struct {
 	SNIPattern, SNIFile string
 	Selectors           tls.ContentFilterConfig
 	Native              tls.PacketProcessorConfig
+	publishClientHello  func(tls.ClientHelloCompletion)
 }
 
 type tapTLSConfigKey struct{}

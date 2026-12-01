@@ -5,9 +5,11 @@ package tls
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket"
@@ -45,6 +47,23 @@ func (m PacketMessage) VisitRanges(visit func(StreamRange)) {
 // PacketMessageProof owns the immutable result of completed-message selection.
 // A nil proof denotes a completed nonmatch, rather than an unresolved frame.
 type PacketMessageProof interface{ Bytes() int }
+
+// ClientHelloCompletion borrows one validated ClientHello's metadata and
+// physical source facts until the synchronous observer returns.
+type ClientHelloCompletion struct {
+	Scope, CheckedEncapsulation observationscope.Scope
+	Network, Transport          gopacket.Flow
+	CaptureTime                 time.Time
+	Replay                      bool
+	Metadata                    *types.TLSMetadata
+}
+
+// ClientHelloObserver may admit one hello using its completed contributor
+// proof. This callback grants no authority to forward an original.
+type ClientHelloObserver interface {
+	ObservesTLSClientHellos() bool
+	ObserveTLSClientHello(PacketMessageProof, ClientHelloCompletion)
+}
 
 // PacketSelectionProvider preflights every owned snapshot/proof allocation.
 // Budget methods allocate nothing. Selected representations must fit their

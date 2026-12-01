@@ -108,7 +108,9 @@ type Config struct {
 	// NativeHTTPRequests installs a local completed-request source for HTTP.
 	NativeHTTPRequests bool
 	// NativeSMTPCompletions installs a local source for verified SMTP DATA cycles.
-	NativeSMTPCompletions              bool
+	NativeSMTPCompletions bool
+	// NativeTLSClientHellos installs a local source for selected native hellos.
+	NativeTLSClientHellos              bool
 	ListenAddr                         string
 	ProcessorID                        string
 	UpstreamAddr                       string

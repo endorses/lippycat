@@ -101,6 +101,7 @@ type packetStream struct {
 	originals                              *packetOriginal
 	generation                             uint64
 	namespace                              string
+	scope, prefix                          observationscope.Scope
 	netFlow, tcpFlow                       gopacket.Flow
 	halves                                 [2]packetHalf
 	windows                                [2]packetWindow

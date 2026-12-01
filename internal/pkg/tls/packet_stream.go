@@ -127,6 +127,10 @@ func (f packetFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP, ac r
 	}
 	p.nextGeneration++
 	s := &packetStream{owner: p, generation: p.nextGeneration, namespace: strings.Clone(c.namespace), netFlow: netFlow, tcpFlow: tcpFlow, last: c.retention, lastKnown: c.retentionKnown, charge: cost, next: p.streams}
+	if observer, ok := p.provider.(ClientHelloObserver); ok && observer.ObservesTLSClientHellos() {
+		// Every packet in this native namespace has these exact physical facts.
+		s.scope, s.prefix = c.scope, c.prefix
+	}
 	p.streams = s
 	p.active++
 	return s

@@ -35,6 +35,7 @@ func mergeTLSMarks(first, last reassemblyMark) reassemblyMark {
 		first.ctx.scope = events.CaptureScopeFiltered
 	}
 	first.ctx.partial = first.ctx.partial || last.ctx.partial
+	first.ctx.timestampUnavailable = first.ctx.timestampUnavailable || last.ctx.timestampUnavailable
 	return first
 }
 func (s *applicationStream) nextTLSContext(mark reassemblyMark) reassemblyMark {

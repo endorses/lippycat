@@ -472,6 +472,16 @@ func (p *PacketProcessor) selectFrame(s *packetStream, message PacketMessage) {
 			}
 		}
 	}
+	if value != nil && message.TimestampKnown && s.scope.Available() && message.Metadata.ClientHelloObserved && !message.Metadata.IsServer && p.ctx.Err() == nil {
+		completion := ClientHelloCompletion{Scope: s.scope, CheckedEncapsulation: s.prefix,
+			Network: s.netFlow, Transport: s.tcpFlow, CaptureTime: message.CaptureInfo.Timestamp,
+			Replay: p.clock.Replay(), Metadata: message.Metadata}
+		if message.Direction == reassembly.TCPDirServerToClient {
+			completion.Network = completion.Network.Reverse()
+			completion.Transport = completion.Transport.Reverse()
+		}
+		p.provider.(ClientHelloObserver).ObserveTLSClientHello(value, completion)
+	}
 }
 func (p *PacketProcessor) queueMessage(s *packetStream, direction reassembly.TCPFlowDirection, m StreamMessage[packetContext]) bool {
 	work, ok := HandshakeRetentionBytes(m.Handshake)

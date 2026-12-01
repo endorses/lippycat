@@ -68,6 +68,12 @@ func (cf *ContentFilter) HasFilters() bool {
 		len(cf.ja4Fingerprints) > 0
 }
 
+// SelectsOnlySNI reports whether the configured policy requires a captured
+// ClientHello server name on every selected message.
+func (cf *ContentFilter) SelectsOnlySNI() bool {
+	return cf != nil && len(cf.sniPatterns) != 0 && len(cf.ja3Hashes) == 0 && len(cf.ja3sHashes) == 0 && len(cf.ja4Fingerprints) == 0
+}
+
 // Match checks if the TLS metadata matches any configured filter.
 // Returns true if no filters are configured (pass-through mode).
 // Uses OR logic: matches if ANY filter matches.

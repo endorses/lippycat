@@ -31,6 +31,7 @@ type TLSPacketSelectionProvider struct {
 	publish         TLSPacketPublisher
 	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
 	report          func(string, uint64)
+	publishHello    func(tlscapture.ClientHelloCompletion)
 }
 
 // NewTLSPacketSelectionProvider borrows the matcher and optional immutable,
@@ -61,6 +62,7 @@ type tlsSelectionSnapshot struct {
 	candidates []tlsSelectionCandidate
 	direct     []tlsSelectionIdentity
 	unfiltered [32]byte
+	hello      bool
 	bytes      int
 }
 
@@ -127,7 +129,7 @@ func (p *TLSPacketSelectionProvider) SnapshotTLSPacket(info capture.PacketInfo, 
 	if err != nil {
 		return nil, err
 	}
-	s := &tlsSelectionSnapshot{owner: af, local: p.local, bytes: n, candidates: make([]tlsSelectionCandidate, 0, nc), direct: make([]tlsSelectionIdentity, 0, nd)}
+	s := &tlsSelectionSnapshot{owner: af, local: p.local, bytes: n, candidates: make([]tlsSelectionCandidate, 0, nc), direct: make([]tlsSelectionIdentity, 0, nd), hello: p.ObservesTLSClientHellos()}
 	if af.allowsUnfilteredLocked() {
 		s.unfiltered = af.unfilteredSelectionFingerprint
 	}
@@ -145,6 +147,9 @@ func (p *TLSPacketSelectionProvider) SnapshotTLSPacket(info capture.PacketInfo, 
 		}
 	}
 	sort.Slice(s.candidates, func(i, j int) bool { return s.candidates[i].id < s.candidates[j].id })
+	if s.hello {
+		sort.Slice(s.direct, func(i, j int) bool { return s.direct[i].id < s.direct[j].id })
+	}
 	return s, nil
 }
 
@@ -153,7 +158,7 @@ func (s *tlsSelectionSnapshot) Intersect(other tlscapture.PacketSelectionSnapsho
 	if !ok || s == nil || next == nil || s.owner != next.owner || s.local != next.local {
 		return nil, errTLSSelectionScope
 	}
-	total, count := 0, 0
+	total, count, ipCount := 0, 0, 0
 	if !tlsCharge(&total, limit, int(unsafe.Sizeof(tlsSelectionSnapshot{}))) {
 		return nil, errTLSSelectionLimit
 	}
@@ -182,13 +187,24 @@ func (s *tlsSelectionSnapshot) Intersect(other tlscapture.PacketSelectionSnapsho
 	}) {
 		return nil, errTLSSelectionLimit
 	}
-	r := &tlsSelectionSnapshot{owner: s.owner, local: s.local, bytes: total, candidates: make([]tlsSelectionCandidate, 0, count)}
+	if !s.visitCommonIPs(next, func(c tlsSelectionIdentity) bool {
+		ipCount++
+		return tlsCharge(&total, limit, int(unsafe.Sizeof(c)), len(c.id))
+	}) {
+		return nil, errTLSSelectionLimit
+	}
+	r := &tlsSelectionSnapshot{owner: s.owner, local: s.local, bytes: total, candidates: make([]tlsSelectionCandidate, 0, count), direct: make([]tlsSelectionIdentity, 0, ipCount), hello: s.hello && next.hello}
 	if s.unfiltered == next.unfiltered {
 		r.unfiltered = s.unfiltered
 	}
 	visit(func(c tlsSelectionCandidate) bool {
 		c.id, c.pattern = strings.Clone(c.id), strings.Clone(c.pattern)
 		r.candidates = append(r.candidates, c)
+		return true
+	})
+	s.visitCommonIPs(next, func(c tlsSelectionIdentity) bool {
+		c.id = strings.Clone(c.id)
+		r.direct = append(r.direct, c)
 		return true
 	})
 	return r, nil
@@ -217,6 +233,13 @@ func tlsProofBudget(s *tlsSelectionSnapshot, limit int) (int, error) {
 	for _, c := range s.candidates {
 		if !tlsCharge(&total, limit, int(unsafe.Sizeof(tlsSelectionIdentity{})), len(c.id)) {
 			return 0, errTLSSelectionLimit
+		}
+	}
+	if s.hello {
+		for _, c := range s.direct {
+			if !tlsCharge(&total, limit, int(unsafe.Sizeof(c)), len(c.id)) {
+				return 0, errTLSSelectionLimit
+			}
 		}
 	}
 	if s.unfiltered != ([32]byte{}) && !tlsCharge(&total, limit, int(unsafe.Sizeof(tlsSelectionIdentity{})), len(unfilteredSelection)) {
@@ -280,6 +303,13 @@ func (p *TLSPacketSelectionProvider) SelectTLSMessage(snapshot tlscapture.Packet
 	if unfiltered {
 		capacity++
 	}
+	if s.hello && metadata.ClientHelloObserved {
+		for _, candidate := range s.direct {
+			if current(candidate) {
+				capacity++
+			}
+		}
+	}
 	proof := &tlsMessageProof{owner: af, local: p.local, localMatched: p.local == nil || p.local.Match(metadata), bytes: budget, tokens: make(capturepolicy.FilterSelectionProof, capacity)}
 	for _, c := range s.candidates {
 		if matched(c) {
@@ -288,6 +318,15 @@ func (p *TLSPacketSelectionProvider) SelectTLSMessage(snapshot tlscapture.Packet
 	}
 	if unfiltered {
 		proof.tokens[unfilteredSelection] = s.unfiltered
+	}
+	// Raw owner rules still use the original's direct IP evidence. A native
+	// hello may also use an IP lifetime present on all its contributors.
+	if s.hello && metadata.ClientHelloObserved && proof.localMatched {
+		for _, candidate := range s.direct {
+			if current(candidate) {
+				proof.tokens[strings.Clone(candidate.id)] = candidate.lifetime
+			}
+		}
 	}
 	return proof, nil
 }

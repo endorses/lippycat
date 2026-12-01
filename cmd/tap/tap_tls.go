@@ -153,6 +153,7 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 	eventQueue, structuredLogs := structuredLoggingConfig()
 	config := processor.Config{
 		TLSAnalysis:               &eventanalysis.TLSConfig{Ports: effective.Native.Ports},
+		NativeTLSClientHellos:     tls.NewContentFilter(effective.Selectors).SelectsOnlySNI(),
 		EventQueueSize:            eventQueue,
 		LogConfig:                 structuredLogs,
 		ListenAddr:                cmdutil.GetStringConfig("tap.listen_addr", listenAddr),
@@ -238,6 +239,9 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if runtime.processor.UsesNativeTLSClientHellos() {
+		effective.publishClientHello = runtime.processor.ObserveNativeTLSClientHello
 	}
 	runtime.capturePass = tapTLSProtocolPassFactory(runtime.localSource, runtime.appFilter, effective)
 

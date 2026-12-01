@@ -33,6 +33,7 @@ func tapTLSProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFilt
 			}
 			return err
 		}, s.RecordNativeAnalysisLoss)
+		provider.SetTLSClientHelloPublisher(config.publishClientHello)
 		owner, err := tls.NewPacketProcessor(ctx, provider, cfg)
 		if err != nil {
 			return tapCapturePass{}, err

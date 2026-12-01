@@ -67,9 +67,9 @@ unsupported rather than silently downgrade another mode.
 
 - [ ] Preserve original captured bytes, lengths, time and source identity; identify derived representations separately and count an original observation once.
 - [x] Keep local and remote capture restrictions conjunctive, remote BPF branches disjunctive within that family, and application selection independent of capture admission.
-- [ ] Make each selection decision use one effective immutable policy; neither scheduling hints nor media candidates grant output authority.
-- [ ] Never revive historical selection by reusing an ID, re-adding a predicate, changing an endpoint or relabeling a producer.
-- [ ] Preserve all directly matching IDs and distinguish inherited evidence; ambiguity must not assign arbitrary ownership or suppress an independent direct match.
+- [x] Make each selection decision use one effective immutable policy; neither scheduling hints nor media candidates grant output authority. [Selection and custody evidence](../research/hunter-completeness-coverage.md#qualifying-immutable-selection-and-original-match-lifetimes).
+- [x] Never revive historical selection by reusing an ID, re-adding a predicate, changing an endpoint or relabeling a producer. [Selection and custody evidence](../research/hunter-completeness-coverage.md#qualifying-immutable-selection-and-original-match-lifetimes).
+- [x] Preserve all directly matching IDs and distinguish inherited evidence; ambiguity must not assign arbitrary ownership or suppress an independent direct match. [Selection and custody evidence](../research/hunter-completeness-coverage.md#qualifying-immutable-selection-and-original-match-lifetimes).
 - [x] Keep durable identity/content checks, commit-before-retirement, exact loss coverage, exclusive ownership and uncertainty barriers intact. [Raw and event custody, signed receipts and journal recovery](../research/hunter-completeness-coverage.md#durable-custody-across-restart-and-uncertain-writes).
 - [ ] Keep all enabled state finite within its declared scope; workers, interfaces and observation domains share producer-wide reservations where limits are aggregate.
 - [ ] Retire each queue/payload reservation exactly once and keep policy rejection, kernel loss, packet loss and event loss distinguishable.

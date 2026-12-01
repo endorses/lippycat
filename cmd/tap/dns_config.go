@@ -37,6 +37,8 @@ type tapDNSConfig struct {
 	Domains                    []string
 	Native                     dns.PacketProcessorConfig
 	Analysis                   *eventconfig.Config
+	wantsTCPCompletion         func() bool
+	publishTCPCompletion       tapDNSTCPCompletion
 }
 type tapDNSConfigKey struct{}
 

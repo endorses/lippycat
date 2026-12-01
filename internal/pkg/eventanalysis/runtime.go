@@ -46,6 +46,9 @@ import (
 type Source struct {
 	// nativeLive marks locally captured live input only, after provenance selection.
 	nativeLive bool
+	// NativeTCPDNSCompleted suppresses DNS application output from selected
+	// local packets when the native validated-message owner publishes it.
+	NativeTCPDNSCompleted bool
 	// ObservationScope is a supplied local capture fact, never an authorization
 	// or a replacement for the analysis runtime's current correlation keys.
 	ObservationScope observationscope.Scope

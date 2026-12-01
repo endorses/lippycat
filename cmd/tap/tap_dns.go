@@ -277,6 +277,7 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 	}
 
 	config.EventAnalysis = effective.Analysis
+	config.NativeTCPDNSCompletions = !effective.UDPOnly
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("dns"), tapRuntimeHooks{
 		EventTransport:         tapPreparedEventTransport(cmd),
 		MediaRuleConfig:        tapPreparedMediaRuleConfig(cmd),
@@ -284,6 +285,10 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if runtime.processor.UsesNativeTCPDNSCompletions() {
+		effective.wantsTCPCompletion = runtime.processor.WantsNativeTCPDNSCompletions
+		effective.publishTCPCompletion = runtime.processor.ObserveNativeTCPDNSCompletion
 	}
 	runtime.capturePass = tapDNSProtocolPassFactory(runtime.localSource, runtime.appFilter, effective)
 

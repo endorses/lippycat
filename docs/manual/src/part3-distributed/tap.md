@@ -378,6 +378,8 @@ Explicit canonical DNS analysis ports must agree with the dedicated capture port
 
 The native source enriches each completed DNS message once before positive selection. Canonical notices are emitted only by processor analysis, avoiding duplicate source notices. Missing, conflicting or malformed bytes cannot establish domain matches; normal nonmatches and final policy rejection remain distinct from analysis failure and packet loss. These guarantees apply to dedicated DNS capture.
 
+With `tap.packet_dedup.enabled` set to false, its default, a selected complete TCP DNS message can reach structured DNS logs and canonical notice analysis even when its original also contains an unselected message. PCAP still requires every message sharing the original to pass selection. Finite replay processes earlier admitted raw batches before committing the completed DNS event to the shared notice timeline. With packet deduplication enabled, DNS analysis follows the originals admitted by the deduplicated path.
+
 Native DNS packet tunneling evidence is separated by validated capture source and checked VLAN/tunnel path. Producer, session, capture epoch, file and interface facts keep same-domain query counts and scores independent across sources. Repeated messages from one physical source accumulate evidence; changing selection rules does not create a new source. A native message without validated source context supplies stateless entropy without retained tunneling evidence. All sources share the existing detector limits. Enrichment scores grant no packet-selection authority; canonical event notices retain their separate detector.
 
 DNS capture with tunneling alerts:

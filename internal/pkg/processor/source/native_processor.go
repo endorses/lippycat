@@ -183,6 +183,34 @@ func (s *LocalSource) advanceNativeObservation(info capture.PacketInfo) error {
 	return nil
 }
 
+// DrainPacketsBeforeNativeCompletion settles earlier finite raw observations
+// before admitting a completed message to their shared analysis timeline.
+// The finite source has one ordered input consumer. No borrowed message
+// bytes or authority are stored on the packet queue.
+func (s *LocalSource) DrainPacketsBeforeNativeCompletion() error {
+	if !s.IsFiniteReplay() {
+		return nil
+	}
+	s.mu.Lock()
+	ctx, stopped := s.ctx, s.stopped
+	s.mu.Unlock()
+	if stopped || ctx == nil {
+		return errors.New("local native capture is not active")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.sendBatch()
+	processed := make(chan struct{})
+	barrier := &PacketBatch{SourceID: s.SourceID(), AfterProcess: []func(){func() { close(processed) }}}
+	select {
+	case s.batches <- barrier:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return waitDone(ctx, processed)
+}
+
 func (s *LocalSource) finishNativeCapture() error {
 	s.mu.Lock()
 	owner := s.nativePacketProcessor

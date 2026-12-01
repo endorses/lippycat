@@ -102,7 +102,9 @@ type Config struct {
 	// SMTPAnalysis supplies immutable plaintext roles and completed-message selection.
 	SMTPAnalysis *eventanalysis.SMTPConfig
 	// TLSAnalysis supplies immutable ports for admitted native TLS capture.
-	TLSAnalysis                        *eventanalysis.TLSConfig
+	TLSAnalysis *eventanalysis.TLSConfig
+	// NativeTCPDNSCompletions installs a local completed-message source for DNS.
+	NativeTCPDNSCompletions            bool
 	ListenAddr                         string
 	ProcessorID                        string
 	UpstreamAddr                       string

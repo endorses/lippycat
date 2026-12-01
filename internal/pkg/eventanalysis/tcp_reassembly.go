@@ -1248,7 +1248,9 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 			}
 		}
 	}
-	s.runtime.emitNativeMetadata(protocolRetentionDomain(ctx.domain, ctx.source.nativeLive), env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
+	if !ctx.source.NativeTCPDNSCompleted || completedDNS == nil {
+		s.runtime.emitNativeMetadata(protocolRetentionDomain(ctx.domain, ctx.source.nativeLive), env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
+	}
 	s.partial = false
 }
 

@@ -25,15 +25,26 @@ type DNSPacketPublisher func(capture.PacketInfo, *data.PacketMetadata, func(*pip
 // DNSPacketSelectionProvider combines captured management authority with an
 // optional immutable local domain predicate over each original's message owners.
 type DNSPacketSelectionProvider struct {
-	filter          *ApplicationFilter
-	local           *dnsLocalSelection
-	observe         func(dnscapture.PacketMessage)
-	publish         DNSPacketPublisher
-	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
-	report          func(string, uint64)
+	filter            *ApplicationFilter
+	local             *dnsLocalSelection
+	observe           func(dnscapture.PacketMessage)
+	publish           DNSPacketPublisher
+	publishDetached   func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
+	prepareCompletion func() bool
+	completion        func(capture.PacketInfo, dnscapture.PacketMessage, bool)
+	report            func(string, uint64)
 }
 
 type dnsLocalSelection struct{ domains []string }
+
+// SetDNSTCPCompletionPublisher installs optional native message output before
+// capture. Optional preparation may settle earlier outputs outside the matcher
+// lock. The publisher runs under rechecked authority and must not call the
+// matcher or retain its borrowed inputs.
+func (p *DNSPacketSelectionProvider) SetDNSTCPCompletionPublisher(prepare func() bool, publish func(capture.PacketInfo, dnscapture.PacketMessage, bool)) {
+	p.prepareCompletion = prepare
+	p.completion = publish
+}
 
 // NewDNSPacketSelectionProvider clones local patterns into one immutable run
 // owner. The observer borrows each validated completed message before selection.
@@ -65,6 +76,7 @@ type dnsSelectionSnapshot struct {
 	local      *dnsLocalSelection
 	candidates []dnsSelectionCandidate
 	direct     []dnsSelectionIdentity
+	completion bool
 	unfiltered [32]byte
 	bytes      int
 }
@@ -132,7 +144,7 @@ func (p *DNSPacketSelectionProvider) SnapshotDNSPacket(info capture.PacketInfo, 
 	if err != nil {
 		return nil, err
 	}
-	s := &dnsSelectionSnapshot{owner: af, local: p.local, bytes: n, candidates: make([]dnsSelectionCandidate, 0, nc), direct: make([]dnsSelectionIdentity, 0, nd)}
+	s := &dnsSelectionSnapshot{owner: af, local: p.local, bytes: n, candidates: make([]dnsSelectionCandidate, 0, nc), direct: make([]dnsSelectionIdentity, 0, nd), completion: p.completion != nil}
 	if af.allowsUnfilteredLocked() {
 		s.unfiltered = af.unfilteredSelectionFingerprint
 	}
@@ -150,12 +162,15 @@ func (p *DNSPacketSelectionProvider) SnapshotDNSPacket(info capture.PacketInfo, 
 		}
 	}
 	sort.Slice(s.candidates, func(i, j int) bool { return s.candidates[i].id < s.candidates[j].id })
+	if s.completion {
+		sort.Slice(s.direct, func(i, j int) bool { return s.direct[i].id < s.direct[j].id })
+	}
 	return s, nil
 }
 
 func (s *dnsSelectionSnapshot) Intersect(other dnscapture.PacketSelectionSnapshot, limit int) (dnscapture.PacketSelectionSnapshot, error) {
 	next, ok := other.(*dnsSelectionSnapshot)
-	if !ok || s == nil || next == nil || s.owner != next.owner || s.local != next.local {
+	if !ok || s == nil || next == nil || s.owner != next.owner || s.local != next.local || s.completion != next.completion {
 		return nil, errDNSSelectionScope
 	}
 	total, count := 0, 0
@@ -187,7 +202,46 @@ func (s *dnsSelectionSnapshot) Intersect(other dnscapture.PacketSelectionSnapsho
 	}) {
 		return nil, errDNSSelectionLimit
 	}
-	r := &dnsSelectionSnapshot{owner: s.owner, local: s.local, bytes: total, candidates: make([]dnsSelectionCandidate, 0, count)}
+	// Native completed-message output needs an IP match held by every
+	// contributor. Match the captured rule ID and lifetime, not only the IP tuple.
+	visitDirect := func(fn func(dnsSelectionIdentity) bool) bool {
+		if !s.completion {
+			return true
+		}
+		for i, j := 0, 0; i < len(s.direct) && j < len(next.direct); {
+			a, b := s.direct[i], next.direct[j]
+			if a.id < b.id {
+				i++
+				continue
+			}
+			if b.id < a.id {
+				j++
+				continue
+			}
+			if a == b && !fn(a) {
+				return false
+			}
+			i++
+			j++
+		}
+		return true
+	}
+	direct := 0
+	if !visitDirect(func(candidate dnsSelectionIdentity) bool {
+		direct++
+		return dnsCharge(&total, limit, int(unsafe.Sizeof(candidate)), len(candidate.id))
+	}) {
+		return nil, errDNSSelectionLimit
+	}
+	r := &dnsSelectionSnapshot{owner: s.owner, local: s.local, bytes: total, candidates: make([]dnsSelectionCandidate, 0, count), completion: s.completion}
+	if direct != 0 {
+		r.direct = make([]dnsSelectionIdentity, 0, direct)
+		visitDirect(func(candidate dnsSelectionIdentity) bool {
+			candidate.id = strings.Clone(candidate.id)
+			r.direct = append(r.direct, candidate)
+			return true
+		})
+	}
 	if s.unfiltered == next.unfiltered {
 		r.unfiltered = s.unfiltered
 	}
@@ -197,6 +251,61 @@ func (s *dnsSelectionSnapshot) Intersect(other dnscapture.PacketSelectionSnapsho
 		return true
 	})
 	return r, nil
+}
+
+func (p *DNSPacketSelectionProvider) ObserveDNSTCPCompletion(snapshot dnscapture.PacketSelectionSnapshot, proof dnscapture.PacketMessageProof, message dnscapture.PacketMessage, info capture.PacketInfo) {
+	s, ok := snapshot.(*dnsSelectionSnapshot)
+	if p.completion == nil || !ok || s == nil || s.owner != p.filter || s.local != p.local || !s.completion {
+		return
+	}
+	m, validProof := proof.(*dnsMessageProof)
+	if m != nil && (m.owner != s.owner || m.local != s.local) {
+		return
+	}
+	if s.local != nil && (!validProof || m == nil || !m.localMatched) {
+		return
+	}
+	af := s.owner
+	af.mu.RLock()
+	selected, filtered := currentDNSCompletionSelection(s, m)
+	if !selected {
+		af.mu.RUnlock()
+		return
+	}
+	if p.prepareCompletion != nil {
+		af.mu.RUnlock()
+		if !p.prepareCompletion() {
+			return
+		}
+		af.mu.RLock()
+		selected, filtered = currentDNSCompletionSelection(s, m)
+	}
+	defer af.mu.RUnlock()
+	if selected {
+		p.completion(info, message, filtered)
+	}
+}
+
+func currentDNSCompletionSelection(s *dnsSelectionSnapshot, m *dnsMessageProof) (selected, filtered bool) {
+	af := s.owner
+	for _, candidate := range s.direct {
+		if candidate.lifetime != ([32]byte{}) && af.selectionFingerprints[candidate.id] == candidate.lifetime {
+			return true, true
+		}
+	}
+	if m == nil {
+		return false, false
+	}
+	for id, token := range m.tokens {
+		if id != unfilteredSelection && token != ([32]byte{}) && af.selectionFingerprints[id] == token {
+			return true, true
+		}
+	}
+	if token := m.tokens[unfilteredSelection]; token != ([32]byte{}) && token == s.unfiltered &&
+		af.allowsUnfilteredLocked() && af.unfilteredSelectionFingerprint == token {
+		return true, s.local != nil
+	}
+	return false, false
 }
 
 type dnsMessageProof struct {

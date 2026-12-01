@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
@@ -19,6 +20,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 )
 
+type tapDNSTCPCompletion func(capture.PacketInfo, dns.PacketMessage, bool, time.Time)
+
 // tapDNSNativeOwner shares the retention timeline with message enrichment.
 // Canonical notice production remains owned by processor event analysis.
 type tapDNSNativeOwner struct {
@@ -26,11 +29,23 @@ type tapDNSNativeOwner struct {
 	analysis *dns.Analyzer
 	clock    *observationclock.Clock
 	stop     sync.Once
+	boundary atomic.Pointer[clockdomain.CaptureBoundary]
 }
 
 // Completed TCP messages can arrive after the old handle has joined. Fence
 // their shared tunneling evidence using the epoch stamped on the original.
 func (p *tapDNSNativeOwner) AdvanceCaptureBoundary(boundary clockdomain.CaptureBoundary) {
+	if current := p.boundary.Load(); current != nil {
+		if boundary.Generation < current.Generation {
+			return
+		}
+		if boundary.Generation == current.Generation {
+			next := *current
+			next.CompleteActivation(boundary)
+			boundary = next
+		}
+	}
+	p.boundary.Store(&boundary)
 	p.analysis.AdvanceCaptureBoundary(boundary)
 }
 
@@ -76,6 +91,7 @@ func newTapDNSNativeOwner(ctx context.Context, s *source.LocalSource, af *hunter
 	clock := tapNativeProtocolClock(s)
 	cfg.ObservationClock = clock
 	analysis := dns.NewAnalyzerWithObservationClock(config.DetectTunneling, clock)
+	owner := &tapDNSNativeOwner{analysis: analysis, clock: clock}
 	provider := hunter.NewDNSPacketSelectionProvider(af, config.Domains, func(message dns.PacketMessage) {
 		analysis.AnalyzeMessage(message)
 	}, func(info capture.PacketInfo, metadata *data.PacketMetadata, validate func(*pipeline.PacketEnvelope) bool, release func()) error {
@@ -85,12 +101,26 @@ func newTapDNSNativeOwner(ctx context.Context, s *source.LocalSource, af *hunter
 		}
 		return err
 	}, s.RecordNativeAnalysisLoss)
+	if config.publishTCPCompletion != nil {
+		var prepare func() bool
+		if s.IsFiniteReplay() {
+			prepare = func() bool {
+				return config.wantsTCPCompletion() && s.DrainPacketsBeforeNativeCompletion() == nil
+			}
+		}
+		provider.SetDNSTCPCompletionPublisher(prepare, func(info capture.PacketInfo, message dns.PacketMessage, filtered bool) {
+			if boundary := owner.boundary.Load(); boundary != nil && !boundary.Allows(message.ObservationScope.CaptureEpoch(), message.CaptureInfo.Timestamp, message.TimestampKnown) {
+				return
+			}
+			config.publishTCPCompletion(info, message, filtered, clock.Now())
+		})
+	}
 	processor, err := dns.NewPacketProcessor(ctx, provider, cfg)
 	if err != nil {
 		analysis.Stop()
 		return nil, err
 	}
-	owner := &tapDNSNativeOwner{PacketProcessor: processor, analysis: analysis, clock: clock}
+	owner.PacketProcessor = processor
 	if err := s.SetReportingNativePacketProcessor(owner); err != nil {
 		processor.Close()
 		analysis.Stop()

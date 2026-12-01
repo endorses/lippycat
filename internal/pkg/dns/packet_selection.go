@@ -57,6 +57,13 @@ type PacketSelectionProvider interface {
 	SelectDNSOriginalOwners(PacketSelectionSnapshot, []PacketMessageProof, int) (PacketSelectedContribution, error)
 }
 
+// TCPCompletionObserver borrows a validated message and one of its original
+// contributors for a synchronous normalized-output decision. It does not own
+// packet publication and must not reenter the processor.
+type TCPCompletionObserver interface {
+	ObserveDNSTCPCompletion(PacketSelectionSnapshot, PacketMessageProof, PacketMessage, capture.PacketInfo)
+}
+
 // PacketSelectedContribution transfers its raw/proof ownership to producer
 // custody. ForwardRetained must invoke release exactly once after rejection,
 // sealing or discard, outside its batching lock; it must carry guard through

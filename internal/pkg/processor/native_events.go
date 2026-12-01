@@ -4,9 +4,13 @@ package processor
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -74,6 +78,9 @@ func (p *Processor) emitConsumerNativeProtocolEvents(batch *source.PacketBatch) 
 	}
 	producer, provenance := p.eventSource(batch.SourceID)
 	eventSource := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource, ProducerSessionID: batch.ProducerSessionID, CaptureEpoch: batch.CaptureEpoch, ProcessorNodeIDs: provenance.ProcessorNodeIDs}
+	if local, ok := p.packetSource.(*source.LocalSource); ok && batch.SourceID == local.SourceID() {
+		eventSource.NativeTCPDNSCompleted = p.UsesNativeTCPDNSCompletions()
+	}
 	if p.packetDuplicates == nil {
 		if err := p.eventRuntime.ObserveEnvelopes(eventSource, batch.Envelopes); err != nil {
 			logger.Warn("Failed to analyze native protocol events", "source_id", batch.SourceID, "error", err)
@@ -99,5 +106,39 @@ func (p *Processor) emitConsumerNativeProtocolEvents(batch *source.PacketBatch) 
 	}
 	if err != nil {
 		logger.Warn("Failed to analyze native protocol events", "source_id", batch.SourceID, "error", err)
+	}
+}
+
+// UsesNativeTCPDNSCompletions keeps the packet-based path when the operator
+// selects duplicate suppression at its existing independent acceptance point.
+func (p *Processor) UsesNativeTCPDNSCompletions() bool {
+	return p.config.NativeTCPDNSCompletions && p.packetDuplicates == nil
+}
+
+// WantsNativeTCPDNSCompletions lets finite capture avoid draining packets
+// when no current sink or canonical notice authority needs event analysis.
+func (p *Processor) WantsNativeTCPDNSCompletions() bool {
+	return p.UsesNativeTCPDNSCompletions() && !p.filterProcessingBlocked() && p.wantsEventAnalysis()
+}
+
+func (p *Processor) ObserveNativeTCPDNSCompletion(info capture.PacketInfo, message dns.PacketMessage, filtered bool, retentionAt time.Time) {
+	p.eventAnalysisMu.RLock()
+	defer p.eventAnalysisMu.RUnlock()
+	if !p.UsesNativeTCPDNSCompletions() || p.ctx == nil || p.ctx.Err() != nil ||
+		p.eventRuntime == nil || !p.wantsEventAnalysisLocked() || p.filterProcessingBlocked() {
+		return
+	}
+	local, ok := p.packetSource.(*source.LocalSource)
+	if !ok || local.IsFiniteReplay() && local.CurrentCaptureEpoch() != message.ObservationScope.CaptureEpoch() {
+		return
+	}
+	producer, provenance := p.eventSource(local.SourceID())
+	eventSource := eventanalysis.Source{NodeID: producer, CaptureSource: provenance.CaptureSource,
+		ProcessorNodeIDs: provenance.ProcessorNodeIDs, CaptureScope: events.CaptureScopeFull, Partial: filtered}
+	if filtered {
+		eventSource.CaptureScope = events.CaptureScopeFiltered
+	}
+	if err := p.eventRuntime.ObserveSelectedNativeTCPDNS(eventSource, info, message, retentionAt); err != nil {
+		logger.Warn("Failed to analyze selected native TCP DNS message", "source_id", local.SourceID(), "error", err)
 	}
 }

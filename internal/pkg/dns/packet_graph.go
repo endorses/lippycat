@@ -88,10 +88,14 @@ func (p *PacketProcessor) selectFrame(stream *packetStream, udp *packetOriginal,
 		return lo < hi
 	}
 	var common PacketSelectionSnapshot
+	var contributor *packetOriginal
 	var commonCharge uint64
 	valid := true
 	for o := first; o != nil; {
 		if intersects(o) {
+			if contributor == nil {
+				contributor = o
+			}
 			if common == nil {
 				common = o.snapshot
 			} else {
@@ -134,6 +138,11 @@ func (p *PacketProcessor) selectFrame(stream *packetStream, udp *packetOriginal,
 			p.release(uint64(budget) - proofCost)
 		} else {
 			valid = false
+		}
+	}
+	if valid && stream != nil && message.TimestampKnown && contributor != nil {
+		if observer, ok := p.provider.(TCPCompletionObserver); ok {
+			observer.ObserveDNSTCPCompletion(common, proof, message, contributor.info)
 		}
 	}
 	common = nil

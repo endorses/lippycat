@@ -716,6 +716,8 @@ These flags are only available with the `lc tap dns` subcommand:
 - `--domains-file` - Load domain patterns from file (one per line, # for comments)
 - `--detect-tunneling` - Enable DNS tunneling detection (default: `true`)
 
+With `tap.packet_dedup.enabled` set to false, its default, a selected complete TCP DNS message can reach structured DNS logs and canonical notice analysis even when its original also contains an unselected message. PCAP still requires every message sharing the original to pass selection. Finite replay processes earlier admitted raw batches before committing the completed DNS event to the shared notice timeline. With packet deduplication enabled, DNS analysis follows the originals admitted by the deduplicated path.
+
 #### DNS Tunneling Command Hook
 
 - `--tunneling-command` - Command to execute when DNS tunneling is detected

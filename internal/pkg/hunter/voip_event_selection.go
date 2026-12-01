@@ -3,6 +3,7 @@
 package hunter
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/mediarules"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -46,7 +48,21 @@ func (h *Hunter) RetainFiniteVoIPEventTCPOriginals() bool {
 }
 
 func (c Config) usesFiniteVoIPEventTCP() bool {
-	return c.VoIPMode && c.ForwardMode == "events" && !c.VoIPEventUDPOnly && len(c.OfflineFiles) != 0
+	return c.usesVoIPEventTCP() && len(c.OfflineFiles) != 0
+}
+
+// RetainLiveVoIPEventTCPOriginals requests local physical observations for
+// native event analysis independently from packet custody.
+func (h *Hunter) RetainLiveVoIPEventTCPOriginals() bool {
+	return h.config.usesLiveVoIPEventTCP()
+}
+
+func (c Config) usesLiveVoIPEventTCP() bool {
+	return c.usesVoIPEventTCP() && len(c.OfflineFiles) == 0
+}
+
+func (c Config) usesVoIPEventTCP() bool {
+	return c.VoIPMode && c.ForwardMode == "events" && !c.VoIPEventUDPOnly
 }
 
 // ValidateVoIPEventMode checks the output contract before opening the capture.
@@ -54,19 +70,16 @@ func (config Config) ValidateVoIPEventMode() error {
 	if !config.VoIPMode || config.ForwardMode != "events" {
 		return nil
 	}
-	if !config.VoIPEventUDPOnly && !config.usesFiniteVoIPEventTCP() {
-		return errors.New("live VoIP event forwarding requires --udp-only")
-	}
 	if config.EventFallbackToPackets {
 		return errors.New("VoIP event selection requires exclusive event forwarding without packet fallback")
 	}
-	if config.usesFiniteVoIPEventTCP() {
+	if config.usesVoIPEventTCP() {
 		policy, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(config.VoIPSignallingPolicy), Media: voip.MediaPolicy(config.VoIPMediaPolicy)}).Normalize()
 		if err != nil {
 			return err
 		}
 		if policy.Signalling != voip.SignallingMatched || policy.Media != voip.MediaLocal || !config.supportsPhysicalCustodyAuthority() {
-			return errors.New("finite TCP VoIP event selection requires ordinary matched signalling and local media selection")
+			return errors.New("TCP VoIP event selection requires ordinary matched signalling and local media selection")
 		}
 	}
 	return nil
@@ -81,7 +94,7 @@ func (h *Hunter) prepareVoIPEventInput(info capture.PacketInfo) bool {
 	if info.Packet == nil {
 		return false
 	}
-	switch info.Packet.TransportLayer().(type) {
+	switch transport := info.Packet.TransportLayer().(type) {
 	case *layers.UDP:
 		if info.OriginalRecord() == nil {
 			// A reconstructed datagram cannot supply physical counts.
@@ -89,7 +102,16 @@ func (h *Hunter) prepareVoIPEventInput(info capture.PacketInfo) bool {
 			return false
 		}
 	case *layers.TCP:
-		if !h.RetainFiniteVoIPEventTCPOriginals() || !finiteVoIPEventTCPInput(info) {
+		switch {
+		case h.RetainFiniteVoIPEventTCPOriginals():
+			if !finiteVoIPEventTCPInput(info) {
+				return false
+			}
+		case h.RetainLiveVoIPEventTCPOriginals():
+			if !h.liveVoIPEventTCPInput(info, transport) {
+				return false
+			}
+		default:
 			return false
 		}
 	default:
@@ -123,10 +145,27 @@ func finiteVoIPEventTCPInput(info capture.PacketInfo) bool {
 	// contributor check later requires each counted frame to own SIP bytes.
 	return p != nil && !p.Derived && !p.Context.TimestampMissing &&
 		info.FragmentOriginalRecords() == nil && info.LinkType == layers.LinkTypeEthernet &&
-		finiteVoIPEventTCPRecord(record) && record.LinkType() == info.LinkType
+		voipEventTCPRecord(record) && record.LinkType() == info.LinkType
 }
 
-func finiteVoIPEventTCPRecord(record *packetview.OriginalRecord) bool {
+func (h *Hunter) liveVoIPEventTCPInput(info capture.PacketInfo, tcp *layers.TCP) bool {
+	scope, record := info.ObservationScope, info.OriginalRecord()
+	if info.Provenance != nil || info.SourcePath != "" || scope.InputFile() != "" || scope.InterfaceName() != info.Interface ||
+		info.FragmentOriginalRecords() != nil || info.LinkType != layers.LinkTypeEthernet || !voipEventTCPRecord(record) ||
+		record.LinkType() != info.LinkType || !bytes.Equal(record.Data(), info.Packet.Data()) || info.Packet.Metadata().Truncated {
+		return false
+	}
+	// The physical reader stamps payload frames. Controls may still inform
+	// the assembler but cannot themselves supply SIP contributor counts.
+	if len(tcp.Payload) == 0 {
+		return true
+	}
+	physical, stamped := capture.LiveTCPOriginalObservationForPacket(info.Packet)
+	return stamped && physical.CaptureEpoch == scope.CaptureEpoch() && physical.Timestamp.Equal(record.CaptureInfo().Timestamp) &&
+		h.captureManager.LiveFragmentPolicyCurrent(physical.PolicyGeneration)
+}
+
+func voipEventTCPRecord(record *packetview.OriginalRecord) bool {
 	ci := record.CaptureInfo()
 	return record != nil && len(record.Recipe().Steps) == 0 && !ci.Timestamp.IsZero() && ci.CaptureLength == ci.Length
 }
@@ -175,7 +214,7 @@ func (h *Hunter) voipEventSourceCurrent(source *voipEventSource, generation uint
 		h.eventDestinationProductionAllowed()
 }
 
-func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.PacketInfo, direct, inherited []string, proof []byte, association, current func() bool, local *pipeline.LocalSelectionProof) error {
+func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.PacketInfo, direct, inherited []string, proof []byte, association, current func() bool, local *pipeline.LocalSelectionProof, live *packetview.LiveTCPProvenance) error {
 	h.eventMu.RLock()
 	defer h.eventMu.RUnlock()
 	if ctx != nil && ctx.Err() != nil {
@@ -190,14 +229,26 @@ func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.Pack
 	_, tcp := transport.(*layers.TCP)
 	switch transport.(type) {
 	case *layers.UDP:
-		if info.OriginalRecord() == nil || len(info.TCPOriginals) != 0 {
+		if info.OriginalRecord() == nil || len(info.TCPOriginals) != 0 || live != nil {
 			return voip.ErrDetachedPacketSelectionRejected
 		}
 	case *layers.TCP:
-		if !h.RetainFiniteVoIPEventTCPOriginals() || len(info.TCPOriginals) == 0 || local == nil || len(local.Direct) == 0 {
+		if len(info.TCPOriginals) == 0 || local == nil || len(local.Direct) == 0 {
 			return voip.ErrDetachedPacketSelectionRejected
 		}
-		if err := verifyFiniteVoIPEventTCPOriginals(info); err != nil {
+		var err error
+		switch {
+		case h.RetainLiveVoIPEventTCPOriginals() && live != nil:
+			if !h.captureManager.LiveFragmentPolicyCurrent(live.PolicyGeneration) {
+				return voip.ErrDetachedPacketSelectionRejected
+			}
+			err = verifyLiveVoIPEventTCPOriginals(info, *live)
+		case h.RetainFiniteVoIPEventTCPOriginals() && live == nil:
+			err = verifyFiniteVoIPEventTCPOriginals(info)
+		default:
+			return voip.ErrDetachedPacketSelectionRejected
+		}
+		if err != nil {
 			h.statsCollector.IncrementAnalysisLoss(1)
 			return fmt.Errorf("%w: %w", voip.ErrDetachedPacketSelectionRejected, err)
 		}
@@ -226,6 +277,9 @@ func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.Pack
 		if selected, _, _ := h.applicationFilter.CurrentLocalSelection(&pipeline.LocalSelectionProof{Direct: local.Direct}); !selected {
 			return voip.ErrDetachedPacketSelectionRejected
 		}
+		if live != nil && !h.captureManager.LiveFragmentPolicyCurrent(live.PolicyGeneration) {
+			return voip.ErrDetachedPacketSelectionRejected
+		}
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
@@ -237,7 +291,7 @@ func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.Pack
 	}
 	for _, record := range info.TCPOriginals {
 		h.statsCollector.IncrementMatched()
-		h.observeEventOriginal(finiteVoIPEventTCPObservation(info, record))
+		h.observeEventOriginal(voipEventTCPObservation(info, record))
 	}
 	return nil
 }
@@ -249,8 +303,7 @@ func verifyFiniteVoIPEventTCPOriginals(info capture.PacketInfo) error {
 		p.OriginalLinkType != layers.LinkTypeEthernet || p.Context.LinkType != uint32(p.OriginalLinkType) || p.EffectiveLinkType != info.LinkType ||
 		p.SourcePath == "" || p.SourcePath != info.SourcePath || p.SourcePath != scope.InputFile() || !argumentKnown ||
 		p.SourceIndex != argument || p.SourceIndex != info.SourceIndex ||
-		len(info.TCPOriginals) == 0 || len(info.TCPOriginals) > packetwire.MaxOfflineTCPOriginalRecords ||
-		len(info.TCPOriginals) != len(info.TCPOriginalOrdinals) || len(info.TCPOriginalFragmentCompletions) != 0 {
+		info.FragmentOriginalRecords() != nil {
 		return errors.New("invalid finite TCP SIP original group")
 	}
 	if p.Context.Format == offline.CaptureFormatPCAPNG {
@@ -260,14 +313,9 @@ func verifyFiniteVoIPEventTCPOriginals(info capture.PacketInfo) error {
 			return errors.New("TCP SIP group differs from its capture interface")
 		}
 	}
-	records := make([]packetview.TCPOriginalRecord, len(info.TCPOriginals))
-	for i, original := range info.TCPOriginals {
-		ordinal := info.TCPOriginalOrdinals[i]
-		if !finiteVoIPEventTCPRecord(original) || original.LinkType() != p.OriginalLinkType ||
-			original.CaptureInfo().InterfaceIndex != p.OriginalCapture.InterfaceIndex || i > 0 && ordinal <= records[i-1].PhysicalOrdinal {
-			return errors.New("TCP SIP originals require complete records in physical capture order")
-		}
-		records[i] = packetview.TCPOriginalRecord{Data: original.Data(), Capture: original.CaptureInfo(), PhysicalOrdinal: ordinal}
+	records, err := voipEventTCPRecordList(info, packetwire.MaxOfflineTCPOriginalRecords, p.OriginalCapture.InterfaceIndex)
+	if err != nil {
+		return err
 	}
 	_, checked, err := capture.VerifyOfflineTCPSIPOriginals(records, info.Packet.Data(), *p)
 	if err != nil {
@@ -279,7 +327,56 @@ func verifyFiniteVoIPEventTCPOriginals(info capture.PacketInfo) error {
 	return nil
 }
 
-func finiteVoIPEventTCPObservation(info capture.PacketInfo, original *packetview.OriginalRecord) capture.PacketInfo {
+func verifyLiveVoIPEventTCPOriginals(info capture.PacketInfo, live packetview.LiveTCPProvenance) error {
+	scope := info.ObservationScope
+	if info.Provenance != nil || info.SourcePath != "" || scope.InputFile() != "" || info.OriginalRecord() != nil || info.FragmentOriginalRecords() != nil ||
+		info.LinkType != layers.LinkTypeEthernet || live.CaptureEpoch == "" || live.CaptureEpoch != scope.CaptureEpoch() ||
+		scope.InterfaceName() == "" || scope.InterfaceName() != info.Interface {
+		return errors.New("live TCP SIP originals differ from their selected capture source")
+	}
+	if handle, known := scope.LiveHandleIndex(); known && handle != live.HandleIndex {
+		return errors.New("live TCP SIP originals differ from their capture handle")
+	}
+	ci := info.Packet.Metadata().CaptureInfo
+	if index, known := scope.InterfaceIndex(); known && uint64(index) != uint64(ci.InterfaceIndex) {
+		return errors.New("live TCP SIP originals differ from their interface index")
+	}
+	records, err := voipEventTCPRecordList(info, packetwire.MaxLiveTCPOriginalRecords, ci.InterfaceIndex)
+	if err != nil {
+		return err
+	}
+	_, checked, err := capture.VerifyLiveTCPSIPOriginals(records, info.Packet.Data(), ci.Timestamp, live.CompletionOrdinal)
+	if err != nil {
+		return err
+	}
+	if info.NativeEncapsulationScope.Available() {
+		layers, known := checked.Encapsulation()
+		prefix, err := observationscope.New(observationscope.Facts{EncapsulationKnown: known, Layers: layers})
+		if err != nil || prefix != info.NativeEncapsulationScope {
+			return errors.New("TCP SIP originals differ from the selected encapsulation")
+		}
+	}
+	return nil
+}
+
+func voipEventTCPRecordList(info capture.PacketInfo, maxRecords, interfaceIndex int) ([]packetview.TCPOriginalRecord, error) {
+	if len(info.TCPOriginals) == 0 || len(info.TCPOriginals) > maxRecords || len(info.TCPOriginals) != len(info.TCPOriginalOrdinals) || len(info.TCPOriginalFragmentCompletions) != 0 {
+		return nil, errors.New("invalid TCP SIP original group")
+	}
+	records := make([]packetview.TCPOriginalRecord, len(info.TCPOriginals))
+	for i, original := range info.TCPOriginals {
+		ordinal := info.TCPOriginalOrdinals[i]
+		ci := original.CaptureInfo()
+		if !voipEventTCPRecord(original) || original.LinkType() != layers.LinkTypeEthernet ||
+			ci.InterfaceIndex != interfaceIndex || i > 0 && ordinal <= records[i-1].PhysicalOrdinal {
+			return nil, errors.New("TCP SIP originals require complete records in physical capture order")
+		}
+		records[i] = packetview.TCPOriginalRecord{Data: original.Data(), Capture: ci, PhysicalOrdinal: ordinal}
+	}
+	return records, nil
+}
+
+func voipEventTCPObservation(info capture.PacketInfo, original *packetview.OriginalRecord) capture.PacketInfo {
 	packet := packetview.DecodeOuter(original.Data(), original.LinkType()).Packet
 	packet.Metadata().CaptureInfo = original.CaptureInfo()
 	return capture.PacketInfo{
@@ -312,7 +409,7 @@ func (c *Config) BindVoIPEventNativeSelection(stream voip.Config) {
 		Cleanup: stream.JanitorCleanupInterval, SIPPayload: stream.SIPRetainedPayloadBytes,
 		SIPMetadata: stream.SIPRetainedMetadataBytes,
 	})
-	if c.usesFiniteVoIPEventTCP() {
+	if c.usesVoIPEventTCP() {
 		c.voipEventNativeDigest = voipPolicyDigest(struct {
 			Base                                                [32]byte
 			Streams, Queue, MaxContent, MaxMessage              int
@@ -371,6 +468,16 @@ func (h *Hunter) voipEventAnalysisFingerprint(base string) string {
 			Selection [32]byte
 			Reader    *capture.OfflineReaderLimits
 		}{policy, h.config.OfflineReaderLimits})
+	} else if h.RetainLiveVoIPEventTCPOriginals() {
+		profile = "voip-selected-live-tcp-v1"
+		policy = voipPolicyDigest(struct {
+			Selection                [32]byte
+			Interfaces               []string
+			Snaplen, Queue, SIPQueue int
+			KernelBuffer, Timeout    *int
+			Promiscuous              *bool
+		}{policy, h.config.Interfaces, h.config.Snaplen, h.config.BufferSize, h.config.SIPBufferSize,
+			h.config.KernelBufferBytes, h.config.ReadTimeoutMS, h.config.Promiscuous})
 	}
 	digest := sha256.Sum256(append([]byte(base+"\x00"+profile+"\x00"), policy[:]...))
 	return fmt.Sprintf("%s:%x", profile, digest)

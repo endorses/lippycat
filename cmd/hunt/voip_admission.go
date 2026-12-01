@@ -60,6 +60,15 @@ func (r *admissionHunterRouter) SetApplicationFilter(filter voip.ApplicationFilt
 	}
 }
 
+func (r *admissionHunterRouter) DrainTCP(ctx context.Context) error {
+	for domain, scope := range r.domains {
+		if err := scope.owner.DrainTCP(ctx); err != nil {
+			return fmt.Errorf("drain VoIP TCP domain %d: %w", domain, err)
+		}
+	}
+	return nil
+}
+
 // DrainSIP joins publications in every observation domain before event rotation.
 func (r *admissionHunterRouter) DrainSIP(ctx context.Context) error {
 	for domain, scope := range r.domains {

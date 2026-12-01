@@ -40,6 +40,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
 		{name: "finite VoIP TCP profile pending UDP", change: "VoIP TCP", reject: true},
 		{name: "finite VoIP TCP profile drained UDP", change: "VoIP TCP", drained: true, rotate: true},
+		{name: "live VoIP TCP profile pending UDP", change: "VoIP live TCP", reject: true},
+		{name: "live VoIP TCP profile drained UDP", change: "VoIP live TCP", drained: true, rotate: true},
 		{name: "generic to VoIP pending", change: "generic to VoIP", reject: true},
 		{name: "previous replay DHCP activity pending", change: "replay DHCP", reject: true},
 		{name: "previous replay DHCP activity drained", change: "replay DHCP", drained: true, rotate: true},
@@ -96,7 +98,7 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				if tc.change == "replay DNS" {
 					config.DNSEvents = &DNSEventConfig{Ports: old.EffectiveDNS().Ports}
 				}
-			case "same VoIP", "changed VoIP", "VoIP clock":
+			case "same VoIP", "changed VoIP", "VoIP clock", "VoIP live TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 			case "VoIP TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
@@ -164,7 +166,7 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			switch tc.change {
 			case "changed VoIP":
 				config.VoIPSignallingPolicy = "all"
-			case "VoIP TCP":
+			case "VoIP TCP", "VoIP live TCP":
 				config.VoIPEventUDPOnly = false
 			case "generic to VoIP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true

@@ -527,7 +527,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		ESPConfig:                      config.ESPConfig,
 		ReassembleIPFragments:          config.VoIPMode,
 		RetainFragmentOriginals:        config.PreserveFragmentOriginals || config.PreserveFragmentedTCPOriginals && len(config.OfflineFiles) != 0,
-		RetainLiveTCPOriginals:         config.preservesLiveTCPOriginals(),
+		RetainLiveTCPOriginals:         config.preservesLiveTCPOriginals() || config.usesLiveVoIPEventTCP(),
 		RetainLiveTCPFragmentOriginals: config.PreserveFragmentedTCPOriginals && config.preservesLiveTCPOriginals(),
 		CaptureInterfaces:              config.CaptureInterfaces,
 		LiveObservationNow:             liveNow,
@@ -1750,8 +1750,21 @@ func (h *Hunter) ApplyPolicyChangeWithHistoricalReplay(apply func() error, start
 			return failure
 		}
 	}
-	// The capture marker joins the reader. UDP SIP selection can still have a
-	// callback waiting to publish into the old event session under eventMu.RLock.
+	if h.RetainLiveVoIPEventTCPOriginals() {
+		parser, ok := h.packetProcessor.(interface{ DrainTCP(context.Context) error })
+		if !ok {
+			failure := errors.New("live TCP VoIP event capture requires an owned parser drain")
+			h.failPolicyBoundary(failure)
+			return failure
+		}
+		if err := parser.DrainTCP(boundaryCtx); err != nil {
+			failure := fmt.Errorf("drain TCP VoIP parsing before event policy change: %w", err)
+			h.failPolicyBoundary(failure)
+			return failure
+		}
+	}
+	// The capture marker joins source reads and synchronous admission. Join
+	// parser and SIP sinks while their callbacks can still enter the old session.
 	if sink, ok := h.packetProcessor.(interface{ DrainSIP(context.Context) error }); h.config.VoIPMode && ok {
 		if err := sink.DrainSIP(boundaryCtx); err != nil {
 			failure := fmt.Errorf("drain VoIP signalling before event policy change: %w", err)
@@ -2119,6 +2132,15 @@ func (h *Hunter) PreserveLiveTCPOriginals() bool {
 // ForwardLiveTCPOriginals consumes the contributor lease on every outcome.
 // The queued logical message keeps its own selection checks.
 func (h *Hunter) ForwardLiveTCPOriginals(info capture.PacketInfo, metadata *data.PacketMetadata, provenance packetview.LiveTCPProvenance, direct, inherited []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, releaseOriginals func()) error {
+	if h.usingVoIPEventSink() {
+		if h.RetainLiveVoIPEventTCPOriginals() && releaseOriginals != nil {
+			return h.forwardPacketInfoWithSelectionChecks(h.ctx, info, metadata, direct, inherited, proof, association, selectionCurrent, local, nil, releaseOriginals, &provenance)
+		}
+		if releaseOriginals != nil {
+			releaseOriginals()
+		}
+		return voip.ErrDetachedPacketSelectionRejected
+	}
 	fragmentMembers := len(info.TCPOriginalFragmentCompletions)
 	if !h.PreserveLiveTCPOriginals() || len(info.TCPOriginals) == 0 || len(info.TCPOriginals) != len(info.TCPOriginalOrdinals) ||
 		fragmentMembers != 0 && (!h.PreserveFragmentedTCPOriginals() || fragmentMembers != len(info.TCPOriginals)) ||
@@ -2194,7 +2216,7 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 
 	if h.usingVoIPEventSink() {
 		defer releaseInput()
-		return h.observeSelectedVoIPEvent(ctx, info, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local)
+		return h.observeSelectedVoIPEvent(ctx, info, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local, liveTCP)
 	}
 	forwardingManager := h.packetProducerForCallback()
 	if forwardingManager == nil {

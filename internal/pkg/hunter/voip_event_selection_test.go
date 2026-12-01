@@ -112,22 +112,23 @@ func TestVoIPEventFinalUseRechecksPolicyAndDestination(t *testing.T) {
 	}
 }
 
-func TestVoIPEventModeRestrictsTCPToOrdinaryFiniteSelection(t *testing.T) {
+func TestVoIPEventModeRestrictsTCPToOrdinarySelection(t *testing.T) {
 	cfg := Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", ForwardMode: "events", VoIPMode: true}
-	_, err := New(cfg)
-	require.ErrorContains(t, err, "--udp-only")
-	cfg.OfflineFiles = []string{"fixture.pcap"}
-	require.NoError(t, cfg.ValidateVoIPEventMode())
-	for _, settings := range []struct{ signalling, media string }{{signalling: "all"}, {media: "processor"}} {
-		cfg.VoIPSignallingPolicy, cfg.VoIPMediaPolicy = settings.signalling, settings.media
-		require.ErrorContains(t, cfg.ValidateVoIPEventMode(), "ordinary matched signalling and local media selection")
+	for _, files := range [][]string{nil, {"fixture.pcap"}} {
+		cfg.OfflineFiles = files
+		require.NoError(t, cfg.ValidateVoIPEventMode())
+		for _, settings := range []struct{ signalling, media string }{{signalling: "all"}, {media: "processor"}} {
+			cfg.VoIPSignallingPolicy, cfg.VoIPMediaPolicy = settings.signalling, settings.media
+			require.ErrorContains(t, cfg.ValidateVoIPEventMode(), "ordinary matched signalling and local media selection")
+		}
+		cfg.VoIPSignallingPolicy, cfg.VoIPMediaPolicy = "", ""
+		cfg.PreserveTCPOriginals = true
+		require.ErrorContains(t, ValidateOfflinePacketDelivery(cfg), "packet forwarding")
+		cfg.PreserveTCPOriginals = false
 	}
-	cfg.VoIPSignallingPolicy, cfg.VoIPMediaPolicy = "", ""
-	cfg.PreserveTCPOriginals = true
-	require.ErrorContains(t, ValidateOfflinePacketDelivery(cfg), "packet forwarding")
-	cfg.OfflineFiles, cfg.PreserveTCPOriginals = nil, false
+	cfg.OfflineFiles = nil
 	cfg.VoIPEventUDPOnly, cfg.EventFallbackToPackets = true, true
-	_, err = New(cfg)
+	_, err := New(cfg)
 	require.ErrorContains(t, err, "without packet fallback")
 	cfg.VoIPMode = false
 	require.NoError(t, cfg.ValidateVoIPEventMode())
@@ -170,7 +171,7 @@ func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T)
 			spool, _, _, _ := destinationProductionFixture(t, 0)
 			require.NoError(t, h.initializeEventDestinationAccess(spool))
 			info := finiteVoIPEventTCPFixture(t, h)
-			physical := finiteVoIPEventTCPObservation(info, info.TCPOriginals[0])
+			physical := voipEventTCPObservation(info, info.TCPOriginals[0])
 			physical.Provenance = &offline.PacketProvenance{Context: info.Provenance.Context}
 			require.True(t, h.prepareVoIPEventInput(physical))
 			capture.StampCapturePolicy(info.Packet, capture.CapturePolicyGeneration(physical.Packet))
@@ -214,9 +215,86 @@ func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T)
 	}
 }
 
+func TestLiveVoIPEventTCPOriginalsRequireCurrentPhysicalGeneration(t *testing.T) {
+	for _, change := range []string{"valid out of order", "retired physical policy", "wrong capture epoch", "wrong completion", "known handle mismatch", "duplicate ordinal", "fragment membership"} {
+		t.Run(change, func(t *testing.T) {
+			h, _ := eventCaptureAdmissionHunter(t)
+			h.config.VoIPMode, h.config.ForwardMode = true, "events"
+			require.True(t, h.RetainLiveVoIPEventTCPOriginals())
+			require.False(t, h.PreserveLiveTCPOriginals())
+			app, err := NewApplicationFilter(nil)
+			require.NoError(t, err)
+			t.Cleanup(app.Close)
+			h.applicationFilter = app
+			rule := &management.Filter{Id: "direct", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.1"}
+			app.UpdateFilters([]*management.Filter{rule})
+			spool, _, _, _ := destinationProductionFixture(t, 0)
+			require.NoError(t, h.initializeEventDestinationAccess(spool))
+			epoch := h.captureManager.ActiveCaptureEpoch()
+			info := finiteVoIPEventTCPFixture(t, h)
+			info.Interface, info.SourcePath, info.Provenance = "native", "", nil
+			info.ObservationScope, err = observationscope.New(observationscope.Facts{NodeID: h.config.HunterID, CaptureEpoch: epoch, InterfaceName: info.Interface})
+			require.NoError(t, err)
+			info.NativeEncapsulationScope, _ = capture.OriginalPacketEncapsulation(info.TCPOriginals[0])
+			require.True(t, info.NativeEncapsulationScope.Available())
+			// The final sequence member was first on the physical capture handle.
+			info.TCPOriginals[0], info.TCPOriginals[1] = info.TCPOriginals[1], info.TCPOriginals[0]
+			live := packetview.LiveTCPProvenance{CaptureEpoch: epoch, PolicyGeneration: 1, HandleIndex: 5, CompletionOrdinal: 0}
+			require.True(t, h.captureManager.LiveFragmentPolicyCurrent(live.PolicyGeneration))
+			unstamped := voipEventTCPObservation(info, info.TCPOriginals[0])
+			require.False(t, h.prepareVoIPEventInput(unstamped), "bytes alone do not prove physical receive generation")
+			// Use a normally admitted UDP record to establish the parser generation;
+			// the live TCP group must separately carry the native physical generation.
+			udp, err := eventfixture.NetworkDatagram("192.0.2.1", "192.0.2.2", 5060, 5060, nil, eventfixture.BaseTime)
+			require.NoError(t, err)
+			udp = eventFixtureInActiveCapture(t, h, udp)
+			udp.Original, err = capture.NewOriginalRecord(udp.Packet.Data(), udp.LinkType, udp.Packet.Metadata().CaptureInfo, packetview.Recipe{Version: packetview.Version})
+			require.NoError(t, err)
+			require.True(t, h.prepareVoIPEventInput(udp))
+			capture.StampCapturePolicy(info.Packet, capture.CapturePolicyGeneration(udp.Packet))
+			matched, ids, tokens := app.MatchPacketLevelWithSelectionProof(info.Packet)
+			require.True(t, matched)
+			proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(tokens)}
+			switch change {
+			case "retired physical policy":
+				app.UpdateFilters([]*management.Filter{rule, {Id: "irrelevant", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "203.0.113.1"}})
+				stillSelected, _, _ := app.CurrentLocalSelection(proof)
+				require.True(t, stillSelected)
+				require.False(t, h.captureManager.LiveFragmentPolicyCurrent(live.PolicyGeneration))
+			case "wrong capture epoch":
+				live.CaptureEpoch = "retired"
+			case "wrong completion":
+				live.CompletionOrdinal = 1
+			case "known handle mismatch":
+				facts := info.ObservationScope.Facts()
+				facts.LiveHandleIndexKnown, facts.LiveHandleIndex = true, live.HandleIndex+1
+				info.ObservationScope, err = observationscope.New(facts)
+				require.NoError(t, err)
+			case "duplicate ordinal":
+				info.TCPOriginalOrdinals[1] = info.TCPOriginalOrdinals[0]
+			case "fragment membership":
+				info.TCPOriginalFragmentCompletions = []packetview.TCPFragmentCompletion{{Known: true}, {}}
+			}
+			released := 0
+			err = h.ForwardLiveTCPOriginals(info, nil, live, ids, nil, nil, nil, nil, proof, func() { released++ })
+			if change == "valid out of order" {
+				require.NoError(t, err)
+				require.EqualValues(t, 2, h.eventRuntime.Stats().Observed)
+				require.EqualValues(t, 2, h.statsCollector.GetMatched())
+			} else {
+				require.ErrorIs(t, err, voip.ErrDetachedPacketSelectionRejected)
+				require.Zero(t, h.eventRuntime.Stats().Observed)
+				require.Zero(t, h.statsCollector.GetMatched())
+			}
+			require.Equal(t, 1, released)
+			require.Empty(t, h.batchQueue)
+		})
+	}
+}
+
 func finiteVoIPEventTCPFixture(t *testing.T, h *Hunter) capture.PacketInfo {
 	t.Helper()
-	name := h.config.OfflineFiles[0]
+	const name = "observed.pcap"
 	scope, err := observationscope.New(observationscope.Facts{
 		NodeID: h.config.HunterID, CaptureEpoch: h.captureManager.ActiveCaptureEpoch(), InputFile: name, FileArgumentIndexKnown: true,
 	})
@@ -278,6 +356,19 @@ func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *tes
 	require.Equal(t, tcp, fingerprint())
 	limits.MaxTempBytes++
 	require.NotEqual(t, tcp, fingerprint())
+	config.OfflineFiles = nil
+	live := fingerprint()
+	require.Contains(t, live, "voip-selected-live-tcp-v1:")
+	config.Snaplen = 1536
+	require.NotEqual(t, live, fingerprint())
+	config.Snaplen = 0
+	stream.MaxStreams++
+	require.NotEqual(t, live, fingerprint())
+	stream.MaxStreams--
+	require.Equal(t, live, fingerprint())
+	config.OfflineFiles = []string{"fixture.pcap"}
+	limits.MaxTempBytes--
+	require.Equal(t, tcp, fingerprint())
 }
 
 func TestVoIPEventProfileBindsImmutableNativeSelection(t *testing.T) {

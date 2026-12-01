@@ -70,6 +70,9 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 	if originalProducer, ok := forwarder.(interface{ PreserveLiveTCPOriginals() bool }); ok {
 		processor.SetPreserveLiveTCPOriginals(originalProducer.PreserveLiveTCPOriginals())
 	}
+	if eventProducer, ok := forwarder.(interface{ RetainLiveVoIPEventTCPOriginals() bool }); ok && eventProducer.RetainLiveVoIPEventTCPOriginals() {
+		processor.SetPreserveLiveTCPOriginals(true)
+	}
 	if err := processor.SetSIPRetention(config.SIPRetention); err != nil {
 		panic(err)
 	}
@@ -99,6 +102,11 @@ func (o *hunterVoIPCaptureOwner) start() {
 			logger.Error("Hunter SIP reassembly stopped", "error", err)
 		}
 	}()
+}
+
+// DrainTCP joins live parser callbacks after capture input has quiesced.
+func (o *hunterVoIPCaptureOwner) DrainTCP(ctx context.Context) error {
+	return o.assembler.DrainCapture(ctx)
 }
 
 // FinishCapture joins accepted native parser and forwarding work. EOF drains

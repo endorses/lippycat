@@ -82,7 +82,7 @@ func init() {
 	cmdutil.RegisterBoolFlag(voipHuntCmd.Flags(), new(bool), hunterconfig.PreserveFragmentedTCPOriginalsSetting, "", "Forward complete TCP segments backed by original IP fragments during capture or file replay")
 
 	// BPF Filter Optimization Flags (VoIP-specific)
-	voipHuntCmd.Flags().BoolVarP(&hunterUDPOnly, "udp-only", "U", false, "Capture UDP SIP and media only (required for live VoIP event forwarding)")
+	voipHuntCmd.Flags().BoolVarP(&hunterUDPOnly, "udp-only", "U", false, "Capture UDP SIP and media only")
 	voipHuntCmd.Flags().StringVarP(&hunterSIPPorts, "sip-port", "S", "", "Restrict SIP capture to specific port(s), comma-separated (e.g., '5060' or '5060,5061,5080')")
 	voipHuntCmd.Flags().StringVarP(&hunterRTPPortRanges, "rtp-port-range", "R", "", "Custom RTP port range(s), comma-separated (e.g., '8000-9000' or '8000-9000,40000-50000'). Default with local media: 10000-32768; processor media has no implicit range")
 

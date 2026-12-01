@@ -921,9 +921,9 @@ The datagram requires independent selection. All contributing fragments must arr
 - `--sip-port` - Restrict SIP capture to specific port(s), comma-separated
 - `--rtp-port-range` - Custom RTP port range(s), comma-separated (default: 10000-32768)
 
-Live VoIP event forwarding requires `hunt voip --udp-only --forward-mode events`. The same UDP-only profile is available for file replay. The hunter rechecks selection on each original UDP packet before sending connection summaries for selected SIP and RTP. VoIP event forwarding requires exclusive event delivery.
+Use `hunt voip --udp-only --forward-mode events` for the UDP-only profile in live capture or file replay. The hunter rechecks selection on each original UDP packet before sending connection summaries for selected SIP and RTP. VoIP event forwarding requires exclusive event delivery.
 
-For file replay, `hunt voip --read-file capture.pcap --forward-mode events` also supports connection summaries for TCP SIP with ordinary `matched` signalling and `local` media. Each counted record must be a complete, nonfragmented Ethernet original that contributes to exactly one directly selected SIP message. The summary uses the contributors’ physical packet counts, lengths and timestamps. The TCP-capable profile has a separate spool policy. Drain pending UDP-only events under `--udp-only` before switching, or use a separate event spool.
+For live capture, `hunt voip -i eth0 --forward-mode events` supports TCP SIP connection summaries on named interfaces with native Ethernet capture. For file replay, use `hunt voip --read-file capture.pcap --forward-mode events`. Both require ordinary `matched` signalling and `local` media. Each counted record must be a complete, nonfragmented Ethernet original that contributes to exactly one directly selected SIP message. The summary uses the contributors’ physical packet counts, lengths and timestamps. The live TCP, file TCP and UDP-only profiles each have a separate spool policy. Drain pending events under their original profile before switching, or use a separate event spool.
 
 **TCP SIP Connection Limit:**
 

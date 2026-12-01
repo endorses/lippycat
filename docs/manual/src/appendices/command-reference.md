@@ -838,7 +838,7 @@ Inherits all `lc hunt` flags, plus:
 | `--tcp-sip-idle-timeout` |       | duration |         | Idle timeout for SIP TCP connections                                             |
 | `--tcp-max-streams`      |       | int      | `0`     | Active buffered TCP SIP connection cap (both directions per slot; 0 = unlimited) |
 
-Use `--udp-only` (`-U`) to capture UDP SIP and RTP. The flag is required for live `--forward-mode events`. File replay can also produce TCP SIP connection summaries from complete selected originals. Use `--sip-port` and `--rtp-port-range` to narrow capture.
+Use `--udp-only` (`-U`) to capture UDP SIP and RTP. Live capture on named native Ethernet interfaces and file replay can also produce TCP SIP connection summaries from complete selected originals with `--forward-mode events`. Use `--sip-port` and `--rtp-port-range` to narrow capture.
 
 Use `--preserve-fragment-originals` to send physical contributors to a compatible processor during [live VoIP capture](../part3-distributed/hunt.md#preserve-live-ip-fragments) or [finite VoIP packet replay](../part3-distributed/hunt.md#ordered-file-input). Both support best-effort delivery over direct connections and compatible packet relays with verified mutual TLS. For reliable capture or replay through authenticated relays, use `--packet-delivery-profile reliable`, `--packet-ack-scope=central` and a compatible central processor with durable custody.
 

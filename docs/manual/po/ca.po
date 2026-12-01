@@ -9292,8 +9292,8 @@ msgid "`hunter.voip.udp_only`"
 msgstr "`hunter.voip.udp_only`"
 
 #: src/appendices/config-reference.md:700
-msgid "Set hunter SIP ports with `--sip-port`, then `LIPPYCAT_HUNTER_VOIP_SIP_PORTS`, then the selected YAML `hunter.voip.sip_ports`. Use a comma-separated list of ports from 1 through 65535. Whitespace around a port is allowed. Empty list members cause a startup error. An exact empty string clears the port restriction."
-msgstr "El hunter resol els ports SIP amb `--sip-port`, després amb `LIPPYCAT_HUNTER_VOIP_SIP_PORTS` i finalment amb `hunter.voip.sip_ports` del YAML seleccionat. Feu servir una llista de ports de l’1 al 65535 separats per comes. Es permeten espais al voltant d’un port. Els elements buits de la llista provoquen un error d’arrencada. Una cadena completament buida elimina la restricció de ports."
+msgid "Set hunter SIP ports with `--sip-port`, then `LIPPYCAT_HUNTER_VOIP_SIP_PORTS`, then the selected YAML `hunter.voip.sip_ports`. Use a comma-separated list of ports from 1 through 65535. Whitespace around a port is allowed. Empty list members cause a startup error. An exact empty string clears the port restriction. The same list rules apply to RTP ranges from `--rtp-port-range`, `LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES` or `hunter.voip.rtp_port_ranges`. Write each range as `start-end`."
+msgstr "El hunter resol els ports SIP amb `--sip-port`, després amb `LIPPYCAT_HUNTER_VOIP_SIP_PORTS` i finalment amb `hunter.voip.sip_ports` del YAML seleccionat. Feu servir una llista de ports de l’1 al 65535 separats per comes. Es permeten espais al voltant d’un port. Els elements buits de la llista provoquen un error d’arrencada. Una cadena completament buida elimina la restricció de ports. Les mateixes regles de llista s’apliquen als intervals RTP de `--rtp-port-range`, `LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES` o `hunter.voip.rtp_port_ranges`. Escriviu cada interval com a `start-end`."
 
 #: src/appendices/config-reference.md:546
 msgid "**`hunter.voip_filter` — GPU-accelerated VoIP filtering:**"

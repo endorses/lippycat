@@ -697,7 +697,7 @@ Hunter email settings resolve CLI, exact `LIPPYCAT_HUNTER_EMAIL_*` environment v
 | `hunter.voip.rtp_port_ranges` | string  | `""`    | RTP port ranges.       |
 | `hunter.voip.udp_only`        | boolean | `false` | UDP-only VoIP capture. |
 
-Set hunter SIP ports with `--sip-port`, then `LIPPYCAT_HUNTER_VOIP_SIP_PORTS`, then the selected YAML `hunter.voip.sip_ports`. Use a comma-separated list of ports from 1 through 65535. Whitespace around a port is allowed. Empty list members cause a startup error. An exact empty string clears the port restriction.
+Set hunter SIP ports with `--sip-port`, then `LIPPYCAT_HUNTER_VOIP_SIP_PORTS`, then the selected YAML `hunter.voip.sip_ports`. Use a comma-separated list of ports from 1 through 65535. Whitespace around a port is allowed. Empty list members cause a startup error. An exact empty string clears the port restriction. The same list rules apply to RTP ranges from `--rtp-port-range`, `LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES` or `hunter.voip.rtp_port_ranges`. Write each range as `start-end`.
 
 **`hunter.voip_filter` — GPU-accelerated VoIP filtering:**
 

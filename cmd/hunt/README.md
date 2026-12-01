@@ -925,7 +925,7 @@ The datagram requires independent selection. All contributing fragments must arr
 - `--sip-port` - Restrict SIP capture to specific port(s), comma-separated
 - `--rtp-port-range` - Custom RTP port range(s), comma-separated (default: 10000-32768)
 
-SIP ports must be between 1 and 65535. Whitespace around a port is allowed. Empty list members fail startup. An exact empty `--sip-port` value clears a lower-priority port setting.
+SIP ports must be between 1 and 65535. Whitespace around a port is allowed. Empty list members fail startup. An exact empty `--sip-port` value clears a lower-priority port setting. The same rules apply to comma-separated `start-end` ranges in `--rtp-port-range`.
 
 Use `hunt voip --udp-only --forward-mode events` for the UDP-only profile in live capture or file replay. The hunter rechecks selection on each original UDP packet before sending connection summaries for selected SIP and RTP. VoIP event forwarding requires exclusive event delivery.
 

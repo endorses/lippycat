@@ -66,13 +66,11 @@ func resolveHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterVoIPCo
 		}
 	}
 	c.SIPPorts, c.RTPPortRanges = values[0], values[1]
-	// The shared parser skips blank members. Only exactly empty text clears this setting.
-	if c.SIPPorts != "" {
-		for member := range strings.SplitSeq(c.SIPPorts, ",") {
-			if strings.TrimSpace(member) == "" {
-				return c, fmt.Errorf("hunter.voip.sip_ports must not contain empty port entries")
-			}
-		}
+	if hasEmptyVoIPListMember(c.SIPPorts) {
+		return c, fmt.Errorf("hunter.voip.sip_ports must not contain empty port entries")
+	}
+	if hasEmptyVoIPListMember(c.RTPPortRanges) {
+		return c, fmt.Errorf("hunter.voip.rtp_port_ranges must not contain empty range entries")
 	}
 	c.Ports, err = voip.ParsePorts(c.SIPPorts)
 	if err != nil {
@@ -87,6 +85,19 @@ func resolveHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterVoIPCo
 		return c, fmt.Errorf("hunter.voip.signalling_policy must be matched, all or none; hunter.voip.media_policy must be local or processor")
 	}
 	return c, nil
+}
+
+// Only an entirely empty setting clears the operator's port restriction.
+func hasEmptyVoIPListMember(text string) bool {
+	if text == "" {
+		return false
+	}
+	for member := range strings.SplitSeq(text, ",") {
+		if strings.TrimSpace(member) == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c hunterVoIPConfig) filterConfig(base string) voip.VoIPFilterConfig {

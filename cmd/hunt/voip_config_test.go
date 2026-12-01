@@ -297,3 +297,41 @@ func TestHunterVoIPSIPPortListEmptyMembers(t *testing.T) {
 		})
 	}
 }
+
+func TestHunterVoIPRTPRangeEmptyMembers(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml, env string
+		flag            *string
+		invalid         bool
+		want            []voip.PortRange
+	}{
+		{name: "all blank YAML", yaml: ", ,", invalid: true},
+		{name: "blank environment member", env: "10000-11000, ,20000-21000", invalid: true},
+		{name: "trailing comma flag", flag: new("10000-10001,"), invalid: true},
+		{name: "explicit clear", env: ", ,", flag: new("")},
+		{name: "valid spaced ranges", yaml: ",", env: " 9000-9010 , 9200-9210 ", want: []voip.PortRange{{Start: 9000, End: 9010}, {Start: 9200, End: 9210}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, flags := voipConfigFixture(t)
+			v.Set("hunter.voip.media_policy", "processor")
+			if tc.yaml != "" {
+				v.SetConfigType("yaml")
+				require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  voip:\n    rtp_port_ranges: '"+tc.yaml+"'\n")))
+			}
+			t.Setenv("LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES", tc.env)
+			if tc.env == "" {
+				require.NoError(t, os.Unsetenv("LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES"))
+			}
+			if tc.flag != nil {
+				require.NoError(t, flags.Set("rtp-port-range", *tc.flag))
+			}
+			config, err := resolveHunterVoIPConfig(v, flags)
+			if tc.invalid {
+				require.EqualError(t, err, "hunter.voip.rtp_port_ranges must not contain empty range entries")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, config.Ranges)
+		})
+	}
+}

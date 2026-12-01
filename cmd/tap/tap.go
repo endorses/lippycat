@@ -176,6 +176,9 @@ Examples:
 		if err := prepareTapPacketDedup(cmd); err != nil {
 			return err
 		}
+		if err := prepareTapAutoRotate(cmd); err != nil {
+			return err
+		}
 		debugAddress, err := tapDebugListenSetting.Resolve(viper.GetViper(), filterStoreFlags)
 		if err != nil {
 			return err
@@ -434,11 +437,11 @@ func init() {
 	TapCmd.PersistentFlags().StringVarP(&writeFile, "write-file", "w", "", "Write received packets to PCAP file")
 
 	// Auto-rotate PCAP (non-VoIP)
-	TapCmd.PersistentFlags().BoolVar(&autoRotatePcapEnabled, "auto-rotate-pcap", false, "Enable auto-rotating PCAP writing for non-VoIP traffic")
-	TapCmd.PersistentFlags().StringVar(&autoRotatePcapDir, "auto-rotate-pcap-dir", "./auto-rotate-pcaps", "Directory for auto-rotating PCAP files")
-	TapCmd.PersistentFlags().StringVar(&autoRotatePcapPattern, "auto-rotate-pcap-pattern", "{timestamp}.pcap", "Filename pattern for auto-rotating PCAP files")
-	TapCmd.PersistentFlags().StringVar(&autoRotatePcapIdleTimeout, "auto-rotate-idle-timeout", "30s", "Close PCAP file after this idle time")
-	TapCmd.PersistentFlags().StringVar(&autoRotatePcapMaxSize, "auto-rotate-max-size", "100M", "Maximum PCAP file size before rotation")
+	cmdutil.RegisterBoolFlag(TapCmd.PersistentFlags(), &autoRotatePcapEnabled, tapAutoRotateEnabledSetting, "", "Enable auto-rotating PCAP writing for non-VoIP traffic")
+	TapCmd.PersistentFlags().StringVar(&autoRotatePcapDir, tapAutoRotateOutputDirSetting.Flag, tapAutoRotateOutputDirSetting.Default, "Directory for auto-rotating PCAP files")
+	TapCmd.PersistentFlags().StringVar(&autoRotatePcapPattern, tapAutoRotateFilePatternSetting.Flag, tapAutoRotateFilePatternSetting.Default, "Filename pattern for auto-rotating PCAP files")
+	TapCmd.PersistentFlags().StringVar(&autoRotatePcapIdleTimeout, tapAutoRotateIdleTimeoutSetting.Flag, tapAutoRotateIdleTimeoutSetting.Default, "Close PCAP file after this idle time")
+	TapCmd.PersistentFlags().StringVar(&autoRotatePcapMaxSize, tapAutoRotateMaxSizeSetting.Flag, tapAutoRotateMaxSizeSetting.Default, "Maximum PCAP file size before rotation")
 
 	// ============================================================
 	// Virtual Interface Configuration (persistent for voip subcommand)
@@ -579,11 +582,11 @@ func init() {
 
 	// PCAP configuration
 	_ = viper.BindPFlag("tap.write_file", TapCmd.PersistentFlags().Lookup("write-file"))
-	_ = viper.BindPFlag("tap.auto_rotate_pcap.enabled", TapCmd.PersistentFlags().Lookup("auto-rotate-pcap"))
-	_ = viper.BindPFlag("tap.auto_rotate_pcap.output_dir", TapCmd.PersistentFlags().Lookup("auto-rotate-pcap-dir"))
-	_ = viper.BindPFlag("tap.auto_rotate_pcap.file_pattern", TapCmd.PersistentFlags().Lookup("auto-rotate-pcap-pattern"))
-	_ = viper.BindPFlag("tap.auto_rotate_pcap.idle_timeout", TapCmd.PersistentFlags().Lookup("auto-rotate-idle-timeout"))
-	_ = viper.BindPFlag("tap.auto_rotate_pcap.max_size", TapCmd.PersistentFlags().Lookup("auto-rotate-max-size"))
+	_ = viper.BindPFlag(tapAutoRotateEnabledSetting.Key, TapCmd.PersistentFlags().Lookup(tapAutoRotateEnabledSetting.Flag))
+	_ = viper.BindPFlag(tapAutoRotateOutputDirSetting.Key, TapCmd.PersistentFlags().Lookup(tapAutoRotateOutputDirSetting.Flag))
+	_ = viper.BindPFlag(tapAutoRotateFilePatternSetting.Key, TapCmd.PersistentFlags().Lookup(tapAutoRotateFilePatternSetting.Flag))
+	_ = viper.BindPFlag(tapAutoRotateIdleTimeoutSetting.Key, TapCmd.PersistentFlags().Lookup(tapAutoRotateIdleTimeoutSetting.Flag))
+	_ = viper.BindPFlag(tapAutoRotateMaxSizeSetting.Key, TapCmd.PersistentFlags().Lookup(tapAutoRotateMaxSizeSetting.Flag))
 
 	// Virtual interface
 	_ = viper.BindPFlag("tap.virtual_interface", TapCmd.PersistentFlags().Lookup("virtual-interface"))
@@ -663,32 +666,9 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 		return securityErr
 	}
 
-	// Build auto-rotate PCAP config if enabled
-	var autoRotateConfig *processor.AutoRotateConfig
-	if cmdutil.GetBoolConfig("tap.auto_rotate_pcap.enabled", autoRotatePcapEnabled) {
-		idleTimeoutStr := cmdutil.GetStringConfig("tap.auto_rotate_pcap.idle_timeout", autoRotatePcapIdleTimeout)
-		idleTimeout, err := time.ParseDuration(idleTimeoutStr)
-		if err != nil {
-			return fmt.Errorf("invalid auto-rotate-idle-timeout: %w", err)
-		}
-
-		maxSizeStr := cmdutil.GetStringConfig("tap.auto_rotate_pcap.max_size", autoRotatePcapMaxSize)
-		maxSize, err := cmdutil.ParseSizeString(maxSizeStr)
-		if err != nil {
-			return fmt.Errorf("invalid auto-rotate-max-size: %w", err)
-		}
-
-		autoRotateConfig = &processor.AutoRotateConfig{
-			Enabled:      true,
-			OutputDir:    cmdutil.GetStringConfig("tap.auto_rotate_pcap.output_dir", autoRotatePcapDir),
-			FilePattern:  cmdutil.GetStringConfig("tap.auto_rotate_pcap.file_pattern", autoRotatePcapPattern),
-			MaxIdleTime:  idleTimeout,
-			MaxFileSize:  maxSize,
-			MaxDuration:  1 * time.Hour,
-			MinDuration:  10 * time.Second,
-			BufferSize:   4096,
-			SyncInterval: 5 * time.Second,
-		}
+	autoRotateConfig, err := tapAutoRotateCommandConfig(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build command executor config if configured

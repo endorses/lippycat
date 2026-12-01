@@ -620,6 +620,8 @@ Live `tap voip` uses the same local PCAP behavior for selected IPv4 and IPv6 dat
 - `--auto-rotate-idle-timeout` - Close file after idle time (default: `30s`)
 - `--auto-rotate-max-size` - Max file size before rotation (default: `100M`)
 
+Tap resolves rotating PCAP settings from explicit flags, environment, then the selected YAML file. The environment prefix is `LIPPYCAT_TAP_AUTO_ROTATE_PCAP_` with suffixes `ENABLED`, `OUTPUT_DIR`, `FILE_PATTERN`, `IDLE_TIMEOUT`, and `MAX_SIZE`. DNS, HTTP, TLS, and email enable rotation by default. Generic, VoIP, and RADIUS capture require explicit enablement. An explicit `false` disables rotation for every profile. For an enabled writer, quote the size and nonnegative Go idle duration in YAML. Size accepts decimal bytes or a `K`, `M`, `G`, or `T` binary suffix. A size of `0` selects unlimited bytes per file. Tap rejects invalid values before opening debug listeners, capture, or output stores.
+
 ### Command Hooks
 
 - `--pcap-command` - Command to execute when PCAP file closes (supports `%pcap%` placeholder)

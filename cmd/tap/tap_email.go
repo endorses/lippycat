@@ -4,7 +4,6 @@ package tap
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/auth"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
@@ -172,38 +171,9 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 		"ports", ports,
 		"effective_filter", effectiveBPFFilter)
 
-	// Build auto-rotate PCAP config - default for Email mode
-	var autoRotateConfig *processor.AutoRotateConfig
-	effectiveAutoRotate := cmdutil.GetBoolConfig("tap.auto_rotate_pcap.enabled", autoRotatePcapEnabled)
-	if !cmd.Flags().Changed("auto-rotate-pcap") && !viper.IsSet("tap.auto_rotate_pcap.enabled") {
-		// Email mode should default to auto-rotate PCAP enabled
-		effectiveAutoRotate = true
-	}
-
-	if effectiveAutoRotate {
-		idleTimeoutStr := cmdutil.GetStringConfig("tap.auto_rotate_pcap.idle_timeout", autoRotatePcapIdleTimeout)
-		idleTimeout, err := time.ParseDuration(idleTimeoutStr)
-		if err != nil {
-			idleTimeout = 5 * time.Minute
-		}
-
-		maxSizeStr := cmdutil.GetStringConfig("tap.auto_rotate_pcap.max_size", autoRotatePcapMaxSize)
-		maxSize, err := cmdutil.ParseSizeString(maxSizeStr)
-		if err != nil {
-			maxSize = 100 * 1024 * 1024 // 100MB default
-		}
-
-		autoRotateConfig = &processor.AutoRotateConfig{
-			Enabled:      true,
-			OutputDir:    cmdutil.GetStringConfig("tap.auto_rotate_pcap.output_dir", autoRotatePcapDir),
-			FilePattern:  cmdutil.GetStringConfig("tap.auto_rotate_pcap.file_pattern", autoRotatePcapPattern),
-			MaxIdleTime:  idleTimeout,
-			MaxFileSize:  maxSize,
-			MaxDuration:  1 * time.Hour,
-			MinDuration:  10 * time.Second,
-			BufferSize:   4096,
-			SyncInterval: 5 * time.Second,
-		}
+	autoRotateConfig, err := tapAutoRotateCommandConfig(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build auth config if enabled
@@ -330,7 +300,7 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 		effective.publishSMTP = runtime.processor.ObserveNativeSMTPCompletion
 	}
 	runtime.capturePass = tapEmailProtocolPassFactory(runtime.localSource, runtime.appFilter, effective, runtime.sourceConfig.BufferSize)
-	logEmailTapConfiguration(runtime, config, effectiveTapID, protocol, ports, effectiveAutoRotate, effective.Content)
+	logEmailTapConfiguration(runtime, config, effectiveTapID, protocol, ports, autoRotateConfig != nil, effective.Content)
 
 	return runtime.run("Email Tap node", config)
 }

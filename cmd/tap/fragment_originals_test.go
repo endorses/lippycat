@@ -91,11 +91,28 @@ func TestTapVoIPRotatingPCAPWritesSelectedPhysicalFragments(t *testing.T) {
 		expected = append(expected, fragmentCaptureRecord{frame, info})
 	}
 	require.NoError(t, file.Close())
-	rotateDir := filepath.Join(dir, "rotate")
-	runTapVoIPFileWithCaptureArgs(t, dir, input, "", map[string]*management.Filter{
-		"selected": {Id: "selected", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.1", Revision: 1},
-	}, "--auto-rotate-pcap", "--auto-rotate-pcap-dir="+rotateDir, "--per-call-pcap=false")
-	checkTapFragmentPCAP(t, tapFragmentPCAPIn(t, rotateDir), expected)
+	for _, settings := range []string{"flags", "environment"} {
+		t.Run(settings, func(t *testing.T) {
+			runDir := t.TempDir()
+			rotateDir := filepath.Join(runDir, "rotate")
+			args := []string{"--per-call-pcap=false"}
+			if settings == "flags" {
+				args = append(args, "--auto-rotate-pcap", "--auto-rotate-pcap-dir="+rotateDir)
+			} else {
+				t.Setenv("LIPPYCAT_TAP_AUTO_ROTATE_PCAP_ENABLED", "true")
+				t.Setenv("LIPPYCAT_TAP_AUTO_ROTATE_PCAP_OUTPUT_DIR", rotateDir)
+				t.Setenv("LIPPYCAT_TAP_AUTO_ROTATE_PCAP_FILE_PATTERN", "selected-{timestamp}.pcap")
+			}
+			runTapVoIPFileWithCaptureArgs(t, runDir, input, "", map[string]*management.Filter{
+				"selected": {Id: "selected", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.1", Revision: 1},
+			}, args...)
+			pcap := tapFragmentPCAPIn(t, rotateDir)
+			if settings == "environment" {
+				require.Contains(t, filepath.Base(pcap), "selected-")
+			}
+			checkTapFragmentPCAP(t, pcap, expected)
+		})
+	}
 }
 
 func TestTapVoIPRefusesPhysicalFragmentWithoutPCAPTimestamp(t *testing.T) {

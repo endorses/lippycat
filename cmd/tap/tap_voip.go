@@ -378,32 +378,9 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 
 	callCompletionMonitorConfig := tapVoIPCompletionConfig()
 
-	// Build auto-rotate PCAP config if enabled
-	var autoRotateConfig *processor.AutoRotateConfig
-	if cmdutil.GetBoolConfig("tap.auto_rotate_pcap.enabled", autoRotatePcapEnabled) {
-		idleTimeoutStr := cmdutil.GetStringConfig("tap.auto_rotate_pcap.idle_timeout", autoRotatePcapIdleTimeout)
-		idleTimeout, err := time.ParseDuration(idleTimeoutStr)
-		if err != nil {
-			return fmt.Errorf("invalid auto-rotate-idle-timeout: %w", err)
-		}
-
-		maxSizeStr := cmdutil.GetStringConfig("tap.auto_rotate_pcap.max_size", autoRotatePcapMaxSize)
-		maxSize, err := cmdutil.ParseSizeString(maxSizeStr)
-		if err != nil {
-			return fmt.Errorf("invalid auto-rotate-max-size: %w", err)
-		}
-
-		autoRotateConfig = &processor.AutoRotateConfig{
-			Enabled:      true,
-			OutputDir:    cmdutil.GetStringConfig("tap.auto_rotate_pcap.output_dir", autoRotatePcapDir),
-			FilePattern:  cmdutil.GetStringConfig("tap.auto_rotate_pcap.file_pattern", autoRotatePcapPattern),
-			MaxIdleTime:  idleTimeout,
-			MaxFileSize:  maxSize,
-			MaxDuration:  1 * time.Hour,
-			MinDuration:  10 * time.Second,
-			BufferSize:   4096,
-			SyncInterval: 5 * time.Second,
-		}
+	autoRotateConfig, err := tapAutoRotateCommandConfig(cmd)
+	if err != nil {
+		return err
 	}
 
 	// Build command executor config if configured

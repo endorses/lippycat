@@ -985,6 +985,8 @@ Tap packet fallback defaults to `false`. An explicit `--event-fallback-to-packet
 | `tap.auto_rotate_pcap.max_size`     | string   | `"100M"`                | Max file size before rotation. |
 | `tap.auto_rotate_pcap.idle_timeout` | duration | `"30s"`                 | Idle timeout before rotation.  |
 
+Tap resolves rotating PCAP settings from explicit flags, environment, then the selected YAML file. The environment prefix is `LIPPYCAT_TAP_AUTO_ROTATE_PCAP_` with suffixes `ENABLED`, `OUTPUT_DIR`, `FILE_PATTERN`, `IDLE_TIMEOUT`, and `MAX_SIZE`. DNS, HTTP, TLS, and email enable rotation by default. Generic, VoIP, and RADIUS capture require explicit enablement. An explicit `false` disables rotation for every profile. For an enabled writer, quote the size and nonnegative Go idle duration in YAML. Size accepts decimal bytes or a `K`, `M`, `G`, or `T` binary suffix. A size of `0` selects unlimited bytes per file. Tap rejects invalid values before opening debug listeners, capture, or output stores.
+
 #### Tap Command Hooks {#tap-command-hooks}
 
 | Key                | Type   | Default | Description                                                 |

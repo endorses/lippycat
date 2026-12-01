@@ -156,6 +156,7 @@ func (s *StatisticsView) retirementDiscardSummary() string {
 	}
 	var sum uint64
 	var reported int
+	var saturated bool
 	for _, hunter := range s.distributedStats.HunterContributions {
 		if hunter.StatsUnavailable || !hunter.RetirementDiscardsKnown || (hunter.SourceStatsReported != nil && !*hunter.SourceStatsReported) {
 			continue
@@ -166,11 +167,15 @@ func (s *StatisticsView) retirementDiscardSummary() string {
 			return "N/A (sum exceeds uint64)"
 		}
 		reported++
+		saturated = saturated || hunter.CountersSaturated != nil && *hunter.CountersSaturated
 	}
 	if reported == 0 {
 		return "N/A"
 	}
 	count := strconv.FormatUint(sum, 10)
+	if saturated {
+		count += " (lower bound)"
+	}
 	if total := len(s.distributedStats.HunterContributions); reported != total {
 		return fmt.Sprintf("%s (partial; %d/%d sources reported)", count, reported, total)
 	}

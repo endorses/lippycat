@@ -62,3 +62,24 @@ func TestSaturatedCounterSnapshotsDoNotCreateActivityAccents(t *testing.T) {
 	tracker.Observe(processors, now)
 	require.True(t, tracker.Snapshot()[key].Activity)
 }
+
+func TestAwaitingHeartbeatClearsCompactActivityBaseline(t *testing.T) {
+	now := time.Unix(100, 0)
+	processors, key := trackerFixture()
+	h := &processors[0].Hunters[0]
+	var tracker ChangeTracker
+	tracker.Observe(processors, now)
+	h.PacketsCaptured++
+	tracker.Observe(processors, now)
+	require.True(t, tracker.Snapshot()[key].Activity)
+	h.SourceStatsReported = proto.Bool(false)
+	tracker.Observe(processors, now)
+	require.False(t, tracker.Snapshot()[key].Activity)
+	h.SourceStatsReported = proto.Bool(true)
+	h.PacketsCaptured += 100
+	tracker.Observe(processors, now)
+	require.False(t, tracker.Snapshot()[key].Activity)
+	h.PacketsCaptured++
+	tracker.Observe(processors, now)
+	require.True(t, tracker.Snapshot()[key].Activity)
+}

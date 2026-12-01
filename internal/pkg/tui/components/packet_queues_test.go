@@ -23,6 +23,38 @@ func packetQueueFixture() *data.PacketQueueTelemetry {
 	}
 }
 
+func TestStatisticsCaptureOccupancyUsesOnlyReportedQueueOwners(t *testing.T) {
+	shared, zero := packetQueueFixture(), packetQueueFixture()
+	shared.Capture.OwnerEpoch = "shared-owner"
+	shared.Capture.RegularLen, shared.Capture.RegularCapacity = 3, 5
+	zero.Capture.OwnerEpoch = "zero-owner"
+	yes, no := true, false
+	hunters := []HunterInfo{
+		{ID: "edge", ProcessorAddr: "first", PacketQueues: shared, CountersSaturated: &yes},
+		{ID: "edge", ProcessorAddr: "second", PacketQueues: shared},
+		{ID: "zero", PacketQueues: zero},
+		{ID: "legacy", CaptureBufferRegularLen: 88, CaptureBufferRegularCapacity: 99},
+		{ID: "absent", SourceStatsReported: &no, PacketQueues: shared},
+	}
+	view := NewStatisticsView()
+	view.UpdateDistributedStats(hunters, nil)
+	stats := view.GetDistributedStats()
+	rendered := ansi.Strip(view.renderDistributedSubView())
+	require.Contains(t, rendered, "Source packet queue observations")
+	require.Equal(t, 2, strings.Count(rendered, "Capture queue owner epoch: shared-owner"))
+	require.Equal(t, 2, strings.Count(rendered, "regular 3/5; SIP 0/0; output 0/0"))
+	require.Contains(t, rendered, "regular 0/0; SIP 0/0; output 0/0")
+	require.Equal(t, 2, strings.Count(rendered, "Packet queue observations: unavailable"))
+	require.NotContains(t, rendered, "  Capture queues: ")
+	require.NotContains(t, rendered, "88/99")
+	for _, h := range stats.HunterContributions {
+		if h.ID == "legacy" {
+			require.EqualValues(t, 88, h.CaptureBufferRegularLen)
+			require.EqualValues(t, 99, h.CaptureBufferRegularCapacity)
+		}
+	}
+}
+
 func TestPacketQueuePresentationAvailabilityUnitsAndOwnerIsolation(t *testing.T) {
 	for _, value := range []*data.PacketQueueTelemetry{nil, {}, {Version: 99, Capture: &data.CapturePacketQueues{OwnerEpoch: "future", RegularLen: 98, RegularCapacity: 99}}} {
 		require.Equal(t, []string{"Packet queue observations: unavailable"}, packetqueuetelemetry.Lines(value))

@@ -86,6 +86,55 @@ func TestStatisticsUnknownDropDenominatorIsNeutralAndReportedZeroIsKnown(t *test
 	}
 }
 
+func TestPacketTotalsQualifySourceCoverageAndSaturation(t *testing.T) {
+	yes, no := true, false
+	legacy := HunterInfo{ID: "legacy", PacketsCaptured: 100, PacketsForwarded: 90, PacketsDropped: 2, CaptureBufferSIPDemotions: 1}
+	zero := HunterInfo{ID: "reported", SourceStatsReported: &yes}
+	missing := HunterInfo{ID: "missing", StatsUnavailable: true, PacketsCaptured: 999, PacketsForwarded: 999, PacketsDropped: 999, CountersSaturated: &yes}
+	unreported := missing
+	unreported.ID, unreported.StatsUnavailable, unreported.SourceStatsReported = "unreported", false, &no
+	saturated := HunterInfo{ID: "saturated", SourceStatsReported: &yes, CountersSaturated: &yes, PacketsCaptured: 8, PacketsForwarded: 5, PacketsDropped: 3}
+	for _, tc := range []struct {
+		name                         string
+		sources                      []HunterInfo
+		captured, forwarded, dropped uint64
+		coverage                     PacketCounterCoverage
+		exact                        bool
+		rendered                     string
+		rateSources                  int
+	}{
+		{"unavailable", []HunterInfo{missing, unreported}, 0, 0, 0, PacketCounterCoverage{Total: 2}, false, "unavailable", 0},
+		{"measured zero", []HunterInfo{zero}, 0, 0, 0, PacketCounterCoverage{Reported: 1, Total: 1}, true, "0", 0},
+		{"legacy", []HunterInfo{legacy}, 100, 90, 2, PacketCounterCoverage{Reported: 1, Total: 1}, true, "100", 1},
+		{"partial", []HunterInfo{legacy, missing, unreported}, 100, 90, 2, PacketCounterCoverage{Reported: 1, Total: 3}, false, "100 (partial; 1/3 sources reported)", 1},
+		{"saturated", []HunterInfo{saturated}, 8, 5, 3, PacketCounterCoverage{Reported: 1, Total: 1, Saturated: true}, false, "8 (lower bound)", 0},
+		{"mixed", []HunterInfo{legacy, saturated, missing}, 108, 95, 5, PacketCounterCoverage{Reported: 2, Total: 3, Saturated: true}, false, "108 (lower bound) (partial; 2/3 sources reported)", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := NewStatisticsView()
+			view.UpdateDistributedStats(tc.sources, []ProcessorInfo{{Address: "processor", Hunters: tc.sources}})
+			got := view.GetDistributedStats()
+			require.Equal(t, tc.coverage, got.PacketSources)
+			require.Equal(t, tc.exact, got.PacketTotalsAvailable)
+			require.Equal(t, tc.captured, got.TotalPacketsCaptured)
+			require.Equal(t, tc.forwarded, got.TotalPacketsForwarded)
+			require.Equal(t, tc.dropped, got.TotalPacketsDropped)
+			require.Equal(t, tc.rateSources, got.DropRateSources)
+			require.Equal(t, tc.rateSources > 0, got.OverallDropRateAvailable)
+			summary := got.ProcessorSummaries[0]
+			require.Equal(t, tc.coverage, summary.PacketSources)
+			require.Equal(t, tc.exact, summary.PacketTotalsAvailable)
+			require.Equal(t, tc.captured, summary.TotalPackets)
+			require.Equal(t, tc.dropped, summary.TotalDropped)
+			rendered := ansi.Strip(view.renderDistributedSubView())
+			require.Contains(t, rendered, "Packets Captured:  "+tc.rendered+"\n")
+			if !tc.exact {
+				require.Contains(t, view.renderLoadDistribution(), "Unavailable")
+			}
+		})
+	}
+}
+
 func TestStatisticsOverflowInvalidatesDropPressureAndCountPresentation(t *testing.T) {
 	yes := true
 	view := NewStatisticsView()

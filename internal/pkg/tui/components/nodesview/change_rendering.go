@@ -124,9 +124,29 @@ func nodeTableLine(widths []int, values ...string) string {
 }
 
 // Unavailable telemetry is distinct from counters whose known value is zero.
+func hunterStatsUnavailable(hunter *types.HunterInfo) bool {
+	return hunter.StatsUnavailable || hunter.SourceStatsReported != nil && !*hunter.SourceStatsReported
+}
+
+// Use a compact lower bound without rounding upward at a display boundary.
+func lowerBoundPacketCount(count uint64) string {
+	if count < 1000 {
+		return fmt.Sprintf("≥%d", count)
+	}
+	units := [...]string{"", "K", "M", "G", "T", "P", "E"}
+	var tenths uint64
+	scale := 0
+	for count >= 1000 {
+		tenths = count % 1000 / 100
+		count /= 1000
+		scale++
+	}
+	return fmt.Sprintf("≥%d.%d%s", count, tenths, units[scale])
+}
+
 func hunterMetricValues(hunter types.HunterInfo, change NodeChanges, filterWidth int) (cpu, memory, captured, forwarded, filters string, visibleChange NodeChanges) {
 	visibleChange = change
-	if hunter.StatsUnavailable {
+	if hunterStatsUnavailable(&hunter) {
 		visibleChange.CPU, visibleChange.Memory = ResourceNormal, ResourceNormal
 		visibleChange.Activity, visibleChange.FiltersChanged = false, false
 		visibleChange.CapturedChanged, visibleChange.ForwardedChanged = false, false
@@ -136,7 +156,12 @@ func hunterMetricValues(hunter types.HunterInfo, change NodeChanges, filterWidth
 	if hunter.MemoryRSSAvailable || hunter.MemoryLimitState == management.MemoryLimitState_MEMORY_LIMIT_UNAVAILABLE && hunter.MemoryRSSBytes > 0 {
 		memory = FormatPacketNumber(hunter.MemoryRSSBytes)
 	}
-	return FormatCPU(hunter.CPUPercent), memory, FormatPacketNumber(hunter.PacketsCaptured), FormatPacketNumber(hunter.PacketsForwarded), filterText(hunter.ActiveFilters, change, filterWidth), visibleChange
+	captured, forwarded = FormatPacketNumber(hunter.PacketsCaptured), FormatPacketNumber(hunter.PacketsForwarded)
+	if hunter.CountersSaturated != nil && *hunter.CountersSaturated {
+		captured, forwarded = lowerBoundPacketCount(hunter.PacketsCaptured), lowerBoundPacketCount(hunter.PacketsForwarded)
+		visibleChange.Activity, visibleChange.CapturedChanged, visibleChange.ForwardedChanged = false, false, false
+	}
+	return FormatCPU(hunter.CPUPercent), memory, captured, forwarded, filterText(hunter.ActiveFilters, change, filterWidth), visibleChange
 }
 
 // Keep health recognizable during a highlight by moving its color to the

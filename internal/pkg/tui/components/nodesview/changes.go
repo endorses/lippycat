@@ -126,7 +126,7 @@ func (t *ChangeTracker) Observe(processors []ProcessorInfo, now time.Time) {
 				}
 				n.observed, n.health, n.failed = true, int32(h.Status), h.Status != 0
 			}
-			t.metrics(n, h, lost || hidden || h.StatsUnavailable, now)
+			t.metrics(n, h, lost || hidden || hunterStatsUnavailable(&h), now)
 		}
 	}
 	for key := range t.nodes {

@@ -435,7 +435,6 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 				// Mode badge (centered, bold)
 				modeBadge := GetHunterModeBadge(hunter.Capabilities, params.Theme)
 				modeBadge = withChangeLabel(modeBadge, change.Label, hunterBoxWidth-5)
-				headerLines = append(headerLines, modeBadge+activityMarker(change.Activity && !hunter.StatsUnavailable))
 
 				// Body content - use condensed format for narrow boxes, labeled format for wider boxes
 				const minWidthForLabels = 26 // Minimum width needed for labels
@@ -466,6 +465,7 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 					filterWidth -= labelWidth + 1
 				}
 				cpuValue, ramValue, capturedStr, forwardedStr, filtersValue, change := hunterMetricValues(hunter, change, filterWidth)
+				headerLines = append(headerLines, modeBadge+activityMarker(change.Activity))
 				cpuStr := resourceAccent(cpuValue, change.CPU, false, params.Theme)
 				ramStr := resourceAccent(ramValue, change.Memory, false, params.Theme)
 				capturedStr = cellAccent(capturedStr, change.CapturedChanged, params.Quiet, params.Theme.SuccessColor)

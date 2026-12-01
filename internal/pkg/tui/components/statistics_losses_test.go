@@ -114,6 +114,9 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 		{"no stats", []HunterInfo{{ID: "unreported", RetirementDiscards: 99, RetirementDiscardsKnown: true, SourceStatsReported: &unreported}}, "N/A"},
 		{"missing stats", []HunterInfo{{ID: "absent", RetirementDiscards: 99, RetirementDiscardsKnown: true, StatsUnavailable: true}}, "N/A"},
 		{"wide", []HunterInfo{{ID: "wide", RetirementDiscards: math.MaxUint64, RetirementDiscardsKnown: true}}, "18446744073709551615"},
+		{"saturated", []HunterInfo{{ID: "saturated", CountersSaturated: &reported, RetirementDiscards: 4, RetirementDiscardsKnown: true}}, "4 (lower bound)"},
+		{"saturated subset", []HunterInfo{{ID: "saturated", CountersSaturated: &reported, RetirementDiscards: 4, RetirementDiscardsKnown: true}, {ID: "legacy"}}, "4 (lower bound) (partial; 1/2 sources reported)"},
+		{"other counter saturated", []HunterInfo{current, {ID: "legacy", CountersSaturated: &reported}}, "7 (partial; 1/2 sources reported)"},
 		{"overflow", []HunterInfo{{ID: "wide", RetirementDiscards: math.MaxUint64, RetirementDiscardsKnown: true}, current}, "N/A (sum exceeds uint64)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -4,6 +4,7 @@ package nodesview
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -262,6 +263,55 @@ func TestUnavailableHunterMetricsRemainMissing(t *testing.T) {
 	graph := RenderGraphView(GraphViewParams{Processors: []ProcessorInfo{processor}, Width: 140, SelectedIndex: 0, Theme: themes.Solarized(), Changes: changes})
 	for _, oldValue := range []string{"24%", "182.0M", "12.4M", "12.3M", "+2", "·"} {
 		assert.NotContains(t, ansi.Strip(graph.Content), oldValue)
+	}
+}
+
+func TestCompactHunterCountsRespectSourceReportAndLowerBounds(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name                        string
+		reported, saturated         *bool
+		captured, forwarded         uint64
+		wantCaptured, wantForwarded string
+		activity                    bool
+	}{
+		{"awaiting heartbeat", &no, nil, 1999, 8999, "-", "-", false},
+		{"reported zero", &yes, &no, 0, 0, "0", "0", true},
+		{"legacy", nil, nil, 1999, 8999, "2.0K", "9.0K", true},
+		{"saturated", &yes, &yes, 1999, 8999, "≥1.9K", "≥8.9K", false},
+		{"saturated extremes", &yes, &yes, math.MaxUint64, 0, "≥18.4E", "≥0", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			processor, changes := changeRenderingFixture()
+			h := &processor.Hunters[0]
+			h.SourceStatsReported, h.CountersSaturated = tc.reported, tc.saturated
+			h.PacketsCaptured, h.PacketsForwarded = tc.captured, tc.forwarded
+			change := changes[NodeKey{ProcessorAddr: processor.Address, HunterID: h.ID}]
+			_, _, captured, forwarded, _, visible := hunterMetricValues(*h, change, 8)
+			require.Equal(t, tc.wantCaptured, captured)
+			require.Equal(t, tc.wantForwarded, forwarded)
+			require.Equal(t, tc.activity, visible.Activity)
+			require.Equal(t, tc.activity, visible.CapturedChanged)
+			require.Equal(t, tc.activity, visible.ForwardedChanged)
+			if tc.reported == &no {
+				require.False(t, visible.FiltersChanged)
+				require.Equal(t, ResourceNormal, visible.CPU)
+			} else {
+				require.Equal(t, change.FiltersChanged, visible.FiltersChanged)
+				require.Equal(t, change.CPU, visible.CPU)
+			}
+			params := TableViewParams{Processors: []ProcessorInfo{processor}, Hunters: processor.Hunters, SelectedIndex: 0, Width: 160, Theme: themes.Solarized(), Changes: changes, HunterLines: map[int]int{}, ProcessorLines: map[int]int{}}
+			tree, treeIndex := RenderTreeView(params)
+			flat, flatIndex := RenderFlatView(params)
+			graph := RenderGraphView(GraphViewParams{Processors: []ProcessorInfo{processor}, Width: 140, SelectedIndex: 0, Theme: themes.Solarized(), Changes: changes})
+			for _, text := range []string{strings.Split(ansi.Strip(tree), "\n")[treeIndex], strings.Split(ansi.Strip(flat), "\n")[flatIndex], ansi.Strip(graph.Content)} {
+				require.Contains(t, text, tc.wantCaptured)
+				require.Contains(t, text, tc.wantForwarded)
+				if !tc.activity {
+					require.NotContains(t, text, "·")
+				}
+			}
+		})
 	}
 }
 

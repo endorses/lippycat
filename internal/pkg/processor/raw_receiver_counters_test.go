@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRawReceiverCountersExactMaximumAndIndependentOverflow(t *testing.T) {
@@ -25,7 +26,9 @@ func TestRawReceiverCountersExactMaximumAndIndependentOverflow(t *testing.T) {
 		return raw
 	}
 	start := stats()
-	metrics := []*rawReceiverMetric{&c.replayed, &c.duplicates, &c.late}
+	require.Equal(t, proto.Uint64(0), start.Receiver.CommittedPacketProducts)
+	require.Equal(t, proto.Bool(false), start.Receiver.CommittedSaturated)
+	metrics := []*rawReceiverMetric{&c.replayed, &c.duplicates, &c.late, &c.committed}
 	for _, metric := range metrics {
 		c.record(metric, math.MaxUint64)
 		c.record(metric, 0)
@@ -37,6 +40,8 @@ func TestRawReceiverCountersExactMaximumAndIndependentOverflow(t *testing.T) {
 	require.False(t, exact.CheckpointedSaturated)
 	require.False(t, exact.DuplicatesSaturated)
 	require.False(t, exact.LateSaturated)
+	require.Equal(t, proto.Uint64(math.MaxUint64), exact.CommittedPacketProducts)
+	require.Equal(t, proto.Bool(false), exact.CommittedSaturated)
 	for index, metric := range metrics {
 		c.record(metric, 1)
 		c.record(metric, 0)
@@ -47,8 +52,11 @@ func TestRawReceiverCountersExactMaximumAndIndependentOverflow(t *testing.T) {
 		require.True(t, r.CheckpointedSaturated)
 		require.Equal(t, index >= 1, r.DuplicatesSaturated)
 		require.Equal(t, index >= 2, r.LateSaturated)
+		require.Equal(t, proto.Uint64(math.MaxUint64), r.CommittedPacketProducts)
+		require.Equal(t, proto.Bool(index >= 3), r.CommittedSaturated)
 	}
 	require.Zero(t, start.Receiver.CheckpointedPacketProducts, "prior reports are detached")
+	require.Equal(t, proto.Uint64(0), start.Receiver.CommittedPacketProducts)
 	require.False(t, exact.LateSaturated)
 	var uninitialized rawReceiverCounters
 	legacy := &management.RawPacketStatus{}
@@ -60,7 +68,7 @@ func TestRawReceiverCountersExactMaximumAndIndependentOverflow(t *testing.T) {
 
 func TestRawReceiverCountersConcurrentSnapshots(t *testing.T) {
 	c := rawReceiverCounters{epoch: "receiver"}
-	metrics := []*rawReceiverMetric{&c.replayed, &c.duplicates, &c.late}
+	metrics := []*rawReceiverMetric{&c.replayed, &c.duplicates, &c.late, &c.committed}
 	var wg sync.WaitGroup
 	for _, metric := range metrics {
 		wg.Go(func() {
@@ -82,4 +90,5 @@ func TestRawReceiverCountersConcurrentSnapshots(t *testing.T) {
 	require.EqualValues(t, 300, status.Replayed)
 	require.EqualValues(t, 300, status.Duplicates)
 	require.EqualValues(t, 300, status.Late)
+	require.Equal(t, proto.Uint64(300), status.Receiver.CommittedPacketProducts)
 }

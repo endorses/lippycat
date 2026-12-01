@@ -777,8 +777,11 @@ func (p *Processor) acceptRawCustody(ctx context.Context, message *data.Reliable
 			}
 			return status.Errorf(codes.FailedPrecondition, "raw custody rejected: %v", err)
 		}
-		if !duplicate && message.Batch != nil && message.CurrentCapture && !hasHistoricalPacketFacts(message.Batch) && len(runtime.current) < p.config.PacketCustody.Store.MaxRecords {
-			runtime.current[captureRecordKey(message.Identity, message.Batch.Sequence)] = true
+		if !duplicate && message.Batch != nil {
+			runtime.record(&runtime.committed, uint64(len(message.Batch.Packets)))
+			if message.CurrentCapture && !hasHistoricalPacketFacts(message.Batch) && len(runtime.current) < p.config.PacketCustody.Store.MaxRecords {
+				runtime.current[captureRecordKey(message.Identity, message.Batch.Sequence)] = true
+			}
 		}
 		return nil
 	})

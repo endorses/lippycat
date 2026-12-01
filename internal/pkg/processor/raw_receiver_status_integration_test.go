@@ -52,7 +52,7 @@ func TestRawReceiverStatusReportsCommittedReplayAcrossReconnect(t *testing.T) {
 	}
 	epoch := read().ProcessorStats.RawPackets.Receiver.CounterEpoch
 	require.NotEmpty(t, epoch)
-	check := func(queued, checkpointed, duplicates, late uint64) *management.StatusResponse {
+	check := func(queued, committed, checkpointed, duplicates, late uint64) *management.StatusResponse {
 		t.Helper()
 		response := read()
 		raw := response.ProcessorStats.RawPackets
@@ -61,13 +61,14 @@ func TestRawReceiverStatusReportsCommittedReplayAcrossReconnect(t *testing.T) {
 		require.True(t, proto.Equal(raw.Receiver, &management.RawPacketReceiverCounters{
 			Version: 1, CounterEpoch: epoch, CheckpointedPacketProducts: checkpointed,
 			DuplicatePacketProducts: duplicates, LatePacketObservations: late,
+			CommittedPacketProducts: proto.Uint64(committed), CommittedSaturated: proto.Bool(false),
 		}), "receiver counters: %v", raw.Receiver)
 		require.Equal(t, raw.Receiver.CheckpointedPacketProducts, raw.Replayed)
 		require.Equal(t, raw.Receiver.DuplicatePacketProducts, raw.Duplicates)
 		require.Equal(t, raw.Receiver.LatePacketObservations, raw.Late)
 		return response
 	}
-	check(0, 0, 0, 0)
+	check(0, 0, 0, 0, 0)
 	id := &data.RawPacketIdentity{SourceId: "edge", ProducerSessionId: "session", CaptureEpoch: "capture", DestinationId: "central", AckScope: "central"}
 	batch := func(sequence uint64, timestamps ...int64) *data.PacketBatch {
 		t.Helper()
@@ -80,16 +81,16 @@ func TestRawReceiverStatusReportsCommittedReplayAcrossReconnect(t *testing.T) {
 	first := batch(1, 101, 100, 101)
 	stream := openReliableMediaStream(t, ctx, address, pki, id)
 	sendReliableMediaBatch(t, stream, verifier, id, first, false)
-	check(1, 0, 0, 0) // One durable batch holds three products awaiting local processing.
+	check(1, 3, 0, 0, 0) // One durable batch holds three products awaiting local processing.
 	require.NoError(t, stream.CloseSend())
 
 	// The retry re-registers the hunter on a new mTLS connection. The store
 	// already owns its identical input, including the backward timestamp.
 	stream = openReliableMediaStream(t, ctx, address, pki, id)
 	sendReliableMediaBatch(t, stream, verifier, id, first, false)
-	check(1, 0, 3, 0)
+	check(1, 3, 0, 3, 0)
 	sendReliableMediaBatch(t, stream, verifier, id, batch(2, 99), false)
-	check(2, 0, 3, 0)
+	check(2, 4, 0, 3, 0)
 	require.NoError(t, stream.CloseSend())
 
 	p.startPacketCustody(ctx)
@@ -98,7 +99,7 @@ func TestRawReceiverStatusReportsCommittedReplayAcrossReconnect(t *testing.T) {
 		require.NoError(c, err)
 		require.EqualValues(c, 4, got.GetProcessorStats().GetRawPackets().GetReceiver().GetCheckpointedPacketProducts())
 	}, 5*time.Second, 5*time.Millisecond)
-	response := check(0, 4, 3, 2) // Both 100 and 99 precede this session's watermark of 101.
+	response := check(0, 4, 4, 3, 2) // Both 100 and 99 precede this session's watermark of 101.
 	encoded, err := statusclient.StatusResponseToJSON(response, false)
 	require.NoError(t, err)
 	var output struct {

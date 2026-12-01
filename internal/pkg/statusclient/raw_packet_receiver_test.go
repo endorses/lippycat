@@ -6,6 +6,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T) {
@@ -17,10 +18,13 @@ func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T)
 		{"legacy", nil, false},
 		{"unknown version", &management.RawPacketReceiverCounters{Version: 2, CounterEpoch: "other"}, false},
 		{"missing epoch", &management.RawPacketReceiverCounters{Version: 1, CheckpointedPacketProducts: 4}, false},
-		{"measured zero", &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "fresh"}, true},
+		{"older counter snapshot", &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "older"}, true},
+		{"measured zero", &management.RawPacketReceiverCounters{
+			Version: 1, CounterEpoch: "fresh", CommittedPacketProducts: proto.Uint64(0), CommittedSaturated: proto.Bool(false),
+		}, true},
 		{"measured", &management.RawPacketReceiverCounters{
 			Version: 1, CounterEpoch: "terminal", CheckpointedPacketProducts: ^uint64(0), CheckpointedSaturated: true,
-			DuplicatePacketProducts: 7, LatePacketObservations: 3,
+			DuplicatePacketProducts: 7, LatePacketObservations: 3, CommittedPacketProducts: proto.Uint64(^uint64(0)), CommittedSaturated: proto.Bool(true),
 		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -43,7 +47,18 @@ func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T)
 			if tc.available {
 				var fields map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(output.Raw["receiver"], &fields))
-				require.Len(t, fields, 8)
+				if tc.receiver.CommittedPacketProducts == nil {
+					require.Len(t, fields, 8)
+					require.NotContains(t, fields, "committed_packet_products")
+					require.NotContains(t, fields, "committed_saturated")
+				} else {
+					require.Len(t, fields, 10)
+					require.Contains(t, fields, "committed_packet_products")
+					require.Contains(t, fields, "committed_saturated")
+					receiver := processorRawPacketStatusToJSON(raw).Receiver
+					require.NotSame(t, tc.receiver.CommittedPacketProducts, receiver.CommittedPacketProducts)
+					require.NotSame(t, tc.receiver.CommittedSaturated, receiver.CommittedSaturated)
+				}
 				var projected RawPacketReceiverJSON
 				require.NoError(t, json.Unmarshal(output.Raw["receiver"], &projected))
 				require.Equal(t, tc.receiver.CounterEpoch, projected.CounterEpoch)
@@ -54,6 +69,8 @@ func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T)
 				require.Equal(t, tc.receiver.CheckpointedSaturated, projected.CheckpointedSaturated)
 				require.Equal(t, tc.receiver.DuplicatesSaturated, projected.DuplicatesSaturated)
 				require.Equal(t, tc.receiver.LateSaturated, projected.LateSaturated)
+				require.Equal(t, tc.receiver.CommittedPacketProducts, projected.CommittedPacketProducts)
+				require.Equal(t, tc.receiver.CommittedSaturated, projected.CommittedSaturated)
 			} else {
 				require.NotContains(t, output.Raw, "receiver")
 			}

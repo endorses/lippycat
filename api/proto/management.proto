@@ -2365,6 +2365,11 @@ message RawPacketReceiverCounters {
  bool checkpointed_saturated = 6;
  bool duplicates_saturated = 7;
  bool late_saturated = 8;
+ // Packet products first committed to this terminal store during this epoch.
+ // Published before receipt delivery or local processing. Older receivers omit
+ // both committed fields.
+ optional uint64 committed_packet_products = 9;
+ optional bool committed_saturated = 10;
 }
 
 // Process-local reliable transport observations. Saturation is sticky. An epoch

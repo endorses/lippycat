@@ -13192,8 +13192,13 @@ type RawPacketReceiverCounters struct {
 	CheckpointedSaturated bool `protobuf:"varint,6,opt,name=checkpointed_saturated,json=checkpointedSaturated,proto3" json:"checkpointed_saturated,omitempty"`
 	DuplicatesSaturated   bool `protobuf:"varint,7,opt,name=duplicates_saturated,json=duplicatesSaturated,proto3" json:"duplicates_saturated,omitempty"`
 	LateSaturated         bool `protobuf:"varint,8,opt,name=late_saturated,json=lateSaturated,proto3" json:"late_saturated,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Packet products first committed to this terminal store during this epoch.
+	// Published before receipt delivery or local processing. Older receivers omit
+	// both committed fields.
+	CommittedPacketProducts *uint64 `protobuf:"varint,9,opt,name=committed_packet_products,json=committedPacketProducts,proto3,oneof" json:"committed_packet_products,omitempty"`
+	CommittedSaturated      *bool   `protobuf:"varint,10,opt,name=committed_saturated,json=committedSaturated,proto3,oneof" json:"committed_saturated,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *RawPacketReceiverCounters) Reset() {
@@ -13278,6 +13283,20 @@ func (x *RawPacketReceiverCounters) GetDuplicatesSaturated() bool {
 func (x *RawPacketReceiverCounters) GetLateSaturated() bool {
 	if x != nil {
 		return x.LateSaturated
+	}
+	return false
+}
+
+func (x *RawPacketReceiverCounters) GetCommittedPacketProducts() uint64 {
+	if x != nil && x.CommittedPacketProducts != nil {
+		return *x.CommittedPacketProducts
+	}
+	return 0
+}
+
+func (x *RawPacketReceiverCounters) GetCommittedSaturated() bool {
+	if x != nil && x.CommittedSaturated != nil {
+		return *x.CommittedSaturated
 	}
 	return false
 }
@@ -14851,7 +14870,7 @@ const file_management_proto_rawDesc = "" +
 	"\x13exhausted_saturated\x18\t \x01(\bR\x12exhaustedSaturated\x12+\n" +
 	"\x11expired_saturated\x18\n" +
 	" \x01(\bR\x10expiredSaturated\x12)\n" +
-	"\x10purged_saturated\x18\v \x01(\bR\x0fpurgedSaturated\"\xa3\x03\n" +
+	"\x10purged_saturated\x18\v \x01(\bR\x0fpurgedSaturated\"\xd0\x04\n" +
 	"\x19RawPacketReceiverCounters\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12#\n" +
 	"\rcounter_epoch\x18\x02 \x01(\tR\fcounterEpoch\x12@\n" +
@@ -14860,7 +14879,12 @@ const file_management_proto_rawDesc = "" +
 	"\x18late_packet_observations\x18\x05 \x01(\x04R\x16latePacketObservations\x125\n" +
 	"\x16checkpointed_saturated\x18\x06 \x01(\bR\x15checkpointedSaturated\x121\n" +
 	"\x14duplicates_saturated\x18\a \x01(\bR\x13duplicatesSaturated\x12%\n" +
-	"\x0elate_saturated\x18\b \x01(\bR\rlateSaturated\"\xd7\x06\n" +
+	"\x0elate_saturated\x18\b \x01(\bR\rlateSaturated\x12?\n" +
+	"\x19committed_packet_products\x18\t \x01(\x04H\x00R\x17committedPacketProducts\x88\x01\x01\x124\n" +
+	"\x13committed_saturated\x18\n" +
+	" \x01(\bH\x01R\x12committedSaturated\x88\x01\x01B\x1c\n" +
+	"\x1a_committed_packet_productsB\x16\n" +
+	"\x14_committed_saturated\"\xd7\x06\n" +
 	"\x19RawPacketDeliveryCounters\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12.\n" +
 	"\x13batch_send_attempts\x18\x02 \x01(\x04R\x11batchSendAttempts\x12?\n" +
@@ -15371,6 +15395,7 @@ func file_management_proto_init() {
 	file_management_proto_msgTypes[78].OneofWrappers = []any{}
 	file_management_proto_msgTypes[92].OneofWrappers = []any{}
 	file_management_proto_msgTypes[95].OneofWrappers = []any{}
+	file_management_proto_msgTypes[97].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

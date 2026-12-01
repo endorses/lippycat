@@ -8,6 +8,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"google.golang.org/protobuf/proto"
 )
 
 type rawReceiverMetric struct {
@@ -16,9 +17,9 @@ type rawReceiverMetric struct {
 }
 
 type rawReceiverCounters struct {
-	mu                         sync.RWMutex
-	epoch                      string
-	replayed, duplicates, late rawReceiverMetric
+	mu                                    sync.RWMutex
+	epoch                                 string
+	committed, replayed, duplicates, late rawReceiverMetric
 }
 
 func (c *rawReceiverCounters) record(metric *rawReceiverMetric, count uint64) {
@@ -45,6 +46,8 @@ func (c *rawReceiverCounters) publishReceiverCounters(status *management.RawPack
 			CheckpointedSaturated:      c.replayed.saturated.Load(),
 			DuplicatesSaturated:        c.duplicates.saturated.Load(),
 			LateSaturated:              c.late.saturated.Load(),
+			CommittedPacketProducts:    proto.Uint64(c.committed.Load()),
+			CommittedSaturated:         proto.Bool(c.committed.saturated.Load()),
 		}
 	}
 }

@@ -28,7 +28,6 @@ func TestCentralRawReceiptSurvivesAlternativeRelaysAndDeduplicatesBeforeAnalysis
 	address := serveRelayTestProcessor(t, central, centralPair, pki.pool)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	central.startPacketCustody(ctx)
 	out := central.subscriberManager.Add("durable-monitor")
 	verifier, err := packetreceipt.LoadVerifier("central", certificate)
 	require.NoError(t, err)
@@ -57,10 +56,16 @@ func TestCentralRawReceiptSurvivesAlternativeRelaysAndDeduplicatesBeforeAnalysis
 		receipt, err := stream.Recv()
 		require.NoError(t, err)
 		require.NoError(t, verifier.Verify(receipt.Receipt, id, batch))
+		terminalStatus := central.statsCollector.GetProto().GetRawPackets().GetReceiver()
+		require.Equal(t, proto.Uint64(1), terminalStatus.CommittedPacketProducts)
+		require.EqualValues(t, index, terminalStatus.DuplicatePacketProducts)
+		require.Nil(t, relay.statsCollector.GetProto().GetRawPackets().GetReceiver())
 		forged := proto.Clone(receipt.Receipt).(*data.RawPacketReceipt)
 		forged.Sequence++
 		require.Error(t, verifier.Verify(forged, id, nil))
 		if index == 0 {
+			require.Zero(t, terminalStatus.CheckpointedPacketProducts)
+			central.startPacketCustody(ctx)
 			select {
 			case got := <-out:
 				require.Equal(t, batch.Packets[0].Data, got.Packets[0].Data)
@@ -68,7 +73,9 @@ func TestCentralRawReceiptSurvivesAlternativeRelaysAndDeduplicatesBeforeAnalysis
 			case <-ctx.Done():
 				t.Fatal("durably accepted raw packet not drained")
 			}
+			require.Eventually(t, func() bool { return central.packetCustody.replayed.Load() == 1 }, 5*time.Second, time.Millisecond)
 		} else {
+			require.EqualValues(t, 1, terminalStatus.CheckpointedPacketProducts)
 			pending, err := central.packetCustody.store.Pending(1)
 			require.NoError(t, err)
 			// Duplicate ingress has no pending second dispatch and the analysis

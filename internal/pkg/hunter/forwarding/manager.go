@@ -218,7 +218,7 @@ type Config struct {
 	PreserveFragmentOriginals bool
 	// PreserveTCPOriginals requires the authenticated finite TCP profile.
 	PreserveTCPOriginals bool
-	// PreserveFragmentedTCPOriginals requires direct finite TCP originals with fragment membership.
+	// PreserveFragmentedTCPOriginals requires direct best-effort TCP originals with fragment membership.
 	PreserveFragmentedTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
@@ -432,7 +432,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals || config.PreserveLiveTCPOriginals || config.RequireCaptureProvenance) {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
-	if config.PreserveFragmentedTCPOriginals && (!config.PreserveTCPOriginals || config.FiniteReplayQueue == nil) {
+	if config.PreserveFragmentedTCPOriginals && !config.PreserveLiveTCPOriginals && (!config.PreserveTCPOriginals || config.FiniteReplayQueue == nil) {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if config.PreserveLiveTCPOriginals && (config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals ||
@@ -1970,7 +1970,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	} else if m.config.PreserveLiveFragmentOriginals {
 		wireBatch, err = encodeLiveFragmentBatch(batch, stream)
 	} else if m.config.PreserveLiveTCPOriginals {
-		wireBatch, err = encodeLiveTCPBatch(batch, stream)
+		wireBatch, err = encodeLiveTCPBatch(batch, stream, m.config.liveTCPOriginalsVersion())
 	} else {
 		wireBatch, err = grpcadapter.ToPacketBatch(batch)
 	}

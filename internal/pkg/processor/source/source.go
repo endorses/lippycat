@@ -566,7 +566,15 @@ func (b *PacketBatch) HasLiveTransportFragments() bool {
 // FromProtoBatchWithLiveTCPOriginalsE verifies remote physical TCP SIP groups
 // while keeping the ordinary synthesized packet as the processing projection.
 func FromProtoBatchWithLiveTCPOriginalsE(pb *data.PacketBatch) (*PacketBatch, error) {
-	batch, err := fromProtoBatchE(pb, grpcadapter.FromPacketBatchWithLiveTCPOriginals)
+	return FromProtoBatchWithLiveTCPOriginalsForVersionE(pb, packetwire.LiveTCPOriginalsVersion)
+}
+
+// FromProtoBatchWithLiveTCPOriginalsForVersionE verifies physical TCP SIP groups
+// under the selected profile before their admission to the local pipeline.
+func FromProtoBatchWithLiveTCPOriginalsForVersionE(pb *data.PacketBatch, version uint32) (*PacketBatch, error) {
+	batch, err := fromProtoBatchE(pb, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
+		return grpcadapter.FromPacketBatchWithLiveTCPOriginalsForVersion(wire, version)
+	})
 	if err == nil && batch != nil {
 		batch.liveTCPOriginals = packetwire.HasLiveTCPOriginals(pb)
 	}

@@ -218,7 +218,7 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 		if envelope == nil {
 			continue
 		}
-		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || len(envelope.OfflineTCPOriginalFragmentCompletions) != 0 || envelope.LiveTCPProvenance != nil {
+		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || len(envelope.TCPOriginalFragmentCompletions) != 0 || envelope.LiveTCPProvenance != nil {
 			cause := packetwire.ErrOfflineTCPOriginalsUnsupported
 			if envelope.LiveTCPProvenance != nil {
 				cause = packetwire.ErrLiveTCPOriginalsUnsupported

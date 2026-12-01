@@ -35,19 +35,27 @@ func (m *Manager) stripStaleLiveTCPOriginals(packet *pipeline.PacketEnvelope) {
 	}
 	packet.TCPOriginals = nil
 	packet.TCPOriginalOrdinals = nil
+	packet.TCPOriginalFragmentCompletions = nil
 	packet.LiveTCPProvenance = nil
 }
 
-func encodeLiveTCPBatch(batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
+func (c Config) liveTCPOriginalsVersion() uint32 {
+	if c.PreserveFragmentedTCPOriginals {
+		return packetwire.DirectLiveTCPOriginalsVersion
+	}
+	return packetwire.LiveTCPOriginalsVersion
+}
+
+func encodeLiveTCPBatch(batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient, version uint32) (*data.PacketBatch, error) {
 	peer, ok := stream.(interface{ LiveTCPOriginalsVersion() uint32 })
-	if !ok || peer.LiveTCPOriginalsVersion() != packetwire.LiveTCPOriginalsVersion {
+	if !ok || peer.LiveTCPOriginalsVersion() != version {
 		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 	}
-	wire, err := grpcadapter.ToPacketBatchWithLiveTCPOriginals(batch)
+	wire, err := grpcadapter.ToPacketBatchWithLiveTCPOriginalsForVersion(batch, version)
 	if err != nil {
 		return nil, err
 	}
-	if err := packetwire.ValidateBatchWithLiveTCPOriginals(wire, packetwire.PeerPacketViewProfile(stream)); err != nil {
+	if err := packetwire.ValidateBatchWithLiveTCPOriginalsForVersion(wire, packetwire.PeerPacketViewProfile(stream), version); err != nil {
 		return nil, err
 	}
 	return wire, nil

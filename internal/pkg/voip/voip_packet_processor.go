@@ -174,6 +174,10 @@ func (p *VoIPPacketProcessor) tcpOriginalEligible(info capture.PacketInfo, kind 
 		if !p.preserveLiveTCPOriginals || p.tcpHandler.finitePublication != nil {
 			return false
 		}
+		if group := info.FragmentOriginalRecords(); group != nil {
+			_, stamped := capture.LiveFragmentTCPOriginalObservationForPacket(info.Packet, group)
+			return p.preserveTCPFragments && stamped
+		}
 		_, stamped := capture.LiveTCPOriginalObservationForPacket(info.Packet)
 		return stamped && capture.LiveTCPSIPOriginalRecordEligible(info.OriginalRecord())
 	default:
@@ -223,8 +227,12 @@ func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 			// Ineligible records still reach the ordinary SIP parser.
 			if p.tcpOriginalEligible(pktInfo, env.Source.Kind) {
 				retain := RetainTCPOriginal
-				if p.preserveTCPFragments && env.Source.Kind == pipeline.SourcePCAPReplay && pktInfo.FragmentOriginalRecords() != nil {
-					retain = retainFiniteWireFragmentTCPOriginal
+				if p.preserveTCPFragments && pktInfo.FragmentOriginalRecords() != nil {
+					if env.Source.Kind == pipeline.SourcePCAPReplay {
+						retain = retainFiniteWireFragmentTCPOriginal
+					} else {
+						retain = retainLiveWireFragmentTCPOriginal
+					}
 				}
 				marker, release, err := retain(pktInfo, p.tcpHandler.sipRetention)
 				if err != nil {

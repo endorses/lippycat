@@ -18,6 +18,12 @@ import (
 // ToPacketBatchWithLiveTCPOriginals encodes the negotiated live TCP profile.
 // It copies original and logical bytes only after checking the whole batch.
 func ToPacketBatchWithLiveTCPOriginals(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
+	return ToPacketBatchWithLiveTCPOriginalsForVersion(batch, packetwire.LiveTCPOriginalsVersion)
+}
+
+// ToPacketBatchWithLiveTCPOriginalsForVersion encodes the exact negotiated
+// live TCP SIP profile and preserves only verified original records.
+func ToPacketBatchWithLiveTCPOriginalsForVersion(batch *pipeline.PacketBatch, version uint32) (*data.PacketBatch, error) {
 	wire, err := toPacketBatch(batch, func(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
 		if envelope == nil {
 			return nil, fmt.Errorf("missing live packet envelope")
@@ -30,7 +36,7 @@ func ToPacketBatchWithLiveTCPOriginals(batch *pipeline.PacketBatch) (*data.Packe
 		}
 		group := envelope.LiveTCPProvenance
 		if group == nil {
-			if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 {
+			if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || len(envelope.TCPOriginalFragmentCompletions) != 0 {
 				return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 			}
 			return CapturedPacketCarrier(envelope)
@@ -53,18 +59,18 @@ func ToPacketBatchWithLiveTCPOriginals(batch *pipeline.PacketBatch) (*data.Packe
 		if err != nil {
 			return nil, err
 		}
-		packet.LiveTcpOriginals, err = packetwire.BorrowLiveTCPOriginals(packet, envelope.TCPOriginals, envelope.TCPOriginalOrdinals, *group)
+		packet.LiveTcpOriginals, err = packetwire.BorrowLiveTCPOriginalsForVersion(packet, envelope.TCPOriginals, envelope.TCPOriginalOrdinals, envelope.TCPOriginalFragmentCompletions, *group, version)
 		return packet, err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := packetwire.ValidateBatchWithLiveTCPOriginals(wire, packetwire.OriginalPacketViewProfile); err != nil {
+	if err := packetwire.ValidateBatchWithLiveTCPOriginalsForVersion(wire, packetwire.OriginalPacketViewProfile, version); err != nil {
 		return nil, err
 	}
 	for i, packet := range wire.Packets {
 		if packet.LiveTcpOriginals != nil {
-			if _, err := verifiedLiveTCPPacket(packet); err != nil {
+			if _, err := verifiedLiveTCPPacket(packet, version); err != nil {
 				return nil, fmt.Errorf("encode live TCP SIP packet %d: %w", i, err)
 			}
 		}
@@ -82,17 +88,23 @@ func ToPacketBatchWithLiveTCPOriginals(batch *pipeline.PacketBatch) (*data.Packe
 // verifies each SIP group and its observation scope. Transit relays can forward
 // the original batch without copying payloads or building packet envelopes.
 func VerifyPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) error {
+	return VerifyPacketBatchWithLiveTCPOriginalsForVersion(batch, packetwire.LiveTCPOriginalsVersion)
+}
+
+// VerifyPacketBatchWithLiveTCPOriginalsForVersion independently verifies
+// selected SIP groups in the exact negotiated live profile.
+func VerifyPacketBatchWithLiveTCPOriginalsForVersion(batch *data.PacketBatch, version uint32) error {
 	if batch == nil {
 		return fmt.Errorf("verify live TCP SIP batch: nil batch")
 	}
-	if err := packetwire.ValidateBatchWithLiveTCPOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+	if err := packetwire.ValidateBatchWithLiveTCPOriginalsForVersion(batch, packetwire.OriginalPacketViewProfile, version); err != nil {
 		return err
 	}
 	for i, packet := range batch.Packets {
 		if packet.LiveTcpOriginals == nil {
 			continue
 		}
-		verified, err := verifiedLiveTCPPacket(packet)
+		verified, err := verifiedLiveTCPPacket(packet, version)
 		if err != nil {
 			return fmt.Errorf("verify live TCP SIP packet %d: %w", i, err)
 		}
@@ -107,7 +119,13 @@ func VerifyPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) error {
 // selection attribution before attaching originals to a logical envelope.
 // The caller supplies any authority derived from authenticated ingress.
 func FromPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) (*pipeline.PacketBatch, error) {
-	if err := packetwire.ValidateBatchWithLiveTCPOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+	return FromPacketBatchWithLiveTCPOriginalsForVersion(batch, packetwire.LiveTCPOriginalsVersion)
+}
+
+// FromPacketBatchWithLiveTCPOriginalsForVersion attaches the physical records
+// verified under the exact negotiated live profile to the logical view.
+func FromPacketBatchWithLiveTCPOriginalsForVersion(batch *data.PacketBatch, version uint32) (*pipeline.PacketBatch, error) {
+	if err := packetwire.ValidateBatchWithLiveTCPOriginalsForVersion(batch, packetwire.OriginalPacketViewProfile, version); err != nil {
 		return nil, err
 	}
 	return fromPacketBatch(batch, func(packet *data.CapturedPacket, source pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
@@ -115,7 +133,7 @@ func FromPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) (*pipeline.Pac
 		if group == nil {
 			return FromCapturedPacket(packet, source)
 		}
-		verified, err := verifiedLiveTCPPacket(packet)
+		verified, err := verifiedLiveTCPPacket(packet, version)
 		if err != nil {
 			return nil, err
 		}
@@ -162,12 +180,16 @@ type verifiedLiveTCP struct {
 	event       sip.Event
 }
 
-func verifiedLiveTCPPacket(packet *data.CapturedPacket) (verifiedLiveTCP, error) {
-	records, completion, err := packetwire.LiveTCPRecords(packet)
+func verifiedLiveTCPPacket(packet *data.CapturedPacket, version uint32) (verifiedLiveTCP, error) {
+	records, completion, err := packetwire.LiveTCPRecordsForVersion(packet, version)
 	if err != nil {
 		return verifiedLiveTCP{}, err
 	}
-	event, path, err := capture.VerifyLiveTCPSIPOriginals(records, packet.Data, completion.Timestamp, packet.LiveTcpOriginals.CompletionOrdinal)
+	verify := capture.VerifyLiveTCPSIPOriginals
+	if version == packetwire.DirectLiveTCPOriginalsVersion {
+		verify = capture.VerifyLiveFragmentedTCPSIPOriginals
+	}
+	event, path, err := verify(records, packet.Data, completion.Timestamp, packet.LiveTcpOriginals.CompletionOrdinal)
 	if err != nil {
 		return verifiedLiveTCP{}, fmt.Errorf("verify live TCP SIP originals: %w", err)
 	}

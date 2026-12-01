@@ -14,7 +14,7 @@ import (
 )
 
 func (options CaptureOptions) retainsLiveFragmentOriginals() bool {
-	return options.RetainFragmentOriginals && (options.ReassembleIPFragments || options.ReassembleIPFragmentsWhen != nil)
+	return (options.RetainFragmentOriginals || options.RetainLiveTCPFragmentOriginals) && (options.ReassembleIPFragments || options.ReassembleIPFragmentsWhen != nil)
 }
 
 // Each live handle owns an arrival sequence. The policy owner supplies a
@@ -30,6 +30,7 @@ type livePhysicalReader struct {
 	generation, ordinal uint64
 	parserGeneration    uint64
 	retainTCP           bool
+	tcpFragmentsOnly    bool
 	tcpTimestamp        time.Time
 }
 
@@ -47,7 +48,7 @@ func (r *livePhysicalReader) NextPacket() (gopacket.Packet, error) {
 	r.tcpTimestamp = time.Time{}
 	fragmented := isIPFragment(packet)
 	if fragmented {
-		if r.budget == nil {
+		if !r.retainsFragment(packet) {
 			return packet, nil
 		}
 	} else {
@@ -72,6 +73,20 @@ func (r *livePhysicalReader) NextPacket() (gopacket.Packet, error) {
 		packet = owned
 	}
 	return packet, nil
+}
+
+func (r *livePhysicalReader) retainsFragment(packet gopacket.Packet) bool {
+	if r == nil || r.budget == nil {
+		return false
+	}
+	if !r.tcpFragmentsOnly {
+		return true
+	}
+	if ip, ok := packet.NetworkLayer().(*layers.IPv4); ok {
+		return ip.Protocol == layers.IPProtocolTCP && (ip.Flags&layers.IPv4MoreFragments != 0 || ip.FragOffset != 0)
+	}
+	fragment := outerIPv6FragmentLayer(packet)
+	return fragment != nil && fragment.NextHeader == layers.IPProtocolTCP
 }
 
 func (r *livePhysicalReader) observation(packet gopacket.Packet) *fragmentObservation {

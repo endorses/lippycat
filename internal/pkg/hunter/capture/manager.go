@@ -125,19 +125,20 @@ type Config struct {
 
 	// OnTerminalError must not block or reenter capture lifecycle methods.
 	// It reports the first runtime failure before the generation finishes joining.
-	OnTerminalError         func(error)
-	HunterID                string
-	Snaplen                 int
-	Promiscuous             *bool
-	ReadTimeoutMS           *int
-	KernelBufferBytes       *int
-	ESPConfig               *capture.OfflineESPConfig
-	RetainFragmentOriginals bool
-	RetainLiveTCPOriginals  bool
-	ReassembleIPFragments   bool
-	IPv4Defrag              capture.IPv4DefragConfig
-	IPv6Defrag              capture.IPv6DefragConfig
-	FilterInstaller         capture.FilterInstaller
+	OnTerminalError                func(error)
+	HunterID                       string
+	Snaplen                        int
+	Promiscuous                    *bool
+	ReadTimeoutMS                  *int
+	KernelBufferBytes              *int
+	ESPConfig                      *capture.OfflineESPConfig
+	RetainFragmentOriginals        bool
+	RetainLiveTCPOriginals         bool
+	RetainLiveTCPFragmentOriginals bool
+	ReassembleIPFragments          bool
+	IPv4Defrag                     capture.IPv4DefragConfig
+	IPv6Defrag                     capture.IPv6DefragConfig
+	FilterInstaller                capture.FilterInstaller
 	// CaptureInterfaces optionally supplies capture devices for embedding/tests.
 	CaptureInterfaces     func() []pcaptypes.PcapInterface
 	RADIUSPorts           []uint16
@@ -173,7 +174,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		admissionAllowed:      config.AdmissionAllowed,
 		boundaryNow:           time.Now,
 		liveObservationNow:    config.LiveObservationNow,
-		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, KernelBufferBytes: config.KernelBufferBytes, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, RetainFragmentOriginals: config.RetainFragmentOriginals, RetainLiveTCPOriginals: config.RetainLiveTCPOriginals, RequireLiveTCPOriginals: config.RetainLiveTCPOriginals, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, KernelBufferBytes: config.KernelBufferBytes, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, RetainFragmentOriginals: config.RetainFragmentOriginals, RetainLiveTCPOriginals: config.RetainLiveTCPOriginals, RetainLiveTCPFragmentOriginals: config.RetainLiveTCPFragmentOriginals, RequireLiveTCPOriginals: config.RetainLiveTCPOriginals, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
 		hunterID:              config.HunterID,
@@ -1261,7 +1262,7 @@ func (m *Manager) retryGenerationOfflineCleanup(g *captureGeneration) {
 }
 
 func (m *Manager) validateFragmentRetention() error {
-	if !m.captureOptions.RetainFragmentOriginals {
+	if !m.captureOptions.RetainFragmentOriginals && !m.captureOptions.RetainLiveTCPFragmentOriginals {
 		return nil
 	}
 	if !m.captureOptions.ReassembleIPFragments {

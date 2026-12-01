@@ -11,6 +11,7 @@ import (
 	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const OfflineTCPOriginalsVersion uint32 = 1
@@ -22,8 +23,8 @@ const MaxOfflineTCPOriginalRecords = constants.MaxIPFragmentRecords
 
 var ErrOfflineTCPOriginalsUnsupported = errors.New("physical TCP SIP originals require a compatible finite replay profile")
 
-func validateDurableOfflineTCPWire(raw []byte) error {
-	if err := signedwire.Validate(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor()); err != nil {
+func validateDurableTCPV1Wire(raw []byte, descriptor protoreflect.MessageDescriptor, recordsField protowire.Number, versionError error) error {
+	if err := signedwire.Validate(raw, descriptor); err != nil {
 		return err
 	}
 	// Signed wire validation already checked lengths, field types and uniqueness.
@@ -32,19 +33,19 @@ func validateDurableOfflineTCPWire(raw []byte) error {
 	for len(raw) != 0 {
 		number, kind, n := protowire.ConsumeTag(raw)
 		if n < 0 {
-			return ErrOfflineTCPOriginalsUnsupported
+			return versionError
 		}
 		raw = raw[n:]
 		switch number {
 		case 1:
 			version, n = protowire.ConsumeVarint(raw)
-		case 2:
+		case recordsField:
 			var record []byte
 			record, n = protowire.ConsumeBytes(raw)
 			for len(record) != 0 {
 				field, _, size := protowire.ConsumeField(record)
 				if size < 0 || field == 4 {
-					return ErrOfflineTCPOriginalsUnsupported
+					return versionError
 				}
 				record = record[size:]
 			}
@@ -52,12 +53,12 @@ func validateDurableOfflineTCPWire(raw []byte) error {
 			n = protowire.ConsumeFieldValue(number, kind, raw)
 		}
 		if n < 0 {
-			return ErrOfflineTCPOriginalsUnsupported
+			return versionError
 		}
 		raw = raw[n:]
 	}
-	if version != uint64(OfflineTCPOriginalsVersion) {
-		return ErrOfflineTCPOriginalsUnsupported
+	if version != 1 {
+		return versionError
 	}
 	return nil
 }

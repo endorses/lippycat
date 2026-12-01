@@ -89,7 +89,7 @@ type Config struct {
 	// PreserveTCPOriginals requires the authenticated finite TCP replay profile,
 	// including recovery from previously prepared reliable storage.
 	PreserveTCPOriginals bool
-	// PreserveFragmentedTCPOriginals selects the direct finite TCP sidecar with IP fragment membership.
+	// PreserveFragmentedTCPOriginals selects the direct best-effort TCP sidecar with IP fragment membership.
 	PreserveFragmentedTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
@@ -984,7 +984,11 @@ func (m *Manager) register() error {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
 	tcpOriginalsVersion := m.config.offlineTCPOriginalsVersion()
+	liveTCPOriginalsVersion := m.config.liveTCPOriginalsVersion()
 	if m.config.PreserveFragmentedTCPOriginals && m.config.OpenPacketStream != nil {
+		if liveTCPOriginalsVersion != 0 {
+			return packetwire.ErrLiveTCPOriginalsUnsupported
+		}
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if tcpOriginalsVersion != 0 && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
@@ -1097,8 +1101,8 @@ func (m *Manager) register() error {
 		req.OfflineTcpOriginalsVersion = tcpOriginalsVersion
 		req.ReliableOfflineTcpOriginals = m.config.OpenPacketStream != nil
 	}
-	if m.config.PreserveLiveTCPOriginals {
-		req.LiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
+	if liveTCPOriginalsVersion != 0 {
+		req.LiveTcpOriginalsVersion = liveTCPOriginalsVersion
 		req.ReliableLiveTcpCapture = m.config.OpenPacketStream != nil
 		if !req.ReliableLiveTcpCapture {
 			req.OfflineProvenanceVersion = 0
@@ -1433,7 +1437,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	}
 	liveTCP := m.registration.GetLiveTcpOriginalsVersion()
 	if control.LiveTcpOriginalsVersion != liveTCP || liveTCP != 0 &&
-		(!m.config.PreserveLiveTCPOriginals || liveTCP != packetwire.LiveTCPOriginalsVersion || !streamregistration.Packet.Required(lifetime) ||
+		(liveTCP != m.config.liveTCPOriginalsVersion() || !streamregistration.Packet.Required(lifetime) ||
 			replay != nil || profile != packetwire.OriginalPacketViewProfile || len(control.LearnedEvidenceVersions) != 0 ||
 			len(control.ProtoReflect().GetUnknown()) != 0) {
 		return fmt.Errorf("packet readiness live TCP originals selection: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
@@ -1454,7 +1458,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if replay == nil && m.config.OpenPacketStream == nil {
 		m.streamMu.Lock()
 		if liveFragments != 0 || liveTCP != 0 {
-			m.stream = &liveOriginalsStream{DataService_StreamPacketsClient: stream, bits: bits, tcp: liveTCP != 0}
+			m.stream = &liveOriginalsStream{DataService_StreamPacketsClient: stream, bits: bits, tcpVersion: liveTCP}
 		} else {
 			m.stream = learnedwire.NewPacketStream(stream, control.GetLearnedEvidenceVersions(), bits, profile)
 		}

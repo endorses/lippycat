@@ -132,6 +132,15 @@ func verifyOfflineTCPSIPOriginals(records, segments []packetview.TCPOriginalReco
 // VerifyLiveTCPSIPOriginals proves one logical Ethernet SIP message from
 // complete native records and independently identifies its completing record.
 func VerifyLiveTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, capturedAt time.Time, completionOrdinal uint64) (sip.Event, observationscope.Scope, error) {
+	for _, record := range records {
+		if record.FragmentCompletion.Known {
+			return sip.Event{}, observationscope.Scope{}, errors.New("physical TCP fragments require the direct live TCP SIP profile")
+		}
+	}
+	return verifyLiveTCPSIPOriginals(records, records, logical, capturedAt, completionOrdinal)
+}
+
+func verifyLiveTCPSIPOriginals(records, segments []packetview.TCPOriginalRecord, logical []byte, capturedAt time.Time, completionOrdinal uint64) (sip.Event, observationscope.Scope, error) {
 	var noScope observationscope.Scope
 	if len(records) == 0 || capturedAt.IsZero() {
 		return sip.Event{}, noScope, errors.New("live TCP SIP originals require physical records and an exact time")
@@ -143,7 +152,7 @@ func VerifyLiveTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical [
 			return sip.Event{}, noScope, fmt.Errorf("invalid live TCP SIP capture information for record %d", i)
 		}
 	}
-	verified, err := verifyTCPSIPOriginals(records, logical, layers.LinkTypeEthernet, layers.LinkTypeEthernet, capturedAt)
+	verified, err := verifyTCPSIPOriginals(segments, logical, layers.LinkTypeEthernet, layers.LinkTypeEthernet, capturedAt)
 	if err != nil {
 		return sip.Event{}, noScope, err
 	}

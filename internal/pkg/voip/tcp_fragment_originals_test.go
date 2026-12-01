@@ -185,6 +185,22 @@ func TestFragmentTCPOriginalGroupsRejectDuplicateOrdinalsAndFenceLiveWire(t *tes
 	}
 	group.Release()
 
+	firstMarker.wireFragment = true
+	group, err = stream.retainExactTCPOriginalsLocked(0, end)
+	require.NoError(t, err)
+	require.NotNil(t, group)
+	t.Cleanup(group.Release)
+	legacyProvenance, legacyOrdinals := group.LiveObservation()
+	require.Empty(t, legacyProvenance)
+	require.Nil(t, legacyOrdinals)
+	wireProvenance, wireOrdinals, wireCompletions := group.liveWireObservation()
+	require.Equal(t, packetview.LiveTCPProvenance{
+		CaptureEpoch: scope.CaptureEpoch(), HandleIndex: 9, PolicyGeneration: 7, CompletionOrdinal: 1,
+	}, wireProvenance)
+	require.Equal(t, []uint64{0, 1, 2}, wireOrdinals)
+	require.Equal(t, []packetview.TCPFragmentCompletion{{Ordinal: 2, Known: true}, {}, {Ordinal: 2, Known: true}}, wireCompletions)
+	group.Release()
+
 	lastMarker.observation.liveGeneration++
 	group, err = stream.retainExactTCPOriginalsLocked(0, end)
 	require.NoError(t, err)

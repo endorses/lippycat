@@ -854,7 +854,8 @@ type HunterRegistration struct {
 	ReliableLiveFragmentCapture bool `protobuf:"varint,17,opt,name=reliable_live_fragment_capture,json=reliableLiveFragmentCapture,proto3" json:"reliable_live_fragment_capture,omitempty"`
 	// Offer version 1 for original TCP SIP records in finite replay.
 	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,18,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
-	// Offer version 1 for original TCP SIP records from live capture.
+	// Offer version 1 for original TCP SIP records from live capture. Version 2
+	// also supports IP fragments on direct best-effort streams.
 	LiveTcpOriginalsVersion uint32 `protobuf:"varint,19,opt,name=live_tcp_originals_version,json=liveTcpOriginalsVersion,proto3" json:"live_tcp_originals_version,omitempty"`
 	// The TCP originals offer is for reliable finite custody.
 	ReliableOfflineTcpOriginals bool `protobuf:"varint,20,opt,name=reliable_offline_tcp_originals,json=reliableOfflineTcpOriginals,proto3" json:"reliable_offline_tcp_originals,omitempty"`

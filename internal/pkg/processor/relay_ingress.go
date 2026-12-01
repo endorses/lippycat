@@ -147,7 +147,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			return status.Error(codes.PermissionDenied, "relay is not delegated this capture origin")
 		}
 		var closeRelay func()
-		liveRelay, liveCtx, closeRelay, err = p.openLivePacketRelay(ctx, liveOrigin, receiptContract.Retired(), tcpVersion != 0)
+		liveRelay, liveCtx, closeRelay, err = p.openLivePacketRelay(ctx, liveOrigin, receiptContract.Retired(), tcpVersion)
 		if err != nil {
 			return err
 		}
@@ -220,7 +220,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			if liveRelay != nil {
 				err = verifyLiveTCPRelayBatch(batch)
 			} else {
-				internal, err = p.decodeLiveTCPIngress(batch)
+				internal, err = p.decodeLiveTCPIngress(batch, tcpVersion)
 			}
 			if err != nil {
 				return err

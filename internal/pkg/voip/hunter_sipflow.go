@@ -331,8 +331,9 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 		if holdErr != nil {
 			return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: holdErr}
 		}
-		provenance, ordinals := held.LiveObservation()
+		provenance, ordinals, completions := held.liveWireObservation()
 		info.TCPOriginals, info.TCPOriginalOrdinals = held.Records(), ordinals
+		info.TCPOriginalFragmentCompletions = completions
 		err = forwarder.ForwardLiveTCPOriginals(info, metadata, provenance, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof,
 			env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, held.Release)
 		if errors.Is(err, ErrDetachedPacketSelectionRejected) {
@@ -361,7 +362,7 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 				return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: holdErr}
 			}
 			info.TCPOriginals = held.Records()
-			info.TCPOriginalOrdinals, info.OfflineTCPOriginalFragmentCompletions = held.finiteReplayObservation()
+			info.TCPOriginalOrdinals, info.TCPOriginalFragmentCompletions = held.finiteReplayObservation()
 			err = forwarder.ForwardPacketInfoWithTCPOriginalsContext(ctx, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof,
 				env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release, held.Release)
 		} else {

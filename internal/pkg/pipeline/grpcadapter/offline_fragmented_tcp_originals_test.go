@@ -49,7 +49,7 @@ func finiteTCPBatchFromFrames(t *testing.T, frames [][]byte, ordinals []packetvi
 	metadata, err := grpcadapter.MetadataFromProto(&data.PacketMetadata{Sip: &data.SIPMetadata{CallId: "finite-tcp", Method: "MESSAGE", CseqMethod: "MESSAGE", CseqNumber: 13}})
 	require.NoError(t, err)
 	e := &pipeline.PacketEnvelope{Data: logical, CaptureLength: len(logical), OriginalLength: len(logical), LinkType: layers.LinkTypeEthernet, Metadata: metadata,
-		OfflineTCPOriginalFragmentCompletions: ordinals}
+		TCPOriginalFragmentCompletions: ordinals}
 	var observationTime time.Time
 	for i, frame := range frames {
 		at := time.Unix(100, int64(100+len(frames)-i)).UTC()
@@ -94,7 +94,7 @@ func TestDirectFiniteTCPOriginalsRoundTripMixedFragments(t *testing.T) {
 			require.Equal(t, original.Data, packet.Data)
 			require.Equal(t, original.Source.PacketProvenance.OriginalCapture, packet.Source.PacketProvenance.OriginalCapture)
 			require.Equal(t, original.TCPOriginalOrdinals, packet.TCPOriginalOrdinals)
-			require.Equal(t, original.OfflineTCPOriginalFragmentCompletions, packet.OfflineTCPOriginalFragmentCompletions)
+			require.Equal(t, original.TCPOriginalFragmentCompletions, packet.TCPOriginalFragmentCompletions)
 			require.Len(t, packet.TCPOriginals, len(original.TCPOriginals))
 			for i, want := range original.TCPOriginals {
 				require.Equal(t, want.CaptureInfo(), packet.TCPOriginals[i].CaptureInfo())
@@ -162,13 +162,7 @@ func TestDirectFiniteTCPOriginalsRejectForgedGroupsAndLegacyProfiles(t *testing.
 func TestDirectFiniteTCPOriginalsKnownZeroCompletesAtomicIPv6(t *testing.T) {
 	message := fragmentedTCPReplayMessage()
 	logical := eventfixture.TCPFragmentFixtureWholeFrame(t, true, 0, 100, message)
-	const ipv6Header, ipOffset = 40, 14
-	const transportOffset = ipv6Header + ipOffset
-	fragment := []byte{byte(layers.IPProtocolTCP), 0, 0, 0, 0, 0, 0, 1}
-	atomic := append(bytes.Clone(logical[:transportOffset]), fragment...)
-	atomic = append(atomic, logical[transportOffset:]...)
-	atomic[ipOffset+6] = byte(layers.IPProtocolIPv6Fragment)
-	binary.BigEndian.PutUint16(atomic[ipOffset+4:], uint16(len(atomic)-transportOffset))
+	atomic := atomicIPv6TCPFrame(logical)
 	batch := finiteTCPBatchFromFrames(t, [][]byte{atomic}, []packetview.TCPFragmentCompletion{{Known: true}}, logical, 0)
 	const version = packetwire.DirectOfflineTCPOriginalsVersion
 	wire, err := grpcadapter.ToPacketBatchWithOfflineTCPOriginalsForVersion(batch, version)
@@ -177,5 +171,16 @@ func TestDirectFiniteTCPOriginalsKnownZeroCompletesAtomicIPv6(t *testing.T) {
 	decoded, err := grpcadapter.FromPacketBatchWithOfflineTCPOriginalsForVersion(wire, version)
 	require.NoError(t, err)
 	require.Equal(t, atomic, decoded.Packets[0].TCPOriginals[0].Data())
-	require.Equal(t, []packetview.TCPFragmentCompletion{{Known: true}}, decoded.Packets[0].OfflineTCPOriginalFragmentCompletions)
+	require.Equal(t, []packetview.TCPFragmentCompletion{{Known: true}}, decoded.Packets[0].TCPOriginalFragmentCompletions)
+}
+
+func atomicIPv6TCPFrame(logical []byte) []byte {
+	const ipv6Header, ipOffset = 40, 14
+	const transportOffset = ipv6Header + ipOffset
+	fragment := []byte{byte(layers.IPProtocolTCP), 0, 0, 0, 0, 0, 0, 1}
+	atomic := append(bytes.Clone(logical[:transportOffset]), fragment...)
+	atomic = append(atomic, logical[transportOffset:]...)
+	atomic[ipOffset+6] = byte(layers.IPProtocolIPv6Fragment)
+	binary.BigEndian.PutUint16(atomic[ipOffset+4:], uint16(len(atomic)-transportOffset))
+	return atomic
 }

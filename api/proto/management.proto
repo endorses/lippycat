@@ -116,7 +116,8 @@ message HunterRegistration {
     bool reliable_live_fragment_capture = 17;
     // Offer version 1 for original TCP SIP records in finite replay.
     uint32 offline_tcp_originals_version = 18;
-    // Offer version 1 for original TCP SIP records from live capture.
+    // Offer version 1 for original TCP SIP records from live capture. Version 2
+    // also supports IP fragments on direct best-effort streams.
     uint32 live_tcp_originals_version = 19;
     // The TCP originals offer is for reliable finite custody.
     bool reliable_offline_tcp_originals = 20;

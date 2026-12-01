@@ -142,7 +142,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 				if !versioned || !radiusStreamSourceTrusted(ctx, hunterID) {
 					return status.Error(codes.Unauthenticated, "live TCP SIP originals require the verified packet registration peer")
 				}
-				if !p.supportsBestEffortLiveTCPRoute() {
+				if !p.supportsBestEffortLiveTCPVersion(liveTCPOriginals) {
 					return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 				}
 			}
@@ -210,7 +210,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			liveBits = forwardingContract.RawLinkTypeBits()
 			if liveFragments != 0 || liveTCPOriginals != 0 {
 				var closeRelay func()
-				liveRelay, liveCtx, closeRelay, err = p.openLivePacketRelay(ctx, hunterID, forwardingContract.Retired(), liveTCPOriginals != 0)
+				liveRelay, liveCtx, closeRelay, err = p.openLivePacketRelay(ctx, hunterID, forwardingContract.Retired(), liveTCPOriginals)
 				if err != nil {
 					return err
 				}
@@ -268,7 +268,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if liveRelay != nil {
 				err = verifyLiveTCPRelayBatch(batch)
 			} else {
-				internalBatch, err = p.decodeLiveTCPIngress(batch)
+				internalBatch, err = p.decodeLiveTCPIngress(batch, liveTCPOriginals)
 			}
 			if err != nil {
 				return err

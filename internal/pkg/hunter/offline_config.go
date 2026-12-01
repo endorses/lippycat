@@ -108,8 +108,8 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		if err != nil {
 			return err
 		}
-		if config.PreserveFragmentedTCPOriginals && (len(config.OfflineFiles) == 0 || profile != "best_effort") {
-			return errors.New("preserve-fragmented-tcp-originals requires best-effort file replay")
+		if config.PreserveFragmentedTCPOriginals && profile != "best_effort" {
+			return errors.New("preserve-fragmented-tcp-originals requires best-effort packet delivery")
 		}
 		if config.PreserveFragmentOriginals {
 			return errors.New("preserve-tcp-originals conflicts with preserve-fragment-originals")
@@ -181,7 +181,7 @@ func (config Config) preservesLiveFragmentOriginals() bool {
 }
 
 func (config Config) preservesLiveTCPOriginals() bool {
-	return config.PreserveTCPOriginals && len(config.OfflineFiles) == 0
+	return (config.PreserveTCPOriginals || config.PreserveFragmentedTCPOriginals) && len(config.OfflineFiles) == 0
 }
 
 func (config Config) supportsPhysicalCustodyAuthority() bool {

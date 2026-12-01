@@ -10,35 +10,40 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 )
 
+func (c Config) liveTCPOriginalsVersion() uint32 {
+	if !c.PreserveLiveTCPOriginals {
+		return 0
+	}
+	if c.PreserveFragmentedTCPOriginals {
+		return packetwire.DirectLiveTCPOriginalsVersion
+	}
+	return packetwire.LiveTCPOriginalsVersion
+}
+
 // liveOriginalsStream owns the immutable capability selection for one
 // authenticated stream. A reconnect always supplies a new selection.
 type liveOriginalsStream struct {
 	data.DataService_StreamPacketsClient
-	bits uint32
-	tcp  bool
+	bits       uint32
+	tcpVersion uint32
 }
 
 func (s *liveOriginalsStream) RawLinkTypeBits() uint32 { return s.bits }
 func (*liveOriginalsStream) PacketViewProfile() uint32 { return packetwire.OriginalPacketViewProfile }
 func (s *liveOriginalsStream) LiveFragmentOriginalsVersion() uint32 {
-	if s.tcp {
+	if s.tcpVersion != 0 {
 		return 0
 	}
 	return packetwire.LiveFragmentOriginalsVersion
 }
-func (s *liveOriginalsStream) LiveTCPOriginalsVersion() uint32 {
-	if s.tcp {
-		return packetwire.LiveTCPOriginalsVersion
-	}
-	return 0
-}
+func (s *liveOriginalsStream) LiveTCPOriginalsVersion() uint32 { return s.tcpVersion }
 
 func (s *liveOriginalsStream) Send(batch *data.PacketBatch) error {
 	if err := packetwire.ValidateBatchLinkTypes(batch, s.bits); err != nil {
 		return err
 	}
-	if s.tcp {
-		if err := packetwire.ValidateBatchWithLiveTCPOriginals(batch, s.PacketViewProfile()); err != nil {
+	if s.tcpVersion != 0 {
+		if err := packetwire.ValidateBatchWithLiveTCPOriginalsForVersion(batch, s.PacketViewProfile(), s.tcpVersion); err != nil {
 			return err
 		}
 	} else if err := packetwire.ValidateBatchWithLiveFragmentOriginals(batch, s.PacketViewProfile()); err != nil {

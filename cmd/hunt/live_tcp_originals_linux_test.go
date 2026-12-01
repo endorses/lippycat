@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/assert"
@@ -25,31 +26,7 @@ import (
 )
 
 func TestHuntVoIPLiveTCPOriginalsReachCentralPCAP(t *testing.T) {
-	if os.Getenv("LIPPYCAT_TEST_KERNEL_VETH") != "1" {
-		t.Skip("requires an isolated network namespace")
-	}
-	interfaces, err := net.Interfaces()
-	require.NoError(t, err)
-	for _, iface := range interfaces {
-		require.Contains(t, []string{"lo", "tunl0"}, iface.Name, "run in a fresh network namespace")
-		require.Zero(t, iface.Flags&net.FlagUp)
-	}
-	enableLiveFragmentLoopback(t)
-	attrs := netlink.NewLinkAttrs()
-	attrs.Name = "lc-hunt-tcp"
-	pair := &netlink.Veth{LinkAttrs: attrs, PeerName: "lc-tcp-send"}
-	require.NoError(t, netlink.LinkAdd(pair))
-	t.Cleanup(func() { require.NoError(t, netlink.LinkDel(pair)) })
-	recv, err := netlink.LinkByName(attrs.Name)
-	require.NoError(t, err)
-	tx, err := netlink.LinkByName(pair.PeerName)
-	require.NoError(t, err)
-	require.NoError(t, netlink.LinkSetUp(recv))
-	require.NoError(t, netlink.LinkSetUp(tx))
-	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, unix.Close(fd)) })
-
+	recv, tx, fd := newLiveTCPCapturePair(t)
 	runRoutes := func(t *testing.T, reliable bool) {
 		for _, route := range []struct {
 			name   string
@@ -71,6 +48,125 @@ func TestHuntVoIPLiveTCPOriginalsReachCentralPCAP(t *testing.T) {
 	}
 	runRoutes(t, false)
 	t.Run("reliable", func(t *testing.T) { runRoutes(t, true) })
+}
+
+func newLiveTCPCapturePair(t *testing.T) (recv, tx netlink.Link, fd int) {
+	t.Helper()
+	if os.Getenv("LIPPYCAT_TEST_KERNEL_VETH") != "1" {
+		t.Skip("requires an isolated network namespace")
+	}
+	interfaces, err := net.Interfaces()
+	require.NoError(t, err)
+	for _, iface := range interfaces {
+		require.Contains(t, []string{"lo", "tunl0"}, iface.Name, "run in a fresh network namespace")
+		require.Zero(t, iface.Flags&net.FlagUp)
+	}
+	enableLiveFragmentLoopback(t)
+	attrs := netlink.NewLinkAttrs()
+	attrs.Name = "lc-hunt-tcp"
+	pair := &netlink.Veth{LinkAttrs: attrs, PeerName: "lc-tcp-send"}
+	require.NoError(t, netlink.LinkAdd(pair))
+	t.Cleanup(func() { require.NoError(t, netlink.LinkDel(pair)) })
+	recv, err = netlink.LinkByName(attrs.Name)
+	require.NoError(t, err)
+	tx, err = netlink.LinkByName(pair.PeerName)
+	require.NoError(t, err)
+	require.NoError(t, netlink.LinkSetUp(recv))
+	require.NoError(t, netlink.LinkSetUp(tx))
+	fd, err = unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, unix.Close(fd)) })
+
+	return recv, tx, fd
+}
+
+func TestHuntVoIPLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
+	recv, tx, fd := newLiveTCPCapturePair(t)
+	for _, family := range []struct {
+		name string
+		ipv6 bool
+	}{{name: "IPv4"}, {name: "IPv6", ipv6: true}} {
+		t.Run(family.name, func(t *testing.T) {
+			dir := t.TempDir()
+			output, calls := filepath.Join(dir, "selected.pcap"), filepath.Join(dir, "calls")
+			const edge, terminal = "live-fragmented-tcp-edge", "live-fragmented-tcp-receiver"
+			trust, ids := fragmentRelayTrust(t, edge, terminal)
+			config := fragmentRelayNodeConfig(dir, trust, terminal, ids[terminal])
+			config.WriteFile = output
+			config.PcapWriterConfig = processor.DefaultPcapWriterConfig()
+			config.PcapWriterConfig.Enabled, config.PcapWriterConfig.OutputDir = true, calls
+			p, err := processor.New(config)
+			require.NoError(t, err)
+			join := startVoIPReplayProcessor(t, p, &management.Filter{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true})
+			hunter := ids[edge]
+			stop := startLiveVoIPHunter(t, dir, recv.Attrs().Name, p.ListenAddr(), edge, hunter.cert, hunter.key,
+				func(err error) { assert.NoError(t, err) }, "--tls-ca="+trust, "--sip-port=5060", "--preserve-fragmented-tcp-originals")
+			require.Eventually(t, func() bool {
+				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: edge})
+				if err != nil || len(status.GetHunters()) != 1 || status.Hunters[0].Status != management.HunterStatus_STATUS_HEALTHY {
+					return false
+				}
+				log, err := os.ReadFile(filepath.Join(dir, "hunter.log"))
+				return err == nil && strings.Contains(string(log), "Packet capture started")
+			}, 12*time.Second, 25*time.Millisecond, "hunter did not reach v2 readiness and native capture")
+
+			fixture := filepath.Join(dir, "fixture.pcap")
+			originals, fallback, _ := writeFragmentedTCPReplayFixture(t, fixture, family.ipv6)
+			send := func(frame []byte) {
+				copy(frame, recv.Attrs().HardwareAddr)
+				copy(frame[6:], tx.Attrs().HardwareAddr)
+				require.NoError(t, unix.Sendto(fd, frame, 0, &unix.SockaddrLinklayer{Ifindex: tx.Attrs().Index}))
+			}
+			sent := readRelayFragmentReplay(t, fixture)
+			start := time.Now().Truncate(time.Microsecond)
+			for _, record := range sent {
+				send(record.frame)
+			}
+			minimum := int64(24 + 16 + len(fallback))
+			for _, record := range originals {
+				minimum += int64(16 + len(record.data))
+			}
+			require.Eventually(t, func() bool {
+				stat, err := os.Stat(output)
+				return err == nil && stat.Size() >= minimum && p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == 2
+			}, 5*time.Second, 20*time.Millisecond, "processor did not write the original TCP contributors and selected fallback")
+			udp := eventfixture.SIPFragmentFrames(t, family.ipv6, 70, "selected")
+			send(udp[1])
+			send(udp[0])
+			require.Eventually(t, func() bool {
+				return p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == 3
+			}, 5*time.Second, 20*time.Millisecond, "processor did not receive reassembled UDP while TCP originals v2 was active")
+			stop()
+			join()
+
+			actual := readRelayFragmentReplay(t, output)
+			require.Len(t, actual, len(originals)+2)
+			for i, frame := range actual {
+				require.Equal(t, len(frame.frame), frame.captured)
+				require.Equal(t, len(frame.frame), frame.length)
+				require.GreaterOrEqual(t, frame.timestampNS, start.UnixNano())
+				require.LessOrEqual(t, frame.timestampNS, time.Now().UnixNano())
+				if i < len(originals) {
+					require.Equal(t, sent[i].frame, frame.frame)
+				}
+			}
+			sip := gopacket.NewPacket(actual[len(originals)].frame, layers.LinkTypeEthernet, gopacket.Default)
+			tcp, ok := sip.TransportLayer().(*layers.TCP)
+			require.True(t, ok)
+			require.Equal(t, fallback, tcp.Payload)
+			datagram := gopacket.NewPacket(actual[len(originals)+1].frame, layers.LinkTypeEthernet, gopacket.Default)
+			udpLayer, ok := datagram.TransportLayer().(*layers.UDP)
+			require.True(t, ok)
+			require.Contains(t, string(udpLayer.Payload), "Call-ID: selected-fragmented")
+			paths, err := filepath.Glob(filepath.Join(calls, "*.pcap"))
+			require.NoError(t, err)
+			var callRecords [][]relayFragmentFrame
+			for _, path := range paths {
+				callRecords = append(callRecords, readRelayFragmentReplay(t, path))
+			}
+			require.ElementsMatch(t, [][]relayFragmentFrame{actual[:len(originals)+1], actual[len(originals)+1:]}, callRecords)
+		})
+	}
 }
 
 func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link, fd int, ipv6, reliable bool, relayIDs []string) {

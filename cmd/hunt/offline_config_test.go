@@ -388,10 +388,11 @@ func TestPreserveFragmentedTCPOriginalsCheckedHunterConfig(t *testing.T) {
 		config, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
 		return config.PreserveFragmentedTCPOriginals, err
 	}
-	_, err := resolve()
-	require.ErrorContains(t, err, "requires best-effort file replay")
-	require.NoError(t, commonFlags.Set("read-file", path))
 	configured, err := resolve()
+	require.NoError(t, err)
+	require.True(t, configured)
+	require.NoError(t, commonFlags.Set("read-file", path))
+	configured, err = resolve()
 	require.NoError(t, err)
 	require.True(t, configured)
 
@@ -417,5 +418,5 @@ func TestPreserveFragmentedTCPOriginalsCheckedHunterConfig(t *testing.T) {
 		viper.Set(key, value)
 	}
 	_, err = resolve()
-	require.ErrorContains(t, err, "requires best-effort file replay")
+	require.ErrorContains(t, err, "requires best-effort packet delivery")
 }

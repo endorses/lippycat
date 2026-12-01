@@ -266,9 +266,9 @@ func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error
 	case liveFragmentSchema:
 		return signedwire.Validate(raw, (&data.LiveFragmentOriginals{}).ProtoReflect().Descriptor())
 	case offlineTCPSchema:
-		return validateDurableOfflineTCPWire(raw)
+		return validateDurableTCPV1Wire(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor(), 2, ErrOfflineTCPOriginalsUnsupported)
 	case liveTCPSchema:
-		return signedwire.Validate(raw, (&data.LiveTCPOriginals{}).ProtoReflect().Descriptor())
+		return validateDurableTCPV1Wire(raw, (&data.LiveTCPOriginals{}).ProtoReflect().Descriptor(), 6, ErrLiveTCPOriginalsUnsupported)
 	}
 	closed := schema >= offlineSidecarSchema
 	var seen uint32

@@ -416,8 +416,10 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
-	if contract.ReliableLiveTCPCapture && contract.LiveTCPOriginalsVersion == 0 ||
-		contract.LiveTCPOriginalsVersion != 0 && (contract.LiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion ||
+	liveTCPVersion := contract.LiveTCPOriginalsVersion
+	if contract.ReliableLiveTCPCapture && liveTCPVersion == 0 ||
+		liveTCPVersion != 0 && (!packetwire.SupportsDirectLiveTCPOriginalsVersion(liveTCPVersion) ||
+			contract.ReliableLiveTCPCapture && liveTCPVersion != packetwire.LiveTCPOriginalsVersion ||
 			profile != packetwire.OriginalPacketViewProfile || !contract.ReliableLiveTCPCapture && (offline != 0 || contract.FragmentOriginalsVersion != 0) ||
 			contract.LiveFragmentOriginalsVersion != 0 && (!contract.ReliableLiveTCPCapture || !contract.ReliableLiveFragmentCapture) ||
 			contract.OfflineTCPOriginalsVersion != 0 && (!contract.ReliableLiveTCPCapture || !contract.ReliableOfflineTCPOriginals) ||

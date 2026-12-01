@@ -64,7 +64,7 @@ func (m *Manager) advanceFinitePublisher(observer replayObservationProcessor, at
 // no parser or policy locks. Each attempt rechecks the original authority.
 func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
 	if envelope != nil && (!m.config.PreserveTCPOriginals && (len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0) ||
-		!m.config.PreserveFragmentedTCPOriginals && len(envelope.OfflineTCPOriginalFragmentCompletions) != 0) {
+		!m.config.PreserveFragmentedTCPOriginals && len(envelope.TCPOriginalFragmentCompletions) != 0) {
 		envelope.ReleaseLocalSelection()
 		envelope.ReleaseForwardingPayload()
 		return packetwire.ErrOfflineTCPOriginalsUnsupported

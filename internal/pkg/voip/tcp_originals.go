@@ -162,6 +162,14 @@ func retainFiniteFragmentTCPOriginal(info capture.PacketInfo, owner *sipretentio
 // live Ethernet TCP segment for native tap PCAP output. The live TCP capture
 // stamp proves eligibility independently of the fragment group's generation.
 func RetainLiveFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (marker any, release func(), err error) {
+	return retainLiveFragmentTCPOriginal(info, owner, false)
+}
+
+func retainLiveWireFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (marker any, release func(), err error) {
+	return retainLiveFragmentTCPOriginal(info, owner, true)
+}
+
+func retainLiveFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner, wire bool) (marker any, release func(), err error) {
 	group := info.FragmentOriginalRecords()
 	if group.Len() == 0 || info.Provenance != nil || info.OriginalRecord() != nil {
 		return nil, nil, nil
@@ -186,15 +194,18 @@ func RetainLiveFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.
 	if _, err := capture.VerifyLiveFragmentRecipeScope(group, info.Packet.Data(), info.LinkType, nil); err != nil {
 		return nil, nil, nil
 	}
-	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner, false)
+	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner, wire)
 }
 
 func retainVerifiedFragmentTCPOriginal(info capture.PacketInfo, group *packetview.FragmentOriginals, tcp *layers.TCP, encapsulation observationscope.Scope, observation tcpOriginalObservation, owner *sipretention.Owner, wire bool) (any, func(), error) {
 	payload := uint64(0)
 	for i := 0; i < group.Len(); i++ {
 		raw, link, ci, _, known := group.Record(i)
-		if !known || ci.Timestamp.IsZero() || ci.Length != len(raw) ||
-			wire && !capture.OfflineTCPFragmentRecordEligible(raw, link, ci, info.Provenance.Context) {
+		if !known || ci.Timestamp.IsZero() || ci.Length != len(raw) {
+			return nil, nil, nil
+		}
+		if wire && (observation.liveGeneration == 0 && !capture.OfflineTCPFragmentRecordEligible(raw, link, ci, info.Provenance.Context) ||
+			observation.liveGeneration != 0 && !capture.LiveTCPFragmentRecordEligible(raw, link, ci)) {
 			return nil, nil, nil
 		}
 		payload += uint64(len(raw))
@@ -447,15 +458,25 @@ func (g *TCPContributors) LiveCaptureGeneration() uint64 {
 // LiveObservation returns borrowed capture facts and ordinals for the live TCP
 // wire sidecar. Fragment-backed groups are available locally through Records.
 func (g *TCPContributors) LiveObservation() (packetview.LiveTCPProvenance, []uint64) {
-	if g == nil {
+	provenance, ordinals, members := g.liveWireObservation()
+	if len(members) != 0 {
 		return packetview.LiveTCPProvenance{}, nil
+	}
+	return provenance, ordinals
+}
+
+// liveWireObservation returns capture proof and optional per-record fragment
+// membership. Both slices borrow the contributor owner's lease.
+func (g *TCPContributors) liveWireObservation() (packetview.LiveTCPProvenance, []uint64, []packetview.TCPFragmentCompletion) {
+	if g == nil {
+		return packetview.LiveTCPProvenance{}, nil, nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.group == nil || g.group.live.PolicyGeneration == 0 || g.group.hasFragments {
-		return packetview.LiveTCPProvenance{}, nil
+	if g.group == nil || g.group.live.PolicyGeneration == 0 || g.group.hasFragments && g.group.completions == nil {
+		return packetview.LiveTCPProvenance{}, nil, nil
 	}
-	return g.group.live, g.group.ordinals
+	return g.group.live, g.group.ordinals, g.group.completions
 }
 
 // Retain creates independent result ownership using the same producer budget.

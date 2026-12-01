@@ -35,8 +35,8 @@ func ToPacketBatchWithOfflineTCPOriginalsForVersion(batch *pipeline.PacketBatch,
 		if err != nil {
 			return nil, err
 		}
-		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || len(envelope.OfflineTCPOriginalFragmentCompletions) != 0 {
-			packet.OfflineTcpOriginals, err = packetwire.BorrowOfflineTCPOriginalsForVersion(packet, envelope.TCPOriginals, envelope.TCPOriginalOrdinals, envelope.OfflineTCPOriginalFragmentCompletions, version)
+		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || len(envelope.TCPOriginalFragmentCompletions) != 0 {
+			packet.OfflineTcpOriginals, err = packetwire.BorrowOfflineTCPOriginalsForVersion(packet, envelope.TCPOriginals, envelope.TCPOriginalOrdinals, envelope.TCPOriginalFragmentCompletions, version)
 			if err != nil {
 				return nil, err
 			}
@@ -134,10 +134,10 @@ func attachVerifiedTCPOriginals(envelope *pipeline.PacketEnvelope, records []pac
 		envelope.TCPOriginals = append(envelope.TCPOriginals, original)
 		envelope.TCPOriginalOrdinals = append(envelope.TCPOriginalOrdinals, record.PhysicalOrdinal)
 		if record.FragmentCompletion.Known {
-			if envelope.OfflineTCPOriginalFragmentCompletions == nil {
-				envelope.OfflineTCPOriginalFragmentCompletions = make([]packetview.TCPFragmentCompletion, len(records))
+			if envelope.TCPOriginalFragmentCompletions == nil {
+				envelope.TCPOriginalFragmentCompletions = make([]packetview.TCPFragmentCompletion, len(records))
 			}
-			envelope.OfflineTCPOriginalFragmentCompletions[i] = record.FragmentCompletion
+			envelope.TCPOriginalFragmentCompletions[i] = record.FragmentCompletion
 		}
 	}
 	return nil

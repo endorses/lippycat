@@ -140,12 +140,13 @@ func TestLiveTCPOriginalsSkipSecondPolicySampleForControl(t *testing.T) {
 }
 
 func TestLiveFragmentTCPOriginalStampRequiresNativeCurrentPublication(t *testing.T) {
-	for _, mode := range []string{"eligible", "udp", "fragment-only", "unsupported-native-source", "publication-retired", "truncated-completion"} {
+	for _, mode := range []string{"eligible", "udp", "tcp-only", "tcp-only-udp", "tcp-only-unsupported", "fragment-only", "unsupported-native-source", "publication-retired", "truncated-completion"} {
 		t.Run(mode, func(t *testing.T) {
 			at := time.Unix(1_700_000_000, 5678).UTC()
 			body := "a payload with room for more than one fragment"
 			var datagrams [][]byte
-			if mode == "udp" {
+			udp := mode == "udp" || mode == "tcp-only-udp"
+			if udp {
 				datagrams = udpFragmentFrames(t, false, 5060, []byte(body))
 			} else {
 				whole := liveTCPObservationFrame(t, body, at, false)
@@ -196,8 +197,9 @@ func TestLiveFragmentTCPOriginalStampRequiresNativeCurrentPublication(t *testing
 			restore := SetPacketObserver(func(info *PacketInfo) { observed = append(observed, *info) })
 			defer restore()
 			checks := 0
-			ready := mode != "unsupported-native-source"
-			opts := CaptureOptions{ReassembleIPFragments: true, RetainFragmentOriginals: true, RetainLiveTCPOriginals: mode != "fragment-only",
+			ready := mode != "unsupported-native-source" && mode != "tcp-only-unsupported"
+			tcpOnly := mode == "tcp-only" || mode == "tcp-only-udp" || mode == "tcp-only-unsupported"
+			opts := CaptureOptions{ReassembleIPFragments: true, RetainFragmentOriginals: !tcpOnly, RetainLiveTCPFragmentOriginals: tcpOnly, RetainLiveTCPOriginals: mode != "fragment-only",
 				liveTCPOriginalsReady: &ready, sourceScope: scope, sourceIndex: 9, PhysicalPolicyGeneration: func() uint64 {
 					checks++
 					if mode == "publication-retired" && checks > 5 {
@@ -210,18 +212,28 @@ func TestLiveFragmentTCPOriginalStampRequiresNativeCurrentPublication(t *testing
 			info := observed[0]
 			group := info.FragmentOriginalRecords()
 			require.Same(t, group, (PacketInfo{Packet: info.Packet}).FragmentOriginalRecords())
+			if tcpOnly && (udp || !ready) {
+				require.Nil(t, group)
+				if udp {
+					require.Equal(t, []byte(body), info.Packet.TransportLayer().(*layers.UDP).Payload)
+				} else {
+					require.Equal(t, []byte(body), info.Packet.TransportLayer().(*layers.TCP).Payload)
+				}
+				return
+			}
 			require.EqualValues(t, 7, group.PhysicalPolicyGeneration())
 			require.Nil(t, info.OriginalRecord())
 			require.EqualValues(t, 91, CapturePolicyGeneration(info.Packet))
 			stamp, known := LiveFragmentTCPOriginalObservationForPacket(info.Packet, group)
-			require.Equal(t, mode == "eligible", known)
+			eligible := mode == "eligible" || mode == "tcp-only"
+			require.Equal(t, eligible, known)
 			_, knownOrdinary := LiveTCPOriginalObservationForPacket(info.Packet)
 			require.False(t, knownOrdinary)
 			payload, metadata, valid := RetainedAncillaryCosts(info.Packet.Metadata().AncillaryData)
 			require.True(t, valid)
 			require.EqualValues(t, len(group.Data()), payload)
 			require.Positive(t, metadata)
-			if mode != "eligible" {
+			if !eligible {
 				return
 			}
 			require.Equal(t, LiveTCPOriginalObservation{CaptureEpoch: scope.CaptureEpoch(), HandleIndex: 9, PhysicalOrdinal: 1, PolicyGeneration: 7, Timestamp: at.Add(-time.Nanosecond)}, stamp)

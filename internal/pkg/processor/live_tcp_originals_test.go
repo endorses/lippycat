@@ -49,7 +49,9 @@ func TestLiveTCPOriginalsRegistrationRequiresOrdinaryAuthenticatedTerminal(t *te
 		name   string
 		mutate func(*management.HunterRegistration)
 	}{
-		{"future version", func(offer *management.HunterRegistration) { offer.LiveTcpOriginalsVersion++ }},
+		{"future version", func(offer *management.HunterRegistration) {
+			offer.LiveTcpOriginalsVersion = packetwire.DirectLiveTCPOriginalsVersion + 1
+		}},
 		{"unversioned", func(offer *management.HunterRegistration) { offer.PacketStreamRegistrationVersion = 0 }},
 		{"legacy view", func(offer *management.HunterRegistration) { offer.PacketViewProfile = 0 }},
 		{"file provenance", func(offer *management.HunterRegistration) { offer.OfflineProvenanceVersion = 1 }},
@@ -128,6 +130,144 @@ func (s *liveTCPReliableOpen) Recv() (*data.ReliablePacketMessage, error) {
 	return s.open, nil
 }
 
+func TestDirectLiveTCPOriginalsRegistrationExcludesRelayAndReliableRoutes(t *testing.T) {
+	const hunterID = "edge.example.test"
+	p, _ := prepareReplayIngress(t, hunterID)
+	auth := replayPeerContext(t.Context(), hunterID, "direct-live-tcp-leaf")
+	offer := liveTCPOriginalsRequest(hunterID)
+	offer.LiveTcpOriginalsVersion = packetwire.DirectLiveTCPOriginalsVersion
+	_, err := p.RegisterHunter(t.Context(), offer)
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+	for _, test := range []struct {
+		name   string
+		mutate func(*management.HunterRegistration)
+	}{
+		{"reliable TCP", func(req *management.HunterRegistration) { req.ReliableLiveTcpCapture = true }},
+		{"live fragments", func(req *management.HunterRegistration) {
+			req.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+		}},
+		{"file provenance", func(req *management.HunterRegistration) {
+			req.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
+		}},
+		{"legacy view", func(req *management.HunterRegistration) { req.PacketViewProfile = 0 }},
+		{"unversioned stream", func(req *management.HunterRegistration) { req.PacketStreamRegistrationVersion = 0 }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			invalid := proto.CloneOf(offer)
+			test.mutate(invalid)
+			_, err := p.RegisterHunter(auth, invalid)
+			require.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+	p.config.LIHandover.Enabled = true
+	_, err = p.RegisterHunter(auth, offer)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	p.config.LIHandover.Enabled = false
+	p.upstreamManager = &upstream.Manager{}
+	_, err = p.RegisterHunter(auth, offer)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	p.upstreamManager = nil
+	response, err := p.RegisterHunter(auth, offer)
+	require.NoError(t, err)
+	require.Equal(t, packetwire.DirectLiveTCPOriginalsVersion, response.LiveTcpOriginalsVersion)
+	require.Len(t, response.PacketStreamGeneration, streamregistration.GenerationSize)
+
+	header, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(auth, response.PacketStreamGeneration))
+	reliable := &liveTCPReliableOpen{
+		ctx: metadata.NewIncomingContext(auth, header),
+		open: &data.ReliablePacketMessage{
+			ProtocolVersion: packetreceipt.ProtocolVersion, LiveTcpOriginalsVersion: packetwire.DirectLiveTCPOriginalsVersion,
+			Identity: &data.RawPacketIdentity{
+				SourceId: hunterID, ProducerSessionId: "sender", CaptureEpoch: "run", DestinationId: "central", AckScope: "receiver",
+			},
+		},
+	}
+	err = p.StreamReliablePackets(reliable)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.ErrorContains(t, err, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+}
+
+func TestDirectLiveTCPOriginalsPinsExactVersionBeforeReceipt(t *testing.T) {
+	const hunterID = "edge.example.test"
+	p, _ := prepareReplayIngress(t, hunterID)
+	auth := replayPeerContext(t.Context(), hunterID, "direct-live-tcp-leaf")
+	register := func(version uint32) (context.Context, metadata.MD) {
+		t.Helper()
+		offer := liveTCPOriginalsRequest(hunterID)
+		offer.LiveTcpOriginalsVersion = version
+		response, err := p.RegisterHunter(auth, offer)
+		require.NoError(t, err)
+		require.Equal(t, version, response.LiveTcpOriginalsVersion)
+		header, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(auth, response.PacketStreamGeneration))
+		return metadata.NewIncomingContext(auth, header), header
+	}
+	noReceipt := func() {
+		t.Helper()
+		require.Zero(t, p.hunterManager.GetAll(hunterID)[0].PacketsReceived)
+		require.Zero(t, p.packetWorkSnapshot().GetProcessedPacketProducts())
+		require.Empty(t, p.packetBatchReports().GetReports())
+	}
+	probe := &data.PacketBatch{HunterId: hunterID}
+	legacy := liveTCPOriginalsFixture(t, hunterID)
+	direct := proto.CloneOf(legacy)
+	direct.Packets[0].LiveTcpOriginals.Version = packetwire.DirectLiveTCPOriginalsVersion
+	ctx, header := register(packetwire.DirectLiveTCPOriginalsVersion)
+	foreign := replayPeerContext(t.Context(), hunterID, "replacement-live-tcp-leaf")
+	learned := &data.PacketBatch{HunterId: hunterID, LearnedEvidenceVersions: []uint32{1}}
+	for _, test := range []struct {
+		name string
+		ctx  context.Context
+		open *data.PacketBatch
+		code codes.Code
+	}{
+		{"different peer leaf", metadata.NewIncomingContext(foreign, header), probe, codes.PermissionDenied},
+		{"payload before readiness", ctx, direct, codes.InvalidArgument},
+		{"learned evidence offer", ctx, learned, codes.FailedPrecondition},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stream := &mockStreamPacketsServer{ctx: test.ctx, recvBatches: []*data.PacketBatch{test.open}}
+			require.Equal(t, test.code, status.Code(p.StreamPackets(stream)))
+			require.Empty(t, stream.sentControls)
+			noReceipt()
+		})
+	}
+	learnedData := proto.CloneOf(direct)
+	learnedData.LearnedEvidenceVersions = []uint32{1}
+	signedSelection := proto.CloneOf(direct)
+	signedSelection.Packets[0].CaptureSelectionProof = []byte{1}
+	for _, test := range []struct {
+		name    string
+		version uint32
+		payload *data.PacketBatch
+		code    codes.Code
+	}{
+		{"legacy payload under direct profile", packetwire.DirectLiveTCPOriginalsVersion, legacy, codes.InvalidArgument},
+		{"direct payload under legacy profile", packetwire.LiveTCPOriginalsVersion, direct, codes.InvalidArgument},
+		{"learned evidence in direct data", packetwire.DirectLiveTCPOriginalsVersion, learnedData, codes.FailedPrecondition},
+		{"signed selection in direct data", packetwire.DirectLiveTCPOriginalsVersion, signedSelection, codes.FailedPrecondition},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, _ := register(test.version)
+			stream := &mockStreamPacketsServer{ctx: ctx, recvBatches: []*data.PacketBatch{probe, test.payload}}
+			require.Equal(t, test.code, status.Code(p.StreamPackets(stream)))
+			require.Len(t, stream.sentControls, 1)
+			require.Equal(t, test.version, stream.sentControls[0].LiveTcpOriginalsVersion)
+			require.Zero(t, stream.sentControls[0].AckSequence)
+			noReceipt()
+		})
+	}
+
+	ctx, _ = register(packetwire.DirectLiveTCPOriginalsVersion)
+	stream := &mockStreamPacketsServer{ctx: ctx, recvBatches: []*data.PacketBatch{probe, direct}}
+	require.ErrorIs(t, p.StreamPackets(stream), io.EOF)
+	require.Len(t, stream.sentControls, 2)
+	require.Equal(t, packetwire.DirectLiveTCPOriginalsVersion, stream.sentControls[0].LiveTcpOriginalsVersion)
+	require.Equal(t, direct.Sequence, stream.sentControls[1].AckSequence)
+	require.EqualValues(t, 1, p.hunterManager.GetAll(hunterID)[0].PacketsReceived)
+	require.EqualValues(t, 1, p.packetWorkSnapshot().GetProcessedPacketProducts())
+	require.Len(t, p.packetBatchReports().GetReports(), 1)
+}
+
 func TestLiveTCPOriginalsLogicalProjectionPreservesPhysicalOutput(t *testing.T) {
 	const hunterID = "live-edge"
 	wire := liveTCPOriginalsFixture(t, hunterID)
@@ -140,10 +280,10 @@ func TestLiveTCPOriginalsLogicalProjectionPreservesPhysicalOutput(t *testing.T) 
 	} {
 		invalid := proto.CloneOf(wire)
 		mutate(invalid)
-		_, err := p.decodeLiveTCPIngress(invalid)
+		_, err := p.decodeLiveTCPIngress(invalid, packetwire.LiveTCPOriginalsVersion)
 		require.Equal(t, codes.InvalidArgument, status.Code(err))
 	}
-	batch, err := p.decodeLiveTCPIngress(wire)
+	batch, err := p.decodeLiveTCPIngress(wire, packetwire.LiveTCPOriginalsVersion)
 	require.NoError(t, err)
 	require.True(t, batch.HasLiveTransportTCPOriginals())
 	require.False(t, batch.HistoricalReplay)
@@ -192,7 +332,7 @@ func TestLiveTCPOriginalsEventAnalysisKeepsCheckedPhysicalScope(t *testing.T) {
 	for handle := range uint32(2) {
 		wire.Sequence = uint64(handle) + 1
 		wire.Packets[0].LiveTcpOriginals.HandleIndex = handle
-		batch, err := p.decodeLiveTCPIngress(wire)
+		batch, err := p.decodeLiveTCPIngress(wire, packetwire.LiveTCPOriginalsVersion)
 		require.NoError(t, err)
 		logical, err := batch.ToProcessingProtoBatchE()
 		require.NoError(t, err)

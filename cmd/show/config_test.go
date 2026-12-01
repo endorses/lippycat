@@ -1214,13 +1214,21 @@ func TestShowConfigEffectiveFragmentedTCPOriginals(t *testing.T) {
 		require.Equal(t, effective, rows[key]["effective"])
 		require.Equal(t, status, rows[key]["status"])
 		require.Equal(t, source, rows[key]["source"])
-		require.Equal(t, "voip_tcp_direct_file_replay", rows[key]["scope"])
+		if mode == "live" {
+			require.Equal(t, "voip_tcp_direct_live_capture", rows[key]["scope"])
+			if status == "active" {
+				require.Equal(t, map[string]any{"availability": "unavailable", "reason": "capture_not_started"}, rows[key]["backend"])
+			}
+		} else {
+			require.Equal(t, "voip_tcp_direct_file_replay", rows[key]["scope"])
+		}
 		return rows[legacy]
 	}
 	require.Nil(t, check("offline", "active", "viper", true, true)["effective"])
-	check("live", "inapplicable", "viper", true, nil)
+	check("live", "active", "viper", true, true)
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "reliable")
 	check("offline", "inactive", "viper", true, nil)
+	check("live", "inactive", "viper", true, nil)
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS", "false")
 	require.Equal(t, true, check("offline", "active", "environment", false, false)["effective"])

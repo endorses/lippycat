@@ -25,6 +25,17 @@ func (p *Processor) supportsBestEffortLiveTCPRoute() bool {
 	return p.supportsLiveTCPOriginals() || p.supportsLiveFragmentPacketRelay()
 }
 
+func (p *Processor) supportsBestEffortLiveTCPVersion(version uint32) bool {
+	switch version {
+	case packetwire.LiveTCPOriginalsVersion:
+		return p.supportsBestEffortLiveTCPRoute()
+	case packetwire.DirectLiveTCPOriginalsVersion:
+		return p.supportsLiveTCPOriginals()
+	default:
+		return false
+	}
+}
+
 func (p *Processor) supportsReliableLiveTCPIngress() bool {
 	return p.supportsLiveTCPOriginals() && p.packetCustody != nil
 }
@@ -34,14 +45,16 @@ func (p *Processor) supportsReliableLiveTCPRoute() bool {
 }
 
 func (p *Processor) checkLiveTCPRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, view, offline uint32, mode management.ForwardingMode) error {
-	if req.LiveTcpOriginalsVersion == 0 {
+	version := req.LiveTcpOriginalsVersion
+	if version == 0 {
 		if req.ReliableLiveTcpCapture {
 			return status.Error(codes.InvalidArgument, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
 		return nil
 	}
 	reliable := req.ReliableLiveTcpCapture
-	if req.LiveTcpOriginalsVersion != packetwire.LiveTCPOriginalsVersion || packetVersion != streamregistration.Version ||
+	if !packetwire.SupportsDirectLiveTCPOriginalsVersion(version) || reliable && version != packetwire.LiveTCPOriginalsVersion ||
+		packetVersion != streamregistration.Version ||
 		view != packetwire.OriginalPacketViewProfile || !reliable && offline != 0 || mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
 		req.EventForwarding.GetRequestedMode() == management.ForwardingMode_FORWARDING_MODE_EVENTS ||
 		req.FragmentOriginalsVersion != 0 && (!reliable || !req.ReliableFragmentReplay) ||
@@ -52,20 +65,20 @@ func (p *Processor) checkLiveTCPRegistration(ctx context.Context, req *managemen
 	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
 		return status.Error(codes.Unauthenticated, "live TCP SIP original registration must match the verified client certificate")
 	}
-	if reliable && !p.supportsReliableLiveTCPRoute() || !reliable && !p.supportsBestEffortLiveTCPRoute() {
+	if reliable && !p.supportsReliableLiveTCPRoute() || !reliable && !p.supportsBestEffortLiveTCPVersion(version) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	return nil
 }
 
-func (p *Processor) decodeLiveTCPIngress(batch *data.PacketBatch) (*source.PacketBatch, error) {
+func (p *Processor) decodeLiveTCPIngress(batch *data.PacketBatch, version uint32) (*source.PacketBatch, error) {
 	if !p.supportsLiveTCPOriginals() {
 		return nil, status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	if err := checkLiveTCPIngressPolicy(batch); err != nil {
 		return nil, err
 	}
-	decoded, err := source.FromProtoBatchWithLiveTCPOriginalsE(batch)
+	decoded, err := source.FromProtoBatchWithLiveTCPOriginalsForVersionE(batch, version)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid live TCP SIP original batch: %v", err)
 	}

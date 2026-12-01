@@ -196,7 +196,7 @@ func encodeFiniteReplayBatch(preserveFragments bool, requiredTCPVersion uint32, 
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	for _, packet := range batch.Packets {
-		if packet != nil && (len(packet.TCPOriginals) != 0 || len(packet.TCPOriginalOrdinals) != 0 || len(packet.OfflineTCPOriginalFragmentCompletions) != 0) {
+		if packet != nil && (len(packet.TCPOriginals) != 0 || len(packet.TCPOriginalOrdinals) != 0 || len(packet.TCPOriginalFragmentCompletions) != 0) {
 			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 		}
 	}
@@ -255,7 +255,7 @@ func (m *Manager) projectIndependentTCPSelection(packet *pipeline.PacketEnvelope
 	}
 	packet.TCPOriginals = nil
 	packet.TCPOriginalOrdinals = nil
-	packet.OfflineTCPOriginalFragmentCompletions = nil
+	packet.TCPOriginalFragmentCompletions = nil
 	packet.LiveTCPProvenance = nil
 }
 

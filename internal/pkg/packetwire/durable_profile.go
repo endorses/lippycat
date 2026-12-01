@@ -179,7 +179,7 @@ func validateDurableLiveTCPBatch(batch *data.PacketBatch, requireIdentity bool) 
 			return fmt.Errorf("packet %d: invalid live TCP SIP custody annotations", i)
 		}
 	}
-	return validateLiveTCPBatch(batch, requireIdentity)
+	return validateLiveTCPBatch(batch, requireIdentity, LiveTCPOriginalsVersion)
 }
 
 func ordinaryTCPPolicy(raw []byte) bool {

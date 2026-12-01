@@ -37,19 +37,30 @@ type finiteReplayStream struct {
 	closed  chan struct{}
 }
 
-type liveTCPTestStream struct{ finiteReplayStream }
+type liveTCPTestStream struct {
+	finiteReplayStream
+	tcpVersion uint32
+}
 
-func (*liveTCPTestStream) LiveTCPOriginalsVersion() uint32 {
-	return packetwire.LiveTCPOriginalsVersion
+func (s *liveTCPTestStream) LiveTCPOriginalsVersion() uint32 {
+	return s.tcpVersion
 }
 
 func TestLiveTCPOriginalsLosePhysicalPublicationBeforeSend(t *testing.T) {
+	t.Run("v1", func(t *testing.T) { checkLiveTCPOriginalsLosePublication(t, packetwire.LiveTCPOriginalsVersion) })
+	t.Run("v2", func(t *testing.T) { checkLiveTCPOriginalsLosePublication(t, packetwire.DirectLiveTCPOriginalsVersion) })
+}
+
+func checkLiveTCPOriginalsLosePublication(t *testing.T, version uint32) {
+	t.Helper()
+	fragmented := version == packetwire.DirectLiveTCPOriginalsVersion
 	matcher := &revalidationFilter{}
 	matcher.current.Store(true)
 	var publication atomic.Uint64
 	publication.Store(1)
 	m, err := NewChecked(Config{
-		PreserveLiveTCPOriginals: true,
+		PreserveLiveTCPOriginals:       true,
+		PreserveFragmentedTCPOriginals: fragmented,
 		LiveFragmentPolicyCurrent: func(generation uint64) bool {
 			return publication.Load() == generation
 		},
@@ -58,12 +69,15 @@ func TestLiveTCPOriginalsLosePhysicalPublicationBeforeSend(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	m.applicationFilter = matcher
-	peer := &liveTCPTestStream{finiteReplayStream{batches: make(chan *data.PacketBatch, 1)}}
+	peer := &liveTCPTestStream{finiteReplayStream: finiteReplayStream{batches: make(chan *data.PacketBatch, 1)}, tcpVersion: version}
 	m.SetStream(peer)
 
 	packet := selectedRevalidationPacket()
 	packet.TCPOriginals = []*packetview.OriginalRecord{new(packetview.OriginalRecord)}
 	packet.TCPOriginalOrdinals = []uint64{17}
+	if fragmented {
+		packet.TCPOriginalFragmentCompletions = []packetview.TCPFragmentCompletion{{Ordinal: 17, Known: true}}
+	}
 	packet.LiveTCPProvenance = &packetview.LiveTCPProvenance{PolicyGeneration: 1, CompletionOrdinal: 17}
 	packet.DirectMatchedFilterIDs = []string{"withdrawn"}
 	releases := 0
@@ -80,6 +94,7 @@ func TestLiveTCPOriginalsLosePhysicalPublicationBeforeSend(t *testing.T) {
 	require.Equal(t, []byte{1}, wire.Packets[0].Data)
 	require.Nil(t, wire.Packets[0].LiveTcpOriginals)
 	require.Empty(t, packet.TCPOriginals)
+	require.Empty(t, packet.TCPOriginalFragmentCompletions)
 	require.Equal(t, 1, releases)
 	require.Zero(t, m.config.ForwardingPayloadPool.Snapshot().Bytes)
 }
@@ -91,7 +106,7 @@ func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {
 		packet := selectedRevalidationPacket()
 		packet.TCPOriginals = []*packetview.OriginalRecord{new(packetview.OriginalRecord)}
 		packet.TCPOriginalOrdinals = []uint64{17}
-		packet.OfflineTCPOriginalFragmentCompletions = []packetview.TCPFragmentCompletion{{Ordinal: 17, Known: true}}
+		packet.TCPOriginalFragmentCompletions = []packetview.TCPFragmentCompletion{{Ordinal: 17, Known: true}}
 		packet.DirectMatchedFilterIDs = []string{"withdrawn"}
 		packet.InheritedMatchedFilterIDs = []string{"other-dialog"}
 		packet.MatchedFilterIDs = []string{"other-dialog", "withdrawn"}
@@ -102,7 +117,7 @@ func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {
 	m.projectIndependentTCPSelection(active)
 	require.Len(t, active.TCPOriginals, 1)
 	require.Equal(t, []uint64{17}, active.TCPOriginalOrdinals)
-	require.Equal(t, []packetview.TCPFragmentCompletion{{Ordinal: 17, Known: true}}, active.OfflineTCPOriginalFragmentCompletions)
+	require.Equal(t, []packetview.TCPFragmentCompletion{{Ordinal: 17, Known: true}}, active.TCPOriginalFragmentCompletions)
 	require.Equal(t, []string{"withdrawn"}, active.MatchedFilterIDs)
 	require.Empty(t, active.InheritedMatchedFilterIDs)
 
@@ -111,7 +126,7 @@ func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {
 	m.projectIndependentTCPSelection(stale)
 	require.Empty(t, stale.TCPOriginals)
 	require.Empty(t, stale.TCPOriginalOrdinals)
-	require.Empty(t, stale.OfflineTCPOriginalFragmentCompletions)
+	require.Empty(t, stale.TCPOriginalFragmentCompletions)
 	require.Equal(t, []byte{1}, stale.Data)
 	require.Equal(t, []string{"other-dialog"}, stale.InheritedMatchedFilterIDs)
 }

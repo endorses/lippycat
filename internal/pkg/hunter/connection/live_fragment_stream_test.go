@@ -64,7 +64,16 @@ func TestLiveFragmentRegistrationRequiresExactVersionAndScope(t *testing.T) {
 }
 
 func TestLiveTCPOriginalsRequireExactRegistrationAndReadiness(t *testing.T) {
-	const version = packetwire.LiveTCPOriginalsVersion
+	t.Run("v1", func(t *testing.T) {
+		checkLiveTCPOriginalsRegistrationAndReadiness(t, packetwire.LiveTCPOriginalsVersion, packetwire.DirectLiveTCPOriginalsVersion)
+	})
+	t.Run("v2", func(t *testing.T) {
+		checkLiveTCPOriginalsRegistrationAndReadiness(t, packetwire.DirectLiveTCPOriginalsVersion, packetwire.LiveTCPOriginalsVersion)
+	})
+}
+
+func checkLiveTCPOriginalsRegistrationAndReadiness(t *testing.T, version, otherVersion uint32) {
+	t.Helper()
 	for _, row := range []struct {
 		name                string
 		offered             bool
@@ -73,16 +82,17 @@ func TestLiveTCPOriginalsRequireExactRegistrationAndReadiness(t *testing.T) {
 	}{
 		{"unsolicited registration", false, version, 0, false, false},
 		{"legacy registration", true, 0, 0, false, false},
-		{"future registration", true, version + 1, 0, false, false},
+		{"different registration", true, otherVersion, 0, false, false},
 		{"unsolicited readiness", false, 0, version, true, false},
 		{"legacy readiness", true, version, 0, true, false},
-		{"future readiness", true, version, version + 1, true, false},
+		{"different readiness", true, version, otherVersion, true, false},
 		{"exact", true, version, version, true, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			m, client := newLegacyProcessorManager("packets", false)
 			m.connCtx = t.Context()
 			m.config.VoIPMode, m.config.PreserveLiveTCPOriginals = true, row.offered
+			m.config.PreserveFragmentedTCPOriginals = row.offered && version == packetwire.DirectLiveTCPOriginalsVersion
 			m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
 			client.response = &management.RegistrationResponse{
 				Accepted: true, AssignedId: m.config.HunterID, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
@@ -94,6 +104,7 @@ func TestLiveTCPOriginalsRequireExactRegistrationAndReadiness(t *testing.T) {
 			require.Equal(t, row.offered, client.request.GetLiveTcpOriginalsVersion() == version)
 			if row.offered {
 				require.Zero(t, client.request.GetOfflineProvenanceVersion())
+				require.Zero(t, client.request.GetOfflineTcpOriginalsVersion())
 			}
 			if !row.registration {
 				require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
@@ -120,7 +131,7 @@ func TestLiveTCPOriginalsRequireExactRegistrationAndReadiness(t *testing.T) {
 			require.NoError(t, err)
 			stream, ok := m.stream.(*liveOriginalsStream)
 			require.True(t, ok)
-			require.Equal(t, uint32(version), stream.LiveTCPOriginalsVersion())
+			require.Equal(t, version, stream.LiveTCPOriginalsVersion())
 			require.Zero(t, stream.LiveFragmentOriginalsVersion())
 			wire.control = &data.StreamControl{LiveTcpOriginalsVersion: version}
 			_, err = stream.Recv()

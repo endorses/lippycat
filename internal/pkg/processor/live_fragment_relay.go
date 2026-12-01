@@ -17,21 +17,21 @@ import (
 
 // Every origin uses one bounded, versioned stream through each packet relay.
 // Retiring either adjacent registration ends the route, including while idle.
-func (p *Processor) openLivePacketRelay(ctx context.Context, origin string, retired <-chan struct{}, tcpOriginals bool) (upstream.LiveFragmentRelay, context.Context, func(), error) {
+func (p *Processor) openLivePacketRelay(ctx context.Context, origin string, retired <-chan struct{}, tcpVersion uint32) (upstream.LiveFragmentRelay, context.Context, func(), error) {
 	release, err := p.attachLiveFragmentRelay(origin)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	terminal := p.supportsLiveFragmentIngress()
 	unsupported := packetwire.ErrLiveFragmentOriginalsUnsupported
-	if tcpOriginals {
+	if tcpVersion != 0 {
 		terminal = p.supportsLiveTCPOriginals()
 		unsupported = packetwire.ErrLiveTCPOriginalsUnsupported
 	}
 	if terminal {
 		return nil, ctx, release, nil
 	}
-	if !p.supportsLiveFragmentPacketRelay() {
+	if tcpVersion == packetwire.DirectLiveTCPOriginalsVersion || !p.supportsLiveFragmentPacketRelay() {
 		release()
 		return nil, nil, nil, status.Error(codes.FailedPrecondition, unsupported.Error())
 	}
@@ -44,7 +44,7 @@ func (p *Processor) openLivePacketRelay(ctx context.Context, origin string, reti
 		}
 	}()
 	open := p.upstreamManager.OpenLiveFragmentRelay
-	if tcpOriginals {
+	if tcpVersion != 0 {
 		open = p.upstreamManager.OpenLiveTCPRelay
 	}
 	relay, err := open(forwardCtx, origin)

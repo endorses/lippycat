@@ -112,7 +112,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.Nil(t, tcpOriginals.Effective)
 	fragmentedTCP := reportResource(t, report, PreserveFragmentedTCPOriginalsSetting.Key)
 	require.Equal(t, false, fragmentedTCP.Requested)
-	require.Equal(t, "inapplicable", fragmentedTCP.Status)
+	require.Equal(t, "inactive", fragmentedTCP.Status)
 	require.Nil(t, fragmentedTCP.Effective)
 	for key, value := range map[string]uint64{sipretentionconfig.PayloadKey: sipretention.DefaultPayloadBytes, sipretentionconfig.MetadataKey: sipretention.DefaultMetadataBytes} {
 		item := reportResource(t, report, key)

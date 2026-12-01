@@ -683,7 +683,7 @@ func (h *UDPPacketHandler) forwardBufferedPackets(callID string, packets []gopac
 		live, _ := pkt.(*retainedLiveRTPPacket)
 		info := capture.PacketInfo{Packet: pkt, Interface: interfaceName, LinkType: linkType}
 		if live != nil {
-			info.Packet = live.Packet
+			info = live.info
 		}
 		if retained, ok := pkt.(*retainedFileRTPPacket); ok {
 			if retained.resolution != resolution {

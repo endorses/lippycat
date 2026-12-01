@@ -891,6 +891,8 @@ VoIP capture controls resolve explicit flags, then exact environment variables, 
 
 Explicit false and empty port strings replace lower-priority settings. Empty policy strings retain the default policy. Boolean text must be a full `true` or `false` word; YAML booleans may also use native boolean values. Port and policy settings must be strings. Null, numeric, list and object values are rejected before capture, storage or network startup. A valid higher-priority value can override a malformed lower-priority value.
 
+Buffered live RTP keeps its own capture interface, link type, timestamp and record lengths. This also applies when SIP on another interface in the same configured mirror domain selects the call.
+
 **Features:**
 
 - SIP header extraction (From, To, P-Asserted-Identity)

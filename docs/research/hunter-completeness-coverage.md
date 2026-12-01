@@ -6923,3 +6923,7 @@ Finite hunter and tap use the same spans to decide whether selected output can c
 ### Tap upstream event choices
 
 The tap command resolves forwarding mode, delivery profile and spool exhaustion before debug startup using the documented role-specific environment variables. The chosen values and the resolved fallback option reach both destination authorization and each protocol’s runtime, including when a lower-priority source selected a different mode. Invalid choices identify the setting and allowed values. Tests cover defaults, expected spellings, precedence and a single validated command snapshot. [Tap runtime and precedence regressions](../../cmd/tap/event_upstream_choices_test.go).
+
+### Physical source of buffered live RTP
+
+The hunter retains the RTP record’s own capture facts while waiting for SIP selection in an explicitly shared mirror domain. A native regression selects a call from an Ethernet SIP interface while forwarding buffered RTP from a raw IPv4 interface. It checks interface and index, framing, original lengths, timestamp, capture scope, bytes and continuing inherited evidence. Both stamped and explicitly supplied originals use the retained owner and release their reservations after forwarding. [Native live RTP regression](../../internal/pkg/voip/live_buffered_rtp_source_test.go).

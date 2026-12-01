@@ -465,6 +465,8 @@ A live `hunt voip` parser can finish a TCP SIP message before its selection call
 
 Live RTP waiting for a call decision retains the call lifetime and any selection evidence already available. If signalling first selects the call later, the RTP can inherit that decision within the same capture generation. A reused Call-ID or endpoint cannot transfer an earlier dialog’s matches to the new dialog. An independent direct match on the RTP packet can still select it.
 
+Buffered live RTP keeps its own capture interface, link type, timestamp and record lengths. This also applies when SIP on another interface in the same configured mirror domain selects the call.
+
 VoIP hunter with TLS:
 
 <!-- i18n:skip -->

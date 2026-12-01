@@ -26,13 +26,26 @@ type retainedFileRTPPacket struct {
 // acquire a predicate added to the call later.
 type retainedLiveRTPPacket struct {
 	gopacket.Packet
+	info       capture.PacketInfo
 	resolution callregistry.MediaResolution
 	generation uint64
 	proof      capturepolicy.FilterSelectionProof
 }
 
-func (p *retainedLiveRTPPacket) retentionCost() (sipflow.RetentionCost, error) {
+func (p *retainedLiveRTPPacket) retentionCost(info capture.PacketInfo) (sipflow.RetentionCost, error) {
 	cost := sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(*p))}
+	if err := addRetainedRTPSourceCost(&cost, info); err != nil {
+		return cost, err
+	}
+	if group := info.FragmentOriginals; group != nil {
+		packetOnly := capture.PacketInfo{Packet: info.Packet}
+		if group != packetOnly.FragmentOriginalRecords() {
+			payload := uint64(len(group.Data()))
+			if err := cost.Add(sipflow.RetentionCost{Payload: payload, Metadata: group.RetainedBytes() - payload}); err != nil {
+				return cost, err
+			}
+		}
+	}
 	for _, key := range []string{p.resolution.CallID, p.resolution.CorrelationKey, p.resolution.PrivateCallKey} {
 		if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(len(key))}); err != nil {
 			return cost, err
@@ -46,20 +59,23 @@ func (p *retainedLiveRTPPacket) retentionCost() (sipflow.RetentionCost, error) {
 	return cost, nil
 }
 
+// Keep capture facts without retaining input queue leases or analysis attachments.
+func retainedRTPInfo(info capture.PacketInfo) capture.PacketInfo {
+	return capture.PacketInfo{
+		Packet: info.Packet, LinkType: info.LinkType, Interface: info.Interface,
+		Original:   info.Original,
+		Provenance: info.Provenance, SourcePath: info.SourcePath, SourceIndex: info.SourceIndex, SourceSequence: info.SourceSequence,
+		SourceInterfaceID: info.SourceInterfaceID, ObservationTime: info.ObservationTime, ObservationTimeKnown: info.ObservationTimeKnown,
+		ObservationScope: info.ObservationScope, NativeEncapsulationScope: info.NativeEncapsulationScope,
+		SelectionRevalidationOpaque: info.SelectionRevalidationOpaque,
+	}
+}
+
 func retainRTPPacketInfo(info capture.PacketInfo, resolution callregistry.MediaResolution) gopacket.Packet {
 	if info.Provenance == nil {
 		return info.Packet
 	}
-	return &retainedFileRTPPacket{
-		Packet: info.Packet, resolution: resolution,
-		info: capture.PacketInfo{
-			Packet: info.Packet, LinkType: info.LinkType, Interface: info.Interface, Original: info.Original,
-			Provenance: info.Provenance, SourcePath: info.SourcePath, SourceIndex: info.SourceIndex, SourceSequence: info.SourceSequence,
-			SourceInterfaceID: info.SourceInterfaceID, ObservationTime: info.ObservationTime, ObservationTimeKnown: info.ObservationTimeKnown,
-			ObservationScope: info.ObservationScope, NativeEncapsulationScope: info.NativeEncapsulationScope,
-			SelectionRevalidationOpaque: info.SelectionRevalidationOpaque,
-		},
-	}
+	return &retainedFileRTPPacket{Packet: info.Packet, resolution: resolution, info: retainedRTPInfo(info)}
 }
 
 func bufferedRTPRetentionCost(info capture.PacketInfo, resolution callregistry.MediaResolution) (sipflow.RetentionCost, error) {
@@ -71,16 +87,8 @@ func bufferedRTPRetentionCost(info capture.PacketInfo, resolution callregistry.M
 	if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(unsafe.Sizeof(retainedFileRTPPacket{}) + unsafe.Sizeof(*p))}); err != nil {
 		return cost, err
 	}
-	for _, text := range []string{info.Interface, info.SourcePath, p.SourcePath, resolution.CallID, resolution.CorrelationKey, resolution.PrivateCallKey} {
+	for _, text := range []string{p.SourcePath, resolution.CallID, resolution.CorrelationKey, resolution.PrivateCallKey} {
 		if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(len(text))}); err != nil {
-			return cost, err
-		}
-	}
-	for _, scopeBytes := range []int{info.ObservationScope.RetainedTextBytes(), info.NativeEncapsulationScope.RetainedTextBytes()} {
-		if scopeBytes < 0 {
-			return cost, sipretention.ErrTooLarge
-		}
-		if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(scopeBytes)}); err != nil {
 			return cost, err
 		}
 	}
@@ -102,15 +110,33 @@ func bufferedRTPRetentionCost(info capture.PacketInfo, resolution callregistry.M
 			return cost, err
 		}
 	}
+	if err := addRetainedRTPSourceCost(&cost, info); err != nil {
+		return cost, err
+	}
+	return cost, nil
+}
+
+func addRetainedRTPSourceCost(cost *sipflow.RetentionCost, info capture.PacketInfo) error {
+	if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(len(info.Interface)) + uint64(len(info.SourcePath))}); err != nil {
+		return err
+	}
+	for _, scopeBytes := range []int{info.ObservationScope.RetainedTextBytes(), info.NativeEncapsulationScope.RetainedTextBytes()} {
+		if scopeBytes < 0 {
+			return sipretention.ErrTooLarge
+		}
+		if err := cost.Add(sipflow.RetentionCost{Metadata: uint64(scopeBytes)}); err != nil {
+			return err
+		}
+	}
 	if info.Original != nil && info.Original != capture.OriginalRecordForPacket(info.Packet) {
 		size, ok := capture.RetainedOriginalRecordSize(info.Original)
 		if !ok {
-			return cost, sipretention.ErrTooLarge
+			return sipretention.ErrTooLarge
 		}
 		payload := uint64(len(info.Original.Data()))
 		if err := cost.Add(sipflow.RetentionCost{Payload: payload, Metadata: size - payload}); err != nil {
-			return cost, err
+			return err
 		}
 	}
-	return cost, nil
+	return nil
 }

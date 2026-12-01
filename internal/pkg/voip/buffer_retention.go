@@ -289,7 +289,7 @@ func (cb *CallBuffer) addRetainedRTPObservation(info capture.PacketInfo, resolut
 		return err
 	}
 	if live != nil {
-		evidence, err := live.retentionCost()
+		evidence, err := live.retentionCost(info)
 		if err != nil {
 			return err
 		}
@@ -324,7 +324,10 @@ func (cb *CallBuffer) addRetainedRTPObservation(info capture.PacketInfo, resolut
 	}
 	packet := retainRTPPacketInfo(info, resolution)
 	if live != nil {
-		packet = live
+		retained := *live
+		retained.info = retainedRTPInfo(info)
+		retained.info.FragmentOriginals = info.FragmentOriginals
+		packet = &retained
 	}
 	cb.rtpPackets = append(cb.rtpPackets, packet)
 	cb.rtpRetention = append(cb.rtpRetention, lease)

@@ -89,6 +89,7 @@ func newTapVoIPCapturePass(ctx context.Context, localSource *source.LocalSource,
 
 func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config, shards int, session *admissionintegration.Session, grace time.Duration, interfaces []string, policyOptions ...tapVoIPSourcePolicy) (_ *tapVoIPRouting, err error) {
 	streamConfig = voip.WithSIPRetention(streamConfig)
+	streamConfig = voip.WithSharedTCPStreamLimit(streamConfig)
 	procConfig.SIPRetention = streamConfig.SIPRetention
 	procConfig.OnSIPRetentionError = streamConfig.OnSIPRetentionError
 	policies := tapVoIPSourcePolicy{}
@@ -121,10 +122,10 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 		}
 	}
 	domains := cfg.Domains()
-	// Limits are process budgets. Partition them deterministically instead of
-	// multiplying each configured cap by the number of observation domains.
-	if procConfig.MaxCalls < len(domains) || (procConfig.MaxEndpointAssociations > 0 && procConfig.MaxEndpointAssociations < len(domains)) || (streamConfig.MaxStreams > 0 && streamConfig.MaxStreams < len(domains)) {
-		return nil, fmt.Errorf("VoIP call/endpoint/positive TCP stream limit must accommodate %d observation domains", len(domains))
+	// Partition call and endpoint limits. Buffered TCP connections share one
+	// reservation owner across the domains and policy generations.
+	if procConfig.MaxCalls < len(domains) || (procConfig.MaxEndpointAssociations > 0 && procConfig.MaxEndpointAssociations < len(domains)) {
+		return nil, fmt.Errorf("VoIP call and endpoint limits must accommodate %d observation domains", len(domains))
 	}
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
 	r := &tapVoIPRouting{retention: streamConfig.SIPRetention, workerCtx: workerCtx, cancelWorkers: cancelWorkers, config: cfg, children: make(map[mediaadmission.DomainID]*voipprocessor.SourceAdapter), engines: make(map[mediaadmission.DomainID]*pipeline.ReassemblyEngine), injection: make(chan source.InjectedPacket, 1000), shards: shards, newGeneration: make(map[mediaadmission.DomainID]func(context.Context) (*voip.TapTCPHandler, *pipeline.ReassemblyEngine, error))}
@@ -143,7 +144,6 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 		childConfig.MaxCalls = partitionTapLimit(procConfig.MaxCalls, len(domains), i)
 		childConfig.MaxEndpointAssociations = partitionTapLimit(procConfig.MaxEndpointAssociations, len(domains), i)
 		childStreams := streamConfig
-		childStreams.MaxStreams = partitionTapLimit(streamConfig.MaxStreams, len(domains), i)
 		proc := voipprocessor.New(childConfig)
 		adapter := voipprocessor.NewSourceAdapter(proc)
 		r.children[domain] = adapter

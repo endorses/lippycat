@@ -73,6 +73,7 @@ func hunterEmailProtocolPassFactory(config hunterEmailConfig) hunter.CaptureProt
 }
 
 func hunterVoIPProtocolPassFactory(config hunter.Config, stream voip.Config, policies voip.CapturePolicies) hunter.CaptureProtocolPassFactory {
+	stream = voip.WithSharedTCPStreamLimit(stream)
 	return func(ctx context.Context, h *hunter.Hunter) (hunter.CaptureProtocolPass, error) {
 		// Native correlation belongs to this pass. The configured retention
 		// owner, authorization resolver and admission session remain run-owned.

@@ -292,6 +292,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	streamConfig = voip.WithSharedTCPStreamLimit(streamConfig)
 	logger.Info("Starting lippycat in standalone VoIP tap mode")
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)

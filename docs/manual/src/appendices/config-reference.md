@@ -413,6 +413,8 @@ their SIP data is discarded. Discarded connections can still occupy reassembly
 pool entries until they close or are flushed, so this does not cap pool entries
 or total process memory. `tap voip` and `hunt voip` reject negative values.
 
+The TCP SIP connection limit is shared across all observation domains and reassembly shards in one capture run. Both directions use one slot. When the limit is reached, new connections are refused and can retry after an existing connection releases its slot.
+
 | Key                              | Type     | Default              | Description                                                                                                                                                                                                                                    |
 | -------------------------------- | -------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `voip.tcp_performance_mode`      | string   | `"balanced"`         | `sniff voip` TCP profile: `"balanced"`, `"throughput"`, `"latency"`, or `"memory"`. `tap.voip.tcp_performance_mode` has tap-specific profile names. See [Performance Optimization](../part5-advanced/performance.md#tcp-performance-profiles). |

@@ -2,6 +2,7 @@ package voip
 
 import (
 	"context"
+	"math"
 	"sync/atomic"
 	"testing"
 
@@ -71,6 +72,24 @@ func TestAutoTuningUnlimitedStreamsIgnoresSoftThreshold(t *testing.T) {
 
 	assert.False(t, factory.backpressureEnabled)
 	assert.Equal(t, 32, factory.getCurrentBatchSize())
+}
+
+func TestAutoTuningUsesSharedSlotsWithoutChangingLocalGauge(t *testing.T) {
+	for _, tc := range []struct{ limit, occupied int }{{1, 1}, {100, 90}, {math.MaxInt, 1}} {
+		cfg := *DefaultConfig()
+		cfg.MaxStreams = tc.limit
+		cfg = WithSharedTCPStreamLimit(cfg)
+		factory := newAutoTuneTestFactory(cfg)
+		factory.streamLimit = cfg.tcpStreamLimit
+		factory.streamLimit.active.Store(int64(tc.occupied))
+		factory.performAutoTuning()
+		assert.Zero(t, factory.GetActiveGoroutines())
+		assert.Equal(t, tc.limit != math.MaxInt, factory.backpressureEnabled)
+
+		factory.streamLimit.active.Store(0)
+		factory.performAutoTuning()
+		assert.False(t, factory.backpressureEnabled)
+	}
 }
 
 func TestBackpressureTransitionsAreIdempotent(t *testing.T) {

@@ -66,6 +66,8 @@ type Config struct {
 	// Unlike MaxGoroutines (a warning threshold), exceeding this rejects new
 	// streams and rearm attempts; it does not cap reassembly pool entries.
 	MaxStreams int `mapstructure:"max_streams"`
+	// tcpStreamLimit is set by capture composition before creating child factories.
+	tcpStreamLimit *tcpStreamLimit
 
 	// Timeout configurations
 	CallIDDetectionTimeout time.Duration `mapstructure:"call_id_detection_timeout"`

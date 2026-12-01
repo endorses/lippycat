@@ -231,6 +231,38 @@ func TestTapAdmissionRejectsInsufficientPositiveDomainBudget(t *testing.T) {
 	}
 }
 
+func TestTapTCPStreamLimitSharedAcrossDomainsAndPolicyGenerations(t *testing.T) {
+	policy := tapVoIPSourcePolicy{InterfaceDomains: map[string]mediaadmission.DomainID{"right": 1}}
+	config := *voip.DefaultConfig()
+	config.MaxStreams = 1
+	routing, err := newTapVoIPRouting(voipprocessor.DefaultConfig(), config, 2, nil, time.Millisecond, []string{"left", "right"}, policy)
+	require.NoError(t, err)
+	t.Cleanup(routing.Close)
+
+	network := gopacket.NewFlow(layers.EndpointIPv4, []byte{192, 0, 2, 1}, []byte{192, 0, 2, 2})
+	syn := &layers.TCP{SrcPort: 15060, DstPort: 5060, Seq: 10, SYN: true}
+	syn.SetInternalPortsForTesting()
+	at := time.Now()
+	left, right := routing.engines[0], routing.engines[1]
+	require.NoError(t, left.AssembleTCP(network, syn, at))
+	require.NoError(t, right.AssembleTCP(network, syn, at))
+	closed, err := right.CloseStream(network, syn.TransportFlow(), "")
+	require.NoError(t, err)
+	require.False(t, closed, "the second domain cannot allocate a native entry")
+
+	require.NoError(t, routing.QuiescePolicy(t.Context()))
+	require.NoError(t, routing.ResumePolicy(t.Context()))
+	left, right = routing.engines[0], routing.engines[1]
+	require.NoError(t, right.AssembleTCP(network, syn, at))
+	require.NoError(t, left.AssembleTCP(network, syn, at))
+	closed, err = left.CloseStream(network, syn.TransportFlow(), "")
+	require.NoError(t, err)
+	require.False(t, closed, "replacement factories still share the same limit")
+	closed, err = right.CloseStream(network, syn.TransportFlow(), "")
+	require.NoError(t, err)
+	require.True(t, closed, "retirement made the original refused slot available")
+}
+
 func TestTapTCPIsolatedDomainsDoNotShareFraming(t *testing.T) {
 	cfg := mediaadmission.DefaultConfig()
 	cfg.Enabled = true

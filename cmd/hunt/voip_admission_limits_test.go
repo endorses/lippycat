@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
@@ -24,18 +26,16 @@ func TestHunterDomainLimitsRemainProcessBudgets(t *testing.T) {
 	children, err := admissionHunterConfigs(cfg, interfaces, limits)
 	require.NoError(t, err)
 	require.Len(t, children, 2, "uncaptured domains do not consume budget")
-	calls, endpoints, streams := 0, 0, 0
+	calls, endpoints := 0, 0
 	for _, child := range children {
 		require.Positive(t, child.config.MaxCalls)
 		require.Positive(t, child.config.MaxEndpointAssociations)
-		require.Positive(t, child.config.MaxStreams)
+		require.Equal(t, limits.MaxStreams, child.config.MaxStreams)
 		calls += child.config.MaxCalls
 		endpoints += child.config.MaxEndpointAssociations
-		streams += child.config.MaxStreams
 	}
 	require.Equal(t, limits.MaxCalls, calls)
 	require.Equal(t, limits.MaxEndpointAssociations, endpoints)
-	require.Equal(t, limits.MaxStreams, streams)
 
 	maps := &hunterAdmissionMap{entries: make(map[mediaadmission.EndpointKey]struct{})}
 	controller, err := mediaadmission.NewController(t.Context(), cfg, maps)
@@ -67,7 +67,7 @@ func TestHunterDomainLimitsRemainProcessBudgets(t *testing.T) {
 func TestHunterDomainLimitsRejectZeroPartitionsAndPreserveUnlimitedStreams(t *testing.T) {
 	cfg := mediaadmission.DefaultConfig()
 	cfg.InterfaceDomains = map[string]mediaadmission.DomainID{"right": 1}
-	for _, resource := range []string{"calls", "endpoints", "streams"} {
+	for _, resource := range []string{"calls", "endpoints"} {
 		t.Run(resource, func(t *testing.T) {
 			limits := *voip.DefaultConfig()
 			switch resource {
@@ -75,8 +75,6 @@ func TestHunterDomainLimitsRejectZeroPartitionsAndPreserveUnlimitedStreams(t *te
 				limits.MaxCalls = 1
 			case "endpoints":
 				limits.MaxEndpointAssociations = 1
-			case "streams":
-				limits.MaxStreams = 1
 			}
 			_, err := admissionHunterConfigs(cfg, []string{"left", "right"}, limits)
 			require.Error(t, err, "zero must not turn a finite partition into unlimited/default capacity")
@@ -87,4 +85,30 @@ func TestHunterDomainLimitsRejectZeroPartitionsAndPreserveUnlimitedStreams(t *te
 	for _, child := range children {
 		require.Zero(t, child.config.MaxStreams)
 	}
+}
+
+func TestHunterTCPStreamLimitSharedAcrossDomains(t *testing.T) {
+	domains := mediaadmission.Config{InterfaceDomains: map[string]mediaadmission.DomainID{"right": 1}}
+	config := *voip.DefaultConfig()
+	config.MaxStreams = 1
+	router, err := newScopedHunterRouter(t.Context(), admissionForwarder{}, domains, []string{"left", "right"}, config, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, router.Close()) })
+
+	left, right := router.domains[0].assembler, router.domains[1].assembler
+	network := gopacket.NewFlow(layers.EndpointIPv4, []byte{192, 0, 2, 1}, []byte{192, 0, 2, 2})
+	syn := &layers.TCP{SrcPort: 15060, DstPort: 5060, Seq: 10, SYN: true}
+	syn.SetInternalPortsForTesting()
+	at := time.Now()
+	require.NoError(t, left.AssembleTCP(network, syn, at))
+	require.NoError(t, right.AssembleTCP(network, syn, at))
+	closed, err := right.CloseStream(network, syn.TransportFlow(), "")
+	require.NoError(t, err)
+	require.False(t, closed, "another domain cannot create a native entry while the only slot is in use")
+
+	require.NoError(t, left.Close())
+	require.NoError(t, right.AssembleTCP(network, syn, at))
+	closed, err = right.CloseStream(network, syn.TransportFlow(), "")
+	require.NoError(t, err)
+	require.True(t, closed, "the refused SYN can claim the slot after the other domain joins")
 }

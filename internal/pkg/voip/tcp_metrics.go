@@ -458,9 +458,18 @@ func (f *sipStreamFactory) performAutoTuning() {
 	// MaxGoroutines is a soft observability threshold and is not a capacity
 	// control. Base pressure on MaxStreams, the actual enforced stream limit.
 	// An unlimited stream configuration has no capacity-derived pressure signal.
-	if backpressureAllowed && maxStreams > 0 && activeGoroutines > maxStreams*8/10 {
+	usedSlots := activeGoroutines
+	if f.streamLimit != nil {
+		usedSlots = f.streamLimit.active.Load()
+		maxStreams = f.streamLimit.limit
+	}
+	// Split before multiplication to preserve whole-slot thresholds for large caps.
+	upper := maxStreams/10*8 + maxStreams%10*8/10
+	lower := maxStreams/10*3 + maxStreams%10*3/10
+	sharedIdle := f.streamLimit != nil && usedSlots == 0
+	if backpressureAllowed && maxStreams > 0 && usedSlots > upper {
 		f.enableBackpressure()
-	} else if !backpressureAllowed || maxStreams == 0 || activeGoroutines < maxStreams*3/10 {
+	} else if !backpressureAllowed || maxStreams == 0 || sharedIdle || usedSlots < lower {
 		f.relaxBackpressure()
 	}
 
@@ -471,6 +480,7 @@ func (f *sipStreamFactory) performAutoTuning() {
 
 	logger.Debug("Performance auto-tuning completed",
 		"active_streams", activeGoroutines,
+		"used_stream_slots", usedSlots,
 		"max_streams", maxStreams)
 }
 

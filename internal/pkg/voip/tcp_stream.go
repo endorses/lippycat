@@ -809,7 +809,7 @@ func (s *bufferedSIPStream) processLoop() {
 		root.liveWorkers--
 		if root.liveWorkers == 0 {
 			if root.slotReserved && root.factory != nil {
-				atomic.AddInt64(&root.factory.activeGoroutines, -1)
+				root.factory.releaseStreamSlot()
 				root.slotReserved = false
 			}
 			tcpStreamMetrics.mu.Lock()

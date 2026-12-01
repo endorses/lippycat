@@ -26,6 +26,7 @@ type sipStreamFactory struct {
 	ctx              context.Context
 	cancel           context.CancelFunc
 	activeGoroutines int64
+	streamLimit      *tcpStreamLimit
 	config           *Config
 	configMutex      sync.RWMutex
 	// autoTuneBatchSize is the configured/profile batch size restored when
@@ -95,6 +96,7 @@ func NewSipStreamFactoryWithConfig(ctx context.Context, handler SIPMessageHandle
 		ctx:               ctx,
 		cancel:            cancel,
 		config:            &config,
+		streamLimit:       config.tcpStreamLimit,
 		autoTuneBatchSize: config.TCPBatchSize,
 		handler:           handler,
 		callActive:        callActive,
@@ -218,7 +220,7 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	// voip.max_streams caps admitted buffered TCP connections (0 = unlimited).
 	// Both SIP directions share one admission slot. Beyond the cap, new
 	// connections are refused without retaining a reassembly entry.
-	// Reserve the slot atomically across reassembly shards and rearm attempts.
+	// Reserve the slot atomically across capture domains, shards and rearm attempts.
 	current, reserved := f.reserveStreamSlot()
 	if !reserved {
 		tcpStreamMetrics.mu.Lock()
@@ -227,6 +229,11 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 		tcpStreamMetrics.droppedStreams++
 		tcpStreamMetrics.mu.Unlock()
 		f.logStreamLimit(current)
+		return nil
+	}
+	rollbackRetention := func(err error) reassembly.Stream {
+		f.releaseStreamSlot()
+		f.recordRetentionError(err)
 		return nil
 	}
 
@@ -251,47 +258,35 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	// for one joined lifetime. The fixed descriptor cost excludes text backing.
 	_, contextBytes, contextOK := sipContextCosts(callSource)
 	if !contextOK {
-		atomic.AddInt64(&f.activeGoroutines, -1)
-		f.recordRetentionError(sipretention.ErrTooLarge)
-		return nil
+		return rollbackRetention(sipretention.ErrTooLarge)
 	}
 	// The SourceProvenance descriptor is already included in the stream cost.
 	textBytes := contextBytes - uint64(unsafe.Sizeof(callSource))
 	if scoped, ok := ac.(reassembly.StreamNamespaceProvider); ok {
 		namespaceBytes := uint64(len(scoped.ReassemblyNamespace()))
 		if namespaceBytes > math.MaxUint64-textBytes {
-			atomic.AddInt64(&f.activeGoroutines, -1)
-			f.recordRetentionError(sipretention.ErrTooLarge)
-			return nil
+			return rollbackRetention(sipretention.ErrTooLarge)
 		}
 		textBytes += namespaceBytes
 	}
 	if textBytes > math.MaxUint64-metadata {
-		atomic.AddInt64(&f.activeGoroutines, -1)
-		f.recordRetentionError(sipretention.ErrTooLarge)
-		return nil
+		return rollbackRetention(sipretention.ErrTooLarge)
 	}
 	metadata += textBytes
 	retention, err := f.retentionOwner().TryReserve(payload, metadata)
 	if err != nil {
-		atomic.AddInt64(&f.activeGoroutines, -1)
-		f.recordRetentionError(err)
-		return nil
+		return rollbackRetention(err)
 	}
 	first, err := retention.Retain()
 	if err != nil {
 		retention.Release()
-		atomic.AddInt64(&f.activeGoroutines, -1)
-		f.recordRetentionError(err)
-		return nil
+		return rollbackRetention(err)
 	}
 	second, err := retention.Retain()
 	if err != nil {
 		first.Release()
 		retention.Release()
-		atomic.AddInt64(&f.activeGoroutines, -1)
-		f.recordRetentionError(err)
-		return nil
+		return rollbackRetention(err)
 	}
 	detector := NewCallIDDetector()
 
@@ -306,15 +301,23 @@ func (f *sipStreamFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, ac
 	// Pass both network flow (IPs) and transport flow (ports) to construct proper endpoints
 	stream := newBufferedSIPStreamWithSource(f.ctx, f, detector, net, transport, replay, callSource, retention, first, second)
 	if stream == nil {
-		atomic.AddInt64(&f.activeGoroutines, -1)
+		f.releaseStreamSlot()
 		atomic.AddInt64(&tcpStreamMetrics.activeStreams, -1)
 		detector.Close()
+		return nil
 	}
-
 	return stream
 }
 
+// reserveStreamSlot returns the local worker count on admission and the count
+// at the enforcing limit on refusal.
 func (f *sipStreamFactory) reserveStreamSlot() (int64, bool) {
+	if f.streamLimit != nil {
+		if current, reserved := f.streamLimit.reserve(); !reserved {
+			return current, false
+		}
+		return atomic.AddInt64(&f.activeGoroutines, 1), true
+	}
 	limit := int64(f.config.MaxStreams)
 	for {
 		current := atomic.LoadInt64(&f.activeGoroutines)
@@ -324,6 +327,13 @@ func (f *sipStreamFactory) reserveStreamSlot() (int64, bool) {
 		if atomic.CompareAndSwapInt64(&f.activeGoroutines, current, current+1) {
 			return current + 1, true
 		}
+	}
+}
+
+func (f *sipStreamFactory) releaseStreamSlot() {
+	atomic.AddInt64(&f.activeGoroutines, -1)
+	if f.streamLimit != nil {
+		f.streamLimit.active.Add(-1)
 	}
 }
 

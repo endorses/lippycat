@@ -131,9 +131,8 @@ func (r *admissionHunterRouter) Close() error {
 	return errors.Join(errs...)
 }
 
-// admissionHunterConfigs partitions the existing process-wide hard budgets
-// across domains actually captured. Duplicate interfaces in one domain share a
-// single budget. Zero MaxStreams retains its existing unlimited meaning.
+// admissionHunterConfigs partitions call and endpoint budgets across captured
+// domains. Every domain shares the same buffered TCP connection limit.
 func admissionHunterConfigs(cfg mediaadmission.Config, interfaces []string, config voip.Config) ([]admissionHunterConfig, error) {
 	names := make(map[mediaadmission.DomainID]string)
 	for _, list := range interfaces {
@@ -158,9 +157,10 @@ func admissionHunterConfigs(cfg mediaadmission.Config, interfaces []string, conf
 		config.MaxEndpointAssociations = config.MaxCalls * 8
 	}
 	count := len(names)
-	if config.MaxCalls < count || config.MaxEndpointAssociations < count || (config.MaxStreams > 0 && config.MaxStreams < count) {
-		return nil, fmt.Errorf("VoIP call/endpoint/positive TCP stream limit must accommodate %d observation domains", count)
+	if config.MaxCalls < count || config.MaxEndpointAssociations < count {
+		return nil, fmt.Errorf("VoIP call and endpoint limits must accommodate %d observation domains", count)
 	}
+	config = voip.WithSharedTCPStreamLimit(config)
 	domains := make([]mediaadmission.DomainID, 0, count)
 	for domain := range names {
 		domains = append(domains, domain)
@@ -178,7 +178,6 @@ func admissionHunterConfigs(cfg mediaadmission.Config, interfaces []string, conf
 		child := config
 		child.MaxCalls = partition(config.MaxCalls, index)
 		child.MaxEndpointAssociations = partition(config.MaxEndpointAssociations, index)
-		child.MaxStreams = partition(config.MaxStreams, index)
 		result = append(result, admissionHunterConfig{domain: domain, representative: names[domain], config: child})
 	}
 	return result, nil

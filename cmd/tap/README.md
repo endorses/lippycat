@@ -238,6 +238,8 @@ occupy reassembly pool entries until they close or are flushed, so this does
 not cap pool entries or total process memory. A negative value is invalid.
 Use an unsigned decimal count. The flag overrides `LIPPYCAT_VOIP_MAX_STREAMS`, then YAML `voip.max_streams`. An explicit zero overrides a lower limit.
 
+The TCP SIP connection limit is shared across all observation domains and reassembly shards in one capture run. Both directions use one slot. When the limit is reached, new connections are refused and can retry after an existing connection releases its slot.
+
 For live capture, `--tcp-sip-idle-timeout` sets how long a buffered TCP SIP reader waits for more bytes after receiving data. The flag overrides `LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT`, then YAML `voip.tcp_sip_idle_timeout`. Omission or zero selects 120 seconds. Use a Go duration such as `30s` for a positive value. The initial no-data timer and established-call retention have separate rules. File replay uses recorded time for parser retention.
 
 ### `lc tap dns` - DNS Standalone Capture

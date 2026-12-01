@@ -51,4 +51,7 @@ type Snapshot struct {
 	RegularDropped, SIPDropped, SIPDemoted                                   uint64
 	CaptureLoss, AnalysisLoss, QueueLoss, UnsupportedKindLoss, TransportLoss uint64
 	RTPUnresolved, RTPAmbiguous, IdentityInheritanceSuppressed               uint64
+
+	ForwardingMetadataEncodingErrorPacketProducts      uint64
+	ForwardingMetadataEncodingErrorPacketProductsKnown bool
 }

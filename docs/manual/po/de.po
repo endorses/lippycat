@@ -45939,3 +45939,11 @@ msgstr "Der Weiterleitungspool erfasst signierte Auswahlnachweise in der Wartesc
 #: src/part3-distributed/hunt.md src/part3-distributed/tap.md
 msgid "The SMS keyword filter also keeps multipart assembly, SIP replies and RP acknowledgments within the same checked encapsulation path during ordinary VoIP file replay. Parts of one message can match a keyword across segment boundaries on that path."
 msgstr "Der SMS-Schlüsselwortfilter begrenzt bei der gewöhnlichen Wiedergabe von VoIP-Dateien auch den Zusammenbau mehrteiliger Nachrichten, SIP-Antworten und RP-Bestätigungen auf denselben geprüften Kapselungspfad. Teile derselben Nachricht können auf diesem Pfad über Segmentgrenzen hinweg einem Schlüsselwort entsprechen."
+
+#: src/part3-distributed/hunt.md
+msgid "Queued learned capture evidence uses the forwarding pool at its encoded size, including signed candidate proofs. Disk replay transfers that charge from its decode budget to the decoded packet."
+msgstr "In der Warteschlange gespeicherte gelernte Erfassungsnachweise belasten den Weiterleitungspool mit ihrer kodierten Größe einschließlich der signierten Kandidatennachweise. Die Wiedergabe vom Plattenspeicher überträgt diese Reservierung aus dem Dekodierbudget auf das dekodierte Paket."
+
+#: src/part4-administration/cli-admin.md
+msgid "The optional `forwarding_metadata_encoding_error_packet_products` counts packet products that stop at typed metadata encoding before source handoff. Capacity and admission have their own fields. Each sealed batch or heartbeat samples the source counter epoch and saturation marker. A present zero is a measurement."
+msgstr "Das optionale Feld `forwarding_metadata_encoding_error_packet_products` zählt Paketprodukte, deren Verarbeitung beim Kodieren typisierter Metadaten vor der Übergabe durch die Quelle endet. Kapazität und Zulassung haben eigene Felder. Jeder versiegelte Stapel und jedes Heartbeat melden die Zählerepoche und Sättigungsmarkierung der Quelle. Ein vorhandener Nullwert ist ein Messwert."

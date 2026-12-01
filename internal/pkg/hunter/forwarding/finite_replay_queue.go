@@ -291,7 +291,7 @@ func (m *Manager) projectIndependentFragmentSelection(packet *pipeline.PacketEnv
 		}
 	}
 	packet.CaptureSelectionProof = nil
-	packet.LearnedCaptureEvidence = nil
+	packet.ClearLearnedCaptureEvidence()
 	packet.InheritedMatchedFilterIDs = nil
 	packet.MatchedFilterIDs = append(packet.MatchedFilterIDs[:0], packet.DirectMatchedFilterIDs...)
 	// An explicitly required capture policy also owns the projected result.

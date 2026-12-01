@@ -60,15 +60,16 @@ func (s *LocalSource) setPacketMetadata(envelope *pipeline.PacketEnvelope, metad
 // Record only after the caller abandons this observation. An admission helper
 // may retry, or leave an old metadata reservation available to its caller.
 func (s *LocalSource) recordNormalizationFailure(err error, legacyDrop bool) {
-	if s.forwardingPayloadPool != nil && errors.Is(err, grpcadapter.ErrMetadataCapacity) {
-		s.stats.counterMu.RLock()
-		defer s.stats.counterMu.RUnlock()
+	s.stats.counterMu.RLock()
+	defer s.stats.counterMu.RUnlock()
+	switch {
+	case errors.Is(err, grpcadapter.ErrMetadataEncoding):
+		counterutil.Add(&s.stats.forwardingMetadataEncodingErrors, 1, &s.stats.countersSaturated)
+	case s.forwardingPayloadPool != nil && errors.Is(err, grpcadapter.ErrMetadataCapacity):
 		counterutil.Add(&s.stats.forwardingMetadataRefused, 1, &s.stats.countersSaturated)
-		if legacyDrop {
-			counterutil.Add(&s.stats.packetsDropped, 1, &s.stats.countersSaturated)
-		}
-	} else if legacyDrop {
-		s.stats.AddDropped(1)
+	}
+	if legacyDrop {
+		counterutil.Add(&s.stats.packetsDropped, 1, &s.stats.countersSaturated)
 	}
 }
 

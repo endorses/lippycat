@@ -607,4 +607,7 @@ type HunterInfo struct {
 	BestEffortDiskReplayDiscardedUnknownRecordsKnown     bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskShutdownDiscardedUnknownRecordsKnown   bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskRetirementDiscardedUnknownRecordsKnown bool // false: unavailable from legacy or absent source statistics
+
+	ForwardingMetadataEncodingErrorPacketProducts      uint64
+	ForwardingMetadataEncodingErrorPacketProductsKnown bool
 }

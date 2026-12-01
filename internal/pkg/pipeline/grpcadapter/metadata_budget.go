@@ -53,6 +53,9 @@ func sumMetadataBytes(values ...uint64) (uint64, error) {
 // forwarding reservations and malformed protobuf values keep their own causes.
 var ErrMetadataCapacity = errors.New("forwarding metadata capacity refused")
 
+// ErrMetadataEncoding identifies a failure to serialize typed packet metadata.
+var ErrMetadataEncoding = errors.New("encode packet metadata")
+
 // SetMetadataWithPool reserves before encoding/cloning and replaces only after
 // success. A refusal retains the old metadata and all its leases unchanged.
 // Nil pool preserves unbounded legacy construction while still detaching strings.
@@ -114,7 +117,7 @@ func marshalMetadata(metadata *data.PacketMetadata) ([]byte, error) {
 	}
 	payload, err := (proto.MarshalOptions{}).MarshalAppend(make([]byte, 0, size), metadata)
 	if err != nil {
-		return nil, fmt.Errorf("encode packet metadata: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrMetadataEncoding, err)
 	}
 	return payload, nil
 }

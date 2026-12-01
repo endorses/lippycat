@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"fmt"
-	"math"
 
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 )
@@ -64,11 +63,11 @@ func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadataWithPolicy(pool *pay
 	if p.forwardingPayloadClaimed || p.forwardingPayloadReleased || p.preparedMetadataReleased || p.Metadata != nil {
 		return fmt.Errorf("packet envelope already has forwarding payload or metadata")
 	}
-	proofBytes := p.borrowedCaptureSelectionProofBytes()
-	if proofBytes > math.MaxUint64-bytes {
-		return payloadbudget.ErrTooLarge
+	evidenceAndMetadataBytes, err := p.captureEvidenceAdmissionBytes(bytes)
+	if err != nil {
+		return err
 	}
-	needed, err := policy.withBytes(bytes + proofBytes)
+	needed, err := policy.withBytes(evidenceAndMetadataBytes)
 	if err != nil {
 		return err
 	}
@@ -76,7 +75,7 @@ func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadataWithPolicy(pool *pay
 	if err != nil {
 		return err
 	}
-	proof, proofLease, err := p.copyBorrowedCaptureSelectionProof(credit)
+	evidence, err := p.prepareForwardingCaptureEvidence(credit)
 	if err != nil {
 		credit.Close()
 		lease.Release()
@@ -84,17 +83,17 @@ func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadataWithPolicy(pool *pay
 	}
 	if err := policy.detach(credit); err != nil {
 		credit.Close()
-		proofLease.Release()
+		evidence.release()
 		lease.Release()
 		return err
 	}
 	if err := p.installPreparedMetadata(pool, credit, bytes, build); err != nil {
 		policy.Release()
-		proofLease.Release()
+		evidence.release()
 		lease.Release()
 		return err
 	}
-	p.installForwardingCaptureSelectionProof(proof, proofLease)
+	p.installForwardingCaptureEvidence(evidence)
 	p.forwardingPayload, p.forwardingPayloadClaimed = lease, true
 	return nil
 }

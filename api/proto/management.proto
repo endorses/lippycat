@@ -680,6 +680,11 @@ message HunterStats {
     // Cumulative in the source counter epoch with sticky saturation. Absent
     // means unavailable; an installed reporting owner can measure zero.
     optional uint64 native_analysis_lost_original_records = 74;
+    // Packet products abandoned during forwarding preparation because their
+    // typed metadata could not be encoded. Capacity and authority refusals
+    // have separate counters. Uses the source epoch and sticky saturation.
+    // A packet producer reports measured zero, including without a byte limit.
+    optional uint64 forwarding_metadata_encoding_error_packet_products = 75;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

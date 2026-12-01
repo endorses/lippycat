@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -231,6 +232,7 @@ func TestLocalMetadataRefusalCountsAtTerminalPublication(t *testing.T) {
 			value := metadata
 			before := s.Stats()
 			require.NotNil(t, before.ForwardingMetadataRefusedPacketProducts)
+			require.NotNil(t, before.ForwardingMetadataEncodingErrorPacketProducts)
 			switch tc.name {
 			case "full":
 				hold, err := s.forwardingPayloadPool.TryCredit(1)
@@ -253,7 +255,16 @@ func TestLocalMetadataRefusalCountsAtTerminalPublication(t *testing.T) {
 			require.Error(t, err)
 			require.Equal(t, 1, releases)
 			require.Equal(t, tc.capacity, errors.Is(err, grpcadapter.ErrMetadataCapacity))
+			invalid := tc.name == "invalid protobuf"
+			require.Equal(t, invalid, errors.Is(err, grpcadapter.ErrMetadataEncoding))
 			after := s.localBatchStats()
+			require.NotNil(t, after.ForwardingMetadataEncodingErrorPacketProducts)
+			if invalid {
+				require.EqualValues(t, 1, *after.ForwardingMetadataEncodingErrorPacketProducts)
+			} else {
+				require.Zero(t, *after.ForwardingMetadataEncodingErrorPacketProducts)
+			}
+			require.Zero(t, *before.ForwardingMetadataEncodingErrorPacketProducts)
 			var want uint64
 			if tc.capacity {
 				want = 1
@@ -267,6 +278,23 @@ func TestLocalMetadataRefusalCountsAtTerminalPublication(t *testing.T) {
 			}
 		})
 	}
+	t.Run("encoding saturation without a byte owner", func(t *testing.T) {
+		s := payloadSource(t, 0)
+		s.forwardingPayloadPool = nil
+		before := s.Stats()
+		require.Nil(t, before.ForwardingMetadataRefusedPacketProducts)
+		require.NotNil(t, before.ForwardingMetadataEncodingErrorPacketProducts)
+		require.Zero(t, *before.ForwardingMetadataEncodingErrorPacketProducts)
+		s.stats.forwardingMetadataEncodingErrors.Store(math.MaxUint64)
+		invalid := &data.PacketMetadata{Protocol: string([]byte{0xff})}
+		err := s.PublishRetainedPacket(info, invalid, func(*pipeline.PacketEnvelope) bool { return true }, nil)
+		require.ErrorIs(t, err, grpcadapter.ErrMetadataEncoding)
+		after := s.localBatchStats()
+		require.Equal(t, uint64(math.MaxUint64), *after.ForwardingMetadataEncodingErrorPacketProducts)
+		require.True(t, after.GetCountersSaturated())
+		require.Equal(t, before.CounterEpoch, after.CounterEpoch)
+		require.Zero(t, after.BatchChannelDrops)
+	})
 	t.Run("ordinary capture and sealed batch", func(t *testing.T) {
 		s := payloadSource(t, 1<<16)
 		hold, err := s.forwardingPayloadPool.TryCredit(s.ForwardingPayloadSnapshot().Limit)

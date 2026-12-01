@@ -76,9 +76,19 @@ func ValidateEvidence(e *evidence.LearnedCaptureEvidence, limits EvidenceLimits)
 	return nil
 }
 func Candidate(binding learnedrules.Binding) *evidence.LearnedCandidate {
+	c := BorrowCandidate(binding)
+	if p, ok := c.Proof.(*evidence.LearnedCandidate_LegacyMediaRule); ok {
+		p.LegacyMediaRule = append([]byte(nil), p.LegacyMediaRule...)
+	}
+	return c
+}
+
+// BorrowCandidate projects an immutable binding snapshot without copying its proof.
+// The caller must detach the candidate before sharing it with another owner.
+func BorrowCandidate(binding learnedrules.Binding) *evidence.LearnedCandidate {
 	c := &evidence.LearnedCandidate{BindingId: binding.ID, BindingRevision: uint64(binding.Revision), AdapterId: binding.AdapterID, ContextVersion: binding.ContextVersion, SubjectId: binding.Subject.ID, SubjectIncarnation: binding.Subject.Incarnation, AuthorityId: binding.Session.ProcessorID, AuthorityGeneration: binding.Session.Generation, AttributionContext: binding.AttributionContext, Proof: &evidence.LearnedCandidate_ReferenceOnly{ReferenceOnly: true}}
 	if len(binding.Proof) > 0 {
-		c.Proof = &evidence.LearnedCandidate_LegacyMediaRule{LegacyMediaRule: append([]byte(nil), binding.Proof...)}
+		c.Proof = &evidence.LearnedCandidate_LegacyMediaRule{LegacyMediaRule: binding.Proof}
 	}
 	return c
 }

@@ -183,6 +183,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 			return
 		}
 		if err := s.writeLocalSMSMetadata(envelope, metadata, result); err != nil {
+			s.recordNormalizationFailure(err, false)
 			logger.Error("Preserve retired local SMS metadata", "error", err)
 			s.ReportSIPRetentionError(err)
 			discardEnvelope()
@@ -226,6 +227,7 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	}
 	_, err = controller.Process(smsflow.Entry{Result: result, Size: size, RetentionTime: s.smsRetentionTime(envelope), RetentionTimeKnown: true, Current: releaseCheck, Discard: func() { envelope.ReleaseForwardingPayload(); completed() }, Deliver: func(updated pipeline.SIPResult) error {
 		if err := s.writeLocalSMSMetadata(envelope, metadata, updated); err != nil {
+			s.recordNormalizationFailure(err, false)
 			s.ReportSIPRetentionError(err)
 			envelope.ReleaseForwardingPayload()
 			completed()

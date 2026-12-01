@@ -16,6 +16,16 @@ import (
 // Select creates owned candidate evidence from the production runtime matcher.
 // Overflow is not a selection: the retained subset cannot prove capture scope.
 func Select(runtime *core.Runtime, packet *pipeline.PacketEnvelope) (bool, error) {
+	return selectEvidence(runtime, packet, false)
+}
+
+// SelectForForwarding borrows proof data from the detached matcher snapshot
+// until packet admission prepays and takes ownership of the evidence.
+func SelectForForwarding(runtime *core.Runtime, packet *pipeline.PacketEnvelope) (bool, error) {
+	return selectEvidence(runtime, packet, true)
+}
+
+func selectEvidence(runtime *core.Runtime, packet *pipeline.PacketEnvelope, forwarding bool) (bool, error) {
 	if runtime == nil || packet == nil {
 		return false, nil
 	}
@@ -31,11 +41,15 @@ func Select(runtime *core.Runtime, packet *pipeline.PacketEnvelope) (bool, error
 		return false, nil
 	}
 	e := &evidence.LearnedCaptureEvidence{Version: wire.EvidenceVersion}
+	project := wire.Candidate
+	if forwarding {
+		project = wire.BorrowCandidate
+	}
 	for _, binding := range candidates.Bindings {
 		if !withinCaptureInterval(binding, packet.CaptureTime) {
 			return false, core.ErrInvalid
 		}
-		e.Candidates = append(e.Candidates, wire.Candidate(binding))
+		e.Candidates = append(e.Candidates, project(binding))
 		if err := wire.ValidateEvidence(e, wire.DefaultEvidenceLimits); err != nil {
 			return false, err
 		}
@@ -49,7 +63,11 @@ func Select(runtime *core.Runtime, packet *pipeline.PacketEnvelope) (bool, error
 	}
 	packet.LocalSelection.LearnedBindings = lifetimes
 	packet.LocalSelection.LearnedMediaProof = HasMediaProof(e)
-	packet.LearnedCaptureEvidence = e
+	if forwarding {
+		packet.BorrowLearnedCaptureEvidence(e)
+	} else {
+		packet.LearnedCaptureEvidence = e
+	}
 	packet.CaptureSelectionProof = nil
 	packet.Source.ObservationDomain = uint32(domain)
 	packet.Source.ObservationDomainKnown = true

@@ -31,6 +31,27 @@ func localSMSBudgetMetadata(t *testing.T, envelope *pipeline.PacketEnvelope) *da
 	return metadata
 }
 
+func TestLocalSMSRewriteEncodingErrorDiscardsOnce(t *testing.T) {
+	for _, path := range []string{"deliver", "retired"} {
+		t.Run(path, func(t *testing.T) {
+			s := smsSource(t, nil)
+			env := smsSourcePacket(t, string([]byte{0xff}), "content", 0)
+			env.CaptureTime = time.Unix(100, 0)
+			if path == "retired" {
+				s.smsBoundaryTime.Store(env.CaptureTime.Add(time.Second).UnixNano())
+			}
+			completed := 0
+			s.appendEnvelope(env, nil, func() { completed++ }, nil)
+			require.Equal(t, 1, completed)
+			require.Empty(t, s.currentBatch)
+			counts := s.localBatchStats()
+			require.EqualValues(t, 1, counts.GetForwardingMetadataEncodingErrorPacketProducts())
+			require.Zero(t, counts.GetForwardingMetadataRefusedPacketProducts())
+			require.Zero(t, counts.BatchChannelDrops)
+		})
+	}
+}
+
 func TestLocalSMSNormalizedMetadataTransferPrecedesPendingInput(t *testing.T) {
 	for _, finite := range []bool{false, true} {
 		for _, outcome := range []string{"complete", "selection", "close"} {

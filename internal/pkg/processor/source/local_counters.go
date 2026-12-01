@@ -35,6 +35,8 @@ func (s *LocalSource) localCounterSnapshotWithQueue() (Stats, bool) {
 		metadataRefused := s.stats.forwardingMetadataRefused.Load()
 		st.ForwardingMetadataRefusedPacketProducts = &metadataRefused
 	}
+	metadataEncodingErrors := s.stats.forwardingMetadataEncodingErrors.Load()
+	st.ForwardingMetadataEncodingErrorPacketProducts = &metadataEncodingErrors
 	st.SelectedPacketProducts = s.stats.selectedPacketProducts.Load()
 	st.SelectedPacketProductsKnown = true
 	st.CaptureQueueRetiredPacketProducts = s.stats.captureQueueRetired.Load()
@@ -124,6 +126,8 @@ func (s *LocalSource) localBatchStats() *data.BatchStats {
 		PacketQueues: packetqueuetelemetry.Clone(counts.PacketQueues),
 		CounterEpoch: counts.CounterEpoch, CountersSaturated: &saturated,
 		QueueGaugesAvailable: &queueAvailable, BufferUsageAvailable: &usageAvailable, BufferUsage: usage,
+		ForwardingMetadataEncodingErrorPacketProducts: counts.ForwardingMetadataEncodingErrorPacketProducts,
+
 		TotalCaptured:                               counts.PacketsCaptured,
 		FilteredMatched:                             counts.PacketsForwarded,
 		Dropped:                                     counts.PacketsDropped,

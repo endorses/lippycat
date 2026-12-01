@@ -106,6 +106,25 @@ func (c *MetadataCredit) AcquirePayload(payload []byte) (*Lease, error) {
 	}
 	return lease, nil
 }
+
+// Split gives an independently retained artifact its share of a combined reservation.
+func (c *MetadataCredit) Split(bytes uint64) (*MetadataCredit, error) {
+	if c == nil || bytes == 0 {
+		return nil, nil
+	}
+	p := c.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.closed || p.closed {
+		return nil, ErrClosed
+	}
+	if bytes > c.remaining {
+		return nil, ErrTooLarge
+	}
+	c.remaining -= bytes
+	return &MetadataCredit{pool: p, remaining: bytes}, nil
+}
+
 func (c *MetadataCredit) Remaining() uint64 {
 	if c == nil {
 		return 0

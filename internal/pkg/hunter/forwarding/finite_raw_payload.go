@@ -86,7 +86,11 @@ func (m *Manager) checkFiniteRawCoexistence(buffer *capture.PacketBuffer, envelo
 	if err != nil {
 		return fmt.Errorf("normalize observed packet metadata: %w", err)
 	}
-	for _, bytes := range []uint64{envelope.BorrowedCaptureSelectionProofBytes(), uint64(len(m.capturePolicy))} {
+	evidenceBytes, err := envelope.CaptureEvidenceAdmissionBytes()
+	if err != nil {
+		return fmt.Errorf("reserve selection evidence: %w", err)
+	}
+	for _, bytes := range []uint64{evidenceBytes, uint64(len(m.capturePolicy))} {
 		if bytes > math.MaxUint64-next {
 			return fmt.Errorf("normalize observed packet metadata and selection evidence: %w", payloadbudget.ErrTooLarge)
 		}

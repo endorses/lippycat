@@ -123,3 +123,32 @@ func TestPrequeueRefusalLegacySignedCustodyCompatibility(t *testing.T) {
 		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
 	}
 }
+
+func TestForwardingMetadataEncodingLegacySignedCustodyCompatibility(t *testing.T) {
+	legacy := legacyStatsDescriptor(t, "forwarding_metadata_encoding_error_packet_products").Messages().ByName("PacketBatch")
+	signer, verifier := receiptAuthority(t, "metadata-encoding-authority")
+	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
+		message := custodyTestMessage(4)
+		message.Batch.Stats = &data.BatchStats{
+			CounterEpoch: "source", ForwardingMetadataEncodingErrorPacketProducts: count,
+			ForwardingMetadataRefusedPacketProducts: proto.Uint64(2),
+		}
+		digest, err := BatchDigest(message.Batch)
+		require.NoError(t, err)
+		receipt := &data.RawPacketReceipt{Identity: message.Identity, Sequence: message.Batch.Sequence, ContentSha256: digest}
+		require.NoError(t, signer.Sign(receipt))
+		wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(message.Batch)
+		require.NoError(t, err)
+		older := dynamicpb.NewMessage(legacy)
+		require.NoError(t, proto.Unmarshal(wire, older))
+		require.Equal(t, count != nil, len(older.Get(legacy.Fields().ByName("stats")).Message().GetUnknown()) != 0)
+		replayed, err := proto.MarshalOptions{Deterministic: true}.Marshal(older)
+		require.NoError(t, err)
+		require.Equal(t, wire, replayed)
+		require.NoError(t, signedwire.Validate(replayed, legacy))
+		restored := &data.PacketBatch{}
+		require.NoError(t, proto.Unmarshal(replayed, restored))
+		require.NoError(t, verifier.Verify(receipt, message.Identity, restored))
+		require.Equal(t, count, restored.Stats.ForwardingMetadataEncodingErrorPacketProducts)
+	}
+}

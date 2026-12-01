@@ -1415,6 +1415,8 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 		Stats: &management.HunterStats{RtpEbpf: admissiontelemetry.ToProtoPointer(stats.MediaAdmission),
 			CounterEpoch: stats.CounterEpoch, CountersSaturated: countersSaturated,
 			PacketsCaptured: stats.PacketsCaptured,
+			ForwardingMetadataEncodingErrorPacketProducts: stats.ForwardingMetadataEncodingErrorPacketProducts,
+
 			// Local capture has no forwarding hop, so matched == forwarded.
 			PacketsMatched:                              stats.PacketsForwarded,
 			PacketsForwarded:                            stats.PacketsForwarded,

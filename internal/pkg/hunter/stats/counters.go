@@ -70,6 +70,15 @@ func (c *Collector) RecordForwardingMetadataRefusal(legacyDrop bool) {
 	}
 }
 
+func (c *Collector) RecordForwardingMetadataEncodingError(legacyDrop bool) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.forwardingMetadataEncodingErrors, 1, &c.counterSaturated)
+	if legacyDrop {
+		counterutil.Add(&c.packetsDropped, 1, &c.counterSaturated)
+	}
+}
+
 func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	c.counterMu.Lock()
 	defer c.counterMu.Unlock()
@@ -111,6 +120,9 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 		RegularDropped: c.captureRegular.Load(), SIPDropped: c.captureSIP.Load(), SIPDemoted: c.captureDemoted.Load(),
 		AnalysisLoss: c.analysisLosses.Load(), QueueLoss: c.queueLosses.Load(), UnsupportedKindLoss: c.unsupportedKindLosses.Load(), TransportLoss: c.transportLosses.Load(),
 		RTPUnresolved: c.rtpOwnershipUnresolved.Load(), RTPAmbiguous: c.rtpOwnershipAmbiguous.Load(), IdentityInheritanceSuppressed: c.identityInheritanceSuppressed.Load(),
+
+		ForwardingMetadataEncodingErrorPacketProducts:      c.forwardingMetadataEncodingErrors.Load(),
+		ForwardingMetadataEncodingErrorPacketProductsKnown: c.discardStagesKnown.Load(),
 	}
 	// Capture losses include regular and SIP lane refusals. Demoted SIP packets
 	// stayed in the queue, and retired products have a separate disposition.

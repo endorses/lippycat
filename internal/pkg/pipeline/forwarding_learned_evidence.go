@@ -1,0 +1,87 @@
+package pipeline
+
+import (
+	"math"
+
+	evidence "github.com/endorses/lippycat/api/gen/learnedevidence"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"google.golang.org/protobuf/proto"
+)
+
+// BorrowLearnedCaptureEvidence exposes a detached matcher snapshot to the
+// synchronous selection checks. Successful admission owns a separate copy.
+func (p *PacketEnvelope) BorrowLearnedCaptureEvidence(e *evidence.LearnedCaptureEvidence) {
+	p.LearnedCaptureEvidence = e
+	p.learnedCaptureEvidenceBorrowed = e != nil
+}
+
+// ClearLearnedCaptureEvidence drops typed attribution when the producer finds
+// independent direct selection. The producer serializes this with consumers.
+func (p *PacketEnvelope) ClearLearnedCaptureEvidence() {
+	p.forwardingPayloadMu.Lock()
+	credit := p.learnedCaptureEvidenceCredit
+	p.LearnedCaptureEvidence = nil
+	p.learnedCaptureEvidenceBorrowed = false
+	p.learnedCaptureEvidenceCredit = nil
+	p.forwardingPayloadMu.Unlock()
+	credit.Close()
+}
+
+// CaptureEvidenceAdmissionBytes is the upcoming independent evidence allowance.
+func (p *PacketEnvelope) CaptureEvidenceAdmissionBytes() (uint64, error) {
+	p.forwardingPayloadMu.Lock()
+	defer p.forwardingPayloadMu.Unlock()
+	return p.captureEvidenceAdmissionBytes(0)
+}
+
+func (p *PacketEnvelope) captureEvidenceAdmissionBytes(other uint64) (uint64, error) {
+	for _, bytes := range []uint64{p.borrowedCaptureSelectionProofBytes(), p.learnedCaptureEvidenceBytes()} {
+		if bytes > math.MaxUint64-other {
+			return 0, payloadbudget.ErrTooLarge
+		}
+		other += bytes
+	}
+	return other, nil
+}
+
+// Typed evidence uses an encoded-size allowance for candidate fields, framing,
+// and signed proof bytes. The evidence schema separately bounds candidates.
+func (p *PacketEnvelope) learnedCaptureEvidenceBytes() uint64 {
+	return uint64(proto.Size(p.LearnedCaptureEvidence))
+}
+
+type forwardingCaptureEvidence struct {
+	proof       []byte
+	proofLease  *payloadbudget.Lease
+	learned     *evidence.LearnedCaptureEvidence
+	learnedCost *payloadbudget.MetadataCredit
+}
+
+func (p *PacketEnvelope) prepareForwardingCaptureEvidence(credit *payloadbudget.MetadataCredit) (forwardingCaptureEvidence, error) {
+	proof, proofLease, err := p.copyBorrowedCaptureSelectionProof(credit)
+	if err != nil {
+		return forwardingCaptureEvidence{}, err
+	}
+	learnedCost, err := credit.Split(p.learnedCaptureEvidenceBytes())
+	if err != nil {
+		proofLease.Release()
+		return forwardingCaptureEvidence{}, err
+	}
+	learned := p.LearnedCaptureEvidence
+	if p.learnedCaptureEvidenceBorrowed {
+		learned = proto.Clone(learned).(*evidence.LearnedCaptureEvidence)
+	}
+	return forwardingCaptureEvidence{proof: proof, proofLease: proofLease, learned: learned, learnedCost: learnedCost}, nil
+}
+
+func (e forwardingCaptureEvidence) release() {
+	e.proofLease.Release()
+	e.learnedCost.Close()
+}
+
+func (p *PacketEnvelope) installForwardingCaptureEvidence(e forwardingCaptureEvidence) {
+	p.installForwardingCaptureSelectionProof(e.proof, e.proofLease)
+	p.LearnedCaptureEvidence = e.learned
+	p.learnedCaptureEvidenceBorrowed = false
+	p.learnedCaptureEvidenceCredit = e.learnedCost
+}

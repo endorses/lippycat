@@ -90,7 +90,7 @@ func (h *Hunter) learnedCaptureEnvelope(info capture.PacketInfo) (*pipeline.Pack
 		callSequence = runtime.Store.PublicationSequence()
 	}
 	envelope := h.convertPacket(info)
-	selected, err := captureadapter.Select(runtime, envelope)
+	selected, err := captureadapter.SelectForForwarding(runtime, envelope)
 	if err != nil {
 		fallback := h.independentLearnedFallback(info, envelope)
 		if fallback == nil {
@@ -205,7 +205,7 @@ func (h *Hunter) retainIndependentLearnedDirect(envelope *pipeline.PacketEnvelop
 	if !matched || h.config.FilterPolicy.Owner == "li" && (h.filterManager == nil || !h.filterManager.CaptureSelectionAllowed(ids)) {
 		return false
 	}
-	envelope.LearnedCaptureEvidence = nil
+	envelope.ClearLearnedCaptureEvidence()
 	local.RemoteMedia = [32]byte{}
 	envelope.DirectMatchedFilterIDs = ids
 	envelope.InheritedMatchedFilterIDs = nil
@@ -235,7 +235,7 @@ func (h *Hunter) independentLearnedFallback(info capture.PacketInfo, envelope *p
 		return nil
 	}
 	envelope.CaptureSelectionProof = nil
-	envelope.LearnedCaptureEvidence = nil
+	envelope.ClearLearnedCaptureEvidence()
 	envelope.InheritedMatchedFilterIDs = nil
 	envelope.DirectMatchedFilterIDs = append([]string(nil), ids...)
 	envelope.MatchedFilterIDs = append([]string(nil), ids...)

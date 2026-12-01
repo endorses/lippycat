@@ -134,6 +134,8 @@ type HunterStatsJSON struct {
 	BestEffortDiskReplayDiscardedUnknownRecords     *uint64 `json:"best_effort_disk_replay_discarded_unknown_records,omitempty"`
 	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64 `json:"best_effort_disk_shutdown_discarded_unknown_records,omitempty"`
 	BestEffortDiskRetirementDiscardedUnknownRecords *uint64 `json:"best_effort_disk_retirement_discarded_unknown_records,omitempty"`
+
+	ForwardingMetadataEncodingErrorPacketProducts *uint64 `json:"forwarding_metadata_encoding_error_packet_products,omitempty"`
 }
 
 // CapabilitiesJSON represents hunter capabilities in JSON-friendly format
@@ -376,6 +378,8 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			BestEffortDiskReplayDiscardedUnknownRecords:     types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedUnknownRecords),
 			BestEffortDiskShutdownDiscardedUnknownRecords:   types.CloneOptionalUint64(h.Stats.BestEffortDiskShutdownDiscardedUnknownRecords),
 			BestEffortDiskRetirementDiscardedUnknownRecords: types.CloneOptionalUint64(h.Stats.BestEffortDiskRetirementDiscardedUnknownRecords),
+
+			ForwardingMetadataEncodingErrorPacketProducts: types.CloneOptionalUint64(h.Stats.ForwardingMetadataEncodingErrorPacketProducts),
 		}
 	}
 

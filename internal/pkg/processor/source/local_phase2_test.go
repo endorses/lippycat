@@ -247,13 +247,17 @@ func TestLocalSourcePhase2_ReassembledSIPCompositionAndCompletion(t *testing.T) 
 		s := NewLocalSource(DefaultLocalSourceConfig())
 		var completions atomic.Int32
 		_, forwarded := runPhase2Injected(t, s, InjectedPacket{
-			PacketInfo: capture.PacketInfo{},
+			PacketInfo: buildTCPPacket(t, 1),
 			// Invalid UTF-8 makes protobuf metadata encoding fail in normalization.
 			Metadata:     &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: string([]byte{0xff})}},
 			AfterProcess: func() { completions.Add(1) },
 		})
 		require.False(t, forwarded)
 		require.Equal(t, int32(1), completions.Load())
+		stats := s.localBatchStats()
+		require.EqualValues(t, 1, stats.GetForwardingMetadataEncodingErrorPacketProducts())
+		require.Zero(t, stats.GetForwardingMetadataRefusedPacketProducts())
+		require.EqualValues(t, 1, stats.BatchChannelDrops)
 	})
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/statusclient"
 	"github.com/google/gopacket/pcap"
@@ -110,6 +111,16 @@ func TestVirtualHunterProjectsActualLocalQueueRefusals(t *testing.T) {
 	require.EqualValues(t, 1, now.GetForwardingPayloadRefusedPacketProducts())
 	require.EqualValues(t, 2, now.BatchChannelDrops)
 	require.Zero(t, before.Stats.GetForwardingMetadataRefusedPacketProducts())
+
+	invalid := &data.PacketMetadata{Info: string([]byte{0xff})}
+	err = local.PublishRetainedPacket(info, invalid, func(*pipeline.PacketEnvelope) bool { return true }, func() { releases++ })
+	require.ErrorIs(t, err, grpcadapter.ErrMetadataEncoding)
+	require.Equal(t, 3, releases)
+	now = p.SynthesizeVirtualHunter().Stats
+	require.Equal(t, proto.Uint64(1), now.ForwardingMetadataEncodingErrorPacketProducts)
+	require.Equal(t, proto.Uint64(0), before.Stats.ForwardingMetadataEncodingErrorPacketProducts)
+	require.Equal(t, proto.Uint64(1), now.ForwardingMetadataRefusedPacketProducts)
+	require.EqualValues(t, 2, now.BatchChannelDrops)
 }
 
 func TestVirtualHunterDoesNotInventLocalQueueAvailabilityWithoutLocalSource(t *testing.T) {

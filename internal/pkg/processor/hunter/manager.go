@@ -144,6 +144,8 @@ type ConnectedHunter struct {
 	BestEffortDiskReplayDiscardedUnknownRecords     *uint64
 	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64
 	BestEffortDiskRetirementDiscardedUnknownRecords *uint64
+
+	ForwardingMetadataEncodingErrorPacketProducts *uint64 // nil: peer did not report metadata encoding errors
 }
 
 // ForwardingContract is the processor-authoritative transport contract
@@ -627,6 +629,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 				hunter.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*stats.QueuedBoundaryRefusedPacketProducts)
 			}
 			hunter.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(stats.NativeAnalysisLostOriginalRecords)
+			hunter.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(stats.ForwardingMetadataEncodingErrorPacketProducts)
 			if stats.BestEffortHandedOffPacketProducts != nil {
 				hunter.BestEffortHandedOffPacketProducts = proto.Uint64(*stats.BestEffortHandedOffPacketProducts)
 			}
@@ -870,6 +873,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 			snapshot.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*hunter.QueuedBoundaryRefusedPacketProducts)
 		}
 		snapshot.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(hunter.NativeAnalysisLostOriginalRecords)
+		snapshot.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(hunter.ForwardingMetadataEncodingErrorPacketProducts)
 		if hunter.BestEffortHandedOffPacketProducts != nil {
 			snapshot.BestEffortHandedOffPacketProducts = proto.Uint64(*hunter.BestEffortHandedOffPacketProducts)
 		}

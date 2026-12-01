@@ -1217,8 +1217,10 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var diskRetirementKnown bool
 	var payloadRefused uint64
 	var metadataRefused uint64
+	var metadataEncodingErrors uint64
 	var payloadRefusedKnown bool
 	var metadataRefusedKnown bool
+	var metadataEncodingErrorsKnown bool
 	var diskReplayKnown bool
 	var representationRefused uint64
 	var representationRefusedKnown bool
@@ -1313,6 +1315,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		metadataRefused = snapshot.ForwardingMetadataRefusedPacketProducts
 		payloadRefusedKnown = snapshot.ForwardingPayloadRefusedPacketProductsKnown
 		metadataRefusedKnown = snapshot.ForwardingMetadataRefusedPacketProductsKnown
+		metadataEncodingErrors = snapshot.ForwardingMetadataEncodingErrorPacketProducts
+		metadataEncodingErrorsKnown = snapshot.ForwardingMetadataEncodingErrorPacketProductsKnown
 		diskReplayKnown = snapshot.BestEffortDiskReplayDiscardsKnown
 		representationRefused = snapshot.ForwardingRepresentationRefusedPacketProducts
 		representationRefusedKnown = snapshot.ForwardingRepresentationRefusedPacketProductsKnown
@@ -1402,6 +1406,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			CaptureBufferSIPCapacity:                    uint64(captureSnapshot.SIPCapacity),     // #nosec G115 -- channel capacities cannot be negative
 			CaptureBufferOutputLen:                      uint64(captureSnapshot.OutputLength),    // #nosec G115 -- channel lengths cannot be negative
 			CaptureBufferOutputCapacity:                 uint64(captureSnapshot.OutputCapacity),  // #nosec G115 -- channel capacities cannot be negative
+
+			ForwardingMetadataEncodingErrorPacketProducts:      metadataEncodingErrors,
+			ForwardingMetadataEncodingErrorPacketProductsKnown: metadataEncodingErrorsKnown,
 		},
 	}
 
@@ -1684,6 +1691,12 @@ func (m *Manager) recordPayloadAdmissionFailure(err error) {
 
 // Retained native publishers report legacy drops at their original owner.
 func (m *Manager) recordMetadataPreparationFailure(err error, legacyDrop bool) {
+	if errors.Is(err, grpcadapter.ErrMetadataEncoding) {
+		if measured, ok := m.statsCollector.(interface{ RecordForwardingMetadataEncodingError(bool) }); ok {
+			measured.RecordForwardingMetadataEncodingError(legacyDrop)
+			return
+		}
+	}
 	if errors.Is(err, grpcadapter.ErrMetadataCapacity) {
 		if measured, ok := m.statsCollector.(interface{ RecordForwardingMetadataRefusal(bool) }); ok {
 			measured.RecordForwardingMetadataRefusal(legacyDrop)
@@ -1700,6 +1713,8 @@ func (m *Manager) recordMetadataPreparationFailure(err error, legacyDrop bool) {
 func (m *Manager) recordFiniteAdmissionFailure(err error) {
 	if ctxErr := m.connCtx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 		m.recordRetiredProducerRefusal(m.shutdownCutoff())
+	} else if errors.Is(err, grpcadapter.ErrMetadataEncoding) {
+		m.recordMetadataPreparationFailure(err, true)
 	} else if errors.As(err, new(stagingPayloadError)) {
 		m.recordPayloadAdmissionFailure(err)
 	} else {

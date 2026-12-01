@@ -58,6 +58,27 @@ func (c *Credit) AcquireWithMetadata(original PhysicalBacking, analysis, extra, 
 	p.diskCredit -= needed
 	return p.commitGroups(groups), nil
 }
+
+// TransferMetadata gives a decoded artifact part of the existing replay allowance.
+func (c *Credit) TransferMetadata(bytes uint64) (*MetadataCredit, error) {
+	if c == nil || bytes == 0 {
+		return nil, nil
+	}
+	p := c.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.closed || p.closed {
+		return nil, ErrClosed
+	}
+	if bytes > c.remaining {
+		return nil, ErrTooLarge
+	}
+	c.remaining -= bytes
+	p.diskCredit -= bytes
+	p.metadataBytes += bytes
+	return &MetadataCredit{pool: p, remaining: bytes}, nil
+}
+
 func (c *Credit) Close() {
 	if c == nil {
 		return

@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	core "github.com/endorses/lippycat/internal/pkg/learnedrules"
 	"github.com/endorses/lippycat/internal/pkg/mediarules"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -41,9 +42,10 @@ func TestHunterQueuedLearnedBindingCannotReviveAfterIdenticalReadd(t *testing.T)
 				if direct {
 					require.NoError(t, af.UpdateFiltersChecked([]*management.Filter{{Id: "original-ip", Enabled: true, Type: management.FilterType_FILTER_IP_ADDRESS, Pattern: "192.0.2.10"}}))
 				}
-				h := &Hunter{config: Config{HunterID: "edge", LearnedRuntime: runtime}, applicationFilter: af}
+				pool := payloadbudget.New(16 << 10)
+				h := &Hunter{config: Config{HunterID: "edge", LearnedRuntime: runtime}, applicationFilter: af, forwardingPayloadPool: pool}
 				ctx, cancel := context.WithCancel(t.Context())
-				cfg := forwarding.Config{BatchSize: 8, DeferAdmission: true, HunterID: "edge", ValidateCaptureSelection: h.captureSelectionAllowed}
+				cfg := forwarding.Config{BatchSize: 8, DeferAdmission: true, HunterID: "edge", ValidateCaptureSelection: h.captureSelectionAllowed, ForwardingPayloadPool: pool}
 				queue := make(chan *pipeline.PacketBatch, 1)
 				if disk {
 					cfg.DiskBufferEnabled, cfg.DiskBufferDir, cfg.DiskBufferMaxSize = true, t.TempDir(), 1<<20
@@ -60,8 +62,11 @@ func TestHunterQueuedLearnedBindingCannotReviveAfterIdenticalReadd(t *testing.T)
 					require.NoError(t, err)
 					require.NotNil(t, env)
 					require.NotZero(t, env.LocalSelection.LearnedBindings)
+					borrowed := env.LearnedCaptureEvidence
+					require.NotNil(t, borrowed)
 					_, err = m.AddObservedPacket(env)
 					require.NoError(t, err)
+					require.NotSame(t, borrowed, env.LearnedCaptureEvidence)
 					m.SendBatch()
 				}
 				produce()
@@ -91,6 +96,7 @@ func TestHunterQueuedLearnedBindingCannotReviveAfterIdenticalReadd(t *testing.T)
 				}
 				produce()
 				require.NotNil(t, receive().LearnedCaptureEvidence)
+				require.Eventually(t, func() bool { return pool.Snapshot().Bytes == 0 }, 2*time.Second, time.Millisecond)
 			})
 		}
 	}

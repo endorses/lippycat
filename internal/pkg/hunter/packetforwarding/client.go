@@ -55,6 +55,8 @@ type Stream struct {
 	fragmentRecipe        uint32
 	liveFragmentOffer     uint32
 	liveFragmentVersion   uint32
+	offlineTCPOffer       uint32
+	offlineTCPVersion     uint32
 	retirementOffer       uint32
 	retirementVersion     uint32
 	retirementExpected    bool
@@ -116,8 +118,13 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	offlineOffer := spool.OfflineProvenanceVersion()
 	fragmentOffer := spool.FragmentOriginalsVersion()
 	liveFragmentOffer := spool.LiveFragmentOriginalsVersion()
+	offlineTCPOffer := spool.OfflineTCPOriginalsVersion()
 	if liveFragmentOffer != 0 && !streamregistration.Packet.Required(ctx) {
 		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
+	}
+	if offlineTCPOffer != 0 && (offlineOffer != packetwire.OfflineProvenanceVersion ||
+		!streamregistration.Packet.Required(ctx) || verifier == nil) {
+		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	stream, err := data.NewReliablePacketServiceClient(conn).StreamReliablePackets(ctx, grpc.MaxCallRecvMsgSize(1<<20))
@@ -146,7 +153,7 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 	one := uint64(1)
 	pendingHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_REPLAY_PENDING, nil, &one)
 	expectedHolding := options.HoldingRegistry.Register(data.PacketHoldingKind_PACKET_HOLDING_KIND_RECEIPT_EXPECTED, nil, &one)
-	return &Stream{pendingHolding: pendingHolding, expectedHolding: expectedHolding, payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, confirmRegistration: confirmRegistration, retirementOffer: retirementOffer, offlineOffer: offlineOffer, fragmentOffer: fragmentOffer, liveFragmentOffer: liveFragmentOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
+	return &Stream{pendingHolding: pendingHolding, expectedHolding: expectedHolding, payloadPool: options.ForwardingPayloadPool, sendAllowed: options.SendAllowed, confirmRegistration: confirmRegistration, retirementOffer: retirementOffer, offlineOffer: offlineOffer, fragmentOffer: fragmentOffer, liveFragmentOffer: liveFragmentOffer, offlineTCPOffer: offlineTCPOffer, backlogThrough: state.LastSequence, historicalSource: source == pipeline.SourcePCAPReplay, ReliablePacketService_StreamReliablePacketsClient: stream, spool: spool, counters: counters, identity: identity, verifier: verifier, changed: make(chan struct{}, 1), cancel: cancel}, nil
 }
 
 // sendMessage is the final local admission for every wire message, including
@@ -187,10 +194,16 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 	}
 	s.mu.Lock()
 	view, offline, fragments, recipe, liveFragments := s.packetViewProfile, s.offlineVersion, s.fragmentVersion, s.fragmentRecipe, s.liveFragmentVersion
+	offlineTCP := s.offlineTCPVersion
 	s.mu.Unlock()
 	var representationErr error
 	hasLiveGroup := packetwire.HasLiveFragmentOriginals(batch)
 	switch {
+	case packetwire.HasOfflineTCPOriginals(batch):
+		if offlineTCP != packetwire.OfflineTCPOriginalsVersion || offline != packetwire.OfflineProvenanceVersion {
+			return packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
+		representationErr = packetwire.ValidateBatchWithOfflineTCPOriginals(batch, view)
 	case hasLiveGroup:
 		if liveFragments != packetwire.LiveFragmentOriginalsVersion {
 			return packetwire.ErrLiveFragmentOriginalsUnsupported
@@ -205,8 +218,8 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 		return representationErr
 	}
 	if batch.Sequence == 0 && len(batch.Packets) == 0 {
-		message := &data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile, SessionRetirementVersion: s.retirementOffer, OfflineProvenanceVersion: s.offlineOffer, FragmentOriginalsVersion: s.fragmentOffer, LiveFragmentOriginalsVersion: s.liveFragmentOffer}
-		if s.liveFragmentOffer == 0 {
+		message := &data.ReliablePacketMessage{ProtocolVersion: 1, Identity: s.identity, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile, SessionRetirementVersion: s.retirementOffer, OfflineProvenanceVersion: s.offlineOffer, FragmentOriginalsVersion: s.fragmentOffer, LiveFragmentOriginalsVersion: s.liveFragmentOffer, OfflineTcpOriginalsVersion: s.offlineTCPOffer}
+		if s.liveFragmentOffer == 0 && s.offlineTCPOffer == 0 {
 			message.LearnedEvidenceVersions = []uint32{learnedwire.EvidenceVersion}
 		}
 		if s.fragmentOffer != 0 {
@@ -297,7 +310,7 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 			return nil, errors.New("durable raw evidence negotiation must use envelope")
 		}
 	}
-	if s.ready && (len(control.LearnedEvidenceVersions) != 0 || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.SessionRetirementVersion != 0 || control.OfflineProvenanceVersion != 0 || control.FragmentOriginalsVersion != 0 || control.FragmentViewRecipeVersion != 0 || control.LiveFragmentOriginalsVersion != 0) {
+	if s.ready && (len(control.LearnedEvidenceVersions) != 0 || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.SessionRetirementVersion != 0 || control.OfflineProvenanceVersion != 0 || control.FragmentOriginalsVersion != 0 || control.FragmentViewRecipeVersion != 0 || control.LiveFragmentOriginalsVersion != 0 || control.OfflineTcpOriginalsVersion != 0) {
 		return nil, errors.New("durable raw evidence negotiation changed after readiness")
 	}
 	result := &data.StreamControl{FlowControl: s.flow}
@@ -342,6 +355,10 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if control.LiveFragmentOriginalsVersion != s.liveFragmentOffer || s.liveFragmentOffer != 0 && (profile != packetwire.OriginalPacketViewProfile || receipt == nil || len(control.LearnedEvidenceVersions) != 0) {
 			return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
 		}
+		if control.OfflineTcpOriginalsVersion != s.offlineTCPOffer || s.offlineTCPOffer != 0 &&
+			(offlineVersion != packetwire.OfflineProvenanceVersion || s.confirmRegistration == nil || receipt == nil || len(control.LearnedEvidenceVersions) != 0) {
+			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
 		if receipt != nil {
 			if err := s.verifier.Verify(receipt, s.identity, nil); err != nil {
 				return nil, err
@@ -356,6 +373,8 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		result.FragmentOriginalsVersion, result.FragmentViewRecipeVersion = s.fragmentVersion, s.fragmentRecipe
 		s.liveFragmentVersion = control.LiveFragmentOriginalsVersion
 		result.LiveFragmentOriginalsVersion = s.liveFragmentVersion
+		s.offlineTCPVersion = control.OfflineTcpOriginalsVersion
+		result.OfflineTcpOriginalsVersion = s.offlineTCPVersion
 		s.packetViewProfile = profile
 		result.PacketViewProfile = profile
 		s.rawLinkTypeBits = bits
@@ -463,7 +482,7 @@ func (s *Stream) waitReceipt(ctx context.Context, sequence, loss uint64) error {
 const rawProgressInterval = 100 * time.Millisecond
 
 func (s *Stream) requiresReadiness() bool {
-	return s.confirmRegistration != nil || s.fragmentOffer != 0 || s.liveFragmentOffer != 0
+	return s.confirmRegistration != nil || s.fragmentOffer != 0 || s.liveFragmentOffer != 0 || s.offlineTCPOffer != 0
 }
 
 // SendNext holds at most one batch and publishes loss-only progress even when

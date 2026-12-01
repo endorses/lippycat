@@ -31,6 +31,7 @@ const (
 	retirementCheckpointVersion        = 4
 	fragmentOriginalsCheckpointVersion = 5
 	liveFragmentCheckpointVersion      = 6
+	offlineTCPCheckpointVersion        = 7
 )
 
 var (
@@ -226,6 +227,7 @@ type state struct {
 	OfflineProvenanceVersion                 uint32                   `json:",omitempty"`
 	FragmentOriginalsVersion                 uint32                   `json:",omitempty"`
 	LiveFragmentOriginalsVersion             uint32                   `json:",omitempty"`
+	OfflineTCPOriginalsVersion               uint32                   `json:",omitempty"`
 	Version                                  uint32
 	RetirementRequested                      bool `json:",omitempty"`
 	RetirementConfirmed                      bool `json:",omitempty"`

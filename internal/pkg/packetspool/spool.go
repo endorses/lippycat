@@ -11,6 +11,8 @@ import (
 	"time"
 
 	data "github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"google.golang.org/protobuf/proto"
 )
@@ -197,6 +199,13 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	}
 	if err := s.validateProfileHeaders(batch); err != nil {
 		return Result{}, err
+	}
+	// Only a verified logical SIP product may enter the exact-loss ledger.
+	// Verify its borrowed physical group even if it exceeds the spool record limit.
+	if packetwire.HasOfflineTCPOriginals(batch) {
+		if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch); err != nil {
+			return Result{}, err
+		}
 	}
 	// Preserve exact oversized-record loss accounting without decoding payloads
 	// that cannot fit. Identity assignment can itself cross the existing bound.

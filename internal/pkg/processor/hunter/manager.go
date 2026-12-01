@@ -70,6 +70,7 @@ type ConnectedHunter struct {
 	FragmentViewRecipeVersion                   uint32
 	LiveFragmentOriginalsVersion                uint32
 	OfflineTCPOriginalsVersion                  uint32
+	ReliableOfflineTCPOriginals                 bool
 	LiveTCPOriginalsVersion                     uint32
 	ReliableLiveFragmentCapture                 bool
 	RawLinkTypeOffer                            uint32
@@ -157,6 +158,7 @@ type ForwardingContract struct {
 	FragmentViewRecipeVersion    uint32
 	LiveFragmentOriginalsVersion uint32
 	OfflineTCPOriginalsVersion   uint32
+	ReliableOfflineTCPOriginals  bool
 	LiveTCPOriginalsVersion      uint32
 	ReliableLiveFragmentCapture  bool
 	RawLinkTypeOffer             uint32
@@ -196,6 +198,10 @@ func (c *PacketStreamContract) LiveFragmentOriginalsVersion() uint32 {
 
 func (c *PacketStreamContract) OfflineTCPOriginalsVersion() uint32 {
 	return c.hunter.OfflineTCPOriginalsVersion
+}
+
+func (c *PacketStreamContract) ReliableOfflineTCPOriginals() bool {
+	return c.hunter.ReliableOfflineTCPOriginals
 }
 
 func (c *PacketStreamContract) LiveTCPOriginalsVersion() uint32 {
@@ -390,9 +396,12 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, errors.New("live physical fragment originals require an authenticated versioned live packet contract")
 	}
-	if contract.OfflineTCPOriginalsVersion != 0 && (contract.OfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
-		offline != packetwire.OfflineProvenanceVersion || contract.FragmentOriginalsVersion != 0 || contract.LiveFragmentOriginalsVersion != 0 ||
-		contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS || len(contract.PacketStreamGeneration) == 0 || len(contract.LossReportPeerFingerprint) == 0) {
+	if contract.ReliableOfflineTCPOriginals && contract.OfflineTCPOriginalsVersion == 0 ||
+		contract.OfflineTCPOriginalsVersion != 0 && (contract.OfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+			offline != packetwire.OfflineProvenanceVersion ||
+			contract.FragmentOriginalsVersion != 0 && !contract.ReliableOfflineTCPOriginals ||
+			contract.LiveFragmentOriginalsVersion != 0 && (!contract.ReliableOfflineTCPOriginals || !contract.ReliableLiveFragmentCapture) ||
+			contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS || len(contract.PacketStreamGeneration) == 0 || len(contract.LossReportPeerFingerprint) == 0) {
 		m.mu.Unlock()
 		return nil, false, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
@@ -426,6 +435,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		FragmentViewRecipeVersion:    contract.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: contract.LiveFragmentOriginalsVersion,
 		OfflineTCPOriginalsVersion:   contract.OfflineTCPOriginalsVersion,
+		ReliableOfflineTCPOriginals:  contract.ReliableOfflineTCPOriginals,
 		LiveTCPOriginalsVersion:      contract.LiveTCPOriginalsVersion,
 		ReliableLiveFragmentCapture:  contract.ReliableLiveFragmentCapture,
 		RawLinkTypeOffer:             contract.RawLinkTypeOffer,

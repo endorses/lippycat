@@ -856,8 +856,10 @@ type HunterRegistration struct {
 	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,18,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
 	// Offer version 1 for original TCP SIP records on direct live capture.
 	LiveTcpOriginalsVersion uint32 `protobuf:"varint,19,opt,name=live_tcp_originals_version,json=liveTcpOriginalsVersion,proto3" json:"live_tcp_originals_version,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The TCP originals offer is for reliable finite custody.
+	ReliableOfflineTcpOriginals bool `protobuf:"varint,20,opt,name=reliable_offline_tcp_originals,json=reliableOfflineTcpOriginals,proto3" json:"reliable_offline_tcp_originals,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *HunterRegistration) Reset() {
@@ -1021,6 +1023,13 @@ func (x *HunterRegistration) GetLiveTcpOriginalsVersion() uint32 {
 		return x.LiveTcpOriginalsVersion
 	}
 	return 0
+}
+
+func (x *HunterRegistration) GetReliableOfflineTcpOriginals() bool {
+	if x != nil {
+		return x.ReliableOfflineTcpOriginals
+	}
+	return false
 }
 
 type EventForwardingCapabilities struct {
@@ -13458,7 +13467,7 @@ var File_management_proto protoreflect.FileDescriptor
 const file_management_proto_rawDesc = "" +
 	"\n" +
 	"\x10management.proto\x12\x13lippycat.management\x1a\n" +
-	"data.proto\"\xe0\b\n" +
+	"data.proto\"\xa5\t\n" +
 	"\x12HunterRegistration\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1e\n" +
@@ -13481,7 +13490,8 @@ const file_management_proto_rawDesc = "" +
 	"\x1flive_fragment_originals_version\x18\x10 \x01(\rR\x1cliveFragmentOriginalsVersion\x12C\n" +
 	"\x1ereliable_live_fragment_capture\x18\x11 \x01(\bR\x1breliableLiveFragmentCapture\x12A\n" +
 	"\x1doffline_tcp_originals_version\x18\x12 \x01(\rR\x1aofflineTcpOriginalsVersion\x12;\n" +
-	"\x1alive_tcp_originals_version\x18\x13 \x01(\rR\x17liveTcpOriginalsVersion\"\xeb\x04\n" +
+	"\x1alive_tcp_originals_version\x18\x13 \x01(\rR\x17liveTcpOriginalsVersion\x12C\n" +
+	"\x1ereliable_offline_tcp_originals\x18\x14 \x01(\bR\x1breliableOfflineTcpOriginals\"\xeb\x04\n" +
 	"\x1bEventForwardingCapabilities\x12J\n" +
 	"\x0erequested_mode\x18\x01 \x01(\x0e2#.lippycat.management.ForwardingModeR\rrequestedMode\x12(\n" +
 	"\x10event_api_majors\x18\x02 \x03(\rR\x0eeventApiMajors\x12\x1f\n" +

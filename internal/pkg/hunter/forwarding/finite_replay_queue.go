@@ -113,12 +113,12 @@ func (q *FiniteReplayQueue) deliveryError() error {
 
 type reliableFiniteProductionFault struct{ cause error }
 
-func (m *Manager) reliableFragmentProducer() bool {
-	return m.config.PreserveFragmentOriginals && m.config.BatchSink != nil
+func (m *Manager) reliableFiniteProducer() bool {
+	return m.config.BatchSink != nil && (m.config.PreserveFragmentOriginals || m.config.PreserveTCPOriginals)
 }
 
 func (m *Manager) usesFinitePublication() bool {
-	return m.config.FiniteReplayQueue != nil || m.reliableFragmentProducer()
+	return m.config.FiniteReplayQueue != nil || m.reliableFiniteProducer()
 }
 
 // ReliableFiniteProductionError reports a product that never reached the
@@ -138,7 +138,7 @@ func (m *Manager) markFiniteReplayProductionIncomplete(err error) {
 		return
 	}
 	if queue == nil {
-		if m.reliableFragmentProducer() {
+		if m.reliableFiniteProducer() {
 			m.reliableProductionFault.CompareAndSwap(nil, &reliableFiniteProductionFault{cause: err})
 		}
 		return

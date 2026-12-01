@@ -315,6 +315,15 @@ func TestPreserveTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	_, err = resolve("voip")
 	require.ErrorContains(t, err, "require memory-only forwarding")
 	viper.Set("hunter.disk_buffer.enabled", false)
+	viper.Set("hunter.packets.delivery_profile", "reliable")
+	for key, value := range map[string]string{
+		"hunter.packets.destination_id": "receiver", "hunter.packets.trusted_cert": "receipt.pem",
+		"hunter.packets.spool.dir": "unused-spool", "hunter.packets.spool.protection": "private",
+	} {
+		viper.Set(key, value)
+	}
+	_, err = resolve("voip")
+	require.ErrorContains(t, err, "reliable TCP SIP originals require finite VoIP file replay")
 	require.NoError(t, flags.Set("read-file", path))
 	on, err = resolve("voip")
 	require.NoError(t, err)

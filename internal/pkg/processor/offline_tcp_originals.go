@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"google.golang.org/grpc/codes"
@@ -25,20 +26,47 @@ func (p *Processor) supportsOfflineTCPReplayRoute() bool {
 		p.supportsLiveFragmentPacketRelay() && p.upstreamManager.SupportsOfflineTCPOriginals()
 }
 
+func (p *Processor) supportsReliableOfflineTCPOriginals() bool {
+	return p.supportsOfflineTCPOriginals() && p.packetCustody != nil
+}
+
 func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, offline uint32, mode management.ForwardingMode) error {
 	if req.OfflineTcpOriginalsVersion == 0 {
+		if req.ReliableOfflineTcpOriginals {
+			return status.Error(codes.InvalidArgument, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+		}
 		return nil
 	}
 	if req.OfflineTcpOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
 		packetVersion != streamregistration.Version || offline != packetwire.OfflineProvenanceVersion ||
-		mode != management.ForwardingMode_FORWARDING_MODE_PACKETS || req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 {
+		mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		req.FragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableFragmentReplay) ||
+		req.LiveFragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableLiveFragmentCapture) {
 		return status.Error(codes.InvalidArgument, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
 		return status.Error(codes.Unauthenticated, "TCP SIP original registration must match the verified client certificate")
 	}
-	if !p.supportsOfflineTCPReplayRoute() {
+	if req.ReliableOfflineTcpOriginals && !p.supportsReliableOfflineTCPOriginals() ||
+		!req.ReliableOfflineTcpOriginals && !p.supportsOfflineTCPReplayRoute() {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
+	return nil
+}
+
+func (p *Processor) checkReliableOfflineTCPPolicy(batch *data.PacketBatch, bits uint32) error {
+	if !p.supportsReliableOfflineTCPOriginals() {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
+	return checkOfflineTCPReplayBatch(batch, bits)
+}
+
+func (p *Processor) verifyReliableOfflineTCPBatch(batch *data.PacketBatch, bits uint32) error {
+	if err := p.checkReliableOfflineTCPPolicy(batch, bits); err != nil {
+		return err
+	}
+	if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch); err != nil {
+		return status.Errorf(codes.InvalidArgument, "invalid reliable TCP SIP original batch: %v", err)
 	}
 	return nil
 }

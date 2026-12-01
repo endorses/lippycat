@@ -108,13 +108,13 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		if err != nil {
 			return err
 		}
-		if profile != "best_effort" {
-			return errors.New("preserve-tcp-originals requires best-effort packet delivery")
+		if profile == "reliable" && len(config.OfflineFiles) == 0 {
+			return errors.New("reliable TCP SIP originals require finite VoIP file replay")
 		}
 		if config.PreserveFragmentOriginals {
 			return errors.New("preserve-tcp-originals conflicts with preserve-fragment-originals")
 		}
-		if config.FilterPolicy.Owner == "li" || config.LearnedRuntime != nil || len(config.LearnedAdapters) != 0 || config.MediaRules.Enabled || config.VoIPMediaPolicy == string(voip.MediaProcessor) {
+		if !config.supportsPhysicalCustodyAuthority() {
 			return errors.New("preserve-tcp-originals requires ordinary local media selection")
 		}
 		if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
@@ -141,7 +141,7 @@ func ValidateOfflinePacketDelivery(config Config) error {
 				return err
 			}
 			if profile == "reliable" {
-				if !config.supportsLiveFragmentCustodyAuthority() {
+				if !config.supportsPhysicalCustodyAuthority() {
 					return errors.New("reliable live fragment originals do not support learned or LI capture authority")
 				}
 				if config.EventFallbackToPackets {
@@ -184,7 +184,7 @@ func (config Config) preservesLiveTCPOriginals() bool {
 	return config.PreserveTCPOriginals && len(config.OfflineFiles) == 0
 }
 
-func (config Config) supportsLiveFragmentCustodyAuthority() bool {
+func (config Config) supportsPhysicalCustodyAuthority() bool {
 	return config.FilterPolicy.Owner != "li" && config.LearnedRuntime == nil && len(config.LearnedAdapters) == 0 && !config.MediaRules.Enabled && config.VoIPMediaPolicy != string(voip.MediaProcessor)
 }
 

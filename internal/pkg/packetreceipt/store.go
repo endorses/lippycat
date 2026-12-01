@@ -12,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
 	"google.golang.org/protobuf/proto"
 )
@@ -68,6 +69,7 @@ type custodyState struct {
 	OfflineProvenanceVersion     uint32                     `json:"offline_provenance_version,omitempty"`
 	FragmentOriginalsVersion     uint32                     `json:"fragment_originals_version,omitempty"`
 	LiveFragmentOriginalsVersion uint32                     `json:"live_fragment_originals_version,omitempty"`
+	OfflineTCPOriginalsVersion   uint32                     `json:"offline_tcp_originals_version,omitempty"`
 	StoreID                      string                     `json:"store_id"`
 	Protection                   string                     `json:"protection"`
 	Destination                  string                     `json:"destination"`
@@ -103,7 +105,7 @@ func sessionKey(id *data.RawPacketIdentity) (string, error) {
 }
 
 func (s *Store) validateState() error {
-	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
+	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
 		return errors.New("raw custody checkpoint identity or bounds rejected")
 	}
 	count := 0
@@ -185,11 +187,19 @@ func batchMatches(id *data.RawPacketIdentity, b *data.PacketBatch) bool {
 }
 
 func (s *Store) validatePayloadWire(encoded []byte) error {
-	return validateBatchWireProfile(encoded, s.config.MaxRecordBytes, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion)
+	state := s.state
+	return validateBatchWireWithTCPProfile(encoded, s.config.MaxRecordBytes, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion)
 }
 
 func (s *Store) validatePayloadBatch(batch *data.PacketBatch) error {
-	return packetwire.ValidateDurablePacketBatch(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion)
+	state := s.state
+	if err := packetwire.ValidateDurablePacketBatchWithTCPOriginals(batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion); err != nil {
+		return err
+	}
+	if !packetwire.HasOfflineTCPOriginals(batch) {
+		return nil
+	}
+	return grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch)
 }
 
 func (s *Store) clone() custodyState {
@@ -282,6 +292,12 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 		}
 		if proto.Size(message.Batch) > s.config.MaxRecordBytes {
 			return nil, false, errors.New("raw payload record limit exceeded")
+		}
+		if packetwire.HasOfflineTCPOriginals(message.Batch) {
+			state := s.state
+			if err := packetwire.ValidateDurablePacketBatchHeadersWithTCPOriginals(message.Batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion); err != nil {
+				return nil, false, err
+			}
 		}
 		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(message.Batch)
 		if err != nil {

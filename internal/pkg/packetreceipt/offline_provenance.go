@@ -114,7 +114,7 @@ func (s *Store) PrepareLiveFragmentOriginals(version uint32) (resultErr error) {
 		return packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
 	next := s.clone()
-	next.Version = liveFragmentCustodyFormat
+	next.Version = max(next.Version, liveFragmentCustodyFormat)
 	next.LiveFragmentOriginalsVersion = version
 	outcome, resultErr = s.commitOutcome(next)
 	return resultErr
@@ -125,4 +125,43 @@ func (s *Store) LiveFragmentOriginalsVersion() uint32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.state.LiveFragmentOriginalsVersion
+}
+
+// PrepareOfflineTCPOriginals durably prepares original TCP SIP record custody
+// together with the required file provenance. Existing receipts and other
+// storage profiles retain their original format and semantics.
+func (s *Store) PrepareOfflineTCPOriginals(version uint32) (resultErr error) {
+	outcome := securestore.NotCommitted
+	defer func() {
+		if resultErr != nil {
+			resultErr = &securestore.CommitError{Op: "prepare raw custody TCP SIP originals", Outcome: outcome, Err: resultErr}
+		}
+	}()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ready(); err != nil {
+		if s.fault != nil {
+			outcome = securestore.Uncertain
+		}
+		return err
+	}
+	if version == s.state.OfflineTCPOriginalsVersion {
+		return nil
+	}
+	if version != packetwire.OfflineTCPOriginalsVersion {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	next := s.clone()
+	next.Version = max(next.Version, offlineTCPCustodyFormat)
+	next.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
+	next.OfflineTCPOriginalsVersion = version
+	outcome, resultErr = s.commitOutcome(next)
+	return resultErr
+}
+
+// OfflineTCPOriginalsVersion returns the committed storage capability.
+func (s *Store) OfflineTCPOriginalsVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.OfflineTCPOriginalsVersion
 }

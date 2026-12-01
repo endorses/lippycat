@@ -86,7 +86,8 @@ type Config struct {
 	OpenPacketStream func(lifetimeCtx, setupCtx context.Context, conn grpc.ClientConnInterface) (data.DataService_StreamPacketsClient, error)
 	// PreserveFragmentOriginals requires every finite replay destination to select the original-fragment profile.
 	PreserveFragmentOriginals bool
-	// PreserveTCPOriginals requires the authenticated finite TCP replay profile.
+	// PreserveTCPOriginals requires the authenticated finite TCP replay profile,
+	// including recovery from previously prepared reliable storage.
 	PreserveTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated direct live packet readiness.
 	PreserveLiveTCPOriginals bool
@@ -980,8 +981,8 @@ func (m *Manager) register() error {
 	if m.config.PreserveFragmentOriginals && m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil) {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
-	if m.config.PreserveTCPOriginals && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil || m.config.OpenPacketStream != nil ||
-		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveLiveTCPOriginals || m.config.EventFallbackToPackets ||
+	if m.config.PreserveTCPOriginals && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
+		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals) || m.config.PreserveLiveTCPOriginals || m.config.EventFallbackToPackets ||
 		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
 		m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
@@ -1088,6 +1089,7 @@ func (m *Manager) register() error {
 	}
 	if m.config.PreserveTCPOriginals {
 		req.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+		req.ReliableOfflineTcpOriginals = m.config.OpenPacketStream != nil
 	}
 	if m.config.PreserveLiveTCPOriginals {
 		req.LiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
@@ -1414,7 +1416,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 		requiredTCPOriginals = packetwire.OfflineTCPOriginalsVersion
 	}
 	if control.OfflineTcpOriginalsVersion != requiredTCPOriginals || m.registration.GetOfflineTcpOriginalsVersion() != requiredTCPOriginals ||
-		requiredTCPOriginals != 0 && (replay == nil || !streamregistration.Packet.Required(lifetime) || profile != packetwire.OriginalPacketViewProfile) {
+		requiredTCPOriginals != 0 && (replay == nil && m.config.OpenPacketStream == nil || !streamregistration.Packet.Required(lifetime) || profile != packetwire.OriginalPacketViewProfile) {
 		return fmt.Errorf("packet readiness TCP originals selection: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
 	}
 	liveFragments := m.registration.GetLiveFragmentOriginalsVersion()

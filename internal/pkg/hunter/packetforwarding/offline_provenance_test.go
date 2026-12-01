@@ -3,6 +3,7 @@
 package packetforwarding
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"testing"
@@ -14,9 +15,11 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -197,4 +200,73 @@ func TestPreparedFragmentStoreRequiresAuthenticatedReadiness(t *testing.T) {
 	require.EqualValues(t, 1, selected.FragmentViewRecipeVersion)
 	_, err = recovered.Recv()
 	require.ErrorContains(t, err, "changed after readiness")
+}
+
+func TestPreparedTCPStoreRequiresExactSignedReadiness(t *testing.T) {
+	f := newRawProgressFixture(t, packetspool.DropNew, nil, 0)
+	f.enqueue(t, 7)
+	require.NoError(t, f.spool.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion))
+	_, err := OpenWithSource(t.Context(), nil, f.spool, f.stream.verifier, pipeline.SourceLiveCapture)
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+
+	ctx := streamregistration.Packet.WithGeneration(t.Context(), bytes.Repeat([]byte{1}, streamregistration.GenerationSize))
+	_, err = OpenWithSource(ctx, nil, f.spool, nil, pipeline.SourceLiveCapture)
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	outgoing, _ := metadata.FromOutgoingContext(ctx)
+	header := streamregistration.Packet.Confirmation(metadata.NewIncomingContext(t.Context(), outgoing))
+	client := &captureSourceClient{ClientStream: liveFragmentConfirmation{headers: header}}
+	stream, err := OpenWithSource(ctx, captureSourceConnection{stream: client}, f.spool, f.stream.verifier, pipeline.SourceLiveCapture)
+	require.NoError(t, err)
+	t.Cleanup(stream.cancel)
+	require.NoError(t, stream.Send(&data.PacketBatch{}))
+	require.Len(t, client.messages, 1)
+	open := client.messages[0]
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, open.OfflineTcpOriginalsVersion)
+	require.Equal(t, packetwire.OfflineProvenanceVersion, open.OfflineProvenanceVersion)
+	require.Equal(t, packetreceipt.SessionRetirementVersion, open.SessionRetirementVersion)
+	require.Empty(t, open.LearnedEvidenceVersions)
+
+	batches, err := f.spool.BatchesAfter(0, 1)
+	require.NoError(t, err)
+	require.Len(t, batches, 1)
+	require.ErrorIs(t, stream.Send(batches[0]), errRegistrationNotReady)
+	receipt := &data.RawPacketReceipt{Identity: stream.identity}
+	require.NoError(t, f.signer.Sign(receipt))
+	ready := &data.ReliablePacketControl{
+		ProtocolVersion: 1, Identity: stream.identity, PacketViewProfile: open.PacketViewProfile,
+		OfflineProvenanceVersion: open.OfflineProvenanceVersion, SessionRetirementVersion: open.SessionRetirementVersion,
+		OfflineTcpOriginalsVersion: open.OfflineTcpOriginalsVersion, Receipt: receipt, Control: &data.StreamControl{},
+	}
+	wire := &rawControlStream{control: ready}
+	clientTransport := stream.ReliablePacketService_StreamReliablePacketsClient
+	stream.ReliablePacketService_StreamReliablePacketsClient = wire
+	for _, mutate := range []func(*data.ReliablePacketControl){
+		func(c *data.ReliablePacketControl) { c.OfflineTcpOriginalsVersion = 0 },
+		func(c *data.ReliablePacketControl) { c.OfflineTcpOriginalsVersion++ },
+		func(c *data.ReliablePacketControl) { c.Receipt = nil },
+		func(c *data.ReliablePacketControl) { c.Receipt.Signature[0] ^= 0xff },
+		func(c *data.ReliablePacketControl) { c.LearnedEvidenceVersions = []uint32{1} },
+	} {
+		candidate := proto.CloneOf(ready)
+		mutate(candidate)
+		wire.control = candidate
+		_, err = stream.Recv()
+		require.Error(t, err)
+		require.False(t, stream.ready)
+		require.Zero(t, f.spool.Status().AckedSequence)
+		require.Equal(t, 1, f.spool.Status().PendingRecords)
+	}
+	wire.control = ready
+	selected, err := stream.Recv()
+	require.NoError(t, err)
+	require.Equal(t, open.OfflineTcpOriginalsVersion, selected.OfflineTcpOriginalsVersion)
+	_, err = stream.Recv()
+	require.ErrorContains(t, err, "changed after readiness")
+
+	stream.ReliablePacketService_StreamReliablePacketsClient = clientTransport
+	require.NoError(t, stream.Send(batches[0]))
+	require.Len(t, client.messages, 2)
+	require.Zero(t, client.messages[1].OfflineTcpOriginalsVersion)
+	require.False(t, client.messages[1].CurrentCapture)
+	require.True(t, proto.Equal(batches[0], client.messages[1].Batch))
 }

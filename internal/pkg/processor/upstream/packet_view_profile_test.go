@@ -45,6 +45,30 @@ func TestReliableRelayPacketViewUsesActualReadiness(t *testing.T) {
 		}
 	}
 }
+
+func TestReliableRelayRefusesOfflineTCPOriginals(t *testing.T) {
+	const version = packetwire.OfflineTCPOriginalsVersion
+	sink := &widthReliableSink{control: &data.ReliablePacketControl{OfflineTcpOriginalsVersion: version}}
+	stream := &reliableGenerationStream{ReliablePacketService_StreamReliablePacketsClient: sink, registrationBits: 32}
+	err := stream.Send(&data.ReliablePacketMessage{OfflineTcpOriginalsVersion: version})
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.Empty(t, sink.sent)
+	require.NoError(t, stream.Send(&data.ReliablePacketMessage{}))
+	_, err = stream.Recv()
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.False(t, stream.ready)
+	sink.control.OfflineTcpOriginalsVersion = 0
+	_, err = stream.Recv()
+	require.NoError(t, err)
+	err = stream.Send(&data.ReliablePacketMessage{Batch: &data.PacketBatch{Packets: []*data.CapturedPacket{{
+		OfflineTcpOriginals: &data.OfflineTCPOriginals{Version: version},
+	}}}})
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.Len(t, sink.sent, 1)
+	sink.control.OfflineTcpOriginalsVersion = version
+	_, err = stream.Recv()
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+}
 func TestUpstreamPacketViewRefusalBeforeQueueOwnership(t *testing.T) {
 	manager := NewManager(Config{OutboundQueueSize: 1}, nil)
 	ctx, cancel := context.WithCancel(t.Context())

@@ -176,6 +176,7 @@ const (
 	offlineTimeSchema
 	offlineFragmentSchema
 	liveFragmentSchema
+	offlineTCPSchema
 )
 
 type offlineProfileKind uint8
@@ -201,6 +202,8 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 			return offlineMessage, offlineFragmentSchema, true
 		case LiveFragmentOriginalsFieldNumber:
 			return offlineMessage, liveFragmentSchema, true
+		case OfflineTCPOriginalsFieldNumber:
+			return offlineMessage, offlineTCPSchema, true
 		}
 		return offlineMessage, offlineSidecarSchema, number == OfflineProvenanceFieldNumber
 	case offlineSidecarSchema:
@@ -248,8 +251,9 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 }
 
 type durableProfileScan struct {
-	file, fileGroups, liveGroups bool
-	seenFile, seenLive           bool
+	file, fileGroups, liveGroups, tcp bool
+	seenFile, seenFileGroups          bool
+	seenLive, seenTCP                 bool
 }
 
 func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error {
@@ -258,6 +262,9 @@ func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error
 	}
 	if schema == liveFragmentSchema {
 		return signedwire.Validate(raw, (&data.LiveFragmentOriginals{}).ProtoReflect().Descriptor())
+	}
+	if schema == offlineTCPSchema {
+		return signedwire.Validate(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor())
 	}
 	closed := schema >= offlineSidecarSchema
 	var seen uint32
@@ -339,7 +346,10 @@ func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error
 func (s *durableProfileScan) allowPacketSidecar(number protowire.Number) error {
 	switch number {
 	case OfflineTCPOriginalsFieldNumber:
-		return ErrOfflineTCPOriginalsUnsupported
+		if !s.tcp || s.seenLive || s.seenFileGroups {
+			return ErrOfflineTCPOriginalsUnsupported
+		}
+		s.seenFile, s.seenTCP = true, true
 	case LiveTCPOriginalsFieldNumber:
 		return ErrLiveTCPOriginalsUnsupported
 	case OfflineProvenanceFieldNumber:
@@ -348,10 +358,10 @@ func (s *durableProfileScan) allowPacketSidecar(number protowire.Number) error {
 		}
 		s.seenFile = true
 	case OfflineFragmentOriginalsFieldNumber:
-		if !s.fileGroups || s.seenLive {
+		if !s.fileGroups || s.seenLive || s.seenTCP {
 			return ErrFragmentOriginalsUnsupported
 		}
-		s.seenFile = true
+		s.seenFile, s.seenFileGroups = true, true
 	case LiveFragmentOriginalsFieldNumber:
 		if !s.liveGroups || s.seenFile {
 			return ErrLiveFragmentOriginalsUnsupported

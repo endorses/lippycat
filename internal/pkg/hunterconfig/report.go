@@ -133,7 +133,8 @@ func (r Resources) Report(source string) (Report, error) {
 		tcpScope = "voip_tcp_live_capture"
 	}
 	tcpOriginals := add(PreserveTCPOriginalsSetting.Key, r.preserveTCPOriginals, r.preserveTCPOriginals, "boolean", "boolean", tcpScope, "",
-		!eventMode && r.packetProfile.effective == "best_effort" && !r.DiskEnabled && !r.preserveFragmentOriginals && !r.transport.Insecure && !r.transport.SkipVerify)
+		!eventMode && (source == "offline" || r.packetProfile.effective == "best_effort") &&
+			!r.DiskEnabled && !r.preserveFragmentOriginals && !r.transport.Insecure && !r.transport.SkipVerify)
 	if source == "live" && tcpOriginals.Status == "active" {
 		tcpOriginals.Backend = &Backend{Availability: "unavailable", Reason: "capture_not_started"}
 	}

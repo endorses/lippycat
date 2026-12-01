@@ -65,10 +65,14 @@ func validateOfflineTCPPacket(packet *data.CapturedPacket) (OfflineProvenance, e
 	if group == nil {
 		return value, nil
 	}
+	return value, validateOfflineTCPGroup(packet, value)
+}
+
+func validateOfflineTCPGroup(packet *data.CapturedPacket, value OfflineProvenance) error {
 	if err := validateTCPOriginalSelection(packet, value); err != nil {
-		return OfflineProvenance{}, err
+		return err
 	}
-	return value, visitOfflineTCPRecords(group, value, nil)
+	return visitOfflineTCPRecords(packet.OfflineTcpOriginals, value, nil)
 }
 
 func validateTCPOriginalSelection(packet *data.CapturedPacket, value OfflineProvenance) error {

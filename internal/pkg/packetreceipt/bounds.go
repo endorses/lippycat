@@ -208,6 +208,9 @@ func validateBatchWire(encoded []byte, maxBytes int) error {
 	return validateBatchWireProfile(encoded, maxBytes, 0, 0, 0)
 }
 func validateBatchWireProfile(encoded []byte, maxBytes int, profile, fragments, liveFragments uint32) error {
+	return validateBatchWireWithTCPProfile(encoded, maxBytes, profile, fragments, liveFragments, 0)
+}
+func validateBatchWireWithTCPProfile(encoded []byte, maxBytes int, profile, fragments, liveFragments, tcp uint32) error {
 	if profile > packetwire.OfflineProvenanceVersion {
 		return errors.New("unsupported raw custody offline provenance version")
 	}
@@ -217,23 +220,26 @@ func validateBatchWireProfile(encoded []byte, maxBytes int, profile, fragments, 
 	if liveFragments > packetwire.LiveFragmentOriginalsVersion {
 		return packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
+	if tcp > packetwire.OfflineTCPOriginalsVersion || tcp != 0 && profile != packetwire.OfflineProvenanceVersion {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
 	if len(encoded) > maxBytes {
 		return errors.New("raw payload record limit exceeded")
 	}
 	budget := min(maxBytes, 65536)
 	descriptor := (&data.PacketBatch{}).ProtoReflect().Descriptor()
-	if err := scanProtoProfile(encoded, descriptor, &budget, 0, profile, fragments, liveFragments); err != nil {
+	if err := scanProtoProfile(encoded, descriptor, &budget, 0, profile, fragments, liveFragments, tcp); err != nil {
 		return err
 	}
-	if err := packetwire.ValidateDurablePacketBatchWire(encoded, profile, fragments, liveFragments); err != nil {
+	if err := packetwire.ValidateDurablePacketBatchWireWithTCPOriginals(encoded, profile, fragments, liveFragments, tcp); err != nil {
 		return err
 	}
 	return signedwire.Validate(encoded, descriptor)
 }
 func scanProto(encoded []byte, descriptor protoreflect.MessageDescriptor, budget *int, depth int) error {
-	return scanProtoProfile(encoded, descriptor, budget, depth, 0, 0, 0)
+	return scanProtoProfile(encoded, descriptor, budget, depth, 0, 0, 0, 0)
 }
-func scanProtoProfile(encoded []byte, descriptor protoreflect.MessageDescriptor, budget *int, depth int, profile, fragments, liveFragments uint32) error {
+func scanProtoProfile(encoded []byte, descriptor protoreflect.MessageDescriptor, budget *int, depth int, profile, fragments, liveFragments, tcp uint32) error {
 	if depth > 24 {
 		return errors.New("raw payload nested message depth exceeded")
 	}
@@ -260,6 +266,10 @@ func scanProtoProfile(encoded []byte, descriptor protoreflect.MessageDescriptor,
 				if liveFragments == 0 {
 					return packetwire.ErrLiveFragmentOriginalsUnsupported
 				}
+			case packetwire.OfflineTCPOriginalsFieldNumber:
+				if tcp == 0 {
+					return packetwire.ErrOfflineTCPOriginalsUnsupported
+				}
 			}
 		}
 		encoded = encoded[n:]
@@ -272,7 +282,7 @@ func scanProtoProfile(encoded []byte, descriptor protoreflect.MessageDescriptor,
 			if n < 0 {
 				return errors.New("invalid raw payload message length")
 			}
-			if err := scanProtoProfile(child, field.Message(), budget, depth+1, profile, fragments, liveFragments); err != nil {
+			if err := scanProtoProfile(child, field.Message(), budget, depth+1, profile, fragments, liveFragments, tcp); err != nil {
 				return err
 			}
 			encoded = encoded[n:]

@@ -118,6 +118,8 @@ message HunterRegistration {
     uint32 offline_tcp_originals_version = 18;
     // Offer version 1 for original TCP SIP records on direct live capture.
     uint32 live_tcp_originals_version = 19;
+    // The TCP originals offer is for reliable finite custody.
+    bool reliable_offline_tcp_originals = 20;
 }
 
 enum ForwardingMode {

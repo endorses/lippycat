@@ -24,19 +24,31 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		return errors.New("custody observation transport identity mismatch")
 	}
 	liveFragments := packetwire.HasLiveFragmentOriginals(raw)
-	if liveFragments {
+	switch {
+	case packetwire.HasOfflineTCPOriginals(raw):
+		if current || batch.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
+			return errors.New("custody TCP SIP originals must remain historical")
+		}
+		// Pending decode already checked the store profile and verified the
+		// reconstruction. Recheck the headers before advancing any clocks.
+		if err := packetwire.ValidateDurablePacketBatchHeadersWithTCPOriginals(raw, batch.OfflineProvenanceVersion, batch.FragmentOriginalsVersion, 0, packetwire.OfflineTCPOriginalsVersion); err != nil {
+			return err
+		}
+	case liveFragments:
 		if current || !batch.HasLiveTransportFragments() || batch.OfflineProvenanceVersion != 0 {
 			return errors.New("custody live fragment observations must remain historical")
 		}
 		if err := packetwire.ValidateBatchWithLiveFragmentOriginals(raw, packetwire.OriginalPacketViewProfile); err != nil {
 			return err
 		}
-	} else if hasOfflinePacketFacts(raw) {
+	case hasOfflinePacketFacts(raw):
 		if err := packetwire.ValidateDurableOfflineBatchHeaders(raw, packetwire.OfflineProvenanceVersion, batch.FragmentOriginalsVersion); err != nil {
 			return err
 		}
-	} else if err := packetwire.RejectOfflineProvenanceBatch(raw); err != nil {
-		return err
+	default:
+		if err := packetwire.RejectOfflineProvenanceBatch(raw); err != nil {
+			return err
+		}
 	}
 	// Check the entire input before changing clocks, late counters or historical
 	// state; a malformed suffix must not partially advance accepted-prefix state.
@@ -48,10 +60,13 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		if (packet.OfflineFragmentOriginals != nil || packet.LiveFragmentOriginals != nil) != (envelope.FragmentOriginals != nil) {
 			return errors.New("custody envelope differs from physical fragment ownership")
 		}
+		if len(packet.GetOfflineTcpOriginals().GetRecords()) != len(envelope.TCPOriginals) {
+			return errors.New("custody envelope differs from physical TCP SIP original ownership")
+		}
 		if packet.OfflineProvenance != nil {
 			var value packetwire.OfflineProvenance
 			var err error
-			if envelope.FragmentOriginals != nil {
+			if envelope.FragmentOriginals != nil || len(envelope.TCPOriginals) != 0 {
 				// The batch header just checked agreement with these facts.
 				// The custody decoder already verified the physical group.
 				value, err = packetwire.OfflineProvenanceFromProto(packet.OfflineProvenance)

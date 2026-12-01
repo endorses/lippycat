@@ -98,12 +98,16 @@ func FromCapturedPacketWithOfflineProvenance(packet *data.CapturedPacket, source
 }
 
 func fromCapturedFilePacket(packet *data.CapturedPacket, source pipeline.SourceProvenance, value packetwire.OfflineProvenance) (*pipeline.PacketEnvelope, error) {
+	return fromCapturedFilePacketWithMetadata(packet, source, value, nil)
+}
+
+func fromCapturedFilePacketWithMetadata(packet *data.CapturedPacket, source pipeline.SourceProvenance, value packetwire.OfflineProvenance, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error) (*pipeline.PacketEnvelope, error) {
 	provenance := value.Packet
 	at := provenance.EffectiveCapture.Timestamp
 	if value.Representation == packetwire.OfflineOriginal {
 		at = provenance.OriginalCapture.Timestamp
 	}
-	envelope, err := fromCapturedPacketAt(packet, source, at)
+	envelope, err := fromCapturedPacketAtWithMetadata(packet, source, at, set)
 	if err != nil {
 		return nil, err
 	}

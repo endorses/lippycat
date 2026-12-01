@@ -114,10 +114,13 @@ func (h *Hunter) configureReliablePackets() error {
 			return err
 		}
 	}
-	if (spool.LiveFragmentOriginalsVersion() != 0 || h.config.preservesLiveFragmentOriginals()) && !h.config.supportsLiveFragmentCustodyAuthority() {
-		err = errors.New("a packet spool prepared for live fragment originals does not support learned or LI capture authority")
+	if (spool.LiveFragmentOriginalsVersion() != 0 || spool.OfflineTCPOriginalsVersion() != 0 ||
+		h.config.preservesLiveFragmentOriginals() || h.PreserveTCPOriginals()) && !h.config.supportsPhysicalCustodyAuthority() {
+		err = errors.New("a packet spool prepared for these physical originals does not support learned or LI capture authority")
 	} else if h.config.preservesLiveFragmentOriginals() {
 		err = spool.PrepareLiveFragmentOriginals(packetwire.LiveFragmentOriginalsVersion)
+	} else if h.PreserveTCPOriginals() {
+		err = spool.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion)
 	} else if h.IsOfflineCapture() {
 		if h.config.PreserveFragmentOriginals {
 			err = spool.PrepareFragmentOriginals(packetwire.FragmentOriginalsVersion)
@@ -196,6 +199,9 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 			return grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, packetwire.FragmentViewRecipeVersion)
 		})
 	}
+	if h.PreserveTCPOriginals() && h.packetSpool.OfflineTCPOriginalsVersion() == packetwire.OfflineTCPOriginalsVersion {
+		return h.retainRawPacketBatch(batch, grpcadapter.ToPacketBatchWithOfflineTCPOriginals)
+	}
 	encode := grpcadapter.ToPacketBatch
 	if h.packetSpool.OfflineProvenanceVersion() == packetwire.OfflineProvenanceVersion {
 		encode = grpcadapter.ToPacketBatchWithOfflineProvenance
@@ -206,6 +212,11 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 	for _, envelope := range batch.Packets {
 		if envelope == nil {
 			continue
+		}
+		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 {
+			err := fmt.Errorf("encode retained raw packet batch: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
+			h.failTerminal(err)
+			return err
 		}
 		if envelope.FragmentOriginals != nil {
 			cause := packetwire.ErrFragmentOriginalsUnsupported
@@ -465,6 +476,7 @@ func (h *Hunter) reliableSenderConfig(stream data.DataService_StreamPacketsClien
 	}
 	config := h.packetForwardingConfig()
 	config.ExternalProducer = true
+	config.PreserveTCPOriginals = false // The reliable stream sends only already assigned records.
 	timeout := h.config.SendTimeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second

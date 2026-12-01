@@ -116,6 +116,8 @@ message ReliablePacketMessage {
     uint32 fragment_view_recipe_version = 15;
     // Payload-free open only. Independent of exact file provenance.
     uint32 live_fragment_originals_version = 16;
+    // Payload-free open only. Requires exact file provenance and retirement.
+    uint32 offline_tcp_originals_version = 17;
 }
 
 message RawPacketReceipt {
@@ -160,6 +162,8 @@ message ReliablePacketControl {
     uint32 fragment_view_recipe_version = 11;
     // Readiness selection bound to this reliable origin stream.
     uint32 live_fragment_originals_version = 12;
+    // Readiness selection for durably retained original TCP SIP records.
+    uint32 offline_tcp_originals_version = 13;
 }
 
 message RelayPacketMessage {

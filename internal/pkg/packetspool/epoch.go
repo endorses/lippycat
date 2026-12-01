@@ -31,7 +31,8 @@ func (s *Spool) validCheckpointIdentity(next state) bool {
 
 func validCheckpointProfile(next state) bool {
 	if next.Version < fragmentOriginalsCheckpointVersion && next.FragmentOriginalsVersion != 0 ||
-		next.Version < liveFragmentCheckpointVersion && next.LiveFragmentOriginalsVersion != 0 {
+		next.Version < liveFragmentCheckpointVersion && next.LiveFragmentOriginalsVersion != 0 ||
+		next.Version < offlineTCPCheckpointVersion && next.OfflineTCPOriginalsVersion != 0 {
 		return false
 	}
 	switch next.Version {
@@ -47,6 +48,11 @@ func validCheckpointProfile(next state) bool {
 		return next.LiveFragmentOriginalsVersion == packetwire.LiveFragmentOriginalsVersion &&
 			next.OfflineProvenanceVersion <= packetwire.OfflineProvenanceVersion && (next.FragmentOriginalsVersion == 0 ||
 			next.FragmentOriginalsVersion == packetwire.FragmentOriginalsVersion && next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion)
+	case offlineTCPCheckpointVersion:
+		return next.OfflineTCPOriginalsVersion == packetwire.OfflineTCPOriginalsVersion &&
+			next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion &&
+			next.FragmentOriginalsVersion <= packetwire.FragmentOriginalsVersion &&
+			next.LiveFragmentOriginalsVersion <= packetwire.LiveFragmentOriginalsVersion
 	default:
 		return false
 	}
@@ -67,7 +73,7 @@ func validCheckpointProfile(next state) bool {
 // prepared stores retain their provenance fence through every rotation. Once
 // sender retirement or fragment originals have been selected (v4 or later), each
 // new rotation requires a confirmed retirement and preserves both the format
-// and the fragment profile with fresh retirement flags.
+// and the physical original profiles with fresh retirement flags.
 // Old binaries reject v2. An uncertain result freezes mutation until reopen;
 // recovery observes exactly the old or new checkpoint, never a mixed identity.
 // A committed error may already expose the new Identity; OutcomeOf reports it.
@@ -127,6 +133,7 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 		OfflineProvenanceVersion:     s.state.OfflineProvenanceVersion,
 		FragmentOriginalsVersion:     s.state.FragmentOriginalsVersion,
 		LiveFragmentOriginalsVersion: s.state.LiveFragmentOriginalsVersion,
+		OfflineTCPOriginalsVersion:   s.state.OfflineTCPOriginalsVersion,
 	}
 	if s.state.DestinationAccess != nil {
 		access := *s.state.DestinationAccess

@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/google/gopacket/layers"
+	"google.golang.org/protobuf/proto"
 )
 
 // ToPacketBatchWithOfflineTCPOriginals creates an owned wire batch for
@@ -58,7 +59,7 @@ func VerifyPacketBatchWithOfflineTCPOriginals(wire *data.PacketBatch) error {
 		return err
 	}
 	for i, packet := range wire.GetPackets() {
-		if _, _, _, err := verifiedOfflineTCPPacket(packet); err != nil {
+		if _, err := verifiedOfflineTCPPacket(packet); err != nil {
 			return fmt.Errorf("verify finite TCP SIP packet %d: %w", i, err)
 		}
 	}
@@ -72,27 +73,31 @@ func FromPacketBatchWithOfflineTCPOriginals(batch *data.PacketBatch) (*pipeline.
 		return nil, err
 	}
 	return fromPacketBatch(batch, func(packet *data.CapturedPacket, source pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
-		value, records, path, err := verifiedOfflineTCPPacket(packet)
+		verified, err := verifiedOfflineTCPPacket(packet)
 		if err != nil {
 			return nil, err
 		}
-		envelope, err := fromCapturedFilePacket(packet, source, value)
+		var metadata func(*pipeline.PacketEnvelope, *data.PacketMetadata) error
+		if verified.sipVerified {
+			metadata = verifiedSIPMetadata(verified.event)
+		}
+		envelope, err := fromCapturedFilePacketWithMetadata(packet, source, verified.value, metadata)
 		if err != nil {
 			return nil, err
 		}
-		if len(records) == 0 {
+		if len(verified.records) == 0 {
 			return envelope, nil
 		}
 		facts := envelope.Source.ObservationScope.Facts()
-		facts.Layers, facts.EncapsulationKnown = path.Encapsulation()
-		facts.IPVersion = path.IPVersion()
+		facts.Layers, facts.EncapsulationKnown = verified.path.Encapsulation()
+		facts.IPVersion = verified.path.IPVersion()
 		scope, err := observationscope.New(facts)
 		if err != nil {
 			envelope.ReleasePreparedMetadata()
 			return nil, fmt.Errorf("verified physical TCP SIP path: %w", err)
 		}
 		envelope.Source.ObservationScope = scope
-		if err := attachVerifiedTCPOriginals(envelope, records, value.Packet.OriginalLinkType); err != nil {
+		if err := attachVerifiedTCPOriginals(envelope, verified.records, verified.value.Packet.OriginalLinkType); err != nil {
 			return nil, err
 		}
 		return envelope, nil
@@ -114,11 +119,18 @@ func attachVerifiedTCPOriginals(envelope *pipeline.PacketEnvelope, records []pac
 	return nil
 }
 
-func verifiedOfflineTCPPacket(packet *data.CapturedPacket) (packetwire.OfflineProvenance, []packetview.TCPOriginalRecord, observationscope.Scope, error) {
-	var noScope observationscope.Scope
+type verifiedOfflineTCP struct {
+	value       packetwire.OfflineProvenance
+	records     []packetview.TCPOriginalRecord
+	path        observationscope.Scope
+	event       sip.Event
+	sipVerified bool
+}
+
+func verifiedOfflineTCPPacket(packet *data.CapturedPacket) (verifiedOfflineTCP, error) {
 	value, records, err := packetwire.OfflineTCPPacket(packet)
 	if err != nil || value.Representation != packetwire.OfflineDerivedRepresentative {
-		return value, records, noScope, err
+		return verifiedOfflineTCP{value: value}, err
 	}
 	// The selected stream still supports ordinary offline products, including
 	// derived UDP from the native IP reassembler. Only a group or the TCP SIP
@@ -127,17 +139,31 @@ func verifiedOfflineTCPPacket(packet *data.CapturedPacket) (packetwire.OfflinePr
 		view := packetview.DecodeOuter(packet.Data, value.Packet.EffectiveLinkType)
 		_, tcp := view.Packet.TransportLayer().(*layers.TCP)
 		if !tcp || packet.GetMetadata().GetSip() == nil {
-			return value, nil, noScope, nil
+			return verifiedOfflineTCP{value: value}, nil
 		}
 	}
 	event, path, err := capture.VerifyOfflineTCPSIPOriginals(records, packet.Data, value.Packet)
 	if err != nil {
-		return value, nil, noScope, err
+		return verifiedOfflineTCP{}, err
 	}
 	if err := validateReplaySIPAttribution(packet.Metadata, event); err != nil {
-		return value, nil, noScope, err
+		return verifiedOfflineTCP{}, err
 	}
-	return value, records, path, nil
+	return verifiedOfflineTCP{value: value, records: records, path: path, event: event, sipVerified: true}, nil
+}
+
+// verifiedSIPMetadata fills the analysis tuple from a verified TCP message.
+// The original signed transport annotations remain untouched.
+func verifiedSIPMetadata(event sip.Event) func(*pipeline.PacketEnvelope, *data.PacketMetadata) error {
+	return func(envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
+		canonical := proto.CloneOf(metadata)
+		canonical.Protocol, canonical.Transport = "SIP", "TCP"
+		canonical.SrcIp, canonical.DstIp = event.SourceIP, event.DestinationIP
+		canonical.SrcPort, canonical.DstPort = uint32(event.SourcePort), uint32(event.DestinationPort)
+		var err error
+		envelope.Metadata, err = prepareMetadata(canonical)
+		return err
+	}
 }
 
 func validateReplaySIPAttribution(metadata *data.PacketMetadata, event sip.Event) error {

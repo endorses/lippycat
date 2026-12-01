@@ -68,7 +68,11 @@ func finiteTCPBatchSplit(t *testing.T, split int, physical, representative strin
 
 func TestOfflineTCPOriginalsRoundTripKeepsPhysicalFileOrderAndOwnedBytes(t *testing.T) {
 	batch, second, first := finiteTCPBatch(t)
+	batch.SignedCapturePolicy = []byte("opaque shared capture snapshot")
 	wire, err := ToPacketBatchWithOfflineTCPOriginals(batch)
+	require.NoError(t, err)
+	wire.Packets[0].Metadata.Sip.VisitedNetworkId = "preserved annotation"
+	rawBefore, err := proto.MarshalOptions{Deterministic: true}.Marshal(wire)
 	require.NoError(t, err)
 	group := wire.Packets[0].OfflineTcpOriginals
 	require.Equal(t, second, group.Records[0].Data)
@@ -87,13 +91,30 @@ func TestOfflineTCPOriginalsRoundTripKeepsPhysicalFileOrderAndOwnedBytes(t *test
 	require.Equal(t, "transport", e.Source.CaptureEpoch)
 	require.Equal(t, second, e.TCPOriginals[0].Data())
 	require.Equal(t, first, e.TCPOriginals[1].Data())
-	group.Records[0].Data[0]++
-	require.Equal(t, second, e.TCPOriginals[0].Data())
-	require.Equal(t, second, batch.Packets[0].TCPOriginals[0].Data())
 	projected, err := ToPacketBatchWithOfflineProvenance(decoded)
 	require.NoError(t, err)
 	require.Nil(t, projected.Packets[0].OfflineTcpOriginals)
 	require.Equal(t, e.Data, projected.Packets[0].Data)
+	annotation := projected.Packets[0].Metadata
+	requireOfflineTCPSIPTuple(t, annotation)
+	require.Equal(t, "preserved annotation", annotation.Sip.VisitedNetworkId)
+	require.Equal(t, "192.0.2.1", e.Metadata.SourceIP)
+	rawAfter, err := proto.MarshalOptions{Deterministic: true}.Marshal(wire)
+	require.NoError(t, err)
+	require.Equal(t, rawBefore, rawAfter, "logical tuple projection leaves deterministic custody bytes untouched")
+	group.Records[0].Data[0]++
+	require.Equal(t, second, e.TCPOriginals[0].Data())
+	require.Equal(t, second, batch.Packets[0].TCPOriginals[0].Data())
+}
+
+func requireOfflineTCPSIPTuple(t *testing.T, annotation *data.PacketMetadata) {
+	t.Helper()
+	require.Equal(t, "TCP", annotation.GetTransport())
+	require.Equal(t, "SIP", annotation.GetProtocol())
+	require.Equal(t, "192.0.2.1", annotation.GetSrcIp())
+	require.Equal(t, "192.0.2.2", annotation.GetDstIp())
+	require.EqualValues(t, 5060, annotation.GetSrcPort())
+	require.EqualValues(t, 5060, annotation.GetDstPort())
 }
 
 func TestOfflineTCPOriginalsStartLineAcrossSegments(t *testing.T) {
@@ -152,6 +173,8 @@ func TestOfflineTCPOriginalsRejectInvalidMembersAndSIPAttribution(t *testing.T) 
 		}},
 		{"wrong call attribution", func(p *data.CapturedPacket) { p.Metadata.Sip.CallId = "different" }},
 		{"wrong dialog attribution", func(p *data.CapturedPacket) { p.Metadata.Sip.FromTag = "different" }},
+		{"wrong source address", func(p *data.CapturedPacket) { p.Metadata.SrcIp = "192.0.2.2" }},
+		{"wrong destination port", func(p *data.CapturedPacket) { p.Metadata.DstPort = 1234 }},
 		{"inherited selection", func(p *data.CapturedPacket) { p.InheritedMatchedFilterIds = []string{"inherited"} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,6 +197,9 @@ func TestOfflineTCPOriginalsAllowOnlySelectedMessageForDerivedFallback(t *testin
 	decoder, err := FromPacketBatchWithOfflineTCPOriginals(wire)
 	require.NoError(t, err)
 	require.Empty(t, decoder.Packets[0].TCPOriginals)
+	projected, err := ToPacketBatchWithOfflineProvenance(decoder)
+	require.NoError(t, err)
+	requireOfflineTCPSIPTuple(t, projected.Packets[0].Metadata)
 	combined := finiteTCPFrame(t, 1, 5060, finiteTCPMessage+finiteTCPMessage)
 	e.Data = combined
 	e.CaptureLength, e.OriginalLength = len(combined), len(combined)
@@ -206,6 +232,9 @@ func TestOfflineTCPOriginalsProfilePreservesDerivedUDP(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, decoded.Packets[0].TCPOriginals)
 	require.NotNil(t, decoded.Packets[0].Packet().Layer(layers.LayerTypeUDP))
+	projected, err := ToPacketBatchWithOfflineProvenance(decoded)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(wire.Packets[0].Metadata, projected.Packets[0].Metadata))
 }
 
 func TestOfflineTCPOriginalsRefusedBeforeOtherWireProfiles(t *testing.T) {

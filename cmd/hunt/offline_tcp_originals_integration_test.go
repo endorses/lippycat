@@ -19,6 +19,8 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
@@ -41,18 +43,22 @@ type tcpReplayRecord struct {
 const tcpReplayHunter, tcpReplayCentral = "tcp-original-edge", "tcp-original-receiver"
 
 func TestHuntVoIPFileReplayPreservesTCPOriginalsAtProcessor(t *testing.T) {
-	testHuntVoIPFileReplayPreservesTCPOriginals(t, nil)
+	testHuntVoIPFileReplayPreservesTCPOriginals(t, nil, false)
+}
+
+func TestHuntVoIPReliableFileReplayPreservesTCPOriginalsAtProcessor(t *testing.T) {
+	testHuntVoIPFileReplayPreservesTCPOriginals(t, nil, true)
 }
 
 func TestHuntVoIPFileReplayPreservesTCPOriginalsThroughRelays(t *testing.T) {
 	for _, relays := range [][]string{{"tcp-near"}, {"tcp-near", "tcp-far"}} {
 		t.Run(fmt.Sprintf("%d relays", len(relays)), func(t *testing.T) {
-			testHuntVoIPFileReplayPreservesTCPOriginals(t, relays)
+			testHuntVoIPFileReplayPreservesTCPOriginals(t, relays, false)
 		})
 	}
 }
 
-func testHuntVoIPFileReplayPreservesTCPOriginals(t *testing.T, relayIDs []string) {
+func testHuntVoIPFileReplayPreservesTCPOriginals(t *testing.T, relayIDs []string, reliable bool) {
 	t.Helper()
 	const passes = 2
 	for _, family := range []struct {
@@ -68,6 +74,13 @@ func testHuntVoIPFileReplayPreservesTCPOriginals(t *testing.T, relayIDs []string
 			pcap.Enabled, pcap.OutputDir = true, filepath.Join(dir, "calls")
 			cfg := fragmentRelayNodeConfig(dir, trust, tcpReplayCentral, ids[tcpReplayCentral])
 			cfg.WriteFile, cfg.PcapWriterConfig = output, pcap
+			delivery := "best-effort"
+			var spoolConfig packetspool.Config
+			if reliable {
+				delivery = "reliable"
+				central := ids[tcpReplayCentral]
+				spoolConfig = configureReliableFragmentReplay(t, &cfg, dir, tcpReplayHunter, central.cert, central.key)
+			}
 			filters := []*management.Filter{{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true}}
 			var terminalFilters []*management.Filter
 			if len(relayIDs) != 0 {
@@ -77,21 +90,33 @@ func testHuntVoIPFileReplayPreservesTCPOriginals(t *testing.T, relayIDs []string
 			}
 			p, err := processor.New(cfg)
 			require.NoError(t, err)
-			startVoIPReplayProcessor(t, p, terminalFilters...)
+			join := startVoIPReplayProcessor(t, p, terminalFilters...)
 			relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, p.ListenAddr(), ids, relayIDs, filters...)
 			hunter := ids[tcpReplayHunter]
 			runVoIPFileReplay(t, tcpReplayHunter, upstream, input, hunter.cert, hunter.key, passes,
-				"--tls-ca="+trust, "--preserve-tcp-originals", "--packet-delivery-profile=best-effort", "--batch-size=2")
+				"--tls-ca="+trust, "--preserve-tcp-originals", "--packet-delivery-profile="+delivery, "--batch-size=2")
 			require.EqualValues(t, passes*3, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
 			status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
 			require.NoError(t, err)
 			stats := status.GetProcessorStats()
-			require.Nil(t, stats.GetRawPackets().GetReceiver())
+			receiver := stats.GetRawPackets().GetReceiver()
+			if reliable {
+				require.NotNil(t, receiver)
+				require.EqualValues(t, passes*3, receiver.GetCheckpointedPacketProducts())
+				require.Zero(t, receiver.GetDuplicatePacketProducts())
+			} else {
+				require.Nil(t, receiver)
+			}
 			reports := stats.GetPacketBatchReports().GetReports()
 			require.Len(t, reports, 1)
 			require.Equal(t, tcpReplayHunter, reports[0].GetSourceId())
 			require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, reports[0].GetReplay())
-			require.Nil(t, reports[0].Duplicate)
+			if reliable {
+				require.NotNil(t, reports[0].Duplicate)
+				require.False(t, *reports[0].Duplicate)
+			} else {
+				require.Nil(t, reports[0].Duplicate)
+			}
 			if len(relayIDs) != 0 {
 				require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, reports[0].GetIngress())
 				require.Equal(t, relayIDs[0], reports[0].GetPeerId())
@@ -112,6 +137,26 @@ func testHuntVoIPFileReplayPreservesTCPOriginals(t *testing.T, relayIDs []string
 				callPasses += checkForwardedTCPRecords(t, path, written, inherited, coalesced)
 			}
 			require.Equal(t, passes, callPasses)
+			if reliable {
+				join()
+				spool, err := packetspool.Open(spoolConfig)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, spool.Close()) }()
+				require.Equal(t, packetwire.OfflineTCPOriginalsVersion, spool.OfflineTCPOriginalsVersion())
+				state := spool.Status()
+				require.EqualValues(t, 2, state.LastSequence)
+				require.Equal(t, state.LastSequence, state.AckedSequence)
+				require.True(t, state.RetirementConfirmed)
+				require.Zero(t, state.PendingRecords)
+
+				store, err := packetreceipt.Open(cfg.PacketCustody.Store)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, store.Close()) }()
+				require.Equal(t, packetwire.OfflineTCPOriginalsVersion, store.OfflineTCPOriginalsVersion())
+				require.Equal(t, passes*2, store.Stats().HistoryRecords)
+				require.Equal(t, passes, store.Stats().Sessions)
+				require.Zero(t, store.Stats().PendingRecords)
+			}
 		})
 	}
 }

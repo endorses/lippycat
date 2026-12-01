@@ -13,7 +13,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/google/gopacket/layers"
-	"google.golang.org/protobuf/proto"
 )
 
 // ToPacketBatchWithLiveTCPOriginals encodes the negotiated live TCP profile.
@@ -107,18 +106,7 @@ func FromPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) (*pipeline.Pac
 			return nil, fmt.Errorf("verified physical live TCP SIP scope: %w", err)
 		}
 		source.ObservationScope = scope
-		envelope, err := fromCapturedPacketAtWithMetadata(packet, source, verified.captureTime, func(envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
-			// A grouped SIP message can carry only the nested SIP annotation.
-			// Use the checked tuple for flow analysis regardless of enrichment.
-			canonical := proto.CloneOf(metadata)
-			event := verified.event
-			canonical.Protocol, canonical.Transport = "SIP", "TCP"
-			canonical.SrcIp, canonical.DstIp = event.SourceIP, event.DestinationIP
-			canonical.SrcPort, canonical.DstPort = uint32(event.SourcePort), uint32(event.DestinationPort)
-			var err error
-			envelope.Metadata, err = prepareMetadata(canonical)
-			return err
-		})
+		envelope, err := fromCapturedPacketAtWithMetadata(packet, source, verified.captureTime, verifiedSIPMetadata(verified.event))
 		if err != nil {
 			return nil, err
 		}

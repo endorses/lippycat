@@ -136,18 +136,22 @@ func TestReliableRegistrationOffersStoredLiveAndFileProfiles(t *testing.T) {
 	}
 	m.config.PreserveLiveFragmentOriginals = true
 	m.config.PreserveFragmentOriginals = true
+	m.config.PreserveTCPOriginals = true
 	m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
 	client.response = &management.RegistrationResponse{
 		Accepted: true, AssignedId: m.config.HunterID, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
 		PacketViewProfile: packetwire.OriginalPacketViewProfile, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
 		FragmentOriginalsVersion: packetwire.FragmentOriginalsVersion, FragmentViewRecipeVersion: packetwire.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion:    packetwire.LiveFragmentOriginalsVersion,
+		OfflineTcpOriginalsVersion:      packetwire.OfflineTCPOriginalsVersion,
 		PacketStreamRegistrationVersion: streamregistration.Version, PacketStreamGeneration: make([]byte, streamregistration.GenerationSize),
 	}
 
 	require.NoError(t, m.register())
 	require.True(t, client.request.ReliableLiveFragmentCapture)
 	require.True(t, client.request.ReliableFragmentReplay)
+	require.True(t, client.request.ReliableOfflineTcpOriginals)
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, client.request.OfflineTcpOriginalsVersion)
 	require.Equal(t, packetwire.LiveFragmentOriginalsVersion, client.request.LiveFragmentOriginalsVersion)
 	require.Equal(t, packetwire.OfflineProvenanceVersion, client.request.OfflineProvenanceVersion)
 }

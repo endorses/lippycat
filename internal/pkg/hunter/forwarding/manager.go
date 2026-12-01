@@ -210,7 +210,7 @@ type Config struct {
 	ForwardingPayloadPool *payloadbudget.Pool
 	// PreserveFragmentOriginals requires the exact finite replay capability on each sender.
 	PreserveFragmentOriginals bool
-	// PreserveTCPOriginals requires the authenticated best-effort finite TCP profile.
+	// PreserveTCPOriginals requires the authenticated finite TCP profile.
 	PreserveTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated direct live packet readiness.
 	PreserveLiveTCPOriginals bool
@@ -420,7 +420,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	if config.PreserveFragmentOriginals && config.FiniteReplayQueue == nil && config.BatchSink == nil && config.DurableSendNext == nil {
 		return nil, packetwire.ErrFragmentOriginalsUnsupported
 	}
-	if config.PreserveTCPOriginals && (config.FiniteReplayQueue == nil || config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled ||
+	if config.PreserveTCPOriginals && (config.FiniteReplayQueue == nil && config.BatchSink == nil || config.DurableSendNext != nil || config.DiskBufferEnabled ||
 		config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals || config.PreserveLiveTCPOriginals || config.RequireCaptureProvenance) {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
@@ -1146,12 +1146,15 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			continue
 		}
 		if m.config.BatchSink != nil && (m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals) && envelope.FragmentOriginals != nil && !m.projectIndependentFragmentSelection(envelope) {
-			if m.reliableFragmentProducer() {
+			if m.reliableFiniteProducer() {
 				m.markFiniteReplayProductionIncomplete(fmt.Errorf("fragment group has inherited selection: %w", packetwire.ErrFragmentOriginalsUnsupported))
 			}
 			m.recordForwardingRepresentationRefusal(1)
 			envelope.ReleaseForwardingPayload()
 			continue
+		}
+		if m.config.BatchSink != nil && m.config.PreserveTCPOriginals && len(envelope.TCPOriginals) != 0 {
+			m.projectIndependentTCPSelection(envelope)
 		}
 		m.stripStaleLiveTCPOriginals(envelope)
 		kept = append(kept, envelope)

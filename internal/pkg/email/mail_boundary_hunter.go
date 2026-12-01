@@ -45,12 +45,12 @@ func (h *hunterMailCompletionHandler) HandleSMTPLine(_ string, m *types.EmailMet
 	g.forwardIndependentPrefix()
 }
 
-func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata, clientBegin, clientEnd, serverBegin, serverEnd int64) {
+func (h *hunterMailCompletionHandler) HandleSMTPComplete(m *types.EmailMetadata, clientBegin, clientEnd, serverBegin, serverEnd int64, mark smtpCompletionMark) {
 	g := h.generation
 	g.publication.Lock()
 	defer g.publication.Unlock()
 	if g.sharedOriginals {
-		g.handleGraphComplete(m, clientBegin)
+		g.handleGraphComplete(m, clientBegin, mark)
 		return
 	}
 	g.forwardIndependentPrefix()

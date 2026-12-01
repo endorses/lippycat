@@ -315,6 +315,7 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	config.NativeSMTPCompletions = effective.Protocol == "smtp" && email.NewContentFilter(effective.Content).HasFilters()
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("email"), tapRuntimeHooks{
 		EventTransport:         tapPreparedEventTransport(cmd),
 		PacketDedup:            tapPreparedPacketDedup(cmd),
@@ -325,6 +326,9 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if runtime.processor.UsesNativeSMTPCompletions() {
+		effective.publishSMTP = runtime.processor.ObserveNativeSMTPCompletion
+	}
 	runtime.capturePass = tapEmailProtocolPassFactory(runtime.localSource, runtime.appFilter, effective, runtime.sourceConfig.BufferSize)
 	logEmailTapConfiguration(runtime, config, effectiveTapID, protocol, ports, effectiveAutoRotate, effective.Content)
 

@@ -26,11 +26,12 @@ func (s *MailBufferStore) ReservePages(count int, input reassembly.AssemblerCont
 		return false
 	}
 	charge := uint64(bytes)
+	contextBytes := hunterMailPageContextBytes + uint64(context.completion.scope.RetainedTextBytes())
 	if context.pageCount == 0 {
 		if session.pageContexts == math.MaxInt {
 			return false
 		}
-		charge += hunterMailPageContextBytes
+		charge += contextBytes
 	}
 	// Native copied payload is not parser content. It shares the existing
 	// session/aggregate byte bounds, separately from MaxContentBytes.
@@ -39,7 +40,7 @@ func (s *MailBufferStore) ReservePages(count int, input reassembly.AssemblerCont
 	}
 	if context.pageCount == 0 {
 		session.pageContexts++
-		s.stats.RetainedMetadataBytes += hunterMailPageContextBytes
+		s.stats.RetainedMetadataBytes += contextBytes
 	}
 	context.pageCount += count
 	session.heldBytes += charge
@@ -64,8 +65,9 @@ func (s *MailBufferStore) ReleasePages(count int, input reassembly.AssemblerCont
 	context.pageCount -= count
 	charge := uint64(bytes)
 	if context.pageCount == 0 {
-		charge += hunterMailPageContextBytes
-		s.stats.RetainedMetadataBytes -= hunterMailPageContextBytes
+		contextBytes := hunterMailPageContextBytes + uint64(context.completion.scope.RetainedTextBytes())
+		charge += contextBytes
+		s.stats.RetainedMetadataBytes -= contextBytes
 		session.pageContexts--
 	}
 	session.heldBytes -= charge

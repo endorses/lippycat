@@ -36,6 +36,7 @@ type tapEmailConfig struct {
 	MaxBodySize                                                            int
 	BodyCaptureExplicit, BodySizeExplicit                                  bool
 	AddressesFile, SendersFile, RecipientsFile, SubjectsFile, KeywordsFile string
+	publishSMTP                                                            func(email.SMTPCompletion)
 }
 type tapEmailConfigKey struct{}
 

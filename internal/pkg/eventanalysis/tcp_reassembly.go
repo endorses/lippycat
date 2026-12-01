@@ -1250,7 +1250,8 @@ func (s *applicationStream) emitApplicationCompletion(ctx reassemblyContext, ci 
 	}
 	rawDNSDuplicate := ctx.source.NativeTCPDNSCompleted && completedDNS != nil
 	rawHTTPDuplicate := ctx.source.NativeHTTPRequests && completed != nil && !completed.IsServer && !ctx.timestampUnavailable
-	if !rawDNSDuplicate && !rawHTTPDuplicate {
+	rawSMTPDuplicate := ctx.source.NativeSMTPCompletions && completedSMTP != nil && !ctx.timestampUnavailable
+	if !rawDNSDuplicate && !rawHTTPDuplicate && !rawSMTPDuplicate {
 		s.runtime.emitNativeMetadata(protocolRetentionDomain(ctx.domain, ctx.source.nativeLive), env, metadata, completed, completedDNS, nativeTLS, completedSMTP, analysisScope)
 	}
 	s.partial = false

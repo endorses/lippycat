@@ -27,7 +27,7 @@ type SMTPMessageHandler interface {
 // smtpCompletedMessageHandler receives the exact ordered byte frontier. Native
 // hunter owners use it to keep later transactions out of asynchronous leases.
 type smtpCompletedMessageHandler interface {
-	HandleSMTPComplete(*types.EmailMetadata, int64, int64, int64, int64)
+	HandleSMTPComplete(*types.EmailMetadata, int64, int64, int64, int64, smtpCompletionMark)
 	HandleSMTPReset(*types.EmailMetadata, int64)
 }
 
@@ -143,8 +143,8 @@ func (s *SMTPStream) notify(line string, metadata *types.EmailMetadata, release 
 	return s.safeReader.handoff(s.safeReader.consumed, release, func() {
 		if s.factory != nil && s.factory.handler != nil {
 			if completed, ok := s.factory.handler.(smtpCompletedMessageHandler); ok && metadata.Command == "DATA_COMPLETE" && s.session != nil {
-				clientBegin, serverBegin, serverEnd := s.session.completedRange(s.dataEnd)
-				completed.HandleSMTPComplete(metadata, clientBegin, s.safeReader.consumed, serverBegin, serverEnd)
+				clientBegin, serverBegin, serverEnd, mark := s.session.completedRange(s.dataEnd, s.safeReader.consumed)
+				completed.HandleSMTPComplete(metadata, clientBegin, s.safeReader.consumed, serverBegin, serverEnd, mark)
 			} else if scoped, ok := s.factory.handler.(smtpCompletedMessageHandler); ok && !s.isFromServer && (metadata.Command == "RSET" || metadata.Command == "QUIT") {
 				scoped.HandleSMTPReset(metadata, s.safeReader.consumed)
 			} else if ordered, ok := s.factory.handler.(smtpOrderedCommandHandler); ok {

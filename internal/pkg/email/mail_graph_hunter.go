@@ -112,7 +112,7 @@ func (g *hunterMailGeneration) resolveGraphBefore(end int64, all bool) error {
 	return nil
 }
 
-func (g *hunterMailGeneration) handleGraphComplete(m *types.EmailMetadata, owner int64) {
+func (g *hunterMailGeneration) handleGraphComplete(m *types.EmailMetadata, owner int64, mark smtpCompletionMark) {
 	if err := g.syncOriginalGraph(); err != nil {
 		g.graphFailure(err)
 		return
@@ -127,6 +127,13 @@ func (g *hunterMailGeneration) handleGraphComplete(m *types.EmailMetadata, owner
 	if err := g.processor.store.resolveGraphOwner(g.session, owner, m, verdict); err != nil {
 		g.graphFailure(err)
 		return
+	}
+	if verdict == mailOwnerAccepted {
+		if mark.scope.Available() {
+			g.observeSMTPCompletion(owner, mark)
+		} else if reporter, ok := h.selectionProvider.(EmailLossReporter); ok && mark.refused {
+			reporter.RecordEmailLoss("smtp_completion_mark", 0)
+		}
 	}
 	g.drainOriginalGraph()
 }

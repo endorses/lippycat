@@ -106,7 +106,9 @@ type Config struct {
 	// NativeTCPDNSCompletions installs a local completed-message source for DNS.
 	NativeTCPDNSCompletions bool
 	// NativeHTTPRequests installs a local completed-request source for HTTP.
-	NativeHTTPRequests                 bool
+	NativeHTTPRequests bool
+	// NativeSMTPCompletions installs a local source for verified SMTP DATA cycles.
+	NativeSMTPCompletions              bool
 	ListenAddr                         string
 	ProcessorID                        string
 	UpstreamAddr                       string

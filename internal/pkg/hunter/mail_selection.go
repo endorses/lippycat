@@ -31,6 +31,7 @@ type MailPacketSelectionProvider struct {
 	publish         MailPacketPublisher
 	publishDetached func(context.Context, capture.PacketInfo, *data.PacketMetadata, func(*pipeline.PacketEnvelope) bool, func()) error
 	report          func(string, uint64)
+	publishSMTP     func(email.SMTPCompletion)
 }
 
 // NewMailPacketSelectionProvider borrows the matcher and publisher for one run.
@@ -63,6 +64,7 @@ type mailSelectionSnapshot struct {
 	direct             []mailSelectionIdentity
 	unfiltered         bool
 	unfilteredLifetime [32]byte
+	commonIP           bool
 	bytes              int
 }
 
@@ -153,7 +155,7 @@ func (p *MailPacketSelectionProvider) SnapshotMailSelection(info capture.PacketI
 		return nil, err
 	}
 	source, destination := mailPacketAddresses(info)
-	s := &mailSelectionSnapshot{owner: af, bytes: total, candidates: make([]mailSelectionCandidate, 0, candidateCount), direct: make([]mailSelectionIdentity, 0, directCount)}
+	s := &mailSelectionSnapshot{owner: af, bytes: total, candidates: make([]mailSelectionCandidate, 0, candidateCount), direct: make([]mailSelectionIdentity, 0, directCount), commonIP: p.ObservesSMTPCompletions()}
 	if af.allowsUnfilteredLocked() {
 		s.unfiltered, s.unfilteredLifetime = true, af.unfilteredSelectionFingerprint
 	}
@@ -175,14 +177,15 @@ func sameMailCandidate(a, b mailSelectionCandidate) bool {
 	return a.id == b.id && a.lifetime == b.lifetime && a.kind == b.kind && a.pattern == b.pattern
 }
 
-// Intersect retains only common message predicates. Direct IP evidence belongs
-// to its original packet and is deliberately never inherited by another packet.
+// Intersect retains common message predicates. A native SMTP completion can
+// additionally use IP rules present on every contributor. The raw forwarding
+// path always uses its original's direct IP proof and ignores common IP rules.
 func (s *mailSelectionSnapshot) Intersect(other email.MailSelectionSnapshot, limit int) (email.MailSelectionSnapshot, error) {
 	next, ok := other.(*mailSelectionSnapshot)
 	if !ok || s == nil || next == nil || s.owner != next.owner {
 		return nil, errMailSelectionScope
 	}
-	total, count := 0, 0
+	total, count, ipCount := 0, 0, 0
 	if !chargeMailSelection(&total, limit, mailSelectionBaseBytes) {
 		return nil, errMailSelectionLimit
 	}
@@ -211,10 +214,21 @@ func (s *mailSelectionSnapshot) Intersect(other email.MailSelectionSnapshot, lim
 	}) {
 		return nil, errMailSelectionLimit
 	}
-	result := &mailSelectionSnapshot{owner: s.owner, bytes: total, candidates: make([]mailSelectionCandidate, 0, count), unfiltered: s.unfiltered && next.unfiltered && s.unfilteredLifetime == next.unfilteredLifetime, unfilteredLifetime: s.unfilteredLifetime}
+	if !s.visitCommonIPs(next, func(c mailSelectionIdentity) bool {
+		ipCount++
+		return chargeMailSelection(&total, limit, mailSelectionIdentityBytes, len(c.id))
+	}) {
+		return nil, errMailSelectionLimit
+	}
+	result := &mailSelectionSnapshot{owner: s.owner, bytes: total, candidates: make([]mailSelectionCandidate, 0, count), direct: make([]mailSelectionIdentity, 0, ipCount), commonIP: s.commonIP && next.commonIP, unfiltered: s.unfiltered && next.unfiltered && s.unfilteredLifetime == next.unfilteredLifetime, unfilteredLifetime: s.unfilteredLifetime}
 	visit(func(c mailSelectionCandidate) bool {
 		c.id, c.pattern = strings.Clone(c.id), strings.Clone(c.pattern)
 		result.candidates = append(result.candidates, c)
+		return true
+	})
+	s.visitCommonIPs(next, func(c mailSelectionIdentity) bool {
+		c.id = strings.Clone(c.id)
+		result.direct = append(result.direct, c)
 		return true
 	})
 	return result, nil

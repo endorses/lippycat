@@ -32,6 +32,13 @@ type MailSelectionProvider interface {
 	SelectMailContribution(MailSelectionSnapshot, MailSelectionSnapshot, *types.EmailMetadata) (MailSelectedContribution, error)
 }
 
+// SMTPCompletionObserver admits a completed native message using the immutable
+// policy common to its physical contributors. It cannot authorize raw bytes.
+type SMTPCompletionObserver interface {
+	ObservesSMTPCompletions() bool
+	ObserveSMTPCompletion(MailSelectionSnapshot, SMTPCompletion)
+}
+
 // MailSnapshotSelectionBudgetProvider preflights snapshot allocation without
 // allocating or retaining packet/policy state. A later policy update may cause
 // SnapshotMailSelection to refuse the reserved bound; it must never exceed it.

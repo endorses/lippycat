@@ -191,15 +191,17 @@ func mailPacketKey(info capture.PacketInfo, tcp *layers.TCP) (MailSessionKey, er
 }
 
 type hunterMailContext struct {
-	captureInfo   gopacket.CaptureInfo
-	namespace     string
-	info          capture.PacketInfo
-	key           MailSessionKey
-	now           time.Time
-	physicalKnown bool
-	physicalTime  time.Time
-	pageSession   *MailBufferSession // protected by store.mu
-	pageCount     int
+	captureInfo         gopacket.CaptureInfo
+	namespace           string
+	info                capture.PacketInfo
+	key                 MailSessionKey
+	now                 time.Time
+	physicalKnown       bool
+	physicalTime        time.Time
+	completion          smtpCompletionMark
+	completionAncillary [1]any
+	pageSession         *MailBufferSession // protected by store.mu
+	pageCount           int
 }
 
 func (c *hunterMailContext) OriginalCaptureTimestamp() (time.Time, bool) {
@@ -288,6 +290,20 @@ func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 		return false
 	}
 	ac := newHunterMailContext(info, key, now, physicalKnown)
+	if observer, ok := p.handler.selectionProvider.(SMTPCompletionObserver); ok && observer.ObservesSMTPCompletions() && physicalKnown {
+		facts := scope.Facts()
+		if facts.InterfaceName == "" {
+			facts.InterfaceName = info.Interface
+		}
+		if facts.InputFile == "" {
+			facts.InputFile = info.SourcePath
+		}
+		if physicalScope, err := observationscope.New(facts); err == nil && physicalScope.Available() {
+			ac.completion = smtpCompletionMark{scope: physicalScope, at: ac.physicalTime, replay: offline}
+			ac.completionAncillary[0] = &ac.completion
+			ac.captureInfo.AncillaryData = ac.completionAncillary[:]
+		}
+	}
 	// This envelope/context is private to native retention. Use the selected
 	// source clock for assembler aging; immutable forwarding originals keep the
 	// physical packet CaptureInfo and are never rewritten through this sidecar.
@@ -517,6 +533,9 @@ func (f *hunterMailFactory) New(_ gopacket.Flow, _ gopacket.Flow, _ *layers.TCP,
 	ctx, cancel := context.WithCancel(p.ctx)
 	generation := &hunterMailGeneration{processor: p, session: session, first: ac, cancel: cancel, namespace: ac.namespace, lifetime: true, last: ac.now}
 	generation.smtp = newSMTPSession(f.config.MaxPendingBytes)
+	if observer, ok := p.handler.selectionProvider.(SMTPCompletionObserver); ok && observer.ObservesSMTPCompletions() {
+		generation.smtp.recordCompletion = true
+	}
 	metadata := p.store.ReserveMetadata(session, 0)
 	if metadata == nil || !generation.smtp.enableOwnership(metadata) {
 		if metadata != nil {

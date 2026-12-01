@@ -137,6 +137,7 @@ func tapEmailProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFi
 			cfg.LiveObservationNow = clock.Now
 		}
 		provider := hunter.NewMailPacketSelectionProvider(af, tapEmailPublisher(s), s.RecordNativeAnalysisLoss)
+		provider.SetSMTPCompletionPublisher(config.publishSMTP)
 		create := func(ctx context.Context) (*email.EmailPacketProcessor, error) {
 			return email.NewNativeMailPacketProcessorChecked(ctx, provider, email.NewContentFilter(config.Content), cfg, config.NativePorts)
 		}

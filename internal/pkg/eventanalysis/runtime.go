@@ -51,6 +51,8 @@ type Source struct {
 	NativeTCPDNSCompleted bool
 	// NativeHTTPRequests suppresses the raw-derived request product only.
 	NativeHTTPRequests bool
+	// NativeSMTPCompletions suppresses raw-derived SMTP messages and files only.
+	NativeSMTPCompletions bool
 	// ObservationScope is a supplied local capture fact, never an authorization
 	// or a replacement for the analysis runtime's current correlation keys.
 	ObservationScope observationscope.Scope

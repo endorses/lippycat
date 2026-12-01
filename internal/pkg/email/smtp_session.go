@@ -21,6 +21,8 @@ type smtpDataDecision struct {
 	clientBegin                  int64
 	transactionReplyBegin        int64
 	transactionReplyKnown        bool
+	completion                   *smtpCompletionMark
+	completionRefused            bool
 }
 type smtpControlCommand struct {
 	name             string
@@ -63,6 +65,7 @@ type smtpSession struct {
 	replyCommandEnd       int64
 	heldReplyBytes        int
 	externalOwnership     bool
+	recordCompletion      bool
 	protocolFailed        bool
 	authActive            bool
 	continuations         map[int64]struct{}
@@ -151,19 +154,24 @@ func (s *smtpSession) waitTLS(ctx context.Context) {
 		}
 	}
 }
-func (s *smtpSession) completedRange(commandEnd int64) (int64, int64, int64) {
+func (s *smtpSession) completedRange(commandEnd, clientEnd int64) (int64, int64, int64, smtpCompletionMark) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if decision := s.data[commandEnd]; decision != nil && decision.approved && decision.transactionReplyKnown {
-		return decision.clientBegin, decision.transactionReplyBegin, decision.replyEnd
+		mark := smtpCompletionMark{refused: decision.completionRefused}
+		if decision.completion != nil && decision.completion.end == clientEnd {
+			mark = *decision.completion
+		}
+		return decision.clientBegin, decision.transactionReplyBegin, decision.replyEnd, mark
 	}
-	return 0, 0, 0
+	return 0, 0, 0, smtpCompletionMark{}
 }
 
 func (s *smtpSession) finishData(end int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if data := s.data[end]; data != nil {
+		s.releaseCompletionMark(data)
 		data.finished = true
 		s.releaseRepliesLocked()
 		if data.replyEnd == 0 {
@@ -305,7 +313,7 @@ func (s *smtpSession) observeLockedWithPayload(sg reassembly.ScatterGather, payl
 		if b != '\n' {
 			continue
 		}
-		if !s.observeCompleteControlLine(i) {
+		if !s.observeCompleteControlLine(i, sg, position) {
 			return false
 		}
 		end := s.next[i]
@@ -566,7 +574,7 @@ func (c *smtpConnection) Accept(tcp *layers.TCP, ci gopacket.CaptureInfo, dir re
 	return c.TCPStreamConnection.Accept(tcp, ci, dir, next, start, ac)
 }
 
-func (s *smtpSession) observeCompleteControlLine(i int) bool {
+func (s *smtpSession) observeCompleteControlLine(i int, sg reassembly.ScatterGather, position int) bool {
 	workspace, ok := s.reserveControlLine(len(s.buffers[i]))
 	if !ok {
 		return false
@@ -580,6 +588,9 @@ func (s *smtpSession) observeCompleteControlLine(i int) bool {
 	kind, transaction := smtpOwnershipUnavailable, int64(0)
 	finalReply := false
 	if i == 0 {
+		if s.recordCompletion && s.inData && line == "." {
+			s.markCompletion(sg.CaptureInfo(position), end)
+		}
 		var accepted bool
 		kind, transaction, accepted = s.observeClient(line, begin, end)
 		if !accepted {
@@ -602,4 +613,41 @@ func (s *smtpSession) observeCompleteControlLine(i int) bool {
 	}
 
 	return true
+}
+
+func (s *smtpSession) markCompletion(ci gopacket.CaptureInfo, end int64) {
+	l := s.ownership
+	if l == nil || l.closing || s.activeData == nil || s.activeData.completion != nil {
+		return
+	}
+	for _, value := range ci.AncillaryData {
+		mark, ok := value.(*smtpCompletionMark)
+		if !ok || !mark.scope.Available() {
+			continue
+		}
+		cost := mark.retainedBytes()
+		if s.reserveControl(cost) && l.quota.Grow(cost) {
+			l.bytes += cost
+			owned := *mark
+			owned.end = end
+			s.activeData.completion = &owned
+		} else {
+			s.activeData.completionRefused = true
+		}
+		return
+	}
+}
+
+func (s *smtpSession) releaseCompletionMark(data *smtpDataDecision) {
+	if data.completion == nil {
+		return
+	}
+	if l := s.ownership; l != nil {
+		cost := data.completion.retainedBytes()
+		l.bytes -= cost
+		if !l.quota.Shrink(cost) {
+			panic("SMTP completion mark reservation mismatch")
+		}
+	}
+	data.completion = nil
 }

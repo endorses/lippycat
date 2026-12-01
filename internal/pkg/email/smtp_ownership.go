@@ -340,6 +340,9 @@ func (s *smtpSession) releaseOwnership() {
 	}
 	l.closing = true
 	s.ownershipClosed = true
+	for _, decision := range s.data {
+		s.releaseCompletionMark(decision)
+	}
 	for dir := range 2 {
 		clear(l.ranges[dir])
 		l.ranges[dir] = nil

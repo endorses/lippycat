@@ -84,6 +84,7 @@ func hunterVoIPProtocolPassFactory(config hunter.Config, stream voip.Config, pol
 			pass.TCPDiagnostics = tcpsipcount.New()
 		}
 		pass.ObservationClock = h.CaptureProtocolClock()
+		pass.SMS.CheckedFileIsolation = len(config.OfflineFiles) != 0 && config.FilterPolicy.Owner != "li"
 		if config.MediaAdmission != nil {
 			return newScopedVoIPProtocolPass(ctx, h, config.MediaAdmission.Config, config.Interfaces, pass, config.MediaAdmission, policies)
 		}

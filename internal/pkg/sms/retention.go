@@ -151,7 +151,13 @@ func reserveCost(owner *sipretention.Owner, c retentionCost) (*sipretention.Leas
 // release the token after their last access, including on duplicates/conflicts.
 // Shared-budget refusal leaves existing groups unchanged. Local configured
 // limits retain their established resource_limited result behavior.
-func (a *Assembler) AddRetained(scope string, m *Message, now time.Time) (result *Message, retention *sipretention.Lease, resultErr error) {
+func (a *Assembler) AddRetained(scope string, m *Message, now time.Time) (*Message, *sipretention.Lease, error) {
+	return a.AddRetainedQualified(scope, [sha256.Size]byte{}, m, now)
+}
+
+// AddRetainedQualified additionally isolates lookup by a checked path digest
+// while keeping the public assembly ID in the original scope's namespace.
+func (a *Assembler) AddRetainedQualified(scope string, path [sha256.Size]byte, m *Message, now time.Time) (result *Message, retention *sipretention.Lease, resultErr error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.started = true
@@ -162,7 +168,7 @@ func (a *Assembler) AddRetained(scope string, m *Message, now time.Time) (result
 	}()
 	if a.owner == nil { // Legacy allocations have no capture quota to transfer.
 		a.mu.Unlock()
-		out := a.Add(scope, m, now)
+		out := a.add("", scope, path, m, now, false)
 		a.mu.Lock()
 		return out, nil, nil
 	}
@@ -181,7 +187,8 @@ func (a *Assembler) AddRetained(scope string, m *Message, now time.Time) (result
 		return nil, nil, err
 	}
 	defer keyWork.Release()
-	key := retainedGroupKey(scope, m)
+	publicKey := retainedGroupKey(scope, m)
+	key := qualifiedGroupKey(publicKey, path)
 	var g *assembly
 	if key != "" {
 		g = a.groups[key]
@@ -307,7 +314,7 @@ func (a *Assembler) AddRetained(scope string, m *Message, now time.Time) (result
 				a.groups = next
 			}
 			a.sequence++
-			g = &assembly{id: fmt.Sprintf("%s:%d:%d", key, now.UnixNano(), a.sequence), start: now, parts: make(map[uint8]*Message, int(m.Concat.Total)), retention: groupLease, total: m.Concat.Total}
+			g = &assembly{id: fmt.Sprintf("%s:%d:%d", publicKey, now.UnixNano(), a.sequence), start: now, parts: make(map[uint8]*Message, int(m.Concat.Total)), retention: groupLease, total: m.Concat.Total}
 			fresh = false
 			a.groups[strings.Clone(key)] = g
 			a.stats.Assemblies++

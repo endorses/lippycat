@@ -45935,3 +45935,7 @@ msgstr "Die gewöhnliche Wiedergabe von VoIP-Dateien mit lokaler Medienauswahl v
 #: src/part3-distributed/hunt.md
 msgid "The forwarding pool covers queued signed selection proofs and signed batch policy bytes. A batch reserves its policy when admitting its first packet. The reservation follows the pending batch through sender replacement. Restored disk batches reserve their policy in memory until handoff or disposal."
 msgstr "Der Weiterleitungspool erfasst signierte Auswahlnachweise in der Warteschlange und die Bytes der signierten Stapelrichtlinien. Ein Stapel reserviert seine Richtlinie bei der Zulassung des ersten Pakets. Die Reservierung folgt dem ausstehenden Stapel beim Wechsel des Senders. Aus dem Plattenspeicher wiederhergestellte Stapel reservieren ihre Richtlinie bis zur Übergabe oder zum Verwerfen im Speicher."
+
+#: src/part3-distributed/hunt.md src/part3-distributed/tap.md
+msgid "The SMS keyword filter also keeps multipart assembly, SIP replies and RP acknowledgments within the same checked encapsulation path during ordinary VoIP file replay. Parts of one message can match a keyword across segment boundaries on that path."
+msgstr "Der SMS-Schlüsselwortfilter begrenzt bei der gewöhnlichen Wiedergabe von VoIP-Dateien auch den Zusammenbau mehrteiliger Nachrichten, SIP-Antworten und RP-Bestätigungen auf denselben geprüften Kapselungspfad. Teile derselben Nachricht können auf diesem Pfad über Segmentgrenzen hinweg einem Schlüsselwort entsprechen."

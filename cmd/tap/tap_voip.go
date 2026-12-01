@@ -660,6 +660,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	// tunable for deployments with many simultaneous targets.
 	voipProcConfig.MaxCalls = cmdutil.GetIntConfig("voip.max_calls", voipProcConfig.MaxCalls)
 	streamConfig.OnSIPRetentionError = localSource.ReportSIPRetentionError
+	smsConfig.CheckedFileIsolation = localSource.IsFiniteReplay() && runtime.processor.AllowsCheckedFileVoIPCorrelation()
 	if err := localSource.SetSMSConfig(smsConfig); err != nil {
 		return err
 	}

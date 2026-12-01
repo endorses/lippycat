@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/ahocorasick"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/sms"
@@ -194,12 +195,15 @@ func cloneResult(r pipeline.SIPResult) pipeline.SIPResult {
 // Body/SMS content remains on the payload axis; identities and status text are
 // metadata. Numeric key fields and the bounded fingerprint field vector use a
 // separate fixed 512-byte source envelope before the same expansion.
-func (c *Controller) processWorkspace(r pipeline.SIPResult) (*sipretention.Lease, error) {
+func (c *Controller) processWorkspace(r pipeline.SIPResult, path observationscope.Scope) (*sipretention.Lease, error) {
 	if c.retention == nil {
 		return nil, nil
 	}
 	p := uint64(len(r.Body))
 	b := uint64(512)
+	if path.Available() && !addCost(&b, uint64(path.RetainedTextBytes())+64) {
+		return nil, sipretention.ErrTooLarge
+	}
 	for _, v := range resultStrings(r) {
 		if !addCost(&b, uint64(len(v))) {
 			return nil, sipretention.ErrTooLarge

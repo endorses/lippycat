@@ -31,6 +31,8 @@ type Config struct {
 	Assembly           sms.Config
 	MaxPendingMessages int
 	MaxPendingBytes    int
+	// CheckedFileIsolation is set by ordinary native file capture owners.
+	CheckedFileIsolation bool `json:"-" yaml:"-" mapstructure:"-"`
 }
 
 // Entry has already passed baseline capture selection. Current revalidates that
@@ -195,6 +197,13 @@ func Scope(r pipeline.SIPResult) string {
 	return hashStrings(source.NodeID, source.ProducerSessionID, source.CaptureEpoch, iface, input, strconv.FormatUint(uint64(interfaceIndex), 10), strconv.FormatUint(uint64(argumentIndex), 10), strconv.FormatUint(uint64(source.ObservationDomain), 10), strconv.FormatBool(source.ObservationDomainKnown), strconv.FormatUint(source.CapturePolicyGeneration, 10), parties[0], parties[1])
 }
 
+func (c *Controller) checkedFilePath(r pipeline.SIPResult) observationscope.Scope {
+	if c.config.CheckedFileIsolation && r.Packet != nil && r.Packet.Source.Kind == pipeline.SourcePCAPReplay && r.Packet.Source.ObservationScope.InputFile() != "" {
+		return r.Packet.Source.NativeEncapsulationScope
+	}
+	return observationscope.Scope{}
+}
+
 // The TPDU contains the other SMS party only. A shared service centre and a
 // short concatenation reference cannot identify an otherwise unknown mobile
 // subscriber. Missing subscriber routing identity therefore prevents joining.
@@ -322,7 +331,8 @@ func (c *Controller) process(entry Entry, detached context.Context) (forwarded b
 		}
 		c.expire(now)
 	}
-	workspace, reserveErr := c.processWorkspace(entry.Result)
+	path := c.checkedFilePath(entry.Result)
+	workspace, reserveErr := c.processWorkspace(entry.Result, path)
 	if reserveErr != nil {
 		c.stats.ResourceLimited++
 		discard(entry)
@@ -334,6 +344,16 @@ func (c *Controller) process(entry Entry, detached context.Context) (forwarded b
 			err = errors.Join(err, c.retentionErr)
 		}
 	}()
+	var pathDigest [sha256.Size]byte
+	decisionScope := scope
+	if path.Available() {
+		if err := captureadapter.ValidateNativeEncapsulationScope(path); err != nil {
+			discard(entry)
+			return false, fmt.Errorf("SMS checked file path: %w", err)
+		}
+		pathDigest = sha256.Sum256([]byte(path.LocalKey()))
+		decisionScope = hashStrings("sms-file-path-v1", scope, string(pathDigest[:]))
+	}
 	var assemblyLease *sipretention.Lease
 	defer func() { assemblyLease.Release() }()
 	r := entry.Result
@@ -346,7 +366,7 @@ func (c *Controller) process(entry Entry, detached context.Context) (forwarded b
 	}
 	if !c.matcher.Enabled() {
 		if r.SMS != nil {
-			r.SMS, assemblyLease, err = c.assembler.AddRetained(assemblyScope(scope, r), r.SMS, now)
+			r.SMS, assemblyLease, err = c.assembler.AddRetainedQualified(assemblyScope(scope, r), pathDigest, r.SMS, now)
 			if err != nil {
 				discard(entry)
 				return false, err
@@ -358,7 +378,7 @@ func (c *Controller) process(entry Entry, detached context.Context) (forwarded b
 	if r.Method != "MESSAGE" && r.CSeqMethod != "MESSAGE" {
 		return c.publish(detached, entry)
 	}
-	key := transaction(scope, r)
+	key := transaction(decisionScope, r)
 	d := c.transactions[key]
 	// Pager-mode requests are outside the predicate, including when the decision
 	// cache is full. They still resolve an already retained response-first entry.
@@ -416,7 +436,7 @@ func (c *Controller) process(entry Entry, detached context.Context) (forwarded b
 	suppliedStatus := r.SMS.Assembly.Status
 	inputSMS := *r.SMS
 	inputSMS.Assembly = sms.AssemblyInfo{}
-	r.SMS, assemblyLease, err = c.assembler.AddRetained(assemblyScope(scope, r), &inputSMS, now)
+	r.SMS, assemblyLease, err = c.assembler.AddRetainedQualified(assemblyScope(scope, r), pathDigest, &inputSMS, now)
 	if err != nil {
 		c.rejectGroup(d)
 		discard(entry)
@@ -432,13 +452,13 @@ func (c *Controller) process(entry Entry, detached context.Context) (forwarded b
 		return false, nil
 	}
 	if r.SMS.Status == sms.StatusControl {
-		return c.control(detached, scope, key, d, r.SMS)
+		return c.control(detached, decisionScope, key, d, r.SMS)
 	}
 	if r.SMS.Status != sms.StatusDecoded {
 		c.rejectGroup(d)
 		return false, nil
 	}
-	d.reference = reference(scope, r.SMS, false)
+	d.reference = reference(decisionScope, r.SMS, false)
 	c.registerReference(d.reference, key, now)
 	if c.retentionErr != nil {
 		c.rejectGroup(d)

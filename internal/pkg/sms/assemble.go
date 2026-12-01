@@ -94,20 +94,33 @@ func GroupKey(scope string, m *Message) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// A checked observation path qualifies private assembly state while the
+// externally visible ID still uses the original subscriber/source hash.
+func qualifiedGroupKey(publicKey string, path [sha256.Size]byte) string {
+	if publicKey == "" || path == ([sha256.Size]byte{}) {
+		return publicKey
+	}
+	var encoded [3 * sha256.Size]byte
+	copy(encoded[:2*sha256.Size], publicKey)
+	copy(encoded[2*sha256.Size:], path[:])
+	sum := sha256.Sum256(encoded[:])
+	return hex.EncodeToString(sum[:])
+}
+
 // Add returns an owned per-segment result with assembly progress. Complete
 // upstream metadata is preserved. Exact repeats do not consume state or renew
 // expiry, while contradictory content poisons that assembly until expiry.
 // A bound assembler returns nil: callers must use AddRetained to own the result.
 func (a *Assembler) Add(scope string, m *Message, now time.Time) *Message {
-	return a.add("", scope, m, now, false)
+	return a.add("", scope, [sha256.Size]byte{}, m, now, false)
 }
 
 // AddDomain isolates observation clocks while sharing all configured limits.
 func (a *Assembler) AddDomain(domain, scope string, m *Message, now time.Time) *Message {
-	return a.add(domain, scope, m, now, true)
+	return a.add(domain, scope, [sha256.Size]byte{}, m, now, true)
 }
 
-func (a *Assembler) add(domain, scope string, m *Message, now time.Time, selective bool) *Message {
+func (a *Assembler) add(domain, scope string, path [sha256.Size]byte, m *Message, now time.Time, selective bool) *Message {
 	a.mu.Lock()
 	a.started = true
 	bounded := a.owner != nil
@@ -149,7 +162,8 @@ func (a *Assembler) add(domain, scope string, m *Message, now time.Time, selecti
 	if selective && scope != "" {
 		scope = fmt.Sprintf("%q/%q", domain, scope)
 	}
-	key := GroupKey(scope, out)
+	publicKey := GroupKey(scope, out)
+	key := qualifiedGroupKey(publicKey, path)
 	if key == "" {
 		out.Assembly = AssemblyInfo{Status: AssemblyPending, Text: out.Text, Received: []uint8{c.Part}}
 		for p := 1; p <= int(c.Total); p++ {
@@ -201,7 +215,7 @@ func (a *Assembler) add(domain, scope string, m *Message, now time.Time, selecti
 	}
 	if g == nil {
 		a.sequence++
-		g = &assembly{domain: domain, id: fmt.Sprintf("%s:%d:%d", key, now.UnixNano(), a.sequence), start: now, parts: make(map[uint8]*Message), total: c.Total}
+		g = &assembly{domain: domain, id: fmt.Sprintf("%s:%d:%d", publicKey, now.UnixNano(), a.sequence), start: now, parts: make(map[uint8]*Message), total: c.Total}
 		a.groups[key] = g
 		a.stats.Assemblies++
 	}

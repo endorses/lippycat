@@ -45757,3 +45757,7 @@ msgstr "La reproducció ordinària de fitxers VoIP amb selecció local de mitjan
 #: src/part3-distributed/hunt.md
 msgid "The forwarding pool covers queued signed selection proofs and signed batch policy bytes. A batch reserves its policy when admitting its first packet. The reservation follows the pending batch through sender replacement. Restored disk batches reserve their policy in memory until handoff or disposal."
 msgstr "La reserva de reenviament cobreix les proves de selecció signades en cua i els bytes de la política signada dels lots. Un lot reserva la seva política quan admet el primer paquet. La reserva acompanya el lot pendent quan es reemplaça el node emissor. Els lots restaurats des del disc reserven la seva política en memòria fins al lliurament o la retirada."
+
+#: src/part3-distributed/hunt.md src/part3-distributed/tap.md
+msgid "The SMS keyword filter also keeps multipart assembly, SIP replies and RP acknowledgments within the same checked encapsulation path during ordinary VoIP file replay. Parts of one message can match a keyword across segment boundaries on that path."
+msgstr "El filtre de paraules clau SMS també manté el muntatge multipart, les respostes SIP i les confirmacions RP dins del mateix camí d’encapsulació verificat durant la reproducció ordinària de fitxers VoIP. Les parts d’un missatge poden coincidir amb una paraula clau a través dels límits dels segments en aquest camí."

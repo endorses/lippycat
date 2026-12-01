@@ -6931,3 +6931,7 @@ The hunter retains the RTP record’s own capture facts while waiting for SIP se
 ### Tap event storage configuration
 
 The tap resolves the upstream event spool path, ingress WAL path and ingress profile from their explicit flags, environment and selected YAML before opening storage. The validated spool path is shared by destination authorization and runtime setup. A path can be empty when its storage is unused. Tests reject malformed and null values before debug or managed storage starts and preserve the existing requirements for active event forwarding and reliable ingress. [Command regressions](../../cmd/tap/event_storage_config_test.go).
+
+### Tap TLS events on configured ports
+
+The tap processor owns the configured TLS ports before starting canonical analysis. On port 18443, the actual tap command reassembles a selected ClientHello split inside the TLS record header. Structured TLS output records one hello at its completion timestamp, and the original packet bytes and timestamps remain in PCAP. An unmatched mandatory SNI produces neither selected output nor a TLS event. [Tap command regression](../../cmd/tap/tls_events_integration_test.go).

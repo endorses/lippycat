@@ -354,6 +354,8 @@ TLS settings use explicit flags, then `LIPPYCAT_TAP_TLS_PORTS`, `LIPPYCAT_TAP_TL
 
 At EOF, native TLS retires unresolved framing without inventing hello fields. Offline replay drains pending native work at each pass boundary and starts fresh TLS state for the next pass. These original-contribution guarantees apply to dedicated TLS capture.
 
+Structured TLS logs and normalized events use the configured TLS ports. The analysis can reconstruct a complete hello from selected originals even when its TLS record header spans TCP segments. The event uses the capture time of the record that completes the hello.
+
 ```bash
 # TLS capture
 sudo lc tap tls --no-filter-policy allow --interface eth0 --insecure

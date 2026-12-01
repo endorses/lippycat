@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -99,7 +100,9 @@ type Config struct {
 	// must remain immutable for this processor's lifetime.
 	HTTPAnalysis *eventanalysis.HTTPConfig
 	// SMTPAnalysis supplies immutable plaintext roles and completed-message selection.
-	SMTPAnalysis                       *eventanalysis.SMTPConfig
+	SMTPAnalysis *eventanalysis.SMTPConfig
+	// TLSAnalysis supplies immutable ports for admitted native TLS capture.
+	TLSAnalysis                        *eventanalysis.TLSConfig
 	ListenAddr                         string
 	ProcessorID                        string
 	UpstreamAddr                       string
@@ -452,6 +455,17 @@ func New(config Config) (_ *Processor, constructorErr error) {
 	}
 	if config.SMTPAnalysis != nil && config.HTTPAnalysis != nil {
 		return nil, fmt.Errorf("HTTP and SMTP analysis profiles are mutually exclusive")
+	}
+	if config.TLSAnalysis != nil {
+		if config.HTTPAnalysis != nil || config.SMTPAnalysis != nil {
+			return nil, fmt.Errorf("TLS analysis is mutually exclusive with HTTP and SMTP profiles")
+		}
+		if err := config.TLSAnalysis.Validate(); err != nil {
+			return nil, fmt.Errorf("TLS analysis configuration: %w", err)
+		}
+		profile := *config.TLSAnalysis
+		profile.Ports = slices.Clone(profile.Ports)
+		config.TLSAnalysis = &profile
 	}
 	if config.LogConfig != nil && config.LogConfig.EmailBodyPreviewMaxBytes < 0 {
 		return nil, fmt.Errorf("email body preview limit must be non-negative")

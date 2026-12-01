@@ -47,6 +47,7 @@ type ProcessorInfo struct {
 	RawLinkTypeBits              uint32
 	PacketViewProfile            uint32
 	OfflineProvenanceVersion     uint32
+	OfflineTCPOriginalsVersion   uint32
 	FragmentOriginalsVersion     uint32
 	FragmentViewRecipeVersion    uint32
 	LiveFragmentOriginalsVersion uint32
@@ -82,6 +83,7 @@ type ForwardingContract struct {
 	RawLinkTypeBits              uint32
 	PacketViewProfile            uint32
 	OfflineProvenanceVersion     uint32
+	OfflineTCPOriginalsVersion   uint32
 	FragmentOriginalsVersion     uint32
 	FragmentViewRecipeVersion    uint32
 	LiveFragmentOriginalsVersion uint32
@@ -129,6 +131,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		RawLinkTypeBits:              p.RawLinkTypeBits,
 		PacketViewProfile:            p.PacketViewProfile,
 		OfflineProvenanceVersion:     p.OfflineProvenanceVersion,
+		OfflineTCPOriginalsVersion:   p.OfflineTCPOriginalsVersion,
 		FragmentOriginalsVersion:     p.FragmentOriginalsVersion,
 		FragmentViewRecipeVersion:    p.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: p.LiveFragmentOriginalsVersion,
@@ -279,6 +282,10 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		len(contract.PacketStreamGeneration) != streamregistration.GenerationSize || len(contract.LossReportPeerFingerprint) != sha256.Size) {
 		return errors.New("best-effort replay relay requires exact file provenance and an authenticated packet registration")
 	}
+	if contract.OfflineTCPOriginalsVersion != 0 && (contract.OfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+		contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion) {
+		return errors.New("physical TCP SIP relay requires a supported version and an authenticated best-effort file replay registration")
+	}
 
 	contract.PacketViewProfile = profile
 	contract.OfflineProvenanceVersion = offline
@@ -316,6 +323,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.RawLinkTypeBits = contract.RawLinkTypeBits
 		existing.PacketViewProfile = contract.PacketViewProfile
 		existing.OfflineProvenanceVersion = contract.OfflineProvenanceVersion
+		existing.OfflineTCPOriginalsVersion = contract.OfflineTCPOriginalsVersion
 		existing.FragmentOriginalsVersion = contract.FragmentOriginalsVersion
 		existing.FragmentViewRecipeVersion = contract.FragmentViewRecipeVersion
 		existing.LiveFragmentOriginalsVersion = contract.LiveFragmentOriginalsVersion
@@ -381,6 +389,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		RawLinkTypeBits:              contract.RawLinkTypeBits,
 		PacketViewProfile:            contract.PacketViewProfile,
 		OfflineProvenanceVersion:     contract.OfflineProvenanceVersion,
+		OfflineTCPOriginalsVersion:   contract.OfflineTCPOriginalsVersion,
 		FragmentOriginalsVersion:     contract.FragmentOriginalsVersion,
 		FragmentViewRecipeVersion:    contract.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: contract.LiveFragmentOriginalsVersion,

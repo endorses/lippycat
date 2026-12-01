@@ -188,6 +188,7 @@ message BestEffortReplayRelayOpen {
     uint32 offline_provenance_version = 4;
     uint32 fragment_originals_version = 5;
     uint32 fragment_view_recipe_version = 6;
+    uint32 offline_tcp_originals_version = 7;
 }
 
 // PacketBatch contains multiple packets captured by a hunter
@@ -901,7 +902,7 @@ message StreamControl {
     uint32 fragment_view_recipe_version = 9;
     // Selected at authenticated direct live packet readiness only.
     uint32 live_fragment_originals_version = 10;
-    // Selected at authenticated direct finite best-effort readiness only.
+    // Selected at authenticated finite best-effort readiness only.
     uint32 offline_tcp_originals_version = 11;
 }
 

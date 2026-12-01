@@ -207,3 +207,70 @@ func TestTerminalBestEffortReplayRelayPinsAcceptedPrefix(t *testing.T) {
 	require.NotContains(t, p.bestEffortReplay.passes, origin)
 	require.Contains(t, p.bestEffortReplay.passes, next)
 }
+
+func TestTerminalOfflineTCPReplayRelayRequiresRegisteredProfile(t *testing.T) {
+	const origin, relay = "edge.example.test", "relay.example.test"
+	p, _ := prepareReplayIngress(t, origin)
+	p.config.RelayOrigins = map[string][]string{relay: {origin}}
+	p.downstreamManager = downstream.NewManager(true, "", "", "", false, "")
+	t.Cleanup(func() { p.downstreamManager.Shutdown(time.Second) })
+	peer := replayPeerContext(t.Context(), relay, "relay-leaf")
+	register := func(token byte, tcp uint32) context.Context {
+		t.Helper()
+		generation := bytes.Repeat([]byte{token}, streamregistration.GenerationSize)
+		require.NoError(t, p.downstreamManager.Register(relay, "127.0.0.1:1", "", downstream.ForwardingContract{
+			Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+			OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, BestEffortReplayRelayVersion: packetwire.BestEffortReplayRelayVersion,
+			OfflineTCPOriginalsVersion: tcp, PacketStreamGeneration: generation, LossReportPeerFingerprint: lossPeerFingerprint(peer),
+		}))
+		md, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(peer, generation))
+		return metadata.NewIncomingContext(peer, md)
+	}
+	open := &data.BestEffortReplayRelayOpen{
+		Origin: origin, ProducerSessionId: "run", CaptureEpoch: "pass", OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+		OfflineTcpOriginalsVersion: packetwire.OfflineTCPOriginalsVersion,
+	}
+	run := func(ctx context.Context, open *data.BestEffortReplayRelayOpen, readErr error) (*terminalReplayRelayStream, error) {
+		t.Helper()
+		stream := &terminalReplayRelayStream{ctx: ctx, readErr: readErr, messages: []*data.RelayPacketMessage{{
+			RelayId: relay, ProtocolVersion: 1, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+			BestEffortReplayOpen: open,
+		}}}
+		return stream, p.StreamRelayPackets(stream)
+	}
+	stream, err := run(register(1, 0), open, nil)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Empty(t, stream.controls)
+	require.Empty(t, p.bestEffortReplay.passes)
+
+	ctx := register(2, packetwire.OfflineTCPOriginalsVersion)
+	denied := proto.CloneOf(open)
+	denied.Origin = "undelegated.example.test"
+	stream, err = run(ctx, denied, nil)
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	require.Empty(t, stream.controls)
+	require.Empty(t, p.bestEffortReplay.passes)
+
+	stream, err = run(ctx, open, status.Error(codes.Unavailable, "interrupted"))
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.Len(t, stream.controls, 1)
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, stream.controls[0].OfflineTcpOriginalsVersion)
+	require.Zero(t, stream.controls[0].AckSequence)
+	require.False(t, p.bestEffortReplay.passes[origin].finished)
+
+	plain := proto.CloneOf(open)
+	plain.OfflineTcpOriginalsVersion = 0
+	stream, err = run(ctx, plain, nil)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Empty(t, stream.controls)
+	stream, err = run(ctx, open, nil)
+	require.NoError(t, err)
+	require.Len(t, stream.controls, 1)
+	require.True(t, p.bestEffortReplay.passes[origin].finished)
+
+	plain.CaptureEpoch = "ordinary-pass"
+	stream, err = run(ctx, plain, nil)
+	require.NoError(t, err)
+	require.Len(t, stream.controls, 1)
+	require.Zero(t, stream.controls[0].OfflineTcpOriginalsVersion)
+}

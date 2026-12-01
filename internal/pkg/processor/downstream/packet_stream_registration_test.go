@@ -276,13 +276,16 @@ func TestPacketOpenPinsBestEffortReplayRelayVersion(t *testing.T) {
 	contract := ForwardingContract{
 		Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS, PacketViewProfile: packetwire.OriginalPacketViewProfile,
 		OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, BestEffortReplayRelayVersion: packetwire.BestEffortReplayRelayVersion,
-		PacketStreamGeneration: bytes.Repeat([]byte{1}, streamregistration.GenerationSize), LossReportPeerFingerprint: bytes.Repeat([]byte{2}, 32),
+		OfflineTCPOriginalsVersion: packetwire.OfflineTCPOriginalsVersion,
+		PacketStreamGeneration:     bytes.Repeat([]byte{1}, streamregistration.GenerationSize), LossReportPeerFingerprint: bytes.Repeat([]byte{2}, 32),
 	}
 	for _, invalid := range []struct {
 		name   string
 		change func(*ForwardingContract)
 	}{
 		{"future version", func(c *ForwardingContract) { c.BestEffortReplayRelayVersion++ }},
+		{"future TCP version", func(c *ForwardingContract) { c.OfflineTCPOriginalsVersion++ }},
+		{"TCP without best-effort replay relay", func(c *ForwardingContract) { c.BestEffortReplayRelayVersion = 0 }},
 		{"no file provenance", func(c *ForwardingContract) { c.OfflineProvenanceVersion = 0 }},
 		{"legacy packet view", func(c *ForwardingContract) { c.PacketViewProfile = 0 }},
 		{"event mode", func(c *ForwardingContract) { c.Mode = management.ForwardingMode_FORWARDING_MODE_EVENTS }},
@@ -301,11 +304,24 @@ func TestPacketOpenPinsBestEffortReplayRelayVersion(t *testing.T) {
 	ctx := metadata.NewIncomingContext(t.Context(), md)
 	_, _, err := m.PinPacketOpen(ctx, relay, bytes.Repeat([]byte{3}, 32))
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
-	_, pinned, err := m.PinPacketOpen(ctx, relay, contract.LossReportPeerFingerprint)
+	pinnedRegistration, pinned, err := m.PinPacketOpen(ctx, relay, contract.LossReportPeerFingerprint)
 	require.NoError(t, err)
 	require.Equal(t, packetwire.BestEffortReplayRelayVersion, pinned.BestEffortReplayRelayVersion)
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, pinned.OfflineTCPOriginalsVersion)
+	require.Equal(t, pinned.OfflineTCPOriginalsVersion, m.Get(relay).GetForwardingContract().OfflineTCPOriginalsVersion)
 	require.Zero(t, pinned.BestEffortLiveFragmentOriginalsVersion)
 	require.Zero(t, pinned.LiveFragmentOriginalsVersion)
 	require.Zero(t, pinned.FragmentOriginalsVersion)
 	require.Zero(t, pinned.FragmentViewRecipeVersion)
+
+	contract.OfflineTCPOriginalsVersion = 0
+	contract.PacketStreamGeneration = bytes.Repeat([]byte{4}, streamregistration.GenerationSize)
+	require.NoError(t, m.Register(relay, address, "finite-without-tcp", contract))
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, pinned.OfflineTCPOriginalsVersion)
+	select {
+	case <-pinnedRegistration.Retired():
+	default:
+		t.Fatal("previous TCP registration was not retired")
+	}
+	require.Zero(t, m.Get(relay).GetForwardingContract().OfflineTCPOriginalsVersion)
 }

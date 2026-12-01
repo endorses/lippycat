@@ -354,6 +354,7 @@ func (p *Processor) streamRelayedBestEffortReplay(stream data.RelayDataService_S
 		origin: open.Origin, peer: bestEffortReplayPeer{relayID: relayID, certificate: [sha256.Size]byte(leaf)}, retired: retired,
 		rawLinkTypeOffer: widthOffer, rawLinkTypeBits: bits,
 		fragmentOriginalsVersion: open.FragmentOriginalsVersion, fragmentViewRecipeVersion: open.FragmentViewRecipeVersion,
+		offlineTCPOriginalsVersion: open.OfflineTcpOriginalsVersion,
 		admit: func(apply func() error) error {
 			return replayRegistrationError(ctx, p.downstreamManager.WithPacketStreamRegistration(ctx, relayID, contract, apply))
 		},
@@ -381,6 +382,9 @@ func (p *Processor) streamRelayedBestEffortReplay(stream data.RelayDataService_S
 }
 
 func (p *Processor) streamPreparedBestEffortReplay(ctx context.Context, id packetwire.BestEffortReplayIdentity, ingress bestEffortReplayIngress, confirm func() error, recv func() (*data.PacketBatch, error), send func(*data.StreamControl) error) error {
+	if ingress.offlineTCPOriginalsVersion != 0 && !p.supportsOfflineTCPOriginals() {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
 	if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
 		return status.Error(codes.FailedPrecondition, "upstream packet output does not support offline provenance")
 	}
@@ -531,7 +535,7 @@ func decodeBestEffortReplayBatch(wire *data.PacketBatch, bits, fragments, recipe
 }
 
 func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, ingress bestEffortReplayIngress, pass *bestEffortReplayPass, wire *data.PacketBatch, receivedAt time.Time) error {
-	if ingress.peer.relayID != "" {
+	if ingress.peer.relayID != "" && pass.offlineTCPOriginalsVersion == 0 {
 		if err := p.checkReliableFragmentCustodyPolicy(wire); err != nil {
 			return status.Error(codes.PermissionDenied, err.Error())
 		}

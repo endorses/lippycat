@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -29,11 +30,12 @@ type bestEffortReplayRelayRegistry struct {
 }
 
 type bestEffortReplayRelayPass struct {
-	identity, previous packetwire.BestEffortReplayIdentity
-	registration       <-chan struct{}
-	fragments, recipe  uint32
-	route              upstream.ReplayRelayRoute
-	attached           bool
+	identity, previous  packetwire.BestEffortReplayIdentity
+	registration        <-chan struct{}
+	fragments, recipe   uint32
+	offlineTCPOriginals uint32
+	route               upstream.ReplayRelayRoute
+	attached            bool
 }
 
 func (p *Processor) supportsBestEffortReplayRelay() bool {
@@ -63,7 +65,8 @@ func (p *Processor) attachBestEffortReplayRoute(ctx context.Context, open *data.
 		if previous.previous == id {
 			return nil, nil, status.Error(codes.FailedPrecondition, "best-effort replay relay pass is retired")
 		}
-		if previous.identity == id && (previous.registration != registration || previous.fragments != open.FragmentOriginalsVersion || previous.recipe != open.FragmentViewRecipeVersion) {
+		if previous.identity == id && (previous.registration != registration || previous.fragments != open.FragmentOriginalsVersion ||
+			previous.recipe != open.FragmentViewRecipeVersion || previous.offlineTCPOriginals != open.OfflineTcpOriginalsVersion) {
 			return nil, nil, status.Error(codes.FailedPrecondition, "best-effort replay relay pass registration or profile changed")
 		}
 	}
@@ -88,7 +91,10 @@ func (p *Processor) attachBestEffortReplayRoute(ctx context.Context, open *data.
 				return nil, nil, status.Error(codes.ResourceExhausted, "best-effort replay relay capacity unavailable")
 			}
 		}
-		pass = &bestEffortReplayRelayPass{identity: id, registration: registration, fragments: open.FragmentOriginalsVersion, recipe: open.FragmentViewRecipeVersion}
+		pass = &bestEffortReplayRelayPass{
+			identity: id, registration: registration, fragments: open.FragmentOriginalsVersion, recipe: open.FragmentViewRecipeVersion,
+			offlineTCPOriginals: open.OfflineTcpOriginalsVersion,
+		}
 		if previous != nil {
 			pass.previous = previous.identity
 		}
@@ -115,6 +121,9 @@ func relayBestEffortReplay[M any](p *Processor, stream grpc.BidiStreamingServer[
 	}
 	if !p.supportsLiveFragmentPacketRelay() {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineProvenanceUnsupported.Error())
+	}
+	if open.OfflineTcpOriginalsVersion != 0 && !p.upstreamManager.SupportsOfflineTCPOriginals() {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	pass, detach, err := p.attachBestEffortReplayRoute(ctx, open, id, retired)
 	if err != nil {
@@ -146,6 +155,9 @@ func relayBestEffortReplay[M any](p *Processor, stream grpc.BidiStreamingServer[
 			cancel(status.Error(codes.Unavailable, "best-effort replay relay registration retired"))
 		}
 	}()
+	if ready.GetOfflineTcpOriginalsVersion() != open.OfflineTcpOriginalsVersion {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
 	selected, err := packetwire.NormalizeLinkTypeBits(ready.RawLinkTypeBits)
 	if err != nil || selected < bits {
 		return status.Error(codes.FailedPrecondition, "best-effort replay relay cannot preserve the registered link code width")
@@ -239,11 +251,20 @@ func (p *Processor) forwardBestEffortReplayBatch(ctx context.Context, route upst
 	if wire.Sequence <= last {
 		return status.Error(codes.FailedPrecondition, "best-effort replay sequence did not increase on the relay stream")
 	}
-	if err := p.checkReliableFragmentCustodyPolicy(wire); err != nil {
-		return status.Error(codes.PermissionDenied, err.Error())
-	}
-	if _, err := decodeBestEffortReplayBatch(wire, bits, open.FragmentOriginalsVersion, open.FragmentViewRecipeVersion); err != nil {
-		return err
+	if open.OfflineTcpOriginalsVersion != 0 {
+		if err := checkOfflineTCPReplayBatch(wire, bits); err != nil {
+			return err
+		}
+		if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(wire); err != nil {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+	} else {
+		if err := p.checkReliableFragmentCustodyPolicy(wire); err != nil {
+			return status.Error(codes.PermissionDenied, err.Error())
+		}
+		if _, err := decodeBestEffortReplayBatch(wire, bits, open.FragmentOriginalsVersion, open.FragmentViewRecipeVersion); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return replayRelayStatus(ctx, err)
@@ -275,7 +296,8 @@ func replayRelayStatus(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return status.FromContextError(err).Err()
 	}
-	if errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) || errors.Is(err, packetwire.ErrFragmentViewRecipeUnsupported) {
+	if errors.Is(err, packetwire.ErrOfflineProvenanceUnsupported) || errors.Is(err, packetwire.ErrFragmentOriginalsUnsupported) ||
+		errors.Is(err, packetwire.ErrFragmentViewRecipeUnsupported) || errors.Is(err, packetwire.ErrOfflineTCPOriginalsUnsupported) {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	return err

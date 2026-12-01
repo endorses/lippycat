@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
@@ -34,6 +35,16 @@ type BestEffortReplayRelay interface {
 	RouteDone() <-chan struct{}
 }
 
+// SupportsOfflineTCPOriginals reports whether the committed upstream
+// registration can open a dedicated finite TCP SIP original replay stream.
+func (m *Manager) SupportsOfflineTCPOriginals() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	generation := m.generation
+	return m.conn != nil && generation != nil && generation.accepting.Load() && generation.ctx.Err() == nil &&
+		generation.registrationOfflineTCPOriginals == packetwire.OfflineTCPOriginalsVersion
+}
+
 // OpenBestEffortReplayRelay confirms the file replay contract before returning
 // a payload-capable stream. A nonzero pin can only reopen its original route.
 func (m *Manager) OpenBestEffortReplayRelay(ctx context.Context, open *data.BestEffortReplayRelayOpen, pin ReplayRelayRoute) (BestEffortReplayRelay, *data.StreamControl, error) {
@@ -42,6 +53,7 @@ func (m *Manager) OpenBestEffortReplayRelay(ctx context.Context, open *data.Best
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	fragments, recipe := open.FragmentOriginalsVersion, open.FragmentViewRecipeVersion
+	tcpOriginals := open.OfflineTcpOriginalsVersion
 	if err := m.validateTransport(); err != nil {
 		return nil, nil, err
 	}
@@ -59,6 +71,10 @@ func (m *Manager) OpenBestEffortReplayRelay(ctx context.Context, open *data.Best
 	if generation.replayRelayRoute.marker == nil || len(generation.packetStreamGeneration) != streamregistration.GenerationSize {
 		m.mu.Unlock()
 		return nil, nil, status.Error(codes.FailedPrecondition, "upstream replay route has no finite replay capability")
+	}
+	if tcpOriginals != 0 && tcpOriginals != generation.registrationOfflineTCPOriginals {
+		m.mu.Unlock()
+		return nil, nil, status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	generation.wg.Add(1)
 	m.mu.Unlock()
@@ -107,7 +123,7 @@ func (m *Manager) OpenBestEffortReplayRelay(ctx context.Context, open *data.Best
 	if sendErr != nil {
 		return nil, nil, relayOpenError(attempt, fmt.Errorf("send best-effort replay relay open: %w", sendErr))
 	}
-	if !replayRelayControlShape(ack) || ack.AckSequence != 0 || ack.PacketViewProfile != offer.PacketViewProfile || ack.OfflineProvenanceVersion != open.OfflineProvenanceVersion || ack.FragmentOriginalsVersion != fragments || ack.FragmentViewRecipeVersion != recipe {
+	if !replayRelayControlShape(ack) || ack.AckSequence != 0 || ack.PacketViewProfile != offer.PacketViewProfile || ack.OfflineProvenanceVersion != open.OfflineProvenanceVersion || ack.FragmentOriginalsVersion != fragments || ack.FragmentViewRecipeVersion != recipe || ack.OfflineTcpOriginalsVersion != tcpOriginals {
 		return nil, nil, status.Error(codes.FailedPrecondition, "upstream replay route did not confirm the selected file representation")
 	}
 	bits, err := packetwire.ValidateLinkTypeSelection(offer.RawLinkTypeBits, ack.RawLinkTypeBits)
@@ -123,24 +139,25 @@ func (m *Manager) OpenBestEffortReplayRelay(ctx context.Context, open *data.Best
 	ready = true
 	return &bestEffortReplayRelay{
 		stream: stream, manager: m, relayID: m.config.ProcessorID, origin: open.Origin, identity: id,
-		bits: bits, fragments: fragments, recipe: recipe, route: generation.replayRelayRoute,
+		bits: bits, fragments: fragments, recipe: recipe, tcpOriginals: tcpOriginals, route: generation.replayRelayRoute,
 		routeDone: generation.ctx.Done(), cancel: cancel, release: release,
 	}, ack, nil
 }
 
 type bestEffortReplayRelay struct {
-	stream    data.RelayDataService_StreamRelayPacketsClient
-	manager   *Manager
-	relayID   string
-	origin    string
-	identity  packetwire.BestEffortReplayIdentity
-	bits      uint32
-	fragments uint32
-	recipe    uint32
-	route     ReplayRelayRoute
-	routeDone <-chan struct{}
-	cancel    context.CancelFunc
-	release   func()
+	stream       data.RelayDataService_StreamRelayPacketsClient
+	manager      *Manager
+	relayID      string
+	origin       string
+	identity     packetwire.BestEffortReplayIdentity
+	bits         uint32
+	fragments    uint32
+	recipe       uint32
+	tcpOriginals uint32
+	route        ReplayRelayRoute
+	routeDone    <-chan struct{}
+	cancel       context.CancelFunc
+	release      func()
 
 	sendMu     sync.Mutex
 	recvMu     sync.Mutex
@@ -167,7 +184,17 @@ func (s *bestEffortReplayRelay) Send(batch *data.PacketBatch) error {
 			}
 		}
 	}
-	if s.fragments == packetwire.FragmentOriginalsVersion {
+	if s.tcpOriginals == packetwire.OfflineTCPOriginalsVersion {
+		if signed := batch.GetSignedCapturePolicy(); len(signed) != 0 {
+			policy, err := filterpolicy.DecodeSignedSnapshot(signed)
+			if err != nil || policy.GetSnapshot().GetOwnerKind() == "li" {
+				return packetwire.ErrOfflineTCPOriginalsUnsupported
+			}
+		}
+		if err := packetwire.ValidateBatchWithOfflineTCPOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+			return err
+		}
+	} else if s.fragments == packetwire.FragmentOriginalsVersion {
 		if err := packetwire.ValidateBatchWithOfflineFragmentViews(batch, packetwire.OriginalPacketViewProfile, s.recipe); err != nil {
 			return err
 		}
@@ -209,14 +236,14 @@ func (s *bestEffortReplayRelay) Recv() (*data.StreamControl, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !replayRelayControlShape(control) || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.OfflineProvenanceVersion != 0 || control.FragmentOriginalsVersion != 0 || control.FragmentViewRecipeVersion != 0 {
+	if !replayRelayControlShape(control) || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.OfflineProvenanceVersion != 0 || control.FragmentOriginalsVersion != 0 || control.FragmentViewRecipeVersion != 0 || control.OfflineTcpOriginalsVersion != 0 {
 		return nil, status.Error(codes.FailedPrecondition, "upstream replay relay control changed the selected representation or reported an error")
 	}
 	return control, nil
 }
 
 func replayRelayControlShape(control *data.StreamControl) bool {
-	return control != nil && len(control.ProtoReflect().GetUnknown()) == 0 && len(control.LearnedEvidenceVersions) == 0 && control.Error == "" && control.LiveFragmentOriginalsVersion == 0 && control.OfflineTcpOriginalsVersion == 0 &&
+	return control != nil && len(control.ProtoReflect().GetUnknown()) == 0 && len(control.LearnedEvidenceVersions) == 0 && control.Error == "" && control.LiveFragmentOriginalsVersion == 0 &&
 		control.FlowControl >= data.FlowControl_FLOW_CONTINUE && control.FlowControl <= data.FlowControl_FLOW_RESUME
 }
 

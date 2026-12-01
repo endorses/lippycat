@@ -18,7 +18,7 @@ const OfflineTCPOriginalsFieldNumber protowire.Number = 22
 // Use the existing maximum number of physical contributors for a packet group.
 const MaxOfflineTCPOriginalRecords = constants.MaxIPFragmentRecords
 
-var ErrOfflineTCPOriginalsUnsupported = errors.New("physical TCP SIP originals require a compatible direct finite replay profile")
+var ErrOfflineTCPOriginalsUnsupported = errors.New("physical TCP SIP originals require a compatible finite replay profile")
 
 func HasOfflineTCPOriginals(batch *data.PacketBatch) bool {
 	for _, packet := range batch.GetPackets() {

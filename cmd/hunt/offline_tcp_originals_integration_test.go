@@ -4,20 +4,33 @@ package hunt
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 )
 
 type tcpReplayRecord struct {
@@ -25,8 +38,23 @@ type tcpReplayRecord struct {
 	info gopacket.CaptureInfo
 }
 
+const tcpReplayHunter, tcpReplayCentral = "tcp-original-edge", "tcp-original-receiver"
+
 func TestHuntVoIPFileReplayPreservesTCPOriginalsAtProcessor(t *testing.T) {
-	const hunterID, callID, passes = "tcp-original-edge", "tcp-original-call", 2
+	testHuntVoIPFileReplayPreservesTCPOriginals(t, nil)
+}
+
+func TestHuntVoIPFileReplayPreservesTCPOriginalsThroughRelays(t *testing.T) {
+	for _, relays := range [][]string{{"tcp-near"}, {"tcp-near", "tcp-far"}} {
+		t.Run(fmt.Sprintf("%d relays", len(relays)), func(t *testing.T) {
+			testHuntVoIPFileReplayPreservesTCPOriginals(t, relays)
+		})
+	}
+}
+
+func testHuntVoIPFileReplayPreservesTCPOriginals(t *testing.T, relayIDs []string) {
+	t.Helper()
+	const passes = 2
 	for _, family := range []struct {
 		name string
 		ipv6 bool
@@ -34,43 +62,45 @@ func TestHuntVoIPFileReplayPreservesTCPOriginalsAtProcessor(t *testing.T) {
 		t.Run(family.name, func(t *testing.T) {
 			dir := t.TempDir()
 			input, output := filepath.Join(dir, "input.pcap"), filepath.Join(dir, "output.pcap")
-			cert, key := voipReplayCertificate(t, dir, hunterID)
-			invite := eventfixture.DialogMessage("selected", callID, "INVITE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-1", "1 INVITE", "", "")
-			inherited := eventfixture.DialogMessage("unknown", callID, "UPDATE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-2", "2 UPDATE", "", "")
-			coalesced := eventfixture.DialogMessage("selected", callID, "UPDATE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-3", "3 UPDATE", "", "")
-			excluded := eventfixture.DialogMessage("excluded", "excluded-neighbor", "INVITE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-excluded", "1 INVITE", "", "")
-			cut := len(invite) / 2
-			payloads := [][]byte{invite[:cut], invite[cut:], inherited, append(bytes.Clone(coalesced), excluded...)}
-			written := make([]tcpReplayRecord, len(payloads))
-			f, err := os.Create(input)
-			require.NoError(t, err)
-			w := pcapgo.NewWriterNanos(f)
-			require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
-			at := time.Unix(1_700_000_000, 942_143_567)
-			sequence := uint32(109)
-			for i, payload := range payloads {
-				frame := replayTCPEthernetFrame(t, family.ipv6, sequence, payload)
-				sequence += uint32(len(payload))
-				ci := gopacket.CaptureInfo{Timestamp: at.Add(time.Duration(i) * time.Second), CaptureLength: len(frame), Length: len(frame)}
-				if i == 1 {
-					ci.Timestamp = at.Add(-time.Millisecond)
-				}
-				require.NoError(t, w.WritePacket(ci, frame))
-				written[i] = tcpReplayRecord{frame, ci}
-			}
-			require.NoError(t, f.Close())
-
+			written, inherited, coalesced := writeTCPReplayFixture(t, input, family.ipv6)
+			trust, ids := fragmentRelayTrust(t, append([]string{tcpReplayHunter, tcpReplayCentral}, relayIDs...)...)
 			pcap := processor.DefaultPcapWriterConfig()
 			pcap.Enabled, pcap.OutputDir = true, filepath.Join(dir, "calls")
-			p, err := processor.New(processor.Config{
-				ProcessorID: "tcp-original-receiver", ListenAddr: "127.0.0.1:0", WriteFile: output, PcapWriterConfig: pcap,
-				FilterFile: filepath.Join(dir, "filters", "filters.yaml"),
-				TLSEnabled: true, TLSClientAuth: true, TLSCAFile: cert, TLSCertFile: cert, TLSKeyFile: key,
-			})
+			cfg := fragmentRelayNodeConfig(dir, trust, tcpReplayCentral, ids[tcpReplayCentral])
+			cfg.WriteFile, cfg.PcapWriterConfig = output, pcap
+			filters := []*management.Filter{{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true}}
+			var terminalFilters []*management.Filter
+			if len(relayIDs) != 0 {
+				cfg.RelayOrigins = map[string][]string{relayIDs[0]: {tcpReplayHunter}}
+			} else {
+				terminalFilters = filters
+			}
+			p, err := processor.New(cfg)
 			require.NoError(t, err)
-			join := startVoIPReplayProcessor(t, p, &management.Filter{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true})
-			runVoIPFileReplay(t, hunterID, p.ListenAddr(), input, cert, key, passes, "--preserve-tcp-originals")
+			startVoIPReplayProcessor(t, p, terminalFilters...)
+			relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, p.ListenAddr(), ids, relayIDs, filters...)
+			hunter := ids[tcpReplayHunter]
+			runVoIPFileReplay(t, tcpReplayHunter, upstream, input, hunter.cert, hunter.key, passes,
+				"--tls-ca="+trust, "--preserve-tcp-originals", "--packet-delivery-profile=best-effort", "--batch-size=2")
 			require.EqualValues(t, passes*3, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+			status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+			require.NoError(t, err)
+			stats := status.GetProcessorStats()
+			require.Nil(t, stats.GetRawPackets().GetReceiver())
+			reports := stats.GetPacketBatchReports().GetReports()
+			require.Len(t, reports, 1)
+			require.Equal(t, tcpReplayHunter, reports[0].GetSourceId())
+			require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL, reports[0].GetReplay())
+			require.Nil(t, reports[0].Duplicate)
+			if len(relayIDs) != 0 {
+				require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, reports[0].GetIngress())
+				require.Equal(t, relayIDs[0], reports[0].GetPeerId())
+			} else {
+				require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, reports[0].GetIngress())
+			}
+			for _, relay := range relays {
+				require.Zero(t, relay.node.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+			}
 
 			// Check the accepted outputs before stopping the processor. A clean
 			// transport EOF must join the accepted PCAP work for each pass.
@@ -82,8 +112,185 @@ func TestHuntVoIPFileReplayPreservesTCPOriginalsAtProcessor(t *testing.T) {
 				callPasses += checkForwardedTCPRecords(t, path, written, inherited, coalesced)
 			}
 			require.Equal(t, passes, callPasses)
-			join()
 		})
+	}
+}
+
+func writeTCPReplayFixture(t *testing.T, path string, ipv6 bool) (physical []tcpReplayRecord, inherited, coalesced []byte) {
+	t.Helper()
+	const callID = "tcp-original-call"
+	invite := eventfixture.DialogMessage("selected", callID, "INVITE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-1", "1 INVITE", "", "")
+	inherited = eventfixture.DialogMessage("unknown", callID, "UPDATE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-2", "2 UPDATE", "", "")
+	coalesced = eventfixture.DialogMessage("selected", callID, "UPDATE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-3", "3 UPDATE", "", "")
+	excluded := eventfixture.DialogMessage("excluded", "excluded-neighbor", "INVITE sip:peer@example.invalid SIP/2.0", "remote", "z9hG4bK-excluded", "1 INVITE", "", "")
+	cut := len(invite) / 2
+	payloads := [][]byte{invite[:cut], invite[cut:], inherited, append(bytes.Clone(coalesced), excluded...)}
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
+	writer := pcapgo.NewWriterNanos(file)
+	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	at := time.Unix(1_700_000_000, 942_143_567)
+	sequence := uint32(109)
+	for i, payload := range payloads {
+		frame := replayTCPEthernetFrame(t, ipv6, sequence, payload)
+		sequence += uint32(len(payload))
+		ci := gopacket.CaptureInfo{Timestamp: at.Add(time.Duration(i) * time.Second), CaptureLength: len(frame), Length: len(frame)}
+		if i == 1 {
+			ci.Timestamp = at.Add(-time.Millisecond)
+		}
+		require.NoError(t, writer.WritePacket(ci, frame))
+		physical = append(physical, tcpReplayRecord{frame, ci})
+	}
+	return physical, inherited, coalesced
+}
+
+func TestHuntVoIPFileReplayTCPOriginalsRelayRefusesUndelegatedOrigin(t *testing.T) {
+	const relayID = "tcp-relay"
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.pcap")
+	writeTCPReplayFixture(t, input, false)
+	trust, ids := fragmentRelayTrust(t, tcpReplayHunter, tcpReplayCentral, relayID)
+	config := fragmentRelayNodeConfig(dir, trust, tcpReplayCentral, ids[tcpReplayCentral])
+	config.RelayOrigins = map[string][]string{relayID: {"authorized-source"}}
+	central, err := processor.New(config)
+	require.NoError(t, err)
+	startVoIPReplayProcessor(t, central)
+	relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, central.ListenAddr(), ids, []string{relayID})
+	requireTCPReplayRefusal(t, upstream, input, trust, ids[tcpReplayHunter], "relay is not delegated this capture origin")
+	assertNoTCPReplayProducts(t, central, relays[0].node)
+}
+
+func TestHuntVoIPFileReplayTCPOriginalsRelayRefusesIncompatibleProfile(t *testing.T) {
+	const relayID = "tcp-relay"
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.pcap")
+	writeTCPReplayFixture(t, input, false)
+	trust, ids := fragmentRelayTrust(t, tcpReplayHunter, tcpReplayCentral, relayID)
+	central, peer := startLegacyTCPReplayProcessor(t, trust, ids[tcpReplayCentral])
+	relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, central, ids, []string{relayID})
+	select {
+	case <-peer.ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("relay did not establish the ordinary upstream packet stream")
+	}
+	require.Eventually(t, func() bool {
+		status, err := relays[0].node.GetHunterStatus(t.Context(), &management.StatusRequest{})
+		route := status.GetProcessorStats().GetUpstreamRoute()
+		return err == nil && route.GetConnected() && route.GetUpstreamProcessorId() == tcpReplayCentral
+	}, time.Second, time.Millisecond, "relay did not publish the compatible base packet route")
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, peer.offer.Load())
+	requireTCPReplayRefusal(t, upstream, input, trust, ids[tcpReplayHunter], packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	require.Zero(t, peer.replayOpens.Load(), "unsupported routes must not open file replay upstream")
+	require.Zero(t, peer.payloads.Load())
+	assertNoTCPReplayProducts(t, relays[0].node)
+}
+
+type legacyTCPReplayProcessor struct {
+	management.UnimplementedManagementServiceServer
+	data.UnimplementedRelayDataServiceServer
+	ready       chan struct{}
+	offer       atomic.Uint32
+	replayOpens atomic.Uint64
+	payloads    atomic.Uint64
+}
+
+func (p *legacyTCPReplayProcessor) RegisterProcessor(_ context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
+	p.offer.Store(req.GetOfflineTcpOriginalsVersion())
+	return &management.ProcessorRegistrationResponse{
+		Accepted: true, UpstreamProcessorId: tcpReplayCentral, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
+		RawRelayVersion: 1, RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+		OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, BestEffortReplayRelayVersion: packetwire.BestEffortReplayRelayVersion,
+		PacketStreamRegistrationVersion: streamregistration.Version, PacketStreamGeneration: make([]byte, streamregistration.GenerationSize),
+	}, nil
+}
+
+func (p *legacyTCPReplayProcessor) StreamRelayPackets(stream data.RelayDataService_StreamRelayPacketsServer) error {
+	open, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	if open.GetBestEffortReplayOpen() != nil {
+		p.replayOpens.Add(1)
+		return status.Error(codes.FailedPrecondition, "unexpected file replay stream")
+	}
+	if open.GetBatch() != nil {
+		p.payloads.Add(1)
+		return status.Error(codes.InvalidArgument, "unexpected payload before relay open")
+	}
+	if err := streamregistration.Packet.ValidateOpen(stream.Context(), make([]byte, streamregistration.GenerationSize)); err != nil {
+		return err
+	}
+	if err := stream.SendHeader(streamregistration.Packet.Confirmation(stream.Context())); err != nil {
+		return err
+	}
+	if err := stream.Send(&data.StreamControl{RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile}); err != nil {
+		return err
+	}
+	select {
+	case p.ready <- struct{}{}:
+	default:
+	}
+	for {
+		message, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if message.GetBatch() != nil {
+			p.payloads.Add(1)
+		}
+	}
+}
+
+func startLegacyTCPReplayProcessor(t *testing.T, trust string, identity fragmentRelayIdentity) (string, *legacyTCPReplayProcessor) {
+	t.Helper()
+	cert, err := tls.LoadX509KeyPair(identity.cert, identity.key)
+	require.NoError(t, err)
+	bundle, err := os.ReadFile(trust)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(bundle))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
+	})))
+	peer := &legacyTCPReplayProcessor{ready: make(chan struct{}, 1)}
+	management.RegisterManagementServiceServer(server, peer)
+	data.RegisterRelayDataServiceServer(server, peer)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		if err := <-done; !errors.Is(err, grpc.ErrServerStopped) {
+			require.NoError(t, err)
+		}
+	})
+	return listener.Addr().String(), peer
+}
+
+func requireTCPReplayRefusal(t *testing.T, address, input, trust string, hunter fragmentRelayIdentity, diagnostic string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	child := voipFileReplayCommand(ctx, tcpReplayHunter, address, input, hunter.cert, hunter.key, 2,
+		"--tls-ca="+trust, "--packet-delivery-profile=best-effort", "--preserve-tcp-originals",
+		"--shutdown-drain-timeout-ms=200", "--shutdown-timeout-ms=2000")
+	log := interruptReplayOnRefusal(t, ctx, cancel, child, diagnostic)
+	require.NotContains(t, log, "Hunter started successfully")
+	require.NotContains(t, log, "Offline fragment diagnostics")
+}
+
+func assertNoTCPReplayProducts(t *testing.T, nodes ...*processor.Processor) {
+	t.Helper()
+	for _, node := range nodes {
+		status, err := node.GetHunterStatus(t.Context(), &management.StatusRequest{})
+		require.NoError(t, err)
+		require.Empty(t, status.GetProcessorStats().GetPacketBatchReports().GetReports())
+		require.Zero(t, node.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
 	}
 }
 
@@ -130,9 +337,14 @@ func checkForwardedTCPRecords(t *testing.T, path string, physical []tcpReplayRec
 			require.Equal(t, physical[index].info.Length, ci.Length)
 		case 2, 3:
 			packet := gopacket.NewPacket(frame, r.LinkType(), gopacket.Default)
+			require.Nil(t, packet.ErrorLayer())
 			tcp, ok := packet.TransportLayer().(*layers.TCP)
 			require.True(t, ok)
 			require.Equal(t, [][]byte{inherited, coalesced}[index-2], tcp.Payload)
+			require.NotEqual(t, physical[index].data, frame, "the output must be synthesized when a whole frame cannot be exported")
+			require.False(t, bytes.Contains(frame, []byte("excluded-neighbor")))
+			require.Equal(t, len(frame), ci.CaptureLength)
+			require.Equal(t, len(frame), ci.Length)
 		}
 	}
 }

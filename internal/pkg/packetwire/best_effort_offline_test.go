@@ -72,3 +72,36 @@ func TestBestEffortReplayBatchPinsTransportIdentityAndRequiresFileFacts(t *testi
 	unknown.ProtoReflect().SetUnknown([]byte{0x78, 1})
 	require.Error(t, id.ValidateBatch("hunter", unknown))
 }
+
+func TestBestEffortReplayRelayOpenSeparatesTCPAndIPOriginals(t *testing.T) {
+	open := &data.BestEffortReplayRelayOpen{
+		Origin: "hunter", ProducerSessionId: "pass", CaptureEpoch: "epoch",
+		OfflineProvenanceVersion: OfflineProvenanceVersion,
+	}
+	want := BestEffortReplayIdentity{ProducerSessionID: open.ProducerSessionId, CaptureEpoch: open.CaptureEpoch}
+	for _, profile := range []struct {
+		name            string
+		tcp, ip, recipe uint32
+		err             error
+	}{
+		{name: "plain"},
+		{name: "TCP originals", tcp: OfflineTCPOriginalsVersion},
+		{name: "IP fragments", ip: FragmentOriginalsVersion, recipe: FragmentViewRecipeVersion},
+		{name: "future TCP originals", tcp: OfflineTCPOriginalsVersion + 1, err: ErrOfflineTCPOriginalsUnsupported},
+		{name: "mixed physical groups", tcp: OfflineTCPOriginalsVersion, ip: FragmentOriginalsVersion, err: ErrOfflineTCPOriginalsUnsupported},
+		{name: "TCP with a fragment recipe", tcp: OfflineTCPOriginalsVersion, recipe: FragmentViewRecipeVersion, err: ErrOfflineTCPOriginalsUnsupported},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			offer := proto.CloneOf(open)
+			offer.OfflineTcpOriginalsVersion, offer.FragmentOriginalsVersion, offer.FragmentViewRecipeVersion = profile.tcp, profile.ip, profile.recipe
+			got, err := ValidateBestEffortReplayRelayOpen(offer)
+			if profile.err == nil {
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+			} else {
+				require.ErrorIs(t, err, profile.err)
+				require.Empty(t, got)
+			}
+		})
+	}
+}

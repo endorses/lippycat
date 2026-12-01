@@ -1368,15 +1368,16 @@ func (x *RelayPacketMessage) GetBestEffortReplayOpen() *BestEffortReplayRelayOpe
 }
 
 type BestEffortReplayRelayOpen struct {
-	state                     protoimpl.MessageState `protogen:"open.v1"`
-	Origin                    string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`
-	ProducerSessionId         string                 `protobuf:"bytes,2,opt,name=producer_session_id,json=producerSessionId,proto3" json:"producer_session_id,omitempty"`
-	CaptureEpoch              string                 `protobuf:"bytes,3,opt,name=capture_epoch,json=captureEpoch,proto3" json:"capture_epoch,omitempty"`
-	OfflineProvenanceVersion  uint32                 `protobuf:"varint,4,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
-	FragmentOriginalsVersion  uint32                 `protobuf:"varint,5,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
-	FragmentViewRecipeVersion uint32                 `protobuf:"varint,6,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                      protoimpl.MessageState `protogen:"open.v1"`
+	Origin                     string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`
+	ProducerSessionId          string                 `protobuf:"bytes,2,opt,name=producer_session_id,json=producerSessionId,proto3" json:"producer_session_id,omitempty"`
+	CaptureEpoch               string                 `protobuf:"bytes,3,opt,name=capture_epoch,json=captureEpoch,proto3" json:"capture_epoch,omitempty"`
+	OfflineProvenanceVersion   uint32                 `protobuf:"varint,4,opt,name=offline_provenance_version,json=offlineProvenanceVersion,proto3" json:"offline_provenance_version,omitempty"`
+	FragmentOriginalsVersion   uint32                 `protobuf:"varint,5,opt,name=fragment_originals_version,json=fragmentOriginalsVersion,proto3" json:"fragment_originals_version,omitempty"`
+	FragmentViewRecipeVersion  uint32                 `protobuf:"varint,6,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
+	OfflineTcpOriginalsVersion uint32                 `protobuf:"varint,7,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *BestEffortReplayRelayOpen) Reset() {
@@ -1447,6 +1448,13 @@ func (x *BestEffortReplayRelayOpen) GetFragmentOriginalsVersion() uint32 {
 func (x *BestEffortReplayRelayOpen) GetFragmentViewRecipeVersion() uint32 {
 	if x != nil {
 		return x.FragmentViewRecipeVersion
+	}
+	return 0
+}
+
+func (x *BestEffortReplayRelayOpen) GetOfflineTcpOriginalsVersion() uint32 {
+	if x != nil {
+		return x.OfflineTcpOriginalsVersion
 	}
 	return 0
 }
@@ -4371,7 +4379,7 @@ type StreamControl struct {
 	FragmentViewRecipeVersion uint32 `protobuf:"varint,9,opt,name=fragment_view_recipe_version,json=fragmentViewRecipeVersion,proto3" json:"fragment_view_recipe_version,omitempty"`
 	// Selected at authenticated direct live packet readiness only.
 	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,10,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
-	// Selected at authenticated direct finite best-effort readiness only.
+	// Selected at authenticated finite best-effort readiness only.
 	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,11,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
@@ -6486,14 +6494,15 @@ const file_data_proto_rawDesc = "" +
 	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\x12E\n" +
 	"\x1flive_fragment_originals_version\x18\a \x01(\rR\x1cliveFragmentOriginalsVersion\x120\n" +
 	"\x14live_fragment_origin\x18\b \x01(\tR\x12liveFragmentOrigin\x12_\n" +
-	"\x17best_effort_replay_open\x18\t \x01(\v2(.lippycat.data.BestEffortReplayRelayOpenR\x14bestEffortReplayOpen\"\xc5\x02\n" +
+	"\x17best_effort_replay_open\x18\t \x01(\v2(.lippycat.data.BestEffortReplayRelayOpenR\x14bestEffortReplayOpen\"\x88\x03\n" +
 	"\x19BestEffortReplayRelayOpen\x12\x16\n" +
 	"\x06origin\x18\x01 \x01(\tR\x06origin\x12.\n" +
 	"\x13producer_session_id\x18\x02 \x01(\tR\x11producerSessionId\x12#\n" +
 	"\rcapture_epoch\x18\x03 \x01(\tR\fcaptureEpoch\x12<\n" +
 	"\x1aoffline_provenance_version\x18\x04 \x01(\rR\x18offlineProvenanceVersion\x12<\n" +
 	"\x1afragment_originals_version\x18\x05 \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
-	"\x1cfragment_view_recipe_version\x18\x06 \x01(\rR\x19fragmentViewRecipeVersion\"\xf3\x03\n" +
+	"\x1cfragment_view_recipe_version\x18\x06 \x01(\rR\x19fragmentViewRecipeVersion\x12A\n" +
+	"\x1doffline_tcp_originals_version\x18\a \x01(\rR\x1aofflineTcpOriginalsVersion\"\xf3\x03\n" +
 	"\vPacketBatch\x12\x1b\n" +
 	"\thunter_id\x18\x01 \x01(\tR\bhunterId\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12!\n" +

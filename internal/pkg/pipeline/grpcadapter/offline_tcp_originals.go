@@ -17,8 +17,8 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// ToPacketBatchWithOfflineTCPOriginals is limited to the negotiated direct
-// finite replay stream. Group payloads remain borrowed through size admission.
+// ToPacketBatchWithOfflineTCPOriginals creates an owned wire batch for
+// negotiated finite replay. Group payloads remain borrowed through validation.
 func ToPacketBatchWithOfflineTCPOriginals(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
 	wire, err := toPacketBatch(batch, func(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
 		if envelope != nil && envelope.FragmentOriginals != nil {
@@ -39,18 +39,30 @@ func ToPacketBatchWithOfflineTCPOriginals(batch *pipeline.PacketBatch) (*data.Pa
 	if err != nil {
 		return nil, err
 	}
-	if err := packetwire.ValidateBatchWithOfflineTCPOriginals(wire, packetwire.OriginalPacketViewProfile); err != nil {
+	if err := VerifyPacketBatchWithOfflineTCPOriginals(wire); err != nil {
 		return nil, err
 	}
-	for i, packet := range wire.Packets {
-		if _, _, _, err := verifiedOfflineTCPPacket(packet); err != nil {
-			return nil, fmt.Errorf("encode finite TCP SIP packet %d: %w", i, err)
-		}
+	for _, packet := range wire.GetPackets() {
 		for _, record := range packet.GetOfflineTcpOriginals().GetRecords() {
 			record.Data = bytes.Clone(record.Data)
 		}
 	}
 	return wire, nil
+}
+
+// VerifyPacketBatchWithOfflineTCPOriginals checks the negotiated finite
+// replay representation without copying its records or building envelopes.
+// A transit relay can forward the validated wire batch under its existing owner.
+func VerifyPacketBatchWithOfflineTCPOriginals(wire *data.PacketBatch) error {
+	if err := packetwire.ValidateBatchWithOfflineTCPOriginals(wire, packetwire.OriginalPacketViewProfile); err != nil {
+		return err
+	}
+	for i, packet := range wire.GetPackets() {
+		if _, _, _, err := verifiedOfflineTCPPacket(packet); err != nil {
+			return fmt.Errorf("verify finite TCP SIP packet %d: %w", i, err)
+		}
+	}
+	return nil
 }
 
 // FromPacketBatchWithOfflineTCPOriginals verifies TCP coverage and SIP

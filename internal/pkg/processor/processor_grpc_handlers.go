@@ -157,13 +157,14 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if forwardingContract.OfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || forwardingContract.PacketViewProfile() != packetwire.OriginalPacketViewProfile {
 				return status.Error(codes.FailedPrecondition, "best-effort replay requires registered offline provenance and original packet views")
 			}
-			if forwardingContract.OfflineTCPOriginalsVersion() != 0 && !p.supportsOfflineTCPOriginals() {
+			if forwardingContract.OfflineTCPOriginalsVersion() != 0 && !p.supportsOfflineTCPReplayRoute() {
 				return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 			}
 			if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
 				open := &data.BestEffortReplayRelayOpen{
 					Origin: hunterID, ProducerSessionId: replayIdentity.ProducerSessionID, CaptureEpoch: replayIdentity.CaptureEpoch,
 					OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, FragmentOriginalsVersion: forwardingContract.FragmentOriginalsVersion(), FragmentViewRecipeVersion: forwardingContract.FragmentViewRecipeVersion(),
+					OfflineTcpOriginalsVersion: forwardingContract.OfflineTCPOriginalsVersion(),
 				}
 				return relayBestEffortReplay(p, stream, open, forwardingContract.RawLinkTypeBits(), forwardingContract.RawLinkTypeOffer(), forwardingContract.Retired(), func(b *data.PacketBatch) (*data.PacketBatch, error) { return b, nil }, func(b *data.PacketBatch, receivedAt time.Time) error {
 					if err := p.hunterManager.RecordPacketReceipt(ctx, hunterID, forwardingContract, 0); err != nil {
@@ -176,7 +177,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			return p.streamBestEffortReplay(stream, hunterID, forwardingContract, replayIdentity)
 		}
 		if forwardingContract.OfflineTCPOriginalsVersion() != 0 {
-			return status.Error(codes.FailedPrecondition, "registered TCP SIP originals require a direct finite replay stream")
+			return status.Error(codes.FailedPrecondition, "registered TCP SIP originals require a finite replay stream")
 		}
 
 		if versioned && first {
@@ -1091,6 +1092,10 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
 		return nil, status.Error(codes.InvalidArgument, "best-effort replay relay requires exact file provenance and versioned packet registration")
 	}
+	if req.OfflineTcpOriginalsVersion != 0 && (req.OfflineTcpOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+		req.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion) {
+		return nil, status.Error(codes.InvalidArgument, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
 
 	mode, apiMajor, kinds, profileRevision, notice, negotiationErr := p.negotiateEventForwarding(req.EventForwarding)
 	if negotiationErr != nil {
@@ -1150,7 +1155,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	peer := lossPeerFingerprint(ctx)
 	fragmentRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.BestEffortLiveFragmentOriginalsVersion != 0 || req.BestEffortReplayRelayVersion != 0) &&
 		packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId)
-	var fragments, recipe, liveFragments, bestEffortLiveFragments, bestEffortReplayRelay uint32
+	var fragments, recipe, liveFragments, bestEffortLiveFragments, bestEffortReplayRelay, offlineTCPOriginals uint32
 	if req.FragmentOriginalsVersion != 0 && fragmentRelayTrusted && p.supportsReliableFragmentCustody() {
 		fragments, recipe = req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion
 	}
@@ -1162,6 +1167,12 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	}
 	if req.BestEffortReplayRelayVersion != 0 && fragmentRelayTrusted && p.supportsBestEffortReplayRelay() {
 		bestEffortReplayRelay = req.BestEffortReplayRelayVersion
+	}
+	// A relay can register its local capability while its upstream connects.
+	// Replay admission requires a compatible upstream before confirming readiness.
+	if req.OfflineTcpOriginalsVersion != 0 && bestEffortReplayRelay != 0 &&
+		(p.supportsOfflineTCPOriginals() || p.supportsLiveFragmentPacketRelay()) {
+		offlineTCPOriginals = req.OfflineTcpOriginalsVersion
 	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
@@ -1176,6 +1187,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		LiveFragmentOriginalsVersion:           liveFragments,
 		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
 		BestEffortReplayRelayVersion:           bestEffortReplayRelay,
+		OfflineTCPOriginalsVersion:             offlineTCPOriginals,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1281,6 +1293,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		LiveFragmentOriginalsVersion:           liveFragments,
 		BestEffortLiveFragmentOriginalsVersion: bestEffortLiveFragments,
 		BestEffortReplayRelayVersion:           bestEffortReplayRelay,
+		OfflineTcpOriginalsVersion:             offlineTCPOriginals,
 		AcceptedForwardingMode:                 mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }

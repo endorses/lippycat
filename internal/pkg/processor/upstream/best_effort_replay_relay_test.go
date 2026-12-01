@@ -83,9 +83,10 @@ func newReplayRelayFixture(version uint32) *replayRelayFixture {
 func replayRelayReady(open *data.RelayPacketMessage) *data.StreamControl {
 	return &data.StreamControl{
 		RawLinkTypeBits: 8, PacketViewProfile: open.GetPacketViewProfile(),
-		OfflineProvenanceVersion:  open.GetBestEffortReplayOpen().GetOfflineProvenanceVersion(),
-		FragmentOriginalsVersion:  open.GetBestEffortReplayOpen().GetFragmentOriginalsVersion(),
-		FragmentViewRecipeVersion: open.GetBestEffortReplayOpen().GetFragmentViewRecipeVersion(),
+		OfflineProvenanceVersion:   open.GetBestEffortReplayOpen().GetOfflineProvenanceVersion(),
+		FragmentOriginalsVersion:   open.GetBestEffortReplayOpen().GetFragmentOriginalsVersion(),
+		FragmentViewRecipeVersion:  open.GetBestEffortReplayOpen().GetFragmentViewRecipeVersion(),
+		OfflineTcpOriginalsVersion: open.GetBestEffortReplayOpen().GetOfflineTcpOriginalsVersion(),
 	}
 }
 

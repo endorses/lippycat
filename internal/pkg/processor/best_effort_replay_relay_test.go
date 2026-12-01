@@ -191,6 +191,10 @@ func TestBestEffortReplayRelayRegistryFencesReopens(t *testing.T) {
 	changed.FragmentViewRecipeVersion = 1
 	_, _, err = attach(changed, registration)
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	changed.FragmentOriginalsVersion, changed.FragmentViewRecipeVersion = 0, 0
+	changed.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+	_, _, err = attach(changed, registration)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	_, _, err = attach(open, nextRegistration)
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	other := proto.CloneOf(open)
@@ -202,4 +206,24 @@ func TestBestEffortReplayRelayRegistryFencesReopens(t *testing.T) {
 	require.NoError(t, err)
 	detach()
 	require.Len(t, p.bestEffortReplayRoutes.passes, 1)
+}
+
+func TestOfflineTCPReplayRelayRejectsInvalidGroupBeforeRecording(t *testing.T) {
+	p := &Processor{}
+	id := packetwire.BestEffortReplayIdentity{ProducerSessionID: "run", CaptureEpoch: "pass"}
+	open := &data.BestEffortReplayRelayOpen{
+		Origin: "edge", ProducerSessionId: id.ProducerSessionID, CaptureEpoch: id.CaptureEpoch,
+		OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion, OfflineTcpOriginalsVersion: packetwire.OfflineTCPOriginalsVersion,
+	}
+	packet := preparedCallPacket(t, "physical", 0, 0, 0)
+	packet.OfflineTcpOriginals = &data.OfflineTCPOriginals{}
+	wire := &data.PacketBatch{
+		HunterId: open.Origin, ProducerSessionId: id.ProducerSessionID, CaptureEpoch: id.CaptureEpoch,
+		Sequence: 1, Packets: []*data.CapturedPacket{packet},
+	}
+	err := p.forwardBestEffortReplayBatch(t.Context(), nil, open, id, packetwire.FullLinkTypeBits, 0, wire, func(*data.PacketBatch, time.Time) error {
+		t.Fatal("relay recorded an invalid TCP group")
+		return nil
+	})
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
 }

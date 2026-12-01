@@ -35,6 +35,10 @@ func ValidateBestEffortReplayRelayOpen(open *data.BestEffortReplayRelayOpen) (Be
 	if open.OfflineProvenanceVersion != OfflineProvenanceVersion {
 		return BestEffortReplayIdentity{}, ErrOfflineProvenanceUnsupported
 	}
+	if version := open.GetOfflineTcpOriginalsVersion(); version != 0 &&
+		(version != OfflineTCPOriginalsVersion || open.FragmentOriginalsVersion != 0 || open.FragmentViewRecipeVersion != 0) {
+		return BestEffortReplayIdentity{}, ErrOfflineTCPOriginalsUnsupported
+	}
 	if open.FragmentOriginalsVersion != 0 && open.FragmentOriginalsVersion != FragmentOriginalsVersion {
 		return BestEffortReplayIdentity{}, ErrFragmentOriginalsUnsupported
 	}

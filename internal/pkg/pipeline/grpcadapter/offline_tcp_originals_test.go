@@ -73,6 +73,11 @@ func TestOfflineTCPOriginalsRoundTripKeepsPhysicalFileOrderAndOwnedBytes(t *test
 	group := wire.Packets[0].OfflineTcpOriginals
 	require.Equal(t, second, group.Records[0].Data)
 	require.Equal(t, first, group.Records[1].Data)
+	verifiedContent := proto.CloneOf(wire)
+	borrowedData := &group.Records[0].Data[0]
+	require.NoError(t, VerifyPacketBatchWithOfflineTCPOriginals(wire))
+	require.True(t, proto.Equal(verifiedContent, wire))
+	require.Same(t, borrowedData, &wire.Packets[0].OfflineTcpOriginals.Records[0].Data[0])
 	decoded, err := FromPacketBatchWithOfflineTCPOriginals(wire)
 	require.NoError(t, err)
 	e := decoded.Packets[0]
@@ -152,6 +157,7 @@ func TestOfflineTCPOriginalsRejectInvalidMembersAndSIPAttribution(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			in := proto.Clone(wire).(*data.PacketBatch)
 			tc.mutate(in.Packets[0])
+			require.Error(t, VerifyPacketBatchWithOfflineTCPOriginals(in))
 			_, err := FromPacketBatchWithOfflineTCPOriginals(in)
 			require.Error(t, err)
 		})

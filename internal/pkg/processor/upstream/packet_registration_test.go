@@ -34,6 +34,7 @@ type packetRegistrationService struct {
 	liveOffer             atomic.Uint32
 	bestEffortLiveOffer   atomic.Uint32
 	bestEffortReplayOffer atomic.Uint32
+	offlineTCPReplayOffer atomic.Uint32
 	reliablePayloads      atomic.Int64
 	relayHandler          func(data.RelayDataService_StreamRelayPacketsServer) error
 }
@@ -43,6 +44,7 @@ func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *
 	s.liveOffer.Store(req.LiveFragmentOriginalsVersion)
 	s.bestEffortLiveOffer.Store(req.BestEffortLiveFragmentOriginalsVersion)
 	s.bestEffortReplayOffer.Store(req.BestEffortReplayRelayVersion)
+	s.offlineTCPReplayOffer.Store(req.OfflineTcpOriginalsVersion)
 	return s.candidateService.RegisterProcessor(ctx, req)
 }
 

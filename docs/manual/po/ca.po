@@ -45809,3 +45809,7 @@ msgstr "Una captura escurçada admesa amb una capa IP exterior verificada i una 
 #: src/part3-distributed/hunt.md
 msgid "Dedicated HTTP event framing requires complete physical capture records. The `http-completed-selection-v2` profile leaves pending version 1 records in their original spool. Drain them with the previous build and configuration before switching, or use a separate spool."
 msgstr "La reconstrucció dedicada d’esdeveniments HTTP requereix registres físics de captura complets. El perfil `http-completed-selection-v2` deixa els registres pendents de la versió 1 a la cua persistent original. Buideu-los amb la compilació i la configuració anteriors abans de canviar, o feu servir una cua persistent separada."
+
+#: src/part4-administration/cli-admin.md
+msgid "Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value."
+msgstr "Feu servir `--protocol voip` per resoldre els tres paràmetres de conservació d’originals VoIP. Els altres contextos de protocol conserven el valor sol·licitat i l’origen, amb estat `unsupported` i un valor efectiu nul."

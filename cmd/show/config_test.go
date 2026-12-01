@@ -43,7 +43,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_HTTP_PORTS", "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS",
 		"LIPPYCAT_RADIUS_PORTS", "LIPPYCAT_RADIUS_TRANSACTION_TIMEOUT", "LIPPYCAT_RADIUS_QUIET_GUARD", "LIPPYCAT_RADIUS_CLEANUP_INTERVAL",
 		"LIPPYCAT_RADIUS_MAX_CANDIDATES", "LIPPYCAT_RADIUS_MAX_PER_KEY", "LIPPYCAT_RADIUS_MAX_SUPPRESSION_KEYS", "LIPPYCAT_RADIUS_CANDIDATE_BYTES", "LIPPYCAT_RADIUS_TOTAL_BYTES",
-		"LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS",
+		"LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS", "LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_READ_BYTES",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_LOSS_RANGES",
 		"LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS", "LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL", "LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX",
@@ -1187,7 +1187,7 @@ func TestShowConfigEffectiveFragmentOriginals(t *testing.T) {
 	loadShowConfig(t, "hunter:\n  voip:\n    preserve_fragment_originals: true\n")
 	check := func(mode, status, source string, requested, effective any) {
 		t.Helper()
-		stdout, _, err := executeShowConfig(t, "--effective", "--source", mode)
+		stdout, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", mode)
 		require.NoError(t, err)
 		_, rows := decodeShowResources(t, stdout)
 		require.Equal(t, requested, rows[key]["requested"])
@@ -1213,7 +1213,7 @@ func TestShowConfigEffectiveTCPOriginals(t *testing.T) {
 	loadShowConfig(t, "hunter:\n  voip:\n    preserve_tcp_originals: true\n")
 	check := func(mode, status, source string, requested, effective any) {
 		t.Helper()
-		stdout, _, err := executeShowConfig(t, "--effective", "--source", mode)
+		stdout, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", mode)
 		require.NoError(t, err)
 		_, rows := decodeShowResources(t, stdout)
 		require.Equal(t, requested, rows[key]["requested"])
@@ -1229,6 +1229,41 @@ func TestShowConfigEffectiveTCPOriginals(t *testing.T) {
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "false")
 	check("offline", "active", "environment", false, false)
+}
+
+func TestShowConfigEffectiveOriginalsAreUnsupportedOutsideVoIP(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, "hunter:\n  voip:\n    preserve_fragment_originals: true\n    preserve_fragmented_tcp_originals: true\n")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "true")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS", "false")
+	for _, protocol := range []string{"common", "dns", "http", "tls", "email", "radius"} {
+		for _, mode := range []string{"live", "offline"} {
+			t.Run(protocol+"/"+mode, func(t *testing.T) {
+				args := []string{"--effective", "--source", mode}
+				if protocol != "common" {
+					args = append(args, "--protocol", protocol)
+				}
+				stdout, _, err := executeShowConfig(t, args...)
+				require.NoError(t, err)
+				_, rows := decodeShowResources(t, stdout)
+				for _, setting := range []struct {
+					key, source string
+					requested   bool
+				}{
+					{"hunter.voip.preserve_fragment_originals", "viper", true},
+					{"hunter.voip.preserve_tcp_originals", "environment", true},
+					{"hunter.voip.preserve_fragmented_tcp_originals", "environment", false},
+				} {
+					row := rows[setting.key]
+					require.Equal(t, setting.requested, row["requested"], setting.key)
+					require.Equal(t, setting.source, row["source"], setting.key)
+					require.Equal(t, "unsupported", row["status"], setting.key)
+					require.Nil(t, row["effective"], setting.key)
+					require.NotContains(t, row, "backend", setting.key)
+				}
+			})
+		}
+	}
 }
 
 func TestShowConfigEffectiveFragmentedTCPOriginals(t *testing.T) {

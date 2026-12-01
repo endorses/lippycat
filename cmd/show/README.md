@@ -252,6 +252,8 @@ For hunters that process SIP, `voip.sip_retained_payload_bytes` and `voip.sip_re
 
 Use `--protocol voip` to include two settings specific to `hunt voip`. In packet mode, `voip.max_streams` limits active buffered TCP SIP connections across capture domains. Both directions share a slot and zero means unlimited. The live reader uses `voip.tcp_sip_idle_timeout` after receiving data. A request of `0s` selects 120 seconds, shown as `120000000000` nanoseconds. File replay uses recorded time for parser retention, so the reader timeout has a null effective value. Both settings have null effective values in event mode.
 
+Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value.
+
 Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report.
 
 Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode.

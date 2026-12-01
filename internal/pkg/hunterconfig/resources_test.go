@@ -106,14 +106,14 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
 	require.Len(t, report.Resources, 75)
-	tcpOriginals := reportResource(t, report, PreserveTCPOriginalsSetting.Key)
-	require.Equal(t, false, tcpOriginals.Requested)
-	require.Equal(t, "inactive", tcpOriginals.Status)
-	require.Nil(t, tcpOriginals.Effective)
-	fragmentedTCP := reportResource(t, report, PreserveFragmentedTCPOriginalsSetting.Key)
-	require.Equal(t, false, fragmentedTCP.Requested)
-	require.Equal(t, "inactive", fragmentedTCP.Status)
-	require.Nil(t, fragmentedTCP.Effective)
+	for _, key := range []string{PreserveFragmentOriginalsSetting.Key, PreserveTCPOriginalsSetting.Key, PreserveFragmentedTCPOriginalsSetting.Key} {
+		item := reportResource(t, report, key)
+		require.Equal(t, false, item.Requested)
+		require.Equal(t, cmdutil.SourceDefault, item.Source)
+		require.Equal(t, "unsupported", item.Status)
+		require.Nil(t, item.Effective)
+		require.Nil(t, item.Backend)
+	}
 	for key, value := range map[string]uint64{sipretentionconfig.PayloadKey: sipretention.DefaultPayloadBytes, sipretentionconfig.MetadataKey: sipretention.DefaultMetadataBytes} {
 		item := reportResource(t, report, key)
 		require.Equal(t, value, item.Requested)

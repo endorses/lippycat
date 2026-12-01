@@ -45987,3 +45987,7 @@ msgstr "Eine zugelassene verkürzte Erfassung mit geprüfter äußerer IP-Schich
 #: src/part3-distributed/hunt.md
 msgid "Dedicated HTTP event framing requires complete physical capture records. The `http-completed-selection-v2` profile leaves pending version 1 records in their original spool. Drain them with the previous build and configuration before switching, or use a separate spool."
 msgstr "Die dedizierte HTTP-Ereignisrekonstruktion erfordert vollständig erfasste physische Datensätze. Das Profil `http-completed-selection-v2` belässt ausstehende Datensätze der Version 1 in ihrem ursprünglichen Spool. Arbeiten Sie diese vor dem Wechsel mit dem vorherigen Build und der vorherigen Konfiguration ab oder verwenden Sie einen getrennten Spool."
+
+#: src/part4-administration/cli-admin.md
+msgid "Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value."
+msgstr "Verwenden Sie `--protocol voip`, um die drei Einstellungen für die Originalerhaltung bei VoIP aufzulösen. Andere Protokollkontexte zeigen weiterhin den angeforderten Wert und seine Quelle, mit dem Status `unsupported` und einem effektiven Nullwert."

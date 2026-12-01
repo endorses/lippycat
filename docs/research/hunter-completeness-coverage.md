@@ -6905,3 +6905,7 @@ The tap command and its runtime resolve the configured upstream event byte limit
 ### Tap event packet fallback
 
 The tap command honors explicit boolean flags and the canonical tap environment variable before the selected YAML value. A malformed winning value fails before debug startup. Upstream negotiation and the destination preflight use the same resolution. A verified destination accepts a higher-priority explicit false and continues to refuse true. The opt-in remains available only for unbound memory-only event delivery. [Command and destination regressions](../../cmd/tap/event_fallback_config_test.go).
+
+### Effective configuration for VoIP originals
+
+The effective report resolves fragment, TCP and fragmented TCP original-preservation options only for the VoIP context, matching startup. Other contexts retain the configured value and source, with an unsupported status and null effective value. The CLI-only and full role tests cover default false, explicit overrides and live or replay profiles. [Effective report regressions](../../cmd/show/config_test.go).

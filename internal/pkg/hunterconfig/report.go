@@ -130,23 +130,25 @@ func (r Resources) Report(source string) (Report, error) {
 	add(EventDeliveryProfileSetting.Key, r.eventProfile.requested, r.eventProfile.effective, "profile", "profile", "hunter_event_forwarding", "", eventMode)
 	add(PacketDeliveryProfileSetting.Key, r.packetProfile.requested, r.packetProfile.effective, "profile", "profile", "hunter_packet_forwarding", "", !eventMode)
 	add(PacketAckScopeSetting.Key, r.packetAckScope.requested, r.packetAckScope.effective, "receipt_scope", "receipt_scope", "hunter_reliable_packet_custody", "", r.packetSpool.active)
-	add(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, r.preserveFragmentOriginals, "boolean", "boolean", "voip_fragment_capture", "", !eventMode)
+	voipContext := r.tcpSIP != nil
+	addVoIPPreservation := func(key string, requested bool, scope string, active bool) *Resource {
+		item := add(key, requested, requested, "boolean", "boolean", scope, "", active && voipContext)
+		if !voipContext {
+			item.Status = "unsupported"
+		}
+		return item
+	}
+	addVoIPPreservation(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, "voip_fragment_capture", !eventMode)
 	tcpScope := "voip_tcp_file_replay"
 	if source == "live" {
 		tcpScope = "voip_tcp_live_capture"
 	}
 	tcpOriginalsAvailable := !eventMode && !r.DiskEnabled && !r.preserveFragmentOriginals && !r.transport.Insecure && !r.transport.SkipVerify
-	tcpOriginals := add(PreserveTCPOriginalsSetting.Key, r.preserveTCPOriginals, r.preserveTCPOriginals, "boolean", "boolean", tcpScope, "",
-		tcpOriginalsAvailable && !r.preserveFragmentedTCPOriginals)
+	tcpOriginals := addVoIPPreservation(PreserveTCPOriginalsSetting.Key, r.preserveTCPOriginals, tcpScope, tcpOriginalsAvailable && !r.preserveFragmentedTCPOriginals)
 	if source == "live" && tcpOriginals.Status == "active" {
 		tcpOriginals.Backend = &Backend{Availability: "unavailable", Reason: "capture_not_started"}
 	}
-	fragmentedTCPScope := "voip_tcp_file_replay"
-	if source == "live" {
-		fragmentedTCPScope = "voip_tcp_live_capture"
-	}
-	fragmentedTCP := add(PreserveFragmentedTCPOriginalsSetting.Key, r.preserveFragmentedTCPOriginals, r.preserveFragmentedTCPOriginals,
-		"boolean", "boolean", fragmentedTCPScope, "", tcpOriginalsAvailable)
+	fragmentedTCP := addVoIPPreservation(PreserveFragmentedTCPOriginalsSetting.Key, r.preserveFragmentedTCPOriginals, tcpScope, tcpOriginalsAvailable)
 	if source == "live" && fragmentedTCP.Status == "active" {
 		fragmentedTCP.Backend = &Backend{Availability: "unavailable", Reason: "capture_not_started"}
 	}

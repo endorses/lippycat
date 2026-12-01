@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -17,8 +18,9 @@ import (
 )
 
 type preparedPacketEvent struct {
-	file bool
-	info capture.PacketInfo
+	file         bool
+	info         capture.PacketInfo
+	tcpOriginals []capture.PacketInfo
 }
 
 // validatePreparedPacketFacts validates the entire physical projection before any
@@ -79,9 +81,10 @@ func validatePreparedPacketFacts(batch *source.PacketBatch, packets []*data.Capt
 		} else if envelope.Original != nil {
 			return nil, fmt.Errorf("prepared file event %d has an unrepresented original owner", i)
 		}
-		prepared[i] = preparedPacketEvent{file: true, info: capture.PacketInfo{Packet: decoded, LinkType: value.Packet.EffectiveLinkType, Interface: packet.InterfaceName,
+		info := capture.PacketInfo{Packet: decoded, LinkType: value.Packet.EffectiveLinkType, Interface: packet.InterfaceName,
 			SourcePath: origin.InputFile, SourceIndex: origin.ArgumentIndex, SourceSequence: origin.LogicalSequence, SourceInterfaceID: value.Packet.Context.InterfaceID,
-			Original: envelope.Original, Provenance: origin.PacketProvenance, ObservationScope: scope, ObservationTime: origin.ObservationTime, ObservationTimeKnown: origin.ObservationTimeKnown, RADIUS: envelope.RADIUS}}
+			Original: envelope.Original, Provenance: origin.PacketProvenance, ObservationScope: scope, ObservationTime: origin.ObservationTime, ObservationTimeKnown: origin.ObservationTimeKnown, RADIUS: envelope.RADIUS}
+		prepared[i] = preparedPacketEvent{file: true, info: info}
 	}
 	return prepared, nil
 }
@@ -105,6 +108,11 @@ func preparePacketEvents(batch *source.PacketBatch, packets []*data.CapturedPack
 				return nil, fmt.Errorf("prepared file events have unrelated replay owners")
 			}
 			ownerNode, ownerSession, ownerEpoch = scope.NodeID(), scope.ProducerSessionID(), scope.CaptureEpoch()
+			records, err := preparedTCPOriginalEventInputs(batch.Envelopes[i], input.info)
+			if err != nil {
+				return nil, fmt.Errorf("prepared file event %d: %w", i, err)
+			}
+			prepared[i].tcpOriginals = records
 		}
 	}
 	return prepared, nil
@@ -193,11 +201,7 @@ func (p *Processor) emitPreparedProtocolEvents(batch *source.PacketBatch, packet
 			current.CaptureEpoch = input.ObservationScope.CaptureEpoch()
 			current.InputFile, current.ObservationScope = input.SourcePath, input.ObservationScope
 			current.InterfaceName, current.InterfaceIndex = input.Interface, input.SourceInterfaceID
-			if isRemotePreparedOwner(batch.CallAnalysisOwner) {
-				err = p.eventRuntime.ObservePreparedPacketForOwner(batch.CallAnalysisOwner, current, input)
-			} else {
-				err = p.eventRuntime.ObservePreparedPacket(current, input)
-			}
+			err = p.observePreparedFileEvent(batch.CallAnalysisOwner, current, prepared[i])
 			accepted = err == nil
 		} else {
 			var results []bool
@@ -210,4 +214,23 @@ func (p *Processor) emitPreparedProtocolEvents(batch *source.PacketBatch, packet
 		}
 	}
 	return firstErr
+}
+
+func (p *Processor) observePreparedFileEvent(owner string, source eventanalysis.Source, input preparedPacketEvent) error {
+	observe := p.eventRuntime.ObservePreparedPacket
+	if isRemotePreparedOwner(owner) {
+		observe = func(source eventanalysis.Source, info capture.PacketInfo) error {
+			return p.eventRuntime.ObservePreparedPacketForOwner(owner, source, info)
+		}
+	}
+	if len(input.tcpOriginals) == 0 {
+		return observe(source, input.info)
+	}
+	source.CaptureScope, source.Partial = events.CaptureScopeFiltered, true
+	for _, original := range input.tcpOriginals {
+		if err := observe(source, original); err != nil {
+			return err
+		}
+	}
+	return nil
 }

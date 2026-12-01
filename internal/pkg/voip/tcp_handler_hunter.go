@@ -284,6 +284,8 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 	pkt.SourcePath = source.InputFile
 	pkt.SourceIndex = source.ArgumentIndex
 	pkt.SourceSequence = source.LogicalSequence
+	pkt.ObservationTime = source.ObservationTime
+	pkt.ObservationTimeKnown = source.ObservationTimeKnown
 	pkt.NativeEncapsulationScope = source.NativeEncapsulationScope
 	if pkt.NativeEncapsulationScope.Available() {
 		if err := capture.StampDerivedEncapsulation(pkt.Packet, pkt.NativeEncapsulationScope); err != nil {

@@ -26,6 +26,25 @@ const (
 	maxManifest                  = 32 << 20
 )
 
+// NormalizeDeliveryAckScope checks the sender's requested raw receipt scope.
+// The reliable sender supplies the receiver default before opening its spool.
+func NormalizeDeliveryAckScope(requested string, reliable bool) (string, error) {
+	if !reliable {
+		if requested != "" {
+			return "", errors.New("raw receipt and spool settings require reliable packet delivery")
+		}
+		return "", nil
+	}
+	switch requested {
+	case "":
+		return Receiver, nil
+	case Receiver, Central:
+		return requested, nil
+	default:
+		return "", errors.New("packet ack scope must be receiver or central")
+	}
+}
+
 const (
 	offlineProvenanceCheckpointVersion = 3
 	retirementCheckpointVersion        = 4

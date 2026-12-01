@@ -42,22 +42,20 @@ func (c Config) Normalize() (Config, error) {
 	if c.DeliveryProfile != "best_effort" && c.DeliveryProfile != "reliable" {
 		return Config{}, errors.New("packet delivery profile must be best_effort or reliable")
 	}
+	var err error
+	c.AckScope, err = packetspool.NormalizeDeliveryAckScope(c.AckScope, c.DeliveryProfile == "reliable")
+	if err != nil {
+		return Config{}, err
+	}
 	if c.DeliveryProfile == "best_effort" {
-		if c.AckScope != "" || c.DestinationID != "" || c.TrustedCert != "" || c.Spool.Directory != "" || c.Spool.Protection != "" || c.Spool.hasResourceLimits() || c.Spool.ExhaustionPolicy != "" || c.Spool.hasKeys() {
+		if c.DestinationID != "" || c.TrustedCert != "" || c.Spool.Directory != "" || c.Spool.Protection != "" || c.Spool.hasResourceLimits() || c.Spool.ExhaustionPolicy != "" || c.Spool.hasKeys() {
 			return Config{}, errors.New("raw receipt and spool settings require reliable packet delivery")
 		}
 		return c, nil
 	}
-	if c.AckScope == "" {
-		c.AckScope = "receiver"
-	}
-	if c.AckScope != "receiver" && c.AckScope != "central" {
-		return Config{}, errors.New("packet ack scope must be receiver or central")
-	}
 	if !validReceiptDestination(c.DestinationID) || !validPacketPath(c.TrustedCert) {
 		return Config{}, errors.New("reliable packets require destination_id and a pinned trusted receipt certificate")
 	}
-	var err error
 	c.Spool, err = c.Spool.NormalizeResources()
 	if err != nil {
 		return Config{}, err

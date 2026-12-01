@@ -129,6 +129,7 @@ func (r Resources) Report(source string) (Report, error) {
 	add(ForwardModeSetting.Key, r.forwardMode.requested, r.forwardMode.effective, "mode", "mode", "hunter_forwarding", "", true)
 	add(EventDeliveryProfileSetting.Key, r.eventProfile.requested, r.eventProfile.effective, "profile", "profile", "hunter_event_forwarding", "", eventMode)
 	add(PacketDeliveryProfileSetting.Key, r.packetProfile.requested, r.packetProfile.effective, "profile", "profile", "hunter_packet_forwarding", "", !eventMode)
+	add(PacketAckScopeSetting.Key, r.packetAckScope.requested, r.packetAckScope.effective, "receipt_scope", "receipt_scope", "hunter_reliable_packet_custody", "", r.packetSpool.active)
 	add(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, r.preserveFragmentOriginals, "boolean", "boolean", "voip_fragment_capture", "", !eventMode)
 	tcpScope := "voip_tcp_file_replay"
 	if source == "live" {

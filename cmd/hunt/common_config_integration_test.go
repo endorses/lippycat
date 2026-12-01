@@ -31,6 +31,7 @@ func TestHunterCommonFailuresPrecedeDebugSetup(t *testing.T) {
 		{"hunter.events.spool.dir", "null", "hunter.events.spool.dir"},
 		{"hunter.packets.delivery_profile", "SECRET", "hunter.packets.delivery_profile"},
 		{"hunter.packets.ack_scope", "Receiver", "hunter.packets.ack_scope"},
+		{"hunter.packets.ack_scope", "receiver", "require reliable packet delivery"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			flags := installCommonConfigFixture(t)

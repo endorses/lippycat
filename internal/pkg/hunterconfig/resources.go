@@ -72,6 +72,7 @@ type Resources struct {
 	requestedSpoolPolicy, effectiveSpoolPolicy           string
 	packetSpool                                          PacketSpoolResources
 	forwardMode, eventProfile, packetProfile             selectedChoice
+	packetAckScope                                       selectedChoice
 	DiskEnabled, Promiscuous                             bool
 	transport                                            cmdutil.SecurityTransport
 	esp                                                  ESPResolution
@@ -319,6 +320,15 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	}
 	for key, source := range r.packetSpool.sources {
 		r.sources[key] = source
+	}
+	ackKey := PacketAckScopeSetting.Key
+	r.packetAckScope.requested, r.sources[ackKey], err = PacketAckScopeSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.packetAckScope.effective, err = NormalizePacketAckScope(r.packetAckScope.requested, r.packetSpool.active)
+	if err != nil {
+		return Resources{}, err
 	}
 	r.Promiscuous, r.sources[PromiscuousSetting.Key], err = PromiscuousSetting.ResolveWithSource(v, flags)
 	if err != nil {

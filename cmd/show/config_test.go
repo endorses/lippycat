@@ -34,6 +34,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE",
+		"LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_READ_BYTES",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_LOSS_RANGES",
 		"LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS", "LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL", "LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX",
@@ -98,7 +99,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"voip.pattern_algorithm", "voip.pattern_buffer_mb",
 		"hunter.voip.preserve_fragment_originals",
 		"hunter.voip.preserve_tcp_originals",
-		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
+		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile", "hunter.packets.ack_scope",
 	} {
 		expected[key] = true
 	}
@@ -972,6 +973,43 @@ func TestShowConfigEffectiveForwardModeAndDeliveryProfiles(t *testing.T) {
 	require.ErrorContains(t, err, event)
 	require.Empty(t, out)
 	require.NotContains(t, stderr+err.Error(), "PRIVATE")
+}
+
+func TestShowConfigEffectivePacketAckScope(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	const key, environment = "hunter.packets.ack_scope", "LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE"
+	t.Setenv("HUNTER.PACKETS.ACK_SCOPE", "PRIVATE-invalid")
+	check := func(requested string, effective any, status, provenance string) {
+		t.Helper()
+		for _, source := range []string{"live", "offline"} {
+			row := effectiveResourceRow(t, key, source)
+			require.Equal(t, map[string]any{
+				"key": key, "requested": requested, "effective": effective,
+				"requested_unit": "receipt_scope", "unit": "receipt_scope", "scope": "hunter_reliable_packet_custody",
+				"status": status, "source": provenance,
+			}, row)
+		}
+	}
+	check("", nil, "inactive", "default")
+	loadShowConfig(t, "hunter:\n  packets:\n    delivery_profile: reliable\n")
+	check("", "receiver", "active", "default")
+	loadShowConfig(t, "hunter:\n  packets:\n    delivery_profile: reliable\n    ack_scope: central\n")
+	check("central", "central", "active", "viper")
+	t.Setenv(environment, "")
+	check("", "receiver", "active", "environment")
+	t.Setenv(environment, "PRIVATE-invalid")
+	out, stderr, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, key)
+	require.Empty(t, out)
+	require.NotContains(t, stderr+err.Error(), "PRIVATE-invalid")
+	loadShowConfig(t, "hunter:\n  forward_mode: events\n  events:\n    delivery_profile: memory-only\n")
+	t.Setenv(environment, "")
+	check("", nil, "inactive", "environment")
+	t.Setenv(environment, "receiver")
+	out, _, err = executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "require reliable packet delivery")
+	require.Empty(t, out)
 }
 
 func TestShowConfigEffectiveProcessorConnectionLimits(t *testing.T) {

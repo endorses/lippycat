@@ -16,6 +16,15 @@ import (
 const packetSpoolPrefix = "hunter.packets.spool."
 
 var PacketDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.packets.delivery_profile", Flag: "packet-delivery-profile", Environment: "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", EnvironmentPrefix: "LIPPYCAT", Default: "best-effort"}
+var PacketAckScopeSetting = cmdutil.StringSetting{Key: "hunter.packets.ack_scope", Flag: "packet-ack-scope", Environment: "LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE", EnvironmentPrefix: "LIPPYCAT"}
+
+func NormalizePacketAckScope(requested string, reliable bool) (string, error) {
+	scope, err := packetspool.NormalizeDeliveryAckScope(requested, reliable)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", PacketAckScopeSetting.Key, err)
+	}
+	return scope, nil
+}
 
 func NormalizePacketDeliveryProfile(value string) (string, error) {
 	switch strings.ReplaceAll(strings.ToLower(value), "-", "_") {

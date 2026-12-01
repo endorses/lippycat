@@ -67,7 +67,7 @@ func (c *hunterCommonConfig) stringFields() []hunterCommonStringField {
 		{cmdutil.StringSetting{Key: "hunter.events.spool.dir", Flag: "event-spool-dir", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR", EnvironmentPrefix: "LIPPYCAT", Default: "/var/tmp/lippycat-event-spool"}, &c.EventSpoolDir},
 		{hunterconfig.EventSpoolExhaustionPolicySetting, &c.EventSpoolExhaustionPolicy},
 		{hunterconfig.PacketDeliveryProfileSetting, &c.PacketDeliveryProfile},
-		{cmdutil.StringSetting{Key: "hunter.packets.ack_scope", Flag: "packet-ack-scope", Environment: "LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE", EnvironmentPrefix: "LIPPYCAT"}, &c.PacketAckScope},
+		{hunterconfig.PacketAckScopeSetting, &c.PacketAckScope},
 		{cmdutil.StringSetting{Key: "hunter.debug_listen", Flag: "debug-listen", Environment: "LIPPYCAT_HUNTER_DEBUG_LISTEN", EnvironmentPrefix: "LIPPYCAT"}, &c.DebugListen},
 	}
 }
@@ -188,10 +188,9 @@ func resolveHunterCommonConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterComm
 	if err != nil {
 		return hunterCommonConfig{}, err
 	}
-	switch c.PacketAckScope {
-	case "", "receiver", "central":
-	default:
-		return hunterCommonConfig{}, fmt.Errorf("hunter.packets.ack_scope has an unsupported value")
+	// Retain the selected request until the complete packet policy is normalized.
+	if _, err := hunterconfig.NormalizePacketAckScope(c.PacketAckScope, c.PacketDeliveryProfile == "reliable"); err != nil {
+		return hunterCommonConfig{}, err
 	}
 	if c.ForwardMode == "events" && c.EventDeliveryProfile == "reliable" && c.EventSpoolDir == "" {
 		return hunterCommonConfig{}, fmt.Errorf("hunter.events.spool.dir must be non-empty for reliable event delivery")

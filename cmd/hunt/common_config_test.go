@@ -55,6 +55,9 @@ func TestHunterCommonStringSources(t *testing.T) {
 			require.Equal(t, cmdutil.SourceDefault, source)
 			_, err = resolveHunterCommonConfig(v, flags)
 			require.NoError(t, err)
+			if setting.Key == hunterconfig.PacketAckScopeSetting.Key {
+				require.NoError(t, flags.Set(hunterconfig.PacketDeliveryProfileSetting.Flag, "reliable"))
+			}
 			values := map[string]string{
 				"hunter.forward_mode":                   "events",
 				"hunter.events.delivery_profile":        "memory-only",
@@ -255,6 +258,44 @@ func TestHunterEventSpoolExhaustionPolicyMatchesEffectiveReport(t *testing.T) {
 		}
 		require.True(t, found)
 	}
+}
+
+func TestHunterPacketAckScopeMatchesEffectiveReport(t *testing.T) {
+	flags := installCommonConfigFixture(t)
+	v := viper.GetViper()
+	loadEventSpoolAgeYAML(t, v, `hunter:
+  packets:
+    delivery_profile: reliable
+    ack_scope: central
+    destination_id: processor
+    trusted_cert: /not-opened/pinned.pem
+    spool:
+      dir: /not-opened/spool
+      protection: private
+`)
+	setting := hunterconfig.PacketAckScopeSetting
+	t.Setenv(setting.Environment, "PRIVATE-invalid")
+	require.NoError(t, flags.Set(setting.Flag, ""))
+	common, err := resolveHunterCommonConfig(v, flags)
+	require.NoError(t, err)
+	require.Empty(t, common.PacketAckScope)
+	config, err := buildHunterConfigChecked(genericHunterConfigSpec(""), common)
+	require.NoError(t, err)
+	require.Equal(t, "receiver", config.Packets.AckScope)
+	resources, err := hunterconfig.Resolve(v, flags)
+	require.NoError(t, err)
+	report, err := resources.Report("live")
+	require.NoError(t, err)
+	for _, item := range report.Resources {
+		if item.Key == setting.Key {
+			require.Equal(t, "", item.Requested)
+			require.Equal(t, config.Packets.AckScope, item.Effective)
+			require.Equal(t, cmdutil.SourceFlag, item.Source)
+			require.Equal(t, "active", item.Status)
+			return
+		}
+	}
+	t.Fatalf("missing %s from effective report", setting.Key)
 }
 
 func TestCheckedHunterCommonCandidateRetainsSnapshotAndComposedBPF(t *testing.T) {

@@ -290,7 +290,7 @@ func init() {
 	HuntCmd.PersistentFlags().StringVar(&noFilterPolicy, hunterconfig.NoFilterPolicySetting.Flag, hunterconfig.NoFilterPolicySetting.Default, "Behavior when no filters are configured: 'allow' (match all) or 'deny' (match none)")
 	HuntCmd.PersistentFlags().StringVar(&forwardMode, "forward-mode", "packets", "Upstream forwarding mode: packets or events")
 	HuntCmd.PersistentFlags().String("packet-delivery-profile", "best-effort", "Raw packet delivery profile: best-effort or reliable")
-	HuntCmd.PersistentFlags().String("packet-ack-scope", "", "Reliable raw receipt scope: receiver (default) or central")
+	HuntCmd.PersistentFlags().String(hunterconfig.PacketAckScopeSetting.Flag, hunterconfig.PacketAckScopeSetting.Default, "Reliable raw receipt scope: receiver (default) or central")
 	cmdutil.RegisterBoolFlag(HuntCmd.PersistentFlags(), &eventFallbackToPackets, eventFallbackSetting, "", "Allow an event-mode session to visibly fall back to packet forwarding when negotiation fails")
 	HuntCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Event delivery profile: reliable or memory-only")
 	HuntCmd.PersistentFlags().String("event-destination-id", "", "Logical immediate receiver for event custody")
@@ -342,7 +342,6 @@ func init() {
 	}
 	_ = viper.BindPFlag("hunter.forward_mode", HuntCmd.PersistentFlags().Lookup("forward-mode"))
 	_ = viper.BindPFlag("hunter.packets.delivery_profile", HuntCmd.PersistentFlags().Lookup("packet-delivery-profile"))
-	_ = viper.BindPFlag("hunter.packets.ack_scope", HuntCmd.PersistentFlags().Lookup("packet-ack-scope"))
 	_ = viper.BindPFlag("hunter.events.fallback_to_packets", HuntCmd.PersistentFlags().Lookup("event-fallback-to-packets"))
 	_ = viper.BindPFlag("hunter.events.delivery_profile", HuntCmd.PersistentFlags().Lookup("event-delivery-profile"))
 	_ = viper.BindPFlag("hunter.events.destination_id", HuntCmd.PersistentFlags().Lookup("event-destination-id"))

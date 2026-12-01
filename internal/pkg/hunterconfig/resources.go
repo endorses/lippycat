@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
@@ -85,6 +86,7 @@ type Resources struct {
 	transport                                            cmdutil.SecurityTransport
 	esp                                                  ESPResolution
 	NoFilterPolicy                                       string
+	filterPolicyMode                                     string
 	SIPPriority                                          SIPPriorityResolution
 	sipRetention                                         sipretentionconfig.Resolution
 	reassembly                                           eventconfig.ReassemblyPolicy
@@ -380,6 +382,17 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r.NoFilterPolicy, r.sources[NoFilterPolicySetting.Key], err = ResolveNoFilterPolicy(v, flags)
 	if err != nil {
 		return Resources{}, err
+	}
+	// Startup selects the entire policy object. A lower-priority mode leaf
+	// can still be visible through Viper after a parent override.
+	policyConfig, err := filterpolicy.HunterFromViper(v, "hunter")
+	if err != nil {
+		return Resources{}, fmt.Errorf("invalid hunter.filter_policy configuration")
+	}
+	r.filterPolicyMode = policyConfig.Mode
+	r.sources["hunter.filter_policy.mode"] = cmdutil.SourceDefault
+	if v.IsSet("hunter.filter_policy") {
+		r.sources["hunter.filter_policy.mode"] = cmdutil.SourceViper
 	}
 	r.DiskEnabled, r.sources[DiskEnabledSetting.Key], err = DiskEnabledSetting.ResolveWithSource(v, flags)
 	if err != nil {

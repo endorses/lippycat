@@ -112,7 +112,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.voip.preserve_fragment_originals",
 		"hunter.voip.preserve_tcp_originals",
 		"hunter.voip.preserve_fragmented_tcp_originals",
-		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile", "hunter.packets.ack_scope",
+		"promiscuous", "hunter.no_filter_policy", "hunter.filter_policy.mode", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile", "hunter.packets.ack_scope",
 	} {
 		expected[key] = true
 	}
@@ -1599,4 +1599,33 @@ func TestShowConfigVoIPStreamErrorsAreScopedAndPrivate(t *testing.T) {
 	_, _, err = executeShowConfig(t, "--effective", "--protocol", "PRIVATE-unknown")
 	require.ErrorContains(t, err, "--protocol must be")
 	require.NotContains(t, err.Error(), "PRIVATE")
+}
+
+func TestShowConfigEffectiveFilterPolicyMode(t *testing.T) {
+	isolatedShowConfig(t)
+	const key = "hunter.filter_policy.mode"
+	assertMode := func(mode, source string) {
+		t.Helper()
+		for _, capture := range []string{"offline", "live"} {
+			stdout, stderr, err := executeShowConfig(t, "--effective", "--source", capture)
+			require.NoError(t, err)
+			require.Empty(t, stderr)
+			require.NotContains(t, stdout, "PRIVATE")
+			_, rows := decodeShowResources(t, stdout)
+			require.Equal(t, map[string]any{
+				"key": key, "requested": mode, "effective": mode, "unit": "mode", "requested_unit": "mode",
+				"scope": "hunter_filter_authority", "status": "active", "source": source,
+			}, rows[key])
+		}
+	}
+	assertMode("processor", "default")
+	loadShowConfig(t, "hunter:\n  filter_policy:\n    mode: ' SHARED '\n    domain: PRIVATE-domain\n    authority: PRIVATE-authority\n    trusted_cert: /PRIVATE/cert\n    state_file: /PRIVATE/state\n")
+	assertMode("shared", "viper")
+	viper.Set("hunter.filter_policy", map[string]any{})
+	assertMode("processor", "viper")
+	viper.Set("hunter.filter_policy", map[string]any{"mode": "PRIVATE-invalid"})
+	stdout, stderr, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "hunter.filter_policy")
+	require.Empty(t, stdout)
+	require.NotContains(t, err.Error()+stderr, "PRIVATE")
 }

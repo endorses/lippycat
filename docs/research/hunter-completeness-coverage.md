@@ -7133,3 +7133,7 @@ The hunter and subscriber connection limits have the same source precedence. Tap
 ### Hunter SIP port list validation
 
 Hunter resolves the explicit CLI value, canonical environment and selected YAML through the same VoIP builder. An empty SIP port or RTP range member fails startup, including under processor media policy. The RTP regression covers YAML, environment and CLI sources, valid surrounding whitespace and the empty-string clear. Exactly empty input still clears the restriction, and whitespace around a valid port is allowed. Tests exercise flag, environment and YAML precedence, the root alias and the resulting BPF on the checked builder. [Port resolver](../../cmd/hunt/voip_config.go) and [input regressions](../../cmd/hunt/voip_config_test.go).
+
+### Dedicated DNS with shared policy and sticky failover
+
+A DNS packet hunter connects over mutual TLS to two processors with snapshots signed by the same authority. The primary selects `first.test` at revision 1. After the primary stops, the backup selects `second.test` at revision 2. The test injects five DNS queries into the hunter capture buffer, waits for each policy transition, and checks the exact selected packet bytes in each processor’s PCAP. When the primary comes back, the backup receives the next selected query. The test exercises the native DNS processor and production hunter and receiver runtimes and passed three consecutive runs under the race detector. [DNS failover regression](../../internal/pkg/hunter/dns_shared_failover_integration_test.go).

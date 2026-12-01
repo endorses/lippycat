@@ -240,6 +240,8 @@ lc show config --effective --protocol voip --source live
 lc show config --effective --protocol email --source offline
 ```
 
+The effective report shows `hunter.filter_policy.mode` for live and offline capture. Its value is `processor` for processor-owned filters or `shared` for a signed shared policy.
+
 The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Live capture settings are inapplicable offline.
 
 For live best-effort packet delivery, `hunter.disk_buffer.enabled` controls whether `hunter.disk_buffer.max_mb` takes effect. Reliable packet delivery uses its own spool, and best-effort file replay uses a memory queue. For those profiles both legacy disk buffer rows are inactive. Enabling the legacy buffer produces the same configuration error as hunter startup.

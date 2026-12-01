@@ -96,7 +96,10 @@ func TestTapDNSLogsSelectedTCPMessagesIndependentlyOfPCAP(t *testing.T) {
 			if mode == "dedup" {
 				require.ElementsMatch(t, []string{early, split}, queries)
 			} else {
-				require.Equal(t, []string{early, split, selected}, queries)
+				// The log coalescer flushes UDP and TCP transactions separately.
+				// The two TCP requests share one transaction queue.
+				require.ElementsMatch(t, []string{early, split, selected}, queries)
+				require.Less(t, slices.Index(queries, split), slices.Index(queries, selected))
 			}
 
 			noticeFile, err := os.Open(filepath.Join(dir, "notice.log"))

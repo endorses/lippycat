@@ -125,6 +125,7 @@ func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *d
 	}
 	packet, err := convertPacketInfoChecked(info)
 	if err != nil {
+		s.recordNormalizationFailure(err, false)
 		done()
 		return fmt.Errorf("convert retained original: %w", err)
 	}

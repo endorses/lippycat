@@ -193,7 +193,9 @@ type HunterContribution struct {
 	BestEffortDiskRetirementDiscardedUnknownRecordsKnown bool // false: unavailable from legacy or absent source statistics
 
 	ForwardingMetadataEncodingErrorPacketProducts      uint64
+	NativeOriginalConversionFailedAttempts             uint64
 	ForwardingMetadataEncodingErrorPacketProductsKnown bool
+	NativeOriginalConversionFailedAttemptsKnown        bool
 }
 
 // ProcessorSummary represents aggregated stats for a processor.
@@ -860,7 +862,9 @@ func (s *StatisticsView) prepareDistributedStats() {
 			BestEffortDiskRetirementDiscardedUnknownRecordsKnown: hunter.BestEffortDiskRetirementDiscardedUnknownRecordsKnown,
 
 			ForwardingMetadataEncodingErrorPacketProducts:      hunter.ForwardingMetadataEncodingErrorPacketProducts,
+			NativeOriginalConversionFailedAttempts:             hunter.NativeOriginalConversionFailedAttempts,
 			ForwardingMetadataEncodingErrorPacketProductsKnown: hunter.ForwardingMetadataEncodingErrorPacketProductsKnown,
+			NativeOriginalConversionFailedAttemptsKnown:        hunter.NativeOriginalConversionFailedAttemptsKnown,
 		}
 		ds.HunterContributions = append(ds.HunterContributions, contrib)
 	}

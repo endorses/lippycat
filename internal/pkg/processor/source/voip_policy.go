@@ -93,7 +93,7 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 		result, err := convertPacketInfoChecked(info)
 		if err != nil {
 			logger.Error("Convert VoIP original representation", "error", err)
-			s.stats.AddDropped(1)
+			s.recordNormalizationFailure(err, true)
 			return true, nil
 		}
 		result.Metadata = &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: association.CallID}}
@@ -198,7 +198,7 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	result, err := convertPacketInfoChecked(info)
 	if err != nil {
 		logger.Error("Convert VoIP original representation", "error", err)
-		s.stats.AddDropped(1)
+		s.recordNormalizationFailure(err, true)
 		return true, nil
 	}
 	result.Metadata = policySIPMetadata(event)

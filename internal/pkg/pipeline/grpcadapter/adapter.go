@@ -203,8 +203,10 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.QueuedBoundaryRefusedPacketProducts = b.Stats.GetQueuedBoundaryRefusedPacketProducts()
 		out.Stats.NativeAnalysisLostOriginalRecords = b.Stats.GetNativeAnalysisLostOriginalRecords()
 		out.Stats.ForwardingMetadataEncodingErrorPacketProducts = b.Stats.GetForwardingMetadataEncodingErrorPacketProducts()
+		out.Stats.NativeOriginalConversionFailedAttempts = b.Stats.GetNativeOriginalConversionFailedAttempts()
 		out.Stats.NativeAnalysisLostOriginalRecordsKnown = b.Stats.NativeAnalysisLostOriginalRecords != nil
 		out.Stats.ForwardingMetadataEncodingErrorPacketProductsKnown = b.Stats.ForwardingMetadataEncodingErrorPacketProducts != nil
+		out.Stats.NativeOriginalConversionFailedAttemptsKnown = b.Stats.NativeOriginalConversionFailedAttempts != nil
 		out.Stats.BestEffortHandedOffPacketProducts = b.Stats.GetBestEffortHandedOffPacketProducts()
 		out.Stats.ObservedCaptureBoundaryRefusedAttemptsKnown = b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 		out.Stats.QueuedBoundaryRefusedPacketProductsKnown = b.Stats.QueuedBoundaryRefusedPacketProducts != nil
@@ -289,6 +291,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.ForwardingMetadataEncodingErrorPacketProductsKnown {
 			out.Stats.ForwardingMetadataEncodingErrorPacketProducts = proto.Uint64(b.Stats.ForwardingMetadataEncodingErrorPacketProducts)
+		}
+		if b.Stats.NativeOriginalConversionFailedAttemptsKnown {
+			out.Stats.NativeOriginalConversionFailedAttempts = proto.Uint64(b.Stats.NativeOriginalConversionFailedAttempts)
 		}
 		if b.Stats.BestEffortHandedOffPacketProductsKnown {
 			out.Stats.BestEffortHandedOffPacketProducts = proto.Uint64(b.Stats.BestEffortHandedOffPacketProducts)

@@ -22,6 +22,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 			h.QueuedBoundaryRefusedPacketProducts, h.QueuedBoundaryRefusedPacketProductsKnown = *count, true
 			h.PrequeueBoundaryRefusedPacketProducts, h.PrequeueBoundaryRefusedPacketProductsKnown = *count, true
 			h.NativeAnalysisLostOriginalRecords, h.NativeAnalysisLostOriginalRecordsKnown = *count, true
+			h.NativeOriginalConversionFailedAttempts, h.NativeOriginalConversionFailedAttemptsKnown = *count, true
 		}
 		for _, mode := range []string{"table", "graph"} {
 			n := NewNodesView()
@@ -32,6 +33,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 			require.Contains(t, ansi.Strip(n.View()), "Queued-boundary refused packet products: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "Prequeue boundary refused packet products: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "Native analysis lost original records: "+want)
+			require.Contains(t, ansi.Strip(n.View()), "Native original conversion failures (attempts): "+want)
 			require.Contains(t, ansi.Strip(n.View()), "outside ordinary selection revalidation")
 			require.Contains(t, ansi.Strip(n.View()), "not unique packet loss or custody")
 		}
@@ -43,6 +45,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 		require.Contains(t, ansi.Strip(s.View()), "Queued-boundary refused packet products: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Prequeue boundary refused packet products: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Native analysis lost original records: "+want)
+		require.Contains(t, ansi.Strip(s.View()), "Native original conversion failures (attempts): "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Queued validation refusals outside ordinary selection revalidation.")
 		require.EqualValues(t, 7, s.GetDistributedStats().TotalPacketsDropped)
 		require.InDelta(t, 35, s.GetDistributedStats().OverallDropRate, 1e-12)

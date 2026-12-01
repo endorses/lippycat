@@ -435,7 +435,9 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		BestEffortDiskRetirementDiscardedUnknownRecordsKnown: stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil,
 
 		ForwardingMetadataEncodingErrorPacketProducts:      stats.GetForwardingMetadataEncodingErrorPacketProducts(),
+		NativeOriginalConversionFailedAttempts:             stats.GetNativeOriginalConversionFailedAttempts(),
 		ForwardingMetadataEncodingErrorPacketProductsKnown: stats.ForwardingMetadataEncodingErrorPacketProducts != nil,
+		NativeOriginalConversionFailedAttemptsKnown:        stats.NativeOriginalConversionFailedAttempts != nil,
 	}
 }
 

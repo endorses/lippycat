@@ -63,6 +63,8 @@ func (s *LocalSource) recordNormalizationFailure(err error, legacyDrop bool) {
 	s.stats.counterMu.RLock()
 	defer s.stats.counterMu.RUnlock()
 	switch {
+	case errors.Is(err, errNativeOriginalConversion):
+		counterutil.Add(&s.stats.nativeOriginalConversionFailedAttempts, 1, &s.stats.countersSaturated)
 	case errors.Is(err, grpcadapter.ErrMetadataEncoding):
 		counterutil.Add(&s.stats.forwardingMetadataEncodingErrors, 1, &s.stats.countersSaturated)
 	case s.forwardingPayloadPool != nil && errors.Is(err, grpcadapter.ErrMetadataCapacity):

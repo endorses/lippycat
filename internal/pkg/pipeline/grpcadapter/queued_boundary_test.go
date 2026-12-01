@@ -13,7 +13,8 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 		for _, sat := range []bool{false, true} {
 			input := &data.PacketBatch{Stats: &data.BatchStats{
 				QueuedBoundaryRefusedPacketProducts: count, PrequeueBoundaryRefusedPacketProducts: count, NativeAnalysisLostOriginalRecords: count,
-				CounterEpoch: "source", CountersSaturated: proto.Bool(sat), Dropped: 11, BatchChannelDrops: 9,
+				NativeOriginalConversionFailedAttempts: count,
+				CounterEpoch:                           "source", CountersSaturated: proto.Bool(sat), Dropped: 11, BatchChannelDrops: 9,
 			}}
 			domain, err := FromPacketBatch(input)
 			require.NoError(t, err)
@@ -23,6 +24,8 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 			require.Equal(t, input.Stats.GetPrequeueBoundaryRefusedPacketProducts(), domain.Stats.PrequeueBoundaryRefusedPacketProducts)
 			require.Equal(t, count != nil, domain.Stats.NativeAnalysisLostOriginalRecordsKnown)
 			require.Equal(t, input.Stats.GetNativeAnalysisLostOriginalRecords(), domain.Stats.NativeAnalysisLostOriginalRecords)
+			require.Equal(t, count != nil, domain.Stats.NativeOriginalConversionFailedAttemptsKnown)
+			require.Equal(t, input.Stats.GetNativeOriginalConversionFailedAttempts(), domain.Stats.NativeOriginalConversionFailedAttempts)
 			wire, err := ToPacketBatch(domain)
 			require.NoError(t, err)
 			require.True(t, proto.Equal(input, wire))
@@ -30,9 +33,11 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 				*wire.Stats.QueuedBoundaryRefusedPacketProducts = 7
 				*wire.Stats.PrequeueBoundaryRefusedPacketProducts = 8
 				*wire.Stats.NativeAnalysisLostOriginalRecords = 9
+				*wire.Stats.NativeOriginalConversionFailedAttempts = 10
 				require.Equal(t, *count, domain.Stats.QueuedBoundaryRefusedPacketProducts)
 				require.Equal(t, *count, domain.Stats.PrequeueBoundaryRefusedPacketProducts)
 				require.Equal(t, *count, domain.Stats.NativeAnalysisLostOriginalRecords)
+				require.Equal(t, *count, domain.Stats.NativeOriginalConversionFailedAttempts)
 			}
 			require.Equal(t, "source", domain.Stats.CounterEpoch)
 			require.True(t, domain.Stats.CountersSaturatedKnown)

@@ -1261,7 +1261,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	pbPkt, convertErr := convertPacketInfoChecked(injectedPkt.PacketInfo)
 	if convertErr != nil {
 		logger.Error("Convert injected packet original representation", "error", convertErr)
-		s.stats.AddDropped(1)
+		s.recordNormalizationFailure(convertErr, true)
 		if injectedPkt.AfterProcess != nil {
 			injectedPkt.AfterProcess()
 		}
@@ -1539,7 +1539,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	pbPkt, convertErr := convertPacketInfoChecked(pktInfo)
 	if convertErr != nil {
 		logger.Error("Convert captured packet original representation", "error", convertErr)
-		s.stats.AddDropped(1)
+		s.recordNormalizationFailure(convertErr, true)
 		return
 	}
 	pbPkt.Metadata = protocolmeta.Enrich(pktInfo.Packet, pbPkt.Metadata, s.config.IncludeHTTPHeaders)
@@ -2396,6 +2396,8 @@ func (s *LocalSource) Interfaces() []string {
 	return s.config.Interfaces
 }
 
+var errNativeOriginalConversion = errors.New("convert native original packet representation")
+
 // convertPacketInfoChecked builds a local analyzer annotation carrier. Packet
 // storage is borrowed from immutable capture owners, never copied into a second
 // complete protobuf packet array. Actual transport encoding owns its bytes.
@@ -2407,10 +2409,10 @@ func convertPacketInfoChecked(info capture.PacketInfo) (*data.CapturedPacket, er
 	if original := info.OriginalRecord(); original != nil {
 		view, err := packetview.Apply(original.Data(), original.LinkType(), original.Recipe())
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errNativeOriginalConversion, err)
 		}
 		if info.Packet == nil || view.LinkType != info.LinkType || !bytes.Equal(view.Packet.Data(), info.Packet.Data()) {
-			return nil, errors.New("analysis view differs from original packet recipe")
+			return nil, fmt.Errorf("%w: analysis view differs from original packet recipe", errNativeOriginalConversion)
 		}
 		if kind != pipeline.SourcePCAPReplay {
 			// The carrier exposes owned annotations while borrowing immutable local
@@ -2420,7 +2422,11 @@ func convertPacketInfoChecked(info capture.PacketInfo) (*data.CapturedPacket, er
 			info.RADIUS = nil
 			envelope := captureadapter.FromPacketInfo(info, kind)
 			envelope.RADIUS = observation
-			return grpcadapter.CapturedPacketCarrier(envelope)
+			carrier, err := grpcadapter.CapturedPacketCarrier(envelope)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", errNativeOriginalConversion, err)
+			}
+			return carrier, nil
 		}
 	}
 	// This is an internal analysis-metadata carrier, not a wire publication.

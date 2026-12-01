@@ -609,5 +609,7 @@ type HunterInfo struct {
 	BestEffortDiskRetirementDiscardedUnknownRecordsKnown bool // false: unavailable from legacy or absent source statistics
 
 	ForwardingMetadataEncodingErrorPacketProducts      uint64
+	NativeOriginalConversionFailedAttempts             uint64
 	ForwardingMetadataEncodingErrorPacketProductsKnown bool
+	NativeOriginalConversionFailedAttemptsKnown        bool
 }

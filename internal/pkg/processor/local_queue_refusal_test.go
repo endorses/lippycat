@@ -180,3 +180,50 @@ func TestVirtualHunterReportsNativeInitialRefusalsInCaptureAndBatch(t *testing.T
 	require.NoError(t, err)
 	require.Contains(t, string(body), `"prequeue_boundary_refused_packet_products":2`)
 }
+
+func TestVirtualHunterReportsNativeOriginalConversionInCaptureAndBatch(t *testing.T) {
+	local := source.NewLocalSource(source.LocalSourceConfig{
+		ProcessorID: "tap-conversion", OfflineFiles: []string{processorFinitePCAP(t, false)},
+		BatchSize: 1, BatchBuffer: 8, BufferSize: 8,
+	})
+	p := &Processor{packetSource: local, config: Config{ProcessorID: "tap-conversion"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
+	before := p.SynthesizeVirtualHunter().Stats
+	require.Equal(t, proto.Uint64(0), before.NativeOriginalConversionFailedAttempts)
+
+	var failures []error
+	var released int
+	require.NoError(t, local.SetNativePacketProcessor(nativePrequeueTestOwner(func(info capture.PacketInfo) bool {
+		if len(failures) == 0 {
+			inconsistent := info
+			inconsistent.LinkType = 0 // The stamped Ethernet record cannot yield this view.
+			failures = append(failures, local.PublishRetainedPacket(inconsistent, nil, func(*pipeline.PacketEnvelope) bool {
+				t.Error("unverified original reached selection")
+				return true
+			}, func() { released++ }))
+		}
+		return true
+	})))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, local.Start(ctx))
+	require.Len(t, failures, 1)
+	require.ErrorContains(t, failures[0], "analysis view differs")
+	require.Equal(t, 1, released)
+	batch, open := <-local.Batches()
+	require.True(t, open)
+	wire, err := batch.ToProtoBatchE()
+	require.NoError(t, err)
+	batch.RunAfterProcess()
+
+	after := p.SynthesizeVirtualHunter()
+	require.Equal(t, before.CounterEpoch, after.Stats.CounterEpoch)
+	require.Equal(t, after.Stats.CounterEpoch, wire.Stats.CounterEpoch)
+	require.Equal(t, proto.Uint64(1), after.Stats.NativeOriginalConversionFailedAttempts)
+	require.Equal(t, after.Stats.NativeOriginalConversionFailedAttempts, wire.Stats.NativeOriginalConversionFailedAttempts)
+	require.Equal(t, proto.Uint64(0), before.NativeOriginalConversionFailedAttempts)
+	require.Zero(t, after.Stats.PacketsDropped)
+	require.Zero(t, wire.Stats.Dropped)
+	body, err := statusclient.HunterToJSON(after, false)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"native_original_conversion_failed_attempts":1`)
+}

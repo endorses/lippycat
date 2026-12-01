@@ -1416,6 +1416,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			CounterEpoch: stats.CounterEpoch, CountersSaturated: countersSaturated,
 			PacketsCaptured: stats.PacketsCaptured,
 			ForwardingMetadataEncodingErrorPacketProducts: stats.ForwardingMetadataEncodingErrorPacketProducts,
+			NativeOriginalConversionFailedAttempts:        stats.NativeOriginalConversionFailedAttempts,
 
 			// Local capture has no forwarding hop, so matched == forwarded.
 			PacketsMatched:                              stats.PacketsForwarded,

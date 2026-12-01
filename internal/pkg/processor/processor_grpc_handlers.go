@@ -1015,6 +1015,7 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 				BestEffortDiskRetirementDiscardedUnknownRecords: types.CloneOptionalUint64(h.BestEffortDiskRetirementDiscardedUnknownRecords),
 
 				ForwardingMetadataEncodingErrorPacketProducts: types.CloneOptionalUint64(h.ForwardingMetadataEncodingErrorPacketProducts),
+				NativeOriginalConversionFailedAttempts:        types.CloneOptionalUint64(h.NativeOriginalConversionFailedAttempts),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities, // Hunter capabilities (filter types, etc.)
@@ -1498,6 +1499,7 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 				BestEffortDiskRetirementDiscardedUnknownRecords: types.CloneOptionalUint64(h.BestEffortDiskRetirementDiscardedUnknownRecords),
 
 				ForwardingMetadataEncodingErrorPacketProducts: types.CloneOptionalUint64(h.ForwardingMetadataEncodingErrorPacketProducts),
+				NativeOriginalConversionFailedAttempts:        types.CloneOptionalUint64(h.NativeOriginalConversionFailedAttempts),
 			},
 			Interfaces:   h.Interfaces,
 			Capabilities: h.Capabilities,

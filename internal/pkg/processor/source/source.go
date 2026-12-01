@@ -236,6 +236,8 @@ type Stats struct {
 	ForwardingMetadataRefusedPacketProducts *uint64
 	// Present for a local packet producer, including when its byte limit is disabled.
 	ForwardingMetadataEncodingErrorPacketProducts *uint64
+	// Failed conversions of an original-backed capture into a local annotation carrier.
+	NativeOriginalConversionFailedAttempts *uint64
 	// PrequeueBoundaryRefusedPacketProducts counts initial retained-product
 	// refusals by an installed native processor, independently of legacy drops.
 	PrequeueBoundaryRefusedPacketProducts *uint64
@@ -344,6 +346,7 @@ type AtomicStats struct {
 	forwardingPayloadRefused                    atomic.Uint64
 	forwardingMetadataRefused                   atomic.Uint64
 	forwardingMetadataEncodingErrors            atomic.Uint64
+	nativeOriginalConversionFailedAttempts      atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
 	selectedPacketProducts                      atomic.Uint64
 	nativePrequeueRefusals                      atomic.Uint64
@@ -818,6 +821,8 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 	if b.Stats != nil {
 		normalized.HasStats = true
 		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, QueuedBoundaryRefusedPacketProducts: b.Stats.GetQueuedBoundaryRefusedPacketProducts(), QueuedBoundaryRefusedPacketProductsKnown: b.Stats.QueuedBoundaryRefusedPacketProducts != nil, BestEffortHandedOffPacketProducts: b.Stats.GetBestEffortHandedOffPacketProducts(), BestEffortHandedOffPacketProductsKnown: b.Stats.BestEffortHandedOffPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
+		normalized.Stats.NativeOriginalConversionFailedAttempts = b.Stats.GetNativeOriginalConversionFailedAttempts()
+		normalized.Stats.NativeOriginalConversionFailedAttemptsKnown = b.Stats.NativeOriginalConversionFailedAttempts != nil
 		normalized.Stats.ForwardingMetadataEncodingErrorPacketProducts = b.Stats.GetForwardingMetadataEncodingErrorPacketProducts()
 		normalized.Stats.ForwardingMetadataEncodingErrorPacketProductsKnown = b.Stats.ForwardingMetadataEncodingErrorPacketProducts != nil
 		normalized.Stats.NativeAnalysisLostOriginalRecords = b.Stats.GetNativeAnalysisLostOriginalRecords()

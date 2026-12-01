@@ -912,6 +912,10 @@ message BatchStats {
     // have separate counters. Uses the source epoch and sticky saturation.
     // A packet producer reports measured zero, including without a byte limit.
     optional uint64 forwarding_metadata_encoding_error_packet_products = 43;
+    // Failed attempts to construct an original-backed carrier in a local
+    // capture source. A single attempt may refer to several originals.
+    // Uses the source epoch and sticky saturation. Present zero is measured.
+    optional uint64 native_original_conversion_failed_attempts = 44;
 }
 
 // StreamControl messages from processor to hunter

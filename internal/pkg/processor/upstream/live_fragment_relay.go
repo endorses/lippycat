@@ -45,38 +45,51 @@ func (profile liveRelayProfile) unsupported() error {
 	return packetwire.ErrLiveFragmentOriginalsUnsupported
 }
 
-func (g *connection) supportsLiveRelay(profile liveRelayProfile) bool {
+func (g *connection) supportsLiveRelay(profile liveRelayProfile, version uint32) bool {
 	if len(g.packetStreamGeneration) != streamregistration.GenerationSize {
 		return false
 	}
 	if profile == liveRelayTCP {
-		return g.registrationBestEffortLiveTCPOriginals == packetwire.LiveTCPOriginalsVersion
+		return g.registrationBestEffortLiveTCPOriginals == packetwire.LiveTCPOriginalsVersion &&
+			(version == packetwire.LiveTCPOriginalsVersion || version == packetwire.LiveTCPFragmentOriginalsVersion && g.registrationBestEffortLiveTCPV2)
 	}
-	return g.registrationBestEffortLiveFragments == packetwire.LiveFragmentOriginalsVersion
+	return version == packetwire.LiveFragmentOriginalsVersion && g.registrationBestEffortLiveFragments == version
 }
 
 // SupportsBestEffortLiveTCPOriginals reports whether the committed upstream
 // registration can open an origin-scoped live TCP SIP original relay stream.
 func (m *Manager) SupportsBestEffortLiveTCPOriginals() bool {
+	return m.SupportsBestEffortLiveTCPOriginalsVersion(packetwire.LiveTCPOriginalsVersion)
+}
+
+// SupportsBestEffortLiveTCPOriginalsVersion checks the exact live capability
+// selected on the current authenticated upstream registration.
+func (m *Manager) SupportsBestEffortLiveTCPOriginalsVersion(version uint32) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	generation := m.generation
-	return m.conn != nil && generation != nil && generation.accepting.Load() && generation.ctx.Err() == nil && generation.supportsLiveRelay(liveRelayTCP)
+	return m.conn != nil && generation != nil && generation.accepting.Load() && generation.ctx.Err() == nil && generation.supportsLiveRelay(liveRelayTCP, version)
 }
 
 // OpenLiveFragmentRelay confirms the live fragment contract on the
 // currently committed route before returning a stream that can send payloads.
 func (m *Manager) OpenLiveFragmentRelay(ctx context.Context, origin string) (LiveFragmentRelay, error) {
-	return m.openLiveOriginalsRelay(ctx, origin, liveRelayFragments)
+	return m.openLiveOriginalsRelay(ctx, origin, liveRelayFragments, packetwire.LiveFragmentOriginalsVersion)
 }
 
 // OpenLiveTCPRelay confirms the independent live TCP SIP original contract
 // on the currently committed route before allowing payloads.
 func (m *Manager) OpenLiveTCPRelay(ctx context.Context, origin string) (LiveFragmentRelay, error) {
-	return m.openLiveOriginalsRelay(ctx, origin, liveRelayTCP)
+	return m.OpenLiveTCPRelayForVersion(ctx, origin, packetwire.LiveTCPOriginalsVersion)
 }
 
-func (m *Manager) openLiveOriginalsRelay(ctx context.Context, origin string, profile liveRelayProfile) (LiveFragmentRelay, error) {
+// OpenLiveTCPRelayForVersion confirms the exact origin-scoped live TCP
+// originals version selected for the route before accepting payloads.
+func (m *Manager) OpenLiveTCPRelayForVersion(ctx context.Context, origin string, version uint32) (LiveFragmentRelay, error) {
+	return m.openLiveOriginalsRelay(ctx, origin, liveRelayTCP, version)
+}
+
+func (m *Manager) openLiveOriginalsRelay(ctx context.Context, origin string, profile liveRelayProfile, version uint32) (LiveFragmentRelay, error) {
 	if origin == "" || len(origin) > observationscope.MaxIdentifierBytes || !utf8.ValidString(origin) || strings.ContainsRune(origin, 0) {
 		return nil, errors.New("invalid live packet relay origin")
 	}
@@ -89,7 +102,7 @@ func (m *Manager) openLiveOriginalsRelay(ctx context.Context, origin string, pro
 		m.mu.Unlock()
 		return nil, status.Error(codes.Unavailable, "upstream route unavailable")
 	}
-	if !generation.supportsLiveRelay(profile) {
+	if !generation.supportsLiveRelay(profile, version) {
 		m.mu.Unlock()
 		return nil, profile.unsupported()
 	}
@@ -130,9 +143,9 @@ func (m *Manager) openLiveOriginalsRelay(ctx context.Context, origin string, pro
 		PacketViewProfile: packetwire.OriginalPacketViewProfile,
 	}
 	if profile == liveRelayTCP {
-		offer.LiveTcpOriginalsVersion, offer.LiveTcpOrigin = packetwire.LiveTCPOriginalsVersion, origin
+		offer.LiveTcpOriginalsVersion, offer.LiveTcpOrigin = version, origin
 	} else {
-		offer.LiveFragmentOriginalsVersion, offer.LiveFragmentOrigin = packetwire.LiveFragmentOriginalsVersion, origin
+		offer.LiveFragmentOriginalsVersion, offer.LiveFragmentOrigin = version, origin
 	}
 	sendErr := stream.Send(offer)
 	if sendErr != nil && !errors.Is(sendErr, io.EOF) {
@@ -161,7 +174,7 @@ func (m *Manager) openLiveOriginalsRelay(ctx context.Context, origin string, pro
 	}
 	ready = true
 	relay := &liveFragmentRelay{
-		stream: stream, manager: m, origin: origin, relayID: m.config.ProcessorID, bits: bits, profile: profile,
+		stream: stream, manager: m, origin: origin, relayID: m.config.ProcessorID, bits: bits, profile: profile, version: version,
 		generationDone: generation.ctx.Done(),
 		routeDone:      make(chan struct{}), controls: make(chan *data.StreamControl, 1), cancel: cancel, cleanup: cleanup,
 	}
@@ -176,6 +189,7 @@ type liveFragmentRelay struct {
 	relayID        string
 	bits           uint32
 	profile        liveRelayProfile
+	version        uint32
 	generationDone <-chan struct{}
 	routeDone      chan struct{}
 	controls       chan *data.StreamControl
@@ -202,14 +216,16 @@ func (s *liveFragmentRelay) Send(batch *data.PacketBatch) error {
 	if err := packetwire.ValidateBatchLinkTypes(batch, s.bits); err != nil {
 		return err
 	}
-	validate := packetwire.ValidateBatchWithLiveFragmentOriginals
+	var err error
 	if s.profile == liveRelayTCP {
 		if batch.Sequence == 0 || batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_UNSPECIFIED {
 			return packetwire.ErrLiveTCPOriginalsUnsupported
 		}
-		validate = packetwire.ValidateBatchWithLiveTCPOriginals
+		err = packetwire.ValidateBatchWithLiveTCPOriginalsForVersion(batch, packetwire.OriginalPacketViewProfile, s.version)
+	} else {
+		err = packetwire.ValidateBatchWithLiveFragmentOriginals(batch, packetwire.OriginalPacketViewProfile)
 	}
-	if err := validate(batch, packetwire.OriginalPacketViewProfile); err != nil {
+	if err != nil {
 		return err
 	}
 	for _, packet := range batch.Packets {

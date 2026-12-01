@@ -186,7 +186,7 @@ func verifiedLiveTCPPacket(packet *data.CapturedPacket, version uint32) (verifie
 		return verifiedLiveTCP{}, err
 	}
 	verify := capture.VerifyLiveTCPSIPOriginals
-	if version == packetwire.DirectLiveTCPOriginalsVersion {
+	if version == packetwire.LiveTCPFragmentOriginalsVersion {
 		verify = capture.VerifyLiveFragmentedTCPSIPOriginals
 	}
 	event, path, err := verify(records, packet.Data, completion.Timestamp, packet.LiveTcpOriginals.CompletionOrdinal)

@@ -50,7 +50,7 @@ func TestLiveTCPOriginalsRegistrationRequiresOrdinaryAuthenticatedTerminal(t *te
 		mutate func(*management.HunterRegistration)
 	}{
 		{"future version", func(offer *management.HunterRegistration) {
-			offer.LiveTcpOriginalsVersion = packetwire.DirectLiveTCPOriginalsVersion + 1
+			offer.LiveTcpOriginalsVersion = packetwire.LiveTCPFragmentOriginalsVersion + 1
 		}},
 		{"unversioned", func(offer *management.HunterRegistration) { offer.PacketStreamRegistrationVersion = 0 }},
 		{"legacy view", func(offer *management.HunterRegistration) { offer.PacketViewProfile = 0 }},
@@ -135,7 +135,7 @@ func TestDirectLiveTCPOriginalsRegistrationExcludesRelayAndReliableRoutes(t *tes
 	p, _ := prepareReplayIngress(t, hunterID)
 	auth := replayPeerContext(t.Context(), hunterID, "direct-live-tcp-leaf")
 	offer := liveTCPOriginalsRequest(hunterID)
-	offer.LiveTcpOriginalsVersion = packetwire.DirectLiveTCPOriginalsVersion
+	offer.LiveTcpOriginalsVersion = packetwire.LiveTCPFragmentOriginalsVersion
 	_, err := p.RegisterHunter(t.Context(), offer)
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 	for _, test := range []struct {
@@ -169,14 +169,14 @@ func TestDirectLiveTCPOriginalsRegistrationExcludesRelayAndReliableRoutes(t *tes
 	p.upstreamManager = nil
 	response, err := p.RegisterHunter(auth, offer)
 	require.NoError(t, err)
-	require.Equal(t, packetwire.DirectLiveTCPOriginalsVersion, response.LiveTcpOriginalsVersion)
+	require.Equal(t, packetwire.LiveTCPFragmentOriginalsVersion, response.LiveTcpOriginalsVersion)
 	require.Len(t, response.PacketStreamGeneration, streamregistration.GenerationSize)
 
 	header, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(auth, response.PacketStreamGeneration))
 	reliable := &liveTCPReliableOpen{
 		ctx: metadata.NewIncomingContext(auth, header),
 		open: &data.ReliablePacketMessage{
-			ProtocolVersion: packetreceipt.ProtocolVersion, LiveTcpOriginalsVersion: packetwire.DirectLiveTCPOriginalsVersion,
+			ProtocolVersion: packetreceipt.ProtocolVersion, LiveTcpOriginalsVersion: packetwire.LiveTCPFragmentOriginalsVersion,
 			Identity: &data.RawPacketIdentity{
 				SourceId: hunterID, ProducerSessionId: "sender", CaptureEpoch: "run", DestinationId: "central", AckScope: "receiver",
 			},
@@ -210,8 +210,8 @@ func TestDirectLiveTCPOriginalsPinsExactVersionBeforeReceipt(t *testing.T) {
 	probe := &data.PacketBatch{HunterId: hunterID}
 	legacy := liveTCPOriginalsFixture(t, hunterID)
 	direct := proto.CloneOf(legacy)
-	direct.Packets[0].LiveTcpOriginals.Version = packetwire.DirectLiveTCPOriginalsVersion
-	ctx, header := register(packetwire.DirectLiveTCPOriginalsVersion)
+	direct.Packets[0].LiveTcpOriginals.Version = packetwire.LiveTCPFragmentOriginalsVersion
+	ctx, header := register(packetwire.LiveTCPFragmentOriginalsVersion)
 	foreign := replayPeerContext(t.Context(), hunterID, "replacement-live-tcp-leaf")
 	learned := &data.PacketBatch{HunterId: hunterID, LearnedEvidenceVersions: []uint32{1}}
 	for _, test := range []struct {
@@ -241,10 +241,10 @@ func TestDirectLiveTCPOriginalsPinsExactVersionBeforeReceipt(t *testing.T) {
 		payload *data.PacketBatch
 		code    codes.Code
 	}{
-		{"legacy payload under direct profile", packetwire.DirectLiveTCPOriginalsVersion, legacy, codes.InvalidArgument},
+		{"legacy payload under direct profile", packetwire.LiveTCPFragmentOriginalsVersion, legacy, codes.InvalidArgument},
 		{"direct payload under legacy profile", packetwire.LiveTCPOriginalsVersion, direct, codes.InvalidArgument},
-		{"learned evidence in direct data", packetwire.DirectLiveTCPOriginalsVersion, learnedData, codes.FailedPrecondition},
-		{"signed selection in direct data", packetwire.DirectLiveTCPOriginalsVersion, signedSelection, codes.FailedPrecondition},
+		{"learned evidence in direct data", packetwire.LiveTCPFragmentOriginalsVersion, learnedData, codes.FailedPrecondition},
+		{"signed selection in direct data", packetwire.LiveTCPFragmentOriginalsVersion, signedSelection, codes.FailedPrecondition},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, _ := register(test.version)
@@ -257,11 +257,11 @@ func TestDirectLiveTCPOriginalsPinsExactVersionBeforeReceipt(t *testing.T) {
 		})
 	}
 
-	ctx, _ = register(packetwire.DirectLiveTCPOriginalsVersion)
+	ctx, _ = register(packetwire.LiveTCPFragmentOriginalsVersion)
 	stream := &mockStreamPacketsServer{ctx: ctx, recvBatches: []*data.PacketBatch{probe, direct}}
 	require.ErrorIs(t, p.StreamPackets(stream), io.EOF)
 	require.Len(t, stream.sentControls, 2)
-	require.Equal(t, packetwire.DirectLiveTCPOriginalsVersion, stream.sentControls[0].LiveTcpOriginalsVersion)
+	require.Equal(t, packetwire.LiveTCPFragmentOriginalsVersion, stream.sentControls[0].LiveTcpOriginalsVersion)
 	require.Equal(t, direct.Sequence, stream.sentControls[1].AckSequence)
 	require.EqualValues(t, 1, p.hunterManager.GetAll(hunterID)[0].PacketsReceived)
 	require.EqualValues(t, 1, p.packetWorkSnapshot().GetProcessedPacketProducts())

@@ -418,7 +418,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 	}
 	liveTCPVersion := contract.LiveTCPOriginalsVersion
 	if contract.ReliableLiveTCPCapture && liveTCPVersion == 0 ||
-		liveTCPVersion != 0 && (!packetwire.SupportsDirectLiveTCPOriginalsVersion(liveTCPVersion) ||
+		liveTCPVersion != 0 && (!packetwire.SupportsBestEffortLiveTCPOriginalsVersion(liveTCPVersion) ||
 			contract.ReliableLiveTCPCapture && liveTCPVersion != packetwire.LiveTCPOriginalsVersion ||
 			profile != packetwire.OriginalPacketViewProfile || !contract.ReliableLiveTCPCapture && (offline != 0 || contract.FragmentOriginalsVersion != 0) ||
 			contract.LiveFragmentOriginalsVersion != 0 && (!contract.ReliableLiveTCPCapture || !contract.ReliableLiveFragmentCapture) ||

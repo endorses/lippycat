@@ -65,10 +65,10 @@ func TestLiveFragmentRegistrationRequiresExactVersionAndScope(t *testing.T) {
 
 func TestLiveTCPOriginalsRequireExactRegistrationAndReadiness(t *testing.T) {
 	t.Run("v1", func(t *testing.T) {
-		checkLiveTCPOriginalsRegistrationAndReadiness(t, packetwire.LiveTCPOriginalsVersion, packetwire.DirectLiveTCPOriginalsVersion)
+		checkLiveTCPOriginalsRegistrationAndReadiness(t, packetwire.LiveTCPOriginalsVersion, packetwire.LiveTCPFragmentOriginalsVersion)
 	})
 	t.Run("v2", func(t *testing.T) {
-		checkLiveTCPOriginalsRegistrationAndReadiness(t, packetwire.DirectLiveTCPOriginalsVersion, packetwire.LiveTCPOriginalsVersion)
+		checkLiveTCPOriginalsRegistrationAndReadiness(t, packetwire.LiveTCPFragmentOriginalsVersion, packetwire.LiveTCPOriginalsVersion)
 	})
 }
 
@@ -92,7 +92,7 @@ func checkLiveTCPOriginalsRegistrationAndReadiness(t *testing.T, version, otherV
 			m, client := newLegacyProcessorManager("packets", false)
 			m.connCtx = t.Context()
 			m.config.VoIPMode, m.config.PreserveLiveTCPOriginals = true, row.offered
-			m.config.PreserveFragmentedTCPOriginals = row.offered && version == packetwire.DirectLiveTCPOriginalsVersion
+			m.config.PreserveFragmentedTCPOriginals = row.offered && version == packetwire.LiveTCPFragmentOriginalsVersion
 			m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
 			client.response = &management.RegistrationResponse{
 				Accepted: true, AssignedId: m.config.HunterID, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,

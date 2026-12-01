@@ -31,7 +31,7 @@ func (p *Processor) openLivePacketRelay(ctx context.Context, origin string, reti
 	if terminal {
 		return nil, ctx, release, nil
 	}
-	if tcpVersion == packetwire.DirectLiveTCPOriginalsVersion || !p.supportsLiveFragmentPacketRelay() {
+	if !p.supportsLiveFragmentPacketRelay() || tcpVersion != 0 && !p.supportsBestEffortLiveTCPVersion(tcpVersion) {
 		release()
 		return nil, nil, nil, status.Error(codes.FailedPrecondition, unsupported.Error())
 	}
@@ -45,7 +45,9 @@ func (p *Processor) openLivePacketRelay(ctx context.Context, origin string, reti
 	}()
 	open := p.upstreamManager.OpenLiveFragmentRelay
 	if tcpVersion != 0 {
-		open = p.upstreamManager.OpenLiveTCPRelay
+		open = func(ctx context.Context, origin string) (upstream.LiveFragmentRelay, error) {
+			return p.upstreamManager.OpenLiveTCPRelayForVersion(ctx, origin, tcpVersion)
+		}
 	}
 	relay, err := open(forwardCtx, origin)
 	if err != nil {

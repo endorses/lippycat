@@ -198,6 +198,9 @@ message ProcessorRegistration {
     // Additive finite best-effort TCP profile 2 capability. The base TCP
     // offer stays at version 1 for peers that do not know this field.
     bool best_effort_offline_tcp_originals_v2 = 19;
+    // Additive live best-effort TCP profile 2 capability. The base live TCP
+    // offer stays at version 1 for peers that do not know this field.
+    bool best_effort_live_tcp_originals_v2 = 20;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -260,6 +263,9 @@ message ProcessorRegistrationResponse {
     // Frozen until registration replacement. Replay readiness selects the
     // exact offered TCP version and confirms the route to the terminal.
     bool best_effort_offline_tcp_originals_v2 = 28;
+    // Frozen until registration replacement. Live readiness confirms the
+    // exact offered TCP version and route to the terminal.
+    bool best_effort_live_tcp_originals_v2 = 29;
 }
 
 // HunterCapabilities describes what a hunter can do

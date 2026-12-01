@@ -41,6 +41,7 @@ type ProcessorInfo struct {
 
 	bestEffortLiveFragmentOriginalsVersion uint32
 	bestEffortLiveTCPOriginalsVersion      uint32
+	bestEffortLiveTCPOriginalsV2           bool
 	bestEffortReplayRelayVersion           uint32
 	bestEffortOfflineTCPOriginalsV2        bool
 	reliableOfflineTCPOriginalsVersion     uint32
@@ -99,6 +100,7 @@ type ForwardingContract struct {
 
 	BestEffortLiveFragmentOriginalsVersion uint32
 	BestEffortLiveTCPOriginalsVersion      uint32
+	BestEffortLiveTCPOriginalsV2           bool
 	BestEffortReplayRelayVersion           uint32
 	BestEffortOfflineTCPOriginalsV2        bool
 	ReliableOfflineTCPOriginalsVersion     uint32
@@ -151,6 +153,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 
 		BestEffortLiveFragmentOriginalsVersion: p.bestEffortLiveFragmentOriginalsVersion,
 		BestEffortLiveTCPOriginalsVersion:      p.bestEffortLiveTCPOriginalsVersion,
+		BestEffortLiveTCPOriginalsV2:           p.bestEffortLiveTCPOriginalsV2,
 		BestEffortReplayRelayVersion:           p.bestEffortReplayRelayVersion,
 		BestEffortOfflineTCPOriginalsV2:        p.bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTCPOriginalsVersion:     p.reliableOfflineTCPOriginalsVersion,
@@ -294,6 +297,9 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 			return packetwire.ErrLiveTCPOriginalsUnsupported
 		}
 	}
+	if contract.BestEffortLiveTCPOriginalsV2 && contract.BestEffortLiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	if contract.BestEffortReplayRelayVersion != 0 && (contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
 		return errors.New("best-effort replay relay requires exact file provenance and an authenticated packet registration")
@@ -352,6 +358,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.LiveFragmentOriginalsVersion = contract.LiveFragmentOriginalsVersion
 		existing.bestEffortLiveFragmentOriginalsVersion = contract.BestEffortLiveFragmentOriginalsVersion
 		existing.bestEffortLiveTCPOriginalsVersion = contract.BestEffortLiveTCPOriginalsVersion
+		existing.bestEffortLiveTCPOriginalsV2 = contract.BestEffortLiveTCPOriginalsV2
 		existing.bestEffortReplayRelayVersion = contract.BestEffortReplayRelayVersion
 		existing.bestEffortOfflineTCPOriginalsV2 = contract.BestEffortOfflineTCPOriginalsV2
 		existing.reliableOfflineTCPOriginalsVersion = contract.ReliableOfflineTCPOriginalsVersion
@@ -435,6 +442,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 
 		bestEffortLiveFragmentOriginalsVersion: contract.BestEffortLiveFragmentOriginalsVersion,
 		bestEffortLiveTCPOriginalsVersion:      contract.BestEffortLiveTCPOriginalsVersion,
+		bestEffortLiveTCPOriginalsV2:           contract.BestEffortLiveTCPOriginalsV2,
 		bestEffortReplayRelayVersion:           contract.BestEffortReplayRelayVersion,
 		bestEffortOfflineTCPOriginalsV2:        contract.BestEffortOfflineTCPOriginalsV2,
 		reliableOfflineTCPOriginalsVersion:     contract.ReliableOfflineTCPOriginalsVersion,

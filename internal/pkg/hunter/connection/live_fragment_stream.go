@@ -15,7 +15,7 @@ func (c Config) liveTCPOriginalsVersion() uint32 {
 		return 0
 	}
 	if c.PreserveFragmentedTCPOriginals {
-		return packetwire.DirectLiveTCPOriginalsVersion
+		return packetwire.LiveTCPFragmentOriginalsVersion
 	}
 	return packetwire.LiveTCPOriginalsVersion
 }

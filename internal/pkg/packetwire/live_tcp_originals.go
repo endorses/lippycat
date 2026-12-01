@@ -14,16 +14,16 @@ import (
 )
 
 const LiveTCPOriginalsVersion uint32 = 1
-const DirectLiveTCPOriginalsVersion uint32 = 2
+const LiveTCPFragmentOriginalsVersion uint32 = 2
 const LiveTCPOriginalsFieldNumber protowire.Number = 23
 const MaxLiveTCPOriginalRecords = constants.MaxIPFragmentRecords
 
 var ErrLiveTCPOriginalsUnsupported = errors.New("physical live TCP SIP originals require a compatible live packet profile")
 
-// SupportsDirectLiveTCPOriginalsVersion reports which exact TCP sidecar
-// versions a directly connected best-effort receiver can select.
-func SupportsDirectLiveTCPOriginalsVersion(version uint32) bool {
-	return version == LiveTCPOriginalsVersion || version == DirectLiveTCPOriginalsVersion
+// SupportsBestEffortLiveTCPOriginalsVersion reports which exact TCP sidecar
+// versions a best-effort receiver can select.
+func SupportsBestEffortLiveTCPOriginalsVersion(version uint32) bool {
+	return version == LiveTCPOriginalsVersion || version == LiveTCPFragmentOriginalsVersion
 }
 
 // HasLiveTCPOriginals identifies batches carrying physical live TCP evidence.
@@ -46,7 +46,7 @@ func ValidateBatchWithLiveTCPOriginals(batch *data.PacketBatch, view uint32) err
 // ValidateBatchWithLiveTCPOriginalsForVersion checks exactly the selected live
 // profile. The direct v2 profile may represent IP fragments.
 func ValidateBatchWithLiveTCPOriginalsForVersion(batch *data.PacketBatch, view, version uint32) error {
-	if view != OriginalPacketViewProfile || !SupportsDirectLiveTCPOriginalsVersion(version) {
+	if view != OriginalPacketViewProfile || !SupportsBestEffortLiveTCPOriginalsVersion(version) {
 		return ErrLiveTCPOriginalsUnsupported
 	}
 	return validateLiveTCPBatch(batch, true, version)
@@ -126,7 +126,7 @@ func visitLiveTCPRecords(packet *data.CapturedPacket, group *data.LiveTCPOrigina
 		}
 		var fragmentCompletion packetview.TCPFragmentCompletion
 		if record.FragmentCompletionOrdinal != nil {
-			if version != DirectLiveTCPOriginalsVersion || *record.FragmentCompletionOrdinal < record.PhysicalOrdinal {
+			if version != LiveTCPFragmentOriginalsVersion || *record.FragmentCompletionOrdinal < record.PhysicalOrdinal {
 				return completion, errors.New("invalid TCP SIP fragment membership for the live packet profile")
 			}
 			fragmentCompletion = packetview.TCPFragmentCompletion{Ordinal: *record.FragmentCompletionOrdinal, Known: true}
@@ -158,7 +158,7 @@ func LiveTCPRecords(packet *data.CapturedPacket) ([]packetview.TCPOriginalRecord
 
 // LiveTCPRecordsForVersion borrows records for an exact live profile.
 func LiveTCPRecordsForVersion(packet *data.CapturedPacket, version uint32) ([]packetview.TCPOriginalRecord, gopacket.CaptureInfo, error) {
-	if !SupportsDirectLiveTCPOriginalsVersion(version) {
+	if !SupportsBestEffortLiveTCPOriginalsVersion(version) {
 		return nil, gopacket.CaptureInfo{}, ErrLiveTCPOriginalsUnsupported
 	}
 	group := packet.GetLiveTcpOriginals()
@@ -184,7 +184,7 @@ func BorrowLiveTCPOriginals(packet *data.CapturedPacket, originals []*packetview
 // BorrowLiveTCPOriginalsForVersion builds the immutable direct live wire
 // view, including optional fragment membership parallel to native records.
 func BorrowLiveTCPOriginalsForVersion(packet *data.CapturedPacket, originals []*packetview.OriginalRecord, ordinals []uint64, completions []packetview.TCPFragmentCompletion, provenance packetview.LiveTCPProvenance, version uint32) (*data.LiveTCPOriginals, error) {
-	if !SupportsDirectLiveTCPOriginalsVersion(version) || len(completions) != 0 && version != DirectLiveTCPOriginalsVersion {
+	if !SupportsBestEffortLiveTCPOriginalsVersion(version) || len(completions) != 0 && version != LiveTCPFragmentOriginalsVersion {
 		return nil, ErrLiveTCPOriginalsUnsupported
 	}
 	if len(originals) == 0 || len(originals) > MaxLiveTCPOriginalRecords || len(originals) != len(ordinals) {

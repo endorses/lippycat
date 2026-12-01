@@ -266,7 +266,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			}
 		case liveTCPOriginals != 0:
 			if liveRelay != nil {
-				err = verifyLiveTCPRelayBatch(batch)
+				err = verifyLiveTCPRelayBatchForVersion(batch, liveTCPOriginals)
 			} else {
 				internalBatch, err = p.decodeLiveTCPIngress(batch, liveTCPOriginals)
 			}
@@ -1231,6 +1231,8 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	if req.BestEffortLiveTcpOriginalsVersion != 0 && physicalRelayTrusted && p.supportsBestEffortLiveTCPRoute() {
 		bestEffortLiveTCP = req.BestEffortLiveTcpOriginalsVersion
 	}
+	bestEffortLiveTCPV2 := req.BestEffortLiveTcpOriginalsV2 && bestEffortLiveTCP == packetwire.LiveTCPOriginalsVersion &&
+		p.supportsBestEffortLiveTCPVersion(packetwire.LiveTCPFragmentOriginalsVersion)
 	if req.ReliableLiveTcpOriginalsVersion != 0 && physicalRelayTrusted && p.supportsReliableLiveTCPRoute() {
 		reliableLiveTCP = req.ReliableLiveTcpOriginalsVersion
 	}
@@ -1265,6 +1267,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		BestEffortOfflineTCPOriginalsV2:        bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTCPOriginalsVersion:     reliableOfflineTCPOriginals,
 		BestEffortLiveTCPOriginalsVersion:      bestEffortLiveTCP,
+		BestEffortLiveTCPOriginalsV2:           bestEffortLiveTCPV2,
 		ReliableLiveTCPOriginalsVersion:        reliableLiveTCP,
 	})
 	if err != nil {
@@ -1378,6 +1381,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		BestEffortOfflineTcpOriginalsV2:        bestEffortOfflineTCPOriginalsV2,
 		ReliableOfflineTcpOriginalsVersion:     reliableOfflineTCPOriginals,
 		BestEffortLiveTcpOriginalsVersion:      bestEffortLiveTCP,
+		BestEffortLiveTcpOriginalsV2:           bestEffortLiveTCPV2,
 		ReliableLiveTcpOriginalsVersion:        reliableLiveTCP,
 		AcceptedForwardingMode:                 mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil

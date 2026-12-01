@@ -48,12 +48,14 @@ func (s *liveTCPTestStream) LiveTCPOriginalsVersion() uint32 {
 
 func TestLiveTCPOriginalsLosePhysicalPublicationBeforeSend(t *testing.T) {
 	t.Run("v1", func(t *testing.T) { checkLiveTCPOriginalsLosePublication(t, packetwire.LiveTCPOriginalsVersion) })
-	t.Run("v2", func(t *testing.T) { checkLiveTCPOriginalsLosePublication(t, packetwire.DirectLiveTCPOriginalsVersion) })
+	t.Run("v2", func(t *testing.T) {
+		checkLiveTCPOriginalsLosePublication(t, packetwire.LiveTCPFragmentOriginalsVersion)
+	})
 }
 
 func checkLiveTCPOriginalsLosePublication(t *testing.T, version uint32) {
 	t.Helper()
-	fragmented := version == packetwire.DirectLiveTCPOriginalsVersion
+	fragmented := version == packetwire.LiveTCPFragmentOriginalsVersion
 	matcher := &revalidationFilter{}
 	matcher.current.Store(true)
 	var publication atomic.Uint64

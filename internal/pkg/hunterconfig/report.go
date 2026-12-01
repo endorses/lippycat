@@ -143,7 +143,7 @@ func (r Resources) Report(source string) (Report, error) {
 	}
 	fragmentedTCPScope := "voip_tcp_file_replay"
 	if source == "live" {
-		fragmentedTCPScope = "voip_tcp_direct_live_capture"
+		fragmentedTCPScope = "voip_tcp_live_capture"
 	}
 	fragmentedTCP := add(PreserveFragmentedTCPOriginalsSetting.Key, r.preserveFragmentedTCPOriginals, r.preserveFragmentedTCPOriginals,
 		"boolean", "boolean", fragmentedTCPScope, "", tcpOriginalsAvailable && r.packetProfile.effective == "best_effort")

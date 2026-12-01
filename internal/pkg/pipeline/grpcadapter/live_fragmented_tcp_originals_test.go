@@ -44,7 +44,7 @@ func TestDirectLiveTCPOriginalsRoundTripMixedFragments(t *testing.T) {
 		t.Run(family.name, func(t *testing.T) {
 			batch := finiteFragmentedTCPBatch(t, family.ip == observationscope.IPv6)
 			useLiveTCPFixtureScope(t, batch, 2)
-			const version = packetwire.DirectLiveTCPOriginalsVersion
+			const version = packetwire.LiveTCPFragmentOriginalsVersion
 			wire, err := grpcadapter.ToPacketBatchWithLiveTCPOriginalsForVersion(batch, version)
 			require.NoError(t, err)
 			group := wire.Packets[0].LiveTcpOriginals
@@ -82,7 +82,7 @@ func TestDirectLiveTCPOriginalsRoundTripMixedFragments(t *testing.T) {
 }
 
 func TestDirectLiveTCPOriginalsRejectChangedFragmentEvidence(t *testing.T) {
-	const version = packetwire.DirectLiveTCPOriginalsVersion
+	const version = packetwire.LiveTCPFragmentOriginalsVersion
 	batch := finiteFragmentedTCPBatch(t, false)
 	useLiveTCPFixtureScope(t, batch, 2)
 	wire, err := grpcadapter.ToPacketBatchWithLiveTCPOriginalsForVersion(batch, version)
@@ -129,7 +129,7 @@ func TestDirectLiveTCPOriginalsKnownZeroAndLegacyDurableFence(t *testing.T) {
 	atomic := atomicIPv6TCPFrame(logical)
 	batch := finiteTCPBatchFromFrames(t, [][]byte{atomic}, []packetview.TCPFragmentCompletion{{Known: true}}, logical, 0)
 	useLiveTCPFixtureScope(t, batch, 0)
-	const version = packetwire.DirectLiveTCPOriginalsVersion
+	const version = packetwire.LiveTCPFragmentOriginalsVersion
 	wire, err := grpcadapter.ToPacketBatchWithLiveTCPOriginalsForVersion(batch, version)
 	require.NoError(t, err)
 	require.Equal(t, proto.Uint64(0), wire.Packets[0].LiveTcpOriginals.Records[0].FragmentCompletionOrdinal)

@@ -82,6 +82,22 @@ func newLiveTCPCapturePair(t *testing.T) (recv, tx netlink.Link, fd int) {
 
 func TestHuntVoIPLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
 	recv, tx, fd := newLiveTCPCapturePair(t)
+	for _, route := range []struct {
+		name   string
+		relays []string
+	}{
+		{name: "direct"},
+		{name: "one relay", relays: []string{"live-fragmented-tcp-near"}},
+		{name: "two relays", relays: []string{"live-fragmented-tcp-near", "live-fragmented-tcp-far"}},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			testHuntVoIPLiveFragmentedTCPOriginals(t, recv, tx, fd, route.relays)
+		})
+	}
+}
+
+func testHuntVoIPLiveFragmentedTCPOriginals(t *testing.T, recv, tx netlink.Link, fd int, relayIDs []string) {
+	t.Helper()
 	for _, family := range []struct {
 		name string
 		ipv6 bool
@@ -90,19 +106,30 @@ func TestHuntVoIPLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
 			dir := t.TempDir()
 			output, calls := filepath.Join(dir, "selected.pcap"), filepath.Join(dir, "calls")
 			const edge, terminal = "live-fragmented-tcp-edge", "live-fragmented-tcp-receiver"
-			trust, ids := fragmentRelayTrust(t, edge, terminal)
+			trust, ids := fragmentRelayTrust(t, append([]string{edge, terminal}, relayIDs...)...)
 			config := fragmentRelayNodeConfig(dir, trust, terminal, ids[terminal])
 			config.WriteFile = output
 			config.PcapWriterConfig = processor.DefaultPcapWriterConfig()
 			config.PcapWriterConfig.Enabled, config.PcapWriterConfig.OutputDir = true, calls
+			filters := []*management.Filter{{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true}}
+			terminalFilters := filters
+			if len(relayIDs) != 0 {
+				config.RelayOrigins = map[string][]string{relayIDs[0]: {edge}}
+				terminalFilters = nil
+			}
 			p, err := processor.New(config)
 			require.NoError(t, err)
-			join := startVoIPReplayProcessor(t, p, &management.Filter{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true})
+			join := startVoIPReplayProcessor(t, p, terminalFilters...)
+			relays, upstream := startFragmentReplayRelays(t, dir, trust, edge, p.ListenAddr(), ids, relayIDs, filters...)
+			ingress := p
+			if len(relays) != 0 {
+				ingress = relays[len(relays)-1].node
+			}
 			hunter := ids[edge]
-			stop := startLiveVoIPHunter(t, dir, recv.Attrs().Name, p.ListenAddr(), edge, hunter.cert, hunter.key,
+			stop := startLiveVoIPHunter(t, dir, recv.Attrs().Name, upstream, edge, hunter.cert, hunter.key,
 				func(err error) { assert.NoError(t, err) }, "--tls-ca="+trust, "--sip-port=5060", "--preserve-fragmented-tcp-originals")
 			require.Eventually(t, func() bool {
-				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: edge})
+				status, err := ingress.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: edge})
 				if err != nil || len(status.GetHunters()) != 1 || status.Hunters[0].Status != management.HunterStatus_STATUS_HEALTHY {
 					return false
 				}
@@ -136,7 +163,20 @@ func TestHuntVoIPLiveFragmentedTCPOriginalsReachCentralPCAP(t *testing.T) {
 			require.Eventually(t, func() bool {
 				return p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == 3
 			}, 5*time.Second, 20*time.Millisecond, "processor did not receive reassembled UDP while TCP originals v2 was active")
+			if len(relays) != 0 {
+				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+				require.NoError(t, err)
+				reports := status.GetProcessorStats().GetPacketBatchReports().GetReports()
+				require.Len(t, reports, 1)
+				require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, reports[0].GetIngress())
+				require.Equal(t, relayIDs[0], reports[0].GetPeerId())
+				require.Equal(t, edge, reports[0].GetSourceId())
+			}
 			stop()
+			for i := len(relays) - 1; i >= 0; i-- {
+				require.Zero(t, relays[i].node.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+				relays[i].join()
+			}
 			join()
 
 			actual := readRelayFragmentReplay(t, output)

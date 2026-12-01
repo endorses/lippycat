@@ -33,6 +33,7 @@ type packetRegistrationService struct {
 	offer                         atomic.Uint32
 	liveOffer                     atomic.Uint32
 	bestEffortLiveOffer           atomic.Uint32
+	bestEffortLiveTCPV2Offer      atomic.Bool
 	bestEffortReplayOffer         atomic.Uint32
 	offlineTCPReplayOffer         atomic.Uint32
 	offlineTCPReplayV2Offer       atomic.Bool
@@ -47,6 +48,7 @@ func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *
 	s.offer.Store(req.PacketStreamRegistrationVersion)
 	s.liveOffer.Store(req.LiveFragmentOriginalsVersion)
 	s.bestEffortLiveOffer.Store(req.BestEffortLiveFragmentOriginalsVersion)
+	s.bestEffortLiveTCPV2Offer.Store(req.GetBestEffortLiveTcpOriginalsV2())
 	s.bestEffortReplayOffer.Store(req.BestEffortReplayRelayVersion)
 	s.offlineTCPReplayOffer.Store(req.OfflineTcpOriginalsVersion)
 	s.offlineTCPReplayV2Offer.Store(req.GetBestEffortOfflineTcpOriginalsV2())

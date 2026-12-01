@@ -79,7 +79,7 @@ func init() {
 
 	cmdutil.RegisterBoolFlag(voipHuntCmd.Flags(), new(bool), hunterconfig.PreserveFragmentOriginalsSetting, "", "Forward original IP fragments alongside reassembled datagrams during live or file packet capture")
 	cmdutil.RegisterBoolFlag(voipHuntCmd.Flags(), new(bool), hunterconfig.PreserveTCPOriginalsSetting, "", "Forward whole original TCP segments for selected SIP messages in live capture or file replay")
-	cmdutil.RegisterBoolFlag(voipHuntCmd.Flags(), new(bool), hunterconfig.PreserveFragmentedTCPOriginalsSetting, "", "Forward complete TCP segments backed by original IP fragments in best-effort file replay or direct live capture")
+	cmdutil.RegisterBoolFlag(voipHuntCmd.Flags(), new(bool), hunterconfig.PreserveFragmentedTCPOriginalsSetting, "", "Forward complete TCP segments backed by original IP fragments in best-effort live capture or file replay")
 
 	// BPF Filter Optimization Flags (VoIP-specific)
 	voipHuntCmd.Flags().BoolVarP(&hunterUDPOnly, "udp-only", "U", false, "Capture UDP SIP and media only (required for VoIP event forwarding)")

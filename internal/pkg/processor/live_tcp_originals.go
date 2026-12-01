@@ -29,8 +29,8 @@ func (p *Processor) supportsBestEffortLiveTCPVersion(version uint32) bool {
 	switch version {
 	case packetwire.LiveTCPOriginalsVersion:
 		return p.supportsBestEffortLiveTCPRoute()
-	case packetwire.DirectLiveTCPOriginalsVersion:
-		return p.supportsLiveTCPOriginals()
+	case packetwire.LiveTCPFragmentOriginalsVersion:
+		return p.supportsLiveTCPOriginals() || p.supportsLiveFragmentPacketRelay() && p.upstreamManager.SupportsBestEffortLiveTCPOriginalsVersion(version)
 	default:
 		return false
 	}
@@ -53,7 +53,7 @@ func (p *Processor) checkLiveTCPRegistration(ctx context.Context, req *managemen
 		return nil
 	}
 	reliable := req.ReliableLiveTcpCapture
-	if !packetwire.SupportsDirectLiveTCPOriginalsVersion(version) || reliable && version != packetwire.LiveTCPOriginalsVersion ||
+	if !packetwire.SupportsBestEffortLiveTCPOriginalsVersion(version) || reliable && version != packetwire.LiveTCPOriginalsVersion ||
 		packetVersion != streamregistration.Version ||
 		view != packetwire.OriginalPacketViewProfile || !reliable && offline != 0 || mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
 		req.EventForwarding.GetRequestedMode() == management.ForwardingMode_FORWARDING_MODE_EVENTS ||
@@ -86,10 +86,14 @@ func (p *Processor) decodeLiveTCPIngress(batch *data.PacketBatch, version uint32
 }
 
 func verifyLiveTCPRelayBatch(batch *data.PacketBatch) error {
+	return verifyLiveTCPRelayBatchForVersion(batch, packetwire.LiveTCPOriginalsVersion)
+}
+
+func verifyLiveTCPRelayBatchForVersion(batch *data.PacketBatch, version uint32) error {
 	if err := checkLiveTCPIngressPolicy(batch); err != nil {
 		return err
 	}
-	if err := grpcadapter.VerifyPacketBatchWithLiveTCPOriginals(batch); err != nil {
+	if err := grpcadapter.VerifyPacketBatchWithLiveTCPOriginalsForVersion(batch, version); err != nil {
 		return status.Errorf(codes.InvalidArgument, "invalid live TCP SIP original batch: %v", err)
 	}
 	return nil

@@ -1215,7 +1215,7 @@ func TestShowConfigEffectiveFragmentedTCPOriginals(t *testing.T) {
 		require.Equal(t, status, rows[key]["status"])
 		require.Equal(t, source, rows[key]["source"])
 		if mode == "live" {
-			require.Equal(t, "voip_tcp_direct_live_capture", rows[key]["scope"])
+			require.Equal(t, "voip_tcp_live_capture", rows[key]["scope"])
 			if status == "active" {
 				require.Equal(t, map[string]any{"availability": "unavailable", "reason": "capture_not_started"}, rows[key]["backend"])
 			}

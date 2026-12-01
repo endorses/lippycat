@@ -142,7 +142,10 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		if liveVersion != 0 && (liveVersion != packetwire.LiveFragmentOriginalsVersion || liveVersion != contract.BestEffortLiveFragmentOriginalsVersion || !versionedView) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveFragmentOriginalsUnsupported.Error())
 		}
-		if tcpVersion != 0 && (tcpVersion != packetwire.LiveTCPOriginalsVersion || tcpVersion != contract.BestEffortLiveTCPOriginalsVersion || !versionedView) {
+		if tcpVersion != 0 && (!packetwire.SupportsBestEffortLiveTCPOriginalsVersion(tcpVersion) ||
+			contract.BestEffortLiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion ||
+			tcpVersion == packetwire.LiveTCPFragmentOriginalsVersion && !contract.BestEffortLiveTCPOriginalsV2 ||
+			!versionedView || !p.supportsBestEffortLiveTCPVersion(tcpVersion)) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
 		if !p.relayOriginAuthorized(ctx, relayID, liveOrigin) {
@@ -220,7 +223,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			}
 		case tcpVersion != 0:
 			if liveRelay != nil {
-				err = verifyLiveTCPRelayBatch(batch)
+				err = verifyLiveTCPRelayBatchForVersion(batch, tcpVersion)
 			} else {
 				internal, err = p.decodeLiveTCPIngress(batch, tcpVersion)
 			}

@@ -41,7 +41,7 @@ func (m *Manager) stripStaleLiveTCPOriginals(packet *pipeline.PacketEnvelope) {
 
 func (c Config) liveTCPOriginalsVersion() uint32 {
 	if c.PreserveFragmentedTCPOriginals {
-		return packetwire.DirectLiveTCPOriginalsVersion
+		return packetwire.LiveTCPFragmentOriginalsVersion
 	}
 	return packetwire.LiveTCPOriginalsVersion
 }

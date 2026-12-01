@@ -449,12 +449,14 @@ func TestPacketOpenPinsReliableLiveTCPOriginalsIndependently(t *testing.T) {
 	first, original := pin(contract, contract.LossReportPeerFingerprint, codes.OK)
 	require.Equal(t, version, original.ReliableLiveTCPOriginalsVersion)
 	require.Zero(t, original.BestEffortLiveTCPOriginalsVersion)
+	require.False(t, original.BestEffortLiveTCPOriginalsV2)
 	require.Zero(t, original.OfflineProvenanceVersion)
 	for _, invalid := range []struct {
 		name   string
 		change func(*ForwardingContract)
 	}{
 		{"future version", func(c *ForwardingContract) { c.ReliableLiveTCPOriginalsVersion++ }},
+		{"best-effort v2 without base v1", func(c *ForwardingContract) { c.BestEffortLiveTCPOriginalsV2 = true }},
 		{"legacy packet view", func(c *ForwardingContract) { c.PacketViewProfile = 0 }},
 		{"event mode", func(c *ForwardingContract) { c.Mode = management.ForwardingMode_FORWARDING_MODE_EVENTS }},
 		{"missing generation", func(c *ForwardingContract) { c.PacketStreamGeneration = nil }},
@@ -479,6 +481,7 @@ func TestPacketOpenPinsReliableLiveTCPOriginalsIndependently(t *testing.T) {
 	mixed.PacketStreamGeneration = bytes.Repeat([]byte{3}, streamregistration.GenerationSize)
 	mixed.LossReportPeerFingerprint = bytes.Repeat([]byte{4}, 32)
 	mixed.BestEffortLiveTCPOriginalsVersion = version
+	mixed.BestEffortLiveTCPOriginalsV2 = true
 	mixed.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
 	mixed.ReliableOfflineTCPOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
 	mixed.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
@@ -489,11 +492,13 @@ func TestPacketOpenPinsReliableLiveTCPOriginalsIndependently(t *testing.T) {
 	require.Equal(t, m.Get(relay).GetForwardingContract(), accepted)
 	require.Equal(t, version, accepted.ReliableLiveTCPOriginalsVersion)
 	require.Equal(t, mixed.BestEffortLiveTCPOriginalsVersion, accepted.BestEffortLiveTCPOriginalsVersion)
+	require.True(t, accepted.BestEffortLiveTCPOriginalsV2)
 	require.Equal(t, mixed.ReliableOfflineTCPOriginalsVersion, accepted.ReliableOfflineTCPOriginalsVersion)
 	require.Equal(t, mixed.LiveFragmentOriginalsVersion, accepted.LiveFragmentOriginalsVersion)
 
 	replacement := mixed
 	replacement.ReliableLiveTCPOriginalsVersion = 0
+	replacement.BestEffortLiveTCPOriginalsV2 = false
 	replacement.PacketStreamGeneration = bytes.Repeat([]byte{5}, streamregistration.GenerationSize)
 	require.NoError(t, m.Register(relay, address, "without-reliable-live-tcp", replacement))
 	select {
@@ -506,6 +511,8 @@ func TestPacketOpenPinsReliableLiveTCPOriginalsIndependently(t *testing.T) {
 	require.Equal(t, version, accepted.ReliableLiveTCPOriginalsVersion)
 	require.Zero(t, updated.ReliableLiveTCPOriginalsVersion)
 	require.Equal(t, version, updated.BestEffortLiveTCPOriginalsVersion)
+	require.True(t, accepted.BestEffortLiveTCPOriginalsV2)
+	require.False(t, updated.BestEffortLiveTCPOriginalsV2)
 	require.ErrorIs(t, m.WithPacketCustodyRegistration(t.Context(), relay, second, func() error {
 		t.Fatal("retired reliable live TCP registration admitted custody")
 		return nil

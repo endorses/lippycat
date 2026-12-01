@@ -96,17 +96,8 @@ func (m *Manager) checkFiniteRawCoexistence(buffer *capture.PacketBuffer, envelo
 		}
 		next += bytes
 	}
-	arrays := [][]byte{envelope.Data}
-	if backing := envelope.PhysicalBacking(); backing != nil {
-		arrays = append(arrays, backing.Data())
-	}
-	if envelope.RADIUS != nil {
-		arrays = append(arrays, envelope.RADIUS.Packet)
-	}
-	if envelope.Metadata != nil {
-		arrays = append(arrays, envelope.Metadata.Payload)
-	}
-	bytes, err := buffer.FiniteForwardingUnion(arrays...)
+	var inline [4][]byte
+	bytes, err := buffer.FiniteForwardingUnion(envelope.AppendForwardingPayloadSpans(inline[:0])...)
 	if err != nil {
 		return err
 	}

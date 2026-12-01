@@ -41,13 +41,21 @@ func (c *Credit) AcquireWithMetadata(original PhysicalBacking, analysis, extra, 
 		return nil, nil
 	}
 	arrays, count := payloadArrays(original, analysis, extra, metadata)
+	return c.AcquireSpans(arrays[:count])
+}
+
+// AcquireSpans transfers prepaid disk bytes to the complete backing union.
+func (c *Credit) AcquireSpans(arrays [][]byte) (*Lease, error) {
+	if c == nil {
+		return nil, nil
+	}
 	p := c.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if c.closed || p.closed {
 		return nil, ErrClosed
 	}
-	groups, needed, err := p.planArrays(arrays, count)
+	groups, needed, err := p.planArrays(arrays)
 	if err != nil {
 		return nil, err
 	}

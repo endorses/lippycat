@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -105,6 +106,31 @@ func TestOfflineTCPOriginalsRoundTripKeepsPhysicalFileOrderAndOwnedBytes(t *test
 	group.Records[0].Data[0]++
 	require.Equal(t, second, e.TCPOriginals[0].Data())
 	require.Equal(t, second, batch.Packets[0].TCPOriginals[0].Data())
+}
+
+func TestOfflineTCPOriginalsDecodeCreditKeepsTheEntireBacking(t *testing.T) {
+	batch, first, last := finiteTCPBatch(t)
+	wire, err := ToPacketBatchWithOfflineTCPOriginals(batch)
+	require.NoError(t, err)
+	prepaid := uint64(3 * proto.Size(wire))
+	pool := payloadbudget.New(prepaid)
+	credit, err := pool.TryCredit(prepaid)
+	require.NoError(t, err)
+	defer credit.Close()
+	decoded, err := FromPacketBatchWithOfflineTCPOriginals(wire)
+	require.NoError(t, err)
+	packet := decoded.Packets[0]
+	whole := uint64(len(first) + len(last) + len(packet.Data) + len(packet.Metadata.Payload))
+	require.NoError(t, packet.ReserveForwardingPayloadCredit(credit))
+	held := pool.ReservationSnapshot()
+	require.Equal(t, whole, held.BackingBytes)
+	require.Equal(t, prepaid-whole, held.DiskCreditBytes)
+	require.Equal(t, prepaid, held.ReservedBytes)
+	credit.Close()
+	require.Equal(t, whole, pool.Snapshot().Bytes)
+	decoded.ReleaseForwardingPayload()
+	decoded.ReleaseForwardingPayload()
+	require.Zero(t, pool.Snapshot().Bytes)
 }
 
 func requireOfflineTCPSIPTuple(t *testing.T, annotation *data.PacketMetadata) {

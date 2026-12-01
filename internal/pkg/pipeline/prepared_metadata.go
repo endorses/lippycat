@@ -71,7 +71,8 @@ func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadataWithPolicy(pool *pay
 	if err != nil {
 		return err
 	}
-	lease, credit, err := pool.TryAcquirePacketAndMetadata(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), needed)
+	var inline [4][]byte
+	lease, credit, err := pool.TryAcquireSpansWithMetadataCredit(p.AppendForwardingPayloadSpans(inline[:0]), needed)
 	if err != nil {
 		return err
 	}

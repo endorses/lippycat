@@ -42,10 +42,10 @@ type Pool struct {
 }
 
 type Lease struct {
-	pool  *Pool
-	nodes [4]*allocation
-	count uint8
-	once  sync.Once
+	pool   *Pool
+	inline [4]*allocation
+	nodes  []*allocation
+	once   sync.Once
 }
 
 type Snapshot struct{ Bytes, Limit, Allocations uint64 }
@@ -115,12 +115,19 @@ func (p *Pool) tryAcquire(original PhysicalBacking, analysis []byte, extra, meta
 		return nil, nil, nil
 	}
 	arrays, count := payloadArrays(original, analysis, extra, metadata)
+	return p.tryAcquireSpans(arrays[:count])
+}
+
+func (p *Pool) tryAcquireSpans(arrays [][]byte) (*Lease, <-chan struct{}, error) {
+	if p == nil {
+		return nil, nil, nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil, p.changed, ErrClosed
 	}
-	groups, needed, err := p.planArrays(arrays, count)
+	groups, needed, err := p.planArrays(arrays)
 	if err != nil {
 		return nil, p.changed, err
 	}
@@ -178,8 +185,8 @@ func (l *Lease) Release() {
 		p := l.pool
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		for i := uint8(0); i < l.count; i++ {
-			entry := l.nodes[i].root()
+		for _, node := range l.nodes {
+			entry := node.root()
 			entry.refs--
 			if entry.refs == 0 {
 				p.used -= entry.key.length
@@ -189,6 +196,8 @@ func (l *Lease) Release() {
 				entry.left, entry.right = nil, nil
 			}
 		}
+		clear(l.nodes)
+		l.nodes = nil
 
 		close(p.changed)
 		p.changed = make(chan struct{})

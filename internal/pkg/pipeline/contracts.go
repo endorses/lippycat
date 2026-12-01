@@ -497,7 +497,8 @@ func (p *PacketEnvelope) ReserveForwardingPayloadWithPolicy(pool *payloadbudget.
 	if err != nil {
 		return err
 	}
-	lease, credit, err := pool.TryAcquireWithMetadataCredit(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload(), needed)
+	var inline [4][]byte
+	lease, credit, err := pool.TryAcquireSpansWithMetadataCredit(p.AppendForwardingPayloadSpans(inline[:0]), needed)
 	if err != nil {
 		return err
 	}
@@ -567,7 +568,8 @@ func (p *PacketEnvelope) ReserveForwardingPayloadCredit(credit *payloadbudget.Cr
 	if p.preparedMetadata != nil && !credit.OwnedBy(p.preparedMetadata.pool) {
 		return fmt.Errorf("packet metadata belongs to another forwarding payload owner")
 	}
-	lease, err := credit.AcquireWithMetadata(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), p.forwardingMetadataPayload())
+	var inline [4][]byte
+	lease, err := credit.AcquireSpans(p.AppendForwardingPayloadSpans(inline[:0]))
 	if err != nil {
 		return err
 	}
@@ -588,19 +590,5 @@ func (p *PacketEnvelope) ReserveForwardingPayloadCredit(credit *payloadbudget.Cr
 	p.captureSelectionProofLease = proofLease
 	p.learnedCaptureEvidenceCredit = learnedCredit
 	p.forwardingPayload, p.forwardingPayloadClaimed = lease, true
-	return nil
-}
-
-func (p *PacketEnvelope) forwardingExtraPayload() []byte {
-	if p.RADIUS != nil {
-		return p.RADIUS.Packet
-	}
-	return nil
-}
-
-func (p *PacketEnvelope) forwardingMetadataPayload() []byte {
-	if p.Metadata != nil {
-		return p.Metadata.Payload
-	}
 	return nil
 }

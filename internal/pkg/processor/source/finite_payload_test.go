@@ -121,6 +121,39 @@ func TestFiniteMetadataCannotWaitOnItsOwnRawHolder(t *testing.T) {
 	require.EqualValues(t, 8, s.ForwardingPayloadSnapshot().Bytes, "refusal cannot partially reserve metadata")
 }
 
+func TestFiniteTCPOriginalsCoexistWithTheirRawOwnedBacking(t *testing.T) {
+	for _, limit := range []uint64{10, 11} {
+		s := payloadSource(t, limit)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		s.ctx = ctx
+		raw := finitePayloadPacket(8)
+		require.NoError(t, s.finitePayload.acquire(ctx, raw))
+		defer s.finitePayload.release()
+		ci := gopacket.CaptureInfo{CaptureLength: 3, Length: 3}
+		original, err := packetview.NewOriginalRecord(make([]byte, 3), layers.LinkTypeEthernet, ci, packetview.Recipe{Version: packetview.Version})
+		require.NoError(t, err)
+		envelope := &pipeline.PacketEnvelope{Data: raw.Packet.Data()[:4], TCPOriginals: []*packetview.OriginalRecord{original}}
+		defer envelope.ReleaseForwardingPayload()
+		needed, err := s.finiteForwardingRequirement(envelope, 0)
+		require.NoError(t, err)
+		require.EqualValues(t, 11, needed)
+		err = s.waitFiniteForwardingPayload(envelope)
+		if limit == 10 {
+			require.ErrorIs(t, err, ErrFinitePayloadCoexistence)
+			require.EqualValues(t, 8, s.ForwardingPayloadSnapshot().Bytes)
+		} else {
+			require.NoError(t, err)
+			require.EqualValues(t, 11, s.ForwardingPayloadSnapshot().Bytes)
+		}
+		require.NoError(t, ctx.Err())
+		envelope.ReleaseForwardingPayload()
+		s.finitePayload.release()
+		cancel()
+		require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	}
+}
+
 func TestFiniteMetadataAliasDoesNotInventCoexistenceFailure(t *testing.T) {
 	s := payloadSource(t, 8)
 	raw := finitePayloadPacket(8)

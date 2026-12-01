@@ -6913,3 +6913,9 @@ The effective report resolves fragment, TCP and fragmented TCP original-preserva
 ### Tap event ingress byte limits
 
 The tap command resolves the receiver WAL and serialized batch limits as decimal counts before debug or storage startup. Explicit WAL zero selects the established 1 GiB default. The batch limit begins at 4 MiB, and both settings are bounded by their destination integer widths. CLI, canonical environment and selected YAML share the same runtime resolution. [Tap limit regressions](../../cmd/tap/event_ingress_limits_test.go).
+
+### Forwarding budget for physical TCP originals
+
+The forwarding pool admits the reconstructed packet, its physical TCP records, captured fragments and prepared metadata as one backing union. Overlapping spans share one charge across pending products. Rejected reservations leave the pool and disk credit intact. A verified decoded group transfers its actual backing from disk credit and returns the unused allowance when the credit closes. [Backing and release regressions](../../internal/pkg/payloadbudget/many_spans_test.go) and [decoded group credit](../../internal/pkg/pipeline/grpcadapter/offline_tcp_originals_test.go).
+
+Finite hunter and tap use the same spans to decide whether selected output can coexist with the current input. Tests verify exact-fit staging and prompt refusal when a product cannot fit alongside its own input. Actual hunter and tap command tests preserve selected physical originals through finite native output, direct and relayed packet forwarding, and reliable custody. [Hunter staging](../../internal/pkg/hunter/forwarding/tcp_originals_payload_test.go), [tap finite accounting](../../internal/pkg/processor/source/finite_payload_test.go) and [distributed command verification](../../cmd/hunt/offline_fragmented_tcp_integration_test.go).

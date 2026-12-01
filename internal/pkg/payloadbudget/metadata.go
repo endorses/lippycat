@@ -39,15 +39,24 @@ func (p *Pool) TryAcquirePacketAndMetadata(original PhysicalBacking, analysis, e
 // TryAcquireWithMetadataCredit admits existing packet and encoded metadata
 // arrays together with the allowance for bytes that still need to be copied.
 func (p *Pool) TryAcquireWithMetadataCredit(original PhysicalBacking, analysis, extra, encoded []byte, bytes uint64) (*Lease, *MetadataCredit, error) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	arrays, count := payloadArrays(original, analysis, extra, encoded)
+	return p.TryAcquireSpansWithMetadataCredit(arrays[:count], bytes)
+}
+
+// TryAcquireSpansWithMetadataCredit admits the entire backing union and the
+// new metadata allowance atomically, including products with many originals.
+func (p *Pool) TryAcquireSpansWithMetadataCredit(arrays [][]byte, bytes uint64) (*Lease, *MetadataCredit, error) {
 	if bytes == 0 {
-		lease, err := p.TryAcquireWithMetadata(original, analysis, extra, encoded)
+		lease, _, err := p.tryAcquireSpans(arrays)
 		return lease, nil, err
 	}
 	if p == nil {
 		return nil, nil, nil
 	}
-	arrays, count := payloadArrays(original, analysis, extra, encoded)
-	raw, err := UnionBytes(arrays[:count]...)
+	raw, err := UnionBytes(arrays...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -59,7 +68,7 @@ func (p *Pool) TryAcquireWithMetadataCredit(original PhysicalBacking, analysis, 
 	if raw > p.limit || bytes > p.limit-raw {
 		return nil, nil, ErrTooLarge
 	}
-	groups, needed, err := p.planArrays(arrays, count)
+	groups, needed, err := p.planArrays(arrays)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -84,8 +93,7 @@ func (c *MetadataCredit) AcquirePayload(payload []byte) (*Lease, error) {
 	if c.closed || p.closed {
 		return nil, ErrClosed
 	}
-	arrays, count := payloadArrays(nil, nil, nil, payload)
-	groups, needed, err := p.planArrays(arrays, count)
+	groups, needed, err := p.planArrays([][]byte{payload})
 	if err != nil {
 		return nil, err
 	}

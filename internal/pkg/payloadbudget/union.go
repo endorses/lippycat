@@ -33,9 +33,9 @@ func (l *Lease) UnionBytes(arrays ...[]byte) (uint64, error) {
 	}
 	l.pool.mu.Lock()
 	defer l.pool.mu.Unlock()
-	keys := make([]allocationKey, 0, len(arrays)+int(l.count))
-	for i := uint8(0); i < l.count; i++ {
-		keys = append(keys, l.nodes[i].root().key)
+	keys := make([]allocationKey, 0, len(arrays)+len(l.nodes))
+	for _, node := range l.nodes {
+		keys = append(keys, node.root().key)
 	}
 	for _, array := range arrays {
 		if len(array) == 0 {

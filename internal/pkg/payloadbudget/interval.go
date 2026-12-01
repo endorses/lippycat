@@ -111,17 +111,20 @@ type allocationGroup struct {
 }
 
 // planArrays validates all counter/refcount arithmetic without changing roots.
-func (p *Pool) planArrays(arrays [4][]byte, count uint8) ([]allocationGroup, uint64, error) {
-	items := make([]intervalItem, 0, int(count))
+func (p *Pool) planArrays(arrays [][]byte) ([]allocationGroup, uint64, error) {
+	items := make([]intervalItem, 0, len(arrays))
 	seen := make(map[*allocation]bool)
 	var requested []allocationKey
-	for i := uint8(0); i < count; i++ {
-		key := keyFor(arrays[i])
+	for _, array := range arrays {
+		if len(array) == 0 {
+			continue
+		}
+		key := keyFor(array)
 		if !key.valid() {
 			return nil, 0, ErrTooLarge
 		}
 		requested = append(requested, key)
-		items = append(items, intervalItem{key: key, data: arrays[i]})
+		items = append(items, intervalItem{key: key, data: array})
 		var found []*allocation
 		overlaps(p.tree, key, &found)
 		for _, node := range found {
@@ -152,7 +155,7 @@ func (p *Pool) planArrays(arrays [4][]byte, count uint8) ([]allocationGroup, uin
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].key.address < items[j].key.address })
-	groups := make([]allocationGroup, 0, int(count))
+	groups := make([]allocationGroup, 0, len(arrays))
 	for _, item := range items {
 		if len(groups) == 0 || item.key.address >= groups[len(groups)-1].key.end() {
 			groups = append(groups, allocationGroup{key: item.key, data: item.data})
@@ -187,7 +190,12 @@ func (p *Pool) planArrays(arrays [4][]byte, count uint8) ([]allocationGroup, uin
 	return groups, needed, nil
 }
 func (p *Pool) commitGroups(groups []allocationGroup) *Lease {
-	lease := &Lease{pool: p, count: uint8(len(groups))}
+	lease := &Lease{pool: p}
+	if len(groups) <= len(lease.inline) {
+		lease.nodes = lease.inline[:len(groups)]
+	} else {
+		lease.nodes = make([]*allocation, len(groups))
+	}
 	for i, group := range groups {
 		var root *allocation
 		// The oldest root wins: redirects never grow with subsequently admitted

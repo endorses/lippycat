@@ -408,12 +408,18 @@ func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *tes
 	legacyPolicy := config.voipEventPolicyDigest()
 	legacyDigest := sha256.Sum256(append([]byte("base\x00voip-selected-udp-v1\x00"), legacyPolicy[:]...))
 	require.Equal(t, fmt.Sprintf("voip-selected-udp-v1:%x", legacyDigest), udp)
+	stream.CallExpirationTime += time.Second
+	require.NotEqual(t, udp, fingerprint())
+	stream.CallExpirationTime -= time.Second
 	stream.MaxStreams++
 	limits.MaxTempBytes++
 	require.Equal(t, udp, fingerprint())
 	config.VoIPEventUDPOnly = false
 	tcp := fingerprint()
 	require.Contains(t, tcp, "voip-selected-finite-tcp-v2:")
+	stream.CallExpirationTime += time.Second
+	require.NotEqual(t, tcp, fingerprint())
+	stream.CallExpirationTime -= time.Second
 	stream.TCPSIPIdleTimeout += time.Second
 	require.NotEqual(t, tcp, fingerprint())
 	stream.TCPSIPIdleTimeout -= time.Second

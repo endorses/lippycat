@@ -118,6 +118,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		expected[key] = true
 	}
 	if report.Protocol == "voip" {
+		expected["voip.call_expiration_time"] = true
 		expected["hunter.voip.sip_ports"] = true
 		expected["hunter.voip.rtp_port_ranges"] = true
 		expected["voip.max_streams"] = true
@@ -1496,6 +1497,7 @@ func TestShowConfigEffectiveVoIPTransportAndTCPReaders(t *testing.T) {
 		require.NoError(t, err)
 		_, rows := decodeShowResources(t, out)
 		limit, idle := rows["voip.max_streams"], rows["voip.tcp_sip_idle_timeout"]
+		require.Equal(t, "active", rows["voip.call_expiration_time"]["status"])
 		require.Equal(t, limitStatus, limit["status"])
 		require.Equal(t, idleStatus, idle["status"])
 		require.Equal(t, json.Number("9"), limit["requested"])
@@ -1534,6 +1536,7 @@ func TestShowConfigEffectiveVoIPTransportAndTCPReaders(t *testing.T) {
 	require.NoError(t, err)
 	_, rows := decodeShowResources(t, out)
 	require.NotContains(t, rows, "voip.max_streams")
+	require.NotContains(t, rows, "voip.call_expiration_time")
 	require.NotContains(t, rows, "voip.tcp_sip_idle_timeout")
 }
 

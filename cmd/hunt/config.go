@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -127,6 +128,9 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	}
 	var voipConfig hunterVoIPConfig
 	if spec.voIPMode {
+		if _, _, err := hunterconfig.ResolveCallExpiration(viper.GetViper(), voip.GetConfig().CallExpirationTime); err != nil {
+			return hunter.Config{}, err
+		}
 		if _, err := resolveHunterSIPIdleTimeout(viper.GetViper(), hunterVoIPFlags); err != nil {
 			return hunter.Config{}, err
 		}

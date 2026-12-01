@@ -98,20 +98,25 @@ func ResolveTCPSIPIdle(v *viper.Viper, flags *pflag.FlagSet) (TCPSIPIdle, cmduti
 }
 
 type tcpSIPResources struct {
-	ports       VoIPPortRestrictions
-	idle        TCPSIPIdle
-	streamLimit int
-	udpOnly     bool
+	callExpiration time.Duration
+	ports          VoIPPortRestrictions
+	idle           TCPSIPIdle
+	streamLimit    int
+	udpOnly        bool
 }
 
 // ResolveVoIP includes the dedicated hunt voip resources alongside the common
-// hunter settings. Other commands do not resolve these two settings at startup.
+// hunter settings.
 func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r, err := Resolve(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}
 	var tcp tcpSIPResources
+	tcp.callExpiration, r.sources[CallExpirationKey], err = ResolveCallExpiration(v, voip.GetConfig().CallExpirationTime)
+	if err != nil {
+		return Resources{}, err
+	}
 	tcp.udpOnly, err = VoIPUDPOnlySetting.Resolve(v, flags)
 	if err != nil {
 		return Resources{}, err

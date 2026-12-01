@@ -254,7 +254,9 @@ The report shows three independent detector limits for live and offline capture.
 
 For hunters that process SIP, `voip.sip_retained_payload_bytes` and `voip.sip_retained_metadata_bytes` show the separate byte limits shared across the producer’s SIP buffers. The report shows the configured limits for both live capture and file replay.
 
-Use `--protocol voip` to include two settings specific to `hunt voip`. The report shows `voip.max_streams` for packet capture and TCP-capable event capture, in live capture or file replay. Both directions share one slot and zero means unlimited. The live reader uses `voip.tcp_sip_idle_timeout` after receiving data. A request of `0s` selects 120 seconds, shown as `120000000000` nanoseconds. File replay uses recorded time for parser retention, so the live timeout has a null effective value. UDP-only event forwarding leaves both settings inactive.
+Use `--protocol voip` to inspect the TCP settings for `hunt voip`. The report shows `voip.max_streams` for packet capture and TCP-capable event capture, in live capture or file replay. Both directions share one slot and zero means unlimited. The live reader uses `voip.tcp_sip_idle_timeout` after receiving data. A request of `0s` selects 120 seconds, shown as `120000000000` nanoseconds. File replay uses recorded time for parser retention, so the live timeout has a null effective value. UDP-only event forwarding leaves both TCP settings inactive.
+
+For live and offline VoIP capture, `voip.call_expiration_time` shows the inactive-call timeout as a duration and in nanoseconds. It applies to UDP-only capture as well. A source of `default` means the active VoIP profile supplied the timeout. The balanced profile uses `5m`.
 
 Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value.
 

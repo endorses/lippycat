@@ -392,11 +392,13 @@ For TCP performance profile details, see [Performance Optimization](../part5-adv
 
 | Key                                 | Type     | Default    | Description                                                                                |
 | ----------------------------------- | -------- | ---------- | ------------------------------------------------------------------------------------------ |
-| `voip.call_expiration_time`         | duration | `"1h0m0s"` | Time after which inactive calls are expired.                                               |
+| `voip.call_expiration_time`         | duration | `"5m"`     | Inactive-call timeout in the balanced VoIP profile. Other profiles set their own default. |
 | `voip.call_id_detection_timeout`    | duration | `"30s"`    | Timeout for call ID detection from initial packet.                                         |
 | `voip.janitor_cleanup_interval`     | duration | `"30s"`    | Interval for cleaning up expired calls and resources.                                      |
 | `voip.max_goroutines`               | integer  | `1000`     | Advisory threshold for TCP stream processing goroutine warnings; does not enforce a limit. |
 | `voip.log_goroutine_limit_interval` | duration | `"30s"`    | Interval for logging goroutine threshold warnings.                                         |
+
+For live capture and file replay, `hunt voip` uses `voip.call_expiration_time` to expire inactive calls. This applies to packet and event forwarding, including UDP-only capture. Set a positive Go duration with a unit, such as `90s` or `5m`. The hunter rejects an explicit zero. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` overrides the selected YAML value, which can also be written as `hunter.voip.call_expiration_time`. On omission, the hunter uses the active VoIP profile. The balanced profile uses `5m`.
 
 ### TCP Reassembly {#tcp-reassembly}
 

@@ -88,8 +88,10 @@ func TestLiveVoIPProtocolPassExpiresCallOnRunClock(t *testing.T) {
 			if name == "scoped" {
 				config.VoIPInterfaceDomains = map[string]mediaadmission.DomainID{"eth0": 1}
 			}
-			stream := voip.WithSIPRetention(*voip.DefaultConfig())
-			stream.CallExpirationTime = time.Hour
+			t.Setenv(hunterconfig.CallExpirationEnvironment, "2s")
+			stream, err := huntSIPStreamConfig(voipHuntCmd)
+			require.NoError(t, err)
+			require.Equal(t, 2*time.Second, stream.CallExpirationTime)
 			pass, err := hunterVoIPProtocolPassFactory(config, stream, voip.CapturePolicies{})(t.Context(), h)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, pass.Close()) })

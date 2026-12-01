@@ -268,7 +268,8 @@ func huntSIPStreamConfig(cmd *cobra.Command) (voip.Config, error) {
 		return config, err
 	}
 	config.MaxStreams = limit
-	return config, nil
+	config.CallExpirationTime, _, err = hunterconfig.ResolveCallExpiration(viper.GetViper(), config.CallExpirationTime)
+	return config, err
 }
 
 func huntCapturePolicies() (voip.CapturePolicies, error) {

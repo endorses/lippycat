@@ -8268,9 +8268,9 @@ msgstr "`voip.max_filename_length`"
 msgid "Call Management"
 msgstr "Gestió de trucades"
 
-#: src/appendices/config-reference.md:323
-msgid "Time after which inactive calls are expired."
-msgstr "Temps després del qual caduquen les trucades inactives."
+#: src/appendices/config-reference.md:395
+msgid "Inactive-call timeout in the balanced VoIP profile. Other profiles set their own default."
+msgstr "Temps d’espera de les trucades inactives en el perfil VoIP equilibrat. Els altres perfils estableixen el seu propi valor per defecte."
 
 #: src/appendices/config-reference.md:323
 msgid "`\"1h0m0s\"`"
@@ -46088,3 +46088,11 @@ msgstr "El tap resol `--command-timeout` i `--command-concurrency` abans d’ini
 #: src/appendices/command-reference.md:1281
 msgid "The effective report shows `hunter.filter_policy.mode` for live and offline capture. Its value is `processor` for processor-owned filters or `shared` for a signed shared policy."
 msgstr "L’informe efectiu mostra `hunter.filter_policy.mode` per a la captura en directe i fora de línia. El valor és `processor` per als filtres gestionats pel processador o `shared` per a una política compartida signada."
+
+#: src/appendices/config-reference.md:401 src/part3-distributed/hunt.md:1023
+msgid "For live capture and file replay, `hunt voip` uses `voip.call_expiration_time` to expire inactive calls. This applies to packet and event forwarding, including UDP-only capture. Set a positive Go duration with a unit, such as `90s` or `5m`. The hunter rejects an explicit zero. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` overrides the selected YAML value, which can also be written as `hunter.voip.call_expiration_time`. On omission, the hunter uses the active VoIP profile. The balanced profile uses `5m`."
+msgstr "Tant en la captura en directe com en la reproducció de fitxers, `hunt voip` utilitza `voip.call_expiration_time` per determinar quan caduquen les trucades inactives. S’aplica al reenviament de paquets i d’esdeveniments, també quan només es captura trànsit UDP. Especifiqueu una durada de Go positiva amb una unitat, com ara `90s` o `5m`. El Hunter rebutja un zero explícit. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` té prioritat sobre el valor del fitxer YAML seleccionat, on també es pot escriure `hunter.voip.call_expiration_time`. Si s’omet el paràmetre, el Hunter utilitza el perfil VoIP actiu. El perfil equilibrat utilitza `5m`."
+
+#: src/part4-administration/cli-admin.md:377
+msgid "Run `lc show config --effective --protocol voip` with `--source live` or `--source offline` to inspect `voip.call_expiration_time`. The report shows the duration, its effective value in nanoseconds and its source. A source of `default` means the active VoIP profile supplied the duration."
+msgstr "Executeu `lc show config --effective --protocol voip` amb `--source live` o `--source offline` per consultar `voip.call_expiration_time`. L’informe mostra la durada, el seu valor efectiu en nanosegons i l’origen. L’origen `default` indica que la durada prové del perfil VoIP actiu."

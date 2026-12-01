@@ -188,6 +188,7 @@ func (r Resources) Report(source string) (Report, error) {
 	patternBuffer.Status = "unsupported"
 	if tcp := r.tcpSIP; tcp != nil {
 		report.Protocol = "voip"
+		add(CallExpirationKey, tcp.callExpiration.String(), int64(tcp.callExpiration), "Go_duration", "nanoseconds", "hunter_voip_inactive_calls", "", true)
 		ports := tcp.ports
 		add(VoIPSIPPortsSetting.Key, ports.SIPPorts, append([]int{}, ports.Ports...), "port_list_text", "ports", "hunter_voip_sip_port_restriction", "", true)
 		ranges := make([][2]int, 0, len(ports.Ranges))

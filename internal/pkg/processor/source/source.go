@@ -78,6 +78,7 @@ type PacketBatch struct {
 	// These immutable wire sidecars are retained only to report incompatible
 	// monitoring output. Local sinks use the independently verified envelopes.
 	liveFragmentSidecars map[*pipeline.PacketEnvelope]*data.LiveFragmentOriginals
+	liveTCPOriginals     bool // Independently verified remote originals for terminal PCAP output only.
 	// ReplayPass is local finite-pass identity, never a remote or wire claim.
 	// Zero denotes live/remote input; finite passes are one-based.
 	ReplayPass uint32
@@ -562,6 +563,20 @@ func (b *PacketBatch) HasLiveTransportFragments() bool {
 	return b != nil && len(b.liveFragmentSidecars) != 0
 }
 
+// FromProtoBatchWithLiveTCPOriginalsE verifies remote physical TCP SIP groups
+// while keeping the ordinary synthesized packet as the processing projection.
+func FromProtoBatchWithLiveTCPOriginalsE(pb *data.PacketBatch) (*PacketBatch, error) {
+	batch, err := fromProtoBatchE(pb, grpcadapter.FromPacketBatchWithLiveTCPOriginals)
+	if err == nil && batch != nil {
+		batch.liveTCPOriginals = packetwire.HasLiveTCPOriginals(pb)
+	}
+	return batch, err
+}
+
+func (b *PacketBatch) HasLiveTransportTCPOriginals() bool {
+	return b != nil && b.liveTCPOriginals
+}
+
 // FromProtoBatchWithOfflineProvenanceE is an explicit internal conversion. It
 // does not advertise or enable the external profile. File facts remain remote
 // evidence and never establish local capture or current media authority.
@@ -667,6 +682,9 @@ func (b *PacketBatch) ToProtoBatchE() (*data.PacketBatch, error) {
 	if b.HasLiveTransportFragments() {
 		return nil, packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
+	if b.HasLiveTransportTCPOriginals() {
+		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	return b.toProtoBatchE(grpcadapter.ToPacketBatch)
 }
 
@@ -728,6 +746,9 @@ func (b *PacketBatch) ToProcessingProtoBatchE() (*data.PacketBatch, error) {
 	}
 	switch b.OfflineProvenanceVersion {
 	case 0:
+		if b.HasLiveTransportTCPOriginals() {
+			return b.toProtoBatchE(grpcadapter.ToPacketBatchWithLogicalView)
+		}
 		return b.toProtoBatchE(grpcadapter.ToPacketBatch)
 	case packetwire.OfflineProvenanceVersion:
 		return b.toProtoBatchE(grpcadapter.ToPacketBatchWithOfflineProvenance)

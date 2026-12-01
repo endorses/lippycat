@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -158,4 +159,33 @@ func TestLiveTCPOriginalsRequireCompatiblePreparedSourceSet(t *testing.T) {
 	require.False(t, supportsLiveTCPOriginals([]captureCompilerSource{native, second}, nil))
 	scopes[1] = observationscope.Scope{}
 	require.False(t, supportsLiveTCPOriginals([]captureCompilerSource{native, second}, scopes))
+}
+
+func TestRequiredLiveTCPOriginalsRefuseUnsupportedProviderBeforeActivation(t *testing.T) {
+	handle := readinessHandle(t)
+	buffer := NewPacketBuffer(t.Context(), 4)
+	defer buffer.Close()
+	var activated, compiled bool
+	var readiness error
+	err := InitWithBufferReadyChecked(t.Context(), []pcaptypes.PcapInterface{&mockPcapInterface{name: "virtual", handle: handle}}, "", buffer, func(_ []layers.LinkType, err error) {
+		readiness = err
+	}, CaptureOptions{
+		SourceNodeID: "hunter", RetainLiveTCPOriginals: true, RequireLiveTCPOriginals: true,
+		PhysicalPolicyGeneration: func() uint64 { return 1 },
+		OnCaptureActivation: func(string) error {
+			activated = true
+			return nil
+		},
+		OnCaptureCompilerReady: func(*CaptureCompilerLease) error {
+			compiled = true
+			return nil
+		},
+	})
+	require.ErrorContains(t, err, "prepare physical TCP SIP observations")
+	require.Same(t, err, readiness)
+	require.False(t, compiled)
+	require.False(t, activated)
+	require.Empty(t, buffer.Receive())
+	_, _, err = handle.ReadPacketData()
+	require.ErrorIs(t, err, io.EOF)
 }

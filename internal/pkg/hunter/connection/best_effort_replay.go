@@ -93,7 +93,7 @@ func (m *Manager) replayPacketPass() (*packetPass, *packetwire.BestEffortReplayI
 func (m *Manager) packetStreamProbe(pinned *packetwire.BestEffortReplayIdentity) (*data.PacketBatch, *packetwire.BestEffortReplayIdentity, error) {
 	if m.config.BestEffortReplayIdentity == nil {
 		probe := &data.PacketBatch{HunterId: m.config.HunterID}
-		if !m.config.PreserveLiveFragmentOriginals {
+		if !m.config.PreserveLiveFragmentOriginals && !m.config.PreserveLiveTCPOriginals {
 			probe.LearnedEvidenceVersions = []uint32{learnedwire.EvidenceVersion}
 		}
 		if m.registration.GetPacketStreamRegistrationVersion() == 0 {
@@ -330,7 +330,7 @@ func (s *bestEffortReplayStream) replayRetryError() error {
 }
 
 func validateBestEffortReplayControl(control *data.StreamControl) error {
-	if control.LiveFragmentOriginalsVersion != 0 || len(control.LearnedEvidenceVersions) != 0 || len(control.ProtoReflect().GetUnknown()) != 0 {
+	if control.LiveFragmentOriginalsVersion != 0 || control.LiveTcpOriginalsVersion != 0 || len(control.LearnedEvidenceVersions) != 0 || len(control.ProtoReflect().GetUnknown()) != 0 {
 		return errors.New("best-effort replay control contains unnegotiated fields")
 	}
 	return nil

@@ -218,7 +218,10 @@ func (h *HunterForwardHandler) HandleParsedSIPMessageFromSource(message []byte, 
 
 func (h *HunterForwardHandler) handleSIPMessage(sipMessage []byte, event *sharedsip.Event, callID string, srcEndpoint, dstEndpoint string, netFlow, transportFlow gopacket.Flow, capturedAt time.Time, source pipeline.SourceProvenance, parserLease *sipretention.Lease, originals *TCPContributors) bool {
 	publication := h.finitePublication
-	if publication == nil || source.Kind != pipeline.SourcePCAPReplay || originals.LiveCaptureGeneration() != 0 {
+	physicalGeneration := originals.LiveCaptureGeneration()
+	live := publication == nil && source.Kind == pipeline.SourceLiveCapture && physicalGeneration != 0
+	finite := publication != nil && source.Kind == pipeline.SourcePCAPReplay && physicalGeneration == 0
+	if !live && !finite {
 		originals = nil
 	}
 	if publication != nil {
@@ -275,6 +278,9 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 		pkt.Interface = h.captureInterface
 	}
 	pkt.SourceInterfaceID = source.InterfaceIndex
+	if originals.LiveCaptureGeneration() != 0 {
+		pkt.Packet.Metadata().InterfaceIndex = int(source.InterfaceIndex)
+	}
 	pkt.SourcePath = source.InputFile
 	pkt.SourceIndex = source.ArgumentIndex
 	pkt.SourceSequence = source.LogicalSequence

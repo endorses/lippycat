@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
@@ -34,6 +35,53 @@ type finiteReplayStream struct {
 	err     error
 	closing chan struct{}
 	closed  chan struct{}
+}
+
+type liveTCPTestStream struct{ finiteReplayStream }
+
+func (*liveTCPTestStream) LiveTCPOriginalsVersion() uint32 {
+	return packetwire.LiveTCPOriginalsVersion
+}
+
+func TestLiveTCPOriginalsLosePhysicalPublicationBeforeSend(t *testing.T) {
+	matcher := &revalidationFilter{}
+	matcher.current.Store(true)
+	var publication atomic.Uint64
+	publication.Store(1)
+	m, err := NewChecked(Config{
+		PreserveLiveTCPOriginals: true,
+		LiveFragmentPolicyCurrent: func(generation uint64) bool {
+			return publication.Load() == generation
+		},
+		ForwardingPayloadPool: payloadbudget.New(4096),
+	}, &flowStats{}, nil, t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	m.applicationFilter = matcher
+	peer := &liveTCPTestStream{finiteReplayStream{batches: make(chan *data.PacketBatch, 1)}}
+	m.SetStream(peer)
+
+	packet := selectedRevalidationPacket()
+	packet.TCPOriginals = []*packetview.OriginalRecord{new(packetview.OriginalRecord)}
+	packet.TCPOriginalOrdinals = []uint64{17}
+	packet.LiveTCPProvenance = &packetview.LiveTCPProvenance{PolicyGeneration: 1, CompletionOrdinal: 17}
+	packet.DirectMatchedFilterIDs = []string{"withdrawn"}
+	releases := 0
+	packet.ReleaseRetainedPacket = func() { releases++ }
+	m.stripStaleLiveTCPOriginals(packet)
+	require.NotNil(t, packet.LiveTCPProvenance)
+	require.NoError(t, packet.ReserveForwardingPayload(m.config.ForwardingPayloadPool))
+
+	publication.Store(2)
+	require.True(t, m.sendBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet}}))
+	require.Len(t, peer.batches, 1)
+	wire := <-peer.batches
+	require.Len(t, wire.Packets, 1)
+	require.Equal(t, []byte{1}, wire.Packets[0].Data)
+	require.Nil(t, wire.Packets[0].LiveTcpOriginals)
+	require.Empty(t, packet.TCPOriginals)
+	require.Equal(t, 1, releases)
+	require.Zero(t, m.config.ForwardingPayloadPool.Snapshot().Bytes)
 }
 
 func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {

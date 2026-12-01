@@ -92,19 +92,26 @@ func FromPacketBatchWithOfflineTCPOriginals(batch *data.PacketBatch) (*pipeline.
 			return nil, fmt.Errorf("verified physical TCP SIP path: %w", err)
 		}
 		envelope.Source.ObservationScope = scope
-		envelope.TCPOriginals = make([]*packetview.OriginalRecord, 0, len(records))
-		envelope.TCPOriginalOrdinals = make([]uint64, 0, len(records))
-		for _, record := range records {
-			original, err := packetview.NewOriginalRecord(record.Data, value.Packet.OriginalLinkType, record.Capture, packetview.Recipe{Version: packetview.Version})
-			if err != nil {
-				envelope.ReleasePreparedMetadata()
-				return nil, err
-			}
-			envelope.TCPOriginals = append(envelope.TCPOriginals, original)
-			envelope.TCPOriginalOrdinals = append(envelope.TCPOriginalOrdinals, record.PhysicalOrdinal)
+		if err := attachVerifiedTCPOriginals(envelope, records, value.Packet.OriginalLinkType); err != nil {
+			return nil, err
 		}
 		return envelope, nil
 	})
+}
+
+func attachVerifiedTCPOriginals(envelope *pipeline.PacketEnvelope, records []packetview.TCPOriginalRecord, link layers.LinkType) error {
+	envelope.TCPOriginals = make([]*packetview.OriginalRecord, 0, len(records))
+	envelope.TCPOriginalOrdinals = make([]uint64, 0, len(records))
+	for _, record := range records {
+		original, err := packetview.NewOriginalRecord(record.Data, link, record.Capture, packetview.Recipe{Version: packetview.Version})
+		if err != nil {
+			envelope.ReleasePreparedMetadata()
+			return err
+		}
+		envelope.TCPOriginals = append(envelope.TCPOriginals, original)
+		envelope.TCPOriginalOrdinals = append(envelope.TCPOriginalOrdinals, record.PhysicalOrdinal)
+	}
+	return nil
 }
 
 func verifiedOfflineTCPPacket(packet *data.CapturedPacket) (packetwire.OfflineProvenance, []packetview.TCPOriginalRecord, observationscope.Scope, error) {

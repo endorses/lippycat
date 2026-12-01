@@ -133,6 +133,7 @@ type Config struct {
 	KernelBufferBytes       *int
 	ESPConfig               *capture.OfflineESPConfig
 	RetainFragmentOriginals bool
+	RetainLiveTCPOriginals  bool
 	ReassembleIPFragments   bool
 	IPv4Defrag              capture.IPv4DefragConfig
 	IPv6Defrag              capture.IPv6DefragConfig
@@ -172,7 +173,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		admissionAllowed:      config.AdmissionAllowed,
 		boundaryNow:           time.Now,
 		liveObservationNow:    config.LiveObservationNow,
-		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, KernelBufferBytes: config.KernelBufferBytes, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, RetainFragmentOriginals: config.RetainFragmentOriginals, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
+		captureOptions:        (capture.CaptureOptions{OfflineReaderLimits: config.OfflineReaderLimits, OfflinePace: config.OfflinePace, OnOriginalRecord: config.OnOriginalRecord, SourceNodeID: config.HunterID, Snaplen: config.Snaplen, Promiscuous: config.Promiscuous, ReadTimeoutMS: config.ReadTimeoutMS, KernelBufferBytes: config.KernelBufferBytes, ESPConfig: config.ESPConfig, ReassembleIPFragments: config.ReassembleIPFragments, RetainFragmentOriginals: config.RetainFragmentOriginals, RetainLiveTCPOriginals: config.RetainLiveTCPOriginals, RequireLiveTCPOriginals: config.RetainLiveTCPOriginals, IPv4Defrag: config.IPv4Defrag, IPv6Defrag: config.IPv6Defrag, FilterInstaller: config.FilterInstaller}).Clone(),
 		captureInterfaces:     config.CaptureInterfaces,
 		onTerminalError:       config.OnTerminalError,
 		hunterID:              config.HunterID,
@@ -496,7 +497,7 @@ func (m *Manager) start(dynamicFilters []*management.Filter) error {
 	m.resultMu.Unlock()
 	m.captureDone = generation.done
 	options := m.captureOptions.Clone()
-	if options.RetainFragmentOriginals {
+	if options.RetainFragmentOriginals || options.RetainLiveTCPOriginals {
 		options.PhysicalPolicyGeneration = m.liveFragmentPolicyGeneration
 	}
 	predicate := m.liveCapturePredicate(effective)
@@ -1273,6 +1274,9 @@ func (m *Manager) validateFragmentRetention() error {
 }
 
 func (m *Manager) validateOfflineConfig() error {
+	if m.captureOptions.RetainLiveTCPOriginals && (m.IsOffline() || m.hunterID == "" || m.fragmentApplicationPolicy == nil) {
+		return errors.New("live TCP SIP originals require a live observation identity and application policy generation")
+	}
 	if err := m.validateFragmentRetention(); err != nil {
 		return err
 	}

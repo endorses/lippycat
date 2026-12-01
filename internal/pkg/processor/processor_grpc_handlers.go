@@ -81,6 +81,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 	var forwardingContract *hunter.PacketStreamContract
 	var learnedEvidenceVersions []uint32
 	var liveFragments uint32
+	var liveTCPOriginals uint32
 	var liveBits uint32
 	var liveRelay upstream.LiveFragmentRelay
 	liveCtx := ctx
@@ -121,6 +122,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 				return err
 			}
 			liveFragments = forwardingContract.LiveFragmentOriginalsVersion()
+			liveTCPOriginals = forwardingContract.LiveTCPOriginalsVersion()
 			if forwardingContract.ReliableLiveFragmentCapture() {
 				return status.Error(codes.FailedPrecondition, "registered reliable live physical fragments require a durable packet stream")
 			}
@@ -130,7 +132,15 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if liveFragments != 0 && !p.supportsBestEffortLiveFragmentRoute() {
 				return status.Error(codes.FailedPrecondition, packetwire.ErrLiveFragmentOriginalsUnsupported.Error())
 			}
-			if liveFragments == 0 && radiusStreamSourceTrusted(ctx, hunterID) {
+			if liveTCPOriginals != 0 {
+				if !versioned || !radiusStreamSourceTrusted(ctx, hunterID) {
+					return status.Error(codes.Unauthenticated, "live TCP SIP originals require the verified packet registration peer")
+				}
+				if !p.supportsLiveTCPOriginals() {
+					return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+				}
+			}
+			if liveFragments == 0 && liveTCPOriginals == 0 && radiusStreamSourceTrusted(ctx, hunterID) {
 				learnedEvidenceVersions = p.acceptLearnedEvidenceVersions(batch.LearnedEvidenceVersions)
 			}
 			logger.Info("Packet stream started", "hunter_id", hunterID)
@@ -153,6 +163,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			}
 			if liveFragments != 0 {
 				return status.Error(codes.FailedPrecondition, "live physical fragment registration cannot open file replay")
+			}
+			if liveTCPOriginals != 0 {
+				return status.Error(codes.FailedPrecondition, "live TCP SIP original registration cannot open file replay")
 			}
 			if forwardingContract.OfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || forwardingContract.PacketViewProfile() != packetwire.OriginalPacketViewProfile {
 				return status.Error(codes.FailedPrecondition, "best-effort replay requires registered offline provenance and original packet views")
@@ -181,6 +194,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		}
 
 		if versioned && first {
+			if liveTCPOriginals != 0 && len(batch.LearnedEvidenceVersions) != 0 {
+				return status.Error(codes.FailedPrecondition, "live TCP SIP original streams do not negotiate learned evidence")
+			}
 			probe := &data.PacketBatch{HunterId: hunterID, LearnedEvidenceVersions: batch.LearnedEvidenceVersions}
 			if !proto.Equal(batch, probe) {
 				return status.Error(codes.InvalidArgument, "versioned packet stream requires a payload-free readiness open")
@@ -206,7 +222,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			ready := &data.StreamControl{
 				RawLinkTypeBits:   packetwire.WireLinkTypeSelection(forwardingContract.RawLinkTypeOffer(), liveBits),
 				PacketViewProfile: forwardingContract.PacketViewProfile(), LearnedEvidenceVersions: learnedEvidenceVersions,
-				LiveFragmentOriginalsVersion: liveFragments, FlowControl: p.flowController.Determine(),
+				LiveFragmentOriginalsVersion: liveFragments, LiveTcpOriginalsVersion: liveTCPOriginals, FlowControl: p.flowController.Determine(),
 			}
 			if err := confirmPacketStream(stream); err != nil {
 				return err
@@ -233,7 +249,8 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		}
 
 		var internalBatch *source.PacketBatch
-		if liveFragments != 0 {
+		switch {
+		case liveFragments != 0:
 			if liveRelay == nil && !p.supportsLiveFragmentIngress() {
 				return status.Error(codes.FailedPrecondition, "best-effort live physical fragments require ordinary local packet output")
 			}
@@ -241,7 +258,12 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if err != nil {
 				return err
 			}
-		} else {
+		case liveTCPOriginals != 0:
+			internalBatch, err = p.decodeLiveTCPIngress(batch)
+			if err != nil {
+				return err
+			}
+		default:
 			if err := packetwire.ValidateBatchPacketViews(batch, forwardingContract.PacketViewProfile()); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
@@ -281,6 +303,10 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 		if internalBatch.HasLiveTransportFragments() {
 			if err := p.processBatchChecked(internalBatch); err != nil {
 				return status.Errorf(codes.FailedPrecondition, "process live physical fragment batch: %v", err)
+			}
+		} else if internalBatch.HasLiveTransportTCPOriginals() {
+			if err := p.processBatchChecked(internalBatch); err != nil {
+				return status.Errorf(codes.FailedPrecondition, "process live TCP SIP original batch: %v", err)
 			}
 		} else {
 			p.processBatch(internalBatch)
@@ -395,6 +421,9 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 	if err := p.checkOfflineTCPRegistration(ctx, req, packetVersion, offline, mode); err != nil {
 		return nil, err
 	}
+	if err := p.checkLiveTCPRegistration(ctx, req, packetVersion, profile, offline, mode); err != nil {
+		return nil, err
+	}
 	streamVersion, streamGeneration, err := eventregistration.Negotiate(req.EventForwarding.GetEventStreamRegistrationVersion(), mode == management.ForwardingMode_FORWARDING_MODE_EVENTS)
 	if err != nil {
 		return nil, err
@@ -419,6 +448,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		FragmentViewRecipeVersion:    req.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: req.LiveFragmentOriginalsVersion,
 		OfflineTCPOriginalsVersion:   req.OfflineTcpOriginalsVersion,
+		LiveTCPOriginalsVersion:      req.LiveTcpOriginalsVersion,
 		ReliableLiveFragmentCapture:  req.ReliableLiveFragmentCapture,
 	})
 	if err != nil {
@@ -452,6 +482,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		FragmentViewRecipeVersion:    req.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: req.LiveFragmentOriginalsVersion,
 		OfflineTcpOriginalsVersion:   req.OfflineTcpOriginalsVersion,
+		LiveTcpOriginalsVersion:      req.LiveTcpOriginalsVersion,
 		Accepted:                     true,
 		AssignedId:                   hunterID,
 		Filters:                      filters,

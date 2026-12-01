@@ -474,9 +474,14 @@ func seedReliableLiveFragment(t *testing.T, config packetspool.Config, input, ca
 
 func startLiveFragmentHunter(t *testing.T, dir, device, processor, hunterID, cert, key string, checkStop func(error), extra ...string) func() {
 	t.Helper()
+	flags := append([]string{"--preserve-fragment-originals"}, extra...)
+	return startLiveVoIPHunter(t, dir, device, processor, hunterID, cert, key, checkStop, flags...)
+}
+
+func startLiveVoIPHunter(t *testing.T, dir, device, processor, hunterID, cert, key string, checkStop func(error), flags ...string) func() {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
-	flags := append([]string{"--preserve-fragment-originals"}, extra...)
 	cmd := liveFragmentHunterCommand(ctx, dir, device, processor, hunterID, cert, key, flags...)
 	log, err := os.Create(filepath.Join(dir, "hunter.log"))
 	require.NoError(t, err)

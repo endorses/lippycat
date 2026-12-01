@@ -245,6 +245,7 @@ func (m *Manager) projectIndependentTCPSelection(packet *pipeline.PacketEnvelope
 	}
 	packet.TCPOriginals = nil
 	packet.TCPOriginalOrdinals = nil
+	packet.LiveTCPProvenance = nil
 }
 
 // Revalidate the independent alternative when the original proof used

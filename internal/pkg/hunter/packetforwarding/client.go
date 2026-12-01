@@ -293,7 +293,7 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 		if ctrl.AckSequence != 0 && (receipt == nil || ctrl.AckSequence != receipt.Sequence) {
 			return nil, errors.New("unsigned or inconsistent durable raw ACK")
 		}
-		if len(ctrl.LearnedEvidenceVersions) != 0 || ctrl.RawLinkTypeBits != 0 || ctrl.PacketViewProfile != 0 || ctrl.OfflineProvenanceVersion != 0 || ctrl.FragmentOriginalsVersion != 0 || ctrl.FragmentViewRecipeVersion != 0 || ctrl.LiveFragmentOriginalsVersion != 0 || ctrl.OfflineTcpOriginalsVersion != 0 {
+		if len(ctrl.LearnedEvidenceVersions) != 0 || ctrl.RawLinkTypeBits != 0 || ctrl.PacketViewProfile != 0 || ctrl.OfflineProvenanceVersion != 0 || ctrl.FragmentOriginalsVersion != 0 || ctrl.FragmentViewRecipeVersion != 0 || ctrl.LiveFragmentOriginalsVersion != 0 || ctrl.OfflineTcpOriginalsVersion != 0 || ctrl.LiveTcpOriginalsVersion != 0 {
 			return nil, errors.New("durable raw evidence negotiation must use envelope")
 		}
 	}

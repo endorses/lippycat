@@ -294,6 +294,8 @@ message CapturedPacket {
     LiveFragmentOriginals live_fragment_originals = 21;
     // Complete TCP records contributing to one verified finite SIP message.
     OfflineTCPOriginals offline_tcp_originals = 22;
+    // Complete TCP records contributing to one verified live SIP message.
+    LiveTCPOriginals live_tcp_originals = 23;
 }
 
 // PacketMetadata contains hunter-side analysis results
@@ -904,6 +906,8 @@ message StreamControl {
     uint32 live_fragment_originals_version = 10;
     // Selected at authenticated finite best-effort readiness only.
     uint32 offline_tcp_originals_version = 11;
+    // Selected at authenticated direct live packet readiness only.
+    uint32 live_tcp_originals_version = 12;
 }
 
 // FlowControl signals
@@ -1190,6 +1194,24 @@ message OfflineTCPOriginals {
 }
 
 message OfflineTCPRecord {
+    bytes data = 1;
+    OfflineCaptureInfo capture = 2;
+    uint64 physical_ordinal = 3;
+}
+
+message LiveTCPOriginals {
+    uint32 version = 1;
+    string capture_epoch = 2;
+    uint32 handle_index = 3;
+    // Source-local publication describing the physical observations.
+    uint64 policy_generation = 4;
+    uint32 original_link_type = 5;
+    repeated LiveTCPRecord records = 6;
+    // The record containing the last byte in TCP sequence order.
+    uint64 completion_ordinal = 7;
+}
+
+message LiveTCPRecord {
     bytes data = 1;
     OfflineCaptureInfo capture = 2;
     uint64 physical_ordinal = 3;

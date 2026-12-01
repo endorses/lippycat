@@ -23,6 +23,19 @@ func TestOrdinaryRelayRejectsOfflineTCPOriginalsAtReadiness(t *testing.T) {
 	require.False(t, manager.IsConnected())
 }
 
+func TestOrdinaryRelayRejectsLiveTCPOriginalsAtReadiness(t *testing.T) {
+	f := newReplayRelayFixture(packetwire.BestEffortReplayRelayVersion)
+	f.relayHandler = func(stream data.RelayDataService_StreamRelayPacketsServer) error {
+		if _, err := stream.Recv(); err != nil {
+			return err
+		}
+		return stream.Send(&data.StreamControl{LiveTcpOriginalsVersion: packetwire.LiveTCPOriginalsVersion})
+	}
+	manager := startAuthenticatedPacketRegistrationService(t, f.packetRegistrationService, time.Second)
+	require.ErrorIs(t, manager.connectAndRegister(), packetwire.ErrLiveTCPOriginalsUnsupported)
+	require.False(t, manager.IsConnected())
+}
+
 type ordinaryRelayControlSource struct {
 	data.RelayDataService_StreamRelayPacketsClient
 	control *data.StreamControl
@@ -38,5 +51,14 @@ func TestOrdinaryRelayRejectsOfflineTCPOriginalsAfterReadiness(t *testing.T) {
 	}}
 	control, err := stream.Recv()
 	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.Nil(t, control)
+}
+
+func TestOrdinaryRelayRejectsLiveTCPOriginalsAfterReadiness(t *testing.T) {
+	stream := &relayStream{RelayDataService_StreamRelayPacketsClient: ordinaryRelayControlSource{
+		control: &data.StreamControl{AckSequence: 4, LiveTcpOriginalsVersion: packetwire.LiveTCPOriginalsVersion},
+	}}
+	control, err := stream.Recv()
+	require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
 	require.Nil(t, control)
 }

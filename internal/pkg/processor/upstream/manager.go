@@ -994,6 +994,9 @@ func (m *Manager) receiveAcks(generation *connection) {
 		}
 
 		ack, err := generation.stream.Recv()
+		if err == nil && ack.GetLiveTcpOriginalsVersion() != 0 {
+			err = packetwire.ErrLiveTCPOriginalsUnsupported
+		}
 		if err != nil {
 			// Check if we're shutting down
 			if generation.ctx.Err() != nil {

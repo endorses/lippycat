@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func TestLiveFragmentRegistrationRequiresExactVersionAndScope(t *testing.T) {
@@ -53,11 +54,78 @@ func TestLiveFragmentRegistrationRequiresExactVersionAndScope(t *testing.T) {
 	for _, control := range []*data.StreamControl{
 		{LiveFragmentOriginalsVersion: packetwire.LiveFragmentOriginalsVersion},
 		{OfflineTcpOriginalsVersion: packetwire.OfflineTCPOriginalsVersion},
+		{LiveTcpOriginalsVersion: packetwire.LiveTCPOriginalsVersion},
 	} {
 		wire := &widthProbeStream{control: control}
-		stream := &liveFragmentStream{DataService_StreamPacketsClient: wire, bits: packetwire.FullLinkTypeBits}
+		stream := &liveOriginalsStream{DataService_StreamPacketsClient: wire, bits: packetwire.FullLinkTypeBits}
 		_, err := stream.Recv()
 		require.ErrorContains(t, err, "changed after readiness")
+	}
+}
+
+func TestLiveTCPOriginalsRequireExactRegistrationAndReadiness(t *testing.T) {
+	const version = packetwire.LiveTCPOriginalsVersion
+	for _, row := range []struct {
+		name                string
+		offered             bool
+		selected, readiness uint32
+		registration, ready bool
+	}{
+		{"unsolicited registration", false, version, 0, false, false},
+		{"legacy registration", true, 0, 0, false, false},
+		{"future registration", true, version + 1, 0, false, false},
+		{"unsolicited readiness", false, 0, version, true, false},
+		{"legacy readiness", true, version, 0, true, false},
+		{"future readiness", true, version, version + 1, true, false},
+		{"exact", true, version, version, true, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			m, client := newLegacyProcessorManager("packets", false)
+			m.connCtx = t.Context()
+			m.config.VoIPMode, m.config.PreserveLiveTCPOriginals = true, row.offered
+			m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
+			client.response = &management.RegistrationResponse{
+				Accepted: true, AssignedId: m.config.HunterID, AcceptedForwardingMode: management.ForwardingMode_FORWARDING_MODE_PACKETS,
+				PacketViewProfile: packetwire.OriginalPacketViewProfile, LiveTcpOriginalsVersion: row.selected,
+				RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketStreamRegistrationVersion: streamregistration.Version,
+				PacketStreamGeneration: make([]byte, streamregistration.GenerationSize),
+			}
+			err := m.register()
+			require.Equal(t, row.offered, client.request.GetLiveTcpOriginalsVersion() == version)
+			if row.offered {
+				require.Zero(t, client.request.GetOfflineProvenanceVersion())
+			}
+			if !row.registration {
+				require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
+				require.Nil(t, m.registration)
+				return
+			}
+			require.NoError(t, err)
+			wire := &widthProbeStream{headers: metadata.Pairs("lippycat-packet-stream-registration", "1"), control: &data.StreamControl{
+				RawLinkTypeBits: packetwire.FullLinkTypeBits, PacketViewProfile: packetwire.OriginalPacketViewProfile, LiveTcpOriginalsVersion: row.readiness,
+			}}
+			m.dataClient = &widthProbeClient{stream: wire}
+			err = m.startStreaming()
+			require.Len(t, wire.sent, 1)
+			require.Empty(t, wire.sent[0].Packets)
+			require.Empty(t, wire.sent[0].CaptureEpoch)
+			if row.offered {
+				require.Empty(t, wire.sent[0].LearnedEvidenceVersions)
+			}
+			if !row.ready {
+				require.ErrorIs(t, err, packetwire.ErrLiveTCPOriginalsUnsupported)
+				require.Nil(t, m.firstControl)
+				return
+			}
+			require.NoError(t, err)
+			stream, ok := m.stream.(*liveOriginalsStream)
+			require.True(t, ok)
+			require.Equal(t, uint32(version), stream.LiveTCPOriginalsVersion())
+			require.Zero(t, stream.LiveFragmentOriginalsVersion())
+			wire.control = &data.StreamControl{LiveTcpOriginalsVersion: version}
+			_, err = stream.Recv()
+			require.ErrorContains(t, err, "changed after readiness")
+		})
 	}
 }
 

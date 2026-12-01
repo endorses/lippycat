@@ -113,6 +113,9 @@ func validateLiveFragmentHeader(packet *data.CapturedPacket, group *data.LiveFra
 	if packet.OfflineTcpOriginals != nil {
 		return ErrOfflineTCPOriginalsUnsupported
 	}
+	if packet.LiveTcpOriginals != nil {
+		return ErrLiveTCPOriginalsUnsupported
+	}
 	if err := rejectOfflineWire(packet.ProtoReflect().GetUnknown(), false); err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
@@ -77,26 +78,90 @@ func OfflineTCPSIPOriginalRecordEligible(record *packetview.OriginalRecord, cont
 	return err == nil
 }
 
-// VerifyOfflineTCPSIPOriginals checks the wire-supplied logical message and
-// proves that every full physical packet contributes only that message. The
-// independently decoded tuple is contiguous in TCP sequence order, while
-// records stay in file order for PCAP output. A nil group verifies the
-// selected-message synthesis used when physical ownership is unavailable.
+// LiveTCPSIPOriginalRecordEligible allows a live producer to keep its
+// selected SIP synthesis when an original falls outside the wire profile.
+func LiveTCPSIPOriginalRecordEligible(record *packetview.OriginalRecord) bool {
+	if record == nil || record.LinkType() != layers.LinkTypeEthernet {
+		return false
+	}
+	ci := record.CaptureInfo()
+	if ci.Timestamp.IsZero() || ci.CaptureLength != len(record.Data()) || ci.Length != ci.CaptureLength || ci.InterfaceIndex < 0 {
+		return false
+	}
+	_, err := decodeReplayTCPPacket(record.Data(), record.LinkType())
+	return err == nil
+}
+
+// VerifyOfflineTCPSIPOriginals proves that every full physical packet
+// contributes only the selected logical message, then checks the completing
+// file record. A nil group verifies the selected-message synthesis.
 func VerifyOfflineTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (sip.Event, observationscope.Scope, error) {
 	var noScope observationscope.Scope
 	if !provenance.Derived || provenance.EffectiveCapture.Length != len(logical) || provenance.EffectiveCapture.CaptureLength != len(logical) {
 		return sip.Event{}, noScope, errors.New("invalid derived TCP SIP representative")
 	}
-	representative, err := decodeReplayTCPPacket(logical, provenance.EffectiveLinkType)
+	for i, record := range records {
+		if !validFragmentCaptureInfo(record.Capture, true, provenance.Context) {
+			return sip.Event{}, noScope, fmt.Errorf("TCP SIP record %d has a time or length outside its file context", i)
+		}
+	}
+	verified, err := verifyTCPSIPOriginals(records, logical, provenance.EffectiveLinkType, provenance.OriginalLinkType, provenance.EffectiveCapture.Timestamp)
+	if err != nil || len(records) == 0 {
+		return verified.event, noScope, err
+	}
+	if verified.completion.PhysicalOrdinal != provenance.PhysicalOrdinal {
+		return sip.Event{}, noScope, errors.New("physical TCP completion differs from its file provenance")
+	}
+	physical, expected := verified.completion.Capture, provenance.OriginalCapture
+	if !physical.Timestamp.Equal(expected.Timestamp) || !physical.Timestamp.Equal(provenance.EffectiveCapture.Timestamp) ||
+		physical.CaptureLength != expected.CaptureLength || physical.Length != expected.Length || physical.InterfaceIndex != expected.InterfaceIndex {
+		return sip.Event{}, noScope, errors.New("physical TCP completion differs from its capture metadata")
+	}
+	return verified.event, verified.scope, nil
+}
+
+// VerifyLiveTCPSIPOriginals proves one logical Ethernet SIP message from
+// complete native records and independently identifies its completing record.
+func VerifyLiveTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, capturedAt time.Time, completionOrdinal uint64) (sip.Event, observationscope.Scope, error) {
+	var noScope observationscope.Scope
+	if len(records) == 0 || capturedAt.IsZero() {
+		return sip.Event{}, noScope, errors.New("live TCP SIP originals require physical records and an exact time")
+	}
+	for i, record := range records {
+		ci := record.Capture
+		if ci.CaptureLength != len(record.Data) || ci.Length != ci.CaptureLength || ci.Timestamp.IsZero() ||
+			ci.InterfaceIndex < 0 || ci.InterfaceIndex != records[0].Capture.InterfaceIndex {
+			return sip.Event{}, noScope, fmt.Errorf("invalid live TCP SIP capture information for record %d", i)
+		}
+	}
+	verified, err := verifyTCPSIPOriginals(records, logical, layers.LinkTypeEthernet, layers.LinkTypeEthernet, capturedAt)
 	if err != nil {
 		return sip.Event{}, noScope, err
 	}
+	if verified.completion.PhysicalOrdinal != completionOrdinal || !verified.completion.Capture.Timestamp.Equal(capturedAt) {
+		return sip.Event{}, noScope, errors.New("live TCP completion differs from its capture metadata")
+	}
+	return verified.event, originalRecordScope(verified.scope, verified.representative), nil
+}
+
+type verifiedTCPSIP struct {
+	event          sip.Event
+	scope          observationscope.Scope
+	completion     packetview.TCPOriginalRecord
+	representative gopacket.Packet
+}
+
+func verifyTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, logicalLink, originalLink layers.LinkType, capturedAt time.Time) (verifiedTCPSIP, error) {
+	representative, err := decodeReplayTCPPacket(logical, logicalLink)
+	if err != nil {
+		return verifiedTCPSIP{}, err
+	}
 	tcp := representative.tcp
 	netFlow, transportFlow := representative.packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()
-	options := sip.ParseOptions{Timestamp: provenance.EffectiveCapture.Timestamp, SourceIP: netFlow.Src().String(), DestinationIP: netFlow.Dst().String(), SourcePort: uint16(tcp.SrcPort), DestinationPort: uint16(tcp.DstPort)}
+	options := sip.ParseOptions{Timestamp: capturedAt, SourceIP: netFlow.Src().String(), DestinationIP: netFlow.Dst().String(), SourcePort: uint16(tcp.SrcPort), DestinationPort: uint16(tcp.DstPort)}
 	event, err := parseExactReplaySIP(tcp.Payload, options)
 	if err != nil || len(records) == 0 {
-		return event, noScope, err
+		return verifiedTCPSIP{event: event}, err
 	}
 
 	type segment struct {
@@ -110,19 +175,16 @@ func VerifyOfflineTCPSIPOriginals(records []packetview.TCPOriginalRecord, logica
 	var scope observationscope.Scope
 	var anchor uint32
 	for i, record := range records {
-		if !validFragmentCaptureInfo(record.Capture, true, provenance.Context) {
-			return sip.Event{}, noScope, fmt.Errorf("TCP SIP record %d has a time or length outside its file context", i)
-		}
-		physical, err := decodeReplayTCPPacket(record.Data, provenance.OriginalLinkType)
+		physical, err := decodeReplayTCPPacket(record.Data, originalLink)
 		if err != nil {
-			return sip.Event{}, noScope, fmt.Errorf("TCP SIP record %d: %w", i, err)
+			return verifiedTCPSIP{}, fmt.Errorf("TCP SIP record %d: %w", i, err)
 		}
 		if physical.packet.NetworkLayer().NetworkFlow() != netFlow || physical.tcp.TransportFlow() != transportFlow {
-			return sip.Event{}, noScope, fmt.Errorf("TCP SIP record %d has a different directional tuple", i)
+			return verifiedTCPSIP{}, fmt.Errorf("TCP SIP record %d has a different directional tuple", i)
 		}
 		path, known := PacketEncapsulationScope(physical.packet)
 		if !known || i > 0 && path != scope {
-			return sip.Event{}, noScope, fmt.Errorf("TCP SIP record %d has an inconsistent encapsulation scope", i)
+			return verifiedTCPSIP{}, fmt.Errorf("TCP SIP record %d has an inconsistent encapsulation scope", i)
 		}
 		seq := physical.tcp.Seq
 		if physical.tcp.SYN {
@@ -138,26 +200,17 @@ func VerifyOfflineTCPSIPOriginals(records []packetview.TCPOriginalRecord, logica
 	start := segments[0].offset
 	for i, segment := range segments {
 		if i != 0 && segment.syn || i != len(segments)-1 && segment.fin {
-			return sip.Event{}, noScope, errors.New("physical TCP coverage crosses a connection boundary")
+			return verifiedTCPSIP{}, errors.New("physical TCP coverage crosses a connection boundary")
 		}
 		if segment.offset-start != int64(len(physicalSIP)) || len(segment.payload) > sip.MaxMessageSize-len(physicalSIP) {
-			return sip.Event{}, noScope, errors.New("physical TCP coverage differs from the exact selected SIP message")
+			return verifiedTCPSIP{}, errors.New("physical TCP coverage differs from the exact selected SIP message")
 		}
 		physicalSIP = append(physicalSIP, segment.payload...)
 	}
 	if !equalReplaySIP(physicalSIP, tcp.Payload) {
-		return sip.Event{}, noScope, errors.New("physical TCP coverage differs from the exact selected SIP message")
+		return verifiedTCPSIP{}, errors.New("physical TCP coverage differs from the exact selected SIP message")
 	}
-	last := segments[len(segments)-1].record
-	physical, expected := last.Capture, provenance.OriginalCapture
-	if last.PhysicalOrdinal != provenance.PhysicalOrdinal {
-		return sip.Event{}, noScope, errors.New("physical TCP completion differs from its file provenance")
-	}
-	if !physical.Timestamp.Equal(expected.Timestamp) || !physical.Timestamp.Equal(provenance.EffectiveCapture.Timestamp) ||
-		physical.CaptureLength != expected.CaptureLength || physical.Length != expected.Length || physical.InterfaceIndex != expected.InterfaceIndex {
-		return sip.Event{}, noScope, errors.New("physical TCP completion differs from its capture metadata")
-	}
-	return event, scope, nil
+	return verifiedTCPSIP{event: event, scope: scope, completion: segments[len(segments)-1].record, representative: representative.packet}, nil
 }
 
 // The native TCP reader normalizes the start-line terminator to CRLF. All

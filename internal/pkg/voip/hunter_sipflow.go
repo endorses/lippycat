@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -142,6 +143,22 @@ type hunterForwardSink struct {
 // batch sealing and original frames live through transport queue retirement.
 type hunterTCPOriginalForwarder interface {
 	ForwardPacketInfoWithTCPOriginalsContext(context.Context, capture.PacketInfo, *data.PacketMetadata, []string, []string, []byte, func() bool, func() bool, *pipeline.LocalSelectionProof, func(), func()) error
+}
+
+type hunterLiveTCPOriginalForwarder interface {
+	ForwardLiveTCPOriginals(capture.PacketInfo, *data.PacketMetadata, packetview.LiveTCPProvenance, []string, []string, []byte, func() bool, func() bool, *pipeline.LocalSelectionProof, func()) error
+}
+
+type hunterLiveTCPAttachment struct{ originals *TCPContributors }
+
+// The SIP worker must receive its own lease. A live assembler callback returns
+// before the asynchronously queued SIP result reaches the forwarding sink.
+func (a hunterLiveTCPAttachment) RetainForSIPSink() (any, func(), error) {
+	held, err := a.originals.Retain()
+	if err != nil {
+		return nil, nil, err
+	}
+	return hunterLiveTCPAttachment{originals: held}, held.Release, nil
 }
 
 // hunterDialogCompletionPolicy retains sticky selection after a BYE/CANCEL
@@ -305,7 +322,23 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 		}
 	}
 	var err error
-	if finiteSIPPublication(ctx) {
+	if live, ok := input.Attachment.(hunterLiveTCPAttachment); ok {
+		forwarder, supported := s.forwarder.(hunterLiveTCPOriginalForwarder)
+		if !supported {
+			return pipeline.Result{Outcome: pipeline.OutcomePermanentFailure, Err: errors.New("hunter forwarding cannot retain live TCP originals")}
+		}
+		held, holdErr := live.originals.Retain()
+		if holdErr != nil {
+			return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: holdErr}
+		}
+		provenance, ordinals := held.LiveObservation()
+		info.TCPOriginals, info.TCPOriginalOrdinals = held.Records(), ordinals
+		err = forwarder.ForwardLiveTCPOriginals(info, metadata, provenance, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof,
+			env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, held.Release)
+		if errors.Is(err, ErrDetachedPacketSelectionRejected) {
+			return pipeline.Result{Outcome: pipeline.OutcomeFiltered}
+		}
+	} else if finiteSIPPublication(ctx) {
 		var release func()
 		// The packet pool owns the local check's packet backing. A remote
 		// receipt additionally captures the native parsed event and its proof.

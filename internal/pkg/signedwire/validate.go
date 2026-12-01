@@ -50,7 +50,7 @@ func scan(raw []byte, d protoreflect.MessageDescriptor, b *budget, depth int) er
 			limit = 10 << 20
 		}
 		switch d.FullName() {
-		case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals", "lippycat.data.OfflineTCPOriginals":
+		case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals", "lippycat.data.OfflineTCPOriginals", "lippycat.data.LiveTCPOriginals":
 			limit = constants.MaxGRPCMessageSize
 		}
 		if len(raw) > limit {
@@ -375,7 +375,7 @@ func mapKey(raw []byte, key protoreflect.FieldDescriptor) (string, error) {
 
 func collectionLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescriptor) int {
 	switch d.FullName() {
-	case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals", "lippycat.data.OfflineTCPOriginals":
+	case "lippycat.data.OfflineFragmentOriginals", "lippycat.data.LiveFragmentOriginals", "lippycat.data.OfflineTCPOriginals", "lippycat.data.LiveTCPOriginals":
 		if f.Name() == "records" {
 			return constants.MaxIPFragmentRecords
 		}
@@ -410,7 +410,7 @@ func collectionLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescr
 }
 func stringLimit(d protoreflect.MessageDescriptor, f protoreflect.FieldDescriptor) int {
 	switch d.FullName() {
-	case "lippycat.data.LiveFragmentOriginals":
+	case "lippycat.data.LiveFragmentOriginals", "lippycat.data.LiveTCPOriginals":
 		if f.Name() == "capture_epoch" {
 			return observationscope.MaxIdentifierBytes
 		}

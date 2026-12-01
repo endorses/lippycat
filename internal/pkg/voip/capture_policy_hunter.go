@@ -177,7 +177,11 @@ func (p *hunterCapturePolicy) attachTCPOriginals(analysis *sipflow.ProcessResult
 	if packet == nil || packet.Source.ObservationScope.CaptureEpoch() == "" || len(originals.Records()) > packetwire.MaxOfflineTCPOriginalRecords {
 		return // Unsupported group layouts keep ordinary synthesized SIP.
 	}
-	analysis.Attachment = originals
+	if originals.LiveCaptureGeneration() != 0 {
+		analysis.Attachment = hunterLiveTCPAttachment{originals: originals}
+	} else {
+		analysis.Attachment = originals
+	}
 }
 
 func (p *hunterCapturePolicy) correlationKey(info capture.PacketInfo) (string, error) {

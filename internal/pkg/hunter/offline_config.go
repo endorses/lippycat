@@ -101,8 +101,8 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 // command starts a debug listener or the hunter opens its capture resources.
 func ValidateOfflinePacketDelivery(config Config) error {
 	if config.PreserveTCPOriginals {
-		if !config.VoIPMode || len(config.OfflineFiles) == 0 || config.ForwardMode != "" && config.ForwardMode != "packets" || config.EventFallbackToPackets {
-			return errors.New("preserve-tcp-originals requires finite hunt voip packet replay")
+		if !config.VoIPMode || config.ForwardMode != "" && config.ForwardMode != "packets" || config.EventFallbackToPackets {
+			return errors.New("preserve-tcp-originals requires hunt voip packet forwarding")
 		}
 		profile, err := hunterconfig.NormalizePacketDeliveryProfile(config.Packets.DeliveryProfile)
 		if err != nil {
@@ -119,6 +119,9 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		}
 		if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
 			return errors.New("preserve-tcp-originals requires verified mutual TLS")
+		}
+		if config.preservesLiveTCPOriginals() && config.DiskBufferEnabled {
+			return errors.New("live TCP SIP originals require memory-only forwarding")
 		}
 		if config.DiskBufferEnabled {
 			return hunterconfig.CheckPacketDiskOverflow(profile, true)
@@ -175,6 +178,10 @@ func ValidateOfflinePacketDelivery(config Config) error {
 
 func (config Config) preservesLiveFragmentOriginals() bool {
 	return config.PreserveFragmentOriginals && len(config.OfflineFiles) == 0
+}
+
+func (config Config) preservesLiveTCPOriginals() bool {
+	return config.PreserveTCPOriginals && len(config.OfflineFiles) == 0
 }
 
 func (config Config) supportsLiveFragmentCustodyAuthority() bool {

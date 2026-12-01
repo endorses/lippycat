@@ -15,6 +15,9 @@ import (
 // Callers must independently negotiate transport support and prepare durable
 // readers before publishing its result. The adapter supplies no authority.
 func ToCapturedPacketWithOfflineProvenance(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
+	if envelope != nil && envelope.LiveTCPProvenance != nil {
+		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	if envelope == nil || envelope.Source.PacketProvenance == nil {
 		return nil, fmt.Errorf("encode offline provenance: native file provenance is required")
 	}

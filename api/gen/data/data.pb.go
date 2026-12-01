@@ -1647,8 +1647,10 @@ type CapturedPacket struct {
 	LiveFragmentOriginals *LiveFragmentOriginals `protobuf:"bytes,21,opt,name=live_fragment_originals,json=liveFragmentOriginals,proto3" json:"live_fragment_originals,omitempty"`
 	// Complete TCP records contributing to one verified finite SIP message.
 	OfflineTcpOriginals *OfflineTCPOriginals `protobuf:"bytes,22,opt,name=offline_tcp_originals,json=offlineTcpOriginals,proto3" json:"offline_tcp_originals,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Complete TCP records contributing to one verified live SIP message.
+	LiveTcpOriginals *LiveTCPOriginals `protobuf:"bytes,23,opt,name=live_tcp_originals,json=liveTcpOriginals,proto3" json:"live_tcp_originals,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CapturedPacket) Reset() {
@@ -1831,6 +1833,13 @@ func (x *CapturedPacket) GetLiveFragmentOriginals() *LiveFragmentOriginals {
 func (x *CapturedPacket) GetOfflineTcpOriginals() *OfflineTCPOriginals {
 	if x != nil {
 		return x.OfflineTcpOriginals
+	}
+	return nil
+}
+
+func (x *CapturedPacket) GetLiveTcpOriginals() *LiveTCPOriginals {
+	if x != nil {
+		return x.LiveTcpOriginals
 	}
 	return nil
 }
@@ -4381,8 +4390,10 @@ type StreamControl struct {
 	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,10,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
 	// Selected at authenticated finite best-effort readiness only.
 	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,11,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Selected at authenticated direct live packet readiness only.
+	LiveTcpOriginalsVersion uint32 `protobuf:"varint,12,opt,name=live_tcp_originals_version,json=liveTcpOriginalsVersion,proto3" json:"live_tcp_originals_version,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *StreamControl) Reset() {
@@ -4488,6 +4499,13 @@ func (x *StreamControl) GetLiveFragmentOriginalsVersion() uint32 {
 func (x *StreamControl) GetOfflineTcpOriginalsVersion() uint32 {
 	if x != nil {
 		return x.OfflineTcpOriginalsVersion
+	}
+	return 0
+}
+
+func (x *StreamControl) GetLiveTcpOriginalsVersion() uint32 {
+	if x != nil {
+		return x.LiveTcpOriginalsVersion
 	}
 	return 0
 }
@@ -6169,6 +6187,160 @@ func (x *OfflineTCPRecord) GetPhysicalOrdinal() uint64 {
 	return 0
 }
 
+type LiveTCPOriginals struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Version      uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	CaptureEpoch string                 `protobuf:"bytes,2,opt,name=capture_epoch,json=captureEpoch,proto3" json:"capture_epoch,omitempty"`
+	HandleIndex  uint32                 `protobuf:"varint,3,opt,name=handle_index,json=handleIndex,proto3" json:"handle_index,omitempty"`
+	// Source-local publication describing the physical observations.
+	PolicyGeneration uint64           `protobuf:"varint,4,opt,name=policy_generation,json=policyGeneration,proto3" json:"policy_generation,omitempty"`
+	OriginalLinkType uint32           `protobuf:"varint,5,opt,name=original_link_type,json=originalLinkType,proto3" json:"original_link_type,omitempty"`
+	Records          []*LiveTCPRecord `protobuf:"bytes,6,rep,name=records,proto3" json:"records,omitempty"`
+	// The record containing the last byte in TCP sequence order.
+	CompletionOrdinal uint64 `protobuf:"varint,7,opt,name=completion_ordinal,json=completionOrdinal,proto3" json:"completion_ordinal,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *LiveTCPOriginals) Reset() {
+	*x = LiveTCPOriginals{}
+	mi := &file_data_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiveTCPOriginals) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiveTCPOriginals) ProtoMessage() {}
+
+func (x *LiveTCPOriginals) ProtoReflect() protoreflect.Message {
+	mi := &file_data_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiveTCPOriginals.ProtoReflect.Descriptor instead.
+func (*LiveTCPOriginals) Descriptor() ([]byte, []int) {
+	return file_data_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *LiveTCPOriginals) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *LiveTCPOriginals) GetCaptureEpoch() string {
+	if x != nil {
+		return x.CaptureEpoch
+	}
+	return ""
+}
+
+func (x *LiveTCPOriginals) GetHandleIndex() uint32 {
+	if x != nil {
+		return x.HandleIndex
+	}
+	return 0
+}
+
+func (x *LiveTCPOriginals) GetPolicyGeneration() uint64 {
+	if x != nil {
+		return x.PolicyGeneration
+	}
+	return 0
+}
+
+func (x *LiveTCPOriginals) GetOriginalLinkType() uint32 {
+	if x != nil {
+		return x.OriginalLinkType
+	}
+	return 0
+}
+
+func (x *LiveTCPOriginals) GetRecords() []*LiveTCPRecord {
+	if x != nil {
+		return x.Records
+	}
+	return nil
+}
+
+func (x *LiveTCPOriginals) GetCompletionOrdinal() uint64 {
+	if x != nil {
+		return x.CompletionOrdinal
+	}
+	return 0
+}
+
+type LiveTCPRecord struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Data            []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	Capture         *OfflineCaptureInfo    `protobuf:"bytes,2,opt,name=capture,proto3" json:"capture,omitempty"`
+	PhysicalOrdinal uint64                 `protobuf:"varint,3,opt,name=physical_ordinal,json=physicalOrdinal,proto3" json:"physical_ordinal,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *LiveTCPRecord) Reset() {
+	*x = LiveTCPRecord{}
+	mi := &file_data_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiveTCPRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiveTCPRecord) ProtoMessage() {}
+
+func (x *LiveTCPRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_data_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiveTCPRecord.ProtoReflect.Descriptor instead.
+func (*LiveTCPRecord) Descriptor() ([]byte, []int) {
+	return file_data_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *LiveTCPRecord) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *LiveTCPRecord) GetCapture() *OfflineCaptureInfo {
+	if x != nil {
+		return x.Capture
+	}
+	return nil
+}
+
+func (x *LiveTCPRecord) GetPhysicalOrdinal() uint64 {
+	if x != nil {
+		return x.PhysicalOrdinal
+	}
+	return 0
+}
+
 type LiveFragmentOriginals struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Version uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
@@ -6190,7 +6362,7 @@ type LiveFragmentOriginals struct {
 
 func (x *LiveFragmentOriginals) Reset() {
 	*x = LiveFragmentOriginals{}
-	mi := &file_data_proto_msgTypes[48]
+	mi := &file_data_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6202,7 +6374,7 @@ func (x *LiveFragmentOriginals) String() string {
 func (*LiveFragmentOriginals) ProtoMessage() {}
 
 func (x *LiveFragmentOriginals) ProtoReflect() protoreflect.Message {
-	mi := &file_data_proto_msgTypes[48]
+	mi := &file_data_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6215,7 +6387,7 @@ func (x *LiveFragmentOriginals) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveFragmentOriginals.ProtoReflect.Descriptor instead.
 func (*LiveFragmentOriginals) Descriptor() ([]byte, []int) {
-	return file_data_proto_rawDescGZIP(), []int{48}
+	return file_data_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *LiveFragmentOriginals) GetVersion() uint32 {
@@ -6279,7 +6451,7 @@ type SMSMetadata_Concatenation struct {
 
 func (x *SMSMetadata_Concatenation) Reset() {
 	*x = SMSMetadata_Concatenation{}
-	mi := &file_data_proto_msgTypes[51]
+	mi := &file_data_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6291,7 +6463,7 @@ func (x *SMSMetadata_Concatenation) String() string {
 func (*SMSMetadata_Concatenation) ProtoMessage() {}
 
 func (x *SMSMetadata_Concatenation) ProtoReflect() protoreflect.Message {
-	mi := &file_data_proto_msgTypes[51]
+	mi := &file_data_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6351,7 +6523,7 @@ type SMSMetadata_Assembly struct {
 
 func (x *SMSMetadata_Assembly) Reset() {
 	*x = SMSMetadata_Assembly{}
-	mi := &file_data_proto_msgTypes[52]
+	mi := &file_data_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6363,7 +6535,7 @@ func (x *SMSMetadata_Assembly) String() string {
 func (*SMSMetadata_Assembly) ProtoMessage() {}
 
 func (x *SMSMetadata_Assembly) ProtoReflect() protoreflect.Message {
-	mi := &file_data_proto_msgTypes[52]
+	mi := &file_data_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6514,7 +6686,7 @@ const file_data_proto_rawDesc = "" +
 	"\rcapture_epoch\x18\b \x01(\tR\fcaptureEpoch\x122\n" +
 	"\x15signed_capture_policy\x18\t \x01(\fR\x13signedCapturePolicy\x12:\n" +
 	"\x19learned_evidence_versions\x18\n" +
-	" \x03(\rR\x17learnedEvidenceVersions\"\xad\n" +
+	" \x03(\rR\x17learnedEvidenceVersions\"\xfc\n" +
 	"\n" +
 	"\x0eCapturedPacket\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12!\n" +
@@ -6539,7 +6711,8 @@ const file_data_proto_rawDesc = "" +
 	"\x12offline_provenance\x18\x13 \x01(\v2&.lippycat.data.OfflinePacketProvenanceR\x11offlineProvenance\x12e\n" +
 	"\x1aoffline_fragment_originals\x18\x14 \x01(\v2'.lippycat.data.OfflineFragmentOriginalsR\x18offlineFragmentOriginals\x12\\\n" +
 	"\x17live_fragment_originals\x18\x15 \x01(\v2$.lippycat.data.LiveFragmentOriginalsR\x15liveFragmentOriginals\x12V\n" +
-	"\x15offline_tcp_originals\x18\x16 \x01(\v2\".lippycat.data.OfflineTCPOriginalsR\x13offlineTcpOriginals\"\xe1\x04\n" +
+	"\x15offline_tcp_originals\x18\x16 \x01(\v2\".lippycat.data.OfflineTCPOriginalsR\x13offlineTcpOriginals\x12M\n" +
+	"\x12live_tcp_originals\x18\x17 \x01(\v2\x1f.lippycat.data.LiveTCPOriginalsR\x10liveTcpOriginals\"\xe1\x04\n" +
 	"\x0ePacketMetadata\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\tR\bprotocol\x12\x15\n" +
 	"\x06src_ip\x18\x02 \x01(\tR\x05srcIp\x12\x15\n" +
@@ -6883,7 +7056,7 @@ const file_data_proto_rawDesc = "" +
 	"2_best_effort_disk_replay_discarded_packet_productsB4\n" +
 	"2_best_effort_disk_replay_discarded_unknown_recordsB-\n" +
 	"+_forwarding_payload_refused_packet_productsB.\n" +
-	",_forwarding_metadata_refused_packet_products\"\xe7\x04\n" +
+	",_forwarding_metadata_refused_packet_products\"\xa4\x05\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +
@@ -6896,7 +7069,8 @@ const file_data_proto_rawDesc = "" +
 	"\x1cfragment_view_recipe_version\x18\t \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
 	"\x1flive_fragment_originals_version\x18\n" +
 	" \x01(\rR\x1cliveFragmentOriginalsVersion\x12A\n" +
-	"\x1doffline_tcp_originals_version\x18\v \x01(\rR\x1aofflineTcpOriginalsVersion\"\xb4\x02\n" +
+	"\x1doffline_tcp_originals_version\x18\v \x01(\rR\x1aofflineTcpOriginalsVersion\x12;\n" +
+	"\x1alive_tcp_originals_version\x18\f \x01(\rR\x17liveTcpOriginalsVersion\"\xb4\x02\n" +
 	"\x10SubscribeRequest\x12\x1d\n" +
 	"\n" +
 	"hunter_ids\x18\x01 \x03(\tR\thunterIds\x12\x1d\n" +
@@ -7049,6 +7223,18 @@ const file_data_proto_rawDesc = "" +
 	"\x10OfflineTCPRecord\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12;\n" +
 	"\acapture\x18\x02 \x01(\v2!.lippycat.data.OfflineCaptureInfoR\acapture\x12)\n" +
+	"\x10physical_ordinal\x18\x03 \x01(\x04R\x0fphysicalOrdinal\"\xb6\x02\n" +
+	"\x10LiveTCPOriginals\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion\x12#\n" +
+	"\rcapture_epoch\x18\x02 \x01(\tR\fcaptureEpoch\x12!\n" +
+	"\fhandle_index\x18\x03 \x01(\rR\vhandleIndex\x12+\n" +
+	"\x11policy_generation\x18\x04 \x01(\x04R\x10policyGeneration\x12,\n" +
+	"\x12original_link_type\x18\x05 \x01(\rR\x10originalLinkType\x126\n" +
+	"\arecords\x18\x06 \x03(\v2\x1c.lippycat.data.LiveTCPRecordR\arecords\x12-\n" +
+	"\x12completion_ordinal\x18\a \x01(\x04R\x11completionOrdinal\"\x8b\x01\n" +
+	"\rLiveTCPRecord\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12;\n" +
+	"\acapture\x18\x02 \x01(\v2!.lippycat.data.OfflineCaptureInfoR\acapture\x12)\n" +
 	"\x10physical_ordinal\x18\x03 \x01(\x04R\x0fphysicalOrdinal\"\xe0\x02\n" +
 	"\x15LiveFragmentOriginals\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12#\n" +
@@ -7103,7 +7289,7 @@ func file_data_proto_rawDescGZIP() []byte {
 }
 
 var file_data_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_data_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
+var file_data_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
 var file_data_proto_goTypes = []any{
 	(RawDestinationAuthDecision)(0),                // 0: lippycat.data.RawDestinationAuthDecision
 	(PacketHoldingKind)(0),                         // 1: lippycat.data.PacketHoldingKind
@@ -7162,13 +7348,15 @@ var file_data_proto_goTypes = []any{
 	(*OfflineFragmentRecord)(nil),                  // 54: lippycat.data.OfflineFragmentRecord
 	(*OfflineTCPOriginals)(nil),                    // 55: lippycat.data.OfflineTCPOriginals
 	(*OfflineTCPRecord)(nil),                       // 56: lippycat.data.OfflineTCPRecord
-	(*LiveFragmentOriginals)(nil),                  // 57: lippycat.data.LiveFragmentOriginals
-	nil,                                            // 58: lippycat.data.PacketMetadata.DetailsEntry
-	nil,                                            // 59: lippycat.data.HTTPMetadata.HeadersEntry
-	(*SMSMetadata_Concatenation)(nil),              // 60: lippycat.data.SMSMetadata.Concatenation
-	(*SMSMetadata_Assembly)(nil),                   // 61: lippycat.data.SMSMetadata.Assembly
-	nil,                                            // 62: lippycat.data.AccessNetworkInfo.ParametersEntry
-	(*learnedevidence.LearnedCaptureEvidence)(nil), // 63: lippycat.learnedevidence.LearnedCaptureEvidence
+	(*LiveTCPOriginals)(nil),                       // 57: lippycat.data.LiveTCPOriginals
+	(*LiveTCPRecord)(nil),                          // 58: lippycat.data.LiveTCPRecord
+	(*LiveFragmentOriginals)(nil),                  // 59: lippycat.data.LiveFragmentOriginals
+	nil,                                            // 60: lippycat.data.PacketMetadata.DetailsEntry
+	nil,                                            // 61: lippycat.data.HTTPMetadata.HeadersEntry
+	(*SMSMetadata_Concatenation)(nil),              // 62: lippycat.data.SMSMetadata.Concatenation
+	(*SMSMetadata_Assembly)(nil),                   // 63: lippycat.data.SMSMetadata.Assembly
+	nil,                                            // 64: lippycat.data.AccessNetworkInfo.ParametersEntry
+	(*learnedevidence.LearnedCaptureEvidence)(nil), // 65: lippycat.learnedevidence.LearnedCaptureEvidence
 }
 var file_data_proto_depIdxs = []int32{
 	9,  // 0: lippycat.data.RawDestinationAuthRequest.identity:type_name -> lippycat.data.RawPacketIdentity
@@ -7190,78 +7378,81 @@ var file_data_proto_depIdxs = []int32{
 	20, // 16: lippycat.data.CapturedPacket.metadata:type_name -> lippycat.data.PacketMetadata
 	41, // 17: lippycat.data.CapturedPacket.tls_keys:type_name -> lippycat.data.TLSSessionKeys
 	46, // 18: lippycat.data.CapturedPacket.radius:type_name -> lippycat.data.RADIUSObservation
-	63, // 19: lippycat.data.CapturedPacket.learned_capture_evidence:type_name -> lippycat.learnedevidence.LearnedCaptureEvidence
+	65, // 19: lippycat.data.CapturedPacket.learned_capture_evidence:type_name -> lippycat.learnedevidence.LearnedCaptureEvidence
 	47, // 20: lippycat.data.CapturedPacket.packet_view_recipe:type_name -> lippycat.data.PacketViewRecipe
 	52, // 21: lippycat.data.CapturedPacket.offline_provenance:type_name -> lippycat.data.OfflinePacketProvenance
 	53, // 22: lippycat.data.CapturedPacket.offline_fragment_originals:type_name -> lippycat.data.OfflineFragmentOriginals
-	57, // 23: lippycat.data.CapturedPacket.live_fragment_originals:type_name -> lippycat.data.LiveFragmentOriginals
+	59, // 23: lippycat.data.CapturedPacket.live_fragment_originals:type_name -> lippycat.data.LiveFragmentOriginals
 	55, // 24: lippycat.data.CapturedPacket.offline_tcp_originals:type_name -> lippycat.data.OfflineTCPOriginals
-	23, // 25: lippycat.data.PacketMetadata.sip:type_name -> lippycat.data.SIPMetadata
-	26, // 26: lippycat.data.PacketMetadata.rtp:type_name -> lippycat.data.RTPMetadata
-	58, // 27: lippycat.data.PacketMetadata.details:type_name -> lippycat.data.PacketMetadata.DetailsEntry
-	29, // 28: lippycat.data.PacketMetadata.email:type_name -> lippycat.data.EmailMetadata
-	27, // 29: lippycat.data.PacketMetadata.dns:type_name -> lippycat.data.DNSMetadata
-	21, // 30: lippycat.data.PacketMetadata.tls:type_name -> lippycat.data.TLSMetadata
-	22, // 31: lippycat.data.PacketMetadata.http:type_name -> lippycat.data.HTTPMetadata
-	59, // 32: lippycat.data.HTTPMetadata.headers:type_name -> lippycat.data.HTTPMetadata.HeadersEntry
-	25, // 33: lippycat.data.SIPMetadata.access_network_info:type_name -> lippycat.data.AccessNetworkInfo
-	24, // 34: lippycat.data.SIPMetadata.sms:type_name -> lippycat.data.SMSMetadata
-	4,  // 35: lippycat.data.SMSMetadata.status:type_name -> lippycat.data.SMSMetadata.DecodeStatus
-	5,  // 36: lippycat.data.SMSMetadata.encoding:type_name -> lippycat.data.SMSMetadata.Encoding
-	6,  // 37: lippycat.data.SMSMetadata.direction:type_name -> lippycat.data.SMSMetadata.Direction
-	60, // 38: lippycat.data.SMSMetadata.concat:type_name -> lippycat.data.SMSMetadata.Concatenation
-	61, // 39: lippycat.data.SMSMetadata.assembly:type_name -> lippycat.data.SMSMetadata.Assembly
-	62, // 40: lippycat.data.AccessNetworkInfo.parameters:type_name -> lippycat.data.AccessNetworkInfo.ParametersEntry
-	28, // 41: lippycat.data.DNSMetadata.answers:type_name -> lippycat.data.DNSAnswer
-	32, // 42: lippycat.data.PacketQueueTelemetry.capture:type_name -> lippycat.data.CapturePacketQueues
-	33, // 43: lippycat.data.PacketQueueTelemetry.input_payload:type_name -> lippycat.data.CaptureInputPayloadReservation
-	34, // 44: lippycat.data.PacketQueueTelemetry.forwarding_payload:type_name -> lippycat.data.ForwardingPayloadReservation
-	35, // 45: lippycat.data.PacketQueueTelemetry.batch_queue:type_name -> lippycat.data.PacketBatchQueue
-	31, // 46: lippycat.data.PacketQueueTelemetry.holdings:type_name -> lippycat.data.PacketHoldingObservation
-	1,  // 47: lippycat.data.PacketHoldingObservation.kind:type_name -> lippycat.data.PacketHoldingKind
-	30, // 48: lippycat.data.BatchStats.packet_queues:type_name -> lippycat.data.PacketQueueTelemetry
-	2,  // 49: lippycat.data.StreamControl.flow_control:type_name -> lippycat.data.FlowControl
-	40, // 50: lippycat.data.CorrelatedCallUpdate.legs:type_name -> lippycat.data.CallLegInfo
-	44, // 51: lippycat.data.RADIUSAttribution.criteria:type_name -> lippycat.data.RADIUSCriterion
-	43, // 52: lippycat.data.RADIUSAttribution.scope:type_name -> lippycat.data.RADIUSScope
-	43, // 53: lippycat.data.RADIUSObservation.scope:type_name -> lippycat.data.RADIUSScope
-	42, // 54: lippycat.data.RADIUSObservation.observation_id:type_name -> lippycat.data.RADIUSIdentity
-	42, // 55: lippycat.data.RADIUSObservation.request_instance_id:type_name -> lippycat.data.RADIUSIdentity
-	42, // 56: lippycat.data.RADIUSObservation.request_observation_id:type_name -> lippycat.data.RADIUSIdentity
-	45, // 57: lippycat.data.RADIUSObservation.direct:type_name -> lippycat.data.RADIUSAttribution
-	45, // 58: lippycat.data.RADIUSObservation.inherited:type_name -> lippycat.data.RADIUSAttribution
-	48, // 59: lippycat.data.PacketViewRecipe.steps:type_name -> lippycat.data.PacketViewStep
-	8,  // 60: lippycat.data.PacketViewStep.kind:type_name -> lippycat.data.PacketViewStep.Kind
-	49, // 61: lippycat.data.OfflineCaptureInfo.timestamp:type_name -> lippycat.data.OfflineCaptureTime
-	51, // 62: lippycat.data.OfflinePacketProvenance.context:type_name -> lippycat.data.OfflineCaptureContext
-	50, // 63: lippycat.data.OfflinePacketProvenance.original_capture:type_name -> lippycat.data.OfflineCaptureInfo
-	50, // 64: lippycat.data.OfflinePacketProvenance.effective_capture:type_name -> lippycat.data.OfflineCaptureInfo
-	49, // 65: lippycat.data.OfflinePacketProvenance.observation_time:type_name -> lippycat.data.OfflineCaptureTime
-	54, // 66: lippycat.data.OfflineFragmentOriginals.records:type_name -> lippycat.data.OfflineFragmentRecord
-	47, // 67: lippycat.data.OfflineFragmentOriginals.reassembled_view:type_name -> lippycat.data.PacketViewRecipe
-	50, // 68: lippycat.data.OfflineFragmentRecord.capture:type_name -> lippycat.data.OfflineCaptureInfo
-	56, // 69: lippycat.data.OfflineTCPOriginals.records:type_name -> lippycat.data.OfflineTCPRecord
-	50, // 70: lippycat.data.OfflineTCPRecord.capture:type_name -> lippycat.data.OfflineCaptureInfo
-	54, // 71: lippycat.data.LiveFragmentOriginals.records:type_name -> lippycat.data.OfflineFragmentRecord
-	47, // 72: lippycat.data.LiveFragmentOriginals.reassembled_view:type_name -> lippycat.data.PacketViewRecipe
-	7,  // 73: lippycat.data.SMSMetadata.Assembly.status:type_name -> lippycat.data.SMSMetadata.AssemblyStatus
-	18, // 74: lippycat.data.DataService.StreamPackets:input_type -> lippycat.data.PacketBatch
-	38, // 75: lippycat.data.DataService.SubscribePackets:input_type -> lippycat.data.SubscribeRequest
-	38, // 76: lippycat.data.DataService.SubscribeCorrelatedCalls:input_type -> lippycat.data.SubscribeRequest
-	16, // 77: lippycat.data.RelayDataService.StreamRelayPackets:input_type -> lippycat.data.RelayPacketMessage
-	10, // 78: lippycat.data.ReliablePacketService.AuthenticateDestination:input_type -> lippycat.data.RawDestinationAuthRequest
-	13, // 79: lippycat.data.ReliablePacketService.StreamReliablePackets:input_type -> lippycat.data.ReliablePacketMessage
-	37, // 80: lippycat.data.DataService.StreamPackets:output_type -> lippycat.data.StreamControl
-	18, // 81: lippycat.data.DataService.SubscribePackets:output_type -> lippycat.data.PacketBatch
-	39, // 82: lippycat.data.DataService.SubscribeCorrelatedCalls:output_type -> lippycat.data.CorrelatedCallUpdate
-	37, // 83: lippycat.data.RelayDataService.StreamRelayPackets:output_type -> lippycat.data.StreamControl
-	11, // 84: lippycat.data.ReliablePacketService.AuthenticateDestination:output_type -> lippycat.data.RawDestinationAuthStatement
-	15, // 85: lippycat.data.ReliablePacketService.StreamReliablePackets:output_type -> lippycat.data.ReliablePacketControl
-	80, // [80:86] is the sub-list for method output_type
-	74, // [74:80] is the sub-list for method input_type
-	74, // [74:74] is the sub-list for extension type_name
-	74, // [74:74] is the sub-list for extension extendee
-	0,  // [0:74] is the sub-list for field type_name
+	57, // 25: lippycat.data.CapturedPacket.live_tcp_originals:type_name -> lippycat.data.LiveTCPOriginals
+	23, // 26: lippycat.data.PacketMetadata.sip:type_name -> lippycat.data.SIPMetadata
+	26, // 27: lippycat.data.PacketMetadata.rtp:type_name -> lippycat.data.RTPMetadata
+	60, // 28: lippycat.data.PacketMetadata.details:type_name -> lippycat.data.PacketMetadata.DetailsEntry
+	29, // 29: lippycat.data.PacketMetadata.email:type_name -> lippycat.data.EmailMetadata
+	27, // 30: lippycat.data.PacketMetadata.dns:type_name -> lippycat.data.DNSMetadata
+	21, // 31: lippycat.data.PacketMetadata.tls:type_name -> lippycat.data.TLSMetadata
+	22, // 32: lippycat.data.PacketMetadata.http:type_name -> lippycat.data.HTTPMetadata
+	61, // 33: lippycat.data.HTTPMetadata.headers:type_name -> lippycat.data.HTTPMetadata.HeadersEntry
+	25, // 34: lippycat.data.SIPMetadata.access_network_info:type_name -> lippycat.data.AccessNetworkInfo
+	24, // 35: lippycat.data.SIPMetadata.sms:type_name -> lippycat.data.SMSMetadata
+	4,  // 36: lippycat.data.SMSMetadata.status:type_name -> lippycat.data.SMSMetadata.DecodeStatus
+	5,  // 37: lippycat.data.SMSMetadata.encoding:type_name -> lippycat.data.SMSMetadata.Encoding
+	6,  // 38: lippycat.data.SMSMetadata.direction:type_name -> lippycat.data.SMSMetadata.Direction
+	62, // 39: lippycat.data.SMSMetadata.concat:type_name -> lippycat.data.SMSMetadata.Concatenation
+	63, // 40: lippycat.data.SMSMetadata.assembly:type_name -> lippycat.data.SMSMetadata.Assembly
+	64, // 41: lippycat.data.AccessNetworkInfo.parameters:type_name -> lippycat.data.AccessNetworkInfo.ParametersEntry
+	28, // 42: lippycat.data.DNSMetadata.answers:type_name -> lippycat.data.DNSAnswer
+	32, // 43: lippycat.data.PacketQueueTelemetry.capture:type_name -> lippycat.data.CapturePacketQueues
+	33, // 44: lippycat.data.PacketQueueTelemetry.input_payload:type_name -> lippycat.data.CaptureInputPayloadReservation
+	34, // 45: lippycat.data.PacketQueueTelemetry.forwarding_payload:type_name -> lippycat.data.ForwardingPayloadReservation
+	35, // 46: lippycat.data.PacketQueueTelemetry.batch_queue:type_name -> lippycat.data.PacketBatchQueue
+	31, // 47: lippycat.data.PacketQueueTelemetry.holdings:type_name -> lippycat.data.PacketHoldingObservation
+	1,  // 48: lippycat.data.PacketHoldingObservation.kind:type_name -> lippycat.data.PacketHoldingKind
+	30, // 49: lippycat.data.BatchStats.packet_queues:type_name -> lippycat.data.PacketQueueTelemetry
+	2,  // 50: lippycat.data.StreamControl.flow_control:type_name -> lippycat.data.FlowControl
+	40, // 51: lippycat.data.CorrelatedCallUpdate.legs:type_name -> lippycat.data.CallLegInfo
+	44, // 52: lippycat.data.RADIUSAttribution.criteria:type_name -> lippycat.data.RADIUSCriterion
+	43, // 53: lippycat.data.RADIUSAttribution.scope:type_name -> lippycat.data.RADIUSScope
+	43, // 54: lippycat.data.RADIUSObservation.scope:type_name -> lippycat.data.RADIUSScope
+	42, // 55: lippycat.data.RADIUSObservation.observation_id:type_name -> lippycat.data.RADIUSIdentity
+	42, // 56: lippycat.data.RADIUSObservation.request_instance_id:type_name -> lippycat.data.RADIUSIdentity
+	42, // 57: lippycat.data.RADIUSObservation.request_observation_id:type_name -> lippycat.data.RADIUSIdentity
+	45, // 58: lippycat.data.RADIUSObservation.direct:type_name -> lippycat.data.RADIUSAttribution
+	45, // 59: lippycat.data.RADIUSObservation.inherited:type_name -> lippycat.data.RADIUSAttribution
+	48, // 60: lippycat.data.PacketViewRecipe.steps:type_name -> lippycat.data.PacketViewStep
+	8,  // 61: lippycat.data.PacketViewStep.kind:type_name -> lippycat.data.PacketViewStep.Kind
+	49, // 62: lippycat.data.OfflineCaptureInfo.timestamp:type_name -> lippycat.data.OfflineCaptureTime
+	51, // 63: lippycat.data.OfflinePacketProvenance.context:type_name -> lippycat.data.OfflineCaptureContext
+	50, // 64: lippycat.data.OfflinePacketProvenance.original_capture:type_name -> lippycat.data.OfflineCaptureInfo
+	50, // 65: lippycat.data.OfflinePacketProvenance.effective_capture:type_name -> lippycat.data.OfflineCaptureInfo
+	49, // 66: lippycat.data.OfflinePacketProvenance.observation_time:type_name -> lippycat.data.OfflineCaptureTime
+	54, // 67: lippycat.data.OfflineFragmentOriginals.records:type_name -> lippycat.data.OfflineFragmentRecord
+	47, // 68: lippycat.data.OfflineFragmentOriginals.reassembled_view:type_name -> lippycat.data.PacketViewRecipe
+	50, // 69: lippycat.data.OfflineFragmentRecord.capture:type_name -> lippycat.data.OfflineCaptureInfo
+	56, // 70: lippycat.data.OfflineTCPOriginals.records:type_name -> lippycat.data.OfflineTCPRecord
+	50, // 71: lippycat.data.OfflineTCPRecord.capture:type_name -> lippycat.data.OfflineCaptureInfo
+	58, // 72: lippycat.data.LiveTCPOriginals.records:type_name -> lippycat.data.LiveTCPRecord
+	50, // 73: lippycat.data.LiveTCPRecord.capture:type_name -> lippycat.data.OfflineCaptureInfo
+	54, // 74: lippycat.data.LiveFragmentOriginals.records:type_name -> lippycat.data.OfflineFragmentRecord
+	47, // 75: lippycat.data.LiveFragmentOriginals.reassembled_view:type_name -> lippycat.data.PacketViewRecipe
+	7,  // 76: lippycat.data.SMSMetadata.Assembly.status:type_name -> lippycat.data.SMSMetadata.AssemblyStatus
+	18, // 77: lippycat.data.DataService.StreamPackets:input_type -> lippycat.data.PacketBatch
+	38, // 78: lippycat.data.DataService.SubscribePackets:input_type -> lippycat.data.SubscribeRequest
+	38, // 79: lippycat.data.DataService.SubscribeCorrelatedCalls:input_type -> lippycat.data.SubscribeRequest
+	16, // 80: lippycat.data.RelayDataService.StreamRelayPackets:input_type -> lippycat.data.RelayPacketMessage
+	10, // 81: lippycat.data.ReliablePacketService.AuthenticateDestination:input_type -> lippycat.data.RawDestinationAuthRequest
+	13, // 82: lippycat.data.ReliablePacketService.StreamReliablePackets:input_type -> lippycat.data.ReliablePacketMessage
+	37, // 83: lippycat.data.DataService.StreamPackets:output_type -> lippycat.data.StreamControl
+	18, // 84: lippycat.data.DataService.SubscribePackets:output_type -> lippycat.data.PacketBatch
+	39, // 85: lippycat.data.DataService.SubscribeCorrelatedCalls:output_type -> lippycat.data.CorrelatedCallUpdate
+	37, // 86: lippycat.data.RelayDataService.StreamRelayPackets:output_type -> lippycat.data.StreamControl
+	11, // 87: lippycat.data.ReliablePacketService.AuthenticateDestination:output_type -> lippycat.data.RawDestinationAuthStatement
+	15, // 88: lippycat.data.ReliablePacketService.StreamReliablePackets:output_type -> lippycat.data.ReliablePacketControl
+	83, // [83:89] is the sub-list for method output_type
+	77, // [77:83] is the sub-list for method input_type
+	77, // [77:77] is the sub-list for extension type_name
+	77, // [77:77] is the sub-list for extension extendee
+	0,  // [0:77] is the sub-list for field type_name
 }
 
 func init() { file_data_proto_init() }
@@ -7280,7 +7471,7 @@ func file_data_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_data_proto_rawDesc), len(file_data_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   54,
+			NumMessages:   56,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

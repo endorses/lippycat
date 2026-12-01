@@ -334,6 +334,11 @@ func TestNativeLiveTCPOriginalGroupsRequireOneObservationAndPolicyPublication(t 
 				require.Equal(t, "live", result.callID)
 				if mode == "same-publication" {
 					require.EqualValues(t, generation, result.originals.LiveCaptureGeneration())
+					provenance, ordinals := result.originals.LiveObservation()
+					require.EqualValues(t, generation, provenance.PolicyGeneration)
+					require.EqualValues(t, handle, provenance.HandleIndex)
+					require.EqualValues(t, 1, provenance.CompletionOrdinal)
+					require.Equal(t, []uint64{1, 3}, ordinals)
 					require.Len(t, result.originals.Records(), 2)
 					require.Equal(t, tail.Packet.Data(), result.originals.Records()[0].Data())
 					require.Equal(t, head.Packet.Data(), result.originals.Records()[1].Data())

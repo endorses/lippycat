@@ -83,6 +83,12 @@ type Sink interface {
 	HandleSIP(context.Context, SinkInput) pipeline.Result
 }
 
+// RetainedSinkAttachment lets a sink delivery own an independent reference to
+// opaque backing until the queue settles it. Retain must not block.
+type RetainedSinkAttachment interface {
+	RetainForSIPSink() (attachment any, release func(), err error)
+}
+
 type SinkInput struct {
 	Retention  *RetainedResult
 	Result     pipeline.SIPResult
@@ -155,10 +161,11 @@ type sinkRegistration struct {
 }
 
 type delivery struct {
-	drainDone  chan struct{}
-	descriptor *sipretention.Lease
-	input      SinkInput
-	done       func()
+	drainDone         chan struct{}
+	descriptor        *sipretention.Lease
+	input             SinkInput
+	done              func()
+	releaseAttachment func()
 }
 
 type sinkCounters struct {
@@ -622,10 +629,19 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 		if retainErr == nil {
 			descriptor, retainErr = o.cfg.SIPRetention.TryReserve(0, uint64(unsafe.Sizeof(delivery{})))
 		}
+		attachment := analysis.Attachment
+		var releaseAttachment func()
+		if owned, ok := attachment.(RetainedSinkAttachment); ok && retainErr == nil {
+			attachment, releaseAttachment, retainErr = owned.RetainForSIPSink()
+		}
 		if retainErr != nil {
 			if resourceErr == nil {
 				resourceErr = retainErr
 			}
+			if releaseAttachment != nil {
+				releaseAttachment()
+			}
+			descriptor.Release()
 			held.Release()
 			dropped := pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
 			if o.detached {
@@ -638,7 +654,10 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 			}
 			continue
 		}
-		item := delivery{descriptor: descriptor, input: SinkInput{Retention: held, Result: analysis.SIP, Attachment: analysis.Attachment}}
+		item := delivery{
+			descriptor: descriptor, releaseAttachment: releaseAttachment,
+			input: SinkInput{Retention: held, Result: analysis.SIP, Attachment: attachment},
+		}
 		if analysis.Terminal {
 			item.done = completion
 		}
@@ -653,6 +672,9 @@ func (o *Orchestrator) Dispatch(analysis ProcessResult) ProcessResult {
 			}
 			registered.stats.record(dropped)
 			responses[registered.name] = dropped
+			if item.releaseAttachment != nil {
+				item.releaseAttachment()
+			}
 			item.input.Retention.Release()
 			item.descriptor.Release()
 			if item.done != nil {
@@ -718,6 +740,9 @@ func settleSinkDelivery(registered *sinkRegistration, item delivery, result pipe
 	registered.stats.record(result)
 	if item.done != nil {
 		item.done()
+	}
+	if item.releaseAttachment != nil {
+		item.releaseAttachment()
 	}
 	item.input.Retention.Release()
 	item.descriptor.Release()

@@ -209,6 +209,9 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	if batch.HasLiveTransportFragments() && !p.supportsLiveFragmentIngress() {
 		return packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
+	if batch.HasLiveTransportTCPOriginals() && !p.supportsLiveTCPOriginals() {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	var preparedProjection *data.PacketBatch
 	refreshPrepared := false
 	eventAnalysis := p.wantsEventAnalysis()
@@ -586,13 +589,20 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	if forwardPackets && batch.HasLiveTransportFragments() {
 		return packetwire.ErrLiveFragmentOriginalsUnsupported
 	}
+	if forwardPackets && batch.HasLiveTransportTCPOriginals() {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	monitorPackets := p.hasPacketSubscribers()
 	if forwardPackets || monitorPackets {
 		if err := refreshEnvelopes(batch, packets); err != nil {
 			logger.Error("Failed to retain processed packet metadata", "error", err, "source_id", batch.SourceID, "sequence", batch.Sequence)
 			return fmt.Errorf("retain processed packet metadata: %w", err)
 		}
-		if batch.HasLiveTransportFragments() {
+		if batch.HasLiveTransportTCPOriginals() {
+			// Observers receive the synthesized SIP packet. Only the terminal
+			// PCAP writers consume the separately verified originals.
+			protoBatch, err = batch.ToProcessingProtoBatchE()
+		} else if batch.HasLiveTransportFragments() {
 			protoBatch, err = batch.ToLiveFragmentMonitorBatchE()
 		} else if batch.FragmentOriginalsVersion != 0 && hasFragmentOriginals(batch) {
 			// A monitor without physical-fragment support must see the

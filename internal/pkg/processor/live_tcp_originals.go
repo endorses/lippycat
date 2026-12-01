@@ -1,0 +1,71 @@
+//go:build processor || tap || all
+
+package processor
+
+import (
+	"context"
+
+	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
+	learnedwire "github.com/endorses/lippycat/internal/pkg/learnedrules/wire"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/streamregistration"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func (p *Processor) supportsLiveTCPOriginals() bool {
+	return p.upstreamManager == nil && !p.isLIEnabled() && !p.config.LIEnabled && !p.config.LIHandover.Enabled
+}
+
+func (p *Processor) checkLiveTCPRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, view, offline uint32, mode management.ForwardingMode) error {
+	if req.LiveTcpOriginalsVersion == 0 {
+		return nil
+	}
+	if req.LiveTcpOriginalsVersion != packetwire.LiveTCPOriginalsVersion || packetVersion != streamregistration.Version ||
+		view != packetwire.OriginalPacketViewProfile || offline != 0 || mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		req.EventForwarding.GetRequestedMode() == management.ForwardingMode_FORWARDING_MODE_EVENTS ||
+		req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.OfflineTcpOriginalsVersion != 0 {
+		return status.Error(codes.InvalidArgument, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+	}
+	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
+		return status.Error(codes.Unauthenticated, "live TCP SIP original registration must match the verified client certificate")
+	}
+	if !p.supportsLiveTCPOriginals() {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+	}
+	return nil
+}
+
+func (p *Processor) decodeLiveTCPIngress(batch *data.PacketBatch) (*source.PacketBatch, error) {
+	if !p.supportsLiveTCPOriginals() {
+		return nil, status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+	}
+	if batch.GetSequence() == 0 || batch.GetMonitorEventAnalysis() != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_UNSPECIFIED {
+		return nil, status.Error(codes.InvalidArgument, "invalid live TCP SIP original data batch")
+	}
+	if signed := batch.GetSignedCapturePolicy(); len(signed) != 0 {
+		policy, err := filterpolicy.DecodeSignedSnapshot(signed)
+		if err != nil || policy.GetSnapshot().GetOwnerKind() == "li" {
+			return nil, status.Error(codes.PermissionDenied, "live TCP SIP originals require an ordinary capture policy")
+		}
+	}
+	if len(batch.LearnedEvidenceVersions) != 0 {
+		return nil, status.Error(codes.FailedPrecondition, "live TCP SIP original streams do not negotiate learned evidence")
+	}
+	if err := learnedwire.ValidateBatchEvidence(batch, nil); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	for _, packet := range batch.Packets {
+		if len(packet.GetCaptureSelectionProof()) != 0 {
+			return nil, status.Error(codes.FailedPrecondition, "live TCP SIP original streams do not support signed packet selection")
+		}
+	}
+	decoded, err := source.FromProtoBatchWithLiveTCPOriginalsE(batch)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid live TCP SIP original batch: %v", err)
+	}
+	return decoded, nil
+}

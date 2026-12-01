@@ -203,6 +203,7 @@ func TestBestEffortLiveFragmentRelayRejectsIncompatibleReadiness(t *testing.T) {
 		{"legacy", &data.StreamControl{PacketViewProfile: 1}, packetwire.ErrLiveFragmentOriginalsUnsupported},
 		{"provenance", &data.StreamControl{PacketViewProfile: 1, LiveFragmentOriginalsVersion: 1, OfflineProvenanceVersion: 1}, packetwire.ErrLiveFragmentOriginalsUnsupported},
 		{"learned", &data.StreamControl{PacketViewProfile: 1, LiveFragmentOriginalsVersion: 1, LearnedEvidenceVersions: []uint32{1}}, packetwire.ErrLiveFragmentOriginalsUnsupported},
+		{"live TCP", &data.StreamControl{PacketViewProfile: 1, LiveFragmentOriginalsVersion: 1, LiveTcpOriginalsVersion: 1}, packetwire.ErrLiveFragmentOriginalsUnsupported},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newLiveRelayFixture(1, test.ack)

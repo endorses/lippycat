@@ -43,6 +43,9 @@ func RejectOfflineProvenancePacket(packet *data.CapturedPacket) error {
 	if packet.OfflineTcpOriginals != nil {
 		return ErrOfflineTCPOriginalsUnsupported
 	}
+	if packet.LiveTcpOriginals != nil {
+		return ErrLiveTCPOriginalsUnsupported
+	}
 	if packet.OfflineProvenance != nil {
 		return ErrOfflineProvenanceUnsupported
 	}
@@ -67,7 +70,7 @@ func RejectOfflineProvenanceBatch(batch *data.PacketBatch) error {
 }
 
 // RejectOfflineProvenanceBatchWire scans only batch and packet field headers.
-// A field-19 presence fails before parsing or allocating its opaque subtree.
+// Sidecar presence fails before parsing or allocating its opaque subtree.
 func RejectOfflineProvenanceBatchWire(raw []byte) error { return rejectOfflineWire(raw, true) }
 func rejectOfflineWire(raw []byte, batch bool) error {
 	for len(raw) > 0 {
@@ -87,6 +90,9 @@ func rejectOfflineWire(raw []byte, batch bool) error {
 		}
 		if !batch && number == OfflineTCPOriginalsFieldNumber {
 			return ErrOfflineTCPOriginalsUnsupported
+		}
+		if !batch && number == LiveTCPOriginalsFieldNumber {
+			return ErrLiveTCPOriginalsUnsupported
 		}
 		if batch && number == 4 && kind == protowire.BytesType {
 			child, m := protowire.ConsumeBytes(raw)
@@ -252,6 +258,9 @@ func validateFilePacketHeader(packet *data.CapturedPacket) (OfflineProvenance, e
 	}
 	if packet.LiveFragmentOriginals != nil {
 		return none, ErrLiveFragmentOriginalsUnsupported
+	}
+	if packet.LiveTcpOriginals != nil {
+		return none, ErrLiveTCPOriginalsUnsupported
 	}
 	if err := rejectOfflineWire(packet.ProtoReflect().GetUnknown(), false); err != nil {
 		return none, err

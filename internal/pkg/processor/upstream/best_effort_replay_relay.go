@@ -244,7 +244,7 @@ func (s *bestEffortReplayRelay) Recv() (*data.StreamControl, error) {
 
 func replayRelayControlShape(control *data.StreamControl) bool {
 	return control != nil && len(control.ProtoReflect().GetUnknown()) == 0 && len(control.LearnedEvidenceVersions) == 0 && control.Error == "" && control.LiveFragmentOriginalsVersion == 0 &&
-		control.FlowControl >= data.FlowControl_FLOW_CONTINUE && control.FlowControl <= data.FlowControl_FLOW_RESUME
+		control.LiveTcpOriginalsVersion == 0 && control.FlowControl >= data.FlowControl_FLOW_CONTINUE && control.FlowControl <= data.FlowControl_FLOW_RESUME
 }
 
 func (s *bestEffortReplayRelay) CloseSend() error {

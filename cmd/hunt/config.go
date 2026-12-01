@@ -211,7 +211,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	config.EventSpoolMaxAge = maxAge
 	config.EventSpoolMaxBytes = maxBytes
 	config.TLSEnabled, config.TLSSkipVerify = !security.Insecure, security.SkipVerify
-	if config.PreserveFragmentOriginals {
+	if config.PreserveFragmentOriginals && !config.PreserveTCPOriginals {
 		if err := hunter.ValidateOfflinePacketDelivery(config); err != nil {
 			return hunter.Config{}, fmt.Errorf("%s: %w", hunterconfig.PreserveFragmentOriginalsSetting.Key, err)
 		}
@@ -317,6 +317,9 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		return hunter.Config{}, err
 	}
 	if err := hunter.ValidateOfflinePacketDelivery(config); err != nil {
+		if config.PreserveTCPOriginals {
+			return hunter.Config{}, fmt.Errorf("%s: %w", hunterconfig.PreserveTCPOriginalsSetting.Key, err)
+		}
 		return hunter.Config{}, fmt.Errorf("hunter.offline.files: %w", err)
 	}
 	return config, nil

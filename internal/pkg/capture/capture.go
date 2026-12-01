@@ -798,7 +798,10 @@ type CaptureOptions struct {
 	// RetainLiveTCPOriginals stamps eligible physical TCP observations when all
 	// live sources can share Ethernet framing in the local PCAP sinks.
 	RetainLiveTCPOriginals bool
-	liveTCPOriginalsReady  *bool // published with startGate after every source prepares
+	// RequireLiveTCPOriginals fails preparation if a requested source cannot
+	// supply physical Ethernet TCP records. Local tap can keep its fallback.
+	RequireLiveTCPOriginals bool
+	liveTCPOriginalsReady   *bool // published with startGate after every source prepares
 	// PhysicalPolicyGeneration identifies the current live source policy. It must
 	// be monotonic and nonblocking. Zero makes an original ineligible for grouping.
 	PhysicalPolicyGeneration func() uint64
@@ -1006,8 +1009,14 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	if onActivation != nil && sourceNodeID == "" {
 		return reportReady(nil, errors.New("capture activation observer requires a source node identity"))
 	}
-	if len(options) > 0 && options[len(options)-1].RetainLiveTCPOriginals {
-		options[len(options)-1].liveTCPOriginalsReady = new(bool)
+	if len(options) > 0 {
+		option := &options[len(options)-1]
+		if option.RequireLiveTCPOriginals && (!option.RetainLiveTCPOriginals || option.PhysicalPolicyGeneration == nil || sourceNodeID == "") {
+			return reportReady(nil, errors.New("retained live TCP SIP requires capture identity and a physical policy publication"))
+		}
+		if option.RetainLiveTCPOriginals {
+			option.liveTCPOriginalsReady = new(bool)
+		}
 	}
 	if len(options) > 0 && options[len(options)-1].retainsLiveFragmentOriginals() {
 		option := &options[len(options)-1]
@@ -1399,6 +1408,16 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 	if startupErr == nil {
 		startupErr = ctx.Err()
 	}
+	if startupErr == nil && len(options) > 0 {
+		option := &options[len(options)-1]
+		if option.liveTCPOriginalsReady != nil {
+			*option.liveTCPOriginalsReady = option.PhysicalPolicyGeneration != nil && supportsLiveTCPOriginals(compilerSources, sourceScopes)
+			if option.RequireLiveTCPOriginals && !*option.liveTCPOriginalsReady {
+				const reason = "live TCP SIP originals require native Ethernet capture on every source"
+				startupErr = newStartupError("", "prepare physical TCP SIP observations", errors.New(reason), reason)
+			}
+		}
+	}
 	if startupErr == nil && len(options) > 0 && options[len(options)-1].OnCaptureCompilerReady != nil {
 		lease := newCaptureCompilerLease(ctx, rand.Text(), compilerSources)
 		defer lease.revoke()
@@ -1421,12 +1440,6 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 		cancelGeneration()
 		wg.Wait()
 		return reportReady(nil, startupErr)
-	}
-	if len(options) > 0 {
-		option := &options[len(options)-1]
-		if option.liveTCPOriginalsReady != nil {
-			*option.liveTCPOriginalsReady = option.PhysicalPolicyGeneration != nil && supportsLiveTCPOriginals(compilerSources, sourceScopes)
-		}
 	}
 	if onActivation != nil {
 		if err := onActivation(sourceScopes[0].CaptureEpoch()); err != nil {

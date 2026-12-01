@@ -140,6 +140,8 @@ type PacketEnvelope struct {
 	// TCPOriginals borrows physical contributors for exact PCAP output. The result
 	// lease holds them through the writer without changing the analysis view.
 	TCPOriginals []*packetview.OriginalRecord `json:"-" yaml:"-"`
+	// LiveTCPProvenance accompanies physical originals on the negotiated live profile.
+	LiveTCPProvenance *packetview.LiveTCPProvenance `json:"-" yaml:"-"`
 	// TCPOriginalOrdinals carries the file indices for a finite transport group.
 	TCPOriginalOrdinals []uint64 `json:"-" yaml:"-"`
 

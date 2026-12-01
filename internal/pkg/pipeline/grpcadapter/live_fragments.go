@@ -20,6 +20,9 @@ func ToPacketBatchWithLiveFragmentOriginals(batch *pipeline.PacketBatch) (*data.
 		if envelope == nil {
 			return nil, fmt.Errorf("missing live packet envelope")
 		}
+		if envelope.LiveTCPProvenance != nil {
+			return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+		}
 		if envelope.Source.PacketProvenance != nil || envelope.Source.OfflineRepresentation != 0 || envelope.Source.Kind == pipeline.SourcePCAPReplay || envelope.Source.InputFile != "" || envelope.Source.ObservationScope.InputFile() != "" {
 			return nil, packetwire.ErrOfflineProvenanceUnsupported
 		}

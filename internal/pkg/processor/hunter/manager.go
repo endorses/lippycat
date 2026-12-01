@@ -70,6 +70,7 @@ type ConnectedHunter struct {
 	FragmentViewRecipeVersion                   uint32
 	LiveFragmentOriginalsVersion                uint32
 	OfflineTCPOriginalsVersion                  uint32
+	LiveTCPOriginalsVersion                     uint32
 	ReliableLiveFragmentCapture                 bool
 	RawLinkTypeOffer                            uint32
 	ForwardingMode                              management.ForwardingMode
@@ -156,6 +157,7 @@ type ForwardingContract struct {
 	FragmentViewRecipeVersion    uint32
 	LiveFragmentOriginalsVersion uint32
 	OfflineTCPOriginalsVersion   uint32
+	LiveTCPOriginalsVersion      uint32
 	ReliableLiveFragmentCapture  bool
 	RawLinkTypeOffer             uint32
 	Mode                         management.ForwardingMode
@@ -194,6 +196,10 @@ func (c *PacketStreamContract) LiveFragmentOriginalsVersion() uint32 {
 
 func (c *PacketStreamContract) OfflineTCPOriginalsVersion() uint32 {
 	return c.hunter.OfflineTCPOriginalsVersion
+}
+
+func (c *PacketStreamContract) LiveTCPOriginalsVersion() uint32 {
+	return c.hunter.LiveTCPOriginalsVersion
 }
 
 func (c *PacketStreamContract) ReliableLiveFragmentCapture() bool {
@@ -390,6 +396,14 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
+	if contract.LiveTCPOriginalsVersion != 0 && (contract.LiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion ||
+		offline != 0 || profile != packetwire.OriginalPacketViewProfile || contract.FragmentOriginalsVersion != 0 ||
+		contract.LiveFragmentOriginalsVersion != 0 || contract.OfflineTCPOriginalsVersion != 0 ||
+		contract.Mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		len(contract.PacketStreamGeneration) == 0 || len(contract.LossReportPeerFingerprint) == 0) {
+		m.mu.Unlock()
+		return nil, false, packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 
 	m.drainStreamAdmissionsLocked(m.hunters[hunterID])
 	if err := ctx.Err(); err != nil {
@@ -412,6 +426,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		FragmentViewRecipeVersion:    contract.FragmentViewRecipeVersion,
 		LiveFragmentOriginalsVersion: contract.LiveFragmentOriginalsVersion,
 		OfflineTCPOriginalsVersion:   contract.OfflineTCPOriginalsVersion,
+		LiveTCPOriginalsVersion:      contract.LiveTCPOriginalsVersion,
 		ReliableLiveFragmentCapture:  contract.ReliableLiveFragmentCapture,
 		RawLinkTypeOffer:             contract.RawLinkTypeOffer,
 		ID:                           hunterID,

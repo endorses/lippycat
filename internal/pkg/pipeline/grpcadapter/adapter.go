@@ -226,6 +226,21 @@ func ToPacketBatch(b *pipeline.PacketBatch) (*data.PacketBatch, error) {
 	return toPacketBatch(b, ToCapturedPacket)
 }
 
+// ToPacketBatchWithLogicalView explicitly projects verified logical products
+// to analysis and monitor consumers that use the standard packet view.
+func ToPacketBatchWithLogicalView(b *pipeline.PacketBatch) (*data.PacketBatch, error) {
+	return toPacketBatch(b, func(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
+		if e != nil && e.LiveTCPProvenance != nil {
+			// A legacy view can carry only the compatibility timestamp. Native
+			// outputs still use the envelope's exact completing capture time.
+			return capturedPacketWithTimestamp(e, true, func(at time.Time, _ bool) (int64, error) {
+				return packetwire.LiveFragmentTimestamp(at, true), nil
+			})
+		}
+		return capturedPacket(e, true)
+	})
+}
+
 func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope) (*data.CapturedPacket, error)) (*data.PacketBatch, error) {
 	if b == nil {
 		return nil, fmt.Errorf("convert packet batch: nil batch")
@@ -316,6 +331,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 }
 
 func ToCapturedPacket(e *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
+	if e != nil && e.LiveTCPProvenance != nil {
+		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	return capturedPacket(e, true)
 }
 

@@ -83,7 +83,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.Len(t, report.Resources, 70)
 	tcpOriginals := reportResource(t, report, PreserveTCPOriginalsSetting.Key)
 	require.Equal(t, false, tcpOriginals.Requested)
-	require.Equal(t, "inapplicable", tcpOriginals.Status)
+	require.Equal(t, "inactive", tcpOriginals.Status)
 	require.Nil(t, tcpOriginals.Effective)
 	for key, value := range map[string]uint64{sipretentionconfig.PayloadKey: sipretention.DefaultPayloadBytes, sipretentionconfig.MetadataKey: sipretention.DefaultMetadataBytes} {
 		item := reportResource(t, report, key)

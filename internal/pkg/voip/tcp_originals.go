@@ -231,12 +231,12 @@ type TCPContributors struct {
 }
 
 type tcpOriginalGroup struct {
-	refs           atomic.Int64
-	lease          *sipretention.Lease
-	markers        []*tcpOriginalMarker
-	records        []*packetview.OriginalRecord
-	finiteOrdinals []uint64
-	liveGeneration uint64
+	refs     atomic.Int64
+	lease    *sipretention.Lease
+	markers  []*tcpOriginalMarker
+	records  []*packetview.OriginalRecord
+	ordinals []uint64
+	live     packetview.LiveTCPProvenance
 }
 
 // FiniteOrdinals returns the file record positions corresponding to Records.
@@ -247,10 +247,10 @@ func (g *TCPContributors) FiniteOrdinals() []uint64 {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.group == nil {
+	if g.group == nil || g.group.live.PolicyGeneration != 0 {
 		return nil
 	}
-	return g.group.finiteOrdinals
+	return g.group.ordinals
 }
 
 // Records returns borrowed records in physical capture order. The slice and
@@ -278,7 +278,21 @@ func (g *TCPContributors) LiveCaptureGeneration() uint64 {
 	if g.group == nil {
 		return 0
 	}
-	return g.group.liveGeneration
+	return g.group.live.PolicyGeneration
+}
+
+// LiveObservation returns the shared physical capture facts and parallel
+// ordinals in file-independent capture order. The slice is borrowed.
+func (g *TCPContributors) LiveObservation() (packetview.LiveTCPProvenance, []uint64) {
+	if g == nil {
+		return packetview.LiveTCPProvenance{}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.group == nil || g.group.live.PolicyGeneration == 0 {
+		return packetview.LiveTCPProvenance{}, nil
+	}
+	return g.group.live, g.group.ordinals
 }
 
 // Retain creates independent result ownership using the same producer budget.
@@ -312,7 +326,7 @@ func (g *TCPContributors) Release() {
 		for _, marker := range group.markers {
 			marker.release(1)
 		}
-		group.markers, group.records, group.finiteOrdinals = nil, nil, nil
+		group.markers, group.records, group.ordinals = nil, nil, nil
 		group.lease.Release()
 	}
 	claim.Release()
@@ -368,18 +382,15 @@ func visitExactTCPOriginals(spans []sipRetainedRange, begin, end int64, visit fu
 
 func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TCPContributors, error) {
 	count := 0
-	var liveGeneration uint64
+	var completion *tcpOriginalMarker
 	if !visitExactTCPOriginals(s.retained, begin, end, func(original *tcpOriginalMarker) {
 		count++
-		liveGeneration = original.observation.liveGeneration
+		completion = original
 	}) {
 		return nil, nil
 	}
 	fixed := uint64(unsafe.Sizeof(tcpOriginalGroup{}) + unsafe.Sizeof(TCPContributors{}))
-	perRecord := uint64(unsafe.Sizeof((*tcpOriginalMarker)(nil)) + unsafe.Sizeof((*packetview.OriginalRecord)(nil)))
-	if liveGeneration == 0 {
-		perRecord += uint64(unsafe.Sizeof(uint64(0)))
-	}
+	perRecord := uint64(unsafe.Sizeof((*tcpOriginalMarker)(nil)) + unsafe.Sizeof((*packetview.OriginalRecord)(nil)) + unsafe.Sizeof(uint64(0)))
 	if uint64(count) > (math.MaxUint64-fixed)/perRecord {
 		return nil, sipretention.ErrTooLarge
 	}
@@ -405,16 +416,19 @@ func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TC
 			return nil, nil
 		}
 	}
-	group := &tcpOriginalGroup{lease: claim, markers: markers, records: make([]*packetview.OriginalRecord, count), liveGeneration: liveGeneration}
-	if liveGeneration == 0 {
-		group.finiteOrdinals = make([]uint64, count)
+	group := &tcpOriginalGroup{
+		lease: claim, markers: markers, records: make([]*packetview.OriginalRecord, count), ordinals: make([]uint64, count),
+	}
+	if policy := completion.observation.liveGeneration; policy != 0 {
+		group.live = packetview.LiveTCPProvenance{
+			CaptureEpoch: completion.scope.CaptureEpoch(), HandleIndex: completion.observation.liveHandle,
+			PolicyGeneration: policy, CompletionOrdinal: completion.observation.ordinal,
+		}
 	}
 	for i, original := range markers {
 		original.hold(1)
 		group.records[i] = original.record
-		if group.finiteOrdinals != nil {
-			group.finiteOrdinals[i] = original.observation.ordinal
-		}
+		group.ordinals[i] = original.observation.ordinal
 	}
 	group.refs.Store(1)
 	return &TCPContributors{group: group}, nil

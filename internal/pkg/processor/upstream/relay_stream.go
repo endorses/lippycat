@@ -66,6 +66,9 @@ func openRelayStream(ctx context.Context, conn *grpc.ClientConn, relayID string,
 	if ack.GetOfflineTcpOriginalsVersion() != 0 {
 		return nil, fmt.Errorf("ordinary relay readiness: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
 	}
+	if ack.GetLiveTcpOriginalsVersion() != 0 {
+		return nil, fmt.Errorf("ordinary relay readiness: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
+	}
 	bits, err := packetwire.ValidateLinkTypeSelection(limit, ack.GetRawLinkTypeBits())
 	if err != nil {
 		return nil, err
@@ -101,6 +104,9 @@ func (s *relayStream) Recv() (*data.StreamControl, error) {
 	control, err := s.RelayDataService_StreamRelayPacketsClient.Recv()
 	if err == nil && control.GetOfflineTcpOriginalsVersion() != 0 {
 		return nil, fmt.Errorf("ordinary relay control: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
+	}
+	if err == nil && control.GetLiveTcpOriginalsVersion() != 0 {
+		return nil, fmt.Errorf("ordinary relay control: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
 	}
 	if err == nil && (control == nil || control.RawLinkTypeBits != 0 || control.PacketViewProfile != 0 || control.LiveFragmentOriginalsVersion != 0) {
 		return nil, fmt.Errorf("relay raw link-type negotiation changed after readiness")

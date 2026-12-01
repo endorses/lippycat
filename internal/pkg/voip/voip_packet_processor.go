@@ -21,12 +21,13 @@ import (
 
 // VoIPPacketProcessor processes VoIP packets (SIP/RTP) with buffering for hunter mode
 type VoIPPacketProcessor struct {
-	smsClock             *observationclock.Clock
-	udpHandler           *UDPPacketHandler
-	tcpHandler           *HunterForwardHandler      // Optional: for wiring ApplicationFilter to TCP handler
-	assembler            *pipeline.ReassemblyEngine // TCP stream assembler for SIP reassembly
-	config               *Config
-	preserveTCPOriginals bool
+	smsClock                 *observationclock.Clock
+	udpHandler               *UDPPacketHandler
+	tcpHandler               *HunterForwardHandler      // Optional: for wiring ApplicationFilter to TCP handler
+	assembler                *pipeline.ReassemblyEngine // TCP stream assembler for SIP reassembly
+	config                   *Config
+	preserveTCPOriginals     bool
+	preserveLiveTCPOriginals bool
 }
 
 // NewVoIPPacketProcessor creates a packet processor for VoIP buffering in hunter mode
@@ -52,6 +53,12 @@ func (p *VoIPPacketProcessor) SetTCPHandler(handler *HunterForwardHandler) {
 // the ordered finite packet publisher. Set it before admitting observations.
 func (p *VoIPPacketProcessor) SetPreserveTCPOriginals(enabled bool) {
 	p.preserveTCPOriginals = enabled
+}
+
+// SetPreserveLiveTCPOriginals enables native contributor collection for a
+// negotiated live packet stream. Configure it before admitting observations.
+func (p *VoIPPacketProcessor) SetPreserveLiveTCPOriginals(enabled bool) {
+	p.preserveLiveTCPOriginals = enabled
 }
 
 // Close drains the independently buffered SIP sinks owned by both transports.
@@ -143,6 +150,25 @@ func (p *VoIPPacketProcessor) SetApplicationFilter(filter ApplicationFilter) {
 	}
 }
 
+func (p *VoIPPacketProcessor) tcpOriginalEligible(info capture.PacketInfo, kind pipeline.SourceKind) bool {
+	if p.tcpHandler == nil {
+		return false
+	}
+	switch kind {
+	case pipeline.SourcePCAPReplay:
+		return p.preserveTCPOriginals && p.tcpHandler.finitePublication != nil && info.Provenance != nil &&
+			capture.OfflineTCPSIPOriginalRecordEligible(info.OriginalRecord(), info.Provenance.Context)
+	case pipeline.SourceLiveCapture:
+		if !p.preserveLiveTCPOriginals || p.tcpHandler.finitePublication != nil {
+			return false
+		}
+		_, stamped := capture.LiveTCPOriginalObservationForPacket(info.Packet)
+		return stamped && capture.LiveTCPSIPOriginalRecordEligible(info.OriginalRecord())
+	default:
+		return false
+	}
+}
+
 // ProcessPacket processes a packet and returns true if it should be forwarded immediately.
 // Returns false if the packet was buffered (waiting for filter decision) or filtered out.
 func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
@@ -182,11 +208,8 @@ func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 				logger.Error("Refused hunter TCP packet with invalid physical provenance", "error", err)
 				return false
 			}
-			// Ineligible physical shapes still reach the ordinary SIP parser.
-			// Only the checked Ethernet file representation can form a group.
-			if p.preserveTCPOriginals && env.Source.Kind == pipeline.SourcePCAPReplay && p.tcpHandler != nil &&
-				p.tcpHandler.finitePublication != nil && pktInfo.Provenance != nil &&
-				capture.OfflineTCPSIPOriginalRecordEligible(pktInfo.OriginalRecord(), pktInfo.Provenance.Context) {
+			// Ineligible records still reach the ordinary SIP parser.
+			if p.tcpOriginalEligible(pktInfo, env.Source.Kind) {
 				marker, release, err := RetainTCPOriginal(pktInfo, p.tcpHandler.sipRetention)
 				if err != nil {
 					if p.tcpHandler.onSIPRetentionError != nil {

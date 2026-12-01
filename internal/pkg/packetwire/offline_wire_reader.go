@@ -81,6 +81,9 @@ func rejectOfflineReader(reader *io.LimitedReader, batch bool) error {
 		if !batch && number == OfflineTCPOriginalsFieldNumber {
 			return ErrOfflineTCPOriginalsUnsupported
 		}
+		if !batch && number == LiveTCPOriginalsFieldNumber {
+			return ErrLiveTCPOriginalsUnsupported
+		}
 		switch kind {
 		case protowire.VarintType:
 			if _, err := readOfflineVarint(reader); err != nil {

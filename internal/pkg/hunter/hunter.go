@@ -47,6 +47,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -86,7 +87,7 @@ type Config struct {
 	CaptureInterfaces func() []pcaptypes.PcapInterface
 	// PreserveFragmentOriginals retains exact physical VoIP fragment records in a supported packet profile.
 	PreserveFragmentOriginals bool
-	// PreserveTCPOriginals retains exact independently selected finite TCP SIP records.
+	// PreserveTCPOriginals retains complete independently selected TCP SIP records.
 	PreserveTCPOriginals bool
 	// LiveObservationNow controls live capture retention for this hunter.
 	LiveObservationNow     func() time.Time
@@ -523,6 +524,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		ESPConfig:                    config.ESPConfig,
 		ReassembleIPFragments:        config.VoIPMode,
 		RetainFragmentOriginals:      config.PreserveFragmentOriginals,
+		RetainLiveTCPOriginals:       config.preservesLiveTCPOriginals(),
 		CaptureInterfaces:            config.CaptureInterfaces,
 		LiveObservationNow:           liveNow,
 		FilterInstaller:              admissionInstaller,
@@ -835,7 +837,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	observationClock := h.packetStartupClock
 	appFilter, err := NewApplicationFilterWithObservationClock(gpuConfig, h.detectorLimits, observationClock)
 	if err != nil {
-		if h.usingVoIPEventSink() || h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" || h.config.preservesLiveFragmentOriginals() {
+		if h.usingVoIPEventSink() || h.config.MediaAdmission != nil || h.config.FilterPolicy.Owner == "li" || h.config.preservesLiveFragmentOriginals() || h.config.preservesLiveTCPOriginals() {
 			return h.startError(fmt.Errorf("initialize required admission selection filter: %w", err))
 		}
 		logger.Warn("Failed to initialize application filter, continuing without it", "error", err)
@@ -995,7 +997,8 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			RetainedOutputOnly:            recoveringPackets,
 			BestEffortReplayIdentity:      h.bestEffortReplayOffer(),
 			PreserveFragmentOriginals:     h.config.PreserveFragmentOriginals && h.captureManager.IsOffline() || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
-			PreserveTCPOriginals:          h.config.PreserveTCPOriginals,
+			PreserveTCPOriginals:          h.config.PreserveTCPOriginals && h.IsOfflineCapture(),
+			PreserveLiveTCPOriginals:      h.config.preservesLiveTCPOriginals(),
 			PreserveLiveFragmentOriginals: liveFragmentContract,
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
@@ -2089,19 +2092,42 @@ func (h *Hunter) ForwardPacketInfoWithSelectionChecks(info capture.PacketInfo, m
 // ForwardPacketInfoWithSelectionChecksContext lets the finite VoIP owner wait
 // outside the parser and policy locks with the original association and proof.
 func (h *Hunter) ForwardPacketInfoWithSelectionChecksContext(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, release func()) error {
-	return h.forwardPacketInfoWithSelectionChecks(ctx, info, metadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local, release, nil)
+	return h.forwardPacketInfoWithSelectionChecks(ctx, info, metadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local, release, nil, nil)
 }
 
 // PreserveTCPOriginals reports the immutable startup-time choice to the native
 // VoIP capture owner.
 func (h *Hunter) PreserveTCPOriginals() bool {
-	return h.config.PreserveTCPOriginals
+	return h.config.PreserveTCPOriginals && h.IsOfflineCapture()
+}
+
+func (h *Hunter) PreserveLiveTCPOriginals() bool {
+	return h.config.preservesLiveTCPOriginals()
+}
+
+// ForwardLiveTCPOriginals consumes the contributor lease on every outcome.
+// The queued logical message keeps its own selection checks.
+func (h *Hunter) ForwardLiveTCPOriginals(info capture.PacketInfo, metadata *data.PacketMetadata, provenance packetview.LiveTCPProvenance, direct, inherited []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, releaseOriginals func()) error {
+	if !h.PreserveLiveTCPOriginals() || len(info.TCPOriginals) == 0 || len(info.TCPOriginals) != len(info.TCPOriginalOrdinals) ||
+		releaseOriginals == nil || info.Provenance != nil || local == nil || len(local.Direct) == 0 ||
+		provenance.CaptureEpoch == "" || provenance.CaptureEpoch != info.ObservationScope.CaptureEpoch() {
+		if releaseOriginals != nil {
+			releaseOriginals()
+		}
+		return fmt.Errorf("live TCP SIP originals require owned live best-effort forwarding")
+	}
+	if h.captureManager == nil || !h.captureManager.LiveFragmentPolicyCurrent(provenance.PolicyGeneration) {
+		releaseOriginals()
+		info.TCPOriginals, info.TCPOriginalOrdinals = nil, nil
+		return h.ForwardPacketInfoWithSelectionChecks(info, metadata, direct, inherited, proof, association, selectionCurrent, local)
+	}
+	return h.forwardPacketInfoWithSelectionChecks(nil, info, metadata, direct, inherited, proof, association, selectionCurrent, local, nil, releaseOriginals, &provenance)
 }
 
 // ForwardPacketInfoWithTCPOriginalsContext consumes the separate TCP frame
 // and selection releases. The frames stay charged after the batch seals.
 func (h *Hunter) ForwardPacketInfoWithTCPOriginalsContext(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, release, releaseOriginals func()) error {
-	if !h.config.PreserveTCPOriginals || h.bestEffortReplay == nil || ctx == nil || len(info.TCPOriginals) == 0 ||
+	if !h.PreserveTCPOriginals() || h.bestEffortReplay == nil || ctx == nil || len(info.TCPOriginals) == 0 ||
 		len(info.TCPOriginals) != len(info.TCPOriginalOrdinals) || releaseOriginals == nil ||
 		info.Provenance == nil || !info.Provenance.Derived || local == nil || len(local.Direct) == 0 {
 		if release != nil {
@@ -2112,10 +2138,10 @@ func (h *Hunter) ForwardPacketInfoWithTCPOriginalsContext(ctx context.Context, i
 		}
 		return fmt.Errorf("TCP SIP originals require owned finite best-effort forwarding")
 	}
-	return h.forwardPacketInfoWithSelectionChecks(ctx, info, metadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local, release, releaseOriginals)
+	return h.forwardPacketInfoWithSelectionChecks(ctx, info, metadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local, release, releaseOriginals, nil)
 }
 
-func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, release, releaseOriginals func()) error {
+func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, release, releaseOriginals func(), liveTCP *packetview.LiveTCPProvenance) error {
 	releaseInput := func() {
 		if release != nil {
 			release()
@@ -2130,7 +2156,7 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 	}
 	if releaseOriginals == nil && (len(info.TCPOriginals) != 0 || len(info.TCPOriginalOrdinals) != 0) {
 		releaseInput()
-		return fmt.Errorf("TCP SIP originals require owned finite best-effort forwarding")
+		return fmt.Errorf("TCP SIP originals require owned best-effort forwarding")
 	}
 	if generation := info.FragmentOriginalRecords().PhysicalPolicyGeneration(); generation != 0 &&
 		(h.captureManager == nil || !h.captureManager.LiveFragmentPolicyCurrent(generation)) {
@@ -2157,6 +2183,12 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 	}
 
 	envelope := h.convertPacket(info)
+	if liveTCP != nil {
+		envelope.TCPOriginals = info.TCPOriginals
+		envelope.TCPOriginalOrdinals = info.TCPOriginalOrdinals
+		envelope.LiveTCPProvenance = liveTCP
+		envelope.Source.CaptureEpoch = liveTCP.CaptureEpoch
+	}
 	envelope.ReleaseCaptureSelection = release
 	envelope.ReleaseRetainedPacket = releaseOriginals
 	envelope.LocalSelection = local.Clone()
@@ -2185,6 +2217,9 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 		return nil
 	})
 	if err != nil {
+		if liveTCP != nil {
+			envelope.ReleaseForwardingPayload()
+		}
 		return err
 	}
 	if full {

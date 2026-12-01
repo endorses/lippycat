@@ -27,3 +27,28 @@ func encodeLiveFragmentBatch(batch *pipeline.PacketBatch, stream data.DataServic
 	}
 	return wire, nil
 }
+
+func (m *Manager) stripStaleLiveTCPOriginals(packet *pipeline.PacketEnvelope) {
+	if !m.config.PreserveLiveTCPOriginals || packet.LiveTCPProvenance == nil ||
+		m.config.LiveFragmentPolicyCurrent(packet.LiveTCPProvenance.PolicyGeneration) {
+		return
+	}
+	packet.TCPOriginals = nil
+	packet.TCPOriginalOrdinals = nil
+	packet.LiveTCPProvenance = nil
+}
+
+func encodeLiveTCPBatch(batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
+	peer, ok := stream.(interface{ LiveTCPOriginalsVersion() uint32 })
+	if !ok || peer.LiveTCPOriginalsVersion() != packetwire.LiveTCPOriginalsVersion {
+		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
+	}
+	wire, err := grpcadapter.ToPacketBatchWithLiveTCPOriginals(batch)
+	if err != nil {
+		return nil, err
+	}
+	if err := packetwire.ValidateBatchWithLiveTCPOriginals(wire, packetwire.PeerPacketViewProfile(stream)); err != nil {
+		return nil, err
+	}
+	return wire, nil
+}

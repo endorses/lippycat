@@ -77,15 +77,23 @@ func TestSipStreamFactory_MaxStreamsCapIsAtomicAcrossShards(t *testing.T) {
 	assert.Equal(t, int64(cfg.MaxStreams), factory.GetActiveGoroutines())
 }
 
+func tcpStreamLimitTestNetwork(t *testing.T) gopacket.Flow {
+	t.Helper()
+	flow, err := gopacket.FlowFromEndpoints(
+		layers.NewIPEndpoint([]byte{192, 0, 2, 1}), layers.NewIPEndpoint([]byte{192, 0, 2, 2}))
+	require.NoError(t, err)
+	return flow
+}
+
 func TestSipStreamFactory_SharedLimitIsAtomicAcrossFactories(t *testing.T) {
 	cfg := *DefaultConfig()
 	cfg.MaxStreams = 2
 	cfg = WithSharedTCPStreamLimit(WithSIPRetention(cfg))
-	first := NewSipStreamFactoryWithConfig(t.Context(), &recordingSIPHandler{}, cfg, nil).(*sipStreamFactory)
-	second := NewSipStreamFactoryWithConfig(t.Context(), &recordingSIPHandler{}, cfg, nil).(*sipStreamFactory)
+	first := NewSipStreamFactoryWithConfig(t.Context(), NewLocalFileHandler(TestCallTracker(t)), cfg, nil).(*sipStreamFactory)
+	second := NewSipStreamFactoryWithConfig(t.Context(), NewLocalFileHandler(TestCallTracker(t)), cfg, nil).(*sipStreamFactory)
 	t.Cleanup(func() { require.NoError(t, first.Shutdown()); require.NoError(t, second.Shutdown()) })
 
-	network := testNetFlow(t, "192.0.2.1", "192.0.2.2")
+	network := tcpStreamLimitTestNetwork(t)
 	transport, _ := gopacket.FlowFromEndpoints(layers.NewTCPPortEndpoint(15060), layers.NewTCPPortEndpoint(5060))
 	const attempts = 32
 	start := make(chan struct{})
@@ -115,10 +123,10 @@ func TestSipStreamFactory_SharedLimitReleasesOnlyAfterBothDirections(t *testing.
 	cfg := *DefaultConfig()
 	cfg.MaxStreams = 1
 	cfg = WithSharedTCPStreamLimit(WithSIPRetention(cfg))
-	first := NewSipStreamFactoryWithConfig(t.Context(), &recordingSIPHandler{}, cfg, nil).(*sipStreamFactory)
-	second := NewSipStreamFactoryWithConfig(t.Context(), &recordingSIPHandler{}, cfg, nil).(*sipStreamFactory)
+	first := NewSipStreamFactoryWithConfig(t.Context(), NewLocalFileHandler(TestCallTracker(t)), cfg, nil).(*sipStreamFactory)
+	second := NewSipStreamFactoryWithConfig(t.Context(), NewLocalFileHandler(TestCallTracker(t)), cfg, nil).(*sipStreamFactory)
 	t.Cleanup(func() { require.NoError(t, first.Shutdown()); require.NoError(t, second.Shutdown()) })
-	network := testNetFlow(t, "192.0.2.1", "192.0.2.2")
+	network := tcpStreamLimitTestNetwork(t)
 	transport, _ := gopacket.FlowFromEndpoints(layers.NewTCPPortEndpoint(15060), layers.NewTCPPortEndpoint(5060))
 	left := first.New(network, transport, &layers.TCP{}, nil).(*bufferedSIPStream)
 	defer left.ReassemblyComplete(nil)
@@ -146,9 +154,9 @@ func TestSipStreamFactory_SharedLimitRollsBackRetentionRefusal(t *testing.T) {
 	cfg := *DefaultConfig()
 	cfg.MaxStreams = 1
 	cfg = WithSharedTCPStreamLimit(cfg)
-	second := NewSipStreamFactoryWithConfig(t.Context(), &recordingSIPHandler{}, cfg, nil).(*sipStreamFactory)
+	second := NewSipStreamFactoryWithConfig(t.Context(), NewLocalFileHandler(TestCallTracker(t)), cfg, nil).(*sipStreamFactory)
 	t.Cleanup(func() { require.NoError(t, second.Shutdown()) })
-	network := testNetFlow(t, "192.0.2.1", "192.0.2.2")
+	network := tcpStreamLimitTestNetwork(t)
 	transport, _ := gopacket.FlowFromEndpoints(layers.NewTCPPortEndpoint(15060), layers.NewTCPPortEndpoint(5060))
 	cfg.SIPRetention = sipretention.New(1, 1)
 	var admitted reassembly.Stream
@@ -156,7 +164,7 @@ func TestSipStreamFactory_SharedLimitRollsBackRetentionRefusal(t *testing.T) {
 		require.Error(t, err)
 		admitted = second.New(network, transport, &layers.TCP{}, nil)
 	}
-	first := NewSipStreamFactoryWithConfig(t.Context(), &recordingSIPHandler{}, cfg, nil).(*sipStreamFactory)
+	first := NewSipStreamFactoryWithConfig(t.Context(), NewLocalFileHandler(TestCallTracker(t)), cfg, nil).(*sipStreamFactory)
 	t.Cleanup(func() { require.NoError(t, first.Shutdown()) })
 	require.Nil(t, first.New(network, transport, &layers.TCP{}, nil))
 	require.Zero(t, first.GetActiveGoroutines())

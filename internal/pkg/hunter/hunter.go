@@ -953,7 +953,9 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	// Retained live groups require the versioned route even when new capture
 	// no longer requests physical groups in this run.
 	liveFragmentContract := h.config.preservesLiveFragmentOriginals() || h.packetSpool != nil && h.packetSpool.LiveFragmentOriginalsVersion() != 0
-	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && !liveFragmentContract && h.filterManager.SharedStartupReady()
+	liveTCPContract := h.config.preservesLiveTCPOriginals()
+	waitForLivePacketReadiness := liveFragmentContract || liveTCPContract
+	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && !waitForLivePacketReadiness && h.filterManager.SharedStartupReady()
 	if !recoveringPackets && !blockedPackets {
 		if err := h.startPacketProducer(); err != nil {
 			return h.startError(err)
@@ -998,7 +1000,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			BestEffortReplayIdentity:      h.bestEffortReplayOffer(),
 			PreserveFragmentOriginals:     h.config.PreserveFragmentOriginals && h.captureManager.IsOffline() || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
 			PreserveTCPOriginals:          h.PreserveTCPOriginals() || h.packetSpool != nil && h.packetSpool.OfflineTCPOriginalsVersion() != 0,
-			PreserveLiveTCPOriginals:      h.config.preservesLiveTCPOriginals(),
+			PreserveLiveTCPOriginals:      liveTCPContract,
 			PreserveLiveFragmentOriginals: liveFragmentContract,
 			PacketPassRetryAllowed: func() bool {
 				if h.packetSpool == nil {
@@ -1148,7 +1150,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 				return h.startError(errors.New("finite capture forwarding mode differs from configured mode"))
 			}
 		} else {
-			if liveFragmentContract {
+			if waitForLivePacketReadiness {
 				ready, cancel := context.WithCancel(h.ctx)
 				stop := context.AfterFunc(ctx, cancel)
 				mode, err := h.connectionManager.WaitAcceptedMode(ready)
@@ -1159,10 +1161,10 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 					return nil
 				}
 				if err != nil {
-					return h.startError(fmt.Errorf("wait for live fragment packet readiness: %w", err))
+					return h.startError(fmt.Errorf("wait for live original packet readiness: %w", err))
 				}
 				if mode != management.ForwardingMode_FORWARDING_MODE_PACKETS {
-					return h.startError(errors.New("live fragment capture requires negotiated packet forwarding mode"))
+					return h.startError(errors.New("preserving live packet originals requires negotiated packet forwarding mode"))
 				}
 			}
 			select {

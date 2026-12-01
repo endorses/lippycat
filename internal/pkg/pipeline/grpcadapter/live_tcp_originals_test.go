@@ -57,6 +57,9 @@ func TestLiveTCPOriginalsRoundTripKeepsCaptureOrderAndExactTime(t *testing.T) {
 	group := wire.Packets[0].LiveTcpOriginals
 	require.Equal(t, second, group.Records[0].Data)
 	require.Equal(t, first, group.Records[1].Data)
+	beforeVerification := proto.CloneOf(wire)
+	require.NoError(t, VerifyPacketBatchWithLiveTCPOriginals(wire))
+	require.True(t, proto.Equal(beforeVerification, wire), "transit verification preserves the wire batch")
 	decoded, err := FromPacketBatchWithLiveTCPOriginals(wire)
 	require.NoError(t, err)
 	recovered := decoded.Packets[0]
@@ -123,6 +126,7 @@ func TestLiveTCPOriginalsRejectMalformedOrForgedGroups(t *testing.T) {
 		{"duplicate ordinal", func(b *data.PacketBatch) { b.Packets[0].LiveTcpOriginals.Records[1].PhysicalOrdinal = 5 }},
 		{"unavailable timestamp", func(b *data.PacketBatch) { b.Packets[0].LiveTcpOriginals.Records[1].Capture.Timestamp = nil }},
 		{"different interface index", func(b *data.PacketBatch) { b.Packets[0].LiveTcpOriginals.Records[1].Capture.InterfaceIndex = 99 }},
+		{"unmarked observation domain", func(b *data.PacketBatch) { b.Packets[0].ObservationDomain = 1 }},
 		{"unsigned inherited selection", func(b *data.PacketBatch) { b.Packets[0].InheritedMatchedFilterIds = []string{"inherited"} }},
 		{"signed packet selection", func(b *data.PacketBatch) { b.Packets[0].CaptureSelectionProof = []byte{1} }},
 		{"learned offer", func(b *data.PacketBatch) { b.LearnedEvidenceVersions = []uint32{1} }},
@@ -138,6 +142,7 @@ func TestLiveTCPOriginalsRejectMalformedOrForgedGroups(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			in := proto.CloneOf(wire)
 			test.mutate(in)
+			require.Error(t, VerifyPacketBatchWithLiveTCPOriginals(in))
 			got, err := FromPacketBatchWithLiveTCPOriginals(in)
 			require.Error(t, err)
 			require.Nil(t, got)

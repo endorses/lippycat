@@ -17,17 +17,23 @@ import (
 
 // Every origin uses one bounded, versioned stream through each packet relay.
 // Retiring either adjacent registration ends the route, including while idle.
-func (p *Processor) openLiveFragmentRelay(ctx context.Context, origin string, retired <-chan struct{}) (upstream.LiveFragmentRelay, context.Context, func(), error) {
+func (p *Processor) openLivePacketRelay(ctx context.Context, origin string, retired <-chan struct{}, tcpOriginals bool) (upstream.LiveFragmentRelay, context.Context, func(), error) {
 	release, err := p.attachLiveFragmentRelay(origin)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if p.supportsLiveFragmentIngress() {
+	terminal := p.supportsLiveFragmentIngress()
+	unsupported := packetwire.ErrLiveFragmentOriginalsUnsupported
+	if tcpOriginals {
+		terminal = p.supportsLiveTCPOriginals()
+		unsupported = packetwire.ErrLiveTCPOriginalsUnsupported
+	}
+	if terminal {
 		return nil, ctx, release, nil
 	}
 	if !p.supportsLiveFragmentPacketRelay() {
 		release()
-		return nil, nil, nil, status.Error(codes.FailedPrecondition, packetwire.ErrLiveFragmentOriginalsUnsupported.Error())
+		return nil, nil, nil, status.Error(codes.FailedPrecondition, unsupported.Error())
 	}
 	forwardCtx, cancel := context.WithCancelCause(ctx)
 	go func() {
@@ -37,9 +43,13 @@ func (p *Processor) openLiveFragmentRelay(ctx context.Context, origin string, re
 			cancel(packetRegistrationRetired(ctx))
 		}
 	}()
-	relay, err := p.upstreamManager.OpenLiveFragmentRelay(forwardCtx, origin)
+	open := p.upstreamManager.OpenLiveFragmentRelay
+	if tcpOriginals {
+		open = p.upstreamManager.OpenLiveTCPRelay
+	}
+	relay, err := open(forwardCtx, origin)
 	if err != nil {
-		err = liveFragmentRelayError(forwardCtx, err)
+		err = livePacketRelayError(forwardCtx, err)
 		cancel(nil)
 		release()
 		return nil, nil, nil, err
@@ -48,20 +58,20 @@ func (p *Processor) openLiveFragmentRelay(ctx context.Context, origin string, re
 		select {
 		case <-forwardCtx.Done():
 		case <-relay.RouteDone():
-			cancel(status.Error(codes.Unavailable, "live fragment relay route retired"))
+			cancel(status.Error(codes.Unavailable, "live packet relay route retired"))
 		}
 	}()
 	closeRoute := func() {
 		cancel(nil)
 		if err := relay.CloseSend(); err != nil {
-			logger.Error("Close upstream live fragment stream", "origin", origin, "error", err)
+			logger.Error("Close upstream live packet stream", "origin", origin, "error", err)
 		}
 		release()
 	}
 	return relay, forwardCtx, closeRoute, nil
 }
 
-func liveFragmentRelayError(ctx context.Context, err error) error {
+func livePacketRelayError(ctx context.Context, err error) error {
 	if rpc, ok := status.FromError(err); ok && rpc.Code() != codes.Canceled && rpc.Code() != codes.DeadlineExceeded {
 		return err
 	}
@@ -71,25 +81,31 @@ func liveFragmentRelayError(ctx context.Context, err error) error {
 		}
 		return cause
 	}
-	if errors.Is(err, packetwire.ErrLiveFragmentOriginalsUnsupported) {
+	if errors.Is(err, packetwire.ErrLiveFragmentOriginalsUnsupported) || errors.Is(err, packetwire.ErrLiveTCPOriginalsUnsupported) {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if errors.Is(err, io.EOF) {
-		return status.Error(codes.Unavailable, "upstream live fragment stream closed")
+		return status.Error(codes.Unavailable, "upstream live packet stream closed")
 	}
 	return err
 }
 
-func forwardLiveFragmentBatch(ctx context.Context, relay upstream.LiveFragmentRelay, batch *data.PacketBatch) (data.FlowControl, error) {
+func forwardLivePacketBatch(ctx context.Context, relay upstream.LiveFragmentRelay, batch *data.PacketBatch) (data.FlowControl, error) {
 	if err := relay.Send(batch); err != nil {
-		return data.FlowControl_FLOW_CONTINUE, liveFragmentRelayError(ctx, err)
+		if errors.Is(err, io.EOF) {
+			// The sending side can close before the peer's status arrives.
+			if _, receiveErr := relay.Recv(); receiveErr != nil {
+				err = receiveErr
+			}
+		}
+		return data.FlowControl_FLOW_CONTINUE, livePacketRelayError(ctx, err)
 	}
 	ack, err := relay.Recv()
 	if err != nil {
-		return data.FlowControl_FLOW_CONTINUE, liveFragmentRelayError(ctx, err)
+		return data.FlowControl_FLOW_CONTINUE, livePacketRelayError(ctx, err)
 	}
 	if ack.AckSequence != batch.Sequence {
-		return data.FlowControl_FLOW_CONTINUE, status.Error(codes.FailedPrecondition, "upstream live fragment acknowledgement does not match the batch")
+		return data.FlowControl_FLOW_CONTINUE, status.Error(codes.FailedPrecondition, "upstream live packet acknowledgement does not match the batch")
 	}
 	return ack.FlowControl, nil
 }

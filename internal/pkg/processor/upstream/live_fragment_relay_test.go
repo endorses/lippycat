@@ -43,7 +43,7 @@ func newLiveRelayFixture(version uint32, readiness *data.StreamControl) *liveRel
 			return err
 		}
 		ack := &data.StreamControl{}
-		live := open.LiveFragmentOriginalsVersion != 0
+		live := open.LiveFragmentOriginalsVersion != 0 || open.LiveTcpOriginalsVersion != 0
 		if live {
 			f.opens <- open
 			if f.rejectOpen != nil {
@@ -80,7 +80,8 @@ func newLiveRelayFixture(version uint32, readiness *data.StreamControl) *liveRel
 			f.payloads <- message
 			response := &data.StreamControl{AckSequence: message.Batch.Sequence}
 			if message.Batch.Sequence == 3 {
-				response.LiveFragmentOriginalsVersion = 1
+				response.LiveFragmentOriginalsVersion = open.LiveFragmentOriginalsVersion
+				response.LiveTcpOriginalsVersion = open.LiveTcpOriginalsVersion
 			}
 			if message.Batch.Sequence == 5 {
 				response.Error = "processor rejected the batch"

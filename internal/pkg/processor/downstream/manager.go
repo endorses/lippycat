@@ -40,6 +40,7 @@ type ProcessorInfo struct {
 	mu sync.Mutex
 
 	bestEffortLiveFragmentOriginalsVersion uint32
+	bestEffortLiveTCPOriginalsVersion      uint32
 	bestEffortReplayRelayVersion           uint32
 	reliableOfflineTCPOriginalsVersion     uint32
 
@@ -95,6 +96,7 @@ type ForwardingContract struct {
 	SemanticProfileRevision      uint32
 
 	BestEffortLiveFragmentOriginalsVersion uint32
+	BestEffortLiveTCPOriginalsVersion      uint32
 	BestEffortReplayRelayVersion           uint32
 	ReliableOfflineTCPOriginalsVersion     uint32
 }
@@ -144,6 +146,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		SemanticProfileRevision:      p.SemanticProfileRevision,
 
 		BestEffortLiveFragmentOriginalsVersion: p.bestEffortLiveFragmentOriginalsVersion,
+		BestEffortLiveTCPOriginalsVersion:      p.bestEffortLiveTCPOriginalsVersion,
 		BestEffortReplayRelayVersion:           p.bestEffortReplayRelayVersion,
 		ReliableOfflineTCPOriginalsVersion:     p.reliableOfflineTCPOriginalsVersion,
 	}
@@ -279,6 +282,10 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 			return errors.New("live physical fragment relay requires a supported version, original packet view, and authenticated packet registration")
 		}
 	}
+	if contract.BestEffortLiveTCPOriginalsVersion != 0 && (contract.BestEffortLiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion ||
+		profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
 	if contract.BestEffortReplayRelayVersion != 0 && (contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
 		return errors.New("best-effort replay relay requires exact file provenance and an authenticated packet registration")
@@ -333,6 +340,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.FragmentViewRecipeVersion = contract.FragmentViewRecipeVersion
 		existing.LiveFragmentOriginalsVersion = contract.LiveFragmentOriginalsVersion
 		existing.bestEffortLiveFragmentOriginalsVersion = contract.BestEffortLiveFragmentOriginalsVersion
+		existing.bestEffortLiveTCPOriginalsVersion = contract.BestEffortLiveTCPOriginalsVersion
 		existing.bestEffortReplayRelayVersion = contract.BestEffortReplayRelayVersion
 		existing.reliableOfflineTCPOriginalsVersion = contract.ReliableOfflineTCPOriginalsVersion
 		existing.ForwardingMode = contract.Mode
@@ -413,6 +421,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		conn:                         conn,
 
 		bestEffortLiveFragmentOriginalsVersion: contract.BestEffortLiveFragmentOriginalsVersion,
+		bestEffortLiveTCPOriginalsVersion:      contract.BestEffortLiveTCPOriginalsVersion,
 		bestEffortReplayRelayVersion:           contract.BestEffortReplayRelayVersion,
 		reliableOfflineTCPOriginalsVersion:     contract.ReliableOfflineTCPOriginalsVersion,
 	}

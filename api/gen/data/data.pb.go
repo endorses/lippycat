@@ -1288,8 +1288,11 @@ type RelayPacketMessage struct {
 	LiveFragmentOrigin           string `protobuf:"bytes,8,opt,name=live_fragment_origin,json=liveFragmentOrigin,proto3" json:"live_fragment_origin,omitempty"`
 	// Payload-free open for one finite best-effort file replay pass.
 	BestEffortReplayOpen *BestEffortReplayRelayOpen `protobuf:"bytes,9,opt,name=best_effort_replay_open,json=bestEffortReplayOpen,proto3" json:"best_effort_replay_open,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Payload-free open for an origin-scoped best-effort live TCP SIP stream.
+	LiveTcpOriginalsVersion uint32 `protobuf:"varint,10,opt,name=live_tcp_originals_version,json=liveTcpOriginalsVersion,proto3" json:"live_tcp_originals_version,omitempty"`
+	LiveTcpOrigin           string `protobuf:"bytes,11,opt,name=live_tcp_origin,json=liveTcpOrigin,proto3" json:"live_tcp_origin,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *RelayPacketMessage) Reset() {
@@ -1383,6 +1386,20 @@ func (x *RelayPacketMessage) GetBestEffortReplayOpen() *BestEffortReplayRelayOpe
 		return x.BestEffortReplayOpen
 	}
 	return nil
+}
+
+func (x *RelayPacketMessage) GetLiveTcpOriginalsVersion() uint32 {
+	if x != nil {
+		return x.LiveTcpOriginalsVersion
+	}
+	return 0
+}
+
+func (x *RelayPacketMessage) GetLiveTcpOrigin() string {
+	if x != nil {
+		return x.LiveTcpOrigin
+	}
+	return ""
 }
 
 type BestEffortReplayRelayOpen struct {
@@ -6676,7 +6693,7 @@ const file_data_proto_rawDesc = "" +
 	" \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\v \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
 	"\x1flive_fragment_originals_version\x18\f \x01(\rR\x1cliveFragmentOriginalsVersion\x12A\n" +
-	"\x1doffline_tcp_originals_version\x18\r \x01(\rR\x1aofflineTcpOriginalsVersion\"\xff\x03\n" +
+	"\x1doffline_tcp_originals_version\x18\r \x01(\rR\x1aofflineTcpOriginalsVersion\"\xe4\x04\n" +
 	"\x12RelayPacketMessage\x12\x19\n" +
 	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x120\n" +
@@ -6686,7 +6703,10 @@ const file_data_proto_rawDesc = "" +
 	"\x13packet_view_profile\x18\x06 \x01(\rR\x11packetViewProfile\x12E\n" +
 	"\x1flive_fragment_originals_version\x18\a \x01(\rR\x1cliveFragmentOriginalsVersion\x120\n" +
 	"\x14live_fragment_origin\x18\b \x01(\tR\x12liveFragmentOrigin\x12_\n" +
-	"\x17best_effort_replay_open\x18\t \x01(\v2(.lippycat.data.BestEffortReplayRelayOpenR\x14bestEffortReplayOpen\"\x88\x03\n" +
+	"\x17best_effort_replay_open\x18\t \x01(\v2(.lippycat.data.BestEffortReplayRelayOpenR\x14bestEffortReplayOpen\x12;\n" +
+	"\x1alive_tcp_originals_version\x18\n" +
+	" \x01(\rR\x17liveTcpOriginalsVersion\x12&\n" +
+	"\x0flive_tcp_origin\x18\v \x01(\tR\rliveTcpOrigin\"\x88\x03\n" +
 	"\x19BestEffortReplayRelayOpen\x12\x16\n" +
 	"\x06origin\x18\x01 \x01(\tR\x06origin\x12.\n" +
 	"\x13producer_session_id\x18\x02 \x01(\tR\x11producerSessionId\x12#\n" +

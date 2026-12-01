@@ -188,6 +188,8 @@ message ProcessorRegistration {
     uint32 offline_tcp_originals_version = 15;
     // Independent capability for original TCP SIP records in reliable custody.
     uint32 reliable_offline_tcp_originals_version = 16;
+    // Independent capability for origin-scoped best-effort live TCP SIP relay.
+    uint32 best_effort_live_tcp_originals_version = 17;
 }
 
 // ProcessorRegistrationResponse from upstream after processor registration
@@ -243,6 +245,8 @@ message ProcessorRegistrationResponse {
     // Frozen until registration replacement. Reliable stream readiness still
     // requires confirmation from the terminal custody authority.
     uint32 reliable_offline_tcp_originals_version = 25;
+    // Frozen for best-effort live TCP SIP streams on this registration.
+    uint32 best_effort_live_tcp_originals_version = 26;
 }
 
 // HunterCapabilities describes what a hunter can do

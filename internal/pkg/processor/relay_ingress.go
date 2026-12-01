@@ -79,9 +79,17 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		return status.Error(codes.Unauthenticated, "relay identity must match a verified client certificate")
 	}
 	liveVersion, liveOrigin := open.LiveFragmentOriginalsVersion, open.LiveFragmentOrigin
-	if liveVersion == 0 && liveOrigin != "" {
-		return status.Error(codes.InvalidArgument, "relay origin binding requires a live fragment profile")
+	tcpVersion := open.LiveTcpOriginalsVersion
+	if liveVersion == 0 && liveOrigin != "" || tcpVersion == 0 && open.LiveTcpOrigin != "" {
+		return status.Error(codes.InvalidArgument, "relay origin binding requires a live packet profile")
 	}
+	if liveVersion != 0 && tcpVersion != 0 {
+		return status.Error(codes.InvalidArgument, "relay cannot combine live packet stream profiles")
+	}
+	if tcpVersion != 0 {
+		liveOrigin = open.LiveTcpOrigin
+	}
+	live := liveVersion != 0 || tcpVersion != 0
 	bits, err := packetwire.NegotiateLinkTypeBits(open.RawLinkTypeBits, contract.RawLinkTypeBits, packetwire.FullLinkTypeBits)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
@@ -91,7 +99,7 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
 	if replay := open.BestEffortReplayOpen; replay != nil {
-		if liveVersion != 0 || liveOrigin != "" || len(open.LearnedEvidenceVersions) != 0 {
+		if live || len(open.LearnedEvidenceVersions) != 0 {
 			return status.Error(codes.InvalidArgument, "best-effort replay relay cannot combine stream profiles")
 		}
 		if _, err := packetwire.ValidateBestEffortReplayRelayOpen(replay); err != nil {
@@ -127,16 +135,19 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 	}
 	learnedEvidenceVersions := p.acceptLearnedEvidenceVersions(open.LearnedEvidenceVersions)
 	var liveRelay upstream.LiveFragmentRelay
-	if liveVersion != 0 {
-		if liveVersion != packetwire.LiveFragmentOriginalsVersion || liveVersion != contract.BestEffortLiveFragmentOriginalsVersion ||
-			!streamregistration.Packet.Presented(ctx) || profile != packetwire.OriginalPacketViewProfile || len(open.LearnedEvidenceVersions) != 0 {
+	if live {
+		versionedView := streamregistration.Packet.Presented(ctx) && profile == packetwire.OriginalPacketViewProfile && len(open.LearnedEvidenceVersions) == 0
+		if liveVersion != 0 && (liveVersion != packetwire.LiveFragmentOriginalsVersion || liveVersion != contract.BestEffortLiveFragmentOriginalsVersion || !versionedView) {
 			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveFragmentOriginalsUnsupported.Error())
+		}
+		if tcpVersion != 0 && (tcpVersion != packetwire.LiveTCPOriginalsVersion || tcpVersion != contract.BestEffortLiveTCPOriginalsVersion || !versionedView) {
+			return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 		}
 		if !p.relayOriginAuthorized(ctx, relayID, liveOrigin) {
 			return status.Error(codes.PermissionDenied, "relay is not delegated this capture origin")
 		}
 		var closeRelay func()
-		liveRelay, liveCtx, closeRelay, err = p.openLiveFragmentRelay(ctx, liveOrigin, receiptContract.Retired())
+		liveRelay, liveCtx, closeRelay, err = p.openLivePacketRelay(ctx, liveOrigin, receiptContract.Retired(), tcpVersion != 0)
 		if err != nil {
 			return err
 		}
@@ -156,8 +167,12 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 	}
 	recv, send, stop := packetStreamIO(liveCtx, receiptContract.Retired(), stream)
 	defer stop()
-	if err := send(&data.StreamControl{RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile, LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine(), LiveFragmentOriginalsVersion: liveVersion}); err != nil {
-		return liveFragmentRelayError(liveCtx, err)
+	if err := send(&data.StreamControl{
+		RawLinkTypeBits: packetwire.WireLinkTypeSelection(open.RawLinkTypeBits, bits), PacketViewProfile: profile,
+		LearnedEvidenceVersions: learnedEvidenceVersions, FlowControl: p.flowController.Determine(),
+		LiveFragmentOriginalsVersion: liveVersion, LiveTcpOriginalsVersion: tcpVersion,
+	}); err != nil {
+		return livePacketRelayError(liveCtx, err)
 	}
 	for {
 		message, err := recv()
@@ -167,19 +182,20 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		}
 		if err != nil {
 			if liveRelay != nil && liveCtx.Err() != nil {
-				return liveFragmentRelayError(liveCtx, err)
+				return livePacketRelayError(liveCtx, err)
 			}
 			return err
 		}
-		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || message.LiveFragmentOriginalsVersion != 0 || message.LiveFragmentOrigin != "" || message.BestEffortReplayOpen != nil {
+		if message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil || message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 ||
+			message.LiveFragmentOriginalsVersion != 0 || message.LiveFragmentOrigin != "" || message.LiveTcpOriginalsVersion != 0 || message.LiveTcpOrigin != "" || message.BestEffortReplayOpen != nil {
 			return status.Error(codes.InvalidArgument, "relay stream identity or envelope changed")
 		}
 		if err := p.downstreamManager.WithPacketCustodyRegistration(ctx, relayID, receiptContract, func() error { return nil }); err != nil {
 			return streamregistration.Packet.Retired(ctx, codes.FailedPrecondition, "relay registration was replaced")
 		}
 		batch := message.GetBatch()
-		if liveVersion != 0 && (batch.GetHunterId() != liveOrigin || len(message.LearnedEvidenceVersions) != 0 || len(message.ProtoReflect().GetUnknown()) != 0) {
-			return status.Error(codes.InvalidArgument, "live fragment relay origin or envelope changed")
+		if live && (batch.GetHunterId() != liveOrigin || len(message.LearnedEvidenceVersions) != 0 || len(message.ProtoReflect().GetUnknown()) != 0) {
+			return status.Error(codes.InvalidArgument, "live packet relay origin or envelope changed")
 		}
 		if !slices.Contains(p.config.RelayOrigins[relayID], batch.GetHunterId()) {
 			return status.Error(codes.PermissionDenied, "relay is not delegated this capture origin")
@@ -191,7 +207,8 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			return status.Error(codes.FailedPrecondition, err.Error())
 		}
 		var internal *source.PacketBatch
-		if liveVersion != 0 {
+		switch {
+		case liveVersion != 0:
 			if liveRelay == nil && !p.supportsLiveFragmentIngress() {
 				return status.Error(codes.FailedPrecondition, packetwire.ErrLiveFragmentOriginalsUnsupported.Error())
 			}
@@ -199,7 +216,16 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 			if err != nil {
 				return err
 			}
-		} else {
+		case tcpVersion != 0:
+			if liveRelay != nil {
+				err = verifyLiveTCPRelayBatch(batch)
+			} else {
+				internal, err = p.decodeLiveTCPIngress(batch)
+			}
+			if err != nil {
+				return err
+			}
+		default:
 			if err := packetwire.ValidateBatchPacketViews(batch, profile); err != nil {
 				return status.Error(codes.FailedPrecondition, err.Error())
 			}
@@ -211,14 +237,6 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 				return status.Errorf(codes.InvalidArgument, "invalid relayed packet batch: %v", err)
 			}
 		}
-		// Verified relay-to-origin delegation establishes transport origin trust;
-		// the normal RADIUS decoder and LI admission still validate each claim.
-		if detectionOwner == "" {
-			detectionOwner = p.nextEnrichmentOwner()
-		}
-		internal.DetectionOwner = detectionOwner
-		internal.RADIUSSourceTrusted = true
-		internal.MediaSourceTrusted = true
 		// A valid network batch is contact with this exact immediate relay,
 		// including an empty batch. The preserved SourceID describes capture
 		// provenance and cannot refresh a local same-ID origin registration.
@@ -230,18 +248,26 @@ func (p *Processor) StreamRelayPackets(stream data.RelayDataService_StreamRelayP
 		}
 		reportPacketBatchError(p.downstreamManager.RecordPacketBatchReport(stream.Context(), relayID, receiptContract, batchreport.New(batch, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, relayID, receivedAt, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, nil), receivedAt))
 		if liveRelay != nil {
-			flow, err := forwardLiveFragmentBatch(liveCtx, liveRelay, batch)
+			flow, err := forwardLivePacketBatch(liveCtx, liveRelay, batch)
 			if err != nil {
 				return err
 			}
 			if err := send(&data.StreamControl{AckSequence: batch.Sequence, FlowControl: flow}); err != nil {
-				return liveFragmentRelayError(liveCtx, err)
+				return livePacketRelayError(liveCtx, err)
 			}
 			continue
 		}
-		if liveVersion != 0 {
+		// Verified relay-to-origin delegation establishes transport origin trust;
+		// the normal RADIUS decoder and LI admission still validate each claim.
+		if detectionOwner == "" {
+			detectionOwner = p.nextEnrichmentOwner()
+		}
+		internal.DetectionOwner = detectionOwner
+		internal.RADIUSSourceTrusted = true
+		internal.MediaSourceTrusted = true
+		if live {
 			if err := p.processBatchChecked(internal); err != nil {
-				return status.Errorf(codes.FailedPrecondition, "process relayed live physical fragment batch: %v", err)
+				return status.Errorf(codes.FailedPrecondition, "process relayed live packet batch: %v", err)
 			}
 		} else {
 			p.processBatch(internal)

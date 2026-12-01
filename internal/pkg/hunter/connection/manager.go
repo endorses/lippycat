@@ -89,7 +89,7 @@ type Config struct {
 	// PreserveTCPOriginals requires the authenticated finite TCP replay profile,
 	// including recovery from previously prepared reliable storage.
 	PreserveTCPOriginals bool
-	// PreserveLiveTCPOriginals requires authenticated direct live packet readiness.
+	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
 	// PreserveLiveFragmentOriginals requires the authenticated live packet profile.
 	PreserveLiveFragmentOriginals bool

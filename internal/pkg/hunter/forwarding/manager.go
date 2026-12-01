@@ -212,7 +212,7 @@ type Config struct {
 	PreserveFragmentOriginals bool
 	// PreserveTCPOriginals requires the authenticated finite TCP profile.
 	PreserveTCPOriginals bool
-	// PreserveLiveTCPOriginals requires authenticated direct live packet readiness.
+	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
 	// The native live source owns physical policy generations from capture
 	// through handoff. Publishing a new generation fences queued groups.

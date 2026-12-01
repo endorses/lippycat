@@ -78,6 +78,31 @@ func ToPacketBatchWithLiveTCPOriginals(batch *pipeline.PacketBatch) (*data.Packe
 	return wire, nil
 }
 
+// VerifyPacketBatchWithLiveTCPOriginals checks the negotiated wire shape and
+// verifies each SIP group and its observation scope. Transit relays can forward
+// the original batch without copying payloads or building packet envelopes.
+func VerifyPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) error {
+	if batch == nil {
+		return fmt.Errorf("verify live TCP SIP batch: nil batch")
+	}
+	if err := packetwire.ValidateBatchWithLiveTCPOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+		return err
+	}
+	for i, packet := range batch.Packets {
+		if packet.LiveTcpOriginals == nil {
+			continue
+		}
+		verified, err := verifiedLiveTCPPacket(packet)
+		if err != nil {
+			return fmt.Errorf("verify live TCP SIP packet %d: %w", i, err)
+		}
+		if _, err := verifiedLiveTCPScope(packet, verified.path, batch.HunterId, batch.ProducerSessionId); err != nil {
+			return fmt.Errorf("verify live TCP SIP packet %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
 // FromPacketBatchWithLiveTCPOriginals verifies physical reconstruction and
 // selection attribution before attaching originals to a logical envelope.
 // The caller supplies any authority derived from authenticated ingress.
@@ -94,16 +119,9 @@ func FromPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) (*pipeline.Pac
 		if err != nil {
 			return nil, err
 		}
-		encapsulation, pathKnown := verified.path.Encapsulation()
-		scope, err := observationscope.New(observationscope.Facts{
-			NodeID: source.NodeID, ProducerSessionID: source.ProducerSessionID, CaptureEpoch: group.CaptureEpoch,
-			InterfaceName: packet.InterfaceName, InterfaceIndex: packet.InterfaceIndex, InterfaceIndexKnown: packet.InterfaceIndex != 0,
-			LiveHandleIndex: group.HandleIndex, LiveHandleIndexKnown: true,
-			ObservationDomain: packet.ObservationDomain, ObservationDomainKnown: packet.ObservationDomainKnown,
-			IPVersion: verified.path.IPVersion(), EncapsulationKnown: pathKnown, Layers: encapsulation,
-		})
+		scope, err := verifiedLiveTCPScope(packet, verified.path, source.NodeID, source.ProducerSessionID)
 		if err != nil {
-			return nil, fmt.Errorf("verified physical live TCP SIP scope: %w", err)
+			return nil, err
 		}
 		source.ObservationScope = scope
 		envelope, err := fromCapturedPacketAtWithMetadata(packet, source, verified.captureTime, verifiedSIPMetadata(verified.event))
@@ -119,6 +137,22 @@ func FromPacketBatchWithLiveTCPOriginals(batch *data.PacketBatch) (*pipeline.Pac
 		}
 		return envelope, nil
 	})
+}
+
+func verifiedLiveTCPScope(packet *data.CapturedPacket, path observationscope.Scope, nodeID, producerSessionID string) (observationscope.Scope, error) {
+	group := packet.LiveTcpOriginals
+	encapsulation, pathKnown := path.Encapsulation()
+	scope, err := observationscope.New(observationscope.Facts{
+		NodeID: nodeID, ProducerSessionID: producerSessionID, CaptureEpoch: group.CaptureEpoch,
+		InterfaceName: packet.InterfaceName, InterfaceIndex: packet.InterfaceIndex, InterfaceIndexKnown: packet.InterfaceIndex != 0,
+		LiveHandleIndex: group.HandleIndex, LiveHandleIndexKnown: true,
+		ObservationDomain: packet.ObservationDomain, ObservationDomainKnown: packet.ObservationDomainKnown,
+		IPVersion: path.IPVersion(), EncapsulationKnown: pathKnown, Layers: encapsulation,
+	})
+	if err != nil {
+		return observationscope.Scope{}, fmt.Errorf("verified physical live TCP SIP scope: %w", err)
+	}
+	return scope, nil
 }
 
 type verifiedLiveTCP struct {

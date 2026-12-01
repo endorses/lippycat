@@ -51,6 +51,7 @@ func ValidateBestEffortReplayRelayOpen(open *data.BestEffortReplayRelayOpen) (Be
 func ValidateBestEffortReplayRelayBatchEnvelope(message *data.RelayPacketMessage, relayID string) (*data.PacketBatch, error) {
 	if message == nil || message.GetProtocolVersion() != 1 || message.GetRelayId() != relayID || message.GetBatch() == nil ||
 		message.BestEffortReplayOpen != nil || message.LiveFragmentOriginalsVersion != 0 || message.LiveFragmentOrigin != "" ||
+		message.LiveTcpOriginalsVersion != 0 || message.LiveTcpOrigin != "" ||
 		message.RawLinkTypeBits != 0 || message.PacketViewProfile != 0 || len(message.LearnedEvidenceVersions) != 0 || len(message.ProtoReflect().GetUnknown()) != 0 {
 		return nil, errors.New("best-effort replay relay envelope changed after readiness")
 	}

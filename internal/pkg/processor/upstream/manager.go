@@ -86,6 +86,7 @@ type connection struct {
 	registrationRecipe                      uint32
 	registrationLiveFragments               uint32
 	registrationBestEffortLiveFragments     uint32
+	registrationBestEffortLiveTCPOriginals  uint32
 	registrationOfflineTCPOriginals         uint32
 	registrationReliableOfflineTCPOriginals uint32
 	replayRelayRoute                        ReplayRelayRoute
@@ -356,6 +357,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var registeredProfile uint32
 	var registeredOffline uint32
 	var registeredFragments, registeredRecipe, registeredLiveFragments, registeredBestEffortLiveFragments uint32
+	var registeredBestEffortLiveTCPOriginals uint32
 	var registeredOfflineTCPOriginals, registeredReliableOfflineTCPOriginals uint32
 	var replayRelayRoute ReplayRelayRoute
 
@@ -389,6 +391,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			request.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
 			request.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
 			request.BestEffortLiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+			request.BestEffortLiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
 			request.BestEffortReplayRelayVersion = packetwire.BestEffortReplayRelayVersion
 			request.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
 			request.ReliableOfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
@@ -433,6 +436,11 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registeredBestEffortLiveFragments = regResp.GetBestEffortLiveFragmentOriginalsVersion()
 		if registeredBestEffortLiveFragments != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version || registeredBestEffortLiveFragments != request.BestEffortLiveFragmentOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
 			return fmt.Errorf("upstream best-effort fragment registration lacks its authenticated live profile: %w", packetwire.ErrLiveFragmentOriginalsUnsupported)
+		}
+		registeredBestEffortLiveTCPOriginals = regResp.GetBestEffortLiveTcpOriginalsVersion()
+		if registeredBestEffortLiveTCPOriginals != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version ||
+			registeredBestEffortLiveTCPOriginals != request.BestEffortLiveTcpOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
+			return fmt.Errorf("upstream best-effort TCP SIP original registration lacks its authenticated live profile: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
 		}
 		if selected := regResp.GetBestEffortReplayRelayVersion(); selected != 0 {
 			if !versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version || selected != request.BestEffortReplayRelayVersion || registeredProfile != packetwire.OriginalPacketViewProfile || registeredOffline != packetwire.OfflineProvenanceVersion {
@@ -509,6 +517,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registrationFragments: registeredFragments, registrationRecipe: registeredRecipe,
 		registrationLiveFragments:               registeredLiveFragments,
 		registrationBestEffortLiveFragments:     registeredBestEffortLiveFragments,
+		registrationBestEffortLiveTCPOriginals:  registeredBestEffortLiveTCPOriginals,
 		registrationOfflineTCPOriginals:         registeredOfflineTCPOriginals,
 		registrationReliableOfflineTCPOriginals: registeredReliableOfflineTCPOriginals,
 		replayRelayRoute:                        replayRelayRoute,

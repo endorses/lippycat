@@ -183,6 +183,9 @@ message RelayPacketMessage {
     string live_fragment_origin = 8;
     // Payload-free open for one finite best-effort file replay pass.
     BestEffortReplayRelayOpen best_effort_replay_open = 9;
+    // Payload-free open for an origin-scoped best-effort live TCP SIP stream.
+    uint32 live_tcp_originals_version = 10;
+    string live_tcp_origin = 11;
 }
 
 message BestEffortReplayRelayOpen {

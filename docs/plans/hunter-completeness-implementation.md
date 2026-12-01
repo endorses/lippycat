@@ -1136,6 +1136,7 @@ exhaustion and LI qualification stays open in that plan.
 
 - [ ] Preserve existing negotiation and multipart machinery while applying common scope, conflict, lifetime and final-output checks.
 - [x] Extend focused SIP tests into complete packet/event paths for forks, provisional/late offers, PRACK, UPDATE/re-INVITE, endpoint retirement/reuse and ambiguous ownership with surviving direct selection. [Packet and event receiver verification](../research/hunter-completeness-coverage.md#negotiated-udp-voip-at-the-event-receiver).
+- [x] Publish filtered connection events from complete, independently selected TCP SIP contributors on ordinary finite hunter replay. Count original records and preserve UDP-only spool custody, live admission and packet-profile boundaries. [Finite TCP event evidence](../research/hunter-completeness-coverage.md#finite-tcp-sip-at-the-event-receiver).
 - [x] Verify complete-message SMS decoding/assembly, duplicate/conflicting multipart parts, contributor limits, expiry and selection revocation between parts without trusting supplied completion status.
 - [x] Verify SSH direction/role/cleartext/HASSH handling and DNS notice scope, bounded evidence, detector generation and negotiated kinds through actual hunter/processor paths.
 - [x] Keep unsupported-kind, analysis and transport loss visible without folding event counts into packet totals.

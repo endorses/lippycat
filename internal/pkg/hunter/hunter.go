@@ -139,7 +139,7 @@ type Config struct {
 	// VoIP filtering
 	VoIPSignallingPolicy string                    // matched (default), all or none
 	VoIPMediaPolicy      string                    // local (default) or processor
-	VoIPEventUDPOnly     bool                      // Dedicated VoIP event capture admits only original UDP observations.
+	VoIPEventUDPOnly     bool                      // Dedicated VoIP event capture excludes TCP signalling.
 	VoIPMode             bool                      // True for 'lc hunt voip' (with call buffering), false for generic hunt
 	EnableVoIPFilter     bool                      // Enable VoIP filtering with GPU acceleration
 	GPUBackend           string                    // GPU backend: "auto", "cuda", "opencl", "cpu-simd"
@@ -2141,6 +2141,18 @@ func (h *Hunter) ForwardLiveTCPOriginals(info capture.PacketInfo, metadata *data
 // ForwardPacketInfoWithTCPOriginalsContext consumes the separate TCP frame
 // and selection releases. The frames stay charged after the batch seals.
 func (h *Hunter) ForwardPacketInfoWithTCPOriginalsContext(ctx context.Context, info capture.PacketInfo, metadata *data.PacketMetadata, directFilterIDs, inheritedFilterIDs []string, proof []byte, association, selectionCurrent func() bool, local *pipeline.LocalSelectionProof, release, releaseOriginals func()) error {
+	if h.usingVoIPEventSink() {
+		if h.RetainFiniteVoIPEventTCPOriginals() && ctx != nil && releaseOriginals != nil {
+			return h.forwardPacketInfoWithSelectionChecks(ctx, info, metadata, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local, release, releaseOriginals, nil)
+		}
+		if release != nil {
+			release()
+		}
+		if releaseOriginals != nil {
+			releaseOriginals()
+		}
+		return voip.ErrDetachedPacketSelectionRejected
+	}
 	fragmentMembers := len(info.TCPOriginalFragmentCompletions)
 	if !h.PreserveTCPOriginals() || h.bestEffortReplay == nil && h.packetSpool == nil || ctx == nil || len(info.TCPOriginals) == 0 ||
 		len(info.TCPOriginals) != len(info.TCPOriginalOrdinals) || releaseOriginals == nil ||
@@ -2182,10 +2194,7 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 
 	if h.usingVoIPEventSink() {
 		defer releaseInput()
-		if ctx != nil && ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return h.observeSelectedVoIPEvent(info, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local)
+		return h.observeSelectedVoIPEvent(ctx, info, directFilterIDs, inheritedFilterIDs, proof, association, selectionCurrent, local)
 	}
 	forwardingManager := h.packetProducerForCallback()
 	if forwardingManager == nil {

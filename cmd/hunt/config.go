@@ -258,9 +258,6 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 			return hunter.Config{}, err
 		}
 		config.VoIPEventUDPOnly = voipConfig.UDPOnly
-		if err := config.ValidateVoIPEventMode(); err != nil {
-			return hunter.Config{}, err
-		}
 		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(voipConfig.Policies.Signalling), string(voipConfig.Policies.Media)
 	}
 	config, err = resolveHunterResources(config)
@@ -282,6 +279,9 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	}
 	config.FilterPolicy, err = filterpolicy.HunterFromViper(viper.GetViper(), "hunter")
 	if err != nil {
+		return hunter.Config{}, err
+	}
+	if err := config.ValidateVoIPEventMode(); err != nil {
 		return hunter.Config{}, err
 	}
 	spoolResources, err := hunterconfig.ResolvePacketSpoolResources(viper.GetViper(), common.ForwardMode, common.PacketDeliveryProfile)

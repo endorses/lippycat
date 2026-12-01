@@ -4,16 +4,22 @@ package hunter
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
 
@@ -106,10 +112,20 @@ func TestVoIPEventFinalUseRechecksPolicyAndDestination(t *testing.T) {
 	}
 }
 
-func TestVoIPEventModeRequiresOriginalUDPAndExclusiveDestination(t *testing.T) {
+func TestVoIPEventModeRestrictsTCPToOrdinaryFiniteSelection(t *testing.T) {
 	cfg := Config{HunterID: "edge", ProcessorAddr: "127.0.0.1:1", ForwardMode: "events", VoIPMode: true}
 	_, err := New(cfg)
 	require.ErrorContains(t, err, "--udp-only")
+	cfg.OfflineFiles = []string{"fixture.pcap"}
+	require.NoError(t, cfg.ValidateVoIPEventMode())
+	for _, settings := range []struct{ signalling, media string }{{signalling: "all"}, {media: "processor"}} {
+		cfg.VoIPSignallingPolicy, cfg.VoIPMediaPolicy = settings.signalling, settings.media
+		require.ErrorContains(t, cfg.ValidateVoIPEventMode(), "ordinary matched signalling and local media selection")
+	}
+	cfg.VoIPSignallingPolicy, cfg.VoIPMediaPolicy = "", ""
+	cfg.PreserveTCPOriginals = true
+	require.ErrorContains(t, ValidateOfflinePacketDelivery(cfg), "packet forwarding")
+	cfg.OfflineFiles, cfg.PreserveTCPOriginals = nil, false
 	cfg.VoIPEventUDPOnly, cfg.EventFallbackToPackets = true, true
 	_, err = New(cfg)
 	require.ErrorContains(t, err, "without packet fallback")
@@ -133,6 +149,135 @@ func TestVoIPEventModeRequiresOriginalUDPAndExclusiveDestination(t *testing.T) {
 	h.analyzeEventPacket(info)
 	require.Zero(t, probe.calls.Load())
 	require.Zero(t, h.eventRuntime.Stats().Observed)
+}
+
+func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T) {
+	for _, change := range []string{"valid", "current empty-policy direct lifetime", "duplicate ordinal", "missing contributor", "clipped contributor", "retired direct rule with current inherited rule"} {
+		t.Run(change, func(t *testing.T) {
+			h, _ := eventCaptureAdmissionHunter(t)
+			h.config.VoIPMode, h.config.ForwardMode, h.config.OfflineFiles = true, "events", []string{"observed.pcap"}
+			app, err := NewApplicationFilter(nil)
+			require.NoError(t, err)
+			t.Cleanup(app.Close)
+			h.applicationFilter = app
+			directRule := &management.Filter{Id: "direct", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.1"}
+			inheritedRule := &management.Filter{Id: "inherited", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.2"}
+			app.UpdateFilters([]*management.Filter{directRule, inheritedRule})
+			if change == "current empty-policy direct lifetime" {
+				app.SetNoFilterPolicy(NoFilterPolicyAllow)
+				app.UpdateFilters(nil)
+			}
+			spool, _, _, _ := destinationProductionFixture(t, 0)
+			require.NoError(t, h.initializeEventDestinationAccess(spool))
+			info := finiteVoIPEventTCPFixture(t, h)
+			physical := finiteVoIPEventTCPObservation(info, info.TCPOriginals[0])
+			physical.Provenance = &offline.PacketProvenance{Context: info.Provenance.Context}
+			require.True(t, h.prepareVoIPEventInput(physical))
+			capture.StampCapturePolicy(info.Packet, capture.CapturePolicyGeneration(physical.Packet))
+			matched, _, tokens := app.MatchPacketLevelWithSelectionProof(info.Packet)
+			require.True(t, matched)
+			direct, inherited := []string{"direct"}, []string{"inherited"}
+			proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"direct": tokens["direct"]}, Owners: []pipeline.SelectionTokenSet{{"inherited": tokens["inherited"]}}}
+			switch change {
+			case "current empty-policy direct lifetime":
+				direct, inherited = nil, nil
+				proof = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(tokens)}
+			case "duplicate ordinal":
+				info.TCPOriginalOrdinals[1] = info.TCPOriginalOrdinals[0]
+			case "missing contributor":
+				info.TCPOriginals = info.TCPOriginals[:1]
+				info.TCPOriginalOrdinals = info.TCPOriginalOrdinals[:1]
+			case "clipped contributor":
+				first := info.TCPOriginals[0]
+				ci := first.CaptureInfo()
+				ci.Length++
+				info.TCPOriginals[0], err = capture.NewOriginalRecord(first.Data(), first.LinkType(), ci, first.Recipe())
+				require.NoError(t, err)
+			case "retired direct rule with current inherited rule":
+				app.UpdateFilters([]*management.Filter{inheritedRule})
+			}
+			releases := 0
+			release := func() { releases++ }
+			err = h.ForwardPacketInfoWithTCPOriginalsContext(t.Context(), info, nil, direct, inherited, nil, nil, nil, proof, release, release)
+			if change == "valid" || change == "current empty-policy direct lifetime" {
+				require.NoError(t, err)
+				require.EqualValues(t, 2, h.eventRuntime.Stats().Observed)
+				require.EqualValues(t, 2, h.statsCollector.GetMatched())
+			} else {
+				require.ErrorIs(t, err, voip.ErrDetachedPacketSelectionRejected)
+				require.Zero(t, h.eventRuntime.Stats().Observed)
+				require.Zero(t, h.statsCollector.GetMatched())
+			}
+			require.Equal(t, 2, releases)
+			require.Empty(t, h.batchQueue)
+		})
+	}
+}
+
+func finiteVoIPEventTCPFixture(t *testing.T, h *Hunter) capture.PacketInfo {
+	t.Helper()
+	name := h.config.OfflineFiles[0]
+	scope, err := observationscope.New(observationscope.Facts{
+		NodeID: h.config.HunterID, CaptureEpoch: h.captureManager.ActiveCaptureEpoch(), InputFile: name, FileArgumentIndexKnown: true,
+	})
+	require.NoError(t, err)
+	payload := eventfixture.DialogMessage("origin", "tcp-observed", "INVITE sip:peer@example.invalid SIP/2.0", "peer", "z9hG4bK-1", "1 INVITE", "", "")
+	at := time.Unix(1_700_000_000, 0)
+	const base = 100
+	cut := len(payload) / 2
+	frame := func(seq uint32, data []byte, at time.Time) (gopacket.Packet, gopacket.CaptureInfo) {
+		raw := eventfixture.TCPFragmentFixtureWholeFrame(t, false, 1, seq, data)
+		ci := gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(raw), Length: len(raw)}
+		packet := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.NoCopy)
+		packet.Metadata().CaptureInfo = ci
+		return packet, ci
+	}
+	first, ci1 := frame(base, payload[:cut], at)
+	second, ci2 := frame(base+uint32(cut), payload[cut:], at.Add(-time.Millisecond))
+	logical, logicalCI := frame(base, payload, ci2.Timestamp)
+	recipe := packetview.Recipe{Version: packetview.Version}
+	a, err := capture.NewOriginalRecord(first.Data(), layers.LinkTypeEthernet, ci1, recipe)
+	require.NoError(t, err)
+	b, err := capture.NewOriginalRecord(second.Data(), layers.LinkTypeEthernet, ci2, recipe)
+	require.NoError(t, err)
+	link := layers.LinkTypeEthernet
+	return capture.PacketInfo{
+		Packet: logical, LinkType: link, Interface: name, SourcePath: name, ObservationScope: scope,
+		TCPOriginals: []*packetview.OriginalRecord{a, b}, TCPOriginalOrdinals: []uint64{0, 1},
+		Provenance: &offline.PacketProvenance{
+			Derived: true, SourcePath: name, PhysicalOrdinal: 1, OriginalCapture: ci2, EffectiveCapture: logicalCI,
+			OriginalLinkType: link, EffectiveLinkType: link,
+			Context: offline.CaptureContext{Format: offline.CaptureFormatPCAP, LinkType: uint32(link), TimestampResolutionExponent: 9},
+		},
+	}
+}
+
+func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *testing.T) {
+	config := Config{VoIPMode: true, ForwardMode: "events", VoIPEventUDPOnly: true, OfflineFiles: []string{"fixture.pcap"}}
+	limits := capture.DefaultOfflineReaderLimits()
+	config.OfflineReaderLimits = &limits
+	stream := voip.DefaultConfig()
+	fingerprint := func() string {
+		config.BindVoIPEventNativeSelection(*stream)
+		h := Hunter{config: config, voipEventPolicy: config.voipEventPolicyDigest()}
+		return h.voipEventAnalysisFingerprint("base")
+	}
+	udp := fingerprint()
+	legacyPolicy := config.voipEventPolicyDigest()
+	legacyDigest := sha256.Sum256(append([]byte("base\x00voip-selected-udp-v1\x00"), legacyPolicy[:]...))
+	require.Equal(t, fmt.Sprintf("voip-selected-udp-v1:%x", legacyDigest), udp)
+	stream.MaxStreams++
+	limits.MaxTempBytes++
+	require.Equal(t, udp, fingerprint())
+	config.VoIPEventUDPOnly = false
+	tcp := fingerprint()
+	require.Contains(t, tcp, "voip-selected-finite-tcp-v1:")
+	stream.TCPSIPIdleTimeout += time.Second
+	require.NotEqual(t, tcp, fingerprint())
+	stream.TCPSIPIdleTimeout -= time.Second
+	require.Equal(t, tcp, fingerprint())
+	limits.MaxTempBytes++
+	require.NotEqual(t, tcp, fingerprint())
 }
 
 func TestVoIPEventProfileBindsImmutableNativeSelection(t *testing.T) {

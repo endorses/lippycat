@@ -61,6 +61,9 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 	if originalProducer, ok := forwarder.(interface{ PreserveTCPOriginals() bool }); ok {
 		processor.SetPreserveTCPOriginals(originalProducer.PreserveTCPOriginals())
 	}
+	if eventProducer, ok := forwarder.(interface{ RetainFiniteVoIPEventTCPOriginals() bool }); ok && eventProducer.RetainFiniteVoIPEventTCPOriginals() {
+		processor.SetPreserveTCPOriginals(true)
+	}
 	if originalProducer, ok := forwarder.(interface{ PreserveFragmentedTCPOriginals() bool }); ok {
 		processor.SetPreserveFragmentedTCPOriginals(originalProducer.PreserveFragmentedTCPOriginals())
 	}

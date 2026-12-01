@@ -921,7 +921,9 @@ The datagram requires independent selection. All contributing fragments must arr
 - `--sip-port` - Restrict SIP capture to specific port(s), comma-separated
 - `--rtp-port-range` - Custom RTP port range(s), comma-separated (default: 10000-32768)
 
-For UDP VoIP event forwarding, use `hunt voip --udp-only --forward-mode events`. The hunter rechecks selection before passing each original UDP packet to event analysis. The processor can receive connection summaries for selected SIP and RTP. This mode requires exclusive event delivery. Startup rejects TCP SIP and automatic fallback to packet forwarding.
+Live VoIP event forwarding requires `hunt voip --udp-only --forward-mode events`. The same UDP-only profile is available for file replay. The hunter rechecks selection on each original UDP packet before sending connection summaries for selected SIP and RTP. VoIP event forwarding requires exclusive event delivery.
+
+For file replay, `hunt voip --read-file capture.pcap --forward-mode events` also supports connection summaries for TCP SIP with ordinary `matched` signalling and `local` media. Each counted record must be a complete, nonfragmented Ethernet original that contributes to exactly one directly selected SIP message. The summary uses the contributors’ physical packet counts, lengths and timestamps. The TCP-capable profile has a separate spool policy. Drain pending UDP-only events under `--udp-only` before switching, or use a separate event spool.
 
 **TCP SIP Connection Limit:**
 

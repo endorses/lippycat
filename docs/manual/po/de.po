@@ -5397,8 +5397,8 @@ msgid "`--tcp-sip-idle-timeout`"
 msgstr "`--tcp-sip-idle-timeout`"
 
 #: src/appendices/command-reference.md:794
-msgid "Use `--udp-only` (`-U`) to capture UDP SIP and RTP. The flag is required with `--forward-mode events`. For packet forwarding that includes TCP SIP, use `--sip-port` and `--rtp-port-range` to narrow capture."
-msgstr "Mit `--udp-only` (`-U`) erfassen Sie SIP und RTP über UDP. Bei `--forward-mode events` ist diese Option erforderlich. Für die Paketweiterleitung einschließlich TCP-SIP können Sie die Erfassung mit `--sip-port` und `--rtp-port-range` eingrenzen."
+msgid "Use `--udp-only` (`-U`) to capture UDP SIP and RTP. The flag is required for live `--forward-mode events`. File replay can also produce TCP SIP connection summaries from complete selected originals. Use `--sip-port` and `--rtp-port-range` to narrow capture."
+msgstr "Verwenden Sie `--udp-only` (`-U`), um UDP-SIP und RTP zu erfassen. Das Flag ist bei Live-Erfassung mit `--forward-mode events` erforderlich. Die Dateiwiedergabe kann aus vollständig erfassten ausgewählten Originalen auch TCP-SIP-Verbindungszusammenfassungen erzeugen. Verwenden Sie `--sip-port` und `--rtp-port-range`, um die Erfassung einzugrenzen."
 
 #: src/appendices/command-reference.md:803
 msgid "`lc hunt dns`"
@@ -17269,8 +17269,8 @@ msgid "To restrict both the SIP port and RTP range:"
 msgstr "Sowohl SIP-Port als auch RTP-Bereich beschränken:"
 
 #: src/part3-distributed/hunt.md:506
-msgid "For UDP VoIP event forwarding, use `hunt voip --udp-only --forward-mode events`. The hunter rechecks selection before passing each original UDP packet to event analysis. The processor can receive connection summaries for selected SIP and RTP. This mode requires exclusive event delivery. Startup rejects TCP SIP and automatic fallback to packet forwarding."
-msgstr "Verwenden Sie für die Weiterleitung von VoIP-Ereignissen über UDP `hunt voip --udp-only --forward-mode events`. Der Hunter prüft die Auswahl erneut, bevor er ein UDP-Originalpaket der Ereignisanalyse übergibt. Der Prozessor kann Verbindungsübersichten für ausgewählten SIP- und RTP-Verkehr empfangen. Dieser Modus erfordert die ausschließliche Übertragung von Ereignissen. TCP-SIP und der automatische Rückfall auf Paketweiterleitung werden beim Start abgewiesen."
+msgid "Live VoIP event forwarding requires `hunt voip --udp-only --forward-mode events`. The same UDP-only profile is available for file replay. The hunter rechecks selection on each original UDP packet before sending connection summaries for selected SIP and RTP. VoIP event forwarding requires exclusive event delivery."
+msgstr "Die Live-Weiterleitung von VoIP-Ereignissen erfordert `hunt voip --udp-only --forward-mode events`. Dasselbe UDP-Profil steht auch für die Dateiwiedergabe zur Verfügung. Der Hunter prüft die Auswahl für jedes UDP-Original erneut, bevor er Verbindungszusammenfassungen für ausgewähltes SIP und RTP sendet. Die Weiterleitung von VoIP-Ereignissen erfordert eine ausschließliche Ereigniszustellung."
 
 #: src/part3-distributed/hunt.md:508
 msgid "Pattern Matching Algorithm"
@@ -46015,3 +46015,7 @@ msgstr "Tap löst `--event-spool-dir`, `--event-ingress-wal-dir` und `--event-in
 #: src/part3-distributed/tap.md
 msgid "Structured TLS logs and normalized events use the configured TLS ports. The analysis can reconstruct a complete hello from selected originals even when its TLS record header spans TCP segments. The event uses the capture time of the record that completes the hello."
 msgstr "Strukturierte TLS-Protokolle und normalisierte Ereignisse verwenden die konfigurierten TLS-Ports. Die Analyse kann eine vollständige Hello-Nachricht aus ausgewählten Originalen rekonstruieren, auch wenn sich ihr TLS-Datensatzkopf über TCP-Segmente erstreckt. Das Ereignis verwendet die Erfassungszeit des Datensatzes, der die Hello-Nachricht vervollständigt."
+
+#: src/part3-distributed/hunt.md
+msgid "For file replay, `hunt voip --read-file capture.pcap --forward-mode events` also supports connection summaries for TCP SIP with ordinary `matched` signalling and `local` media. Each counted record must be a complete, nonfragmented Ethernet original that contributes to exactly one directly selected SIP message. The summary uses the contributors’ physical packet counts, lengths and timestamps. The TCP-capable profile has a separate spool policy. Drain pending UDP-only events under `--udp-only` before switching, or use a separate event spool."
+msgstr "Bei der Dateiwiedergabe unterstützt `hunt voip --read-file capture.pcap --forward-mode events` auch Verbindungszusammenfassungen für TCP-SIP mit normaler `matched`-Signalisierung und `local`-Medienauswahl. Jeder gezählte Datensatz muss ein vollständiges, unfragmentiertes Ethernet-Original sein, das zu genau einer direkt ausgewählten SIP-Nachricht beiträgt. Die Zusammenfassung verwendet die physischen Paketanzahlen, Längen und Zeitstempel der beitragenden Datensätze. Das TCP-fähige Profil hat eine separate Spool-Richtlinie. Arbeiten Sie ausstehende UDP-Ereignisse vor dem Wechsel mit `--udp-only` ab oder verwenden Sie einen getrennten Ereignisspool."

@@ -6935,3 +6935,9 @@ The tap resolves the upstream event spool path, ingress WAL path and ingress pro
 ### Tap TLS events on configured ports
 
 The tap processor owns the configured TLS ports before starting canonical analysis. On port 18443, the actual tap command reassembles a selected ClientHello split inside the TLS record header. Structured TLS output records one hello at its completion timestamp, and the original packet bytes and timestamps remain in PCAP. An unmatched mandatory SNI produces neither selected output nor a TLS event. [Tap command regression](../../cmd/tap/tls_events_integration_test.go).
+
+### Finite TCP SIP at the event receiver
+
+Ordinary finite VoIP event replay verifies each complete TCP SIP contributor group against the captured message and current direct selection. Each contributing record supplies its physical time, direction and byte counts to filtered connection accounting. Coalesced originals shared with unselected messages, incomplete headers and incomplete physical records supply no TCP contribution. A command replay matches the processor’s exact TCP counts, bytes and times alongside selected UDP SIP and RTP from the same file. The receiver accepts only normalized events. [Group validation](../../internal/pkg/hunter/voip_event_selection_test.go) and [command-to-receiver verification](../../cmd/hunt/voip_tcp_events_replay_test.go).
+
+The TCP-capable profile binds its capture and parser settings in its own spool policy. Existing UDP-only pending records retain their original identity and policy on a profile mismatch. Drained storage can rotate to a fresh producer session. Live event capture continues to require the UDP-only profile. [Recovery regression](../../internal/pkg/hunter/event_policy_recovery_test.go).

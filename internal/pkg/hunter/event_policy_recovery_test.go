@@ -38,6 +38,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "unchanged VoIP selection pending", change: "same VoIP"},
 		{name: "changed VoIP selection pending", change: "changed VoIP", reject: true},
 		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
+		{name: "finite VoIP TCP profile pending UDP", change: "VoIP TCP", reject: true},
+		{name: "finite VoIP TCP profile drained UDP", change: "VoIP TCP", drained: true, rotate: true},
 		{name: "generic to VoIP pending", change: "generic to VoIP", reject: true},
 		{name: "previous replay DHCP activity pending", change: "replay DHCP", reject: true},
 		{name: "previous replay DHCP activity drained", change: "replay DHCP", drained: true, rotate: true},
@@ -96,6 +98,9 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				}
 			case "same VoIP", "changed VoIP", "VoIP clock":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+			case "VoIP TCP":
+				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+				config.OfflineFiles = []string{input.Name()}
 			case "TLS clock":
 				config.TLSEvents = tlsEventHunterConfig().TLSEvents
 			case "dedicated DNS clock":
@@ -159,6 +164,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			switch tc.change {
 			case "changed VoIP":
 				config.VoIPSignallingPolicy = "all"
+			case "VoIP TCP":
+				config.VoIPEventUDPOnly = false
 			case "generic to VoIP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 			case "enable":

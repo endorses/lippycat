@@ -907,6 +907,8 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 | `tap.debug_listen`             | string   | `""`      | Optional pprof debug HTTP listen address. Loopback-only unless `tap.debug_allow_non_loopback` is true.    |
 | `tap.debug_allow_non_loopback` | boolean  | `false`   | Allow the pprof listener to bind non-loopback addresses.                                                  |
 
+Tap uses `--detect`, then `LIPPYCAT_TAP_ENABLE_DETECTION`, then the selected YAML `tap.enable_detection`, and defaults to `true`. Use `true` or `false`. The setting controls optional centralized classification and packet enrichment across all tap profiles. Native analyzers continue to process their configured protocols.
+
 For tap debug settings, `--debug-listen` and `--debug-allow-non-loopback` override `LIPPYCAT_TAP_DEBUG_LISTEN` and `LIPPYCAT_TAP_DEBUG_ALLOW_NON_LOOPBACK`, then the selected YAML values. The address must be a string and the non-loopback option accepts `true` or `false`. An empty resolved address uses `LC_PPROF_ADDR` if set. Tap validates the selected values before opening the listener.
 
 #### Tap TLS and Serving {#tap-tls-and-serving}
@@ -993,6 +995,8 @@ Tap resolves rotating PCAP settings from explicit flags, environment, then the s
 | ------------------ | ------ | ------- | ----------------------------------------------------------- |
 | `tap.pcap_command` | string | `""`    | Command on PCAP completion. Placeholder: `%pcap%`.          |
 | `tap.voip_command` | string | `""`    | Command on call end. Placeholders: `%callid%`, `%dirname%`. |
+
+Tap resolves `--command-timeout` and `--command-concurrency` before startup. Explicit flags override `LIPPYCAT_TAP_COMMAND_TIMEOUT` and `LIPPYCAT_TAP_COMMAND_CONCURRENCY`, then the selected YAML values. Generic, VoIP, and RADIUS capture use these limits for configured PCAP and call hooks. DNS uses them for tunneling commands. Use a quoted Go duration in YAML for the timeout and a nonnegative decimal count for concurrency. Zero selects the default of 30 seconds or 10 concurrent executions, respectively.
 
 #### Tap Virtual Interface {#tap-virtual-interface}
 

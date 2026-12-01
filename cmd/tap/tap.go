@@ -113,6 +113,9 @@ Examples:
 		if _, err := resolveTapForwardingPayload(viper.GetViper()); err != nil {
 			return err
 		}
+		if err := prepareTapCommandHookLimits(cmd); err != nil {
+			return err
+		}
 		if err := validateTapOfflineCommand(cmd); err != nil {
 			return err
 		}
@@ -177,6 +180,9 @@ Examples:
 			return err
 		}
 		if err := prepareTapAutoRotate(cmd); err != nil {
+			return err
+		}
+		if err := prepareTapDetection(cmd); err != nil {
 			return err
 		}
 		debugAddress, err := tapDebugListenSetting.Resolve(viper.GetViper(), filterStoreFlags)
@@ -281,10 +287,8 @@ var (
 	vifDropPrivileges    string
 
 	// Command hook flags (general)
-	pcapCommand        string
-	voipCommand        string
-	commandTimeout     string
-	commandConcurrency int
+	pcapCommand string
+	voipCommand string
 
 	// Statistics display
 	displayStats bool
@@ -458,13 +462,12 @@ func init() {
 	// ============================================================
 	TapCmd.PersistentFlags().StringVar(&pcapCommand, "pcap-command", "", "Command to execute when PCAP file closes (supports %pcap% placeholder)")
 	TapCmd.PersistentFlags().StringVar(&voipCommand, "voip-command", "", "Command to execute when VoIP call completes (supports %callid%, %dirname%, %caller%, %called%, %calldate%)")
-	TapCmd.PersistentFlags().StringVar(&commandTimeout, "command-timeout", "30s", "Timeout for command execution")
-	TapCmd.PersistentFlags().IntVar(&commandConcurrency, "command-concurrency", 10, "Maximum concurrent command executions")
+	registerTapCommandHookLimitFlags(TapCmd)
 
 	// ============================================================
-	// Protocol Detection (persistent for voip subcommand)
+	// Centralized Protocol Detection
 	// ============================================================
-	TapCmd.PersistentFlags().BoolVarP(&enableDetection, "detect", "d", true, "Enable protocol detection")
+	cmdutil.RegisterBoolFlag(TapCmd.PersistentFlags(), &enableDetection, tapDetectionSetting, "d", "Enable protocol detection")
 
 	// ============================================================
 	// Statistics Display (persistent for voip subcommand)
@@ -599,11 +602,12 @@ func init() {
 	// Command hooks
 	_ = viper.BindPFlag("tap.pcap_command", TapCmd.PersistentFlags().Lookup("pcap-command"))
 	_ = viper.BindPFlag("tap.voip_command", TapCmd.PersistentFlags().Lookup("voip-command"))
-	_ = viper.BindPFlag("tap.command_timeout", TapCmd.PersistentFlags().Lookup("command-timeout"))
-	_ = viper.BindPFlag("tap.command_concurrency", TapCmd.PersistentFlags().Lookup("command-concurrency"))
+	_ = viper.BindPFlag(tapCommandTimeoutSetting.Key, TapCmd.PersistentFlags().Lookup(tapCommandTimeoutSetting.Flag))
+	_ = viper.BindPFlag(tapCommandConcurrencySetting.Key, TapCmd.PersistentFlags().Lookup(tapCommandConcurrencySetting.Flag))
 
 	// Detection
-	_ = viper.BindPFlag("tap.enable_detection", TapCmd.PersistentFlags().Lookup("detect"))
+	_ = viper.BindPFlag(tapDetectionSetting.Key, TapCmd.PersistentFlags().Lookup(tapDetectionSetting.Flag))
+	_ = viper.BindEnv(tapDetectionSetting.Key, tapDetectionSetting.Environment)
 
 	// Statistics
 	_ = viper.BindPFlag("tap.display_stats", TapCmd.PersistentFlags().Lookup("stats"))
@@ -670,23 +674,26 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 	if err != nil {
 		return err
 	}
+	detectionEnabled, err := tapDetectionCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 
 	// Build command executor config if configured
 	var commandExecutorConfig *processor.CommandExecutorConfig
 	pcapCmd := cmdutil.GetStringConfig("tap.pcap_command", pcapCommand)
 	voipCmd := cmdutil.GetStringConfig("tap.voip_command", voipCommand)
 	if pcapCmd != "" || voipCmd != "" {
-		timeoutStr := cmdutil.GetStringConfig("tap.command_timeout", commandTimeout)
-		timeout, err := time.ParseDuration(timeoutStr)
+		limits, err := tapCommandHookLimitsForCommand(cmd)
 		if err != nil {
-			return fmt.Errorf("invalid command-timeout: %w", err)
+			return err
 		}
 
 		commandExecutorConfig = &processor.CommandExecutorConfig{
 			PcapCommand: pcapCmd,
 			VoipCommand: voipCmd,
-			Timeout:     timeout,
-			Concurrency: cmdutil.GetIntConfig("tap.command_concurrency", commandConcurrency),
+			Timeout:     limits.timeout,
+			Concurrency: limits.concurrency,
 		}
 	}
 
@@ -745,7 +752,7 @@ func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.
 		PcapWriterConfig:          nil, // Per-call PCAP is VoIP-specific, use tap voip
 		AutoRotateConfig:          autoRotateConfig,
 		CommandExecutorConfig:     commandExecutorConfig,
-		EnableDetection:           cmdutil.GetBoolConfig("tap.enable_detection", enableDetection),
+		EnableDetection:           detectionEnabled,
 		// TLS configuration (TLS enabled by default unless --insecure is set)
 		TLSEnabled:    !security.Insecure,
 		TLSCertFile:   cmdutil.GetStringConfig("tap.tls.cert_file", tlsCertFile),

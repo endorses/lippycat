@@ -628,6 +628,8 @@ Tap resolves rotating PCAP settings from explicit flags, environment, then the s
 - `--command-timeout` - Timeout for command execution (default: `30s`)
 - `--command-concurrency` - Maximum concurrent command executions (default: `10`)
 
+Tap resolves `--command-timeout` and `--command-concurrency` before startup. Explicit flags override `LIPPYCAT_TAP_COMMAND_TIMEOUT` and `LIPPYCAT_TAP_COMMAND_CONCURRENCY`, then the selected YAML values. Generic, VoIP, and RADIUS capture use these limits for configured PCAP and call hooks. DNS uses them for tunneling commands. Use a quoted Go duration in YAML for the timeout and a nonnegative decimal count for concurrency. Zero selects the default of 30 seconds or 10 concurrent executions, respectively.
+
 ```bash
 # Compress PCAP files after writing
 lc tap --no-filter-policy allow -i eth0 --auto-rotate-pcap --pcap-command 'gzip %pcap%' --insecure
@@ -644,7 +646,7 @@ lc tap --no-filter-policy allow -i eth0 --auto-rotate-pcap --pcap-command 'gzip 
 
 ### Protocol Detection
 
-- `-d, --detect` - Enable protocol detection (default: true)
+Tap uses `--detect`, then `LIPPYCAT_TAP_ENABLE_DETECTION`, then the selected YAML `tap.enable_detection`, and defaults to `true`. Use `true` or `false`. The setting controls optional centralized classification and packet enrichment across all tap profiles. Native analyzers continue to process their configured protocols.
 
 ### TLS/Security
 

@@ -117,6 +117,10 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	detectionEnabled, err := tapDetectionCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 
 	// Build auth config if enabled
 	var authConfig *auth.Config
@@ -146,10 +150,14 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 	var commandExecutorConfig *processor.CommandExecutorConfig
 	tunnelingCmd := cmdutil.GetStringConfig("processor.tunneling_command", dnsTunnelingCommand)
 	if tunnelingCmd != "" {
+		limits, err := tapCommandHookLimitsForCommand(cmd)
+		if err != nil {
+			return err
+		}
 		commandExecutorConfig = &processor.CommandExecutorConfig{
 			TunnelingCommand: tunnelingCmd,
-			Timeout:          30 * time.Second,
-			Concurrency:      10,
+			Timeout:          limits.timeout,
+			Concurrency:      limits.concurrency,
 		}
 	}
 
@@ -183,7 +191,7 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 		CommandExecutorConfig:     commandExecutorConfig,
 		TunnelingThreshold:        cmdutil.GetFloat64Config("processor.tunneling_threshold", dnsTunnelingThreshold),
 		TunnelingDebounce:         tunnelingDebounceDuration,
-		EnableDetection:           true, // Enable protocol detection for DNS
+		EnableDetection:           detectionEnabled,
 		TLSEnabled:                !security.Insecure,
 		TLSCertFile:               cmdutil.GetStringConfig("tap.tls.cert_file", tlsCertFile),
 		TLSKeyFile:                cmdutil.GetStringConfig("tap.tls.key_file", tlsKeyFile),

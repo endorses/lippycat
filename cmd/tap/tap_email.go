@@ -175,6 +175,10 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	detectionEnabled, err := tapDetectionCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 
 	// Build auth config if enabled
 	var authConfig *auth.Config
@@ -216,7 +220,7 @@ func runEmailTap(cmd *cobra.Command, args []string) error {
 		WriteFile:                 cmdutil.GetStringConfig("tap.write_file", writeFile),
 		DisplayStats:              true,
 		AutoRotateConfig:          autoRotateConfig,
-		EnableDetection:           true, // Enable protocol detection
+		EnableDetection:           detectionEnabled,
 		TLSEnabled:                !security.Insecure,
 		TLSCertFile:               cmdutil.GetStringConfig("tap.tls.cert_file", tlsCertFile),
 		TLSKeyFile:                cmdutil.GetStringConfig("tap.tls.key_file", tlsKeyFile),

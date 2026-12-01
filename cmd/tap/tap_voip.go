@@ -382,23 +382,26 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	detectionEnabled, err := tapDetectionCommandConfig(cmd)
+	if err != nil {
+		return err
+	}
 
 	// Build command executor config if configured
 	var commandExecutorConfig *processor.CommandExecutorConfig
 	pcapCmd := cmdutil.GetStringConfig("tap.pcap_command", pcapCommand)
 	voipCmd := cmdutil.GetStringConfig("tap.voip_command", voipCommand)
 	if pcapCmd != "" || voipCmd != "" {
-		timeoutStr := cmdutil.GetStringConfig("tap.command_timeout", commandTimeout)
-		timeout, err := time.ParseDuration(timeoutStr)
+		limits, err := tapCommandHookLimitsForCommand(cmd)
 		if err != nil {
-			return fmt.Errorf("invalid command-timeout: %w", err)
+			return err
 		}
 
 		commandExecutorConfig = &processor.CommandExecutorConfig{
 			PcapCommand: pcapCmd,
 			VoipCommand: voipCmd,
-			Timeout:     timeout,
-			Concurrency: cmdutil.GetIntConfig("tap.command_concurrency", commandConcurrency),
+			Timeout:     limits.timeout,
+			Concurrency: limits.concurrency,
 		}
 	}
 
@@ -442,7 +445,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		AutoRotateConfig:            autoRotateConfig,
 		CallCompletionMonitorConfig: callCompletionMonitorConfig,
 		CommandExecutorConfig:       commandExecutorConfig,
-		EnableDetection:             cmdutil.GetBoolConfig("tap.enable_detection", enableDetection),
+		EnableDetection:             detectionEnabled,
 		TLSEnabled:                  !security.Insecure,
 		TLSCertFile:                 cmdutil.GetStringConfig("tap.tls.cert_file", tlsCertFile),
 		TLSKeyFile:                  cmdutil.GetStringConfig("tap.tls.key_file", tlsKeyFile),

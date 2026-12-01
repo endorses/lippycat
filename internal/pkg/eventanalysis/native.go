@@ -67,6 +67,11 @@ func (r *Runtime) observeEnvelopes(source Source, envelopes []*pipeline.PacketEn
 	var firstErr error
 	invalid := 0
 	for i, envelope := range envelopes {
+		if envelope != nil && envelope.Source.Kind == pipeline.SourceLiveCapture && envelope.NativeLiveTCPOriginalsRetired {
+			// The physical group lost its source authority. Its logical packet
+			// remains available to other consumers, with no event claim here.
+			continue
+		}
 		err := r.observeEnvelope(source, envelope)
 		if err != nil {
 			r.addOwnedCounter(&r.stats.Invalid, 1)
@@ -105,6 +110,9 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	defer restore()
 	if e.Source.Kind == pipeline.SourcePCAPReplay && len(e.TCPOriginalOrdinals) != 0 {
 		return r.observeNativeFileTCPOriginals(source, e)
+	}
+	if e.Source.Kind == pipeline.SourceLiveCapture && e.NativeLiveTCPProvenance != (packetview.LiveTCPProvenance{}) {
+		return r.observeNativeLiveTCPOriginals(source, e)
 	}
 	raw, err := grpcadapter.NativeCapturedPacketCarrier(e, !r.transportOnlyProfile())
 	if err != nil {

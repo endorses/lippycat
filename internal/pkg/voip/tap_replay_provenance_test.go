@@ -38,6 +38,7 @@ func TestTapNativeSIPRetainsCompletingRecordDerivedProvenance(t *testing.T) {
 	completing := provenanceTestTCPPacket(t, uint32(1+cut), message[cut:])
 	completing.SourceSequence = 12
 	completing.Packet.Metadata().Timestamp = time.Unix(101, 456)
+	completing.ObservationTime, completing.ObservationTimeKnown = time.Unix(103, 0), true
 	completing.Provenance.PhysicalOrdinal = 18
 	completing.Provenance.LogicalSequence = 12
 	completing.Provenance.OriginalCapture = completing.Packet.Metadata().CaptureInfo
@@ -62,6 +63,8 @@ func TestTapNativeSIPRetainsCompletingRecordDerivedProvenance(t *testing.T) {
 		require.Equal(t, completing.SourceSequence, info.SourceSequence)
 		require.Equal(t, completing.SourceInterfaceID, info.SourceInterfaceID)
 		require.Equal(t, completing.ObservationScope, info.ObservationScope)
+		require.True(t, info.ObservationTimeKnown)
+		require.Equal(t, completing.ObservationTime, info.ObservationTime)
 		require.Equal(t, completing.Packet.Metadata().Timestamp, info.Packet.Metadata().Timestamp)
 		require.EqualValues(t, 13, capture.CapturePolicyGeneration(info.Packet))
 		require.NotNil(t, info.Provenance)

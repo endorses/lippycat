@@ -95,6 +95,8 @@ type InjectedPacket struct {
 	// TCPOriginalsGeneration belongs to the physical live contributors. Zero
 	// identifies a finite replay group or an injection without originals.
 	TCPOriginalsGeneration uint64
+	// NativeLiveTCPProvenance attests exact nonfragmented originals for events.
+	NativeLiveTCPProvenance packetview.LiveTCPProvenance
 
 	// ReleaseSIPResult ends buffer ownership on delivery or retirement without
 	// completing a call. AfterProcess is reserved for processed lifecycle work.

@@ -39,6 +39,8 @@ func TestLiveTCPOriginalsRequireTheirPhysicalPublicationThroughDequeue(t *testin
 				record, err := packetview.NewOriginalRecord(info.Packet.Data(), info.LinkType, info.Packet.Metadata().CaptureInfo, packetview.Recipe{Version: packetview.Version})
 				require.NoError(t, err)
 				info.TCPOriginals = []*packetview.OriginalRecord{record}
+				info.TCPOriginalOrdinals = []uint64{0}
+				proof := packetview.LiveTCPProvenance{CaptureEpoch: "live", PolicyGeneration: generation}
 				_, _, direct := filter.MatchPacketWithSelectionProof(info.Packet)
 				if change == "before injection" {
 					filter.generation++
@@ -46,8 +48,9 @@ func TestLiveTCPOriginalsRequireTheirPhysicalPublicationThroughDequeue(t *testin
 				completed, released := 0, 0
 				s.processTCPInjection(InjectedPacket{
 					PacketInfo: info, TCPOriginalsGeneration: generation, LocalSIPSelected: true,
-					LocalSignalling: &LocalSignallingSelection{Direct: direct},
-					AfterProcess:    func() { completed++ }, ReleaseSIPResult: func() { released++ },
+					NativeLiveTCPProvenance: proof,
+					LocalSignalling:         &LocalSignallingSelection{Direct: direct},
+					AfterProcess:            func() { completed++ }, ReleaseSIPResult: func() { released++ },
 				})
 				if change == "before seal" {
 					filter.generation++
@@ -63,8 +66,14 @@ func TestLiveTCPOriginalsRequireTheirPhysicalPublicationThroughDequeue(t *testin
 				require.Len(t, batch.Envelopes, 1, "the ordinary SIP verdict still admits the reconstructed packet")
 				if change == "current" {
 					require.Equal(t, []*packetview.OriginalRecord{record}, batch.Envelopes[0].TCPOriginals)
+					require.Equal(t, []uint64{0}, batch.Envelopes[0].TCPOriginalOrdinals)
+					require.Equal(t, proof, batch.Envelopes[0].NativeLiveTCPProvenance)
+					require.False(t, batch.Envelopes[0].NativeLiveTCPOriginalsRetired)
 				} else {
 					require.Empty(t, batch.Envelopes[0].TCPOriginals)
+					require.Empty(t, batch.Envelopes[0].TCPOriginalOrdinals)
+					require.Zero(t, batch.Envelopes[0].NativeLiveTCPProvenance)
+					require.True(t, batch.Envelopes[0].NativeLiveTCPOriginalsRetired)
 				}
 				batch.RunAfterProcess()
 				require.Equal(t, 1, completed)

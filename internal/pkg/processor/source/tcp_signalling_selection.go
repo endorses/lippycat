@@ -4,6 +4,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
@@ -61,6 +62,7 @@ func (s *LocalSource) liveTCPSelection(callID string, info capture.PacketInfo, l
 		envelope.MatchedFilterIDs = composeFilterIDs(directIDs, inherited)
 		if !direct && (!original.Unfiltered || filter != nil) {
 			envelope.TCPOriginals = nil
+			envelope.TCPOriginalOrdinals = nil
 		}
 		return policy.Select(callregistry.SelectionInput{
 			FilterConfigured: !original.Unfiltered || filter != nil,
@@ -75,13 +77,16 @@ func (s *LocalSource) checkInjectedTCPOriginals(injected *InjectedPacket) {
 	}
 	if !s.config.RetainLiveTCPOriginals || !s.fragmentPolicy.allows(injected.TCPOriginalsGeneration) {
 		injected.PacketInfo.TCPOriginals = nil
+		injected.PacketInfo.TCPOriginalOrdinals = nil
 	}
 }
 
 // The logical SIP message keeps its ordinary release rules. A superseded
 // physical observation can no longer replace it in a PCAP sink.
 func (s *LocalSource) withTCPOriginalsCheck(injected InjectedPacket, check func(*pipeline.PacketEnvelope) bool) func(*pipeline.PacketEnvelope) bool {
-	if len(injected.PacketInfo.TCPOriginals) == 0 || s.IsFiniteReplay() {
+	proof := injected.NativeLiveTCPProvenance
+	attested := proof != (packetview.LiveTCPProvenance{})
+	if s.IsFiniteReplay() || len(injected.PacketInfo.TCPOriginals) == 0 && !attested {
 		return check
 	}
 	generation := injected.TCPOriginalsGeneration
@@ -91,6 +96,15 @@ func (s *LocalSource) withTCPOriginalsCheck(injected InjectedPacket, check func(
 		}
 		if !s.fragmentPolicy.allows(generation) {
 			packet.TCPOriginals = nil
+			packet.TCPOriginalOrdinals = nil
+		}
+		if attested {
+			if len(packet.TCPOriginals) == 0 || generation != proof.PolicyGeneration {
+				packet.NativeLiveTCPProvenance = packetview.LiveTCPProvenance{}
+				packet.NativeLiveTCPOriginalsRetired = true
+			} else {
+				packet.NativeLiveTCPProvenance = proof
+			}
 		}
 		return true
 	}

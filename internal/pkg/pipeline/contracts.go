@@ -142,6 +142,10 @@ type PacketEnvelope struct {
 	TCPOriginals []*packetview.OriginalRecord `json:"-" yaml:"-"`
 	// LiveTCPProvenance accompanies physical originals on the negotiated live profile.
 	LiveTCPProvenance *packetview.LiveTCPProvenance `json:"-" yaml:"-"`
+	// NativeLiveTCPProvenance is the local event proof installed after source
+	// handoff revalidation. A retired group keeps its logical packet output.
+	NativeLiveTCPProvenance       packetview.LiveTCPProvenance `json:"-" yaml:"-"`
+	NativeLiveTCPOriginalsRetired bool                         `json:"-" yaml:"-"`
 	// TCPOriginalOrdinals carries the physical indices for a transport group.
 	TCPOriginalOrdinals []uint64 `json:"-" yaml:"-"`
 	// TCPOriginalFragmentCompletions is parallel to TCPOriginals when a

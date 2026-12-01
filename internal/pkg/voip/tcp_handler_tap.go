@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
@@ -317,12 +318,17 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 	}
 	info := captureadapter.ToPacketInfo(in.Result.Packet)
 	var originalsGeneration uint64
+	var nativeLiveTCP packetview.LiveTCPProvenance
 	if originals != nil {
 		info.TCPOriginals = originals.Records()
 		info.TCPOriginalOrdinals = originals.FiniteOrdinals()
 		originalsGeneration = originals.LiveCaptureGeneration()
+		if originalsGeneration != 0 {
+			nativeLiveTCP, info.TCPOriginalOrdinals = originals.LiveObservation()
+		}
 	}
 	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release, TCPOriginalsGeneration: originalsGeneration}
+	injected.NativeLiveTCPProvenance = nativeLiveTCP
 	injected.LocalSignalling = attachment.localSignalling
 	if s.capturePolicy != nil && s.capturePolicy.policies.Media == MediaProcessor {
 		injected.RemoteSignallingEvaluated = true
@@ -544,6 +550,7 @@ func (h *TapTCPHandler) handleSIPMessage(msg []byte, event *sharedsip.Event, id,
 	pkt.SourcePath = provenance.InputFile
 	pkt.SourceIndex = provenance.ArgumentIndex
 	pkt.SourceSequence = provenance.LogicalSequence
+	pkt.ObservationTime, pkt.ObservationTimeKnown = provenance.ObservationTime, provenance.ObservationTimeKnown
 	pkt.NativeEncapsulationScope = provenance.NativeEncapsulationScope
 	if pkt.NativeEncapsulationScope.Available() {
 		if err := capture.StampDerivedEncapsulation(pkt.Packet, pkt.NativeEncapsulationScope); err != nil {

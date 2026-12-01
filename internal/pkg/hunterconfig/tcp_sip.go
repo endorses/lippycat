@@ -21,6 +21,7 @@ const (
 )
 
 var (
+	VoIPUDPOnlySetting       = cmdutil.BoolSetting{Key: "hunter.voip.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_VOIP_UDP_ONLY", EnvironmentPrefix: "LIPPYCAT"}
 	TCPSIPStreamLimitSetting = cmdutil.CountSetting{Key: "voip.max_streams", Flag: "tcp-max-streams", Environment: "LIPPYCAT_VOIP_MAX_STREAMS", EnvironmentPrefix: "LIPPYCAT"}
 	ErrTCPSIPStreamLimit     = errors.New("voip.max_streams (--tcp-max-streams) must be an unsigned decimal integer within the platform int range; positive values may reject new TCP SIP streams")
 	ErrTCPSIPIdle            = errors.New("voip.tcp_sip_idle_timeout (--tcp-sip-idle-timeout) must be a non-negative Go duration representable above zero, or zero for the 120s default")
@@ -99,6 +100,7 @@ func ResolveTCPSIPIdle(v *viper.Viper, flags *pflag.FlagSet) (TCPSIPIdle, cmduti
 type tcpSIPResources struct {
 	idle        TCPSIPIdle
 	streamLimit int
+	udpOnly     bool
 }
 
 // ResolveVoIP includes the dedicated hunt voip resources alongside the common
@@ -109,6 +111,10 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	var tcp tcpSIPResources
+	tcp.udpOnly, err = VoIPUDPOnlySetting.Resolve(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
 	tcp.idle, r.sources[TCPSIPIdleKey], err = ResolveTCPSIPIdle(v, flags)
 	if err != nil {
 		return Resources{}, err

@@ -13,7 +13,7 @@ import (
 )
 
 var hunterVoIPFlags *pflag.FlagSet
-var hunterVoIPUDPOnlySetting = cmdutil.BoolSetting{Key: "hunter.voip.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_VOIP_UDP_ONLY"}
+var hunterVoIPUDPOnlySetting = hunterconfig.VoIPUDPOnlySetting
 var hunterVoIPTextSettings = []cmdutil.StringSetting{
 	{Key: "hunter.voip.sip_ports", Flag: "sip-port", Environment: "LIPPYCAT_HUNTER_VOIP_SIP_PORTS"},
 	{Key: "hunter.voip.rtp_port_ranges", Flag: "rtp-port-range", Environment: "LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES"},

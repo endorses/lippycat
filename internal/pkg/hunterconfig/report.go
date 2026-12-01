@@ -189,8 +189,9 @@ func (r Resources) Report(source string) (Report, error) {
 		report.Protocol = "voip"
 		// In packet mode even a UDP outer frame can carry a TCP analysis
 		// view. The buffered factory enforces its limit on the admitted view.
-		add(TCPSIPStreamLimitSetting.Key, tcp.streamLimit, tcp.streamLimit, "connections", "connections", "hunter_voip_buffered_tcp_connections", "", !eventMode)
-		idle := add(TCPSIPIdleKey, time.Duration(tcp.idle).String(), int64(tcp.idle.Effective()), "Go_duration", "nanoseconds", "hunter_voip_live_tcp_sip_reader_after_data", "", !eventMode)
+		tcpEnabled := !eventMode || !tcp.udpOnly
+		add(TCPSIPStreamLimitSetting.Key, tcp.streamLimit, tcp.streamLimit, "connections", "connections", "hunter_voip_buffered_tcp_connections", "", tcpEnabled)
+		idle := add(TCPSIPIdleKey, time.Duration(tcp.idle).String(), int64(tcp.idle.Effective()), "Go_duration", "nanoseconds", "hunter_voip_live_tcp_sip_reader_after_data", "", tcpEnabled)
 		// The recorded-time assembler owns replay retention; a replay parser
 		// has no wall read timer. This is independent of backend measurements.
 		if source == "offline" {

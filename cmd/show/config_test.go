@@ -1468,6 +1468,67 @@ func TestShowConfigEffectiveBufferedTCPSIP(t *testing.T) {
 		require.Equal(t, "inactive", rows[key]["status"])
 		require.Nil(t, rows[key]["effective"])
 	}
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_UDP_ONLY", "false")
+	stdout, _, err = executeShowConfig(t, "--effective", "--protocol", "voip")
+	require.NoError(t, err)
+	_, rows = decodeShowResources(t, stdout)
+	require.Equal(t, json.Number("120000000000"), rows["voip.tcp_sip_idle_timeout"]["effective"])
+	require.Equal(t, json.Number("0"), rows["voip.max_streams"]["effective"])
+}
+
+func TestShowConfigEffectiveVoIPTransportAndTCPReaders(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	const udpOnly = "LIPPYCAT_HUNTER_VOIP_UDP_ONLY"
+	t.Setenv("LIPPYCAT_TAP_VOIP_UDP_ONLY", "true")
+	t.Setenv("LIPPYCAT_HUNTER.VOIP.UDP_ONLY", "PRIVATE")
+	t.Setenv("HUNTER.VOIP.UDP_ONLY", "PRIVATE")
+	loadShowConfig(t, "hunter:\n  voip:\n    udp_only: true\nvoip:\n  max_streams: 9\n  tcp_sip_idle_timeout: 7s\n")
+	check := func(source, limitStatus, idleStatus string) {
+		t.Helper()
+		out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", source)
+		require.NoError(t, err)
+		_, rows := decodeShowResources(t, out)
+		limit, idle := rows["voip.max_streams"], rows["voip.tcp_sip_idle_timeout"]
+		require.Equal(t, limitStatus, limit["status"])
+		require.Equal(t, idleStatus, idle["status"])
+		require.Equal(t, json.Number("9"), limit["requested"])
+		require.Equal(t, "7s", idle["requested"])
+		if limitStatus == "active" {
+			require.Equal(t, json.Number("9"), limit["effective"])
+		} else {
+			require.Nil(t, limit["effective"])
+		}
+		if idleStatus == "active" {
+			require.Equal(t, json.Number("7000000000"), idle["effective"])
+		} else {
+			require.Nil(t, idle["effective"])
+		}
+	}
+	t.Setenv(udpOnly, "")
+	require.NoError(t, os.Unsetenv(udpOnly))
+	check("live", "active", "active")
+	check("offline", "active", "inapplicable")
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+	for _, profile := range []string{"memory-only", "reliable"} {
+		t.Setenv("LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", profile)
+		require.NoError(t, os.Unsetenv(udpOnly))
+		check("live", "inactive", "inactive")
+		check("offline", "inactive", "inapplicable")
+		t.Setenv(udpOnly, "false")
+		check("live", "active", "active")
+		check("offline", "active", "inapplicable")
+	}
+	t.Setenv(udpOnly, "PRIVATE")
+	out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip")
+	require.ErrorContains(t, err, "hunter.voip.udp_only")
+	require.NotContains(t, err.Error(), "PRIVATE")
+	require.Empty(t, out)
+	out, _, err = executeShowConfig(t, "--effective", "--protocol", "common")
+	require.NoError(t, err)
+	_, rows := decodeShowResources(t, out)
+	require.NotContains(t, rows, "voip.max_streams")
+	require.NotContains(t, rows, "voip.tcp_sip_idle_timeout")
 }
 
 func TestShowConfigEffectiveHunterPattern(t *testing.T) {

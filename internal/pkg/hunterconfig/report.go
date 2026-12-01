@@ -219,6 +219,33 @@ func (r Resources) Report(source string) (Report, error) {
 		add(HTTPPortsSetting.Key, ports, ports, "ports", "ports", "hunter_http_server_ports", "", true)
 		add(HTTPMaxSessionsSetting.Key, http.MaxSessions, http.MaxSessions, "sessions", "sessions", "hunter_http_sessions", "", true)
 	}
+	if radius := r.radius; radius != nil {
+		report.Protocol = "radius"
+		requested, effective := radius.Requested, radius.Effective
+		add("radius.ports", append([]uint16{}, requested.Ports...), append([]uint16{}, effective.Ports...), "ports", "ports", "hunter_radius_udp_capture", "", true)
+		for _, field := range []struct {
+			key                  string
+			requested, effective time.Duration
+		}{
+			{"radius.transaction_timeout", requested.TransactionTimeout, effective.TransactionTimeout},
+			{"radius.quiet_guard", requested.QuietGuard, effective.QuietGuard},
+			{"radius.cleanup_interval", requested.CleanupInterval, effective.CleanupInterval},
+		} {
+			add(field.key, field.requested.String(), int64(field.effective), "Go_duration", "nanoseconds", "hunter_radius_correlation", "", !eventMode)
+		}
+		for _, field := range []struct {
+			key, unit            string
+			requested, effective int64
+		}{
+			{"radius.max_candidates", "candidates", int64(requested.MaxCandidates), int64(effective.MaxCandidates)},
+			{"radius.max_per_key", "candidates_per_key", int64(requested.MaxPerKey), int64(effective.MaxPerKey)},
+			{"radius.max_suppression_keys", "keys", int64(requested.MaxSuppressionKeys), int64(effective.MaxSuppressionKeys)},
+			{"radius.candidate_bytes", "bytes", requested.CandidateBytes, effective.CandidateBytes},
+			{"radius.total_bytes", "bytes", requested.TotalBytes, effective.TotalBytes},
+		} {
+			add(field.key, field.requested, field.effective, field.unit, field.unit, "hunter_radius_correlation", "", !eventMode)
+		}
+	}
 	if r.tlsPorts != nil {
 		report.Protocol = "tls"
 		ports := append([]uint16{}, r.tlsPorts...)

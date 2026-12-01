@@ -88,3 +88,37 @@ func TestShowConfigEffectiveHTTPPortsAndSessions(t *testing.T) {
 		require.Equal(t, "viper", sessions["source"])
 	}
 }
+
+func TestShowConfigEffectiveRADIUSPortsAndAssociationLimits(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, "radius:\n  ports: '2412,1813,2412'\n  transaction_timeout: '10s'\n  quiet_guard: '40s'\n  max_per_key: 4\n  username: PRIVATE-radius-selector\n")
+	t.Setenv("LIPPYCAT_RADIUS_MAX_PER_KEY", "3")
+	for _, mode := range []string{"packets", "events"} {
+		t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", mode)
+		out, _, err := executeShowConfig(t, "--effective", "--protocol", "radius")
+		require.NoError(t, err)
+		require.NotContains(t, out, "PRIVATE-radius-selector")
+		report, rows := decodeShowResources(t, out)
+		require.Equal(t, "radius", report.Protocol)
+		ports := rows["radius.ports"]
+		require.Equal(t, []any{json.Number("2412"), json.Number("1813"), json.Number("2412")}, ports["requested"])
+		require.Equal(t, []any{json.Number("1812"), json.Number("1813"), json.Number("2412")}, ports["effective"])
+		require.Equal(t, "viper", ports["source"])
+		require.Equal(t, "active", ports["status"])
+		timeout := rows["radius.transaction_timeout"]
+		require.Equal(t, "10s", timeout["requested"])
+		require.Equal(t, "nanoseconds", timeout["unit"])
+		maxPerKey := rows["radius.max_per_key"]
+		require.Equal(t, json.Number("3"), maxPerKey["requested"])
+		require.Equal(t, "environment", maxPerKey["source"])
+		if mode == "packets" {
+			require.Equal(t, json.Number("10000000000"), timeout["effective"])
+			require.Equal(t, json.Number("3"), maxPerKey["effective"])
+			require.Equal(t, "active", maxPerKey["status"])
+		} else {
+			require.Nil(t, timeout["effective"])
+			require.Nil(t, maxPerKey["effective"])
+			require.Equal(t, "inactive", maxPerKey["status"])
+		}
+	}
+}

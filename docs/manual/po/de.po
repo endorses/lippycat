@@ -45919,3 +45919,11 @@ msgstr "Verwenden Sie `--protocol http` mit `--effective`, um HTTP-Server-Ports 
 #: src/part4-administration/cli-admin.md
 msgid "The optional `native_analysis_lost_original_records` counts original records reported lost by native DNS, HTTP, TLS and email tap processing. A reporting source can publish a measured zero. A missing value means the source does not report this field. Control events with no associated originals contribute zero. This field shares the source counter epoch and saturation marker and breaks down part of the legacy drop total. Processor status and received-batch views show their own snapshots."
 msgstr "Das optionale Feld `native_analysis_lost_original_records` zählt die Originaldatensätze, die die native DNS-, HTTP-, TLS- und Mail-Verarbeitung des Tap als verloren meldet. Eine meldende Quelle kann einen gemessenen Nullwert veröffentlichen. Ein fehlender Wert bedeutet, dass die Quelle dieses Feld nicht meldet. Steuerereignisse ohne zugehörige Originale tragen null bei. Dieses Feld verwendet die Zählerepoche und Sättigungsmarkierung der Quelle und schlüsselt einen Teil der bisherigen Gesamtzahl verworfener Datensätze auf. Processor-Status und Ansichten empfangener Stapel zeigen jeweils eigene Momentaufnahmen."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol radius` to report the selected UDP capture ports and ordinary transaction association limits. Effective capture ports include 1812 and 1813. The timeout, quiet guard, cleanup interval and candidate limits apply to packet forwarding. They are inactive during event forwarding, while capture ports still apply."
+msgstr "Ergänzen Sie `--protocol radius`, um die ausgewählten UDP-Erfassungsports und die Zuordnungsgrenzen für gewöhnliche Transaktionen anzuzeigen. Zu den wirksamen Erfassungsports gehören 1812 und 1813. Zeitlimit, Schutzfrist, Bereinigungsintervall und Kandidatenlimits gelten für die Paketweiterleitung. Bei der Ereignisweiterleitung sind sie inaktiv. Die Erfassungsports gelten weiterhin."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol radius` with `--effective` to include RADIUS UDP capture ports and transaction association limits."
+msgstr "Verwenden Sie `--protocol radius` mit `--effective`, um UDP-Erfassungsports und Zuordnungsgrenzen für RADIUS-Transaktionen einzubeziehen."

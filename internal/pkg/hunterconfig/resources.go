@@ -22,6 +22,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -67,6 +68,7 @@ type Resources struct {
 	email                                                *EmailResources
 	dns                                                  *DNSResources
 	http                                                 *HTTPResources
+	radius                                               *radiusconfig.Resources
 	tlsPorts                                             []uint16
 	BufferSize, SIPBufferSize, BatchSize, BatchQueueSize int
 	BatchTimeout, SlowInterval                           time.Duration

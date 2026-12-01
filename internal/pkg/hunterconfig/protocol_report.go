@@ -1,6 +1,7 @@
 package hunterconfig
 
 import (
+	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -40,6 +41,23 @@ func ResolveHTTP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	}
 	r.http = &http
 	for key, source := range http.Sources {
+		r.sources[key] = source
+	}
+	return r, nil
+}
+
+// ResolveRADIUS adds capture ports and ordinary transaction association limits.
+func ResolveRADIUS(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
+	r, err := Resolve(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	radius, err := radiusconfig.ResolveResources(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.radius = &radius
+	for key, source := range radius.Sources {
 		r.sources[key] = source
 	}
 	return r, nil

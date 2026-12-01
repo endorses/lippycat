@@ -374,6 +374,8 @@ Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the ret
 
 Add `--protocol http` to report the selected HTTP server ports and session limit from the HTTP hunter startup settings.
 
+Add `--protocol radius` to report the selected UDP capture ports and ordinary transaction association limits. Effective capture ports include 1812 and 1813. The timeout, quiet guard, cleanup interval and candidate limits apply to packet forwarding. They are inactive during event forwarding, while capture ports still apply.
+
 For live capture and file replay, `hunter.forward_mode` selects `packets` (the default) or `events` before processor negotiation. In packet mode, `hunter.packets.delivery_profile` selects `best_effort` (the default) or `reliable`. In event mode, `hunter.events.delivery_profile` selects `reliable` (the default) or `memory_only`. The report preserves the requested spelling. For example, a request for `MEMORY-ONLY` appears as `memory_only` when active. The unused profile shows `inactive`, its requested value and source, and a null effective value.
 
 Both forwarding modes use `hunter.failover.attempt_timeout` to limit each processor connection attempt. The default request of `10s` appears as `10000000000` effective nanoseconds. After a disconnect, `hunter.failover.reconnect_attempts` sets how many times to retry the active processor before choosing another candidate. The default is `1`. Set it to `0` to skip that retry. The corresponding hunter flags are `--processor-attempt-timeout` and `--processor-reconnect-attempts`.

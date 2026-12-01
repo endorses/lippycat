@@ -258,6 +258,8 @@ Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the ret
 
 Add `--protocol http` to report the selected HTTP server ports and session limit from the HTTP hunter startup settings.
 
+Add `--protocol radius` to report the selected UDP capture ports and ordinary transaction association limits. Effective capture ports include 1812 and 1813. The timeout, quiet guard, cleanup interval and candidate limits apply to packet forwarding. They are inactive during event forwarding, while capture ports still apply.
+
 The effective hunter report shows which source set `LIPPYCAT_PRODUCTION`, `hunter.insecure` and `hunter.tls.skip_verify`. Use `LIPPYCAT_HUNTER_INSECURE` and `LIPPYCAT_HUNTER_TLS_SKIP_VERIFY` for environment overrides. With plaintext transport, certificate verification has a null effective value. Conflicting transport settings cause an error before capture.
 
 For live capture and file replay, `hunter.forward_mode` selects `packets` (the default) or `events` before processor negotiation. In packet mode, `hunter.packets.delivery_profile` selects `best_effort` (the default) or `reliable`. In event mode, `hunter.events.delivery_profile` selects `reliable` (the default) or `memory_only`. The report preserves the requested spelling. For example, a request for `MEMORY-ONLY` appears as `memory_only` when active. The unused profile shows `inactive`, its requested value and source, and a null effective value.

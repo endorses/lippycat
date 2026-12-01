@@ -1286,6 +1286,8 @@ Use `--protocol dns` or `--protocol tls` with `--effective` to include the dedic
 
 Use `--protocol http` with `--effective` to include HTTP server ports and the session limit.
 
+Use `--protocol radius` with `--effective` to include RADIUS UDP capture ports and transaction association limits.
+
 The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs.
 
 For live capture and file replay, `hunter.forward_mode` selects `packets` (the default) or `events` before processor negotiation. In packet mode, `hunter.packets.delivery_profile` selects `best_effort` (the default) or `reliable`. In event mode, `hunter.events.delivery_profile` selects `reliable` (the default) or `memory_only`. The report preserves the requested spelling. For example, a request for `MEMORY-ONLY` appears as `memory_only` when active. The unused profile shows `inactive`, its requested value and source, and a null effective value.

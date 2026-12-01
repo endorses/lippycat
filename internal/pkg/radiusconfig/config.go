@@ -5,11 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
-	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -28,7 +25,7 @@ type Config struct {
 // Resolve binds the active command so the shared namespace uses its flags.
 func RegisterFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
-	f.String("radius-port", "1812,1813", "RADIUS UDP ports; 1812 and 1813 are always included")
+	f.String("radius-port", defaultPorts, "RADIUS UDP ports; 1812 and 1813 are always included")
 	for _, item := range []struct{ name, value, help string }{
 		{"username", "", "Exact UTF-8 User-Name (case and realm preserved)"},
 		{"mac", "", "Exact subscriber Calling-Station-Id MAC"},
@@ -42,9 +39,9 @@ func RegisterFlags(cmd *cobra.Command) {
 		f.String("radius-"+item.name, item.value, item.help)
 	}
 	f.StringArray("radius-attribute", nil, "Complete hex AVP; repeat for conjunctive criteria (types 1, 87, vendor 3561/type 1)")
-	f.Duration("radius-transaction-timeout", 30*time.Second, "Transaction retention (1s–5m)")
-	f.Duration("radius-quiet-guard", 30*time.Second, "State loss guard; must be at least transaction timeout")
-	f.Duration("radius-cleanup-interval", time.Second, "Association cleanup interval")
+	f.Duration("radius-transaction-timeout", defaultTransactionTimeout, "Transaction retention (1s–5m)")
+	f.Duration("radius-quiet-guard", defaultQuietGuard, "State loss guard; must be at least transaction timeout")
+	f.Duration("radius-cleanup-interval", defaultCleanupInterval, "Association cleanup interval")
 	for _, name := range []string{"transaction-timeout", "quiet-guard", "cleanup-interval"} {
 		key, flag, _ := radiusSettingNames(name)
 		option := f.Lookup(flag)
@@ -65,14 +62,14 @@ func RegisterFlags(cmd *cobra.Command) {
 		value int
 		help  string
 	}{
-		{"max-candidates", 65536, "Maximum retained request candidates (1–1048576)"},
-		{"max-per-key", 4, "Maximum competing requests per tuple (1–16)"},
-		{"max-suppression-keys", 65536, "Maximum suppression keys (1–1048576)"},
+		{"max-candidates", defaultMaxCandidates, "Maximum retained request candidates (1–1048576)"},
+		{"max-per-key", defaultMaxPerKey, "Maximum competing requests per tuple (1–16)"},
+		{"max-suppression-keys", defaultMaxSuppressionKeys, "Maximum suppression keys (1–1048576)"},
 	} {
 		cmdutil.RegisterCountFlag(f, new(int), radiusCountSetting(item.name, item.value), "", item.help)
 	}
-	f.Var(&radiusByteCountValue{value: 64 << 20, key: "radius.candidate_bytes"}, "radius-candidate-bytes", "Candidate storage limit in bytes (1–1024 MiB)")
-	f.Var(&radiusByteCountValue{value: 96 << 20, key: "radius.total_bytes"}, "radius-total-bytes", "Total association storage in bytes (2–2048 MiB; above candidate limit)")
+	f.Var(&radiusByteCountValue{value: defaultCandidateBytes, key: "radius.candidate_bytes"}, "radius-candidate-bytes", "Candidate storage limit in bytes (1–1024 MiB)")
+	f.Var(&radiusByteCountValue{value: defaultTotalBytes, key: "radius.total_bytes"}, "radius-total-bytes", "Total association storage in bytes (2–2048 MiB; above candidate limit)")
 }
 
 func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
@@ -103,64 +100,14 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 		}
 		*setting.dst = text
 	}
-	correlation := &c.Correlation
-	for _, item := range []struct {
-		name string
-		def  int
-		dst  *int
-	}{
-		{"max-candidates", 65536, &correlation.MaxCandidates}, {"max-per-key", 4, &correlation.MaxPerKey}, {"max-suppression-keys", 65536, &correlation.MaxSuppressionKeys},
-	} {
-		value, err := radiusCountSetting(item.name, item.def).Resolve(v, flags)
-		if err != nil {
-			return c, err
-		}
-		*item.dst = value
-	}
-	for _, item := range []struct {
-		name string
-		def  uint64
-		dst  *int64
-	}{
-		{"candidate-bytes", 64 << 20, &correlation.CandidateBytes}, {"total-bytes", 96 << 20, &correlation.TotalBytes},
-	} {
-		key, flag, environment := radiusSettingNames(item.name)
-		setting := cmdutil.Uint64Setting{Key: key, Flag: flag, Environment: environment, Default: item.def}
-		// A programmatic parent object can carry an explicit nil leaf even
-		// without selected-file metadata. Do not let bound flag defaults hide
-		// it; explicit flag/environment selections still take precedence.
-		if !flags.Changed(setting.Flag) {
-			if _, present := os.LookupEnv(setting.Environment); !present {
-				if parent, ok := v.Get("radius").(map[string]any); ok {
-					if raw, present := parent[strings.ReplaceAll(item.name, "-", "_")]; present && raw == nil {
-						return c, fmt.Errorf("%s must not be null", setting.Key)
-					}
-				}
-			}
-		}
-		value, err := setting.Resolve(v, flags)
-		if err != nil {
-			return c, err
-		}
-		if value > math.MaxInt64 {
-			return c, fmt.Errorf("%s must be an unsigned decimal integer within int64 range", setting.Key)
-		}
-		*item.dst = int64(value)
-	}
-	for _, setting := range []struct {
-		name string
-		dst  *time.Duration
-	}{{"transaction-timeout", &correlation.Lifetime}, {"quiet-guard", &correlation.QuietGuard}, {"cleanup-interval", &correlation.CleanupInterval}} {
-		duration, err := radiusDuration(v, flags, setting.name)
-		if err != nil {
-			return Config{}, err
-		}
-		*setting.dst = duration
+	correlation, _, err := readCorrelationResources(v, flags)
+	if err != nil {
+		return c, err
 	}
 	if protocolScope != "auth-accounting-udp" {
 		return c, fmt.Errorf("unsupported RADIUS protocol scope; only auth-accounting-udp is supported")
 	}
-	ports, err := radiusPorts(v, flags)
+	ports, _, err := radiusPorts(v, flags)
 	if err != nil {
 		return Config{}, err
 	}
@@ -168,14 +115,10 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 	if strings.TrimSpace(c.Scope.OperatorScope) == "" || strings.TrimSpace(c.Scope.ProfileRevision) == "" {
 		return c, fmt.Errorf("RADIUS operator scope and profile revision must be nonempty")
 	}
-	if correlation.MaxCandidates <= 0 || correlation.MaxPerKey <= 0 || correlation.MaxSuppressionKeys <= 0 || correlation.CandidateBytes <= 0 || correlation.TotalBytes <= 0 {
-		return c, fmt.Errorf("RADIUS transaction limits must be positive")
-	}
-	normalized, err := radius.NormalizeCorrelatorConfig(c.Correlation)
+	c.Correlation, err = normalizeCorrelationResources(correlation)
 	if err != nil {
 		return c, err
 	}
-	c.Correlation = normalized
 	var criteria []radius.PredicateSpec
 	if username != "" {
 		criteria = append(criteria, radius.PredicateSpec{Kind: radius.PredicateUserName, Value: username})
@@ -186,7 +129,7 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 	if mac != "" {
 		criteria = append(criteria, radius.PredicateSpec{Kind: radius.PredicateMAC, Value: mac, MACProfile: macProfile})
 	}
-	rawAttributes, supplied, err := radiusInput(v, flags, "attribute")
+	rawAttributes, source, err := radiusInput(v, flags, "attribute", nil)
 	if err != nil {
 		return Config{}, err
 	}
@@ -194,7 +137,7 @@ func Resolve(cmd *cobra.Command, v *viper.Viper) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	if len(attributes) == 0 && supplied {
+	if len(attributes) == 0 && source != cmdutil.SourceDefault {
 		return c, fmt.Errorf("radius.attribute must not be empty when supplied")
 	}
 	for _, avp := range attributes {

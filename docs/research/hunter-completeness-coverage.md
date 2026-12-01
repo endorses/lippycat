@@ -6837,3 +6837,7 @@ The reliable spool adds a newly refused packet to the hunter drop total after it
 ### Native tap original record loss
 
 The active DNS, HTTP, TLS and email tap owners send the number of original records affected by their loss callbacks. The source accounts for these records in the existing drop total and exposes an optional breakdown in the same epoch. HTTP and email clock-progress errors carry zero because they have no original packet input. Each sealed batch keeps a detached copy of its snapshot, and processor status reports its own observation. CLI JSON and the remote Nodes and Statistics views retain measured zero, absence and saturation. [Native accounting](../../internal/pkg/processor/source/native_processor_test.go), [wire and status regressions](../../internal/pkg/processor/queued_boundary_telemetry_test.go), and [remote snapshots](../../internal/pkg/remotecapture/native_analysis_loss_test.go).
+
+### RADIUS effective configuration
+
+The local report and RADIUS capture share strict resolution of UDP ports, durations and transaction association limits. Effective capture ports include 1812 and 1813 and preserve the order of the first occurrence of extra ports. The report preserves requested values and provenance with the same mode applicability as startup. Transaction association rows are inactive in event mode. [Resource resolver](../../internal/pkg/radiusconfig/resources.go) and [CLI regressions](../../cmd/show/protocol_config_test.go).

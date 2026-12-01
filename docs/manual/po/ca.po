@@ -45741,3 +45741,11 @@ msgstr "Feu servir `--protocol http` amb `--effective` per incloure els ports de
 #: src/part4-administration/cli-admin.md
 msgid "The optional `native_analysis_lost_original_records` counts original records reported lost by native DNS, HTTP, TLS and email tap processing. A reporting source can publish a measured zero. A missing value means the source does not report this field. Control events with no associated originals contribute zero. This field shares the source counter epoch and saturation marker and breaks down part of the legacy drop total. Processor status and received-batch views show their own snapshots."
 msgstr "El camp opcional `native_analysis_lost_original_records` compta els registres originals que el processament natiu DNS, HTTP, TLS i de correu del node Tap declara perduts. Una font que informa d’aquest camp pot publicar un zero mesurat. Si falta el valor, la font no informa d’aquest camp. Els esdeveniments de control sense originals associats aporten zero. Aquest camp comparteix l’època i l’indicador de saturació dels comptadors de la font i desglossa una part del total històric de pèrdues. L’estat del processador i les vistes dels lots rebuts mostren les seves pròpies instantànies."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol radius` to report the selected UDP capture ports and ordinary transaction association limits. Effective capture ports include 1812 and 1813. The timeout, quiet guard, cleanup interval and candidate limits apply to packet forwarding. They are inactive during event forwarding, while capture ports still apply."
+msgstr "Afegiu `--protocol radius` per mostrar els ports UDP de captura seleccionats i els límits d’associació de transaccions ordinàries. Els ports efectius de captura inclouen el 1812 i el 1813. El temps d’espera, el període de guarda, l’interval de neteja i els límits de candidats s’apliquen al reenviament de paquets. Són inactius durant el reenviament d’esdeveniments, mentre que els ports de captura continuen aplicant-se."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol radius` with `--effective` to include RADIUS UDP capture ports and transaction association limits."
+msgstr "Feu servir `--protocol radius` amb `--effective` per incloure els ports UDP de captura RADIUS i els límits d’associació de transaccions."

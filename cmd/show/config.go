@@ -25,7 +25,7 @@ func newConfigCommand() *cobra.Command {
 
 Use --effective to resolve common hunter resources from the current configuration
 and environment. --source selects live or offline applicability. Use --protocol
-to include resources specific to voip, dns, http, tls or email. The command resolves
+to include resources specific to voip, dns, http, tls, email or radius. The command resolves
 settings locally. Capture backend measurements become available when the capture
 process activates.`,
 		Args: cobra.NoArgs,
@@ -55,8 +55,10 @@ process activates.`,
 					resolve = hunterconfig.ResolveTLS
 				case "email":
 					resolve = hunterconfig.ResolveEmail
+				case "radius":
+					resolve = hunterconfig.ResolveRADIUS
 				default:
-					return fmt.Errorf("--protocol must be common, voip, dns, http, tls or email")
+					return fmt.Errorf("--protocol must be common, voip, dns, http, tls, email or radius")
 				}
 				resources, resolveErr := resolve(viper.GetViper(), nil)
 				if resolveErr != nil {
@@ -81,7 +83,7 @@ process activates.`,
 	}
 	cmdutil.RegisterBoolFlag(cmd.Flags(), &effective, cmdutil.BoolSetting{Key: "show.config.effective", Flag: "effective"}, "", "Resolve common hunter resources with units, scope and applicability")
 	cmd.Flags().StringVar(&source, "source", "live", "Capture context for --effective: live or offline")
-	cmd.Flags().StringVar(&protocol, "protocol", "common", "Hunter resource context for --effective: common, voip, dns, http, tls or email")
+	cmd.Flags().StringVar(&protocol, "protocol", "common", "Hunter resource context for --effective: common, voip, dns, http, tls, email or radius")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, _ error) error {
 		return fmt.Errorf("invalid configuration diagnostic flags")
 	})

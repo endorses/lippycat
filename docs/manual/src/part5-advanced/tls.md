@@ -83,7 +83,7 @@ Native TLS packet retention shares `events.reassembly.max_retained_bytes` (defau
 
 Typed TLS packet metadata is published only when one original contains exactly one complete validated hello; split or coalesced originals remain flow-only. The generic `hunt` packet matcher still requires exactly one complete hello in its immediate payload. The shared framer also serves tap and processor event analysis. Original-contribution packet selection is available in dedicated `hunt tls` and `tap tls`.
 
-The dedicated TLS event profile has a versioned selection fingerprint. Retained event directories created under the earlier generic TLS profile remain bound to that original profile and are refused under the new fingerprint; drain them using their original profile before switching. They are not silently relabeled. This changes neither the event wire format nor the retained-store format.
+The dedicated TLS event profile has a versioned selection fingerprint. Retained events from the earlier generic TLS and dedicated version 1 profiles remain bound to the profiles that accepted them. Drain retained events using their original profiles before switching. Both versions use the existing event wire format and retained-store format.
 
 ## ECH offer visibility {#ech-offer-visibility}
 

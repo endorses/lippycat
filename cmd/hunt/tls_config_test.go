@@ -158,7 +158,6 @@ func TestHunterTLSPreRunRejectsInvalidPortsBeforeDebugSetup(t *testing.T) {
 func TestHunterTLSCompletedEventProfileAndFallbackPreflight(t *testing.T) {
 	v, cmd := hunterTLSConfigFixture(t)
 	readHunterTLSConfigYAML(t, v, "hunter:\n  forward_mode: events\n  tls:\n    ports: '18443,19443'\n")
-	require.NoError(t, validateHunterTLSMode(v, cmd.Flags()))
 	effective, err := resolveHunterTLSConfig(v, cmd.Flags())
 	require.NoError(t, err)
 	cfg := hunter.Config{ForwardMode: "events"}
@@ -170,7 +169,6 @@ func TestHunterTLSCompletedEventProfileAndFallbackPreflight(t *testing.T) {
 	effective.applyForwardingConfig(&packets)
 	require.Nil(t, packets.TLSEvents)
 	v.Set(eventFallbackSetting.Key, true)
-	require.ErrorContains(t, validateHunterTLSMode(v, cmd.Flags()), "does not support packet fallback")
 	previous, previousCommand := *viper.GetViper(), tlsHuntCmd
 	t.Cleanup(func() { *viper.GetViper(), tlsHuntCmd = previous, previousCommand })
 	*viper.GetViper(), tlsHuntCmd = *v, cmd
@@ -184,30 +182,36 @@ func TestHunterTLSNativePacketLimitsUseExistingSharedPolicy(t *testing.T) {
 	v, cmd := hunterTLSConfigFixture(t)
 	t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "")
 	require.NoError(t, os.Unsetenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES"))
-	readHunterTLSConfigYAML(t, v, "events:\n  reassembly:\n    max_retained_bytes: 8388608\nhunter:\n  tls:\n    ports: '18443'\n")
-	require.NoError(t, validateHunterTLSMode(v, cmd.Flags()))
-	retention, err := eventconfig.ResolveReassembly(v)
-	require.NoError(t, err)
-	effective, err := resolveHunterTLSConfig(v, cmd.Flags())
-	require.NoError(t, err)
-	config := effective.packetProcessorConfig(retention.MaxRetainedBytes)
+	t.Setenv("LIPPYCAT_PRODUCTION", "false")
+	readHunterTLSConfigYAML(t, v, "events:\n  reassembly:\n    max_retained_bytes: 8388608\nhunter:\n  insecure: true\n  processor_addr: localhost:55555\n  tls:\n    ports: '18443'\n")
+	previous, previousCommand := *viper.GetViper(), tlsHuntCmd
+	t.Cleanup(func() { *viper.GetViper(), tlsHuntCmd = previous, previousCommand })
+	*viper.GetViper(), tlsHuntCmd = *v, cmd
+	require.NoError(t, HuntCmd.PersistentPreRunE(cmd, nil))
+	t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "16777216")
+	startup := takeHunterTLSStartup(cmd)
+	require.NotNil(t, startup)
+	require.EqualValues(t, 8<<20, startup.config.EventAnalysis.EffectiveReassembly().MaxRetainedBytes)
+	config := startup.native
+	require.NotNil(t, config)
 	require.EqualValues(t, 8<<20, config.MaxBytes)
 	require.Equal(t, eventanalysis.DefaultMaxConnections, config.MaxSessions)
 	require.Equal(t, eventanalysis.DefaultConnectionIdleTimeout, config.MaxAge)
 	require.Equal(t, eventanalysis.MaxReassembledApplicationBytes, config.MaxApplicationBytes)
 	require.Equal(t, []uint16{18443}, config.Ports)
-	effective.Ports[0] = 443
-	require.Equal(t, uint16(18443), config.Ports[0])
-	t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "16777216")
-	retention, err = eventconfig.ResolveReassembly(v)
-	require.NoError(t, err)
-	require.EqualValues(t, 16<<20, retention.MaxRetainedBytes)
-	require.NoError(t, validateHunterTLSMode(v, cmd.Flags()))
+	require.Contains(t, startup.config.BPFFilter, "port 18443")
+	require.Nil(t, takeHunterTLSStartup(cmd))
+	require.NoError(t, HuntCmd.PersistentPreRunE(cmd, nil))
+	startup = takeHunterTLSStartup(cmd)
+	require.NotNil(t, startup)
+	require.NotNil(t, startup.native)
+	require.EqualValues(t, 16<<20, startup.config.EventAnalysis.EffectiveReassembly().MaxRetainedBytes)
+	require.EqualValues(t, 16<<20, startup.native.MaxBytes)
 }
 
 func TestHunterTLSNativePacketLimitFailsBeforeDebugOrRuntime(t *testing.T) {
 	for _, source := range []string{"environment", "yaml"} {
-		for _, value := range []string{"0", "1", "-1", "SECRET-invalid"} {
+		for _, value := range []string{"0", "1", "-1", "SECRET-invalid", "18446744073709551616"} {
 			t.Run(source+"/"+value, func(t *testing.T) {
 				v, cmd := hunterTLSConfigFixture(t)
 				t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "")
@@ -224,6 +228,11 @@ func TestHunterTLSNativePacketLimitFailsBeforeDebugOrRuntime(t *testing.T) {
 				before := viper.AllSettings()
 				err := HuntCmd.PersistentPreRunE(cmd, nil)
 				require.Error(t, err)
+				if value == "1" {
+					require.ErrorContains(t, err, "below minimum native reservation")
+				} else {
+					require.ErrorContains(t, err, eventconfig.ReassemblyMaxRetainedBytesKey)
+				}
 				require.NotContains(t, err.Error(), "SECRET")
 				require.NotContains(t, err.Error(), "debug")
 				require.Equal(t, before, viper.AllSettings())
@@ -234,4 +243,14 @@ func TestHunterTLSNativePacketLimitFailsBeforeDebugOrRuntime(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestHunterTLSDirectRunChecksSecurityTransport(t *testing.T) {
+	v, cmd := hunterTLSConfigFixture(t)
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	t.Setenv("LIPPYCAT_PRODUCTION", "true")
+	readHunterTLSConfigYAML(t, v, "hunter:\n  insecure: true\n")
+	*viper.GetViper() = *v
+	require.ErrorContains(t, runTLSHunt(cmd, nil), "does not allow --insecure")
 }

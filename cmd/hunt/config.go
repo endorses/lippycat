@@ -26,6 +26,7 @@ var eventPolicyFlags *pflag.FlagSet
 
 type hunterConfigSpec struct {
 	voIPConfig        *hunterVoIPConfig
+	eventReassembly   *eventconfig.ReassemblyPolicy
 	httpFlags         *pflag.FlagSet
 	protocol          protocolcatalog.Spec
 	bpfFilter         string
@@ -51,8 +52,12 @@ func protocolHunterConfigSpec(name, bpfFilter string) hunterConfigSpec {
 
 func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 	eventconfig.Bind(eventPolicyFlags)
+	return buildHunterConfigBase(spec, eventconfig.FromViper(viper.GetViper()))
+}
+
+func buildHunterConfigBase(spec hunterConfigSpec, eventPolicy *eventconfig.Config) hunter.Config {
 	config := hunter.Config{
-		EventAnalysis:              eventconfig.FromViper(viper.GetViper()),
+		EventAnalysis:              eventPolicy,
 		ProcessorAddr:              cmdutil.GetStringConfig("hunter.processor_addr", processorAddr),
 		HunterID:                   cmdutil.GetStringConfig("hunter.hunter_id", hunterID),
 		APIKey:                     viper.GetString("hunter.api_key"),
@@ -102,6 +107,14 @@ func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 }
 
 func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonConfig) (hunter.Config, error) {
+	reassembly := spec.eventReassembly
+	if reassembly == nil {
+		policy, err := eventconfig.ResolveReassembly(viper.GetViper())
+		if err != nil {
+			return hunter.Config{}, err
+		}
+		reassembly = &policy
+	}
 	var common hunterCommonConfig
 	var err error
 	if len(candidates) > 0 {
@@ -153,7 +166,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	config := buildHunterConfig(spec)
+	eventconfig.Bind(eventPolicyFlags)
+	defaultAnalysis := eventconfig.Default()
+	defaultAnalysis.Reassembly = reassembly
+	config := buildHunterConfigBase(spec, &defaultAnalysis)
 	config.CapturePayloadBytes, err = resolveHunterCapturePayload(viper.GetViper())
 	if err != nil {
 		return hunter.Config{}, err

@@ -43,6 +43,9 @@ Example:
 		}()
 		clearHunterMediaAdmission(cmd)
 		clearHunterSMS(cmd)
+		if cmd == tlsHuntCmd {
+			storeHunterTLSStartup(cmd, nil)
+		}
 		if _, err := detector.ResolveLimits(viper.GetViper()); err != nil {
 			return err
 		}
@@ -56,11 +59,6 @@ Example:
 		}
 		if cmd == dnsHuntCmd {
 			if err := validateHunterDNSMode(viper.GetViper(), cmd.Flags()); err != nil {
-				return err
-			}
-		}
-		if cmd == tlsHuntCmd {
-			if err := validateHunterTLSMode(viper.GetViper(), cmd.Flags()); err != nil {
 				return err
 			}
 		}
@@ -90,9 +88,19 @@ Example:
 		if cmd == httpHuntCmd {
 			configSpec.httpFlags = cmd.Flags()
 		}
-		config, err := buildHunterConfigChecked(configSpec, common)
-		if err != nil {
-			return err
+		var config hunter.Config
+		var tlsStartup *hunterTLSStartup
+		if cmd == tlsHuntCmd {
+			tlsStartup, err = resolveHunterTLSStartup(cmd.Flags(), common)
+			if err != nil {
+				return err
+			}
+			config = tlsStartup.config
+		} else {
+			config, err = buildHunterConfigChecked(configSpec, common)
+			if err != nil {
+				return err
+			}
 		}
 		if err := hunter.ValidateSecurityConfig(config); err != nil {
 			return err
@@ -139,6 +147,9 @@ Example:
 		}
 		if eventPolicyFlags != nil && eventPolicyFlags.Lookup("hunter-id") != nil && eventPolicyFlags.Changed("hunter-id") {
 			logger.Warn("--hunter-id is deprecated, use --id instead")
+		}
+		if tlsStartup != nil {
+			storeHunterTLSStartup(cmd, tlsStartup)
 		}
 		return nil
 	},

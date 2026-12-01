@@ -7,6 +7,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 )
 
@@ -117,6 +118,7 @@ func (r Resources) Report(source string) (Report, error) {
 	regularLimit := capture.RegularInputPayloadLimit(r.CapturePayloadBytes)
 	capturePayload.RegularInputPayloadLimitBytes = &regularLimit
 	add(ForwardingPayloadSetting.Key, r.ForwardingPayloadBytes, r.ForwardingPayloadBytes, "bytes", "bytes", "queue_batch_sender_payload", "", true)
+	add(eventconfig.ReassemblyMaxRetainedBytesKey, r.reassembly.MaxRetainedBytes, r.reassembly.MaxRetainedBytes, "bytes", "bytes", "shared_event_reassembly", "", true)
 	add("LIPPYCAT_PRODUCTION", r.transport.Production, r.transport.Production, "boolean", "boolean", "hunter_transport_policy", "", true)
 	add("hunter.insecure", r.transport.Insecure, r.transport.Insecure, "boolean", "boolean", "hunter_processor_transport", "", true)
 	add("hunter.tls.skip_verify", r.transport.SkipVerify, r.transport.SkipVerify, "boolean", "boolean", "hunter_processor_tls_server_verification", "", !r.transport.Insecure)

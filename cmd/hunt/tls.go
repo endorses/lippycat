@@ -5,9 +5,7 @@ package hunt
 import (
 	"fmt"
 
-	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
-	"github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -52,44 +50,22 @@ func init() {
 }
 
 func runTLSHunt(cmd *cobra.Command, args []string) error {
-	effective, err := resolveHunterTLSConfig(viper.GetViper(), cmd.Flags())
-	if err != nil {
-		return err
+	startup := takeHunterTLSStartup(cmd)
+	if startup == nil {
+		common, err := resolveHunterCommonConfig(viper.GetViper(), hunterCommandFlags(cmd))
+		if err != nil {
+			return err
+		}
+		startup, err = resolveHunterTLSStartup(cmd.Flags(), common)
+		if err != nil {
+			return err
+		}
 	}
-	if err := validateHunterTLSMode(viper.GetViper(), cmd.Flags()); err != nil {
-		return err
-	}
+	config := startup.config
 	logger.Info("Starting lippycat in TLS hunter mode")
-
-	_, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), eventPolicyFlags, "hunter", false)
-	if securityErr != nil {
-		return securityErr
-	}
-
-	// Build TLS filter
-	filterBuilder := tls.NewFilterBuilder()
-	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
-	if err != nil {
-		return err
-	}
-	baseBPFFilter := common.BPFFilter
-	filterConfig := tls.FilterConfig{
-		Ports:      effective.Ports,
-		BaseFilter: baseBPFFilter,
-	}
-	effectiveBPFFilter := filterBuilder.Build(filterConfig)
-
 	logger.Info("TLS BPF filter configured",
-		"ports", effective.Ports,
-		"effective_filter", effectiveBPFFilter)
-
-	// Get configuration (reuse flags from parent command)
-	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("tls", effectiveBPFFilter), common)
-	if err != nil {
-		return err
-	}
-
-	effective.applyForwardingConfig(&config)
+		"ports", startup.ports,
+		"effective_filter", config.BPFFilter)
 
 	// Validate TLS configuration: CA file required when TLS is enabled
 	if config.TLSEnabled && config.TLSCAFile == "" && !config.TLSSkipVerify {
@@ -122,16 +98,12 @@ func runTLSHunt(cmd *cobra.Command, args []string) error {
 		"hunter_id", config.HunterID,
 		"processor", config.ProcessorAddr,
 		"interfaces", config.Interfaces,
-		"tls_ports", effective.Ports)
+		"tls_ports", startup.ports)
 
 	// SNI and fingerprint filtering is managed by the processor and pushed to hunters via gRPC.
 	hooks := hunterRuntimeHooks{}
-	if config.ForwardMode != "events" {
-		native := effective.packetProcessorConfig(config.EventAnalysis.EffectiveReassembly().MaxRetainedBytes)
-		if err := native.Validate(); err != nil {
-			return err
-		}
-		hooks.capturePass = hunterTLSProtocolPassFactory(native)
+	if startup.native != nil {
+		hooks.capturePass = hunterTLSProtocolPassFactory(*startup.native)
 	}
 	return runCatalogHunterRuntime(config, "tls", hooks)
 }

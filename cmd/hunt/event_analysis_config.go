@@ -119,15 +119,25 @@ func bindHunterEventAnalysisSettings(v *viper.Viper, flags *pflag.FlagSet) error
 	return nil
 }
 
-// Resolve into a fresh default policy, carrying only already-checked boolean
-// decisions. Each selected leaf is validated without consulting lower sources.
-func resolveHunterEventAnalysis(v *viper.Viper, flags *pflag.FlagSet, booleans *eventconfig.Config) (*eventconfig.Config, error) {
+// Resolve into an owned policy, carrying checked reassembly and boolean decisions.
+// Each selected leaf is validated without consulting lower sources.
+func resolveHunterEventAnalysis(v *viper.Viper, flags *pflag.FlagSet, checked *eventconfig.Config) (*eventconfig.Config, error) {
 	c := eventconfig.Default()
-	if booleans != nil {
-		c.Inventory.Enabled = booleans.Inventory.Enabled
+	if checked != nil && checked.Reassembly != nil {
+		reassembly := checked.EffectiveReassembly()
+		c.Reassembly = &reassembly
+	} else {
+		reassembly, err := eventconfig.ResolveReassembly(v)
+		if err != nil {
+			return nil, err
+		}
+		c.Reassembly = &reassembly
+	}
+	if checked != nil {
+		c.Inventory.Enabled = checked.Inventory.Enabled
 		dns, ssh := c.EffectiveDNS(), c.EffectiveSSH()
-		dns.DetectTunneling = booleans.EffectiveDNS().DetectTunneling
-		ssh.Enabled = booleans.EffectiveSSH().Enabled
+		dns.DetectTunneling = checked.EffectiveDNS().DetectTunneling
+		ssh.Enabled = checked.EffectiveSSH().Enabled
 		c.DNS, c.SSH = &dns, &ssh
 	}
 	for _, field := range hunterAnalysisFields(&c) {

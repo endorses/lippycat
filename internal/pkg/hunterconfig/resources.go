@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/captureconfig"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/detector"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
@@ -76,6 +77,7 @@ type Resources struct {
 	NoFilterPolicy                                       string
 	SIPPriority                                          SIPPriorityResolution
 	sipRetention                                         sipretentionconfig.Resolution
+	reassembly                                           eventconfig.ReassemblyPolicy
 	detector                                             detector.Limits
 	failover                                             failover.Config
 	Shutdown                                             huntershutdown.Limits
@@ -260,6 +262,10 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	r.ForwardingPayloadBytes, r.sources[ForwardingPayloadSetting.Key], err = ResolveForwardingPayload(v)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.reassembly, r.sources[eventconfig.ReassemblyMaxRetainedBytesKey], err = eventconfig.ResolveReassemblyWithSource(v)
 	if err != nil {
 		return Resources{}, err
 	}

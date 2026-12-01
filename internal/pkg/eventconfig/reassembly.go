@@ -17,7 +17,10 @@ type ReassemblyPolicy struct {
 	MaxRetainedBytes uint64
 }
 
-const DefaultReassemblyRetainedBytes uint64 = 64 << 20
+const (
+	DefaultReassemblyRetainedBytes uint64 = 64 << 20
+	ReassemblyMaxRetainedBytesKey         = "events.reassembly.max_retained_bytes"
+)
 
 func DefaultReassembly() ReassemblyPolicy {
 	return ReassemblyPolicy{MaxRetainedBytes: DefaultReassemblyRetainedBytes}
@@ -34,13 +37,13 @@ func (c Config) EffectiveReassembly() ReassemblyPolicy {
 }
 func (r ReassemblyPolicy) Validate() error {
 	if r.MaxRetainedBytes == 0 {
-		return fmt.Errorf("events.reassembly.max_retained_bytes must be positive")
+		return fmt.Errorf("%s must be positive", ReassemblyMaxRetainedBytesKey)
 	}
 	return nil
 }
 
 var reassemblyRetainedSetting = cmdutil.Uint64Setting{
-	Key:         "events.reassembly.max_retained_bytes",
+	Key:         ReassemblyMaxRetainedBytesKey,
 	Environment: "LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES",
 	Default:     DefaultReassemblyRetainedBytes,
 }
@@ -50,13 +53,19 @@ var reassemblyRetainedSetting = cmdutil.Uint64Setting{
 // performs no binding, file reads or runtime construction. This setting has no
 // command flag; other event-policy fields retain their existing readers.
 func ResolveReassembly(v *viper.Viper) (ReassemblyPolicy, error) {
-	value, err := reassemblyRetainedSetting.Resolve(v, nil)
+	policy, _, err := ResolveReassemblyWithSource(v)
+	return policy, err
+}
+
+// ResolveReassemblyWithSource reports the selected layer for configuration diagnostics.
+func ResolveReassemblyWithSource(v *viper.Viper) (ReassemblyPolicy, cmdutil.SettingSource, error) {
+	value, source, err := reassemblyRetainedSetting.ResolveWithSource(v, nil)
 	if err != nil {
-		return ReassemblyPolicy{}, err
+		return ReassemblyPolicy{}, source, err
 	}
 	policy := ReassemblyPolicy{MaxRetainedBytes: value}
 	if err := policy.Validate(); err != nil {
-		return ReassemblyPolicy{}, err
+		return ReassemblyPolicy{}, source, err
 	}
-	return policy, nil
+	return policy, source, nil
 }

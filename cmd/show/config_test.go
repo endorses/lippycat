@@ -30,6 +30,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_SLOW_INTERVAL_MS", "LIPPYCAT_PCAP_BUFFER_SIZE", "LIPPYCAT_HUNTER_DISK_BUFFER_MAX_MB",
 		"LIPPYCAT_PCAP_TIMEOUT_MS", "PCAP_TIMEOUT_MS", "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES",
 		"LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED",
+		"LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_READ_BYTES",
@@ -76,7 +77,8 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"hunter.batch_timeout_ms": true, "hunter.batch_queue_size": true, "hunter.slow_interval_ms": true,
 		"hunter.capture.snaplen": true, "pcap_buffer_size": true, "pcap_timeout_ms": true,
 		"hunter.capture_payload_bytes": true, "hunter.forwarding_payload_bytes": true,
-		"hunter.events.spool.max_bytes": true, "hunter.events.spool.max_age": true,
+		"events.reassembly.max_retained_bytes": true,
+		"hunter.events.spool.max_bytes":        true, "hunter.events.spool.max_age": true,
 		"hunter.events.spool.exhaustion_policy": true,
 		"hunter.packets.spool.max_bytes":        true, "hunter.packets.spool.max_record_bytes": true, "hunter.packets.spool.max_read_bytes": true,
 		"hunter.packets.spool.max_age": true, "hunter.packets.spool.max_records": true, "hunter.packets.spool.max_loss_ranges": true,
@@ -1143,6 +1145,36 @@ func TestShowConfigEffectiveTCPOriginals(t *testing.T) {
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "false")
 	check("offline", "active", "environment", false, false)
+}
+
+func TestShowConfigEffectiveReassemblyBudget(t *testing.T) {
+	isolatedShowConfig(t)
+	const key = "events.reassembly.max_retained_bytes"
+	check := func(value, source string) {
+		t.Helper()
+		stdout, _, err := executeShowConfig(t, "--effective")
+		require.NoError(t, err)
+		_, rows := decodeShowResources(t, stdout)
+		row := rows[key]
+		require.Equal(t, json.Number(value), row["requested"])
+		require.Equal(t, json.Number(value), row["effective"])
+		require.Equal(t, "bytes", row["requested_unit"])
+		require.Equal(t, "bytes", row["unit"])
+		require.Equal(t, "shared_event_reassembly", row["scope"])
+		require.Equal(t, "active", row["status"])
+		require.Equal(t, source, row["source"])
+	}
+	check("67108864", "default")
+	loadShowConfig(t, "events:\n  reassembly:\n    max_retained_bytes: 4194304\n")
+	check("4194304", "viper")
+	t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", "8388608")
+	check("8388608", "environment")
+	for _, value := range []string{"0", "many", "18446744073709551616"} {
+		t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", value)
+		stdout, _, err := executeShowConfig(t, "--effective")
+		require.ErrorContains(t, err, key)
+		require.Empty(t, stdout)
+	}
 }
 
 func TestEffectiveTransportPolicyValuesAndSources(t *testing.T) {

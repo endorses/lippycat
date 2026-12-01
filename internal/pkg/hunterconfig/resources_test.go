@@ -80,7 +80,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 70)
+	require.Len(t, report.Resources, 71)
 	tcpOriginals := reportResource(t, report, PreserveTCPOriginalsSetting.Key)
 	require.Equal(t, false, tcpOriginals.Requested)
 	require.Equal(t, "inactive", tcpOriginals.Status)

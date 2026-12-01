@@ -3,6 +3,7 @@
 package hunt
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -76,28 +78,69 @@ func (c hunterTLSConfig) applyForwardingConfig(config *hunter.Config) {
 	config.TLSEvents = &hunter.TLSEventConfig{Ports: ports}
 }
 
-func validateHunterTLSMode(v *viper.Viper, flags *pflag.FlagSet) error {
+type hunterTLSStartup struct {
+	config hunter.Config
+	ports  []int
+	native *tlscapture.PacketProcessorConfig
+}
+
+func resolveHunterTLSStartup(flags *pflag.FlagSet, common hunterCommonConfig) (*hunterTLSStartup, error) {
+	v := viper.GetViper()
 	effective, err := resolveHunterTLSConfig(v, flags)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	mode, err := hunterForwardModeSetting.Resolve(v, flags)
+	reassembly, err := eventconfig.ResolveReassembly(v)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !strings.EqualFold(mode, "events") {
-		retention, err := eventconfig.ResolveReassembly(v)
-		if err != nil {
-			return err
+	startup := &hunterTLSStartup{ports: effective.Ports}
+	if common.ForwardMode != "events" {
+		native := effective.packetProcessorConfig(reassembly.MaxRetainedBytes)
+		if err := native.Validate(); err != nil {
+			return nil, err
 		}
-		return effective.packetProcessorConfig(retention.MaxRetainedBytes).Validate()
+		startup.native = &native
 	}
-	fallback, err := eventFallbackSetting.Resolve(v, flags)
+	filter := tlscapture.NewFilterBuilder().Build(tlscapture.FilterConfig{Ports: effective.Ports, BaseFilter: common.BPFFilter})
+	spec := protocolHunterConfigSpec("tls", filter)
+	spec.eventReassembly = &reassembly
+	config, err := buildHunterConfigChecked(spec, common)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if fallback {
-		return fmt.Errorf("TLS event selection does not support packet fallback")
+	if config.ForwardMode == "events" && config.EventFallbackToPackets {
+		return nil, fmt.Errorf("TLS event selection does not support packet fallback")
+	}
+	effective.applyForwardingConfig(&config)
+	startup.config = config
+	return startup, nil
+}
+
+type hunterTLSStartupKey struct{}
+type hunterTLSStartupSlot struct{ candidate *hunterTLSStartup }
+
+// Store the checked TLS startup through the command's preflight/debug boundary.
+// Consume it in RunE so native capture uses the policy validated before debug.
+func storeHunterTLSStartup(cmd *cobra.Command, candidate *hunterTLSStartup) {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if slot, ok := ctx.Value(hunterTLSStartupKey{}).(*hunterTLSStartupSlot); ok {
+		slot.candidate = candidate
+	} else if candidate != nil {
+		cmd.SetContext(context.WithValue(ctx, hunterTLSStartupKey{}, &hunterTLSStartupSlot{candidate}))
+	}
+}
+
+func takeHunterTLSStartup(cmd *cobra.Command) *hunterTLSStartup {
+	if ctx := cmd.Context(); ctx != nil {
+		if slot, ok := ctx.Value(hunterTLSStartupKey{}).(*hunterTLSStartupSlot); ok {
+			candidate := slot.candidate
+			slot.candidate = nil
+			return candidate
+		}
 	}
 	return nil
 }

@@ -45769,3 +45769,7 @@ msgstr "Les proves de captura apresa en cua consumeixen la seva mida codificada 
 #: src/part4-administration/cli-admin.md
 msgid "The optional `forwarding_metadata_encoding_error_packet_products` counts packet products that stop at typed metadata encoding before source handoff. Capacity and admission have their own fields. Each sealed batch or heartbeat samples the source counter epoch and saturation marker. A present zero is a measurement."
 msgstr "El camp opcional `forwarding_metadata_encoding_error_packet_products` compta els productes de paquets que s’aturen durant la codificació de metadades tipades abans del lliurament de la font. La capacitat i l’admissió tenen camps propis. Cada lot segellat o batec mostra l’època i l’indicador de saturació dels comptadors de la font. Un zero present és un mesurament."
+
+#: src/part5-advanced/voip.md
+msgid "Call details group pending SMS parts by the producer’s assembly ID when available. Terminal updates stay with that group even when another message reuses the same SIP transaction ID. Older records without an assembly ID use locally observed parts."
+msgstr "Els detalls de la trucada agrupen les parts SMS pendents segons l’identificador de muntatge del productor quan està disponible. Les actualitzacions finals romanen amb aquest grup encara que un altre missatge reutilitzi el mateix identificador de transacció SIP. Els registres antics sense identificador de muntatge fan servir les parts observades localment."

@@ -1,13 +1,14 @@
 package types
 
 import (
+	"crypto/sha256"
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/sms"
 	"time"
 
 	eventsv1 "github.com/endorses/lippycat/api/gen/events/v1"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/events"
+	"github.com/endorses/lippycat/internal/pkg/sms"
 )
 
 // EventBatch is one decoded delivery from the normalized protocol-event
@@ -167,7 +168,8 @@ func CloneSMSRecords(records []SMSRecord) []SMSRecord {
 }
 
 // MergeSMSRecords preserves earlier transactions when a response-only update
-// replaces call state. Retransmissions replace their existing record in place.
+// replaces call state. Retransmissions within the same assembly replace their
+// existing record in place.
 // Oldest records are released when either retention bound is reached.
 func MergeSMSRecords(existing, incoming []SMSRecord) []SMSRecord {
 	result := CloneSMSRecords(existing)
@@ -177,7 +179,8 @@ func MergeSMSRecords(existing, incoming []SMSRecord) []SMSRecord {
 		}
 		index := -1
 		for i := range result {
-			if result[i].TransactionID == record.TransactionID {
+			previous := result[i]
+			if previous.TransactionID == record.TransactionID && !differentSMSAssemblies(previous.Message, record.Message) {
 				index = i
 				break
 			}
@@ -212,6 +215,11 @@ func MergeSMSRecords(existing, incoming []SMSRecord) []SMSRecord {
 		start--
 	}
 	return append([]SMSRecord(nil), result[start:]...)
+}
+
+func differentSMSAssemblies(previous, incoming *sms.Message) bool {
+	return previous != nil && previous.Concat != nil && incoming.Concat != nil &&
+		previous.Assembly.ID != "" && incoming.Assembly.ID != "" && previous.Assembly.ID != incoming.Assembly.ID
 }
 
 // UpdateSMSAssembly updates related segments without merging their SIP calls or
@@ -267,21 +275,29 @@ func SMSRecordsBytes(records []SMSRecord) int {
 type SMSDisplayAssembler struct {
 	assembler  *sms.Assembler
 	aliases    map[string]smsDisplayAlias
+	retired    map[[sha256.Size]byte]string
 	closed     bool
 	nextExpiry time.Time
 }
 
 type smsDisplayAlias struct {
 	domain  string
-	id      string
+	group   [sha256.Size]byte
 	expires time.Time
+	retired bool
 }
 
-const smsDisplayLifetime = 5 * time.Minute
+const (
+	smsDisplayLifetime      = 5 * time.Minute
+	smsDisplayMaxAssemblies = 1024
+	// Retain terminal aliases for updates to snapshots after the assembler
+	// releases content. Active assemblies always have room for their alias.
+	smsDisplayMaxAliases = 2 * smsDisplayMaxAssemblies
+)
 
 // Add preserves supplied terminal assembly outcomes and assembles observed
 // segments when only local progress is available. Returned messages have
-// independent ownership.
+// independent ownership. A stale segment from a retired group returns nil.
 func (a *SMSDisplayAssembler) Add(scope string, message *sms.Message, now time.Time) *sms.Message {
 	return a.add("", scope, message, now, false)
 }
@@ -297,6 +313,7 @@ func (a *SMSDisplayAssembler) add(domain, scope string, message *sms.Message, no
 		return nil
 	}
 	upstreamID := result.Assembly.ID
+	var group [sha256.Size]byte
 	if upstreamID != "" {
 		if selective {
 			upstreamID = fmt.Sprintf("%q/%q/%s", domain, scope, upstreamID)
@@ -304,19 +321,24 @@ func (a *SMSDisplayAssembler) add(domain, scope string, message *sms.Message, no
 			upstreamID = fmt.Sprintf("%q/%s", scope, upstreamID)
 		}
 		result.Assembly.ID = upstreamID
+		group = sha256.Sum256([]byte(upstreamID))
 	}
 	switch result.Assembly.Status {
 	case sms.AssemblyComplete, sms.AssemblyConflict, sms.AssemblyExpired, sms.AssemblyResourceLimited:
 		// Producer terminal outcomes are authoritative even when this subscriber
 		// missed the observations that caused a conflict, expiry, or resource loss.
 		if upstreamID != "" {
-			for local, alias := range a.aliases {
-				if alias.id == upstreamID {
-					result.Assembly.ID = local
-					if result.Assembly.Status != sms.AssemblyComplete && a.assembler != nil {
-						a.assembler.Forget(local)
+			if local := a.localAlias(group); local != "" {
+				result.Assembly.ID = local
+				alias := a.aliases[local]
+				if result.Assembly.Status != sms.AssemblyComplete && !alias.retired && a.assembler != nil {
+					a.assembler.Forget(local)
+					alias.retired = true
+					a.aliases[local] = alias
+					if a.retired == nil {
+						a.retired = make(map[[sha256.Size]byte]string)
 					}
-					break
+					a.retired[group] = local
 				}
 			}
 		}
@@ -331,29 +353,32 @@ func (a *SMSDisplayAssembler) add(domain, scope string, message *sms.Message, no
 	if result.Status != sms.StatusDecoded {
 		return result
 	}
+	if local, retired := a.retired[group]; retired && now.Before(a.aliases[local].expires) {
+		return nil
+	}
 
 	if a.assembler == nil {
-		a.assembler = sms.NewAssembler(sms.Config{Lifetime: smsDisplayLifetime})
+		a.assembler = sms.NewAssembler(sms.Config{Lifetime: smsDisplayLifetime, MaxAssemblies: smsDisplayMaxAssemblies})
 	}
 	if selective {
-		result = a.assembler.AddDomain(domain, scope, result, now)
+		a.expireAliases(&domain, now)
+		result = a.assembler.AddDomainQualified(domain, scope, group, result, now)
 	} else {
-		result = a.assembler.Add(scope, result, now)
+		a.expireAliases(nil, now)
+		result = a.assembler.AddQualified(scope, group, result, now)
 	}
 	localID := result.Assembly.ID
 	if localID != "" {
 		if result.Assembly.Status == sms.AssemblyResourceLimited {
-			delete(a.aliases, localID)
+			a.deleteAlias(localID)
 		} else {
 			if a.aliases == nil {
 				a.aliases = make(map[string]smsDisplayAlias)
 			}
 			alias, exists := a.aliases[localID]
 			if !exists {
-				alias = smsDisplayAlias{domain: domain, expires: now.Add(smsDisplayLifetime)}
-			}
-			if alias.id == "" {
-				alias.id = upstreamID
+				a.evictRetiredAlias()
+				alias = smsDisplayAlias{domain: domain, group: group, expires: now.Add(smsDisplayLifetime)}
 			}
 			a.aliases[localID] = alias
 			if a.nextExpiry.IsZero() || alias.expires.Before(a.nextExpiry) {
@@ -364,6 +389,39 @@ func (a *SMSDisplayAssembler) add(domain, scope string, message *sms.Message, no
 	return result
 }
 
+func (a *SMSDisplayAssembler) localAlias(group [sha256.Size]byte) string {
+	if local := a.retired[group]; local != "" {
+		return local
+	}
+	for local, alias := range a.aliases {
+		if alias.group == group {
+			return local
+		}
+	}
+	return ""
+}
+
+func (a *SMSDisplayAssembler) evictRetiredAlias() {
+	if len(a.aliases) < smsDisplayMaxAliases {
+		return
+	}
+	var oldest string
+	var expiry time.Time
+	for local, alias := range a.aliases {
+		if alias.retired && (oldest == "" || alias.expires.Before(expiry) || (alias.expires.Equal(expiry) && local < oldest)) {
+			oldest, expiry = local, alias.expires
+		}
+	}
+	a.deleteAlias(oldest)
+}
+
+func (a *SMSDisplayAssembler) deleteAlias(local string) {
+	if alias := a.aliases[local]; alias.retired && a.retired[alias.group] == local {
+		delete(a.retired, alias.group)
+	}
+	delete(a.aliases, local)
+}
+
 // Expire advances capture time, releasing incomplete groups and completed
 // deduplication aliases while preserving completed text in existing call records.
 func (a *SMSDisplayAssembler) Expire(now time.Time) []*sms.Message {
@@ -371,15 +429,22 @@ func (a *SMSDisplayAssembler) Expire(now time.Time) []*sms.Message {
 		return nil
 	}
 	expired := a.assembler.Expire(now)
+	a.expireAliases(nil, now)
+	return expired
+}
+
+func (a *SMSDisplayAssembler) expireAliases(domain *string, now time.Time) {
+	if a.nextExpiry.IsZero() || now.Before(a.nextExpiry) {
+		return
+	}
 	a.nextExpiry = time.Time{}
 	for local, alias := range a.aliases {
-		if !now.Before(alias.expires) {
-			delete(a.aliases, local)
+		if (domain == nil || alias.domain == *domain) && !now.Before(alias.expires) {
+			a.deleteAlias(local)
 		} else if a.nextExpiry.IsZero() || alias.expires.Before(a.nextExpiry) {
 			a.nextExpiry = alias.expires
 		}
 	}
-	return expired
 }
 
 // Forget releases a group's retained segment text when a contributing call is
@@ -388,7 +453,7 @@ func (a *SMSDisplayAssembler) Forget(message *sms.Message) *sms.Message {
 	if a.assembler == nil || message == nil || message.Assembly.ID == "" {
 		return nil
 	}
-	delete(a.aliases, message.Assembly.ID)
+	a.deleteAlias(message.Assembly.ID)
 	a.assembler.Forget(message.Assembly.ID)
 	if message.Assembly.Status == sms.AssemblyPending {
 		lost := sms.Clone(message)
@@ -406,6 +471,7 @@ func (a *SMSDisplayAssembler) Close() {
 		a.assembler.Close()
 	}
 	a.aliases = nil
+	a.retired = nil
 	a.nextExpiry = time.Time{}
 }
 
@@ -415,17 +481,7 @@ func (a *SMSDisplayAssembler) ExpireDomain(domain string, now time.Time) []*sms.
 		return nil
 	}
 	expired := a.assembler.ExpireDomain(domain, now)
-	for id, alias := range a.aliases {
-		if alias.domain == domain && !now.Before(alias.expires) {
-			delete(a.aliases, id)
-		}
-	}
-	a.nextExpiry = time.Time{}
-	for _, alias := range a.aliases {
-		if a.nextExpiry.IsZero() || alias.expires.Before(a.nextExpiry) {
-			a.nextExpiry = alias.expires
-		}
-	}
+	a.expireAliases(&domain, now)
 	return expired
 }
 
@@ -437,7 +493,7 @@ func (a *SMSDisplayAssembler) ForgetDomain(domain string) {
 	}
 	for id, alias := range a.aliases {
 		if alias.domain == domain {
-			delete(a.aliases, id)
+			a.deleteAlias(id)
 		}
 	}
 	a.nextExpiry = time.Time{}

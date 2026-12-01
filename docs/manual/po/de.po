@@ -45947,3 +45947,7 @@ msgstr "In der Warteschlange gespeicherte gelernte Erfassungsnachweise belasten 
 #: src/part4-administration/cli-admin.md
 msgid "The optional `forwarding_metadata_encoding_error_packet_products` counts packet products that stop at typed metadata encoding before source handoff. Capacity and admission have their own fields. Each sealed batch or heartbeat samples the source counter epoch and saturation marker. A present zero is a measurement."
 msgstr "Das optionale Feld `forwarding_metadata_encoding_error_packet_products` zählt Paketprodukte, deren Verarbeitung beim Kodieren typisierter Metadaten vor der Übergabe durch die Quelle endet. Kapazität und Zulassung haben eigene Felder. Jeder versiegelte Stapel und jedes Heartbeat melden die Zählerepoche und Sättigungsmarkierung der Quelle. Ein vorhandener Nullwert ist ein Messwert."
+
+#: src/part5-advanced/voip.md
+msgid "Call details group pending SMS parts by the producer’s assembly ID when available. Terminal updates stay with that group even when another message reuses the same SIP transaction ID. Older records without an assembly ID use locally observed parts."
+msgstr "Die Anrufdetails gruppieren ausstehende SMS-Teile nach der Zusammenbau-ID des Erzeugers, sofern sie verfügbar ist. Abschließende Aktualisierungen bleiben bei dieser Gruppe, auch wenn eine andere Nachricht dieselbe SIP-Transaktions-ID wiederverwendet. Ältere Datensätze ohne Zusammenbau-ID verwenden lokal beobachtete Teile."

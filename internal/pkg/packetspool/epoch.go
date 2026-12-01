@@ -21,6 +21,7 @@ import (
 // Version 6 adds live physical fragment groups independently of file profiles.
 // Version 7 adds physical TCP SIP groups for finite file input.
 // Version 8 adds live physical TCP SIP groups independently of file profiles.
+// Version 9 selects fragmented finite TCP SIP originals for this spool.
 func (s *Spool) validCheckpointIdentity(next state) bool {
 	if !s.matches(next.Identity) || !validCheckpointProfile(next) {
 		return false
@@ -64,6 +65,12 @@ func validCheckpointProfile(next state) bool {
 			next.OfflineTCPOriginalsVersion <= packetwire.OfflineTCPOriginalsVersion &&
 			(next.FragmentOriginalsVersion == 0 && next.OfflineTCPOriginalsVersion == 0 ||
 				next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion)
+	case offlineTCPFragmentCheckpointVersion:
+		return next.OfflineTCPOriginalsVersion == packetwire.OfflineTCPFragmentOriginalsVersion &&
+			next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion &&
+			next.FragmentOriginalsVersion <= packetwire.FragmentOriginalsVersion &&
+			next.LiveFragmentOriginalsVersion <= packetwire.LiveFragmentOriginalsVersion &&
+			next.LiveTCPOriginalsVersion <= packetwire.LiveTCPOriginalsVersion
 	default:
 		return false
 	}

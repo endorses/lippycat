@@ -259,6 +259,14 @@ func (m *Manager) projectIndependentTCPSelection(packet *pipeline.PacketEnvelope
 	packet.LiveTCPProvenance = nil
 }
 
+// The payload lease continues to own the local IP reassembly backing while
+// packet metadata can reference it. This profile transports TCP membership.
+func (m *Manager) stripLocalReplayFragmentBacking(packet *pipeline.PacketEnvelope) {
+	if m.config.PreserveFragmentedTCPOriginals && packet.Source.Kind == pipeline.SourcePCAPReplay {
+		packet.FragmentOriginals = nil
+	}
+}
+
 // Revalidate the independent alternative when the original proof used
 // inheritance. The version 1 representation can retain the complete datagram
 // with independent selection after removing attribution it cannot carry.

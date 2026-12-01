@@ -11,6 +11,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/admissionintegration"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -117,4 +119,28 @@ func TestHunterFiniteConfigRefusalPrecedesStoresAndLiveBackends(t *testing.T) {
 			require.ErrorIs(t, statErr, os.ErrNotExist)
 		})
 	}
+}
+
+func TestReliableFragmentedTCPReplayDoesNotSwitchPreparedV1(t *testing.T) {
+	spool := finiteCompletionSpool(t, packetspool.DropNew)
+	require.NoError(t, spool.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion))
+	before := spool.Status()
+	h := &Hunter{config: Config{PreserveFragmentedTCPOriginals: true}}
+	err := h.prepareReliableFragmentedTCPReplay(spool)
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.Equal(t, packetwire.OfflineTCPOriginalsVersion, spool.OfflineTCPOriginalsVersion())
+	require.Equal(t, before, spool.Status())
+}
+
+func TestReliableFragmentedTCPSpoolDoesNotActivateLiveCapture(t *testing.T) {
+	const version = packetwire.OfflineTCPFragmentOriginalsVersion
+	spool := finiteCompletionSpool(t, packetspool.DropNew)
+	require.NoError(t, spool.PrepareOfflineTCPOriginals(version))
+	h := &Hunter{}
+	require.ErrorIs(t, h.prepareReliableFragmentedTCPReplay(spool), packetwire.ErrOfflineTCPOriginalsUnsupported)
+	id := spool.Identity()
+	require.NoError(t, spool.SealForRetirement(t.Context(), id, 0))
+	require.NoError(t, h.prepareReliableFragmentedTCPReplay(spool))
+	require.False(t, h.PreserveFragmentedTCPOriginals(), "retirement recovery must not enable new capture")
+	require.Equal(t, version, spool.OfflineTCPOriginalsVersion())
 }

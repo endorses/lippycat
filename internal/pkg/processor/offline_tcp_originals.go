@@ -41,6 +41,17 @@ func (p *Processor) supportsReliableOfflineTCPReplayRoute() bool {
 		p.supportsReliableOfflineTCPPacketRelay() && p.upstreamManager.SupportsReliableOfflineTCPOriginals()
 }
 
+func (p *Processor) supportsReliableOfflineTCPVersion(version uint32) bool {
+	switch version {
+	case packetwire.OfflineTCPOriginalsVersion:
+		return p.supportsReliableOfflineTCPReplayRoute()
+	case packetwire.OfflineTCPFragmentOriginalsVersion:
+		return p.supportsReliableOfflineTCPOriginals()
+	default:
+		return false
+	}
+}
+
 func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, offline uint32, mode management.ForwardingMode) error {
 	version := req.OfflineTcpOriginalsVersion
 	if version == 0 {
@@ -52,7 +63,7 @@ func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *manage
 	if !packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(version) ||
 		packetVersion != streamregistration.Version || offline != packetwire.OfflineProvenanceVersion ||
 		mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
-		version == packetwire.OfflineTCPFragmentOriginalsVersion && (req.ReliableOfflineTcpOriginals || req.LiveTcpOriginalsVersion != 0) ||
+		version == packetwire.OfflineTCPFragmentOriginalsVersion && (req.LiveTcpOriginalsVersion != 0 || req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0) ||
 		req.FragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableFragmentReplay) ||
 		req.LiveFragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableLiveFragmentCapture) {
 		return status.Error(codes.InvalidArgument, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
@@ -60,7 +71,7 @@ func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *manage
 	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
 		return status.Error(codes.Unauthenticated, "TCP SIP original registration must match the verified client certificate")
 	}
-	if req.ReliableOfflineTcpOriginals && !p.supportsReliableOfflineTCPReplayRoute() ||
+	if req.ReliableOfflineTcpOriginals && !p.supportsReliableOfflineTCPVersion(version) ||
 		!req.ReliableOfflineTcpOriginals && !p.supportsOfflineTCPReplayVersion(version) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
@@ -75,13 +86,17 @@ func (p *Processor) checkReliableOfflineTCPPolicy(batch *data.PacketBatch, bits 
 }
 
 func (p *Processor) verifyReliableOfflineTCPBatch(batch *data.PacketBatch, bits uint32) error {
-	if !p.supportsReliableOfflineTCPOriginals() && !p.supportsReliableOfflineTCPPacketRelay() {
+	return p.verifyReliableOfflineTCPBatchForVersion(batch, bits, packetwire.OfflineTCPOriginalsVersion)
+}
+
+func (p *Processor) verifyReliableOfflineTCPBatchForVersion(batch *data.PacketBatch, bits, version uint32) error {
+	if !p.supportsReliableOfflineTCPOriginals() && (version != packetwire.OfflineTCPOriginalsVersion || !p.supportsReliableOfflineTCPPacketRelay()) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	if err := checkOfflineTCPReplayBatch(batch, bits); err != nil {
 		return err
 	}
-	if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch); err != nil {
+	if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginalsForVersion(batch, version); err != nil {
 		return status.Errorf(codes.InvalidArgument, "invalid reliable TCP SIP original batch: %v", err)
 	}
 	return nil

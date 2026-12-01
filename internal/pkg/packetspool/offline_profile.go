@@ -74,7 +74,8 @@ func (s *Spool) PrepareLiveFragmentOriginals(version uint32) error {
 }
 
 // PrepareOfflineTCPOriginals durably enables finite physical TCP SIP groups
-// and their file provenance in the same checkpoint.
+// and their file provenance in the same checkpoint. The selected version is
+// sticky. Fragmented TCP requires an unprepared spool with a pristine epoch.
 func (s *Spool) PrepareOfflineTCPOriginals(version uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -84,11 +85,18 @@ func (s *Spool) PrepareOfflineTCPOriginals(version uint32) error {
 	if version == s.state.OfflineTCPOriginalsVersion {
 		return nil
 	}
-	if version != packetwire.OfflineTCPOriginalsVersion {
+	if s.state.OfflineTCPOriginalsVersion != 0 || !packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(version) {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
+	checkpoint := uint32(offlineTCPCheckpointVersion)
+	if version == packetwire.OfflineTCPFragmentOriginalsVersion {
+		if s.state.LastSequence != 0 || s.state.RetirementRequested {
+			return packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
+		checkpoint = offlineTCPFragmentCheckpointVersion
+	}
 	next := cloneState(s.state)
-	next.Version = max(next.Version, offlineTCPCheckpointVersion)
+	next.Version = max(next.Version, checkpoint)
 	next.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
 	next.OfflineTCPOriginalsVersion = version
 	return s.commitMetadata(next, "prepare packet spool offline TCP originals")

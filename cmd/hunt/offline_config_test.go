@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -391,6 +392,10 @@ func TestPreserveFragmentedTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	configured, err := resolve()
 	require.NoError(t, err)
 	require.True(t, configured)
+	live, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
+	require.NoError(t, err)
+	live.Packets.DeliveryProfile = "reliable"
+	require.ErrorContains(t, hunter.ValidateOfflinePacketDelivery(live), "requires file replay with reliable packet delivery")
 	require.NoError(t, commonFlags.Set("read-file", path))
 	configured, err = resolve()
 	require.NoError(t, err)
@@ -417,6 +422,7 @@ func TestPreserveFragmentedTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	} {
 		viper.Set(key, value)
 	}
-	_, err = resolve()
-	require.ErrorContains(t, err, "requires best-effort packet delivery")
+	configured, err = resolve()
+	require.NoError(t, err)
+	require.True(t, configured)
 }

@@ -378,6 +378,19 @@ func (m *Manager) PrepareBuffer() error {
 	return m.prepareBuffer()
 }
 
+// RetainOfflineTCPFragmentOriginals applies an opened finite spool's sticky
+// capture profile before the buffer or any reader starts.
+func (m *Manager) RetainOfflineTCPFragmentOriginals() error {
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	if !m.IsOffline() || !m.captureOptions.ReassembleIPFragments || m.offlineValidated || m.packetBuffer != nil {
+		return errors.New("offline TCP fragment retention requires an unprepared file capture owner")
+	}
+	m.captureOptions.RetainFragmentOriginals = true
+	m.finiteForwardingBackpressure = true
+	return nil
+}
+
 func (m *Manager) newPacketBuffer() (*capture.PacketBuffer, error) {
 	return capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{
 		RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority,

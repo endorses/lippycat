@@ -46,12 +46,13 @@ func NormalizeDeliveryAckScope(requested string, reliable bool) (string, error) 
 }
 
 const (
-	offlineProvenanceCheckpointVersion = 3
-	retirementCheckpointVersion        = 4
-	fragmentOriginalsCheckpointVersion = 5
-	liveFragmentCheckpointVersion      = 6
-	offlineTCPCheckpointVersion        = 7
-	liveTCPCheckpointVersion           = 8
+	offlineProvenanceCheckpointVersion  = 3
+	retirementCheckpointVersion         = 4
+	fragmentOriginalsCheckpointVersion  = 5
+	liveFragmentCheckpointVersion       = 6
+	offlineTCPCheckpointVersion         = 7
+	liveTCPCheckpointVersion            = 8
+	offlineTCPFragmentCheckpointVersion = 9
 )
 
 var (

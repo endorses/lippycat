@@ -80,6 +80,64 @@ func TestOfflineReadinessRequiresIndependentWholeSelection(t *testing.T) {
 	require.False(t, s.ready)
 }
 
+func TestOfflineTCPReadinessRequiresSignedExactProfile(t *testing.T) {
+	const v1, v2 = packetwire.OfflineTCPOriginalsVersion, packetwire.OfflineTCPFragmentOriginalsVersion
+	signer, verifier := rawAuthority(t)
+	id := &data.RawPacketIdentity{SourceId: "hunter", ProducerSessionId: "session", CaptureEpoch: "epoch", DestinationId: "authority", AckScope: "central"}
+	for _, row := range []struct {
+		name                  string
+		offer, echoed, signed uint32
+		noReceipt, tamper, ok bool
+	}{
+		{name: "legacy exact", offer: v1, echoed: v1, ok: true},
+		{name: "legacy unsolicited signed upgrade", offer: v1, echoed: v1, signed: v2},
+		{name: "missing receipt", offer: v2, echoed: v2, noReceipt: true},
+		{name: "legacy receipt", offer: v2, echoed: v2},
+		{name: "control downgrade", offer: v2, echoed: v1, signed: v2},
+		{name: "unsigned change", offer: v2, echoed: v2, tamper: true},
+		{name: "exact", offer: v2, echoed: v2, signed: v2, ok: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			wire := &data.ReliablePacketControl{
+				ProtocolVersion: 1, Identity: id, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+				RawLinkTypeBits: packetwire.FullLinkTypeBits, OfflineProvenanceVersion: packetwire.OfflineProvenanceVersion,
+				SessionRetirementVersion: packetreceipt.SessionRetirementVersion, OfflineTcpOriginalsVersion: row.echoed,
+				Control: &data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME},
+			}
+			if !row.noReceipt {
+				wire.Receipt = &data.RawPacketReceipt{Identity: id, OfflineTcpOriginalsVersion: row.signed}
+				require.NoError(t, signer.Sign(wire.Receipt))
+				if row.tamper {
+					wire.Receipt.OfflineTcpOriginalsVersion = v2
+				}
+			}
+			stream := &Stream{
+				ReliablePacketService_StreamReliablePacketsClient: &rawControlStream{control: wire},
+				identity: id, verifier: verifier, confirmRegistration: func() error { return nil },
+				offlineOffer: packetwire.OfflineProvenanceVersion, offlineTCPOffer: row.offer,
+				retirementOffer: packetreceipt.SessionRetirementVersion, flow: data.FlowControl_FLOW_PAUSE,
+			}
+			ready, err := stream.Recv()
+			if row.ok {
+				require.NoError(t, err)
+				require.Equal(t, row.offer, ready.GetOfflineTcpOriginalsVersion())
+				require.Equal(t, row.offer, stream.offlineTCPVersion)
+				require.True(t, stream.ready)
+				return
+			}
+			if row.tamper {
+				require.ErrorContains(t, err, "signature")
+			} else {
+				require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+			}
+			require.Nil(t, ready)
+			require.False(t, stream.ready)
+			require.Zero(t, stream.offlineTCPVersion)
+			require.Equal(t, data.FlowControl_FLOW_PAUSE, stream.flow)
+		})
+	}
+}
+
 func TestOfflineRefusalRetainsExactCustodyAndNeverGrantsCurrentCapture(t *testing.T) {
 	config := packetspool.Config{Directory: filepath.Join(t.TempDir(), "spool"), SourceID: "hunter", DestinationID: "central", AckScope: packetspool.Central, Protection: packetspool.Private}
 	require.NoError(t, packetspool.Initialize(config))

@@ -23,17 +23,18 @@ const MaxOfflineTCPOriginalRecords = constants.MaxIPFragmentRecords
 
 var ErrOfflineTCPOriginalsUnsupported = errors.New("physical TCP SIP originals require a compatible finite replay profile")
 
-func validateDurableTCPV1Wire(raw []byte, descriptor protoreflect.MessageDescriptor, recordsField protowire.Number, versionError error) error {
+func durableTCPGroupWireVersion(raw []byte, descriptor protoreflect.MessageDescriptor, recordsField protowire.Number, maxVersion uint32, versionError error) (uint32, error) {
 	if err := signedwire.Validate(raw, descriptor); err != nil {
-		return err
+		return 0, err
 	}
 	// Signed wire validation already checked lengths, field types and uniqueness.
-	// Keep the durable v1 profile fenced before protobuf can allocate a batch.
+	// Check the selected version and membership before decoding a batch.
 	var version uint64
+	var hasFragmentMembership bool
 	for len(raw) != 0 {
 		number, kind, n := protowire.ConsumeTag(raw)
 		if n < 0 {
-			return versionError
+			return 0, versionError
 		}
 		raw = raw[n:]
 		switch number {
@@ -44,23 +45,24 @@ func validateDurableTCPV1Wire(raw []byte, descriptor protoreflect.MessageDescrip
 			record, n = protowire.ConsumeBytes(raw)
 			for len(record) != 0 {
 				field, _, size := protowire.ConsumeField(record)
-				if size < 0 || field == 4 {
-					return versionError
+				if size < 0 {
+					return 0, versionError
 				}
+				hasFragmentMembership = hasFragmentMembership || field == 4
 				record = record[size:]
 			}
 		default:
 			n = protowire.ConsumeFieldValue(number, kind, raw)
 		}
 		if n < 0 {
-			return versionError
+			return 0, versionError
 		}
 		raw = raw[n:]
 	}
-	if version != 1 {
-		return versionError
+	if version == 0 || version > uint64(maxVersion) || version == 1 && hasFragmentMembership {
+		return 0, versionError
 	}
-	return nil
+	return uint32(version), nil
 }
 
 func HasOfflineTCPOriginals(batch *data.PacketBatch) bool {
@@ -70,6 +72,23 @@ func HasOfflineTCPOriginals(batch *data.PacketBatch) bool {
 		}
 	}
 	return false
+}
+
+// OfflineTCPOriginalsBatchVersion returns the common finite TCP group version,
+// or zero for a batch without groups. It does not validate packet contents.
+func OfflineTCPOriginalsBatchVersion(batch *data.PacketBatch) (uint32, error) {
+	var version uint32
+	for _, packet := range batch.GetPackets() {
+		group := packet.GetOfflineTcpOriginals()
+		if group == nil {
+			continue
+		}
+		if !SupportsBestEffortOfflineTCPOriginalsVersion(group.Version) || version != 0 && group.Version != version {
+			return 0, ErrOfflineTCPOriginalsUnsupported
+		}
+		version = group.Version
+	}
+	return version, nil
 }
 
 // ValidateBatchWithOfflineTCPOriginals checks the bounded wire representation.

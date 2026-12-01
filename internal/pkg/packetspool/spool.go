@@ -203,7 +203,7 @@ func (s *Spool) Enqueue(batch *data.PacketBatch) (Result, error) {
 	// Only a verified logical SIP product may enter the exact-loss ledger.
 	// Verify its borrowed physical group even if it exceeds the spool record limit.
 	if packetwire.HasOfflineTCPOriginals(batch) {
-		if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch); err != nil {
+		if err := grpcadapter.VerifyPacketBatchWithOfflineTCPOriginalsForVersion(batch, s.state.OfflineTCPOriginalsVersion); err != nil {
 			return Result{}, err
 		}
 	}

@@ -194,17 +194,32 @@ func (s *Store) validatePayloadWire(encoded []byte) error {
 
 func (s *Store) validatePayloadBatch(batch *data.PacketBatch) error {
 	state := s.state
-	if err := packetwire.ValidateDurablePacketBatchWithOriginals(batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion, state.LiveTCPOriginalsVersion); err != nil {
+	offlineTCP, err := s.payloadOfflineTCPVersion(batch)
+	if err != nil {
+		return err
+	}
+	if err := packetwire.ValidateDurablePacketBatchWithOriginals(batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, offlineTCP, state.LiveTCPOriginalsVersion); err != nil {
 		return err
 	}
 	switch {
 	case packetwire.HasLiveTCPOriginals(batch):
 		return grpcadapter.VerifyPacketBatchWithLiveTCPOriginals(batch)
-	case packetwire.HasOfflineTCPOriginals(batch):
-		return grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch)
+	case offlineTCP != 0:
+		return grpcadapter.VerifyPacketBatchWithOfflineTCPOriginalsForVersion(batch, offlineTCP)
 	default:
 		return nil
 	}
+}
+
+func (s *Store) payloadOfflineTCPVersion(batch *data.PacketBatch) (uint32, error) {
+	version, err := packetwire.OfflineTCPOriginalsBatchVersion(batch)
+	if err != nil {
+		return 0, err
+	}
+	if version > s.state.OfflineTCPOriginalsVersion {
+		return 0, packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	return version, nil
 }
 
 func (s *Store) clone() custodyState {
@@ -299,8 +314,12 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 			return nil, false, errors.New("raw payload record limit exceeded")
 		}
 		if packetwire.HasOfflineTCPOriginals(message.Batch) || packetwire.HasLiveTCPOriginals(message.Batch) {
+			offlineTCP, err := s.payloadOfflineTCPVersion(message.Batch)
+			if err != nil {
+				return nil, false, err
+			}
 			state := s.state
-			if err := packetwire.ValidateDurablePacketBatchHeadersWithOriginals(message.Batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion, state.LiveTCPOriginalsVersion); err != nil {
+			if err := packetwire.ValidateDurablePacketBatchHeadersWithOriginals(message.Batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, offlineTCP, state.LiveTCPOriginalsVersion); err != nil {
 				return nil, false, err
 			}
 		}

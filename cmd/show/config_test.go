@@ -1227,7 +1227,7 @@ func TestShowConfigEffectiveFragmentedTCPOriginals(t *testing.T) {
 	require.Nil(t, check("offline", "active", "viper", true, true)["effective"])
 	check("live", "active", "viper", true, true)
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "reliable")
-	check("offline", "inactive", "viper", true, nil)
+	check("offline", "active", "viper", true, true)
 	check("live", "inactive", "viper", true, nil)
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS", "false")

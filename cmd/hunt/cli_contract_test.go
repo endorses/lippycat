@@ -215,7 +215,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 		{httpHuntCmd, "722495a93edb3c0ec9756e63cd02e24971e10fc58e4ea8ce928e356e5f1398f9", "888912685afb12b6c16529498721bf54a3a395da3fde724f8a9c5aeba6c290e1"},
 		{radiusHuntCmd, "ca4f69e6aa0dc584af843c5aac00ab8ef6aaa1654346a92533c6138235a7b05d", "7dc00a8267ca2fcc93ca17be1e64254baea13a53593105c72c825f11f30f3b25"},
 		{tlsHuntCmd, "c1462c834ea78ecb1a315243bb12ffe7fd16ee1808b6b15c6698dac98b852e6d", "558c3be1c3ddd2006bf2926da13ef87e4941fdefbdbb8d87bc341b93be676847"},
-		{voipHuntCmd, "11ed80aff7c23765353a9ade49f2bbc249f8ae4c832902febe64c757eb3905a9", "0c17b3b634828a1f84ebf631b2ee709c91cbc922a6624d2a1943273d8488ff61"},
+		{voipHuntCmd, "e75bbd8246455477e3a726adb5f06540d8b6bf84147e93b9b94f4156dbc7c299", "6ea050cb2a096980e03b5acb356add4f6a078fda0b7d8380ccc8d459a0750c1d"},
 	}
 	for _, tc := range cases {
 		cmd := tc.command
@@ -234,7 +234,7 @@ func TestHuntRenderedHelpSnapshots(t *testing.T) {
 			if cmd == voipHuntCmd {
 				require.Contains(t, output.String(), "--preserve-fragment-originals")
 				require.Contains(t, output.String(), "--preserve-fragmented-tcp-originals")
-				require.Contains(t, output.String(), "Forward complete TCP segments backed by original IP fragments in best-effort live capture or file replay")
+				require.Contains(t, output.String(), "Forward complete TCP segments backed by original IP fragments in file replay or best-effort live capture")
 				require.Contains(t, output.String(), "--preserve-tcp-originals")
 				require.Contains(t, output.String(), "Forward whole original TCP segments for selected SIP messages in live capture or file replay")
 				require.Contains(t, output.String(), "Capture UDP SIP and media only (required for VoIP event forwarding)")

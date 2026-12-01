@@ -74,7 +74,7 @@ func TestCustodyOfflineTCPOriginalsKeepsExistingProfilesAndDigest(t *testing.T) 
 			legacy := custodyTestMessage(1)
 			legacyReceipt := accept(legacy)
 			require.NoError(t, store.PrepareOfflineTCPOriginals(0))
-			require.ErrorIs(t, store.PrepareOfflineTCPOriginals(2), packetwire.ErrOfflineTCPOriginalsUnsupported)
+			require.ErrorIs(t, store.PrepareOfflineTCPOriginals(packetwire.OfflineTCPFragmentOriginalsVersion+1), packetwire.ErrOfflineTCPOriginalsUnsupported)
 			require.Zero(t, store.OfflineTCPOriginalsVersion())
 			require.NoError(t, store.PrepareOfflineProvenance(packetwire.OfflineProvenanceVersion))
 			grouped := offlineTCPCustodyMessage(t, 2)
@@ -137,6 +137,111 @@ func TestCustodyOfflineTCPOriginalsKeepsExistingProfilesAndDigest(t *testing.T) 
 			require.ErrorContains(t, err, "conflicting raw packet identity reuse")
 		})
 	}
+}
+
+func offlineFragmentedTCPCustodyMessage(t *testing.T, sequence uint64) *data.ReliablePacketMessage {
+	t.Helper()
+	message := offlineTCPCustodyMessage(t, sequence)
+	packet := message.Batch.Packets[0]
+	decoded := gopacket.NewPacket(packet.Data, layers.LinkTypeEthernet, gopacket.Default)
+	ip, ok := decoded.NetworkLayer().(*layers.IPv4)
+	require.True(t, ok)
+	link, ok := decoded.LinkLayer().(*layers.Ethernet)
+	require.True(t, ok)
+	const split = 64
+	var fragments [2][]byte
+	for i, payload := range [][]byte{ip.Payload[:split], ip.Payload[split:]} {
+		header := *ip
+		if i == 0 {
+			header.Flags = layers.IPv4MoreFragments
+		} else {
+			header.FragOffset = split / 8
+		}
+		buf := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, link, &header, gopacket.Payload(payload)))
+		fragments[i] = buf.Bytes()
+	}
+	group, provenance := packet.OfflineTcpOriginals, packet.OfflineProvenance
+	group.Version = packetwire.OfflineTCPFragmentOriginalsVersion
+	ordinal := group.Records[1].PhysicalOrdinal
+	for i, frame := range [][]byte{fragments[1], fragments[0]} {
+		record := group.Records[i]
+		record.Data = frame
+		record.Capture.CaptureLength, record.Capture.OriginalLength = uint32(len(frame)), uint32(len(frame))
+		record.FragmentCompletionOrdinal = proto.Uint64(ordinal)
+	}
+	completion := group.Records[1].Capture
+	packet.TimestampNs = time.Unix(completion.Timestamp.Seconds, int64(completion.Timestamp.Nanoseconds)).UnixNano()
+	provenance.PhysicalOrdinal = ordinal
+	provenance.OriginalCapture = proto.CloneOf(completion)
+	provenance.EffectiveCapture = &data.OfflineCaptureInfo{Timestamp: proto.CloneOf(completion.Timestamp), CaptureLength: packet.CaptureLength, OriginalLength: packet.OriginalLength}
+	return message
+}
+
+func TestCustodyFragmentedTCPPreparationPreservesLegacyPendingReceipts(t *testing.T) {
+	const v2 = packetwire.OfflineTCPFragmentOriginalsVersion
+	config := encryptedCustodyConfig(t)
+	require.NoError(t, Initialize(config))
+	store, err := Open(config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion))
+	v1, fragmented := offlineTCPCustodyMessage(t, 1), offlineFragmentedTCPCustodyMessage(t, 1)
+	fragmented.Identity.ProducerSessionId = "fragmented-tcp-session"
+	fragmented.Batch.ProducerSessionId = fragmented.Identity.ProducerSessionId
+	v1receipt, duplicate, err := store.Accept(v1)
+	require.NoError(t, err)
+	require.False(t, duplicate)
+	before := store.clone()
+	_, _, err = store.Accept(fragmented)
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.Equal(t, before, store.state)
+	signer, verifier := receiptAuthority(t, "fragmented-tcp-custody-authority")
+	require.NoError(t, signer.Sign(v1receipt))
+
+	require.NoError(t, store.PrepareOfflineTCPOriginals(v2))
+	require.NoError(t, store.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion))
+	require.Equal(t, v2, store.OfflineTCPOriginalsVersion())
+	require.Equal(t, offlineTCPFragmentCustodyFormat, store.state.Version)
+	require.Equal(t, before.Sessions, store.state.Sessions)
+	require.False(t, validCustodyFormat(offlineTCPCustodyFormat, 1, 0, 0, v2, 0))
+	malformed := proto.CloneOf(fragmented)
+	malformed.Batch.Packets = append(malformed.Batch.Packets, v1.Batch.Packets[0])
+	_, _, err = store.Accept(malformed)
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.Equal(t, before.Sessions, store.state.Sessions)
+	fragmentReceipt, duplicate, err := store.Accept(fragmented)
+	require.NoError(t, err)
+	require.False(t, duplicate)
+	require.NoError(t, signer.Sign(fragmentReceipt))
+
+	require.NoError(t, store.Close())
+	store, err = Open(config)
+	require.NoError(t, err)
+	require.Equal(t, v2, store.OfflineTCPOriginalsVersion())
+	pending, err := store.Pending(2)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	bySession := make(map[string]*data.PacketBatch, len(pending))
+	for _, item := range pending {
+		bySession[item.Identity.ProducerSessionId] = item.Batch
+	}
+	for _, item := range []struct {
+		message *data.ReliablePacketMessage
+		receipt *data.RawPacketReceipt
+	}{{v1, v1receipt}, {fragmented, fragmentReceipt}} {
+		batch := bySession[item.message.Identity.ProducerSessionId]
+		require.True(t, proto.Equal(item.message.Batch, batch))
+		require.NoError(t, verifier.Verify(item.receipt, item.message.Identity, batch))
+		replayed, duplicate, err := store.Accept(item.message)
+		require.NoError(t, err)
+		require.True(t, duplicate)
+		require.Equal(t, item.receipt.ContentSha256, replayed.ContentSha256)
+	}
+	v1next := offlineTCPCustodyMessage(t, 2)
+	_, duplicate, err = store.Accept(v1next)
+	require.NoError(t, err)
+	require.False(t, duplicate)
 }
 
 func TestCustodyOfflineTCPOriginalsCapabilityIsOpenOnly(t *testing.T) {

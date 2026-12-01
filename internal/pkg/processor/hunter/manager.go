@@ -408,7 +408,7 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 	tcpVersion := contract.OfflineTCPOriginalsVersion
 	if contract.ReliableOfflineTCPOriginals && tcpVersion == 0 ||
 		tcpVersion != 0 && (!packetwire.SupportsBestEffortOfflineTCPOriginalsVersion(tcpVersion) ||
-			tcpVersion == packetwire.OfflineTCPFragmentOriginalsVersion && (contract.ReliableOfflineTCPOriginals || contract.LiveTCPOriginalsVersion != 0) ||
+			tcpVersion == packetwire.OfflineTCPFragmentOriginalsVersion && (contract.LiveTCPOriginalsVersion != 0 || contract.FragmentOriginalsVersion != 0 || contract.LiveFragmentOriginalsVersion != 0) ||
 			offline != packetwire.OfflineProvenanceVersion ||
 			contract.FragmentOriginalsVersion != 0 && !contract.ReliableOfflineTCPOriginals ||
 			contract.LiveFragmentOriginalsVersion != 0 && (!contract.ReliableOfflineTCPOriginals || !contract.ReliableLiveFragmentCapture) ||

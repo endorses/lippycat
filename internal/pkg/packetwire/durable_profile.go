@@ -25,14 +25,33 @@ func ValidateDurablePacketBatchWireWithTCPOriginals(raw []byte, file, fileGroups
 // ValidateDurablePacketBatchWireWithOriginals bounds prepared representations
 // before protobuf decoding. Each batch must use a single physical profile.
 func ValidateDurablePacketBatchWireWithOriginals(raw []byte, file, fileGroups, liveGroups, offlineTCP, liveTCP uint32) error {
+	_, err := validateDurablePacketBatchWire(raw, file, fileGroups, liveGroups, offlineTCP, liveTCP, false)
+	return err
+}
+
+// DurablePacketBatchOfflineTCPVersion preflights a stored batch and returns
+// its actual finite TCP profile, or zero when absent. A store prepared for
+// v2 may recover v1 and v2 batches independently. A negotiated stream should
+// use the exact ValidateDurablePacketBatchWireWithOriginals validator.
+func DurablePacketBatchOfflineTCPVersion(raw []byte, file, fileGroups, liveGroups, maxOfflineTCP, liveTCP uint32) (uint32, error) {
+	return validateDurablePacketBatchWire(raw, file, fileGroups, liveGroups, maxOfflineTCP, liveTCP, true)
+}
+
+func validateDurablePacketBatchWire(raw []byte, file, fileGroups, liveGroups, offlineTCP, liveTCP uint32, allowOlderOfflineTCP bool) (uint32, error) {
 	if offlineTCP == 0 && liveGroups == 0 && liveTCP == 0 {
-		return ValidateDurableOfflineBatchWire(raw, file, fileGroups)
+		return 0, ValidateDurableOfflineBatchWire(raw, file, fileGroups)
 	}
 	if err := validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP); err != nil {
-		return err
+		return 0, err
 	}
-	scan := durableProfileScan{file: file != 0, fileGroups: fileGroups != 0, liveGroups: liveGroups != 0, offlineTCP: offlineTCP != 0, liveTCP: liveTCP != 0}
-	return scan.scan(raw, offlineBatchSchema)
+	scan := durableProfileScan{
+		file: file != 0, fileGroups: fileGroups != 0, liveGroups: liveGroups != 0, liveTCP: liveTCP != 0,
+		offlineTCP: offlineTCP, allowOlderOfflineTCP: allowOlderOfflineTCP,
+	}
+	if err := scan.scan(raw, offlineBatchSchema); err != nil {
+		return 0, err
+	}
+	return scan.detectedOfflineTCP, nil
 }
 
 func ValidateDurablePacketBatchHeaders(batch *data.PacketBatch, file, fileGroups, liveGroups uint32) error {
@@ -67,7 +86,7 @@ func ValidateDurablePacketBatchHeadersWithOriginals(batch *data.PacketBatch, fil
 				_, err = RecipeFromProto(packet.PacketViewRecipe)
 			}
 			if err == nil && packet.OfflineTcpOriginals != nil {
-				err = validateOfflineTCPGroup(packet, value, OfflineTCPOriginalsVersion)
+				err = validateOfflineTCPGroup(packet, value, offlineTCP)
 			}
 			if err != nil {
 				return fmt.Errorf("packet %d: %w", i, err)
@@ -108,7 +127,7 @@ func ValidateDurablePacketBatchWithOriginals(batch *data.PacketBatch, file, file
 		if err := validateDurableTCPBatch(batch); err != nil {
 			return err
 		}
-		return ValidateBatchWithOfflineTCPOriginals(batch, OriginalPacketViewProfile)
+		return ValidateBatchWithOfflineTCPOriginalsForVersion(batch, OriginalPacketViewProfile, offlineTCP)
 	}
 	if liveGroups == 0 || !HasLiveFragmentOriginals(batch) {
 		return ValidateDurableOfflineBatch(batch, file, fileGroups)
@@ -117,7 +136,7 @@ func ValidateDurablePacketBatchWithOriginals(batch *data.PacketBatch, file, file
 }
 
 func validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP uint32) error {
-	if offlineTCP != 0 && (offlineTCP != OfflineTCPOriginalsVersion || file != OfflineProvenanceVersion) {
+	if offlineTCP != 0 && (offlineTCP != OfflineTCPOriginalsVersion && offlineTCP != OfflineTCPFragmentOriginalsVersion || file != OfflineProvenanceVersion) {
 		return ErrOfflineTCPOriginalsUnsupported
 	}
 	if liveTCP != 0 && liveTCP != LiveTCPOriginalsVersion {

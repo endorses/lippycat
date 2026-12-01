@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
@@ -23,18 +25,22 @@ import (
 )
 
 func TestHuntVoIPFileReplayPreservesFragmentedTCPOriginalsAtProcessor(t *testing.T) {
-	testFragmentedTCPOriginalsReplay(t, nil)
+	testFragmentedTCPOriginalsReplay(t, nil, false)
+}
+
+func TestHuntVoIPReliableFileReplayPreservesFragmentedTCPOriginals(t *testing.T) {
+	testFragmentedTCPOriginalsReplay(t, nil, true)
 }
 
 func TestHuntVoIPFileReplayPreservesFragmentedTCPOriginalsThroughRelays(t *testing.T) {
 	for _, relays := range [][]string{{"fragmented-tcp-near"}, {"fragmented-tcp-near", "fragmented-tcp-far"}} {
 		t.Run(fmt.Sprintf("%d relays", len(relays)), func(t *testing.T) {
-			testFragmentedTCPOriginalsReplay(t, relays)
+			testFragmentedTCPOriginalsReplay(t, relays, false)
 		})
 	}
 }
 
-func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string) {
+func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string, reliable bool) {
 	t.Helper()
 	for _, family := range []struct {
 		name string
@@ -49,6 +55,13 @@ func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string) {
 			cfg.WriteFile = output
 			cfg.PcapWriterConfig = processor.DefaultPcapWriterConfig()
 			cfg.PcapWriterConfig.Enabled, cfg.PcapWriterConfig.OutputDir = true, calls
+			args := []string{"--tls-ca=" + trust, "--batch-size=2"}
+			var origin packetspool.Config
+			if reliable {
+				terminal := ids[tcpReplayCentral]
+				origin = configureReliableFragmentReplay(t, &cfg, dir, tcpReplayHunter, terminal.cert, terminal.key)
+				args = append(args, "--packet-delivery-profile=reliable")
+			}
 			filters := []*management.Filter{{Id: "selected-rule", Type: management.FilterType_FILTER_SIP_USER, Pattern: "selected", Enabled: true}}
 			terminalFilters := filters
 			if len(relayIDs) != 0 {
@@ -57,12 +70,22 @@ func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string) {
 			}
 			p, err := processor.New(cfg)
 			require.NoError(t, err)
-			startVoIPReplayProcessor(t, p, terminalFilters...)
+			join := startVoIPReplayProcessor(t, p, terminalFilters...)
 			relays, upstream := startFragmentReplayRelays(t, dir, trust, tcpReplayHunter, p.ListenAddr(), ids, relayIDs, filters...)
 			hunter := ids[tcpReplayHunter]
-			const passes = 2
-			runVoIPFileReplay(t, tcpReplayHunter, upstream, input, hunter.cert, hunter.key, passes,
-				"--tls-ca="+trust, "--preserve-fragmented-tcp-originals", "--batch-size=2")
+			passes := 2
+			runVoIPFileReplay(t, tcpReplayHunter, upstream, input, hunter.cert, hunter.key, passes, append(args, "--preserve-fragmented-tcp-originals")...)
+			if reliable {
+				// Reopen the prepared origin without the flag. The selected
+				// profile must follow the spool before any input begins.
+				spool, err := packetspool.Open(origin)
+				require.NoError(t, err)
+				require.True(t, spool.Status().RetirementConfirmed)
+				require.NoError(t, spool.RotateCaptureEpoch(t.Context(), "reopened-fragmented-tcp-pass"))
+				require.NoError(t, spool.Close())
+				runVoIPFileReplay(t, tcpReplayHunter, upstream, input, hunter.cert, hunter.key, 1, args...)
+				passes++
+			}
 			require.EqualValues(t, passes*2, p.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
 			if len(relays) != 0 {
 				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
@@ -84,6 +107,31 @@ func testFragmentedTCPOriginalsReplay(t *testing.T, relayIDs []string) {
 				callPasses += checkFragmentedTCPReplayOutput(t, path, originals, fallback, fallbackAt)
 			}
 			require.Equal(t, passes, callPasses)
+			if reliable {
+				status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+				require.NoError(t, err)
+				receiver := status.GetProcessorStats().GetRawPackets().GetReceiver()
+				require.EqualValues(t, passes*2, receiver.GetCommittedPacketProducts())
+				require.EqualValues(t, passes*2, receiver.GetCheckpointedPacketProducts())
+				join()
+
+				spool, err := packetspool.Open(origin)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, spool.Close()) }()
+				require.Equal(t, packetwire.OfflineTCPFragmentOriginalsVersion, spool.OfflineTCPOriginalsVersion())
+				state := spool.Status()
+				require.Positive(t, state.LastSequence)
+				require.Equal(t, state.LastSequence, state.AckedSequence)
+				require.True(t, state.RetirementConfirmed)
+				require.Zero(t, state.PendingRecords)
+
+				store, err := packetreceipt.Open(cfg.PacketCustody.Store)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, store.Close()) }()
+				require.Equal(t, packetwire.OfflineTCPFragmentOriginalsVersion, store.OfflineTCPOriginalsVersion())
+				require.Equal(t, passes, store.Stats().Sessions)
+				require.Zero(t, store.Stats().PendingRecords)
+			}
 		})
 	}
 }

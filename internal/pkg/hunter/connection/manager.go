@@ -89,7 +89,7 @@ type Config struct {
 	// PreserveTCPOriginals requires the authenticated finite TCP replay profile,
 	// including recovery from previously prepared reliable storage.
 	PreserveTCPOriginals bool
-	// PreserveFragmentedTCPOriginals selects the direct best-effort TCP sidecar with IP fragment membership.
+	// PreserveFragmentedTCPOriginals selects the TCP sidecar with IP fragment membership.
 	PreserveFragmentedTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
@@ -989,7 +989,9 @@ func (m *Manager) register() error {
 		if liveTCPOriginalsVersion != 0 {
 			return packetwire.ErrLiveTCPOriginalsUnsupported
 		}
-		return packetwire.ErrOfflineTCPOriginalsUnsupported
+		if m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals {
+			return packetwire.ErrOfflineTCPOriginalsUnsupported
+		}
 	}
 	if tcpOriginalsVersion != 0 && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
 		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveLiveTCPOriginals) || m.config.EventFallbackToPackets ||

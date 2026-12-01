@@ -146,7 +146,7 @@ func (r Resources) Report(source string) (Report, error) {
 		fragmentedTCPScope = "voip_tcp_live_capture"
 	}
 	fragmentedTCP := add(PreserveFragmentedTCPOriginalsSetting.Key, r.preserveFragmentedTCPOriginals, r.preserveFragmentedTCPOriginals,
-		"boolean", "boolean", fragmentedTCPScope, "", tcpOriginalsAvailable && r.packetProfile.effective == "best_effort")
+		"boolean", "boolean", fragmentedTCPScope, "", tcpOriginalsAvailable && (source == "offline" || r.packetProfile.effective == "best_effort"))
 	if source == "live" && fragmentedTCP.Status == "active" {
 		fragmentedTCP.Backend = &Backend{Availability: "unavailable", Reason: "capture_not_started"}
 	}

@@ -129,6 +129,9 @@ func OpenWithOptions(ctx context.Context, conn grpc.ClientConnInterface, spool *
 		!streamregistration.Packet.Required(ctx) || verifier == nil) {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
+	if offlineTCPOffer == packetwire.OfflineTCPFragmentOriginalsVersion && (fragmentOffer != 0 || liveFragmentOffer != 0 || liveTCPOffer != 0) {
+		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
 	if liveTCPOffer != 0 && (!streamregistration.Packet.Required(ctx) || verifier == nil) {
 		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 	}
@@ -212,10 +215,10 @@ func (s *Stream) sendWithCredit(batch *data.PacketBatch, prepaid *replayCredit) 
 		}
 		representationErr = packetwire.ValidateDurablePacketBatchWithOriginals(batch, offline, fragments, liveFragments, offlineTCP, liveTCP)
 	case packetwire.HasOfflineTCPOriginals(batch):
-		if offlineTCP != packetwire.OfflineTCPOriginalsVersion || offline != packetwire.OfflineProvenanceVersion {
+		if (offlineTCP != packetwire.OfflineTCPOriginalsVersion && offlineTCP != packetwire.OfflineTCPFragmentOriginalsVersion) || offline != packetwire.OfflineProvenanceVersion {
 			return packetwire.ErrOfflineTCPOriginalsUnsupported
 		}
-		representationErr = packetwire.ValidateBatchWithOfflineTCPOriginals(batch, view)
+		representationErr = packetwire.ValidateBatchWithOfflineTCPOriginalsForVersion(batch, view, offlineTCP)
 	case hasLiveGroup:
 		if liveFragments != packetwire.LiveFragmentOriginalsVersion {
 			return packetwire.ErrLiveFragmentOriginalsUnsupported
@@ -381,6 +384,13 @@ func (s *Stream) Recv() (*data.StreamControl, error) {
 			}
 			if receipt.Sequence != 0 || receipt.LossGeneration != 0 || receipt.Retired || len(receipt.Losses) > 0 || len(receipt.ContentSha256) > 0 {
 				return nil, errors.New("invalid durable raw stream readiness")
+			}
+			var signedSelection uint32
+			if s.offlineTCPOffer == packetwire.OfflineTCPFragmentOriginalsVersion {
+				signedSelection = s.offlineTCPOffer
+			}
+			if receipt.GetOfflineTcpOriginalsVersion() != signedSelection {
+				return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 			}
 		}
 		s.offlineVersion = offlineVersion

@@ -48,6 +48,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -89,7 +90,7 @@ type Config struct {
 	PreserveFragmentOriginals bool
 	// PreserveTCPOriginals retains complete independently selected TCP SIP records.
 	PreserveTCPOriginals bool
-	// PreserveFragmentedTCPOriginals requests the direct best-effort TCP sidecar with IP fragment membership.
+	// PreserveFragmentedTCPOriginals requests TCP originals with IP fragment membership.
 	PreserveFragmentedTCPOriginals bool
 	// LiveObservationNow controls live capture retention for this hunter.
 	LiveObservationNow     func() time.Time
@@ -1003,7 +1004,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 			BestEffortReplayIdentity:       h.bestEffortReplayOffer(),
 			PreserveFragmentOriginals:      h.config.PreserveFragmentOriginals && h.captureManager.IsOffline() || h.packetSpool != nil && h.packetSpool.FragmentOriginalsVersion() != 0,
 			PreserveTCPOriginals:           h.PreserveTCPOriginals() || h.packetSpool != nil && h.packetSpool.OfflineTCPOriginalsVersion() != 0,
-			PreserveFragmentedTCPOriginals: h.PreserveFragmentedTCPOriginals(),
+			PreserveFragmentedTCPOriginals: h.PreserveFragmentedTCPOriginals() || h.packetSpool != nil && h.packetSpool.OfflineTCPOriginalsVersion() == packetwire.OfflineTCPFragmentOriginalsVersion,
 			PreserveLiveTCPOriginals:       liveTCPContract,
 			PreserveLiveFragmentOriginals:  liveFragmentContract,
 			PacketPassRetryAllowed: func() bool {

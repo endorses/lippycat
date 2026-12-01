@@ -254,9 +254,11 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 }
 
 type durableProfileScan struct {
-	file, fileGroups, liveGroups, offlineTCP, liveTCP bool
-	seenFile, seenFileGroups, seenOfflineTCP          bool
-	seenLiveGroups, seenLiveTCP                       bool
+	file, fileGroups, liveGroups, liveTCP    bool
+	offlineTCP, detectedOfflineTCP           uint32
+	allowOlderOfflineTCP                     bool
+	seenFile, seenFileGroups, seenOfflineTCP bool
+	seenLiveGroups, seenLiveTCP              bool
 }
 
 func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error {
@@ -266,9 +268,18 @@ func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error
 	case liveFragmentSchema:
 		return signedwire.Validate(raw, (&data.LiveFragmentOriginals{}).ProtoReflect().Descriptor())
 	case offlineTCPSchema:
-		return validateDurableTCPV1Wire(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor(), 2, ErrOfflineTCPOriginalsUnsupported)
+		version, err := durableTCPGroupWireVersion(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor(), 2, s.offlineTCP, ErrOfflineTCPOriginalsUnsupported)
+		if err != nil {
+			return err
+		}
+		if !s.allowOlderOfflineTCP && version != s.offlineTCP || s.detectedOfflineTCP != 0 && version != s.detectedOfflineTCP {
+			return ErrOfflineTCPOriginalsUnsupported
+		}
+		s.detectedOfflineTCP = version
+		return nil
 	case liveTCPSchema:
-		return validateDurableTCPV1Wire(raw, (&data.LiveTCPOriginals{}).ProtoReflect().Descriptor(), 6, ErrLiveTCPOriginalsUnsupported)
+		_, err := durableTCPGroupWireVersion(raw, (&data.LiveTCPOriginals{}).ProtoReflect().Descriptor(), 6, LiveTCPOriginalsVersion, ErrLiveTCPOriginalsUnsupported)
+		return err
 	}
 	closed := schema >= offlineSidecarSchema
 	var seen uint32
@@ -351,7 +362,7 @@ func (s *durableProfileScan) allowPacketSidecar(number protowire.Number) error {
 	seenLive := s.seenLiveGroups || s.seenLiveTCP
 	switch number {
 	case OfflineTCPOriginalsFieldNumber:
-		if !s.offlineTCP || seenLive || s.seenFileGroups {
+		if s.offlineTCP == 0 || seenLive || s.seenFileGroups {
 			return ErrOfflineTCPOriginalsUnsupported
 		}
 		s.seenFile, s.seenOfflineTCP = true, true

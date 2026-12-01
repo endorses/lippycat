@@ -3,10 +3,11 @@ package packetreceipt
 import "github.com/endorses/lippycat/internal/pkg/packetwire"
 
 const (
-	fragmentCustodyFormat     = 4
-	liveFragmentCustodyFormat = 5
-	offlineTCPCustodyFormat   = 6
-	liveTCPCustodyFormat      = 7
+	fragmentCustodyFormat           = 4
+	liveFragmentCustodyFormat       = 5
+	offlineTCPCustodyFormat         = 6
+	liveTCPCustodyFormat            = 7
+	offlineTCPFragmentCustodyFormat = 8
 )
 
 // v3 seals retirement requests until the local consumer joins its output work.
@@ -14,6 +15,7 @@ const (
 // v5 independently prepares custody of live fragment originals.
 // v6 independently prepares custody of finite TCP SIP originals.
 // v7 independently prepares custody of live TCP SIP originals.
+// v8 adds custody of fragmented finite TCP SIP originals beside v1 records.
 func validCustodyFormat(version int, offline, fragments, liveFragments, offlineTCP, liveTCP uint32) bool {
 	if version < fragmentCustodyFormat && fragments != 0 || version < liveFragmentCustodyFormat && liveFragments != 0 ||
 		version < offlineTCPCustodyFormat && offlineTCP != 0 || version < liveTCPCustodyFormat && liveTCP != 0 {
@@ -39,6 +41,10 @@ func validCustodyFormat(version int, offline, fragments, liveFragments, offlineT
 			fragments <= packetwire.FragmentOriginalsVersion && liveFragments <= packetwire.LiveFragmentOriginalsVersion &&
 			offlineTCP <= packetwire.OfflineTCPOriginalsVersion &&
 			(fragments == 0 && offlineTCP == 0 || offline == packetwire.OfflineProvenanceVersion)
+	case offlineTCPFragmentCustodyFormat:
+		return offlineTCP == packetwire.OfflineTCPFragmentOriginalsVersion && offline == packetwire.OfflineProvenanceVersion &&
+			fragments <= packetwire.FragmentOriginalsVersion && liveFragments <= packetwire.LiveFragmentOriginalsVersion &&
+			liveTCP <= packetwire.LiveTCPOriginalsVersion
 	default:
 		return false
 	}

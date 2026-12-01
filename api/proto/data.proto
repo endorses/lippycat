@@ -137,6 +137,9 @@ message RawPacketReceipt {
     // Signed retirement contract. Nonzero is valid only on canonical retired
     // receipts; 0 preserves the legacy signing input and retirement semantics.
     uint32 session_retirement_version = 10;
+    // Signed exact finite TCP fragment profile. Nonzero is valid only on a
+    // sequence-zero readiness receipt, before any packet or loss custody.
+    uint32 offline_tcp_originals_version = 11;
 }
 
 message ReliablePacketControl {

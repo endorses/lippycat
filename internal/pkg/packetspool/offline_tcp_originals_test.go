@@ -101,7 +101,7 @@ func TestPacketSpoolOfflineTCPProfilePreservesBacklogAndRotation(t *testing.T) {
 			require.Equal(t, Result{}, result)
 			require.Equal(t, before, s.state)
 			require.NoError(t, s.PrepareOfflineTCPOriginals(0))
-			require.ErrorIs(t, s.PrepareOfflineTCPOriginals(2), packetwire.ErrOfflineTCPOriginalsUnsupported)
+			require.ErrorIs(t, s.PrepareOfflineTCPOriginals(packetwire.OfflineTCPFragmentOriginalsVersion), packetwire.ErrOfflineTCPOriginalsUnsupported)
 			require.NoError(t, s.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion))
 			require.NoError(t, s.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion))
 			require.ErrorIs(t, s.PrepareOfflineTCPOriginals(0), packetwire.ErrOfflineTCPOriginalsUnsupported)
@@ -110,6 +110,9 @@ func TestPacketSpoolOfflineTCPProfilePreservesBacklogAndRotation(t *testing.T) {
 			require.Equal(t, id, s.Identity())
 			require.Equal(t, oldBytes, retainLegacyBytes())
 			retain(group)
+			before = cloneState(s.state)
+			require.ErrorIs(t, s.PrepareOfflineTCPOriginals(packetwire.OfflineTCPFragmentOriginalsVersion), packetwire.ErrOfflineTCPOriginalsUnsupported)
+			require.Equal(t, before, s.state)
 			if !encrypted {
 				require.NoError(t, s.PrepareLiveFragmentOriginals(packetwire.LiveFragmentOriginalsVersion))
 				retain(liveFragmentSpoolBatch(t))
@@ -147,6 +150,102 @@ func TestPacketSpoolOfflineTCPProfilePreservesBacklogAndRotation(t *testing.T) {
 			require.EqualValues(t, 1, s.Status().LastSequence)
 		})
 	}
+}
+
+func fragmentedTCPSpoolBatch(t *testing.T) *data.PacketBatch {
+	t.Helper()
+	batch := tcpOriginalsSpoolBatch(t)
+	packet := batch.Packets[0]
+	decoded := gopacket.NewPacket(packet.Data, layers.LinkTypeEthernet, gopacket.Default)
+	ip, ok := decoded.NetworkLayer().(*layers.IPv4)
+	require.True(t, ok)
+	link, ok := decoded.LinkLayer().(*layers.Ethernet)
+	require.True(t, ok)
+	const split = 64
+	var fragments [2][]byte
+	for i, payload := range [][]byte{ip.Payload[:split], ip.Payload[split:]} {
+		header := *ip
+		if i == 0 {
+			header.Flags = layers.IPv4MoreFragments
+		} else {
+			header.FragOffset = split / 8
+		}
+		buf := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, link, &header, gopacket.Payload(payload)))
+		fragments[i] = buf.Bytes()
+	}
+	value, err := packetwire.OfflineProvenanceFromProto(packet.OfflineProvenance)
+	require.NoError(t, err)
+	at := value.Packet.OriginalCapture.Timestamp
+	context := func(frame []byte, timestamp time.Time) gopacket.CaptureInfo {
+		return gopacket.CaptureInfo{Timestamp: timestamp, CaptureLength: len(frame), Length: len(frame)}
+	}
+	value.Packet.OriginalCapture, value.Packet.EffectiveCapture = context(fragments[0], at), context(packet.Data, at)
+	packet.OfflineProvenance, err = packetwire.OfflineProvenanceToProto(value)
+	require.NoError(t, err)
+	var records []*packetview.OriginalRecord
+	for i, frame := range [][]byte{fragments[1], fragments[0]} {
+		record, err := packetview.NewOriginalRecord(frame, layers.LinkTypeEthernet, context(frame, at.Add(time.Duration(i-1))), packetview.Recipe{Version: packetview.Version})
+		require.NoError(t, err)
+		records = append(records, record)
+	}
+	ordinal := value.Packet.PhysicalOrdinal
+	membership := packetview.TCPFragmentCompletion{Ordinal: ordinal, Known: true}
+	packet.OfflineTcpOriginals = nil
+	packet.OfflineTcpOriginals, err = packetwire.BorrowOfflineTCPOriginalsForVersion(packet, records, []uint64{ordinal - 1, ordinal},
+		[]packetview.TCPFragmentCompletion{membership, membership}, packetwire.OfflineTCPFragmentOriginalsVersion)
+	require.NoError(t, err)
+	return batch
+}
+
+func TestPacketSpoolFragmentedTCPProfileIsStickyAcrossReopenAndRotation(t *testing.T) {
+	const version = packetwire.OfflineTCPFragmentOriginalsVersion
+	cfg := epochConfig(t, true)
+	s := createSpool(t, cfg)
+	group := fragmentedTCPSpoolBatch(t)
+	_, err := s.Enqueue(group)
+	require.ErrorIs(t, err, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	require.Zero(t, s.Status().LastSequence)
+	require.NoError(t, s.PrepareOfflineTCPOriginals(version))
+	require.NoError(t, s.PrepareOfflineTCPOriginals(version))
+	require.EqualValues(t, offlineTCPFragmentCheckpointVersion, s.state.Version)
+	legacy := cloneState(s.state)
+	legacy.Version = offlineTCPCheckpointVersion
+	require.False(t, validCheckpointProfile(legacy))
+	_, err = s.Enqueue(tcpOriginalsSpoolBatch(t))
+	require.ErrorContains(t, err, "invalid physical TCP SIP originals version")
+	require.Zero(t, s.Status().LastSequence)
+	retained, err := s.Enqueue(group)
+	require.NoError(t, err)
+	require.True(t, retained.Stored)
+	require.EqualValues(t, 1, retained.Sequence)
+	digest, err := packetreceipt.BatchDigest(retained.Batch)
+	require.NoError(t, err)
+
+	s = reopenEpochSpool(t, cfg, s)
+	require.Equal(t, version, s.OfflineTCPOriginalsVersion())
+	require.ErrorIs(t, s.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion), packetwire.ErrOfflineTCPOriginalsUnsupported)
+	batches, err := s.BatchesAfter(0, 1)
+	require.NoError(t, err)
+	require.Len(t, batches, 1)
+	require.True(t, proto.Equal(retained.Batch, batches[0]))
+	reopenedDigest, err := packetreceipt.BatchDigest(batches[0])
+	require.NoError(t, err)
+	require.Equal(t, digest, reopenedDigest)
+	require.ErrorIs(t, s.RotateCaptureEpoch(t.Context(), "next-pass"), ErrEpochPending)
+	id := s.Identity()
+	require.NoError(t, s.SealForRetirement(t.Context(), id, retained.Sequence))
+	require.NoError(t, s.PrepareOfflineTCPOriginals(version))
+	ack(t, s, retained.Sequence)
+	require.NoError(t, s.ConfirmRetirement(id))
+	require.NoError(t, s.RotateCaptureEpoch(t.Context(), "next-pass"))
+	s = reopenEpochSpool(t, cfg, s)
+	require.Equal(t, version, s.OfflineTCPOriginalsVersion())
+	require.NotEqual(t, id.SessionID, s.Identity().SessionID)
+	retained, err = s.Enqueue(group)
+	require.NoError(t, err)
+	require.True(t, retained.Stored)
+	require.EqualValues(t, 1, retained.Sequence)
 }
 
 func TestPacketSpoolOfflineTCPVerifiesBeforeOversizeLoss(t *testing.T) {

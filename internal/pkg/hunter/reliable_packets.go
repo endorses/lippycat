@@ -117,6 +117,8 @@ func (h *Hunter) configureReliablePackets() error {
 	if (spool.LiveFragmentOriginalsVersion() != 0 || spool.OfflineTCPOriginalsVersion() != 0 || spool.LiveTCPOriginalsVersion() != 0 ||
 		h.config.preservesLiveFragmentOriginals() || h.PreserveTCPOriginals() || h.config.preservesLiveTCPOriginals()) && !h.config.supportsPhysicalCustodyAuthority() {
 		err = errors.New("a packet spool prepared for these physical originals does not support learned or LI capture authority")
+	} else if h.PreserveFragmentedTCPOriginals() || spool.OfflineTCPOriginalsVersion() == packetwire.OfflineTCPFragmentOriginalsVersion {
+		err = h.prepareReliableFragmentedTCPReplay(spool)
 	} else if h.config.preservesLiveFragmentOriginals() {
 		err = spool.PrepareLiveFragmentOriginals(packetwire.LiveFragmentOriginalsVersion)
 	} else if h.config.preservesLiveTCPOriginals() {
@@ -154,6 +156,38 @@ func (h *Hunter) configureReliablePackets() error {
 	}
 	h.packetSpool, h.packetReceiptVerifier, h.packetDelivery = spool, verifier, delivery
 	h.statsCollector.EnableRawDestinationRefusalCounters()
+	return nil
+}
+
+// prepareReliableFragmentedTCPReplay binds one finite capture to an exact
+// storage profile. A sealed spool can recover without any new input.
+func (h *Hunter) prepareReliableFragmentedTCPReplay(spool *packetspool.Spool) error {
+	const version = packetwire.OfflineTCPFragmentOriginalsVersion
+	if selected := spool.OfflineTCPOriginalsVersion(); selected != 0 && selected != version {
+		return fmt.Errorf("packet spool already uses offline TCP originals version %d: %w", selected, packetwire.ErrOfflineTCPOriginalsUnsupported)
+	}
+	if h.config.PreserveFragmentOriginals || h.config.preservesLiveTCPOriginals() ||
+		spool.FragmentOriginalsVersion() != 0 || spool.LiveFragmentOriginalsVersion() != 0 || spool.LiveTCPOriginalsVersion() != 0 {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	if !h.IsOfflineCapture() {
+		if spool.Status().RetirementRequested {
+			return spool.PrepareOfflineTCPOriginals(version)
+		}
+		return fmt.Errorf("fragmented TCP packet spool requires finite file replay: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
+	}
+	config := h.config
+	config.PreserveFragmentedTCPOriginals = true
+	if err := ValidateOfflinePacketDelivery(config); err != nil {
+		return err
+	}
+	if err := spool.PrepareOfflineTCPOriginals(version); err != nil {
+		return err
+	}
+	if err := h.captureManager.RetainOfflineTCPFragmentOriginals(); err != nil {
+		return err
+	}
+	h.config.PreserveFragmentedTCPOriginals = true
 	return nil
 }
 
@@ -204,8 +238,13 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 			return grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, packetwire.FragmentViewRecipeVersion)
 		})
 	}
-	if h.PreserveTCPOriginals() && h.packetSpool.OfflineTCPOriginalsVersion() == packetwire.OfflineTCPOriginalsVersion {
-		return h.retainRawPacketBatch(batch, grpcadapter.ToPacketBatchWithOfflineTCPOriginals)
+	if h.PreserveTCPOriginals() {
+		version := h.packetSpool.OfflineTCPOriginalsVersion()
+		if version == packetwire.OfflineTCPOriginalsVersion || version == packetwire.OfflineTCPFragmentOriginalsVersion {
+			return h.retainRawPacketBatch(batch, func(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
+				return grpcadapter.ToPacketBatchWithOfflineTCPOriginalsForVersion(batch, version)
+			})
+		}
 	}
 	encode := grpcadapter.ToPacketBatch
 	if h.packetSpool.OfflineProvenanceVersion() == packetwire.OfflineProvenanceVersion {

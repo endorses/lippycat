@@ -88,6 +88,76 @@ func TestDurableOfflineTCPBoundsAndProfileCollision(t *testing.T) {
 	require.Error(t, ValidateDurablePacketBatchWireWithTCPOriginals(encode(tcp), file, ip, live, tcpVersion))
 }
 
+func TestDurableOfflineTCPV2AdmissionAndRecoveryModes(t *testing.T) {
+	const file, v1, v2 = OfflineProvenanceVersion, OfflineTCPOriginalsVersion, OfflineTCPFragmentOriginalsVersion
+	capture := &data.OfflineCaptureInfo{Timestamp: &data.OfflineCaptureTime{Seconds: 10}, CaptureLength: 1, OriginalLength: 1}
+	packet := &data.CapturedPacket{
+		Data: []byte{1}, CaptureLength: 1, OriginalLength: 1, LinkType: 1, TimestampNs: time.Unix(10, 0).UnixNano(),
+		Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: "call"}},
+		OfflineProvenance: &data.OfflinePacketProvenance{
+			Version: file, InputFile: "replay.pcap", CaptureEpoch: "file-epoch", Derived: true, Representation: uint32(OfflineDerivedRepresentative),
+			Context:         &data.OfflineCaptureContext{Format: 1, ByteOrder: 1, Snaplen: 65535, LinkType: 1, TimestampResolutionBase: 10, TimestampResolutionExponent: 9},
+			OriginalCapture: capture, EffectiveCapture: capture, OriginalLinkType: 1, EffectiveLinkType: 1,
+		},
+		OfflineTcpOriginals: &data.OfflineTCPOriginals{Version: v1, Records: []*data.OfflineTCPRecord{{Data: []byte{2}, Capture: capture}}},
+	}
+	legacy := &data.PacketBatch{Packets: []*data.CapturedPacket{packet}}
+	fragmented := proto.CloneOf(legacy)
+	group := fragmented.Packets[0].OfflineTcpOriginals
+	group.Version = v2
+	group.Records[0].FragmentCompletionOrdinal = proto.Uint64(0)
+	encode := func(batch *data.PacketBatch) []byte {
+		t.Helper()
+		encoded, err := proto.Marshal(batch)
+		require.NoError(t, err)
+		return encoded
+	}
+	for _, test := range []struct {
+		batch   *data.PacketBatch
+		version uint32
+	}{{legacy, v1}, {fragmented, v2}} {
+		wire := encode(test.batch)
+		observed, err := OfflineTCPOriginalsBatchVersion(test.batch)
+		require.NoError(t, err)
+		require.Equal(t, test.version, observed)
+		observed, err = DurablePacketBatchOfflineTCPVersion(wire, file, 0, 0, v2, 0)
+		require.NoError(t, err)
+		require.Equal(t, test.version, observed)
+		for _, selected := range []uint32{v1, v2} {
+			errs := []error{
+				ValidateDurablePacketBatchWireWithOriginals(wire, file, 0, 0, selected, 0),
+				ValidateDurablePacketBatchHeadersWithOriginals(test.batch, file, 0, 0, selected, 0),
+				ValidateDurablePacketBatchWithOriginals(test.batch, file, 0, 0, selected, 0),
+			}
+			for _, err := range errs {
+				require.Equal(t, selected == test.version, err == nil, err)
+			}
+		}
+	}
+	fieldOnV1 := proto.CloneOf(fragmented)
+	fieldOnV1.Packets[0].OfflineTcpOriginals.Version = v1
+	_, err := DurablePacketBatchOfflineTCPVersion(encode(fieldOnV1), file, 0, 0, v2, 0)
+	require.ErrorIs(t, err, ErrOfflineTCPOriginalsUnsupported)
+	require.Error(t, ValidateDurablePacketBatchHeadersWithOriginals(fieldOnV1, file, 0, 0, v1, 0))
+	_, err = DurablePacketBatchOfflineTCPVersion(encode(fragmented), file, 0, 0, v1, 0)
+	require.ErrorIs(t, err, ErrOfflineTCPOriginalsUnsupported)
+	for _, mixed := range [][]*data.CapturedPacket{{legacy.Packets[0], fragmented.Packets[0]}, {fragmented.Packets[0], legacy.Packets[0]}} {
+		batch := &data.PacketBatch{Packets: mixed}
+		_, err := OfflineTCPOriginalsBatchVersion(batch)
+		require.ErrorIs(t, err, ErrOfflineTCPOriginalsUnsupported)
+		_, err = DurablePacketBatchOfflineTCPVersion(encode(batch), file, 0, 0, v2, 0)
+		require.ErrorIs(t, err, ErrOfflineTCPOriginalsUnsupported)
+	}
+	plain := proto.CloneOf(legacy)
+	plain.Packets[0].OfflineTcpOriginals = nil
+	observed, err := OfflineTCPOriginalsBatchVersion(plain)
+	require.NoError(t, err)
+	require.Zero(t, observed)
+	observed, err = DurablePacketBatchOfflineTCPVersion(encode(plain), file, 0, 0, v2, 0)
+	require.NoError(t, err)
+	require.Zero(t, observed)
+}
+
 func durableLiveTCPFixture() *data.PacketBatch {
 	return &data.PacketBatch{Packets: []*data.CapturedPacket{{
 		Data: []byte{1}, CaptureLength: 1, OriginalLength: 1, LinkType: 1,

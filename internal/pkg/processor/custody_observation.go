@@ -38,7 +38,11 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		}
 		// Pending decode already checked the store profile and verified the
 		// reconstruction. Recheck the headers before advancing any clocks.
-		if err := packetwire.ValidateDurablePacketBatchHeadersWithTCPOriginals(raw, batch.OfflineProvenanceVersion, batch.FragmentOriginalsVersion, 0, packetwire.OfflineTCPOriginalsVersion); err != nil {
+		version, err := packetwire.OfflineTCPOriginalsBatchVersion(raw)
+		if err != nil {
+			return err
+		}
+		if err := packetwire.ValidateDurablePacketBatchHeadersWithTCPOriginals(raw, batch.OfflineProvenanceVersion, batch.FragmentOriginalsVersion, 0, version); err != nil {
 			return err
 		}
 	case packetwire.HasLiveFragmentOriginals(raw):

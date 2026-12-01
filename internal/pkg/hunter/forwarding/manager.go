@@ -218,7 +218,7 @@ type Config struct {
 	PreserveFragmentOriginals bool
 	// PreserveTCPOriginals requires the authenticated finite TCP profile.
 	PreserveTCPOriginals bool
-	// PreserveFragmentedTCPOriginals requires direct best-effort TCP originals with fragment membership.
+	// PreserveFragmentedTCPOriginals requires TCP originals with fragment membership.
 	PreserveFragmentedTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
@@ -432,7 +432,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals || config.PreserveLiveTCPOriginals || config.RequireCaptureProvenance) {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
-	if config.PreserveFragmentedTCPOriginals && !config.PreserveLiveTCPOriginals && (!config.PreserveTCPOriginals || config.FiniteReplayQueue == nil) {
+	if config.PreserveFragmentedTCPOriginals && !config.PreserveLiveTCPOriginals && (!config.PreserveTCPOriginals || config.FiniteReplayQueue == nil && config.BatchSink == nil) {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if config.PreserveLiveTCPOriginals && (config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals ||
@@ -1173,6 +1173,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		m.stripStaleLiveTCPOriginals(envelope)
 		if m.config.BatchSink != nil && (m.config.PreserveTCPOriginals || m.config.PreserveLiveTCPOriginals) && len(envelope.TCPOriginals) != 0 {
 			m.projectIndependentTCPSelection(envelope)
+		}
+		if m.config.BatchSink != nil {
+			m.stripLocalReplayFragmentBacking(envelope)
 		}
 		kept = append(kept, envelope)
 	}
@@ -1935,12 +1938,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		if (m.config.PreserveTCPOriginals || m.config.PreserveLiveTCPOriginals) && len(envelope.TCPOriginals) != 0 {
 			m.projectIndependentTCPSelection(envelope)
 		}
-		if m.config.PreserveFragmentedTCPOriginals && envelope.Source.Kind == pipeline.SourcePCAPReplay {
-			// These groups backed local IP reassembly. The queue's payload
-			// lease still owns them through send because packet metadata can
-			// reference them. Only TCP membership is represented on this wire.
-			envelope.FragmentOriginals = nil
-		}
+		m.stripLocalReplayFragmentBacking(envelope)
 		kept = append(kept, envelope)
 	}
 	clear(batch.Packets[len(kept):])

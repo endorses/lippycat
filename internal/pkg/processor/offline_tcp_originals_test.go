@@ -84,7 +84,7 @@ func TestDirectOfflineTCPOriginalsPinVersionBeforeReceipt(t *testing.T) {
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 	offer.ReliableOfflineTcpOriginals = true
 	_, err = p.RegisterHunter(peer, offer)
-	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	offer.ReliableOfflineTcpOriginals = false
 	offer.FragmentOriginalsVersion = packetwire.FragmentOriginalsVersion
 	_, err = p.RegisterHunter(peer, offer)

@@ -1022,8 +1022,11 @@ type RawPacketReceipt struct {
 	// Signed retirement contract. Nonzero is valid only on canonical retired
 	// receipts; 0 preserves the legacy signing input and retirement semantics.
 	SessionRetirementVersion uint32 `protobuf:"varint,10,opt,name=session_retirement_version,json=sessionRetirementVersion,proto3" json:"session_retirement_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Signed exact finite TCP fragment profile. Nonzero is valid only on a
+	// sequence-zero readiness receipt, before any packet or loss custody.
+	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,11,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *RawPacketReceipt) Reset() {
@@ -1122,6 +1125,13 @@ func (x *RawPacketReceipt) GetSignature() []byte {
 func (x *RawPacketReceipt) GetSessionRetirementVersion() uint32 {
 	if x != nil {
 		return x.SessionRetirementVersion
+	}
+	return 0
+}
+
+func (x *RawPacketReceipt) GetOfflineTcpOriginalsVersion() uint32 {
+	if x != nil {
+		return x.OfflineTcpOriginalsVersion
 	}
 	return 0
 }
@@ -6736,7 +6746,7 @@ const file_data_proto_rawDesc = "" +
 	"\x1cfragment_view_recipe_version\x18\x0f \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
 	"\x1flive_fragment_originals_version\x18\x10 \x01(\rR\x1cliveFragmentOriginalsVersion\x12A\n" +
 	"\x1doffline_tcp_originals_version\x18\x11 \x01(\rR\x1aofflineTcpOriginalsVersion\x12;\n" +
-	"\x1alive_tcp_originals_version\x18\x12 \x01(\rR\x17liveTcpOriginalsVersion\"\xbb\x03\n" +
+	"\x1alive_tcp_originals_version\x18\x12 \x01(\rR\x17liveTcpOriginalsVersion\"\xfe\x03\n" +
 	"\x10RawPacketReceipt\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x1a\n" +
@@ -6748,7 +6758,8 @@ const file_data_proto_rawDesc = "" +
 	"\fauthority_id\x18\b \x01(\tR\vauthorityId\x12\x1c\n" +
 	"\tsignature\x18\t \x01(\fR\tsignature\x12<\n" +
 	"\x1asession_retirement_version\x18\n" +
-	" \x01(\rR\x18sessionRetirementVersion\"\xce\x06\n" +
+	" \x01(\rR\x18sessionRetirementVersion\x12A\n" +
+	"\x1doffline_tcp_originals_version\x18\v \x01(\rR\x1aofflineTcpOriginalsVersion\"\xce\x06\n" +
 	"\x15ReliablePacketControl\x126\n" +
 	"\acontrol\x18\x01 \x01(\v2\x1c.lippycat.data.StreamControlR\acontrol\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x12<\n" +

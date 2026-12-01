@@ -82,6 +82,8 @@ func stableFilterIDUnion(direct, inherited []string) []string {
 // Config contains hunter configuration
 type Config struct {
 	voipEventNativeDigest [32]byte
+	finiteVoIPEventIPv4   capture.IPv4DefragConfig
+	finiteVoIPEventIPv6   capture.IPv6DefragConfig
 	// LearnedAdapters are immutable typed extensions registered before capture starts.
 	LearnedAdapters   []core.Adapter
 	LearnedRuntime    *core.Runtime
@@ -304,7 +306,16 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 		}
 		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(policies.Signalling), string(policies.Media)
 	}
-	if err := capture.ValidateIPDefragConfig(); err != nil {
+	if config.usesFiniteVoIPEventTCP() {
+		config.finiteVoIPEventIPv4, sourceErr = capture.IPv4DefragConfigFromViper()
+		if sourceErr != nil {
+			return Config{}, detector.Limits{}, sourceErr
+		}
+		config.finiteVoIPEventIPv6, sourceErr = capture.IPv6DefragConfigFromViper()
+		if sourceErr != nil {
+			return Config{}, detector.Limits{}, sourceErr
+		}
+	} else if err := capture.ValidateIPDefragConfig(); err != nil {
 		return Config{}, detector.Limits{}, err
 	}
 	detectorLimits, limitsErr := detector.ResolveLimits(viper.GetViper())
@@ -526,9 +537,11 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		KernelBufferBytes:              config.KernelBufferBytes,
 		ESPConfig:                      config.ESPConfig,
 		ReassembleIPFragments:          config.VoIPMode,
-		RetainFragmentOriginals:        config.PreserveFragmentOriginals || config.PreserveFragmentedTCPOriginals && len(config.OfflineFiles) != 0,
+		RetainFragmentOriginals:        config.PreserveFragmentOriginals || config.PreserveFragmentedTCPOriginals && len(config.OfflineFiles) != 0 || config.usesFiniteVoIPEventTCP(),
 		RetainLiveTCPOriginals:         config.preservesLiveTCPOriginals() || config.usesLiveVoIPEventTCP(),
 		RetainLiveTCPFragmentOriginals: config.PreserveFragmentedTCPOriginals && config.preservesLiveTCPOriginals(),
+		IPv4Defrag:                     config.finiteVoIPEventIPv4,
+		IPv6Defrag:                     config.finiteVoIPEventIPv6,
 		CaptureInterfaces:              config.CaptureInterfaces,
 		LiveObservationNow:             liveNow,
 		FilterInstaller:                admissionInstaller,

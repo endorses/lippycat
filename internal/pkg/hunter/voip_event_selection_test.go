@@ -153,8 +153,20 @@ func TestVoIPEventModeRestrictsTCPToOrdinarySelection(t *testing.T) {
 }
 
 func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T) {
-	for _, change := range []string{"valid", "current empty-policy direct lifetime", "duplicate ordinal", "missing contributor", "clipped contributor", "retired direct rule with current inherited rule"} {
-		t.Run(change, func(t *testing.T) {
+	for _, tc := range []struct {
+		change     string
+		fragmented bool
+	}{
+		{change: "valid"}, {change: "current empty-policy direct lifetime"}, {change: "duplicate ordinal"},
+		{change: "missing contributor"}, {change: "clipped contributor"}, {change: "retired direct rule with current inherited rule"},
+		{change: "valid", fragmented: true}, {change: "forged fragment completion", fragmented: true},
+		{change: "retired direct rule with current inherited rule", fragmented: true},
+	} {
+		name := tc.change
+		if tc.fragmented {
+			name += " with a fragmented segment"
+		}
+		t.Run(name, func(t *testing.T) {
 			h, _ := eventCaptureAdmissionHunter(t)
 			h.config.VoIPMode, h.config.ForwardMode, h.config.OfflineFiles = true, "events", []string{"observed.pcap"}
 			app, err := NewApplicationFilter(nil)
@@ -164,7 +176,7 @@ func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T)
 			directRule := &management.Filter{Id: "direct", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.1"}
 			inheritedRule := &management.Filter{Id: "inherited", Type: management.FilterType_FILTER_IP_ADDRESS, Enabled: true, Pattern: "192.0.2.2"}
 			app.UpdateFilters([]*management.Filter{directRule, inheritedRule})
-			if change == "current empty-policy direct lifetime" {
+			if tc.change == "current empty-policy direct lifetime" {
 				app.SetNoFilterPolicy(NoFilterPolicyAllow)
 				app.UpdateFilters(nil)
 			}
@@ -175,11 +187,23 @@ func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T)
 			physical.Provenance = &offline.PacketProvenance{Context: info.Provenance.Context}
 			require.True(t, h.prepareVoIPEventInput(physical))
 			capture.StampCapturePolicy(info.Packet, capture.CapturePolicyGeneration(physical.Packet))
+			if tc.fragmented {
+				addFiniteVoIPEventTCPFragmentGroup(t, &info)
+				if tc.change == "valid" {
+					group, err := verifyFiniteVoIPEventTCPOriginals(info)
+					require.NoError(t, err)
+					require.Equal(t, 3, group.Len())
+					require.EqualValues(t, len(info.TCPOriginals[0].Data())-14-20, group.Record(0).PayloadBytes)
+					require.EqualValues(t, 64-20, group.Record(1).PayloadBytes)
+					require.True(t, group.Record(0).ACK)
+					require.False(t, group.Record(1).ACK)
+				}
+			}
 			matched, _, tokens := app.MatchPacketLevelWithSelectionProof(info.Packet)
 			require.True(t, matched)
 			direct, inherited := []string{"direct"}, []string{"inherited"}
 			proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"direct": tokens["direct"]}, Owners: []pipeline.SelectionTokenSet{{"inherited": tokens["inherited"]}}}
-			switch change {
+			switch tc.change {
 			case "current empty-policy direct lifetime":
 				direct, inherited = nil, nil
 				proof = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(tokens)}
@@ -194,16 +218,18 @@ func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T)
 				ci.Length++
 				info.TCPOriginals[0], err = capture.NewOriginalRecord(first.Data(), first.LinkType(), ci, first.Recipe())
 				require.NoError(t, err)
+			case "forged fragment completion":
+				info.TCPOriginalFragmentCompletions[0].Ordinal = info.TCPOriginalOrdinals[2]
 			case "retired direct rule with current inherited rule":
 				app.UpdateFilters([]*management.Filter{inheritedRule})
 			}
 			releases := 0
 			release := func() { releases++ }
 			err = h.ForwardPacketInfoWithTCPOriginalsContext(t.Context(), info, nil, direct, inherited, nil, nil, nil, proof, release, release)
-			if change == "valid" || change == "current empty-policy direct lifetime" {
+			if tc.change == "valid" || tc.change == "current empty-policy direct lifetime" {
 				require.NoError(t, err)
-				require.EqualValues(t, 2, h.eventRuntime.Stats().Observed)
-				require.EqualValues(t, 2, h.statsCollector.GetMatched())
+				require.EqualValues(t, len(info.TCPOriginals), h.eventRuntime.Stats().Observed)
+				require.EqualValues(t, len(info.TCPOriginals), h.statsCollector.GetMatched())
 			} else {
 				require.ErrorIs(t, err, voip.ErrDetachedPacketSelectionRejected)
 				require.Zero(t, h.eventRuntime.Stats().Observed)
@@ -213,6 +239,25 @@ func TestFiniteVoIPEventTCPOriginalsRequireWholeCurrentDirectGroup(t *testing.T)
 			require.Empty(t, h.batchQueue)
 		})
 	}
+}
+
+func addFiniteVoIPEventTCPFragmentGroup(t *testing.T, info *capture.PacketInfo) {
+	t.Helper()
+	first, last := info.TCPOriginals[0], info.TCPOriginals[1]
+	tcp := packetview.DecodeOuter(first.Data(), first.LinkType()).Packet.TransportLayer().(*layers.TCP)
+	frames := eventfixture.TCPFragmentFrames(t, false, 2, tcp.Seq, tcp.Payload)
+	var fragments []*packetview.OriginalRecord
+	for _, frame := range [][]byte{frames[1], frames[0]} {
+		ci := first.CaptureInfo()
+		ci.CaptureLength, ci.Length = len(frame), len(frame)
+		record, err := capture.NewOriginalRecord(frame, first.LinkType(), ci, first.Recipe())
+		require.NoError(t, err)
+		fragments = append(fragments, record)
+	}
+	info.TCPOriginals = append(fragments, last)
+	info.TCPOriginalOrdinals = []uint64{0, 1, 2}
+	info.TCPOriginalFragmentCompletions = []packetview.TCPFragmentCompletion{{Ordinal: 1, Known: true}, {Ordinal: 1, Known: true}, {}}
+	info.Provenance.PhysicalOrdinal = 2
 }
 
 func TestLiveVoIPEventTCPOriginalsRequireCurrentPhysicalGeneration(t *testing.T) {
@@ -349,13 +394,20 @@ func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *tes
 	require.Equal(t, udp, fingerprint())
 	config.VoIPEventUDPOnly = false
 	tcp := fingerprint()
-	require.Contains(t, tcp, "voip-selected-finite-tcp-v1:")
+	require.Contains(t, tcp, "voip-selected-finite-tcp-v2:")
 	stream.TCPSIPIdleTimeout += time.Second
 	require.NotEqual(t, tcp, fingerprint())
 	stream.TCPSIPIdleTimeout -= time.Second
 	require.Equal(t, tcp, fingerprint())
 	limits.MaxTempBytes++
 	require.NotEqual(t, tcp, fingerprint())
+	limits.MaxTempBytes--
+	config.finiteVoIPEventIPv4.MaxFragmentsPerDatagram++
+	require.NotEqual(t, tcp, fingerprint())
+	config.finiteVoIPEventIPv4.MaxFragmentsPerDatagram--
+	config.finiteVoIPEventIPv6.MaxFragmentsPerDatagram++
+	require.NotEqual(t, tcp, fingerprint())
+	config.finiteVoIPEventIPv6.MaxFragmentsPerDatagram--
 	config.OfflineFiles = nil
 	live := fingerprint()
 	require.Contains(t, live, "voip-selected-live-tcp-v1:")
@@ -367,7 +419,6 @@ func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *tes
 	stream.MaxStreams--
 	require.Equal(t, live, fingerprint())
 	config.OfflineFiles = []string{"fixture.pcap"}
-	limits.MaxTempBytes--
 	require.Equal(t, tcp, fingerprint())
 }
 

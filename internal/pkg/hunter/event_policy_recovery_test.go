@@ -40,6 +40,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
 		{name: "finite VoIP TCP profile pending UDP", change: "VoIP TCP", reject: true},
 		{name: "finite VoIP TCP profile drained UDP", change: "VoIP TCP", drained: true, rotate: true},
+		{name: "previous finite VoIP TCP pending", change: "VoIP TCP v1", reject: true},
+		{name: "previous finite VoIP TCP drained", change: "VoIP TCP v1", drained: true, rotate: true},
 		{name: "live VoIP TCP profile pending UDP", change: "VoIP live TCP", reject: true},
 		{name: "live VoIP TCP profile drained UDP", change: "VoIP live TCP", drained: true, rotate: true},
 		{name: "generic to VoIP pending", change: "generic to VoIP", reject: true},
@@ -103,6 +105,9 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			case "VoIP TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 				config.OfflineFiles = []string{input.Name()}
+			case "VoIP TCP v1":
+				config.VoIPMode = true
+				config.OfflineFiles = []string{input.Name()}
 			case "TLS clock":
 				config.TLSEvents = tlsEventHunterConfig().TLSEvents
 			case "dedicated DNS clock":
@@ -118,6 +123,15 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
 			switch tc.change {
+			case "VoIP TCP v1":
+				base := eventconfig.ReplayActivityRevision + ":" + h.config.EventAnalysis.Fingerprint()
+				profilePolicy := voipPolicyDigest(struct {
+					Selection [32]byte
+					Reader    *capture.OfflineReaderLimits
+				}{h.voipEventPolicy, h.config.OfflineReaderLimits})
+				const profile = "voip-selected-finite-tcp-v1"
+				digest := sha256.Sum256(append([]byte(base+"\x00"+profile+"\x00"), profilePolicy[:]...))
+				policy.AnalysisFingerprint = fmt.Sprintf("%s:%x", profile, digest)
 			case "replay DNS":
 				policy.AnalysisFingerprint = h.dnsEventAnalysisFingerprint(h.config.EventAnalysis.Fingerprint())
 			case "replay activity":

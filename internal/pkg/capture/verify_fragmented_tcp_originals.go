@@ -36,18 +36,24 @@ func LiveTCPFragmentRecordEligible(raw []byte, link layers.LinkType, ci gopacket
 // native TCP segments and optionally reassembled groups of physical fragments.
 // The retained result uses the original file order and capture metadata.
 func VerifyOfflineFragmentedTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (sip.Event, observationscope.Scope, error) {
+	event, scope, _, err := verifiedOfflineFragmentedTCPSIPOriginals(records, logical, provenance)
+	return event, scope, err
+}
+
+func verifiedOfflineFragmentedTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (sip.Event, observationscope.Scope, []packetview.TCPOriginalRecord, error) {
 	var noScope observationscope.Scope
 	if len(records) > constants.MaxIPFragmentRecords || len(records) != 0 &&
 		(provenance.OriginalLinkType != layers.LinkTypeEthernet || provenance.EffectiveLinkType != layers.LinkTypeEthernet) {
-		return sip.Event{}, noScope, errors.New("invalid finite TCP SIP record count or link type")
+		return sip.Event{}, noScope, nil, errors.New("invalid finite TCP SIP record count or link type")
 	}
 	segments, err := projectFragmentedTCPOriginals(records, func(record packetview.TCPOriginalRecord) bool {
 		return OfflineTCPFragmentRecordEligible(record.Data, layers.LinkTypeEthernet, record.Capture, provenance.Context)
 	})
 	if err != nil {
-		return sip.Event{}, noScope, err
+		return sip.Event{}, noScope, nil, err
 	}
-	return verifyOfflineTCPSIPOriginals(records, segments, logical, provenance)
+	event, scope, err := verifyOfflineTCPSIPOriginals(records, segments, logical, provenance)
+	return event, scope, segments, err
 }
 
 // VerifyLiveFragmentedTCPSIPOriginals proves one selected SIP message from

@@ -1727,6 +1727,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
 - [ ] Preserve safe default diagnostics and consistent field meaning across hunter, processor and tap consumers.
 - [x] Qualify the remote Statistics retirement total by hunter counter lifetime. Use a single cumulative observation for repeated matching epochs, retain processor-scoped detail, and flag partial coverage when repeated reports cannot identify one lifetime. [Retirement summary evidence](../research/hunter-completeness-coverage.md#retirement-totals-across-processor-reports).
+- [x] Qualify Statistics packet totals, drop pressure and load distribution by source counter lifetime. Select a single comparable packet snapshot per source and keep ambiguous reports in processor-scoped detail. [Packet overview evidence](../research/hunter-completeness-coverage.md#packet-totals-across-processor-reports).
 
 Verification:
 

@@ -16,14 +16,93 @@ type PacketCounterCoverage struct {
 	Saturated, Overflow bool
 }
 
-func (c *PacketCounterCoverage) observe(h HunterInfo) bool {
+func (c *PacketCounterCoverage) observe(source packetSourceSnapshot) bool {
 	c.Total++
-	if h.StatsUnavailable || h.SourceStatsReported != nil && !*h.SourceStatsReported {
+	if source.index < 0 {
 		return false
 	}
 	c.Reported++
-	c.Saturated = c.Saturated || h.CountersSaturated != nil && *h.CountersSaturated
+	c.Saturated = c.Saturated || source.saturated
 	return true
+}
+
+func hasPacketSourceStats(h *HunterInfo) bool {
+	return !h.StatsUnavailable && (h.SourceStatsReported == nil || *h.SourceStatsReported)
+}
+
+type packetSourceSnapshot struct {
+	index     int
+	saturated bool
+}
+
+// packetSourceSnapshots keeps one input row per named source in an aggregate.
+// A missing name leaves the row unqualified for detection of repeat reports.
+func packetSourceSnapshots(hunters []HunterInfo) []packetSourceSnapshot {
+	groups := make(map[string][]int)
+	result := make([]packetSourceSnapshot, 0, len(hunters))
+	for i := range hunters {
+		hunter := &hunters[i]
+		if hunter.ID == "" {
+			result = append(result, selectPacketSourceSnapshot(hunters, []int{i}))
+			continue
+		}
+		groups[hunter.ID] = append(groups[hunter.ID], i)
+	}
+	for _, indices := range groups {
+		result = append(result, selectPacketSourceSnapshot(hunters, indices))
+	}
+	return result
+}
+
+// Compare cumulative fields consumed together in Statistics. Require an actual
+// report that supplies all maxima so the packet ratio uses one observation.
+func packetSourceCounters(h *HunterInfo) [7]uint64 {
+	return [7]uint64{
+		h.PacketsCaptured, h.PacketsForwarded, h.PacketsDropped,
+		h.CaptureBufferRegularDrops, h.CaptureBufferSIPDrops, h.CaptureBufferSIPDemotions, h.BatchChannelDrops,
+	}
+}
+
+func selectPacketSourceSnapshot(hunters []HunterInfo, indices []int) packetSourceSnapshot {
+	result := packetSourceSnapshot{index: -1}
+	var maxima [7]uint64
+	var epoch string
+	var reported bool
+	for _, i := range indices {
+		hunter := &hunters[i]
+		if !hasPacketSourceStats(hunter) {
+			continue
+		}
+		if reported && (epoch == "" || epoch != hunter.CounterEpoch) {
+			return result
+		}
+		epoch, reported = hunter.CounterEpoch, true
+		for k, value := range packetSourceCounters(hunter) {
+			maxima[k] = max(maxima[k], value)
+		}
+		result.saturated = result.saturated || hunter.CountersSaturated != nil && *hunter.CountersSaturated
+	}
+	for _, i := range indices {
+		hunter := &hunters[i]
+		if !hasPacketSourceStats(hunter) || packetSourceCounters(hunter) != maxima {
+			continue
+		}
+		if result.index < 0 || hunter.ProcessorAddr < hunters[result.index].ProcessorAddr {
+			result.index = i
+		}
+	}
+	return result
+}
+
+type packetDropCount struct {
+	count    uint64
+	overflow bool
+}
+
+func (c *packetDropCount) add(value uint64) {
+	sum, ok := checkedDiagnosticSum(c.count, value)
+	c.count = sum
+	c.overflow = c.overflow || !ok
 }
 
 func (c *PacketCounterCoverage) add(total *uint64, value uint64) {

@@ -182,3 +182,68 @@ func TestStatisticsDropJSONLabelsLegacyCrossStageArithmetic(t *testing.T) {
 	require.EqualValues(t, 20, output.Drops.Queue)
 	require.Contains(t, output.Drops.Definition, "not unique packet loss")
 }
+
+func TestFleetPacketTotalsQualifyRepeatedSourceReports(t *testing.T) {
+	older := HunterInfo{ID: "edge", ProcessorAddr: "old", CounterEpoch: "edge-run", PacketsCaptured: 100, PacketsForwarded: 90, PacketsDropped: 8, CaptureBufferRegularDrops: 3, BatchChannelDrops: 5, CaptureBufferSIPDemotions: 1}
+	current := HunterInfo{ID: "edge", ProcessorAddr: "active", CounterEpoch: "edge-run", PacketsCaptured: 150, PacketsForwarded: 130, PacketsDropped: 12, CaptureBufferRegularDrops: 5, BatchChannelDrops: 7, CaptureBufferSIPDemotions: 2}
+	other := HunterInfo{ID: "other", ProcessorAddr: "active", CounterEpoch: "other-run", PacketsCaptured: 50, PacketsForwarded: 40, PacketsDropped: 2, CaptureBufferRegularDrops: 1, BatchChannelDrops: 1, CaptureBufferSIPDemotions: 1}
+	yes := true
+	for _, tc := range []struct {
+		name               string
+		modify             func(*HunterInfo)
+		partial, saturated bool
+	}{
+		{name: "same epoch"},
+		{name: "unknown epoch", modify: func(h *HunterInfo) { h.CounterEpoch = "" }, partial: true},
+		{name: "different epoch", modify: func(h *HunterInfo) { h.CounterEpoch = "previous-run" }, partial: true},
+		{name: "incomparable snapshots", modify: func(h *HunterInfo) { h.PacketsForwarded = 131 }, partial: true},
+		{name: "unavailable snapshot", modify: func(h *HunterInfo) { h.StatsUnavailable = true }},
+		{name: "saturated source", modify: func(h *HunterInfo) { h.CountersSaturated = &yes }, saturated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := older
+			if tc.modify != nil {
+				tc.modify(&stale)
+			}
+			view := NewStatisticsView()
+			view.UpdateDistributedStats([]HunterInfo{current, other, stale}, []ProcessorInfo{
+				{Address: "active", Hunters: []HunterInfo{current, other}}, {Address: "old", Hunters: []HunterInfo{stale}},
+			})
+			got := view.GetDistributedStats()
+			require.Len(t, got.HunterContributions, 3)
+			require.Equal(t, 2, got.PacketSources.Total)
+			require.EqualValues(t, 200, got.ProcessorSummaries[0].TotalPackets)
+			if tc.partial {
+				require.Equal(t, 1, got.PacketSources.Reported)
+				require.EqualValues(t, 50, got.TotalPacketsCaptured)
+				require.EqualValues(t, 40, got.TotalPacketsForwarded)
+				require.EqualValues(t, 2, got.TotalPacketsDropped)
+				require.EqualValues(t, 1, got.TotalSIPDemotions)
+				require.False(t, got.PacketTotalsAvailable)
+				require.Equal(t, 1, got.DropRateSources)
+				require.InDelta(t, 4, got.OverallDropRate, 1e-12)
+				return
+			}
+			require.Equal(t, 2, got.PacketSources.Reported)
+			require.EqualValues(t, 200, got.TotalPacketsCaptured)
+			require.EqualValues(t, 170, got.TotalPacketsForwarded)
+			require.EqualValues(t, 14, got.TotalPacketsDropped)
+			require.EqualValues(t, 3, got.TotalSIPDemotions)
+			if tc.saturated {
+				require.True(t, got.PacketSources.Saturated)
+				require.False(t, got.PacketTotalsAvailable)
+				require.Equal(t, 1, got.DropRateSources)
+				require.InDelta(t, 4, got.OverallDropRate, 1e-12)
+				return
+			}
+			require.True(t, got.PacketTotalsAvailable)
+			require.Equal(t, 2, got.DropRateSources)
+			require.InDelta(t, 7, got.OverallDropRate, 1e-12)
+			require.InDelta(t, 100, got.HunterContributions[0].Contribution+got.HunterContributions[1].Contribution+got.HunterContributions[2].Contribution, 1e-12)
+			rendered := ansi.Strip(view.renderDistributedSubView())
+			require.Contains(t, rendered, "7.00% reported drops/captured record; 2/2 sources")
+			require.Contains(t, rendered, "Capture buffer: regular 6, SIP 0")
+			require.Contains(t, rendered, "Legacy processing/delivery: 8")
+		})
+	}
+}

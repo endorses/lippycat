@@ -169,6 +169,7 @@ type HunterContribution struct {
 	DropRate                                         float64 // Legacy reported drops per captured record heuristic.
 	DropRateAvailable                                bool
 	Contribution                                     float64 // Percentage of total fleet packets
+	contributesToFleet                               bool
 	CPUPercent                                       float64
 	MemoryRSSBytes                                   uint64
 	MemoryLimitBytes                                 uint64
@@ -227,10 +228,11 @@ type ProcessorSummary struct {
 
 // DistributedStats holds aggregated statistics from distributed nodes.
 type DistributedStats struct {
-	PacketSources         PacketCounterCoverage
-	sipDemotionsOverflow  bool
-	MemoryTotalsAvailable bool
-	SIPDemotionsAvailable bool
+	PacketSources                                            PacketCounterCoverage
+	sipDemotionsOverflow                                     bool
+	regularInputDrops, sipInputDrops, legacyPostCaptureDrops packetDropCount
+	MemoryTotalsAvailable                                    bool
+	SIPDemotionsAvailable                                    bool
 	// Fleet overview
 	TotalProcessors   int
 	HealthyProcessors int
@@ -716,11 +718,14 @@ func (s *StatisticsView) prepareDistributedStats() {
 
 		// Aggregate hunter stats for this processor
 		var resources hunterResourceTotals
-		for _, hunter := range proc.Hunters {
-			if summary.PacketSources.observe(hunter) {
+		for _, source := range packetSourceSnapshots(proc.Hunters) {
+			if summary.PacketSources.observe(source) {
+				hunter := proc.Hunters[source.index]
 				summary.PacketSources.add(&summary.TotalPackets, hunter.PacketsCaptured)
 				summary.PacketSources.add(&summary.TotalDropped, hunter.PacketsDropped)
 			}
+		}
+		for _, hunter := range proc.Hunters {
 			resources.add(hunter)
 		}
 		summary.PacketTotalsAvailable = summary.PacketSources.exact() && !summary.PacketSources.Overflow
@@ -734,19 +739,34 @@ func (s *StatisticsView) prepareDistributedStats() {
 		ds.ProcessorSummaries = append(ds.ProcessorSummaries, summary)
 	}
 
-	// Aggregate hunter contributions
+	packetSources := packetSourceSnapshots(hunters)
+	for _, source := range packetSources {
+		if !ds.PacketSources.observe(source) {
+			continue
+		}
+		hunter := hunters[source.index]
+		ds.PacketSources.add(&ds.TotalPacketsCaptured, hunter.PacketsCaptured)
+		ds.PacketSources.add(&ds.TotalPacketsForwarded, hunter.PacketsForwarded)
+		ds.PacketSources.add(&ds.TotalPacketsDropped, hunter.PacketsDropped)
+		ds.regularInputDrops.add(hunter.CaptureBufferRegularDrops)
+		ds.sipInputDrops.add(hunter.CaptureBufferSIPDrops)
+		ds.legacyPostCaptureDrops.add(hunter.BatchChannelDrops)
+		sum, ok := checkedDiagnosticSum(ds.TotalSIPDemotions, hunter.CaptureBufferSIPDemotions)
+		ds.TotalSIPDemotions = sum
+		ds.sipDemotionsOverflow = ds.sipDemotionsOverflow || !ok
+		if hunter.PacketsCaptured > 0 && !source.saturated {
+			rateCaptured, ok = checkedDiagnosticSum(rateCaptured, hunter.PacketsCaptured)
+			rateTotalsValid = rateTotalsValid && ok
+			rateDropped, ok = checkedDiagnosticSum(rateDropped, hunter.PacketsDropped)
+			rateTotalsValid = rateTotalsValid && ok
+			ds.DropRateSources++
+		}
+	}
+
+	// Keep the processor-scoped rows for health and source diagnostics.
 	ds.HunterContributions = make([]HunterContribution, 0, len(hunters))
 	for _, hunter := range hunters {
 		ds.TotalHunters++
-		reported := ds.PacketSources.observe(hunter)
-		if reported {
-			ds.PacketSources.add(&ds.TotalPacketsCaptured, hunter.PacketsCaptured)
-			ds.PacketSources.add(&ds.TotalPacketsForwarded, hunter.PacketsForwarded)
-			ds.PacketSources.add(&ds.TotalPacketsDropped, hunter.PacketsDropped)
-			sum, ok := checkedDiagnosticSum(ds.TotalSIPDemotions, hunter.CaptureBufferSIPDemotions)
-			ds.TotalSIPDemotions = sum
-			ds.sipDemotionsOverflow = ds.sipDemotionsOverflow || !ok
-		}
 		fleetResources.add(hunter)
 
 		// Count by status
@@ -768,14 +788,8 @@ func (s *StatisticsView) prepareDistributedStats() {
 		}
 
 		var dropRate float64
-		rateAvailable := reported && hunter.PacketsCaptured > 0 && (hunter.CountersSaturated == nil || !*hunter.CountersSaturated)
+		rateAvailable := hasPacketSourceStats(&hunter) && hunter.PacketsCaptured > 0 && (hunter.CountersSaturated == nil || !*hunter.CountersSaturated)
 		if rateAvailable {
-			var ok bool
-			rateCaptured, ok = checkedDiagnosticSum(rateCaptured, hunter.PacketsCaptured)
-			rateTotalsValid = rateTotalsValid && ok
-			rateDropped, ok = checkedDiagnosticSum(rateDropped, hunter.PacketsDropped)
-			rateTotalsValid = rateTotalsValid && ok
-			ds.DropRateSources++
 			dropRate = float64(hunter.PacketsDropped) / float64(hunter.PacketsCaptured) * 100
 		}
 
@@ -884,9 +898,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 	// Calculate contribution percentages
 	ds.PacketTotalsAvailable = ds.PacketSources.exact() && !ds.PacketSources.Overflow
 	ds.SIPDemotionsAvailable = ds.PacketSources.exact() && !ds.sipDemotionsOverflow
-	if ds.PacketTotalsAvailable && ds.TotalPacketsCaptured > 0 {
-		for i := range ds.HunterContributions {
-			ds.HunterContributions[i].Contribution = float64(ds.HunterContributions[i].PacketsCaptured) / float64(ds.TotalPacketsCaptured) * 100
+	if ds.PacketTotalsAvailable {
+		for _, source := range packetSources {
+			contribution := &ds.HunterContributions[source.index]
+			contribution.contributesToFleet = true
+			if ds.TotalPacketsCaptured > 0 {
+				contribution.Contribution = float64(contribution.PacketsCaptured) / float64(ds.TotalPacketsCaptured) * 100
+			}
 		}
 	}
 
@@ -2409,7 +2427,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 			dropColor = s.theme.ErrorColor
 		}
 		dropStyle := lipgloss.NewStyle().Foreground(dropColor)
-		result.WriteString(dropStyle.Render(fmt.Sprintf(" (%.2f%% reported drops/captured record; %d/%d sources)", ds.OverallDropRate, ds.DropRateSources, ds.TotalHunters)))
+		result.WriteString(dropStyle.Render(fmt.Sprintf(" (%.2f%% reported drops/captured record; %d/%d sources)", ds.OverallDropRate, ds.DropRateSources, ds.PacketSources.Total)))
 	} else {
 		result.WriteString(" (ratio unavailable)")
 	}
@@ -2441,25 +2459,13 @@ func (s *StatisticsView) renderDistributedSubView() string {
 		result.WriteString(dimStyle.Render("N/A"))
 	}
 	result.WriteString("\n")
-	var regularDrops, sipDrops, batchDrops uint64
-	regularOK, sipOK, batchOK := true, true, true
-	var ok bool
-	for _, hunter := range ds.HunterContributions {
-		if hunter.StatsUnavailable || hunter.SourceStatsReported != nil && !*hunter.SourceStatsReported {
-			continue
-		}
-		regularDrops, ok = checkedDiagnosticSum(regularDrops, hunter.CaptureBufferRegularDrops)
-		regularOK = regularOK && ok
-		sipDrops, ok = checkedDiagnosticSum(sipDrops, hunter.CaptureBufferSIPDrops)
-		sipOK = sipOK && ok
-		batchDrops, ok = checkedDiagnosticSum(batchDrops, hunter.BatchChannelDrops)
-		batchOK = batchOK && ok
-	}
 	result.WriteString(labelStyle.Render("  Capture buffer: "))
-	result.WriteString(valueStyle.Render(fmt.Sprintf("regular %s, SIP %s", ds.PacketSources.format(regularDrops, !regularOK), ds.PacketSources.format(sipDrops, !sipOK))))
+	result.WriteString(valueStyle.Render(fmt.Sprintf("regular %s, SIP %s",
+		ds.PacketSources.format(ds.regularInputDrops.count, ds.regularInputDrops.overflow),
+		ds.PacketSources.format(ds.sipInputDrops.count, ds.sipInputDrops.overflow))))
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  Legacy processing/delivery: "))
-	result.WriteString(valueStyle.Render(ds.PacketSources.format(batchDrops, !batchOK)))
+	result.WriteString(valueStyle.Render(ds.PacketSources.format(ds.legacyPostCaptureDrops.count, ds.legacyPostCaptureDrops.overflow)))
 	result.WriteString("\n")
 	result.WriteString(labelStyle.Render("  Retirement discards: "))
 	result.WriteString(valueStyle.Render(s.retirementDiscardSummary()))
@@ -2593,21 +2599,23 @@ func (s *StatisticsView) renderLoadDistribution() string {
 	var result strings.Builder
 	ds := s.distributedStats
 
-	// Show top 5 hunters by contribution
-	maxHunters := 5
-	if len(ds.HunterContributions) < maxHunters {
-		maxHunters = len(ds.HunterContributions)
-	}
-
-	// Find max contribution for scaling
-	maxContrib := 0.0
-	for i := 0; i < maxHunters; i++ {
-		if ds.HunterContributions[i].Contribution > maxContrib {
-			maxContrib = ds.HunterContributions[i].Contribution
+	// Show the first five qualified source snapshots in capture-count order.
+	top := make([]*HunterContribution, 0, 5)
+	for i := range ds.HunterContributions {
+		contribution := &ds.HunterContributions[i]
+		if contribution.contributesToFleet {
+			top = append(top, contribution)
+			if len(top) == cap(top) {
+				break
+			}
 		}
 	}
+	if len(top) == 0 {
+		return "  No hunter data available\n"
+	}
+	maxContrib := top[0].Contribution
 	if maxContrib < 1 {
-		maxContrib = 100 // Avoid division by zero
+		maxContrib = 100 // Avoid division by zero.
 	}
 
 	// Calculate dynamic widths based on available space
@@ -2648,8 +2656,7 @@ func (s *StatisticsView) renderLoadDistribution() string {
 		}
 	}
 
-	for i := 0; i < maxHunters; i++ {
-		contrib := ds.HunterContributions[i]
+	for _, contrib := range top {
 
 		// Truncate or pad hostname/ID
 		label := contrib.Hostname
@@ -2701,9 +2708,9 @@ func (s *StatisticsView) renderLoadDistribution() string {
 		result.WriteString("\n")
 	}
 
-	if len(ds.HunterContributions) > maxHunters {
+	if ds.PacketSources.Reported > len(top) {
 		dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-		result.WriteString(dimStyle.Render(fmt.Sprintf("  ... and %d more hunters\n", len(ds.HunterContributions)-maxHunters)))
+		result.WriteString(dimStyle.Render(fmt.Sprintf("  ... and %d more hunters\n", ds.PacketSources.Reported-len(top))))
 	}
 
 	return result.String()

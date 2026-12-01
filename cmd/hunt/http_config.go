@@ -38,14 +38,6 @@ func requestedHunterHTTPKeylog(v *viper.Viper, flags *pflag.FlagSet) (string, er
 	return "", nil
 }
 
-var hunterHTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.http.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY"}
-var hunterHTTPBodySizeSetting = cmdutil.CountSetting{Key: "hunter.http.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", Default: 65536}
-
-// Retention follows the existing bounded protocol-buffer convention. Operators
-// may lower or raise the logical envelope; these values are not performance gates.
-var hunterHTTPBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.http.buffer_bytes", Flag: "http-buffer-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", Default: 64 << 20}
-var hunterHTTPHeaderBytesSetting = cmdutil.CountSetting{Key: "hunter.http.max_header_bytes", Flag: "http-max-header-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", Default: http.DefaultMaxHTTPHeaderBytes}
-
 func hunterHTTPTextSetting(leaf, flag string) cmdutil.StringSetting {
 	return cmdutil.StringSetting{Key: "hunter.http." + leaf, Flag: flag, Environment: "LIPPYCAT_HUNTER_HTTP_" + strings.ToUpper(leaf)}
 }
@@ -98,32 +90,8 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 		return result, err
 	}
 	result.Ports, result.MaxSessions = resources.Ports, resources.MaxSessions
-	result.CaptureBody, err = hunterHTTPCaptureBodySetting.Resolve(v, flags)
-	if err != nil {
-		return result, err
-	}
-	result.MaxBodySize, err = hunterHTTPBodySizeSetting.Resolve(v, flags)
-	if err != nil {
-		return result, err
-	}
-	if result.MaxBodySize <= 0 {
-		return result, fmt.Errorf("%s must be positive", hunterHTTPBodySizeSetting.Key)
-	}
-	for _, item := range []struct {
-		setting cmdutil.CountSetting
-		target  *int
-	}{
-		{hunterHTTPBufferBytesSetting, &result.BufferBytes}, {hunterHTTPHeaderBytesSetting, &result.MaxHeaderBytes},
-	} {
-		value, err := item.setting.Resolve(v, flags)
-		if err != nil {
-			return result, err
-		}
-		if value <= 0 {
-			return result, fmt.Errorf("%s must be positive", item.setting.Key)
-		}
-		*item.target = value
-	}
+	result.CaptureBody, result.MaxBodySize = resources.CaptureBody, resources.MaxBodySize
+	result.BufferBytes, result.MaxHeaderBytes = resources.BufferBytes, resources.MaxHeaderBytes
 	for _, field := range []struct {
 		leaf, flag string
 		target     *[]string

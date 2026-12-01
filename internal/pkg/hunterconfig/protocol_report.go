@@ -29,7 +29,7 @@ func ResolveDNS(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	return r, nil
 }
 
-// ResolveHTTP adds the dedicated HTTP port and session settings.
+// ResolveHTTP adds the dedicated HTTP port, framing, and retention settings.
 func ResolveHTTP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r, err := Resolve(v, flags)
 	if err != nil {

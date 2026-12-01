@@ -13,7 +13,10 @@ import (
 
 func clearHTTPResourceEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{HTTPPortsSetting.Environment, HTTPMaxSessionsSetting.Environment} {
+	for _, key := range []string{
+		HTTPPortsSetting.Environment, HTTPMaxSessionsSetting.Environment, HTTPCaptureBodySetting.Environment,
+		HTTPMaxBodySizeSetting.Environment, HTTPBufferBytesSetting.Environment, HTTPMaxHeaderBytesSetting.Environment,
+	} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
 	}
@@ -37,6 +40,8 @@ func TestHTTPResourcesPrecedence(t *testing.T) {
 		require.Equal(t, maxSessions, resources.MaxSessions)
 		require.Equal(t, map[string]cmdutil.SettingSource{
 			HTTPPortsSetting.Key: portsSource, HTTPMaxSessionsSetting.Key: sessionsSource,
+			HTTPCaptureBodySetting.Key: cmdutil.SourceDefault, HTTPMaxBodySizeSetting.Key: cmdutil.SourceDefault,
+			HTTPBufferBytesSetting.Key: cmdutil.SourceDefault, HTTPMaxHeaderBytesSetting.Key: cmdutil.SourceDefault,
 		}, resources.Sources)
 	}
 	check([]int{80, 8080, 8000, 3000, 8888}, 1000, cmdutil.SourceDefault, cmdutil.SourceDefault)
@@ -62,6 +67,10 @@ func TestHTTPResourcesRejectMalformedSelectedValues(t *testing.T) {
 	}{
 		{HTTPPortsSetting.Key, []any{42, []string{"80"}, "", "0", "65536", "80,080", "80,", "+80", "８０", "SECRET", strings.Repeat("1,", 65535) + "2"}},
 		{HTTPMaxSessionsSetting.Key, []any{false, 0, -1, "2.5", "SECRET"}},
+		{HTTPMaxBodySizeSetting.Key, []any{false, 0, -1, "2.5", "SECRET"}},
+		{HTTPBufferBytesSetting.Key, []any{false, 0, -1, "2.5", "SECRET"}},
+		{HTTPMaxHeaderBytesSetting.Key, []any{false, 0, -1, "2.5", "SECRET"}},
+		{HTTPCaptureBodySetting.Key, []any{0, "1", "SECRET"}},
 	} {
 		for _, value := range tc.values {
 			v := viper.New()

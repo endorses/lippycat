@@ -41,6 +41,8 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_DNS_PORTS", "LIPPYCAT_HUNTER_DNS_UDP_ONLY", "LIPPYCAT_HUNTER_DNS_BUFFER_BYTES", "LIPPYCAT_HUNTER_DNS_MAX_SESSIONS",
 		"LIPPYCAT_EVENTS_DNS_PORTS", "LIPPYCAT_HUNTER_TLS_PORTS",
 		"LIPPYCAT_HUNTER_HTTP_PORTS", "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS",
+		"LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY", "LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE",
+		"LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", "LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES",
 		"LIPPYCAT_RADIUS_PORTS", "LIPPYCAT_RADIUS_TRANSACTION_TIMEOUT", "LIPPYCAT_RADIUS_QUIET_GUARD", "LIPPYCAT_RADIUS_CLEANUP_INTERVAL",
 		"LIPPYCAT_RADIUS_MAX_CANDIDATES", "LIPPYCAT_RADIUS_MAX_PER_KEY", "LIPPYCAT_RADIUS_MAX_SUPPRESSION_KEYS", "LIPPYCAT_RADIUS_CANDIDATE_BYTES", "LIPPYCAT_RADIUS_TOTAL_BYTES",
 		"LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS", "LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS",
@@ -132,8 +134,9 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		expected["hunter.tls.ports"] = true
 	}
 	if report.Protocol == "http" {
-		expected["hunter.http.ports"] = true
-		expected["hunter.http.max_sessions"] = true
+		for _, field := range []string{"ports", "max_sessions", "buffer_bytes", "max_header_bytes", "capture_body", "max_body_size"} {
+			expected["hunter.http."+field] = true
+		}
 	}
 	if report.Protocol == "radius" {
 		for _, field := range []string{"ports", "transaction_timeout", "quiet_guard", "cleanup_interval", "max_candidates",

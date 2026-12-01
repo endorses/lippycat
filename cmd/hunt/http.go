@@ -87,17 +87,17 @@ func init() {
 	httpHuntCmd.Flags().StringVar(&hunterHTTPMethods, "method", "", "HTTP methods (comma-separated)")
 	httpHuntCmd.Flags().StringVar(&hunterHTTPStatusCodes, "status", "", "Status codes (comma-separated)")
 	httpHuntCmd.Flags().StringVar(&hunterHTTPKeywords, "keywords", "", "Body/URL keywords (comma-separated)")
-	cmdutil.RegisterBoolFlag(httpHuntCmd.Flags(), &hunterHTTPCaptureBody, hunterHTTPCaptureBodySetting, "", "Enable body capture for keyword filtering")
-	cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), &hunterHTTPMaxBodySize, hunterHTTPBodySizeSetting, "", "Max body size to capture in bytes (default: 64KB)")
+	cmdutil.RegisterBoolFlag(httpHuntCmd.Flags(), &hunterHTTPCaptureBody, hunterconfig.HTTPCaptureBodySetting, "", "Enable body capture for keyword filtering")
+	cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), &hunterHTTPMaxBodySize, hunterconfig.HTTPMaxBodySizeSetting, "", "Max body size to capture in bytes (default: 64KB)")
 
 	for _, item := range []struct {
 		setting cmdutil.CountSetting
 		target  *int
 		usage   string
 	}{
-		{hunterHTTPBufferBytesSetting, &hunterHTTPBufferBytes, "Aggregate logical HTTP retention: originals/proofs in packet mode, framing/provenance in event mode"},
+		{hunterconfig.HTTPBufferBytesSetting, &hunterHTTPBufferBytes, "Aggregate logical HTTP retention: originals/proofs in packet mode, framing/provenance in event mode"},
 		{hunterconfig.HTTPMaxSessionsSetting, &hunterHTTPMaxSessions, "Maximum HTTP sessions (and packet-mode directional parser workers)"},
-		{hunterHTTPHeaderBytesSetting, &hunterHTTPMaxHeaderBytes, "Maximum HTTP start/header/trailer bytes per message"},
+		{hunterconfig.HTTPMaxHeaderBytesSetting, &hunterHTTPMaxHeaderBytes, "Maximum HTTP start/header/trailer bytes per message"},
 	} {
 		cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), item.target, item.setting, "", item.usage)
 		_ = viper.BindPFlag(item.setting.Key, httpHuntCmd.Flags().Lookup(item.setting.Flag))

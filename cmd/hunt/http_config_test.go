@@ -35,17 +35,17 @@ func hunterHTTPModeFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
 		require.NoError(t, v.BindPFlag(setting.Key, command.Flags().Lookup(setting.Flag)))
 	}
 
-	for _, environment := range []string{hunterHTTPCaptureBodySetting.Environment, hunterHTTPBodySizeSetting.Environment} {
+	for _, environment := range []string{hunterconfig.HTTPCaptureBodySetting.Environment, hunterconfig.HTTPMaxBodySizeSetting.Environment} {
 		t.Setenv(environment, "")
 		require.NoError(t, os.Unsetenv(environment))
 	}
 	var body bool
 	var size int
-	cmdutil.RegisterBoolFlag(command.Flags(), &body, hunterHTTPCaptureBodySetting, "", "")
-	cmdutil.RegisterCountFlag(command.Flags(), &size, hunterHTTPBodySizeSetting, "", "")
-	require.NoError(t, v.BindPFlag(hunterHTTPCaptureBodySetting.Key, command.Flags().Lookup("capture-body")))
-	require.NoError(t, v.BindPFlag(hunterHTTPBodySizeSetting.Key, command.Flags().Lookup("max-body-size")))
-	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterconfig.HTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
+	cmdutil.RegisterBoolFlag(command.Flags(), &body, hunterconfig.HTTPCaptureBodySetting, "", "")
+	cmdutil.RegisterCountFlag(command.Flags(), &size, hunterconfig.HTTPMaxBodySizeSetting, "", "")
+	require.NoError(t, v.BindPFlag(hunterconfig.HTTPCaptureBodySetting.Key, command.Flags().Lookup("capture-body")))
+	require.NoError(t, v.BindPFlag(hunterconfig.HTTPMaxBodySizeSetting.Key, command.Flags().Lookup("max-body-size")))
+	for _, setting := range []cmdutil.CountSetting{hunterconfig.HTTPBufferBytesSetting, hunterconfig.HTTPMaxSessionsSetting, hunterconfig.HTTPMaxHeaderBytesSetting} {
 		t.Setenv(setting.Environment, "")
 		require.NoError(t, os.Unsetenv(setting.Environment))
 		var n int
@@ -175,6 +175,8 @@ func TestHunterHTTPConfigDefaultsAndSelectedFilters(t *testing.T) {
 	require.Equal(t, []int{80, 8080, 8000, 3000, 8888}, config.Ports)
 	require.False(t, config.CaptureBody)
 	require.Equal(t, 65536, config.MaxBodySize)
+	require.Equal(t, 64<<20, config.BufferBytes)
+	require.Equal(t, http.DefaultMaxHeaderBytes, config.MaxHeaderBytes)
 	readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    ports: '18080,18081'\n    host: '*.example.test'\n    path: '/api/*'\n    method: 'post,PUT'\n    status: '4xx,500-503'\n    keywords: 'secret'\n    max_body_size: 32\n")
 	config, err = resolveHunterHTTPConfig(v, command.Flags())
 	require.NoError(t, err)
@@ -196,11 +198,15 @@ func TestHunterHTTPConfigDefaultsAndSelectedFilters(t *testing.T) {
 
 func TestHunterHTTPConfigSourcePrecedenceAndEmptySelectors(t *testing.T) {
 	v, command := hunterHTTPModeFixture(t)
-	readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    ports: '18080'\n    host: 'yaml*'\n    path: '/yaml/*'\n    method: POST\n    status: 4xx\n    keywords: yaml\n    capture_body: true\n    max_body_size: 32\n")
-	for _, pair := range [][2]string{{"PORTS", "18081"}, {"HOST", "env*"}, {"PATH", "/env/*"}, {"METHOD", "PUT"}, {"STATUS", "500-599"}, {"KEYWORDS", "environment"}, {"CAPTURE_BODY", "false"}, {"MAX_BODY_SIZE", "64"}} {
+	readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    ports: '18080'\n    host: 'yaml*'\n    path: '/yaml/*'\n    method: POST\n    status: 4xx\n    keywords: yaml\n    capture_body: true\n    max_body_size: 32\n    buffer_bytes: 33554432\n    max_header_bytes: 2048\n")
+	config, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, 32<<20, config.BufferBytes)
+	require.Equal(t, 2048, config.MaxHeaderBytes)
+	for _, pair := range [][2]string{{"PORTS", "18081"}, {"HOST", "env*"}, {"PATH", "/env/*"}, {"METHOD", "PUT"}, {"STATUS", "500-599"}, {"KEYWORDS", "environment"}, {"CAPTURE_BODY", "false"}, {"MAX_BODY_SIZE", "64"}, {"BUFFER_BYTES", "67108864"}, {"MAX_HEADER_BYTES", "4096"}} {
 		t.Setenv("LIPPYCAT_HUNTER_HTTP_"+pair[0], pair[1])
 	}
-	config, err := resolveHunterHTTPConfig(v, command.Flags())
+	config, err = resolveHunterHTTPConfig(v, command.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []int{18081}, config.Ports)
 	require.Equal(t, []string{"env*"}, config.Content.HostPatterns)
@@ -210,7 +216,9 @@ func TestHunterHTTPConfigSourcePrecedenceAndEmptySelectors(t *testing.T) {
 	require.Equal(t, []string{"environment"}, config.Content.Keywords)
 	require.False(t, config.CaptureBody)
 	require.Equal(t, 64, config.MaxBodySize)
-	for _, pair := range [][2]string{{"http-port", "18082"}, {"host", ""}, {"path", ""}, {"method", ""}, {"status", ""}, {"keywords", ""}, {"capture-body", "true"}, {"max-body-size", "96"}} {
+	require.Equal(t, 64<<20, config.BufferBytes)
+	require.Equal(t, 4096, config.MaxHeaderBytes)
+	for _, pair := range [][2]string{{"http-port", "18082"}, {"host", ""}, {"path", ""}, {"method", ""}, {"status", ""}, {"keywords", ""}, {"capture-body", "true"}, {"max-body-size", "96"}, {"http-buffer-bytes", "8388608"}, {"http-max-header-bytes", "8192"}} {
 		require.NoError(t, command.Flags().Set(pair[0], pair[1]))
 	}
 	config, err = resolveHunterHTTPConfig(v, command.Flags())
@@ -223,6 +231,8 @@ func TestHunterHTTPConfigSourcePrecedenceAndEmptySelectors(t *testing.T) {
 	require.Empty(t, config.Content.Keywords)
 	require.True(t, config.CaptureBody)
 	require.Equal(t, 96, config.MaxBodySize)
+	require.Equal(t, 8<<20, config.BufferBytes)
+	require.Equal(t, 8192, config.MaxHeaderBytes)
 }
 
 func TestHunterHTTPConfigRejectsMalformedValuesBeforeRuntime(t *testing.T) {
@@ -265,7 +275,7 @@ func TestHunterHTTPConfigAppliesBodyPolicyAndPortSelection(t *testing.T) {
 }
 
 func TestHTTPHunterRetentionSettingsValidateBeforeResources(t *testing.T) {
-	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterconfig.HTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
+	for _, setting := range []cmdutil.CountSetting{hunterconfig.HTTPBufferBytesSetting, hunterconfig.HTTPMaxSessionsSetting, hunterconfig.HTTPMaxHeaderBytesSetting} {
 		t.Run(setting.Flag, func(t *testing.T) {
 			v, command := hunterHTTPModeFixture(t)
 			readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+strings.TrimPrefix(setting.Key, "hunter.http.")+": -1\n")
@@ -304,7 +314,7 @@ func TestHTTPHunterRejectsInvalidLocalCanonicalSelectors(t *testing.T) {
 
 func TestHTTPHunterFramingBudgetRejectedDuringEarlyModeValidation(t *testing.T) {
 	v, command := hunterHTTPModeFixture(t)
-	require.NoError(t, command.Flags().Set(hunterHTTPBufferBytesSetting.Flag, "8"))
+	require.NoError(t, command.Flags().Set(hunterconfig.HTTPBufferBytesSetting.Flag, "8"))
 	require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), "buffer_bytes")
 }
 

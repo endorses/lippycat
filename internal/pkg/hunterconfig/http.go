@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -13,13 +14,21 @@ import (
 var HTTPPortsSetting = cmdutil.StringSetting{Key: "hunter.http.ports", Flag: "http-port", Environment: "LIPPYCAT_HUNTER_HTTP_PORTS", Default: "80,8080,8000,3000,8888"}
 var HTTPMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.http.max_sessions", Flag: "http-max-sessions", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS", Default: 1000}
 
+var HTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.http.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY"}
+var HTTPMaxBodySizeSetting = cmdutil.CountSetting{Key: "hunter.http.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", Default: 65536}
+var HTTPBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.http.buffer_bytes", Flag: "http-buffer-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", Default: 64 << 20}
+var HTTPMaxHeaderBytesSetting = cmdutil.CountSetting{Key: "hunter.http.max_header_bytes", Flag: "http-max-header-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", Default: http.DefaultMaxHeaderBytes}
+
 type HTTPResources struct {
-	Ports       []int
-	MaxSessions int
-	Sources     map[string]cmdutil.SettingSource
+	Ports                                    []int
+	MaxSessions                              int
+	CaptureBody                              bool
+	MaxBodySize, BufferBytes, MaxHeaderBytes int
+	Sources                                  map[string]cmdutil.SettingSource
 }
 
-// ResolveHTTPResources selects the ports and session limit used by the dedicated HTTP hunter.
+// ResolveHTTPResources selects the ports, framing and retention settings shared
+// by the dedicated HTTP hunter and its effective configuration report.
 func ResolveHTTPResources(v *viper.Viper, flags *pflag.FlagSet) (HTTPResources, error) {
 	requested, portsSource, err := HTTPPortsSetting.ResolveWithSource(v, flags)
 	if err != nil {
@@ -29,20 +38,38 @@ func ResolveHTTPResources(v *viper.Viper, flags *pflag.FlagSet) (HTTPResources, 
 	if err != nil {
 		return HTTPResources{}, err
 	}
-	sessions, sessionsSource, err := HTTPMaxSessionsSetting.ResolveWithSource(v, flags)
+	r := HTTPResources{Ports: ports, Sources: map[string]cmdutil.SettingSource{HTTPPortsSetting.Key: portsSource}}
+	resolveCount := func(setting cmdutil.CountSetting, target *int) error {
+		value, source, err := setting.ResolveWithSource(v, flags)
+		if err != nil {
+			return err
+		}
+		if value <= 0 {
+			return fmt.Errorf("%s must be positive", setting.Key)
+		}
+		*target, r.Sources[setting.Key] = value, source
+		return nil
+	}
+	if err := resolveCount(HTTPMaxSessionsSetting, &r.MaxSessions); err != nil {
+		return HTTPResources{}, err
+	}
+	r.CaptureBody, r.Sources[HTTPCaptureBodySetting.Key], err = HTTPCaptureBodySetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return HTTPResources{}, err
 	}
-	if sessions <= 0 {
-		return HTTPResources{}, fmt.Errorf("%s must be positive", HTTPMaxSessionsSetting.Key)
+	for _, field := range []struct {
+		setting cmdutil.CountSetting
+		target  *int
+	}{
+		{HTTPMaxBodySizeSetting, &r.MaxBodySize},
+		{HTTPBufferBytesSetting, &r.BufferBytes},
+		{HTTPMaxHeaderBytesSetting, &r.MaxHeaderBytes},
+	} {
+		if err := resolveCount(field.setting, field.target); err != nil {
+			return HTTPResources{}, err
+		}
 	}
-	return HTTPResources{
-		Ports: ports, MaxSessions: sessions,
-		Sources: map[string]cmdutil.SettingSource{
-			HTTPPortsSetting.Key:       portsSource,
-			HTTPMaxSessionsSetting.Key: sessionsSource,
-		},
-	}, nil
+	return r, nil
 }
 
 func parseHTTPPorts(text string) ([]int, error) {

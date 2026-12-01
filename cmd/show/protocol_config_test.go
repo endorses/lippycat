@@ -66,27 +66,77 @@ func TestShowConfigEffectiveTLSResources(t *testing.T) {
 	require.Empty(t, out)
 }
 
-func TestShowConfigEffectiveHTTPPortsAndSessions(t *testing.T) {
+func TestShowConfigEffectiveHTTPResources(t *testing.T) {
 	isolatedShowConfig(t)
-	loadShowConfig(t, "hunter:\n  http:\n    ports: '18080'\n    max_sessions: 42\n    host: PRIVATE-http-selector\n")
+	loadShowConfig(t, `hunter:
+  http:
+    ports: '18080'
+    max_sessions: 42
+    host: PRIVATE-http-selector
+    capture_body: true
+    max_body_size: 128
+    buffer_bytes: 33554432
+    max_header_bytes: 2048
+`)
 	t.Setenv("LIPPYCAT_HUNTER_HTTP_PORTS", "18081,18082")
+	t.Setenv("LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", "4096")
 	for _, mode := range []string{"packets", "events"} {
-		t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", mode)
-		out, _, err := executeShowConfig(t, "--effective", "--protocol", "http")
-		require.NoError(t, err)
-		require.NotContains(t, out, "PRIVATE-http-selector")
-		report, rows := decodeShowResources(t, out)
-		require.Equal(t, "http", report.Protocol)
-		ports := rows["hunter.http.ports"]
-		require.Equal(t, []any{json.Number("18081"), json.Number("18082")}, ports["effective"])
-		require.Equal(t, "environment", ports["source"])
-		sessions := rows["hunter.http.max_sessions"]
-		require.Equal(t, json.Number("42"), sessions["requested"])
-		require.Equal(t, json.Number("42"), sessions["effective"])
-		require.Equal(t, "active", sessions["status"])
-		require.Equal(t, "sessions", sessions["unit"])
-		require.Equal(t, "viper", sessions["source"])
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", mode)
+			retentionScope := "hunter_http_packet_retention"
+			if mode == "events" {
+				retentionScope = "hunter_http_event_retention"
+				t.Setenv("LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY", "false")
+			}
+			for _, source := range []string{"live", "offline"} {
+				t.Run(source, func(t *testing.T) {
+					out, _, err := executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
+					require.NoError(t, err)
+					require.NotContains(t, out, "PRIVATE-")
+					report, rows := decodeShowResources(t, out)
+					require.Equal(t, "http", report.Protocol)
+					require.Equal(t, source, report.Source)
+					ports := rows["hunter.http.ports"]
+					require.Equal(t, []any{json.Number("18081"), json.Number("18082")}, ports["effective"])
+					require.Equal(t, "environment", ports["source"])
+					sessions := rows["hunter.http.max_sessions"]
+					require.Equal(t, json.Number("42"), sessions["requested"])
+					require.Equal(t, json.Number("42"), sessions["effective"])
+					require.Equal(t, "active", sessions["status"])
+					require.Equal(t, "sessions", sessions["unit"])
+					require.Equal(t, "viper", sessions["source"])
+					buffer := rows["hunter.http.buffer_bytes"]
+					require.Equal(t, json.Number("33554432"), buffer["requested"])
+					require.Equal(t, json.Number("33554432"), buffer["effective"])
+					require.Equal(t, "bytes", buffer["unit"])
+					require.Equal(t, retentionScope, buffer["scope"])
+					require.Equal(t, "active", buffer["status"])
+					header := rows["hunter.http.max_header_bytes"]
+					require.Equal(t, json.Number("4096"), header["requested"])
+					require.Equal(t, json.Number("4096"), header["effective"])
+					require.Equal(t, "environment", header["source"])
+					capture, preview := rows["hunter.http.capture_body"], rows["hunter.http.max_body_size"]
+					require.Equal(t, mode == "packets", capture["requested"])
+					require.Equal(t, mode == "packets", capture["effective"])
+					require.Equal(t, json.Number("128"), preview["requested"])
+					if mode == "packets" {
+						require.Equal(t, "viper", capture["source"])
+						require.Equal(t, "active", preview["status"])
+						require.Equal(t, json.Number("128"), preview["effective"])
+					} else {
+						require.Equal(t, "environment", capture["source"])
+						require.Equal(t, "inactive", preview["status"])
+						require.Nil(t, preview["effective"])
+					}
+				})
+			}
+		})
 	}
+	t.Setenv("LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", "PRIVATE-invalid-preview")
+	out, _, err := executeShowConfig(t, "--effective", "--protocol", "http")
+	require.ErrorContains(t, err, "hunter.http.max_body_size")
+	require.NotContains(t, err.Error(), "PRIVATE-")
+	require.Empty(t, out)
 }
 
 func TestShowConfigEffectiveRADIUSPortsAndAssociationLimits(t *testing.T) {

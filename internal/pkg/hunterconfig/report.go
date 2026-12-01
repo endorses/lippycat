@@ -229,6 +229,14 @@ func (r Resources) Report(source string) (Report, error) {
 		ports := append([]int{}, http.Ports...)
 		add(HTTPPortsSetting.Key, ports, ports, "ports", "ports", "hunter_http_server_ports", "", true)
 		add(HTTPMaxSessionsSetting.Key, http.MaxSessions, http.MaxSessions, "sessions", "sessions", "hunter_http_sessions", "", true)
+		retentionScope := "hunter_http_packet_retention"
+		if eventMode {
+			retentionScope = "hunter_http_event_retention"
+		}
+		add(HTTPBufferBytesSetting.Key, http.BufferBytes, http.BufferBytes, "bytes", "bytes", retentionScope, "", true)
+		add(HTTPMaxHeaderBytesSetting.Key, http.MaxHeaderBytes, http.MaxHeaderBytes, "bytes", "bytes", "per_http_message_framing", "", true)
+		add(HTTPCaptureBodySetting.Key, http.CaptureBody, http.CaptureBody, "boolean", "boolean", "hunter_http_body_preview", "", true)
+		add(HTTPMaxBodySizeSetting.Key, http.MaxBodySize, http.MaxBodySize, "bytes", "bytes", "per_http_body_preview", "", http.CaptureBody)
 	}
 	if radius := r.radius; radius != nil {
 		report.Protocol = "radius"

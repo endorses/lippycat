@@ -104,6 +104,7 @@ func (m *Model) getProcessorInfoList() []components.ProcessorInfo {
 			ProtocolDiagnostics: proc.ProtocolDiagnostics.Clone(),
 			ForwardingCounters:  types.CloneForwardingCounters(proc.ForwardingCounters),
 			PacketWorkCounters:  types.ClonePacketWorkCounters(proc.PacketWorkCounters),
+			RawPacketReceiver:   types.CloneRawPacketReceiverCounters(proc.RawPacketReceiver),
 			PacketBatchReports:  types.ClonePacketBatchReports(proc.PacketBatchReports),
 			Address:             addr,
 			ProcessorID:         proc.ProcessorID,

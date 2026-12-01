@@ -92,6 +92,7 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		result.WriteString("    Observed-capture boundary refused attempts: " + boundaryRefusals + "\n")
 		result.WriteString("    Refused pre-callback lifetime/policy checks; repeated probes count separately.\n")
 		result.WriteString("    Nonadditive legacy aggregate subset; not packet products or unique packet loss.\n")
+		result.WriteString("    Prequeue boundary refused packet products: " + stageProductCount(hunter.PrequeueBoundaryRefusedPacketProducts, hunter.PrequeueBoundaryRefusedPacketProductsKnown) + "\n")
 		queuedBoundaryRefusals := "unavailable"
 		if hunter.QueuedBoundaryRefusedPacketProductsKnown {
 			queuedBoundaryRefusals = strconv.FormatUint(hunter.QueuedBoundaryRefusedPacketProducts, 10)

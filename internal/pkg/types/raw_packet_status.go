@@ -16,6 +16,21 @@ func CloneHunterRawPacketStatus(value *management.RawPacketStatus) *management.R
 	return result
 }
 
+// CloneRawPacketReceiverCounters detaches a terminal processor's custody observations.
+func CloneRawPacketReceiverCounters(value *management.RawPacketReceiverCounters) *management.RawPacketReceiverCounters {
+	return proto.CloneOf(value)
+}
+
+// ValidRawPacketReceiverCounters identifies supported observations with an owner epoch.
+func ValidRawPacketReceiverCounters(value *management.RawPacketReceiverCounters) bool {
+	return value.GetVersion() == 1 && value.GetCounterEpoch() != ""
+}
+
+// RawPacketReceiverCountersHandler optionally receives terminal processor custody observations.
+type RawPacketReceiverCountersHandler interface {
+	OnRawPacketReceiverCounters(value *management.RawPacketReceiverCounters, processorAddr string)
+}
+
 // ReportedRawSpoolLosses returns supported sender measurements from one store.
 // The returned view shares the raw snapshot. Unsupported versions remain on the wire.
 func ReportedRawSpoolLosses(raw *management.RawPacketStatus) *management.RawPacketSpoolLossCounters {

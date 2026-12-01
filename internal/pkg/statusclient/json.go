@@ -87,6 +87,7 @@ type HunterStatsJSON struct {
 	SelectionRevalidationRejectedPacketProducts *uint64                               `json:"selection_revalidation_rejected_packet_products,omitempty"`
 	SendErrorPacketProducts                     *uint64                               `json:"send_error_packet_products,omitempty"`
 	ObservedCaptureBoundaryRefusedAttempts      *uint64                               `json:"observed_capture_boundary_refused_attempts,omitempty"`
+	PrequeueBoundaryRefusedPacketProducts       *uint64                               `json:"prequeue_boundary_refused_packet_products,omitempty"`
 	QueuedBoundaryRefusedPacketProducts         *uint64                               `json:"queued_boundary_refused_packet_products,omitempty"`
 	BestEffortHandedOffPacketProducts           *uint64                               `json:"best_effort_handed_off_packet_products,omitempty"`
 	RawDestinationRefusedPacketProducts         *uint64                               `json:"raw_destination_refused_packet_products,omitempty"`
@@ -146,6 +147,7 @@ type TopologyNodeJSON struct {
 	PCAPWriter           *management.PcapWriterTelemetry  `json:"pcap_writer,omitempty"`
 	ForwardingCounters   *management.ForwardingCounters   `json:"forwarding_counters,omitempty"`
 	PacketWorkCounters   *management.PacketWorkCounters   `json:"packet_work_counters,omitempty"`
+	RawPacketReceiver    *RawPacketReceiverJSON           `json:"raw_packet_receiver,omitempty"`
 	PacketBatchReports   *management.PacketBatchReportSet `json:"packet_batch_reports,omitempty"`
 	ProcessorID          string                           `json:"processor_id"`
 	Address              string                           `json:"address"`
@@ -325,6 +327,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			SelectionRevalidationRejectedPacketProducts: types.CloneOptionalUint64(h.Stats.SelectionRevalidationRejectedPacketProducts),
 			SendErrorPacketProducts:                     types.CloneOptionalUint64(h.Stats.SendErrorPacketProducts),
 			ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.Stats.ObservedCaptureBoundaryRefusedAttempts),
+			PrequeueBoundaryRefusedPacketProducts:       types.CloneOptionalUint64(h.Stats.PrequeueBoundaryRefusedPacketProducts),
 			QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.QueuedBoundaryRefusedPacketProducts),
 			BestEffortHandedOffPacketProducts:           types.CloneOptionalUint64(h.Stats.BestEffortHandedOffPacketProducts),
 			RawDestinationRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.RawDestinationRefusedPacketProducts),
@@ -388,6 +391,7 @@ func processorNodeToJSON(node *management.ProcessorNode) *TopologyNodeJSON {
 		PCAPWriter:         types.ClonePCAPWriterTelemetry(node.PcapWriter),
 		ForwardingCounters: types.CloneForwardingCounters(node.ForwardingCounters),
 		PacketWorkCounters: types.ClonePacketWorkCounters(node.PacketWorkCounters),
+		RawPacketReceiver:  rawPacketReceiverToJSON(node.RawPacketReceiver),
 		PacketBatchReports: types.ClonePacketBatchReports(node.PacketBatchReports),
 		ProcessorID:        node.ProcessorId,
 		Address:            node.Address,

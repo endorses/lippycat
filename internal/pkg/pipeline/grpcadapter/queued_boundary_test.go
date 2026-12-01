@@ -10,17 +10,21 @@ import (
 func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(^uint64(0))} {
 		for _, sat := range []bool{false, true} {
-			input := &data.PacketBatch{Stats: &data.BatchStats{QueuedBoundaryRefusedPacketProducts: count, CounterEpoch: "source", CountersSaturated: proto.Bool(sat), Dropped: 11, BatchChannelDrops: 9}}
+			input := &data.PacketBatch{Stats: &data.BatchStats{QueuedBoundaryRefusedPacketProducts: count, PrequeueBoundaryRefusedPacketProducts: count, CounterEpoch: "source", CountersSaturated: proto.Bool(sat), Dropped: 11, BatchChannelDrops: 9}}
 			domain, err := FromPacketBatch(input)
 			require.NoError(t, err)
 			require.Equal(t, count != nil, domain.Stats.QueuedBoundaryRefusedPacketProductsKnown)
 			require.Equal(t, input.Stats.GetQueuedBoundaryRefusedPacketProducts(), domain.Stats.QueuedBoundaryRefusedPacketProducts)
+			require.Equal(t, count != nil, domain.Stats.PrequeueBoundaryRefusedPacketProductsKnown)
+			require.Equal(t, input.Stats.GetPrequeueBoundaryRefusedPacketProducts(), domain.Stats.PrequeueBoundaryRefusedPacketProducts)
 			wire, err := ToPacketBatch(domain)
 			require.NoError(t, err)
 			require.True(t, proto.Equal(input, wire))
 			if count != nil {
 				*wire.Stats.QueuedBoundaryRefusedPacketProducts = 7
+				*wire.Stats.PrequeueBoundaryRefusedPacketProducts = 8
 				require.Equal(t, *count, domain.Stats.QueuedBoundaryRefusedPacketProducts)
+				require.Equal(t, *count, domain.Stats.PrequeueBoundaryRefusedPacketProducts)
 			}
 			require.Equal(t, "source", domain.Stats.CounterEpoch)
 			require.True(t, domain.Stats.CountersSaturatedKnown)

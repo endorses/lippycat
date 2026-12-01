@@ -40,6 +40,7 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Successful local Send; not remote receipt/custody; legacy forwarded subset.",
 		"Raw destination refused packet products: " + destinationRefusals,
 		"Reliable raw destination policy refusals before raw identity assignment.",
+		"Prequeue boundary refused packet products: " + stageProductCount(h.PrequeueBoundaryRefusedPacketProducts, available && h.PrequeueBoundaryRefusedPacketProductsKnown),
 		"Queued-boundary refused packet products: " + count,
 		"Queued validation refusals outside ordinary selection revalidation.",
 		"Nonadditive legacy dropped subset; not unique packet loss or custody.",

@@ -58,6 +58,8 @@ func TestFiniteSelectedRefusalKeepsQueueShutdownAndDestinationStagesIndependent(
 					require.Zero(t, prefix.Stats.ShutdownDiscardedPacketProducts)
 					require.True(t, prefix.Stats.RawDestinationRefusedPacketProductsKnown)
 					require.Zero(t, prefix.Stats.RawDestinationRefusedPacketProducts)
+					require.True(t, prefix.Stats.PrequeueBoundaryRefusedPacketProductsKnown)
+					require.Zero(t, prefix.Stats.PrequeueBoundaryRefusedPacketProducts)
 					var releases int
 					candidate.ReleaseCaptureSelection = func() { releases++ }
 					done := make(chan error, 1)
@@ -103,6 +105,7 @@ func TestFiniteSelectedRefusalKeepsQueueShutdownAndDestinationStagesIndependent(
 					require.Zero(t, prefix.Stats.RawDestinationRefusedPacketProducts)
 					require.Zero(t, final.GetRetirementDiscards())
 					require.Zero(t, final.PacketsDropped)
+					require.Zero(t, final.GetPrequeueBoundaryRefusedPacketProducts())
 					require.Zero(t, final.GetQueuedBoundaryRefusedPacketProducts())
 					require.Empty(t, q.batches)
 					require.False(t, q.Incomplete())

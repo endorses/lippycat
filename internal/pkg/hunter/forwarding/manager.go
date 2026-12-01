@@ -176,6 +176,12 @@ type queuedBoundaryRefusalStats interface {
 	GetQueuedBoundaryRefusedPacketProducts() uint64
 }
 
+// Prequeue refusals count concrete rejected envelopes before staging.
+type prequeueBoundaryRefusalStats interface {
+	RecordPrequeueBoundaryRefusedPacketProducts(uint64)
+	GetPrequeueBoundaryRefusedPacketProducts() uint64
+}
+
 // Send errors describe uncertain attempted products, not unique packet loss.
 // Legacy collectors without this optional stage retain unknown availability.
 type sendErrorStats interface {
@@ -537,6 +543,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		}
 		if recorder, ok := statsCollector.(interface{ EnableSelectionCounters() }); ok {
 			recorder.EnableSelectionCounters()
+		}
+		if recorder, ok := statsCollector.(interface{ EnablePrequeueBoundaryCounters() }); ok {
+			recorder.EnablePrequeueBoundaryCounters()
 		}
 	}
 	// Start async batch sender goroutine
@@ -1209,6 +1218,11 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	if observedRefusalsKnown {
 		observedRefusals = observedStats.GetObservedCaptureBoundaryRefusedAttempts()
 	}
+	var prequeueBoundaryRefused uint64
+	prequeueStats, prequeueBoundaryRefusedKnown := m.statsCollector.(prequeueBoundaryRefusalStats)
+	if prequeueBoundaryRefusedKnown {
+		prequeueBoundaryRefused = prequeueStats.GetPrequeueBoundaryRefusedPacketProducts()
+	}
 	sendStats, sendErrorsKnown := m.statsCollector.(sendErrorStats)
 	if sendErrorsKnown {
 		sendErrors = sendStats.GetSendErrorPacketProducts()
@@ -1266,6 +1280,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		captureRetired = snapshot.CaptureQueueRetired
 		captureRetiredKnown = true
 		selectionRejected = snapshot.SelectionRevalidationRejected
+		prequeueBoundaryRefused = snapshot.PrequeueBoundaryRefusedPacketProducts
+		prequeueBoundaryRefusedKnown = snapshot.PrequeueBoundaryRefusedPacketProductsKnown
 		queuedBoundaryRefused = snapshot.QueuedBoundaryRefusedPacketProducts
 		sendErrors = snapshot.SendErrorPacketProducts
 		noStream = snapshot.BestEffortNoStreamPacketProducts
@@ -1327,6 +1343,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			RetirementDiscardsKnown:                          true,
 			SelectionRevalidationRejectedPacketProducts:      selectionRejected,
 			SelectionRevalidationRejectedPacketProductsKnown: selectionRejectedKnown,
+			PrequeueBoundaryRefusedPacketProducts:            prequeueBoundaryRefused,
+			PrequeueBoundaryRefusedPacketProductsKnown:       prequeueBoundaryRefusedKnown,
 			QueuedBoundaryRefusedPacketProducts:              queuedBoundaryRefused,
 			QueuedBoundaryRefusedPacketProductsKnown:         queuedBoundaryRefusedKnown,
 			RawDestinationRefusedPacketProducts:              rawDestinationRefused,
@@ -2140,6 +2158,14 @@ func selectionValidationDecision(valid bool) localSelectionDecision {
 	return localSelectionInvalid
 }
 
+func (m *Manager) recordPrequeueBoundaryRefusal() {
+	if collector, ok := m.statsCollector.(prequeueBoundaryRefusalStats); ok {
+		collector.RecordPrequeueBoundaryRefusedPacketProducts(1)
+		return
+	}
+	m.statsCollector.IncrementDropped(1)
+}
+
 func (m *Manager) recordQueuedRevalidationRefusal(selectionRejected bool) {
 	if selectionRejected {
 		if collector, ok := m.statsCollector.(selectionRevalidationStats); ok {
@@ -2327,7 +2353,7 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 	}
 	if envelope.CurrentCaptureAssociation != nil && !envelope.CurrentCaptureAssociation() {
 		m.batchMu.Unlock()
-		m.statsCollector.IncrementDropped(1)
+		m.recordPrequeueBoundaryRefusal()
 		envelope.ReleaseLocalSelection()
 		envelope.ReleasePreparedMetadata()
 		return false
@@ -2418,16 +2444,16 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		generation := envelope.Source.CapturePolicyGeneration
 		allowed := m.config.CaptureAllowed
 		if generation == 0 || generation != m.captureGeneration || allowed == nil && requireObservedGeneration || allowed != nil && !allowed(time.Now()) {
-			m.statsCollector.IncrementDropped(1)
+			m.recordPrequeueBoundaryRefusal()
 			return false, ErrCaptureProvenance
 		}
 	}
 	if envelope.CurrentCaptureAssociation != nil && !envelope.CurrentCaptureAssociation() {
-		m.statsCollector.IncrementDropped(1)
+		m.recordPrequeueBoundaryRefusal()
 		return false, ErrCaptureProvenance
 	}
 	if envelope.CurrentCaptureSelection != nil && !envelope.CurrentCaptureSelection() {
-		m.statsCollector.IncrementDropped(1)
+		m.recordPrequeueBoundaryRefusal()
 		return false, ErrCaptureProvenance
 	}
 	envelope.SetCaptureSelectionChecks(envelope.CurrentCaptureAssociation, envelope.CurrentCaptureSelection)
@@ -2438,7 +2464,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		valid = m.validCaptureEvidence(envelope)
 	}
 	if !valid {
-		m.statsCollector.IncrementDropped(1)
+		m.recordPrequeueBoundaryRefusal()
 		return false, ErrCaptureProvenance
 	}
 	if prepare != nil {

@@ -35,6 +35,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 		require.Len(t, response.Hunters, 1)
 		require.Len(t, topology.Processor.Hunters, 1)
 		for _, h := range []*management.ConnectedHunter{response.Hunters[0], topology.Processor.Hunters[0]} {
+			require.Equal(t, want.PrequeueBoundaryRefusedPacketProducts, h.Stats.PrequeueBoundaryRefusedPacketProducts)
 			require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, h.Stats.QueuedBoundaryRefusedPacketProducts)
 			require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, h.Stats.SelectionRevalidationRejectedPacketProducts)
 			require.Equal(t, want.ObservedCaptureBoundaryRefusedAttempts, h.Stats.ObservedCaptureBoundaryRefusedAttempts)
@@ -48,7 +49,11 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 				Stats map[string]json.RawMessage `json:"stats"`
 			}
 			require.NoError(t, json.Unmarshal(body, &decoded))
-			for key, count := range map[string]*uint64{"queued_boundary_refused_packet_products": want.QueuedBoundaryRefusedPacketProducts, "selection_revalidation_rejected_packet_products": want.SelectionRevalidationRejectedPacketProducts} {
+			for key, count := range map[string]*uint64{
+				"prequeue_boundary_refused_packet_products":       want.PrequeueBoundaryRefusedPacketProducts,
+				"queued_boundary_refused_packet_products":         want.QueuedBoundaryRefusedPacketProducts,
+				"selection_revalidation_rejected_packet_products": want.SelectionRevalidationRejectedPacketProducts,
+			} {
 				if count == nil {
 					require.NotContains(t, decoded.Stats, key)
 				} else {
@@ -61,8 +66,12 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 				*h.Stats.QueuedBoundaryRefusedPacketProducts = 99
 				*h.Stats.SelectionRevalidationRejectedPacketProducts = 98
 			}
+			if h.Stats.PrequeueBoundaryRefusedPacketProducts != nil {
+				*h.Stats.PrequeueBoundaryRefusedPacketProducts = 97
+			}
 		}
 		stored := p.hunterManager.GetAll("")[0]
+		require.Equal(t, want.PrequeueBoundaryRefusedPacketProducts, stored.PrequeueBoundaryRefusedPacketProducts)
 		require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, stored.QueuedBoundaryRefusedPacketProducts, "RPC result mutation cannot change the source observation")
 		require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, stored.SelectionRevalidationRejectedPacketProducts)
 	}
@@ -75,20 +84,27 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	}
 	collector := hunterstats.New()
 	send(collector.ToProto(0))
+	collector.EnablePrequeueBoundaryCounters()
+	measured := collector.ToProto(0)
+	require.Equal(t, proto.Uint64(0), measured.PrequeueBoundaryRefusedPacketProducts)
+	send(measured)
 	collector.RecordQueuedBoundaryRefusedPacketProducts(2)
 	collector.RecordSelectionRevalidationRejectedPacketProducts(3)
 	collector.RecordObservedCaptureBoundaryRefusedAttempts(4)
+	collector.RecordPrequeueBoundaryRefusedPacketProducts(5)
 	actual := collector.ToProto(0)
 	require.EqualValues(t, 2, actual.GetQueuedBoundaryRefusedPacketProducts())
 	require.EqualValues(t, 3, actual.GetSelectionRevalidationRejectedPacketProducts())
 	require.EqualValues(t, 4, actual.GetObservedCaptureBoundaryRefusedAttempts())
-	require.EqualValues(t, 9, actual.PacketsDropped, "classified subsets must not be added a second time")
+	require.EqualValues(t, 5, actual.GetPrequeueBoundaryRefusedPacketProducts())
+	require.EqualValues(t, 14, actual.PacketsDropped, "classified subsets must not be added a second time")
 	send(actual)
 	send(actual)
 	// Typed boundary publication is separate from the producer's actual recording
 	// regressions; neither this snapshot nor its repetition increments a source.
 	maximum := proto.Clone(actual).(*management.HunterStats)
 	maximum.QueuedBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
+	maximum.PrequeueBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.PacketsDropped, maximum.BatchChannelDrops = math.MaxUint64, math.MaxUint64
 	maximum.CountersSaturated = proto.Bool(true)
 	send(maximum)
@@ -103,6 +119,7 @@ func TestNativeVirtualHunterQueuedBoundaryRefusalMeasuredZeroWithSharedSourceOve
 	t.Cleanup(func() { require.Error(t, local.Start(t.Context())) })
 	p := &Processor{packetSource: local, config: Config{ProcessorID: "native"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
 	first := p.SynthesizeVirtualHunter().Stats
+	require.Nil(t, first.PrequeueBoundaryRefusedPacketProducts)
 	require.NotEmpty(t, first.CounterEpoch)
 	require.NotNil(t, first.CountersSaturated)
 	require.Nil(t, first.ObservedCaptureBoundaryRefusedAttempts, "native queued products do not imply observed callback attempts")

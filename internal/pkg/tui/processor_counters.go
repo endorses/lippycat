@@ -10,6 +10,7 @@ import (
 )
 
 var _ types.PacketWorkCountersHandler = (*TUIEventHandler)(nil)
+var _ types.RawPacketReceiverCountersHandler = (*TUIEventHandler)(nil)
 
 type PacketWorkCountersMsg struct {
 	Counters      *management.PacketWorkCounters
@@ -27,6 +28,30 @@ func (m Model) handlePacketWorkCountersMsg(msg PacketWorkCountersMsg) (Model, te
 		return m, nil
 	}
 	proc.PacketWorkCounters = types.ClonePacketWorkCounters(msg.Counters)
+	return m.refreshProcessorCounters()
+}
+
+type RawPacketReceiverCountersMsg struct {
+	Counters      *management.RawPacketReceiverCounters
+	ProcessorAddr string
+}
+
+func (h *TUIEventHandler) OnRawPacketReceiverCounters(value *management.RawPacketReceiverCounters, addr string) {
+	if h.program != nil {
+		h.program.Send(RawPacketReceiverCountersMsg{Counters: types.CloneRawPacketReceiverCounters(value), ProcessorAddr: addr})
+	}
+}
+
+func (m Model) handleRawPacketReceiverCountersMsg(msg RawPacketReceiverCountersMsg) (Model, tea.Cmd) {
+	proc, ok := m.connectionMgr.Processors[msg.ProcessorAddr]
+	if !ok {
+		return m, nil
+	}
+	proc.RawPacketReceiver = types.CloneRawPacketReceiverCounters(msg.Counters)
+	return m.refreshProcessorCounters()
+}
+
+func (m Model) refreshProcessorCounters() (Model, tea.Cmd) {
 	processors := m.getProcessorInfoList()
 	m.uiState.NodesView.SetProcessors(processors)
 	var hunters []components.HunterInfo

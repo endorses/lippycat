@@ -300,6 +300,10 @@ type BatchStats struct {
 	// calls, not packet products. It is a nonadditive legacy dropped subset.
 	ObservedCaptureBoundaryRefusedAttempts      uint64
 	ObservedCaptureBoundaryRefusedAttemptsKnown bool
+	// PrequeueBoundaryRefusedPacketProducts counts concrete envelopes refused
+	// during initial validation before they can become queue-owned.
+	PrequeueBoundaryRefusedPacketProducts      uint64
+	PrequeueBoundaryRefusedPacketProductsKnown bool
 	// QueuedBoundaryRefusedPacketProducts counts known queued envelope products
 	// refused outside the classified ordinary selection-revalidation stage.
 	QueuedBoundaryRefusedPacketProducts      uint64

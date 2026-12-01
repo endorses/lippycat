@@ -916,11 +916,13 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.SendErrorPacketProducts = hunter.Stats.GetSendErrorPacketProducts()
 		hunterInfo.SendErrorPacketProductsKnown = hunter.Stats.SendErrorPacketProducts != nil
 		hunterInfo.ObservedCaptureBoundaryRefusedAttempts = hunter.Stats.GetObservedCaptureBoundaryRefusedAttempts()
+		hunterInfo.PrequeueBoundaryRefusedPacketProducts = hunter.Stats.GetPrequeueBoundaryRefusedPacketProducts()
 		hunterInfo.QueuedBoundaryRefusedPacketProducts = hunter.Stats.GetQueuedBoundaryRefusedPacketProducts()
 		hunterInfo.BestEffortHandedOffPacketProducts = hunter.Stats.GetBestEffortHandedOffPacketProducts()
 		hunterInfo.RawDestinationRefusedPacketProducts = hunter.Stats.GetRawDestinationRefusedPacketProducts()
 		hunterInfo.SelectedPacketProducts = hunter.Stats.GetSelectedPacketProducts()
 		hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = hunter.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
+		hunterInfo.PrequeueBoundaryRefusedPacketProductsKnown = hunter.Stats.PrequeueBoundaryRefusedPacketProducts != nil
 		hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = hunter.Stats.QueuedBoundaryRefusedPacketProducts != nil
 		hunterInfo.BestEffortHandedOffPacketProductsKnown = hunter.Stats.BestEffortHandedOffPacketProducts != nil
 		hunterInfo.RawDestinationRefusedPacketProductsKnown = hunter.Stats.RawDestinationRefusedPacketProducts != nil
@@ -1050,6 +1052,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 	m.connectionMgr.Processors[nodeAddr].ProtocolDiagnostics = (types.ProtocolDiagnostics{SIPRetry: processor.SipRetry, PCAPWriter: processor.PcapWriter}).Clone()
 	m.connectionMgr.Processors[nodeAddr].ForwardingCounters = types.CloneForwardingCounters(processor.ForwardingCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketWorkCounters = types.ClonePacketWorkCounters(processor.PacketWorkCounters)
+	m.connectionMgr.Processors[nodeAddr].RawPacketReceiver = types.CloneRawPacketReceiverCounters(processor.RawPacketReceiver)
 	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(processor.PacketBatchReports)
 
 	// Convert and store hunters for this processor (e.g., TAP virtual hunters)
@@ -1109,11 +1112,13 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.SendErrorPacketProducts = h.Stats.GetSendErrorPacketProducts()
 				hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
 				hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
+				hunterInfo.PrequeueBoundaryRefusedPacketProducts = h.Stats.GetPrequeueBoundaryRefusedPacketProducts()
 				hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
 				hunterInfo.BestEffortHandedOffPacketProducts = h.Stats.GetBestEffortHandedOffPacketProducts()
 				hunterInfo.RawDestinationRefusedPacketProducts = h.Stats.GetRawDestinationRefusedPacketProducts()
 				hunterInfo.SelectedPacketProducts = h.Stats.GetSelectedPacketProducts()
 				hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
+				hunterInfo.PrequeueBoundaryRefusedPacketProductsKnown = h.Stats.PrequeueBoundaryRefusedPacketProducts != nil
 				hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil
 				hunterInfo.BestEffortHandedOffPacketProductsKnown = h.Stats.BestEffortHandedOffPacketProducts != nil
 				hunterInfo.RawDestinationRefusedPacketProductsKnown = h.Stats.RawDestinationRefusedPacketProducts != nil
@@ -1244,6 +1249,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 	m.connectionMgr.Processors[nodeAddr].ProtocolDiagnostics = (types.ProtocolDiagnostics{SIPRetry: node.SipRetry, PCAPWriter: node.PcapWriter}).Clone()
 	m.connectionMgr.Processors[nodeAddr].ForwardingCounters = types.CloneForwardingCounters(node.ForwardingCounters)
 	m.connectionMgr.Processors[nodeAddr].PacketWorkCounters = types.ClonePacketWorkCounters(node.PacketWorkCounters)
+	m.connectionMgr.Processors[nodeAddr].RawPacketReceiver = types.CloneRawPacketReceiverCounters(node.RawPacketReceiver)
 	m.connectionMgr.Processors[nodeAddr].PacketBatchReports = types.ClonePacketBatchReports(node.PacketBatchReports)
 
 	// Convert and store hunters for this processor
@@ -1303,11 +1309,13 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.SendErrorPacketProducts = h.Stats.GetSendErrorPacketProducts()
 			hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
 			hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
+			hunterInfo.PrequeueBoundaryRefusedPacketProducts = h.Stats.GetPrequeueBoundaryRefusedPacketProducts()
 			hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
 			hunterInfo.BestEffortHandedOffPacketProducts = h.Stats.GetBestEffortHandedOffPacketProducts()
 			hunterInfo.RawDestinationRefusedPacketProducts = h.Stats.GetRawDestinationRefusedPacketProducts()
 			hunterInfo.SelectedPacketProducts = h.Stats.GetSelectedPacketProducts()
 			hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
+			hunterInfo.PrequeueBoundaryRefusedPacketProductsKnown = h.Stats.PrequeueBoundaryRefusedPacketProducts != nil
 			hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil
 			hunterInfo.BestEffortHandedOffPacketProductsKnown = h.Stats.BestEffortHandedOffPacketProducts != nil
 			hunterInfo.RawDestinationRefusedPacketProductsKnown = h.Stats.RawDestinationRefusedPacketProducts != nil

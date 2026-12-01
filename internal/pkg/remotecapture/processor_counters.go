@@ -10,3 +10,9 @@ func (c *Client) deliverPacketWorkCounters(value *management.PacketWorkCounters)
 		handler.OnPacketWorkCounters(types.ClonePacketWorkCounters(value), c.addr)
 	}
 }
+
+func (c *Client) deliverRawPacketReceiverCounters(value *management.RawPacketReceiverCounters) {
+	if handler, ok := c.handler.(types.RawPacketReceiverCountersHandler); ok {
+		handler.OnRawPacketReceiverCounters(types.CloneRawPacketReceiverCounters(value), c.addr)
+	}
+}

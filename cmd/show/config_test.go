@@ -23,6 +23,7 @@ func isolatedShowConfig(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	for _, key := range []string{
 		"LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT", "LIPPYCAT_VOIP_MAX_STREAMS",
+		"LIPPYCAT_VOIP_PATTERN_ALGORITHM", "LIPPYCAT_VOIP_PATTERN_BUFFER_MB",
 		"LIPPYCAT_PRODUCTION", "LIPPYCAT_HUNTER_INSECURE", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY",
 		"LIPPYCAT_DETECTOR_MAX_FLOWS", "LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES", "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS",
 		"LIPPYCAT_HUNTER_CAPTURE_SNAPLEN", "LIPPYCAT_HUNTER_BUFFER_SIZE", "LIPPYCAT_HUNTER_SIP_BUFFER_SIZE",
@@ -94,6 +95,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"esp_null", "esp_heuristic", "esp_icv_size",
 		"detector.max_flows", "detector.max_cache_entries", "detector.max_sip_ip_pairs",
 		"voip.sip_retained_payload_bytes", "voip.sip_retained_metadata_bytes",
+		"voip.pattern_algorithm", "voip.pattern_buffer_mb",
 		"hunter.voip.preserve_fragment_originals",
 		"hunter.voip.preserve_tcp_originals",
 		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile",
@@ -1314,6 +1316,47 @@ func TestShowConfigEffectiveBufferedTCPSIP(t *testing.T) {
 		require.Equal(t, "inactive", rows[key]["status"])
 		require.Nil(t, rows[key]["effective"])
 	}
+}
+
+func TestShowConfigEffectiveHunterPattern(t *testing.T) {
+	isolatedShowConfig(t)
+	check := func(protocol, source, algorithm, algorithmSource string, budget any, budgetSource string) {
+		t.Helper()
+		out, stderr, err := executeShowConfig(t, "--effective", "--protocol", protocol, "--source", source)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		require.NotContains(t, out, "PRIVATE")
+		_, rows := decodeShowResources(t, out)
+		require.Equal(t, map[string]any{
+			"key": "voip.pattern_algorithm", "requested": algorithm, "effective": algorithm,
+			"requested_unit": "algorithm", "unit": "algorithm", "scope": "hunter_sip_pattern_matching",
+			"source": algorithmSource, "status": "active",
+		}, rows["voip.pattern_algorithm"])
+		require.Equal(t, map[string]any{
+			"key": "voip.pattern_buffer_mb", "requested": budget, "effective": nil,
+			"requested_unit": "MiB", "unit": "bytes", "scope": "hunter_sip_pattern_matching",
+			"source": budgetSource, "status": "unsupported",
+		}, rows["voip.pattern_buffer_mb"])
+	}
+
+	check("common", "live", "auto", "default", json.Number("64"), "default")
+	loadShowConfig(t, "voip:\n  pattern_algorithm: aho-corasick\n  pattern_buffer_mb: 0\n")
+	check("voip", "offline", "aho-corasick", "viper", json.Number("0"), "viper")
+	loadShowConfig(t, "voip:\n  pattern_algorithm: auto\n  pattern_buffer_mb: [PRIVATE]\n")
+	check("common", "live", "auto", "viper", nil, "viper")
+	loadShowConfig(t, "voip:\n  pattern_algorithm: auto\n  pattern_buffer_mb: null\n")
+	check("common", "live", "auto", "viper", nil, "configuration")
+	t.Setenv("LIPPYCAT_VOIP_PATTERN_ALGORITHM", "linear")
+	t.Setenv("LIPPYCAT_VOIP_PATTERN_BUFFER_MB", "128")
+	check("common", "live", "linear", "environment", json.Number("128"), "environment")
+	t.Setenv("LIPPYCAT_VOIP_PATTERN_BUFFER_MB", "PRIVATE")
+	check("voip", "offline", "linear", "environment", nil, "environment")
+	t.Setenv("LIPPYCAT_VOIP_PATTERN_ALGORITHM", "PRIVATE")
+	out, stderr, err := executeShowConfig(t, "--effective")
+	require.ErrorContains(t, err, "voip.pattern_algorithm")
+	require.NotContains(t, err.Error(), "PRIVATE")
+	require.NotContains(t, stderr, "PRIVATE")
+	require.Empty(t, out)
 }
 
 func TestShowConfigVoIPStreamErrorsAreScopedAndPrivate(t *testing.T) {

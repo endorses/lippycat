@@ -955,6 +955,7 @@ func (p *Processor) GetHunterStatus(ctx context.Context, req *management.StatusR
 				BatchQueueRefusedPacketProducts:             h.BatchQueueRefusedPacketProducts,
 				SendErrorPacketProducts:                     types.CloneOptionalUint64(h.SendErrorPacketProducts),
 				ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.ObservedCaptureBoundaryRefusedAttempts),
+				PrequeueBoundaryRefusedPacketProducts:       types.CloneOptionalUint64(h.PrequeueBoundaryRefusedPacketProducts),
 				QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.QueuedBoundaryRefusedPacketProducts),
 				BestEffortHandedOffPacketProducts:           types.CloneOptionalUint64(h.BestEffortHandedOffPacketProducts),
 				RawDestinationRefusedPacketProducts:         types.CloneOptionalUint64(h.RawDestinationRefusedPacketProducts),
@@ -1291,6 +1292,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	var hunters []*management.ConnectedHunter
 	var childBatchReports *management.PacketBatchReportSet
 	var childWorkCounters *management.PacketWorkCounters
+	var childRawPacketReceiver *management.RawPacketReceiverCounters
 	var childForwardingCounters *management.ForwardingCounters
 	var childSipRetry *management.SIPRetryTelemetry
 	var childPcapWriter *management.PcapWriterTelemetry
@@ -1308,6 +1310,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 				}
 				childBatchReports = batchreport.CloneSet(resp.Processor.PacketBatchReports)
 				childWorkCounters = processorcount.CloneWork(resp.Processor.PacketWorkCounters)
+				childRawPacketReceiver = types.CloneRawPacketReceiverCounters(resp.Processor.RawPacketReceiver)
 				childForwardingCounters = processorcount.CloneForwarding(resp.Processor.ForwardingCounters)
 				if resp.Processor.SipRetry != nil {
 					childSipRetry = proto.Clone(resp.Processor.SipRetry).(*management.SIPRetryTelemetry)
@@ -1343,6 +1346,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 					Hunters:            hunters,
 					PacketBatchReports: childBatchReports,
 					PacketWorkCounters: childWorkCounters,
+					RawPacketReceiver:  childRawPacketReceiver,
 					ForwardingCounters: childForwardingCounters,
 					SipRetry:           childSipRetry,
 					PcapWriter:         childPcapWriter,
@@ -1414,6 +1418,7 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 				BatchQueueRefusedPacketProducts:             h.BatchQueueRefusedPacketProducts,
 				SendErrorPacketProducts:                     types.CloneOptionalUint64(h.SendErrorPacketProducts),
 				ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.ObservedCaptureBoundaryRefusedAttempts),
+				PrequeueBoundaryRefusedPacketProducts:       types.CloneOptionalUint64(h.PrequeueBoundaryRefusedPacketProducts),
 				QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.QueuedBoundaryRefusedPacketProducts),
 				BestEffortHandedOffPacketProducts:           types.CloneOptionalUint64(h.BestEffortHandedOffPacketProducts),
 				RawDestinationRefusedPacketProducts:         types.CloneOptionalUint64(h.RawDestinationRefusedPacketProducts),
@@ -1511,6 +1516,7 @@ func (p *Processor) GetTopology(ctx context.Context, req *management.TopologyReq
 
 	node.PacketBatchReports = p.packetBatchReports()
 	node.PacketWorkCounters = p.packetWorkSnapshot()
+	node.RawPacketReceiver = types.CloneRawPacketReceiverCounters(processorStats.GetRawPackets().GetReceiver())
 	node.ForwardingCounters = p.forwardingSnapshot()
 	node.SipRetry = p.sipRetryTelemetryProto()
 	node.PcapWriter = p.pcapWriterTelemetryProto()

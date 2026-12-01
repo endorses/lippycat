@@ -140,6 +140,7 @@ func (c *Client) SubscribeHunterStatus() error {
 					c.handler.OnHunterStatus(hunters, processorID, processorStatus, c.addr, upstreamProcessor)
 					c.deliverPacketBatchReports(resp.GetProcessorStats().GetPacketBatchReports())
 					c.deliverPacketWorkCounters(resp.GetProcessorStats().GetPacketWorkCounters())
+					c.deliverRawPacketReceiverCounters(resp.GetProcessorStats().GetRawPackets().GetReceiver())
 					c.deliverForwardingCounters(resp.GetProcessorStats().GetUpstreamRoute().GetForwardingCounters())
 					c.deliverProtocolDiagnostics(types.ProtocolDiagnostics{SIPRetry: resp.GetProcessorStats().GetSipRetry(), PCAPWriter: resp.GetProcessorStats().GetPcapWriter()})
 					if handler, ok := c.handler.(types.MediaAdmissionStatusHandler); ok {

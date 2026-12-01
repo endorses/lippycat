@@ -2,6 +2,7 @@ package statusclient
 
 import (
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -30,21 +31,26 @@ func processorRawPacketStatusToJSON(raw *management.RawPacketStatus) *ProcessorR
 		return nil
 	}
 	out := &ProcessorRawPacketStatusJSON{RawPacketStatus: proto.CloneOf(raw)}
-	receiver := out.RawPacketStatus.Receiver
+	out.Receiver = rawPacketReceiverToJSON(out.RawPacketStatus.GetReceiver())
 	out.RawPacketStatus.Receiver = nil
 	out.RawPacketStatus.SpoolLosses = nil
-	if r := receiver; r.GetVersion() == 1 && r.GetCounterEpoch() != "" {
-		out.Receiver = &RawPacketReceiverJSON{
-			Version: r.Version, CounterEpoch: r.CounterEpoch,
-			CommittedPacketProducts:    r.CommittedPacketProducts,
-			CheckpointedPacketProducts: r.CheckpointedPacketProducts,
-			DuplicatePacketProducts:    r.DuplicatePacketProducts,
-			LatePacketObservations:     r.LatePacketObservations,
-			CommittedSaturated:         r.CommittedSaturated,
-			CheckpointedSaturated:      r.CheckpointedSaturated,
-			DuplicatesSaturated:        r.DuplicatesSaturated,
-			LateSaturated:              r.LateSaturated,
-		}
-	}
 	return out
+}
+
+func rawPacketReceiverToJSON(r *management.RawPacketReceiverCounters) *RawPacketReceiverJSON {
+	if !types.ValidRawPacketReceiverCounters(r) {
+		return nil
+	}
+	return &RawPacketReceiverJSON{
+		Version:                    r.Version,
+		CounterEpoch:               r.CounterEpoch,
+		CommittedPacketProducts:    types.CloneOptionalUint64(r.CommittedPacketProducts),
+		CheckpointedPacketProducts: r.CheckpointedPacketProducts,
+		DuplicatePacketProducts:    r.DuplicatePacketProducts,
+		LatePacketObservations:     r.LatePacketObservations,
+		CommittedSaturated:         types.CloneOptionalBool(r.CommittedSaturated),
+		CheckpointedSaturated:      r.CheckpointedSaturated,
+		DuplicatesSaturated:        r.DuplicatesSaturated,
+		LateSaturated:              r.LateSaturated,
+	}
 }

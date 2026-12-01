@@ -109,6 +109,7 @@ func TestQueuedProvenanceRefusalExcludesInitialAdmission(t *testing.T) {
 			require.NoError(t, err)
 			_, err = manager.AddObservedPacket(packet())
 			require.ErrorIs(t, err, ErrCaptureProvenance)
+			require.EqualValues(t, 1, collector.GetPrequeueBoundaryRefusedPacketProducts())
 			require.Zero(t, collector.GetQueuedBoundaryRefusedPacketProducts())
 			if cause == "generation" {
 				manager.batchMu.Lock()
@@ -124,9 +125,10 @@ func TestQueuedProvenanceRefusalExcludesInitialAdmission(t *testing.T) {
 			require.Equal(t, 1, releases)
 			require.Zero(t, handoffs)
 			require.Zero(t, pool.Snapshot().Bytes)
+			require.EqualValues(t, 1, collector.GetPrequeueBoundaryRefusedPacketProducts())
 			require.EqualValues(t, 1, collector.GetQueuedBoundaryRefusedPacketProducts())
 			require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts())
-			require.EqualValues(t, 2, collector.GetDropped(), "initial generic refusal plus one queued boundary refusal")
+			require.EqualValues(t, 2, collector.GetDropped(), "initial refusal plus one queued boundary refusal")
 		})
 	}
 }

@@ -108,6 +108,7 @@ func TestSendBatchReconcilesNamedLossCounters(t *testing.T) {
 	require.Zero(t, batch.Stats.CaptureBufferSIPDemotions)
 	require.Equal(t, uint64(3), batch.Stats.BatchChannelDrops)
 	require.False(t, batch.Stats.BatchQueueRefusedPacketProductsKnown, "an older collector cannot report a measured queue zero")
+	require.False(t, batch.Stats.PrequeueBoundaryRefusedPacketProductsKnown, "an older collector cannot report a measured prequeue zero")
 	require.Equal(t, uint64(packetBuffer.Cap()), batch.Stats.CaptureBufferRegularCapacity)
 	require.Equal(t, uint64(packetBuffer.SIPCap()), batch.Stats.CaptureBufferSIPCapacity)
 	require.Equal(t, batch.Stats.CaptureBufferRegularDrops+batch.Stats.CaptureBufferSIPDrops+batch.Stats.BatchChannelDrops, batch.Stats.Dropped)

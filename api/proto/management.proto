@@ -642,6 +642,10 @@ message HunterStats {
     // encoding, cancellation or combined staging reservation is excluded.
     // Present once a producer owns the allowance. Uses its counter epoch and saturation.
     optional uint64 forwarding_metadata_refused_packet_products = 70;
+    // Concrete envelopes refused by initial forwarding validation before queue
+    // ownership. Uses the source counter epoch and aggregate saturation.
+    // Present zero is measured. Absent means the stage is unavailable.
+    optional uint64 prequeue_boundary_refused_packet_products = 71;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.
@@ -1838,6 +1842,8 @@ message ProcessorNode {
     ForwardingCounters forwarding_counters = 14;
     SIPRetryTelemetry sip_retry = 15;
     PcapWriterTelemetry pcap_writer = 16;
+    // This terminal receiver's durable packet custody counters.
+    RawPacketReceiverCounters raw_packet_receiver = 17;
 }
 
 // TopologySubscribeRequest to subscribe to topology updates

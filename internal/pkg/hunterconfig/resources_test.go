@@ -48,7 +48,7 @@ func resourcesViper(t *testing.T) *viper.Viper {
 		t.Setenv(setting, "")
 		require.NoError(t, os.Unsetenv(setting))
 	}
-	for _, env := range []string{"LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES", "LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES", PreserveFragmentOriginalsSetting.Environment, PreserveTCPOriginalsSetting.Environment} {
+	for _, env := range []string{"LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES", "LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES", PreserveFragmentOriginalsSetting.Environment, PreserveTCPOriginalsSetting.Environment, PatternAlgorithmSetting.Environment, PatternBufferSetting.Environment} {
 		t.Setenv(env, "")
 		require.NoError(t, os.Unsetenv(env))
 	}
@@ -71,6 +71,31 @@ func reportResource(t *testing.T, r Report, key string) Resource {
 	t.Fatalf("missing %s", key)
 	return Resource{}
 }
+func TestPatternReportUsesExplicitFlagsBeforeEnvironment(t *testing.T) {
+	v := resourcesViper(t)
+	t.Setenv(PatternAlgorithmSetting.Environment, "linear")
+	t.Setenv(PatternBufferSetting.Environment, "128")
+	flags := pflag.NewFlagSet("pattern", pflag.ContinueOnError)
+	flags.String(PatternAlgorithmSetting.Flag, PatternAlgorithmSetting.Default, "")
+	flags.Int(PatternBufferSetting.Flag, PatternBufferSetting.Default, "")
+	require.NoError(t, flags.Set(PatternAlgorithmSetting.Flag, "auto"))
+	require.NoError(t, flags.Set(PatternBufferSetting.Flag, "64"))
+	resources, err := Resolve(v, flags)
+	require.NoError(t, err)
+	report, err := resources.Report("live")
+	require.NoError(t, err)
+	algorithm := reportResource(t, report, PatternAlgorithmSetting.Key)
+	require.Equal(t, "auto", algorithm.Effective)
+	require.Equal(t, cmdutil.SourceFlag, algorithm.Source)
+	budget := reportResource(t, report, PatternBufferSetting.Key)
+	require.Equal(t, 64, budget.Requested)
+	require.Nil(t, budget.Effective)
+	require.Equal(t, cmdutil.SourceFlag, budget.Source)
+	require.Equal(t, "unsupported", budget.Status)
+	_, err = ResolvePatternConfig(v, flags)
+	require.ErrorContains(t, err, "unsupported")
+}
+
 func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	v := resourcesViper(t)
 	require.NoError(t, v.ReadConfig(strings.NewReader("hunter:\n  sip_buffer_size: 0\n  batch_queue_size: 0\n  disk_buffer:\n    enabled: true\n    max_mb: 0\npcap_buffer_size: -7\npcap_timeout_ms: 0\n")))
@@ -80,7 +105,7 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 71)
+	require.Len(t, report.Resources, 73)
 	tcpOriginals := reportResource(t, report, PreserveTCPOriginalsSetting.Key)
 	require.Equal(t, false, tcpOriginals.Requested)
 	require.Equal(t, "inactive", tcpOriginals.Status)

@@ -914,6 +914,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleProtocolDiagnosticsMsg(msg)
 	case PacketWorkCountersMsg:
 		return m.handlePacketWorkCountersMsg(msg)
+	case RawPacketReceiverCountersMsg:
+		return m.handleRawPacketReceiverCountersMsg(msg)
 	case PacketBatchReportsMsg:
 		return m.handlePacketBatchReportsMsg(msg)
 	case MediaAdmissionStatusMsg:

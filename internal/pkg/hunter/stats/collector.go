@@ -67,6 +67,8 @@ type Collector struct {
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
 	sendErrorPacketProducts                     atomic.Uint64
 	observedCaptureBoundaryRefusedAttempts      atomic.Uint64
+	prequeueBoundaryRefusedPacketProducts       atomic.Uint64
+	prequeueBoundaryKnown                       bool
 	queuedBoundaryRefusedPacketProducts         atomic.Uint64
 	bufferBytes                                 atomic.Uint64
 	captureLosses, analysisLosses, queueLosses  atomic.Uint64
@@ -179,6 +181,28 @@ func (c *Collector) RecordObservedCaptureBoundaryRefusedAttempts(count uint64) {
 
 func (c *Collector) GetObservedCaptureBoundaryRefusedAttempts() uint64 {
 	return c.observedCaptureBoundaryRefusedAttempts.Load()
+}
+
+// EnablePrequeueBoundaryCounters marks initial packet admission as available
+// for this source, including when no packet products have been refused yet.
+func (c *Collector) EnablePrequeueBoundaryCounters() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.prequeueBoundaryKnown = true
+}
+
+// RecordPrequeueBoundaryRefusedPacketProducts records concrete envelopes
+// refused by capture authority or selection checks before staging. Update
+// this subset and the legacy aggregate within one source snapshot barrier.
+func (c *Collector) RecordPrequeueBoundaryRefusedPacketProducts(count uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.prequeueBoundaryRefusedPacketProducts, count, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
+}
+
+func (c *Collector) GetPrequeueBoundaryRefusedPacketProducts() uint64 {
+	return c.prequeueBoundaryRefusedPacketProducts.Load()
 }
 
 // RecordQueuedBoundaryRefusedPacketProducts records queued envelopes terminally
@@ -394,6 +418,10 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		representationRefused = proto.Uint64(counts.ForwardingRepresentationRefusedPacketProducts)
 	}
 	observedRefusals := counts.ObservedCaptureBoundaryRefusedAttempts
+	var prequeueRefusals *uint64
+	if counts.PrequeueBoundaryRefusedPacketProductsKnown {
+		prequeueRefusals = proto.Uint64(counts.PrequeueBoundaryRefusedPacketProducts)
+	}
 	queuedRefusals := counts.QueuedBoundaryRefusedPacketProducts
 	var payloadRefused *uint64
 	var metadataRefused *uint64
@@ -465,6 +493,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		SelectionRevalidationRejectedPacketProducts: &selectionRejected,
 		SendErrorPacketProducts:                     &sendErrors,
 		ObservedCaptureBoundaryRefusedAttempts:      &observedRefusals,
+		PrequeueBoundaryRefusedPacketProducts:       prequeueRefusals,
 		QueuedBoundaryRefusedPacketProducts:         &queuedRefusals,
 		BestEffortNoStreamPacketProducts:            noStream,
 		BestEffortEncodingErrorPacketProducts:       encodingError,

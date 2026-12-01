@@ -92,3 +92,34 @@ func TestQueuedBoundaryRefusalLegacySignedCustodyCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestPrequeueRefusalLegacySignedCustodyCompatibility(t *testing.T) {
+	legacy := legacyStatsDescriptor(t, "prequeue_boundary_refused_packet_products")
+	signer, verifier := receiptAuthority(t, "prequeue-boundary-stage-authority")
+	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
+		message := custodyTestMessage(4)
+		message.Batch.Stats = &data.BatchStats{
+			CounterEpoch: "source", CountersSaturated: proto.Bool(count != nil && *count == math.MaxUint64),
+			QueuedBoundaryRefusedPacketProducts: proto.Uint64(5), PrequeueBoundaryRefusedPacketProducts: count,
+		}
+		digest, err := BatchDigest(message.Batch)
+		require.NoError(t, err)
+		receipt := &data.RawPacketReceipt{Identity: message.Identity, Sequence: message.Batch.Sequence, ContentSha256: digest}
+		require.NoError(t, signer.Sign(receipt))
+		wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(message.Batch)
+		require.NoError(t, err)
+		older := dynamicpb.NewMessage(legacy.Messages().ByName("PacketBatch"))
+		require.NoError(t, proto.Unmarshal(wire, older))
+		replayed, err := proto.MarshalOptions{Deterministic: true}.Marshal(older)
+		require.NoError(t, err)
+		require.Equal(t, wire, replayed)
+		require.NoError(t, signedwire.Validate(replayed, older.Descriptor()))
+		require.NoError(t, validateBatchWire(replayed, len(replayed)))
+		restored := &data.PacketBatch{}
+		require.NoError(t, proto.Unmarshal(replayed, restored))
+		require.NoError(t, verifier.Verify(receipt, message.Identity, restored))
+		require.Equal(t, count, restored.Stats.PrequeueBoundaryRefusedPacketProducts)
+		restored.Stats.PrequeueBoundaryRefusedPacketProducts = proto.Uint64(1)
+		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
+	}
+}

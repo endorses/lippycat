@@ -86,8 +86,8 @@ func init() {
 	voipHuntCmd.Flags().StringVarP(&hunterRTPPortRanges, "rtp-port-range", "R", "", "Custom RTP port range(s), comma-separated (e.g., '8000-9000' or '8000-9000,40000-50000'). Default with local media: 10000-32768; processor media has no implicit range")
 
 	// Pattern Matching Algorithm Flags (VoIP-specific)
-	voipHuntCmd.Flags().StringVar(&hunterPatternAlgorithm, "pattern-algorithm", "auto", "Pattern matching algorithm: 'auto', 'linear', 'aho-corasick' (default: auto)")
-	voipHuntCmd.Flags().IntVar(&hunterPatternBufferMB, "pattern-buffer-mb", 64, "Unsupported pattern-memory budget (explicit requests are rejected)")
+	voipHuntCmd.Flags().StringVar(&hunterPatternAlgorithm, hunterconfig.PatternAlgorithmSetting.Flag, hunterconfig.PatternAlgorithmSetting.Default, "Pattern matching algorithm: 'auto', 'linear', 'aho-corasick' (default: auto)")
+	voipHuntCmd.Flags().IntVar(&hunterPatternBufferMB, hunterconfig.PatternBufferSetting.Flag, hunterconfig.PatternBufferSetting.Default, "Unsupported pattern-memory budget (explicit requests are rejected)")
 
 	// TCP SIP configuration
 	voipHuntCmd.Flags().DurationVar(&hunterTCPSIPIdleTimeout, "tcp-sip-idle-timeout", 0, "Idle timeout for SIP TCP connections (default: 120s, 0 = use default)")
@@ -122,7 +122,7 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 		return err
 	}
 	policies := candidate.Policies
-	if _, err := resolveHunterPatternConfig(viper.GetViper(), hunterVoIPFlags); err != nil {
+	if _, err := hunterconfig.ResolvePatternConfig(viper.GetViper(), hunterVoIPFlags); err != nil {
 		return err
 	}
 	admissionConfig, err := hunterMediaAdmissionConfig(cmd)

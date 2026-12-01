@@ -39,6 +39,7 @@ type ProcessorInfo struct {
 	ProtocolDiagnostics types.ProtocolDiagnostics
 	ForwardingCounters  *management.ForwardingCounters
 	PacketWorkCounters  *management.PacketWorkCounters
+	RawPacketReceiver   *management.RawPacketReceiverCounters
 	PacketBatchReports  *management.PacketBatchReportSet
 	Address             string
 	ProcessorID         string                     // ID of the processor
@@ -406,6 +407,7 @@ func (n *NodesView) SetProcessors(processors []ProcessorInfo) {
 		processors[i].ProtocolDiagnostics = processors[i].ProtocolDiagnostics.Clone()
 		processors[i].ForwardingCounters = types.CloneForwardingCounters(processors[i].ForwardingCounters)
 		processors[i].PacketWorkCounters = types.ClonePacketWorkCounters(processors[i].PacketWorkCounters)
+		processors[i].RawPacketReceiver = types.CloneRawPacketReceiverCounters(processors[i].RawPacketReceiver)
 		processors[i].PacketBatchReports = types.ClonePacketBatchReports(processors[i].PacketBatchReports)
 		processors[i].Hunters = types.CloneHunterTelemetrySnapshots(processors[i].Hunters)
 		for j := range processors[i].Hunters {

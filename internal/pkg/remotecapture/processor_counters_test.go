@@ -1,17 +1,75 @@
 package remotecapture
 
 import (
+	"context"
+	"testing"
+	"testing/synctest"
+
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	"testing"
 )
 
 type workCounterHandler struct {
 	types.NoopEventHandler
 	got  *management.PacketWorkCounters
 	addr string
+}
+
+type receiverCounterDelivery struct {
+	value *management.RawPacketReceiverCounters
+	addr  string
+}
+
+type receiverCounterHandler struct {
+	types.NoopEventHandler
+	deliveries chan receiverCounterDelivery
+}
+
+func (h *receiverCounterHandler) OnRawPacketReceiverCounters(value *management.RawPacketReceiverCounters, addr string) {
+	h.deliveries <- receiverCounterDelivery{value: value, addr: addr}
+}
+
+type receiverCounterStatusClient struct {
+	management.ManagementServiceClient
+	snapshots chan *management.StatusResponse
+}
+
+func (c receiverCounterStatusClient) GetHunterStatus(ctx context.Context, _ *management.StatusRequest, _ ...grpc.CallOption) (*management.StatusResponse, error) {
+	select {
+	case value := <-c.snapshots:
+		return value, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestRemoteTerminalReceiverStatusUsesProcessorSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		handler := &receiverCounterHandler{deliveries: make(chan receiverCounterDelivery)}
+		snapshots := make(chan *management.StatusResponse, 2)
+		c := &Client{addr: "terminal", handler: handler, mgmtClient: receiverCounterStatusClient{snapshots: snapshots}, ctx: ctx}
+		report := &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "store", CommittedPacketProducts: proto.Uint64(0), CommittedSaturated: proto.Bool(false)}
+		foreign := &management.ConnectedHunter{Stats: &management.HunterStats{RawPackets: &management.RawPacketStatus{
+			Receiver: &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "foreign"},
+		}}}
+		snapshots <- &management.StatusResponse{
+			Hunters:        []*management.ConnectedHunter{foreign},
+			ProcessorStats: &management.ProcessorStats{RawPackets: &management.RawPacketStatus{Receiver: report}},
+		}
+		snapshots <- &management.StatusResponse{Hunters: []*management.ConnectedHunter{foreign}}
+		require.NoError(t, c.SubscribeHunterStatus())
+		got := <-handler.deliveries
+		require.Equal(t, "terminal", got.addr)
+		require.True(t, proto.Equal(report, got.value))
+		*got.value.CommittedPacketProducts = 9
+		require.Zero(t, *report.CommittedPacketProducts)
+		require.Nil(t, (<-handler.deliveries).value)
+	})
 }
 
 func (h *workCounterHandler) OnPacketWorkCounters(value *management.PacketWorkCounters, addr string) {

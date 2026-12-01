@@ -66,6 +66,9 @@ func TestRawReceiverStatusReportsCommittedReplayAcrossReconnect(t *testing.T) {
 		require.Equal(t, raw.Receiver.CheckpointedPacketProducts, raw.Replayed)
 		require.Equal(t, raw.Receiver.DuplicatePacketProducts, raw.Duplicates)
 		require.Equal(t, raw.Receiver.LatePacketObservations, raw.Late)
+		topology, err := observer.GetTopology()
+		require.NoError(t, err)
+		require.True(t, proto.Equal(raw.Receiver, topology.GetProcessor().GetRawPacketReceiver()))
 		return response
 	}
 	check(0, 0, 0, 0, 0)
@@ -125,4 +128,7 @@ func TestRawReceiverStatusAbsentWithoutTerminalStore(t *testing.T) {
 	raw := response.GetProcessorStats().GetRawPackets()
 	require.Equal(t, "best_effort", raw.GetProfile())
 	require.Nil(t, raw.GetReceiver())
+	topology, err := client.GetTopology()
+	require.NoError(t, err)
+	require.Nil(t, topology.GetProcessor().GetRawPacketReceiver())
 }

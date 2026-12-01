@@ -156,6 +156,14 @@ func (r Resources) Report(source string) (Report, error) {
 	add("detector.max_sip_ip_pairs", r.detector.MaxSIPIPPairs, r.detector.MaxSIPIPPairs, "ip_pairs", "ip_pairs", "protocol_detector", "", true)
 	add(sipretentionconfig.PayloadKey, r.sipRetention.PayloadBytes, r.sipRetention.PayloadBytes, "bytes", "bytes", "producer_sip_retention", "", true)
 	add(sipretentionconfig.MetadataKey, r.sipRetention.MetadataBytes, r.sipRetention.MetadataBytes, "bytes", "bytes", "producer_sip_retention", "", true)
+	algorithm := string(r.patternAlgorithm)
+	add(PatternAlgorithmSetting.Key, algorithm, algorithm, "algorithm", "algorithm", "hunter_sip_pattern_matching", "", true)
+	var requestedBuffer any
+	if r.patternBufferRequest != nil {
+		requestedBuffer = *r.patternBufferRequest
+	}
+	patternBuffer := add(PatternBufferSetting.Key, requestedBuffer, nil, "MiB", "bytes", "hunter_sip_pattern_matching", "", false)
+	patternBuffer.Status = "unsupported"
 	if tcp := r.tcpSIP; tcp != nil {
 		report.Protocol = "voip"
 		// In packet mode even a UDP outer frame can carry a TCP analysis

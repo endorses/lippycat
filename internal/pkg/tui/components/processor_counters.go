@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	"github.com/endorses/lippycat/internal/pkg/tui/components/nodesview"
+	"github.com/endorses/lippycat/internal/pkg/types"
 )
 
 func diagnosticWorkCount(value uint64, saturated bool) string {
@@ -41,12 +42,32 @@ func packetReceiptLines(value *management.PacketReceiptCounters) []string {
 	}
 }
 
+func rawPacketReceiverLines(value *management.RawPacketReceiverCounters) []string {
+	if !types.ValidRawPacketReceiverCounters(value) {
+		return []string{"Terminal packet custody counters: unavailable"}
+	}
+	committed := "unavailable"
+	if value.CommittedPacketProducts != nil {
+		committed = diagnosticWorkCount(*value.CommittedPacketProducts, value.GetCommittedSaturated())
+		if value.CommittedSaturated == nil {
+			committed += " (saturation unknown)"
+		}
+	}
+	return []string{
+		"Terminal packet custody epoch: " + sanitizeEventText(value.CounterEpoch),
+		"Committed packet products: " + committed,
+		"Checkpointed packet products: " + diagnosticWorkCount(value.CheckpointedPacketProducts, value.CheckpointedSaturated),
+		"Duplicate packet products: " + diagnosticWorkCount(value.DuplicatePacketProducts, value.DuplicatesSaturated),
+		"Late packet observations: " + diagnosticWorkCount(value.LatePacketObservations, value.LateSaturated),
+	}
+}
+
 func (n *NodesView) renderProcessorCounters() string {
 	var lines []string
 	if n.selectedProcessorAddr != "" {
 		for _, p := range n.processors {
 			if p.Address == n.selectedProcessorAddr {
-				lines = processorWorkLines(p.PacketWorkCounters)
+				lines = append(processorWorkLines(p.PacketWorkCounters), rawPacketReceiverLines(p.RawPacketReceiver)...)
 				break
 			}
 		}
@@ -72,7 +93,7 @@ func (s *StatisticsView) renderProcessorCounters() string {
 	var out strings.Builder
 	for _, p := range s.distributedStats.ProcessorSummaries {
 		fmt.Fprintf(&out, "\nReceiver work %s [%s]\n", sanitizeEventText(p.ProcessorID), sanitizeEventText(p.Address))
-		for _, line := range processorWorkLines(p.PacketWorkCounters) {
+		for _, line := range append(processorWorkLines(p.PacketWorkCounters), rawPacketReceiverLines(p.RawPacketReceiver)...) {
 			out.WriteString("  " + line + "\n")
 		}
 	}
@@ -85,10 +106,10 @@ func (s *StatisticsView) renderProcessorCounters() string {
 	return out.String()
 }
 
-func (s *StatisticsView) hasProcessorWorkCounters() bool {
+func (s *StatisticsView) hasProcessorPacketCounters() bool {
 	if s.distributedDirty {
 		for _, p := range s.pendingProcessors {
-			if processorcount.ValidWork(p.PacketWorkCounters) {
+			if processorcount.ValidWork(p.PacketWorkCounters) || types.ValidRawPacketReceiverCounters(p.RawPacketReceiver) {
 				return true
 			}
 		}
@@ -96,7 +117,7 @@ func (s *StatisticsView) hasProcessorWorkCounters() bool {
 	}
 	if s.distributedStats != nil {
 		for _, p := range s.distributedStats.ProcessorSummaries {
-			if processorcount.ValidWork(p.PacketWorkCounters) {
+			if processorcount.ValidWork(p.PacketWorkCounters) || types.ValidRawPacketReceiverCounters(p.RawPacketReceiver) {
 				return true
 			}
 		}

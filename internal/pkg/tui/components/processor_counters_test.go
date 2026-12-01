@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestProcessorCounterQualifiersPresenceAndIndependentSaturation(t *testing.T) {
@@ -62,6 +63,61 @@ func TestProcessorCounterQualifiersPresenceAndIndependentSaturation(t *testing.T
 			require.Contains(t, r, "Accepted packet products: at least")
 		}
 	}
+}
+
+func TestTerminalReceiverCounterDisplayPresenceAndSaturation(t *testing.T) {
+	for _, report := range []*management.RawPacketReceiverCounters{
+		nil, {Version: 1}, {Version: 2, CounterEpoch: "newer"},
+	} {
+		require.Equal(t, []string{"Terminal packet custody counters: unavailable"}, rawPacketReceiverLines(report))
+	}
+
+	report := &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "terminal\nowner", DuplicatesSaturated: true, DuplicatePacketProducts: math.MaxUint64}
+	lines := strings.Join(rawPacketReceiverLines(report), "\n")
+	require.Contains(t, lines, "Terminal packet custody epoch: terminal owner")
+	require.Contains(t, lines, "Committed packet products: unavailable")
+	require.Contains(t, lines, "Checkpointed packet products: 0")
+	require.Contains(t, lines, "Duplicate packet products: at least 18446744073709551615")
+	require.Contains(t, lines, "Late packet observations: 0")
+
+	report.CommittedPacketProducts = proto.Uint64(0)
+	require.Contains(t, rawPacketReceiverLines(report), "Committed packet products: 0 (saturation unknown)")
+	report.CommittedSaturated = proto.Bool(false)
+	require.Contains(t, rawPacketReceiverLines(report), "Committed packet products: 0")
+	report.CommittedPacketProducts = proto.Uint64(math.MaxUint64)
+	report.CommittedSaturated = proto.Bool(true)
+	require.Contains(t, rawPacketReceiverLines(report), "Committed packet products: at least 18446744073709551615")
+}
+
+func TestTerminalReceiverCountersVisibleWithoutHuntersAndDoNotChangeFleetTotals(t *testing.T) {
+	report := &management.RawPacketReceiverCounters{Version: 1, CounterEpoch: "terminal", CommittedPacketProducts: proto.Uint64(19), CommittedSaturated: proto.Bool(false)}
+	processors := []ProcessorInfo{{Address: "receiver", RawPacketReceiver: report}}
+	nodes := NewNodesView()
+	nodes.SetSize(160, 30)
+	nodes.SetProcessors(processors)
+	nodes.selectedProcessorAddr = "receiver"
+
+	stats := NewStatisticsView()
+	stats.SetSize(180, 80)
+	stats.SetSubView(SubViewDistributed)
+	stats.UpdateDistributedStats(nil, processors)
+	report.CounterEpoch = "mutated"
+	*report.CommittedPacketProducts = 999
+	nodes.PreparePresentation()
+	stats.PreparePresentation(true)
+	require.True(t, stats.HasDistributedData())
+	for _, view := range []string{nodes.View(), stats.View()} {
+		display := ansi.Strip(view)
+		require.Contains(t, display, "Terminal packet custody epoch: terminal")
+		require.Contains(t, display, "Committed packet products: 19")
+		require.NotContains(t, display, "Committed packet products: 999")
+	}
+	require.Zero(t, stats.GetDistributedStats().TotalPacketsCaptured)
+	require.Zero(t, stats.GetDistributedStats().TotalPacketsDropped)
+
+	processors[0].RawPacketReceiver = nil
+	stats.UpdateDistributedStats(nil, processors)
+	require.False(t, stats.HasDistributedData())
 }
 
 func TestProcessorCountersActualZeroLocalViewsAndEpochReplacement(t *testing.T) {

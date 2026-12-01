@@ -94,6 +94,7 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Best-effort handed-off packet products: " + batchReportCount(s.BestEffortHandedOffPacketProducts) + " (successful local Send; legacy forwarded subset, not receipt/custody)",
 		"Raw destination refused packet products: " + batchReportCount(s.RawDestinationRefusedPacketProducts) + " (reliable raw destination policy before raw identity assignment)",
 		"Selected packet products: " + batchReportCount(s.SelectedPacketProducts),
+		"Prequeue boundary refused packet products: " + batchReportCount(s.PrequeueBoundaryRefusedPacketProducts) + " (initial forwarding validation; nonadditive legacy dropped subset)",
 		"Queued-boundary refused packet products: " + batchReportCount(s.QueuedBoundaryRefusedPacketProducts) + " (queued validation outside ordinary selection revalidation; nonadditive legacy dropped subset)",
 		"Boundary refusal attempts are nonadditive with legacy drops, not packet products or unique packet loss.",
 		"Shutdown discarded packet products: " + batchReportCount(s.ShutdownDiscardedPacketProducts),

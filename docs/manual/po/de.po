@@ -45855,3 +45855,19 @@ msgstr "Bei Live-Mitschnitten mit `tap voip` steuert `--tcp-sip-idle-timeout` di
 #: src/appendices/command-reference.md
 msgid "Use `--tcp-sip-idle-timeout` to set the live TCP SIP reader timeout after data arrives. An explicit zero selects the 120-second default. [Tap VoIP settings](../part3-distributed/tap.md#voip-tap-voip)."
 msgstr "Verwenden Sie `--tcp-sip-idle-timeout`, um die Inaktivitätsfrist des Live-Lesers für SIP über TCP nach Erhalt von Daten festzulegen. Ein expliziter Wert von null wählt die Voreinstellung von 120 Sekunden. [VoIP-Einstellungen für tap](../part3-distributed/tap.md#voip-tap-voip)."
+
+#: src/part4-administration/cli-admin.md:244
+msgid "`prequeue_boundary_refused_packet_products` counts concrete envelopes that fail the hunter’s initial forwarding validation before queue ownership. It shares the source epoch and saturation marker and is already included in `packets_dropped`. Pre-callback attempt counts and later queued validation have their own fields. An active packet producer can report zero. Older peers and native tap omit the field."
+msgstr "`prequeue_boundary_refused_packet_products` zählt konkrete Paketobjekte, die der Hunter bei der ersten Weiterleitungsprüfung abweist, bevor die Warteschlange sie übernimmt. Der Zähler nutzt die Quellepoche und deren Sättigungskennzeichen und ist bereits in `packets_dropped` enthalten. Versuche vor dem Aufruf der Rückruffunktion und die spätere Prüfung in der Warteschlange haben eigene Felder. Ein aktiver Paketproduzent kann null melden. Ältere Gegenstellen und native Tap-Knoten lassen das Feld weg."
+
+#: src/part4-administration/cli-admin.md:391
+msgid "`show config --effective` reports the selected `voip.pattern_algorithm` and its source. `voip.pattern_buffer_mb` is marked `unsupported` and has a null effective value. Its default request of 64 MiB is a placeholder. The hunter refuses explicit pattern-memory requests at startup."
+msgstr "`show config --effective` zeigt den ausgewählten Wert von `voip.pattern_algorithm` und dessen Quelle. `voip.pattern_buffer_mb` ist als `unsupported` gekennzeichnet und hat den effektiven Wert null. Der angeforderte Standardwert von 64 MiB ist ein Platzhalter. Der Hunter weist ausdrückliche Anforderungen an das Musterspeicherbudget beim Start zurück."
+
+#: src/part4-administration/watch-remote.md:264
+msgid "**Prequeue boundary refused packet products** shows the hunter’s initial forwarding validation refusals in Nodes, Statistics and received-batch reports. This source-epoch count is included in legacy drops. An active packet producer can report zero. Older peers and native tap show it as unavailable."
+msgstr "**Vor der Warteschlange abgewiesene Paketprodukte** zeigt Abweisungen bei der ersten Weiterleitungsprüfung des Hunters in Knoten, Statistik und Berichten über empfangene Stapel. Dieser Zähler der Quellepoche ist in den bisherigen Verwerfungszahlen enthalten. Ein aktiver Paketproduzent kann null melden. Ältere Gegenstellen und native Tap-Knoten zeigen den Wert als nicht verfügbar an."
+
+#: src/part4-administration/watch-remote.md:268
+msgid "Nodes and Statistics show reliable packet custody counters for each terminal processor that reports them. The receiver epoch applies to newly committed products, processing checkpoints, duplicates and late observations. Each processor keeps its own counts. Older peers may show the earlier receiver counters with the committed count unavailable."
+msgstr "Knoten und Statistik zeigen für jeden abschließenden Processor, der sie meldet, die Zähler der zuverlässigen Paketübernahme. Die Empfängerepoche gilt für neu übernommene Produkte, Verarbeitungsbestätigungen, Duplikate und verspätete Beobachtungen. Jeder Processor führt eigene Zähler. Ältere Gegenstellen können die bisherigen Empfängerzähler anzeigen, während die Zahl der neu übernommenen Produkte nicht verfügbar ist."

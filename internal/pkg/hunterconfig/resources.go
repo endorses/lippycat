@@ -18,6 +18,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/failover"
+	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -79,6 +80,8 @@ type Resources struct {
 	sipRetention                                         sipretentionconfig.Resolution
 	reassembly                                           eventconfig.ReassemblyPolicy
 	detector                                             detector.Limits
+	patternAlgorithm                                     gpuaccel.PatternAlgorithm
+	patternBufferRequest                                 *int
 	failover                                             failover.Config
 	Shutdown                                             huntershutdown.Limits
 	IPv4Defrag                                           capture.IPv4DefragConfig
@@ -269,6 +272,11 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	if err != nil {
 		return Resources{}, err
 	}
+	r.patternAlgorithm, r.sources[PatternAlgorithmSetting.Key], err = resolvePatternAlgorithm(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.patternBufferRequest, r.sources[PatternBufferSetting.Key] = resolvePatternBufferRequest(v, flags)
 	r.EventSpoolMaxBytes, r.sources[EventSpoolBytesSetting.Key], err = EventSpoolBytesSetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err

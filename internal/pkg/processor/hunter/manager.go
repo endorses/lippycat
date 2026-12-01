@@ -98,6 +98,7 @@ type ConnectedHunter struct {
 	CaptureBufferSIPDemotions                   uint64
 	SelectionRevalidationRejectedPacketProducts *uint64 // nil: peer did not report local selection diagnostics
 	ObservedCaptureBoundaryRefusedAttempts      *uint64 // nil: peer did not report observed-boundary attempts
+	PrequeueBoundaryRefusedPacketProducts       *uint64
 	QueuedBoundaryRefusedPacketProducts         *uint64 // nil: peer did not report queued-boundary refused products
 	BestEffortHandedOffPacketProducts           *uint64 // nil: peer did not report best-effort handed-off products
 	RawDestinationRefusedPacketProducts         *uint64 // nil: peer did not report reliable raw destination refusals
@@ -600,6 +601,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 				hunter.SelectionRevalidationRejectedPacketProducts = proto.Uint64(*stats.SelectionRevalidationRejectedPacketProducts)
 			}
 			hunter.ObservedCaptureBoundaryRefusedAttempts = nil
+			hunter.PrequeueBoundaryRefusedPacketProducts = nil
 			hunter.QueuedBoundaryRefusedPacketProducts = nil
 			hunter.BestEffortHandedOffPacketProducts = nil
 			hunter.RawDestinationRefusedPacketProducts = nil
@@ -609,6 +611,9 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			}
 			if stats.ObservedCaptureBoundaryRefusedAttempts != nil {
 				hunter.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*stats.ObservedCaptureBoundaryRefusedAttempts)
+			}
+			if stats.PrequeueBoundaryRefusedPacketProducts != nil {
+				hunter.PrequeueBoundaryRefusedPacketProducts = proto.Uint64(*stats.PrequeueBoundaryRefusedPacketProducts)
 			}
 			if stats.QueuedBoundaryRefusedPacketProducts != nil {
 				hunter.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*stats.QueuedBoundaryRefusedPacketProducts)
@@ -846,6 +851,9 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		}
 		if hunter.ObservedCaptureBoundaryRefusedAttempts != nil {
 			snapshot.ObservedCaptureBoundaryRefusedAttempts = proto.Uint64(*hunter.ObservedCaptureBoundaryRefusedAttempts)
+		}
+		if hunter.PrequeueBoundaryRefusedPacketProducts != nil {
+			snapshot.PrequeueBoundaryRefusedPacketProducts = proto.Uint64(*hunter.PrequeueBoundaryRefusedPacketProducts)
 		}
 		if hunter.QueuedBoundaryRefusedPacketProducts != nil {
 			snapshot.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*hunter.QueuedBoundaryRefusedPacketProducts)

@@ -137,10 +137,12 @@ type HunterContribution struct {
 	SendErrorPacketProductsKnown                     bool
 	ObservedCaptureBoundaryRefusedAttempts           uint64
 	ObservedCaptureBoundaryRefusedAttemptsKnown      bool
+	PrequeueBoundaryRefusedPacketProducts            uint64
 	QueuedBoundaryRefusedPacketProducts              uint64
 	BestEffortHandedOffPacketProducts                uint64
 	RawDestinationRefusedPacketProducts              uint64
 	SelectedPacketProducts                           uint64
+	PrequeueBoundaryRefusedPacketProductsKnown       bool
 	QueuedBoundaryRefusedPacketProductsKnown         bool
 	BestEffortHandedOffPacketProductsKnown           bool
 	RawDestinationRefusedPacketProductsKnown         bool
@@ -192,6 +194,7 @@ type ProcessorSummary struct {
 	ProtocolDiagnostics   types.ProtocolDiagnostics
 	ForwardingCounters    *management.ForwardingCounters
 	PacketWorkCounters    *management.PacketWorkCounters
+	RawPacketReceiver     *management.RawPacketReceiverCounters
 	PacketBatchReports    *management.PacketBatchReportSet
 	Address               string
 	ProcessorID           string
@@ -601,6 +604,7 @@ func (s *StatisticsView) UpdateDistributedStats(hunters []HunterInfo, processors
 		s.pendingProcessors[i].ProtocolDiagnostics = processors[i].ProtocolDiagnostics.Clone()
 		s.pendingProcessors[i].ForwardingCounters = types.CloneForwardingCounters(processors[i].ForwardingCounters)
 		s.pendingProcessors[i].PacketWorkCounters = types.ClonePacketWorkCounters(processors[i].PacketWorkCounters)
+		s.pendingProcessors[i].RawPacketReceiver = types.CloneRawPacketReceiverCounters(processors[i].RawPacketReceiver)
 		s.pendingProcessors[i].PacketBatchReports = types.ClonePacketBatchReports(processors[i].PacketBatchReports)
 		s.pendingProcessors[i].Hunters = statisticsHunterSnapshot(processors[i].Hunters)
 		s.pendingProcessors[i].ProcessorPath = nil
@@ -663,6 +667,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			ProtocolDiagnostics: proc.ProtocolDiagnostics.Clone(),
 			ForwardingCounters:  types.CloneForwardingCounters(proc.ForwardingCounters),
 			PacketWorkCounters:  types.ClonePacketWorkCounters(proc.PacketWorkCounters),
+			RawPacketReceiver:   types.CloneRawPacketReceiverCounters(proc.RawPacketReceiver),
 			PacketBatchReports:  types.ClonePacketBatchReports(proc.PacketBatchReports),
 			Address:             proc.Address,
 			ProcessorID:         proc.ProcessorID,
@@ -791,11 +796,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 			SendErrorPacketProducts:                          hunter.SendErrorPacketProducts,
 			SendErrorPacketProductsKnown:                     hunter.SendErrorPacketProductsKnown,
 			ObservedCaptureBoundaryRefusedAttempts:           hunter.ObservedCaptureBoundaryRefusedAttempts,
+			PrequeueBoundaryRefusedPacketProducts:            hunter.PrequeueBoundaryRefusedPacketProducts,
 			QueuedBoundaryRefusedPacketProducts:              hunter.QueuedBoundaryRefusedPacketProducts,
 			BestEffortHandedOffPacketProducts:                hunter.BestEffortHandedOffPacketProducts,
 			RawDestinationRefusedPacketProducts:              hunter.RawDestinationRefusedPacketProducts,
 			SelectedPacketProducts:                           hunter.SelectedPacketProducts,
 			ObservedCaptureBoundaryRefusedAttemptsKnown:      hunter.ObservedCaptureBoundaryRefusedAttemptsKnown,
+			PrequeueBoundaryRefusedPacketProductsKnown:       hunter.PrequeueBoundaryRefusedPacketProductsKnown,
 			QueuedBoundaryRefusedPacketProductsKnown:         hunter.QueuedBoundaryRefusedPacketProductsKnown,
 			BestEffortHandedOffPacketProductsKnown:           hunter.BestEffortHandedOffPacketProductsKnown,
 			RawDestinationRefusedPacketProductsKnown:         hunter.RawDestinationRefusedPacketProductsKnown,
@@ -876,9 +883,9 @@ func (s *StatisticsView) prepareDistributedStats() {
 // HasDistributedData returns true if there is distributed data available.
 func (s *StatisticsView) HasDistributedData() bool {
 	if s.distributedDirty {
-		return len(s.pendingHunters) > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics()
+		return len(s.pendingHunters) > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorPacketCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics()
 	}
-	return s.distributedStats != nil && s.distributedStats.TotalHunters > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics()
+	return s.distributedStats != nil && s.distributedStats.TotalHunters > 0 || s.hasReceiverPacketBatchReports() || s.hasProcessorPacketCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics()
 }
 
 // UpdateVoIPCalls updates the VoIP stats provider with current call data.
@@ -2287,7 +2294,7 @@ func (s *StatisticsView) renderDistributedSubView() string {
 
 	// Check if we have distributed data
 	if s.distributedStats == nil || s.distributedStats.TotalHunters == 0 {
-		if s.hasReceiverPacketBatchReports() || s.hasProcessorWorkCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics() {
+		if s.hasReceiverPacketBatchReports() || s.hasProcessorPacketCounters() || s.hasForwardingCounters() || s.hasProtocolDiagnostics() {
 			result.WriteString(s.renderReceiverPacketBatchReports())
 			result.WriteString(s.renderProcessorCounters())
 			result.WriteString(s.renderForwardingCounters())

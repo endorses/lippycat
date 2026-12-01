@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -19,8 +20,8 @@ import (
 func patternConfigFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 	t.Helper()
 	v, flags := voipConfigFixture(t)
-	flags.String(hunterPatternAlgorithmSetting.Flag, "auto", "")
-	flags.Int(hunterPatternBufferSetting.Flag, 64, "")
+	flags.String(hunterconfig.PatternAlgorithmSetting.Flag, "auto", "")
+	flags.Int(hunterconfig.PatternBufferSetting.Flag, 64, "")
 	require.NoError(t, bindHunterPatternConfig(v, flags))
 	return v, flags
 }
@@ -29,26 +30,26 @@ func TestHunterPatternAlgorithmSourcesAndRuntimeConfig(t *testing.T) {
 	previous, previousFlags := *viper.GetViper(), hunterVoIPFlags
 	t.Cleanup(func() { *viper.GetViper() = previous; hunterVoIPFlags = previousFlags })
 	v, flags := patternConfigFixture(t)
-	algorithm, err := resolveHunterPatternConfig(v, flags)
+	algorithm, err := hunterconfig.ResolvePatternConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, gpuaccel.PatternAlgorithmAuto, algorithm)
 	v.SetConfigType("yaml")
 	require.NoError(t, v.ReadConfig(strings.NewReader("voip:\n  pattern_algorithm: aho-corasick\n")))
-	algorithm, err = resolveHunterPatternConfig(v, flags)
+	algorithm, err = hunterconfig.ResolvePatternConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, gpuaccel.PatternAlgorithmAhoCorasick, algorithm)
-	t.Setenv(hunterPatternAlgorithmSetting.Environment, "linear")
-	require.Equal(t, "linear", v.GetString(hunterPatternAlgorithmSetting.Key), "fresh Viper explicitly binds the environment")
-	algorithm, err = resolveHunterPatternConfig(v, flags)
+	t.Setenv(hunterconfig.PatternAlgorithmSetting.Environment, "linear")
+	require.Equal(t, "linear", v.GetString(hunterconfig.PatternAlgorithmSetting.Key), "fresh Viper explicitly binds the environment")
+	algorithm, err = hunterconfig.ResolvePatternConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, gpuaccel.PatternAlgorithmLinear, algorithm)
-	require.NoError(t, flags.Set(hunterPatternAlgorithmSetting.Flag, "auto"))
+	require.NoError(t, flags.Set(hunterconfig.PatternAlgorithmSetting.Flag, "auto"))
 	*viper.GetViper() = *v
 	hunterVoIPFlags = flags
 	config, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
 	require.NoError(t, err)
 	require.Equal(t, gpuaccel.PatternAlgorithmAuto, config.PatternAlgorithm, "explicit CLI default overrides lower sources")
-	require.NoError(t, flags.Set(hunterPatternAlgorithmSetting.Flag, "aho-corasick"))
+	require.NoError(t, flags.Set(hunterconfig.PatternAlgorithmSetting.Flag, "aho-corasick"))
 	config, err = buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
 	require.NoError(t, err)
 	require.Equal(t, gpuaccel.PatternAlgorithmAhoCorasick, config.PatternAlgorithm)
@@ -76,7 +77,7 @@ func TestHunterPatternControlsRejectBeforeResources(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "uncreated")
 			viper.Set("hunter.events.spool.dir", filepath.Join(root, "events"))
 			viper.Set("hunter.debug_listen", "0.0.0.0:0")
-			_, err := resolveHunterPatternConfig(viper.GetViper(), flags)
+			_, err := hunterconfig.ResolvePatternConfig(viper.GetViper(), flags)
 			require.ErrorContains(t, err, "voip."+tc.leaf)
 			require.NotContains(t, err.Error(), "PRIVATE")
 			require.ErrorContains(t, HuntCmd.PersistentPreRunE(voipHuntCmd, nil), "voip."+tc.leaf)
@@ -84,12 +85,12 @@ func TestHunterPatternControlsRejectBeforeResources(t *testing.T) {
 			_, err = os.Stat(root)
 			require.ErrorIs(t, err, os.ErrNotExist)
 			if tc.leaf == "pattern_algorithm" {
-				t.Setenv(hunterPatternAlgorithmSetting.Environment, "linear")
-				algorithm, err := resolveHunterPatternConfig(viper.GetViper(), flags)
+				t.Setenv(hunterconfig.PatternAlgorithmSetting.Environment, "linear")
+				algorithm, err := hunterconfig.ResolvePatternConfig(viper.GetViper(), flags)
 				require.NoError(t, err)
 				require.Equal(t, gpuaccel.PatternAlgorithmLinear, algorithm)
-				require.NoError(t, flags.Set(hunterPatternAlgorithmSetting.Flag, "auto"))
-				algorithm, err = resolveHunterPatternConfig(viper.GetViper(), flags)
+				require.NoError(t, flags.Set(hunterconfig.PatternAlgorithmSetting.Flag, "auto"))
+				algorithm, err = hunterconfig.ResolvePatternConfig(viper.GetViper(), flags)
 				require.NoError(t, err)
 				require.Equal(t, gpuaccel.PatternAlgorithmAuto, algorithm)
 			}
@@ -98,12 +99,12 @@ func TestHunterPatternControlsRejectBeforeResources(t *testing.T) {
 	for _, text := range []string{"", "AUTO", "PRIVATE-wrong", "false"} {
 		t.Run("env/"+text, func(t *testing.T) {
 			v, flags := patternConfigFixture(t)
-			t.Setenv(hunterPatternAlgorithmSetting.Environment, text)
-			_, err := resolveHunterPatternConfig(v, flags)
-			require.ErrorContains(t, err, hunterPatternAlgorithmSetting.Key)
+			t.Setenv(hunterconfig.PatternAlgorithmSetting.Environment, text)
+			_, err := hunterconfig.ResolvePatternConfig(v, flags)
+			require.ErrorContains(t, err, hunterconfig.PatternAlgorithmSetting.Key)
 			require.NotContains(t, err.Error(), "PRIVATE")
-			require.NoError(t, flags.Set(hunterPatternAlgorithmSetting.Flag, "auto"))
-			_, err = resolveHunterPatternConfig(v, flags)
+			require.NoError(t, flags.Set(hunterconfig.PatternAlgorithmSetting.Flag, "auto"))
+			_, err = hunterconfig.ResolvePatternConfig(v, flags)
 			require.NoError(t, err)
 		})
 	}
@@ -112,23 +113,23 @@ func TestHunterPatternControlsRejectBeforeResources(t *testing.T) {
 			v, flags := patternConfigFixture(t)
 			switch source {
 			case "environment":
-				t.Setenv(hunterPatternBufferSetting.Environment, "64")
+				t.Setenv(hunterconfig.PatternBufferSetting.Environment, "64")
 			case "CLI":
-				require.NoError(t, flags.Set(hunterPatternBufferSetting.Flag, "64"))
+				require.NoError(t, flags.Set(hunterconfig.PatternBufferSetting.Flag, "64"))
 			case "programmatic":
-				v.Set(hunterPatternBufferSetting.Key, 64)
+				v.Set(hunterconfig.PatternBufferSetting.Key, 64)
 			}
-			_, err := resolveHunterPatternConfig(v, flags)
+			_, err := hunterconfig.ResolvePatternConfig(v, flags)
 			require.ErrorContains(t, err, "unsupported")
-			require.ErrorContains(t, err, hunterPatternBufferSetting.Key)
+			require.ErrorContains(t, err, hunterconfig.PatternBufferSetting.Key)
 			*viper.GetViper() = *v
 			hunterVoIPFlags = flags
 			eventPolicyFlags = pflag.NewFlagSet("common", pflag.ContinueOnError)
 			root := filepath.Join(t.TempDir(), "uncreated")
 			viper.Set("hunter.events.spool.dir", filepath.Join(root, "events"))
 			viper.Set("hunter.debug_listen", "0.0.0.0:0")
-			require.ErrorContains(t, HuntCmd.PersistentPreRunE(voipHuntCmd, nil), hunterPatternBufferSetting.Key)
-			require.ErrorContains(t, runVoIPHunt(voipHuntCmd, nil), hunterPatternBufferSetting.Key)
+			require.ErrorContains(t, HuntCmd.PersistentPreRunE(voipHuntCmd, nil), hunterconfig.PatternBufferSetting.Key)
+			require.ErrorContains(t, runVoIPHunt(voipHuntCmd, nil), hunterconfig.PatternBufferSetting.Key)
 			_, err = os.Stat(root)
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
@@ -157,20 +158,20 @@ func TestHunterSharedPatternSettingsApplyOutsideVoIP(t *testing.T) {
 			config, err := buildHunterConfigChecked(spec)
 			require.NoError(t, err)
 			require.Equal(t, gpuaccel.PatternAlgorithmAhoCorasick, config.PatternAlgorithm)
-			t.Setenv(hunterPatternAlgorithmSetting.Environment, "linear")
+			t.Setenv(hunterconfig.PatternAlgorithmSetting.Environment, "linear")
 			config, err = buildHunterConfigChecked(spec)
 			require.NoError(t, err)
 			require.Equal(t, gpuaccel.PatternAlgorithmLinear, config.PatternAlgorithm)
 			root := filepath.Join(t.TempDir(), "uncreated")
 			viper.Set("hunter.events.spool.dir", filepath.Join(root, "events"))
 			viper.Set("hunter.debug_listen", "0.0.0.0:0")
-			t.Setenv(hunterPatternAlgorithmSetting.Environment, "PRIVATE-invalid")
+			t.Setenv(hunterconfig.PatternAlgorithmSetting.Environment, "PRIVATE-invalid")
 			err = HuntCmd.PersistentPreRunE(cmd, nil)
-			require.ErrorContains(t, err, hunterPatternAlgorithmSetting.Key)
+			require.ErrorContains(t, err, hunterconfig.PatternAlgorithmSetting.Key)
 			require.NotContains(t, err.Error(), "PRIVATE")
-			t.Setenv(hunterPatternAlgorithmSetting.Environment, "auto")
-			viper.Set(hunterPatternBufferSetting.Key, 64)
-			require.ErrorContains(t, HuntCmd.PersistentPreRunE(cmd, nil), hunterPatternBufferSetting.Key)
+			t.Setenv(hunterconfig.PatternAlgorithmSetting.Environment, "auto")
+			viper.Set(hunterconfig.PatternBufferSetting.Key, 64)
+			require.ErrorContains(t, HuntCmd.PersistentPreRunE(cmd, nil), hunterconfig.PatternBufferSetting.Key)
 			_, err = os.Stat(root)
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})

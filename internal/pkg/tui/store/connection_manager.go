@@ -28,6 +28,7 @@ type ProcessorConnection struct {
 	ProtocolDiagnostics types.ProtocolDiagnostics
 	ForwardingCounters  *management.ForwardingCounters
 	PacketWorkCounters  *management.PacketWorkCounters
+	RawPacketReceiver   *management.RawPacketReceiverCounters
 	PacketBatchReports  *management.PacketBatchReportSet
 	Address             string
 	ProcessorID         string                     // ID of the processor (from ProcessorHeartbeat)

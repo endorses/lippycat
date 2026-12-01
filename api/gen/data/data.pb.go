@@ -4114,8 +4114,12 @@ type BatchStats struct {
 	// encoding, cancellation or combined staging reservation is excluded.
 	// Present once a producer owns the allowance. Uses its counter epoch and saturation.
 	ForwardingMetadataRefusedPacketProducts *uint64 `protobuf:"varint,38,opt,name=forwarding_metadata_refused_packet_products,json=forwardingMetadataRefusedPacketProducts,proto3,oneof" json:"forwarding_metadata_refused_packet_products,omitempty"`
-	unknownFields                           protoimpl.UnknownFields
-	sizeCache                               protoimpl.SizeCache
+	// Concrete envelopes refused by initial forwarding validation before queue
+	// ownership. Uses the source counter epoch and aggregate saturation.
+	// Present zero is measured. Absent means the stage is unavailable.
+	PrequeueBoundaryRefusedPacketProducts *uint64 `protobuf:"varint,39,opt,name=prequeue_boundary_refused_packet_products,json=prequeueBoundaryRefusedPacketProducts,proto3,oneof" json:"prequeue_boundary_refused_packet_products,omitempty"`
+	unknownFields                         protoimpl.UnknownFields
+	sizeCache                             protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -4410,6 +4414,13 @@ func (x *BatchStats) GetForwardingPayloadRefusedPacketProducts() uint64 {
 func (x *BatchStats) GetForwardingMetadataRefusedPacketProducts() uint64 {
 	if x != nil && x.ForwardingMetadataRefusedPacketProducts != nil {
 		return *x.ForwardingMetadataRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetPrequeueBoundaryRefusedPacketProducts() uint64 {
+	if x != nil && x.PrequeueBoundaryRefusedPacketProducts != nil {
+		return *x.PrequeueBoundaryRefusedPacketProducts
 	}
 	return 0
 }
@@ -7052,7 +7063,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xd7\x1c\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xe4\x1d\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -7094,7 +7105,8 @@ const file_data_proto_rawDesc = "" +
 	"1best_effort_disk_replay_discarded_packet_products\x18# \x01(\x04H\x12R+bestEffortDiskReplayDiscardedPacketProducts\x88\x01\x01\x12k\n" +
 	"1best_effort_disk_replay_discarded_unknown_records\x18$ \x01(\x04H\x13R+bestEffortDiskReplayDiscardedUnknownRecords\x88\x01\x01\x12_\n" +
 	"*forwarding_payload_refused_packet_products\x18% \x01(\x04H\x14R&forwardingPayloadRefusedPacketProducts\x88\x01\x01\x12a\n" +
-	"+forwarding_metadata_refused_packet_products\x18& \x01(\x04H\x15R'forwardingMetadataRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"+forwarding_metadata_refused_packet_products\x18& \x01(\x04H\x15R'forwardingMetadataRefusedPacketProducts\x88\x01\x01\x12]\n" +
+	")prequeue_boundary_refused_packet_products\x18' \x01(\x04H\x16R%prequeueBoundaryRefusedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -7116,7 +7128,8 @@ const file_data_proto_rawDesc = "" +
 	"2_best_effort_disk_replay_discarded_packet_productsB4\n" +
 	"2_best_effort_disk_replay_discarded_unknown_recordsB-\n" +
 	"+_forwarding_payload_refused_packet_productsB.\n" +
-	",_forwarding_metadata_refused_packet_products\"\xa4\x05\n" +
+	",_forwarding_metadata_refused_packet_productsB,\n" +
+	"*_prequeue_boundary_refused_packet_products\"\xa4\x05\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

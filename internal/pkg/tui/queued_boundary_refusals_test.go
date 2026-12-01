@@ -21,7 +21,7 @@ func TestQueuedBoundaryRefusalManualTopologyPathsReachNodesAndStatistics(t *test
 		for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 			t.Run(path, func(t *testing.T) {
 				m := nodeChangeModel()
-				h := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{QueuedBoundaryRefusedPacketProducts: count, SendErrorPacketProducts: proto.Uint64(3), CounterEpoch: "source", CountersSaturated: proto.Bool(false), PacketsCaptured: 20, PacketsDropped: 7}}
+				h := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{QueuedBoundaryRefusedPacketProducts: count, PrequeueBoundaryRefusedPacketProducts: count, SendErrorPacketProducts: proto.Uint64(3), CounterEpoch: "source", CountersSaturated: proto.Bool(false), PacketsCaptured: 20, PacketsDropped: 7}}
 				owner := "root"
 				switch path {
 				case "join":
@@ -38,10 +38,14 @@ func TestQueuedBoundaryRefusalManualTopologyPathsReachNodesAndStatistics(t *test
 				require.Len(t, nodes, 1)
 				require.Equal(t, count != nil, nodes[0].QueuedBoundaryRefusedPacketProductsKnown)
 				require.Equal(t, h.Stats.GetQueuedBoundaryRefusedPacketProducts(), nodes[0].QueuedBoundaryRefusedPacketProducts)
+				require.Equal(t, count != nil, nodes[0].PrequeueBoundaryRefusedPacketProductsKnown)
+				require.Equal(t, h.Stats.GetPrequeueBoundaryRefusedPacketProducts(), nodes[0].PrequeueBoundaryRefusedPacketProducts)
 				s := m.uiState.StatisticsView.GetDistributedStats()
 				require.Len(t, s.HunterContributions, 1)
 				require.Equal(t, count != nil, s.HunterContributions[0].QueuedBoundaryRefusedPacketProductsKnown)
 				require.Equal(t, h.Stats.GetQueuedBoundaryRefusedPacketProducts(), s.HunterContributions[0].QueuedBoundaryRefusedPacketProducts)
+				require.Equal(t, count != nil, s.HunterContributions[0].PrequeueBoundaryRefusedPacketProductsKnown)
+				require.Equal(t, h.Stats.GetPrequeueBoundaryRefusedPacketProducts(), s.HunterContributions[0].PrequeueBoundaryRefusedPacketProducts)
 				require.EqualValues(t, 3, s.HunterContributions[0].SendErrorPacketProducts)
 				require.EqualValues(t, 7, s.TotalPacketsDropped)
 				require.InDelta(t, 35, s.OverallDropRate, 1e-12)

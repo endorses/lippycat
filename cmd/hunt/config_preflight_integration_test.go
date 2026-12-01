@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/detector"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -191,7 +192,7 @@ func TestHunterCobraPreflightRejectsInvalidSelectionBeforeEffects(t *testing.T) 
 	cases = append(cases,
 		rejection{name: "negative capacity environment", key: batchQueueSetting.Key, value: 23, envName: batchQueueSetting.Environment, envValue: "-1", want: batchQueueSetting.Key},
 		rejection{name: "overflowing selected environment", key: batchSetting.Key, value: 23, envName: batchSetting.Environment, envValue: "18446744073709551616", want: batchSetting.Key},
-		rejection{name: "unsupported explicit budget environment", envName: hunterPatternBufferSetting.Environment, envValue: "64", want: "unsupported"},
+		rejection{name: "unsupported explicit budget environment", envName: hunterconfig.PatternBufferSetting.Environment, envValue: "64", want: "unsupported"},
 	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

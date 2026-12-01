@@ -20,6 +20,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 		if count != nil {
 			want = fmt.Sprint(*count)
 			h.QueuedBoundaryRefusedPacketProducts, h.QueuedBoundaryRefusedPacketProductsKnown = *count, true
+			h.PrequeueBoundaryRefusedPacketProducts, h.PrequeueBoundaryRefusedPacketProductsKnown = *count, true
 		}
 		for _, mode := range []string{"table", "graph"} {
 			n := NewNodesView()
@@ -28,6 +29,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 			n.viewMode, n.selectedIndex, n.selectedProcessorAddr = mode, 0, ""
 			n.PreparePresentation()
 			require.Contains(t, ansi.Strip(n.View()), "Queued-boundary refused packet products: "+want)
+			require.Contains(t, ansi.Strip(n.View()), "Prequeue boundary refused packet products: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "outside ordinary selection revalidation")
 			require.Contains(t, ansi.Strip(n.View()), "not unique packet loss or custody")
 		}
@@ -37,6 +39,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 		s.UpdateDistributedStats([]HunterInfo{h}, nil)
 		s.PreparePresentation(true)
 		require.Contains(t, ansi.Strip(s.View()), "Queued-boundary refused packet products: "+want)
+		require.Contains(t, ansi.Strip(s.View()), "Prequeue boundary refused packet products: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Queued validation refusals outside ordinary selection revalidation.")
 		require.EqualValues(t, 7, s.GetDistributedStats().TotalPacketsDropped)
 		require.InDelta(t, 35, s.GetDistributedStats().OverallDropRate, 1e-12)
@@ -53,6 +56,7 @@ func TestQueuedBoundaryRefusalReceiverReportsRemainIndependent(t *testing.T) {
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		r := receiverReportFixture()
 		r.Reports[0].Stats.QueuedBoundaryRefusedPacketProducts = count
+		r.Reports[0].Stats.PrequeueBoundaryRefusedPacketProducts = count
 		want := "unavailable"
 		if count != nil {
 			want = fmt.Sprint(*count)
@@ -75,6 +79,7 @@ func TestQueuedBoundaryRefusalReceiverReportsRemainIndependent(t *testing.T) {
 		require.Contains(t, ansi.Strip(s.View()), "nonadditive legacy dropped subset")
 		n.PreparePresentation()
 		require.Contains(t, ansi.Strip(n.View()), "Queued-boundary refused packet products: "+want)
+		require.Contains(t, ansi.Strip(n.View()), "Prequeue boundary refused packet products: "+want)
 		require.EqualValues(t, 7, s.GetDistributedStats().TotalPacketsDropped)
 		require.EqualValues(t, 11, s.GetDistributedStats().HunterContributions[0].QueuedBoundaryRefusedPacketProducts)
 		s.UpdateDistributedStats(nil, []ProcessorInfo{{Address: "receiver", PacketBatchReports: r}})

@@ -82,6 +82,34 @@ func TestTerminalReceiverJSONRequiresProcessorScopeVersionAndEpoch(t *testing.T)
 			h.Stats.RawPackets.Delivery.Epoch = "detached"
 			require.Equal(t, "sender", raw.Delivery.Epoch)
 			require.Same(t, tc.receiver, raw.Receiver)
+
+			// A terminal descendant owns its own block even when the root or its
+			// sources do not report receiver measurements.
+			node := &management.ProcessorNode{ProcessorId: "terminal", RawPacketReceiver: tc.receiver}
+			topology, err := TopologyToJSON(&management.TopologyResponse{Processor: &management.ProcessorNode{
+				Hunters:              []*management.ConnectedHunter{{Stats: &management.HunterStats{RawPackets: raw}}},
+				DownstreamProcessors: []*management.ProcessorNode{node},
+			}}, false)
+			require.NoError(t, err)
+			var tree struct {
+				Receiver map[string]json.RawMessage `json:"raw_packet_receiver"`
+				Children []struct {
+					Receiver map[string]json.RawMessage `json:"raw_packet_receiver"`
+				} `json:"downstream_processors"`
+			}
+			require.NoError(t, json.Unmarshal(topology, &tree))
+			require.Nil(t, tree.Receiver)
+			require.Len(t, tree.Children, 1)
+			if tc.available {
+				var fields map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(output.Raw["receiver"], &fields))
+				require.Equal(t, fields, tree.Children[0].Receiver)
+				if tc.receiver.CommittedPacketProducts != nil {
+					require.NotSame(t, tc.receiver.CommittedPacketProducts, processorNodeToJSON(node).RawPacketReceiver.CommittedPacketProducts)
+				}
+			} else {
+				require.Nil(t, tree.Children[0].Receiver)
+			}
 		})
 	}
 }

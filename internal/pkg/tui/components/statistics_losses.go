@@ -149,26 +149,50 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 	return result.String()
 }
 
-// retirementDiscardSummary never treats an older peer's missing field as a
-// measured zero, or sums alternative batch and heartbeat snapshots.
+// retirementDiscardSummary uses one cumulative observation per source. Repeated
+// reports from different processors are comparable only within one known epoch.
 func (s *StatisticsView) retirementDiscardSummary() string {
 	if s.distributedStats == nil {
 		return "N/A"
 	}
+	type retirementSample struct {
+		epoch                       string
+		count                       uint64
+		known, ambiguous, saturated bool
+	}
+	sources := make(map[string]retirementSample)
+	for _, hunter := range s.distributedStats.HunterContributions {
+		sample, seen := sources[hunter.ID]
+		if !seen {
+			sources[hunter.ID] = sample
+		}
+		if hunter.StatsUnavailable || !hunter.RetirementDiscardsKnown || hunter.SourceStatsReported != nil && !*hunter.SourceStatsReported {
+			continue
+		}
+		if sample.known && (sample.epoch == "" || sample.epoch != hunter.CounterEpoch) {
+			sample.ambiguous = true
+		}
+		sample.epoch = hunter.CounterEpoch
+		sample.known = true
+		sample.count = max(sample.count, hunter.RetirementDiscards)
+		sample.saturated = sample.saturated || hunter.CountersSaturated != nil && *hunter.CountersSaturated
+		sources[hunter.ID] = sample
+	}
+
 	var sum uint64
 	var reported int
 	var saturated bool
-	for _, hunter := range s.distributedStats.HunterContributions {
-		if hunter.StatsUnavailable || !hunter.RetirementDiscardsKnown || (hunter.SourceStatsReported != nil && !*hunter.SourceStatsReported) {
+	for _, sample := range sources {
+		if !sample.known || sample.ambiguous {
 			continue
 		}
 		var ok bool
-		sum, ok = checkedDiagnosticSum(sum, hunter.RetirementDiscards)
+		sum, ok = checkedDiagnosticSum(sum, sample.count)
 		if !ok {
 			return "N/A (sum exceeds uint64)"
 		}
 		reported++
-		saturated = saturated || hunter.CountersSaturated != nil && *hunter.CountersSaturated
+		saturated = saturated || sample.saturated
 	}
 	if reported == 0 {
 		return "N/A"
@@ -177,7 +201,7 @@ func (s *StatisticsView) retirementDiscardSummary() string {
 	if saturated {
 		count += " (lower bound)"
 	}
-	if total := len(s.distributedStats.HunterContributions); reported != total {
+	if total := len(sources); reported != total {
 		return fmt.Sprintf("%s (partial; %d/%d sources reported)", count, reported, total)
 	}
 	return count

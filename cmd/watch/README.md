@@ -262,6 +262,8 @@ In remote Statistics, **Hunter stage losses** shows **Capture**, **Analysis**, *
 
 Reported drops per captured record is a pressure heuristic: the received legacy drop count divided by the captured-record count, expressed per hundred captured records. It is not a unique packet-loss percentage; the populations can differ and the value can exceed 100%. Only available source snapshots with a positive captured-record denominator contribute to the displayed ratio. Zero captured records, explicitly unreported sources and unavailable snapshots do not mean measured zero loss. Older peers can supply a received ratio while source availability remains unknown. A fleet ratio identifies how many sources contributed; an overflowing aggregate is unavailable. These are cumulative snapshots for their reporting lifetimes, not per-second or sliding-window rates.
 
+The retirement summary uses the highest cumulative value when several processors report the same hunter and counter epoch. Reports for the same hunter with different or unknown epochs appear in the detail view only.
+
 Kernel/backend drop observations, capture-buffer refusals, analysis/transport outcomes and TUI detail-feed losses remain separate diagnostics. Their populations can overlap; the Statistics view does not present their sum as a total packet-loss percentage. TUI detail retention uses its own accepted detail-feed population and describes visible rows, not network capture completeness.
 
 ### Nodes View (Remote Mode)

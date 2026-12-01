@@ -208,3 +208,34 @@ func TestCaptureQueueRetirementDisplayPreservesAvailabilityAndPacketTotals(t *te
 		require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Capture queue retirement (packet products): "+tc.display)
 	}
 }
+
+func TestRetirementSummaryUsesOneSnapshotPerSourceLifetime(t *testing.T) {
+	sameLifetime := []HunterInfo{
+		{ID: "edge", ProcessorAddr: "old", CounterEpoch: "edge-run", RetirementDiscards: 4, RetirementDiscardsKnown: true},
+		{ID: "edge", ProcessorAddr: "active", CounterEpoch: "edge-run", RetirementDiscards: 7, RetirementDiscardsKnown: true},
+		{ID: "other", ProcessorAddr: "active", CounterEpoch: "other-run", RetirementDiscards: 2, RetirementDiscardsKnown: true},
+	}
+	for _, tc := range []struct {
+		name   string
+		modify func([]HunterInfo)
+		want   string
+	}{
+		{"same lifetime", nil, "9"},
+		{"different lifetimes", func(h []HunterInfo) { h[0].CounterEpoch = "previous-run" }, "2 (partial; 1/2 sources reported)"},
+		{"unknown lifetime", func(h []HunterInfo) { h[0].CounterEpoch = "" }, "2 (partial; 1/2 sources reported)"},
+		{"unavailable duplicate", func(h []HunterInfo) { h[0].StatsUnavailable = true }, "9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hunters := append([]HunterInfo(nil), sameLifetime...)
+			if tc.modify != nil {
+				tc.modify(hunters)
+			}
+			view := NewStatisticsView()
+			view.UpdateDistributedStats(hunters, nil)
+			require.Len(t, view.GetDistributedStats().HunterContributions, 3)
+			require.Equal(t, tc.want, view.retirementDiscardSummary())
+			require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "edge [active]")
+			require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "edge [old]")
+		})
+	}
+}

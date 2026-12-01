@@ -7085,3 +7085,9 @@ The command tests cover packet and event forwarding in live and offline contexts
 ### Effective HTTP event framing preflight
 
 For live and offline event forwarding, `show config --effective --protocol http` passes its resolved ports, framing and retention to the same parser validator used by hunter startup. Excessive header or preview sizes and insufficient retained bytes return an error before writing the JSON report. The tests cover environment overrides and a packet-mode preview size outside the event envelope. [Effective resolver](../../internal/pkg/hunterconfig/protocol_report.go), [diagnostics regression](../../cmd/show/protocol_config_test.go) and [hunter preflight](../../cmd/hunt/http_config_test.go).
+
+### Retirement totals across processor reports
+
+Remote Statistics uses the largest retirement count when several processors report the same hunter and counter epoch. A source with multiple measured snapshots and no common known epoch remains visible in processor-scoped detail. The fleet retirement line marks partial coverage when that source is omitted. Unavailable snapshots do not replace measured values. [Statistics renderer](../../internal/pkg/tui/components/statistics_losses.go) and [remote watch guide](../../cmd/watch/README.md).
+
+The regression reproduces duplicate cumulative snapshots from an old and active processor, verifies the source contributes once, and covers different or absent epochs and a stale unavailable report. It also checks that both processor snapshots remain available in the detail view. Existing tests verify measured zero, partial coverage, saturation, and overflow. [Statistics regressions](../../internal/pkg/tui/components/statistics_losses_test.go).

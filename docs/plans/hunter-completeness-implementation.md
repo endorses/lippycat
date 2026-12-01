@@ -1726,6 +1726,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Preserve the last setup or negotiation failure in selection status while all processor candidates cool down; retain it across timer waits and replace it when the next connection attempt starts.
 - [x] Define pressure/loss warning units, numerator/denominator and sample lifetime; unknown/zero captured denominator yields unavailable percentage.
 - [ ] Preserve safe default diagnostics and consistent field meaning across hunter, processor and tap consumers.
+- [x] Qualify the remote Statistics retirement total by hunter counter lifetime. Use a single cumulative observation for repeated matching epochs, retain processor-scoped detail, and flag partial coverage when repeated reports cannot identify one lifetime. [Retirement summary evidence](../research/hunter-completeness-coverage.md#retirement-totals-across-processor-reports).
 
 Verification:
 

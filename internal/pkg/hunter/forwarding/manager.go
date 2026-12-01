@@ -425,7 +425,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if config.PreserveLiveTCPOriginals && (config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals ||
-		config.FiniteReplayQueue != nil || config.BatchSink != nil || config.DurableSendNext != nil || config.DiskBufferEnabled ||
+		config.FiniteReplayQueue != nil || config.DurableSendNext != nil || config.DiskBufferEnabled ||
 		config.RequireCaptureProvenance || config.LiveFragmentPolicyCurrent == nil || config.ForwardingPayloadPool == nil) {
 		return nil, packetwire.ErrLiveTCPOriginalsUnsupported
 	}
@@ -1153,10 +1153,10 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			envelope.ReleaseForwardingPayload()
 			continue
 		}
-		if m.config.BatchSink != nil && m.config.PreserveTCPOriginals && len(envelope.TCPOriginals) != 0 {
+		m.stripStaleLiveTCPOriginals(envelope)
+		if m.config.BatchSink != nil && (m.config.PreserveTCPOriginals || m.config.PreserveLiveTCPOriginals) && len(envelope.TCPOriginals) != 0 {
 			m.projectIndependentTCPSelection(envelope)
 		}
-		m.stripStaleLiveTCPOriginals(envelope)
 		kept = append(kept, envelope)
 	}
 	staged := m.stagingHolding.Hold(uint64(len(releases)), uint64(cap(releases)))

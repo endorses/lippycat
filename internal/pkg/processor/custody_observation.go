@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 )
 
@@ -23,8 +24,14 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 	if raw.HunterId != identity.SourceId || raw.ProducerSessionId != identity.ProducerSessionId || raw.CaptureEpoch != identity.CaptureEpoch || batch.SourceID != identity.SourceId || batch.ProducerSessionID != identity.ProducerSessionId || batch.CaptureEpoch != identity.CaptureEpoch || raw.Sequence == 0 || raw.Sequence != batch.Sequence {
 		return errors.New("custody observation transport identity mismatch")
 	}
-	liveFragments := packetwire.HasLiveFragmentOriginals(raw)
 	switch {
+	case packetwire.HasLiveTCPOriginals(raw):
+		if current || !batch.HasLiveTransportTCPOriginals() || batch.OfflineProvenanceVersion != 0 || batch.FragmentOriginalsVersion != 0 {
+			return errors.New("custody live TCP SIP original observations must remain historical")
+		}
+		if err := packetwire.ValidateDurablePacketBatchWithOriginals(raw, 0, 0, 0, 0, packetwire.LiveTCPOriginalsVersion); err != nil {
+			return err
+		}
 	case packetwire.HasOfflineTCPOriginals(raw):
 		if current || batch.OfflineProvenanceVersion != packetwire.OfflineProvenanceVersion {
 			return errors.New("custody TCP SIP originals must remain historical")
@@ -34,7 +41,7 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		if err := packetwire.ValidateDurablePacketBatchHeadersWithTCPOriginals(raw, batch.OfflineProvenanceVersion, batch.FragmentOriginalsVersion, 0, packetwire.OfflineTCPOriginalsVersion); err != nil {
 			return err
 		}
-	case liveFragments:
+	case packetwire.HasLiveFragmentOriginals(raw):
 		if current || !batch.HasLiveTransportFragments() || batch.OfflineProvenanceVersion != 0 {
 			return errors.New("custody live fragment observations must remain historical")
 		}
@@ -60,7 +67,9 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		if (packet.OfflineFragmentOriginals != nil || packet.LiveFragmentOriginals != nil) != (envelope.FragmentOriginals != nil) {
 			return errors.New("custody envelope differs from physical fragment ownership")
 		}
-		if len(packet.GetOfflineTcpOriginals().GetRecords()) != len(envelope.TCPOriginals) {
+		liveTCP := packet.LiveTcpOriginals
+		if len(packet.GetOfflineTcpOriginals().GetRecords())+len(liveTCP.GetRecords()) != len(envelope.TCPOriginals) ||
+			(liveTCP != nil) != (envelope.LiveTCPProvenance != nil) {
 			return errors.New("custody envelope differs from physical TCP SIP original ownership")
 		}
 		if packet.OfflineProvenance != nil {
@@ -88,6 +97,10 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 			if !envelope.CaptureTime.Equal(completion.Timestamp) {
 				return errors.New("custody envelope differs from completing live fragment timestamp")
 			}
+		} else if liveTCP != nil {
+			if err := validateCustodyLiveTCPObservation(liveTCP, envelope); err != nil {
+				return err
+			}
 		} else {
 			if err := packetwire.RejectOfflineProvenancePacket(packet); err != nil {
 				return err
@@ -100,7 +113,7 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 	batch.HistoricalReplay = batch.HistoricalReplay || !current
 	key := identity.SourceId + "\x00" + identity.ProducerSessionId + "\x00" + identity.CaptureEpoch
 	watermark, seen := runtime.watermarks[key]
-	legacySeen := false
+	transportTimeSeen := false
 	var late uint64
 	for index, packet := range raw.Packets {
 		envelope := batch.Envelopes[index]
@@ -112,7 +125,10 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 			continue
 		}
 		at := time.Unix(0, packet.TimestampNs)
-		if packet.LiveFragmentOriginals != nil {
+		switch {
+		case packet.LiveTcpOriginals != nil:
+			at = envelope.CaptureTime
+		case packet.LiveFragmentOriginals != nil:
 			group := envelope.FragmentOriginals
 			_, _, completion, _, known := group.Record(group.Len() - 1)
 			if !known {
@@ -130,16 +146,43 @@ func (runtime *packetCustody) applyObservationTimes(identity *data.RawPacketIden
 		}
 		envelope.Source.ObservationTime = watermark
 		envelope.Source.ObservationTimeKnown = true
-		legacySeen = true
+		transportTimeSeen = true
 	}
 	if late != 0 {
 		runtime.record(&runtime.late, late)
 	}
-	if legacySeen {
+	if transportTimeSeen {
 		if runtime.watermarks == nil {
 			runtime.watermarks = make(map[string]time.Time)
 		}
 		runtime.watermarks[key] = watermark
+	}
+	return nil
+}
+
+func validateCustodyLiveTCPObservation(group *data.LiveTCPOriginals, envelope *pipeline.PacketEnvelope) error {
+	provenance := envelope.LiveTCPProvenance
+	scope := envelope.Source.ObservationScope
+	handle, known := scope.LiveHandleIndex()
+	if envelope.Source.PacketProvenance != nil || len(envelope.TCPOriginalOrdinals) != len(group.Records) ||
+		provenance.CaptureEpoch != group.CaptureEpoch || provenance.PolicyGeneration != group.PolicyGeneration ||
+		provenance.HandleIndex != group.HandleIndex || provenance.CompletionOrdinal != group.CompletionOrdinal ||
+		scope.CaptureEpoch() != group.CaptureEpoch || !known || handle != group.HandleIndex {
+		return errors.New("custody envelope differs from verified live TCP SIP scope")
+	}
+	// Raw shape validation guarantees one completing ordinal and its exact
+	// timestamp. Compare against both the verified physical and logical times.
+	for i, record := range group.Records {
+		if envelope.TCPOriginals[i] == nil || envelope.TCPOriginalOrdinals[i] != record.PhysicalOrdinal {
+			return errors.New("custody envelope differs from verified live TCP SIP record order")
+		}
+		if record.PhysicalOrdinal == group.CompletionOrdinal {
+			stamp := record.Capture.Timestamp
+			at := time.Unix(stamp.Seconds, int64(stamp.Nanoseconds))
+			if !envelope.CaptureTime.Equal(at) || !envelope.TCPOriginals[i].CaptureInfo().Timestamp.Equal(at) {
+				return errors.New("custody envelope differs from completing live TCP SIP timestamp")
+			}
+		}
 	}
 	return nil
 }

@@ -982,13 +982,13 @@ func (m *Manager) register() error {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
 	if m.config.PreserveTCPOriginals && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
-		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals) || m.config.PreserveLiveTCPOriginals || m.config.EventFallbackToPackets ||
+		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveLiveTCPOriginals) || m.config.EventFallbackToPackets ||
 		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
 		m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
-	if m.config.PreserveLiveTCPOriginals && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity != nil || m.config.OpenPacketStream != nil ||
-		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.EventFallbackToPackets ||
+	if m.config.PreserveLiveTCPOriginals && (m.config.BestEffortReplayIdentity != nil || m.config.OpenPacketStream == nil &&
+		(!m.config.VoIPMode || m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveTCPOriginals) || m.config.EventFallbackToPackets ||
 		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
 		m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
@@ -1093,7 +1093,10 @@ func (m *Manager) register() error {
 	}
 	if m.config.PreserveLiveTCPOriginals {
 		req.LiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
-		req.OfflineProvenanceVersion = 0
+		req.ReliableLiveTcpCapture = m.config.OpenPacketStream != nil
+		if !req.ReliableLiveTcpCapture {
+			req.OfflineProvenanceVersion = 0
+		}
 	}
 	if m.config.PreserveLiveFragmentOriginals {
 		req.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
@@ -1150,7 +1153,7 @@ func (m *Manager) register() error {
 	}
 	if resp.LiveTcpOriginalsVersion != req.LiveTcpOriginalsVersion || req.LiveTcpOriginalsVersion != 0 &&
 		(resp.GetPacketStreamRegistrationVersion() != streamregistration.Version || resp.PacketViewProfile != packetwire.OriginalPacketViewProfile ||
-			resp.OfflineProvenanceVersion != 0 || resp.GetAcceptedForwardingMode() != management.ForwardingMode_FORWARDING_MODE_PACKETS) {
+			!req.ReliableLiveTcpCapture && resp.OfflineProvenanceVersion != 0 || resp.GetAcceptedForwardingMode() != management.ForwardingMode_FORWARDING_MODE_PACKETS) {
 		return fmt.Errorf("registration live TCP originals selection: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
 	}
 	if resp.FragmentViewRecipeVersion > req.FragmentViewRecipeVersion {

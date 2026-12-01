@@ -844,8 +844,10 @@ type ReliablePacketMessage struct {
 	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,16,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
 	// Payload-free open only. Requires exact file provenance and retirement.
 	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,17,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Payload-free open only. Independent of exact file provenance.
+	LiveTcpOriginalsVersion uint32 `protobuf:"varint,18,opt,name=live_tcp_originals_version,json=liveTcpOriginalsVersion,proto3" json:"live_tcp_originals_version,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *ReliablePacketMessage) Reset() {
@@ -993,6 +995,13 @@ func (x *ReliablePacketMessage) GetLiveFragmentOriginalsVersion() uint32 {
 func (x *ReliablePacketMessage) GetOfflineTcpOriginalsVersion() uint32 {
 	if x != nil {
 		return x.OfflineTcpOriginalsVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketMessage) GetLiveTcpOriginalsVersion() uint32 {
+	if x != nil {
+		return x.LiveTcpOriginalsVersion
 	}
 	return 0
 }
@@ -1145,8 +1154,10 @@ type ReliablePacketControl struct {
 	LiveFragmentOriginalsVersion uint32 `protobuf:"varint,12,opt,name=live_fragment_originals_version,json=liveFragmentOriginalsVersion,proto3" json:"live_fragment_originals_version,omitempty"`
 	// Readiness selection for durably retained original TCP SIP records.
 	OfflineTcpOriginalsVersion uint32 `protobuf:"varint,13,opt,name=offline_tcp_originals_version,json=offlineTcpOriginalsVersion,proto3" json:"offline_tcp_originals_version,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Readiness selection for durably retained live TCP SIP records.
+	LiveTcpOriginalsVersion uint32 `protobuf:"varint,14,opt,name=live_tcp_originals_version,json=liveTcpOriginalsVersion,proto3" json:"live_tcp_originals_version,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *ReliablePacketControl) Reset() {
@@ -1266,6 +1277,13 @@ func (x *ReliablePacketControl) GetLiveFragmentOriginalsVersion() uint32 {
 func (x *ReliablePacketControl) GetOfflineTcpOriginalsVersion() uint32 {
 	if x != nil {
 		return x.OfflineTcpOriginalsVersion
+	}
+	return 0
+}
+
+func (x *ReliablePacketControl) GetLiveTcpOriginalsVersion() uint32 {
+	if x != nil {
+		return x.LiveTcpOriginalsVersion
 	}
 	return 0
 }
@@ -6647,7 +6665,7 @@ const file_data_proto_rawDesc = "" +
 	"\tsignature\x18\x06 \x01(\fR\tsignature\">\n" +
 	"\x12RawPacketLossRange\x12\x14\n" +
 	"\x05first\x18\x01 \x01(\x04R\x05first\x12\x12\n" +
-	"\x04last\x18\x02 \x01(\x04R\x04last\"\x9f\a\n" +
+	"\x04last\x18\x02 \x01(\x04R\x04last\"\xdc\a\n" +
 	"\x15ReliablePacketMessage\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x19\n" +
@@ -6666,7 +6684,8 @@ const file_data_proto_rawDesc = "" +
 	"\x1afragment_originals_version\x18\x0e \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\x0f \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
 	"\x1flive_fragment_originals_version\x18\x10 \x01(\rR\x1cliveFragmentOriginalsVersion\x12A\n" +
-	"\x1doffline_tcp_originals_version\x18\x11 \x01(\rR\x1aofflineTcpOriginalsVersion\"\xbb\x03\n" +
+	"\x1doffline_tcp_originals_version\x18\x11 \x01(\rR\x1aofflineTcpOriginalsVersion\x12;\n" +
+	"\x1alive_tcp_originals_version\x18\x12 \x01(\rR\x17liveTcpOriginalsVersion\"\xbb\x03\n" +
 	"\x10RawPacketReceipt\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12<\n" +
 	"\bidentity\x18\x02 \x01(\v2 .lippycat.data.RawPacketIdentityR\bidentity\x12\x1a\n" +
@@ -6678,7 +6697,7 @@ const file_data_proto_rawDesc = "" +
 	"\fauthority_id\x18\b \x01(\tR\vauthorityId\x12\x1c\n" +
 	"\tsignature\x18\t \x01(\fR\tsignature\x12<\n" +
 	"\x1asession_retirement_version\x18\n" +
-	" \x01(\rR\x18sessionRetirementVersion\"\x91\x06\n" +
+	" \x01(\rR\x18sessionRetirementVersion\"\xce\x06\n" +
 	"\x15ReliablePacketControl\x126\n" +
 	"\acontrol\x18\x01 \x01(\v2\x1c.lippycat.data.StreamControlR\acontrol\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x12<\n" +
@@ -6693,7 +6712,8 @@ const file_data_proto_rawDesc = "" +
 	" \x01(\rR\x18fragmentOriginalsVersion\x12?\n" +
 	"\x1cfragment_view_recipe_version\x18\v \x01(\rR\x19fragmentViewRecipeVersion\x12E\n" +
 	"\x1flive_fragment_originals_version\x18\f \x01(\rR\x1cliveFragmentOriginalsVersion\x12A\n" +
-	"\x1doffline_tcp_originals_version\x18\r \x01(\rR\x1aofflineTcpOriginalsVersion\"\xe4\x04\n" +
+	"\x1doffline_tcp_originals_version\x18\r \x01(\rR\x1aofflineTcpOriginalsVersion\x12;\n" +
+	"\x1alive_tcp_originals_version\x18\x0e \x01(\rR\x17liveTcpOriginalsVersion\"\xe4\x04\n" +
 	"\x12RelayPacketMessage\x12\x19\n" +
 	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x120\n" +

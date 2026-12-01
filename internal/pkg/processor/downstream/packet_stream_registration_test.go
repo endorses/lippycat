@@ -419,3 +419,88 @@ func TestPacketOpenPinsReliableOfflineTCPOriginalsIndependently(t *testing.T) {
 		return nil
 	}), ErrPacketStreamRegistration)
 }
+
+func TestPacketOpenPinsReliableLiveTCPOriginalsIndependently(t *testing.T) {
+	m := NewManager(true, "", "", "", false, "")
+	t.Cleanup(func() { m.Shutdown(time.Second) })
+	const relay, address = "relay", "127.0.0.1:1"
+	const version = packetwire.LiveTCPOriginalsVersion
+	contract := ForwardingContract{
+		Mode: management.ForwardingMode_FORWARDING_MODE_PACKETS, PacketViewProfile: packetwire.OriginalPacketViewProfile,
+		ReliableLiveTCPOriginalsVersion: version, PacketStreamGeneration: bytes.Repeat([]byte{1}, streamregistration.GenerationSize),
+		LossReportPeerFingerprint: bytes.Repeat([]byte{2}, 32),
+	}
+	pin := func(offer ForwardingContract, peer []byte, want codes.Code) (*PacketStreamContract, ForwardingContract) {
+		t.Helper()
+		md, _ := metadata.FromOutgoingContext(streamregistration.Packet.WithGeneration(t.Context(), offer.PacketStreamGeneration))
+		owner, accepted, err := m.PinPacketOpen(metadata.NewIncomingContext(t.Context(), md), relay, peer)
+		require.Equal(t, want, status.Code(err), "%v", err)
+		return owner, accepted
+	}
+	require.NoError(t, m.Register(relay, address, "reliable-live-tcp", contract))
+	pin(contract, bytes.Repeat([]byte{9}, 32), codes.PermissionDenied)
+	first, original := pin(contract, contract.LossReportPeerFingerprint, codes.OK)
+	require.Equal(t, version, original.ReliableLiveTCPOriginalsVersion)
+	require.Zero(t, original.BestEffortLiveTCPOriginalsVersion)
+	require.Zero(t, original.OfflineProvenanceVersion)
+	for _, invalid := range []struct {
+		name   string
+		change func(*ForwardingContract)
+	}{
+		{"future version", func(c *ForwardingContract) { c.ReliableLiveTCPOriginalsVersion++ }},
+		{"legacy packet view", func(c *ForwardingContract) { c.PacketViewProfile = 0 }},
+		{"event mode", func(c *ForwardingContract) { c.Mode = management.ForwardingMode_FORWARDING_MODE_EVENTS }},
+		{"missing generation", func(c *ForwardingContract) { c.PacketStreamGeneration = nil }},
+		{"malformed generation", func(c *ForwardingContract) { c.PacketStreamGeneration = []byte{1} }},
+		{"missing fingerprint", func(c *ForwardingContract) { c.LossReportPeerFingerprint = nil }},
+		{"malformed fingerprint", func(c *ForwardingContract) { c.LossReportPeerFingerprint = []byte{1} }},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			candidate := contract
+			invalid.change(&candidate)
+			require.ErrorIs(t, m.Register(relay, address, "invalid", candidate), packetwire.ErrLiveTCPOriginalsUnsupported)
+			require.Equal(t, original, m.Get(relay).GetForwardingContract())
+			select {
+			case <-first.Retired():
+				t.Fatal("invalid offer retired the active registration")
+			default:
+			}
+		})
+	}
+
+	mixed := contract
+	mixed.PacketStreamGeneration = bytes.Repeat([]byte{3}, streamregistration.GenerationSize)
+	mixed.LossReportPeerFingerprint = bytes.Repeat([]byte{4}, 32)
+	mixed.BestEffortLiveTCPOriginalsVersion = version
+	mixed.OfflineProvenanceVersion = packetwire.OfflineProvenanceVersion
+	mixed.ReliableOfflineTCPOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+	mixed.LiveFragmentOriginalsVersion = packetwire.LiveFragmentOriginalsVersion
+	require.NoError(t, m.Register(relay, address, "mixed-prepared-profiles", mixed))
+	pin(contract, contract.LossReportPeerFingerprint, codes.Aborted)
+	pin(mixed, contract.LossReportPeerFingerprint, codes.PermissionDenied)
+	second, accepted := pin(mixed, mixed.LossReportPeerFingerprint, codes.OK)
+	require.Equal(t, m.Get(relay).GetForwardingContract(), accepted)
+	require.Equal(t, version, accepted.ReliableLiveTCPOriginalsVersion)
+	require.Equal(t, mixed.BestEffortLiveTCPOriginalsVersion, accepted.BestEffortLiveTCPOriginalsVersion)
+	require.Equal(t, mixed.ReliableOfflineTCPOriginalsVersion, accepted.ReliableOfflineTCPOriginalsVersion)
+	require.Equal(t, mixed.LiveFragmentOriginalsVersion, accepted.LiveFragmentOriginalsVersion)
+
+	replacement := mixed
+	replacement.ReliableLiveTCPOriginalsVersion = 0
+	replacement.PacketStreamGeneration = bytes.Repeat([]byte{5}, streamregistration.GenerationSize)
+	require.NoError(t, m.Register(relay, address, "without-reliable-live-tcp", replacement))
+	select {
+	case <-second.Retired():
+	default:
+		t.Fatal("replacement left the old reliable live TCP registration active")
+	}
+	_, updated := pin(replacement, replacement.LossReportPeerFingerprint, codes.OK)
+	require.Greater(t, updated.PacketGeneration, accepted.PacketGeneration)
+	require.Equal(t, version, accepted.ReliableLiveTCPOriginalsVersion)
+	require.Zero(t, updated.ReliableLiveTCPOriginalsVersion)
+	require.Equal(t, version, updated.BestEffortLiveTCPOriginalsVersion)
+	require.ErrorIs(t, m.WithPacketCustodyRegistration(t.Context(), relay, second, func() error {
+		t.Fatal("retired reliable live TCP registration admitted custody")
+		return nil
+	}), ErrPacketStreamRegistration)
+}

@@ -63,6 +63,7 @@ func TestCentralReliablePacketViewIntersectsReadinessAndPreservesCustody(t *test
 							req.LiveFragmentOriginalsVersion = 0
 							req.BestEffortLiveFragmentOriginalsVersion = 0
 							req.BestEffortLiveTcpOriginalsVersion = 0
+							req.ReliableLiveTcpOriginalsVersion = 0
 							req.BestEffortReplayRelayVersion = 0
 							req.OfflineTcpOriginalsVersion = 0
 							req.ReliableOfflineTcpOriginalsVersion = 0

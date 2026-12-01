@@ -108,9 +108,6 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		if err != nil {
 			return err
 		}
-		if profile == "reliable" && len(config.OfflineFiles) == 0 {
-			return errors.New("reliable TCP SIP originals require finite VoIP file replay")
-		}
 		if config.PreserveFragmentOriginals {
 			return errors.New("preserve-tcp-originals conflicts with preserve-fragment-originals")
 		}
@@ -121,7 +118,7 @@ func ValidateOfflinePacketDelivery(config Config) error {
 			return errors.New("preserve-tcp-originals requires verified mutual TLS")
 		}
 		if config.preservesLiveTCPOriginals() && config.DiskBufferEnabled {
-			return errors.New("live TCP SIP originals require memory-only forwarding")
+			return errors.New("live TCP SIP originals do not support legacy disk overflow")
 		}
 		if config.DiskBufferEnabled {
 			return hunterconfig.CheckPacketDiskOverflow(profile, true)

@@ -94,6 +94,26 @@ func (s *Spool) PrepareOfflineTCPOriginals(version uint32) error {
 	return s.commitMetadata(next, "prepare packet spool offline TCP originals")
 }
 
+// PrepareLiveTCPOriginals enables retention of live physical TCP SIP groups.
+// The checkpoint keeps this profile across reopen and capture epoch rotation.
+func (s *Spool) PrepareLiveTCPOriginals(version uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(); err != nil {
+		return err
+	}
+	if version == s.state.LiveTCPOriginalsVersion {
+		return nil
+	}
+	if version != packetwire.LiveTCPOriginalsVersion {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
+	next := cloneState(s.state)
+	next.Version = max(next.Version, liveTCPCheckpointVersion)
+	next.LiveTCPOriginalsVersion = version
+	return s.commitMetadata(next, "prepare packet spool live TCP originals")
+}
+
 // OfflineProvenanceVersion returns the last committed storage profile, not a
 // transport advertisement or an authorization decision.
 func (s *Spool) OfflineProvenanceVersion() uint32 {
@@ -123,14 +143,21 @@ func (s *Spool) OfflineTCPOriginalsVersion() uint32 {
 	return s.state.OfflineTCPOriginalsVersion
 }
 
+// LiveTCPOriginalsVersion returns the last committed storage profile.
+func (s *Spool) LiveTCPOriginalsVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.LiveTCPOriginalsVersion
+}
+
 func (s *Spool) validateProfileBatch(batch *data.PacketBatch) error {
-	return packetwire.ValidateDurablePacketBatchWithTCPOriginals(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion)
+	return packetwire.ValidateDurablePacketBatchWithOriginals(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion, s.state.LiveTCPOriginalsVersion)
 }
 
 func (s *Spool) validateProfileWire(raw []byte) error {
-	return packetwire.ValidateDurablePacketBatchWireWithTCPOriginals(raw, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion)
+	return packetwire.ValidateDurablePacketBatchWireWithOriginals(raw, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion, s.state.LiveTCPOriginalsVersion)
 }
 
 func (s *Spool) validateProfileHeaders(batch *data.PacketBatch) error {
-	return packetwire.ValidateDurablePacketBatchHeadersWithTCPOriginals(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion)
+	return packetwire.ValidateDurablePacketBatchHeadersWithOriginals(batch, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion, s.state.LiveTCPOriginalsVersion)
 }

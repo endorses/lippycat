@@ -97,16 +97,7 @@ func TestBestEffortLiveTCPRelayDeliveryAndLateProfile(t *testing.T) {
 	require.True(t, proto.Equal(open, <-f.opens))
 	require.EqualValues(t, 8, relay.RawLinkTypeBits())
 
-	batch := testOfflineTCPRelayBatch(t, testOfflineTCPRelayOpen())
-	batch.ProducerSessionId, batch.CaptureEpoch = "", ""
-	p := batch.Packets[0]
-	record := p.OfflineTcpOriginals.Records[0]
-	p.OfflineProvenance, p.OfflineTcpOriginals = nil, nil
-	p.InterfaceName = "capture0"
-	p.LiveTcpOriginals = &data.LiveTCPOriginals{
-		Version: 1, CaptureEpoch: "live-epoch", PolicyGeneration: 1, OriginalLinkType: p.LinkType,
-		Records: []*data.LiveTCPRecord{{Data: record.Data, Capture: record.Capture}},
-	}
+	batch := testLiveTCPRelayBatch(t)
 	for _, edit := range []func(*data.PacketBatch){
 		func(b *data.PacketBatch) { b.HunterId = "other" },
 		func(b *data.PacketBatch) { b.Sequence = 0 },
@@ -137,4 +128,19 @@ func TestBestEffortLiveTCPRelayDeliveryAndLateProfile(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.ErrorContains(t, err, "negotiation changed")
 	require.EqualValues(t, 2, handedOff.Load())
+}
+
+func testLiveTCPRelayBatch(t *testing.T) *data.PacketBatch {
+	t.Helper()
+	batch := testOfflineTCPRelayBatch(t, testOfflineTCPRelayOpen())
+	batch.ProducerSessionId, batch.CaptureEpoch = "", ""
+	p := batch.Packets[0]
+	record := p.OfflineTcpOriginals.Records[0]
+	p.OfflineProvenance, p.OfflineTcpOriginals = nil, nil
+	p.InterfaceName = "capture0"
+	p.LiveTcpOriginals = &data.LiveTCPOriginals{
+		Version: 1, CaptureEpoch: "live-epoch", PolicyGeneration: 1, OriginalLinkType: p.LinkType,
+		Records: []*data.LiveTCPRecord{{Data: record.Data, Capture: record.Capture}},
+	}
+	return batch
 }

@@ -165,3 +165,40 @@ func (s *Store) OfflineTCPOriginalsVersion() uint32 {
 	defer s.mu.Unlock()
 	return s.state.OfflineTCPOriginalsVersion
 }
+
+// PrepareLiveTCPOriginals durably enables retention of live TCP SIP records.
+// Preparation changes neither the stored receipt history nor stream selection.
+func (s *Store) PrepareLiveTCPOriginals(version uint32) (resultErr error) {
+	outcome := securestore.NotCommitted
+	defer func() {
+		if resultErr != nil {
+			resultErr = &securestore.CommitError{Op: "prepare raw custody live TCP SIP originals", Outcome: outcome, Err: resultErr}
+		}
+	}()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ready(); err != nil {
+		if s.fault != nil {
+			outcome = securestore.Uncertain
+		}
+		return err
+	}
+	if version == s.state.LiveTCPOriginalsVersion {
+		return nil
+	}
+	if version != packetwire.LiveTCPOriginalsVersion {
+		return packetwire.ErrLiveTCPOriginalsUnsupported
+	}
+	next := s.clone()
+	next.Version = max(next.Version, liveTCPCustodyFormat)
+	next.LiveTCPOriginalsVersion = version
+	outcome, resultErr = s.commitOutcome(next)
+	return resultErr
+}
+
+// LiveTCPOriginalsVersion returns the committed storage capability.
+func (s *Store) LiveTCPOriginalsVersion() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.LiveTCPOriginalsVersion
+}

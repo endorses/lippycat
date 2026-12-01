@@ -114,11 +114,13 @@ func (h *Hunter) configureReliablePackets() error {
 			return err
 		}
 	}
-	if (spool.LiveFragmentOriginalsVersion() != 0 || spool.OfflineTCPOriginalsVersion() != 0 ||
-		h.config.preservesLiveFragmentOriginals() || h.PreserveTCPOriginals()) && !h.config.supportsPhysicalCustodyAuthority() {
+	if (spool.LiveFragmentOriginalsVersion() != 0 || spool.OfflineTCPOriginalsVersion() != 0 || spool.LiveTCPOriginalsVersion() != 0 ||
+		h.config.preservesLiveFragmentOriginals() || h.PreserveTCPOriginals() || h.config.preservesLiveTCPOriginals()) && !h.config.supportsPhysicalCustodyAuthority() {
 		err = errors.New("a packet spool prepared for these physical originals does not support learned or LI capture authority")
 	} else if h.config.preservesLiveFragmentOriginals() {
 		err = spool.PrepareLiveFragmentOriginals(packetwire.LiveFragmentOriginalsVersion)
+	} else if h.config.preservesLiveTCPOriginals() {
+		err = spool.PrepareLiveTCPOriginals(packetwire.LiveTCPOriginalsVersion)
 	} else if h.PreserveTCPOriginals() {
 		err = spool.PrepareOfflineTCPOriginals(packetwire.OfflineTCPOriginalsVersion)
 	} else if h.IsOfflineCapture() {
@@ -194,6 +196,9 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 	if h.config.preservesLiveFragmentOriginals() && h.packetSpool.LiveFragmentOriginalsVersion() == packetwire.LiveFragmentOriginalsVersion {
 		return h.retainRawPacketBatch(batch, grpcadapter.ToPacketBatchWithLiveFragmentOriginals)
 	}
+	if h.config.preservesLiveTCPOriginals() && h.packetSpool.LiveTCPOriginalsVersion() == packetwire.LiveTCPOriginalsVersion {
+		return h.retainRawPacketBatch(batch, grpcadapter.ToPacketBatchWithLiveTCPOriginals)
+	}
 	if h.IsOfflineCapture() && h.config.PreserveFragmentOriginals && h.packetSpool.FragmentOriginalsVersion() == packetwire.FragmentOriginalsVersion {
 		return h.retainRawPacketBatch(batch, func(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
 			return grpcadapter.ToPacketBatchWithOfflineFragmentViews(batch, packetwire.FragmentViewRecipeVersion)
@@ -213,8 +218,12 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 		if envelope == nil {
 			continue
 		}
-		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 {
-			err := fmt.Errorf("encode retained raw packet batch: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
+		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || envelope.LiveTCPProvenance != nil {
+			cause := packetwire.ErrOfflineTCPOriginalsUnsupported
+			if envelope.LiveTCPProvenance != nil {
+				cause = packetwire.ErrLiveTCPOriginalsUnsupported
+			}
+			err := fmt.Errorf("encode retained raw packet batch: %w", cause)
 			h.failTerminal(err)
 			return err
 		}
@@ -476,7 +485,9 @@ func (h *Hunter) reliableSenderConfig(stream data.DataService_StreamPacketsClien
 	}
 	config := h.packetForwardingConfig()
 	config.ExternalProducer = true
-	config.PreserveTCPOriginals = false // The reliable stream sends only already assigned records.
+	// The reliable sender reads only already assigned records.
+	config.PreserveTCPOriginals = false
+	config.PreserveLiveTCPOriginals = false
 	timeout := h.config.SendTimeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second

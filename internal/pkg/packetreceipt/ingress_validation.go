@@ -9,7 +9,7 @@ import (
 func hasOpenOnlyNegotiation(message *data.ReliablePacketMessage) bool {
 	return message.SessionRetirementVersion != 0 || message.OfflineProvenanceVersion != 0 ||
 		message.FragmentOriginalsVersion != 0 || message.FragmentViewRecipeVersion != 0 || message.LiveFragmentOriginalsVersion != 0 ||
-		message.OfflineTcpOriginalsVersion != 0
+		message.OfflineTcpOriginalsVersion != 0 || message.LiveTcpOriginalsVersion != 0
 }
 
 // ValidateIngressShape checks an established-stream operation without accepting

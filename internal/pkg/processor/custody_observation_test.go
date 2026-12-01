@@ -40,6 +40,90 @@ func custodyClockLegacy(t *testing.T, timestamps ...int64) (*data.PacketBatch, *
 	return raw, batch
 }
 
+func custodyClockLiveTCP(t *testing.T, at time.Time, activation string) *data.PacketBatch {
+	t.Helper()
+	id := custodyClockIdentity()
+	raw := liveTCPOriginalsFixture(t, id.SourceId)
+	raw.ProducerSessionId, raw.CaptureEpoch = id.ProducerSessionId, id.CaptureEpoch
+	packet := raw.Packets[0]
+	packet.TimestampNs = packetwire.LiveFragmentTimestamp(at, true)
+	group := packet.LiveTcpOriginals
+	group.CaptureEpoch = activation
+	for i, record := range group.Records {
+		// The completing sequence was captured first. Physical order does not
+		// identify which frame completed the selected SIP message.
+		capturedAt := at.Add(time.Duration(i) * time.Nanosecond)
+		record.Capture.Timestamp = &data.OfflineCaptureTime{Seconds: capturedAt.Unix(), Nanoseconds: uint32(capturedAt.Nanosecond())}
+	}
+	return raw
+}
+
+func TestCustodyObservationLiveTCPUsesCompletingPhysicalClock(t *testing.T) {
+	runtime := &packetCustody{watermarks: make(map[string]time.Time)}
+	newer := time.Date(2500, 1, 1, 0, 0, 0, 7, time.UTC)
+	older := newer.Add(-time.Second)
+	raw := custodyClockLiveTCP(t, newer, "activation-one")
+	second := custodyClockLiveTCP(t, older, "activation-two")
+	raw.Packets = append(raw.Packets, second.Packets[0])
+	for _, packet := range raw.Packets {
+		require.Zero(t, packet.TimestampNs, "wide times use a legacy placeholder")
+	}
+	batch, err := source.FromProtoBatchWithLiveTCPOriginalsE(raw)
+	require.NoError(t, err)
+	before := proto.CloneOf(raw)
+	require.ErrorContains(t, runtime.applyObservationTimes(custodyClockIdentity(), raw, batch, true), "must remain historical")
+	require.False(t, batch.HistoricalReplay)
+	require.Empty(t, runtime.watermarks)
+	require.NoError(t, runtime.applyObservationTimes(custodyClockIdentity(), raw, batch, false))
+	require.True(t, batch.HistoricalReplay)
+	require.EqualValues(t, 1, runtime.late.Load())
+	require.Len(t, runtime.watermarks, 1, "activation epochs retain their scope within one durable transport owner")
+	for i, activation := range []string{"activation-one", "activation-two"} {
+		envelope := batch.Envelopes[i]
+		require.True(t, envelope.CaptureTime.Equal([]time.Time{newer, older}[i]))
+		require.True(t, envelope.Source.ObservationTimeKnown)
+		require.True(t, envelope.Source.ObservationTime.Equal(newer))
+		require.Equal(t, raw.CaptureEpoch, envelope.Source.CaptureEpoch)
+		require.Equal(t, activation, envelope.Source.ObservationScope.CaptureEpoch())
+	}
+	require.True(t, proto.Equal(before, raw))
+}
+
+func TestCustodyObservationLiveTCPRejectsMalformedSuffixBeforeClockMutation(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*data.PacketBatch, *source.PacketBatch)
+	}{
+		{"missing physical record", func(_ *data.PacketBatch, batch *source.PacketBatch) {
+			batch.Envelopes[1].TCPOriginals = batch.Envelopes[1].TCPOriginals[:1]
+		}},
+		{"changed completing time", func(_ *data.PacketBatch, batch *source.PacketBatch) {
+			batch.Envelopes[1].CaptureTime = batch.Envelopes[1].CaptureTime.Add(time.Nanosecond)
+		}},
+		{"changed activation", func(_ *data.PacketBatch, batch *source.PacketBatch) {
+			batch.Envelopes[1].LiveTCPProvenance.CaptureEpoch = batch.CaptureEpoch
+		}},
+		{"mixed wire profile", func(raw *data.PacketBatch, _ *source.PacketBatch) {
+			raw.Packets[1].LiveFragmentOriginals = &data.LiveFragmentOriginals{}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := custodyClockLiveTCP(t, time.Unix(1, 0), "activation-one")
+			suffix := custodyClockLiveTCP(t, time.Unix(2, 0), "activation-two")
+			raw.Packets = append(raw.Packets, suffix.Packets[0])
+			batch, err := source.FromProtoBatchWithLiveTCPOriginalsE(raw)
+			require.NoError(t, err)
+			test.mutate(raw, batch)
+			runtime := &packetCustody{}
+			require.Error(t, runtime.applyObservationTimes(custodyClockIdentity(), raw, batch, false))
+			require.False(t, batch.HistoricalReplay)
+			require.False(t, batch.Envelopes[0].Source.ObservationTimeKnown)
+			require.Empty(t, runtime.watermarks)
+			require.Zero(t, runtime.late.Load())
+		})
+	}
+}
+
 func TestCustodyObservationLegacyWatermarkAndHistoricalRestriction(t *testing.T) {
 	runtime := &packetCustody{watermarks: make(map[string]time.Time)}
 	raw, batch := custodyClockLegacy(t, 10, 0, 5, 20)

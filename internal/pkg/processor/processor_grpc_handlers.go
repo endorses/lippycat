@@ -129,6 +129,9 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if forwardingContract.ReliableOfflineTCPOriginals() {
 				return status.Error(codes.FailedPrecondition, "registered reliable TCP SIP originals require a durable packet stream")
 			}
+			if forwardingContract.ReliableLiveTCPCapture() {
+				return status.Error(codes.FailedPrecondition, "registered reliable live TCP SIP originals require a durable packet stream")
+			}
 			if liveFragments != 0 && (!versioned || !radiusStreamSourceTrusted(ctx, hunterID)) {
 				return status.Error(codes.Unauthenticated, "live physical fragments require the verified packet registration peer")
 			}
@@ -461,6 +464,7 @@ func (p *Processor) RegisterHunter(ctx context.Context, req *management.HunterRe
 		OfflineTCPOriginalsVersion:   req.OfflineTcpOriginalsVersion,
 		ReliableOfflineTCPOriginals:  req.ReliableOfflineTcpOriginals,
 		LiveTCPOriginalsVersion:      req.LiveTcpOriginalsVersion,
+		ReliableLiveTCPCapture:       req.ReliableLiveTcpCapture,
 		ReliableLiveFragmentCapture:  req.ReliableLiveFragmentCapture,
 	})
 	if err != nil {
@@ -1135,6 +1139,10 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
 		return nil, status.Error(codes.InvalidArgument, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
+	if req.ReliableLiveTcpOriginalsVersion != 0 && (req.ReliableLiveTcpOriginalsVersion != packetwire.LiveTCPOriginalsVersion ||
+		profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
+		return nil, status.Error(codes.InvalidArgument, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+	}
 	if req.BestEffortReplayRelayVersion != 0 && (req.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || req.PacketStreamRegistrationVersion != streamregistration.Version) {
 		return nil, status.Error(codes.InvalidArgument, "best-effort replay relay requires exact file provenance and versioned packet registration")
@@ -1205,9 +1213,9 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	}
 	peer := lossPeerFingerprint(ctx)
 	physicalRelayTrusted := (req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.BestEffortLiveFragmentOriginalsVersion != 0 ||
-		req.BestEffortReplayRelayVersion != 0 || req.ReliableOfflineTcpOriginalsVersion != 0 || req.BestEffortLiveTcpOriginalsVersion != 0) &&
+		req.BestEffortReplayRelayVersion != 0 || req.ReliableOfflineTcpOriginalsVersion != 0 || req.BestEffortLiveTcpOriginalsVersion != 0 || req.ReliableLiveTcpOriginalsVersion != 0) &&
 		packetVersion == streamregistration.Version && len(peer) != 0 && radiusStreamSourceTrusted(ctx, req.ProcessorId)
-	var fragments, recipe, liveFragments, bestEffortLiveFragments, bestEffortReplayRelay, offlineTCPOriginals, reliableOfflineTCPOriginals, bestEffortLiveTCP uint32
+	var fragments, recipe, liveFragments, bestEffortLiveFragments, bestEffortReplayRelay, offlineTCPOriginals, reliableOfflineTCPOriginals, bestEffortLiveTCP, reliableLiveTCP uint32
 	if req.FragmentOriginalsVersion != 0 && physicalRelayTrusted && p.supportsReliableFragmentCustody() {
 		fragments, recipe = req.FragmentOriginalsVersion, req.FragmentViewRecipeVersion
 	}
@@ -1219,6 +1227,9 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 	}
 	if req.BestEffortLiveTcpOriginalsVersion != 0 && physicalRelayTrusted && p.supportsBestEffortLiveTCPRoute() {
 		bestEffortLiveTCP = req.BestEffortLiveTcpOriginalsVersion
+	}
+	if req.ReliableLiveTcpOriginalsVersion != 0 && physicalRelayTrusted && p.supportsReliableLiveTCPRoute() {
+		reliableLiveTCP = req.ReliableLiveTcpOriginalsVersion
 	}
 	if req.BestEffortReplayRelayVersion != 0 && physicalRelayTrusted && p.supportsBestEffortReplayRelay() {
 		bestEffortReplayRelay = req.BestEffortReplayRelayVersion
@@ -1249,6 +1260,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		OfflineTCPOriginalsVersion:             offlineTCPOriginals,
 		ReliableOfflineTCPOriginalsVersion:     reliableOfflineTCPOriginals,
 		BestEffortLiveTCPOriginalsVersion:      bestEffortLiveTCP,
+		ReliableLiveTCPOriginalsVersion:        reliableLiveTCP,
 	})
 	if err != nil {
 		return &management.ProcessorRegistrationResponse{
@@ -1357,6 +1369,7 @@ func (p *Processor) RegisterProcessor(ctx context.Context, req *management.Proce
 		OfflineTcpOriginalsVersion:             offlineTCPOriginals,
 		ReliableOfflineTcpOriginalsVersion:     reliableOfflineTCPOriginals,
 		BestEffortLiveTcpOriginalsVersion:      bestEffortLiveTCP,
+		ReliableLiveTcpOriginalsVersion:        reliableLiveTCP,
 		AcceptedForwardingMode:                 mode, AcceptedEventApiMajor: apiMajor, AcceptedEventKinds: kinds, AcceptedSemanticProfileRevision: profileRevision, ForwardingNotice: notice,
 	}, nil
 }

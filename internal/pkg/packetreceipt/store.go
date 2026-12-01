@@ -70,6 +70,7 @@ type custodyState struct {
 	FragmentOriginalsVersion     uint32                     `json:"fragment_originals_version,omitempty"`
 	LiveFragmentOriginalsVersion uint32                     `json:"live_fragment_originals_version,omitempty"`
 	OfflineTCPOriginalsVersion   uint32                     `json:"offline_tcp_originals_version,omitempty"`
+	LiveTCPOriginalsVersion      uint32                     `json:"live_tcp_originals_version,omitempty"`
 	StoreID                      string                     `json:"store_id"`
 	Protection                   string                     `json:"protection"`
 	Destination                  string                     `json:"destination"`
@@ -105,7 +106,7 @@ func sessionKey(id *data.RawPacketIdentity) (string, error) {
 }
 
 func (s *Store) validateState() error {
-	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
+	if !validCustodyFormat(s.state.Version, s.state.OfflineProvenanceVersion, s.state.FragmentOriginalsVersion, s.state.LiveFragmentOriginalsVersion, s.state.OfflineTCPOriginalsVersion, s.state.LiveTCPOriginalsVersion) || s.state.StoreID != s.identity.StoreID || s.state.Protection != s.config.Protection || s.state.Destination != s.config.DestinationID || s.state.Sessions == nil || len(s.state.Sessions) > s.config.MaxSessions {
 		return errors.New("raw custody checkpoint identity or bounds rejected")
 	}
 	count := 0
@@ -188,18 +189,22 @@ func batchMatches(id *data.RawPacketIdentity, b *data.PacketBatch) bool {
 
 func (s *Store) validatePayloadWire(encoded []byte) error {
 	state := s.state
-	return validateBatchWireWithTCPProfile(encoded, s.config.MaxRecordBytes, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion)
+	return validateBatchWireWithOriginals(encoded, s.config.MaxRecordBytes, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion, state.LiveTCPOriginalsVersion)
 }
 
 func (s *Store) validatePayloadBatch(batch *data.PacketBatch) error {
 	state := s.state
-	if err := packetwire.ValidateDurablePacketBatchWithTCPOriginals(batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion); err != nil {
+	if err := packetwire.ValidateDurablePacketBatchWithOriginals(batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion, state.LiveTCPOriginalsVersion); err != nil {
 		return err
 	}
-	if !packetwire.HasOfflineTCPOriginals(batch) {
+	switch {
+	case packetwire.HasLiveTCPOriginals(batch):
+		return grpcadapter.VerifyPacketBatchWithLiveTCPOriginals(batch)
+	case packetwire.HasOfflineTCPOriginals(batch):
+		return grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch)
+	default:
 		return nil
 	}
-	return grpcadapter.VerifyPacketBatchWithOfflineTCPOriginals(batch)
 }
 
 func (s *Store) clone() custodyState {
@@ -293,9 +298,9 @@ func (s *Store) Accept(message *data.ReliablePacketMessage) (*data.RawPacketRece
 		if proto.Size(message.Batch) > s.config.MaxRecordBytes {
 			return nil, false, errors.New("raw payload record limit exceeded")
 		}
-		if packetwire.HasOfflineTCPOriginals(message.Batch) {
+		if packetwire.HasOfflineTCPOriginals(message.Batch) || packetwire.HasLiveTCPOriginals(message.Batch) {
 			state := s.state
-			if err := packetwire.ValidateDurablePacketBatchHeadersWithTCPOriginals(message.Batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion); err != nil {
+			if err := packetwire.ValidateDurablePacketBatchHeadersWithOriginals(message.Batch, state.OfflineProvenanceVersion, state.FragmentOriginalsVersion, state.LiveFragmentOriginalsVersion, state.OfflineTCPOriginalsVersion, state.LiveTCPOriginalsVersion); err != nil {
 				return nil, false, err
 			}
 		}

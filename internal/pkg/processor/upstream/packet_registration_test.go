@@ -36,8 +36,10 @@ type packetRegistrationService struct {
 	bestEffortReplayOffer         atomic.Uint32
 	offlineTCPReplayOffer         atomic.Uint32
 	reliableOfflineTCPReplayOffer atomic.Uint32
+	reliableLiveTCPOffer          atomic.Uint32
 	reliablePayloads              atomic.Int64
 	relayHandler                  func(data.RelayDataService_StreamRelayPacketsServer) error
+	reliableHandler               func(data.ReliablePacketService_StreamReliablePacketsServer, *data.ReliablePacketMessage) error
 }
 
 func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *management.ProcessorRegistration) (*management.ProcessorRegistrationResponse, error) {
@@ -47,6 +49,7 @@ func (s *packetRegistrationService) RegisterProcessor(ctx context.Context, req *
 	s.bestEffortReplayOffer.Store(req.BestEffortReplayRelayVersion)
 	s.offlineTCPReplayOffer.Store(req.OfflineTcpOriginalsVersion)
 	s.reliableOfflineTCPReplayOffer.Store(req.ReliableOfflineTcpOriginalsVersion)
+	s.reliableLiveTCPOffer.Store(req.ReliableLiveTcpOriginalsVersion)
 	return s.candidateService.RegisterProcessor(ctx, req)
 }
 
@@ -68,6 +71,9 @@ func (s *packetRegistrationService) StreamReliablePackets(stream data.ReliablePa
 		if err := stream.SendHeader(streamregistration.Packet.Confirmation(stream.Context())); err != nil {
 			return err
 		}
+	}
+	if s.reliableHandler != nil {
+		return s.reliableHandler(stream, open)
 	}
 	if err := stream.Send(&data.ReliablePacketControl{ProtocolVersion: 1, Identity: open.Identity}); err != nil {
 		return err

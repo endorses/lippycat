@@ -19,6 +19,8 @@ import (
 // Version 4 adds durable sender retirement; it supports either provenance profile.
 // Version 5 adds physical fragment groups and requires exact file provenance.
 // Version 6 adds live physical fragment groups independently of file profiles.
+// Version 7 adds physical TCP SIP groups for finite file input.
+// Version 8 adds live physical TCP SIP groups independently of file profiles.
 func (s *Spool) validCheckpointIdentity(next state) bool {
 	if !s.matches(next.Identity) || !validCheckpointProfile(next) {
 		return false
@@ -32,7 +34,8 @@ func (s *Spool) validCheckpointIdentity(next state) bool {
 func validCheckpointProfile(next state) bool {
 	if next.Version < fragmentOriginalsCheckpointVersion && next.FragmentOriginalsVersion != 0 ||
 		next.Version < liveFragmentCheckpointVersion && next.LiveFragmentOriginalsVersion != 0 ||
-		next.Version < offlineTCPCheckpointVersion && next.OfflineTCPOriginalsVersion != 0 {
+		next.Version < offlineTCPCheckpointVersion && next.OfflineTCPOriginalsVersion != 0 ||
+		next.Version < liveTCPCheckpointVersion && next.LiveTCPOriginalsVersion != 0 {
 		return false
 	}
 	switch next.Version {
@@ -53,6 +56,14 @@ func validCheckpointProfile(next state) bool {
 			next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion &&
 			next.FragmentOriginalsVersion <= packetwire.FragmentOriginalsVersion &&
 			next.LiveFragmentOriginalsVersion <= packetwire.LiveFragmentOriginalsVersion
+	case liveTCPCheckpointVersion:
+		return next.LiveTCPOriginalsVersion == packetwire.LiveTCPOriginalsVersion &&
+			next.OfflineProvenanceVersion <= packetwire.OfflineProvenanceVersion &&
+			next.FragmentOriginalsVersion <= packetwire.FragmentOriginalsVersion &&
+			next.LiveFragmentOriginalsVersion <= packetwire.LiveFragmentOriginalsVersion &&
+			next.OfflineTCPOriginalsVersion <= packetwire.OfflineTCPOriginalsVersion &&
+			(next.FragmentOriginalsVersion == 0 && next.OfflineTCPOriginalsVersion == 0 ||
+				next.OfflineProvenanceVersion == packetwire.OfflineProvenanceVersion)
 	default:
 		return false
 	}
@@ -134,6 +145,7 @@ func (s *Spool) RotateCaptureEpoch(ctx context.Context, newEpoch string) error {
 		FragmentOriginalsVersion:     s.state.FragmentOriginalsVersion,
 		LiveFragmentOriginalsVersion: s.state.LiveFragmentOriginalsVersion,
 		OfflineTCPOriginalsVersion:   s.state.OfflineTCPOriginalsVersion,
+		LiveTCPOriginalsVersion:      s.state.LiveTCPOriginalsVersion,
 	}
 	if s.state.DestinationAccess != nil {
 		access := *s.state.DestinationAccess

@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetreceipt"
+	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -47,26 +50,30 @@ func TestHuntVoIPLiveTCPOriginalsReachCentralPCAP(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, unix.Close(fd)) })
 
-	for _, route := range []struct {
-		name   string
-		relays []string
-	}{
-		{name: "direct"},
-		{name: "one relay", relays: []string{"live-tcp-relay-1"}},
-		{name: "two relays", relays: []string{"live-tcp-relay-1", "live-tcp-relay-2"}},
-	} {
-		t.Run(route.name, func(t *testing.T) {
-			t.Run("IPv4", func(t *testing.T) {
-				testHuntVoIPLiveTCPOriginalsCentralPCAP(t, recv, tx, fd, false, route.relays)
+	runRoutes := func(t *testing.T, reliable bool) {
+		for _, route := range []struct {
+			name   string
+			relays []string
+		}{
+			{name: "direct"},
+			{name: "one relay", relays: []string{"live-tcp-relay-1"}},
+			{name: "two relays", relays: []string{"live-tcp-relay-1", "live-tcp-relay-2"}},
+		} {
+			t.Run(route.name, func(t *testing.T) {
+				t.Run("IPv4", func(t *testing.T) {
+					testHuntVoIPLiveTCPOriginalsCentralPCAP(t, recv, tx, fd, false, reliable, route.relays)
+				})
+				t.Run("IPv6", func(t *testing.T) {
+					testHuntVoIPLiveTCPOriginalsCentralPCAP(t, recv, tx, fd, true, reliable, route.relays)
+				})
 			})
-			t.Run("IPv6", func(t *testing.T) {
-				testHuntVoIPLiveTCPOriginalsCentralPCAP(t, recv, tx, fd, true, route.relays)
-			})
-		})
+		}
 	}
+	runRoutes(t, false)
+	t.Run("reliable", func(t *testing.T) { runRoutes(t, true) })
 }
 
-func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link, fd int, ipv6 bool, relayIDs []string) {
+func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link, fd int, ipv6, reliable bool, relayIDs []string) {
 	t.Helper()
 	dir := t.TempDir()
 	output, calls := filepath.Join(dir, "selected.pcap"), filepath.Join(dir, "calls")
@@ -83,6 +90,23 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 	} else {
 		terminalFilters = filters
 	}
+	flags := []string{"--tls-ca=" + trust, "--sip-port=5060", "--preserve-tcp-originals"}
+	var origin packetspool.Config
+	var retained []relayFragmentFrame
+	if reliable {
+		flags = append(flags, "--packet-delivery-profile=reliable")
+		id := identities[terminal]
+		if len(relayIDs) == 0 {
+			origin = configureReliableFragmentReplay(t, &config, dir, edge, id.cert, id.key)
+		} else {
+			origin = initializeCentralFragmentOrigin(t, dir, edge, terminal, id.cert)
+			config.PacketCustody = terminalFragmentStore(t, dir, terminal, id)
+			flags = append(flags, "--packet-ack-scope=central")
+		}
+		_, retained = seedReliableLiveTCPOriginals(t, origin, ipv6)
+	} else {
+		flags = append(flags, "--packet-delivery-profile=best-effort")
+	}
 	p, err := processor.New(config)
 	require.NoError(t, err)
 	join := startVoIPReplayProcessor(t, p, terminalFilters...)
@@ -95,7 +119,7 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 	id := identities[edge]
 	stop := startLiveVoIPHunter(t, dir, recv.Attrs().Name, upstream, edge, id.cert, id.key, func(err error) {
 		assert.NoError(t, err)
-	}, "--tls-ca="+trust, "--sip-port=5060", "--preserve-tcp-originals", "--packet-delivery-profile=best-effort")
+	}, flags...)
 	hunterLog := filepath.Join(dir, "hunter.log")
 	require.Eventually(t, func() bool {
 		status, err := ingress.GetHunterStatus(t.Context(), &management.StatusRequest{HunterId: edge})
@@ -105,6 +129,18 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 		log, err := os.ReadFile(hunterLog)
 		return err == nil && strings.Contains(string(log), "Packet capture started")
 	}, 12*time.Second, 25*time.Millisecond, "hunter did not activate its negotiated live stream")
+	if reliable {
+		require.Eventually(t, func() bool {
+			status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+			if err != nil {
+				return false
+			}
+			stats := status.GetProcessorStats()
+			reports := stats.GetPacketBatchReports().GetReports()
+			return len(reports) == 1 && reports[0].GetReplay() == management.PacketBatchReplay_PACKET_BATCH_REPLAY_HISTORICAL &&
+				stats.GetRawPackets().GetReceiver().GetCheckpointedPacketProducts() == 1
+		}, 5*time.Second, 20*time.Millisecond, "terminal did not checkpoint the retained TCP group as historical")
+	}
 
 	physical, inherited, coalesced := writeTCPReplayFixture(t, filepath.Join(dir, "fixture.pcap"), ipv6)
 	start := time.Now().Truncate(time.Microsecond)
@@ -115,10 +151,23 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 		require.NoError(t, unix.Sendto(fd, frame, 0, &unix.SockaddrLinklayer{Ifindex: tx.Attrs().Index}))
 	}
 	minimum := int64(24 + 4*16 + len(physical[0].data) + len(physical[1].data) + len(inherited) + len(coalesced))
+	wantProducts := uint64(3)
+	if reliable {
+		wantProducts++
+		for _, frame := range retained {
+			minimum += int64(16 + len(frame.frame))
+		}
+	}
 	require.Eventually(t, func() bool {
 		stat, err := os.Stat(output)
-		return err == nil && stat.Size() >= minimum && p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == 3
+		return err == nil && stat.Size() >= minimum && p.GetStats().PacketWorkCounters.GetProcessedPacketProducts() == wantProducts
 	}, 5*time.Second, 20*time.Millisecond, "terminal did not write the contributors and both synthesized messages")
+	if reliable {
+		require.Eventually(t, func() bool {
+			status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
+			return err == nil && status.GetProcessorStats().GetRawPackets().GetReceiver().GetCheckpointedPacketProducts() == wantProducts
+		}, 5*time.Second, 20*time.Millisecond, "terminal did not checkpoint all logical SIP products")
+	}
 
 	status, err := p.GetHunterStatus(t.Context(), &management.StatusRequest{})
 	require.NoError(t, err)
@@ -126,8 +175,15 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 	reports := stats.GetPacketBatchReports().GetReports()
 	require.Len(t, reports, 1)
 	require.Equal(t, edge, reports[0].GetSourceId())
-	require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, reports[0].GetReplay())
-	require.Nil(t, stats.GetRawPackets().GetReceiver())
+	if reliable {
+		require.Zero(t, stats.GetRawPackets().GetReceiver().GetDuplicatePacketProducts())
+		require.NotNil(t, reports[0].Duplicate)
+		require.False(t, *reports[0].Duplicate)
+		require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_DECLARED_CURRENT, reports[0].GetReplay(), "the last synthesized message remains an ordinary live packet")
+	} else {
+		require.Equal(t, management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, reports[0].GetReplay())
+		require.Nil(t, stats.GetRawPackets().GetReceiver())
+	}
 	if len(relayIDs) != 0 {
 		require.Equal(t, management.PacketBatchIngress_PACKET_BATCH_INGRESS_RELAY, reports[0].GetIngress())
 		require.Equal(t, relayIDs[0], reports[0].GetPeerId())
@@ -146,9 +202,16 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 	}
 	join()
 
+	if reliable {
+		assertLiveTCPDurableState(t, origin, config.PacketCustody.Store, wantProducts)
+	}
 	actual := readRelayFragmentReplay(t, output)
-	require.Len(t, actual, 4)
-	for i, frame := range actual {
+	require.Len(t, actual, len(retained)+4)
+	if len(retained) != 0 {
+		require.Equal(t, retained, actual[:len(retained)])
+	}
+	native := actual[len(retained):]
+	for i, frame := range native {
 		require.Equal(t, len(frame.frame), frame.captured)
 		require.Equal(t, len(frame.frame), frame.length)
 		require.GreaterOrEqual(t, frame.timestampNS, start.UnixNano())
@@ -166,8 +229,40 @@ func testHuntVoIPLiveTCPOriginalsCentralPCAP(t *testing.T, recv, tx netlink.Link
 	}
 	paths, err := filepath.Glob(filepath.Join(calls, "*.pcap"))
 	require.NoError(t, err)
-	require.Len(t, paths, 1)
-	require.Equal(t, actual, readRelayFragmentReplay(t, paths[0]))
+	wantCalls := [][]relayFragmentFrame{native}
+	if len(retained) != 0 {
+		wantCalls = append(wantCalls, retained)
+	}
+	var actualCalls [][]relayFragmentFrame
+	for _, path := range paths {
+		actualCalls = append(actualCalls, readRelayFragmentReplay(t, path))
+	}
+	require.ElementsMatch(t, wantCalls, actualCalls)
+}
+
+func assertLiveTCPDurableState(t *testing.T, origin packetspool.Config, receiver packetreceipt.StoreConfig, products uint64) {
+	t.Helper()
+	spool, err := packetspool.Open(origin)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, spool.Close()) }()
+	require.Equal(t, packetwire.LiveTCPOriginalsVersion, spool.LiveTCPOriginalsVersion())
+	require.Zero(t, spool.OfflineProvenanceVersion())
+	require.Zero(t, spool.LiveFragmentOriginalsVersion())
+	status := spool.Status()
+	require.Equal(t, origin.AckScope, status.Identity.AckScope)
+	require.Equal(t, origin.DestinationID, status.Identity.DestinationID)
+	require.Equal(t, products, status.LastSequence)
+	require.Equal(t, status.LastSequence, status.AckedSequence)
+	require.Zero(t, status.PendingRecords)
+
+	store, err := packetreceipt.Open(receiver)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, store.Close()) }()
+	require.Equal(t, packetwire.LiveTCPOriginalsVersion, store.LiveTCPOriginalsVersion())
+	require.Zero(t, store.OfflineProvenanceVersion())
+	require.Zero(t, store.LiveFragmentOriginalsVersion())
+	require.EqualValues(t, products, store.Stats().HistoryRecords)
+	require.Zero(t, store.Stats().PendingRecords)
 }
 
 func TestHuntVoIPBestEffortLiveTCPRelayDenialKeepsCaptureClosed(t *testing.T) {

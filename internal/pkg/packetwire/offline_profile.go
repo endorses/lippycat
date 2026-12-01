@@ -177,6 +177,7 @@ const (
 	offlineFragmentSchema
 	liveFragmentSchema
 	offlineTCPSchema
+	liveTCPSchema
 )
 
 type offlineProfileKind uint8
@@ -204,6 +205,8 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 			return offlineMessage, liveFragmentSchema, true
 		case OfflineTCPOriginalsFieldNumber:
 			return offlineMessage, offlineTCPSchema, true
+		case LiveTCPOriginalsFieldNumber:
+			return offlineMessage, liveTCPSchema, true
 		}
 		return offlineMessage, offlineSidecarSchema, number == OfflineProvenanceFieldNumber
 	case offlineSidecarSchema:
@@ -251,20 +254,21 @@ func offlineProfileField(schema offlineProfileSchema, number protowire.Number) (
 }
 
 type durableProfileScan struct {
-	file, fileGroups, liveGroups, tcp bool
-	seenFile, seenFileGroups          bool
-	seenLive, seenTCP                 bool
+	file, fileGroups, liveGroups, offlineTCP, liveTCP bool
+	seenFile, seenFileGroups, seenOfflineTCP          bool
+	seenLiveGroups, seenLiveTCP                       bool
 }
 
 func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error {
-	if schema == offlineFragmentSchema {
+	switch schema {
+	case offlineFragmentSchema:
 		return signedwire.Validate(raw, (&data.OfflineFragmentOriginals{}).ProtoReflect().Descriptor())
-	}
-	if schema == liveFragmentSchema {
+	case liveFragmentSchema:
 		return signedwire.Validate(raw, (&data.LiveFragmentOriginals{}).ProtoReflect().Descriptor())
-	}
-	if schema == offlineTCPSchema {
+	case offlineTCPSchema:
 		return signedwire.Validate(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor())
+	case liveTCPSchema:
+		return signedwire.Validate(raw, (&data.LiveTCPOriginals{}).ProtoReflect().Descriptor())
 	}
 	closed := schema >= offlineSidecarSchema
 	var seen uint32
@@ -344,29 +348,33 @@ func (s *durableProfileScan) scan(raw []byte, schema offlineProfileSchema) error
 }
 
 func (s *durableProfileScan) allowPacketSidecar(number protowire.Number) error {
+	seenLive := s.seenLiveGroups || s.seenLiveTCP
 	switch number {
 	case OfflineTCPOriginalsFieldNumber:
-		if !s.tcp || s.seenLive || s.seenFileGroups {
+		if !s.offlineTCP || seenLive || s.seenFileGroups {
 			return ErrOfflineTCPOriginalsUnsupported
 		}
-		s.seenFile, s.seenTCP = true, true
+		s.seenFile, s.seenOfflineTCP = true, true
 	case LiveTCPOriginalsFieldNumber:
-		return ErrLiveTCPOriginalsUnsupported
+		if !s.liveTCP || s.seenFile || s.seenLiveGroups {
+			return ErrLiveTCPOriginalsUnsupported
+		}
+		s.seenLiveTCP = true
 	case OfflineProvenanceFieldNumber:
-		if !s.file || s.seenLive {
+		if !s.file || seenLive {
 			return ErrOfflineProvenanceUnsupported
 		}
 		s.seenFile = true
 	case OfflineFragmentOriginalsFieldNumber:
-		if !s.fileGroups || s.seenLive || s.seenTCP {
+		if !s.fileGroups || seenLive || s.seenOfflineTCP {
 			return ErrFragmentOriginalsUnsupported
 		}
 		s.seenFile, s.seenFileGroups = true, true
 	case LiveFragmentOriginalsFieldNumber:
-		if !s.liveGroups || s.seenFile {
+		if !s.liveGroups || s.seenFile || s.seenLiveTCP {
 			return ErrLiveFragmentOriginalsUnsupported
 		}
-		s.seenLive = true
+		s.seenLiveGroups = true
 	}
 	return nil
 }

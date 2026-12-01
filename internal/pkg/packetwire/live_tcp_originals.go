@@ -36,6 +36,10 @@ func ValidateBatchWithLiveTCPOriginals(batch *data.PacketBatch, view uint32) err
 	if view != OriginalPacketViewProfile {
 		return ErrLiveTCPOriginalsUnsupported
 	}
+	return validateLiveTCPBatch(batch, true)
+}
+
+func validateLiveTCPBatch(batch *data.PacketBatch, requireIdentity bool) error {
 	if proto.Size(batch) > constants.MaxGRPCMessageSize {
 		return errors.New("live TCP SIP batch exceeds the gRPC message limit")
 	}
@@ -46,14 +50,14 @@ func ValidateBatchWithLiveTCPOriginals(batch *data.PacketBatch, view uint32) err
 		return err
 	}
 	for i, packet := range batch.Packets {
-		if err := validateLiveTCPPacket(batch, packet); err != nil {
+		if err := validateLiveTCPPacket(batch, packet, requireIdentity); err != nil {
 			return fmt.Errorf("packet %d: %w", i, err)
 		}
 	}
 	return nil
 }
 
-func validateLiveTCPPacket(batch *data.PacketBatch, packet *data.CapturedPacket) error {
+func validateLiveTCPPacket(batch *data.PacketBatch, packet *data.CapturedPacket, requireIdentity bool) error {
 	if packet == nil {
 		return errors.New("nil live packet")
 	}
@@ -64,7 +68,7 @@ func validateLiveTCPPacket(batch *data.PacketBatch, packet *data.CapturedPacket)
 		}
 		return validatePacketView(packet, OriginalPacketViewProfile)
 	}
-	if !validLiveFragmentIdentifier(batch.HunterId) || len(batch.LearnedEvidenceVersions) != 0 ||
+	if (requireIdentity || batch.HunterId != "") && !validLiveFragmentIdentifier(batch.HunterId) || len(batch.LearnedEvidenceVersions) != 0 ||
 		batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_UNSPECIFIED {
 		return ErrLiveTCPOriginalsUnsupported
 	}

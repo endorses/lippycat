@@ -155,8 +155,15 @@ func decodedFileObservation(source pipeline.SourceProvenance, envelope *pipeline
 
 func observationNamespace(source pipeline.SourceProvenance, envelope *pipeline.PacketEnvelope, packet gopacket.Packet, context BatchContext) (string, string) {
 	scope := source.ObservationScope
-	if _, known := scope.LiveHandleIndex(); known && context.TrustedOrigin && source.Kind == pipeline.SourceGRPC && envelope != nil && envelope.FragmentOriginals != nil {
-		return key("live-fragments", scope.NodeID(), scope.ProducerSessionID(), scope.CaptureEpoch()), key("live-fragments", scope.LocalKey())
+	if handle, known := scope.LiveHandleIndex(); known && context.TrustedOrigin && source.Kind == pipeline.SourceGRPC && envelope != nil {
+		if envelope.FragmentOriginals != nil {
+			return key("live-fragments", scope.NodeID(), scope.ProducerSessionID(), scope.CaptureEpoch()), key("live-fragments", scope.LocalKey())
+		}
+		if tcp := envelope.LiveTCPProvenance; tcp != nil && len(envelope.TCPOriginals) != 0 && len(envelope.TCPOriginals) == len(envelope.TCPOriginalOrdinals) &&
+			tcp.CaptureEpoch != "" && tcp.CaptureEpoch == scope.CaptureEpoch() && tcp.HandleIndex == handle &&
+			scope.NodeID() == source.NodeID && scope.ProducerSessionID() == source.ProducerSessionID {
+			return key("live-tcp", scope.NodeID(), scope.ProducerSessionID(), scope.CaptureEpoch()), key("live-tcp", scope.LocalKey())
+		}
 	}
 	native := source.Kind == pipeline.SourcePCAPReplay || source.Kind == pipeline.SourceLiveCapture
 	file := !native && decodedFileObservation(source, envelope)

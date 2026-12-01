@@ -2,9 +2,11 @@ package packetwire
 
 import (
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -84,4 +86,115 @@ func TestDurableOfflineTCPBoundsAndProfileCollision(t *testing.T) {
 	require.ErrorContains(t, ValidateDurablePacketBatchWireWithTCPOriginals(encode(duplicate), file, ip, live, tcpVersion), "duplicate")
 	tcp.OfflineTcpOriginals.Records = make([]*data.OfflineTCPRecord, MaxOfflineTCPOriginalRecords+1)
 	require.Error(t, ValidateDurablePacketBatchWireWithTCPOriginals(encode(tcp), file, ip, live, tcpVersion))
+}
+
+func durableLiveTCPFixture() *data.PacketBatch {
+	return &data.PacketBatch{Packets: []*data.CapturedPacket{{
+		Data: []byte{1}, CaptureLength: 1, OriginalLength: 1, LinkType: 1,
+		TimestampNs: time.Unix(10, 2).UnixNano(), InterfaceName: "eth0", InterfaceIndex: 7,
+		Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: "call"}},
+		LiveTcpOriginals: &data.LiveTCPOriginals{
+			Version: LiveTCPOriginalsVersion, CaptureEpoch: "native-capture", PolicyGeneration: 1,
+			OriginalLinkType: 1, CompletionOrdinal: 12,
+			Records: []*data.LiveTCPRecord{{
+				Data: []byte{2}, PhysicalOrdinal: 12,
+				Capture: &data.OfflineCaptureInfo{Timestamp: &data.OfflineCaptureTime{Seconds: 10, Nanoseconds: 2}, CaptureLength: 1, OriginalLength: 1, InterfaceIndex: 7},
+			}},
+		},
+	}}}
+}
+
+func TestDurableLiveTCPProfileIdentityAndBatchCollisions(t *testing.T) {
+	batch := durableLiveTCPFixture()
+	const file, fileGroups = OfflineProvenanceVersion, FragmentOriginalsVersion
+	const liveGroups, fileTCP, liveTCP = LiveFragmentOriginalsVersion, OfflineTCPOriginalsVersion, LiveTCPOriginalsVersion
+	require.NoError(t, ValidateDurablePacketBatchHeadersWithOriginals(batch, 0, 0, 0, 0, liveTCP))
+	require.ErrorIs(t, ValidateDurablePacketBatchWithOriginals(batch, 0, 0, 0, 0, liveTCP), ErrLiveTCPOriginalsUnsupported)
+	batch.HunterId = "edge\x00"
+	require.ErrorIs(t, ValidateDurablePacketBatchHeadersWithOriginals(batch, 0, 0, 0, 0, liveTCP), ErrLiveTCPOriginalsUnsupported)
+	batch.HunterId, batch.ProducerSessionId, batch.CaptureEpoch, batch.Sequence = "edge", "producer-session", "durable-epoch", 1
+	wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(batch)
+	require.NoError(t, err)
+	require.NoError(t, ValidateDurablePacketBatchWireWithOriginals(wire, 0, 0, 0, 0, liveTCP))
+	require.NoError(t, ValidateDurablePacketBatchWireWithOriginals(wire, file, fileGroups, liveGroups, fileTCP, liveTCP))
+	require.NoError(t, ValidateDurablePacketBatchWithOriginals(batch, file, fileGroups, liveGroups, fileTCP, liveTCP))
+	unchanged, err := proto.MarshalOptions{Deterministic: true}.Marshal(batch)
+	require.NoError(t, err)
+	require.Equal(t, wire, unchanged)
+	require.ErrorIs(t, ValidateDurablePacketBatchWireWithOriginals(wire, file, fileGroups, liveGroups, fileTCP, 0), ErrLiveTCPOriginalsUnsupported)
+	require.ErrorIs(t, ValidateDurablePacketBatchHeadersWithOriginals(batch, file, fileGroups, liveGroups, fileTCP, liveTCP+1), ErrLiveTCPOriginalsUnsupported)
+	require.ErrorIs(t, ValidateDurablePacketBatchWithOriginals(batch, file, fileGroups, liveGroups, fileTCP, 0), ErrLiveTCPOriginalsUnsupported)
+
+	live := batch.Packets[0]
+	_, filePacket := offlineCodecFixture(t, time.Unix(10, 2).UTC())
+	for _, other := range []*data.CapturedPacket{
+		filePacket,
+		{OfflineFragmentOriginals: &data.OfflineFragmentOriginals{}},
+		{LiveFragmentOriginals: &data.LiveFragmentOriginals{}},
+		{OfflineTcpOriginals: &data.OfflineTCPOriginals{}},
+	} {
+		for _, ordered := range [][]*data.CapturedPacket{{live, other}, {other, live}} {
+			mixed := &data.PacketBatch{HunterId: "edge", Packets: ordered}
+			wire, err := proto.Marshal(mixed)
+			require.NoError(t, err)
+			require.Error(t, ValidateDurablePacketBatchWireWithOriginals(wire, file, fileGroups, liveGroups, fileTCP, liveTCP))
+			require.Error(t, ValidateDurablePacketBatchHeadersWithOriginals(mixed, file, fileGroups, liveGroups, fileTCP, liveTCP))
+			require.Error(t, ValidateDurablePacketBatchWithOriginals(mixed, file, fileGroups, liveGroups, fileTCP, liveTCP))
+		}
+	}
+	// Prepared stores keep file and live representations in separate batches.
+	fileBatch := &data.PacketBatch{HunterId: "edge", Packets: []*data.CapturedPacket{filePacket}}
+	fileWire, err := proto.Marshal(fileBatch)
+	require.NoError(t, err)
+	require.NoError(t, ValidateDurablePacketBatchWireWithOriginals(fileWire, file, fileGroups, liveGroups, fileTCP, liveTCP))
+	require.NoError(t, ValidateDurablePacketBatchWithOriginals(fileBatch, file, fileGroups, liveGroups, fileTCP, liveTCP))
+}
+
+func TestDurableLiveTCPPredecodeRejectsUnboundedOrAmbiguousRecords(t *testing.T) {
+	const version = LiveTCPOriginalsVersion
+	wrap := func(field protowire.Number, bytes []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(nil, field, protowire.BytesType), bytes)
+	}
+	validGroup, err := proto.Marshal(durableLiveTCPFixture().Packets[0].LiveTcpOriginals)
+	require.NoError(t, err)
+	sidecar := wrap(LiveTCPOriginalsFieldNumber, validGroup)
+	for name, packet := range map[string][]byte{
+		"duplicate sidecar": append(append([]byte(nil), sidecar...), sidecar...),
+		"oversized epoch":   wrap(LiveTCPOriginalsFieldNumber, wrap(2, make([]byte, observationscope.MaxIdentifierBytes+1))),
+		"ambiguous record":  wrap(LiveTCPOriginalsFieldNumber, wrap(6, append(wrap(1, []byte{1}), wrap(1, []byte{2})...))),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Error(t, ValidateDurablePacketBatchWireWithOriginals(wrap(4, packet), 0, 0, 0, 0, version))
+		})
+	}
+	batch := durableLiveTCPFixture()
+	group := batch.Packets[0].LiveTcpOriginals
+	group.Records = append(group.Records, make([]*data.LiveTCPRecord, MaxLiveTCPOriginalRecords)...)
+	wire, err := proto.Marshal(batch)
+	require.NoError(t, err)
+	require.Error(t, ValidateDurablePacketBatchWireWithOriginals(wire, 0, 0, 0, 0, version))
+}
+
+func TestDurableLiveTCPRejectsSelectionAndMonitorAuthority(t *testing.T) {
+	const version = LiveTCPOriginalsVersion
+	for name, alter := range map[string]func(*data.PacketBatch){
+		"learned profile":  func(batch *data.PacketBatch) { batch.LearnedEvidenceVersions = []uint32{1} },
+		"malformed policy": func(batch *data.PacketBatch) { batch.SignedCapturePolicy = []byte{0xff} },
+		"monitor analysis": func(batch *data.PacketBatch) { batch.MonitorEventAnalysis = data.MonitorEventAnalysis(1) },
+		"fallback selection proof": func(batch *data.PacketBatch) {
+			batch.Packets = append(batch.Packets, &data.CapturedPacket{CaptureSelectionProof: []byte{1}})
+		},
+		"unknown SIP attribution": func(batch *data.PacketBatch) {
+			batch.Packets[0].Metadata.Sip.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 100, protowire.VarintType), 1))
+		},
+		"completion mismatch": func(batch *data.PacketBatch) { batch.Packets[0].LiveTcpOriginals.CompletionOrdinal++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			batch := durableLiveTCPFixture()
+			batch.HunterId = "edge"
+			alter(batch)
+			require.Error(t, ValidateDurablePacketBatchHeadersWithOriginals(batch, 0, 0, 0, 0, version))
+			require.Error(t, ValidateDurablePacketBatchWithOriginals(batch, 0, 0, 0, 0, version))
+		})
+	}
 }

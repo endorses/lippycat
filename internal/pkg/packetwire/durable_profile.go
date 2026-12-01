@@ -19,13 +19,19 @@ func ValidateDurablePacketBatchWire(raw []byte, file, fileGroups, liveGroups uin
 // ValidateDurablePacketBatchWireWithTCPOriginals extends the bounded custody
 // preflight to prepared finite TCP SIP groups.
 func ValidateDurablePacketBatchWireWithTCPOriginals(raw []byte, file, fileGroups, liveGroups, tcp uint32) error {
-	if tcp == 0 && liveGroups == 0 {
+	return ValidateDurablePacketBatchWireWithOriginals(raw, file, fileGroups, liveGroups, tcp, 0)
+}
+
+// ValidateDurablePacketBatchWireWithOriginals bounds prepared representations
+// before protobuf decoding. Each batch must use a single physical profile.
+func ValidateDurablePacketBatchWireWithOriginals(raw []byte, file, fileGroups, liveGroups, offlineTCP, liveTCP uint32) error {
+	if offlineTCP == 0 && liveGroups == 0 && liveTCP == 0 {
 		return ValidateDurableOfflineBatchWire(raw, file, fileGroups)
 	}
-	if err := validateDurableProfiles(file, fileGroups, liveGroups, tcp); err != nil {
+	if err := validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP); err != nil {
 		return err
 	}
-	scan := durableProfileScan{file: file != 0, fileGroups: fileGroups != 0, liveGroups: liveGroups != 0, tcp: tcp != 0}
+	scan := durableProfileScan{file: file != 0, fileGroups: fileGroups != 0, liveGroups: liveGroups != 0, offlineTCP: offlineTCP != 0, liveTCP: liveTCP != 0}
 	return scan.scan(raw, offlineBatchSchema)
 }
 
@@ -36,13 +42,22 @@ func ValidateDurablePacketBatchHeaders(batch *data.PacketBatch, file, fileGroups
 // ValidateDurablePacketBatchHeadersWithTCPOriginals checks the selected
 // representation without reconstructing the TCP payload.
 func ValidateDurablePacketBatchHeadersWithTCPOriginals(batch *data.PacketBatch, file, fileGroups, liveGroups, tcp uint32) error {
-	if tcp == 0 && liveGroups == 0 {
+	return ValidateDurablePacketBatchHeadersWithOriginals(batch, file, fileGroups, liveGroups, tcp, 0)
+}
+
+// ValidateDurablePacketBatchHeadersWithOriginals permits the spool to check
+// a selected representation before assigning its durable batch identity.
+func ValidateDurablePacketBatchHeadersWithOriginals(batch *data.PacketBatch, file, fileGroups, liveGroups, offlineTCP, liveTCP uint32) error {
+	if offlineTCP == 0 && liveGroups == 0 && liveTCP == 0 {
 		return ValidateDurableOfflineBatchHeaders(batch, file, fileGroups)
 	}
-	if err := validateDurableProfiles(file, fileGroups, liveGroups, tcp); err != nil {
+	if err := validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP); err != nil {
 		return err
 	}
-	if tcp != 0 && HasOfflineTCPOriginals(batch) {
+	if liveTCP != 0 && HasLiveTCPOriginals(batch) {
+		return validateDurableLiveTCPBatch(batch, false)
+	}
+	if offlineTCP != 0 && HasOfflineTCPOriginals(batch) {
 		if err := validateDurableTCPBatch(batch); err != nil {
 			return err
 		}
@@ -74,13 +89,22 @@ func ValidateDurablePacketBatch(batch *data.PacketBatch, file, fileGroups, liveG
 // ValidateDurablePacketBatchWithTCPOriginals accepts the prepared profiles
 // independently. Custody owners verify exact TCP reconstruction at admission.
 func ValidateDurablePacketBatchWithTCPOriginals(batch *data.PacketBatch, file, fileGroups, liveGroups, tcp uint32) error {
-	if tcp == 0 && liveGroups == 0 {
+	return ValidateDurablePacketBatchWithOriginals(batch, file, fileGroups, liveGroups, tcp, 0)
+}
+
+// ValidateDurablePacketBatchWithOriginals checks an assigned batch against the
+// prepared profiles. Custody owners separately verify physical reconstruction.
+func ValidateDurablePacketBatchWithOriginals(batch *data.PacketBatch, file, fileGroups, liveGroups, offlineTCP, liveTCP uint32) error {
+	if offlineTCP == 0 && liveGroups == 0 && liveTCP == 0 {
 		return ValidateDurableOfflineBatch(batch, file, fileGroups)
 	}
-	if err := validateDurableProfiles(file, fileGroups, liveGroups, tcp); err != nil {
+	if err := validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP); err != nil {
 		return err
 	}
-	if tcp != 0 && HasOfflineTCPOriginals(batch) {
+	if liveTCP != 0 && HasLiveTCPOriginals(batch) {
+		return validateDurableLiveTCPBatch(batch, true)
+	}
+	if offlineTCP != 0 && HasOfflineTCPOriginals(batch) {
 		if err := validateDurableTCPBatch(batch); err != nil {
 			return err
 		}
@@ -92,9 +116,12 @@ func ValidateDurablePacketBatchWithTCPOriginals(batch *data.PacketBatch, file, f
 	return ValidateBatchWithLiveFragmentOriginals(batch, OriginalPacketViewProfile)
 }
 
-func validateDurableProfiles(file, fileGroups, liveGroups, tcp uint32) error {
-	if tcp != 0 && (tcp != OfflineTCPOriginalsVersion || file != OfflineProvenanceVersion) {
+func validateDurableProfiles(file, fileGroups, liveGroups, offlineTCP, liveTCP uint32) error {
+	if offlineTCP != 0 && (offlineTCP != OfflineTCPOriginalsVersion || file != OfflineProvenanceVersion) {
 		return ErrOfflineTCPOriginalsUnsupported
+	}
+	if liveTCP != 0 && liveTCP != LiveTCPOriginalsVersion {
+		return ErrLiveTCPOriginalsUnsupported
 	}
 	if liveGroups != 0 && liveGroups != LiveFragmentOriginalsVersion {
 		return ErrLiveFragmentOriginalsUnsupported
@@ -116,12 +143,8 @@ func validateDurableTCPBatch(batch *data.PacketBatch) error {
 		batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_UNSPECIFIED || len(batch.LearnedEvidenceVersions) != 0 {
 		return ErrOfflineTCPOriginalsUnsupported
 	}
-	if len(batch.SignedCapturePolicy) != 0 {
-		policy, err := filterpolicy.DecodeSignedSnapshot(batch.SignedCapturePolicy)
-		snapshot := policy.GetSnapshot()
-		if err != nil || snapshot == nil || snapshot.OwnerKind != "" && snapshot.OwnerKind != "shared" {
-			return errors.New("finite TCP SIP custody requires an ordinary capture policy")
-		}
+	if !ordinaryTCPPolicy(batch.SignedCapturePolicy) {
+		return errors.New("finite TCP SIP custody requires an ordinary capture policy")
 	}
 	for i, packet := range batch.Packets {
 		if packet == nil || len(packet.ProtoReflect().GetUnknown()) != 0 {
@@ -140,4 +163,30 @@ func validateDurableTCPBatch(batch *data.PacketBatch) error {
 		}
 	}
 	return nil
+}
+
+func validateDurableLiveTCPBatch(batch *data.PacketBatch, requireIdentity bool) error {
+	if len(batch.ProtoReflect().GetUnknown()) != 0 || !ordinaryTCPPolicy(batch.SignedCapturePolicy) ||
+		batch.MonitorEventAnalysis != data.MonitorEventAnalysis_MONITOR_EVENT_ANALYSIS_UNSPECIFIED || len(batch.LearnedEvidenceVersions) != 0 {
+		return ErrLiveTCPOriginalsUnsupported
+	}
+	for i, packet := range batch.Packets {
+		if packet == nil || len(packet.ProtoReflect().GetUnknown()) != 0 || len(packet.CaptureSelectionProof) != 0 || packet.LearnedCaptureEvidence != nil {
+			return fmt.Errorf("packet %d: %w", i, ErrLiveTCPOriginalsUnsupported)
+		}
+		if packet.LiveTcpOriginals != nil && (packet.GetMetadata().GetSip() == nil ||
+			len(packet.Metadata.ProtoReflect().GetUnknown()) != 0 || len(packet.Metadata.Sip.ProtoReflect().GetUnknown()) != 0) {
+			return fmt.Errorf("packet %d: invalid live TCP SIP custody annotations", i)
+		}
+	}
+	return validateLiveTCPBatch(batch, requireIdentity)
+}
+
+func ordinaryTCPPolicy(raw []byte) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	policy, err := filterpolicy.DecodeSignedSnapshot(raw)
+	snapshot := policy.GetSnapshot()
+	return err == nil && snapshot != nil && (snapshot.OwnerKind == "" || snapshot.OwnerKind == "shared")
 }

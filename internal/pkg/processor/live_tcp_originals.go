@@ -25,20 +25,34 @@ func (p *Processor) supportsBestEffortLiveTCPRoute() bool {
 	return p.supportsLiveTCPOriginals() || p.supportsLiveFragmentPacketRelay()
 }
 
+func (p *Processor) supportsReliableLiveTCPIngress() bool {
+	return p.supportsLiveTCPOriginals() && p.packetCustody != nil
+}
+
+func (p *Processor) supportsReliableLiveTCPRoute() bool {
+	return p.supportsReliableLiveTCPIngress() || p.supportsLiveFragmentPacketRelay()
+}
+
 func (p *Processor) checkLiveTCPRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, view, offline uint32, mode management.ForwardingMode) error {
 	if req.LiveTcpOriginalsVersion == 0 {
+		if req.ReliableLiveTcpCapture {
+			return status.Error(codes.InvalidArgument, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
+		}
 		return nil
 	}
+	reliable := req.ReliableLiveTcpCapture
 	if req.LiveTcpOriginalsVersion != packetwire.LiveTCPOriginalsVersion || packetVersion != streamregistration.Version ||
-		view != packetwire.OriginalPacketViewProfile || offline != 0 || mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		view != packetwire.OriginalPacketViewProfile || !reliable && offline != 0 || mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
 		req.EventForwarding.GetRequestedMode() == management.ForwardingMode_FORWARDING_MODE_EVENTS ||
-		req.FragmentOriginalsVersion != 0 || req.LiveFragmentOriginalsVersion != 0 || req.OfflineTcpOriginalsVersion != 0 {
+		req.FragmentOriginalsVersion != 0 && (!reliable || !req.ReliableFragmentReplay) ||
+		req.LiveFragmentOriginalsVersion != 0 && (!reliable || !req.ReliableLiveFragmentCapture) ||
+		req.OfflineTcpOriginalsVersion != 0 && (!reliable || !req.ReliableOfflineTcpOriginals) {
 		return status.Error(codes.InvalidArgument, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	if !radiusStreamSourceTrusted(ctx, req.HunterId) || len(lossPeerFingerprint(ctx)) == 0 {
 		return status.Error(codes.Unauthenticated, "live TCP SIP original registration must match the verified client certificate")
 	}
-	if !p.supportsBestEffortLiveTCPRoute() {
+	if reliable && !p.supportsReliableLiveTCPRoute() || !reliable && !p.supportsBestEffortLiveTCPRoute() {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrLiveTCPOriginalsUnsupported.Error())
 	}
 	return nil
@@ -66,6 +80,13 @@ func verifyLiveTCPRelayBatch(batch *data.PacketBatch) error {
 		return status.Errorf(codes.InvalidArgument, "invalid live TCP SIP original batch: %v", err)
 	}
 	return nil
+}
+
+func verifyReliableLiveTCPBatch(batch *data.PacketBatch, offline, fragments, liveFragments, offlineTCP, liveTCP uint32) error {
+	if err := packetwire.ValidateDurablePacketBatchWithOriginals(batch, offline, fragments, liveFragments, offlineTCP, liveTCP); err != nil {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+	return verifyLiveTCPRelayBatch(batch)
 }
 
 func checkLiveTCPIngressPolicy(batch *data.PacketBatch) error {

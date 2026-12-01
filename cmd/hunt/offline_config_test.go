@@ -313,7 +313,7 @@ func TestPreserveTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	require.True(t, on)
 	viper.Set("hunter.disk_buffer.enabled", true)
 	_, err = resolve("voip")
-	require.ErrorContains(t, err, "require memory-only forwarding")
+	require.ErrorContains(t, err, "legacy disk overflow")
 	viper.Set("hunter.disk_buffer.enabled", false)
 	viper.Set("hunter.packets.delivery_profile", "reliable")
 	for key, value := range map[string]string{
@@ -322,8 +322,13 @@ func TestPreserveTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	} {
 		viper.Set(key, value)
 	}
+	on, err = resolve("voip")
+	require.NoError(t, err)
+	require.True(t, on)
+	viper.Set("hunter.disk_buffer.enabled", true)
 	_, err = resolve("voip")
-	require.ErrorContains(t, err, "reliable TCP SIP originals require finite VoIP file replay")
+	require.ErrorContains(t, err, "disk overflow")
+	viper.Set("hunter.disk_buffer.enabled", false)
 	require.NoError(t, flags.Set("read-file", path))
 	on, err = resolve("voip")
 	require.NoError(t, err)

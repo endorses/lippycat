@@ -6,14 +6,17 @@ const (
 	fragmentCustodyFormat     = 4
 	liveFragmentCustodyFormat = 5
 	offlineTCPCustodyFormat   = 6
+	liveTCPCustodyFormat      = 7
 )
 
 // v3 seals retirement requests until the local consumer joins its output work.
 // v4 additionally fences older readers after physical fragment preparation.
 // v5 independently prepares custody of live fragment originals.
 // v6 independently prepares custody of finite TCP SIP originals.
-func validCustodyFormat(version int, offline, fragments, liveFragments, tcp uint32) bool {
-	if version < fragmentCustodyFormat && fragments != 0 || version < liveFragmentCustodyFormat && liveFragments != 0 || version < offlineTCPCustodyFormat && tcp != 0 {
+// v7 independently prepares custody of live TCP SIP originals.
+func validCustodyFormat(version int, offline, fragments, liveFragments, offlineTCP, liveTCP uint32) bool {
+	if version < fragmentCustodyFormat && fragments != 0 || version < liveFragmentCustodyFormat && liveFragments != 0 ||
+		version < offlineTCPCustodyFormat && offlineTCP != 0 || version < liveTCPCustodyFormat && liveTCP != 0 {
 		return false
 	}
 	switch version {
@@ -29,8 +32,13 @@ func validCustodyFormat(version int, offline, fragments, liveFragments, tcp uint
 		return liveFragments == packetwire.LiveFragmentOriginalsVersion && offline <= packetwire.OfflineProvenanceVersion &&
 			(fragments == 0 || fragments == packetwire.FragmentOriginalsVersion && offline == packetwire.OfflineProvenanceVersion)
 	case offlineTCPCustodyFormat:
-		return tcp == packetwire.OfflineTCPOriginalsVersion && offline == packetwire.OfflineProvenanceVersion &&
+		return offlineTCP == packetwire.OfflineTCPOriginalsVersion && offline == packetwire.OfflineProvenanceVersion &&
 			fragments <= packetwire.FragmentOriginalsVersion && liveFragments <= packetwire.LiveFragmentOriginalsVersion
+	case liveTCPCustodyFormat:
+		return liveTCP == packetwire.LiveTCPOriginalsVersion && offline <= packetwire.OfflineProvenanceVersion &&
+			fragments <= packetwire.FragmentOriginalsVersion && liveFragments <= packetwire.LiveFragmentOriginalsVersion &&
+			offlineTCP <= packetwire.OfflineTCPOriginalsVersion &&
+			(fragments == 0 && offlineTCP == 0 || offline == packetwire.OfflineProvenanceVersion)
 	default:
 		return false
 	}

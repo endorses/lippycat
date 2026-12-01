@@ -953,7 +953,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 	// Retained live groups require the versioned route even when new capture
 	// no longer requests physical groups in this run.
 	liveFragmentContract := h.config.preservesLiveFragmentOriginals() || h.packetSpool != nil && h.packetSpool.LiveFragmentOriginalsVersion() != 0
-	liveTCPContract := h.config.preservesLiveTCPOriginals()
+	liveTCPContract := h.config.preservesLiveTCPOriginals() || h.packetSpool != nil && h.packetSpool.LiveTCPOriginalsVersion() != 0
 	waitForLivePacketReadiness := liveFragmentContract || liveTCPContract
 	captureStarted := !recoveringPackets && !blockedPackets && !h.captureManager.IsOffline() && !waitForLivePacketReadiness && h.filterManager.SharedStartupReady()
 	if !recoveringPackets && !blockedPackets {
@@ -2116,7 +2116,7 @@ func (h *Hunter) ForwardLiveTCPOriginals(info capture.PacketInfo, metadata *data
 		if releaseOriginals != nil {
 			releaseOriginals()
 		}
-		return fmt.Errorf("live TCP SIP originals require owned live best-effort forwarding")
+		return fmt.Errorf("live TCP SIP originals require owned live packet forwarding")
 	}
 	if h.captureManager == nil || !h.captureManager.LiveFragmentPolicyCurrent(provenance.PolicyGeneration) {
 		releaseOriginals()

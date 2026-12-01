@@ -43,6 +43,7 @@ type ProcessorInfo struct {
 	bestEffortLiveTCPOriginalsVersion      uint32
 	bestEffortReplayRelayVersion           uint32
 	reliableOfflineTCPOriginalsVersion     uint32
+	reliableLiveTCPOriginalsVersion        uint32
 
 	batchReportEpoch             string
 	batchReports                 map[string]packetBatchReportCell
@@ -99,6 +100,7 @@ type ForwardingContract struct {
 	BestEffortLiveTCPOriginalsVersion      uint32
 	BestEffortReplayRelayVersion           uint32
 	ReliableOfflineTCPOriginalsVersion     uint32
+	ReliableLiveTCPOriginalsVersion        uint32
 }
 
 // Registration publishes fresh per-product credentials and retires operations
@@ -149,6 +151,7 @@ func (p *ProcessorInfo) forwardingContractLocked() ForwardingContract {
 		BestEffortLiveTCPOriginalsVersion:      p.bestEffortLiveTCPOriginalsVersion,
 		BestEffortReplayRelayVersion:           p.bestEffortReplayRelayVersion,
 		ReliableOfflineTCPOriginalsVersion:     p.reliableOfflineTCPOriginalsVersion,
+		ReliableLiveTCPOriginalsVersion:        p.reliableLiveTCPOriginalsVersion,
 	}
 }
 
@@ -282,9 +285,11 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 			return errors.New("live physical fragment relay requires a supported version, original packet view, and authenticated packet registration")
 		}
 	}
-	if contract.BestEffortLiveTCPOriginalsVersion != 0 && (contract.BestEffortLiveTCPOriginalsVersion != packetwire.LiveTCPOriginalsVersion ||
-		profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
-		return packetwire.ErrLiveTCPOriginalsUnsupported
+	for _, liveVersion := range [...]uint32{contract.BestEffortLiveTCPOriginalsVersion, contract.ReliableLiveTCPOriginalsVersion} {
+		if liveVersion != 0 && (liveVersion != packetwire.LiveTCPOriginalsVersion ||
+			profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
+			return packetwire.ErrLiveTCPOriginalsUnsupported
+		}
 	}
 	if contract.BestEffortReplayRelayVersion != 0 && (contract.BestEffortReplayRelayVersion != packetwire.BestEffortReplayRelayVersion ||
 		offline != packetwire.OfflineProvenanceVersion || profile != packetwire.OriginalPacketViewProfile || !authenticatedPacket) {
@@ -343,6 +348,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		existing.bestEffortLiveTCPOriginalsVersion = contract.BestEffortLiveTCPOriginalsVersion
 		existing.bestEffortReplayRelayVersion = contract.BestEffortReplayRelayVersion
 		existing.reliableOfflineTCPOriginalsVersion = contract.ReliableOfflineTCPOriginalsVersion
+		existing.reliableLiveTCPOriginalsVersion = contract.ReliableLiveTCPOriginalsVersion
 		existing.ForwardingMode = contract.Mode
 		existing.EventAPIMajor = contract.EventAPIMajor
 		existing.EventKinds = append(existing.EventKinds[:0], contract.EventKinds...)
@@ -424,6 +430,7 @@ func (m *Manager) Register(processorID, listenAddress, version string, contracts
 		bestEffortLiveTCPOriginalsVersion:      contract.BestEffortLiveTCPOriginalsVersion,
 		bestEffortReplayRelayVersion:           contract.BestEffortReplayRelayVersion,
 		reliableOfflineTCPOriginalsVersion:     contract.ReliableOfflineTCPOriginalsVersion,
+		reliableLiveTCPOriginalsVersion:        contract.ReliableLiveTCPOriginalsVersion,
 	}
 
 	proc.setStreamGenerationsLocked(contract.PacketStreamGeneration, contract.EventStreamGeneration)

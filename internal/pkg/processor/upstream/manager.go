@@ -89,6 +89,7 @@ type connection struct {
 	registrationBestEffortLiveTCPOriginals  uint32
 	registrationOfflineTCPOriginals         uint32
 	registrationReliableOfflineTCPOriginals uint32
+	registrationReliableLiveTCPOriginals    uint32
 	replayRelayRoute                        ReplayRelayRoute
 	queue                                   chan *data.PacketBatch
 	ctx                                     context.Context
@@ -358,7 +359,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 	var registeredOffline uint32
 	var registeredFragments, registeredRecipe, registeredLiveFragments, registeredBestEffortLiveFragments uint32
 	var registeredBestEffortLiveTCPOriginals uint32
-	var registeredOfflineTCPOriginals, registeredReliableOfflineTCPOriginals uint32
+	var registeredOfflineTCPOriginals, registeredReliableOfflineTCPOriginals, registeredReliableLiveTCPOriginals uint32
 	var replayRelayRoute ReplayRelayRoute
 
 	// Register this processor with upstream
@@ -395,6 +396,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			request.BestEffortReplayRelayVersion = packetwire.BestEffortReplayRelayVersion
 			request.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
 			request.ReliableOfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+			request.ReliableLiveTcpOriginalsVersion = packetwire.LiveTCPOriginalsVersion
 		}
 		regResp, err := mgmtClient.RegisterProcessor(attemptCtx, request)
 		if err != nil {
@@ -458,6 +460,11 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 			registeredProfile != packetwire.OriginalPacketViewProfile || registeredOffline != packetwire.OfflineProvenanceVersion) {
 			return fmt.Errorf("upstream reliable TCP SIP original registration lacks its authenticated file profile: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)
 		}
+		registeredReliableLiveTCPOriginals = regResp.GetReliableLiveTcpOriginalsVersion()
+		if registeredReliableLiveTCPOriginals != 0 && (!versionedPacketRoute || regResp.GetPacketStreamRegistrationVersion() != streamregistration.Version ||
+			registeredReliableLiveTCPOriginals != request.ReliableLiveTcpOriginalsVersion || registeredProfile != packetwire.OriginalPacketViewProfile) {
+			return fmt.Errorf("upstream reliable TCP SIP original registration lacks its authenticated live profile: %w", packetwire.ErrLiveTCPOriginalsUnsupported)
+		}
 		packetStreamGeneration = append([]byte(nil), regResp.GetPacketStreamGeneration()...)
 		if acceptedMode == management.ForwardingMode_FORWARDING_MODE_UNSPECIFIED {
 			acceptedMode = management.ForwardingMode_FORWARDING_MODE_PACKETS
@@ -520,6 +527,7 @@ func (m *Manager) connectEndpoint(endpoint failover.Endpoint) error {
 		registrationBestEffortLiveTCPOriginals:  registeredBestEffortLiveTCPOriginals,
 		registrationOfflineTCPOriginals:         registeredOfflineTCPOriginals,
 		registrationReliableOfflineTCPOriginals: registeredReliableOfflineTCPOriginals,
+		registrationReliableLiveTCPOriginals:    registeredReliableLiveTCPOriginals,
 		replayRelayRoute:                        replayRelayRoute,
 		queue:                                   make(chan *data.PacketBatch, m.config.OutboundQueueSize), ctx: generationCtx, cancel: generationCancel,
 	}

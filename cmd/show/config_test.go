@@ -1138,7 +1138,7 @@ func TestShowConfigEffectiveTCPOriginals(t *testing.T) {
 	check("live", "active", "viper", true, true)
 	check("offline", "active", "viper", true, true)
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "reliable")
-	check("live", "inactive", "viper", true, nil)
+	check("live", "active", "viper", true, true)
 	check("offline", "active", "viper", true, true)
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "false")

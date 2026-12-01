@@ -209,3 +209,43 @@ func TestShowConfigEffectiveHTTPPacketPreviewUsesPacketLimits(t *testing.T) {
 	_, rows := decodeShowResources(t, out)
 	require.Equal(t, json.Number("2097152"), rows["hunter.http.max_body_size"]["effective"])
 }
+
+func TestShowConfigEffectiveVoIPPortRestrictions(t *testing.T) {
+	isolatedShowConfig(t)
+	const sip = "hunter.voip.sip_ports"
+	const rtp = "hunter.voip.rtp_port_ranges"
+	loadShowConfig(t, "hunter:\n  voip:\n    sip_ports: '5060, 5080'\n    rtp_port_ranges: '10000-11000'\n")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES", "12000 - 12500, 13000-13000")
+	for _, source := range []string{"live", "offline"} {
+		stdout, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", source)
+		require.NoError(t, err)
+		_, rows := decodeShowResources(t, stdout)
+		require.Equal(t, "5060, 5080", rows[sip]["requested"])
+		require.Equal(t, []any{json.Number("5060"), json.Number("5080")}, rows[sip]["effective"])
+		require.Equal(t, "viper", rows[sip]["source"])
+		require.Equal(t, "12000 - 12500, 13000-13000", rows[rtp]["requested"])
+		require.Equal(t, []any{[]any{json.Number("12000"), json.Number("12500")}, []any{json.Number("13000"), json.Number("13000")}}, rows[rtp]["effective"])
+		require.Equal(t, "environment", rows[rtp]["source"])
+	}
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_SIP_PORTS", "")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES", "")
+	out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip")
+	require.NoError(t, err)
+	_, rows := decodeShowResources(t, out)
+	for _, key := range []string{sip, rtp} {
+		require.Equal(t, "", rows[key]["requested"])
+		require.Equal(t, []any{}, rows[key]["effective"])
+		require.Equal(t, "environment", rows[key]["source"])
+	}
+	for _, tc := range []struct{ env, key, value string }{
+		{"LIPPYCAT_HUNTER_VOIP_SIP_PORTS", sip, "5060,,5080"},
+		{"LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES", rtp, "PRIVATE-range"},
+	} {
+		t.Setenv(tc.env, tc.value)
+		out, stderr, err := executeShowConfig(t, "--effective", "--protocol", "voip")
+		require.ErrorContains(t, err, tc.key)
+		require.Empty(t, out)
+		require.NotContains(t, err.Error()+stderr, tc.value)
+		t.Setenv(tc.env, "")
+	}
+}

@@ -4,7 +4,6 @@ package hunt
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
@@ -15,19 +14,16 @@ import (
 
 var hunterVoIPFlags *pflag.FlagSet
 var hunterVoIPUDPOnlySetting = hunterconfig.VoIPUDPOnlySetting
+var hunterVoIPSignallingSetting = cmdutil.StringSetting{Key: "hunter.voip.signalling_policy", Flag: "signalling-policy", Environment: "LIPPYCAT_HUNTER_VOIP_SIGNALLING_POLICY", Default: "matched"}
+var hunterVoIPMediaSetting = cmdutil.StringSetting{Key: "hunter.voip.media_policy", Flag: "media-policy", Environment: "LIPPYCAT_HUNTER_VOIP_MEDIA_POLICY", Default: "local"}
 var hunterVoIPTextSettings = []cmdutil.StringSetting{
-	{Key: "hunter.voip.sip_ports", Flag: "sip-port", Environment: "LIPPYCAT_HUNTER_VOIP_SIP_PORTS"},
-	{Key: "hunter.voip.rtp_port_ranges", Flag: "rtp-port-range", Environment: "LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES"},
-	{Key: "hunter.voip.signalling_policy", Flag: "signalling-policy", Environment: "LIPPYCAT_HUNTER_VOIP_SIGNALLING_POLICY", Default: "matched"},
-	{Key: "hunter.voip.media_policy", Flag: "media-policy", Environment: "LIPPYCAT_HUNTER_VOIP_MEDIA_POLICY", Default: "local"},
+	hunterconfig.VoIPSIPPortsSetting, hunterconfig.VoIPRTPPortRangesSetting, hunterVoIPSignallingSetting, hunterVoIPMediaSetting,
 }
 
 type hunterVoIPConfig struct {
-	UDPOnly                 bool
-	SIPPorts, RTPPortRanges string
-	Ports                   []int
-	Ranges                  []voip.PortRange
-	Policies                voip.CapturePolicies
+	hunterconfig.VoIPPortRestrictions
+	UDPOnly  bool
+	Policies voip.CapturePolicies
 }
 
 func bindHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) error {
@@ -58,46 +54,23 @@ func resolveHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterVoIPCo
 	if err != nil {
 		return c, err
 	}
-	values := make([]string, len(hunterVoIPTextSettings))
-	for i, setting := range hunterVoIPTextSettings {
-		values[i], err = setting.Resolve(v, flags)
-		if err != nil {
-			return c, err
-		}
-	}
-	c.SIPPorts, c.RTPPortRanges = values[0], values[1]
-	if hasEmptyVoIPListMember(c.SIPPorts) {
-		return c, fmt.Errorf("hunter.voip.sip_ports must not contain empty port entries")
-	}
-	if hasEmptyVoIPListMember(c.RTPPortRanges) {
-		return c, fmt.Errorf("hunter.voip.rtp_port_ranges must not contain empty range entries")
-	}
-	c.Ports, err = voip.ParsePorts(c.SIPPorts)
+	c.VoIPPortRestrictions, err = hunterconfig.ResolveVoIPPortRestrictions(v, flags)
 	if err != nil {
-		return c, fmt.Errorf("hunter.voip.sip_ports must contain valid comma-separated ports in 1-65535")
+		return c, err
 	}
-	c.Ranges, err = voip.ParsePortRanges(c.RTPPortRanges)
+	signalling, err := hunterVoIPSignallingSetting.Resolve(v, flags)
 	if err != nil {
-		return c, fmt.Errorf("hunter.voip.rtp_port_ranges must contain valid comma-separated start-end ranges in 1-65535")
+		return c, err
 	}
-	c.Policies, err = (voip.CapturePolicies{Signalling: voip.SignallingPolicy(values[2]), Media: voip.MediaPolicy(values[3])}).Normalize()
+	media, err := hunterVoIPMediaSetting.Resolve(v, flags)
+	if err != nil {
+		return c, err
+	}
+	c.Policies, err = (voip.CapturePolicies{Signalling: voip.SignallingPolicy(signalling), Media: voip.MediaPolicy(media)}).Normalize()
 	if err != nil {
 		return c, fmt.Errorf("hunter.voip.signalling_policy must be matched, all or none; hunter.voip.media_policy must be local or processor")
 	}
 	return c, nil
-}
-
-// Only an entirely empty setting clears the operator's port restriction.
-func hasEmptyVoIPListMember(text string) bool {
-	if text == "" {
-		return false
-	}
-	for member := range strings.SplitSeq(text, ",") {
-		if strings.TrimSpace(member) == "" {
-			return true
-		}
-	}
-	return false
 }
 
 func (c hunterVoIPConfig) filterConfig(base string) voip.VoIPFilterConfig {

@@ -240,6 +240,8 @@ lc show config --effective --protocol voip --source live
 lc show config --effective --protocol email --source offline
 ```
 
+With `--protocol voip`, the report shows requested port-list text, effective SIP ports as integers and inclusive RTP ranges as pairs. An empty effective list means the operator supplied no restriction for that setting.
+
 The effective report shows `hunter.filter_policy.mode` for live and offline capture. Its value is `processor` for processor-owned filters or `shared` for a signed shared policy.
 
 The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Live capture settings are inapplicable offline.

@@ -1280,7 +1280,7 @@ The version 1 report from `show config --effective --source live` includes reque
 
 The effective report shows `hunter.filter_policy.mode` for live and offline capture. Its value is `processor` for processor-owned filters or `shared` for a signed shared policy.
 
-Use `--protocol voip` with `--effective` to include buffered TCP SIP connection limits and the live reader idle timeout. `--protocol common` is the default.
+Use `--protocol voip` with `--effective` to include buffered TCP SIP connection limits and the live reader idle timeout. `--protocol common` is the default. The report also shows configured SIP ports as integers and each RTP restriction as an inclusive pair of ports. An empty list means the operator supplied no restriction for that setting.
 
 Use `--protocol email` with `--effective` to include SMTP, IMAP and POP3 server ports and the SMTP or POP3 body preview settings.
 

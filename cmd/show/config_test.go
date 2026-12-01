@@ -23,6 +23,7 @@ func isolatedShowConfig(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	for _, key := range []string{
 		"LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT", "LIPPYCAT_VOIP_MAX_STREAMS",
+		"LIPPYCAT_HUNTER_VOIP_SIP_PORTS", "LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES",
 		"LIPPYCAT_VOIP_PATTERN_ALGORITHM", "LIPPYCAT_VOIP_PATTERN_BUFFER_MB",
 		"LIPPYCAT_PRODUCTION", "LIPPYCAT_HUNTER_INSECURE", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY",
 		"LIPPYCAT_DETECTOR_MAX_FLOWS", "LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES", "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS",
@@ -117,6 +118,8 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		expected[key] = true
 	}
 	if report.Protocol == "voip" {
+		expected["hunter.voip.sip_ports"] = true
+		expected["hunter.voip.rtp_port_ranges"] = true
 		expected["voip.max_streams"] = true
 		expected["voip.tcp_sip_idle_timeout"] = true
 	}

@@ -98,6 +98,7 @@ func ResolveTCPSIPIdle(v *viper.Viper, flags *pflag.FlagSet) (TCPSIPIdle, cmduti
 }
 
 type tcpSIPResources struct {
+	ports       VoIPPortRestrictions
 	idle        TCPSIPIdle
 	streamLimit int
 	udpOnly     bool
@@ -123,6 +124,12 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	if err != nil {
 		return Resources{}, err
 	}
+	tcp.ports, err = ResolveVoIPPortRestrictions(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.sources[VoIPSIPPortsSetting.Key] = tcp.ports.sipSource
+	r.sources[VoIPRTPPortRangesSetting.Key] = tcp.ports.rtpSource
 	r.tcpSIP = &tcp
 	return r, nil
 }

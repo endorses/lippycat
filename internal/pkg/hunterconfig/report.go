@@ -188,6 +188,13 @@ func (r Resources) Report(source string) (Report, error) {
 	patternBuffer.Status = "unsupported"
 	if tcp := r.tcpSIP; tcp != nil {
 		report.Protocol = "voip"
+		ports := tcp.ports
+		add(VoIPSIPPortsSetting.Key, ports.SIPPorts, append([]int{}, ports.Ports...), "port_list_text", "ports", "hunter_voip_sip_port_restriction", "", true)
+		ranges := make([][2]int, 0, len(ports.Ranges))
+		for _, portRange := range ports.Ranges {
+			ranges = append(ranges, [2]int{portRange.Start, portRange.End})
+		}
+		add(VoIPRTPPortRangesSetting.Key, ports.RTPPortRanges, ranges, "port_range_list_text", "inclusive_port_pairs", "hunter_voip_rtp_port_restriction", "", true)
 		// In packet mode even a UDP outer frame can carry a TCP analysis
 		// view. The buffered factory enforces its limit on the admitted view.
 		tcpEnabled := !eventMode || !tcp.udpOnly

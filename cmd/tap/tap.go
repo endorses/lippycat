@@ -167,7 +167,7 @@ Examples:
 		if _, _, err := resolveTapEventIngressLimits(); err != nil {
 			return err
 		}
-		if err := prepareTapEventUpstream(cmd); err != nil {
+		if err := prepareTapEventTransport(cmd); err != nil {
 			return err
 		}
 		if err := prepareTapMediaRuleSettings(cmd); err != nil {
@@ -401,12 +401,12 @@ func init() {
 	TapCmd.PersistentFlags().String("event-destination-access", "enabled", "Upstream event destination access: enabled or blocked (explicit enable requires authenticated Open)")
 	TapCmd.PersistentFlags().String("event-trusted-cert", "", "PEM certificate pinning the event receiver public key")
 	TapCmd.PersistentFlags().String("event-ingress-destination-id", "", "Logical event custody identity served by this node")
-	TapCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-tap-event-spool", "Crash-recoverable upstream event spool directory")
+	TapCmd.PersistentFlags().StringVar(&eventSpoolDir, tapEventSpoolDirSetting.Flag, tapEventSpoolDirSetting.Default, "Crash-recoverable upstream event spool directory")
 	cmdutil.RegisterUint64CountFlag(TapCmd.PersistentFlags(), &eventSpoolMaxBytes, tapEventSpoolBytesSetting, "", "Maximum upstream event spool size in bytes (0 = unlimited)")
 	TapCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", hunterconfig.DefaultEventSpoolMaxAge, "Maximum age of upstream event batches in the spool (0 = unlimited)")
 	TapCmd.PersistentFlags().StringVar(&eventSpoolExhaustionPolicy, tapEventExhaustionSetting.Flag, tapEventExhaustionSetting.Default, "Upstream event spool exhaustion policy: drop_oldest or drop_new")
-	TapCmd.PersistentFlags().StringVar(&eventIngressProfile, "event-ingress-profile", "memory-only", "Event ingestion acknowledgement profile: reliable or memory-only")
-	TapCmd.PersistentFlags().StringVar(&eventIngressWALDir, "event-ingress-wal-dir", "", "Event ingress WAL directory (required for reliable profile)")
+	TapCmd.PersistentFlags().StringVar(&eventIngressProfile, tapEventIngressProfileSetting.Flag, tapEventIngressProfileSetting.Default, "Event ingestion acknowledgement profile: reliable or memory-only")
+	TapCmd.PersistentFlags().StringVar(&eventIngressWALDir, tapEventWALDirSetting.Flag, tapEventWALDirSetting.Default, "Event ingress WAL directory (required for reliable profile)")
 	TapCmd.PersistentFlags().Int64Var(&eventIngressWALMaxBytes, tapEventIngressWALBytes.Flag, int64(tapEventIngressWALBytes.Default), "Maximum event ingress WAL size in bytes")
 	TapCmd.PersistentFlags().IntVar(&eventIngressMaxBatchBytes, tapEventIngressBatchBytes.Flag, int(tapEventIngressBatchBytes.Default), "Maximum accepted event batch size in bytes")
 
@@ -521,7 +521,7 @@ func init() {
 	_ = viper.BindPFlag("tap.processor_addr", TapCmd.PersistentFlags().Lookup("processor"))
 	// Also bind to old key for backward compatibility with config files
 	_ = viper.BindPFlag("tap.upstream_addr", TapCmd.PersistentFlags().Lookup("processor"))
-	for _, setting := range []cmdutil.StringSetting{tapForwardModeSetting, tapEventDeliverySetting, tapEventExhaustionSetting} {
+	for _, setting := range []cmdutil.StringSetting{tapForwardModeSetting, tapEventDeliverySetting, tapEventExhaustionSetting, tapEventSpoolDirSetting, tapEventIngressProfileSetting, tapEventWALDirSetting} {
 		if err := viper.BindPFlag(setting.Key, eventTransportFlags.Lookup(setting.Flag)); err != nil {
 			panic(err)
 		}
@@ -539,7 +539,6 @@ func init() {
 	_ = viper.BindPFlag("tap.events.destination_access", TapCmd.PersistentFlags().Lookup("event-destination-access"))
 	_ = viper.BindPFlag("tap.events.trusted_cert", TapCmd.PersistentFlags().Lookup("event-trusted-cert"))
 	_ = viper.BindPFlag("tap.events.ingress.destination_id", TapCmd.PersistentFlags().Lookup("event-ingress-destination-id"))
-	_ = viper.BindPFlag("tap.events.spool.dir", TapCmd.PersistentFlags().Lookup("event-spool-dir"))
 	if err := viper.BindPFlag(tapEventSpoolBytesSetting.Key, eventTransportFlags.Lookup(tapEventSpoolBytesSetting.Flag)); err != nil {
 		panic(err)
 	}
@@ -549,8 +548,6 @@ func init() {
 	if err := hunterconfig.TapEventSpoolAge.Bind(viper.GetViper(), eventTransportFlags); err != nil {
 		panic(err)
 	}
-	_ = viper.BindPFlag("tap.events.ingress.profile", TapCmd.PersistentFlags().Lookup("event-ingress-profile"))
-	_ = viper.BindPFlag("tap.events.ingress.wal_dir", TapCmd.PersistentFlags().Lookup("event-ingress-wal-dir"))
 	for _, setting := range []cmdutil.Uint64Setting{tapEventIngressWALBytes, tapEventIngressBatchBytes} {
 		flag := eventTransportFlags.Lookup(setting.Flag)
 		cmdutil.WrapUnsignedCountFlag(flag, setting)
@@ -639,7 +636,7 @@ func runTap(cmd *cobra.Command, args []string) error {
 
 func runTapProtocol(cmd *cobra.Command, args []string, protocol protocolcatalog.Spec, effectiveBPF string, hooks tapRuntimeHooks) error {
 	hooks.MediaRuleConfig = tapPreparedMediaRuleConfig(cmd)
-	hooks.EventUpstream = tapPreparedEventUpstream(cmd)
+	hooks.EventTransport = tapPreparedEventTransport(cmd)
 	logger.Info("Starting lippycat in standalone tap mode", "protocol", protocol.Name)
 
 	security, securityErr := cmdutil.ResolveSecurityTransport(viper.GetViper(), filterStoreFlags, "tap", true)

@@ -229,7 +229,7 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 	}
 
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("tls"), tapRuntimeHooks{
-		EventUpstream:          tapPreparedEventUpstream(cmd),
+		EventTransport:         tapPreparedEventTransport(cmd),
 		MediaRuleConfig:        tapPreparedMediaRuleConfig(cmd),
 		ApplicationIPSelectors: true,
 	})

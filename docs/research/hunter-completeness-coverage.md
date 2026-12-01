@@ -6927,3 +6927,7 @@ The tap command resolves forwarding mode, delivery profile and spool exhaustion 
 ### Physical source of buffered live RTP
 
 The hunter retains the RTP record’s own capture facts while waiting for SIP selection in an explicitly shared mirror domain. A native regression selects a call from an Ethernet SIP interface while forwarding buffered RTP from a raw IPv4 interface. It checks interface and index, framing, original lengths, timestamp, capture scope, bytes and continuing inherited evidence. Both stamped and explicitly supplied originals use the retained owner and release their reservations after forwarding. [Native live RTP regression](../../internal/pkg/voip/live_buffered_rtp_source_test.go).
+
+### Tap event storage configuration
+
+The tap resolves the upstream event spool path, ingress WAL path and ingress profile from their explicit flags, environment and selected YAML before opening storage. The validated spool path is shared by destination authorization and runtime setup. A path can be empty when its storage is unused. Tests reject malformed and null values before debug or managed storage starts and preserve the existing requirements for active event forwarding and reliable ingress. [Command regressions](../../cmd/tap/event_storage_config_test.go).

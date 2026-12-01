@@ -925,6 +925,8 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 | `tap.tls.client_auth`                | boolean | `false`         | Require client certificates.                                                               |
 | `tap.insecure`                       | boolean | `false`         | Disable TLS for local testing. Blocked when `LIPPYCAT_PRODUCTION=true`.                    |
 
+Tap resolves `--event-spool-dir`, `--event-ingress-wal-dir` and `--event-ingress-profile` before storage setup. Their environment variables are `LIPPYCAT_TAP_EVENTS_SPOOL_DIR`, `LIPPYCAT_TAP_EVENTS_INGRESS_WAL_DIR` and `LIPPYCAT_TAP_EVENTS_INGRESS_PROFILE`. An explicit flag takes precedence over its environment variable and the corresponding selected YAML value. Directory values must be strings. An empty path is allowed when unused. An active event upstream needs a spool directory, and reliable ingress needs a WAL directory.
+
 Tap resolves the receiver byte limits from `--event-ingress-wal-max-bytes` and `--event-ingress-max-batch-bytes` first, then `LIPPYCAT_TAP_EVENTS_INGRESS_WAL_MAX_BYTES` and `LIPPYCAT_TAP_EVENTS_INGRESS_MAX_BATCH_BYTES`, then the corresponding `tap.events.ingress` keys in the selected YAML file. Use unsigned decimal counts. The WAL limit defaults to `1073741824` bytes (1 GiB), and zero selects that default. The batch limit defaults to `4194304` bytes (4 MiB), which is also its minimum. Invalid values stop startup before the debug listener or storage opens.
 
 TLS is enabled by default unless `tap.insecure` is true. Provide `tap.tls.cert_file` and `tap.tls.key_file` for encrypted serving.

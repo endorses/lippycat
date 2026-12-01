@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
@@ -29,7 +28,7 @@ import (
 // tapRuntimeHooks binds flag-derived setup hooks to a catalog protocol. It is
 // topology wiring, not a second protocol specification.
 type tapRuntimeHooks struct {
-	EventUpstream          *tapEventUpstreamChoices
+	EventTransport         *tapEventTransportSettings
 	MediaRuleConfig        *processor.MediaRulesConfig
 	ProcessorMedia         bool
 	HTTPSelection          bool
@@ -76,7 +75,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if err := applyTapFilterStoreConfig(&config); err != nil {
 		return nil, err
 	}
-	if err := applyTapEventTransportConfig(&config, hooks.EventUpstream); err != nil {
+	if err := applyTapEventTransportConfig(&config, hooks.EventTransport); err != nil {
 		return nil, err
 	}
 	if err := applyLICallCorrelationConfig(&config); err != nil {
@@ -238,7 +237,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	}, nil
 }
 
-func applyTapEventTransportConfig(config *processor.Config, prepared *tapEventUpstreamChoices) error {
+func applyTapEventTransportConfig(config *processor.Config, prepared *tapEventTransportSettings) error {
 	var err error
 	config.UpstreamEventDestinationAccess, err = cmdutil.ResolveEventDestinationAccess(viper.GetViper(), eventTransportFlags, "tap")
 	if err != nil {
@@ -253,14 +252,18 @@ func applyTapEventTransportConfig(config *processor.Config, prepared *tapEventUp
 		return err
 	}
 	if prepared == nil {
-		choices, err := resolveTapEventUpstreamChoices()
+		choices, err := resolveTapEventTransportSettings()
 		if err != nil {
 			return err
 		}
 		prepared = &choices
 	}
-	prepared.apply(config)
-	config.UpstreamEventSpoolDirectory = viper.GetString("tap.events.spool.dir")
+	if err := prepared.validateRouterDirectory(config); err != nil {
+		return err
+	}
+	prepared.applyUpstream(config)
+	config.EventIngressProfile = prepared.ingressProfile
+	config.EventIngressWALDirectory = prepared.walDir
 	config.UpstreamEventSpoolMaxAge, _, err = hunterconfig.TapEventSpoolAge.Resolve(viper.GetViper(), eventTransportFlags)
 	if err != nil {
 		return err
@@ -268,18 +271,6 @@ func applyTapEventTransportConfig(config *processor.Config, prepared *tapEventUp
 	config.UpstreamEventSpoolMaxBytes, err = tapEventSpoolBytesSetting.Resolve(viper.GetViper(), eventTransportFlags)
 	if err != nil {
 		return err
-	}
-	config.EventIngressProfile = normalizeEventProfile(viper.GetString("tap.events.ingress.profile"))
-	config.EventIngressWALDirectory = cmdutil.GetStringConfig("tap.events.ingress.wal_dir", eventIngressWALDir)
-
-	if config.UpstreamForwardMode == "events" && config.UpstreamEventDeliveryProfile == "reliable" && config.UpstreamEventSpoolDirectory == "" {
-		return fmt.Errorf("reliable upstream event delivery requires a non-empty event spool directory")
-	}
-	if config.EventIngressProfile != "reliable" && config.EventIngressProfile != "memory_only" {
-		return fmt.Errorf("invalid event ingress profile %q: must be reliable or memory-only", config.EventIngressProfile)
-	}
-	if config.EventIngressProfile == "reliable" && config.EventIngressWALDirectory == "" {
-		return fmt.Errorf("reliable event ingress requires --event-ingress-wal-dir")
 	}
 	config.EventIngressWALMaxBytes, config.EventIngressMaxBatchBytes, err = resolveTapEventIngressLimits()
 	return err
@@ -299,10 +290,6 @@ func resolveTapEventIngressLimits() (int64, int, error) {
 	}
 	// The settings bound the selected unsigned counts to their target widths.
 	return int64(wal), int(batch), nil
-}
-
-func normalizeEventProfile(profile string) string {
-	return strings.ReplaceAll(strings.ToLower(profile), "-", "_")
 }
 
 func tapSourceConfig(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec) source.LocalSourceConfig {

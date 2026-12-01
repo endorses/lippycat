@@ -54,7 +54,7 @@ func TestExplicitEventAccessPreflightRejectsIneffectiveControl(t *testing.T) {
 	viper.Reset()
 	eventTransportFlags = nil
 	t.Setenv("LIPPYCAT_TAP_EVENTS_DESTINATION_ACCESS", "enabled")
-	require.ErrorContains(t, prepareTapEventUpstream(TapCmd), "requires bound event forwarding")
+	require.ErrorContains(t, prepareTapEventTransport(TapCmd), "requires bound event forwarding")
 	t.Setenv("LIPPYCAT_TAP_EVENTS_DESTINATION_ACCESS", "bad-mode")
-	require.ErrorContains(t, prepareTapEventUpstream(TapCmd), "destination access must be enabled or blocked")
+	require.ErrorContains(t, prepareTapEventTransport(TapCmd), "destination access must be enabled or blocked")
 }

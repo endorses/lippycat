@@ -53,7 +53,7 @@ func TestTapEventUpstreamChoices(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0600))
 		require.NoError(t, cmdutil.LoadConfigFile(v, path))
 	}
-	assertChoices := func(prepared *tapEventUpstreamChoices, mode, delivery, exhaustion string, fallback bool) {
+	assertChoices := func(prepared *tapEventTransportSettings, mode, delivery, exhaustion string, fallback bool) {
 		t.Helper()
 		var config processor.Config
 		require.NoError(t, applyTapEventTransportConfig(&config, prepared))
@@ -74,8 +74,8 @@ func TestTapEventUpstreamChoices(t *testing.T) {
 	require.NoError(t, flags.Set(tapEventExhaustionSetting.Flag, "Drop_New"))
 	t.Setenv(tapEventFallbackSetting.Environment, "true")
 	cmd := &cobra.Command{Use: "tap"}
-	require.NoError(t, prepareTapEventUpstream(cmd))
-	prepared := tapPreparedEventUpstream(cmd)
+	require.NoError(t, prepareTapEventTransport(cmd))
+	prepared := tapPreparedEventTransport(cmd)
 	require.NotNil(t, prepared)
 	for _, setting := range settings {
 		flags.Lookup(setting.Flag).Changed = false
@@ -86,8 +86,8 @@ func TestTapEventUpstreamChoices(t *testing.T) {
 	// A mode selected by the canonical environment also admits explicit fallback.
 	t.Setenv(tapForwardModeSetting.Environment, "events")
 	t.Setenv(tapEventFallbackSetting.Environment, "true")
-	require.NoError(t, prepareTapEventUpstream(cmd))
-	assertChoices(tapPreparedEventUpstream(cmd), "events", "reliable", "drop_oldest", true)
+	require.NoError(t, prepareTapEventTransport(cmd))
+	assertChoices(tapPreparedEventTransport(cmd), "events", "reliable", "drop_oldest", true)
 
 	for _, setting := range settings {
 		require.NoError(t, os.Unsetenv(setting.Environment))
@@ -109,7 +109,7 @@ func TestTapEventUpstreamChoices(t *testing.T) {
 				t.Setenv(setting.Environment, invalid)
 				check()
 				require.NoError(t, flags.Set(setting.Flag, setting.Default))
-				_, err := resolveTapEventUpstreamChoices()
+				_, err := resolveTapEventTransportSettings()
 				require.NoError(t, err)
 				flags.Lookup(setting.Flag).Changed = false
 			}
@@ -132,6 +132,6 @@ func TestTapEventUpstreamChoices(t *testing.T) {
 		})
 	}
 	t.Setenv(tapEventExhaustionSetting.Environment, "drop-new")
-	_, err := resolveTapEventUpstreamChoices()
+	_, err := resolveTapEventTransportSettings()
 	require.ErrorContains(t, err, tapEventExhaustionSetting.Key)
 }

@@ -446,6 +446,8 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 - `--event-ingress-wal-max-bytes` - Ingress WAL limit (default: 1 GiB)
 - `--event-ingress-max-batch-bytes` - Maximum accepted event batch (default and minimum: 4 MiB)
 
+Tap resolves `--event-spool-dir`, `--event-ingress-wal-dir` and `--event-ingress-profile` before storage setup. Their environment variables are `LIPPYCAT_TAP_EVENTS_SPOOL_DIR`, `LIPPYCAT_TAP_EVENTS_INGRESS_WAL_DIR` and `LIPPYCAT_TAP_EVENTS_INGRESS_PROFILE`. An explicit flag takes precedence over its environment variable and the corresponding selected YAML value. Directory values must be strings. An empty path is allowed when unused. An active event upstream needs a spool directory, and reliable ingress needs a WAL directory.
+
 Tap resolves the receiver byte limits from `--event-ingress-wal-max-bytes` and `--event-ingress-max-batch-bytes` first, then `LIPPYCAT_TAP_EVENTS_INGRESS_WAL_MAX_BYTES` and `LIPPYCAT_TAP_EVENTS_INGRESS_MAX_BATCH_BYTES`, then the corresponding `tap.events.ingress` keys in the selected YAML file. Use unsigned decimal counts. The WAL limit defaults to `1073741824` bytes (1 GiB), and zero selects that default. The batch limit defaults to `4194304` bytes (4 MiB), which is also its minimum. Invalid values stop startup before the debug listener or storage opens.
 
 For the upstream event spool, `--event-spool-max-age` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE`, then `tap.events.spool.max_age` in the selected YAML file. The default is `24h`, and an explicit `0` means unlimited. Use a nonnegative Go duration such as `30m` or `2h`. Empty, invalid and nonzero values that round down to zero stop startup before the debug listener or storage opens.

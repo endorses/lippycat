@@ -24,12 +24,12 @@ func resolveTapEventFallback(mode string) (bool, error) {
 
 // validateEventAccessIntent rejects ineffective explicit controls before any
 // debug listener starts. The full constructor repeats validation before stores.
-func validateEventAccessIntent(cmd *cobra.Command, choices tapEventUpstreamChoices) error {
+func validateEventAccessIntent(cmd *cobra.Command, choices tapEventTransportSettings) error {
 	intent, err := cmdutil.ResolveEventDestinationAccess(viper.GetViper(), eventTransportFlags, "tap")
 	if err != nil {
 		return err
 	}
-	if !intent.Explicit {
+	if !intent.Explicit && (choices.mode != "events" || choices.spoolDir != "") {
 		return nil
 	}
 	binding, err := cmdutil.ResolveEventDestination(viper.GetViper(), eventTransportFlags, "tap")
@@ -46,11 +46,13 @@ func validateEventAccessIntent(cmd *cobra.Command, choices tapEventUpstreamChoic
 		TLSKeyFile:                     cmdutil.GetStringConfig("tap.tls.key_file", tlsKeyFile),
 		UpstreamEventDestination:       binding,
 		UpstreamEventDestinationAccess: intent,
-		UpstreamEventSpoolDirectory:    viper.GetString("tap.events.spool.dir"),
 	}
-	choices.apply(&config)
+	choices.applyUpstream(&config)
 	if err := applyTapUpstreamConfig(cmd, &config); err != nil {
 		return err
 	}
-	return processor.ValidateEventDestinationConfig(config)
+	if intent.Explicit {
+		return processor.ValidateEventDestinationConfig(config)
+	}
+	return choices.validateRouterDirectory(&config)
 }

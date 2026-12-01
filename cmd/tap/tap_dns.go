@@ -278,7 +278,7 @@ func runDNSTap(cmd *cobra.Command, args []string) error {
 
 	config.EventAnalysis = effective.Analysis
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("dns"), tapRuntimeHooks{
-		EventUpstream:          tapPreparedEventUpstream(cmd),
+		EventTransport:         tapPreparedEventTransport(cmd),
 		MediaRuleConfig:        tapPreparedMediaRuleConfig(cmd),
 		ApplicationIPSelectors: true,
 	})

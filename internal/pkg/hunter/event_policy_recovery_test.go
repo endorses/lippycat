@@ -44,6 +44,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "previous finite VoIP TCP drained", change: "VoIP TCP v1", drained: true, rotate: true},
 		{name: "live VoIP TCP profile pending UDP", change: "VoIP live TCP", reject: true},
 		{name: "live VoIP TCP profile drained UDP", change: "VoIP live TCP", drained: true, rotate: true},
+		{name: "previous live VoIP TCP pending", change: "VoIP live TCP v1", reject: true},
+		{name: "previous live VoIP TCP drained", change: "VoIP live TCP v1", drained: true, rotate: true},
 		{name: "generic to VoIP pending", change: "generic to VoIP", reject: true},
 		{name: "previous replay DHCP activity pending", change: "replay DHCP", reject: true},
 		{name: "previous replay DHCP activity drained", change: "replay DHCP", drained: true, rotate: true},
@@ -102,6 +104,9 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				}
 			case "same VoIP", "changed VoIP", "VoIP clock", "VoIP live TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+			case "VoIP live TCP v1":
+				config.VoIPMode = true
+				config.Interfaces = []string{"fixture-interface"}
 			case "VoIP TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 				config.OfflineFiles = []string{input.Name()}
@@ -123,6 +128,20 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
 			switch tc.change {
+			case "VoIP live TCP v1":
+				base := Hunter{config: Config{EventAnalysis: h.config.EventAnalysis, ESPConfig: h.config.ESPConfig}}
+				baseFingerprint := base.eventSessionPolicy(session).AnalysisFingerprint
+				profilePolicy := voipPolicyDigest(struct {
+					Selection                [32]byte
+					Interfaces               []string
+					Snaplen, Queue, SIPQueue int
+					KernelBuffer, Timeout    *int
+					Promiscuous              *bool
+				}{h.voipEventPolicy, h.config.Interfaces, h.config.Snaplen, h.config.BufferSize,
+					h.config.SIPBufferSize, h.config.KernelBufferBytes, h.config.ReadTimeoutMS, h.config.Promiscuous})
+				const profile = "voip-selected-live-tcp-v1"
+				digest := sha256.Sum256(append([]byte(baseFingerprint+"\x00"+profile+"\x00"), profilePolicy[:]...))
+				policy.AnalysisFingerprint = fmt.Sprintf("%s:%x", profile, digest)
 			case "VoIP TCP v1":
 				base := eventconfig.ReplayActivityRevision + ":" + h.config.EventAnalysis.Fingerprint()
 				profilePolicy := voipPolicyDigest(struct {

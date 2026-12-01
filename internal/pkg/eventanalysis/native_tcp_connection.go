@@ -11,10 +11,10 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 )
 
-// ObserveSelectedFiniteTCPConnection accounts for a fully verified native SIP
-// group. The caller owns selection and the physical file timeline. Every
+// ObserveSelectedTCPConnection accounts for a fully verified native SIP
+// group. The caller owns selection and the physical capture source. Every
 // contributor can update the connection, including noninitial IP fragments.
-func (r *Runtime) ObserveSelectedFiniteTCPConnection(source Source, group capture.VerifiedFiniteTCPConnection, progress time.Time, progressKnown bool) error {
+func (r *Runtime) ObserveSelectedTCPConnection(source Source, group capture.VerifiedTCPConnection, progress time.Time, progressKnown bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.notifyCounterObserversLocked()
@@ -22,8 +22,17 @@ func (r *Runtime) ObserveSelectedFiniteTCPConnection(source Source, group captur
 		return fmt.Errorf("event analysis runtime is closed")
 	}
 	scope := source.ObservationScope
-	if group.Len() == 0 || !scope.Available() || source.InputFile == "" || source.InputFile != scope.InputFile() {
-		return fmt.Errorf("TCP connection requires verified finite contributors with a known capture source")
+	if group.Len() == 0 || !scope.Available() || source.InputFile != scope.InputFile() {
+		return fmt.Errorf("TCP connection requires verified contributors with a known capture source")
+	}
+	domain := clockdomain.Replay
+	if group.Live() {
+		if source.InputFile != "" || scope.CaptureEpoch() == "" || source.InterfaceName == "" || source.InterfaceName != scope.InterfaceName() {
+			return fmt.Errorf("TCP connection requires a named live capture source")
+		}
+		domain = clockdomain.Live
+	} else if source.InputFile == "" {
+		return fmt.Errorf("TCP connection requires a known file capture source")
 	}
 	if err := validateCheckedEncapsulation(group.Scope()); err != nil {
 		return err
@@ -39,11 +48,14 @@ func (r *Runtime) ObserveSelectedFiniteTCPConnection(source Source, group captur
 	if err != nil {
 		return err
 	}
-	if err := r.admitNativeReplay(); err != nil {
-		return err
+	if domain == clockdomain.Replay {
+		if err := r.admitNativeReplay(); err != nil {
+			return err
+		}
 	}
-	restore := r.selectDomain(clockdomain.Replay)
+	restore := r.selectDomain(domain)
 	defer restore()
+	source.nativeLive = r.separateLiveRetention()
 	identityScope, err := r.observationIdentityScope(source, base)
 	if err != nil {
 		return fmt.Errorf("TCP connection identity scope: %w", err)
@@ -61,7 +73,12 @@ func (r *Runtime) ObserveSelectedFiniteTCPConnection(source Source, group captur
 	}
 	// Advance the established capture frontier once. The entire group has one
 	// admission decision, and its individual timestamps still bound the row.
-	r.advanceObservation(newest, true, &nativeObservation{progress: progress, progressKnown: progressKnown})
+	r.advanceObservation(newest, true, &nativeObservation{progress: progress, progressKnown: domain == clockdomain.Replay && progressKnown})
+	flowDomain := r.flowRetentionDomain(source)
+	retention := &r.watermark
+	if source.nativeLive {
+		retention = &r.liveFlowClocks.local
+	}
 	env, err := r.envelope(source, meta, first, events.CaptureScopeFiltered, true)
 	if err != nil {
 		return err
@@ -70,8 +87,8 @@ func (r *Runtime) ObserveSelectedFiniteTCPConnection(source Source, group captur
 		record := group.Record(i)
 		env.Timestamp = record.Timestamp
 		evicted, err := r.connections.Observe(conntrack.Observation{
-			ClockDomain: clockdomain.Replay, IdentityScope: identityScope, IdentityScopeKnown: true,
-			TimestampKnown: true, RetentionTime: &r.watermark, Envelope: env, AnalysisScope: analysisScope,
+			ClockDomain: flowDomain, IdentityScope: identityScope, IdentityScopeKnown: true,
+			TimestampKnown: true, RetentionTime: retention, Envelope: env, AnalysisScope: analysisScope,
 			IPBytes: record.IPBytes, PayloadBytes: record.PayloadBytes, Service: "sip",
 			TCP: &conntrack.TCPFlags{SYN: record.SYN, ACK: record.ACK, FIN: record.FIN},
 		})

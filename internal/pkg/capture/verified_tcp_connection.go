@@ -7,6 +7,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/google/gopacket/layers"
 )
 
@@ -18,34 +19,55 @@ type TCPConnectionContribution struct {
 	SYN, ACK, FIN         bool
 }
 
-// VerifiedFiniteTCPConnection is the accounting projection of an exact SIP
+// VerifiedTCPConnection is the accounting projection of an exact SIP
 // original group. It owns bounded metadata and exposes no captured bytes.
-type VerifiedFiniteTCPConnection struct {
+type VerifiedTCPConnection struct {
 	scope                       observationscope.Scope
 	records                     []TCPConnectionContribution
 	sourceIP, destinationIP     string
 	sourcePort, destinationPort uint16
+	live                        bool
 }
 
-func (c VerifiedFiniteTCPConnection) Scope() observationscope.Scope { return c.scope }
-func (c VerifiedFiniteTCPConnection) Len() int                      { return len(c.records) }
-func (c VerifiedFiniteTCPConnection) Record(index int) TCPConnectionContribution {
+func (c VerifiedTCPConnection) Scope() observationscope.Scope { return c.scope }
+func (c VerifiedTCPConnection) Len() int                      { return len(c.records) }
+func (c VerifiedTCPConnection) Live() bool                    { return c.live }
+func (c VerifiedTCPConnection) Record(index int) TCPConnectionContribution {
 	return c.records[index]
 }
-func (c VerifiedFiniteTCPConnection) Endpoints() (sourceIP, destinationIP string, sourcePort, destinationPort uint16) {
+func (c VerifiedTCPConnection) Endpoints() (sourceIP, destinationIP string, sourcePort, destinationPort uint16) {
 	return c.sourceIP, c.destinationIP, c.sourcePort, c.destinationPort
 }
 
 // VerifyFiniteFragmentedTCPSIPConnection verifies every member before
 // assigning any accounting contribution. The reconstructed transport headers
 // identify continuation fragments and locate their physical application bytes.
-func VerifyFiniteFragmentedTCPSIPConnection(records []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (VerifiedFiniteTCPConnection, error) {
+func VerifyFiniteFragmentedTCPSIPConnection(records []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (VerifiedTCPConnection, error) {
 	event, scope, segments, err := verifiedOfflineFragmentedTCPSIPOriginals(records, logical, provenance)
 	if err != nil {
-		return VerifiedFiniteTCPConnection{}, err
+		return VerifiedTCPConnection{}, err
 	}
+	return verifyTCPConnectionContributions(records, segments, event, scope, provenance.OriginalCapture.InterfaceIndex, false)
+}
+
+// VerifyLiveFragmentedTCPSIPConnection verifies one capture handle's exact
+// native SIP group. Live generation and authority remain the caller's checks.
+func VerifyLiveFragmentedTCPSIPConnection(records []packetview.TCPOriginalRecord, logical []byte, capturedAt time.Time, completionOrdinal uint64) (VerifiedTCPConnection, error) {
+	event, scope, segments, err := verifiedLiveFragmentedTCPSIPOriginals(records, logical, capturedAt, completionOrdinal)
+	if err != nil {
+		return VerifiedTCPConnection{}, err
+	}
+	path, known := scope.Encapsulation()
+	prefix, err := observationscope.New(observationscope.Facts{EncapsulationKnown: known, Layers: path})
+	if err != nil {
+		return VerifiedTCPConnection{}, err
+	}
+	return verifyTCPConnectionContributions(records, segments, event, prefix, records[0].Capture.InterfaceIndex, true)
+}
+
+func verifyTCPConnectionContributions(records, segments []packetview.TCPOriginalRecord, event sip.Event, scope observationscope.Scope, interfaceIndex int, live bool) (VerifiedTCPConnection, error) {
 	if len(segments) == 0 || !scope.Available() {
-		return VerifiedFiniteTCPConnection{}, errors.New("TCP SIP connection requires complete physical coverage")
+		return VerifiedTCPConnection{}, errors.New("TCP SIP connection requires complete physical coverage")
 	}
 
 	type segmentHeader struct {
@@ -57,21 +79,22 @@ func VerifyFiniteFragmentedTCPSIPConnection(records []packetview.TCPOriginalReco
 	for _, segment := range segments {
 		decoded, err := decodeReplayTCPPacket(segment.Data, layers.LinkTypeEthernet)
 		if err != nil {
-			return VerifiedFiniteTCPConnection{}, err
+			return VerifiedTCPConnection{}, err
 		}
 		tcp := decoded.tcp
 		headers[segment.PhysicalOrdinal] = segmentHeader{len(tcp.Contents), len(tcp.Payload), true, tcp.SYN, tcp.ACK, tcp.FIN}
 	}
-	facts := VerifiedFiniteTCPConnection{
+	facts := VerifiedTCPConnection{
 		scope: scope, records: make([]TCPConnectionContribution, 0, len(records)),
 		sourceIP: event.SourceIP, destinationIP: event.DestinationIP,
 		sourcePort: event.SourcePort, destinationPort: event.DestinationPort,
+		live: live,
 	}
 	for _, record := range records {
 		ci := record.Capture
 		if ci.Timestamp.IsZero() || ci.CaptureLength != len(record.Data) || ci.Length != ci.CaptureLength ||
-			ci.InterfaceIndex != provenance.OriginalCapture.InterfaceIndex {
-			return VerifiedFiniteTCPConnection{}, errors.New("TCP SIP connection requires complete records from its capture interface")
+			ci.InterfaceIndex != interfaceIndex {
+			return VerifiedTCPConnection{}, errors.New("TCP SIP connection requires complete records from its capture interface")
 		}
 		ordinal := record.PhysicalOrdinal
 		if record.FragmentCompletion.Known {
@@ -79,11 +102,11 @@ func VerifyFiniteFragmentedTCPSIPConnection(records []packetview.TCPOriginalReco
 		}
 		tcp, ok := headers[ordinal]
 		if !ok {
-			return VerifiedFiniteTCPConnection{}, errors.New("TCP SIP connection contributor lacks a segment")
+			return VerifiedTCPConnection{}, errors.New("TCP SIP connection contributor lacks a segment")
 		}
 		ipBytes, start, end, err := tcpConnectionPhysicalExtent(record)
 		if err != nil {
-			return VerifiedFiniteTCPConnection{}, err
+			return VerifiedTCPConnection{}, err
 		}
 		applicationBytes := min(end, tcp.headerLength+tcp.payloadLength) - max(start, tcp.headerLength)
 		facts.records = append(facts.records, TCPConnectionContribution{

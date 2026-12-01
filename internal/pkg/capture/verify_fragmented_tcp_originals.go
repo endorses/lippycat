@@ -59,16 +59,22 @@ func verifiedOfflineFragmentedTCPSIPOriginals(records []packetview.TCPOriginalRe
 // VerifyLiveFragmentedTCPSIPOriginals proves one selected SIP message from
 // live native segments and optionally reassembled groups of Ethernet fragments.
 func VerifyLiveFragmentedTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, capturedAt time.Time, completionOrdinal uint64) (sip.Event, observationscope.Scope, error) {
+	event, scope, _, err := verifiedLiveFragmentedTCPSIPOriginals(records, logical, capturedAt, completionOrdinal)
+	return event, scope, err
+}
+
+func verifiedLiveFragmentedTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, capturedAt time.Time, completionOrdinal uint64) (sip.Event, observationscope.Scope, []packetview.TCPOriginalRecord, error) {
 	if len(records) > constants.MaxIPFragmentRecords {
-		return sip.Event{}, observationscope.Scope{}, errors.New("invalid direct live TCP SIP record count")
+		return sip.Event{}, observationscope.Scope{}, nil, errors.New("invalid direct live TCP SIP record count")
 	}
 	segments, err := projectFragmentedTCPOriginals(records, func(record packetview.TCPOriginalRecord) bool {
 		return LiveTCPFragmentRecordEligible(record.Data, layers.LinkTypeEthernet, record.Capture)
 	})
 	if err != nil {
-		return sip.Event{}, observationscope.Scope{}, err
+		return sip.Event{}, observationscope.Scope{}, nil, err
 	}
-	return verifyLiveTCPSIPOriginals(records, segments, logical, capturedAt, completionOrdinal)
+	event, scope, err := verifyLiveTCPSIPOriginals(records, segments, logical, capturedAt, completionOrdinal)
+	return event, scope, segments, err
 }
 
 // projectFragmentedTCPOriginals replaces each exact group only in the verification

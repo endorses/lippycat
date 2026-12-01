@@ -73,6 +73,7 @@ func newHunterVoIPCaptureOwner(parent context.Context, tracker *voip.CallTracker
 	}
 	if eventProducer, ok := forwarder.(interface{ RetainLiveVoIPEventTCPOriginals() bool }); ok && eventProducer.RetainLiveVoIPEventTCPOriginals() {
 		processor.SetPreserveLiveTCPOriginals(true)
+		processor.SetPreserveFragmentedTCPOriginals(true)
 	}
 	if err := processor.SetSIPRetention(config.SIPRetention); err != nil {
 		panic(err)

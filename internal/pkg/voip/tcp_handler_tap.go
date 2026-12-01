@@ -319,6 +319,7 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 	var originalsGeneration uint64
 	if originals != nil {
 		info.TCPOriginals = originals.Records()
+		info.TCPOriginalOrdinals = originals.FiniteOrdinals()
 		originalsGeneration = originals.LiveCaptureGeneration()
 	}
 	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release, TCPOriginalsGeneration: originalsGeneration}

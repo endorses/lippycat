@@ -103,6 +103,9 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	}
 	restore := r.selectDomain(domain)
 	defer restore()
+	if e.Source.Kind == pipeline.SourcePCAPReplay && len(e.TCPOriginalOrdinals) != 0 {
+		return r.observeNativeFileTCPOriginals(source, e)
+	}
 	raw, err := grpcadapter.NativeCapturedPacketCarrier(e, !r.transportOnlyProfile())
 	if err != nil {
 		return err

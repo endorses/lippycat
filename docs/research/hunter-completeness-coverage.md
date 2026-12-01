@@ -6967,3 +6967,9 @@ Tap resolves its four packet deduplication settings into one checked command sna
 ### Native observation failure and queue retirement
 
 An ordered SMS or native protocol observation error can interrupt tap after it has dequeued the next physical packet. Tap counts that packet once in the existing capture-queue retirement population and returns its payload lease. Timer failures and drain markers carry no packet product. Source status and the sealed snapshot agree on the source epoch and count. Selected output, shutdown, original-record loss and legacy drop fields keep their independent measurements. [Native source regression](../../internal/pkg/processor/source/observation_retirement_test.go).
+
+### Finite tap connection accounting for TCP SIP originals
+
+The ordinary finite VoIP tap passes the retained physical record directory into native event analysis at its existing logical batch acceptance boundary. The analyzer checks file provenance, exact contributor coverage and encapsulation before counting each original once. The reconstructed SIP result continues to drive call selection and call metadata. The processor's packet duplicate claim stays attached to the accepted logical result. [Native analyzer boundary](../../internal/pkg/eventanalysis/native_tcp_originals.go).
+
+The actual tap command writes both contributors to unified and per-call PCAP with exact bytes and capture times. Its structured output contains one filtered partial connection observation with two original packets, exact IP and SIP byte totals and the interval between the two physical captures. The scope is complete unfragmented originals already retained by the finite tap PCAP profile. [Tap command regression](../../cmd/tap/voip_tcp_original_events_test.go).

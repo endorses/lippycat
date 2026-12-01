@@ -413,20 +413,24 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		ProcessorAddr:                                    c.addr,         // Address of processor this client is connected to
 		Capabilities:                                     h.Capabilities, // Hunter capabilities (filter types, etc.)
 
-		ForwardingRepresentationRefusedPacketProducts:      stats.GetForwardingRepresentationRefusedPacketProducts(),
-		BestEffortNoStreamPacketProducts:                   stats.GetBestEffortNoStreamPacketProducts(),
-		BestEffortEncodingErrorPacketProducts:              stats.GetBestEffortEncodingErrorPacketProducts(),
-		BestEffortDiskReplayDiscardedPacketProducts:        stats.GetBestEffortDiskReplayDiscardedPacketProducts(),
-		ForwardingPayloadRefusedPacketProducts:             stats.GetForwardingPayloadRefusedPacketProducts(),
-		ForwardingMetadataRefusedPacketProducts:            stats.GetForwardingMetadataRefusedPacketProducts(),
-		BestEffortDiskReplayDiscardedUnknownRecords:        stats.GetBestEffortDiskReplayDiscardedUnknownRecords(),
-		ForwardingRepresentationRefusedPacketProductsKnown: stats.ForwardingRepresentationRefusedPacketProducts != nil,
-		BestEffortNoStreamPacketProductsKnown:              stats.BestEffortNoStreamPacketProducts != nil,
-		BestEffortEncodingErrorPacketProductsKnown:         stats.BestEffortEncodingErrorPacketProducts != nil,
-		BestEffortDiskReplayDiscardedPacketProductsKnown:   stats.BestEffortDiskReplayDiscardedPacketProducts != nil,
-		ForwardingPayloadRefusedPacketProductsKnown:        stats.ForwardingPayloadRefusedPacketProducts != nil,
-		ForwardingMetadataRefusedPacketProductsKnown:       stats.ForwardingMetadataRefusedPacketProducts != nil,
-		BestEffortDiskReplayDiscardedUnknownRecordsKnown:   stats.BestEffortDiskReplayDiscardedUnknownRecords != nil,
+		ForwardingRepresentationRefusedPacketProducts:        stats.GetForwardingRepresentationRefusedPacketProducts(),
+		BestEffortNoStreamPacketProducts:                     stats.GetBestEffortNoStreamPacketProducts(),
+		BestEffortEncodingErrorPacketProducts:                stats.GetBestEffortEncodingErrorPacketProducts(),
+		BestEffortDiskReplayDiscardedPacketProducts:          stats.GetBestEffortDiskReplayDiscardedPacketProducts(),
+		ForwardingPayloadRefusedPacketProducts:               stats.GetForwardingPayloadRefusedPacketProducts(),
+		ForwardingMetadataRefusedPacketProducts:              stats.GetForwardingMetadataRefusedPacketProducts(),
+		BestEffortDiskReplayDiscardedUnknownRecords:          stats.GetBestEffortDiskReplayDiscardedUnknownRecords(),
+		BestEffortDiskShutdownDiscardedUnknownRecords:        stats.GetBestEffortDiskShutdownDiscardedUnknownRecords(),
+		BestEffortDiskRetirementDiscardedUnknownRecords:      stats.GetBestEffortDiskRetirementDiscardedUnknownRecords(),
+		ForwardingRepresentationRefusedPacketProductsKnown:   stats.ForwardingRepresentationRefusedPacketProducts != nil,
+		BestEffortNoStreamPacketProductsKnown:                stats.BestEffortNoStreamPacketProducts != nil,
+		BestEffortEncodingErrorPacketProductsKnown:           stats.BestEffortEncodingErrorPacketProducts != nil,
+		BestEffortDiskReplayDiscardedPacketProductsKnown:     stats.BestEffortDiskReplayDiscardedPacketProducts != nil,
+		ForwardingPayloadRefusedPacketProductsKnown:          stats.ForwardingPayloadRefusedPacketProducts != nil,
+		ForwardingMetadataRefusedPacketProductsKnown:         stats.ForwardingMetadataRefusedPacketProducts != nil,
+		BestEffortDiskReplayDiscardedUnknownRecordsKnown:     stats.BestEffortDiskReplayDiscardedUnknownRecords != nil,
+		BestEffortDiskShutdownDiscardedUnknownRecordsKnown:   stats.BestEffortDiskShutdownDiscardedUnknownRecords != nil,
+		BestEffortDiskRetirementDiscardedUnknownRecordsKnown: stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil,
 	}
 }
 

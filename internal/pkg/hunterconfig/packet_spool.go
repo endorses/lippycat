@@ -15,7 +15,7 @@ import (
 
 const packetSpoolPrefix = "hunter.packets.spool."
 
-var PacketDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.packets.delivery_profile", Flag: "packet-delivery-profile", Environment: "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", Default: "best-effort"}
+var PacketDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.packets.delivery_profile", Flag: "packet-delivery-profile", Environment: "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", EnvironmentPrefix: "LIPPYCAT", Default: "best-effort"}
 
 func NormalizePacketDeliveryProfile(value string) (string, error) {
 	switch strings.ReplaceAll(strings.ToLower(value), "-", "_") {

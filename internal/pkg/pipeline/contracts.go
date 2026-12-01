@@ -296,6 +296,12 @@ type BatchStats struct {
 	BestEffortDiskReplayDiscardedPacketProductsKnown bool
 	BestEffortDiskReplayDiscardedUnknownRecords      uint64
 	BestEffortDiskReplayDiscardedUnknownRecordsKnown bool
+	// Disk shutdown and retirement count abandoned records with unknown packet
+	// cardinality under the corresponding route's latched close cause.
+	BestEffortDiskShutdownDiscardedUnknownRecords        uint64
+	BestEffortDiskShutdownDiscardedUnknownRecordsKnown   bool
+	BestEffortDiskRetirementDiscardedUnknownRecords      uint64
+	BestEffortDiskRetirementDiscardedUnknownRecordsKnown bool
 	// ObservedCaptureBoundaryRefusedAttempts counts refused observed-boundary
 	// calls, not packet products. It is a nonadditive legacy dropped subset.
 	ObservedCaptureBoundaryRefusedAttempts      uint64

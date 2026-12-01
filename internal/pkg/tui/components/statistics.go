@@ -171,20 +171,24 @@ type HunterContribution struct {
 	MemoryRSSBytes                                   uint64
 	MemoryLimitBytes                                 uint64
 
-	ForwardingRepresentationRefusedPacketProducts      uint64
-	BestEffortNoStreamPacketProducts                   uint64
-	BestEffortEncodingErrorPacketProducts              uint64
-	BestEffortDiskReplayDiscardedPacketProducts        uint64
-	ForwardingPayloadRefusedPacketProducts             uint64
-	ForwardingMetadataRefusedPacketProducts            uint64
-	BestEffortDiskReplayDiscardedUnknownRecords        uint64
-	ForwardingRepresentationRefusedPacketProductsKnown bool // false: unavailable from legacy or absent source statistics
-	BestEffortNoStreamPacketProductsKnown              bool // false: unavailable from legacy or absent source statistics
-	BestEffortEncodingErrorPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
-	BestEffortDiskReplayDiscardedPacketProductsKnown   bool // false: unavailable from legacy or absent source statistics
-	ForwardingPayloadRefusedPacketProductsKnown        bool // false: unavailable from legacy or absent source statistics
-	ForwardingMetadataRefusedPacketProductsKnown       bool // false: unavailable from legacy or absent source statistics
-	BestEffortDiskReplayDiscardedUnknownRecordsKnown   bool // false: unavailable from legacy or absent source statistics
+	ForwardingRepresentationRefusedPacketProducts        uint64
+	BestEffortNoStreamPacketProducts                     uint64
+	BestEffortEncodingErrorPacketProducts                uint64
+	BestEffortDiskReplayDiscardedPacketProducts          uint64
+	ForwardingPayloadRefusedPacketProducts               uint64
+	ForwardingMetadataRefusedPacketProducts              uint64
+	BestEffortDiskReplayDiscardedUnknownRecords          uint64
+	BestEffortDiskShutdownDiscardedUnknownRecords        uint64
+	BestEffortDiskRetirementDiscardedUnknownRecords      uint64
+	ForwardingRepresentationRefusedPacketProductsKnown   bool // false: unavailable from legacy or absent source statistics
+	BestEffortNoStreamPacketProductsKnown                bool // false: unavailable from legacy or absent source statistics
+	BestEffortEncodingErrorPacketProductsKnown           bool // false: unavailable from legacy or absent source statistics
+	BestEffortDiskReplayDiscardedPacketProductsKnown     bool // false: unavailable from legacy or absent source statistics
+	ForwardingPayloadRefusedPacketProductsKnown          bool // false: unavailable from legacy or absent source statistics
+	ForwardingMetadataRefusedPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
+	BestEffortDiskReplayDiscardedUnknownRecordsKnown     bool // false: unavailable from legacy or absent source statistics
+	BestEffortDiskShutdownDiscardedUnknownRecordsKnown   bool // false: unavailable from legacy or absent source statistics
+	BestEffortDiskRetirementDiscardedUnknownRecordsKnown bool // false: unavailable from legacy or absent source statistics
 }
 
 // ProcessorSummary represents aggregated stats for a processor.
@@ -829,20 +833,24 @@ func (s *StatisticsView) prepareDistributedStats() {
 			MemoryRSSBytes:                                   hunter.MemoryRSSBytes,
 			MemoryLimitBytes:                                 hunter.MemoryLimitBytes,
 
-			ForwardingRepresentationRefusedPacketProducts:      hunter.ForwardingRepresentationRefusedPacketProducts,
-			BestEffortNoStreamPacketProducts:                   hunter.BestEffortNoStreamPacketProducts,
-			BestEffortEncodingErrorPacketProducts:              hunter.BestEffortEncodingErrorPacketProducts,
-			BestEffortDiskReplayDiscardedPacketProducts:        hunter.BestEffortDiskReplayDiscardedPacketProducts,
-			ForwardingPayloadRefusedPacketProducts:             hunter.ForwardingPayloadRefusedPacketProducts,
-			ForwardingMetadataRefusedPacketProducts:            hunter.ForwardingMetadataRefusedPacketProducts,
-			BestEffortDiskReplayDiscardedUnknownRecords:        hunter.BestEffortDiskReplayDiscardedUnknownRecords,
-			ForwardingRepresentationRefusedPacketProductsKnown: hunter.ForwardingRepresentationRefusedPacketProductsKnown,
-			BestEffortNoStreamPacketProductsKnown:              hunter.BestEffortNoStreamPacketProductsKnown,
-			BestEffortEncodingErrorPacketProductsKnown:         hunter.BestEffortEncodingErrorPacketProductsKnown,
-			BestEffortDiskReplayDiscardedPacketProductsKnown:   hunter.BestEffortDiskReplayDiscardedPacketProductsKnown,
-			ForwardingPayloadRefusedPacketProductsKnown:        hunter.ForwardingPayloadRefusedPacketProductsKnown,
-			ForwardingMetadataRefusedPacketProductsKnown:       hunter.ForwardingMetadataRefusedPacketProductsKnown,
-			BestEffortDiskReplayDiscardedUnknownRecordsKnown:   hunter.BestEffortDiskReplayDiscardedUnknownRecordsKnown,
+			ForwardingRepresentationRefusedPacketProducts:        hunter.ForwardingRepresentationRefusedPacketProducts,
+			BestEffortNoStreamPacketProducts:                     hunter.BestEffortNoStreamPacketProducts,
+			BestEffortEncodingErrorPacketProducts:                hunter.BestEffortEncodingErrorPacketProducts,
+			BestEffortDiskReplayDiscardedPacketProducts:          hunter.BestEffortDiskReplayDiscardedPacketProducts,
+			ForwardingPayloadRefusedPacketProducts:               hunter.ForwardingPayloadRefusedPacketProducts,
+			ForwardingMetadataRefusedPacketProducts:              hunter.ForwardingMetadataRefusedPacketProducts,
+			BestEffortDiskReplayDiscardedUnknownRecords:          hunter.BestEffortDiskReplayDiscardedUnknownRecords,
+			BestEffortDiskShutdownDiscardedUnknownRecords:        hunter.BestEffortDiskShutdownDiscardedUnknownRecords,
+			BestEffortDiskRetirementDiscardedUnknownRecords:      hunter.BestEffortDiskRetirementDiscardedUnknownRecords,
+			ForwardingRepresentationRefusedPacketProductsKnown:   hunter.ForwardingRepresentationRefusedPacketProductsKnown,
+			BestEffortNoStreamPacketProductsKnown:                hunter.BestEffortNoStreamPacketProductsKnown,
+			BestEffortEncodingErrorPacketProductsKnown:           hunter.BestEffortEncodingErrorPacketProductsKnown,
+			BestEffortDiskReplayDiscardedPacketProductsKnown:     hunter.BestEffortDiskReplayDiscardedPacketProductsKnown,
+			ForwardingPayloadRefusedPacketProductsKnown:          hunter.ForwardingPayloadRefusedPacketProductsKnown,
+			ForwardingMetadataRefusedPacketProductsKnown:         hunter.ForwardingMetadataRefusedPacketProductsKnown,
+			BestEffortDiskReplayDiscardedUnknownRecordsKnown:     hunter.BestEffortDiskReplayDiscardedUnknownRecordsKnown,
+			BestEffortDiskShutdownDiscardedUnknownRecordsKnown:   hunter.BestEffortDiskShutdownDiscardedUnknownRecordsKnown,
+			BestEffortDiskRetirementDiscardedUnknownRecordsKnown: hunter.BestEffortDiskRetirementDiscardedUnknownRecordsKnown,
 		}
 		ds.HunterContributions = append(ds.HunterContributions, contrib)
 	}

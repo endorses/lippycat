@@ -6,13 +6,15 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
-// LiveTCPOriginalObservation identifies an unchanged physical TCP record. It
-// carries the receive-time publication, independently of parser policy stamps.
+// LiveTCPOriginalObservation identifies a physical TCP record or its
+// completing IP fragment. Its receive-time publication is independent of
+// parser policy stamps.
 type LiveTCPOriginalObservation struct {
 	CaptureEpoch     string
 	HandleIndex      uint32
@@ -23,8 +25,19 @@ type LiveTCPOriginalObservation struct {
 
 type liveTCPOriginalStamp struct{ observation LiveTCPOriginalObservation }
 
+// The stamp owns the packed observations and binds them to the eligible
+// native TCP capture publication.
+type liveFragmentTCPOriginalStamp struct {
+	observation LiveTCPOriginalObservation
+	group       *packetview.FragmentOriginals
+}
+
 func (s liveTCPOriginalStamp) retainedBytes() uint64 {
 	return uint64(unsafe.Sizeof(s)) + uint64(len(s.observation.CaptureEpoch))
+}
+
+func (s liveFragmentTCPOriginalStamp) retainedBytes() uint64 {
+	return uint64(unsafe.Sizeof(s)) + uint64(len(s.observation.CaptureEpoch)) + s.group.RetainedBytes()
 }
 
 // LiveTCPOriginalObservationForPacket reads capture-owned physical identity.
@@ -32,6 +45,19 @@ func LiveTCPOriginalObservationForPacket(packet gopacket.Packet) (LiveTCPOrigina
 	if packet != nil && packet.Metadata() != nil {
 		for _, item := range packet.Metadata().AncillaryData {
 			if stamp, ok := item.(liveTCPOriginalStamp); ok {
+				return stamp.observation, true
+			}
+		}
+	}
+	return LiveTCPOriginalObservation{}, false
+}
+
+// LiveFragmentTCPOriginalObservationForPacket reads capture-owned completion
+// facts for the exact packed group eligible for native live tap output.
+func LiveFragmentTCPOriginalObservationForPacket(packet gopacket.Packet, group *packetview.FragmentOriginals) (LiveTCPOriginalObservation, bool) {
+	if group != nil && packet != nil && packet.Metadata() != nil {
+		for _, item := range packet.Metadata().AncillaryData {
+			if stamp, ok := item.(liveFragmentTCPOriginalStamp); ok && stamp.group == group {
 				return stamp.observation, true
 			}
 		}
@@ -88,4 +114,31 @@ func (r *livePhysicalReader) stampTCPOriginal(packet gopacket.Packet, original *
 		CaptureEpoch: scope.CaptureEpoch(), HandleIndex: r.handleIndex, PhysicalOrdinal: r.ordinal - 1,
 		PolicyGeneration: r.generation, Timestamp: ci.Timestamp.UTC(),
 	}})
+}
+
+func (r *livePhysicalReader) stampFragmentTCPOriginal(packet gopacket.Packet, group *packetview.FragmentOriginals, scope observationscope.Scope) bool {
+	if !r.retainTCP || r.link != layers.LinkTypeEthernet || r.generation == 0 || r.ordinal == 0 ||
+		group.Len() == 0 || group.PhysicalPolicyGeneration() != r.generation || scope.CaptureEpoch() == "" ||
+		scope.InterfaceName() == "" || scope.InputFile() != "" || HasPacketEncapsulationStamp(packet) {
+		return false
+	}
+	if handle, known := group.LiveCaptureHandle(); !known || handle != r.handleIndex {
+		return false
+	}
+	raw, link, ci, ordinal, known := group.Record(group.Len() - 1)
+	at := liveTCPOriginalTimestamp(packet)
+	if !known || link != layers.LinkTypeEthernet || ordinal != r.ordinal-1 || at.IsZero() ||
+		!at.Equal(ci.Timestamp) || packet.Metadata().InterfaceIndex != ci.InterfaceIndex ||
+		ci.CaptureLength != ci.Length || pcaputil.ValidateCaptureInfo(ci, raw, constants.DefaultPCAPSnapLen) != nil ||
+		packet.ErrorLayer() != nil || r.generation != r.current() {
+		return false
+	}
+	packet.Metadata().AncillaryData = append(packet.Metadata().AncillaryData, liveFragmentTCPOriginalStamp{
+		observation: LiveTCPOriginalObservation{
+			CaptureEpoch: scope.CaptureEpoch(), HandleIndex: r.handleIndex, PhysicalOrdinal: ordinal,
+			PolicyGeneration: r.generation, Timestamp: ci.Timestamp.UTC(),
+		},
+		group: group,
+	})
+	return true
 }

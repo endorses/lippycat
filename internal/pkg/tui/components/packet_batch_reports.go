@@ -106,6 +106,8 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Forwarding payload capacity refusals (packet products): " + batchReportCount(s.ForwardingPayloadRefusedPacketProducts),
 		"Forwarding metadata capacity refusals (packet products): " + batchReportCount(s.ForwardingMetadataRefusedPacketProducts),
 		"Best-effort disk replay discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskReplayDiscardedUnknownRecords),
+		"Best-effort disk shutdown discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskShutdownDiscardedUnknownRecords),
+		"Best-effort disk route retirement discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskRetirementDiscardedUnknownRecords),
 		"These discard counts can overlap legacy drop and retirement counters.",
 		"Selected retirement discards: " + batchReportCount(s.RetirementDiscards) + "; capture-queue retired products: " + batchReportCount(s.CaptureQueueRetiredPacketProducts),
 	}

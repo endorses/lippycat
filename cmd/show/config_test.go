@@ -579,6 +579,9 @@ func TestShowConfigEffectiveEventSpoolAge(t *testing.T) {
 
 func TestShowConfigEffectiveEventSpoolExhaustionPolicy(t *testing.T) {
 	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.EVENTS.SPOOL.EXHAUSTION_POLICY", "PRIVATE-invalid")
+	t.Setenv("LIPPYCAT_HUNTER.EVENTS.SPOOL.EXHAUSTION_POLICY", "PRIVATE-invalid")
 	const key = "hunter.events.spool.exhaustion_policy"
 	const env = "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY"
 	require.Equal(t, map[string]any{
@@ -741,6 +744,9 @@ func TestShowConfigOutputFailureUsesRedactedCobraErrorPath(t *testing.T) {
 
 func TestShowConfigEffectivePromiscuousAndEmptySelection(t *testing.T) {
 	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.NO_FILTER_POLICY", "allow")
+	t.Setenv("LIPPYCAT_HUNTER.NO_FILTER_POLICY", "allow")
 	check := func(mode string, policy string, policySource string, promisc bool, promiscSource string) {
 		t.Helper()
 		stdout, stderr, err := executeShowConfig(t, "--effective", "--source", mode)
@@ -918,7 +924,12 @@ func TestShowConfigEffectivePacketSpool(t *testing.T) {
 
 func TestShowConfigEffectiveForwardModeAndDeliveryProfiles(t *testing.T) {
 	isolatedShowConfig(t)
+	viper.AutomaticEnv()
 	const mode, packet, event = "hunter.forward_mode", "hunter.packets.delivery_profile", "hunter.events.delivery_profile"
+	for _, key := range []string{mode, packet, event} {
+		t.Setenv(strings.ToUpper(key), "PRIVATE-invalid")
+		t.Setenv("LIPPYCAT_"+strings.ToUpper(key), "PRIVATE-invalid")
+	}
 	row := func(key string, requested string, effective any, unit, scope, status, origin string) map[string]any {
 		return map[string]any{"key": key, "requested": requested, "effective": effective, "requested_unit": unit, "unit": unit, "scope": scope, "status": status, "source": origin}
 	}
@@ -1320,6 +1331,9 @@ func TestShowConfigEffectiveBufferedTCPSIP(t *testing.T) {
 
 func TestShowConfigEffectiveHunterPattern(t *testing.T) {
 	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("VOIP.PATTERN_ALGORITHM", "PRIVATE-invalid")
+	t.Setenv("LIPPYCAT_VOIP.PATTERN_ALGORITHM", "PRIVATE-invalid")
 	check := func(protocol, source, algorithm, algorithmSource string, budget any, budgetSource string) {
 		t.Helper()
 		out, stderr, err := executeShowConfig(t, "--effective", "--protocol", protocol, "--source", source)

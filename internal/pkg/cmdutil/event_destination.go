@@ -16,7 +16,11 @@ import (
 func ResolveEventDestination(v *viper.Viper, flags *pflag.FlagSet, namespace string) (eventdest.Binding, error) {
 	resolve := func(leaf, flag string) (string, error) {
 		key := namespace + ".events." + leaf
-		return (StringSetting{Key: key, Flag: flag, Environment: "LIPPYCAT_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))}).Resolve(v, flags)
+		setting := StringSetting{Key: key, Flag: flag, Environment: "LIPPYCAT_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))}
+		if namespace == "hunter" {
+			setting.EnvironmentPrefix = "LIPPYCAT"
+		}
+		return setting.Resolve(v, flags)
 	}
 	id, err := resolve("destination_id", "event-destination-id")
 	if err != nil {

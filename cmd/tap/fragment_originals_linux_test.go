@@ -176,6 +176,65 @@ func TestTapVoIPLivePCAPWritesWholeSelectedTCPSIPRecords(t *testing.T) {
 	checkTapFragmentPCAP(t, tapFragmentPCAPIn(t, calls), expected)
 }
 
+func TestTapVoIPLivePCAPPreservesFragmentedTCPContributors(t *testing.T) {
+	veth := newTapLiveVeth(t)
+	for _, family := range []struct {
+		name string
+		ipv6 bool
+	}{{"IPv4", false}, {"IPv6", true}} {
+		t.Run(family.name, func(t *testing.T) {
+			dir := t.TempDir()
+			output, calls := filepath.Join(dir, "selected.pcap"), filepath.Join(dir, "calls")
+			stop := startTapVoIPLive(t, dir, veth.receiver.Attrs().Name, output, calls, "--sip-port=5060", "--sip-user=selected")
+			const callID = "live-fragmented-tcp"
+			const sequence = 100
+			initial := tapLocalSIPMessage("selected", callID, "INVITE", "")
+			firstCut, lastCut := len(initial)/3, 2*len(initial)/3
+			first := eventfixture.TCPFragmentFrames(t, family.ipv6, 42, sequence, initial[:firstCut])
+			middle := eventfixture.TCPFragmentFixtureWholeFrame(t, family.ipv6, 43, sequence+uint32(firstCut), initial[firstCut:lastCut])
+			last := eventfixture.TCPFragmentFrames(t, family.ipv6, 44, sequence+uint32(lastCut), initial[lastCut:])
+			selected := bytes.Replace(tapLocalSIPMessage("selected", callID, "UPDATE", ""), []byte("CSeq: 1 UPDATE"), []byte("CSeq: 2 UPDATE"), 1)
+			excluded := tapLocalSIPMessage("excluded", "excluded-neighbor", "INVITE", "")
+			coalesced := eventfixture.TCPFragmentFrames(t, family.ipv6, 45, sequence+uint32(len(initial)), append(bytes.Clone(selected), excluded...))
+			originals := [][]byte{first[1], last[1], first[0], middle, last[0]}
+			minimum := int64(24 + 16 + len(selected))
+			start := time.Now().Truncate(time.Microsecond)
+			for _, frame := range originals {
+				veth.send(t, frame)
+				minimum += int64(16 + len(frame))
+			}
+			veth.send(t, coalesced[1])
+			veth.send(t, coalesced[0])
+			require.Eventually(t, func() bool {
+				stat, err := os.Stat(output)
+				return err == nil && stat.Size() >= minimum
+			}, 5*time.Second, 20*time.Millisecond, "tap did not write the whole physical records and synthesized SIP")
+			stop()
+
+			out := tapLocalSIPReadOutput(t, output)
+			require.Len(t, out, len(originals)+1)
+			expected := make([]fragmentCaptureRecord, len(out))
+			for i, frame := range out {
+				require.Equal(t, layers.LinkTypeEthernet, frame.link)
+				require.False(t, frame.ci.Timestamp.Before(start))
+				require.False(t, frame.ci.Timestamp.After(time.Now()))
+				if i > 0 {
+					require.False(t, frame.ci.Timestamp.Before(out[i-1].ci.Timestamp))
+				}
+				expected[i] = fragmentCaptureRecord{frame: frame.data, info: frame.ci}
+			}
+			for i, frame := range originals {
+				require.Equal(t, frame, out[i].data, "physical TCP contributor %d", i)
+				require.Equal(t, len(frame), out[i].ci.CaptureLength)
+				require.Equal(t, len(frame), out[i].ci.Length)
+			}
+			fallback := out[len(originals):]
+			checkTapLocalSIPSynthetic(t, fallback, selected, fallback[0].ci.Timestamp, layers.LinkTypeEthernet)
+			checkTapFragmentPCAP(t, tapFragmentPCAPIn(t, calls), expected)
+		})
+	}
+}
+
 func startTapVoIPLive(t *testing.T, dir, device, out, callDir string, extra ...string) func() {
 	t.Helper()
 	path := filepath.Join(dir, "filters", "managed.yaml")

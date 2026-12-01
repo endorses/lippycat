@@ -46,6 +46,97 @@ func TestRouteCloseSettlesDiskProductsAndPreservesSharedMemory(t *testing.T) {
 	require.Zero(t, manager.GetDiskBufferMetrics().PendingBatches)
 }
 
+func TestDiskCloseSettlesUnknownRecordsByLatchedCause(t *testing.T) {
+	collector := stats.New()
+	initial := collector.CounterSnapshot()
+	require.False(t, initial.BestEffortDiskRetirementDiscardsKnown)
+	initialHeartbeat := collector.ToProto(0)
+	require.Nil(t, initialHeartbeat.BestEffortDiskShutdownDiscardedUnknownRecords)
+	require.Nil(t, initialHeartbeat.BestEffortDiskRetirementDiscardedUnknownRecords)
+
+	blockedDir := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(blockedDir, nil, 0600))
+	failed := New(Config{DiskBufferEnabled: true, DiskBufferDir: blockedDir, BatchSink: func(*pipeline.PacketBatch) error { return nil }}, collector, nil, t.Context(), nil)
+	require.Nil(t, failed.GetDiskBufferMetrics())
+	require.NoError(t, failed.Close())
+	require.False(t, collector.CounterSnapshot().BestEffortDiskRetirementDiscardsKnown)
+
+	for _, shutdown := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		dir := t.TempDir()
+		queue := make(chan *pipeline.PacketBatch)
+		manager := New(Config{BatchSize: 10, DeferAdmission: true, DiskBufferEnabled: true, DiskBufferDir: dir, DiskBufferMaxSize: 1 << 20}, collector, nil, ctx, queue)
+		before := collector.CounterSnapshot()
+		require.True(t, before.BestEffortDiskRetirementDiscardsKnown)
+		require.Equal(t, initial.Epoch, before.Epoch)
+		for range 2 {
+			_, err := manager.AddObservedPacket(packet())
+			require.NoError(t, err)
+		}
+		manager.SendBatch()
+		require.EqualValues(t, 1, manager.GetDiskBufferMetrics().PendingBatches)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "batch-0000000001.pb"), []byte{0}, 0600))
+		cancel()
+		manager.Wait()
+		if shutdown {
+			require.NoError(t, manager.CloseForShutdown())
+			require.NoError(t, manager.Close())
+		} else {
+			require.NoError(t, manager.Close())
+			require.NoError(t, manager.CloseForShutdown())
+		}
+		after := collector.CounterSnapshot()
+		heartbeat := collector.ToProto(0)
+		require.NotNil(t, heartbeat.BestEffortDiskShutdownDiscardedUnknownRecords)
+		require.NotNil(t, heartbeat.BestEffortDiskRetirementDiscardedUnknownRecords)
+		require.Equal(t, after.Epoch, heartbeat.GetCounterEpoch())
+		require.Equal(t, after.BestEffortDiskShutdownDiscardedUnknownRecords, heartbeat.GetBestEffortDiskShutdownDiscardedUnknownRecords())
+		require.Equal(t, after.BestEffortDiskRetirementDiscardedUnknownRecords, heartbeat.GetBestEffortDiskRetirementDiscardedUnknownRecords())
+		require.Equal(t, before.Retirement+2, after.Retirement)
+		require.Equal(t, before.Dropped+2, after.Dropped)
+		require.Equal(t, before.PostCaptureDropped, after.PostCaptureDropped)
+		require.Zero(t, after.BestEffortDiskReplayDiscardedUnknownRecords)
+		require.Zero(t, after.BestEffortDiskReplayDiscardedPacketProducts)
+		require.EqualValues(t, 1, after.BestEffortDiskRetirementDiscardedUnknownRecords)
+		require.EqualValues(t, 2, after.ManagerRetirementDiscardedPacketProducts)
+		if shutdown {
+			require.EqualValues(t, 1, after.BestEffortDiskShutdownDiscardedUnknownRecords)
+			require.EqualValues(t, 2, after.ShutdownDiscardedPacketProducts)
+		} else {
+			require.Zero(t, after.BestEffortDiskShutdownDiscardedUnknownRecords)
+			require.Zero(t, after.ShutdownDiscardedPacketProducts)
+		}
+	}
+
+	// An ordinary memory-only successor inherits the active source lifetime.
+	var sealed *pipeline.PacketBatch
+	replacement := New(Config{BatchSize: 1, BatchSink: func(b *pipeline.PacketBatch) error { sealed = b; return nil }}, collector, nil, t.Context(), nil)
+	_, err := replacement.AddObservedPacket(packet())
+	require.NoError(t, err)
+	replacement.SendBatch()
+	require.NotNil(t, sealed)
+	require.Equal(t, initial.Epoch, sealed.Stats.CounterEpoch)
+	require.True(t, sealed.Stats.BestEffortDiskShutdownDiscardedUnknownRecordsKnown)
+	require.True(t, sealed.Stats.BestEffortDiskRetirementDiscardedUnknownRecordsKnown)
+	require.EqualValues(t, 1, sealed.Stats.BestEffortDiskShutdownDiscardedUnknownRecords)
+	require.EqualValues(t, 1, sealed.Stats.BestEffortDiskRetirementDiscardedUnknownRecords)
+	require.NoError(t, replacement.Close())
+}
+
+func TestDiskCloseKeepsLegacyPacketAccounting(t *testing.T) {
+	collector := &flowStats{}
+	dir := t.TempDir()
+	manager := New(Config{DiskBufferEnabled: true, DiskBufferDir: dir, BatchSink: func(*pipeline.PacketBatch) error { return nil }}, collector, nil, t.Context(), nil)
+	require.NoError(t, manager.diskBuffer.Write(&data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte("selected")}}}))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "batch-0000000001.pb"), []byte{0}, 0600))
+	require.NoError(t, manager.Close())
+	require.NoError(t, manager.CloseForShutdown())
+	dropped, retired := collector.GetDropCounts()
+	require.Zero(t, dropped)
+	require.EqualValues(t, 1, retired)
+}
+
 func TestRouteCloseReleasesSelectionOutsideAdmissionAndSealLocks(t *testing.T) {
 	manager := New(Config{BatchSize: 10, BatchSink: func(*pipeline.PacketBatch) error { return nil }}, stats.New(), nil, t.Context(), nil)
 	released := make(chan struct{})
@@ -88,8 +179,15 @@ func TestDiskReadFailureSettlesKnownProductsAndUnknownRecordsOnce(t *testing.T) 
 			if corrupt {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "batch-0000000000.pb"), []byte{0}, 0600))
 			}
-			// Unadmitted bytes have no trusted product count.
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "batch-0000000001.pb"), []byte{0}, 0600))
+			// Unadmitted records have no trusted product count. A nonempty
+			// directory stays on disk after the reader settles its disposition.
+			unknown := filepath.Join(dir, "batch-0000000001.pb")
+			if corrupt {
+				require.NoError(t, os.Mkdir(unknown, 0700))
+				require.NoError(t, os.WriteFile(filepath.Join(unknown, "child"), nil, 0600))
+			} else {
+				require.NoError(t, os.WriteFile(unknown, []byte{0}, 0600))
+			}
 			ticks := make(chan time.Time)
 			done := make(chan struct{})
 			go func() { defer close(done); manager.sendQueuedBatches(ticks) }()
@@ -101,8 +199,15 @@ func TestDiskReadFailureSettlesKnownProductsAndUnknownRecordsOnce(t *testing.T) 
 			cancel()
 			<-done
 			manager.Wait()
-			require.NoError(t, manager.Close())
-			require.NoError(t, manager.Close())
+			if corrupt {
+				require.DirExists(t, unknown)
+				closeErr := manager.Close()
+				require.ErrorContains(t, closeErr, "remove buffer file")
+				require.ErrorIs(t, manager.CloseForShutdown(), closeErr)
+			} else {
+				require.NoError(t, manager.Close())
+				require.NoError(t, manager.CloseForShutdown())
+			}
 			require.EqualValues(t, 2, collector.GetDropped())
 			require.Zero(t, collector.GetRetirementDiscards())
 			require.Zero(t, collector.ToProto(0).GetBatchQueueRefusedPacketProducts())
@@ -112,6 +217,10 @@ func TestDiskReadFailureSettlesKnownProductsAndUnknownRecordsOnce(t *testing.T) 
 			require.EqualValues(t, 1, heartbeat.GetBestEffortDiskReplayDiscardedUnknownRecords())
 			require.Zero(t, heartbeat.GetBestEffortEncodingErrorPacketProducts())
 			require.Zero(t, heartbeat.GetSendErrorPacketProducts())
+			retirement := collector.CounterSnapshot()
+			require.True(t, retirement.BestEffortDiskRetirementDiscardsKnown)
+			require.Zero(t, retirement.BestEffortDiskShutdownDiscardedUnknownRecords)
+			require.Zero(t, retirement.BestEffortDiskRetirementDiscardedUnknownRecords)
 
 			// A replacement route's sealed batch snapshots the same collector.
 			var sealed *pipeline.PacketBatch

@@ -29,6 +29,7 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	report.Reports[0].Stats.BestEffortNoStreamPacketProducts = &zero
 	report.Reports[0].Stats.BestEffortEncodingErrorPacketProducts = &seven
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedUnknownRecords = &seven
+	report.Reports[0].Stats.BestEffortDiskShutdownDiscardedUnknownRecords = &zero
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedPacketProducts = &zero
 	report.Reports[0].Stats.ForwardingPayloadRefusedPacketProducts = &zero
 	report.Reports[0].Stats.ForwardingMetadataRefusedPacketProducts = &zero
@@ -40,6 +41,8 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	require.Contains(t, text, "Forwarding payload capacity refusals (packet products): 0")
 	require.Contains(t, text, "Forwarding metadata capacity refusals (packet products): 0")
 	require.Contains(t, text, "Best-effort disk replay discarded records with unknown packet counts: 7")
+	require.Contains(t, text, "Best-effort disk shutdown discarded records with unknown packet counts: 0")
+	require.Contains(t, text, "Best-effort disk route retirement discarded records with unknown packet counts: unavailable")
 	require.Contains(t, text, "Manager-retirement discarded packet products: unavailable")
 	require.Contains(t, text, "Raw destination refused packet products: 0")
 	for _, want := range []string{"Last received batch report", "receiver receiver", "relay peer relay", "Ingress owner epoch: owner", "Source origin unsafe", "Producer session: session", "Capture epoch: capture", "batch sequence 5", "1970-01-01T00:00:01Z", "1970-01-01T00:00:02Z", "historical", "duplicate: true", "counter epoch: collector", "saturated lower-bound counts: true", "Captured packets 100", "legacy dropped aggregate 3", "queue-refused subset 0 (not additive)", "SIP demotions 0 (not loss)", "regular 0/0", "buffer usage: 0%"} {

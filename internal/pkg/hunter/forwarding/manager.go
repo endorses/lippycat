@@ -504,6 +504,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 			logger.Error("Failed to initialize disk overflow buffer", "error", err)
 		} else {
 			m.diskBuffer = diskBuf
+			if recorder, ok := statsCollector.(interface{ EnableBestEffortDiskRetirementCounters() }); ok {
+				recorder.EnableBestEffortDiskRetirementCounters()
+			}
 			logger.Info("Disk overflow buffer enabled",
 				"dir", config.DiskBufferDir,
 				"max_size_mb", config.DiskBufferMaxSize/(1024*1024))
@@ -1198,6 +1201,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var noStream, encodingError uint64
 	var preSendDropsKnown bool
 	var diskReplayProducts, diskReplayUnknown uint64
+	var diskShutdownUnknown, diskRetirementUnknown uint64
+	var diskRetirementKnown bool
 	var payloadRefused uint64
 	var metadataRefused uint64
 	var payloadRefusedKnown bool
@@ -1289,6 +1294,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		preSendDropsKnown = snapshot.BestEffortPreSendDropsKnown
 		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
 		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
+		diskShutdownUnknown = snapshot.BestEffortDiskShutdownDiscardedUnknownRecords
+		diskRetirementUnknown = snapshot.BestEffortDiskRetirementDiscardedUnknownRecords
+		diskRetirementKnown = snapshot.BestEffortDiskRetirementDiscardsKnown
 		payloadRefused = snapshot.ForwardingPayloadRefusedPacketProducts
 		metadataRefused = snapshot.ForwardingMetadataRefusedPacketProducts
 		payloadRefusedKnown = snapshot.ForwardingPayloadRefusedPacketProductsKnown
@@ -1319,6 +1327,11 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		Stats: pipeline.BatchStats{
 			ForwardingRepresentationRefusedPacketProducts:      representationRefused,
 			ForwardingRepresentationRefusedPacketProductsKnown: representationRefusedKnown,
+
+			BestEffortDiskShutdownDiscardedUnknownRecords:        diskShutdownUnknown,
+			BestEffortDiskShutdownDiscardedUnknownRecordsKnown:   diskRetirementKnown,
+			BestEffortDiskRetirementDiscardedUnknownRecords:      diskRetirementUnknown,
+			BestEffortDiskRetirementDiscardedUnknownRecordsKnown: diskRetirementKnown,
 
 			PacketQueues:                                     packetQueues,
 			TotalCaptured:                                    captured,
@@ -2587,9 +2600,15 @@ func (m *Manager) close(shutdown bool) error {
 		settled, err := m.diskBuffer.CloseWithOutcome()
 		m.closeErr = err
 		m.overflowMu.Unlock()
-		m.recordCustodyDiscard(settled.PacketProducts, shutdown)
+		if measured, ok := m.statsCollector.(interface {
+			RecordBestEffortDiskRetirementDiscards(products, unknownRecords uint64, shutdown bool)
+		}); ok {
+			measured.RecordBestEffortDiskRetirementDiscards(settled.PacketProducts, settled.UnknownRecords, shutdown)
+		} else {
+			m.recordCustodyDiscard(settled.PacketProducts, shutdown)
+		}
 		if settled.UnknownRecords != 0 {
-			logger.Warn("Retired disk buffer records with unknown packet-product count", "records", settled.UnknownRecords)
+			logger.Warn("Retired disk buffer records with unknown packet-product count", "records", settled.UnknownRecords, "shutdown", shutdown)
 		}
 	}
 	m.closeSettled = true

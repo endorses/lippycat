@@ -19,7 +19,10 @@ func (info PacketInfo) FragmentOriginalRecords() *packetview.FragmentOriginals {
 	}
 	if info.Packet != nil && info.Packet.Metadata() != nil {
 		for _, v := range info.Packet.Metadata().AncillaryData {
-			if s, ok := v.(fragmentOriginalStamp); ok {
+			switch s := v.(type) {
+			case fragmentOriginalStamp:
+				return s.group
+			case liveFragmentTCPOriginalStamp:
 				return s.group
 			}
 		}

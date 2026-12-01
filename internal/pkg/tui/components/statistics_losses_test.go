@@ -97,6 +97,9 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	current.BestEffortDiskReplayDiscardedPacketProductsKnown = true
 	current.BestEffortDiskReplayDiscardedUnknownRecordsKnown = true
 	current.BestEffortDiskReplayDiscardedUnknownRecords = 3
+	current.BestEffortDiskShutdownDiscardedUnknownRecordsKnown = true
+	current.BestEffortDiskRetirementDiscardedUnknownRecordsKnown = true
+	current.BestEffortDiskRetirementDiscardedUnknownRecords = 5
 	view := NewStatisticsView()
 	for _, tc := range []struct {
 		name    string
@@ -132,6 +135,8 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort encoding or validation discards (packet products): 5")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk replay discarded packet products: 0")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk replay discarded records with unknown packet counts: 3")
+	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk shutdown discarded records with unknown packet counts: 0")
+	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk route retirement discarded records with unknown packet counts: 5")
 	nodes := NewNodesView()
 	nodes.SetSize(160, 100)
 	nodes.SetHunters([]HunterInfo{current})
@@ -144,6 +149,8 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort encoding or validation discards (packet products): 5")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded packet products: 0")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded records with unknown packet counts: 3")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk shutdown discarded records with unknown packet counts: 0")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk route retirement discarded records with unknown packet counts: 5")
 	current.SourceStatsReported = &unreported
 	nodes.SetHunters([]HunterInfo{current})
 	nodes.PreparePresentation()
@@ -153,6 +160,8 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort encoding or validation discards (packet products): unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded packet products: unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded records with unknown packet counts: unavailable")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk shutdown discarded records with unknown packet counts: unavailable")
+	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk route retirement discarded records with unknown packet counts: unavailable")
 	view.UpdateDistributedStats([]HunterInfo{{ID: "legacy", SourceStatsReported: &reported}}, nil)
 	view.GetDistributedStats()
 	require.Contains(t, view.renderHunterStageLosses(), "Shutdown discarded packet products: unavailable")

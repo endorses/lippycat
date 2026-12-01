@@ -646,6 +646,11 @@ message HunterStats {
     // ownership. Uses the source counter epoch and aggregate saturation.
     // Present zero is measured. Absent means the stage is unavailable.
     optional uint64 prequeue_boundary_refused_packet_products = 71;
+    // Best-effort overflow records with unknown packet counts, settled at
+    // final shutdown or route retirement. Measured in records. The source
+    // epoch and saturation apply. An owner with disk overflow reports zero.
+    optional uint64 best_effort_disk_shutdown_discarded_unknown_records = 72;
+    optional uint64 best_effort_disk_retirement_discarded_unknown_records = 73;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

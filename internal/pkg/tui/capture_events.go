@@ -941,6 +941,8 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.ForwardingPayloadRefusedPacketProducts = hunter.Stats.GetForwardingPayloadRefusedPacketProducts()
 		hunterInfo.ForwardingMetadataRefusedPacketProducts = hunter.Stats.GetForwardingMetadataRefusedPacketProducts()
 		hunterInfo.BestEffortDiskReplayDiscardedUnknownRecords = hunter.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
+		hunterInfo.BestEffortDiskShutdownDiscardedUnknownRecords = hunter.Stats.GetBestEffortDiskShutdownDiscardedUnknownRecords()
+		hunterInfo.BestEffortDiskRetirementDiscardedUnknownRecords = hunter.Stats.GetBestEffortDiskRetirementDiscardedUnknownRecords()
 		hunterInfo.RetirementDiscardsKnown = hunter.Stats.RetirementDiscards != nil
 		hunterInfo.ShutdownDiscardedPacketProductsKnown = hunter.Stats.ShutdownDiscardedPacketProducts != nil
 		hunterInfo.ManagerRetirementDiscardedPacketProductsKnown = hunter.Stats.ManagerRetirementDiscardedPacketProducts != nil
@@ -951,6 +953,8 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = hunter.Stats.ForwardingPayloadRefusedPacketProducts != nil
 		hunterInfo.ForwardingMetadataRefusedPacketProductsKnown = hunter.Stats.ForwardingMetadataRefusedPacketProducts != nil
 		hunterInfo.BestEffortDiskReplayDiscardedUnknownRecordsKnown = hunter.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
+		hunterInfo.BestEffortDiskShutdownDiscardedUnknownRecordsKnown = hunter.Stats.BestEffortDiskShutdownDiscardedUnknownRecords != nil
+		hunterInfo.BestEffortDiskRetirementDiscardedUnknownRecordsKnown = hunter.Stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil
 		hunterInfo.CounterEpoch = hunter.Stats.CounterEpoch
 		hunterInfo.CountersSaturated = types.CloneOptionalBool(hunter.Stats.CountersSaturated)
 		hunterInfo.CaptureBufferRegularLen = hunter.Stats.CaptureBufferRegularLen
@@ -1137,6 +1141,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.ForwardingPayloadRefusedPacketProducts = h.Stats.GetForwardingPayloadRefusedPacketProducts()
 				hunterInfo.ForwardingMetadataRefusedPacketProducts = h.Stats.GetForwardingMetadataRefusedPacketProducts()
 				hunterInfo.BestEffortDiskReplayDiscardedUnknownRecords = h.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
+				hunterInfo.BestEffortDiskShutdownDiscardedUnknownRecords = h.Stats.GetBestEffortDiskShutdownDiscardedUnknownRecords()
+				hunterInfo.BestEffortDiskRetirementDiscardedUnknownRecords = h.Stats.GetBestEffortDiskRetirementDiscardedUnknownRecords()
 				hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 				hunterInfo.ShutdownDiscardedPacketProductsKnown = h.Stats.ShutdownDiscardedPacketProducts != nil
 				hunterInfo.ManagerRetirementDiscardedPacketProductsKnown = h.Stats.ManagerRetirementDiscardedPacketProducts != nil
@@ -1147,6 +1153,8 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = h.Stats.ForwardingPayloadRefusedPacketProducts != nil
 				hunterInfo.ForwardingMetadataRefusedPacketProductsKnown = h.Stats.ForwardingMetadataRefusedPacketProducts != nil
 				hunterInfo.BestEffortDiskReplayDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
+				hunterInfo.BestEffortDiskShutdownDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskShutdownDiscardedUnknownRecords != nil
+				hunterInfo.BestEffortDiskRetirementDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil
 				hunterInfo.CounterEpoch = h.Stats.CounterEpoch
 				hunterInfo.CountersSaturated = types.CloneOptionalBool(h.Stats.CountersSaturated)
 				hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen
@@ -1334,6 +1342,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.ForwardingPayloadRefusedPacketProducts = h.Stats.GetForwardingPayloadRefusedPacketProducts()
 			hunterInfo.ForwardingMetadataRefusedPacketProducts = h.Stats.GetForwardingMetadataRefusedPacketProducts()
 			hunterInfo.BestEffortDiskReplayDiscardedUnknownRecords = h.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
+			hunterInfo.BestEffortDiskShutdownDiscardedUnknownRecords = h.Stats.GetBestEffortDiskShutdownDiscardedUnknownRecords()
+			hunterInfo.BestEffortDiskRetirementDiscardedUnknownRecords = h.Stats.GetBestEffortDiskRetirementDiscardedUnknownRecords()
 			hunterInfo.RetirementDiscardsKnown = h.Stats.RetirementDiscards != nil
 			hunterInfo.ShutdownDiscardedPacketProductsKnown = h.Stats.ShutdownDiscardedPacketProducts != nil
 			hunterInfo.ManagerRetirementDiscardedPacketProductsKnown = h.Stats.ManagerRetirementDiscardedPacketProducts != nil
@@ -1344,6 +1354,8 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = h.Stats.ForwardingPayloadRefusedPacketProducts != nil
 			hunterInfo.ForwardingMetadataRefusedPacketProductsKnown = h.Stats.ForwardingMetadataRefusedPacketProducts != nil
 			hunterInfo.BestEffortDiskReplayDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
+			hunterInfo.BestEffortDiskShutdownDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskShutdownDiscardedUnknownRecords != nil
+			hunterInfo.BestEffortDiskRetirementDiscardedUnknownRecordsKnown = h.Stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil
 			hunterInfo.CounterEpoch = h.Stats.CounterEpoch
 			hunterInfo.CountersSaturated = types.CloneOptionalBool(h.Stats.CountersSaturated)
 			hunterInfo.CaptureBufferRegularLen = h.Stats.CaptureBufferRegularLen

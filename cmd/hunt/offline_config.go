@@ -19,7 +19,7 @@ var hunterOfflinePaceSetting = hunterconfig.OfflinePaceSetting
 
 var hunterOfflinePassesSetting = hunterconfig.OfflinePassesSetting
 
-var hunterOfflineFilesSetting = cmdutil.StringListSetting{Key: "hunter.offline.files", Flag: "read-file", Environment: "LIPPYCAT_HUNTER_OFFLINE_FILES"}
+var hunterOfflineFilesSetting = cmdutil.StringListSetting{Key: "hunter.offline.files", Flag: "read-file", Environment: "LIPPYCAT_HUNTER_OFFLINE_FILES", EnvironmentPrefix: "LIPPYCAT"}
 
 func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {
 	return cmdutil.OfflineSourceSettings{
@@ -29,7 +29,7 @@ func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {
 			{Key: hunterOfflinePassesSetting.Key, Flag: hunterOfflinePassesSetting.Flag, Environment: hunterOfflinePassesSetting.Environment},
 		},
 		Live: []cmdutil.SourceSetting{
-			{Key: hunterInterfacesSetting.Key, Flag: hunterInterfacesSetting.Flag, Environment: hunterInterfacesSetting.Environment},
+			{Key: hunterInterfacesSetting.Key, Flag: hunterInterfacesSetting.Flag, Environment: hunterInterfacesSetting.Environment, EnvironmentPrefix: hunterInterfacesSetting.EnvironmentPrefix},
 			{Key: snaplenSetting.Key, Flag: snaplenSetting.Flag, Environment: snaplenSetting.Environment},
 			{Key: promiscSetting.Key, Flag: promiscSetting.Flag, Environment: promiscSetting.Environment, EnvironmentPrefix: promiscSetting.EnvironmentPrefix},
 			{Key: pcapBufferSetting.Key, Flag: pcapBufferSetting.Flag, Environment: pcapBufferSetting.Environment, EnvironmentPrefix: pcapBufferSetting.EnvironmentPrefix},

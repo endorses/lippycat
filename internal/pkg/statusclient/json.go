@@ -124,13 +124,15 @@ type HunterStatsJSON struct {
 	TCPAcceptRejectedControls                   uint64                                `json:"tcp_accept_rejected_controls"`
 	TCPReplacementDroppedBytes                  uint64                                `json:"tcp_replacement_dropped_bytes"`
 
-	ForwardingRepresentationRefusedPacketProducts *uint64 `json:"forwarding_representation_refused_packet_products,omitempty"`
-	BestEffortNoStreamPacketProducts              *uint64 `json:"best_effort_no_stream_packet_products,omitempty"`
-	BestEffortEncodingErrorPacketProducts         *uint64 `json:"best_effort_encoding_error_packet_products,omitempty"`
-	BestEffortDiskReplayDiscardedPacketProducts   *uint64 `json:"best_effort_disk_replay_discarded_packet_products,omitempty"`
-	ForwardingPayloadRefusedPacketProducts        *uint64 `json:"forwarding_payload_refused_packet_products,omitempty"`
-	ForwardingMetadataRefusedPacketProducts       *uint64 `json:"forwarding_metadata_refused_packet_products,omitempty"`
-	BestEffortDiskReplayDiscardedUnknownRecords   *uint64 `json:"best_effort_disk_replay_discarded_unknown_records,omitempty"`
+	ForwardingRepresentationRefusedPacketProducts   *uint64 `json:"forwarding_representation_refused_packet_products,omitempty"`
+	BestEffortNoStreamPacketProducts                *uint64 `json:"best_effort_no_stream_packet_products,omitempty"`
+	BestEffortEncodingErrorPacketProducts           *uint64 `json:"best_effort_encoding_error_packet_products,omitempty"`
+	BestEffortDiskReplayDiscardedPacketProducts     *uint64 `json:"best_effort_disk_replay_discarded_packet_products,omitempty"`
+	ForwardingPayloadRefusedPacketProducts          *uint64 `json:"forwarding_payload_refused_packet_products,omitempty"`
+	ForwardingMetadataRefusedPacketProducts         *uint64 `json:"forwarding_metadata_refused_packet_products,omitempty"`
+	BestEffortDiskReplayDiscardedUnknownRecords     *uint64 `json:"best_effort_disk_replay_discarded_unknown_records,omitempty"`
+	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64 `json:"best_effort_disk_shutdown_discarded_unknown_records,omitempty"`
+	BestEffortDiskRetirementDiscardedUnknownRecords *uint64 `json:"best_effort_disk_retirement_discarded_unknown_records,omitempty"`
 }
 
 // CapabilitiesJSON represents hunter capabilities in JSON-friendly format
@@ -363,13 +365,15 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			TCPAcceptRejectedControls:                   h.Stats.TcpAcceptRejectedControls,
 			TCPReplacementDroppedBytes:                  h.Stats.TcpReplacementDroppedBytes,
 
-			ForwardingRepresentationRefusedPacketProducts: types.CloneOptionalUint64(h.Stats.ForwardingRepresentationRefusedPacketProducts),
-			BestEffortNoStreamPacketProducts:              types.CloneOptionalUint64(h.Stats.BestEffortNoStreamPacketProducts),
-			BestEffortEncodingErrorPacketProducts:         types.CloneOptionalUint64(h.Stats.BestEffortEncodingErrorPacketProducts),
-			BestEffortDiskReplayDiscardedPacketProducts:   types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedPacketProducts),
-			ForwardingPayloadRefusedPacketProducts:        types.CloneOptionalUint64(h.Stats.ForwardingPayloadRefusedPacketProducts),
-			ForwardingMetadataRefusedPacketProducts:       types.CloneOptionalUint64(h.Stats.ForwardingMetadataRefusedPacketProducts),
-			BestEffortDiskReplayDiscardedUnknownRecords:   types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedUnknownRecords),
+			ForwardingRepresentationRefusedPacketProducts:   types.CloneOptionalUint64(h.Stats.ForwardingRepresentationRefusedPacketProducts),
+			BestEffortNoStreamPacketProducts:                types.CloneOptionalUint64(h.Stats.BestEffortNoStreamPacketProducts),
+			BestEffortEncodingErrorPacketProducts:           types.CloneOptionalUint64(h.Stats.BestEffortEncodingErrorPacketProducts),
+			BestEffortDiskReplayDiscardedPacketProducts:     types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedPacketProducts),
+			ForwardingPayloadRefusedPacketProducts:          types.CloneOptionalUint64(h.Stats.ForwardingPayloadRefusedPacketProducts),
+			ForwardingMetadataRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.ForwardingMetadataRefusedPacketProducts),
+			BestEffortDiskReplayDiscardedUnknownRecords:     types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedUnknownRecords),
+			BestEffortDiskShutdownDiscardedUnknownRecords:   types.CloneOptionalUint64(h.Stats.BestEffortDiskShutdownDiscardedUnknownRecords),
+			BestEffortDiskRetirementDiscardedUnknownRecords: types.CloneOptionalUint64(h.Stats.BestEffortDiskRetirementDiscardedUnknownRecords),
 		}
 	}
 

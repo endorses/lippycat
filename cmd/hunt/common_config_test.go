@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
@@ -45,6 +46,15 @@ func TestHunterCommonStringSources(t *testing.T) {
 		setting := field.setting
 		t.Run(setting.Key, func(t *testing.T) {
 			v, flags := hunterCommonFixture(t)
+			v.AutomaticEnv()
+			t.Setenv(strings.ToUpper(setting.Key), "bare-dotted-alias")
+			t.Setenv("LIPPYCAT_"+strings.ToUpper(setting.Key), "prefixed-dotted-alias")
+			selected, source, err := setting.ResolveWithSource(v, flags)
+			require.NoError(t, err)
+			require.Equal(t, setting.Default, selected)
+			require.Equal(t, cmdutil.SourceDefault, source)
+			_, err = resolveHunterCommonConfig(v, flags)
+			require.NoError(t, err)
 			values := map[string]string{
 				"hunter.forward_mode":                   "events",
 				"hunter.events.delivery_profile":        "memory-only",
@@ -64,6 +74,11 @@ func TestHunterCommonStringSources(t *testing.T) {
 				expected = "memory_only"
 			}
 			require.Equal(t, expected, commonValue(&c, setting.Key))
+			t.Setenv(setting.Environment, value)
+			selected, source, err = setting.ResolveWithSource(v, flags)
+			require.NoError(t, err)
+			require.Equal(t, value, selected)
+			require.Equal(t, cmdutil.SourceEnvironment, source)
 			// Empty remains selected, including when the lower file representation is
 			// a collection. Existing empty profile defaults are normalized explicitly.
 			loadEventSpoolAgeYAML(t, v, hunterSettingYAML(setting.Key, "{SECRET: [malformed]}"))
@@ -104,6 +119,11 @@ func TestHunterCommonStringsRejectNativeNonStringsAndNullAncestors(t *testing.T)
 
 func TestHunterCommonInterfacesSelectionAndOwnership(t *testing.T) {
 	v, flags := hunterCommonFixture(t)
+	v.AutomaticEnv()
+	t.Setenv("HUNTER.INTERFACES", "bare-dotted-alias")
+	t.Setenv("LIPPYCAT_HUNTER.INTERFACES", "prefixed-dotted-alias")
+	t.Setenv("HUNTER.EVENTS.DESTINATION_ID", "bare-dotted-alias")
+	t.Setenv("LIPPYCAT_HUNTER.EVENTS.TRUSTED_CERT", "prefixed-dotted-alias")
 	c, err := resolveHunterCommonConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, []string{"any"}, c.Interfaces)
@@ -115,6 +135,10 @@ func TestHunterCommonInterfacesSelectionAndOwnership(t *testing.T) {
 	c, err = resolveHunterCommonConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, []string{"env0", "env1"}, c.Interfaces)
+	t.Setenv(hunterInterfacesSetting.Environment, "")
+	_, source, err := hunterInterfacesSetting.ResolveWithSource(v, flags)
+	require.ErrorContains(t, err, hunterInterfacesSetting.Key)
+	require.Equal(t, cmdutil.SourceEnvironment, source)
 	require.NoError(t, flags.Set("interface", "any"))
 	t.Setenv(hunterInterfacesSetting.Environment, "SECRET-\"invalid")
 	c, err = resolveHunterCommonConfig(v, flags)

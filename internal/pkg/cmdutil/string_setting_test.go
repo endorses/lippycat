@@ -116,9 +116,12 @@ func TestStringSettingNativeTypesNullAncestorsAndOverrides(t *testing.T) {
 }
 
 func TestStringAndListLoadedSnapshotsRemainOwnerScopedUntilReload(t *testing.T) {
-	text := StringSetting{Key: "hunter.test_text", Flag: "text", Default: "default"}
-	list := StringListSetting{Key: "hunter.test_list", Flag: "list", Default: []string{"default"}}
+	text := StringSetting{Key: "hunter.test_text", Flag: "text", Default: "default", EnvironmentPrefix: "LIPPYCAT"}
+	list := StringListSetting{Key: "hunter.test_list", Flag: "list", Default: []string{"default"}, EnvironmentPrefix: "LIPPYCAT"}
 	v, flags := stringFixture(t, text, "hunter:\n  test_text: original\n  test_list: [a, b]\n")
+	v.AutomaticEnv()
+	t.Setenv("HUNTER", "unscoped-ancestor")
+	require.Equal(t, "unscoped-ancestor", v.Get("hunter"))
 	flags.StringSlice(list.Flag, list.Default, "")
 	require.NoError(t, v.BindPFlag(list.Key, flags.Lookup(list.Flag)))
 	path := v.ConfigFileUsed()
@@ -146,6 +149,7 @@ func TestStringAndListLoadedSnapshotsRemainOwnerScopedUntilReload(t *testing.T) 
 	values, err = list.Resolve(v, flags)
 	require.NoError(t, err)
 	require.Empty(t, values, "explicit empty file list does not select the nonempty default")
+	require.Equal(t, "unscoped-ancestor", v.Get("hunter"), "the original lookup remains unmodified")
 }
 
 func TestStringListSettingPriorityCSVAndOwnedValues(t *testing.T) {

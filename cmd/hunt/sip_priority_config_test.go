@@ -27,6 +27,9 @@ func hunterSIPPriorityFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 
 func TestHunterSIPPriorityDefaultsAndPrecedence(t *testing.T) {
 	v, flags := hunterSIPPriorityFixture(t)
+	v.AutomaticEnv()
+	t.Setenv("HUNTER.SIP_PRIORITY.PROMOTION_IDLE_TIMEOUT", "PRIVATE-invalid")
+	t.Setenv("HUNTER.SIP_PRIORITY.CLEARTEXT_PORTS", "PRIVATE-invalid")
 	c, err := resolveHunterCommonConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, 4096, c.SIPPriority.PromotionMaxFlows)

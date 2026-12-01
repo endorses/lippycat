@@ -53,6 +53,8 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Forwarding payload capacity refusals (packet products): " + stageProductCount(h.ForwardingPayloadRefusedPacketProducts, available && h.ForwardingPayloadRefusedPacketProductsKnown),
 		"Forwarding metadata capacity refusals (packet products): " + stageProductCount(h.ForwardingMetadataRefusedPacketProducts, available && h.ForwardingMetadataRefusedPacketProductsKnown),
 		"Best-effort disk replay discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskReplayDiscardedUnknownRecords, available && h.BestEffortDiskReplayDiscardedUnknownRecordsKnown),
+		"Best-effort disk shutdown discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskShutdownDiscardedUnknownRecords, available && h.BestEffortDiskShutdownDiscardedUnknownRecordsKnown),
+		"Best-effort disk route retirement discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskRetirementDiscardedUnknownRecords, available && h.BestEffortDiskRetirementDiscardedUnknownRecordsKnown),
 		"These discard counts can overlap legacy drop and retirement counters.",
 		"Source counter epoch: " + batchReportText(h.CounterEpoch),
 		"Cumulative counts saturated (lower bounds): " + batchReportBool(h.CountersSaturated),

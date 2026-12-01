@@ -15,6 +15,8 @@ func RetainedAncillaryCosts(items []any) (payload, metadata uint64, valid bool) 
 		switch stamp := item.(type) {
 		case fragmentOriginalStamp:
 			n = uint64(len(stamp.group.Data()))
+		case liveFragmentTCPOriginalStamp:
+			n = uint64(len(stamp.group.Data()))
 		case originalRecordStamp:
 			n = uint64(len(stamp.record.Data()))
 		default:

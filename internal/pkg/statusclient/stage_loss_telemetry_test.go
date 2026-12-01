@@ -106,6 +106,9 @@ func TestDiscardCauseJSONPreservesOptionalCountsWithoutIncrementingLegacyTotals(
 		{BestEffortNoStreamPacketProducts: proto.Uint64(5)},
 		{BestEffortEncodingErrorPacketProducts: proto.Uint64(0)},
 		{BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(0), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(3)},
+		{BestEffortDiskShutdownDiscardedUnknownRecords: proto.Uint64(0)},
+		{BestEffortDiskShutdownDiscardedUnknownRecords: proto.Uint64(4), BestEffortDiskRetirementDiscardedUnknownRecords: proto.Uint64(0)},
+		{BestEffortDiskRetirementDiscardedUnknownRecords: proto.Uint64(5)},
 		{BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(11), ForwardingPayloadRefusedPacketProducts: proto.Uint64(0)},
 		{ForwardingPayloadRefusedPacketProducts: proto.Uint64(15), ForwardingMetadataRefusedPacketProducts: proto.Uint64(0)},
 		{ForwardingMetadataRefusedPacketProducts: proto.Uint64(6)},
@@ -118,15 +121,17 @@ func TestDiscardCauseJSONPreservesOptionalCountsWithoutIncrementingLegacyTotals(
 		}
 		require.NoError(t, json.Unmarshal(wire, &got))
 		for key, want := range map[string]*uint64{
-			"forwarding_metadata_refused_packet_products":       stats.ForwardingMetadataRefusedPacketProducts,
-			"forwarding_payload_refused_packet_products":        stats.ForwardingPayloadRefusedPacketProducts,
-			"best_effort_disk_replay_discarded_packet_products": stats.BestEffortDiskReplayDiscardedPacketProducts,
-			"best_effort_disk_replay_discarded_unknown_records": stats.BestEffortDiskReplayDiscardedUnknownRecords,
-			"best_effort_no_stream_packet_products":             stats.BestEffortNoStreamPacketProducts,
-			"best_effort_encoding_error_packet_products":        stats.BestEffortEncodingErrorPacketProducts,
-			"shutdown_discarded_packet_products":                stats.ShutdownDiscardedPacketProducts,
-			"manager_retirement_discarded_packet_products":      stats.ManagerRetirementDiscardedPacketProducts,
-			"forwarding_representation_refused_packet_products": stats.ForwardingRepresentationRefusedPacketProducts,
+			"forwarding_metadata_refused_packet_products":           stats.ForwardingMetadataRefusedPacketProducts,
+			"forwarding_payload_refused_packet_products":            stats.ForwardingPayloadRefusedPacketProducts,
+			"best_effort_disk_replay_discarded_packet_products":     stats.BestEffortDiskReplayDiscardedPacketProducts,
+			"best_effort_disk_replay_discarded_unknown_records":     stats.BestEffortDiskReplayDiscardedUnknownRecords,
+			"best_effort_disk_shutdown_discarded_unknown_records":   stats.BestEffortDiskShutdownDiscardedUnknownRecords,
+			"best_effort_disk_retirement_discarded_unknown_records": stats.BestEffortDiskRetirementDiscardedUnknownRecords,
+			"best_effort_no_stream_packet_products":                 stats.BestEffortNoStreamPacketProducts,
+			"best_effort_encoding_error_packet_products":            stats.BestEffortEncodingErrorPacketProducts,
+			"shutdown_discarded_packet_products":                    stats.ShutdownDiscardedPacketProducts,
+			"manager_retirement_discarded_packet_products":          stats.ManagerRetirementDiscardedPacketProducts,
+			"forwarding_representation_refused_packet_products":     stats.ForwardingRepresentationRefusedPacketProducts,
 		} {
 			raw, present := got.Stats[key]
 			require.Equal(t, want != nil, present, key)

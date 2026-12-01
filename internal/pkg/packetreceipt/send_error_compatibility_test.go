@@ -138,3 +138,36 @@ func TestBestEffortDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
 	restored.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(0)
 	require.Error(t, verifier.Verify(receipt, message.Identity, restored))
 }
+
+func TestDiskRetirementDiscardsSurviveLegacySignedReplay(t *testing.T) {
+	legacy := legacyStatsDescriptor(t, "best_effort_disk_shutdown_discarded_unknown_records", "best_effort_disk_retirement_discarded_unknown_records")
+	signer, verifier := receiptAuthority(t, "disk-retirement")
+	message := custodyTestMessage(4)
+	message.Batch.Stats = &data.BatchStats{
+		CounterEpoch: "source", CountersSaturated: proto.Bool(true),
+		BestEffortDiskReplayDiscardedUnknownRecords:     proto.Uint64(8),
+		BestEffortDiskShutdownDiscardedUnknownRecords:   proto.Uint64(0),
+		BestEffortDiskRetirementDiscardedUnknownRecords: proto.Uint64(math.MaxUint64),
+	}
+	digest, err := BatchDigest(message.Batch)
+	require.NoError(t, err)
+	receipt := &data.RawPacketReceipt{Identity: message.Identity, Sequence: message.Batch.Sequence, ContentSha256: digest}
+	require.NoError(t, signer.Sign(receipt))
+	encoding := proto.MarshalOptions{Deterministic: true}
+	wire, err := encoding.Marshal(message.Batch)
+	require.NoError(t, err)
+	older := dynamicpb.NewMessage(legacy.Messages().ByName("PacketBatch"))
+	require.NoError(t, proto.Unmarshal(wire, older))
+	replayed, err := encoding.Marshal(older)
+	require.NoError(t, err)
+	require.Equal(t, wire, replayed)
+	require.NoError(t, signedwire.Validate(replayed, older.Descriptor()))
+	var restored data.PacketBatch
+	require.NoError(t, proto.Unmarshal(replayed, &restored))
+	require.NoError(t, verifier.Verify(receipt, message.Identity, &restored))
+	changed := proto.Clone(&restored).(*data.PacketBatch)
+	changed.Stats.BestEffortDiskShutdownDiscardedUnknownRecords = nil
+	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
+	restored.Stats.BestEffortDiskRetirementDiscardedUnknownRecords = proto.Uint64(1)
+	require.Error(t, verifier.Verify(receipt, message.Identity, &restored))
+}

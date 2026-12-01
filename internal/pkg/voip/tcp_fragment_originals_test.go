@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
@@ -63,7 +65,38 @@ func TestFiniteFragmentTCPOriginalChecksProofAndAccountsPhysicalBytes(t *testing
 	require.Zero(t, owner.Snapshot().PayloadBytes)
 }
 
-func TestFiniteFragmentTCPOriginalsRejectDuplicatePhysicalOrdinals(t *testing.T) {
+func TestLiveFragmentTCPOriginalRequiresNativeCaptureAuthority(t *testing.T) {
+	payload := bytes.Repeat([]byte{0xaa}, 80)
+	frames := eventfixture.TCPFragmentFrames(t, false, 24, 321, payload)
+	info, _ := replayFragmentTCPFixture(t, frames, []byte("complete segment"))
+	input := info.FragmentOriginalRecords()
+	members := make([]packetview.FragmentRecord, input.Len())
+	for i := range members {
+		raw, link, ci, ordinal, known := input.Record(i)
+		members[i] = packetview.FragmentRecord{Data: raw, Capture: ci, LinkType: link, PhysicalOrdinal: ordinal, TimestampKnown: known}
+	}
+	group, err := packetview.NewLiveFragmentOriginalsOnHandle(members, 7, 9)
+	require.NoError(t, err)
+	info.Provenance, info.SourcePath = nil, ""
+	info.FragmentOriginals = group
+	scope, err := observationscope.New(observationscope.Facts{
+		NodeID: "tap", CaptureEpoch: "activation", InterfaceName: "eth0", LiveHandleIndex: 9, LiveHandleIndexKnown: true,
+	})
+	require.NoError(t, err)
+	info.ObservationScope = scope
+	capture.StampObservationScope(info.Packet, scope)
+	_, err = capture.VerifyLiveFragmentRecipeScope(group, info.Packet.Data(), info.LinkType, nil)
+	require.NoError(t, err)
+	owner := sipretention.New(0, 0)
+	marker, release, err := RetainLiveFragmentTCPOriginal(info, owner)
+	require.NoError(t, err)
+	require.Nil(t, marker)
+	require.Nil(t, release)
+	require.Zero(t, owner.Snapshot().PayloadBytes)
+	require.Zero(t, owner.Snapshot().MetadataBytes)
+}
+
+func TestFragmentTCPOriginalGroupsRejectDuplicateOrdinalsAndFenceLiveWire(t *testing.T) {
 	payload, tail := bytes.Repeat([]byte{0xaa}, 80), []byte("complete segment")
 	pair := eventfixture.TCPFragmentFrames(t, false, 24, 321, payload)
 	fragments, whole := replayFragmentTCPFixture(t, pair, tail)
@@ -91,15 +124,46 @@ func TestFiniteFragmentTCPOriginalsRejectDuplicatePhysicalOrdinals(t *testing.T)
 	require.NotNil(t, group)
 	t.Cleanup(group.Release)
 	require.Nil(t, group.FiniteOrdinals())
-	records := group.Records()
-	require.Len(t, records, 3)
-	require.Equal(t, pair[1], records[0].Data())
-	require.Equal(t, whole.Packet.Data(), records[1].Data())
-	require.Equal(t, pair[0], records[2].Data())
+	want := [][]byte{pair[1], whole.Packet.Data(), pair[0]}
+	require.Len(t, group.Records(), len(want))
+	for i, record := range group.Records() {
+		require.Equal(t, want[i], record.Data())
+	}
 	group.Release()
 
 	originalUsage := owner.Snapshot()
 	last.(*tcpOriginalMarker).observation.ordinal = 0
+	group, err = stream.retainExactTCPOriginalsLocked(0, end)
+	require.NoError(t, err)
+	require.Nil(t, group)
+	require.Equal(t, originalUsage.PayloadBytes, owner.Snapshot().PayloadBytes)
+	require.Equal(t, originalUsage.MetadataBytes, owner.Snapshot().MetadataBytes)
+
+	// With the identities minted by live capture, both segment kinds share
+	// one physical publication, including at the local output boundary.
+	firstMarker, lastMarker := first.(*tcpOriginalMarker), last.(*tcpOriginalMarker)
+	scope, err := observationscope.New(observationscope.Facts{
+		NodeID: "tap", CaptureEpoch: "activation", InterfaceName: "eth0", LiveHandleIndex: 9, LiveHandleIndexKnown: true,
+	})
+	require.NoError(t, err)
+	firstMarker.scope, lastMarker.scope = scope, scope
+	firstMarker.observation = tcpOriginalObservation{ordinal: 2, liveGeneration: 7, liveHandle: 9}
+	lastMarker.observation = tcpOriginalObservation{ordinal: 1, liveGeneration: 7, liveHandle: 9}
+	group, err = stream.retainExactTCPOriginalsLocked(0, end)
+	require.NoError(t, err)
+	require.NotNil(t, group)
+	t.Cleanup(group.Release)
+	require.EqualValues(t, 7, group.LiveCaptureGeneration())
+	provenance, ordinals := group.LiveObservation()
+	require.Empty(t, provenance)
+	require.Nil(t, ordinals)
+	require.Len(t, group.Records(), len(want))
+	for i, record := range group.Records() {
+		require.Equal(t, want[i], record.Data())
+	}
+	group.Release()
+
+	lastMarker.observation.liveGeneration++
 	group, err = stream.retainExactTCPOriginalsLocked(0, end)
 	require.NoError(t, err)
 	require.Nil(t, group)

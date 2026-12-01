@@ -76,6 +76,10 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	discardsKnown := c.discardStagesKnown.Load()
 	prequeueRefused := c.prequeueBoundaryRefusedPacketProducts.Load()
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
+		BestEffortDiskShutdownDiscardedUnknownRecords:   c.diskShutdownDiscardedUnknownRecords.Load(),
+		BestEffortDiskRetirementDiscardedUnknownRecords: c.diskRetirementDiscardedUnknownRecords.Load(),
+		BestEffortDiskRetirementDiscardsKnown:           c.bestEffortDiskRetirementKnown,
+
 		ForwardingRepresentationRefusedPacketProducts:      c.representationRefusedPacketProducts.Load(),
 		ForwardingRepresentationRefusedPacketProductsKnown: c.representationRefusedKnown,
 		ShutdownDiscardedPacketProducts:                    c.shutdownDiscardedPacketProducts.Load(), ShutdownDiscardedPacketProductsKnown: discardsKnown,

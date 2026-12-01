@@ -1981,7 +1981,6 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 				continue
 			}
 			originals = observation.group
-			stampFragmentOriginals(packet, originals)
 			if physical.parserGeneration != 0 {
 				StampCapturePolicy(packet, physical.parserGeneration)
 			}
@@ -2009,7 +2008,11 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		if observationScope.Available() {
 			StampObservationScope(packet, observationScope)
 		}
-		if tcpPhysical != nil {
+		if originals != nil {
+			if tcpPhysical == nil || !tcpPhysical.stampFragmentTCPOriginal(packet, originals, observationScope) {
+				stampFragmentOriginals(packet, originals)
+			}
+		} else if tcpPhysical != nil {
 			tcpPhysical.stampTCPOriginal(packet, original, observationScope)
 		}
 		observePacket(&pktInfo)

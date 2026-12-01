@@ -57,3 +57,24 @@ func (c *Collector) RecordBestEffortDiskReplayDiscards(products, unknownRecords 
 	counterutil.Add(&c.diskReplayDiscardedUnknownRecords, unknownRecords, &c.counterSaturated)
 	counterutil.Add(&c.packetsDropped, products, &c.counterSaturated)
 }
+
+// EnableBestEffortDiskRetirementCounters makes both close causes observable
+// once the source owns a disk overflow buffer. Replacement preserves totals.
+func (c *Collector) EnableBestEffortDiskRetirementCounters() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.bestEffortDiskRetirementKnown = true
+}
+
+// RecordBestEffortDiskRetirementDiscards records one owner's terminal close
+// settlement atomically. Unknown record counts have no packet-product units.
+func (c *Collector) RecordBestEffortDiskRetirementDiscards(products, unknownRecords uint64, shutdown bool) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	c.recordPacketDiscardLocked(products, shutdown, &c.retirementDiscards)
+	stage := &c.diskRetirementDiscardedUnknownRecords
+	if shutdown {
+		stage = &c.diskShutdownDiscardedUnknownRecords
+	}
+	counterutil.Add(stage, unknownRecords, &c.counterSaturated)
+}

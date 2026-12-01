@@ -68,3 +68,21 @@ func TestDiskReplayDiscardsPreserveSeparateWirePresence(t *testing.T) {
 		}
 	}
 }
+
+func TestDiskRetirementDiscardsPreserveSeparateWirePresence(t *testing.T) {
+	for _, shutdown := range []*uint64{nil, proto.Uint64(0), proto.Uint64(^uint64(0))} {
+		for _, retired := range []*uint64{nil, proto.Uint64(0), proto.Uint64(7)} {
+			wire := &data.PacketBatch{Stats: &data.BatchStats{
+				BestEffortDiskShutdownDiscardedUnknownRecords:   shutdown,
+				BestEffortDiskRetirementDiscardedUnknownRecords: retired,
+			}}
+			batch, err := FromPacketBatch(wire)
+			require.NoError(t, err)
+			require.Equal(t, shutdown != nil, batch.Stats.BestEffortDiskShutdownDiscardedUnknownRecordsKnown)
+			require.Equal(t, retired != nil, batch.Stats.BestEffortDiskRetirementDiscardedUnknownRecordsKnown)
+			out, err := ToPacketBatch(batch)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(wire, out))
+		}
+	}
+}

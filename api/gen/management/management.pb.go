@@ -2606,8 +2606,13 @@ type HunterStats struct {
 	// ownership. Uses the source counter epoch and aggregate saturation.
 	// Present zero is measured. Absent means the stage is unavailable.
 	PrequeueBoundaryRefusedPacketProducts *uint64 `protobuf:"varint,71,opt,name=prequeue_boundary_refused_packet_products,json=prequeueBoundaryRefusedPacketProducts,proto3,oneof" json:"prequeue_boundary_refused_packet_products,omitempty"`
-	unknownFields                         protoimpl.UnknownFields
-	sizeCache                             protoimpl.SizeCache
+	// Best-effort overflow records with unknown packet counts, settled at
+	// final shutdown or route retirement. Measured in records. The source
+	// epoch and saturation apply. An owner with disk overflow reports zero.
+	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64 `protobuf:"varint,72,opt,name=best_effort_disk_shutdown_discarded_unknown_records,json=bestEffortDiskShutdownDiscardedUnknownRecords,proto3,oneof" json:"best_effort_disk_shutdown_discarded_unknown_records,omitempty"`
+	BestEffortDiskRetirementDiscardedUnknownRecords *uint64 `protobuf:"varint,73,opt,name=best_effort_disk_retirement_discarded_unknown_records,json=bestEffortDiskRetirementDiscardedUnknownRecords,proto3,oneof" json:"best_effort_disk_retirement_discarded_unknown_records,omitempty"`
+	unknownFields                                   protoimpl.UnknownFields
+	sizeCache                                       protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -3133,6 +3138,20 @@ func (x *HunterStats) GetForwardingMetadataRefusedPacketProducts() uint64 {
 func (x *HunterStats) GetPrequeueBoundaryRefusedPacketProducts() uint64 {
 	if x != nil && x.PrequeueBoundaryRefusedPacketProducts != nil {
 		return *x.PrequeueBoundaryRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetBestEffortDiskShutdownDiscardedUnknownRecords() uint64 {
+	if x != nil && x.BestEffortDiskShutdownDiscardedUnknownRecords != nil {
+		return *x.BestEffortDiskShutdownDiscardedUnknownRecords
+	}
+	return 0
+}
+
+func (x *HunterStats) GetBestEffortDiskRetirementDiscardedUnknownRecords() uint64 {
+	if x != nil && x.BestEffortDiskRetirementDiscardedUnknownRecords != nil {
+		return *x.BestEffortDiskRetirementDiscardedUnknownRecords
 	}
 	return 0
 }
@@ -13727,7 +13746,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xc3,\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x9b/\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -13805,7 +13824,9 @@ const file_management_proto_rawDesc = "" +
 	"1best_effort_disk_replay_discarded_unknown_records\x18D \x01(\x04H\x11R+bestEffortDiskReplayDiscardedUnknownRecords\x88\x01\x01\x12_\n" +
 	"*forwarding_payload_refused_packet_products\x18E \x01(\x04H\x12R&forwardingPayloadRefusedPacketProducts\x88\x01\x01\x12a\n" +
 	"+forwarding_metadata_refused_packet_products\x18F \x01(\x04H\x13R'forwardingMetadataRefusedPacketProducts\x88\x01\x01\x12]\n" +
-	")prequeue_boundary_refused_packet_products\x18G \x01(\x04H\x14R%prequeueBoundaryRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	")prequeue_boundary_refused_packet_products\x18G \x01(\x04H\x14R%prequeueBoundaryRefusedPacketProducts\x88\x01\x01\x12o\n" +
+	"3best_effort_disk_shutdown_discarded_unknown_records\x18H \x01(\x04H\x15R-bestEffortDiskShutdownDiscardedUnknownRecords\x88\x01\x01\x12s\n" +
+	"5best_effort_disk_retirement_discarded_unknown_records\x18I \x01(\x04H\x16R/bestEffortDiskRetirementDiscardedUnknownRecords\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -13826,7 +13847,9 @@ const file_management_proto_rawDesc = "" +
 	"2_best_effort_disk_replay_discarded_unknown_recordsB-\n" +
 	"+_forwarding_payload_refused_packet_productsB.\n" +
 	",_forwarding_metadata_refused_packet_productsB,\n" +
-	"*_prequeue_boundary_refused_packet_products\"\x95\x02\n" +
+	"*_prequeue_boundary_refused_packet_productsB6\n" +
+	"4_best_effort_disk_shutdown_discarded_unknown_recordsB8\n" +
+	"6_best_effort_disk_retirement_discarded_unknown_records\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

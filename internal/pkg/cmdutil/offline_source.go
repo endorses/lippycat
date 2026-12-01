@@ -42,7 +42,7 @@ func (s OfflineSourceSettings) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]
 		return nil, err
 	}
 	if len(files) == 0 {
-		if sourceSettingExplicit(v, flags, SourceSetting{Key: s.Files.Key, Flag: s.Files.Flag, Environment: s.Files.Environment}) {
+		if sourceSettingExplicit(v, flags, SourceSetting{Key: s.Files.Key, Flag: s.Files.Flag, Environment: s.Files.Environment, EnvironmentPrefix: s.Files.EnvironmentPrefix}) {
 			return nil, fmt.Errorf("%s must contain at least one file", s.Files.Key)
 		}
 		return nil, nil
@@ -77,8 +77,9 @@ func sourceSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting SourceS
 	if _, present := os.LookupEnv(setting.Environment); setting.Environment != "" && present {
 		return true
 	}
-	_, present, err := selectedNativeSetting(v, setting.Key)
-	return present || err != nil || environmentLookup(v, setting.EnvironmentPrefix).IsSet(setting.Key)
+	lookup := canonicalEnvironmentLookup(v, setting.EnvironmentPrefix)
+	_, present, err := selectedNativeSettingFrom(v, lookup, setting.Key)
+	return present || err != nil || lookup.IsSet(setting.Key)
 }
 
 // Finite owners deliberately do not inherit the timestamp-ordered replay API's

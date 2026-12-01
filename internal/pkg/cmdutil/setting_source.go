@@ -1,6 +1,10 @@
 package cmdutil
 
-import "github.com/spf13/viper"
+import (
+	"strings"
+
+	"github.com/spf13/viper"
+)
 
 // SettingSource identifies the selected configuration layer without retaining
 // values, environment contents, or arbitrary configuration objects.
@@ -26,6 +30,14 @@ func environmentLookup(v *viper.Viper, prefix string) *viper.Viper {
 	lookup := *v
 	lookup.SetEnvPrefix(prefix)
 	return &lookup
+}
+
+func canonicalEnvironmentLookup(v *viper.Viper, prefix string) *viper.Viper {
+	lookup := environmentLookup(v, prefix)
+	if prefix != "" {
+		lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	}
+	return lookup
 }
 
 func fallbackSettingSource(v *viper.Viper, key string) SettingSource {

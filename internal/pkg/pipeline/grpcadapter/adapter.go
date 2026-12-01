@@ -193,6 +193,10 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.ForwardingMetadataRefusedPacketProductsKnown = b.Stats.ForwardingMetadataRefusedPacketProducts != nil
 		out.Stats.BestEffortDiskReplayDiscardedUnknownRecords = b.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
 		out.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
+		out.Stats.BestEffortDiskShutdownDiscardedUnknownRecords = b.Stats.GetBestEffortDiskShutdownDiscardedUnknownRecords()
+		out.Stats.BestEffortDiskShutdownDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskShutdownDiscardedUnknownRecords != nil
+		out.Stats.BestEffortDiskRetirementDiscardedUnknownRecords = b.Stats.GetBestEffortDiskRetirementDiscardedUnknownRecords()
+		out.Stats.BestEffortDiskRetirementDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil
 		out.Stats.ObservedCaptureBoundaryRefusedAttempts = b.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 		out.Stats.PrequeueBoundaryRefusedPacketProducts = b.Stats.GetPrequeueBoundaryRefusedPacketProducts()
 		out.Stats.PrequeueBoundaryRefusedPacketProductsKnown = b.Stats.PrequeueBoundaryRefusedPacketProducts != nil
@@ -308,6 +312,12 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown {
 			out.Stats.BestEffortDiskReplayDiscardedUnknownRecords = proto.Uint64(b.Stats.BestEffortDiskReplayDiscardedUnknownRecords)
+		}
+		if b.Stats.BestEffortDiskShutdownDiscardedUnknownRecordsKnown {
+			out.Stats.BestEffortDiskShutdownDiscardedUnknownRecords = proto.Uint64(b.Stats.BestEffortDiskShutdownDiscardedUnknownRecords)
+		}
+		if b.Stats.BestEffortDiskRetirementDiscardedUnknownRecordsKnown {
+			out.Stats.BestEffortDiskRetirementDiscardedUnknownRecords = proto.Uint64(b.Stats.BestEffortDiskRetirementDiscardedUnknownRecords)
 		}
 		if b.Stats.SelectionRevalidationRejectedPacketProductsKnown {
 			out.Stats.SelectionRevalidationRejectedPacketProducts = proto.Uint64(b.Stats.SelectionRevalidationRejectedPacketProducts)

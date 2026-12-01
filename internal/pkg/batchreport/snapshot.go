@@ -44,13 +44,15 @@ func CloneStats(value *data.BatchStats) *data.BatchStats {
 		SendErrorPacketProducts:                     copyOptional(value.SendErrorPacketProducts),
 		QueueGaugesAvailable:                        copyOptional(value.QueueGaugesAvailable), BufferUsageAvailable: copyOptional(value.BufferUsageAvailable),
 
-		ForwardingRepresentationRefusedPacketProducts: copyOptional(value.ForwardingRepresentationRefusedPacketProducts),
-		BestEffortNoStreamPacketProducts:              copyOptional(value.BestEffortNoStreamPacketProducts),
-		BestEffortEncodingErrorPacketProducts:         copyOptional(value.BestEffortEncodingErrorPacketProducts),
-		BestEffortDiskReplayDiscardedPacketProducts:   copyOptional(value.BestEffortDiskReplayDiscardedPacketProducts),
-		ForwardingPayloadRefusedPacketProducts:        copyOptional(value.ForwardingPayloadRefusedPacketProducts),
-		ForwardingMetadataRefusedPacketProducts:       copyOptional(value.ForwardingMetadataRefusedPacketProducts),
-		BestEffortDiskReplayDiscardedUnknownRecords:   copyOptional(value.BestEffortDiskReplayDiscardedUnknownRecords),
+		ForwardingRepresentationRefusedPacketProducts:   copyOptional(value.ForwardingRepresentationRefusedPacketProducts),
+		BestEffortNoStreamPacketProducts:                copyOptional(value.BestEffortNoStreamPacketProducts),
+		BestEffortEncodingErrorPacketProducts:           copyOptional(value.BestEffortEncodingErrorPacketProducts),
+		BestEffortDiskReplayDiscardedPacketProducts:     copyOptional(value.BestEffortDiskReplayDiscardedPacketProducts),
+		ForwardingPayloadRefusedPacketProducts:          copyOptional(value.ForwardingPayloadRefusedPacketProducts),
+		ForwardingMetadataRefusedPacketProducts:         copyOptional(value.ForwardingMetadataRefusedPacketProducts),
+		BestEffortDiskReplayDiscardedUnknownRecords:     copyOptional(value.BestEffortDiskReplayDiscardedUnknownRecords),
+		BestEffortDiskShutdownDiscardedUnknownRecords:   copyOptional(value.BestEffortDiskShutdownDiscardedUnknownRecords),
+		BestEffortDiskRetirementDiscardedUnknownRecords: copyOptional(value.BestEffortDiskRetirementDiscardedUnknownRecords),
 	}
 }
 

@@ -5,6 +5,7 @@ package counterutil
 // packet products. Send-error products describe uncertain attempted handoffs,
 // not unique remote loss. Observed-boundary refusals count calls, not products.
 // Best-effort pre-send drops count products discarded before an RPC.
+// Unknown disk record counts cannot contribute to packet-product totals.
 // Raw destination refusals count selected products before custody admission.
 // The five loss-kind fields retain their existing stage-specific units and
 // must not be added to packet totals. Byte
@@ -27,6 +28,9 @@ type Snapshot struct {
 	BestEffortEncodingErrorPacketProducts                                    uint64
 	BestEffortDiskReplayDiscardedPacketProducts                              uint64
 	BestEffortDiskReplayDiscardedUnknownRecords                              uint64
+	BestEffortDiskShutdownDiscardedUnknownRecords                            uint64
+	BestEffortDiskRetirementDiscardedUnknownRecords                          uint64
+	BestEffortDiskRetirementDiscardsKnown                                    bool
 	BestEffortHandedOffPacketProducts                                        uint64
 	BestEffortHandedOffPacketProductsKnown                                   bool
 	RawDestinationRefusedPacketProducts                                      uint64

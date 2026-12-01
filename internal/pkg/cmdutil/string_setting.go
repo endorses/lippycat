@@ -14,6 +14,7 @@ import (
 // selected values; field-specific validation belongs to the caller.
 type StringSetting struct {
 	Key, Flag, Environment, Default string
+	EnvironmentPrefix               string
 }
 
 func (s StringSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (string, error) {
@@ -24,7 +25,8 @@ func (s StringSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (string, er
 // ResolveWithSource preserves Resolve's selected value and reports its layer.
 // Programmatic and file Viper values retain the existing uncertain Viper label.
 func (s StringSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (string, SettingSource, error) {
-	source := fallbackSettingSource(v, s.Key)
+	lookup := canonicalEnvironmentLookup(v, s.EnvironmentPrefix)
+	source := fallbackSettingSource(lookup, s.Key)
 	var raw any
 	if flag := explicitSettingFlag(flags, s.Flag); flag != nil {
 		value, err := flags.GetString(s.Flag)
@@ -37,13 +39,13 @@ func (s StringSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (
 		source = SourceEnvironment
 		raw = text
 	} else {
-		value, present, err := selectedNativeSetting(v, s.Key)
+		value, present, err := selectedNativeSettingFrom(v, lookup, s.Key)
 		if err != nil {
 			return "", source, s.invalid()
 		}
 		if present {
 			raw = value
-		} else if value := v.Get(s.Key); value != nil {
+		} else if value := lookup.Get(s.Key); value != nil {
 			// Direct/programmatic Viper callers retain their existing fallback.
 			raw = value
 		} else {
@@ -66,6 +68,7 @@ func (s StringSetting) invalid() error {
 type StringListSetting struct {
 	Key, Flag, Environment string
 	Default                []string
+	EnvironmentPrefix      string
 }
 
 func (s StringListSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]string, error) {
@@ -75,7 +78,8 @@ func (s StringListSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) ([]stri
 
 // ResolveWithSource returns an owned list and its selected configuration layer.
 func (s StringListSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) ([]string, SettingSource, error) {
-	source := fallbackSettingSource(v, s.Key)
+	lookup := canonicalEnvironmentLookup(v, s.EnvironmentPrefix)
+	source := fallbackSettingSource(lookup, s.Key)
 	var values []string
 	if flag := explicitSettingFlag(flags, s.Flag); flag != nil {
 		var value []string
@@ -91,19 +95,19 @@ func (s StringListSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSe
 		source = SourceFlag
 		values = value
 	} else if text, present := os.LookupEnv(s.Environment); s.Environment != "" && present {
+		source = SourceEnvironment
 		value, err := parseSingleCSVRecord(text)
 		if err != nil {
 			return nil, source, s.invalid()
 		}
-		source = SourceEnvironment
 		values = value
 	} else {
-		raw, present, err := selectedNativeSetting(v, s.Key)
+		raw, present, err := selectedNativeSettingFrom(v, lookup, s.Key)
 		if err != nil {
 			return nil, source, s.invalid()
 		}
 		if !present {
-			raw = v.Get(s.Key)
+			raw = lookup.Get(s.Key)
 			if raw == nil {
 				values = s.Default
 			}
@@ -151,7 +155,11 @@ func explicitSettingFlag(flags *pflag.FlagSet, name string) *pflag.Flag {
 // The existing null snapshot preserves selected root nulls, and parent traversal
 // rejects malformed ancestors. No file bytes or rejected values are retained.
 func selectedNativeSetting(v *viper.Viper, key string) (any, bool, error) {
-	if SelectedConfigExplicitlyNull(v, key) {
+	return selectedNativeSettingFrom(v, v, key)
+}
+
+func selectedNativeSettingFrom(owner, v *viper.Viper, key string) (any, bool, error) {
+	if SelectedConfigExplicitlyNull(owner, key) {
 		return nil, true, fmt.Errorf("null configuration setting")
 	}
 	parts := strings.Split(strings.ToLower(key), ".")

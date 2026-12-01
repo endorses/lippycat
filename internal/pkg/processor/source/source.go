@@ -782,11 +782,15 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		normalized.Stats.ForwardingPayloadRefusedPacketProducts = b.Stats.GetForwardingPayloadRefusedPacketProducts()
 		normalized.Stats.ForwardingMetadataRefusedPacketProducts = b.Stats.GetForwardingMetadataRefusedPacketProducts()
 		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecords = b.Stats.GetBestEffortDiskReplayDiscardedUnknownRecords()
+		normalized.Stats.BestEffortDiskShutdownDiscardedUnknownRecords = b.Stats.GetBestEffortDiskShutdownDiscardedUnknownRecords()
+		normalized.Stats.BestEffortDiskRetirementDiscardedUnknownRecords = b.Stats.GetBestEffortDiskRetirementDiscardedUnknownRecords()
 		normalized.Stats.BestEffortEncodingErrorPacketProductsKnown = b.Stats.BestEffortEncodingErrorPacketProducts != nil
 		normalized.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 		normalized.Stats.ForwardingPayloadRefusedPacketProductsKnown = b.Stats.ForwardingPayloadRefusedPacketProducts != nil
 		normalized.Stats.ForwardingMetadataRefusedPacketProductsKnown = b.Stats.ForwardingMetadataRefusedPacketProducts != nil
 		normalized.Stats.BestEffortDiskReplayDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskReplayDiscardedUnknownRecords != nil
+		normalized.Stats.BestEffortDiskShutdownDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskShutdownDiscardedUnknownRecords != nil
+		normalized.Stats.BestEffortDiskRetirementDiscardedUnknownRecordsKnown = b.Stats.BestEffortDiskRetirementDiscardedUnknownRecords != nil
 		normalized.Stats.SelectedPacketProducts = b.Stats.GetSelectedPacketProducts()
 		normalized.Stats.RawDestinationRefusedPacketProductsKnown = b.Stats.RawDestinationRefusedPacketProducts != nil
 		normalized.Stats.SelectedPacketProductsKnown = b.Stats.SelectedPacketProducts != nil

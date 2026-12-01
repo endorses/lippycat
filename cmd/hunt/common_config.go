@@ -52,23 +52,23 @@ type hunterCommonStringField struct {
 var hunterForwardModeSetting = hunterconfig.ForwardModeSetting
 
 var hunterInterfacesSetting = cmdutil.StringListSetting{
-	Key: "hunter.interfaces", Flag: "interface", Environment: "LIPPYCAT_HUNTER_INTERFACES", Default: []string{"any"},
+	Key: "hunter.interfaces", Flag: "interface", Environment: "LIPPYCAT_HUNTER_INTERFACES", EnvironmentPrefix: "LIPPYCAT", Default: []string{"any"},
 }
 
 func (c *hunterCommonConfig) stringFields() []hunterCommonStringField {
 	return []hunterCommonStringField{
-		{cmdutil.StringSetting{Key: "hunter.id", Flag: "id", Environment: "LIPPYCAT_HUNTER_ID"}, &c.ID},
-		{cmdutil.StringSetting{Key: "hunter.bpf_filter", Flag: "filter", Environment: "LIPPYCAT_HUNTER_BPF_FILTER"}, &c.BPFFilter},
-		{cmdutil.StringSetting{Key: "hunter.tls.cert_file", Flag: "tls-cert", Environment: "LIPPYCAT_HUNTER_TLS_CERT_FILE"}, &c.TLSCertFile},
-		{cmdutil.StringSetting{Key: "hunter.tls.key_file", Flag: "tls-key", Environment: "LIPPYCAT_HUNTER_TLS_KEY_FILE"}, &c.TLSKeyFile},
-		{cmdutil.StringSetting{Key: "hunter.tls.ca_file", Flag: "tls-ca", Environment: "LIPPYCAT_HUNTER_TLS_CA_FILE"}, &c.TLSCAFile},
+		{cmdutil.StringSetting{Key: "hunter.id", Flag: "id", Environment: "LIPPYCAT_HUNTER_ID", EnvironmentPrefix: "LIPPYCAT"}, &c.ID},
+		{cmdutil.StringSetting{Key: "hunter.bpf_filter", Flag: "filter", Environment: "LIPPYCAT_HUNTER_BPF_FILTER", EnvironmentPrefix: "LIPPYCAT"}, &c.BPFFilter},
+		{cmdutil.StringSetting{Key: "hunter.tls.cert_file", Flag: "tls-cert", Environment: "LIPPYCAT_HUNTER_TLS_CERT_FILE", EnvironmentPrefix: "LIPPYCAT"}, &c.TLSCertFile},
+		{cmdutil.StringSetting{Key: "hunter.tls.key_file", Flag: "tls-key", Environment: "LIPPYCAT_HUNTER_TLS_KEY_FILE", EnvironmentPrefix: "LIPPYCAT"}, &c.TLSKeyFile},
+		{cmdutil.StringSetting{Key: "hunter.tls.ca_file", Flag: "tls-ca", Environment: "LIPPYCAT_HUNTER_TLS_CA_FILE", EnvironmentPrefix: "LIPPYCAT"}, &c.TLSCAFile},
 		{hunterForwardModeSetting, &c.ForwardMode},
 		{hunterconfig.EventDeliveryProfileSetting, &c.EventDeliveryProfile},
-		{cmdutil.StringSetting{Key: "hunter.events.spool.dir", Flag: "event-spool-dir", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR", Default: "/var/tmp/lippycat-event-spool"}, &c.EventSpoolDir},
+		{cmdutil.StringSetting{Key: "hunter.events.spool.dir", Flag: "event-spool-dir", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_DIR", EnvironmentPrefix: "LIPPYCAT", Default: "/var/tmp/lippycat-event-spool"}, &c.EventSpoolDir},
 		{hunterconfig.EventSpoolExhaustionPolicySetting, &c.EventSpoolExhaustionPolicy},
 		{hunterconfig.PacketDeliveryProfileSetting, &c.PacketDeliveryProfile},
-		{cmdutil.StringSetting{Key: "hunter.packets.ack_scope", Flag: "packet-ack-scope", Environment: "LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE"}, &c.PacketAckScope},
-		{cmdutil.StringSetting{Key: "hunter.debug_listen", Flag: "debug-listen", Environment: "LIPPYCAT_HUNTER_DEBUG_LISTEN"}, &c.DebugListen},
+		{cmdutil.StringSetting{Key: "hunter.packets.ack_scope", Flag: "packet-ack-scope", Environment: "LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE", EnvironmentPrefix: "LIPPYCAT"}, &c.PacketAckScope},
+		{cmdutil.StringSetting{Key: "hunter.debug_listen", Flag: "debug-listen", Environment: "LIPPYCAT_HUNTER_DEBUG_LISTEN", EnvironmentPrefix: "LIPPYCAT"}, &c.DebugListen},
 	}
 }
 

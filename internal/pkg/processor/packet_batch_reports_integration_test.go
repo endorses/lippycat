@@ -80,6 +80,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	batch.Stats.ForwardingPayloadRefusedPacketProducts = proto.Uint64(7)
 	batch.Stats.ForwardingMetadataRefusedPacketProducts = proto.Uint64(9)
 	batch.Stats.BestEffortDiskReplayDiscardedUnknownRecords = proto.Uint64(0)
+	batch.Stats.BestEffortDiskShutdownDiscardedUnknownRecords = proto.Uint64(0)
+	batch.Stats.BestEffortDiskRetirementDiscardedUnknownRecords = proto.Uint64(3)
 	direct, err := data.NewDataServiceClient(directConn).StreamPackets(ctx)
 	require.NoError(t, err)
 	require.NoError(t, direct.Send(batch))
@@ -105,6 +107,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.Equal(t, proto.Uint64(7), first.Stats.ForwardingPayloadRefusedPacketProducts)
 	require.Equal(t, proto.Uint64(9), first.Stats.ForwardingMetadataRefusedPacketProducts)
 	require.Equal(t, proto.Uint64(0), first.Stats.BestEffortDiskReplayDiscardedUnknownRecords)
+	require.Equal(t, proto.Uint64(0), first.Stats.BestEffortDiskShutdownDiscardedUnknownRecords)
+	require.Equal(t, proto.Uint64(3), first.Stats.BestEffortDiskRetirementDiscardedUnknownRecords)
 	require.EqualValues(t, -123, first.BatchCreatedNs)
 	require.NotZero(t, first.ReceivedAtNs)
 	ownerEpoch := first.OwnerEpoch
@@ -114,18 +118,20 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		HunterId: "edge", HeartbeatGeneration: registration.HeartbeatGeneration,
 		Stats: &management.HunterStats{
 			PacketsCaptured: 900, CounterEpoch: "heartbeat-counter",
-			BestEffortNoStreamPacketProducts:              proto.Uint64(0),
-			BestEffortEncodingErrorPacketProducts:         proto.Uint64(13),
-			BestEffortDiskReplayDiscardedPacketProducts:   proto.Uint64(0),
-			ForwardingPayloadRefusedPacketProducts:        proto.Uint64(0),
-			ForwardingMetadataRefusedPacketProducts:       proto.Uint64(0),
-			BestEffortDiskReplayDiscardedUnknownRecords:   proto.Uint64(2),
-			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0),
-			ShutdownDiscardedPacketProducts:               proto.Uint64(0),
-			BestEffortHandedOffPacketProducts:             proto.Uint64(0),
-			ObservedCaptureBoundaryRefusedAttempts:        proto.Uint64(0),
-			SendErrorPacketProducts:                       proto.Uint64(0),
-			SelectionRevalidationRejectedPacketProducts:   proto.Uint64(0),
+			BestEffortNoStreamPacketProducts:                proto.Uint64(0),
+			BestEffortEncodingErrorPacketProducts:           proto.Uint64(13),
+			BestEffortDiskReplayDiscardedPacketProducts:     proto.Uint64(0),
+			ForwardingPayloadRefusedPacketProducts:          proto.Uint64(0),
+			ForwardingMetadataRefusedPacketProducts:         proto.Uint64(0),
+			BestEffortDiskReplayDiscardedUnknownRecords:     proto.Uint64(2),
+			BestEffortDiskShutdownDiscardedUnknownRecords:   proto.Uint64(7),
+			BestEffortDiskRetirementDiscardedUnknownRecords: proto.Uint64(0),
+			ForwardingRepresentationRefusedPacketProducts:   proto.Uint64(0),
+			ShutdownDiscardedPacketProducts:                 proto.Uint64(0),
+			BestEffortHandedOffPacketProducts:               proto.Uint64(0),
+			ObservedCaptureBoundaryRefusedAttempts:          proto.Uint64(0),
+			SendErrorPacketProducts:                         proto.Uint64(0),
+			SelectionRevalidationRejectedPacketProducts:     proto.Uint64(0),
 		},
 	}))
 	_, err = beat.Recv()
@@ -152,6 +158,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Equal(t, proto.Uint64(0), stats.ForwardingPayloadRefusedPacketProducts)
 		require.Equal(t, proto.Uint64(0), stats.ForwardingMetadataRefusedPacketProducts)
 		require.Equal(t, proto.Uint64(2), stats.BestEffortDiskReplayDiscardedUnknownRecords)
+		require.Equal(t, proto.Uint64(7), stats.BestEffortDiskShutdownDiscardedUnknownRecords)
+		require.Equal(t, proto.Uint64(0), stats.BestEffortDiskRetirementDiscardedUnknownRecords)
 		require.Zero(t, stats.PacketsDropped)
 		require.Zero(t, stats.BatchChannelDrops)
 	}
@@ -171,6 +179,8 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Nil(t, stats.ForwardingPayloadRefusedPacketProducts)
 		require.Nil(t, stats.ForwardingMetadataRefusedPacketProducts)
 		require.Nil(t, stats.BestEffortDiskReplayDiscardedUnknownRecords)
+		require.Nil(t, stats.BestEffortDiskShutdownDiscardedUnknownRecords)
+		require.Nil(t, stats.BestEffortDiskRetirementDiscardedUnknownRecords)
 	}
 	require.True(t, proto.Equal(reports, check()))
 	batch.Sequence, batch.TimestampNs, batch.Stats = 1, 1<<62, nil

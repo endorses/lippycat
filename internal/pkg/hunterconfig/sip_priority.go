@@ -2,22 +2,23 @@ package hunterconfig
 
 import (
 	"fmt"
-	"github.com/endorses/lippycat/internal/pkg/capture"
-	"github.com/endorses/lippycat/internal/pkg/cmdutil"
-	"github.com/spf13/pflag"
-	"github.com/spf13/viper"
 	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 )
 
 var (
 	SIPPromotionFlowsSetting = cmdutil.CountSetting{Key: "hunter.sip_priority.promotion_max_flows", Flag: "sip-priority-promotion-max-flows", Environment: "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_MAX_FLOWS", Default: 4096}
-	SIPPromotionIdleSetting  = cmdutil.StringSetting{Key: "hunter.sip_priority.promotion_idle_timeout", Flag: "sip-priority-promotion-idle-timeout", Environment: "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", Default: "2m0s"}
+	SIPPromotionIdleSetting  = cmdutil.StringSetting{Key: "hunter.sip_priority.promotion_idle_timeout", Flag: "sip-priority-promotion-idle-timeout", Environment: "LIPPYCAT_HUNTER_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", EnvironmentPrefix: "LIPPYCAT", Default: "2m0s"}
 	SIPPortHintsSetting      = cmdutil.BoolSetting{Key: "hunter.sip_priority.port_hints", Flag: "sip-priority-port-hints", Environment: "LIPPYCAT_HUNTER_SIP_PRIORITY_PORT_HINTS"}
 	SIPPartialHintsSetting   = cmdutil.BoolSetting{Key: "hunter.sip_priority.partial_prefix_hints", Flag: "sip-priority-partial-prefix-hints", Environment: "LIPPYCAT_HUNTER_SIP_PRIORITY_PARTIAL_PREFIX_HINTS"}
-	SIPCleartextPortsSetting = cmdutil.StringListSetting{Key: "hunter.sip_priority.cleartext_ports", Flag: "sip-priority-cleartext-ports", Environment: "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS", Default: []string{"5060"}}
+	SIPCleartextPortsSetting = cmdutil.StringListSetting{Key: "hunter.sip_priority.cleartext_ports", Flag: "sip-priority-cleartext-ports", Environment: "LIPPYCAT_HUNTER_SIP_PRIORITY_CLEARTEXT_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: []string{"5060"}}
 )
 
 func invalidSIPPromotionFlows() error {

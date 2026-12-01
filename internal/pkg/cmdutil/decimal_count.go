@@ -29,10 +29,7 @@ func (s CountSetting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (int, error)
 // ResolveWithSource resolves the same semantic value and precedence as Resolve.
 // SourceViper preserves uncertainty for programmatic Viper defaults/overrides.
 func (s CountSetting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (int, SettingSource, error) {
-	lookup := environmentLookup(v, s.EnvironmentPrefix)
-	if s.EnvironmentPrefix != "" {
-		lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	}
+	lookup := canonicalEnvironmentLookup(v, s.EnvironmentPrefix)
 	source := fallbackSettingSource(lookup, s.Key)
 	var raw any
 	if flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag) {

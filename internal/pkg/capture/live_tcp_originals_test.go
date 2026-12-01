@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
@@ -136,6 +137,107 @@ func TestLiveTCPOriginalsSkipSecondPolicySampleForControl(t *testing.T) {
 	require.Same(t, packet, got)
 	require.Equal(t, 1, samples)
 	require.Zero(t, reader.generation)
+}
+
+func TestLiveFragmentTCPOriginalStampRequiresNativeCurrentPublication(t *testing.T) {
+	for _, mode := range []string{"eligible", "udp", "fragment-only", "unsupported-native-source", "publication-retired", "truncated-completion"} {
+		t.Run(mode, func(t *testing.T) {
+			at := time.Unix(1_700_000_000, 5678).UTC()
+			body := "a payload with room for more than one fragment"
+			var datagrams [][]byte
+			if mode == "udp" {
+				datagrams = udpFragmentFrames(t, false, 5060, []byte(body))
+			} else {
+				whole := liveTCPObservationFrame(t, body, at, false)
+				ip := whole.NetworkLayer().(*layers.IPv4)
+				for i, part := range [][]byte{ip.Payload[:24], ip.Payload[24:]} {
+					header := *ip
+					if i == 0 {
+						header.Flags = layers.IPv4MoreFragments
+					} else {
+						header.FragOffset = 3
+					}
+					buf := gopacket.NewSerializeBuffer()
+					require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &header, gopacket.Payload(part)))
+					datagrams = append(datagrams, buf.Bytes())
+				}
+			}
+			frames := make([]gopacket.Packet, 0, 2)
+			for i, raw := range [][]byte{datagrams[1], datagrams[0]} {
+				packet := fragmentEthernet(t, raw, false)
+				packet.Metadata().Timestamp = at.Add(-time.Duration(i) * time.Nanosecond)
+				packet.Metadata().InterfaceIndex = 3
+				if mode == "truncated-completion" && i == 1 {
+					packet.Metadata().Length++
+				}
+				StampCapturePolicy(packet, 91)
+				frames = append(frames, packet)
+			}
+			scope, err := observationscope.New(observationscope.Facts{NodeID: "local-tap", CaptureEpoch: "activation", InterfaceName: "mirror"})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reader := scriptedPacketReader{read: func() (gopacket.Packet, error) {
+				if len(frames) == 0 {
+					cancel()
+					return nil, io.EOF
+				}
+				packet := frames[0]
+				frames = frames[1:]
+				return packet, nil
+			}}
+			h := readinessHandle(t)
+			b := NewPacketBuffer(ctx, 4)
+			defer b.Close()
+			d4, d6 := NewIPv4Defragmenter(), NewIPv6Defragmenter()
+			defer d4.Close()
+			defer d6.Close()
+			var observed []PacketInfo
+			restore := SetPacketObserver(func(info *PacketInfo) { observed = append(observed, *info) })
+			defer restore()
+			checks := 0
+			ready := mode != "unsupported-native-source"
+			opts := CaptureOptions{ReassembleIPFragments: true, RetainFragmentOriginals: true, RetainLiveTCPOriginals: mode != "fragment-only",
+				liveTCPOriginalsReady: &ready, sourceScope: scope, sourceIndex: 9, PhysicalPolicyGeneration: func() uint64 {
+					checks++
+					if mode == "publication-retired" && checks > 5 {
+						return 8 // The physical reads and fragment handoff saw generation 7.
+					}
+					return 7
+				}}
+			require.NoError(t, captureFromPreparedReader(ctx, &mockPcapInterface{name: "mirror", handle: h}, h, b, d4, d6, newTelemetryCollector(nil), &sync.Mutex{}, reader, opts))
+			require.Len(t, observed, 1)
+			info := observed[0]
+			group := info.FragmentOriginalRecords()
+			require.Same(t, group, (PacketInfo{Packet: info.Packet}).FragmentOriginalRecords())
+			require.EqualValues(t, 7, group.PhysicalPolicyGeneration())
+			require.Nil(t, info.OriginalRecord())
+			require.EqualValues(t, 91, CapturePolicyGeneration(info.Packet))
+			stamp, known := LiveFragmentTCPOriginalObservationForPacket(info.Packet, group)
+			require.Equal(t, mode == "eligible", known)
+			_, knownOrdinary := LiveTCPOriginalObservationForPacket(info.Packet)
+			require.False(t, knownOrdinary)
+			payload, metadata, valid := RetainedAncillaryCosts(info.Packet.Metadata().AncillaryData)
+			require.True(t, valid)
+			require.EqualValues(t, len(group.Data()), payload)
+			require.Positive(t, metadata)
+			if mode != "eligible" {
+				return
+			}
+			require.Equal(t, LiveTCPOriginalObservation{CaptureEpoch: scope.CaptureEpoch(), HandleIndex: 9, PhysicalOrdinal: 1, PolicyGeneration: 7, Timestamp: at.Add(-time.Nanosecond)}, stamp)
+			_, err = VerifyLiveFragmentRecipeScope(group, info.Packet.Data(), info.LinkType, nil)
+			require.NoError(t, err)
+			members := make([]packetview.FragmentRecord, group.Len())
+			for i := range members {
+				raw, link, ci, ordinal, known := group.Record(i)
+				members[i] = packetview.FragmentRecord{Data: raw, Capture: ci, LinkType: link, PhysicalOrdinal: ordinal, TimestampKnown: known}
+			}
+			copy, err := packetview.NewLiveFragmentOriginalsOnHandle(members, 7, 9)
+			require.NoError(t, err)
+			_, known = LiveFragmentTCPOriginalObservationForPacket(info.Packet, copy)
+			require.False(t, known, "a replacement group cannot inherit native TCP eligibility")
+		})
+	}
 }
 
 func TestLiveTCPOriginalsRequireCompatiblePreparedSourceSet(t *testing.T) {

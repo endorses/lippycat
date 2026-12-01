@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-var PatternAlgorithmSetting = cmdutil.StringSetting{Key: "voip.pattern_algorithm", Flag: "pattern-algorithm", Environment: "LIPPYCAT_VOIP_PATTERN_ALGORITHM", Default: string(gpuaccel.PatternAlgorithmAuto)}
+var PatternAlgorithmSetting = cmdutil.StringSetting{Key: "voip.pattern_algorithm", Flag: "pattern-algorithm", Environment: "LIPPYCAT_VOIP_PATTERN_ALGORITHM", EnvironmentPrefix: "LIPPYCAT", Default: string(gpuaccel.PatternAlgorithmAuto)}
 var PatternBufferSetting = cmdutil.CountSetting{Key: "voip.pattern_buffer_mb", Flag: "pattern-buffer-mb", Environment: "LIPPYCAT_VOIP_PATTERN_BUFFER_MB", Default: 64}
 
 func resolvePatternAlgorithm(v *viper.Viper, flags *pflag.FlagSet) (gpuaccel.PatternAlgorithm, cmdutil.SettingSource, error) {

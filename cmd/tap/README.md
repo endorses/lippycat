@@ -568,6 +568,8 @@ Live `lc tap voip` also retains original TCP records in local unified and per-ca
 
 For replay from a single Ethernet capture file, a complete TCP segment can also come from IPv4 or IPv6 reassembly. Unified and per-call PCAP preserve the original fragment records in capture order alongside any unfragmented segments that contributed to the same selected SIP message.
 
+Live Ethernet capture also preserves original IPv4 and IPv6 fragments that contribute complete TCP segments. All records must come from the same capture handle and current capture policy generation. The kernel filter must admit every participating fragment.
+
 Live `tap voip` uses the same local PCAP behavior for selected IPv4 and IPv6 datagrams that it reconstructs from fragments. All live interfaces share one allowance for retaining fragments. A group can reach PCAP output only when the capture reader observed all its members on the same handle under the same policy generation and that generation is still current at handoff. A policy change can discard an incomplete or queued group. Kernel capture filters must admit the contributing fragments for reconstruction to complete.
 
 #### Unified PCAP

@@ -12,6 +12,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	pcaputil "github.com/endorses/lippycat/internal/pkg/pcap"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/google/gopacket"
@@ -146,6 +147,42 @@ func RetainFiniteFragmentTCPOriginal(info capture.PacketInfo, owner *sipretentio
 		capture.VerifyFragmentOriginals(group, info.Packet.Data(), p) != nil {
 		return nil, nil, nil
 	}
+	observation := tcpOriginalObservation{ordinal: p.PhysicalOrdinal}
+	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner)
+}
+
+// RetainLiveFragmentTCPOriginal owns the verified physical backing of one
+// live Ethernet TCP segment for native tap PCAP output. The live TCP capture
+// stamp proves eligibility independently of the fragment group's generation.
+func RetainLiveFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (marker any, release func(), err error) {
+	group := info.FragmentOriginalRecords()
+	if group.Len() == 0 || info.Provenance != nil || info.OriginalRecord() != nil {
+		return nil, nil, nil
+	}
+	live, known := capture.LiveFragmentTCPOriginalObservationForPacket(info.Packet, group)
+	handle, handleKnown := group.LiveCaptureHandle()
+	if !known || !handleKnown || live.HandleIndex != handle || live.PolicyGeneration != group.PhysicalPolicyGeneration() {
+		return nil, nil, nil
+	}
+	_, link, ci, ordinal, known := group.Record(group.Len() - 1)
+	if !known || link != info.LinkType || ordinal != live.PhysicalOrdinal || !ci.Timestamp.Equal(live.Timestamp) {
+		return nil, nil, nil
+	}
+	tcp, encapsulation := checkedTCPOriginalPacket(info)
+	if tcp == nil || ci.InterfaceIndex != info.Packet.Metadata().InterfaceIndex {
+		return nil, nil, nil
+	}
+	observation, known := identifyLiveTCPObservation(info, info.Packet.Metadata().CaptureInfo, live)
+	if !known || pcaputil.ValidateOriginalRecords(group) != nil {
+		return nil, nil, nil
+	}
+	if _, err := capture.VerifyLiveFragmentRecipeScope(group, info.Packet.Data(), info.LinkType, nil); err != nil {
+		return nil, nil, nil
+	}
+	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner)
+}
+
+func retainVerifiedFragmentTCPOriginal(info capture.PacketInfo, group *packetview.FragmentOriginals, tcp *layers.TCP, encapsulation observationscope.Scope, observation tcpOriginalObservation, owner *sipretention.Owner) (any, func(), error) {
 	payload := uint64(0)
 	for i := 0; i < group.Len(); i++ {
 		raw, _, ci, _, known := group.Record(i)
@@ -163,7 +200,6 @@ func RetainFiniteFragmentTCPOriginal(info capture.PacketInfo, owner *sipretentio
 	if err != nil {
 		return nil, nil, err
 	}
-	observation := tcpOriginalObservation{ordinal: p.PhysicalOrdinal}
 	original := newTCPOriginalMarker(info, tcp, encapsulation, observation, claim)
 	original.fragments = make([]tcpPhysicalOriginal, group.Len())
 	for i := range original.fragments {
@@ -258,15 +294,19 @@ func matchFiniteTCPFileScope(scope observationscope.Scope, p *offline.PacketProv
 }
 
 func identifyLiveTCPOriginal(info capture.PacketInfo, record *packetview.OriginalRecord, ci gopacket.CaptureInfo, raw []byte) (tcpOriginalObservation, bool) {
+	live, ok := capture.LiveTCPOriginalObservationForPacket(info.Packet)
+	if !ok || !checkedTCPIdentityRecord(record, info.LinkType, ci, raw) {
+		return tcpOriginalObservation{}, false
+	}
+	return identifyLiveTCPObservation(info, ci, live)
+}
+
+func identifyLiveTCPObservation(info capture.PacketInfo, ci gopacket.CaptureInfo, live capture.LiveTCPOriginalObservation) (tcpOriginalObservation, bool) {
 	scope := info.ObservationScope
 	if info.LinkType != layers.LinkTypeEthernet || info.SourcePath != "" || scope.InputFile() != "" ||
 		scope.CaptureEpoch() == "" || scope.InterfaceName() == "" ||
-		capture.PacketObservationScope(info.Packet) != scope {
-		return tcpOriginalObservation{}, false
-	}
-	live, ok := capture.LiveTCPOriginalObservationForPacket(info.Packet)
-	if !ok || live.CaptureEpoch != scope.CaptureEpoch() || live.PolicyGeneration == 0 || !live.Timestamp.Equal(ci.Timestamp) ||
-		!checkedTCPIdentityRecord(record, info.LinkType, ci, raw) {
+		capture.PacketObservationScope(info.Packet) != scope || live.CaptureEpoch != scope.CaptureEpoch() ||
+		live.PolicyGeneration == 0 || !live.Timestamp.Equal(ci.Timestamp) {
 		return tcpOriginalObservation{}, false
 	}
 	if handle, known := scope.LiveHandleIndex(); known && handle != live.HandleIndex {
@@ -377,15 +417,15 @@ func (g *TCPContributors) LiveCaptureGeneration() uint64 {
 	return g.group.live.PolicyGeneration
 }
 
-// LiveObservation returns the shared physical capture facts and parallel
-// ordinals in file-independent capture order. The slice is borrowed.
+// LiveObservation returns borrowed capture facts and ordinals for the live TCP
+// wire sidecar. Fragment-backed groups are available locally through Records.
 func (g *TCPContributors) LiveObservation() (packetview.LiveTCPProvenance, []uint64) {
 	if g == nil {
 		return packetview.LiveTCPProvenance{}, nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.group == nil || g.group.live.PolicyGeneration == 0 {
+	if g.group == nil || g.group.live.PolicyGeneration == 0 || g.group.hasFragments {
 		return packetview.LiveTCPProvenance{}, nil
 	}
 	return g.group.live, g.group.ordinals

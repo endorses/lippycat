@@ -35,6 +35,9 @@ type Collector struct {
 	bestEffortDiskReplayKnown                   bool
 	diskReplayDiscardedPacketProducts           atomic.Uint64
 	diskReplayDiscardedUnknownRecords           atomic.Uint64
+	bestEffortDiskRetirementKnown               bool
+	diskShutdownDiscardedUnknownRecords         atomic.Uint64
+	diskRetirementDiscardedUnknownRecords       atomic.Uint64
 	rawDestinationRefusedPacketProducts         atomic.Uint64
 	rawDestinationRefusedKnown                  bool
 	selectedPacketProducts                      atomic.Uint64
@@ -311,11 +314,15 @@ func (c *Collector) RecordUnassignedShutdownDiscard(count uint64) {
 }
 
 func (c *Collector) recordPacketDiscard(count uint64, shutdown bool, legacy *atomic.Uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	c.recordPacketDiscardLocked(count, shutdown, legacy)
+}
+
+func (c *Collector) recordPacketDiscardLocked(count uint64, shutdown bool, legacy *atomic.Uint64) {
 	if count == 0 {
 		return
 	}
-	c.counterMu.RLock()
-	defer c.counterMu.RUnlock()
 	c.discardStagesKnown.Store(true)
 	if legacy != nil {
 		counterutil.Add(legacy, count, &c.counterSaturated)
@@ -436,6 +443,11 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		diskReplayProducts = proto.Uint64(counts.BestEffortDiskReplayDiscardedPacketProducts)
 		diskReplayUnknown = proto.Uint64(counts.BestEffortDiskReplayDiscardedUnknownRecords)
 	}
+	var diskShutdownUnknown, diskRetirementUnknown *uint64
+	if counts.BestEffortDiskRetirementDiscardsKnown {
+		diskShutdownUnknown = proto.Uint64(counts.BestEffortDiskShutdownDiscardedUnknownRecords)
+		diskRetirementUnknown = proto.Uint64(counts.BestEffortDiskRetirementDiscardedUnknownRecords)
+	}
 	var noStream, encodingError *uint64
 	if counts.BestEffortPreSendDropsKnown {
 		noStream = proto.Uint64(counts.BestEffortNoStreamPacketProducts)
@@ -463,67 +475,69 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	return &management.HunterStats{
 		ForwardingRepresentationRefusedPacketProducts: representationRefused,
 
-		PacketQueues:                                packetqueuetelemetry.ToProto(c.PacketQueueSnapshot(snapshot)),
-		TcpCounters:                                 tcpMetadata,
-		TcpEstablishedIdleRetentions:                tcp.EstablishedIdleRetentions,
-		TcpPreRearmDiscardedChunks:                  tcp.PreRearmDiscardedChunks,
-		TcpRearmRejectedChunks:                      tcp.RearmRejectedChunks,
-		TcpRearmKeepaliveChunks:                     tcp.RearmKeepaliveChunks,
-		TcpOrphanControls:                           tcp.OrphanControls,
-		TcpAcceptRejectedControls:                   tcp.AcceptRejectedControls,
-		TcpReplacementDroppedBytes:                  tcp.ReplacementDroppedBytes,
-		Fragments:                                   fragments,
-		EventLossStatus:                             eventLoss,
-		RawPackets:                                  raw,
-		ProcessorSelection:                          selection,
-		RtpEbpf:                                     admission,
-		PacketsCaptured:                             counts.Captured,
-		PacketsMatched:                              counts.Matched,
-		PacketsForwarded:                            counts.Forwarded,
-		PacketsDropped:                              counts.Dropped,
-		CaptureBufferRegularDrops:                   counts.RegularDropped,
-		CaptureBufferSipDrops:                       counts.SIPDropped,
-		CaptureBufferSipDemotions:                   counts.SIPDemoted,
-		ShutdownDiscardedPacketProducts:             shutdownDiscarded,
-		ManagerRetirementDiscardedPacketProducts:    managerDiscarded,
-		RetirementDiscards:                          &retirementDiscards,
-		BatchChannelDrops:                           batchDrops,
-		BatchQueueRefusedPacketProducts:             &queueRefused,
-		CaptureQueueRetiredPacketProducts:           &captureRetired,
-		SelectionRevalidationRejectedPacketProducts: &selectionRejected,
-		SendErrorPacketProducts:                     &sendErrors,
-		ObservedCaptureBoundaryRefusedAttempts:      &observedRefusals,
-		PrequeueBoundaryRefusedPacketProducts:       prequeueRefusals,
-		QueuedBoundaryRefusedPacketProducts:         &queuedRefusals,
-		BestEffortNoStreamPacketProducts:            noStream,
-		BestEffortEncodingErrorPacketProducts:       encodingError,
-		ForwardingPayloadRefusedPacketProducts:      payloadRefused,
-		ForwardingMetadataRefusedPacketProducts:     metadataRefused,
-		BestEffortDiskReplayDiscardedPacketProducts: diskReplayProducts,
-		BestEffortDiskReplayDiscardedUnknownRecords: diskReplayUnknown,
-		BestEffortHandedOffPacketProducts:           handedOff,
-		RawDestinationRefusedPacketProducts:         rawDestinationRefused,
-		SelectedPacketProducts:                      selected,
-		BufferBytes:                                 c.bufferBytes.Load(),
-		ActiveFilters:                               activeFilters,
-		CpuPercent:                                  float32(metrics.CPUPercent),
-		CpuCapacityCores:                            metrics.CPUCapacityCores,
-		MetricsSampleTimeNs:                         metrics.SampleTimeNS,
-		MemoryRssBytes:                              metrics.MemoryRSSBytes,
-		MemoryLimitBytes:                            metrics.MemoryLimitBytes,
-		MemoryRssAvailable:                          metrics.MemoryRSSAvailable,
-		MemoryLimitState:                            management.MemoryLimitState(metrics.MemoryLimitState),
-		CaptureLosses:                               counts.CaptureLoss,
-		AnalysisLosses:                              counts.AnalysisLoss,
-		QueueLosses:                                 counts.QueueLoss,
-		UnsupportedKindLosses:                       counts.UnsupportedKindLoss,
-		TransportLosses:                             counts.TransportLoss,
-		RtpOwnershipUnresolved:                      counts.RTPUnresolved,
-		RtpOwnershipAmbiguous:                       counts.RTPAmbiguous,
-		IdentityInheritanceSuppressed:               counts.IdentityInheritanceSuppressed,
-		Detector:                                    detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
-		CounterEpoch:                                counts.Epoch,
-		CountersSaturated:                           proto.Bool(counts.Saturated),
+		PacketQueues:                                    packetqueuetelemetry.ToProto(c.PacketQueueSnapshot(snapshot)),
+		TcpCounters:                                     tcpMetadata,
+		TcpEstablishedIdleRetentions:                    tcp.EstablishedIdleRetentions,
+		TcpPreRearmDiscardedChunks:                      tcp.PreRearmDiscardedChunks,
+		TcpRearmRejectedChunks:                          tcp.RearmRejectedChunks,
+		TcpRearmKeepaliveChunks:                         tcp.RearmKeepaliveChunks,
+		TcpOrphanControls:                               tcp.OrphanControls,
+		TcpAcceptRejectedControls:                       tcp.AcceptRejectedControls,
+		TcpReplacementDroppedBytes:                      tcp.ReplacementDroppedBytes,
+		Fragments:                                       fragments,
+		EventLossStatus:                                 eventLoss,
+		RawPackets:                                      raw,
+		ProcessorSelection:                              selection,
+		RtpEbpf:                                         admission,
+		PacketsCaptured:                                 counts.Captured,
+		PacketsMatched:                                  counts.Matched,
+		PacketsForwarded:                                counts.Forwarded,
+		PacketsDropped:                                  counts.Dropped,
+		CaptureBufferRegularDrops:                       counts.RegularDropped,
+		CaptureBufferSipDrops:                           counts.SIPDropped,
+		CaptureBufferSipDemotions:                       counts.SIPDemoted,
+		ShutdownDiscardedPacketProducts:                 shutdownDiscarded,
+		ManagerRetirementDiscardedPacketProducts:        managerDiscarded,
+		RetirementDiscards:                              &retirementDiscards,
+		BatchChannelDrops:                               batchDrops,
+		BatchQueueRefusedPacketProducts:                 &queueRefused,
+		CaptureQueueRetiredPacketProducts:               &captureRetired,
+		SelectionRevalidationRejectedPacketProducts:     &selectionRejected,
+		SendErrorPacketProducts:                         &sendErrors,
+		ObservedCaptureBoundaryRefusedAttempts:          &observedRefusals,
+		PrequeueBoundaryRefusedPacketProducts:           prequeueRefusals,
+		QueuedBoundaryRefusedPacketProducts:             &queuedRefusals,
+		BestEffortNoStreamPacketProducts:                noStream,
+		BestEffortEncodingErrorPacketProducts:           encodingError,
+		ForwardingPayloadRefusedPacketProducts:          payloadRefused,
+		ForwardingMetadataRefusedPacketProducts:         metadataRefused,
+		BestEffortDiskReplayDiscardedPacketProducts:     diskReplayProducts,
+		BestEffortDiskReplayDiscardedUnknownRecords:     diskReplayUnknown,
+		BestEffortDiskShutdownDiscardedUnknownRecords:   diskShutdownUnknown,
+		BestEffortDiskRetirementDiscardedUnknownRecords: diskRetirementUnknown,
+		BestEffortHandedOffPacketProducts:               handedOff,
+		RawDestinationRefusedPacketProducts:             rawDestinationRefused,
+		SelectedPacketProducts:                          selected,
+		BufferBytes:                                     c.bufferBytes.Load(),
+		ActiveFilters:                                   activeFilters,
+		CpuPercent:                                      float32(metrics.CPUPercent),
+		CpuCapacityCores:                                metrics.CPUCapacityCores,
+		MetricsSampleTimeNs:                             metrics.SampleTimeNS,
+		MemoryRssBytes:                                  metrics.MemoryRSSBytes,
+		MemoryLimitBytes:                                metrics.MemoryLimitBytes,
+		MemoryRssAvailable:                              metrics.MemoryRSSAvailable,
+		MemoryLimitState:                                management.MemoryLimitState(metrics.MemoryLimitState),
+		CaptureLosses:                                   counts.CaptureLoss,
+		AnalysisLosses:                                  counts.AnalysisLoss,
+		QueueLosses:                                     counts.QueueLoss,
+		UnsupportedKindLosses:                           counts.UnsupportedKindLoss,
+		TransportLosses:                                 counts.TransportLoss,
+		RtpOwnershipUnresolved:                          counts.RTPUnresolved,
+		RtpOwnershipAmbiguous:                           counts.RTPAmbiguous,
+		IdentityInheritanceSuppressed:                   counts.IdentityInheritanceSuppressed,
+		Detector:                                        detectortelemetry.Snapshot(detector.GetDefaultIfInitialized()),
+		CounterEpoch:                                    counts.Epoch,
+		CountersSaturated:                               proto.Bool(counts.Saturated),
 	}
 }
 

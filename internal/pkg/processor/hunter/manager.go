@@ -134,13 +134,15 @@ type ConnectedHunter struct {
 	MemoryLimitBytes    uint64 // Cgroup bytes; interpret zero using MemoryLimitState
 	Detector            *management.DetectorTelemetry
 
-	ForwardingRepresentationRefusedPacketProducts *uint64
-	BestEffortNoStreamPacketProducts              *uint64
-	BestEffortEncodingErrorPacketProducts         *uint64
-	BestEffortDiskReplayDiscardedPacketProducts   *uint64
-	ForwardingPayloadRefusedPacketProducts        *uint64
-	ForwardingMetadataRefusedPacketProducts       *uint64
-	BestEffortDiskReplayDiscardedUnknownRecords   *uint64
+	ForwardingRepresentationRefusedPacketProducts   *uint64
+	BestEffortNoStreamPacketProducts                *uint64
+	BestEffortEncodingErrorPacketProducts           *uint64
+	BestEffortDiskReplayDiscardedPacketProducts     *uint64
+	ForwardingPayloadRefusedPacketProducts          *uint64
+	ForwardingMetadataRefusedPacketProducts         *uint64
+	BestEffortDiskReplayDiscardedUnknownRecords     *uint64
+	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64
+	BestEffortDiskRetirementDiscardedUnknownRecords *uint64
 }
 
 // ForwardingContract is the processor-authoritative transport contract
@@ -645,6 +647,8 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.ForwardingPayloadRefusedPacketProducts = types.CloneOptionalUint64(stats.ForwardingPayloadRefusedPacketProducts)
 			hunter.ForwardingMetadataRefusedPacketProducts = types.CloneOptionalUint64(stats.ForwardingMetadataRefusedPacketProducts)
 			hunter.BestEffortDiskReplayDiscardedUnknownRecords = types.CloneOptionalUint64(stats.BestEffortDiskReplayDiscardedUnknownRecords)
+			hunter.BestEffortDiskShutdownDiscardedUnknownRecords = types.CloneOptionalUint64(stats.BestEffortDiskShutdownDiscardedUnknownRecords)
+			hunter.BestEffortDiskRetirementDiscardedUnknownRecords = types.CloneOptionalUint64(stats.BestEffortDiskRetirementDiscardedUnknownRecords)
 			hunter.RetirementDiscards = nil
 			if stats.RetirementDiscards != nil {
 				hunter.RetirementDiscards = proto.Uint64(*stats.RetirementDiscards)
@@ -882,6 +886,8 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.ForwardingPayloadRefusedPacketProducts = types.CloneOptionalUint64(hunter.ForwardingPayloadRefusedPacketProducts)
 		snapshot.ForwardingMetadataRefusedPacketProducts = types.CloneOptionalUint64(hunter.ForwardingMetadataRefusedPacketProducts)
 		snapshot.BestEffortDiskReplayDiscardedUnknownRecords = types.CloneOptionalUint64(hunter.BestEffortDiskReplayDiscardedUnknownRecords)
+		snapshot.BestEffortDiskShutdownDiscardedUnknownRecords = types.CloneOptionalUint64(hunter.BestEffortDiskShutdownDiscardedUnknownRecords)
+		snapshot.BestEffortDiskRetirementDiscardedUnknownRecords = types.CloneOptionalUint64(hunter.BestEffortDiskRetirementDiscardedUnknownRecords)
 		if hunter.RetirementDiscards != nil {
 			snapshot.RetirementDiscards = proto.Uint64(*hunter.RetirementDiscards)
 		}

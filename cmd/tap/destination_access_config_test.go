@@ -34,18 +34,18 @@ func TestEventDestinationAccessCommandPresence(t *testing.T) {
 	viper.SetDefault("tap.events.ingress.profile", "memory-only")
 	viper.SetDefault("tap.events.ingress.max_batch_bytes", 4*1024*1024)
 	config := processor.Config{}
-	require.NoError(t, applyTapEventTransportConfig(&config))
+	require.NoError(t, applyTapEventTransportConfig(&config, nil))
 	require.Equal(t, destinationaccess.Intent{Mode: destinationaccess.Enabled}, config.UpstreamEventDestinationAccess)
 	viper.SetConfigType("yaml")
 	require.NoError(t, viper.ReadConfig(strings.NewReader("tap:\n  events:\n    destination_access: blocked\n")))
-	require.NoError(t, applyTapEventTransportConfig(&config))
+	require.NoError(t, applyTapEventTransportConfig(&config, nil))
 	require.Equal(t, destinationaccess.Intent{Mode: destinationaccess.Blocked, Explicit: true}, config.UpstreamEventDestinationAccess)
 	require.NoError(t, flag.Value.Set("enabled"))
 	flag.Changed = true
-	require.NoError(t, applyTapEventTransportConfig(&config))
+	require.NoError(t, applyTapEventTransportConfig(&config, nil))
 	require.Equal(t, destinationaccess.Intent{Mode: destinationaccess.Enabled, Explicit: true}, config.UpstreamEventDestinationAccess)
 	require.NoError(t, flag.Value.Set("bad-mode"))
-	require.ErrorContains(t, applyTapEventTransportConfig(&config), "destination access must be enabled or blocked")
+	require.ErrorContains(t, applyTapEventTransportConfig(&config, nil), "destination access must be enabled or blocked")
 }
 
 func TestExplicitEventAccessPreflightRejectsIneffectiveControl(t *testing.T) {
@@ -54,7 +54,7 @@ func TestExplicitEventAccessPreflightRejectsIneffectiveControl(t *testing.T) {
 	viper.Reset()
 	eventTransportFlags = nil
 	t.Setenv("LIPPYCAT_TAP_EVENTS_DESTINATION_ACCESS", "enabled")
-	require.ErrorContains(t, validateEventAccessIntent(TapCmd), "requires bound event forwarding")
+	require.ErrorContains(t, prepareTapEventUpstream(TapCmd), "requires bound event forwarding")
 	t.Setenv("LIPPYCAT_TAP_EVENTS_DESTINATION_ACCESS", "bad-mode")
-	require.ErrorContains(t, validateEventAccessIntent(TapCmd), "destination access must be enabled or blocked")
+	require.ErrorContains(t, prepareTapEventUpstream(TapCmd), "destination access must be enabled or blocked")
 }

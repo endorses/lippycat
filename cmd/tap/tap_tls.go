@@ -228,7 +228,11 @@ func runTLSTap(cmd *cobra.Command, args []string) error {
 		logger.Info("Security: TLS ENABLED, Mode: " + authMode)
 	}
 
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("tls"), tapRuntimeHooks{MediaRuleConfig: tapPreparedMediaRuleConfig(cmd), ApplicationIPSelectors: true})
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("tls"), tapRuntimeHooks{
+		EventUpstream:          tapPreparedEventUpstream(cmd),
+		MediaRuleConfig:        tapPreparedMediaRuleConfig(cmd),
+		ApplicationIPSelectors: true,
+	})
 	if err != nil {
 		return err
 	}

@@ -29,6 +29,7 @@ import (
 // tapRuntimeHooks binds flag-derived setup hooks to a catalog protocol. It is
 // topology wiring, not a second protocol specification.
 type tapRuntimeHooks struct {
+	EventUpstream          *tapEventUpstreamChoices
 	MediaRuleConfig        *processor.MediaRulesConfig
 	ProcessorMedia         bool
 	HTTPSelection          bool
@@ -75,7 +76,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	if err := applyTapFilterStoreConfig(&config); err != nil {
 		return nil, err
 	}
-	if err := applyTapEventTransportConfig(&config); err != nil {
+	if err := applyTapEventTransportConfig(&config, hooks.EventUpstream); err != nil {
 		return nil, err
 	}
 	if err := applyLICallCorrelationConfig(&config); err != nil {
@@ -237,7 +238,7 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 	}, nil
 }
 
-func applyTapEventTransportConfig(config *processor.Config) error {
+func applyTapEventTransportConfig(config *processor.Config, prepared *tapEventUpstreamChoices) error {
 	var err error
 	config.UpstreamEventDestinationAccess, err = cmdutil.ResolveEventDestinationAccess(viper.GetViper(), eventTransportFlags, "tap")
 	if err != nil {
@@ -251,8 +252,14 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 	if err != nil {
 		return err
 	}
-	config.UpstreamForwardMode = strings.ToLower(viper.GetString("tap.forward_mode"))
-	config.UpstreamEventDeliveryProfile = normalizeEventProfile(viper.GetString("tap.events.delivery_profile"))
+	if prepared == nil {
+		choices, err := resolveTapEventUpstreamChoices()
+		if err != nil {
+			return err
+		}
+		prepared = &choices
+	}
+	prepared.apply(config)
 	config.UpstreamEventSpoolDirectory = viper.GetString("tap.events.spool.dir")
 	config.UpstreamEventSpoolMaxAge, _, err = hunterconfig.TapEventSpoolAge.Resolve(viper.GetViper(), eventTransportFlags)
 	if err != nil {
@@ -262,23 +269,9 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 	if err != nil {
 		return err
 	}
-	config.UpstreamEventSpoolExhaustionPolicy = strings.ToLower(viper.GetString("tap.events.spool.exhaustion_policy"))
 	config.EventIngressProfile = normalizeEventProfile(viper.GetString("tap.events.ingress.profile"))
 	config.EventIngressWALDirectory = cmdutil.GetStringConfig("tap.events.ingress.wal_dir", eventIngressWALDir)
 
-	if config.UpstreamForwardMode != "packets" && config.UpstreamForwardMode != "events" {
-		return fmt.Errorf("invalid forward mode %q: must be packets or events", config.UpstreamForwardMode)
-	}
-	if config.UpstreamEventDeliveryProfile != "reliable" && config.UpstreamEventDeliveryProfile != "memory_only" {
-		return fmt.Errorf("invalid event delivery profile %q: must be reliable or memory-only", config.UpstreamEventDeliveryProfile)
-	}
-	config.UpstreamEventFallbackToPackets, err = resolveTapEventFallback(config.UpstreamForwardMode)
-	if err != nil {
-		return err
-	}
-	if config.UpstreamEventSpoolExhaustionPolicy != "drop_oldest" && config.UpstreamEventSpoolExhaustionPolicy != "drop_new" {
-		return fmt.Errorf("invalid event spool exhaustion policy %q: must be drop_oldest or drop_new", config.UpstreamEventSpoolExhaustionPolicy)
-	}
 	if config.UpstreamForwardMode == "events" && config.UpstreamEventDeliveryProfile == "reliable" && config.UpstreamEventSpoolDirectory == "" {
 		return fmt.Errorf("reliable upstream event delivery requires a non-empty event spool directory")
 	}

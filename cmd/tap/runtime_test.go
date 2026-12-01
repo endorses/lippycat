@@ -287,7 +287,7 @@ func TestApplyTapEventTransportConfig(t *testing.T) {
 	eventIngressProfile, eventIngressWALDir = "reliable", "/tmp/tap-wal"
 
 	config := processor.Config{}
-	require.NoError(t, applyTapEventTransportConfig(&config))
+	require.NoError(t, applyTapEventTransportConfig(&config, nil))
 	require.Equal(t, "events", config.UpstreamForwardMode)
 	require.Equal(t, "memory_only", config.UpstreamEventDeliveryProfile)
 	require.Equal(t, "drop_new", config.UpstreamEventSpoolExhaustionPolicy)
@@ -300,7 +300,7 @@ func TestApplyTapEventTransportConfigRejectsImplicitFallback(t *testing.T) {
 	t.Cleanup(func() { forwardMode, eventFallbackToPackets = oldMode, oldFallback })
 	forwardMode, eventFallbackToPackets = "packets", true
 
-	err := applyTapEventTransportConfig(&processor.Config{})
+	err := applyTapEventTransportConfig(&processor.Config{}, nil)
 	require.ErrorContains(t, err, "only valid with --forward-mode=events")
 }
 
@@ -309,7 +309,7 @@ func TestApplyTapEventTransportConfigRejectsIngressBelowDurableContract(t *testi
 	t.Cleanup(func() { eventIngressMaxBatchBytes = oldLimit })
 	eventIngressMaxBatchBytes = protoadapter.MaxEncodedBatchBytes - 1
 
-	err := applyTapEventTransportConfig(&processor.Config{})
+	err := applyTapEventTransportConfig(&processor.Config{}, nil)
 	require.ErrorContains(t, err, "max batch bytes must be at least")
 }
 
@@ -354,7 +354,7 @@ tap:
 	})
 
 	config := processor.Config{}
-	require.NoError(t, applyTapEventTransportConfig(&config))
+	require.NoError(t, applyTapEventTransportConfig(&config, nil))
 	require.Equal(t, "events", config.UpstreamForwardMode)
 	require.Equal(t, "memory_only", config.UpstreamEventDeliveryProfile)
 	require.Equal(t, "/yaml/tap-spool", config.UpstreamEventSpoolDirectory)
@@ -367,7 +367,7 @@ tap:
 	modeFlag := TapCmd.PersistentFlags().Lookup("forward-mode")
 	require.NoError(t, modeFlag.Value.Set("packets"))
 	modeFlag.Changed = true
-	require.NoError(t, applyTapEventTransportConfig(&config))
+	require.NoError(t, applyTapEventTransportConfig(&config, nil))
 	require.Equal(t, "packets", config.UpstreamForwardMode)
 }
 

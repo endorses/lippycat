@@ -311,7 +311,12 @@ func runHTTPTap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("http"), tapRuntimeHooks{MediaRuleConfig: tapPreparedMediaRuleConfig(cmd), ApplicationIPSelectors: true, HTTPSelection: true})
+	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("http"), tapRuntimeHooks{
+		EventUpstream:          tapPreparedEventUpstream(cmd),
+		MediaRuleConfig:        tapPreparedMediaRuleConfig(cmd),
+		ApplicationIPSelectors: true,
+		HTTPSelection:          true,
+	})
 	if err != nil {
 		return err
 	}

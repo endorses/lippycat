@@ -54,7 +54,7 @@ func TestTapEventIngressByteLimitsPrecedenceAndWidths(t *testing.T) {
 	apply := func(wantWAL int64, wantBatch int) {
 		t.Helper()
 		var c processor.Config
-		require.NoError(t, applyTapEventTransportConfig(&c))
+		require.NoError(t, applyTapEventTransportConfig(&c, nil))
 		require.Equal(t, wantWAL, c.EventIngressWALMaxBytes)
 		require.Equal(t, wantBatch, c.EventIngressMaxBatchBytes)
 	}
@@ -79,7 +79,7 @@ func TestTapEventIngressByteLimitsPrecedenceAndWidths(t *testing.T) {
 	for _, setting := range []cmdutil.Uint64Setting{wal, batch} {
 		for _, invalid := range []string{"", "-1", "+1", "0x400000", "SECRET", strconv.FormatUint(setting.Max+1, 10)} {
 			t.Setenv(setting.Environment, invalid)
-			err := applyTapEventTransportConfig(&processor.Config{})
+			err := applyTapEventTransportConfig(&processor.Config{}, nil)
 			require.ErrorContains(t, err, setting.Key)
 			require.NotContains(t, err.Error(), "SECRET")
 			err = flags.Set(setting.Flag, invalid)
@@ -109,7 +109,7 @@ func TestTapEventIngressByteLimitsPrecedenceAndWidths(t *testing.T) {
 		{"0", "0", batch.Key}, {"0", "4194303", batch.Key}, {"0", strconv.FormatUint(uint64(math.MaxInt)+1, 10), batch.Key},
 	} {
 		write(tc.walText, tc.batchText)
-		err := applyTapEventTransportConfig(&processor.Config{})
+		err := applyTapEventTransportConfig(&processor.Config{}, nil)
 		require.ErrorContains(t, err, tc.key)
 		require.NotContains(t, err.Error(), "SECRET")
 		err = TapCmd.PersistentPreRunE(TapCmd, nil)

@@ -954,6 +954,8 @@ For the upstream event spool, `--event-spool-max-age` overrides `LIPPYCAT_TAP_EV
 
 `--event-spool-max-bytes` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES`, then `tap.events.spool.max_bytes` in the selected YAML file. The default is `1073741824` bytes (1 GiB), and an explicit `0` means unlimited. Text values require unsigned decimal digits. Native YAML values must be nonnegative integers. Invalid values stop startup before the debug listener or storage opens.
 
+Tap resolves upstream choices from the explicit flag, then its environment variable and the corresponding selected YAML key, then the default. The variables for `--forward-mode`, `--event-delivery-profile` and `--event-spool-exhaustion-policy` are `LIPPYCAT_TAP_FORWARD_MODE`, `LIPPYCAT_TAP_EVENTS_DELIVERY_PROFILE` and `LIPPYCAT_TAP_EVENTS_SPOOL_EXHAUSTION_POLICY`. Values are case-insensitive. The delivery profile accepts both `memory-only` and `memory_only`. Empty or invalid choices fail before debug or storage startup with a setting-specific diagnostic.
+
 Tap packet fallback defaults to `false`. An explicit `--event-fallback-to-packets` or `--event-fallback-to-packets=false` overrides `LIPPYCAT_TAP_EVENTS_FALLBACK_TO_PACKETS`, then `tap.events.fallback_to_packets` in the selected YAML file. Fallback is available only for unbound `memory-only` event forwarding. Malformed boolean values fail before startup.
 
 #### Tap Per-Call PCAP {#tap-per-call-pcap}

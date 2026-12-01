@@ -43,7 +43,7 @@ func TestTapEventSpoolAgeReachesUpstreamWithExplicitPrecedence(t *testing.T) {
 	apply := func(want time.Duration) {
 		t.Helper()
 		var config processor.Config
-		require.NoError(t, applyTapEventTransportConfig(&config))
+		require.NoError(t, applyTapEventTransportConfig(&config, nil))
 		require.Equal(t, want, config.UpstreamEventSpoolMaxAge)
 	}
 	write := func(config string) {
@@ -65,7 +65,7 @@ func TestTapEventSpoolAgeReachesUpstreamWithExplicitPrecedence(t *testing.T) {
 	apply(1500 * time.Millisecond)
 	for _, invalid := range []string{"", "-0", "1", "0.5ns", "9223372036854775808ns", "SECRET"} {
 		t.Setenv(env, invalid)
-		err := applyTapEventTransportConfig(&processor.Config{})
+		err := applyTapEventTransportConfig(&processor.Config{}, nil)
 		require.ErrorContains(t, err, key)
 		require.NotContains(t, err.Error(), "SECRET")
 	}
@@ -80,7 +80,7 @@ func TestTapEventSpoolAgeReachesUpstreamWithExplicitPrecedence(t *testing.T) {
 	require.NoError(t, os.Unsetenv(env))
 	for _, invalid := range []string{"true", "1", "0.0", "null", "-1s", "0.5ns", "SECRET"} {
 		write("tap:\n  events:\n    spool:\n      max_age: " + invalid + "\n")
-		err := applyTapEventTransportConfig(&processor.Config{})
+		err := applyTapEventTransportConfig(&processor.Config{}, nil)
 		require.ErrorContains(t, err, key)
 		require.NotContains(t, err.Error(), "SECRET")
 	}

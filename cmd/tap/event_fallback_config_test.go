@@ -47,7 +47,7 @@ func TestTapPacketFallbackSelectionAtRuntimeAndBeforeDebug(t *testing.T) {
 	apply := func(want bool) {
 		t.Helper()
 		var config processor.Config
-		require.NoError(t, applyTapEventTransportConfig(&config))
+		require.NoError(t, applyTapEventTransportConfig(&config, nil))
 		require.Equal(t, want, config.UpstreamEventFallbackToPackets)
 	}
 	write := func(text string) {
@@ -77,7 +77,7 @@ func TestTapPacketFallbackSelectionAtRuntimeAndBeforeDebug(t *testing.T) {
 	}
 	for _, invalid := range []string{"", "t", "1", "SECRET"} {
 		t.Setenv(setting.Environment, invalid)
-		err := applyTapEventTransportConfig(&processor.Config{})
+		err := applyTapEventTransportConfig(&processor.Config{}, nil)
 		require.ErrorContains(t, err, setting.Key)
 		require.NotContains(t, err.Error(), "SECRET")
 	}
@@ -93,11 +93,16 @@ func TestTapPacketFallbackSelectionAtRuntimeAndBeforeDebug(t *testing.T) {
 
 func TestTapBoundEventAccessChecksSameFallbackAsRuntime(t *testing.T) {
 	previous := *viper.GetViper()
-	t.Cleanup(func() { *viper.GetViper() = previous })
+	ctx := TapCmd.Context()
+	t.Cleanup(func() {
+		*viper.GetViper() = previous
+		TapCmd.SetContext(ctx)
+	})
 	viper.Reset()
 	v := viper.GetViper()
 	trust, _ := fixture.Config(t)
-	v.Set("tap.forward_mode", "events")
+	v.Set("tap.forward_mode", "packets")
+	t.Setenv(tapForwardModeSetting.Environment, "events")
 	v.Set("tap.processor_addr", "receiver:55555")
 	v.Set("tap.events.spool.dir", t.TempDir())
 	t.Setenv("LIPPYCAT_TAP_EVENTS_DESTINATION_ACCESS", "enabled")
@@ -108,7 +113,7 @@ func TestTapBoundEventAccessChecksSameFallbackAsRuntime(t *testing.T) {
 	v.Set(tapEventFallbackSetting.Key, true)
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
 	t.Setenv(tapEventFallbackSetting.Environment, "false")
-	require.NoError(t, validateEventAccessIntent(TapCmd))
+	require.NoError(t, prepareTapEventUpstream(TapCmd))
 	t.Setenv(tapEventFallbackSetting.Environment, "true")
-	require.ErrorContains(t, validateEventAccessIntent(TapCmd), "does not support packet fallback")
+	require.ErrorContains(t, prepareTapEventUpstream(TapCmd), "does not support packet fallback")
 }

@@ -44,7 +44,7 @@ func TestTapEventSpoolBytesReachesUpstreamWithExplicitPrecedence(t *testing.T) {
 	apply := func(want uint64) {
 		t.Helper()
 		var config processor.Config
-		require.NoError(t, applyTapEventTransportConfig(&config))
+		require.NoError(t, applyTapEventTransportConfig(&config, nil))
 		require.Equal(t, want, config.UpstreamEventSpoolMaxBytes)
 	}
 	write := func(yaml string) {
@@ -70,7 +70,7 @@ func TestTapEventSpoolBytesReachesUpstreamWithExplicitPrecedence(t *testing.T) {
 	apply(math.MaxUint64)
 	for _, invalid := range []string{"", "-1", "1.5", "0x10", "18446744073709551616", "SECRET"} {
 		t.Setenv(setting.Environment, invalid)
-		err := applyTapEventTransportConfig(&processor.Config{})
+		err := applyTapEventTransportConfig(&processor.Config{}, nil)
 		require.ErrorContains(t, err, setting.Key)
 		require.NotContains(t, err.Error(), "SECRET")
 	}
@@ -90,7 +90,7 @@ func TestTapEventSpoolBytesReachesUpstreamWithExplicitPrecedence(t *testing.T) {
 	require.NoError(t, os.Unsetenv(setting.Environment))
 	for _, invalid := range []string{"true", "-1", "0.5", "null", "[]", "{}", "SECRET", "18446744073709551616"} {
 		write("tap:\n  events:\n    spool:\n      max_bytes: " + invalid + "\n")
-		err := applyTapEventTransportConfig(&processor.Config{})
+		err := applyTapEventTransportConfig(&processor.Config{}, nil)
 		require.ErrorContains(t, err, setting.Key)
 		require.NotContains(t, err.Error(), "SECRET")
 	}

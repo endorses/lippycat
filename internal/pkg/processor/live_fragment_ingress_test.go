@@ -3,6 +3,8 @@
 package processor
 
 import (
+	"strings"
+
 	"context"
 	"crypto/tls"
 	"io"
@@ -19,6 +21,8 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/endorses/lippycat/internal/pkg/processor/upstream"
 	"github.com/endorses/lippycat/internal/pkg/streamregistration"
+	"github.com/endorses/lippycat/internal/testutil/eventfixture"
+	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
@@ -37,12 +41,17 @@ func liveFragmentRequest(hunterID string) *management.HunterRegistration {
 func liveFragmentFixture(t *testing.T, edge string, recipe uint32) (*data.PacketBatch, [][]byte) {
 	t.Helper()
 	wire, originals := fragmentReplayExample(t, &data.PacketBatch{HunterId: edge, ProducerSessionId: "sender", CaptureEpoch: "delivery"}, recipe)
+	setTestLiveFragmentOwner(t, wire)
+	return wire, originals
+}
+
+func setTestLiveFragmentOwner(t *testing.T, wire *data.PacketBatch) {
+	t.Helper()
 	packet := wire.Packets[0]
 	physical := packet.OfflineFragmentOriginals
 	packet.LiveFragmentOriginals = &data.LiveFragmentOriginals{Version: 1, CaptureEpoch: "live-source", HandleIndex: 0, PolicyGeneration: 7,
 		OriginalLinkType: packet.OfflineProvenance.OriginalLinkType, Records: physical.Records, ReassembledView: physical.ReassembledView}
 	packet.InterfaceName, packet.OfflineProvenance, packet.OfflineFragmentOriginals = "port0", nil, nil
-	return wire, originals
 }
 
 func TestLiveFragmentRegistrationRequiresOrdinaryAuthenticatedVersionedStream(t *testing.T) {
@@ -267,6 +276,11 @@ func TestLiveFragmentEventsKeepCheckedPhysicalScope(t *testing.T) {
 	for _, event := range sink.events {
 		conn, ok := event.(events.ConnEvent)
 		require.True(t, ok)
+		require.EqualValues(t, 2, conn.OriginPackets)
+		require.EqualValues(t, 218, conn.OriginIPBytes, "two IPv6 headers and fragment headers plus the encapsulated datagram")
+		require.EqualValues(t, 64, conn.OriginBytes, "inner UDP application payload only")
+		require.Equal(t, time.Second, conn.Duration)
+		require.True(t, time.Unix(99, 37).Equal(conn.Envelope().Timestamp))
 		envelope := conn.Envelope()
 		scope := envelope.Provenance.ObservationScope
 		require.Equal(t, "live-source", scope.CaptureEpoch())
@@ -283,4 +297,199 @@ func TestLiveFragmentEventsKeepCheckedPhysicalScope(t *testing.T) {
 	require.NotEmpty(t, seen[0])
 	require.NotEmpty(t, seen[1])
 	require.NotEqual(t, seen[0], seen[1])
+}
+
+func TestLiveUDPFragmentAccountingKeepsDNSLogical(t *testing.T) {
+	p := duplicateTestProcessor(t, false)
+	sink := &collectingSink{}
+	require.NoError(t, p.RegisterEventSink(sink, events.KindConn, events.KindDNS))
+	require.NoError(t, p.eventDispatcher.Start(t.Context()))
+	t.Cleanup(func() { p.eventRuntime.Close(); require.NoError(t, p.eventDispatcher.Close(context.Background())) })
+	name := strings.Repeat("x", 50) + ".example"
+	dns := &layers.DNS{ID: 91, Questions: []layers.DNSQuestion{{Name: []byte(name), Type: layers.DNSTypeA, Class: layers.DNSClassIN}}}
+	var size int
+	for _, response := range []bool{false, true} {
+		dns.QR = response
+		buffer := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true}, dns))
+		size = len(buffer.Bytes())
+		frames := eventfixture.UDPFragmentFrames(t, false, 9, 53, buffer.Bytes())
+		src, dst := "192.0.2.1", "192.0.2.2"
+		if response {
+			src, dst = dst, src
+			for _, f := range frames {
+				// Reversing the endpoint pair preserves both IP and UDP checksum sums.
+				reverseTestIPv4Endpoints(f[14:])
+			}
+		}
+		open := &data.PacketBatch{HunterId: "dns-edge", ProducerSessionId: "one", CaptureEpoch: "run"}
+		wire := fragmentReplayWire(t, open, 0, layers.LinkTypeEthernet, [][]byte{frames[1], frames[0]})
+		setTestLiveFragmentOwner(t, wire)
+		packet := wire.Packets[0]
+		packet.Metadata = &data.PacketMetadata{Protocol: "DNS", Transport: "udp", SrcIp: src, DstIp: dst, SrcPort: 53, DstPort: 53}
+		if response {
+			wire.Sequence++
+			for _, record := range packet.LiveFragmentOriginals.Records {
+				record.Capture.Timestamp.Seconds += 2
+			}
+			packet.TimestampNs += int64(2 * time.Second)
+		}
+		batch, err := source.FromProtoBatchWithLiveFragmentOriginalsE(wire)
+		require.NoError(t, err)
+		logical, err := batch.ToProcessingProtoBatchE()
+		require.NoError(t, err)
+		if !response {
+			forged := proto.CloneOf(logical.Packets[0])
+			forged.Metadata.DstPort++
+			p.emitConsumerProtocolEvents(batch, []*data.CapturedPacket{forged})
+			require.EqualValues(t, 0, p.eventRuntime.Stats().Observed)
+			require.EqualValues(t, 1, p.eventRuntime.Stats().Invalid)
+		}
+		p.emitConsumerProtocolEvents(batch, logical.Packets)
+	}
+	require.EqualValues(t, 2, p.eventRuntime.Stats().Observed)
+	p.eventRuntime.Close()
+	require.NoError(t, p.eventDispatcher.Flush(t.Context()))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	counts := map[bool]int{}
+	var conns int
+	for _, e := range sink.events {
+		switch e := e.(type) {
+		case events.DNSEvent:
+			counts[e.IsResponse]++
+			require.EqualValues(t, 91, e.TransactionID)
+			require.Equal(t, name, e.Query)
+			expected := time.Unix(99, 37)
+			if e.IsResponse {
+				expected = expected.Add(2 * time.Second)
+			}
+			require.True(t, expected.Equal(e.Envelope().Timestamp))
+		case events.ConnEvent:
+			conns++
+			require.EqualValues(t, 2, e.OriginPackets)
+			require.EqualValues(t, 2, e.ResponsePackets)
+			require.EqualValues(t, size, e.OriginBytes)
+			require.EqualValues(t, size, e.ResponseBytes)
+			require.EqualValues(t, size+8+2*20, e.OriginIPBytes)
+			require.EqualValues(t, size+8+2*20, e.ResponseIPBytes)
+			require.Equal(t, 3*time.Second, e.Duration)
+		}
+	}
+	require.Equal(t, map[bool]int{false: 1, true: 1}, counts)
+	require.Equal(t, 1, conns)
+}
+
+func reverseTestIPv4Endpoints(ip []byte) {
+	src, dst := [4]byte(ip[12:16]), [4]byte(ip[16:20])
+	copy(ip[12:16], dst[:])
+	copy(ip[16:20], src[:])
+}
+
+func TestLiveUDPFragmentUnprovenPayloadKeepsPartialLogicalConnection(t *testing.T) {
+	p := duplicateTestProcessor(t, false)
+	sink := &collectingSink{}
+	require.NoError(t, p.RegisterEventSink(sink, events.KindConn))
+	require.NoError(t, p.eventDispatcher.Start(t.Context()))
+	t.Cleanup(func() { p.eventRuntime.Close(); require.NoError(t, p.eventDispatcher.Close(context.Background())) })
+	for _, response := range []bool{false, true} {
+		wire, _ := liveFragmentFixture(t, "partial-edge", 0)
+		packet := wire.Packets[0]
+		packet.MatchedFilterIds, packet.DirectMatchedFilterIds = nil, nil
+		header := packet.LiveFragmentOriginals.Records[1].Data
+		packet.Metadata = &data.PacketMetadata{Protocol: "UDP", Transport: "udp", SrcIp: "192.0.2.1", DstIp: "192.0.2.2", SrcPort: 80, DstPort: 81}
+		if response {
+			// Only the second direction needs the compatibility fallback.
+			wire.Sequence++
+			for _, f := range [][]byte{packet.Data, header, packet.LiveFragmentOriginals.Records[0].Data} {
+				reverseTestIPv4Endpoints(f)
+			}
+			for _, f := range [][]byte{packet.Data, header} {
+				f[21], f[23] = f[23], f[21]
+				clear(f[24:26]) // UDP length absent on this offloaded IPv4 datagram.
+			}
+			packet.Metadata.SrcIp, packet.Metadata.DstIp = packet.Metadata.DstIp, packet.Metadata.SrcIp
+			packet.Metadata.SrcPort, packet.Metadata.DstPort = 81, 80
+		}
+		batch, err := source.FromProtoBatchWithLiveFragmentOriginalsE(wire)
+		require.NoError(t, err)
+		logical, err := batch.ToProcessingProtoBatchE()
+		require.NoError(t, err)
+		p.emitConsumerProtocolEvents(batch, logical.Packets)
+	}
+	p.eventRuntime.Close()
+	require.NoError(t, p.eventDispatcher.Flush(t.Context()))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	require.Len(t, sink.events, 1)
+	conn := sink.events[0].(events.ConnEvent)
+	require.Equal(t, events.CaptureScopeFull, conn.Envelope().CaptureScope)
+	require.True(t, conn.Envelope().Partial)
+	require.EqualValues(t, 2, conn.OriginPackets)
+	require.EqualValues(t, 56, conn.OriginIPBytes)
+	require.EqualValues(t, 8, conn.OriginBytes)
+	require.EqualValues(t, 1, conn.ResponsePackets)
+	require.EqualValues(t, 36, conn.ResponseIPBytes)
+	require.EqualValues(t, 8, conn.ResponseBytes)
+}
+
+func TestLiveUDPFragmentDuplicateClaimRetriesAfterContradictoryFlow(t *testing.T) {
+	p := duplicateTestProcessor(t, true)
+	sink := &collectingSink{}
+	require.NoError(t, p.RegisterEventSink(sink, events.KindConn))
+	require.NoError(t, p.eventDispatcher.Start(t.Context()))
+	t.Cleanup(func() {
+		p.eventRuntime.Close()
+		require.NoError(t, p.eventDispatcher.Close(context.Background()))
+	})
+	template, _ := liveFragmentFixture(t, "edge-a", 0)
+	packet := template.Packets[0]
+	packet.InterfaceName = "mirror"
+	completion := time.Now().Add(-time.Second)
+	for i, record := range packet.LiveFragmentOriginals.Records {
+		at := completion.Add(time.Duration(i+1-len(packet.LiveFragmentOriginals.Records)) * time.Millisecond)
+		record.Capture.Timestamp.Seconds, record.Capture.Timestamp.Nanoseconds = at.Unix(), uint32(at.Nanosecond())
+	}
+	packet.TimestampNs = completion.UnixNano()
+	observe := func(hunter string, dstPort uint32) {
+		t.Helper()
+		wire := proto.CloneOf(template)
+		wire.HunterId = hunter
+		wire.Packets[0].Metadata = &data.PacketMetadata{Protocol: "UDP", Transport: "udp", SrcIp: "192.0.2.1", DstIp: "192.0.2.2", SrcPort: 80, DstPort: dstPort}
+		batch, err := source.FromProtoBatchWithLiveFragmentOriginalsE(wire)
+		require.NoError(t, err)
+		batch.MediaSourceTrusted = true
+		logical, err := batch.ToProcessingProtoBatchE()
+		require.NoError(t, err)
+		p.emitConsumerProtocolEvents(batch, logical.Packets)
+	}
+
+	observe("edge-a", 82)
+	stats := p.packetDuplicates.Stats()
+	require.EqualValues(t, 1, stats.Aborts)
+	require.Zero(t, stats.Entries)
+	require.Zero(t, p.eventRuntime.Stats().Observed)
+	require.EqualValues(t, 1, p.eventRuntime.Stats().Invalid)
+
+	observe("edge-a", 81)
+	stats = p.packetDuplicates.Stats()
+	require.EqualValues(t, 2, stats.Claims)
+	require.EqualValues(t, 1, stats.Commits)
+	require.EqualValues(t, 1, p.eventRuntime.Stats().Observed)
+
+	observe("edge-b", 81)
+	stats = p.packetDuplicates.Stats()
+	require.EqualValues(t, 3, stats.Attempts)
+	require.EqualValues(t, 1, stats.Duplicates)
+	require.EqualValues(t, 1, p.eventRuntime.Stats().Observed)
+
+	p.eventRuntime.Close()
+	require.NoError(t, p.eventDispatcher.Flush(t.Context()))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	require.Len(t, sink.events, 1)
+	conn := sink.events[0].(events.ConnEvent)
+	require.EqualValues(t, 2, conn.OriginPackets)
+	require.EqualValues(t, 56, conn.OriginIPBytes)
+	require.EqualValues(t, 8, conn.OriginBytes)
 }

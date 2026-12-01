@@ -184,6 +184,14 @@ func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packet
 				current.CaptureEpoch, current.InterfaceName = scope.CaptureEpoch(), scope.InterfaceName()
 				current.InterfaceIndex, _ = scope.InterfaceIndex()
 			}
+			if envelope.ReceivedUDPFragments != nil {
+				err := p.eventRuntime.ObserveReceivedUDPFragments(current, packet, envelope.ReceivedUDPFragments)
+				finishPacketConsumer(selected.claims[i], err == nil)
+				if err != nil {
+					logger.Warn("Failed to analyze live fragmented UDP datagram", "source_id", batch.SourceID, "error", err)
+				}
+				continue
+			}
 			observations := []*data.CapturedPacket{packet}
 			if envelope.LiveTCPProvenance != nil {
 				originals, err := prepareLiveTCPOriginalEvents(envelope)

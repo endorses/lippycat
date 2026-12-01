@@ -206,10 +206,6 @@ func testFragmentOriginalsMutualTLS(t *testing.T, recipeVersion uint32) {
 
 func fragmentReplayExample(t *testing.T, open *data.PacketBatch, recipeVersion uint32) (*data.PacketBatch, [][]byte) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "capture.pcap")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-	w := pcapgo.NewWriterNanos(f)
 	var records [][]byte
 	link := layers.LinkTypeRaw
 	if recipeVersion != 0 {
@@ -228,6 +224,15 @@ func fragmentReplayExample(t *testing.T, open *data.PacketBatch, recipeVersion u
 			ip.Flags, ip.FragOffset = layers.IPv4MoreFragments, 0
 		}
 	}
+	return fragmentReplayWire(t, open, recipeVersion, link, records), records
+}
+
+func fragmentReplayWire(t *testing.T, open *data.PacketBatch, recipeVersion uint32, link layers.LinkType, records [][]byte) *data.PacketBatch {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "capture.pcap")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	w := pcapgo.NewWriterNanos(f)
 	require.NoError(t, w.WriteFileHeader(65535, link))
 	for i, raw := range records {
 		require.NoError(t, w.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(100-int64(i), 37), CaptureLength: len(raw), Length: len(raw) + i}, raw))
@@ -266,7 +271,7 @@ func fragmentReplayExample(t *testing.T, open *data.PacketBatch, recipeVersion u
 		require.Equal(t, "[2001:db8::1]:4789", src.String())
 		require.Equal(t, "[2001:db8::2]:4789", dst.String())
 	}
-	return batch, records
+	return batch
 }
 
 func TestFragmentViewRecipeRequiresGroupAndPinsReplayPass(t *testing.T) {

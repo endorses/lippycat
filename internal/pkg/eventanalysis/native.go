@@ -182,7 +182,7 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 		native.supplied = true
 		native.physicalKnown = e.Source.PacketProvenance == nil || !e.Source.PacketProvenance.Context.TimestampMissing
 	}
-	observedAt, err := r.observeDecodedCaptured(source, raw, hint, packet, &native)
+	observedAt, err := r.observeDecodedCaptured(source, raw, hint, packet, &native, nil)
 	if err != nil {
 		return err
 	}

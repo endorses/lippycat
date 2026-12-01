@@ -15,6 +15,16 @@ and event transport limits remain in force. Mixed local replay and remote live
 input still require separate expiry-clock ownership; preserving capture values
 alone does not provide that isolation.
 
+## UDP fragment counts on a processor
+
+When a live hunter supplies verified original UDP fragments, the processor’s
+`conn` record counts each contributing IP packet. Its IP byte totals include
+each fragment’s IP headers. Its application byte totals include the captured
+UDP payload in each fragment, including bytes seen twice in a consistent IPv4
+overlap. For VXLAN this is the inner UDP payload. If the payload length cannot
+be established, the receiver counts one logical datagram and marks the
+connection partial. The `dns` stream records each reassembled query or reply once.
+
 ## DHCP, NTP, and local inventories
 
 The default seven streams remain `conn,dns,ssl,http,smtp,files,radius`. Select

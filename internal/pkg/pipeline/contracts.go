@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/learnedevidence"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetqueuetelemetry"
@@ -137,6 +138,8 @@ type PacketEnvelope struct {
 	// FragmentOriginals retains each physical record behind a native finite
 	// reassembly. Transport and analysis retain their single datagram view.
 	FragmentOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"`
+	// ReceivedUDPFragments is derived locally from verified live originals.
+	ReceivedUDPFragments *capture.VerifiedUDPFragments `json:"-" yaml:"-"`
 	// TCPOriginals borrows physical contributors for exact PCAP output. The result
 	// lease holds them through the writer without changing the analysis view.
 	TCPOriginals []*packetview.OriginalRecord `json:"-" yaml:"-"`

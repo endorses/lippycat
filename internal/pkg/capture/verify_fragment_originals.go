@@ -95,21 +95,36 @@ func DeriveLiveFragmentRecipe(group *packetview.FragmentOriginals, logical []byt
 // VerifyLiveFragmentRecipeScope independently verifies the logical datagram
 // and derives its outer IP version and encapsulation from physical bytes.
 func VerifyLiveFragmentRecipeScope(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType, recipe *packetview.Recipe) (observationscope.Scope, error) {
+	scope, _, err := verifyLiveFragmentObservation(group, logical, effectiveLink, recipe, false)
+	return scope, err
+}
+
+// VerifyLiveFragmentObservation also derives connection counters when the
+// checked terminal view exposes a UDP datagram with a proven payload extent.
+func VerifyLiveFragmentObservation(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType, recipe *packetview.Recipe) (observationscope.Scope, *VerifiedUDPFragments, error) {
+	return verifyLiveFragmentObservation(group, logical, effectiveLink, recipe, true)
+}
+
+func verifyLiveFragmentObservation(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType, recipe *packetview.Recipe, account bool) (observationscope.Scope, *VerifiedUDPFragments, error) {
 	var scope observationscope.Scope
 	if recipe != nil {
 		if err := recipe.Validate(); err != nil {
-			return scope, fmt.Errorf("invalid post-reassembly recipe: %w", err)
+			return scope, nil, fmt.Errorf("invalid post-reassembly recipe: %w", err)
 		}
 	}
 	rebuilt, actual, err := verifyLiveFragmentView(group, logical, effectiveLink)
 	if err != nil {
-		return scope, err
+		return scope, nil, err
 	}
 	if (recipe == nil) != (actual == nil) || actual != nil && !slices.Equal(recipe.Steps, actual.Steps) {
-		return scope, errors.New("post-reassembly recipe differs from physical datagram")
+		return scope, nil, errors.New("post-reassembly recipe differs from physical datagram")
 	}
 	_, originalLink, _, _, _ := group.Record(0)
-	return verifiedFragmentScope(rebuilt, originalLink, actual)
+	scope, err = verifiedFragmentScope(rebuilt, originalLink, actual)
+	if err != nil || !account {
+		return scope, nil, err
+	}
+	return scope, verifiedUDPFragments(group, rebuilt, logical, effectiveLink, actual), nil
 }
 
 func verifyLiveFragmentView(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType) (gopacket.Packet, *packetview.Recipe, error) {

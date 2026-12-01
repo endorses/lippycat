@@ -441,7 +441,7 @@ func (r *Runtime) resetState() error {
 // packet bytes. Live/default delivery never blocks on dispatcher capacity;
 // lossless offline delivery may wait for sinks to drain.
 func (r *Runtime) ObserveCaptured(source Source, packets []*data.CapturedPacket) error {
-	_, err := r.observeCapturedBatch(source, packets, false)
+	_, err := r.observeCapturedBatch(source, packets, false, nil)
 	return err
 }
 
@@ -449,10 +449,18 @@ func (r *Runtime) ObserveCaptured(source Source, packets []*data.CapturedPacket)
 // record advances selected-domain expiry before state lookup. Acceptance does
 // not guarantee delivery to each optional asynchronous output sink.
 func (r *Runtime) ObserveCapturedAccepted(source Source, packets []*data.CapturedPacket) ([]bool, error) {
-	return r.observeCapturedBatch(source, packets, true)
+	return r.observeCapturedBatch(source, packets, true, nil)
 }
 
-func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPacket, collect bool) ([]bool, error) {
+// ObserveReceivedUDPFragments analyzes one received logical UDP datagram with
+// verified physical counters. The ordinary remote clock and protocol owners
+// see the completing datagram once.
+func (r *Runtime) ObserveReceivedUDPFragments(source Source, packet *data.CapturedPacket, fragments *capture.VerifiedUDPFragments) error {
+	_, err := r.observeCapturedBatch(source, []*data.CapturedPacket{packet}, false, fragments)
+	return err
+}
+
+func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPacket, collect bool, fragments *capture.VerifiedUDPFragments) ([]bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.notifyCounterObserversLocked()
@@ -470,7 +478,7 @@ func (r *Runtime) observeCapturedBatch(source Source, packets []*data.CapturedPa
 	var newest time.Time
 	newestKnown := false
 	for index, raw := range packets {
-		ts, err := r.observeCaptured(source, raw)
+		ts, err := r.observeDecodedCaptured(source, raw, "", nil, nil, fragments)
 		if err != nil {
 			r.addOwnedCounter(&r.stats.Invalid, 1)
 			invalid++
@@ -612,7 +620,7 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		CaptureLength:  uint32(info.Packet.Metadata().CaptureLength),
 		OriginalLength: uint32(info.Packet.Metadata().Length),
 		Radius:         radiusMetadata,
-	}, protocolHint, packet, &native)
+	}, protocolHint, packet, &native, nil)
 	if err != nil {
 		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return err
@@ -648,26 +656,18 @@ func (r *Runtime) smtpToProto(payload []byte) *data.EmailMetadata {
 	return &data.EmailMetadata{MailFrom: metadata.MailFrom, RcptTo: append([]string(nil), metadata.RcptTo...), Subject: metadata.Subject, MessageId: metadata.MessageID}
 }
 
-func (r *Runtime) observeCaptured(source Source, raw *data.CapturedPacket) (time.Time, error) {
-	return r.observeCapturedWithHint(source, raw, "")
-}
-
 func (r *Runtime) observeCapturedWithHint(source Source, raw *data.CapturedPacket, protocolHint string) (time.Time, error) {
-	return r.observeDecodedCaptured(source, raw, protocolHint, nil)
+	return r.observeDecodedCaptured(source, raw, protocolHint, nil, nil, nil)
 }
 
 // observeDecodedCaptured reuses local capture layers; transported captures are
 // decoded here when no packet is available.
-func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket, protocolHint string, packet gopacket.Packet, nativeInput ...*nativeObservation) (time.Time, error) {
+func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket, protocolHint string, packet gopacket.Packet, native *nativeObservation, fragments *capture.VerifiedUDPFragments) (time.Time, error) {
 	if raw == nil || raw.Metadata == nil {
 		return time.Time{}, fmt.Errorf("captured packet metadata is required")
 	}
 	ts := time.Unix(0, raw.TimestampNs)
 	supplied, physicalKnown := raw.TimestampNs != 0, raw.TimestampNs != 0
-	var native *nativeObservation
-	if len(nativeInput) > 0 {
-		native = nativeInput[0]
-	}
 	if native != nil {
 		source.nativeLive = r.separateLiveRetention()
 		supplied, physicalKnown = native.supplied, native.physicalKnown
@@ -694,6 +694,15 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	}
 	if packet == nil {
 		decoder := gopacket.Decoder(layers.LinkType(raw.LinkType))
+		if fragments != nil {
+			// These explicit raw-family DLTs have no link decoder of their own.
+			switch layers.LinkType(raw.LinkType) {
+			case layers.LinkTypeIPv4:
+				decoder = layers.LayerTypeIPv4
+			case layers.LinkTypeIPv6:
+				decoder = layers.LayerTypeIPv6
+			}
+		}
 		if r.transportOnlyProfile() {
 			// Eager transport-only decoding keeps ErrorLayer/Layer/Layers safe:
 			// none can later force standard-port application decoding before reservation.
@@ -773,6 +782,13 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 	if _, err := flowid.Normalize(flow); err != nil {
 		return time.Time{}, err
 	}
+	if fragments != nil {
+		src := netip.AddrPortFrom(flow.SourceAddress.Unmap(), flow.SourcePort)
+		dst := netip.AddrPortFrom(flow.DestinationAddress.Unmap(), flow.DestinationPort)
+		if flow.Protocol != flowid.ProtocolUDP || !fragments.Matches(src, dst) {
+			return time.Time{}, fmt.Errorf("captured flow differs from verified fragmented UDP datagram")
+		}
+	}
 	r.advanceObservation(ts, supplied, native)
 	env, err := r.envelope(source, flowMetadata, ts, scope, source.Partial || scope == events.CaptureScopeFiltered, packet)
 	if err != nil {
@@ -803,6 +819,18 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		}
 	}
 	connObservation := conntrack.FromPacket(packet, env, inputMetadata.Protocol)
+	if fragments != nil {
+		var records conntrack.PhysicalRecords
+		count, ipBytes, payloadBytes := fragments.Counts()
+		if count != 0 {
+			records.Count, connObservation.IPBytes, connObservation.PayloadBytes = count, ipBytes, payloadBytes
+		} else {
+			// Keep the ordinary logical byte totals and mark its coverage partial.
+			records.Count = 1
+		}
+		records.First, records.Last, records.TimeRangeKnown = fragments.TimeRange()
+		connObservation.PhysicalRecords = &records
+	}
 	connObservation.TimestampKnown = true
 	connObservation.ClockDomain = r.flowRetentionDomain(source)
 	if connObservation.ClockDomain == clockdomain.NativeLiveFlow {

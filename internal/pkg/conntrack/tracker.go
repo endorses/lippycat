@@ -39,6 +39,7 @@ type Observation struct {
 	RetentionTime         *time.Time
 	Envelope              events.Envelope
 	IPBytes, PayloadBytes uint64
+	PhysicalRecords       *PhysicalRecords
 	Service               string
 	TCP                   *TCPFlags
 	// AnalysisScope distinguishes capture/producer epochs before delivery
@@ -47,6 +48,14 @@ type Observation struct {
 	AnalysisScope     string
 	InventoryEligible bool
 	UDP               *UDPEvidence
+}
+
+// PhysicalRecords accounts for a verified group in a single logical UDP
+// observation. Inventory and activity use the logical observation time.
+type PhysicalRecords struct {
+	TimeRangeKnown bool
+	Count          uint64
+	First, Last    time.Time
 }
 
 // TCPFlags is the TCP control information used by the state machine.
@@ -300,6 +309,9 @@ func newFlow(key trackerKey, o Observation, now time.Time) *flow {
 		o.Envelope.Flow.SourcePort, o.Envelope.Flow.DestinationPort = o.Envelope.Flow.DestinationPort, o.Envelope.Flow.SourcePort
 	}
 	f := &flow{key: key, env: o.Envelope, orig: o.Envelope.Flow, first: now, last: now, service: o.Service}
+	if o.PhysicalRecords != nil && o.PhysicalRecords.TimeRangeKnown {
+		f.first, f.last = o.PhysicalRecords.First, o.PhysicalRecords.Last
+	}
 	// A TCP flow first seen without an initial SYN is explicitly partial.
 	if o.Envelope.Flow.Protocol == flowid.ProtocolTCP && (o.TCP == nil || !o.TCP.SYN || o.TCP.ACK) {
 		f.partial = true
@@ -321,23 +333,33 @@ func (f *flow) update(o Observation, now time.Time) {
 	if o.Envelope.Flow.SourceAddress != f.orig.SourceAddress || o.Envelope.Flow.SourcePort != f.orig.SourcePort {
 		d = responder
 	}
-	if now.Before(f.first) {
-		f.first = now
+	count, first, last := uint64(1), now, now
+	if o.PhysicalRecords != nil {
+		count = o.PhysicalRecords.Count
+		if o.PhysicalRecords.TimeRangeKnown {
+			first, last = o.PhysicalRecords.First, o.PhysicalRecords.Last
+		} else {
+			// Retain the logical observation time when an exact range is unavailable.
+			f.partial = true
+		}
 	}
-	if now.After(f.last) {
-		f.last = now
+	if first.Before(f.first) {
+		f.first = first
+	}
+	if last.After(f.last) {
+		f.last = last
 	}
 	if o.Service != "" {
 		f.service = o.Service
 	}
 	if d == origin {
 		f.seenOrig = true
-		f.origPkts++
+		f.origPkts += count
 		f.origIP += o.IPBytes
 		f.origPayload += o.PayloadBytes
 	} else {
 		f.seenResp = true
-		f.respPkts++
+		f.respPkts += count
 		f.respIP += o.IPBytes
 		f.respPayload += o.PayloadBytes
 	}

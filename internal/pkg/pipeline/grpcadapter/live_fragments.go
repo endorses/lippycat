@@ -99,7 +99,7 @@ func FromPacketBatchWithLiveFragmentOriginals(batch *data.PacketBatch) (*pipelin
 		if err != nil {
 			return nil, err
 		}
-		path, err := capture.VerifyLiveFragmentRecipeScope(originals, packet.Data, layers.LinkType(packet.LinkType), recipe)
+		path, udpFragments, err := capture.VerifyLiveFragmentObservation(originals, packet.Data, layers.LinkType(packet.LinkType), recipe)
 		if err != nil {
 			return nil, fmt.Errorf("verify physical live fragment originals: %w", err)
 		}
@@ -121,6 +121,7 @@ func FromPacketBatchWithLiveFragmentOriginals(batch *data.PacketBatch) (*pipelin
 			return nil, err
 		}
 		envelope.FragmentOriginals = originals
+		envelope.ReceivedUDPFragments = udpFragments
 		return envelope, nil
 	})
 }

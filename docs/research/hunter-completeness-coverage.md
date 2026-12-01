@@ -7139,3 +7139,9 @@ Hunter resolves the explicit CLI value, canonical environment and selected YAML 
 ### Dedicated DNS with shared policy and sticky failover
 
 A DNS packet hunter connects over mutual TLS to two processors with snapshots signed by the same authority. The primary selects `first.test` at revision 1. After the primary stops, the backup selects `second.test` at revision 2. The test injects five DNS queries into the hunter capture buffer, waits for each policy transition, and checks the exact selected packet bytes in each processor’s PCAP. When the primary comes back, the backup receives the next selected query. The test exercises the native DNS processor and production hunter and receiver runtimes and passed three consecutive runs under the race detector. [DNS failover regression](../../internal/pkg/hunter/dns_shared_failover_integration_test.go).
+
+### Fragmented UDP connection accounting at the live packet receiver
+
+For a verified live UDP fragment group, the processor counts the contributing IP packets in the connection record. It sums each packet’s IP length and the part of its payload that belongs to the inner UDP application. Consistent IPv4 overlap counts the bytes observed in both packets. VXLAN headers and IP padding stay outside the application byte count. Connection duration uses the earliest and latest contributing timestamps when all are known. If the receiver cannot establish the payload extent, it records the logical datagram and marks the connection partial. [Physical extent tests](../../internal/pkg/capture/verify_live_fragments_test.go).
+
+DNS still receives one query or response per reassembled datagram. The processor checks the flow tuple against the verified bytes before advancing analysis state. Separate VXLAN paths keep separate connection records, and the packet writer receives the original frames. [Receiver tests](../../internal/pkg/processor/live_fragment_ingress_test.go).

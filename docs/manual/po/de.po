@@ -45891,3 +45891,27 @@ msgstr "Für die zuverlässige Dateiwiedergabe mit `--preserve-fragmented-tcp-or
 #: src/part3-distributed/hunt.md
 msgid "For reliable live capture, pin the receipt certificate of the processor that stores the packets. Through compatible packet relays, use `--packet-ack-scope=central` and authorize the originating hunter at every receiving processor. Use a separate spool from a prepared version 1 TCP originals spool. A reopened version 2 spool selects the prepared profile even when the flag is omitted. The hunter verifies signed version 2 readiness before opening the capture interface. The terminal processor can recover pending groups and retains both versions."
 msgstr "Für die zuverlässige Live-Erfassung hinterlegen Sie das Quittungszertifikat des Processors fest, der die Pakete speichert. Verwenden Sie über kompatible Paketrelays `--packet-ack-scope=central` und autorisieren Sie den ursprünglichen Hunter auf jedem empfangenden Processor. Verwenden Sie einen separaten Spool, wenn der vorhandene bereits für Version 1 des TCP-Originalprofils vorbereitet ist. Ein erneut geöffneter Version-2-Spool wählt das vorbereitete Profil auch bei weggelassenem Flag. Der Hunter prüft die signierte Bereitschaftsbestätigung für Version 2, bevor er die Erfassungsschnittstelle öffnet. Der abschließende Processor kann ausstehende Gruppen wiederherstellen und speichert beide Versionen."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report."
+msgstr "Ergänzen Sie `--protocol email`, um die ausgewählten Mailprotokolle, Klartext-Server-Ports und Einstellungen für die Textvorschau von `hunt email` anzuzeigen. Für Ports außerhalb des ausgewählten Protokolls zeigt der Bericht einen effektiven Wert von null. Die Textvorschau gilt für SMTP und POP3. Das Byte-Limit pro Nachricht gilt, sobald die Erfassung des Nachrichtentextes aktiviert ist. Die Auswahlkriterien für Nachrichten bleiben außerhalb des Berichts."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol email` with `--effective` to include SMTP, IMAP and POP3 server ports and the SMTP or POP3 body preview settings."
+msgstr "Verwenden Sie `--protocol email` mit `--effective`, um die Server-Ports für SMTP, IMAP und POP3 und die Einstellungen für die Textvorschau bei SMTP oder POP3 anzuzeigen."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode."
+msgstr "Ergänzen Sie `--protocol dns`, um typisierte DNS-Server-Ports, die reine UDP-Erfassung, das Byte-Limit für gespeicherte Daten und das Limit der TCP-Sitzungen anzuzeigen. Das Limit der TCP-Sitzungen ist bei reiner UDP-Erfassung inaktiv. Ergänzen Sie `--protocol tls`, um die ausgewählten TLS-Server-Ports anzuzeigen. Beide Kontexte verwenden die Startvalidierung des ausgewählten Weiterleitungsmodus."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol dns` or `--protocol tls` with `--effective` to include the dedicated DNS or TLS server ports. The DNS context also shows transport and retention settings."
+msgstr "Verwenden Sie `--protocol dns` oder `--protocol tls` mit `--effective`, um die spezifischen DNS- oder TLS-Server-Ports einzubeziehen. Der DNS-Kontext zeigt auch die Transport- und Aufbewahrungseinstellungen."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol http` to report the selected HTTP server ports and session limit from the HTTP hunter startup settings."
+msgstr "Ergänzen Sie `--protocol http`, um die ausgewählten HTTP-Server-Ports und das Sitzungslimit aus den Starteinstellungen des HTTP-Hunters anzuzeigen."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol http` with `--effective` to include HTTP server ports and the session limit."
+msgstr "Verwenden Sie `--protocol http` mit `--effective`, um HTTP-Server-Ports und das Sitzungslimit einzubeziehen."

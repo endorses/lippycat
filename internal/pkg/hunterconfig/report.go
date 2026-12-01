@@ -187,6 +187,43 @@ func (r Resources) Report(source string) (Report, error) {
 			idle.Status, idle.Effective = "inapplicable", nil
 		}
 	}
+	if mail := r.email; mail != nil {
+		report.Protocol = "email"
+		add(EmailProtocolSetting.Key, mail.Protocol, mail.Protocol, "protocol", "protocol", "hunter_email_protocols", "", true)
+		for _, field := range []struct {
+			key, protocol string
+			ports         []uint16
+		}{
+			{EmailSMTPPortsSetting.Key, "smtp", mail.SMTPPorts},
+			{EmailIMAPPortsSetting.Key, "imap", mail.IMAPPorts},
+			{EmailPOP3PortsSetting.Key, "pop3", mail.POP3Ports},
+		} {
+			ports := append([]uint16{}, field.ports...)
+			add(field.key, ports, ports, "ports", "ports", "hunter_email_server_ports", "", mail.ProtocolActive(field.protocol))
+		}
+		bodyPreviewSupported := mail.ProtocolActive("smtp") || mail.ProtocolActive("pop3")
+		add(EmailCaptureBodySetting.Key, mail.CaptureBody, mail.CaptureBody, "boolean", "boolean", "hunter_email_body_preview", "", bodyPreviewSupported)
+		add(EmailMaxBodySizeSetting.Key, mail.MaxBodySize, mail.MaxBodySize, "bytes", "bytes", "per_email_body_preview", "", bodyPreviewSupported && mail.CaptureBody)
+	}
+	if dns := r.dns; dns != nil {
+		report.Protocol = "dns"
+		ports := append([]uint16{}, dns.Ports...)
+		add(DNSPortsSetting.Key, ports, ports, "ports", "ports", "hunter_dns_server_ports", "", true)
+		add(DNSUDPOnlySetting.Key, dns.UDPOnly, dns.UDPOnly, "boolean", "boolean", "hunter_dns_transport", "", true)
+		add(DNSBufferBytesSetting.Key, dns.BufferBytes, dns.BufferBytes, "bytes", "bytes", "hunter_dns_retained_payload", "", true)
+		add(DNSMaxSessionsSetting.Key, dns.MaxSessions, dns.MaxSessions, "sessions", "sessions", "hunter_dns_tcp_sessions", "", !dns.UDPOnly)
+	}
+	if http := r.http; http != nil {
+		report.Protocol = "http"
+		ports := append([]int{}, http.Ports...)
+		add(HTTPPortsSetting.Key, ports, ports, "ports", "ports", "hunter_http_server_ports", "", true)
+		add(HTTPMaxSessionsSetting.Key, http.MaxSessions, http.MaxSessions, "sessions", "sessions", "hunter_http_sessions", "", true)
+	}
+	if r.tlsPorts != nil {
+		report.Protocol = "tls"
+		ports := append([]uint16{}, r.tlsPorts...)
+		add(TLSPortsSetting.Key, ports, ports, "ports", "ports", "hunter_tls_server_ports", "", true)
+	}
 	sipPriority := r.SIPPriority.Config
 	add(SIPPromotionFlowsSetting.Key, sipPriority.PromotionMaxFlows, sipPriority.PromotionMaxFlows, "flows", "flows", "producer_bidirectional_sip_promotions", "", true)
 	add(SIPPromotionIdleSetting.Key, sipPriority.PromotionIdleTimeout.String(), int64(sipPriority.PromotionIdleTimeout), "Go_duration", "nanoseconds", "producer_bidirectional_sip_promotions", "", true)

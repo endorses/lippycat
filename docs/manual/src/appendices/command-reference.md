@@ -1280,6 +1280,12 @@ The version 1 report from `show config --effective --source live` includes reque
 
 Use `--protocol voip` with `--effective` to include buffered TCP SIP connection limits and the live reader idle timeout. `--protocol common` is the default.
 
+Use `--protocol email` with `--effective` to include SMTP, IMAP and POP3 server ports and the SMTP or POP3 body preview settings.
+
+Use `--protocol dns` or `--protocol tls` with `--effective` to include the dedicated DNS or TLS server ports. The DNS context also shows transport and retention settings.
+
+Use `--protocol http` with `--effective` to include HTTP server ports and the session limit.
+
 The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs.
 
 For live capture and file replay, `hunter.forward_mode` selects `packets` (the default) or `events` before processor negotiation. In packet mode, `hunter.packets.delivery_profile` selects `best_effort` (the default) or `reliable`. In event mode, `hunter.events.delivery_profile` selects `reliable` (the default) or `memory_only`. The report preserves the requested spelling. For example, a request for `MEMORY-ONLY` appears as `memory_only` when active. The unused profile shows `inactive`, its requested value and source, and a null effective value.

@@ -8,14 +8,13 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/email"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var (
-	hunterEmailCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.email.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_EMAIL_CAPTURE_BODY"}
-
 	// Email-specific flags for hunter mode
 	hunterEmailPorts     string
 	hunterEmailImapPorts string
@@ -64,38 +63,42 @@ Example:
 
 func init() {
 	HuntCmd.AddCommand(emailHuntCmd)
+	flags := emailHuntCmd.Flags()
 
 	// Protocol selection
-	emailHuntCmd.Flags().StringVar(&hunterEmailProtocol, "protocol", "smtp", "Email protocol: smtp, pop3, imap or all")
+	protocol := hunterconfig.EmailProtocolSetting
+	flags.StringVar(&hunterEmailProtocol, protocol.Flag, protocol.Default, "Email protocol: smtp, pop3, imap or all")
 
 	// Port configuration
-	emailHuntCmd.Flags().StringVar(&hunterEmailPorts, "smtp-port", "25,587", "Plaintext SMTP ports, comma-separated (implicit TLS ports unsupported)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailImapPorts, "imap-port", "143", "Plaintext IMAP ports, comma-separated (implicit TLS ports unsupported)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailPop3Ports, "pop3-port", "110", "Plaintext POP3 ports, comma-separated (implicit TLS ports unsupported)")
+	smtp, imap, pop3 := hunterconfig.EmailSMTPPortsSetting, hunterconfig.EmailIMAPPortsSetting, hunterconfig.EmailPOP3PortsSetting
+	flags.StringVar(&hunterEmailPorts, smtp.Flag, smtp.Default, "Plaintext SMTP ports, comma-separated (implicit TLS ports unsupported)")
+	flags.StringVar(&hunterEmailImapPorts, imap.Flag, imap.Default, "Plaintext IMAP ports, comma-separated (implicit TLS ports unsupported)")
+	flags.StringVar(&hunterEmailPop3Ports, pop3.Flag, pop3.Default, "Plaintext POP3 ports, comma-separated (implicit TLS ports unsupported)")
 
 	// Content filter flags for local filtering
-	emailHuntCmd.Flags().StringVar(&hunterEmailSender, "sender", "", "Sender address patterns (comma-separated, glob-style)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailRecipient, "recipient", "", "Recipient address patterns (comma-separated, glob-style)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailSubject, "subject", "", "Subject patterns (comma-separated, glob-style)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailKeywords, "keywords", "", "Body/subject keywords (comma-separated)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailMailbox, "mailbox", "", "IMAP mailbox patterns for completed FETCH/APPEND messages (glob-style)")
-	emailHuntCmd.Flags().StringVar(&hunterEmailCommand, "command", "", "IMAP message command patterns: FETCH or APPEND (glob-style)")
-	cmdutil.RegisterBoolFlag(emailHuntCmd.Flags(), &hunterCaptureBody, hunterEmailCaptureBodySetting, "", "Enable body capture for keyword filtering")
-	cmdutil.RegisterCountFlag(emailHuntCmd.Flags(), &hunterMaxBodySize, hunterEmailBodySizeSetting, "", "Maximum captured body preview in bytes (positive decimal integer)")
+	flags.StringVar(&hunterEmailSender, "sender", "", "Sender address patterns (comma-separated, glob-style)")
+	flags.StringVar(&hunterEmailRecipient, "recipient", "", "Recipient address patterns (comma-separated, glob-style)")
+	flags.StringVar(&hunterEmailSubject, "subject", "", "Subject patterns (comma-separated, glob-style)")
+	flags.StringVar(&hunterEmailKeywords, "keywords", "", "Body/subject keywords (comma-separated)")
+	flags.StringVar(&hunterEmailMailbox, "mailbox", "", "IMAP mailbox patterns for completed FETCH/APPEND messages (glob-style)")
+	flags.StringVar(&hunterEmailCommand, "command", "", "IMAP message command patterns: FETCH or APPEND (glob-style)")
+	captureBody, maxBodySize := hunterconfig.EmailCaptureBodySetting, hunterconfig.EmailMaxBodySizeSetting
+	cmdutil.RegisterBoolFlag(flags, &hunterCaptureBody, captureBody, "", "Enable body capture for keyword filtering")
+	cmdutil.RegisterCountFlag(flags, &hunterMaxBodySize, maxBodySize, "", "Maximum captured body preview in bytes (positive decimal integer)")
 
 	// Bind to viper
-	_ = viper.BindPFlag("hunter.email.protocol", emailHuntCmd.Flags().Lookup("protocol"))
-	_ = viper.BindPFlag("hunter.email.smtp_ports", emailHuntCmd.Flags().Lookup("smtp-port"))
-	_ = viper.BindPFlag("hunter.email.imap_ports", emailHuntCmd.Flags().Lookup("imap-port"))
-	_ = viper.BindPFlag("hunter.email.pop3_ports", emailHuntCmd.Flags().Lookup("pop3-port"))
-	_ = viper.BindPFlag("hunter.email.sender", emailHuntCmd.Flags().Lookup("sender"))
-	_ = viper.BindPFlag("hunter.email.recipient", emailHuntCmd.Flags().Lookup("recipient"))
-	_ = viper.BindPFlag("hunter.email.subject", emailHuntCmd.Flags().Lookup("subject"))
-	_ = viper.BindPFlag("hunter.email.keywords", emailHuntCmd.Flags().Lookup("keywords"))
-	_ = viper.BindPFlag("hunter.email.mailbox", emailHuntCmd.Flags().Lookup("mailbox"))
-	_ = viper.BindPFlag("hunter.email.command", emailHuntCmd.Flags().Lookup("command"))
-	_ = viper.BindPFlag("hunter.email.capture_body", emailHuntCmd.Flags().Lookup("capture-body"))
-	_ = viper.BindPFlag("hunter.email.max_body_size", emailHuntCmd.Flags().Lookup("max-body-size"))
+	_ = viper.BindPFlag(protocol.Key, flags.Lookup(protocol.Flag))
+	_ = viper.BindPFlag(smtp.Key, flags.Lookup(smtp.Flag))
+	_ = viper.BindPFlag(imap.Key, flags.Lookup(imap.Flag))
+	_ = viper.BindPFlag(pop3.Key, flags.Lookup(pop3.Flag))
+	_ = viper.BindPFlag("hunter.email.sender", flags.Lookup("sender"))
+	_ = viper.BindPFlag("hunter.email.recipient", flags.Lookup("recipient"))
+	_ = viper.BindPFlag("hunter.email.subject", flags.Lookup("subject"))
+	_ = viper.BindPFlag("hunter.email.keywords", flags.Lookup("keywords"))
+	_ = viper.BindPFlag("hunter.email.mailbox", flags.Lookup("mailbox"))
+	_ = viper.BindPFlag("hunter.email.command", flags.Lookup("command"))
+	_ = viper.BindPFlag(captureBody.Key, flags.Lookup(captureBody.Flag))
+	_ = viper.BindPFlag(maxBodySize.Key, flags.Lookup(maxBodySize.Flag))
 }
 
 func runEmailHunt(cmd *cobra.Command, args []string) error {

@@ -21,7 +21,7 @@ var (
 	espHeuristicSetting       = hunterconfig.ESPHeuristicSetting
 	hunterESPICVSetting       = hunterconfig.ESPICVSetting
 	diskEnabledSetting        = hunterconfig.DiskEnabledSetting
-	eventFallbackSetting      = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_packets", Flag: "event-fallback-to-packets", Environment: "LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS"}
+	eventFallbackSetting      = hunterconfig.EventFallbackSetting
 	debugAccessSetting        = cmdutil.BoolSetting{Key: "hunter.debug_allow_non_loopback", Flag: "debug-allow-non-loopback", Environment: "LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK"}
 	dnsNoticesSetting         = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES"}
 	inventorySetting          = cmdutil.BoolSetting{Key: "events.inventory.enabled", Flag: "inventory", Environment: "LIPPYCAT_EVENTS_INVENTORY_ENABLED", Default: true}

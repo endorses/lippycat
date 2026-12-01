@@ -45713,3 +45713,27 @@ msgstr "Per reproduir fitxers de manera fiable amb `--preserve-fragmented-tcp-or
 #: src/part3-distributed/hunt.md
 msgid "For reliable live capture, pin the receipt certificate of the processor that stores the packets. Through compatible packet relays, use `--packet-ack-scope=central` and authorize the originating hunter at every receiving processor. Use a separate spool from a prepared version 1 TCP originals spool. A reopened version 2 spool selects the prepared profile even when the flag is omitted. The hunter verifies signed version 2 readiness before opening the capture interface. The terminal processor can recover pending groups and retains both versions."
 msgstr "Per a la captura fiable en directe, fixeu el certificat de rebuts del processador que emmagatzema els paquets. A través de relés de paquets compatibles, feu servir `--packet-ack-scope=central` i autoritzeu el node Hunter d’origen a cada processador receptor. Feu servir una cua persistent separada de les que ja s’hagin preparat per a la versió 1 del perfil d’originals TCP. Una cua persistent reoberta de la versió 2 selecciona el perfil preparat encara que s’ometi l’opció. El node Hunter verifica la confirmació signada de disponibilitat de la versió 2 abans d’obrir la interfície de captura. El processador final pot recuperar els grups pendents i conserva totes dues versions."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report."
+msgstr "Afegiu `--protocol email` per mostrar els protocols de correu seleccionats, els ports de servidor en text clar i la configuració de la previsualització del cos per a `hunt email`. L’informe mostra un valor efectiu nul per als ports que queden fora del protocol seleccionat. La previsualització del cos s’aplica a SMTP i POP3, i el límit de bytes per missatge entra en vigor quan s’activa la captura del cos. Els selectors de missatges queden fora de l’informe."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol email` with `--effective` to include SMTP, IMAP and POP3 server ports and the SMTP or POP3 body preview settings."
+msgstr "Feu servir `--protocol email` amb `--effective` per incloure els ports de servidor SMTP, IMAP i POP3 i la configuració de previsualització del cos per a SMTP o POP3."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode."
+msgstr "Afegiu `--protocol dns` per mostrar els ports de servidor DNS com a valors tipats, la captura només per UDP, el límit de bytes retinguts i el límit de sessions TCP. El límit de sessions TCP és inactiu durant la captura només per UDP. Afegiu `--protocol tls` per mostrar els ports de servidor TLS seleccionats. Tots dos contextos apliquen la validació d’arrencada del mode de reenviament seleccionat."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol dns` or `--protocol tls` with `--effective` to include the dedicated DNS or TLS server ports. The DNS context also shows transport and retention settings."
+msgstr "Feu servir `--protocol dns` o `--protocol tls` amb `--effective` per incloure els ports de servidor DNS o TLS específics. El context DNS també mostra la configuració de transport i retenció."
+
+#: src/part4-administration/cli-admin.md
+msgid "Add `--protocol http` to report the selected HTTP server ports and session limit from the HTTP hunter startup settings."
+msgstr "Afegiu `--protocol http` per mostrar els ports de servidor HTTP i el límit de sessions seleccionats a la configuració d’arrencada del node Hunter HTTP."
+
+#: src/appendices/command-reference.md
+msgid "Use `--protocol http` with `--effective` to include HTTP server ports and the session limit."
+msgstr "Feu servir `--protocol http` amb `--effective` per incloure els ports de servidor HTTP i el límit de sessions."

@@ -237,6 +237,7 @@ lc show config
 lc show config --effective --source live
 lc show config --effective --source offline
 lc show config --effective --protocol voip --source live
+lc show config --effective --protocol email --source offline
 ```
 
 The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Live capture settings are inapplicable offline.
@@ -250,6 +251,12 @@ The report shows three independent detector limits for live and offline capture.
 For hunters that process SIP, `voip.sip_retained_payload_bytes` and `voip.sip_retained_metadata_bytes` show the separate byte limits shared across the producer’s SIP buffers. The report shows the configured limits for both live capture and file replay.
 
 Use `--protocol voip` to include two settings specific to `hunt voip`. In packet mode, `voip.max_streams` limits active buffered TCP SIP connections across capture domains. Both directions share a slot and zero means unlimited. The live reader uses `voip.tcp_sip_idle_timeout` after receiving data. A request of `0s` selects 120 seconds, shown as `120000000000` nanoseconds. File replay uses recorded time for parser retention, so the reader timeout has a null effective value. Both settings have null effective values in event mode.
+
+Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report.
+
+Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode.
+
+Add `--protocol http` to report the selected HTTP server ports and session limit from the HTTP hunter startup settings.
 
 The effective hunter report shows which source set `LIPPYCAT_PRODUCTION`, `hunter.insecure` and `hunter.tls.skip_verify`. Use `LIPPYCAT_HUNTER_INSECURE` and `LIPPYCAT_HUNTER_TLS_SKIP_VERIFY` for environment overrides. With plaintext transport, certificate verification has a null effective value. Conflicting transport settings cause an error before capture.
 

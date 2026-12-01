@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
 func TestHunterEmailBodyCaptureOptIn(t *testing.T) {
-	setting := hunterEmailCaptureBodySetting
+	setting := hunterconfig.EmailCaptureBodySetting
 	t.Setenv(setting.Environment, "")
 	require.NoError(t, os.Unsetenv(setting.Environment))
 	v := viper.New()

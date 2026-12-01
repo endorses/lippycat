@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -78,7 +79,7 @@ func init() {
 	HuntCmd.AddCommand(httpHuntCmd)
 
 	// HTTP-specific flags (BPF-level filtering)
-	httpHuntCmd.Flags().StringVar(&hunterHTTPPorts, "http-port", "80,8080,8000,3000,8888", "HTTP port(s) to capture, comma-separated")
+	httpHuntCmd.Flags().StringVar(&hunterHTTPPorts, hunterconfig.HTTPPortsSetting.Flag, hunterconfig.HTTPPortsSetting.Default, "HTTP port(s) to capture, comma-separated")
 
 	// Content filter flags for local filtering
 	httpHuntCmd.Flags().StringVar(&hunterHTTPHost, "host", "", "Host patterns (comma-separated, glob-style)")
@@ -95,7 +96,7 @@ func init() {
 		usage   string
 	}{
 		{hunterHTTPBufferBytesSetting, &hunterHTTPBufferBytes, "Aggregate logical HTTP retention: originals/proofs in packet mode, framing/provenance in event mode"},
-		{hunterHTTPMaxSessionsSetting, &hunterHTTPMaxSessions, "Maximum HTTP sessions (and packet-mode directional parser workers)"},
+		{hunterconfig.HTTPMaxSessionsSetting, &hunterHTTPMaxSessions, "Maximum HTTP sessions (and packet-mode directional parser workers)"},
 		{hunterHTTPHeaderBytesSetting, &hunterHTTPMaxHeaderBytes, "Maximum HTTP start/header/trailer bytes per message"},
 	} {
 		cmdutil.RegisterCountFlag(httpHuntCmd.Flags(), item.target, item.setting, "", item.usage)
@@ -107,7 +108,7 @@ func init() {
 	httpHuntCmd.Flags().StringVar(&hunterHTTPTLSKeylogPipe, "tls-keylog-pipe", "", "Unsupported HTTPS content mode: nonempty keylog pipe paths are rejected")
 
 	// Bind to viper
-	_ = viper.BindPFlag("hunter.http.ports", httpHuntCmd.Flags().Lookup("http-port"))
+	_ = viper.BindPFlag(hunterconfig.HTTPPortsSetting.Key, httpHuntCmd.Flags().Lookup(hunterconfig.HTTPPortsSetting.Flag))
 	_ = viper.BindPFlag("hunter.http.host", httpHuntCmd.Flags().Lookup("host"))
 	_ = viper.BindPFlag("hunter.http.path", httpHuntCmd.Flags().Lookup("path"))
 	_ = viper.BindPFlag("hunter.http.method", httpHuntCmd.Flags().Lookup("method"))

@@ -13,6 +13,7 @@ import (
 	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/voip"
@@ -47,10 +48,10 @@ func liveProtocolPassHunter(t *testing.T, now func() time.Time) *hunter.Hunter {
 
 func TestLiveDNSAndTLSProtocolPassUseRunClockForIngressAndMaintenance(t *testing.T) {
 	dns := hunterDNSConfig{Ports: []uint16{53}, BufferBytes: 64 << 20, MaxSessions: 3}
-	tls := hunterTLSConfig{Ports: []int{443}}
+	tls := hunterconfig.TLSNativePacketProcessorConfig([]uint16{443}, 64<<20)
 	for name, factory := range map[string]hunter.CaptureProtocolPassFactory{
 		"dns": hunterDNSProtocolPassFactory(dns.packetProcessorConfig()),
-		"tls": hunterTLSProtocolPassFactory(tls.packetProcessorConfig(64 << 20)),
+		"tls": hunterTLSProtocolPassFactory(tls),
 	} {
 		t.Run(name, func(t *testing.T) {
 			base := time.Unix(1000, 0)
@@ -219,8 +220,8 @@ func TestDNSProtocolPassFactoryRecreatesRetiredCaptureOwner(t *testing.T) {
 
 func TestTLSProtocolPassFactoryRecreatesRetiredCaptureOwner(t *testing.T) {
 	h := protocolPassHunter(t)
-	config := hunterTLSConfig{Ports: []int{18443}}
-	factory := hunterTLSProtocolPassFactory(config.packetProcessorConfig(64 << 20))
+	config := hunterconfig.TLSNativePacketProcessorConfig([]uint16{18443}, 64<<20)
+	factory := hunterTLSProtocolPassFactory(config)
 	first, err := factory(t.Context(), h)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, first.Close()) })

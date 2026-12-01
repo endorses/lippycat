@@ -5,6 +5,7 @@ package hunt
 import (
 	"fmt"
 
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -43,10 +44,11 @@ func init() {
 
 	// TLS-specific flags (BPF-level filtering only)
 	// Note: SNI and fingerprint filtering is managed by the processor and pushed to hunters
-	tlsHuntCmd.Flags().StringVar(&hunterTLSPorts, hunterTLSPortsSetting.Flag, hunterTLSPortsSetting.Default, "TLS port(s) to capture, comma-separated (default: 443)")
+	setting := hunterconfig.TLSPortsSetting
+	tlsHuntCmd.Flags().StringVar(&hunterTLSPorts, setting.Flag, setting.Default, "TLS port(s) to capture, comma-separated (default: 443)")
 
 	// Bind to viper
-	_ = viper.BindPFlag(hunterTLSPortsSetting.Key, tlsHuntCmd.Flags().Lookup(hunterTLSPortsSetting.Flag))
+	_ = viper.BindPFlag(setting.Key, tlsHuntCmd.Flags().Lookup(setting.Flag))
 }
 
 func runTLSHunt(cmd *cobra.Command, args []string) error {

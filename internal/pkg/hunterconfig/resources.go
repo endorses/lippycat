@@ -49,6 +49,7 @@ var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max
 var EventSpoolExhaustionPolicySetting = cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", EnvironmentPrefix: "LIPPYCAT", Default: "drop_oldest"}
 var EventDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", EnvironmentPrefix: "LIPPYCAT", Default: "reliable"}
 var ForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", EnvironmentPrefix: "LIPPYCAT", Default: "packets"}
+var EventFallbackSetting = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_packets", Flag: "event-fallback-to-packets", Environment: "LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS"}
 var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS", EnvironmentPrefix: "LIPPYCAT"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
@@ -63,6 +64,10 @@ type selectedChoice struct{ requested, effective string }
 // conversion are projected separately by Report, never mistaken for measurement.
 type Resources struct {
 	tcpSIP                                               *tcpSIPResources
+	email                                                *EmailResources
+	dns                                                  *DNSResources
+	http                                                 *HTTPResources
+	tlsPorts                                             []uint16
 	BufferSize, SIPBufferSize, BatchSize, BatchQueueSize int
 	BatchTimeout, SlowInterval                           time.Duration
 	Snaplen, KernelBufferBytes, ReadTimeoutMS, DiskMaxMB int

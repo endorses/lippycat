@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -37,14 +38,12 @@ func requestedHunterHTTPKeylog(v *viper.Viper, flags *pflag.FlagSet) (string, er
 	return "", nil
 }
 
-var hunterHTTPPortsSetting = cmdutil.StringSetting{Key: "hunter.http.ports", Flag: "http-port", Environment: "LIPPYCAT_HUNTER_HTTP_PORTS", Default: "80,8080,8000,3000,8888"}
 var hunterHTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.http.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY"}
 var hunterHTTPBodySizeSetting = cmdutil.CountSetting{Key: "hunter.http.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", Default: 65536}
 
 // Retention follows the existing bounded protocol-buffer convention. Operators
 // may lower or raise the logical envelope; these values are not performance gates.
 var hunterHTTPBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.http.buffer_bytes", Flag: "http-buffer-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", Default: 64 << 20}
-var hunterHTTPMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.http.max_sessions", Flag: "http-max-sessions", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS", Default: 1000}
 var hunterHTTPHeaderBytesSetting = cmdutil.CountSetting{Key: "hunter.http.max_header_bytes", Flag: "http-max-header-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", Default: http.DefaultMaxHTTPHeaderBytes}
 
 func hunterHTTPTextSetting(leaf, flag string) cmdutil.StringSetting {
@@ -94,14 +93,11 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 	if keylogSetting != "" {
 		return result, fmt.Errorf("%s: HTTPS content mode is unsupported by the HTTP hunter; local matched-session decryption and authorized key delivery are not implemented", keylogSetting)
 	}
-	text, err := hunterHTTPPortsSetting.Resolve(v, flags)
+	resources, err := hunterconfig.ResolveHTTPResources(v, flags)
 	if err != nil {
 		return result, err
 	}
-	result.Ports, err = parseHunterHTTPPorts(text)
-	if err != nil {
-		return result, err
-	}
+	result.Ports, result.MaxSessions = resources.Ports, resources.MaxSessions
 	result.CaptureBody, err = hunterHTTPCaptureBodySetting.Resolve(v, flags)
 	if err != nil {
 		return result, err
@@ -117,7 +113,7 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 		setting cmdutil.CountSetting
 		target  *int
 	}{
-		{hunterHTTPBufferBytesSetting, &result.BufferBytes}, {hunterHTTPMaxSessionsSetting, &result.MaxSessions}, {hunterHTTPHeaderBytesSetting, &result.MaxHeaderBytes},
+		{hunterHTTPBufferBytesSetting, &result.BufferBytes}, {hunterHTTPHeaderBytesSetting, &result.MaxHeaderBytes},
 	} {
 		value, err := item.setting.Resolve(v, flags)
 		if err != nil {
@@ -176,31 +172,6 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 	result.Content.CaptureBody = result.CaptureBody
 	if err := result.Content.Validate(); err != nil {
 		return result, err
-	}
-	return result, nil
-}
-
-func parseHunterHTTPPorts(text string) ([]int, error) {
-	invalid := func() ([]int, error) {
-		return nil, fmt.Errorf("%s must contain distinct decimal ports from 1 through 65535", hunterHTTPPortsSetting.Key)
-	}
-	parts := strings.Split(text, ",")
-	if len(parts) > 65535 {
-		return invalid()
-	}
-	result := make([]int, 0, len(parts))
-	seen := make(map[int]bool, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" || strings.ContainsFunc(part, func(r rune) bool { return r < '0' || r > '9' }) {
-			return invalid()
-		}
-		port, err := strconv.ParseUint(part, 10, 16)
-		if err != nil || port == 0 || seen[int(port)] {
-			return invalid()
-		}
-		result = append(result, int(port))
-		seen[int(port)] = true
 	}
 	return result, nil
 }

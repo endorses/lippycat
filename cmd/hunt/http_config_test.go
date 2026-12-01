@@ -13,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -23,7 +24,7 @@ func hunterHTTPModeFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
 	t.Helper()
 	v := viper.New()
 	command := &cobra.Command{Use: "http"}
-	settings := append([]cmdutil.StringSetting{hunterHTTPPortsSetting}, hunterHTTPKeylogSettings...)
+	settings := append([]cmdutil.StringSetting{hunterconfig.HTTPPortsSetting}, hunterHTTPKeylogSettings...)
 	for _, pair := range [][2]string{{"host", "host"}, {"path", "path"}, {"method", "method"}, {"status", "status"}, {"keywords", "keywords"}} {
 		settings = append(settings, hunterHTTPTextSetting(pair[0], pair[1]))
 	}
@@ -44,7 +45,7 @@ func hunterHTTPModeFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
 	cmdutil.RegisterCountFlag(command.Flags(), &size, hunterHTTPBodySizeSetting, "", "")
 	require.NoError(t, v.BindPFlag(hunterHTTPCaptureBodySetting.Key, command.Flags().Lookup("capture-body")))
 	require.NoError(t, v.BindPFlag(hunterHTTPBodySizeSetting.Key, command.Flags().Lookup("max-body-size")))
-	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterHTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
+	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterconfig.HTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
 		t.Setenv(setting.Environment, "")
 		require.NoError(t, os.Unsetenv(setting.Environment))
 		var n int
@@ -264,7 +265,7 @@ func TestHunterHTTPConfigAppliesBodyPolicyAndPortSelection(t *testing.T) {
 }
 
 func TestHTTPHunterRetentionSettingsValidateBeforeResources(t *testing.T) {
-	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterHTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
+	for _, setting := range []cmdutil.CountSetting{hunterHTTPBufferBytesSetting, hunterconfig.HTTPMaxSessionsSetting, hunterHTTPHeaderBytesSetting} {
 		t.Run(setting.Flag, func(t *testing.T) {
 			v, command := hunterHTTPModeFixture(t)
 			readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+strings.TrimPrefix(setting.Key, "hunter.http.")+": -1\n")

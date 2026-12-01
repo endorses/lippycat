@@ -35,6 +35,12 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE",
 		"LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE",
+		"LIPPYCAT_HUNTER_EMAIL_PROTOCOL", "LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS", "LIPPYCAT_HUNTER_EMAIL_IMAP_PORTS",
+		"LIPPYCAT_HUNTER_EMAIL_POP3_PORTS", "LIPPYCAT_HUNTER_EMAIL_CAPTURE_BODY", "LIPPYCAT_HUNTER_EMAIL_MAX_BODY_SIZE",
+		"LIPPYCAT_HUNTER_EVENTS_FALLBACK_TO_PACKETS",
+		"LIPPYCAT_HUNTER_DNS_PORTS", "LIPPYCAT_HUNTER_DNS_UDP_ONLY", "LIPPYCAT_HUNTER_DNS_BUFFER_BYTES", "LIPPYCAT_HUNTER_DNS_MAX_SESSIONS",
+		"LIPPYCAT_EVENTS_DNS_PORTS", "LIPPYCAT_HUNTER_TLS_PORTS",
+		"LIPPYCAT_HUNTER_HTTP_PORTS", "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS",
 		"LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_READ_BYTES",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_LOSS_RANGES",
@@ -108,6 +114,23 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 	if report.Protocol == "voip" {
 		expected["voip.max_streams"] = true
 		expected["voip.tcp_sip_idle_timeout"] = true
+	}
+	if report.Protocol == "email" {
+		for _, field := range []string{"protocol", "smtp_ports", "imap_ports", "pop3_ports", "capture_body", "max_body_size"} {
+			expected["hunter.email."+field] = true
+		}
+	}
+	if report.Protocol == "dns" {
+		for _, field := range []string{"ports", "udp_only", "buffer_bytes", "max_sessions"} {
+			expected["hunter.dns."+field] = true
+		}
+	}
+	if report.Protocol == "tls" {
+		expected["hunter.tls.ports"] = true
+	}
+	if report.Protocol == "http" {
+		expected["hunter.http.ports"] = true
+		expected["hunter.http.max_sessions"] = true
 	}
 	rows := make(map[string]map[string]any)
 	require.Len(t, report.Resources, len(expected))

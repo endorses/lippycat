@@ -366,6 +366,12 @@ For hunters that process SIP, `voip.sip_retained_payload_bytes` and `voip.sip_re
 
 Add `--protocol voip` to `show config --effective` to include the buffered TCP SIP settings. `voip.max_streams` counts active connections, including both directions in each connection. Zero means unlimited. `voip.tcp_sip_idle_timeout` reports the live reader timeout in nanoseconds. A zero request selects the 120-second default. The stream cap applies to file replay. The live reader timeout is inapplicable offline, and both settings are inactive during event forwarding.
 
+Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report.
+
+Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode.
+
+Add `--protocol http` to report the selected HTTP server ports and session limit from the HTTP hunter startup settings.
+
 For live capture and file replay, `hunter.forward_mode` selects `packets` (the default) or `events` before processor negotiation. In packet mode, `hunter.packets.delivery_profile` selects `best_effort` (the default) or `reliable`. In event mode, `hunter.events.delivery_profile` selects `reliable` (the default) or `memory_only`. The report preserves the requested spelling. For example, a request for `MEMORY-ONLY` appears as `memory_only` when active. The unused profile shows `inactive`, its requested value and source, and a null effective value.
 
 Both forwarding modes use `hunter.failover.attempt_timeout` to limit each processor connection attempt. The default request of `10s` appears as `10000000000` effective nanoseconds. After a disconnect, `hunter.failover.reconnect_attempts` sets how many times to retry the active processor before choosing another candidate. The default is `1`. Set it to `0` to skip that retry. The corresponding hunter flags are `--processor-attempt-timeout` and `--processor-reconnect-attempts`.

@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/email"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -22,7 +23,7 @@ func hunterEmailFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
 	v := viper.New()
 	command := &cobra.Command{Use: "email"}
 	flags := command.Flags()
-	settings := []cmdutil.StringSetting{hunterEmailProtocolSetting, hunterEmailPortsSetting, hunterEmailPOP3PortsSetting, hunterEmailIMAPPortsSetting, hunterForwardModeSetting}
+	settings := []cmdutil.StringSetting{hunterconfig.EmailProtocolSetting, hunterconfig.EmailSMTPPortsSetting, hunterconfig.EmailPOP3PortsSetting, hunterconfig.EmailIMAPPortsSetting, hunterForwardModeSetting}
 	for _, pair := range [][2]string{{"sender", "sender"}, {"recipient", "recipient"}, {"subject", "subject"}, {"keywords", "keywords"}, {"mailbox", "mailbox"}, {"command", "command"}} {
 		setting := hunterEmailTextSetting(pair[0], pair[1])
 		if pair[0] == "imap_ports" {
@@ -39,16 +40,16 @@ func hunterEmailFixture(t *testing.T) (*viper.Viper, *cobra.Command) {
 		flags.String(setting.Flag, setting.Default, "")
 		require.NoError(t, v.BindPFlag(setting.Key, flags.Lookup(setting.Flag)))
 	}
-	for _, environment := range []string{hunterEmailCaptureBodySetting.Environment, hunterEmailBodySizeSetting.Environment} {
+	for _, environment := range []string{hunterconfig.EmailCaptureBodySetting.Environment, hunterconfig.EmailMaxBodySizeSetting.Environment} {
 		t.Setenv(environment, "")
 		require.NoError(t, os.Unsetenv(environment))
 	}
 	var body bool
 	var size int
-	cmdutil.RegisterBoolFlag(flags, &body, hunterEmailCaptureBodySetting, "", "")
-	cmdutil.RegisterCountFlag(flags, &size, hunterEmailBodySizeSetting, "", "")
-	require.NoError(t, v.BindPFlag(hunterEmailCaptureBodySetting.Key, flags.Lookup("capture-body")))
-	require.NoError(t, v.BindPFlag(hunterEmailBodySizeSetting.Key, flags.Lookup("max-body-size")))
+	cmdutil.RegisterBoolFlag(flags, &body, hunterconfig.EmailCaptureBodySetting, "", "")
+	cmdutil.RegisterCountFlag(flags, &size, hunterconfig.EmailMaxBodySizeSetting, "", "")
+	require.NoError(t, v.BindPFlag(hunterconfig.EmailCaptureBodySetting.Key, flags.Lookup("capture-body")))
+	require.NoError(t, v.BindPFlag(hunterconfig.EmailMaxBodySizeSetting.Key, flags.Lookup("max-body-size")))
 	return v, command
 }
 
@@ -82,11 +83,11 @@ func TestHunterEmailResolvedSMTPSelectionAndBodyOptIn(t *testing.T) {
 func TestHunterEmailSettingsRespectExplicitSourcePriority(t *testing.T) {
 	v, command := hunterEmailFixture(t)
 	readHunterEmailYAML(t, v, "hunter:\n  email:\n    protocol: imap\n    smtp_ports: '25'\n    subject: 'file*'\n    capture_body: true\n    max_body_size: 32\n")
-	t.Setenv(hunterEmailProtocolSetting.Environment, "smtp")
-	t.Setenv(hunterEmailPortsSetting.Environment, "2525")
+	t.Setenv(hunterconfig.EmailProtocolSetting.Environment, "smtp")
+	t.Setenv(hunterconfig.EmailSMTPPortsSetting.Environment, "2525")
 	t.Setenv("LIPPYCAT_HUNTER_EMAIL_SUBJECT", "environment*")
-	t.Setenv(hunterEmailCaptureBodySetting.Environment, "false")
-	t.Setenv(hunterEmailBodySizeSetting.Environment, "64")
+	t.Setenv(hunterconfig.EmailCaptureBodySetting.Environment, "false")
+	t.Setenv(hunterconfig.EmailMaxBodySizeSetting.Environment, "64")
 	config, err := resolveHunterEmailConfig(v, command.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []uint16{2525}, config.Ports)
@@ -96,10 +97,10 @@ func TestHunterEmailSettingsRespectExplicitSourcePriority(t *testing.T) {
 	for key, value := range map[string]string{"protocol": "smtp", "smtp-port": "1587", "subject": "cli*", "capture-body": "true", "max-body-size": "96"} {
 		require.NoError(t, command.Flags().Set(key, value))
 	}
-	t.Setenv(hunterEmailProtocolSetting.Environment, "SECRET")
-	t.Setenv(hunterEmailPortsSetting.Environment, "SECRET")
-	t.Setenv(hunterEmailCaptureBodySetting.Environment, "SECRET")
-	t.Setenv(hunterEmailBodySizeSetting.Environment, "SECRET")
+	t.Setenv(hunterconfig.EmailProtocolSetting.Environment, "SECRET")
+	t.Setenv(hunterconfig.EmailSMTPPortsSetting.Environment, "SECRET")
+	t.Setenv(hunterconfig.EmailCaptureBodySetting.Environment, "SECRET")
+	t.Setenv(hunterconfig.EmailMaxBodySizeSetting.Environment, "SECRET")
 	config, err = resolveHunterEmailConfig(v, command.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []uint16{1587}, config.Ports)
@@ -169,9 +170,9 @@ func TestHunterEmailRejectsExplicitEmptyEnvironmentAndCLI(t *testing.T) {
 		})
 	}
 	v, command := hunterEmailFixture(t)
-	t.Setenv(hunterEmailPortsSetting.Environment, "")
+	t.Setenv(hunterconfig.EmailSMTPPortsSetting.Environment, "")
 	_, err := resolveHunterEmailConfig(v, command.Flags())
-	require.ErrorContains(t, err, hunterEmailPortsSetting.Key)
+	require.ErrorContains(t, err, hunterconfig.EmailSMTPPortsSetting.Key)
 }
 
 func TestHunterEmailExplicitEmptyOptionalSelectorClearsLowerPriority(t *testing.T) {
@@ -195,11 +196,11 @@ func TestHunterPOP3ResolvedPortsAndSourcePriority(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []uint16{110}, config.Ports)
 	readHunterEmailYAML(t, v, "hunter:\n  email:\n    pop3_ports: [invalid]\n")
-	t.Setenv(hunterEmailPOP3PortsSetting.Environment, "1110")
+	t.Setenv(hunterconfig.EmailPOP3PortsSetting.Environment, "1110")
 	config, err = resolveHunterEmailConfig(v, command.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []uint16{1110}, config.Ports)
-	t.Setenv(hunterEmailPOP3PortsSetting.Environment, "invalid")
+	t.Setenv(hunterconfig.EmailPOP3PortsSetting.Environment, "invalid")
 	require.NoError(t, command.Flags().Set("pop3-port", "2110,3110"))
 	config, err = resolveHunterEmailConfig(v, command.Flags())
 	require.NoError(t, err)
@@ -246,8 +247,12 @@ func TestHunterIMAPAndAllResolvePlaintextPortsAndLocalPredicates(t *testing.T) {
 			require.Equal(t, []uint16{143}, config.NativePorts.IMAP)
 			if protocol == "all" {
 				require.Equal(t, []uint16{25, 587, 110, 143}, config.Ports)
+				require.Equal(t, []uint16{25, 587}, config.NativePorts.SMTP)
+				require.Equal(t, []uint16{110}, config.NativePorts.POP3)
 			} else {
 				require.Equal(t, []uint16{143}, config.Ports)
+				require.Empty(t, config.NativePorts.SMTP)
+				require.Empty(t, config.NativePorts.POP3)
 			}
 			filter := email.NewContentFilter(config.Content)
 			require.True(t, filter.Match(&types.EmailMetadata{Protocol: "IMAP", IMAPMailbox: "shared inbox", IMAPCommand: "FETCH"}))
@@ -259,11 +264,11 @@ func TestHunterIMAPActivePortSourcePriority(t *testing.T) {
 	v, command := hunterEmailFixture(t)
 	require.NoError(t, command.Flags().Set("protocol", "imap"))
 	readHunterEmailYAML(t, v, "hunter:\n  email:\n    imap_ports: [invalid]\n")
-	t.Setenv(hunterEmailIMAPPortsSetting.Environment, "1143")
+	t.Setenv(hunterconfig.EmailIMAPPortsSetting.Environment, "1143")
 	config, err := resolveHunterEmailConfig(v, command.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []uint16{1143}, config.Ports)
-	t.Setenv(hunterEmailIMAPPortsSetting.Environment, "invalid")
+	t.Setenv(hunterconfig.EmailIMAPPortsSetting.Environment, "invalid")
 	require.NoError(t, command.Flags().Set("imap-port", "2143"))
 	config, err = resolveHunterEmailConfig(v, command.Flags())
 	require.NoError(t, err)
@@ -272,7 +277,7 @@ func TestHunterIMAPActivePortSourcePriority(t *testing.T) {
 func TestHunterIMAPAndAllRejectUnsafeSelectedSettings(t *testing.T) {
 	for _, tc := range []struct{ protocol, flag, value, reason string }{
 		{"imap", "imap-port", "993", "implicit TLS"}, {"imap", "imap-port", "", "hunter.email.imap_ports"},
-		{"imap", "smtp-port", "25", "hunter.email.smtp_ports"}, {"imap", "forward-mode", "events", "packet forwarding only"},
+		{"imap", "smtp-port", "25", "hunter.email.smtp_ports"}, {"imap", "forward-mode", "EvEnTs", "packet forwarding only"},
 		{"all", "forward-mode", "events", "packet forwarding only"}, {"all", "smtp-port", "143", "distinct across protocols"},
 		{"all", "pop3-port", "25", "distinct across protocols"},
 	} {
@@ -289,9 +294,9 @@ func TestHunterIMAPAndAllRejectUnsafeSelectedSettings(t *testing.T) {
 func TestHunterSMTPEventModeChoosesCompletedSelectorAndValidatesBeforeDebug(t *testing.T) {
 	v, cmd := hunterEmailFixture(t)
 	v.Set(hunterForwardModeSetting.Key, "events")
-	v.Set(hunterEmailPortsSetting.Key, "2525")
-	v.Set(hunterEmailCaptureBodySetting.Key, true)
-	v.Set(hunterEmailBodySizeSetting.Key, 86)
+	v.Set(hunterconfig.EmailSMTPPortsSetting.Key, "2525")
+	v.Set(hunterconfig.EmailCaptureBodySetting.Key, true)
+	v.Set(hunterconfig.EmailMaxBodySizeSetting.Key, 86)
 	c, err := resolveHunterEmailConfig(v, cmd.Flags())
 	require.NoError(t, err)
 	cfg := hunter.Config{ForwardMode: "events"}
@@ -308,10 +313,10 @@ func TestHunterSMTPEventModeChoosesCompletedSelectorAndValidatesBeforeDebug(t *t
 	require.NotNil(t, hooks.capturePass)
 	require.Nil(t, packets.SMTPEvents)
 
-	v.Set(hunterEmailBodySizeSetting.Key, eventanalysis.MaxReassembledApplicationBytes+1)
+	v.Set(hunterconfig.EmailMaxBodySizeSetting.Key, eventanalysis.MaxReassembledApplicationBytes+1)
 	_, err = resolveHunterEmailConfig(v, cmd.Flags())
 	require.ErrorContains(t, err, "SMTP preview size")
-	v.Set(hunterEmailBodySizeSetting.Key, 86)
+	v.Set(hunterconfig.EmailMaxBodySizeSetting.Key, 86)
 	v.Set(eventFallbackSetting.Key, true)
 	old, oldCmd := *viper.GetViper(), emailHuntCmd
 	t.Cleanup(func() { *viper.GetViper(), emailHuntCmd = old, oldCmd })

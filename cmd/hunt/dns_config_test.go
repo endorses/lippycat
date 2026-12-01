@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -21,21 +22,21 @@ func hunterDNSConfigFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 	t.Helper()
 	v := viper.New()
 	flags := pflag.NewFlagSet("dns", pflag.ContinueOnError)
-	for _, env := range []string{hunterDNSPortsSetting.Environment, hunterDNSUDPOnlySetting.Environment, hunterDNSTunnelingSetting.Environment, hunterDNSBufferBytesSetting.Environment, hunterDNSMaxSessionsSetting.Environment} {
+	for _, env := range []string{hunterconfig.DNSPortsSetting.Environment, hunterconfig.DNSUDPOnlySetting.Environment, hunterDNSTunnelingSetting.Environment, hunterconfig.DNSBufferBytesSetting.Environment, hunterconfig.DNSMaxSessionsSetting.Environment} {
 		t.Setenv(env, "")
 		require.NoError(t, os.Unsetenv(env))
 	}
 	flags.String("dns-port", "53", "")
 	var udp, tunneling bool
 	var bufferBytes, sessions int
-	cmdutil.RegisterCountFlag(flags, &bufferBytes, hunterDNSBufferBytesSetting, "", "")
-	cmdutil.RegisterCountFlag(flags, &sessions, hunterDNSMaxSessionsSetting, "", "")
-	require.NoError(t, v.BindPFlag(hunterDNSBufferBytesSetting.Key, flags.Lookup(hunterDNSBufferBytesSetting.Flag)))
-	require.NoError(t, v.BindPFlag(hunterDNSMaxSessionsSetting.Key, flags.Lookup(hunterDNSMaxSessionsSetting.Flag)))
-	cmdutil.RegisterBoolFlag(flags, &udp, hunterDNSUDPOnlySetting, "", "")
+	cmdutil.RegisterCountFlag(flags, &bufferBytes, hunterconfig.DNSBufferBytesSetting, "", "")
+	cmdutil.RegisterCountFlag(flags, &sessions, hunterconfig.DNSMaxSessionsSetting, "", "")
+	require.NoError(t, v.BindPFlag(hunterconfig.DNSBufferBytesSetting.Key, flags.Lookup(hunterconfig.DNSBufferBytesSetting.Flag)))
+	require.NoError(t, v.BindPFlag(hunterconfig.DNSMaxSessionsSetting.Key, flags.Lookup(hunterconfig.DNSMaxSessionsSetting.Flag)))
+	cmdutil.RegisterBoolFlag(flags, &udp, hunterconfig.DNSUDPOnlySetting, "", "")
 	cmdutil.RegisterBoolFlag(flags, &tunneling, hunterDNSTunnelingSetting, "", "")
-	require.NoError(t, v.BindPFlag(hunterDNSPortsSetting.Key, flags.Lookup("dns-port")))
-	require.NoError(t, v.BindPFlag(hunterDNSUDPOnlySetting.Key, flags.Lookup("udp-only")))
+	require.NoError(t, v.BindPFlag(hunterconfig.DNSPortsSetting.Key, flags.Lookup("dns-port")))
+	require.NoError(t, v.BindPFlag(hunterconfig.DNSUDPOnlySetting.Key, flags.Lookup("udp-only")))
 	require.NoError(t, v.BindPFlag(hunterDNSTunnelingSetting.Key, flags.Lookup("detect-tunneling")))
 	return v, flags
 }
@@ -55,8 +56,8 @@ func TestHunterDNSConfigPrecedenceAndProjection(t *testing.T) {
 	got, err = resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, hunterDNSConfig{Ports: []uint16{5353, 5355}, UDPOnly: true, BufferBytes: 64 << 20, MaxSessions: 100000}, got)
-	t.Setenv(hunterDNSPortsSetting.Environment, "1053")
-	t.Setenv(hunterDNSUDPOnlySetting.Environment, "false")
+	t.Setenv(hunterconfig.DNSPortsSetting.Environment, "1053")
+	t.Setenv(hunterconfig.DNSUDPOnlySetting.Environment, "false")
 	t.Setenv(hunterDNSTunnelingSetting.Environment, "true")
 	got, err = resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
@@ -81,9 +82,9 @@ func TestHunterDNSConfigRejectsMalformedSelectedValues(t *testing.T) {
 	for _, text := range []string{"", "0", "65536", "-1", "+53", "53,", ",53", "53,,5353", "53,53", "1e2"} {
 		t.Run("ports_"+text, func(t *testing.T) {
 			v, flags := hunterDNSConfigFixture(t)
-			t.Setenv(hunterDNSPortsSetting.Environment, text)
+			t.Setenv(hunterconfig.DNSPortsSetting.Environment, text)
 			_, err := resolveHunterDNSConfig(v, flags)
-			require.ErrorContains(t, err, hunterDNSPortsSetting.Key)
+			require.ErrorContains(t, err, hunterconfig.DNSPortsSetting.Key)
 			require.NoError(t, flags.Set("dns-port", "53"))
 			_, err = resolveHunterDNSConfig(v, flags)
 			require.NoError(t, err)
@@ -97,7 +98,7 @@ func TestHunterDNSConfigRejectsMalformedSelectedValues(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-	for _, setting := range []cmdutil.BoolSetting{hunterDNSUDPOnlySetting, hunterDNSTunnelingSetting} {
+	for _, setting := range []cmdutil.BoolSetting{hunterconfig.DNSUDPOnlySetting, hunterDNSTunnelingSetting} {
 		t.Run(setting.Key, func(t *testing.T) {
 			v, flags := hunterDNSConfigFixture(t)
 			t.Setenv(setting.Environment, "1")
@@ -190,16 +191,16 @@ func TestHunterDNSResourcePrecedence(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 70000000, got.BufferBytes)
 	require.Equal(t, 12, got.MaxSessions)
-	t.Setenv(hunterDNSBufferBytesSetting.Environment, "71000000")
-	t.Setenv(hunterDNSMaxSessionsSetting.Environment, "13")
+	t.Setenv(hunterconfig.DNSBufferBytesSetting.Environment, "71000000")
+	t.Setenv(hunterconfig.DNSMaxSessionsSetting.Environment, "13")
 	got, err = resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, 71000000, got.BufferBytes)
 	require.Equal(t, 13, got.MaxSessions)
 	require.NoError(t, flags.Set("dns-buffer-bytes", "72000000"))
 	require.NoError(t, flags.Set("dns-max-sessions", "14"))
-	t.Setenv(hunterDNSBufferBytesSetting.Environment, "invalid")
-	t.Setenv(hunterDNSMaxSessionsSetting.Environment, "invalid")
+	t.Setenv(hunterconfig.DNSBufferBytesSetting.Environment, "invalid")
+	t.Setenv(hunterconfig.DNSMaxSessionsSetting.Environment, "invalid")
 	got, err = resolveHunterDNSConfig(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, 72000000, got.BufferBytes)
@@ -207,7 +208,7 @@ func TestHunterDNSResourcePrecedence(t *testing.T) {
 }
 
 func TestHunterDNSResourceRejectsMalformedNativeValues(t *testing.T) {
-	for _, setting := range []cmdutil.CountSetting{hunterDNSBufferBytesSetting, hunterDNSMaxSessionsSetting} {
+	for _, setting := range []cmdutil.CountSetting{hunterconfig.DNSBufferBytesSetting, hunterconfig.DNSMaxSessionsSetting} {
 		for _, value := range []string{"0", "-1", "1.5", "true", "[1]", "null", "18446744073709551616"} {
 			t.Run(setting.Flag+value, func(t *testing.T) {
 				v, flags := hunterDNSConfigFixture(t)
@@ -226,7 +227,7 @@ func TestHunterDNSResourceRejectsMalformedNativeValues(t *testing.T) {
 func TestHunterDNSResourceControlsApplyToPacketAndEventModes(t *testing.T) {
 	v, flags := hunterDNSConfigFixture(t)
 	require.NoError(t, validateHunterDNSMode(v, flags))
-	for _, setting := range []cmdutil.CountSetting{hunterDNSBufferBytesSetting, hunterDNSMaxSessionsSetting} {
+	for _, setting := range []cmdutil.CountSetting{hunterconfig.DNSBufferBytesSetting, hunterconfig.DNSMaxSessionsSetting} {
 		for _, source := range []string{"flag", "env", "yaml"} {
 			t.Run(setting.Flag+source, func(t *testing.T) {
 				v, flags := hunterDNSConfigFixture(t)
@@ -251,7 +252,7 @@ func TestHunterDNSResourceRejectedBeforeDebug(t *testing.T) {
 	for _, events := range []bool{false, true} {
 		t.Run(map[bool]string{false: "packets", true: "events"}[events], func(t *testing.T) {
 			v, flags := hunterDNSConfigFixture(t)
-			v.Set(hunterDNSBufferBytesSetting.Key, 1)
+			v.Set(hunterconfig.DNSBufferBytesSetting.Key, 1)
 			if events {
 				v.Set(hunterForwardModeSetting.Key, "events")
 			}

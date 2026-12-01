@@ -7,6 +7,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/dns"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -45,30 +46,32 @@ Example:
 
 func init() {
 	HuntCmd.AddCommand(dnsHuntCmd)
-	hunterDNSConfigFlags = dnsHuntCmd.Flags()
+	flags := dnsHuntCmd.Flags()
+	hunterDNSConfigFlags = flags
 
 	// DNS-specific flags (BPF-level filtering only)
 	// Note: Application-level domain filtering is managed by the processor and pushed to hunters
-	dnsHuntCmd.Flags().StringVar(&hunterDNSPorts, "dns-port", "53", "DNS port(s) to capture, comma-separated (default: 53)")
-	cmdutil.RegisterBoolFlag(dnsHuntCmd.Flags(), &hunterDNSUDPOnly, hunterDNSUDPOnlySetting, "", "Capture UDP DNS only (ignore TCP DNS)")
-	cmdutil.RegisterBoolFlag(dnsHuntCmd.Flags(), &hunterDNSDetectTunneling, hunterDNSTunnelingSetting, "", "Enable DNS tunneling detection at edge")
+	ports, udpOnly := hunterconfig.DNSPortsSetting, hunterconfig.DNSUDPOnlySetting
+	flags.StringVar(&hunterDNSPorts, ports.Flag, ports.Default, "DNS port(s) to capture, comma-separated (default: 53)")
+	cmdutil.RegisterBoolFlag(flags, &hunterDNSUDPOnly, udpOnly, "", "Capture UDP DNS only (ignore TCP DNS)")
+	cmdutil.RegisterBoolFlag(flags, &hunterDNSDetectTunneling, hunterDNSTunnelingSetting, "", "Enable DNS tunneling detection at edge")
 
 	for _, item := range []struct {
 		setting cmdutil.CountSetting
 		target  *int
 		usage   string
 	}{
-		{hunterDNSBufferBytesSetting, &hunterDNSBufferBytes, "Aggregate logical DNS framing, provenance and retained-original bytes"},
-		{hunterDNSMaxSessionsSetting, &hunterDNSMaxSessions, "Maximum DNS TCP sessions across capture sources"},
+		{hunterconfig.DNSBufferBytesSetting, &hunterDNSBufferBytes, "Aggregate logical DNS framing, provenance and retained-original bytes"},
+		{hunterconfig.DNSMaxSessionsSetting, &hunterDNSMaxSessions, "Maximum DNS TCP sessions across capture sources"},
 	} {
-		cmdutil.RegisterCountFlag(dnsHuntCmd.Flags(), item.target, item.setting, "", item.usage)
-		_ = viper.BindPFlag(item.setting.Key, dnsHuntCmd.Flags().Lookup(item.setting.Flag))
+		cmdutil.RegisterCountFlag(flags, item.target, item.setting, "", item.usage)
+		_ = viper.BindPFlag(item.setting.Key, flags.Lookup(item.setting.Flag))
 	}
 
 	// Bind to viper
-	_ = viper.BindPFlag("hunter.dns.ports", dnsHuntCmd.Flags().Lookup("dns-port"))
-	_ = viper.BindPFlag("hunter.dns.udp_only", dnsHuntCmd.Flags().Lookup("udp-only"))
-	_ = viper.BindPFlag("dns.detect_tunneling", dnsHuntCmd.Flags().Lookup("detect-tunneling"))
+	_ = viper.BindPFlag(ports.Key, flags.Lookup(ports.Flag))
+	_ = viper.BindPFlag(udpOnly.Key, flags.Lookup(udpOnly.Flag))
+	_ = viper.BindPFlag(hunterDNSTunnelingSetting.Key, flags.Lookup(hunterDNSTunnelingSetting.Flag))
 }
 
 func runDNSHunt(cmd *cobra.Command, args []string) error {

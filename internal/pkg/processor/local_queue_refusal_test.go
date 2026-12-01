@@ -6,17 +6,21 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/statusclient"
 	"github.com/google/gopacket/pcap"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 type localQueueCaptureInterface struct {
@@ -113,4 +117,55 @@ func TestVirtualHunterDoesNotInventLocalQueueAvailabilityWithoutLocalSource(t *t
 		p := &Processor{packetSource: packetSource}
 		require.Nil(t, p.SynthesizeVirtualHunter())
 	}
+}
+
+type nativePrequeueTestOwner func(capture.PacketInfo) bool
+
+func (o nativePrequeueTestOwner) ProcessPacket(info capture.PacketInfo) bool { return o(info) }
+func (nativePrequeueTestOwner) FinishCapture(context.Context) error          { return nil }
+
+func TestVirtualHunterReportsNativeInitialRefusalsInCaptureAndBatch(t *testing.T) {
+	path := processorFinitePCAP(t, false)
+	local := source.NewLocalSource(source.LocalSourceConfig{
+		ProcessorID: "tap-prequeue", OfflineFiles: []string{path}, BatchSize: 1, BatchBuffer: 1, BufferSize: 8,
+	})
+	p := &Processor{packetSource: local, config: Config{ProcessorID: "tap-prequeue"}, sessionOutputManager: newSessionOutputManager(nil, nil)}
+	before := p.SynthesizeVirtualHunter()
+	require.Nil(t, before.Stats.PrequeueBoundaryRefusedPacketProducts)
+	var released atomic.Uint32
+	var attempts []error
+	require.NoError(t, local.SetNativePacketProcessor(nativePrequeueTestOwner(func(info capture.PacketInfo) bool {
+		admit := len(attempts) >= 2
+		err := local.PublishRetainedPacket(info, nil, func(*pipeline.PacketEnvelope) bool { return admit }, func() { released.Add(1) })
+		attempts = append(attempts, err)
+		return false
+	})))
+	zero := p.SynthesizeVirtualHunter()
+	require.Equal(t, proto.Uint64(0), zero.Stats.PrequeueBoundaryRefusedPacketProducts)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, local.Start(ctx))
+	require.Len(t, attempts, 3)
+	require.ErrorIs(t, attempts[0], source.ErrRetainedSelectionRejected)
+	require.ErrorIs(t, attempts[1], source.ErrRetainedSelectionRejected)
+	require.NoError(t, attempts[2])
+	require.EqualValues(t, 2, released.Load())
+	batch, open := <-local.Batches()
+	require.True(t, open)
+	wire, err := batch.ToProtoBatchE()
+	require.NoError(t, err)
+	batch.RunAfterProcess()
+	require.EqualValues(t, 3, released.Load())
+
+	after := p.SynthesizeVirtualHunter()
+	require.Equal(t, before.Stats.CounterEpoch, after.Stats.CounterEpoch)
+	require.Equal(t, after.Stats.CounterEpoch, wire.Stats.CounterEpoch)
+	require.Equal(t, proto.Uint64(2), after.Stats.PrequeueBoundaryRefusedPacketProducts)
+	require.Equal(t, after.Stats.PrequeueBoundaryRefusedPacketProducts, wire.Stats.PrequeueBoundaryRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(0), zero.Stats.PrequeueBoundaryRefusedPacketProducts)
+	require.Zero(t, after.Stats.PacketsDropped)
+	require.Zero(t, wire.Stats.Dropped)
+	body, err := statusclient.HunterToJSON(after, false)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"prequeue_boundary_refused_packet_products":2`)
 }

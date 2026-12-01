@@ -57,6 +57,9 @@ func (s *LocalSource) SetNativePacketProcessor(owner NativePacketProcessor) erro
 	}
 	s.nativePacketProcessor = owner
 	s.nativePacketFinished = false
+	s.stats.counterMu.Lock()
+	s.stats.nativePrequeueRefusalsKnown = true
+	s.stats.counterMu.Unlock()
 	return nil
 }
 
@@ -90,6 +93,7 @@ func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *d
 	}
 	s.mu.Lock()
 	ctx, stopped := s.ctx, s.stopped
+	installed := s.nativePacketProcessor != nil
 	err := s.validateNativePacketProcessorLocked()
 	s.mu.Unlock()
 	if err != nil {
@@ -130,6 +134,13 @@ func (s *LocalSource) PublishRetainedPacket(info capture.PacketInfo, metadata *d
 		return allowed, !allowed && ordinarySelectionEvidence(envelope)
 	}}
 	if allowed, _ := check.evaluate(envelope); !allowed {
+		if installed {
+			s.mu.Lock()
+			if !s.stopped && ctx.Err() == nil {
+				s.stats.add(&s.stats.nativePrequeueRefusals, 1)
+			}
+			s.mu.Unlock()
+		}
 		envelope.ReleaseForwardingPayload()
 		return ErrRetainedSelectionRejected
 	}

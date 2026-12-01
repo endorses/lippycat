@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 type nativeSourceOwner struct {
@@ -56,8 +58,16 @@ func TestNativeRetainedPublicationGuardsAndRetirement(t *testing.T) {
 				limit = 1
 			}
 			s := NewLocalSource(LocalSourceConfig{ProtocolMode: "tls", BatchSize: 100, BatchBuffer: 1, ForwardingPayloadBytes: limit})
+			require.NoError(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
 			s.ctx = t.Context()
 			t.Cleanup(s.radiusProcessor.Close)
+			defer func() {
+				var want uint64
+				if mode == "admission" {
+					want = 1
+				}
+				require.Equal(t, &want, s.Stats().PrequeueBoundaryRefusedPacketProducts)
+			}()
 			info := buildTCPPacket(t, 7)
 			var released atomic.Uint32
 			active := mode != "admission"
@@ -75,6 +85,7 @@ func TestNativeRetainedPublicationGuardsAndRetirement(t *testing.T) {
 			if mode == "admission" {
 				require.ErrorIs(t, err, ErrRetainedSelectionRejected)
 				require.EqualValues(t, 1, released.Load())
+				require.Zero(t, s.Stats().PacketsDropped)
 				return
 			}
 			if mode == "quota" {
@@ -131,6 +142,67 @@ func TestNativeRetainedPublicationGuardsAndRetirement(t *testing.T) {
 			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 		})
 	}
+}
+
+func TestNativePrequeueRefusalsRequireAnActiveOwnerAndPublishStickySnapshots(t *testing.T) {
+	s := nativeCounterSource(t)
+	packet := buildTCPPacket(t, 1)
+	var released int
+	release := func() { released++ }
+	allow := func(*pipeline.PacketEnvelope) bool { return true }
+	refuse := func(*pipeline.PacketEnvelope) bool { return false }
+	before := s.Stats()
+	require.Nil(t, before.PrequeueBoundaryRefusedPacketProducts)
+	require.ErrorIs(t, s.PublishRetainedPacket(packet, nil, refuse, release), ErrRetainedSelectionRejected)
+	require.Nil(t, s.localBatchStats().PrequeueBoundaryRefusedPacketProducts)
+
+	require.Error(t, s.SetNativePacketProcessor(nil))
+	require.Nil(t, s.Stats().PrequeueBoundaryRefusedPacketProducts)
+	require.NoError(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
+	zero := s.Stats()
+	require.Equal(t, proto.Uint64(0), zero.PrequeueBoundaryRefusedPacketProducts)
+	require.Equal(t, before.CounterEpoch, zero.CounterEpoch)
+	require.ErrorIs(t, s.PublishRetainedPacket(packet, nil, nil, release), ErrRetainedSelectionRejected)
+	require.ErrorContains(t, s.PublishRetainedPacket(capture.PacketInfo{}, nil, refuse, release), "normalize retained original")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	s.ctx = ctx
+	require.ErrorIs(t, s.PublishRetainedPacket(packet, nil, func(*pipeline.PacketEnvelope) bool {
+		cancel()
+		return false
+	}, release), ErrRetainedSelectionRejected)
+	require.ErrorIs(t, s.PublishRetainedPacket(packet, nil, refuse, release), context.Canceled)
+	require.Equal(t, proto.Uint64(0), s.Stats().PrequeueBoundaryRefusedPacketProducts)
+	require.Equal(t, 5, released)
+
+	s.ctx = t.Context()
+	s.stats.nativePrequeueRefusals.Store(math.MaxUint64 - 1)
+	checks := 0
+	refuseOnce := func(*pipeline.PacketEnvelope) bool { checks++; return false }
+	require.ErrorIs(t, s.PublishRetainedPacket(packet, nil, refuseOnce, release), ErrRetainedSelectionRejected)
+	require.False(t, s.Stats().CountersSaturated)
+	require.ErrorIs(t, s.PublishRetainedPacket(packet, nil, refuseOnce, release), ErrRetainedSelectionRejected)
+	require.Equal(t, 2, checks)
+	require.Equal(t, 7, released)
+	require.NoError(t, s.SetNativePacketProcessor(&nativeSourceOwner{}))
+	require.NoError(t, s.PublishRetainedPacket(packet, nil, allow, release))
+	batch := <-s.Batches()
+	wire, err := batch.ToProtoBatchE()
+	require.NoError(t, err)
+	require.Equal(t, before.CounterEpoch, wire.Stats.CounterEpoch)
+	require.Equal(t, proto.Uint64(math.MaxUint64), wire.Stats.PrequeueBoundaryRefusedPacketProducts)
+	require.True(t, wire.Stats.GetCountersSaturated())
+	require.Zero(t, wire.Stats.Dropped)
+	require.Zero(t, wire.Stats.BatchChannelDrops)
+	batch.RunAfterProcess()
+	s.Stop()
+	require.Error(t, s.PublishRetainedPacket(packet, nil, refuseOnce, release))
+	require.Equal(t, 2, checks)
+	require.Equal(t, 9, released)
+	require.Equal(t, proto.Uint64(0), zero.PrequeueBoundaryRefusedPacketProducts)
+	require.Equal(t, proto.Uint64(math.MaxUint64), s.Stats().PrequeueBoundaryRefusedPacketProducts)
+	require.True(t, s.Stats().CountersSaturated)
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 }
 
 func TestNativeSourceFiniteEOFFinishesBeforePassSettlement(t *testing.T) {

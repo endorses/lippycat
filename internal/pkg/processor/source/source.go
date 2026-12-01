@@ -234,6 +234,9 @@ type Stats struct {
 	// ForwardingPayloadRefusedPacketProducts is present for a native staging owner.
 	ForwardingPayloadRefusedPacketProducts  *uint64
 	ForwardingMetadataRefusedPacketProducts *uint64
+	// PrequeueBoundaryRefusedPacketProducts counts initial retained-product
+	// refusals by an installed native processor, independently of legacy drops.
+	PrequeueBoundaryRefusedPacketProducts *uint64
 	// QueuedBoundaryRefusedPacketProducts counts queued products terminally
 	// refused by other boundary checks. It is a nonadditive legacy-drop subset.
 	QueuedBoundaryRefusedPacketProducts      uint64
@@ -337,6 +340,8 @@ type AtomicStats struct {
 	forwardingMetadataRefused                   atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
 	selectedPacketProducts                      atomic.Uint64
+	nativePrequeueRefusals                      atomic.Uint64
+	nativePrequeueRefusalsKnown                 bool
 	queuedBoundaryRefusedPacketProducts         atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
 	shutdownDiscards                            atomic.Uint64
@@ -493,6 +498,11 @@ func (s *AtomicStats) snapshotLocked() Stats {
 	if s.counterEpoch != "" {
 		shutdownSample = &shutdownDiscards
 	}
+	var nativePrequeueSample *uint64
+	if s.nativePrequeueRefusalsKnown {
+		count := s.nativePrequeueRefusals.Load()
+		nativePrequeueSample = &count
+	}
 	dropped := s.sum(legacyDrops, shutdownDiscards)
 	return Stats{
 		CounterEpoch: s.counterEpoch, CountersSaturated: s.countersSaturated.Load(), CountersSaturatedKnown: s.counterEpoch != "",
@@ -507,6 +517,7 @@ func (s *AtomicStats) snapshotLocked() Stats {
 		BatchQueueRefusedPacketProductsKnown:             true,
 		SelectionRevalidationRejectedPacketProducts:      s.selectionRevalidationRejectedPacketProducts.Load(),
 		SelectionRevalidationRejectedPacketProductsKnown: s.counterEpoch != "",
+		PrequeueBoundaryRefusedPacketProducts:            nativePrequeueSample,
 		QueuedBoundaryRefusedPacketProducts:              s.queuedBoundaryRefusedPacketProducts.Load(),
 		QueuedBoundaryRefusedPacketProductsKnown:         s.counterEpoch != "",
 		CaptureQueueRetiredPacketProductsKnown:           s.counterEpoch != "",

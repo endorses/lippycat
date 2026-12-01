@@ -136,6 +136,7 @@ func (s *LocalSource) localBatchStats() *data.BatchStats {
 		BatchChannelDrops:                           counts.BatchChannelDrops,
 		BatchQueueRefusedPacketProducts:             &batchQueueRefusedPacketProducts,
 		SelectionRevalidationRejectedPacketProducts: &selectionRevalidationRejected,
+		PrequeueBoundaryRefusedPacketProducts:       counts.PrequeueBoundaryRefusedPacketProducts,
 		QueuedBoundaryRefusedPacketProducts:         &queuedBoundaryRefused,
 		CaptureQueueRetiredPacketProducts:           &captureQueueRetired,
 		ShutdownDiscardedPacketProducts:             counts.ShutdownDiscardedPacketProducts,

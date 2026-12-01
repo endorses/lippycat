@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/gpuaccel"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logflags"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/processor"
@@ -153,6 +154,9 @@ Examples:
 			}
 		}
 		if err := validateTapSecurity(cmd); err != nil {
+			return err
+		}
+		if _, _, err := hunterconfig.TapEventSpoolAge.Resolve(viper.GetViper(), eventTransportFlags); err != nil {
 			return err
 		}
 		if err := validateEventAccessIntent(cmd); err != nil {
@@ -370,7 +374,7 @@ func init() {
 	TapCmd.PersistentFlags().String("event-ingress-destination-id", "", "Logical event custody identity served by this node")
 	TapCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-tap-event-spool", "Crash-recoverable upstream event spool directory")
 	TapCmd.PersistentFlags().Uint64Var(&eventSpoolMaxBytes, "event-spool-max-bytes", 1<<30, "Maximum upstream event spool size in bytes (0 = unlimited)")
-	TapCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", 24*time.Hour, "Maximum age of upstream event batches in the spool (0 = unlimited)")
+	TapCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", hunterconfig.DefaultEventSpoolMaxAge, "Maximum age of upstream event batches in the spool (0 = unlimited)")
 	TapCmd.PersistentFlags().StringVar(&eventSpoolExhaustionPolicy, "event-spool-exhaustion-policy", "drop_oldest", "Upstream event spool exhaustion policy: drop_oldest or drop_new")
 	TapCmd.PersistentFlags().StringVar(&eventIngressProfile, "event-ingress-profile", "memory-only", "Event ingestion acknowledgement profile: reliable or memory-only")
 	TapCmd.PersistentFlags().StringVar(&eventIngressWALDir, "event-ingress-wal-dir", "", "Event ingress WAL directory (required for reliable profile)")
@@ -497,7 +501,9 @@ func init() {
 	_ = viper.BindPFlag("tap.events.ingress.destination_id", TapCmd.PersistentFlags().Lookup("event-ingress-destination-id"))
 	_ = viper.BindPFlag("tap.events.spool.dir", TapCmd.PersistentFlags().Lookup("event-spool-dir"))
 	_ = viper.BindPFlag("tap.events.spool.max_bytes", TapCmd.PersistentFlags().Lookup("event-spool-max-bytes"))
-	_ = viper.BindPFlag("tap.events.spool.max_age", TapCmd.PersistentFlags().Lookup("event-spool-max-age"))
+	if err := hunterconfig.TapEventSpoolAge.Bind(viper.GetViper(), eventTransportFlags); err != nil {
+		panic(err)
+	}
 	_ = viper.BindPFlag("tap.events.spool.exhaustion_policy", TapCmd.PersistentFlags().Lookup("event-spool-exhaustion-policy"))
 	_ = viper.BindPFlag("tap.events.ingress.profile", TapCmd.PersistentFlags().Lookup("event-ingress-profile"))
 	_ = viper.BindPFlag("tap.events.ingress.wal_dir", TapCmd.PersistentFlags().Lookup("event-ingress-wal-dir"))

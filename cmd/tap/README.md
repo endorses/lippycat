@@ -442,6 +442,8 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 - `--event-ingress-wal-max-bytes` - Ingress WAL limit (default: 1 GiB)
 - `--event-ingress-max-batch-bytes` - Maximum accepted event batch (default and minimum: 4 MiB)
 
+For the upstream event spool, `--event-spool-max-age` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE`, then `tap.events.spool.max_age` in the selected YAML file. The default is `24h`, and an explicit `0` means unlimited. Use a nonnegative Go duration such as `30m` or `2h`. Empty, invalid and nonzero values that round down to zero stop startup before the debug listener or storage opens.
+
 Packet mode preserves every upstream feature that requires raw bytes. Event
 mode analyzes locally and sends normalized metadata without raw packet bytes or
 file content. The upstream processor consequently cannot create PCAP evidence,

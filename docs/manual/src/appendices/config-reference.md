@@ -948,6 +948,8 @@ TLS is enabled by default unless `tap.insecure` is true. Provide `tap.tls.cert_f
 | `tap.events.spool.max_age`           | duration | `"24h"`                               | Upstream event spool age limit (0 = unlimited).                                  |
 | `tap.events.spool.exhaustion_policy` | string   | `"drop_oldest"`                       | Upstream spool exhaustion behavior.                                              |
 
+For the upstream event spool, `--event-spool-max-age` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE`, then `tap.events.spool.max_age` in the selected YAML file. The default is `24h`, and an explicit `0` means unlimited. Use a nonnegative Go duration such as `30m` or `2h`. Empty, invalid and nonzero values that round down to zero stop startup before the debug listener or storage opens.
+
 #### Tap Per-Call PCAP {#tap-per-call-pcap}
 
 | Key                                 | Type     | Default                       | Description                                                                                           |

@@ -9915,6 +9915,10 @@ msgstr ""
 msgid "`tap.events.spool.max_age`"
 msgstr "`tap.events.spool.max_age`"
 
+#: src/appendices/config-reference.md
+msgid "For the upstream event spool, `--event-spool-max-age` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE`, then `tap.events.spool.max_age` in the selected YAML file. The default is `24h`, and an explicit `0` means unlimited. Use a nonnegative Go duration such as `30m` or `2h`. Empty, invalid and nonzero values that round down to zero stop startup before the debug listener or storage opens."
+msgstr "Für den Ereignisspool zum übergeordneten Processor hat `--event-spool-max-age` Vorrang vor `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE` und dann vor `tap.events.spool.max_age` in der ausgewählten YAML-Datei. Der Standardwert ist `24h`, und ein expliziter Wert von `0` bedeutet unbegrenzt. Verwenden Sie eine nichtnegative Go-Dauer wie `30m` oder `2h`. Leere und ungültige Werte sowie von null verschiedene Werte, die auf null abgerundet werden, stoppen den Start, bevor der Debug-Listener oder der Speicher geöffnet wird."
+
 #: src/appendices/config-reference.md:747
 msgid "Upstream spool exhaustion behavior."
 msgstr "Verhalten bei erschöpftem Spool für vorgelagerte Prozessoren."

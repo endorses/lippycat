@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/failover"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
@@ -255,7 +256,10 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 	config.UpstreamEventDeliveryProfile = normalizeEventProfile(viper.GetString("tap.events.delivery_profile"))
 	config.UpstreamEventSpoolDirectory = viper.GetString("tap.events.spool.dir")
 	config.UpstreamEventSpoolMaxBytes = viper.GetUint64("tap.events.spool.max_bytes")
-	config.UpstreamEventSpoolMaxAge = viper.GetDuration("tap.events.spool.max_age")
+	config.UpstreamEventSpoolMaxAge, _, err = hunterconfig.TapEventSpoolAge.Resolve(viper.GetViper(), eventTransportFlags)
+	if err != nil {
+		return err
+	}
 	config.UpstreamEventSpoolExhaustionPolicy = strings.ToLower(viper.GetString("tap.events.spool.exhaustion_policy"))
 	config.EventIngressProfile = normalizeEventProfile(viper.GetString("tap.events.ingress.profile"))
 	config.EventIngressWALDirectory = cmdutil.GetStringConfig("tap.events.ingress.wal_dir", eventIngressWALDir)

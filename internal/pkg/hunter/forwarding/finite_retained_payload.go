@@ -147,13 +147,24 @@ func (m *Manager) tryPublishDetachedRetainedPacket(ctx context.Context, envelope
 }
 
 // A finite caller already owns this selected envelope while waiting to stage
-// it. Only a shutdown decision identifies the cause of its disposal.
+// it. Count refusals here when the gate identifies their cause.
 func (m *Manager) allowSelectedProduct(envelope *pipeline.PacketEnvelope) bool {
 	decision := m.productionDecision()
-	if decision == ProductionShutdown && envelope != nil {
+	if decision == ProductionAdmitted {
+		return true
+	}
+	if envelope == nil {
+		return false
+	}
+	switch decision {
+	case ProductionShutdown:
 		if recorder, ok := m.statsCollector.(interface{ RecordUnassignedShutdownDiscard(uint64) }); ok {
 			recorder.RecordUnassignedShutdownDiscard(1)
 		}
+	case ProductionDestinationRefused:
+		if recorder, ok := m.statsCollector.(interface{ RecordRawDestinationRefusedPacketProducts(uint64) }); ok {
+			recorder.RecordRawDestinationRefusedPacketProducts(1)
+		}
 	}
-	return decision == ProductionAdmitted
+	return false
 }

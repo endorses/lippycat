@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/filtering"
+	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
@@ -53,8 +54,16 @@ func TestRawDestinationRefusalCountsAtEachGateBeforeAssignment(t *testing.T) {
 	spool, err := packetspool.Open(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.Close()) })
-	h := &Hunter{packetSpool: spool, statsCollector: stats.New()}
+	h := &Hunter{
+		ctx: t.Context(), config: Config{HunterID: "edge", PreserveFragmentOriginals: true, OfflineFiles: []string{"source.pcap"}},
+		packetSpool: spool, statsCollector: stats.New(), captureManager: huntercapture.New(huntercapture.Config{}, t.Context()),
+		forwardingPayloadPool: payloadbudget.New(1024),
+	}
+	h.filterManager = filtering.New("edge", h.captureManager, h)
 	h.statsCollector.EnableRawDestinationRefusalCounters()
+	producer, err := h.newReliablePacketProducer()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, producer.CloseForShutdown()) })
 	require.NoError(t, h.retainPacketBatch(terminalFaultBatch()))
 	require.Zero(t, h.statsCollector.ToProto(0).GetRawDestinationRefusedPacketProducts())
 	require.True(t, h.packetDestinationProductionAllowed())
@@ -62,14 +71,24 @@ func TestRawDestinationRefusalCountsAtEachGateBeforeAssignment(t *testing.T) {
 	before := spool.Status()
 	pending, err := spool.PendingLosses()
 	require.NoError(t, err)
-	require.NoError(t, h.retainPacketBatch(terminalFaultBatch()))
+	selected := terminalFaultBatch().Packets[0]
+	released := 0
+	selected.ReleaseCaptureSelection = func() { released++ }
+	require.ErrorIs(t, producer.PublishDetachedRetainedPacket(t.Context(), selected, nil), forwarding.ErrCaptureProvenance)
+	require.Equal(t, 1, released)
 	require.EqualValues(t, 1, h.statsCollector.ToProto(0).GetRawDestinationRefusedPacketProducts())
+	require.Zero(t, h.forwardingPayloadPool.Snapshot().Bytes)
+
+	require.NoError(t, h.retainPacketBatch(terminalFaultBatch()))
+	require.EqualValues(t, 2, h.statsCollector.ToProto(0).GetRawDestinationRefusedPacketProducts())
 	// Another product was already admitted when the block committed. Its
-	// atomic spool refusal is a second disposition, with no sequence assigned.
+	// atomic spool refusal is independent of the earlier gate refusals.
 	require.NoError(t, h.retainAdmittedPacketBatch(terminalFaultBatch()))
 	got := h.statsCollector.ToProto(0)
-	require.EqualValues(t, 2, got.GetRawDestinationRefusedPacketProducts())
+	require.EqualValues(t, 3, got.GetRawDestinationRefusedPacketProducts())
 	require.Zero(t, got.GetShutdownDiscardedPacketProducts())
+	require.Zero(t, got.GetCaptureQueueRetiredPacketProducts())
+	require.Zero(t, got.GetSelectedPacketProducts(), "selected-product telemetry starts after seal-time selection")
 	require.Zero(t, got.GetPacketsDropped())
 	require.Zero(t, got.GetPacketsForwarded())
 	after := spool.Status()
@@ -84,7 +103,7 @@ func TestRawDestinationRefusalCountsAtEachGateBeforeAssignment(t *testing.T) {
 	require.NoError(t, spool.Close())
 	require.ErrorIs(t, h.retainPacketBatch(terminalFaultBatch()), packetspool.ErrClosed)
 	got = h.statsCollector.ToProto(0)
-	require.EqualValues(t, 2, got.GetRawDestinationRefusedPacketProducts())
+	require.EqualValues(t, 3, got.GetRawDestinationRefusedPacketProducts())
 	require.Zero(t, got.GetShutdownDiscardedPacketProducts())
 }
 

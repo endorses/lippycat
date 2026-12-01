@@ -1594,6 +1594,7 @@ retained storage formats, signature domains and configured limits remain valid.
 - [x] Publish receiver-owned last received packet-batch reports through status/topology, CLI JSON and remote Nodes/Statistics, preserving source epochs, optional availability, replay/duplicate qualification and current ingress ownership without merging heartbeat counters.
 - [x] Classify terminal queued selection-revalidation refusals as a cumulative packet-product subset of legacy drops in hunter and native tap; preserve once-only accounting, source epochs, optional availability, saturation and independent heartbeat/received-batch diagnostics.
 - [ ] Separate selected products, intentional policy rejection, successful best-effort handoff, unique committed custody, exact final packet loss and event losses by stage/reason.
+- [x] Count selected finite reliable packet products refused by destination policy before staging. Keep that disposition separate from preselection queue retirement, shutdown, legacy drops and raw sequence assignment. [Source and processor evidence](../research/hunter-completeness-coverage.md#reliable-raw-destination-policy-refusal-diagnostics).
 - [x] Saturate processor packet-processing, successful upstream packet-handoff and exact-registration accepted-product counters; publish detached lifetime/overflow metadata through status/topology, JSON and remote diagnostics without merging source counters or changing receipt, replay, health or flow-control behavior.
 - [x] Saturate processor-owned packet-route drop and event-router loss observations across manager/router replacement; publish independent lifetimes and overflow markers through status/topology, JSON and remote diagnostics, preserve native event overflow, and saturate private virtual-interface error observations without changing exact custody or control behavior.
 - [x] Record hunter VoIP RTP attribution outcomes directly into the source/run collector across finite-pass, scoped-domain and forwarding-manager replacement; preserve coherent source overflow and saturating leaf/native snapshots without changing attribution or packet decisions.
@@ -15803,14 +15804,13 @@ malformed inputs, bounded backend results, and concurrent policy replacement.
 This completes the Phase 3 attribution comparison. CUDA and OpenCL device
 execution was unavailable. [Attribution coverage](../research/hunter-completeness-coverage.md#complete-batch-attribution).
 
-The hunter reports sealed raw packet products refused by destination policy
-before sequence assignment. The optional source counter is visible in the
-processor's current status and historical received-batch reports, CLI JSON,
-and remote Nodes and Statistics. Focused source, signed wire compatibility,
-and projection race tests pass. The real spool refusal test compiles and
-stops during secure-store initialization because the sandbox uses a different
-ancestor owner. It still needs host execution, and the broader telemetry rows
-remain open. [Destination refusal coverage](../research/hunter-completeness-coverage.md#reliable-raw-destination-policy-refusal-diagnostics).
+The hunter reports raw packet products refused by destination policy before
+sequence assignment, including selected finite reliable products waiting to
+stage. The optional source counter is visible in the processor's current
+status and historical received-batch reports, CLI JSON, and remote Nodes and
+Statistics. The secure-store and authenticated processor regressions pass
+outside the sandbox. The broader telemetry rows remain open.
+[Destination refusal coverage](../research/hunter-completeness-coverage.md#reliable-raw-destination-policy-refusal-diagnostics).
 
 Supported non-CUDA builds, test package compilation, vet and LI exclusion
 pass. All 47 manual checks pass with all 6,752 messages translated in German

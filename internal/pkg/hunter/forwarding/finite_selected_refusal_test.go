@@ -14,12 +14,22 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
-func TestFiniteSelectedRefusalKeepsQueueAndShutdownStagesIndependent(t *testing.T) {
+func TestFiniteSelectedRefusalKeepsQueueShutdownAndDestinationStagesIndependent(t *testing.T) {
 	for _, path := range []string{"raw", "detached"} {
-		for _, cause := range []string{"shutdown", "unclassified"} {
-			t.Run(path+"/"+cause, func(t *testing.T) {
+		for _, cause := range []struct {
+			name            string
+			decision        ProductionDecision
+			wantShutdown    uint64
+			wantDestination uint64
+		}{
+			{name: "shutdown", decision: ProductionShutdown, wantShutdown: 1},
+			{name: "destination", decision: ProductionDestinationRefused, wantDestination: 1},
+			{name: "unclassified", decision: ProductionRefused},
+		} {
+			t.Run(path+"/"+cause.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					first, candidate := replayQueuePacket(t, 1), replayQueuePacket(t, 2)
 					pool := payloadbudget.New(uint64(len(first.Data)))
@@ -31,6 +41,7 @@ func TestFiniteSelectedRefusalKeepsQueueAndShutdownStagesIndependent(t *testing.
 					defer buffer.Close()
 					q := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
 					c := stats.New()
+					c.EnableRawDestinationRefusalCounters()
 					decision := ProductionAdmitted
 					m, err := NewChecked(Config{
 						BatchSize: 1, BatchTimeout: time.Hour, ForwardingPayloadPool: pool, FiniteReplayQueue: q,
@@ -45,6 +56,8 @@ func TestFiniteSelectedRefusalKeepsQueueAndShutdownStagesIndependent(t *testing.
 					prefix := <-q.batches
 					require.True(t, prefix.Stats.ShutdownDiscardedPacketProductsKnown)
 					require.Zero(t, prefix.Stats.ShutdownDiscardedPacketProducts)
+					require.True(t, prefix.Stats.RawDestinationRefusedPacketProductsKnown)
+					require.Zero(t, prefix.Stats.RawDestinationRefusedPacketProducts)
 					var releases int
 					candidate.ReleaseCaptureSelection = func() { releases++ }
 					done := make(chan error, 1)
@@ -58,11 +71,7 @@ func TestFiniteSelectedRefusalKeepsQueueAndShutdownStagesIndependent(t *testing.
 					}()
 					synctest.Wait()
 					require.Empty(t, done, "the admitted prefix holds all available bytes")
-					if cause == "shutdown" {
-						decision = ProductionShutdown
-					} else {
-						decision = ProductionRefused
-					}
+					decision = cause.decision
 					releasePayloads(prefix.Packets)
 					if err := <-done; path == "raw" {
 						require.NoError(t, err)
@@ -71,11 +80,8 @@ func TestFiniteSelectedRefusalKeepsQueueAndShutdownStagesIndependent(t *testing.
 					}
 					after := c.ToProto(0)
 					require.Zero(t, after.GetCaptureQueueRetiredPacketProducts())
-					var wantShutdown uint64
-					if cause == "shutdown" {
-						wantShutdown = 1
-					}
-					require.Equal(t, wantShutdown, after.GetShutdownDiscardedPacketProducts())
+					require.Equal(t, cause.wantShutdown, after.GetShutdownDiscardedPacketProducts())
+					require.Equal(t, proto.Uint64(cause.wantDestination), after.RawDestinationRefusedPacketProducts)
 					require.Equal(t, 1, releases)
 					// A later capture input reaches the same gate before selection.
 					// It has its own queue retirement, including at the same cutoff.
@@ -90,9 +96,11 @@ func TestFiniteSelectedRefusalKeepsQueueAndShutdownStagesIndependent(t *testing.
 					final := c.ToProto(0)
 					require.EqualValues(t, 1, final.GetCaptureQueueRetiredPacketProducts())
 					require.Equal(t, after.GetShutdownDiscardedPacketProducts(), final.GetShutdownDiscardedPacketProducts())
+					require.Equal(t, after.RawDestinationRefusedPacketProducts, final.RawDestinationRefusedPacketProducts)
 					require.Equal(t, prefix.Stats.CounterEpoch, final.CounterEpoch)
 					require.EqualValues(t, 1, final.GetSelectedPacketProducts(), "only the sealed prefix reached final selection")
 					require.Zero(t, prefix.Stats.ShutdownDiscardedPacketProducts)
+					require.Zero(t, prefix.Stats.RawDestinationRefusedPacketProducts)
 					require.Zero(t, final.GetRetirementDiscards())
 					require.Zero(t, final.PacketsDropped)
 					require.Zero(t, final.GetQueuedBoundaryRefusedPacketProducts())

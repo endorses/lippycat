@@ -5412,9 +5412,9 @@ build matrix, test compilation, vet and LI exclusion also pass.
 
 ## Reliable raw destination policy refusal diagnostics
 
-A sealed selected product refused by the hunter's live destination policy
-check or the spool's atomic destination check is now counted once at that
-specific disposition boundary. The gate classifies its existing state
+A selected product refused before staging in finite reliable replay, at the
+live destination policy check, or at the spool's atomic destination check is
+counted once at its disposition boundary. The gate classifies its existing state
 observation without reading it again. Closed or uncertain storage still
 follows the fault path. The counter lives in the reliable raw source epoch.
 It uses sticky saturation and enters neither the legacy drop aggregate nor
@@ -5433,16 +5433,17 @@ unknown bytes through reserialization, retaining the signed batch digest.
 [Status projection](../../internal/pkg/processor/raw_destination_refusal_telemetry_test.go),
 [signed compatibility](../../internal/pkg/packetreceipt/raw_destination_refusals_compatibility_test.go).
 
-Focused ordinary and LI race tests passed for the source counters, sealed
-batch adapter, wire checks, and status and remote projections. The real
-spool gate regression compiles and stopped during secure-store initialization
-under the sandbox ancestor ownership check. It still needs host execution.
-The broader stage-accounting and end-to-end host qualification rows remain
-open. The prior offline verification record names its earlier source
-snapshot. The new fields and their source, processor and display projections
-extend eleven of those files and keep the earlier record as historical
-qualification.
-[Destination gate regressions](../../internal/pkg/hunter/raw_destination_refusals_test.go).
+The replay pressure tests switch the production gate while selected raw and
+detached products are waiting for forwarding space. Both paths count the
+observed destination refusal once, retain the accepted prefix and release the
+refused product. The host regression checks each gate against an actual blocked
+spool and verifies that the refusal consumes no sequence number and adds no
+durable loss. A mutual-TLS heartbeat carries the finite pre-staging count into
+processor status and topology while the queue retirement, shutdown, and legacy
+drop totals stay zero. Focused ordinary and LI race tests cover the source,
+wire and status projections. [Replay pressure tests](../../internal/pkg/hunter/forwarding/finite_selected_refusal_test.go),
+[destination gate tests](../../internal/pkg/hunter/raw_destination_refusals_test.go) and
+[processor heartbeat regression](../../internal/pkg/hunter/finite_selected_shutdown_integration_test.go).
 
 ## Physical file identity across replay and forwarding
 

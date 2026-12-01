@@ -202,6 +202,7 @@ const (
 	ProductionRefused ProductionDecision = iota
 	ProductionAdmitted
 	ProductionShutdown
+	ProductionDestinationRefused
 )
 
 // Config contains forwarding configuration

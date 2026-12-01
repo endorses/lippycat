@@ -387,6 +387,8 @@ func (h *Hunter) forwardingProductionDecision() forwarding.ProductionDecision {
 		return forwarding.ProductionAdmitted
 	case packetProductionShutdown:
 		return forwarding.ProductionShutdown
+	case packetProductionDestinationRefused:
+		return forwarding.ProductionDestinationRefused
 	default:
 		return forwarding.ProductionRefused
 	}

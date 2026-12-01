@@ -31,7 +31,7 @@ type hunterVoIPConfig struct {
 
 func bindHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) error {
 	cmdutil.WrapBoolFlag(flags.Lookup(hunterVoIPUDPOnlySetting.Flag), hunterVoIPUDPOnlySetting)
-	for _, setting := range []cmdutil.BoolSetting{hunterVoIPUDPOnlySetting, hunterconfig.PreserveFragmentOriginalsSetting, hunterconfig.PreserveTCPOriginalsSetting} {
+	for _, setting := range []cmdutil.BoolSetting{hunterVoIPUDPOnlySetting, hunterconfig.PreserveFragmentOriginalsSetting, hunterconfig.PreserveTCPOriginalsSetting, hunterconfig.PreserveFragmentedTCPOriginalsSetting} {
 		if err := v.BindPFlag(setting.Key, flags.Lookup(setting.Flag)); err != nil {
 			return fmt.Errorf("bind VoIP boolean policy: %w", err)
 		}

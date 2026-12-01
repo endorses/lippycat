@@ -33,6 +33,7 @@ type tcpOriginalMarker struct {
 	parserGeneration uint64
 	sequence         reassembly.Sequence
 	payload          int
+	wireFragment     bool
 }
 
 type tcpPhysicalOriginal struct {
@@ -131,10 +132,16 @@ func RetainTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (mark
 }
 
 // RetainFiniteFragmentTCPOriginal owns the verified physical backing of one
-// Ethernet TCP segment for single-file tap PCAP output. The original TCP wire
-// sidecar requires a full TCP header in each record. Use RetainTCPOriginal for
-// captures that can forward those sidecars.
+// Ethernet TCP segment for single-file tap PCAP output.
 func RetainFiniteFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (marker any, release func(), err error) {
+	return retainFiniteFragmentTCPOriginal(info, owner, false)
+}
+
+func retainFiniteWireFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (marker any, release func(), err error) {
+	return retainFiniteFragmentTCPOriginal(info, owner, true)
+}
+
+func retainFiniteFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner, wire bool) (marker any, release func(), err error) {
 	group, p := info.FragmentOriginalRecords(), info.Provenance
 	if group.Len() == 0 || group.PhysicalPolicyGeneration() != 0 || p == nil || p.Context.TimestampMissing ||
 		info.LinkType != layers.LinkTypeEthernet || p.OriginalLinkType != info.LinkType || p.EffectiveLinkType != info.LinkType ||
@@ -148,7 +155,7 @@ func RetainFiniteFragmentTCPOriginal(info capture.PacketInfo, owner *sipretentio
 		return nil, nil, nil
 	}
 	observation := tcpOriginalObservation{ordinal: p.PhysicalOrdinal}
-	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner)
+	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner, wire)
 }
 
 // RetainLiveFragmentTCPOriginal owns the verified physical backing of one
@@ -179,14 +186,15 @@ func RetainLiveFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.
 	if _, err := capture.VerifyLiveFragmentRecipeScope(group, info.Packet.Data(), info.LinkType, nil); err != nil {
 		return nil, nil, nil
 	}
-	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner)
+	return retainVerifiedFragmentTCPOriginal(info, group, tcp, encapsulation, observation, owner, false)
 }
 
-func retainVerifiedFragmentTCPOriginal(info capture.PacketInfo, group *packetview.FragmentOriginals, tcp *layers.TCP, encapsulation observationscope.Scope, observation tcpOriginalObservation, owner *sipretention.Owner) (any, func(), error) {
+func retainVerifiedFragmentTCPOriginal(info capture.PacketInfo, group *packetview.FragmentOriginals, tcp *layers.TCP, encapsulation observationscope.Scope, observation tcpOriginalObservation, owner *sipretention.Owner, wire bool) (any, func(), error) {
 	payload := uint64(0)
 	for i := 0; i < group.Len(); i++ {
-		raw, _, ci, _, known := group.Record(i)
-		if !known || ci.Timestamp.IsZero() || ci.Length != len(raw) {
+		raw, link, ci, _, known := group.Record(i)
+		if !known || ci.Timestamp.IsZero() || ci.Length != len(raw) ||
+			wire && !capture.OfflineTCPFragmentRecordEligible(raw, link, ci, info.Provenance.Context) {
 			return nil, nil, nil
 		}
 		payload += uint64(len(raw))
@@ -201,6 +209,7 @@ func retainVerifiedFragmentTCPOriginal(info capture.PacketInfo, group *packetvie
 		return nil, nil, err
 	}
 	original := newTCPOriginalMarker(info, tcp, encapsulation, observation, claim)
+	original.wireFragment = wire
 	original.fragments = make([]tcpPhysicalOriginal, group.Len())
 	for i := range original.fragments {
 		raw, link, ci, ordinal, _ := group.Record(i)
@@ -365,6 +374,7 @@ type tcpOriginalGroup struct {
 	ordinals     []uint64
 	live         packetview.LiveTCPProvenance
 	hasFragments bool
+	completions  []packetview.TCPFragmentCompletion
 }
 
 // Sort records and ordinals together before publishing the group.
@@ -373,6 +383,9 @@ func (g *tcpOriginalGroup) Less(i, j int) bool { return g.ordinals[i] < g.ordina
 func (g *tcpOriginalGroup) Swap(i, j int) {
 	g.records[i], g.records[j] = g.records[j], g.records[i]
 	g.ordinals[i], g.ordinals[j] = g.ordinals[j], g.ordinals[i]
+	if g.completions != nil {
+		g.completions[i], g.completions[j] = g.completions[j], g.completions[i]
+	}
 }
 
 // FiniteOrdinals returns borrowed file positions for the finite TCP wire
@@ -387,6 +400,20 @@ func (g *TCPContributors) FiniteOrdinals() []uint64 {
 		return nil
 	}
 	return g.group.ordinals
+}
+
+// finiteReplayObservation returns record positions and optional per-record
+// fragment membership. Both slices borrow the contributor owner's lease.
+func (g *TCPContributors) finiteReplayObservation() ([]uint64, []packetview.TCPFragmentCompletion) {
+	if g == nil {
+		return nil, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.group == nil || g.group.live.PolicyGeneration != 0 || g.group.hasFragments && g.group.completions == nil {
+		return nil, nil
+	}
+	return g.group.ordinals, g.group.completions
 }
 
 // Records returns borrowed records in physical capture order. The slice and
@@ -462,7 +489,7 @@ func (g *TCPContributors) Release() {
 		for _, marker := range group.markers {
 			marker.release(1)
 		}
-		group.markers, group.records, group.ordinals = nil, nil, nil
+		group.markers, group.records, group.ordinals, group.completions = nil, nil, nil, nil
 		group.lease.Release()
 	}
 	claim.Release()
@@ -519,6 +546,7 @@ func visitExactTCPOriginals(spans []sipRetainedRange, begin, end int64, visit fu
 func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TCPContributors, error) {
 	var markerCount, recordCount int
 	var tooManyRecords, hasFragments bool
+	wireFragments := true
 	var completion *tcpOriginalMarker
 	if !visitExactTCPOriginals(s.retained, begin, end, func(original *tcpOriginalMarker) {
 		markerCount++
@@ -529,6 +557,9 @@ func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TC
 		}
 		recordCount += members
 		hasFragments = hasFragments || len(original.fragments) != 0
+		if len(original.fragments) != 0 && !original.wireFragment {
+			wireFragments = false
+		}
 		completion = original
 	}) {
 		return nil, nil
@@ -536,6 +567,10 @@ func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TC
 	fixed := uint64(unsafe.Sizeof(tcpOriginalGroup{}) + unsafe.Sizeof(TCPContributors{}))
 	perMarker := uint64(unsafe.Sizeof((*tcpOriginalMarker)(nil)))
 	perRecord := uint64(unsafe.Sizeof((*packetview.OriginalRecord)(nil)) + unsafe.Sizeof(uint64(0)))
+	wireFragments = hasFragments && wireFragments
+	if wireFragments {
+		perRecord += uint64(unsafe.Sizeof(packetview.TCPFragmentCompletion{}))
+	}
 	if tooManyRecords || uint64(recordCount) > (math.MaxUint64-fixed)/(perMarker+perRecord) {
 		return nil, sipretention.ErrTooLarge
 	}
@@ -547,18 +582,24 @@ func (s *bufferedSIPStream) retainExactTCPOriginalsLocked(begin, end int64) (*TC
 		lease: claim, markers: make([]*tcpOriginalMarker, 0, markerCount), hasFragments: hasFragments,
 		records: make([]*packetview.OriginalRecord, 0, recordCount), ordinals: make([]uint64, 0, recordCount),
 	}
-	add := func(record *packetview.OriginalRecord, ordinal uint64) {
+	if wireFragments {
+		group.completions = make([]packetview.TCPFragmentCompletion, 0, recordCount)
+	}
+	add := func(record *packetview.OriginalRecord, ordinal uint64, completion packetview.TCPFragmentCompletion) {
 		group.records = append(group.records, record)
 		group.ordinals = append(group.ordinals, ordinal)
+		if wireFragments {
+			group.completions = append(group.completions, completion)
+		}
 	}
 	visitExactTCPOriginals(s.retained, begin, end, func(original *tcpOriginalMarker) {
 		group.markers = append(group.markers, original)
 		if len(original.fragments) == 0 {
-			add(original.record, original.observation.ordinal)
+			add(original.record, original.observation.ordinal, packetview.TCPFragmentCompletion{})
 			return
 		}
 		for _, member := range original.fragments {
-			add(member.record, member.ordinal)
+			add(member.record, member.ordinal, packetview.TCPFragmentCompletion{Ordinal: original.observation.ordinal, Known: true})
 		}
 	})
 	sort.Sort(group)

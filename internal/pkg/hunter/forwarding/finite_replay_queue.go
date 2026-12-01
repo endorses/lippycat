@@ -158,7 +158,17 @@ func (m *Manager) markDeliveryIncomplete() {
 	}
 }
 
-func encodeFiniteReplayBatch(preserveFragments, preserveTCP bool, batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
+func (c Config) offlineTCPOriginalsVersion() uint32 {
+	if c.PreserveFragmentedTCPOriginals {
+		return packetwire.DirectOfflineTCPOriginalsVersion
+	}
+	if c.PreserveTCPOriginals {
+		return packetwire.OfflineTCPOriginalsVersion
+	}
+	return 0
+}
+
+func encodeFiniteReplayBatch(preserveFragments bool, requiredTCPVersion uint32, batch *pipeline.PacketBatch, stream data.DataService_StreamPacketsClient) (*data.PacketBatch, error) {
 	version := packetwire.PeerOfflineProvenanceVersion(stream)
 	if version != packetwire.OfflineProvenanceVersion {
 		return nil, packetwire.ErrOfflineProvenanceUnsupported
@@ -175,18 +185,18 @@ func encodeFiniteReplayBatch(preserveFragments, preserveTCP bool, batch *pipelin
 	if peer, ok := stream.(interface{ OfflineTCPOriginalsVersion() uint32 }); ok {
 		tcpVersion = peer.OfflineTCPOriginalsVersion()
 	}
-	if preserveTCP {
-		if tcpVersion != packetwire.OfflineTCPOriginalsVersion || preserveFragments || fragments != 0 || recipeVersion != 0 ||
+	if requiredTCPVersion != 0 {
+		if tcpVersion != requiredTCPVersion || preserveFragments || fragments != 0 || recipeVersion != 0 ||
 			packetwire.PeerPacketViewProfile(stream) != packetwire.OriginalPacketViewProfile {
 			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 		}
-		return grpcadapter.ToPacketBatchWithOfflineTCPOriginals(batch)
+		return grpcadapter.ToPacketBatchWithOfflineTCPOriginalsForVersion(batch, requiredTCPVersion)
 	}
 	if tcpVersion != 0 {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	for _, packet := range batch.Packets {
-		if packet != nil && (len(packet.TCPOriginals) != 0 || len(packet.TCPOriginalOrdinals) != 0) {
+		if packet != nil && (len(packet.TCPOriginals) != 0 || len(packet.TCPOriginalOrdinals) != 0 || len(packet.OfflineTCPOriginalFragmentCompletions) != 0) {
 			return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 		}
 	}
@@ -245,6 +255,7 @@ func (m *Manager) projectIndependentTCPSelection(packet *pipeline.PacketEnvelope
 	}
 	packet.TCPOriginals = nil
 	packet.TCPOriginalOrdinals = nil
+	packet.OfflineTCPOriginalFragmentCompletions = nil
 	packet.LiveTCPProvenance = nil
 }
 

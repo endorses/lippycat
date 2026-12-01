@@ -1217,6 +1217,9 @@ message OfflineTCPRecord {
     bytes data = 1;
     OfflineCaptureInfo capture = 2;
     uint64 physical_ordinal = 3;
+    // Direct finite TCP originals v2 binds IP fragments of one TCP segment
+    // to the physical record that completed reassembly. Absent for native TCP.
+    optional uint64 fragment_completion_ordinal = 4;
 }
 
 message LiveTCPOriginals {

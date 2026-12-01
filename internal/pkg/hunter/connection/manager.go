@@ -89,6 +89,8 @@ type Config struct {
 	// PreserveTCPOriginals requires the authenticated finite TCP replay profile,
 	// including recovery from previously prepared reliable storage.
 	PreserveTCPOriginals bool
+	// PreserveFragmentedTCPOriginals selects the direct finite TCP sidecar with IP fragment membership.
+	PreserveFragmentedTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
 	// PreserveLiveFragmentOriginals requires the authenticated live packet profile.
@@ -981,14 +983,18 @@ func (m *Manager) register() error {
 	if m.config.PreserveFragmentOriginals && m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil) {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
-	if m.config.PreserveTCPOriginals && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
+	tcpOriginalsVersion := m.config.offlineTCPOriginalsVersion()
+	if m.config.PreserveFragmentedTCPOriginals && m.config.OpenPacketStream != nil {
+		return packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	if tcpOriginalsVersion != 0 && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
 		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveLiveTCPOriginals) || m.config.EventFallbackToPackets ||
 		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
 		m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if m.config.PreserveLiveTCPOriginals && (m.config.BestEffortReplayIdentity != nil || m.config.OpenPacketStream == nil &&
-		(!m.config.VoIPMode || m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveTCPOriginals) || m.config.EventFallbackToPackets ||
+		(!m.config.VoIPMode || m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || tcpOriginalsVersion != 0) || m.config.EventFallbackToPackets ||
 		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
 		m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
@@ -1087,8 +1093,8 @@ func (m *Manager) register() error {
 		req.FragmentViewRecipeVersion = packetwire.FragmentViewRecipeVersion
 		req.ReliableFragmentReplay = m.config.OpenPacketStream != nil
 	}
-	if m.config.PreserveTCPOriginals {
-		req.OfflineTcpOriginalsVersion = packetwire.OfflineTCPOriginalsVersion
+	if tcpOriginalsVersion != 0 {
+		req.OfflineTcpOriginalsVersion = tcpOriginalsVersion
 		req.ReliableOfflineTcpOriginals = m.config.OpenPacketStream != nil
 	}
 	if m.config.PreserveLiveTCPOriginals {
@@ -1414,10 +1420,7 @@ func (m *Manager) startStreamingOnConnection(setup context.Context, dataConn *gr
 	if control.FragmentViewRecipeVersion != m.registration.GetFragmentViewRecipeVersion() || control.FragmentViewRecipeVersion > packetwire.FragmentViewRecipeVersion || control.FragmentViewRecipeVersion != 0 && requiredFragments == 0 {
 		return fmt.Errorf("packet readiness fragment view recipe selection: %w", packetwire.ErrFragmentViewRecipeUnsupported)
 	}
-	var requiredTCPOriginals uint32
-	if m.config.PreserveTCPOriginals {
-		requiredTCPOriginals = packetwire.OfflineTCPOriginalsVersion
-	}
+	requiredTCPOriginals := m.config.offlineTCPOriginalsVersion()
 	if control.OfflineTcpOriginalsVersion != requiredTCPOriginals || m.registration.GetOfflineTcpOriginalsVersion() != requiredTCPOriginals ||
 		requiredTCPOriginals != 0 && (replay == nil && m.config.OpenPacketStream == nil || !streamregistration.Packet.Required(lifetime) || profile != packetwire.OriginalPacketViewProfile) {
 		return fmt.Errorf("packet readiness TCP originals selection: %w", packetwire.ErrOfflineTCPOriginalsUnsupported)

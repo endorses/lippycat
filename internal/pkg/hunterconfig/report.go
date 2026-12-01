@@ -135,11 +135,14 @@ func (r Resources) Report(source string) (Report, error) {
 	if source == "live" {
 		tcpScope = "voip_tcp_live_capture"
 	}
+	tcpOriginalsAvailable := !eventMode && !r.DiskEnabled && !r.preserveFragmentOriginals && !r.transport.Insecure && !r.transport.SkipVerify
 	tcpOriginals := add(PreserveTCPOriginalsSetting.Key, r.preserveTCPOriginals, r.preserveTCPOriginals, "boolean", "boolean", tcpScope, "",
-		!eventMode && !r.DiskEnabled && !r.preserveFragmentOriginals && !r.transport.Insecure && !r.transport.SkipVerify)
+		tcpOriginalsAvailable && !r.preserveFragmentedTCPOriginals)
 	if source == "live" && tcpOriginals.Status == "active" {
 		tcpOriginals.Backend = &Backend{Availability: "unavailable", Reason: "capture_not_started"}
 	}
+	add(PreserveFragmentedTCPOriginalsSetting.Key, r.preserveFragmentedTCPOriginals, r.preserveFragmentedTCPOriginals,
+		"boolean", "boolean", "voip_tcp_direct_file_replay", "offline", tcpOriginalsAvailable && r.packetProfile.effective == "best_effort")
 	add(EventSpoolBytesSetting.Key, r.EventSpoolMaxBytes, r.EventSpoolMaxBytes, "bytes", "bytes", "hunter_event_spool", "", eventMode)
 	add(EventSpoolMaxAgeKey, r.EventSpoolMaxAge.String(), int64(r.EventSpoolMaxAge), "Go_duration", "nanoseconds", "hunter_event_spool", "", eventMode)
 	add(EventSpoolExhaustionPolicySetting.Key, r.requestedSpoolPolicy, r.effectiveSpoolPolicy, "policy", "policy", "hunter_event_spool", "", eventMode)

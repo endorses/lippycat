@@ -405,8 +405,10 @@ func (m *Manager) RegisterContext(ctx context.Context, hunterID, hostname string
 		m.mu.Unlock()
 		return nil, false, errors.New("live physical fragment originals require an authenticated versioned live packet contract")
 	}
-	if contract.ReliableOfflineTCPOriginals && contract.OfflineTCPOriginalsVersion == 0 ||
-		contract.OfflineTCPOriginalsVersion != 0 && (contract.OfflineTCPOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+	tcpVersion := contract.OfflineTCPOriginalsVersion
+	if contract.ReliableOfflineTCPOriginals && tcpVersion == 0 ||
+		tcpVersion != 0 && (!packetwire.SupportsDirectOfflineTCPOriginalsVersion(tcpVersion) ||
+			tcpVersion == packetwire.DirectOfflineTCPOriginalsVersion && (contract.ReliableOfflineTCPOriginals || contract.LiveTCPOriginalsVersion != 0) ||
 			offline != packetwire.OfflineProvenanceVersion ||
 			contract.FragmentOriginalsVersion != 0 && !contract.ReliableOfflineTCPOriginals ||
 			contract.LiveFragmentOriginalsVersion != 0 && (!contract.ReliableOfflineTCPOriginals || !contract.ReliableLiveFragmentCapture) ||

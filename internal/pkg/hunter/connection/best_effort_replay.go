@@ -18,6 +18,16 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+func (c Config) offlineTCPOriginalsVersion() uint32 {
+	if c.PreserveFragmentedTCPOriginals {
+		return packetwire.DirectOfflineTCPOriginalsVersion
+	}
+	if c.PreserveTCPOriginals {
+		return packetwire.OfflineTCPOriginalsVersion
+	}
+	return 0
+}
+
 func (m *Manager) hasReadyBestEffortReplay() bool {
 	return m.config.BestEffortReplayIdentity != nil && m.hadReadyRegistration.Load()
 }
@@ -174,8 +184,8 @@ func (s *bestEffortReplayStream) SendReplayBatch(batch *data.PacketBatch, admit 
 	if err := packetwire.ValidateBatchLinkTypes(wire, s.RawLinkTypeBits()); err != nil {
 		return err
 	}
-	if s.offlineTCPOriginalsVersion == packetwire.OfflineTCPOriginalsVersion {
-		if err := packetwire.ValidateBatchWithOfflineTCPOriginals(wire, s.PacketViewProfile()); err != nil {
+	if s.offlineTCPOriginalsVersion != 0 {
+		if err := packetwire.ValidateBatchWithOfflineTCPOriginalsForVersion(wire, s.PacketViewProfile(), s.offlineTCPOriginalsVersion); err != nil {
 			return err
 		}
 	} else if s.fragmentOriginalsVersion == packetwire.FragmentOriginalsVersion {

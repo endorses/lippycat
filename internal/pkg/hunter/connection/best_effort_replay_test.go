@@ -103,7 +103,16 @@ func TestBestEffortReplayConnectFencesPolicyAndForwardingUntilFileIngressReady(t
 }
 
 func TestTCPOriginalsRequireExactRegistrationAndEveryReadiness(t *testing.T) {
-	const version = packetwire.OfflineTCPOriginalsVersion
+	t.Run("v1", func(t *testing.T) {
+		checkTCPOriginalsRegistrationAndReadiness(t, packetwire.OfflineTCPOriginalsVersion, packetwire.DirectOfflineTCPOriginalsVersion)
+	})
+	t.Run("v2", func(t *testing.T) {
+		checkTCPOriginalsRegistrationAndReadiness(t, packetwire.DirectOfflineTCPOriginalsVersion, packetwire.OfflineTCPOriginalsVersion)
+	})
+}
+
+func checkTCPOriginalsRegistrationAndReadiness(t *testing.T, version, otherVersion uint32) {
+	t.Helper()
 	for _, row := range []struct {
 		name                            string
 		offered                         bool
@@ -112,17 +121,19 @@ func TestTCPOriginalsRequireExactRegistrationAndEveryReadiness(t *testing.T) {
 	}{
 		{"unsolicited registration", false, version, 0, true, false, false},
 		{"legacy registration", true, 0, 0, true, false, false},
-		{"future registration", true, version + 1, 0, true, false, false},
+		{"different registration", true, otherVersion, 0, true, false, false},
 		{"missing registration binding", true, version, version, false, false, false},
 		{"unsolicited readiness", false, 0, version, true, true, false},
 		{"legacy readiness", true, version, 0, true, true, false},
-		{"future readiness", true, version, version + 1, true, true, false},
+		{"different readiness", true, version, otherVersion, true, true, false},
 		{"exact", true, version, version, true, true, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			m, client := newLegacyProcessorManager("packets", false)
 			m.connCtx = t.Context()
-			m.config.VoIPMode, m.config.PreserveTCPOriginals = true, row.offered
+			m.config.VoIPMode = true
+			m.config.PreserveTCPOriginals = row.offered && version == packetwire.OfflineTCPOriginalsVersion
+			m.config.PreserveFragmentedTCPOriginals = row.offered && version == packetwire.DirectOfflineTCPOriginalsVersion
 			m.config.TLSEnabled, m.config.TLSCertFile, m.config.TLSKeyFile = true, "cert.pem", "key.pem"
 			id := packetwire.BestEffortReplayIdentity{ProducerSessionID: "finite-pass", CaptureEpoch: "transport-epoch"}
 			m.config.BestEffortReplayIdentity = func() (packetwire.BestEffortReplayIdentity, error) { return id, nil }
@@ -156,7 +167,7 @@ func TestTCPOriginalsRequireExactRegistrationAndEveryReadiness(t *testing.T) {
 			}
 			require.NoError(t, err)
 			stream := m.stream.(*bestEffortReplayStream)
-			require.Equal(t, uint32(version), stream.OfflineTCPOriginalsVersion())
+			require.Equal(t, version, stream.OfflineTCPOriginalsVersion())
 			sink.control = &data.StreamControl{OfflineTcpOriginalsVersion: version}
 			_, err = stream.Recv()
 			require.Error(t, err)

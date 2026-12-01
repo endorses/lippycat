@@ -92,6 +92,7 @@ type Resources struct {
 	OfflinePace                                          bool
 	preserveFragmentOriginals                            bool
 	preserveTCPOriginals                                 bool
+	preserveFragmentedTCPOriginals                       bool
 	sources                                              map[string]cmdutil.SettingSource
 }
 
@@ -339,6 +340,10 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	r.preserveTCPOriginals, r.sources[PreserveTCPOriginalsSetting.Key], err = PreserveTCPOriginalsSetting.ResolveWithSource(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	r.preserveFragmentedTCPOriginals, r.sources[PreserveFragmentedTCPOriginalsSetting.Key], err = PreserveFragmentedTCPOriginalsSetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

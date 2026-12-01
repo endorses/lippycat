@@ -26,6 +26,17 @@ func (p *Processor) supportsOfflineTCPReplayRoute() bool {
 		p.supportsLiveFragmentPacketRelay() && p.upstreamManager.SupportsOfflineTCPOriginals()
 }
 
+func (p *Processor) supportsOfflineTCPReplayVersion(version uint32) bool {
+	switch version {
+	case packetwire.OfflineTCPOriginalsVersion:
+		return p.supportsOfflineTCPReplayRoute()
+	case packetwire.DirectOfflineTCPOriginalsVersion:
+		return p.supportsOfflineTCPOriginals()
+	default:
+		return false
+	}
+}
+
 func (p *Processor) supportsReliableOfflineTCPOriginals() bool {
 	return p.supportsOfflineTCPOriginals() && p.packetCustody != nil
 }
@@ -42,15 +53,17 @@ func (p *Processor) supportsReliableOfflineTCPReplayRoute() bool {
 }
 
 func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *management.HunterRegistration, packetVersion, offline uint32, mode management.ForwardingMode) error {
-	if req.OfflineTcpOriginalsVersion == 0 {
+	version := req.OfflineTcpOriginalsVersion
+	if version == 0 {
 		if req.ReliableOfflineTcpOriginals {
 			return status.Error(codes.InvalidArgument, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 		}
 		return nil
 	}
-	if req.OfflineTcpOriginalsVersion != packetwire.OfflineTCPOriginalsVersion ||
+	if !packetwire.SupportsDirectOfflineTCPOriginalsVersion(version) ||
 		packetVersion != streamregistration.Version || offline != packetwire.OfflineProvenanceVersion ||
 		mode != management.ForwardingMode_FORWARDING_MODE_PACKETS ||
+		version == packetwire.DirectOfflineTCPOriginalsVersion && (req.ReliableOfflineTcpOriginals || req.LiveTcpOriginalsVersion != 0) ||
 		req.FragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableFragmentReplay) ||
 		req.LiveFragmentOriginalsVersion != 0 && (!req.ReliableOfflineTcpOriginals || !req.ReliableLiveFragmentCapture) {
 		return status.Error(codes.InvalidArgument, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
@@ -59,7 +72,7 @@ func (p *Processor) checkOfflineTCPRegistration(ctx context.Context, req *manage
 		return status.Error(codes.Unauthenticated, "TCP SIP original registration must match the verified client certificate")
 	}
 	if req.ReliableOfflineTcpOriginals && !p.supportsReliableOfflineTCPReplayRoute() ||
-		!req.ReliableOfflineTcpOriginals && !p.supportsOfflineTCPReplayRoute() {
+		!req.ReliableOfflineTcpOriginals && !p.supportsOfflineTCPReplayVersion(version) {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	return nil
@@ -106,14 +119,14 @@ func checkOfflineTCPReplayBatch(wire *data.PacketBatch, bits uint32) error {
 	return nil
 }
 
-func (p *Processor) decodeOfflineTCPReplayBatch(wire *data.PacketBatch, bits uint32) (*source.PacketBatch, error) {
+func (p *Processor) decodeOfflineTCPReplayBatch(wire *data.PacketBatch, bits, version uint32) (*source.PacketBatch, error) {
 	if !p.supportsOfflineTCPOriginals() {
 		return nil, status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
 	if err := checkOfflineTCPReplayBatch(wire, bits); err != nil {
 		return nil, err
 	}
-	batch, err := source.FromProtoBatchWithOfflineTCPOriginalsE(wire)
+	batch, err := source.FromProtoBatchWithOfflineTCPOriginalsForVersionE(wire, version)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}

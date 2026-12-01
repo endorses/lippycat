@@ -218,6 +218,8 @@ type Config struct {
 	PreserveFragmentOriginals bool
 	// PreserveTCPOriginals requires the authenticated finite TCP profile.
 	PreserveTCPOriginals bool
+	// PreserveFragmentedTCPOriginals requires direct finite TCP originals with fragment membership.
+	PreserveFragmentedTCPOriginals bool
 	// PreserveLiveTCPOriginals requires authenticated live packet readiness.
 	PreserveLiveTCPOriginals bool
 	// The native live source owns physical policy generations from capture
@@ -428,6 +430,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	}
 	if config.PreserveTCPOriginals && (config.FiniteReplayQueue == nil && config.BatchSink == nil || config.DurableSendNext != nil || config.DiskBufferEnabled ||
 		config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals || config.PreserveLiveTCPOriginals || config.RequireCaptureProvenance) {
+		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
+	}
+	if config.PreserveFragmentedTCPOriginals && (!config.PreserveTCPOriginals || config.FiniteReplayQueue == nil) {
 		return nil, packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if config.PreserveLiveTCPOriginals && (config.PreserveFragmentOriginals || config.PreserveLiveFragmentOriginals ||
@@ -1930,6 +1935,12 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		if (m.config.PreserveTCPOriginals || m.config.PreserveLiveTCPOriginals) && len(envelope.TCPOriginals) != 0 {
 			m.projectIndependentTCPSelection(envelope)
 		}
+		if m.config.PreserveFragmentedTCPOriginals && envelope.Source.Kind == pipeline.SourcePCAPReplay {
+			// These groups backed local IP reassembly. The queue's payload
+			// lease still owns them through send because packet metadata can
+			// reference them. Only TCP membership is represented on this wire.
+			envelope.FragmentOriginals = nil
+		}
 		kept = append(kept, envelope)
 	}
 	clear(batch.Packets[len(kept):])
@@ -1955,7 +1966,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 	var wireBatch *data.PacketBatch
 	var err error
 	if m.config.FiniteReplayQueue != nil {
-		wireBatch, err = encodeFiniteReplayBatch(m.config.PreserveFragmentOriginals, m.config.PreserveTCPOriginals, batch, stream)
+		wireBatch, err = encodeFiniteReplayBatch(m.config.PreserveFragmentOriginals, m.config.offlineTCPOriginalsVersion(), batch, stream)
 	} else if m.config.PreserveLiveFragmentOriginals {
 		wireBatch, err = encodeLiveFragmentBatch(batch, stream)
 	} else if m.config.PreserveLiveTCPOriginals {

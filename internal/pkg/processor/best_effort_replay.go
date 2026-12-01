@@ -385,6 +385,9 @@ func (p *Processor) streamPreparedBestEffortReplay(ctx context.Context, id packe
 	if ingress.offlineTCPOriginalsVersion != 0 && !p.supportsOfflineTCPOriginals() {
 		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 	}
+	if ingress.offlineTCPOriginalsVersion == packetwire.DirectOfflineTCPOriginalsVersion && ingress.peer.relayID != "" {
+		return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
+	}
 	if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {
 		return status.Error(codes.FailedPrecondition, "upstream packet output does not support offline provenance")
 	}
@@ -543,7 +546,7 @@ func (p *Processor) acceptBestEffortReplayBatch(ctx context.Context, ingress bes
 	var batch *source.PacketBatch
 	var err error
 	if pass.offlineTCPOriginalsVersion != 0 {
-		batch, err = p.decodeOfflineTCPReplayBatch(wire, ingress.rawLinkTypeBits)
+		batch, err = p.decodeOfflineTCPReplayBatch(wire, ingress.rawLinkTypeBits, pass.offlineTCPOriginalsVersion)
 	} else {
 		batch, err = decodeBestEffortReplayBatch(wire, ingress.rawLinkTypeBits, pass.fragmentOriginalsVersion, pass.fragmentViewRecipeVersion)
 	}

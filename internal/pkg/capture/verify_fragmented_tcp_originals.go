@@ -1,0 +1,121 @@
+package capture
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/endorses/lippycat/internal/pkg/constants"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+)
+
+// OfflineTCPFragmentRecordEligible allows a finite producer to use its
+// logical SIP synthesis when a borrowed physical fragment is ineligible.
+func OfflineTCPFragmentRecordEligible(raw []byte, link layers.LinkType, ci gopacket.CaptureInfo, context offline.CaptureContext) bool {
+	return link == layers.LinkTypeEthernet && eligiblePhysicalTCPFragment(raw, ci, context)
+}
+
+// VerifyOfflineFragmentedTCPSIPOriginals proves one selected SIP message from
+// native TCP segments and optionally reassembled groups of physical fragments.
+// The retained result uses the original file order and capture metadata.
+func VerifyOfflineFragmentedTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (sip.Event, observationscope.Scope, error) {
+	var noScope observationscope.Scope
+	if len(records) > constants.MaxIPFragmentRecords || len(records) != 0 &&
+		(provenance.OriginalLinkType != layers.LinkTypeEthernet || provenance.EffectiveLinkType != layers.LinkTypeEthernet) {
+		return sip.Event{}, noScope, errors.New("invalid direct finite TCP SIP record count or link type")
+	}
+	segments, err := projectOfflineTCPSegments(records, provenance.Context)
+	if err != nil {
+		return sip.Event{}, noScope, err
+	}
+	return verifyOfflineTCPSIPOriginals(records, segments, logical, provenance)
+}
+
+// projectOfflineTCPSegments replaces each exact group only in the verification
+// view. Its completing fragment remains the segment's physical observation.
+func projectOfflineTCPSegments(records []packetview.TCPOriginalRecord, context offline.CaptureContext) ([]packetview.TCPOriginalRecord, error) {
+	segments := make([]packetview.TCPOriginalRecord, 0, len(records))
+	pending := make(map[uint64]borrowedTCPFragments)
+	for i, record := range records {
+		if i > 0 && records[i-1].PhysicalOrdinal >= record.PhysicalOrdinal {
+			return nil, errors.New("direct finite TCP SIP records change physical order")
+		}
+		completion := record.FragmentCompletion
+		if !completion.Known {
+			segments = append(segments, record)
+			continue
+		}
+		if completion.Ordinal < record.PhysicalOrdinal {
+			return nil, errors.New("TCP SIP fragment follows its claimed completion")
+		}
+		members := append(pending[completion.Ordinal], record)
+		if record.PhysicalOrdinal < completion.Ordinal {
+			pending[completion.Ordinal] = members
+			continue
+		}
+		rebuilt, err := reconstructTCPFragmentGroup(members, context)
+		if err != nil {
+			return nil, fmt.Errorf("TCP SIP fragment completion %d: %w", completion.Ordinal, err)
+		}
+		delete(pending, completion.Ordinal)
+		record.Data = rebuilt.Data()
+		segments = append(segments, record)
+	}
+	if len(pending) != 0 {
+		return nil, errors.New("TCP SIP fragment group has no completing record")
+	}
+	return segments, nil
+}
+
+type borrowedTCPFragments []packetview.TCPOriginalRecord
+
+func (g borrowedTCPFragments) Len() int { return len(g) }
+
+func (g borrowedTCPFragments) Record(i int) ([]byte, layers.LinkType, gopacket.CaptureInfo, uint64, bool) {
+	member := g[i]
+	return member.Data, layers.LinkTypeEthernet, member.Capture, member.PhysicalOrdinal, true
+}
+
+func reconstructTCPFragmentGroup(group borrowedTCPFragments, context offline.CaptureContext) (gopacket.Packet, error) {
+	remaining := maxFragmentOriginalBytes - len(group)*packetview.FragmentDirectoryEntryBytes
+	for i, record := range group {
+		if len(record.Data) > remaining || !eligiblePhysicalTCPFragment(record.Data, record.Capture, context) {
+			return nil, fmt.Errorf("invalid physical TCP SIP fragment %d", i)
+		}
+		remaining -= len(record.Data)
+	}
+	return reconstructPhysicalFragments(group, nil)
+}
+
+func eligiblePhysicalTCPFragment(raw []byte, ci gopacket.CaptureInfo, context offline.CaptureContext) bool {
+	if context.LinkType != uint32(layers.LinkTypeEthernet) || ci.Timestamp.IsZero() || ci.CaptureLength != len(raw) || ci.Length != ci.CaptureLength ||
+		uint64(ci.InterfaceIndex) != uint64(context.InterfaceID) || !validFragmentCaptureInfo(ci, true, context) {
+		return false
+	}
+	frame := packetview.DecodeOuter(raw, layers.LinkTypeEthernet).Packet
+	prefix, ok := outerIPPrefix(frame, layers.LinkTypeEthernet)
+	if !ok || frame.ErrorLayer() != nil || frame.Metadata().Truncated {
+		return false
+	}
+	var extent int
+	switch ip := frame.NetworkLayer().(type) {
+	case *layers.IPv4:
+		if ip.Protocol != layers.IPProtocolTCP || !isIPv4Fragment(ip) || ip.Contents[2] == 0 && ip.Contents[3] == 0 {
+			return false
+		}
+		extent = len(prefix) + int(ip.Length)
+	case *layers.IPv6:
+		frag := outerIPv6FragmentLayer(frame)
+		if ip.NextHeader != layers.IPProtocolIPv6Fragment || frag == nil || frag.NextHeader != layers.IPProtocolTCP || ip.Length == 0 {
+			return false
+		}
+		extent = len(prefix) + len(ip.Contents) + int(ip.Length)
+	default:
+		return false
+	}
+	return extent == len(raw) || extent < len(raw) && len(raw) <= 60
+}

@@ -621,6 +621,14 @@ func FromProtoBatchWithOfflineTCPOriginalsE(pb *data.PacketBatch) (*PacketBatch,
 	return fromFileProtoBatch(pb, grpcadapter.FromPacketBatchWithOfflineTCPOriginals)
 }
 
+// FromProtoBatchWithOfflineTCPOriginalsForVersionE uses the TCP profile pinned
+// by authenticated direct finite best-effort registration.
+func FromProtoBatchWithOfflineTCPOriginalsForVersionE(pb *data.PacketBatch, version uint32) (*PacketBatch, error) {
+	return fromFileProtoBatch(pb, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
+		return grpcadapter.FromPacketBatchWithOfflineTCPOriginalsForVersion(wire, version)
+	})
+}
+
 func fromFileProtoBatch(pb *data.PacketBatch, decode func(*data.PacketBatch) (*pipeline.PacketBatch, error)) (*PacketBatch, error) {
 	batch, err := fromProtoBatchE(pb, decode)
 	if err != nil || batch == nil {

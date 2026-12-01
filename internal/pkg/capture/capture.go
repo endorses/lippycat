@@ -41,6 +41,9 @@ type PacketInfo struct {
 	TCPOriginals        []*packetview.OriginalRecord  `json:"-" yaml:"-"` // Physical contributors owned by the message result.
 	TCPOriginalOrdinals []uint64                      `json:"-" yaml:"-"` // Finite file ordinals parallel to TCPOriginals.
 	Original            *OriginalRecord               // Physical nonfragment capture; Packet/LinkType remain analysis view.
+
+	// Fragment membership is parallel to finite TCP originals when supplied.
+	OfflineTCPOriginalFragmentCompletions []packetview.TCPFragmentCompletion `json:"-" yaml:"-"`
 	// ObservationScope retains supplied local capture identity. It grants no
 	// selection authority and does not change correlation domains on its own.
 	ObservationTime      time.Time // Replay pass high-water at this record, distinct from physical time.

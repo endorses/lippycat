@@ -360,7 +360,8 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			if holdErr != nil {
 				return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: holdErr}
 			}
-			info.TCPOriginals, info.TCPOriginalOrdinals = held.Records(), held.FiniteOrdinals()
+			info.TCPOriginals = held.Records()
+			info.TCPOriginalOrdinals, info.OfflineTCPOriginalFragmentCompletions = held.finiteReplayObservation()
 			err = forwarder.ForwardPacketInfoWithTCPOriginalsContext(ctx, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof,
 				env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release, held.Release)
 		} else {

@@ -67,7 +67,7 @@ func ValidateDurablePacketBatchHeadersWithOriginals(batch *data.PacketBatch, fil
 				_, err = RecipeFromProto(packet.PacketViewRecipe)
 			}
 			if err == nil && packet.OfflineTcpOriginals != nil {
-				err = validateOfflineTCPGroup(packet, value)
+				err = validateOfflineTCPGroup(packet, value, OfflineTCPOriginalsVersion)
 			}
 			if err != nil {
 				return fmt.Errorf("packet %d: %w", i, err)

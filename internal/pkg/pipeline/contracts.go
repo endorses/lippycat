@@ -144,6 +144,9 @@ type PacketEnvelope struct {
 	LiveTCPProvenance *packetview.LiveTCPProvenance `json:"-" yaml:"-"`
 	// TCPOriginalOrdinals carries the file indices for a finite transport group.
 	TCPOriginalOrdinals []uint64 `json:"-" yaml:"-"`
+	// OfflineTCPOriginalFragmentCompletions is parallel to TCPOriginals when a
+	// direct finite replay carries IP fragments backing a TCP segment.
+	OfflineTCPOriginalFragmentCompletions []packetview.TCPFragmentCompletion `json:"-" yaml:"-"`
 
 	// CallLifecycleRejected is a local central-validation verdict. Raw forensic
 	// outputs can retain the packet, but it cannot mutate selected call owners.

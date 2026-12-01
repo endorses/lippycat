@@ -176,7 +176,7 @@ func (p *Processor) StreamPackets(stream data.DataService_StreamPacketsServer) e
 			if forwardingContract.OfflineProvenanceVersion() != packetwire.OfflineProvenanceVersion || forwardingContract.PacketViewProfile() != packetwire.OriginalPacketViewProfile {
 				return status.Error(codes.FailedPrecondition, "best-effort replay requires registered offline provenance and original packet views")
 			}
-			if forwardingContract.OfflineTCPOriginalsVersion() != 0 && !p.supportsOfflineTCPReplayRoute() {
+			if version := forwardingContract.OfflineTCPOriginalsVersion(); version != 0 && !p.supportsOfflineTCPReplayVersion(version) {
 				return status.Error(codes.FailedPrecondition, packetwire.ErrOfflineTCPOriginalsUnsupported.Error())
 			}
 			if p.upstreamManager != nil && !p.upstreamManager.ForwardingEvents() {

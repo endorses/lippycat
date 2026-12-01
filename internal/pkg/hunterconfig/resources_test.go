@@ -48,7 +48,7 @@ func resourcesViper(t *testing.T) *viper.Viper {
 		t.Setenv(setting, "")
 		require.NoError(t, os.Unsetenv(setting))
 	}
-	for _, env := range []string{"LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES", "LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES", PreserveFragmentOriginalsSetting.Environment, PreserveTCPOriginalsSetting.Environment, PatternAlgorithmSetting.Environment, PatternBufferSetting.Environment} {
+	for _, env := range []string{"LIPPYCAT_VOIP_SIP_RETAINED_PAYLOAD_BYTES", "LIPPYCAT_VOIP_SIP_RETAINED_METADATA_BYTES", PreserveFragmentOriginalsSetting.Environment, PreserveTCPOriginalsSetting.Environment, PreserveFragmentedTCPOriginalsSetting.Environment, PatternAlgorithmSetting.Environment, PatternBufferSetting.Environment} {
 		t.Setenv(env, "")
 		require.NoError(t, os.Unsetenv(env))
 	}
@@ -105,11 +105,15 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 74)
+	require.Len(t, report.Resources, 75)
 	tcpOriginals := reportResource(t, report, PreserveTCPOriginalsSetting.Key)
 	require.Equal(t, false, tcpOriginals.Requested)
 	require.Equal(t, "inactive", tcpOriginals.Status)
 	require.Nil(t, tcpOriginals.Effective)
+	fragmentedTCP := reportResource(t, report, PreserveFragmentedTCPOriginalsSetting.Key)
+	require.Equal(t, false, fragmentedTCP.Requested)
+	require.Equal(t, "inapplicable", fragmentedTCP.Status)
+	require.Nil(t, fragmentedTCP.Effective)
 	for key, value := range map[string]uint64{sipretentionconfig.PayloadKey: sipretention.DefaultPayloadBytes, sipretentionconfig.MetadataKey: sipretention.DefaultMetadataBytes} {
 		item := reportResource(t, report, key)
 		require.Equal(t, value, item.Requested)

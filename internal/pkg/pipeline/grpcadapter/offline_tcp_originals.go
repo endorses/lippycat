@@ -21,6 +21,12 @@ import (
 // ToPacketBatchWithOfflineTCPOriginals creates an owned wire batch for
 // negotiated finite replay. Group payloads remain borrowed through validation.
 func ToPacketBatchWithOfflineTCPOriginals(batch *pipeline.PacketBatch) (*data.PacketBatch, error) {
+	return ToPacketBatchWithOfflineTCPOriginalsForVersion(batch, packetwire.OfflineTCPOriginalsVersion)
+}
+
+// ToPacketBatchWithOfflineTCPOriginalsForVersion creates an owned batch for
+// the exact finite profile selected before opening the source.
+func ToPacketBatchWithOfflineTCPOriginalsForVersion(batch *pipeline.PacketBatch, version uint32) (*data.PacketBatch, error) {
 	wire, err := toPacketBatch(batch, func(envelope *pipeline.PacketEnvelope) (*data.CapturedPacket, error) {
 		if envelope != nil && envelope.FragmentOriginals != nil {
 			return nil, packetwire.ErrFragmentOriginalsUnsupported
@@ -29,8 +35,8 @@ func ToPacketBatchWithOfflineTCPOriginals(batch *pipeline.PacketBatch) (*data.Pa
 		if err != nil {
 			return nil, err
 		}
-		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 {
-			packet.OfflineTcpOriginals, err = packetwire.BorrowOfflineTCPOriginals(packet, envelope.TCPOriginals, envelope.TCPOriginalOrdinals)
+		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || len(envelope.OfflineTCPOriginalFragmentCompletions) != 0 {
+			packet.OfflineTcpOriginals, err = packetwire.BorrowOfflineTCPOriginalsForVersion(packet, envelope.TCPOriginals, envelope.TCPOriginalOrdinals, envelope.OfflineTCPOriginalFragmentCompletions, version)
 			if err != nil {
 				return nil, err
 			}
@@ -40,7 +46,7 @@ func ToPacketBatchWithOfflineTCPOriginals(batch *pipeline.PacketBatch) (*data.Pa
 	if err != nil {
 		return nil, err
 	}
-	if err := VerifyPacketBatchWithOfflineTCPOriginals(wire); err != nil {
+	if err := VerifyPacketBatchWithOfflineTCPOriginalsForVersion(wire, version); err != nil {
 		return nil, err
 	}
 	for _, packet := range wire.GetPackets() {
@@ -55,11 +61,17 @@ func ToPacketBatchWithOfflineTCPOriginals(batch *pipeline.PacketBatch) (*data.Pa
 // replay representation without copying its records or building envelopes.
 // A transit relay can forward the validated wire batch under its existing owner.
 func VerifyPacketBatchWithOfflineTCPOriginals(wire *data.PacketBatch) error {
-	if err := packetwire.ValidateBatchWithOfflineTCPOriginals(wire, packetwire.OriginalPacketViewProfile); err != nil {
+	return VerifyPacketBatchWithOfflineTCPOriginalsForVersion(wire, packetwire.OfflineTCPOriginalsVersion)
+}
+
+// VerifyPacketBatchWithOfflineTCPOriginalsForVersion checks the exact finite
+// profile and independently reconstructs its selected SIP messages.
+func VerifyPacketBatchWithOfflineTCPOriginalsForVersion(wire *data.PacketBatch, version uint32) error {
+	if err := packetwire.ValidateBatchWithOfflineTCPOriginalsForVersion(wire, packetwire.OriginalPacketViewProfile, version); err != nil {
 		return err
 	}
 	for i, packet := range wire.GetPackets() {
-		if _, err := verifiedOfflineTCPPacket(packet); err != nil {
+		if _, err := verifiedOfflineTCPPacket(packet, version); err != nil {
 			return fmt.Errorf("verify finite TCP SIP packet %d: %w", i, err)
 		}
 	}
@@ -69,11 +81,17 @@ func VerifyPacketBatchWithOfflineTCPOriginals(wire *data.PacketBatch) error {
 // FromPacketBatchWithOfflineTCPOriginals verifies TCP coverage and SIP
 // attribution before creating immutable physical records for local PCAP sinks.
 func FromPacketBatchWithOfflineTCPOriginals(batch *data.PacketBatch) (*pipeline.PacketBatch, error) {
-	if err := packetwire.ValidateBatchWithOfflineTCPOriginals(batch, packetwire.OriginalPacketViewProfile); err != nil {
+	return FromPacketBatchWithOfflineTCPOriginalsForVersion(batch, packetwire.OfflineTCPOriginalsVersion)
+}
+
+// FromPacketBatchWithOfflineTCPOriginalsForVersion admits verified physical
+// records for the exact finite profile and creates the logical analysis view.
+func FromPacketBatchWithOfflineTCPOriginalsForVersion(batch *data.PacketBatch, version uint32) (*pipeline.PacketBatch, error) {
+	if err := packetwire.ValidateBatchWithOfflineTCPOriginalsForVersion(batch, packetwire.OriginalPacketViewProfile, version); err != nil {
 		return nil, err
 	}
 	return fromPacketBatch(batch, func(packet *data.CapturedPacket, source pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
-		verified, err := verifiedOfflineTCPPacket(packet)
+		verified, err := verifiedOfflineTCPPacket(packet, version)
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +125,7 @@ func FromPacketBatchWithOfflineTCPOriginals(batch *data.PacketBatch) (*pipeline.
 func attachVerifiedTCPOriginals(envelope *pipeline.PacketEnvelope, records []packetview.TCPOriginalRecord, link layers.LinkType) error {
 	envelope.TCPOriginals = make([]*packetview.OriginalRecord, 0, len(records))
 	envelope.TCPOriginalOrdinals = make([]uint64, 0, len(records))
-	for _, record := range records {
+	for i, record := range records {
 		original, err := packetview.NewOriginalRecord(record.Data, link, record.Capture, packetview.Recipe{Version: packetview.Version})
 		if err != nil {
 			envelope.ReleasePreparedMetadata()
@@ -115,6 +133,12 @@ func attachVerifiedTCPOriginals(envelope *pipeline.PacketEnvelope, records []pac
 		}
 		envelope.TCPOriginals = append(envelope.TCPOriginals, original)
 		envelope.TCPOriginalOrdinals = append(envelope.TCPOriginalOrdinals, record.PhysicalOrdinal)
+		if record.FragmentCompletion.Known {
+			if envelope.OfflineTCPOriginalFragmentCompletions == nil {
+				envelope.OfflineTCPOriginalFragmentCompletions = make([]packetview.TCPFragmentCompletion, len(records))
+			}
+			envelope.OfflineTCPOriginalFragmentCompletions[i] = record.FragmentCompletion
+		}
 	}
 	return nil
 }
@@ -127,8 +151,8 @@ type verifiedOfflineTCP struct {
 	sipVerified bool
 }
 
-func verifiedOfflineTCPPacket(packet *data.CapturedPacket) (verifiedOfflineTCP, error) {
-	value, records, err := packetwire.OfflineTCPPacket(packet)
+func verifiedOfflineTCPPacket(packet *data.CapturedPacket, version uint32) (verifiedOfflineTCP, error) {
+	value, records, err := packetwire.OfflineTCPPacketForVersion(packet, version)
 	if err != nil || value.Representation != packetwire.OfflineDerivedRepresentative {
 		return verifiedOfflineTCP{value: value}, err
 	}
@@ -142,7 +166,11 @@ func verifiedOfflineTCPPacket(packet *data.CapturedPacket) (verifiedOfflineTCP, 
 			return verifiedOfflineTCP{value: value}, nil
 		}
 	}
-	event, path, err := capture.VerifyOfflineTCPSIPOriginals(records, packet.Data, value.Packet)
+	verify := capture.VerifyOfflineTCPSIPOriginals
+	if version == packetwire.DirectOfflineTCPOriginalsVersion {
+		verify = capture.VerifyOfflineFragmentedTCPSIPOriginals
+	}
+	event, path, err := verify(records, packet.Data, value.Packet)
 	if err != nil {
 		return verifiedOfflineTCP{}, err
 	}

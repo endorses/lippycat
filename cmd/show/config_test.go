@@ -35,6 +35,7 @@ func isolatedShowConfig(t *testing.T) {
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_FORWARD_MODE",
 		"LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", "LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE",
 		"LIPPYCAT_HUNTER_PACKETS_ACK_SCOPE",
+		"LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORD_BYTES", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_READ_BYTES",
 		"LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_AGE", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_RECORDS", "LIPPYCAT_HUNTER_PACKETS_SPOOL_MAX_LOSS_RANGES",
 		"LIPPYCAT_HUNTER_FAILOVER_ATTEMPT_TIMEOUT", "LIPPYCAT_HUNTER_FAILOVER_RECONNECT_ATTEMPTS", "LIPPYCAT_HUNTER_FAILOVER_RETRY_INITIAL", "LIPPYCAT_HUNTER_FAILOVER_RETRY_MAX",
@@ -99,6 +100,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"voip.pattern_algorithm", "voip.pattern_buffer_mb",
 		"hunter.voip.preserve_fragment_originals",
 		"hunter.voip.preserve_tcp_originals",
+		"hunter.voip.preserve_fragmented_tcp_originals",
 		"promiscuous", "hunter.no_filter_policy", "hunter.forward_mode", "hunter.events.delivery_profile", "hunter.packets.delivery_profile", "hunter.packets.ack_scope",
 	} {
 		expected[key] = true
@@ -1196,6 +1198,32 @@ func TestShowConfigEffectiveTCPOriginals(t *testing.T) {
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", "false")
 	check("offline", "active", "environment", false, false)
+}
+
+func TestShowConfigEffectiveFragmentedTCPOriginals(t *testing.T) {
+	isolatedShowConfig(t)
+	const key = "hunter.voip.preserve_fragmented_tcp_originals"
+	const legacy = "hunter.voip.preserve_tcp_originals"
+	loadShowConfig(t, "hunter:\n  voip:\n    preserve_fragmented_tcp_originals: true\n    preserve_tcp_originals: true\n")
+	check := func(mode, status, source string, requested, effective any) map[string]any {
+		t.Helper()
+		stdout, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", mode)
+		require.NoError(t, err)
+		_, rows := decodeShowResources(t, stdout)
+		require.Equal(t, requested, rows[key]["requested"])
+		require.Equal(t, effective, rows[key]["effective"])
+		require.Equal(t, status, rows[key]["status"])
+		require.Equal(t, source, rows[key]["source"])
+		require.Equal(t, "voip_tcp_direct_file_replay", rows[key]["scope"])
+		return rows[legacy]
+	}
+	require.Nil(t, check("offline", "active", "viper", true, true)["effective"])
+	check("live", "inapplicable", "viper", true, nil)
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "reliable")
+	check("offline", "inactive", "viper", true, nil)
+	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENTED_TCP_ORIGINALS", "false")
+	require.Equal(t, true, check("offline", "active", "environment", false, false)["effective"])
 }
 
 func TestShowConfigEffectiveReassemblyBudget(t *testing.T) {

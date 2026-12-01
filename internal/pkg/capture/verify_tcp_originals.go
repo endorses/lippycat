@@ -96,6 +96,15 @@ func LiveTCPSIPOriginalRecordEligible(record *packetview.OriginalRecord) bool {
 // contributes only the selected logical message, then checks the completing
 // file record. A nil group verifies the selected-message synthesis.
 func VerifyOfflineTCPSIPOriginals(records []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (sip.Event, observationscope.Scope, error) {
+	for _, record := range records {
+		if record.FragmentCompletion.Known {
+			return sip.Event{}, observationscope.Scope{}, errors.New("physical TCP fragments require the direct finite TCP SIP replay profile")
+		}
+	}
+	return verifyOfflineTCPSIPOriginals(records, records, logical, provenance)
+}
+
+func verifyOfflineTCPSIPOriginals(records, segments []packetview.TCPOriginalRecord, logical []byte, provenance offline.PacketProvenance) (sip.Event, observationscope.Scope, error) {
 	var noScope observationscope.Scope
 	if !provenance.Derived || provenance.EffectiveCapture.Length != len(logical) || provenance.EffectiveCapture.CaptureLength != len(logical) {
 		return sip.Event{}, noScope, errors.New("invalid derived TCP SIP representative")
@@ -105,7 +114,7 @@ func VerifyOfflineTCPSIPOriginals(records []packetview.TCPOriginalRecord, logica
 			return sip.Event{}, noScope, fmt.Errorf("TCP SIP record %d has a time or length outside its file context", i)
 		}
 	}
-	verified, err := verifyTCPSIPOriginals(records, logical, provenance.EffectiveLinkType, provenance.OriginalLinkType, provenance.EffectiveCapture.Timestamp)
+	verified, err := verifyTCPSIPOriginals(segments, logical, provenance.EffectiveLinkType, provenance.OriginalLinkType, provenance.EffectiveCapture.Timestamp)
 	if err != nil || len(records) == 0 {
 		return verified.event, noScope, err
 	}

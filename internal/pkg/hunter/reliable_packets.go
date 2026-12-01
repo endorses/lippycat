@@ -218,7 +218,7 @@ func (h *Hunter) retainAdmittedPacketBatch(batch *pipeline.PacketBatch) error {
 		if envelope == nil {
 			continue
 		}
-		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || envelope.LiveTCPProvenance != nil {
+		if len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0 || len(envelope.OfflineTCPOriginalFragmentCompletions) != 0 || envelope.LiveTCPProvenance != nil {
 			cause := packetwire.ErrOfflineTCPOriginalsUnsupported
 			if envelope.LiveTCPProvenance != nil {
 				cause = packetwire.ErrLiveTCPOriginalsUnsupported
@@ -421,7 +421,7 @@ func (h *Hunter) packetForwardingConfig() forwarding.Config {
 	if (liveFragments || liveTCP) && h.captureManager != nil {
 		fragmentPolicyCurrent = h.captureManager.LiveFragmentPolicyCurrent
 	}
-	return forwarding.Config{PreserveTCPOriginals: h.PreserveTCPOriginals(), PreserveLiveTCPOriginals: liveTCP, PreserveFragmentOriginals: h.config.PreserveFragmentOriginals && !liveFragments, PreserveLiveFragmentOriginals: liveFragments, LiveFragmentPolicyCurrent: fragmentPolicyCurrent, CapturePolicyState: h.packetCapturePolicy, ShutdownCutoff: h.shutdownPublicationEnded, ProductionDecision: h.forwardingProductionDecision, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, ValidateRemoteMedia: h.remoteMediaSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, ReplayObservationFailed: h.failPolicyBoundary, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
+	return forwarding.Config{PreserveTCPOriginals: h.PreserveTCPOriginals(), PreserveFragmentedTCPOriginals: h.PreserveFragmentedTCPOriginals(), PreserveLiveTCPOriginals: liveTCP, PreserveFragmentOriginals: h.config.PreserveFragmentOriginals && !liveFragments, PreserveLiveFragmentOriginals: liveFragments, LiveFragmentPolicyCurrent: fragmentPolicyCurrent, CapturePolicyState: h.packetCapturePolicy, ShutdownCutoff: h.shutdownPublicationEnded, ProductionDecision: h.forwardingProductionDecision, ForwardingPayloadPool: h.forwardingPayloadPool, ValidateRemoteSignalling: h.remoteSignallingSelectionCurrent, ValidateRemoteMedia: h.remoteMediaSelectionCurrent, SignallingSelectionToken: h.signallingSelectionToken, FinishCapture: h.finishCaptureProtocols, ReplayObservationFailed: h.failPolicyBoundary, CaptureRADIUSProcessor: h.radiusProcessor, SlowSendInterval: h.config.SlowInterval, SendTimeout: h.config.SendTimeout, AdmissionLimiter: h.packetPacer, LearnedCapture: h.learnedCaptureEnvelope, ObservationDomain: h.captureObservationDomain, ValidateCaptureSelection: h.captureSelectionAllowed, RequireCaptureProvenance: h.config.FilterPolicy.Owner == "li", RADIUSPorts: h.config.RADIUSPorts, RADIUSScope: h.config.RADIUSScope, RADIUSOnly: h.config.RADIUSOnly, RADIUSCorrelation: h.config.RADIUSCorrelation, RADIUSMatcher: h.config.RADIUSMatcher, HunterID: h.config.HunterID, BatchSize: h.config.BatchSize, BatchTimeout: h.config.BatchTimeout, BufferSize: h.config.BufferSize, DiskBufferEnabled: h.config.DiskBufferEnabled, DiskBufferDir: h.config.DiskBufferDir, DiskBufferMaxSize: h.config.DiskBufferMaxSize, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, CaptureAllowed: h.filterManager.CaptureAllowed, InitialCapturePolicy: h.filterManager.EffectiveCapturePolicy()}
 }
 
 // ApplyCaptureSnapshotWithHistoricalReplay preserves the event producer boundary
@@ -487,6 +487,7 @@ func (h *Hunter) reliableSenderConfig(stream data.DataService_StreamPacketsClien
 	config.ExternalProducer = true
 	// The reliable sender reads only already assigned records.
 	config.PreserveTCPOriginals = false
+	config.PreserveFragmentedTCPOriginals = false
 	config.PreserveLiveTCPOriginals = false
 	timeout := h.config.SendTimeout
 	if timeout <= 0 {

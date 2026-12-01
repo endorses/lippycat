@@ -27,6 +27,7 @@ type VoIPPacketProcessor struct {
 	assembler                *pipeline.ReassemblyEngine // TCP stream assembler for SIP reassembly
 	config                   *Config
 	preserveTCPOriginals     bool
+	preserveTCPFragments     bool
 	preserveLiveTCPOriginals bool
 }
 
@@ -53,6 +54,12 @@ func (p *VoIPPacketProcessor) SetTCPHandler(handler *HunterForwardHandler) {
 // the ordered finite packet publisher. Set it before admitting observations.
 func (p *VoIPPacketProcessor) SetPreserveTCPOriginals(enabled bool) {
 	p.preserveTCPOriginals = enabled
+}
+
+// SetPreserveFragmentedTCPOriginals allows complete IP fragment groups to
+// back selected finite SIP messages. Set it before admitting observations.
+func (p *VoIPPacketProcessor) SetPreserveFragmentedTCPOriginals(enabled bool) {
+	p.preserveTCPFragments = enabled
 }
 
 // SetPreserveLiveTCPOriginals enables native contributor collection for a
@@ -156,8 +163,13 @@ func (p *VoIPPacketProcessor) tcpOriginalEligible(info capture.PacketInfo, kind 
 	}
 	switch kind {
 	case pipeline.SourcePCAPReplay:
-		return p.preserveTCPOriginals && p.tcpHandler.finitePublication != nil && info.Provenance != nil &&
-			capture.OfflineTCPSIPOriginalRecordEligible(info.OriginalRecord(), info.Provenance.Context)
+		if !p.preserveTCPOriginals || p.tcpHandler.finitePublication == nil || info.Provenance == nil {
+			return false
+		}
+		if info.FragmentOriginalRecords() != nil {
+			return p.preserveTCPFragments
+		}
+		return capture.OfflineTCPSIPOriginalRecordEligible(info.OriginalRecord(), info.Provenance.Context)
 	case pipeline.SourceLiveCapture:
 		if !p.preserveLiveTCPOriginals || p.tcpHandler.finitePublication != nil {
 			return false
@@ -210,7 +222,11 @@ func (p *VoIPPacketProcessor) ProcessPacket(pktInfo capture.PacketInfo) bool {
 			}
 			// Ineligible records still reach the ordinary SIP parser.
 			if p.tcpOriginalEligible(pktInfo, env.Source.Kind) {
-				marker, release, err := RetainTCPOriginal(pktInfo, p.tcpHandler.sipRetention)
+				retain := RetainTCPOriginal
+				if p.preserveTCPFragments && env.Source.Kind == pipeline.SourcePCAPReplay && pktInfo.FragmentOriginalRecords() != nil {
+					retain = retainFiniteWireFragmentTCPOriginal
+				}
+				marker, release, err := retain(pktInfo, p.tcpHandler.sipRetention)
 				if err != nil {
 					if p.tcpHandler.onSIPRetentionError != nil {
 						p.tcpHandler.onSIPRetentionError(err)

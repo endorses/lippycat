@@ -106,3 +106,9 @@ func (id BestEffortReplayIdentity) valid(hunterID string) bool {
 	}
 	return true
 }
+
+// SupportsDirectOfflineTCPOriginalsVersion reports which exact TCP sidecar
+// versions a direct best-effort file replay can negotiate.
+func SupportsDirectOfflineTCPOriginalsVersion(version uint32) bool {
+	return version == OfflineTCPOriginalsVersion || version == DirectOfflineTCPOriginalsVersion
+}

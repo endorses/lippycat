@@ -131,6 +131,28 @@ func TestFragmentTCPOriginalGroupsRejectDuplicateOrdinalsAndFenceLiveWire(t *tes
 	}
 	group.Release()
 
+	// The transport owns its extra directory alongside the globally ordered
+	// records. The native whole segment has no fragment membership.
+	wireFirst, releaseWireFirst, err := retainFiniteWireFragmentTCPOriginal(fragments, owner)
+	require.NoError(t, err)
+	require.NotNil(t, releaseWireFirst)
+	t.Cleanup(releaseWireFirst)
+	stream.retained[0].original = wireFirst.(*tcpOriginalMarker)
+	group, err = stream.retainExactTCPOriginalsLocked(0, end)
+	require.NoError(t, err)
+	require.NotNil(t, group)
+	t.Cleanup(group.Release)
+	require.Nil(t, group.FiniteOrdinals(), "v1 cannot carry fragmented TCP originals")
+	ordinals, completions := group.finiteReplayObservation()
+	require.Equal(t, []uint64{0, 1, 2}, ordinals)
+	require.Equal(t, []packetview.TCPFragmentCompletion{{Ordinal: 2, Known: true}, {}, {Ordinal: 2, Known: true}}, completions)
+	for i, record := range group.Records() {
+		require.Equal(t, want[i], record.Data())
+	}
+	group.Release()
+	stream.retained[0].original = first.(*tcpOriginalMarker)
+	releaseWireFirst()
+
 	originalUsage := owner.Snapshot()
 	last.(*tcpOriginalMarker).observation.ordinal = 0
 	group, err = stream.retainExactTCPOriginalsLocked(0, end)

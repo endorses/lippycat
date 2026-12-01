@@ -91,6 +91,7 @@ func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {
 		packet := selectedRevalidationPacket()
 		packet.TCPOriginals = []*packetview.OriginalRecord{new(packetview.OriginalRecord)}
 		packet.TCPOriginalOrdinals = []uint64{17}
+		packet.OfflineTCPOriginalFragmentCompletions = []packetview.TCPFragmentCompletion{{Ordinal: 17, Known: true}}
 		packet.DirectMatchedFilterIDs = []string{"withdrawn"}
 		packet.InheritedMatchedFilterIDs = []string{"other-dialog"}
 		packet.MatchedFilterIDs = []string{"other-dialog", "withdrawn"}
@@ -101,6 +102,7 @@ func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {
 	m.projectIndependentTCPSelection(active)
 	require.Len(t, active.TCPOriginals, 1)
 	require.Equal(t, []uint64{17}, active.TCPOriginalOrdinals)
+	require.Equal(t, []packetview.TCPFragmentCompletion{{Ordinal: 17, Known: true}}, active.OfflineTCPOriginalFragmentCompletions)
 	require.Equal(t, []string{"withdrawn"}, active.MatchedFilterIDs)
 	require.Empty(t, active.InheritedMatchedFilterIDs)
 
@@ -109,6 +111,7 @@ func TestTCPOriginalsUseOnlyStillCurrentDirectProof(t *testing.T) {
 	m.projectIndependentTCPSelection(stale)
 	require.Empty(t, stale.TCPOriginals)
 	require.Empty(t, stale.TCPOriginalOrdinals)
+	require.Empty(t, stale.OfflineTCPOriginalFragmentCompletions)
 	require.Equal(t, []byte{1}, stale.Data)
 	require.Equal(t, []string{"other-dialog"}, stale.InheritedMatchedFilterIDs)
 }
@@ -456,7 +459,7 @@ func TestFiniteReplayQueueEncodesGroupsForCurrentStream(t *testing.T) {
 	recipePeer := &fragmentRecipeReplayStream{finiteReplayStream: finiteReplayStream{version: packetwire.OfflineProvenanceVersion}, recipe: packetwire.FragmentViewRecipeVersion}
 	plainBatch := &pipeline.PacketBatch{Packets: packets[:1]}
 	for _, peer := range []*fragmentRecipeReplayStream{basePeer, recipePeer} {
-		wire, err := encodeFiniteReplayBatch(true, false, plainBatch, peer)
+		wire, err := encodeFiniteReplayBatch(true, 0, plainBatch, peer)
 		require.NoError(t, err)
 		group := wire.Packets[0].GetOfflineFragmentOriginals()
 		require.Len(t, group.GetRecords(), 2)
@@ -481,7 +484,7 @@ func TestFiniteReplayQueueEncodesGroupsForCurrentStream(t *testing.T) {
 	require.Len(t, basePeer.batches, 1)
 	require.EqualValues(t, 1, counts.forwarded.Load())
 
-	wire, err := encodeFiniteReplayBatch(true, false, &pipeline.PacketBatch{Packets: packets}, recipePeer)
+	wire, err := encodeFiniteReplayBatch(true, 0, &pipeline.PacketBatch{Packets: packets}, recipePeer)
 	require.NoError(t, err)
 	require.Len(t, wire.Packets, 2)
 	require.Equal(t, inner, wire.Packets[1].Data)

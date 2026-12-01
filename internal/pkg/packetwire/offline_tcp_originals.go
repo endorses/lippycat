@@ -7,18 +7,60 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/constants"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"github.com/google/gopacket/layers"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
 const OfflineTCPOriginalsVersion uint32 = 1
+const DirectOfflineTCPOriginalsVersion uint32 = 2
 const OfflineTCPOriginalsFieldNumber protowire.Number = 22
 
 // Use the existing maximum number of physical contributors for a packet group.
 const MaxOfflineTCPOriginalRecords = constants.MaxIPFragmentRecords
 
 var ErrOfflineTCPOriginalsUnsupported = errors.New("physical TCP SIP originals require a compatible finite replay profile")
+
+func validateDurableOfflineTCPWire(raw []byte) error {
+	if err := signedwire.Validate(raw, (&data.OfflineTCPOriginals{}).ProtoReflect().Descriptor()); err != nil {
+		return err
+	}
+	// Signed wire validation already checked lengths, field types and uniqueness.
+	// Keep the durable v1 profile fenced before protobuf can allocate a batch.
+	var version uint64
+	for len(raw) != 0 {
+		number, kind, n := protowire.ConsumeTag(raw)
+		if n < 0 {
+			return ErrOfflineTCPOriginalsUnsupported
+		}
+		raw = raw[n:]
+		switch number {
+		case 1:
+			version, n = protowire.ConsumeVarint(raw)
+		case 2:
+			var record []byte
+			record, n = protowire.ConsumeBytes(raw)
+			for len(record) != 0 {
+				field, _, size := protowire.ConsumeField(record)
+				if size < 0 || field == 4 {
+					return ErrOfflineTCPOriginalsUnsupported
+				}
+				record = record[size:]
+			}
+		default:
+			n = protowire.ConsumeFieldValue(number, kind, raw)
+		}
+		if n < 0 {
+			return ErrOfflineTCPOriginalsUnsupported
+		}
+		raw = raw[n:]
+	}
+	if version != uint64(OfflineTCPOriginalsVersion) {
+		return ErrOfflineTCPOriginalsUnsupported
+	}
+	return nil
+}
 
 func HasOfflineTCPOriginals(batch *data.PacketBatch) bool {
 	for _, packet := range batch.GetPackets() {
@@ -33,7 +75,13 @@ func HasOfflineTCPOriginals(batch *data.PacketBatch) bool {
 // The receiving adapter separately proves that the physical bytes are exactly
 // those of the one selected SIP message.
 func ValidateBatchWithOfflineTCPOriginals(batch *data.PacketBatch, view uint32) error {
-	if view != OriginalPacketViewProfile {
+	return ValidateBatchWithOfflineTCPOriginalsForVersion(batch, view, OfflineTCPOriginalsVersion)
+}
+
+// ValidateBatchWithOfflineTCPOriginalsForVersion checks exactly the selected
+// finite replay profile. The direct v2 profile may represent IP fragments.
+func ValidateBatchWithOfflineTCPOriginalsForVersion(batch *data.PacketBatch, view, version uint32) error {
+	if view != OriginalPacketViewProfile || !SupportsDirectOfflineTCPOriginalsVersion(version) {
 		return ErrOfflineTCPOriginalsUnsupported
 	}
 	if proto.Size(batch) > constants.MaxGRPCMessageSize {
@@ -46,14 +94,17 @@ func ValidateBatchWithOfflineTCPOriginals(batch *data.PacketBatch, view uint32) 
 		return err
 	}
 	for i, packet := range batch.Packets {
-		if _, err := validateOfflineTCPPacket(packet); err != nil {
+		if _, err := validateOfflineTCPPacket(packet, version); err != nil {
 			return fmt.Errorf("packet %d: %w", i, err)
 		}
 	}
 	return nil
 }
 
-func validateOfflineTCPPacket(packet *data.CapturedPacket) (OfflineProvenance, error) {
+func validateOfflineTCPPacket(packet *data.CapturedPacket, version uint32) (OfflineProvenance, error) {
+	if !SupportsDirectOfflineTCPOriginalsVersion(version) {
+		return OfflineProvenance{}, ErrOfflineTCPOriginalsUnsupported
+	}
 	if packet.GetOfflineFragmentOriginals() != nil {
 		return OfflineProvenance{}, ErrFragmentOriginalsUnsupported
 	}
@@ -65,14 +116,14 @@ func validateOfflineTCPPacket(packet *data.CapturedPacket) (OfflineProvenance, e
 	if group == nil {
 		return value, nil
 	}
-	return value, validateOfflineTCPGroup(packet, value)
+	return value, validateOfflineTCPGroup(packet, value, version)
 }
 
-func validateOfflineTCPGroup(packet *data.CapturedPacket, value OfflineProvenance) error {
+func validateOfflineTCPGroup(packet *data.CapturedPacket, value OfflineProvenance, version uint32) error {
 	if err := validateTCPOriginalSelection(packet, value); err != nil {
 		return err
 	}
-	return visitOfflineTCPRecords(packet.OfflineTcpOriginals, value, nil)
+	return visitOfflineTCPRecords(packet.OfflineTcpOriginals, value, version, nil)
 }
 
 func validateTCPOriginalSelection(packet *data.CapturedPacket, value OfflineProvenance) error {
@@ -91,19 +142,24 @@ func validateTCPOriginalSelection(packet *data.CapturedPacket, value OfflineProv
 // OfflineTCPPacket borrows the exact file representation and physical records
 // from a packet admitted by ValidateBatchWithOfflineTCPOriginals.
 func OfflineTCPPacket(packet *data.CapturedPacket) (OfflineProvenance, []packetview.TCPOriginalRecord, error) {
-	value, err := validateOfflineTCPPacket(packet)
+	return OfflineTCPPacketForVersion(packet, OfflineTCPOriginalsVersion)
+}
+
+// OfflineTCPPacketForVersion borrows records for an exact finite profile.
+func OfflineTCPPacketForVersion(packet *data.CapturedPacket, version uint32) (OfflineProvenance, []packetview.TCPOriginalRecord, error) {
+	value, err := validateOfflineTCPPacket(packet, version)
 	if err != nil || packet.OfflineTcpOriginals == nil {
 		return value, nil, err
 	}
 	records := make([]packetview.TCPOriginalRecord, 0, len(packet.OfflineTcpOriginals.Records))
-	err = visitOfflineTCPRecords(packet.OfflineTcpOriginals, value, func(record packetview.TCPOriginalRecord) {
+	err = visitOfflineTCPRecords(packet.OfflineTcpOriginals, value, version, func(record packetview.TCPOriginalRecord) {
 		records = append(records, record)
 	})
 	return value, records, err
 }
 
-func visitOfflineTCPRecords(group *data.OfflineTCPOriginals, value OfflineProvenance, visit func(packetview.TCPOriginalRecord)) error {
-	if group.Version != OfflineTCPOriginalsVersion || len(group.ProtoReflect().GetUnknown()) != 0 ||
+func visitOfflineTCPRecords(group *data.OfflineTCPOriginals, value OfflineProvenance, version uint32, visit func(packetview.TCPOriginalRecord)) error {
+	if group.Version != version || len(group.ProtoReflect().GetUnknown()) != 0 ||
 		len(group.Records) == 0 || len(group.Records) > MaxOfflineTCPOriginalRecords {
 		return errors.New("invalid physical TCP SIP originals version or record count")
 	}
@@ -114,6 +170,13 @@ func visitOfflineTCPRecords(group *data.OfflineTCPOriginals, value OfflineProven
 			len(record.Data) > constants.MaxGRPCMessageSize-payload || i > 0 && record.PhysicalOrdinal <= ordinal {
 			return errors.New("invalid physical TCP SIP record ordering or bytes")
 		}
+		var completion packetview.TCPFragmentCompletion
+		if record.FragmentCompletionOrdinal != nil {
+			if version != DirectOfflineTCPOriginalsVersion || *record.FragmentCompletionOrdinal < record.PhysicalOrdinal {
+				return errors.New("invalid TCP SIP fragment membership for the finite replay profile")
+			}
+			completion = packetview.TCPFragmentCompletion{Ordinal: *record.FragmentCompletionOrdinal, Known: true}
+		}
 		ci, known, err := infoFromProto(record.Capture)
 		if err != nil || !known || ci.Timestamp.IsZero() || len(record.Data) != ci.CaptureLength || ci.CaptureLength != ci.Length ||
 			ci.InterfaceIndex != value.Packet.OriginalCapture.InterfaceIndex ||
@@ -121,7 +184,7 @@ func visitOfflineTCPRecords(group *data.OfflineTCPOriginals, value OfflineProven
 			return errors.New("invalid physical TCP SIP record capture information")
 		}
 		if visit != nil {
-			visit(packetview.TCPOriginalRecord{Data: record.Data, Capture: ci, PhysicalOrdinal: record.PhysicalOrdinal})
+			visit(packetview.TCPOriginalRecord{Data: record.Data, Capture: ci, PhysicalOrdinal: record.PhysicalOrdinal, FragmentCompletion: completion})
 		}
 		ordinal, payload = record.PhysicalOrdinal, payload+len(record.Data)
 	}
@@ -131,8 +194,20 @@ func visitOfflineTCPRecords(group *data.OfflineTCPOriginals, value OfflineProven
 // BorrowOfflineTCPOriginals adds no capture or selection authority. It only
 // builds a wire view of immutable native records for eventual size admission.
 func BorrowOfflineTCPOriginals(packet *data.CapturedPacket, originals []*packetview.OriginalRecord, ordinals []uint64) (*data.OfflineTCPOriginals, error) {
+	return BorrowOfflineTCPOriginalsForVersion(packet, originals, ordinals, nil, OfflineTCPOriginalsVersion)
+}
+
+// BorrowOfflineTCPOriginalsForVersion builds the immutable direct finite wire
+// view, including optional fragment membership parallel to the native records.
+func BorrowOfflineTCPOriginalsForVersion(packet *data.CapturedPacket, originals []*packetview.OriginalRecord, ordinals []uint64, completions []packetview.TCPFragmentCompletion, version uint32) (*data.OfflineTCPOriginals, error) {
+	if !SupportsDirectOfflineTCPOriginalsVersion(version) || len(completions) != 0 && version != DirectOfflineTCPOriginalsVersion {
+		return nil, ErrOfflineTCPOriginalsUnsupported
+	}
 	if len(originals) == 0 || len(originals) > MaxOfflineTCPOriginalRecords || len(originals) != len(ordinals) {
 		return nil, errors.New("invalid physical TCP SIP originals count")
+	}
+	if len(completions) != 0 && len(completions) != len(originals) {
+		return nil, errors.New("TCP SIP fragment membership has a different record count")
 	}
 	value, err := ValidateOfflinePacketProvenance(packet)
 	if err != nil {
@@ -141,7 +216,7 @@ func BorrowOfflineTCPOriginals(packet *data.CapturedPacket, originals []*packetv
 	if err := validateTCPOriginalSelection(packet, value); err != nil {
 		return nil, err
 	}
-	out := &data.OfflineTCPOriginals{Version: OfflineTCPOriginalsVersion, Records: make([]*data.OfflineTCPRecord, 0, len(originals))}
+	out := &data.OfflineTCPOriginals{Version: version, Records: make([]*data.OfflineTCPRecord, 0, len(originals))}
 	for i, record := range originals {
 		if record == nil || record.LinkType() != value.Packet.OriginalLinkType {
 			return nil, errors.New("physical TCP SIP record has a different link type")
@@ -154,7 +229,11 @@ func BorrowOfflineTCPOriginals(packet *data.CapturedPacket, originals []*packetv
 		if err != nil {
 			return nil, err
 		}
-		out.Records = append(out.Records, &data.OfflineTCPRecord{Data: record.Data(), Capture: ci, PhysicalOrdinal: ordinals[i]})
+		wireRecord := &data.OfflineTCPRecord{Data: record.Data(), Capture: ci, PhysicalOrdinal: ordinals[i]}
+		if len(completions) != 0 && completions[i].Known {
+			wireRecord.FragmentCompletionOrdinal = proto.Uint64(completions[i].Ordinal)
+		}
+		out.Records = append(out.Records, wireRecord)
 	}
-	return out, visitOfflineTCPRecords(out, value, nil)
+	return out, visitOfflineTCPRecords(out, value, version, nil)
 }

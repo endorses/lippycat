@@ -195,6 +195,10 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
+	config.PreserveFragmentedTCPOriginals, err = hunterconfig.PreserveFragmentedTCPOriginalsSetting.Resolve(viper.GetViper(), patternFlags)
+	if err != nil {
+		return hunter.Config{}, err
+	}
 	config.PatternAlgorithm, err = hunterconfig.ResolvePatternConfig(viper.GetViper(), patternFlags)
 	if err != nil {
 		return hunter.Config{}, err
@@ -227,7 +231,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	config.EventSpoolMaxAge = maxAge
 	config.EventSpoolMaxBytes = maxBytes
 	config.TLSEnabled, config.TLSSkipVerify = !security.Insecure, security.SkipVerify
-	if config.PreserveFragmentOriginals && !config.PreserveTCPOriginals {
+	if config.PreserveFragmentOriginals && !config.PreserveTCPOriginals && !config.PreserveFragmentedTCPOriginals {
 		if err := hunter.ValidateOfflinePacketDelivery(config); err != nil {
 			return hunter.Config{}, fmt.Errorf("%s: %w", hunterconfig.PreserveFragmentOriginalsSetting.Key, err)
 		}
@@ -333,6 +337,9 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 		return hunter.Config{}, err
 	}
 	if err := hunter.ValidateOfflinePacketDelivery(config); err != nil {
+		if config.PreserveFragmentedTCPOriginals {
+			return hunter.Config{}, fmt.Errorf("%s: %w", hunterconfig.PreserveFragmentedTCPOriginalsSetting.Key, err)
+		}
 		if config.PreserveTCPOriginals {
 			return hunter.Config{}, fmt.Errorf("%s: %w", hunterconfig.PreserveTCPOriginalsSetting.Key, err)
 		}

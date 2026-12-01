@@ -214,7 +214,12 @@ func completeFragmentTransport(packet gopacket.Packet) bool {
 	return false
 }
 
-func reconstructPhysicalFragments(group *packetview.FragmentOriginals, validate func(gopacket.CaptureInfo, bool) error) (gopacket.Packet, error) {
+type physicalFragmentRecords interface {
+	Len() int
+	Record(int) ([]byte, layers.LinkType, gopacket.CaptureInfo, uint64, bool)
+}
+
+func reconstructPhysicalFragments(group physicalFragmentRecords, validate func(gopacket.CaptureInfo, bool) error) (gopacket.Packet, error) {
 	// Limit each owner to one datagram. A second IP identity or tagged prefix
 	// cannot borrow fragments from the first. Use the supported native bounds
 	// independent of host Viper settings. Structural replay has no expiry clock:
@@ -235,8 +240,10 @@ func reconstructPhysicalFragments(group *packetview.FragmentOriginals, validate 
 	var fragmentNext layers.IPProtocol
 	for i := 0; i < group.Len(); i++ {
 		data, link, ci, _, known := group.Record(i)
-		if err := validate(ci, known); err != nil {
-			return nil, fmt.Errorf("physical fragment %d: %w", i, err)
+		if validate != nil {
+			if err := validate(ci, known); err != nil {
+				return nil, fmt.Errorf("physical fragment %d: %w", i, err)
+			}
 		}
 		input := packetview.DecodeOuter(data, link).Packet
 		input.Metadata().CaptureInfo = ci

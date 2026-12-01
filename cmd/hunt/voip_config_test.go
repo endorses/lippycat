@@ -26,6 +26,7 @@ func voipConfigFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 	flags.Bool("udp-only", false, "")
 	cmdutil.RegisterBoolFlag(flags, new(bool), hunterconfig.PreserveFragmentOriginalsSetting, "", "test")
 	cmdutil.RegisterBoolFlag(flags, new(bool), hunterconfig.PreserveTCPOriginalsSetting, "", "test")
+	cmdutil.RegisterBoolFlag(flags, new(bool), hunterconfig.PreserveFragmentedTCPOriginalsSetting, "", "test")
 	for _, setting := range hunterVoIPTextSettings {
 		flags.String(setting.Flag, setting.Default, "")
 	}

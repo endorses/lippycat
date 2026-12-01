@@ -100,13 +100,16 @@ func normalizeOfflineHunterConfigWithInspection(config Config, inspect bool) (Co
 // ValidateOfflinePacketDelivery checks the resolved transport before the
 // command starts a debug listener or the hunter opens its capture resources.
 func ValidateOfflinePacketDelivery(config Config) error {
-	if config.PreserveTCPOriginals {
+	if config.PreserveTCPOriginals || config.PreserveFragmentedTCPOriginals {
 		if !config.VoIPMode || config.ForwardMode != "" && config.ForwardMode != "packets" || config.EventFallbackToPackets {
 			return errors.New("preserve-tcp-originals requires hunt voip packet forwarding")
 		}
 		profile, err := hunterconfig.NormalizePacketDeliveryProfile(config.Packets.DeliveryProfile)
 		if err != nil {
 			return err
+		}
+		if config.PreserveFragmentedTCPOriginals && (len(config.OfflineFiles) == 0 || profile != "best_effort") {
+			return errors.New("preserve-fragmented-tcp-originals requires best-effort file replay")
 		}
 		if config.PreserveFragmentOriginals {
 			return errors.New("preserve-tcp-originals conflicts with preserve-fragment-originals")

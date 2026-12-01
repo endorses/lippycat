@@ -6215,8 +6215,11 @@ type OfflineTCPRecord struct {
 	Data            []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
 	Capture         *OfflineCaptureInfo    `protobuf:"bytes,2,opt,name=capture,proto3" json:"capture,omitempty"`
 	PhysicalOrdinal uint64                 `protobuf:"varint,3,opt,name=physical_ordinal,json=physicalOrdinal,proto3" json:"physical_ordinal,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Direct finite TCP originals v2 binds IP fragments of one TCP segment
+	// to the physical record that completed reassembly. Absent for native TCP.
+	FragmentCompletionOrdinal *uint64 `protobuf:"varint,4,opt,name=fragment_completion_ordinal,json=fragmentCompletionOrdinal,proto3,oneof" json:"fragment_completion_ordinal,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *OfflineTCPRecord) Reset() {
@@ -6266,6 +6269,13 @@ func (x *OfflineTCPRecord) GetCapture() *OfflineCaptureInfo {
 func (x *OfflineTCPRecord) GetPhysicalOrdinal() uint64 {
 	if x != nil {
 		return x.PhysicalOrdinal
+	}
+	return 0
+}
+
+func (x *OfflineTCPRecord) GetFragmentCompletionOrdinal() uint64 {
+	if x != nil && x.FragmentCompletionOrdinal != nil {
+		return *x.FragmentCompletionOrdinal
 	}
 	return 0
 }
@@ -7315,11 +7325,13 @@ const file_data_proto_rawDesc = "" +
 	"\x10physical_ordinal\x18\x03 \x01(\x04R\x0fphysicalOrdinal\"j\n" +
 	"\x13OfflineTCPOriginals\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x129\n" +
-	"\arecords\x18\x02 \x03(\v2\x1f.lippycat.data.OfflineTCPRecordR\arecords\"\x8e\x01\n" +
+	"\arecords\x18\x02 \x03(\v2\x1f.lippycat.data.OfflineTCPRecordR\arecords\"\xf3\x01\n" +
 	"\x10OfflineTCPRecord\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12;\n" +
 	"\acapture\x18\x02 \x01(\v2!.lippycat.data.OfflineCaptureInfoR\acapture\x12)\n" +
-	"\x10physical_ordinal\x18\x03 \x01(\x04R\x0fphysicalOrdinal\"\xb6\x02\n" +
+	"\x10physical_ordinal\x18\x03 \x01(\x04R\x0fphysicalOrdinal\x12C\n" +
+	"\x1bfragment_completion_ordinal\x18\x04 \x01(\x04H\x00R\x19fragmentCompletionOrdinal\x88\x01\x01B\x1e\n" +
+	"\x1c_fragment_completion_ordinal\"\xb6\x02\n" +
 	"\x10LiveTCPOriginals\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12#\n" +
 	"\rcapture_epoch\x18\x02 \x01(\tR\fcaptureEpoch\x12!\n" +
@@ -7561,6 +7573,7 @@ func file_data_proto_init() {
 	file_data_proto_msgTypes[22].OneofWrappers = []any{}
 	file_data_proto_msgTypes[25].OneofWrappers = []any{}
 	file_data_proto_msgTypes[27].OneofWrappers = []any{}
+	file_data_proto_msgTypes[47].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

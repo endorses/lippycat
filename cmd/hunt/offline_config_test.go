@@ -367,3 +367,55 @@ func TestPreserveTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, on)
 }
+
+func TestPreserveFragmentedTCPOriginalsCheckedHunterConfig(t *testing.T) {
+	v, commonFlags, path := hunterFilesFixture(t)
+	previous, previousCommon, previousVoIP := *viper.GetViper(), eventPolicyFlags, hunterVoIPFlags
+	t.Cleanup(func() { *viper.GetViper(), eventPolicyFlags, hunterVoIPFlags = previous, previousCommon, previousVoIP })
+	*viper.GetViper(), eventPolicyFlags = *v, commonFlags
+	hunterVoIPFlags = pflag.NewFlagSet("voip", pflag.ContinueOnError)
+	setting := hunterconfig.PreserveFragmentedTCPOriginalsSetting
+	cmdutil.RegisterBoolFlag(hunterVoIPFlags, new(bool), setting, "", "test")
+	require.NotNil(t, voipHuntCmd.Flags().Lookup(setting.Flag))
+	require.Nil(t, HuntCmd.PersistentFlags().Lookup(setting.Flag))
+	t.Setenv(setting.Environment, "")
+	require.NoError(t, os.Unsetenv(setting.Environment))
+	loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  voip:\n    preserve_fragmented_tcp_originals: true\n")
+	viper.Set("hunter.processor_addr", "receiver.example:55555")
+	viper.Set("hunter.tls.cert_file", "source.pem")
+	viper.Set("hunter.tls.key_file", "source.key")
+	resolve := func() (bool, error) {
+		config, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
+		return config.PreserveFragmentedTCPOriginals, err
+	}
+	_, err := resolve()
+	require.ErrorContains(t, err, "requires best-effort file replay")
+	require.NoError(t, commonFlags.Set("read-file", path))
+	configured, err := resolve()
+	require.NoError(t, err)
+	require.True(t, configured)
+
+	viper.Set("hunter.voip.preserve_fragment_originals", true)
+	_, err = resolve()
+	require.ErrorContains(t, err, "conflicts with preserve-fragment-originals")
+	viper.Set("hunter.voip.preserve_fragment_originals", false)
+
+	t.Setenv(setting.Environment, "false")
+	configured, err = resolve()
+	require.NoError(t, err)
+	require.False(t, configured)
+	require.NoError(t, hunterVoIPFlags.Parse([]string{"--" + setting.Flag}))
+	configured, err = resolve()
+	require.NoError(t, err)
+	require.True(t, configured)
+
+	viper.Set("hunter.packets.delivery_profile", "reliable")
+	for key, value := range map[string]string{
+		"hunter.packets.destination_id": "receiver", "hunter.packets.trusted_cert": "receipt.pem",
+		"hunter.packets.spool.dir": "unused-spool", "hunter.packets.spool.protection": "private",
+	} {
+		viper.Set(key, value)
+	}
+	_, err = resolve()
+	require.ErrorContains(t, err, "requires best-effort file replay")
+}

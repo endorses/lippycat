@@ -1,12 +1,14 @@
 package cmdutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	"strconv"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -136,6 +138,7 @@ func (f *decimalCountFlag) Set(text string) error {
 type Uint64Setting struct {
 	Key, Flag, Environment string
 	Default                uint64
+	EnvironmentPrefix      string
 }
 
 func (s Uint64Setting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (uint64, error) {
@@ -146,7 +149,8 @@ func (s Uint64Setting) Resolve(v *viper.Viper, flags *pflag.FlagSet) (uint64, er
 // ResolveWithSource resolves the same semantic value and precedence as Resolve.
 // SourceViper preserves uncertainty for programmatic Viper defaults/overrides.
 func (s Uint64Setting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (uint64, SettingSource, error) {
-	source := fallbackSettingSource(v, s.Key)
+	lookup := canonicalEnvironmentLookup(v, s.EnvironmentPrefix)
+	source := fallbackSettingSource(lookup, s.Key)
 	var raw any
 	if flags != nil && flags.Lookup(s.Flag) != nil && flags.Changed(s.Flag) {
 		source = SourceFlag
@@ -163,7 +167,7 @@ func (s Uint64Setting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (
 		// including for callers using ReadConfig directly without our loader.
 		parts := strings.Split(strings.ToLower(s.Key), ".")
 		if len(parts) > 1 && v.InConfig(parts[0]) {
-			value := v.Get(parts[0])
+			value := lookup.Get(parts[0])
 			for _, part := range parts[1:] {
 				object, ok := value.(map[string]any)
 				if !ok {
@@ -182,7 +186,7 @@ func (s Uint64Setting) ResolveWithSource(v *viper.Viper, flags *pflag.FlagSet) (
 			}
 		}
 		if raw == nil {
-			raw = v.Get(s.Key)
+			raw = lookup.Get(s.Key)
 		}
 		if raw == nil {
 			return s.Default, SourceDefault, nil
@@ -201,6 +205,19 @@ type Uint64CountError struct{ key string }
 
 func (e *Uint64CountError) Error() string {
 	return e.key + " must be an unsigned decimal integer within the uint64 range"
+}
+
+// InstallUint64CountFlagErrors returns the safe setting diagnostic in place of
+// pflag's wrapper, which includes the original rejected argument.
+func InstallUint64CountFlagErrors(cmd *cobra.Command) {
+	previous := cmd.FlagErrorFunc()
+	cmd.SetFlagErrorFunc(func(command *cobra.Command, err error) error {
+		var countError *Uint64CountError
+		if errors.As(err, &countError) {
+			return countError
+		}
+		return previous(command, err)
+	})
 }
 
 func (s Uint64Setting) invalid() error { return &Uint64CountError{key: s.Key} }

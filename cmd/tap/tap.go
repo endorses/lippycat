@@ -159,6 +159,9 @@ Examples:
 		if _, _, err := hunterconfig.TapEventSpoolAge.Resolve(viper.GetViper(), eventTransportFlags); err != nil {
 			return err
 		}
+		if _, err := tapEventSpoolBytesSetting.Resolve(viper.GetViper(), eventTransportFlags); err != nil {
+			return err
+		}
 		if err := validateEventAccessIntent(cmd); err != nil {
 			return err
 		}
@@ -305,11 +308,17 @@ var (
 	structuredLogFlags    logflags.Values
 )
 
+var tapEventSpoolBytesSetting = cmdutil.Uint64Setting{
+	Key: "tap.events.spool.max_bytes", Flag: "event-spool-max-bytes",
+	Environment: "LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: 1 << 30,
+}
+
 var eventTransportFlags *pflag.FlagSet
 
 func init() {
 	eventTransportFlags = TapCmd.PersistentFlags()
 	cmdutil.InstallSecurityFlagErrors(TapCmd)
+	cmdutil.InstallUint64CountFlagErrors(TapCmd)
 	installTapSIPPriorityFlagErrors(TapCmd)
 	registerTapSIPPriorityFlags(TapCmd.PersistentFlags())
 	if err := bindTapSIPPrioritySettings(viper.GetViper(), TapCmd.PersistentFlags()); err != nil {
@@ -373,7 +382,7 @@ func init() {
 	TapCmd.PersistentFlags().String("event-trusted-cert", "", "PEM certificate pinning the event receiver public key")
 	TapCmd.PersistentFlags().String("event-ingress-destination-id", "", "Logical event custody identity served by this node")
 	TapCmd.PersistentFlags().StringVar(&eventSpoolDir, "event-spool-dir", "/var/tmp/lippycat-tap-event-spool", "Crash-recoverable upstream event spool directory")
-	TapCmd.PersistentFlags().Uint64Var(&eventSpoolMaxBytes, "event-spool-max-bytes", 1<<30, "Maximum upstream event spool size in bytes (0 = unlimited)")
+	cmdutil.RegisterUint64CountFlag(TapCmd.PersistentFlags(), &eventSpoolMaxBytes, tapEventSpoolBytesSetting, "", "Maximum upstream event spool size in bytes (0 = unlimited)")
 	TapCmd.PersistentFlags().DurationVar(&eventSpoolMaxAge, "event-spool-max-age", hunterconfig.DefaultEventSpoolMaxAge, "Maximum age of upstream event batches in the spool (0 = unlimited)")
 	TapCmd.PersistentFlags().StringVar(&eventSpoolExhaustionPolicy, "event-spool-exhaustion-policy", "drop_oldest", "Upstream event spool exhaustion policy: drop_oldest or drop_new")
 	TapCmd.PersistentFlags().StringVar(&eventIngressProfile, "event-ingress-profile", "memory-only", "Event ingestion acknowledgement profile: reliable or memory-only")
@@ -500,7 +509,12 @@ func init() {
 	_ = viper.BindPFlag("tap.events.trusted_cert", TapCmd.PersistentFlags().Lookup("event-trusted-cert"))
 	_ = viper.BindPFlag("tap.events.ingress.destination_id", TapCmd.PersistentFlags().Lookup("event-ingress-destination-id"))
 	_ = viper.BindPFlag("tap.events.spool.dir", TapCmd.PersistentFlags().Lookup("event-spool-dir"))
-	_ = viper.BindPFlag("tap.events.spool.max_bytes", TapCmd.PersistentFlags().Lookup("event-spool-max-bytes"))
+	if err := viper.BindPFlag(tapEventSpoolBytesSetting.Key, eventTransportFlags.Lookup(tapEventSpoolBytesSetting.Flag)); err != nil {
+		panic(err)
+	}
+	if err := viper.BindEnv(tapEventSpoolBytesSetting.Key, tapEventSpoolBytesSetting.Environment); err != nil {
+		panic(err)
+	}
 	if err := hunterconfig.TapEventSpoolAge.Bind(viper.GetViper(), eventTransportFlags); err != nil {
 		panic(err)
 	}

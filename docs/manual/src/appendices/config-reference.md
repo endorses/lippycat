@@ -950,6 +950,8 @@ TLS is enabled by default unless `tap.insecure` is true. Provide `tap.tls.cert_f
 
 For the upstream event spool, `--event-spool-max-age` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE`, then `tap.events.spool.max_age` in the selected YAML file. The default is `24h`, and an explicit `0` means unlimited. Use a nonnegative Go duration such as `30m` or `2h`. Empty, invalid and nonzero values that round down to zero stop startup before the debug listener or storage opens.
 
+`--event-spool-max-bytes` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES`, then `tap.events.spool.max_bytes` in the selected YAML file. The default is `1073741824` bytes (1 GiB), and an explicit `0` means unlimited. Text values require unsigned decimal digits. Native YAML values must be nonnegative integers. Invalid values stop startup before the debug listener or storage opens.
+
 #### Tap Per-Call PCAP {#tap-per-call-pcap}
 
 | Key                                 | Type     | Default                       | Description                                                                                           |

@@ -3,7 +3,6 @@
 package hunt
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
@@ -18,14 +17,7 @@ var eventSpoolBytesSetting = hunterconfig.EventSpoolBytesSetting
 // pflag's outer error normally repeats the rejected spelling. Keep the typed,
 // key-only diagnostic while preserving other Cobra/security flag behavior.
 func installHunterSpoolSizeFlagErrors(cmd *cobra.Command) {
-	previous := cmd.FlagErrorFunc()
-	cmd.SetFlagErrorFunc(func(command *cobra.Command, err error) error {
-		var countError *cmdutil.Uint64CountError
-		if errors.As(err, &countError) {
-			return countError
-		}
-		return previous(command, err)
-	})
+	cmdutil.InstallUint64CountFlagErrors(cmd)
 }
 
 func bindHunterEventSpoolMaxBytes(v *viper.Viper, flags *pflag.FlagSet) error {

@@ -9919,6 +9919,10 @@ msgstr "`tap.events.spool.max_age`"
 msgid "For the upstream event spool, `--event-spool-max-age` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE`, then `tap.events.spool.max_age` in the selected YAML file. The default is `24h`, and an explicit `0` means unlimited. Use a nonnegative Go duration such as `30m` or `2h`. Empty, invalid and nonzero values that round down to zero stop startup before the debug listener or storage opens."
 msgstr "Für den Ereignisspool zum übergeordneten Processor hat `--event-spool-max-age` Vorrang vor `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_AGE` und dann vor `tap.events.spool.max_age` in der ausgewählten YAML-Datei. Der Standardwert ist `24h`, und ein expliziter Wert von `0` bedeutet unbegrenzt. Verwenden Sie eine nichtnegative Go-Dauer wie `30m` oder `2h`. Leere und ungültige Werte sowie von null verschiedene Werte, die auf null abgerundet werden, stoppen den Start, bevor der Debug-Listener oder der Speicher geöffnet wird."
 
+#: src/appendices/config-reference.md
+msgid "`--event-spool-max-bytes` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES`, then `tap.events.spool.max_bytes` in the selected YAML file. The default is `1073741824` bytes (1 GiB), and an explicit `0` means unlimited. Text values require unsigned decimal digits. Native YAML values must be nonnegative integers. Invalid values stop startup before the debug listener or storage opens."
+msgstr "`--event-spool-max-bytes` hat Vorrang vor `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES` und dann vor `tap.events.spool.max_bytes` in der ausgewählten YAML-Datei. Der Standardwert beträgt `1073741824` Byte (1 GiB), und ein expliziter Wert von `0` bedeutet unbegrenzt. Textwerte erfordern Dezimalziffern ohne Vorzeichen. Native YAML-Werte müssen nichtnegative Ganzzahlen sein. Ungültige Werte stoppen den Start, bevor der Debug-Listener oder der Speicher geöffnet wird."
+
 #: src/appendices/config-reference.md:747
 msgid "Upstream spool exhaustion behavior."
 msgstr "Verhalten bei erschöpftem Spool für vorgelagerte Prozessoren."

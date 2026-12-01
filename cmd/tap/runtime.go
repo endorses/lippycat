@@ -255,8 +255,11 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 	config.UpstreamEventFallbackToPackets = viper.GetBool("tap.events.fallback_to_packets")
 	config.UpstreamEventDeliveryProfile = normalizeEventProfile(viper.GetString("tap.events.delivery_profile"))
 	config.UpstreamEventSpoolDirectory = viper.GetString("tap.events.spool.dir")
-	config.UpstreamEventSpoolMaxBytes = viper.GetUint64("tap.events.spool.max_bytes")
 	config.UpstreamEventSpoolMaxAge, _, err = hunterconfig.TapEventSpoolAge.Resolve(viper.GetViper(), eventTransportFlags)
+	if err != nil {
+		return err
+	}
+	config.UpstreamEventSpoolMaxBytes, err = tapEventSpoolBytesSetting.Resolve(viper.GetViper(), eventTransportFlags)
 	if err != nil {
 		return err
 	}

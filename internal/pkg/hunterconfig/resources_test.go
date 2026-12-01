@@ -105,7 +105,10 @@ func TestCommonResourceReportDefaultsAndInheritedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Version)
 	require.Equal(t, "hunter", report.Role)
-	require.Len(t, report.Resources, 76)
+	require.Len(t, report.Resources, 77)
+	policy := reportResource(t, report, "hunter.filter_policy.mode")
+	require.Equal(t, "processor", policy.Effective)
+	require.Equal(t, cmdutil.SourceDefault, policy.Source)
 	for _, key := range []string{PreserveFragmentOriginalsSetting.Key, PreserveTCPOriginalsSetting.Key, PreserveFragmentedTCPOriginalsSetting.Key} {
 		item := reportResource(t, report, key)
 		require.Equal(t, false, item.Requested)

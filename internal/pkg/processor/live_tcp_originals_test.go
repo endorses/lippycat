@@ -336,6 +336,7 @@ func TestLiveTCPOriginalsEventAnalysisKeepsCheckedPhysicalScope(t *testing.T) {
 		require.NoError(t, p.eventDispatcher.Close(context.Background()))
 	})
 	wire := liveTCPOriginalsFixture(t, "scope-edge")
+	records := wire.Packets[0].LiveTcpOriginals.Records
 	for handle := range uint32(2) {
 		wire.Sequence = uint64(handle) + 1
 		wire.Packets[0].LiveTcpOriginals.HandleIndex = handle
@@ -354,6 +355,7 @@ func TestLiveTCPOriginalsEventAnalysisKeepsCheckedPhysicalScope(t *testing.T) {
 	for _, event := range sink.events {
 		conn, ok := event.(events.ConnEvent)
 		require.True(t, ok)
+		assertLiveTCPConnectionCounts(t, conn, records)
 		envelope := conn.Envelope()
 		scope := envelope.Provenance.ObservationScope
 		require.Equal(t, "native", scope.CaptureEpoch())
@@ -378,6 +380,9 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 		PcapWriterConfig: callPCAP,
 	})
 	require.NoError(t, err)
+	sink := &collectingSink{}
+	require.NoError(t, p.RegisterEventSink(sink, events.KindConn))
+	require.NoError(t, p.eventDispatcher.Start(t.Context()))
 	p.pcapWriter, err = pcapwriter.NewWriter(path)
 	require.NoError(t, err)
 	p.pcapWriter.Start(t.Context())
@@ -485,14 +490,42 @@ func TestLiveTCPOriginalsMutualTLSWritesPhysicalRecordsAndMonitorsLogicalPacket(
 	require.NoError(t, stream.CloseSend())
 	_, err = stream.Recv()
 	require.ErrorContains(t, err, io.EOF.Error())
+	p.eventRuntime.Close()
+	require.NoError(t, p.eventDispatcher.Flush(t.Context()))
 	require.NoError(t, p.Shutdown())
 
 	records := wire.Packets[0].LiveTcpOriginals.Records
+	sink.mu.Lock()
+	reported := append([]events.Event(nil), sink.events...)
+	sink.mu.Unlock()
+	require.Len(t, reported, 1)
+	connection, ok := reported[0].(events.ConnEvent)
+	require.True(t, ok)
+	assertLiveTCPConnectionCounts(t, connection, records)
 	assertLiveTCPPCAP(t, path, records)
 	files, err := filepath.Glob(filepath.Join(callDir, "*.pcap"))
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	assertLiveTCPPCAP(t, files[0], records)
+}
+
+func assertLiveTCPConnectionCounts(t *testing.T, conn events.ConnEvent, records []*data.LiveTCPRecord) {
+	t.Helper()
+	var ipBytes, payloadBytes uint64
+	for _, record := range records {
+		packet := gopacket.NewPacket(record.Data, layers.LinkTypeEthernet, gopacket.Default)
+		ipBytes += uint64(packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4).Length)
+		payloadBytes += uint64(len(packet.TransportLayer().LayerPayload()))
+	}
+	first := time.Unix(records[1].Capture.Timestamp.Seconds, int64(records[1].Capture.Timestamp.Nanoseconds))
+	envelope := conn.Envelope()
+	require.Equal(t, events.CaptureScopeFiltered, envelope.CaptureScope)
+	require.True(t, envelope.Partial)
+	require.True(t, first.Equal(envelope.Timestamp))
+	require.Equal(t, time.Nanosecond, conn.Duration)
+	require.EqualValues(t, len(records), conn.OriginPackets)
+	require.Equal(t, ipBytes, conn.OriginIPBytes)
+	require.Equal(t, payloadBytes, conn.OriginBytes)
 }
 
 func liveTCPOriginalsFixture(t *testing.T, hunterID string) *data.PacketBatch {

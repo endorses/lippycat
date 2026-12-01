@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
@@ -176,16 +177,32 @@ func (p *Processor) emitConsumerProtocolEvents(batch *source.PacketBatch, packet
 			current := eventSource
 			envelope := batch.Envelopes[selected.indices[i]]
 			if envelope.FragmentOriginals != nil || envelope.LiveTCPProvenance != nil {
-				// Use the checked outer path and native handle as observation
-				// identity. The runtime still derives protocol facts and the
-				// visible inner path from the reconstructed packet bytes.
+				// Keep the verified physical path and native handle even
+				// when analysis uses the reconstructed packet view.
 				scope := envelope.Source.ObservationScope
 				current.ObservationScope = scope
 				current.CaptureEpoch, current.InterfaceName = scope.CaptureEpoch(), scope.InterfaceName()
 				current.InterfaceIndex, _ = scope.InterfaceIndex()
 			}
-			accepted, err := p.eventRuntime.ObserveCapturedAccepted(current, []*data.CapturedPacket{packet})
-			finishPacketConsumer(selected.claims[i], len(accepted) == 1 && accepted[0])
+			observations := []*data.CapturedPacket{packet}
+			if envelope.LiveTCPProvenance != nil && len(envelope.TCPOriginalFragmentCompletions) == 0 {
+				originals, err := liveTCPOriginalEventPackets(envelope)
+				if err != nil {
+					finishPacketConsumer(selected.claims[i], false)
+					logger.Warn("Failed to prepare live TCP original events", "source_id", batch.SourceID, "error", err)
+					continue
+				}
+				if len(originals) != 0 {
+					observations = originals
+					current.CaptureScope, current.Partial = events.CaptureScopeFiltered, true
+				}
+			}
+			accepted, err := p.eventRuntime.ObserveCapturedAccepted(current, observations)
+			complete := len(accepted) == len(observations)
+			for _, admitted := range accepted {
+				complete = complete && admitted
+			}
+			finishPacketConsumer(selected.claims[i], complete)
 			if err != nil {
 				logger.Warn("Failed to analyze live packet with physical originals", "source_id", batch.SourceID, "error", err)
 			}

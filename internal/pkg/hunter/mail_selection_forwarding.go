@@ -46,7 +46,9 @@ func selectedMailMetadata(info capture.PacketInfo, metadata *data.PacketMetadata
 		}
 		metadata.SrcIp, metadata.DstIp = flow.SrcIp, flow.DstIp
 		metadata.SrcPort, metadata.DstPort, metadata.Transport = flow.SrcPort, flow.DstPort, flow.Transport
-		metadata.Protocol = protocol
+		if flow.Transport == "tcp" {
+			metadata.Protocol = protocol
+		}
 	}
 	return metadata
 }

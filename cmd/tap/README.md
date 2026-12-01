@@ -283,6 +283,8 @@ Local address, sender, recipient, subject and keyword filters use completed mess
 
 Selected output preserves each whole original's bytes, lengths, timestamps and capture order. Configured local positive filters must hold for every message sharing an original. Original-local IP or explicit no-filter permission remains an alternative to completed management field matches; neither bypasses configured local selectors. Completed management field selection needs a captured, still-current selecting alternative for every contributing message. Pending original bytes, ownership and selection proofs stay charged until publication or discard. EOF joins pending work; each replay pass and capture-policy rearm starts fresh native mail state, so another file or lifetime cannot complete an earlier prefix. Replay expiry follows capture-time high-water progress.
 
+An admitted short capture with a checked outer IP layer and an unavailable TCP view can still retain its exact original through independent IP selection or an explicitly allowed empty policy. This requires no mandatory local content selector. The record carries no mail fields and does not enter a mail stream.
+
 Canonical structured email events and file analysis remain SMTP-only. Explicit SMTP capture ports also establish canonical analysis roles on custom ports, and completed SMTP events apply the same local selectors. Native POP3/IMAP packet selection does not add POP3/IMAP structured event streams.
 
 ```bash

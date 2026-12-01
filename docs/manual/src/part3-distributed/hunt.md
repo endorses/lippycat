@@ -737,6 +737,8 @@ With `LOG_LEVEL=DEBUG`, native SMTP writes a local `SMTP buffer stats` record on
 
 Independent per-packet IP selection or an explicitly allowed empty remote policy may publish a fully classified original before its messages complete, provided no local positive content filter applies. Control, unavailable and encrypted bytes require independent packet selection. Queued selection proofs remain charged against the buffer limits until producer sealing or discard; ownership evidence needed by pending transactions remains charged after an independently selected original is published.
 
+An admitted short capture with a checked outer IP layer and an unavailable TCP view can still retain its exact original through independent IP selection or an explicitly allowed empty policy. This requires no mandatory local content selector. The record carries no mail fields and does not enter a mail stream.
+
 SMTP-only email hunter with sender filtering:
 
 <!-- i18n:skip -->

@@ -4,7 +4,6 @@ package email
 
 import (
 	"fmt"
-	"github.com/google/gopacket/layers"
 	"math"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
 )
 
 // One charged ticket is inserted before native Buffer calls an external policy
@@ -369,7 +369,7 @@ func (s *MailBufferStore) releaseIndependentRawLocked(r *mailPublication) {
 // It runs before Buffer exposes an admitted raw
 // record to asynchronous parser callbacks. Its snapshot and original are still
 // covered by the existing admission reservation throughout the policy calls.
-func (p *EmailPacketProcessor) prepareIndependentPublication(session *MailBufferSession, info capture.PacketInfo, snapshot MailSelectionSnapshot, entry *mailPublication) error {
+func (p *EmailPacketProcessor) prepareIndependentPublication(session *MailBufferSession, info capture.PacketInfo, snapshot MailSelectionSnapshot, entry *mailPublication, originalOnly bool) error {
 	h, s := p.handler, p.store
 	h.filterMu.RLock()
 	positive := h.contentFilter != nil && h.contentFilter.HasFilters()
@@ -408,7 +408,7 @@ func (p *EmailPacketProcessor) prepareIndependentPublication(session *MailBuffer
 		return h.filterLifetime == token && (h.contentFilter == nil || !h.contentFilter.HasFilters())
 	}
 	protocol := ""
-	if p.factory != nil {
+	if !originalOnly && p.factory != nil {
 		if p.factory.pop3 {
 			protocol = "POP3"
 		}

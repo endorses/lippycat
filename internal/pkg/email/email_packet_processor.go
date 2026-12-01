@@ -272,6 +272,7 @@ func (p *EmailPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 	}
 	tcp, ok := packet.TransportLayer().(*layers.TCP)
 	if !ok {
+		p.admitClippedOriginal(info, now)
 		return false
 	}
 	key, err := mailPacketKey(info, tcp)

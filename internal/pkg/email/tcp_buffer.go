@@ -307,6 +307,10 @@ func (s *MailBufferStore) growQueueLocked(session *MailBufferSession) bool {
 }
 
 func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.PacketInfo, now time.Time) bool {
+	return s.buffer(session, info, now, false)
+}
+
+func (s *MailBufferStore) buffer(session *MailBufferSession, info capture.PacketInfo, now time.Time, originalOnly bool) bool {
 	// Validate ownership and reserve the incoming raw span and source identity
 	// before offering the remaining snapshot budget to a provider outside the lock.
 	s.mu.Lock()
@@ -489,7 +493,7 @@ func (s *MailBufferStore) Buffer(session *MailBufferSession, info capture.Packet
 	if publication != nil {
 		s.unlockNotify(events)
 		events = nil
-		prepareErr := s.publicationOwner.prepareIndependentPublication(session, info, selection, publication)
+		prepareErr := s.publicationOwner.prepareIndependentPublication(session, info, selection, publication, originalOnly)
 		s.mu.Lock()
 		if prepareErr != nil || s.closed || session.failed || session.ended || providerLifetime != s.selectionLifetime {
 			s.stats.RejectedPackets++

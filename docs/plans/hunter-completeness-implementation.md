@@ -422,7 +422,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 - [x] Preserve the buffered live RTP record’s physical interface, link type, scope and lengths when SIP from another interface selects it inside a shared mirror domain. [Live RTP source evidence](../research/hunter-completeness-coverage.md#physical-source-of-buffered-live-rtp).
 - [x] Keep SMS multipart keyword selection, SIP replies and RP acknowledgments within their checked capture path during ordinary finite hunter and tap replay. Verify same-path original output and preserve the public assembly identifier format. [Finite SMS path evidence](../research/hunter-completeness-coverage.md#finite-sms-encapsulation-isolation).
 - [x] Keep pending SMS display groups and terminal updates scoped by the supplied producer assembly ID. Preserve older local assembly and prevent late pending updates from reopening a retired group. [SMS display evidence](../research/hunter-completeness-coverage.md#sms-display-grouping).
-- [ ] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation.
+- [x] Carry identity through fragments, TCP streams, detector flows, SIP scheduling/predecessors, DNS/RADIUS correlation, mail buffers, media association and event generation. [Cross-source isolation evidence](../research/hunter-completeness-coverage.md#observation-identity-across-capture-owners).
 - [x] Use exact complete local observation namespaces for general event TCP reassembly and hunter SMTP, preserving original endpoints, known-zero facts and ordered encapsulation before native lookup or overlap preflight.
 - [x] Scope event flow UIDs by the canonical observed-source namespace, including explicitly known per-packet domain fallbacks, while retaining explicit mirror equivalence, tuple-only Community ID, global identity-cache limits and existing EOF/clock lifetimes.
 - [x] Carry explicitly supplied producer-session fallbacks through native envelopes and processor ordinary, duplicate-ledger and prepared event paths without replacing authoritative captured scope.
@@ -479,7 +479,7 @@ Primary modules: [capture](../../internal/pkg/capture),
 
 Verification:
 
-- [ ] Feed identical tuples through separate interfaces/VLANs/tunnels/files/epochs and prove no correlation, promotion, identity inheritance or reassembly leakage.
+- [x] Feed identical tuples through separate interfaces/VLANs/tunnels/files/epochs and prove no correlation, promotion, identity inheritance or reassembly leakage. [Cross-source isolation evidence](../research/hunter-completeness-coverage.md#observation-identity-across-capture-owners).
 - [x] Test backward packet timestamps, wall-clock jumps, expiry exactly at its deadline and independent authorization expiry during paused replay.
 - [ ] Exercise reservation transfers and all error/cancellation exits; check aggregate usage across multiple workers/domains rather than only each instance.
 
@@ -16437,7 +16437,7 @@ Local tap now produces connection summaries for selected RTP in the same replay 
 
 The buffered SIP TCP stream limit now uses strict decimal parsing and the documented hunter configuration precedence. [Coverage](../research/hunter-completeness-coverage.md#strict-hunter-tcp-sip-stream-limits).
 
-The negotiated-media command fixtures now cover packet and event forwarding on hunter and local PCAP and connection logs on tap. UDP event forwarding requires the original datagrams and exclusive event delivery. TCP segmentation and retention of all contributing originals remain open. [Receiver and tap evidence](../research/hunter-completeness-coverage.md#negotiated-udp-voip-at-the-event-receiver).
+The negotiated-media command fixtures now cover packet and event forwarding on hunter and local PCAP and connection logs on tap. UDP event forwarding requires the original datagrams and exclusive event delivery. Subsequent checks below cover event accounting for complete unfragmented TCP SIP contributors. Event accounting for fragmented TCP groups remains open. [Receiver and tap evidence](../research/hunter-completeness-coverage.md#negotiated-udp-voip-at-the-event-receiver).
 
 SIP promotion and predecessor ordering now distinguish physical interfaces and ordered VLAN/tunnel paths on identical TCP tuples. DNS event correlation and notice retention now distinguish local elapsed time from transported and replay progress. DHCP, NTP and inventory now use the same separation. [Processor and inventory checks](../research/hunter-completeness-coverage.md#source-clocks-for-dhcp-ntp-and-inventory), [SIP queue evidence](../research/hunter-completeness-coverage.md#sip-priority-across-capture-interfaces-and-encapsulation) and [DNS event evidence](../research/hunter-completeness-coverage.md#local-clocks-for-dns-event-correlation-and-notices).
 

@@ -6901,3 +6901,7 @@ The native email path can retain a physically clipped, opaque original admitted 
 ### Tap upstream event spool byte capacity
 
 The tap command and its runtime resolve the configured upstream event byte limit through the shared unsigned decimal parser. Explicit zero means unlimited and textual leading zeros remain decimal. The tap environment key overrides the selected YAML without inheriting another role’s setting. Invalid text, negative counts, wrong YAML types and overflow fail before debug or storage startup. Tests assert the applied byte value and redacted diagnostics in the tap-only and full builds. [Tap command regression](../../cmd/tap/event_spool_bytes_test.go).
+
+### Tap event packet fallback
+
+The tap command honors explicit boolean flags and the canonical tap environment variable before the selected YAML value. A malformed winning value fails before debug startup. Upstream negotiation and the destination preflight use the same resolution. A verified destination accepts a higher-priority explicit false and continues to refuse true. The opt-in remains available only for unbound memory-only event delivery. [Command and destination regressions](../../cmd/tap/event_fallback_config_test.go).

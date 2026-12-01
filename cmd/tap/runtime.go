@@ -252,7 +252,6 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 		return err
 	}
 	config.UpstreamForwardMode = strings.ToLower(viper.GetString("tap.forward_mode"))
-	config.UpstreamEventFallbackToPackets = viper.GetBool("tap.events.fallback_to_packets")
 	config.UpstreamEventDeliveryProfile = normalizeEventProfile(viper.GetString("tap.events.delivery_profile"))
 	config.UpstreamEventSpoolDirectory = viper.GetString("tap.events.spool.dir")
 	config.UpstreamEventSpoolMaxAge, _, err = hunterconfig.TapEventSpoolAge.Resolve(viper.GetViper(), eventTransportFlags)
@@ -275,8 +274,9 @@ func applyTapEventTransportConfig(config *processor.Config) error {
 	if config.UpstreamEventDeliveryProfile != "reliable" && config.UpstreamEventDeliveryProfile != "memory_only" {
 		return fmt.Errorf("invalid event delivery profile %q: must be reliable or memory-only", config.UpstreamEventDeliveryProfile)
 	}
-	if config.UpstreamEventFallbackToPackets && config.UpstreamForwardMode != "events" {
-		return fmt.Errorf("event fallback to packets is only valid with --forward-mode=events")
+	config.UpstreamEventFallbackToPackets, err = resolveTapEventFallback(config.UpstreamForwardMode)
+	if err != nil {
+		return err
 	}
 	if config.UpstreamEventSpoolExhaustionPolicy != "drop_oldest" && config.UpstreamEventSpoolExhaustionPolicy != "drop_new" {
 		return fmt.Errorf("invalid event spool exhaustion policy %q: must be drop_oldest or drop_new", config.UpstreamEventSpoolExhaustionPolicy)

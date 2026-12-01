@@ -9923,6 +9923,10 @@ msgstr "Für den Ereignisspool zum übergeordneten Processor hat `--event-spool-
 msgid "`--event-spool-max-bytes` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES`, then `tap.events.spool.max_bytes` in the selected YAML file. The default is `1073741824` bytes (1 GiB), and an explicit `0` means unlimited. Text values require unsigned decimal digits. Native YAML values must be nonnegative integers. Invalid values stop startup before the debug listener or storage opens."
 msgstr "`--event-spool-max-bytes` hat Vorrang vor `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES` und dann vor `tap.events.spool.max_bytes` in der ausgewählten YAML-Datei. Der Standardwert beträgt `1073741824` Byte (1 GiB), und ein expliziter Wert von `0` bedeutet unbegrenzt. Textwerte erfordern Dezimalziffern ohne Vorzeichen. Native YAML-Werte müssen nichtnegative Ganzzahlen sein. Ungültige Werte stoppen den Start, bevor der Debug-Listener oder der Speicher geöffnet wird."
 
+#: src/appendices/config-reference.md
+msgid "Tap packet fallback defaults to `false`. An explicit `--event-fallback-to-packets` or `--event-fallback-to-packets=false` overrides `LIPPYCAT_TAP_EVENTS_FALLBACK_TO_PACKETS`, then `tap.events.fallback_to_packets` in the selected YAML file. Fallback is available only for unbound `memory-only` event forwarding. Malformed boolean values fail before startup."
+msgstr "Die Umschaltung auf Pakete ist beim Tap standardmäßig auf `false` gesetzt. Ein explizites `--event-fallback-to-packets` oder `--event-fallback-to-packets=false` hat Vorrang vor `LIPPYCAT_TAP_EVENTS_FALLBACK_TO_PACKETS` und dann vor `tap.events.fallback_to_packets` in der ausgewählten YAML-Datei. Die Umschaltung steht nur für die ungebundene Ereignisweiterleitung mit `memory-only` zur Verfügung. Fehlerhafte boolesche Werte verhindern den Start."
+
 #: src/appendices/config-reference.md:747
 msgid "Upstream spool exhaustion behavior."
 msgstr "Verhalten bei erschöpftem Spool für vorgelagerte Prozessoren."

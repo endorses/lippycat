@@ -3,17 +3,35 @@
 package tap
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"strings"
 )
+
+func resolveTapEventFallback(mode string) (bool, error) {
+	fallback, err := tapEventFallbackSetting.Resolve(viper.GetViper(), eventTransportFlags)
+	if err != nil {
+		return false, err
+	}
+	if fallback && mode != "events" {
+		return false, fmt.Errorf("event fallback to packets is only valid with --forward-mode=events")
+	}
+	return fallback, nil
+}
 
 // validateEventAccessIntent rejects ineffective explicit controls before any
 // debug listener starts. The full constructor repeats validation before stores.
 func validateEventAccessIntent(cmd *cobra.Command) error {
 	intent, err := cmdutil.ResolveEventDestinationAccess(viper.GetViper(), eventTransportFlags, "tap")
+	if err != nil {
+		return err
+	}
+	mode := strings.ToLower(viper.GetString("tap.forward_mode"))
+	fallback, err := resolveTapEventFallback(mode)
 	if err != nil {
 		return err
 	}
@@ -34,9 +52,9 @@ func validateEventAccessIntent(cmd *cobra.Command) error {
 		TLSKeyFile:                     cmdutil.GetStringConfig("tap.tls.key_file", tlsKeyFile),
 		UpstreamEventDestination:       binding,
 		UpstreamEventDestinationAccess: intent,
-		UpstreamForwardMode:            strings.ToLower(viper.GetString("tap.forward_mode")),
+		UpstreamForwardMode:            mode,
 		UpstreamEventSpoolDirectory:    viper.GetString("tap.events.spool.dir"),
-		UpstreamEventFallbackToPackets: viper.GetBool("tap.events.fallback_to_packets"),
+		UpstreamEventFallbackToPackets: fallback,
 	}
 	if err := applyTapUpstreamConfig(cmd, &config); err != nil {
 		return err

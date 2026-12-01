@@ -308,6 +308,11 @@ var (
 	structuredLogFlags    logflags.Values
 )
 
+var tapEventFallbackSetting = cmdutil.BoolSetting{
+	Key: "tap.events.fallback_to_packets", Flag: "event-fallback-to-packets",
+	Environment: "LIPPYCAT_TAP_EVENTS_FALLBACK_TO_PACKETS", EnvironmentPrefix: "LIPPYCAT",
+}
+
 var tapEventSpoolBytesSetting = cmdutil.Uint64Setting{
 	Key: "tap.events.spool.max_bytes", Flag: "event-spool-max-bytes",
 	Environment: "LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: 1 << 30,
@@ -375,7 +380,7 @@ func init() {
 	TapCmd.PersistentFlags().Lookup("upstream").Deprecated = "use --processor instead"
 	TapCmd.PersistentFlags().Lookup("upstream").Hidden = true
 	TapCmd.PersistentFlags().StringVar(&forwardMode, "forward-mode", "packets", "Upstream forwarding mode: packets or events")
-	TapCmd.PersistentFlags().BoolVar(&eventFallbackToPackets, "event-fallback-to-packets", false, "Allow an event-mode upstream session to visibly fall back to packet forwarding when negotiation fails")
+	cmdutil.RegisterBoolFlag(TapCmd.PersistentFlags(), &eventFallbackToPackets, tapEventFallbackSetting, "", "Allow an event-mode upstream session to visibly fall back to packet forwarding when negotiation fails")
 	TapCmd.PersistentFlags().StringVar(&eventDeliveryProfile, "event-delivery-profile", "reliable", "Upstream event delivery profile: reliable or memory-only")
 	TapCmd.PersistentFlags().String("event-destination-id", "", "Logical immediate receiver for event custody")
 	TapCmd.PersistentFlags().String("event-destination-access", "enabled", "Upstream event destination access: enabled or blocked (explicit enable requires authenticated Open)")
@@ -502,7 +507,12 @@ func init() {
 	// Also bind to old key for backward compatibility with config files
 	_ = viper.BindPFlag("tap.upstream_addr", TapCmd.PersistentFlags().Lookup("processor"))
 	_ = viper.BindPFlag("tap.forward_mode", TapCmd.PersistentFlags().Lookup("forward-mode"))
-	_ = viper.BindPFlag("tap.events.fallback_to_packets", TapCmd.PersistentFlags().Lookup("event-fallback-to-packets"))
+	if err := viper.BindPFlag(tapEventFallbackSetting.Key, eventTransportFlags.Lookup(tapEventFallbackSetting.Flag)); err != nil {
+		panic(err)
+	}
+	if err := viper.BindEnv(tapEventFallbackSetting.Key, tapEventFallbackSetting.Environment); err != nil {
+		panic(err)
+	}
 	_ = viper.BindPFlag("tap.events.delivery_profile", TapCmd.PersistentFlags().Lookup("event-delivery-profile"))
 	_ = viper.BindPFlag("tap.events.destination_id", TapCmd.PersistentFlags().Lookup("event-destination-id"))
 	_ = viper.BindPFlag("tap.events.destination_access", TapCmd.PersistentFlags().Lookup("event-destination-access"))

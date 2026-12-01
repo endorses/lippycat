@@ -10484,6 +10484,10 @@ msgstr "Per a la cua persistent d’esdeveniments cap al processador superior, `
 msgid "`--event-spool-max-bytes` overrides `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES`, then `tap.events.spool.max_bytes` in the selected YAML file. The default is `1073741824` bytes (1 GiB), and an explicit `0` means unlimited. Text values require unsigned decimal digits. Native YAML values must be nonnegative integers. Invalid values stop startup before the debug listener or storage opens."
 msgstr "`--event-spool-max-bytes` té prioritat sobre `LIPPYCAT_TAP_EVENTS_SPOOL_MAX_BYTES` i després sobre `tap.events.spool.max_bytes` al fitxer YAML seleccionat. El valor per defecte és de `1073741824` bytes (1 GiB), i un `0` explícit significa sense límit. Els valors de text han d’usar dígits decimals sense signe. Els valors nadius de YAML han de ser enters no negatius. Els valors no vàlids aturen l’arrencada abans que s’obri el servei de depuració o l’emmagatzematge."
 
+#: src/appendices/config-reference.md
+msgid "Tap packet fallback defaults to `false`. An explicit `--event-fallback-to-packets` or `--event-fallback-to-packets=false` overrides `LIPPYCAT_TAP_EVENTS_FALLBACK_TO_PACKETS`, then `tap.events.fallback_to_packets` in the selected YAML file. Fallback is available only for unbound `memory-only` event forwarding. Malformed boolean values fail before startup."
+msgstr "El mode alternatiu de paquets del Tap té el valor per defecte `false`. Les opcions explícites `--event-fallback-to-packets` o `--event-fallback-to-packets=false` tenen prioritat sobre `LIPPYCAT_TAP_EVENTS_FALLBACK_TO_PACKETS` i després sobre `tap.events.fallback_to_packets` al fitxer YAML seleccionat. El mode alternatiu només està disponible per al reenviament d’esdeveniments `memory-only` sense vinculació. Els valors booleans mal formats aturen l’arrencada."
+
 #: src/appendices/config-reference.md:751
 msgid "Upstream spool exhaustion behavior."
 msgstr "Comportament d'esgotament de la cua persistent cap a l'amunt."

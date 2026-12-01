@@ -37,6 +37,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 		for _, h := range []*management.ConnectedHunter{response.Hunters[0], topology.Processor.Hunters[0]} {
 			require.Equal(t, want.PrequeueBoundaryRefusedPacketProducts, h.Stats.PrequeueBoundaryRefusedPacketProducts)
 			require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, h.Stats.QueuedBoundaryRefusedPacketProducts)
+			require.Equal(t, want.NativeAnalysisLostOriginalRecords, h.Stats.NativeAnalysisLostOriginalRecords)
 			require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, h.Stats.SelectionRevalidationRejectedPacketProducts)
 			require.Equal(t, want.ObservedCaptureBoundaryRefusedAttempts, h.Stats.ObservedCaptureBoundaryRefusedAttempts)
 			require.Equal(t, want.CounterEpoch, h.Stats.CounterEpoch)
@@ -69,10 +70,14 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 			if h.Stats.PrequeueBoundaryRefusedPacketProducts != nil {
 				*h.Stats.PrequeueBoundaryRefusedPacketProducts = 97
 			}
+			if h.Stats.NativeAnalysisLostOriginalRecords != nil {
+				*h.Stats.NativeAnalysisLostOriginalRecords = 96
+			}
 		}
 		stored := p.hunterManager.GetAll("")[0]
 		require.Equal(t, want.PrequeueBoundaryRefusedPacketProducts, stored.PrequeueBoundaryRefusedPacketProducts)
 		require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, stored.QueuedBoundaryRefusedPacketProducts, "RPC result mutation cannot change the source observation")
+		require.Equal(t, want.NativeAnalysisLostOriginalRecords, stored.NativeAnalysisLostOriginalRecords)
 		require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, stored.SelectionRevalidationRejectedPacketProducts)
 	}
 	send := func(stats *management.HunterStats) {
@@ -87,6 +92,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	collector.EnablePrequeueBoundaryCounters()
 	measured := collector.ToProto(0)
 	require.Equal(t, proto.Uint64(0), measured.PrequeueBoundaryRefusedPacketProducts)
+	measured.NativeAnalysisLostOriginalRecords = proto.Uint64(0)
 	send(measured)
 	collector.RecordQueuedBoundaryRefusedPacketProducts(2)
 	collector.RecordSelectionRevalidationRejectedPacketProducts(3)
@@ -98,6 +104,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	require.EqualValues(t, 4, actual.GetObservedCaptureBoundaryRefusedAttempts())
 	require.EqualValues(t, 5, actual.GetPrequeueBoundaryRefusedPacketProducts())
 	require.EqualValues(t, 14, actual.PacketsDropped, "classified subsets must not be added a second time")
+	actual.NativeAnalysisLostOriginalRecords = proto.Uint64(6)
 	send(actual)
 	send(actual)
 	// Typed boundary publication is separate from the producer's actual recording
@@ -105,6 +112,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	maximum := proto.Clone(actual).(*management.HunterStats)
 	maximum.QueuedBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.PrequeueBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
+	maximum.NativeAnalysisLostOriginalRecords = proto.Uint64(math.MaxUint64)
 	maximum.PacketsDropped, maximum.BatchChannelDrops = math.MaxUint64, math.MaxUint64
 	maximum.CountersSaturated = proto.Bool(true)
 	send(maximum)

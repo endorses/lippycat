@@ -37,6 +37,16 @@ var ErrRetainedSelectionRejected = errors.New("retained local packet selection r
 // or at an already joined finite replay boundary. Ownership must be fresh for
 // each pass; the source finishes it before downstream settlement and rearm.
 func (s *LocalSource) SetNativePacketProcessor(owner NativePacketProcessor) error {
+	return s.setNativePacketProcessor(owner, false)
+}
+
+// SetReportingNativePacketProcessor installs an owner wired to RecordNativeAnalysisLoss.
+// An installed reporting owner can measure zero before its first loss.
+func (s *LocalSource) SetReportingNativePacketProcessor(owner NativePacketProcessor) error {
+	return s.setNativePacketProcessor(owner, true)
+}
+
+func (s *LocalSource) setNativePacketProcessor(owner NativePacketProcessor, reportsAnalysisLoss bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if owner == nil || s.stopped {
@@ -59,6 +69,7 @@ func (s *LocalSource) SetNativePacketProcessor(owner NativePacketProcessor) erro
 	s.nativePacketFinished = false
 	s.stats.counterMu.Lock()
 	s.stats.nativePrequeueRefusalsKnown = true
+	s.stats.nativeAnalysisLossKnown = reportsAnalysisLoss
 	s.stats.counterMu.Unlock()
 	return nil
 }
@@ -199,7 +210,7 @@ func (s *LocalSource) finishNativeCapture() error {
 // A refusal involving no originals must not manufacture packet loss.
 func (s *LocalSource) RecordNativeAnalysisLoss(reason string, originals uint64) {
 	if originals != 0 {
-		s.stats.AddDropped(originals)
+		s.stats.recordNativeAnalysisLostOriginals(originals)
 	}
 	logger.Debug("Native packet analysis incomplete", "reason", reason, "originals", originals)
 }

@@ -52,6 +52,7 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Best-effort disk replay discarded packet products: " + stageProductCount(h.BestEffortDiskReplayDiscardedPacketProducts, available && h.BestEffortDiskReplayDiscardedPacketProductsKnown),
 		"Forwarding payload capacity refusals (packet products): " + stageProductCount(h.ForwardingPayloadRefusedPacketProducts, available && h.ForwardingPayloadRefusedPacketProductsKnown),
 		"Forwarding metadata capacity refusals (packet products): " + stageProductCount(h.ForwardingMetadataRefusedPacketProducts, available && h.ForwardingMetadataRefusedPacketProductsKnown),
+		"Native analysis lost original records: " + stageProductCount(h.NativeAnalysisLostOriginalRecords, available && h.NativeAnalysisLostOriginalRecordsKnown),
 		"Best-effort disk replay discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskReplayDiscardedUnknownRecords, available && h.BestEffortDiskReplayDiscardedUnknownRecordsKnown),
 		"Best-effort disk shutdown discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskShutdownDiscardedUnknownRecords, available && h.BestEffortDiskShutdownDiscardedUnknownRecordsKnown),
 		"Best-effort disk route retirement discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskRetirementDiscardedUnknownRecords, available && h.BestEffortDiskRetirementDiscardedUnknownRecordsKnown),

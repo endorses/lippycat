@@ -138,6 +138,8 @@ type HunterContribution struct {
 	ObservedCaptureBoundaryRefusedAttempts           uint64
 	ObservedCaptureBoundaryRefusedAttemptsKnown      bool
 	PrequeueBoundaryRefusedPacketProducts            uint64
+	NativeAnalysisLostOriginalRecords                uint64
+	NativeAnalysisLostOriginalRecordsKnown           bool
 	QueuedBoundaryRefusedPacketProducts              uint64
 	BestEffortHandedOffPacketProducts                uint64
 	RawDestinationRefusedPacketProducts              uint64
@@ -801,6 +803,8 @@ func (s *StatisticsView) prepareDistributedStats() {
 			SendErrorPacketProductsKnown:                     hunter.SendErrorPacketProductsKnown,
 			ObservedCaptureBoundaryRefusedAttempts:           hunter.ObservedCaptureBoundaryRefusedAttempts,
 			PrequeueBoundaryRefusedPacketProducts:            hunter.PrequeueBoundaryRefusedPacketProducts,
+			NativeAnalysisLostOriginalRecords:                hunter.NativeAnalysisLostOriginalRecords,
+			NativeAnalysisLostOriginalRecordsKnown:           hunter.NativeAnalysisLostOriginalRecordsKnown,
 			QueuedBoundaryRefusedPacketProducts:              hunter.QueuedBoundaryRefusedPacketProducts,
 			BestEffortHandedOffPacketProducts:                hunter.BestEffortHandedOffPacketProducts,
 			RawDestinationRefusedPacketProducts:              hunter.RawDestinationRefusedPacketProducts,

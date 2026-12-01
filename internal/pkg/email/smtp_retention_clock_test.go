@@ -116,7 +116,12 @@ func TestSMTPReplayProgressRejectsMixedLiveLifetime(t *testing.T) {
 	before := p.store.Stats()
 	require.ErrorContains(t, p.AdvanceReplayObservation(time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)), "mix live and replay")
 	require.False(t, p.offline)
-	require.Equal(t, before.ActiveBuffers, p.GetBufferStats().ActiveBuffers)
+	after := p.GetBufferStats()
+	require.Equal(t, before.ActiveBuffers, after.ActiveBuffers)
+	require.Equal(t, before.RejectedPackets, after.RejectedPackets)
+	require.Equal(t, before.LostPackets, after.LostPackets)
+	require.EqualValues(t, 1, forwarder.lossReports.Load())
+	require.Zero(t, forwarder.losses.Load())
 	p.Close()
 }
 

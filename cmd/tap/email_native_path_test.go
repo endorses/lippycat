@@ -167,7 +167,7 @@ func tapEmailObservedPass(runtime *tapRuntime, effective tapEmailConfig, after f
 		}
 		*observed = append(*observed, core)
 		owner := &tapEmailBoundaryOwner{tapEmailNativeOwner: &tapEmailNativeOwner{processor: core, create: create}, after: after}
-		if err := runtime.localSource.SetNativePacketProcessor(owner); err != nil {
+		if err := runtime.localSource.SetReportingNativePacketProcessor(owner); err != nil {
 			core.Close()
 			return tapCapturePass{}, err
 		}
@@ -330,11 +330,13 @@ func TestTapNativeEmailBoundedRefusalReleasesCustody(t *testing.T) {
 			if mode == "native retention" {
 				require.Positive(t, state.RejectedPackets)
 				require.Positive(t, state.LostPackets)
+				require.Equal(t, &state.LostPackets, runtime.processor.SynthesizeVirtualHunter().Stats.NativeAnalysisLostOriginalRecords)
 				require.Equal(t, state.LostPackets, runtime.localSource.Stats().PacketsDropped, "the known native originals must not also count as source losses")
 			} else {
 				forwardErrors := cores[0].GetHandler().ForwardErrorCount()
 				require.Positive(t, forwardErrors)
 				require.Zero(t, state.LostPackets, "producer custody loss is distinct from native retention loss")
+				require.Equal(t, &forwardErrors, runtime.processor.SynthesizeVirtualHunter().Stats.NativeAnalysisLostOriginalRecords)
 				require.Equal(t, forwardErrors, runtime.localSource.Stats().PacketsDropped, "each refused publication must be counted exactly once")
 			}
 			require.Zero(t, runtime.localSource.Stats().PacketsForwarded)

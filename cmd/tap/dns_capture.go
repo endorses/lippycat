@@ -91,7 +91,7 @@ func newTapDNSNativeOwner(ctx context.Context, s *source.LocalSource, af *hunter
 		return nil, err
 	}
 	owner := &tapDNSNativeOwner{PacketProcessor: processor, analysis: analysis, clock: clock}
-	if err := s.SetNativePacketProcessor(owner); err != nil {
+	if err := s.SetReportingNativePacketProcessor(owner); err != nil {
 		processor.Close()
 		analysis.Stop()
 		return nil, err

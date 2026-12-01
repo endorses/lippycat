@@ -78,6 +78,7 @@ type HunterStatsJSON struct {
 	PacketsDropped                              uint64                                `json:"packets_dropped"`
 	CaptureLosses                               uint64                                `json:"capture_losses"`
 	AnalysisLosses                              uint64                                `json:"analysis_losses"`
+	NativeAnalysisLostOriginalRecords           *uint64                               `json:"native_analysis_lost_original_records,omitempty"`
 	QueueLosses                                 uint64                                `json:"queue_losses"`
 	UnsupportedKindLosses                       uint64                                `json:"unsupported_kind_losses"`
 	TransportLosses                             uint64                                `json:"transport_losses"`
@@ -330,6 +331,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			SendErrorPacketProducts:                     types.CloneOptionalUint64(h.Stats.SendErrorPacketProducts),
 			ObservedCaptureBoundaryRefusedAttempts:      types.CloneOptionalUint64(h.Stats.ObservedCaptureBoundaryRefusedAttempts),
 			PrequeueBoundaryRefusedPacketProducts:       types.CloneOptionalUint64(h.Stats.PrequeueBoundaryRefusedPacketProducts),
+			NativeAnalysisLostOriginalRecords:           types.CloneOptionalUint64(h.Stats.NativeAnalysisLostOriginalRecords),
 			QueuedBoundaryRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.QueuedBoundaryRefusedPacketProducts),
 			BestEffortHandedOffPacketProducts:           types.CloneOptionalUint64(h.Stats.BestEffortHandedOffPacketProducts),
 			RawDestinationRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.RawDestinationRefusedPacketProducts),

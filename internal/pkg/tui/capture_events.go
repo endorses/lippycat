@@ -917,12 +917,14 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.SendErrorPacketProductsKnown = hunter.Stats.SendErrorPacketProducts != nil
 		hunterInfo.ObservedCaptureBoundaryRefusedAttempts = hunter.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 		hunterInfo.PrequeueBoundaryRefusedPacketProducts = hunter.Stats.GetPrequeueBoundaryRefusedPacketProducts()
+		hunterInfo.NativeAnalysisLostOriginalRecords = hunter.Stats.GetNativeAnalysisLostOriginalRecords()
 		hunterInfo.QueuedBoundaryRefusedPacketProducts = hunter.Stats.GetQueuedBoundaryRefusedPacketProducts()
 		hunterInfo.BestEffortHandedOffPacketProducts = hunter.Stats.GetBestEffortHandedOffPacketProducts()
 		hunterInfo.RawDestinationRefusedPacketProducts = hunter.Stats.GetRawDestinationRefusedPacketProducts()
 		hunterInfo.SelectedPacketProducts = hunter.Stats.GetSelectedPacketProducts()
 		hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = hunter.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 		hunterInfo.PrequeueBoundaryRefusedPacketProductsKnown = hunter.Stats.PrequeueBoundaryRefusedPacketProducts != nil
+		hunterInfo.NativeAnalysisLostOriginalRecordsKnown = hunter.Stats.NativeAnalysisLostOriginalRecords != nil
 		hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = hunter.Stats.QueuedBoundaryRefusedPacketProducts != nil
 		hunterInfo.BestEffortHandedOffPacketProductsKnown = hunter.Stats.BestEffortHandedOffPacketProducts != nil
 		hunterInfo.RawDestinationRefusedPacketProductsKnown = hunter.Stats.RawDestinationRefusedPacketProducts != nil
@@ -1117,12 +1119,14 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
 				hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 				hunterInfo.PrequeueBoundaryRefusedPacketProducts = h.Stats.GetPrequeueBoundaryRefusedPacketProducts()
+				hunterInfo.NativeAnalysisLostOriginalRecords = h.Stats.GetNativeAnalysisLostOriginalRecords()
 				hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
 				hunterInfo.BestEffortHandedOffPacketProducts = h.Stats.GetBestEffortHandedOffPacketProducts()
 				hunterInfo.RawDestinationRefusedPacketProducts = h.Stats.GetRawDestinationRefusedPacketProducts()
 				hunterInfo.SelectedPacketProducts = h.Stats.GetSelectedPacketProducts()
 				hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 				hunterInfo.PrequeueBoundaryRefusedPacketProductsKnown = h.Stats.PrequeueBoundaryRefusedPacketProducts != nil
+				hunterInfo.NativeAnalysisLostOriginalRecordsKnown = h.Stats.NativeAnalysisLostOriginalRecords != nil
 				hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil
 				hunterInfo.BestEffortHandedOffPacketProductsKnown = h.Stats.BestEffortHandedOffPacketProducts != nil
 				hunterInfo.RawDestinationRefusedPacketProductsKnown = h.Stats.RawDestinationRefusedPacketProducts != nil
@@ -1318,12 +1322,14 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.SendErrorPacketProductsKnown = h.Stats.SendErrorPacketProducts != nil
 			hunterInfo.ObservedCaptureBoundaryRefusedAttempts = h.Stats.GetObservedCaptureBoundaryRefusedAttempts()
 			hunterInfo.PrequeueBoundaryRefusedPacketProducts = h.Stats.GetPrequeueBoundaryRefusedPacketProducts()
+			hunterInfo.NativeAnalysisLostOriginalRecords = h.Stats.GetNativeAnalysisLostOriginalRecords()
 			hunterInfo.QueuedBoundaryRefusedPacketProducts = h.Stats.GetQueuedBoundaryRefusedPacketProducts()
 			hunterInfo.BestEffortHandedOffPacketProducts = h.Stats.GetBestEffortHandedOffPacketProducts()
 			hunterInfo.RawDestinationRefusedPacketProducts = h.Stats.GetRawDestinationRefusedPacketProducts()
 			hunterInfo.SelectedPacketProducts = h.Stats.GetSelectedPacketProducts()
 			hunterInfo.ObservedCaptureBoundaryRefusedAttemptsKnown = h.Stats.ObservedCaptureBoundaryRefusedAttempts != nil
 			hunterInfo.PrequeueBoundaryRefusedPacketProductsKnown = h.Stats.PrequeueBoundaryRefusedPacketProducts != nil
+			hunterInfo.NativeAnalysisLostOriginalRecordsKnown = h.Stats.NativeAnalysisLostOriginalRecords != nil
 			hunterInfo.QueuedBoundaryRefusedPacketProductsKnown = h.Stats.QueuedBoundaryRefusedPacketProducts != nil
 			hunterInfo.BestEffortHandedOffPacketProductsKnown = h.Stats.BestEffortHandedOffPacketProducts != nil
 			hunterInfo.RawDestinationRefusedPacketProductsKnown = h.Stats.RawDestinationRefusedPacketProducts != nil

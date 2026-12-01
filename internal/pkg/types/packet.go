@@ -534,6 +534,8 @@ type HunterInfo struct {
 	// Stage losses retain their reported units; they are not additive packet counts.
 	CaptureLosses                                    uint64
 	AnalysisLosses                                   uint64
+	NativeAnalysisLostOriginalRecords                uint64
+	NativeAnalysisLostOriginalRecordsKnown           bool
 	QueueLosses                                      uint64
 	UnsupportedKindLosses                            uint64
 	TransportLosses                                  uint64

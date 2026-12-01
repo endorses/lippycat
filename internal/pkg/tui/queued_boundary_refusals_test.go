@@ -21,7 +21,7 @@ func TestQueuedBoundaryRefusalManualTopologyPathsReachNodesAndStatistics(t *test
 		for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 			t.Run(path, func(t *testing.T) {
 				m := nodeChangeModel()
-				h := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{QueuedBoundaryRefusedPacketProducts: count, PrequeueBoundaryRefusedPacketProducts: count, SendErrorPacketProducts: proto.Uint64(3), CounterEpoch: "source", CountersSaturated: proto.Bool(false), PacketsCaptured: 20, PacketsDropped: 7}}
+				h := &management.ConnectedHunter{HunterId: "edge", Stats: &management.HunterStats{QueuedBoundaryRefusedPacketProducts: count, PrequeueBoundaryRefusedPacketProducts: count, NativeAnalysisLostOriginalRecords: count, SendErrorPacketProducts: proto.Uint64(3), CounterEpoch: "source", CountersSaturated: proto.Bool(false), PacketsCaptured: 20, PacketsDropped: 7}}
 				owner := "root"
 				switch path {
 				case "join":
@@ -40,12 +40,16 @@ func TestQueuedBoundaryRefusalManualTopologyPathsReachNodesAndStatistics(t *test
 				require.Equal(t, h.Stats.GetQueuedBoundaryRefusedPacketProducts(), nodes[0].QueuedBoundaryRefusedPacketProducts)
 				require.Equal(t, count != nil, nodes[0].PrequeueBoundaryRefusedPacketProductsKnown)
 				require.Equal(t, h.Stats.GetPrequeueBoundaryRefusedPacketProducts(), nodes[0].PrequeueBoundaryRefusedPacketProducts)
+				require.Equal(t, count != nil, nodes[0].NativeAnalysisLostOriginalRecordsKnown)
+				require.Equal(t, h.Stats.GetNativeAnalysisLostOriginalRecords(), nodes[0].NativeAnalysisLostOriginalRecords)
 				s := m.uiState.StatisticsView.GetDistributedStats()
 				require.Len(t, s.HunterContributions, 1)
 				require.Equal(t, count != nil, s.HunterContributions[0].QueuedBoundaryRefusedPacketProductsKnown)
 				require.Equal(t, h.Stats.GetQueuedBoundaryRefusedPacketProducts(), s.HunterContributions[0].QueuedBoundaryRefusedPacketProducts)
 				require.Equal(t, count != nil, s.HunterContributions[0].PrequeueBoundaryRefusedPacketProductsKnown)
 				require.Equal(t, h.Stats.GetPrequeueBoundaryRefusedPacketProducts(), s.HunterContributions[0].PrequeueBoundaryRefusedPacketProducts)
+				require.Equal(t, count != nil, s.HunterContributions[0].NativeAnalysisLostOriginalRecordsKnown)
+				require.Equal(t, h.Stats.GetNativeAnalysisLostOriginalRecords(), s.HunterContributions[0].NativeAnalysisLostOriginalRecords)
 				require.EqualValues(t, 3, s.HunterContributions[0].SendErrorPacketProducts)
 				require.EqualValues(t, 7, s.TotalPacketsDropped)
 				require.InDelta(t, 35, s.OverallDropRate, 1e-12)
@@ -62,9 +66,10 @@ func TestQueuedBoundaryRefusalActualStatusCallbackReplacement(t *testing.T) {
 	program := tea.NewProgram(sendErrorCallbackModel{received}, tea.WithContext(ctx), tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
 	done := make(chan error, 1)
 	go func() { _, err := program.Run(); done <- err }()
-	h := []types.HunterInfo{{ID: "edge", ProcessorAddr: "root", QueuedBoundaryRefusedPacketProducts: 11, QueuedBoundaryRefusedPacketProductsKnown: true, CounterEpoch: "source-a", CountersSaturated: proto.Bool(true)}}
+	h := []types.HunterInfo{{ID: "edge", ProcessorAddr: "root", QueuedBoundaryRefusedPacketProducts: 11, QueuedBoundaryRefusedPacketProductsKnown: true, NativeAnalysisLostOriginalRecords: 12, NativeAnalysisLostOriginalRecordsKnown: true, CounterEpoch: "source-a", CountersSaturated: proto.Bool(true)}}
 	NewTUIEventHandler(program).OnHunterStatus(h, "root-id", management.ProcessorStatus_PROCESSOR_HEALTHY, "root", "")
 	h[0].QueuedBoundaryRefusedPacketProducts = 19
+	h[0].NativeAnalysisLostOriginalRecords = 21
 	*h[0].CountersSaturated = false
 	var msg HunterStatusMsg
 	select {
@@ -79,11 +84,12 @@ func TestQueuedBoundaryRefusalActualStatusCallbackReplacement(t *testing.T) {
 		t.Fatal("status callback program did not join")
 	}
 	require.EqualValues(t, 11, msg.Hunters[0].QueuedBoundaryRefusedPacketProducts)
+	require.EqualValues(t, 12, msg.Hunters[0].NativeAnalysisLostOriginalRecords)
 	require.True(t, *msg.Hunters[0].CountersSaturated)
 	m := nodeChangeModel()
 	m, _ = m.handleHunterStatusMsg(msg)
 	for _, next := range []types.HunterInfo{
-		{ID: "edge", ProcessorAddr: "root", CounterEpoch: "source-b", QueuedBoundaryRefusedPacketProductsKnown: true},
+		{ID: "edge", ProcessorAddr: "root", CounterEpoch: "source-b", QueuedBoundaryRefusedPacketProductsKnown: true, NativeAnalysisLostOriginalRecordsKnown: true},
 		{ID: "edge", ProcessorAddr: "root", CounterEpoch: "source-c"},
 		{ID: "edge", ProcessorAddr: "root", StatsUnavailable: true},
 	} {
@@ -91,9 +97,13 @@ func TestQueuedBoundaryRefusalActualStatusCallbackReplacement(t *testing.T) {
 		nodes := m.uiState.NodesView.GetHuntersForProcessor("root")
 		require.Equal(t, next.QueuedBoundaryRefusedPacketProductsKnown, nodes[0].QueuedBoundaryRefusedPacketProductsKnown)
 		require.Zero(t, nodes[0].QueuedBoundaryRefusedPacketProducts)
+		require.Equal(t, next.NativeAnalysisLostOriginalRecordsKnown, nodes[0].NativeAnalysisLostOriginalRecordsKnown)
+		require.Zero(t, nodes[0].NativeAnalysisLostOriginalRecords)
 		require.Equal(t, next.CounterEpoch, nodes[0].CounterEpoch)
 		s := m.uiState.StatisticsView.GetDistributedStats().HunterContributions
 		require.Equal(t, next.QueuedBoundaryRefusedPacketProductsKnown, s[0].QueuedBoundaryRefusedPacketProductsKnown)
 		require.Zero(t, s[0].QueuedBoundaryRefusedPacketProducts)
+		require.Equal(t, next.NativeAnalysisLostOriginalRecordsKnown, s[0].NativeAnalysisLostOriginalRecordsKnown)
+		require.Zero(t, s[0].NativeAnalysisLostOriginalRecords)
 	}
 }

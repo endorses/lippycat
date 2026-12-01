@@ -332,7 +332,7 @@ func (h *Hunter) retainRawPacketBatch(batch *pipeline.PacketBatch, encode func(*
 		h.failTerminal(fmt.Errorf("retain raw packet batch: %w", err))
 		logger.Error("Raw packet retention fault; stopping hunter", "error", err)
 	}
-	if result.Dropped {
+	if result.Committed && result.Dropped {
 		h.statsCollector.IncrementDropped(uint64(len(batch.Packets)))
 	}
 	return err

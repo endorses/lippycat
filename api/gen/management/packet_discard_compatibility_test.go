@@ -25,6 +25,7 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			BestEffortNoStreamPacketProducts:              proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(1),
 			BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(2), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(0),
 			ForwardingPayloadRefusedPacketProducts: proto.Uint64(0), ForwardingMetadataRefusedPacketProducts: proto.Uint64(4),
+			NativeAnalysisLostOriginalRecords: proto.Uint64(3),
 		}, 62, 12, 46},
 		{"batch", &data.BatchStats{
 			BatchChannelDrops: 7, RetirementDiscards: proto.Uint64(4),
@@ -33,6 +34,7 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			BestEffortNoStreamPacketProducts:              proto.Uint64(2), BestEffortEncodingErrorPacketProducts: proto.Uint64(0),
 			BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(0), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(3),
 			ForwardingPayloadRefusedPacketProducts: proto.Uint64(5), ForwardingMetadataRefusedPacketProducts: proto.Uint64(0),
+			NativeAnalysisLostOriginalRecords: proto.Uint64(0),
 		}, 30, 7, 15},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,6 +66,9 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, proto.Unmarshal(payload, roundtrip.Interface()))
 			fields := roundtrip.Descriptor().Fields()
+			nativeLoss := fields.ByName("native_analysis_lost_original_records")
+			require.True(t, nativeLoss.HasPresence())
+			require.False(t, roundtrip.Has(nativeLoss))
 			for offset := range 9 {
 				field := fields.ByNumber(tc.firstNew + protoreflect.FieldNumber(offset))
 				require.True(t, field.HasPresence())

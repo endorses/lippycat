@@ -130,7 +130,7 @@ func tapHTTPObservedPass(runtime *tapRuntime, effective tapHTTPConfig, after fun
 		}
 		*observed = core
 		owner := &tapHTTPBoundaryOwner{tapHTTPNativeOwner: &tapHTTPNativeOwner{processor: core, create: create}, after: after}
-		if err := runtime.localSource.SetNativePacketProcessor(owner); err != nil {
+		if err := runtime.localSource.SetReportingNativePacketProcessor(owner); err != nil {
 			core.Close()
 			return tapCapturePass{}, err
 		}
@@ -233,6 +233,7 @@ func TestTapNativeHTTPOriginalSelection(t *testing.T) {
 					require.Zero(t, stats.ForwardedPackets)
 					require.Positive(t, stats.LostPackets)
 					require.Zero(t, runtime.localSource.Stats().PacketsForwarded)
+					require.Equal(t, &stats.LostPackets, runtime.processor.SynthesizeVirtualHunter().Stats.NativeAnalysisLostOriginalRecords)
 					require.Equal(t, stats.LostPackets, runtime.localSource.Stats().PacketsDropped, "native custody loss must not also count a source drop")
 				}
 				require.Zero(t, stats.RetainedBytes)

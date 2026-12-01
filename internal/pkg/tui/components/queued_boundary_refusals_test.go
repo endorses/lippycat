@@ -21,6 +21,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 			want = fmt.Sprint(*count)
 			h.QueuedBoundaryRefusedPacketProducts, h.QueuedBoundaryRefusedPacketProductsKnown = *count, true
 			h.PrequeueBoundaryRefusedPacketProducts, h.PrequeueBoundaryRefusedPacketProductsKnown = *count, true
+			h.NativeAnalysisLostOriginalRecords, h.NativeAnalysisLostOriginalRecordsKnown = *count, true
 		}
 		for _, mode := range []string{"table", "graph"} {
 			n := NewNodesView()
@@ -30,6 +31,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 			n.PreparePresentation()
 			require.Contains(t, ansi.Strip(n.View()), "Queued-boundary refused packet products: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "Prequeue boundary refused packet products: "+want)
+			require.Contains(t, ansi.Strip(n.View()), "Native analysis lost original records: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "outside ordinary selection revalidation")
 			require.Contains(t, ansi.Strip(n.View()), "not unique packet loss or custody")
 		}
@@ -40,6 +42,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 		s.PreparePresentation(true)
 		require.Contains(t, ansi.Strip(s.View()), "Queued-boundary refused packet products: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Prequeue boundary refused packet products: "+want)
+		require.Contains(t, ansi.Strip(s.View()), "Native analysis lost original records: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Queued validation refusals outside ordinary selection revalidation.")
 		require.EqualValues(t, 7, s.GetDistributedStats().TotalPacketsDropped)
 		require.InDelta(t, 35, s.GetDistributedStats().OverallDropRate, 1e-12)
@@ -57,6 +60,7 @@ func TestQueuedBoundaryRefusalReceiverReportsRemainIndependent(t *testing.T) {
 		r := receiverReportFixture()
 		r.Reports[0].Stats.QueuedBoundaryRefusedPacketProducts = count
 		r.Reports[0].Stats.PrequeueBoundaryRefusedPacketProducts = count
+		r.Reports[0].Stats.NativeAnalysisLostOriginalRecords = count
 		want := "unavailable"
 		if count != nil {
 			want = fmt.Sprint(*count)
@@ -64,7 +68,7 @@ func TestQueuedBoundaryRefusalReceiverReportsRemainIndependent(t *testing.T) {
 		s := NewStatisticsView()
 		s.SetSize(200, 100)
 		s.SetSubView(SubViewDistributed)
-		s.UpdateDistributedStats([]HunterInfo{{ID: "edge", CounterEpoch: "heartbeat", QueuedBoundaryRefusedPacketProducts: 11, QueuedBoundaryRefusedPacketProductsKnown: true, CountersSaturated: proto.Bool(false), PacketsCaptured: 20, PacketsDropped: 7}}, []ProcessorInfo{{Address: "receiver", PacketBatchReports: r}})
+		s.UpdateDistributedStats([]HunterInfo{{ID: "edge", CounterEpoch: "heartbeat", QueuedBoundaryRefusedPacketProducts: 11, QueuedBoundaryRefusedPacketProductsKnown: true, NativeAnalysisLostOriginalRecords: 12, NativeAnalysisLostOriginalRecordsKnown: true, CountersSaturated: proto.Bool(false), PacketsCaptured: 20, PacketsDropped: 7}}, []ProcessorInfo{{Address: "receiver", PacketBatchReports: r}})
 		n := NewNodesView()
 		n.SetSize(200, 80)
 		n.SetProcessors([]ProcessorInfo{{Address: "receiver", PacketBatchReports: r}})
@@ -74,12 +78,15 @@ func TestQueuedBoundaryRefusalReceiverReportsRemainIndependent(t *testing.T) {
 		}
 		s.PreparePresentation(true)
 		require.Contains(t, ansi.Strip(s.View()), "Queued-boundary refused packet products: 11")
+		require.Contains(t, ansi.Strip(s.View()), "Native analysis lost original records: 12")
 		s.viewport.GotoBottom()
 		require.Contains(t, ansi.Strip(s.View()), "Queued-boundary refused packet products: "+want+" (queued validation outside ordinary selection revalidation; nonadditive legacy dropped subset)")
 		require.Contains(t, ansi.Strip(s.View()), "nonadditive legacy dropped subset")
+		require.Contains(t, ansi.Strip(s.View()), "Native analysis lost original records: "+want+" (included in legacy drops)")
 		n.PreparePresentation()
 		require.Contains(t, ansi.Strip(n.View()), "Queued-boundary refused packet products: "+want)
 		require.Contains(t, ansi.Strip(n.View()), "Prequeue boundary refused packet products: "+want)
+		require.Contains(t, ansi.Strip(n.View()), "Native analysis lost original records: "+want)
 		require.EqualValues(t, 7, s.GetDistributedStats().TotalPacketsDropped)
 		require.EqualValues(t, 11, s.GetDistributedStats().HunterContributions[0].QueuedBoundaryRefusedPacketProducts)
 		s.UpdateDistributedStats(nil, []ProcessorInfo{{Address: "receiver", PacketBatchReports: r}})

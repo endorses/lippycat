@@ -100,6 +100,7 @@ type ConnectedHunter struct {
 	ObservedCaptureBoundaryRefusedAttempts      *uint64 // nil: peer did not report observed-boundary attempts
 	PrequeueBoundaryRefusedPacketProducts       *uint64
 	QueuedBoundaryRefusedPacketProducts         *uint64 // nil: peer did not report queued-boundary refused products
+	NativeAnalysisLostOriginalRecords           *uint64 // nil: peer did not report native analysis original-record losses
 	BestEffortHandedOffPacketProducts           *uint64 // nil: peer did not report best-effort handed-off products
 	RawDestinationRefusedPacketProducts         *uint64 // nil: peer did not report reliable raw destination refusals
 	SelectedPacketProducts                      *uint64 // nil: peer did not report selected products
@@ -625,6 +626,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			if stats.QueuedBoundaryRefusedPacketProducts != nil {
 				hunter.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*stats.QueuedBoundaryRefusedPacketProducts)
 			}
+			hunter.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(stats.NativeAnalysisLostOriginalRecords)
 			if stats.BestEffortHandedOffPacketProducts != nil {
 				hunter.BestEffortHandedOffPacketProducts = proto.Uint64(*stats.BestEffortHandedOffPacketProducts)
 			}
@@ -867,6 +869,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		if hunter.QueuedBoundaryRefusedPacketProducts != nil {
 			snapshot.QueuedBoundaryRefusedPacketProducts = proto.Uint64(*hunter.QueuedBoundaryRefusedPacketProducts)
 		}
+		snapshot.NativeAnalysisLostOriginalRecords = types.CloneOptionalUint64(hunter.NativeAnalysisLostOriginalRecords)
 		if hunter.BestEffortHandedOffPacketProducts != nil {
 			snapshot.BestEffortHandedOffPacketProducts = proto.Uint64(*hunter.BestEffortHandedOffPacketProducts)
 		}

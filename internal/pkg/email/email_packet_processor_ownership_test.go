@@ -45,6 +45,7 @@ type processorMailResult struct {
 type processorMailForwarder struct {
 	results          chan processorMailResult
 	losses           atomic.Uint64
+	lossReports      atomic.Uint64
 	entered, release chan struct{}
 	first            atomic.Bool
 }
@@ -60,7 +61,10 @@ func (f *processorMailForwarder) ForwardEmailPacket(info capture.PacketInfo, m *
 	}
 	return nil
 }
-func (f *processorMailForwarder) RecordEmailLoss(_ string, n uint64) { f.losses.Add(n) }
+func (f *processorMailForwarder) RecordEmailLoss(_ string, n uint64) {
+	f.lossReports.Add(1)
+	f.losses.Add(n)
+}
 func processorMailPacket(t *testing.T, scope observationscope.Scope, seq uint32, syn bool, text string, at time.Time) capture.PacketInfo {
 	return processorMailDirectionalPacket(t, scope, seq, syn, false, text, at)
 }

@@ -37,7 +37,7 @@ func tapTLSProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFilt
 		if err != nil {
 			return tapCapturePass{}, err
 		}
-		if err := s.SetNativePacketProcessor(owner); err != nil {
+		if err := s.SetReportingNativePacketProcessor(owner); err != nil {
 			owner.Close()
 			return tapCapturePass{}, err
 		}

@@ -353,7 +353,7 @@ func (p *EmailPacketProcessor) AdvanceReplayObservation(at time.Time) error {
 		return errors.New("email capture is closed")
 	}
 	if p.clockSet && !p.offline {
-		p.store.Reject("clock_source", 1)
+		p.store.Reject("clock_source", 0)
 		return errors.New("email capture cannot mix live and replay clocks")
 	}
 	p.clockSet, p.offline = true, true

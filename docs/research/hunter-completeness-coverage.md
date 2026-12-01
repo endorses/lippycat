@@ -6827,3 +6827,13 @@ Hunter startup and local effective diagnostics resolve the same email protocol, 
 ### DNS, HTTP and TLS effective configuration
 
 The DNS report uses the hunter’s typed port selection, explicit UDP-only setting and configured retention limits. Its TCP session limit applies to both forwarding modes and becomes inactive during UDP-only capture. DNS reporting uses the existing shared-port compatibility and native or event validation. The TLS report shares the typed port resolver and validates the applicable native limit or event fallback restriction. The HTTP report shows the configured server ports and session limit from the same values the native and event paths consume. The CLI-only build renders each context locally. [DNS startup](../../internal/pkg/hunterconfig/dns.go), [HTTP startup](../../internal/pkg/hunterconfig/http.go), [TLS startup](../../internal/pkg/hunterconfig/tls.go), and [CLI regressions](../../cmd/show/protocol_config_test.go).
+
+### Policy fences and durable drop accounting
+
+When a published capture or selection policy fault closes admission on the current producer, each concrete refused envelope contributes once to the prequeue refusal stage. The producer releases the envelope and keeps shutdown and retirement counts tied to their own boundaries. [Forwarding fence regression](../../internal/pkg/hunter/forwarding/prequeue_boundary_refusals_test.go).
+
+The reliable spool adds a newly refused packet to the hunter drop total after its loss checkpoint commits. A failed or uncertain checkpoint stops capture with the original storage cause. After reopen, the durable ledger reflects the recovered checkpoint, including a loss that committed before its result became uncertain. [Commit outcome regression](../../internal/pkg/hunter/raw_packet_retention_loss_test.go).
+
+### Native tap original record loss
+
+The active DNS, HTTP, TLS and email tap owners send the number of original records affected by their loss callbacks. The source accounts for these records in the existing drop total and exposes an optional breakdown in the same epoch. HTTP and email clock-progress errors carry zero because they have no original packet input. Each sealed batch keeps a detached copy of its snapshot, and processor status reports its own observation. CLI JSON and the remote Nodes and Statistics views retain measured zero, absence and saturation. [Native accounting](../../internal/pkg/processor/source/native_processor_test.go), [wire and status regressions](../../internal/pkg/processor/queued_boundary_telemetry_test.go), and [remote snapshots](../../internal/pkg/remotecapture/native_analysis_loss_test.go).

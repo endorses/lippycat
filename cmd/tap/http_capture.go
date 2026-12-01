@@ -128,7 +128,7 @@ func tapHTTPProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFil
 			return tapCapturePass{}, err
 		}
 		owner := &tapHTTPNativeOwner{processor: processor, create: create}
-		if err := s.SetNativePacketProcessor(owner); err != nil {
+		if err := s.SetReportingNativePacketProcessor(owner); err != nil {
 			processor.Close()
 			return tapCapturePass{}, err
 		}

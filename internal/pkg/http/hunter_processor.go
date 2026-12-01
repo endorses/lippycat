@@ -253,7 +253,7 @@ func (p *HTTPPacketProcessor) AdvanceReplayObservation(at time.Time) error {
 		return errors.New("HTTP capture is closed")
 	}
 	if p.clockSet && !p.offline {
-		p.recordLoss("clock_source", 1)
+		p.recordLoss("clock_source", 0)
 		return errors.New("HTTP capture cannot mix live and replay clocks")
 	}
 	p.clockSet, p.offline = true, true

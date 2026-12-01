@@ -221,7 +221,7 @@ func TestTapNativeTLSLocalSNIConjoinsOrdinarySelection(t *testing.T) {
 							}
 						}
 					}}
-					if err := runtime.localSource.SetNativePacketProcessor(wrapped); err != nil {
+					if err := runtime.localSource.SetReportingNativePacketProcessor(wrapped); err != nil {
 						owner.Close()
 						return tapCapturePass{}, err
 					}
@@ -249,6 +249,7 @@ func TestTapNativeTLSLocalSNIConjoinsOrdinarySelection(t *testing.T) {
 					require.EqualValues(t, len(chunks), ownerStats.LostPackets, "each selected original refused custody is lost once")
 					sourceStats := runtime.localSource.Stats()
 					require.Zero(t, sourceStats.PacketsForwarded)
+					require.Equal(t, &ownerStats.LostPackets, runtime.processor.SynthesizeVirtualHunter().Stats.NativeAnalysisLostOriginalRecords)
 					require.Equal(t, ownerStats.LostPackets, sourceStats.PacketsDropped, "native loss reporting must not duplicate source drops")
 				}
 				require.Zero(t, ownerStats.RetainedBytes)

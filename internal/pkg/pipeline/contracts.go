@@ -317,6 +317,10 @@ type BatchStats struct {
 	// refused outside the classified ordinary selection-revalidation stage.
 	QueuedBoundaryRefusedPacketProducts      uint64
 	QueuedBoundaryRefusedPacketProductsKnown bool
+	// NativeAnalysisLostOriginalRecords counts original capture records lost
+	// during native analysis or its publication. It can overlap legacy losses.
+	NativeAnalysisLostOriginalRecords      uint64
+	NativeAnalysisLostOriginalRecordsKnown bool
 	// BestEffortHandedOffPacketProducts counts successful local whole-message
 	// Send products, not remote receipt/custody. Absence is not measured zero.
 	ShutdownDiscardedPacketProducts               uint64

@@ -145,7 +145,7 @@ func tapEmailProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFi
 			return tapCapturePass{}, err
 		}
 		owner := &tapEmailNativeOwner{processor: processor, create: create}
-		if err := s.SetNativePacketProcessor(owner); err != nil {
+		if err := s.SetReportingNativePacketProcessor(owner); err != nil {
 			processor.Close()
 			return tapCapturePass{}, err
 		}

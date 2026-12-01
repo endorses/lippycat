@@ -674,6 +674,12 @@ message HunterStats {
     // epoch and saturation apply. An owner with disk overflow reports zero.
     optional uint64 best_effort_disk_shutdown_discarded_unknown_records = 72;
     optional uint64 best_effort_disk_retirement_discarded_unknown_records = 73;
+    // Original records reported lost by native packet analysis, including failed
+    // publication. Incidents without a lost original contribute zero. Already
+    // included in legacy drop totals and may overlap forwarding refusal stages.
+    // Cumulative in the source counter epoch with sticky saturation. Absent
+    // means unavailable; an installed reporting owner can measure zero.
+    optional uint64 native_analysis_lost_original_records = 74;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

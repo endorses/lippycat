@@ -2690,8 +2690,14 @@ type HunterStats struct {
 	// epoch and saturation apply. An owner with disk overflow reports zero.
 	BestEffortDiskShutdownDiscardedUnknownRecords   *uint64 `protobuf:"varint,72,opt,name=best_effort_disk_shutdown_discarded_unknown_records,json=bestEffortDiskShutdownDiscardedUnknownRecords,proto3,oneof" json:"best_effort_disk_shutdown_discarded_unknown_records,omitempty"`
 	BestEffortDiskRetirementDiscardedUnknownRecords *uint64 `protobuf:"varint,73,opt,name=best_effort_disk_retirement_discarded_unknown_records,json=bestEffortDiskRetirementDiscardedUnknownRecords,proto3,oneof" json:"best_effort_disk_retirement_discarded_unknown_records,omitempty"`
-	unknownFields                                   protoimpl.UnknownFields
-	sizeCache                                       protoimpl.SizeCache
+	// Original records reported lost by native packet analysis, including failed
+	// publication. Incidents without a lost original contribute zero. Already
+	// included in legacy drop totals and may overlap forwarding refusal stages.
+	// Cumulative in the source counter epoch with sticky saturation. Absent
+	// means unavailable; an installed reporting owner can measure zero.
+	NativeAnalysisLostOriginalRecords *uint64 `protobuf:"varint,74,opt,name=native_analysis_lost_original_records,json=nativeAnalysisLostOriginalRecords,proto3,oneof" json:"native_analysis_lost_original_records,omitempty"`
+	unknownFields                     protoimpl.UnknownFields
+	sizeCache                         protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -3231,6 +3237,13 @@ func (x *HunterStats) GetBestEffortDiskShutdownDiscardedUnknownRecords() uint64 
 func (x *HunterStats) GetBestEffortDiskRetirementDiscardedUnknownRecords() uint64 {
 	if x != nil && x.BestEffortDiskRetirementDiscardedUnknownRecords != nil {
 		return *x.BestEffortDiskRetirementDiscardedUnknownRecords
+	}
+	return 0
+}
+
+func (x *HunterStats) GetNativeAnalysisLostOriginalRecords() uint64 {
+	if x != nil && x.NativeAnalysisLostOriginalRecords != nil {
+		return *x.NativeAnalysisLostOriginalRecords
 	}
 	return 0
 }
@@ -13833,7 +13846,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x9b/\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x9c0\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -13913,7 +13926,8 @@ const file_management_proto_rawDesc = "" +
 	"+forwarding_metadata_refused_packet_products\x18F \x01(\x04H\x13R'forwardingMetadataRefusedPacketProducts\x88\x01\x01\x12]\n" +
 	")prequeue_boundary_refused_packet_products\x18G \x01(\x04H\x14R%prequeueBoundaryRefusedPacketProducts\x88\x01\x01\x12o\n" +
 	"3best_effort_disk_shutdown_discarded_unknown_records\x18H \x01(\x04H\x15R-bestEffortDiskShutdownDiscardedUnknownRecords\x88\x01\x01\x12s\n" +
-	"5best_effort_disk_retirement_discarded_unknown_records\x18I \x01(\x04H\x16R/bestEffortDiskRetirementDiscardedUnknownRecords\x88\x01\x01B\x16\n" +
+	"5best_effort_disk_retirement_discarded_unknown_records\x18I \x01(\x04H\x16R/bestEffortDiskRetirementDiscardedUnknownRecords\x88\x01\x01\x12U\n" +
+	"%native_analysis_lost_original_records\x18J \x01(\x04H\x17R!nativeAnalysisLostOriginalRecords\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -13936,7 +13950,8 @@ const file_management_proto_rawDesc = "" +
 	",_forwarding_metadata_refused_packet_productsB,\n" +
 	"*_prequeue_boundary_refused_packet_productsB6\n" +
 	"4_best_effort_disk_shutdown_discarded_unknown_recordsB8\n" +
-	"6_best_effort_disk_retirement_discarded_unknown_records\"\x95\x02\n" +
+	"6_best_effort_disk_retirement_discarded_unknown_recordsB(\n" +
+	"&_native_analysis_lost_original_records\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

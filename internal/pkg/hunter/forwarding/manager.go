@@ -1639,13 +1639,13 @@ func (m *Manager) recordCustodyDiscard(count uint64, shutdown bool) {
 	}
 }
 
-// Called with batchMu held. A policy-publication fault can also close batch
-// admission before the owner retires. That fence alone gives no lifecycle cause.
+// Called with batchMu held. A policy-publication fault fences prequeue admission
+// while the producer is still current.
 func (m *Manager) recordClosedProducer(current bool) {
 	if m.ownerClosed || !current {
 		m.recordRetiredProducerRefusal(m.ownerClosed && m.closedForShutdown)
 	} else {
-		m.statsCollector.IncrementDropped(1)
+		m.recordPrequeueBoundaryRefusal()
 	}
 }
 

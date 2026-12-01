@@ -237,6 +237,9 @@ type Stats struct {
 	// PrequeueBoundaryRefusedPacketProducts counts initial retained-product
 	// refusals by an installed native processor, independently of legacy drops.
 	PrequeueBoundaryRefusedPacketProducts *uint64
+	// NativeAnalysisLostOriginalRecords counts originals a native owner reported
+	// lost, including failed publication. Already included in BatchChannelDrops.
+	NativeAnalysisLostOriginalRecords *uint64
 	// QueuedBoundaryRefusedPacketProducts counts queued products terminally
 	// refused by other boundary checks. It is a nonadditive legacy-drop subset.
 	QueuedBoundaryRefusedPacketProducts      uint64
@@ -342,6 +345,8 @@ type AtomicStats struct {
 	selectedPacketProducts                      atomic.Uint64
 	nativePrequeueRefusals                      atomic.Uint64
 	nativePrequeueRefusalsKnown                 bool
+	nativeAnalysisLostOriginalRecords           atomic.Uint64
+	nativeAnalysisLossKnown                     bool
 	queuedBoundaryRefusedPacketProducts         atomic.Uint64
 	selectionRevalidationRejectedPacketProducts atomic.Uint64
 	shutdownDiscards                            atomic.Uint64
@@ -406,6 +411,17 @@ func (s *AtomicStats) AddForwarded(bytes uint64) {
 // AddDropped records a dropped packet.
 func (s *AtomicStats) AddDropped(count uint64) {
 	s.add(&s.packetsDropped, count)
+}
+
+// A native loss report contributes its known original count once to legacy
+// drops. Only owners wired for reporting publish the native subset.
+func (s *AtomicStats) recordNativeAnalysisLostOriginals(count uint64) {
+	s.counterMu.RLock()
+	defer s.counterMu.RUnlock()
+	counterutil.Add(&s.packetsDropped, count, &s.countersSaturated)
+	if s.nativeAnalysisLossKnown {
+		counterutil.Add(&s.nativeAnalysisLostOriginalRecords, count, &s.countersSaturated)
+	}
 }
 
 // The checked native parser path reports its own refused originals and finite
@@ -503,6 +519,11 @@ func (s *AtomicStats) snapshotLocked() Stats {
 		count := s.nativePrequeueRefusals.Load()
 		nativePrequeueSample = &count
 	}
+	var nativeAnalysisLost *uint64
+	if s.nativeAnalysisLossKnown {
+		count := s.nativeAnalysisLostOriginalRecords.Load()
+		nativeAnalysisLost = &count
+	}
 	dropped := s.sum(legacyDrops, shutdownDiscards)
 	return Stats{
 		CounterEpoch: s.counterEpoch, CountersSaturated: s.countersSaturated.Load(), CountersSaturatedKnown: s.counterEpoch != "",
@@ -518,6 +539,7 @@ func (s *AtomicStats) snapshotLocked() Stats {
 		SelectionRevalidationRejectedPacketProducts:      s.selectionRevalidationRejectedPacketProducts.Load(),
 		SelectionRevalidationRejectedPacketProductsKnown: s.counterEpoch != "",
 		PrequeueBoundaryRefusedPacketProducts:            nativePrequeueSample,
+		NativeAnalysisLostOriginalRecords:                nativeAnalysisLost,
 		QueuedBoundaryRefusedPacketProducts:              s.queuedBoundaryRefusedPacketProducts.Load(),
 		QueuedBoundaryRefusedPacketProductsKnown:         s.counterEpoch != "",
 		CaptureQueueRetiredPacketProductsKnown:           s.counterEpoch != "",
@@ -793,6 +815,8 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 	if b.Stats != nil {
 		normalized.HasStats = true
 		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, QueuedBoundaryRefusedPacketProducts: b.Stats.GetQueuedBoundaryRefusedPacketProducts(), QueuedBoundaryRefusedPacketProductsKnown: b.Stats.QueuedBoundaryRefusedPacketProducts != nil, BestEffortHandedOffPacketProducts: b.Stats.GetBestEffortHandedOffPacketProducts(), BestEffortHandedOffPacketProductsKnown: b.Stats.BestEffortHandedOffPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
+		normalized.Stats.NativeAnalysisLostOriginalRecords = b.Stats.GetNativeAnalysisLostOriginalRecords()
+		normalized.Stats.NativeAnalysisLostOriginalRecordsKnown = b.Stats.NativeAnalysisLostOriginalRecords != nil
 		normalized.Stats.PrequeueBoundaryRefusedPacketProducts = b.Stats.GetPrequeueBoundaryRefusedPacketProducts()
 		normalized.Stats.PrequeueBoundaryRefusedPacketProductsKnown = b.Stats.PrequeueBoundaryRefusedPacketProducts != nil
 		normalized.Stats.RawDestinationRefusedPacketProducts = b.Stats.GetRawDestinationRefusedPacketProducts()

@@ -375,6 +375,8 @@ func (c *Client) convertToHunterInfo(h *management.ConnectedHunter) types.Hunter
 		ObservedCaptureBoundaryRefusedAttempts:           stats.GetObservedCaptureBoundaryRefusedAttempts(),
 		PrequeueBoundaryRefusedPacketProducts:            stats.GetPrequeueBoundaryRefusedPacketProducts(),
 		PrequeueBoundaryRefusedPacketProductsKnown:       stats.PrequeueBoundaryRefusedPacketProducts != nil,
+		NativeAnalysisLostOriginalRecords:                stats.GetNativeAnalysisLostOriginalRecords(),
+		NativeAnalysisLostOriginalRecordsKnown:           stats.NativeAnalysisLostOriginalRecords != nil,
 		QueuedBoundaryRefusedPacketProducts:              stats.GetQueuedBoundaryRefusedPacketProducts(),
 		BestEffortHandedOffPacketProducts:                stats.GetBestEffortHandedOffPacketProducts(),
 		RawDestinationRefusedPacketProducts:              stats.GetRawDestinationRefusedPacketProducts(),

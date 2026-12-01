@@ -23,13 +23,17 @@ func (h *packetReportHandler) OnPacketBatchReports(v *management.PacketBatchRepo
 func TestRemotePacketBatchReportCallbackOwnsReceiverSnapshot(t *testing.T) {
 	h := &packetReportHandler{}
 	c := &Client{addr: "processor:5555", handler: h}
-	report := &management.PacketBatchReportSet{Version: 1, ReceiverId: "receiver", Reports: []*management.PacketBatchReport{{Stats: &data.BatchStats{TotalCaptured: 7, BestEffortNoStreamPacketProducts: proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(2)}}}}
+	report := &management.PacketBatchReportSet{Version: 1, ReceiverId: "receiver", Reports: []*management.PacketBatchReport{{Stats: &data.BatchStats{
+		TotalCaptured: 7, BestEffortNoStreamPacketProducts: proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(2), NativeAnalysisLostOriginalRecords: proto.Uint64(0),
+	}}}}
 	c.deliverPacketBatchReports(report)
 	report.Reports[0].Stats.TotalCaptured = 99
 	*report.Reports[0].Stats.BestEffortNoStreamPacketProducts = 99
 	*report.Reports[0].Stats.BestEffortEncodingErrorPacketProducts = 99
+	*report.Reports[0].Stats.NativeAnalysisLostOriginalRecords = 99
 	require.Equal(t, proto.Uint64(0), h.got.Reports[0].Stats.BestEffortNoStreamPacketProducts)
 	require.Equal(t, proto.Uint64(2), h.got.Reports[0].Stats.BestEffortEncodingErrorPacketProducts)
+	require.Equal(t, proto.Uint64(0), h.got.Reports[0].Stats.NativeAnalysisLostOriginalRecords)
 	require.EqualValues(t, 7, h.got.Reports[0].Stats.TotalCaptured)
 	require.Equal(t, "processor:5555", h.addr)
 	c.deliverPacketBatchReports(&management.PacketBatchReportSet{Version: 1, ReceiverId: "receiver"})

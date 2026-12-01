@@ -75,11 +75,13 @@ func TestNewProjectsOnlyKnownStatisticsAndBatchHeader(t *testing.T) {
 	*stats.ForwardingRepresentationRefusedPacketProducts = 88
 	*stats.BestEffortNoStreamPacketProducts = 97
 	*stats.BestEffortEncodingErrorPacketProducts = 98
+	*stats.NativeAnalysisLostOriginalRecords = 99
 	require.Equal(t, expected.(*data.BatchStats).ShutdownDiscardedPacketProducts, report.Stats.ShutdownDiscardedPacketProducts)
 	require.Equal(t, expected.(*data.BatchStats).ManagerRetirementDiscardedPacketProducts, report.Stats.ManagerRetirementDiscardedPacketProducts)
 	require.Equal(t, expected.(*data.BatchStats).ForwardingRepresentationRefusedPacketProducts, report.Stats.ForwardingRepresentationRefusedPacketProducts)
 	require.Equal(t, expected.(*data.BatchStats).BestEffortNoStreamPacketProducts, report.Stats.BestEffortNoStreamPacketProducts)
 	require.Equal(t, expected.(*data.BatchStats).BestEffortEncodingErrorPacketProducts, report.Stats.BestEffortEncodingErrorPacketProducts)
+	require.Equal(t, expected.(*data.BatchStats).NativeAnalysisLostOriginalRecords, report.Stats.NativeAnalysisLostOriginalRecords)
 	duplicate = true
 	require.False(t, *report.Stats.CountersSaturated)
 	require.False(t, *report.Stats.QueueGaugesAvailable)
@@ -103,6 +105,7 @@ func TestStatisticsAndReportProjectionPreservesAbsenceAndExplicitZero(t *testing
 		RetirementDiscards: proto.Uint64(0), CountersSaturated: proto.Bool(false),
 		BatchQueueRefusedPacketProducts: proto.Uint64(0), CaptureQueueRetiredPacketProducts: proto.Uint64(0),
 		QueueGaugesAvailable: proto.Bool(true), BufferUsageAvailable: proto.Bool(false),
+		NativeAnalysisLostOriginalRecords: proto.Uint64(0),
 	}} {
 		report := New(&data.PacketBatch{HunterId: "edge", Stats: stats}, management.PacketBatchIngress_PACKET_BATCH_INGRESS_DIRECT, "edge", time.Unix(0, 0), management.PacketBatchReplay_PACKET_BATCH_REPLAY_UNKNOWN, nil)
 		report.OwnerEpoch = "registration-observation"
@@ -112,9 +115,15 @@ func TestStatisticsAndReportProjectionPreservesAbsenceAndExplicitZero(t *testing
 		require.Nil(t, copy.Duplicate)
 		if stats != nil {
 			require.NotSame(t, stats, copy.Stats)
+			require.Equal(t, stats.NativeAnalysisLostOriginalRecords, copy.Stats.NativeAnalysisLostOriginalRecords)
 			if stats.RetirementDiscards != nil {
 				*copy.Stats.RetirementDiscards = 42
 				require.Zero(t, *stats.RetirementDiscards)
+			}
+			if stats.NativeAnalysisLostOriginalRecords != nil {
+				*copy.Stats.NativeAnalysisLostOriginalRecords = 43
+				require.Zero(t, *stats.NativeAnalysisLostOriginalRecords)
+				require.Zero(t, *report.Stats.NativeAnalysisLostOriginalRecords)
 			}
 		}
 	}

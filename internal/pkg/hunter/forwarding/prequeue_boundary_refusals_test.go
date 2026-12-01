@@ -4,9 +4,11 @@ package forwarding
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	hunterstats "github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/stretchr/testify/require"
@@ -100,4 +102,91 @@ func TestPrequeueBoundaryRefusesConcreteEnvelopeBeforeStaging(t *testing.T) {
 	_, err = manager.AddObservedPacket(validPacket())
 	require.ErrorIs(t, err, ErrCaptureProvenance)
 	require.EqualValues(t, 6, collector.GetPrequeueBoundaryRefusedPacketProducts())
+}
+
+func TestPublishedPolicyFaultCountsConcretePrequeueRefusals(t *testing.T) {
+	for _, policy := range []struct {
+		name  string
+		apply func(*Manager, func() error) error
+	}{
+		{"capture", func(m *Manager, publish func() error) error {
+			return m.ApplyCapturePolicy([]byte("next"), publish)
+		}},
+		{"selection", (*Manager).ApplySelectionPolicy},
+	} {
+		t.Run(policy.name, func(t *testing.T) {
+			collector := hunterstats.New()
+			var batches []*pipeline.PacketBatch
+			config := Config{BatchSize: 1, InitialCapturePolicy: []byte("current"), BatchSink: func(batch *pipeline.PacketBatch) error {
+				batches = append(batches, batch)
+				return nil
+			}}
+			newProducer := func() *Manager {
+				m := New(config, collector, nil, t.Context(), nil)
+				t.Cleanup(func() { require.NoError(t, m.Close()) })
+				return m
+			}
+			send := func(m *Manager) {
+				full, err := m.AddObservedPacket(packet())
+				require.NoError(t, err)
+				require.True(t, full)
+				m.SendBatch()
+			}
+			producer := newProducer()
+			send(producer)
+			require.Len(t, batches, 1)
+			prefix := batches[0].Stats
+
+			cause := errors.New("publication failed after the policy changed")
+			require.ErrorIs(t, policy.apply(producer, func() error {
+				return &sharedfilter.PolicyPublicationError{Err: cause}
+			}), cause)
+			_, err := producer.AddObservedPacket(nil)
+			require.ErrorIs(t, err, ErrCaptureProvenance)
+			require.False(t, producer.AddPacketToBatch(nil))
+			require.Zero(t, collector.GetPrequeueBoundaryRefusedPacketProducts())
+
+			releases := 0
+			observed, direct := packet(), packet()
+			observed.ReleaseCaptureSelection = func() { releases++ }
+			direct.ReleaseCaptureSelection = func() { releases++ }
+			full, err := producer.AddObservedPacket(observed)
+			require.ErrorIs(t, err, ErrCaptureProvenance)
+			require.False(t, full)
+			require.False(t, producer.AddPacketToBatch(direct))
+			observed.ReleaseLocalSelection()
+			direct.ReleaseLocalSelection()
+			require.Equal(t, 2, releases)
+			producer.SendBatch()
+			require.Len(t, batches, 1)
+
+			status := collector.ToProto(0)
+			require.EqualValues(t, 2, status.GetPrequeueBoundaryRefusedPacketProducts())
+			require.EqualValues(t, 2, status.GetBatchChannelDrops())
+			require.Equal(t, status.GetBatchChannelDrops(), status.GetPacketsDropped())
+			require.Zero(t, status.GetShutdownDiscardedPacketProducts())
+			require.Zero(t, status.GetManagerRetirementDiscardedPacketProducts())
+			require.Zero(t, status.GetRetirementDiscards())
+			require.Zero(t, status.GetBatchQueueRefusedPacketProducts())
+			require.Zero(t, status.GetQueuedBoundaryRefusedPacketProducts())
+			require.Zero(t, status.GetSelectionRevalidationRejectedPacketProducts())
+
+			require.NoError(t, producer.Close())
+			_, err = producer.AddObservedPacket(packet())
+			require.ErrorIs(t, err, ErrCaptureProvenance)
+			retired := collector.ToProto(0)
+			require.EqualValues(t, 1, retired.GetManagerRetirementDiscardedPacketProducts())
+			require.EqualValues(t, 3, retired.GetBatchChannelDrops())
+			require.EqualValues(t, 2, retired.GetPrequeueBoundaryRefusedPacketProducts())
+			send(newProducer())
+			require.Len(t, batches, 2)
+			require.True(t, prefix.PrequeueBoundaryRefusedPacketProductsKnown)
+			require.Zero(t, prefix.PrequeueBoundaryRefusedPacketProducts)
+			next := batches[1].Stats
+			require.True(t, next.PrequeueBoundaryRefusedPacketProductsKnown)
+			require.Equal(t, retired.GetPrequeueBoundaryRefusedPacketProducts(), next.PrequeueBoundaryRefusedPacketProducts)
+			require.Equal(t, retired.GetBatchChannelDrops(), next.BatchChannelDrops)
+			require.Equal(t, retired.GetCounterEpoch(), next.CounterEpoch)
+		})
+	}
 }

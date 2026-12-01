@@ -170,10 +170,16 @@ func TestHTTPHunterReplayProgressExpiresBeforeTailAndRejectsMixedSources(t *test
 	require.Zero(t, p.GetBufferStats().RetainedBytes)
 	require.Error(t, p.AdvanceReplayObservation(at))
 
-	live, _, _, _ := newHTTPReplayClockProcessor(t)
+	live, liveProvider, _, _ := newHTTPReplayClockProcessor(t)
 	live.ProcessPacket(hunterHTTPTestPacket(t, false, 100, true, ""))
 	require.ErrorContains(t, live.AdvanceReplayObservation(at), "mix live and replay")
 	require.False(t, live.offline)
+	require.Zero(t, live.GetBufferStats().LostPackets)
+	liveProvider.mu.Lock()
+	incidents, lostRecords := liveProvider.incidents, liveProvider.losses
+	liveProvider.mu.Unlock()
+	require.EqualValues(t, 1, incidents)
+	require.Zero(t, lostRecords)
 }
 func TestHTTPHunterReplayMissingPhysicalTimestampDoesNotClaimRTT(t *testing.T) {
 	p, provider, _, _ := newHTTPReplayClockProcessor(t)

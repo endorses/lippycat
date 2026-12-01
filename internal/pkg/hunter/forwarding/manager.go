@@ -345,14 +345,15 @@ type Manager struct {
 	replayObservationMu sync.Mutex
 
 	// Batching
-	batchMu           sync.Mutex
-	processingMu      sync.Mutex
-	capturePolicy     []byte
-	currentBatch      []*pipeline.PacketEnvelope
-	batchClosed       bool // batchMu; terminal admission fence
-	ownerClosed       bool // batchMu; excludes a policy-publication fence
-	closedForShutdown bool // batchMu; frozen at first owner Close
-	batchSequence     uint64
+	batchMu            sync.Mutex
+	processingMu       sync.Mutex
+	capturePolicy      []byte
+	currentBatchPolicy *pipeline.BatchCapturePolicy
+	currentBatch       []*pipeline.PacketEnvelope
+	batchClosed        bool // batchMu; terminal admission fence
+	ownerClosed        bool // batchMu; excludes a policy-publication fence
+	closedForShutdown  bool // batchMu; frozen at first owner Close
+	batchSequence      uint64
 
 	// productionDone covers protocol EOF finalization and the final batch seal.
 	productionDone          chan struct{}
@@ -473,6 +474,7 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 		capturePolicy:    append([]byte(nil), config.InitialCapturePolicy...),
 	}
 
+	m.config.InitialCapturePolicy = nil // The active publication owns the detached initial policy.
 	if config.CapturePolicyState != nil && !config.ExternalProducer {
 		m.capturePolicyOwner = &capturePolicyOwner{}
 		m.captureGeneration, err = config.CapturePolicyState.bind(connCtx, m.capturePolicyOwner, config.InitialCapturePolicy)
@@ -1185,6 +1187,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	m.currentBatch = kept
 	m.observeStaging()
 	if len(m.currentBatch) == 0 {
+		m.currentBatchPolicy.Release()
+		m.currentBatchPolicy = nil
 		m.batchMu.Unlock()
 		releaseLocalSelections(releases)
 		return nil
@@ -1326,12 +1330,12 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	// Create batch message
 	m.batchSequence++
 	batch := &pipeline.PacketBatch{
-		SignedCapturePolicy: append([]byte(nil), m.capturePolicy...),
-		Source:              pipeline.SourceProvenance{Kind: batchSourceKind(m.currentBatch), NodeID: m.config.HunterID},
-		Sequence:            m.batchSequence,
-		CreatedAt:           time.Now(),
-		Packets:             m.currentBatch,
-		HasStats:            true,
+
+		Source:    pipeline.SourceProvenance{Kind: batchSourceKind(m.currentBatch), NodeID: m.config.HunterID},
+		Sequence:  m.batchSequence,
+		CreatedAt: time.Now(),
+		Packets:   m.currentBatch,
+		HasStats:  true,
 		Stats: pipeline.BatchStats{
 			ForwardingRepresentationRefusedPacketProducts:      representationRefused,
 			ForwardingRepresentationRefusedPacketProductsKnown: representationRefusedKnown,
@@ -1401,6 +1405,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		},
 	}
 
+	batch.TakeCapturePolicy(m.currentBatchPolicy)
+	m.currentBatchPolicy = nil
+
 	batch.Stats.BufferUsage, batch.Stats.BufferUsageAvailable = batch.Stats.CaptureBufferUsage()
 	batch.Stats.BufferUsageAvailable = queueAvailable && batch.Stats.BufferUsageAvailable
 
@@ -1410,7 +1417,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	m.batchMu.Unlock()
 	releaseLocalSelections(releases)
 	if m.config.BatchSink != nil {
-		defer releasePayloads(batch.Packets)
+		owned := *batch
+		defer owned.ReleaseForwardingPayload()
 		if err := m.config.BatchSink(batch); err != nil {
 			logger.Error("Failed to retain raw packet batch", "sequence", batch.Sequence, "error", err)
 		}
@@ -1420,7 +1428,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		if !queue.enqueue(m.connCtx, batch) {
 			m.markDeliveryIncomplete()
 			m.recordCustodyDiscard(uint64(len(batch.Packets)), m.shutdownCutoff())
-			releasePayloads(batch.Packets)
+			batch.ReleaseForwardingPayload()
 			return m.connCtx.Err()
 		}
 		return nil
@@ -1585,7 +1593,7 @@ func (m *Manager) durableSender() {
 
 // writeBatchToDisk is called with overflowMu held.
 func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
-	defer releasePayloads(batch.Packets)
+	defer batch.ReleaseForwardingPayload()
 	if m.diskBuffer == nil {
 		logger.Warn("Batch queue full, dropping batch (disk buffer disabled)",
 			"sequence", batch.Sequence, "packets", len(batch.Packets))
@@ -1773,7 +1781,7 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 				return
 			}
 			m.recordCustodyDiscard(uint64(len(pending.Packets)), m.shutdownCutoff())
-			releasePayloads(pending.Packets)
+			pending.ReleaseForwardingPayload()
 		}
 	}()
 	for {
@@ -1879,8 +1887,8 @@ func (m *Manager) sendQueuedBatches(diskCheckChan <-chan time.Time) {
 
 // sendBatch is called only by batchSender, the sole Send/CloseSend owner.
 func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
-	ownedPayloads := append([]*pipeline.PacketEnvelope(nil), batch.Packets...)
-	defer func() { releasePayloads(ownedPayloads) }()
+	owned := batch
+	defer func() { owned.ReleaseForwardingPayload() }()
 	// Get stream
 	m.streamMu.Lock()
 	stream := m.stream
@@ -2030,7 +2038,7 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 		// payloads and their holding token without counting an RPC attempt.
 		replay.preservePending(batch, m.senderHolding)
 		m.senderHolding = nil
-		ownedPayloads = nil
+		owned = nil
 		return false
 	}
 	if err != nil {
@@ -2347,6 +2355,14 @@ func (m *Manager) recordSendFailure() {
 	}
 }
 
+// Called with batchMu held. Only the first accepted packet funds the policy.
+func (m *Manager) newBatchPolicy() *pipeline.BatchCapturePolicy {
+	if len(m.currentBatch) != 0 {
+		return nil
+	}
+	return pipeline.NewBatchCapturePolicy(m.capturePolicy)
+}
+
 // AddPacketToBatch adds a packet directly to the current batch
 // Used by ForwardPacketWithMetadata for pre-constructed packets
 func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
@@ -2381,13 +2397,17 @@ func (m *Manager) AddPacketToBatch(envelope *pipeline.PacketEnvelope) bool {
 		return false
 	}
 	envelope.SetCaptureSelectionChecks(envelope.CurrentCaptureAssociation, envelope.CurrentCaptureSelection)
-	if err := envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool); err != nil {
+	policy := m.newBatchPolicy()
+	if err := envelope.ReserveForwardingPayloadWithPolicy(m.config.ForwardingPayloadPool, policy); err != nil {
 		m.markFiniteReplayProductionIncomplete(fmt.Errorf("reserve selected packet payload: %w", err))
 		m.batchMu.Unlock()
 		m.recordPayloadAdmissionFailure(err)
 		envelope.ReleaseLocalSelection()
 		envelope.ReleasePreparedMetadata()
 		return false
+	}
+	if policy != nil {
+		m.currentBatchPolicy = policy
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
 	m.observeStaging()
@@ -2422,7 +2442,7 @@ func (m *Manager) AddObservedPacketWithPreparation(envelope *pipeline.PacketEnve
 
 // A retrying raw producer still owns its metadata and original after ErrFull.
 // Native callbacks cannot wait while they hold their parser or policy boundary.
-func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepare, reserve func() error, retrying bool) (full bool, err error) {
+func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepare func() error, reserve func(*pipeline.BatchCapturePolicy) error, retrying bool) (full bool, err error) {
 	if prepare != nil && !m.usesFinitePublication() {
 		if err := prepare(); err != nil {
 			m.recordMetadataPreparationFailure(err, false)
@@ -2499,9 +2519,12 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		}
 	}
 	if reserve == nil {
-		reserve = func() error { return envelope.ReserveForwardingPayload(m.config.ForwardingPayloadPool) }
+		reserve = func(policy *pipeline.BatchCapturePolicy) error {
+			return envelope.ReserveForwardingPayloadWithPolicy(m.config.ForwardingPayloadPool, policy)
+		}
 	}
-	if err := reserve(); err != nil {
+	policy := m.newBatchPolicy()
+	if err := reserve(policy); err != nil {
 		failure := fmt.Errorf("reserve selected packet payload: %w", err)
 		if !retrying {
 			m.markFiniteReplayProductionIncomplete(failure)
@@ -2509,6 +2532,9 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 			return false, err
 		}
 		return false, stagingPayloadError{failure}
+	}
+	if policy != nil {
+		m.currentBatchPolicy = policy
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
 	m.observeStaging()
@@ -2598,6 +2624,8 @@ func (m *Manager) close(shutdown bool) error {
 	}
 	m.batchMu.Lock()
 	pending := m.currentBatch
+	m.currentBatchPolicy.Release()
+	m.currentBatchPolicy = nil
 	staged := m.stagingHolding.Hold(uint64(len(pending)), uint64(cap(pending)))
 	defer staged.Close()
 	m.currentBatch = nil
@@ -2770,6 +2798,9 @@ func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlem
 		}
 	}
 	if err == nil {
+		err = batch.AdoptCapturePolicyCredit(credit)
+	}
+	if err == nil {
 		for _, packet := range batch.Packets {
 			if err = packet.ReserveForwardingPayloadCredit(credit); err != nil {
 				break
@@ -2778,7 +2809,7 @@ func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlem
 	}
 	if err != nil {
 		if batch != nil {
-			releasePayloads(batch.Packets)
+			batch.ReleaseForwardingPayload()
 		}
 		settled.PacketProducts += uint64(len(wire.Packets))
 		return nil, settled, err

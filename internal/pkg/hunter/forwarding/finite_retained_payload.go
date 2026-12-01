@@ -89,11 +89,11 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 		cancel()
 	}
 	pool := m.config.ForwardingPayloadPool
-	reserve := func() error {
+	reserve := func(policy *pipeline.BatchCapturePolicy) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := grpcadapter.ReservePacketWithMetadata(envelope, metadata, pool)
+		err := grpcadapter.ReservePacketWithMetadataAndPolicy(envelope, metadata, pool, policy)
 		if errors.Is(err, payloadbudget.ErrFull) {
 			if buffer, ok := ctx.Value(finiteRawHolderKey{}).(*capture.PacketBuffer); ok {
 				if impossible := m.checkFiniteRawCoexistence(buffer, envelope, metadata); impossible != nil {
@@ -137,7 +137,7 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 	}
 }
 
-func (m *Manager) tryPublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, reserve func() error) (bool, error) {
+func (m *Manager) tryPublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, reserve func(*pipeline.BatchCapturePolicy) error) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}

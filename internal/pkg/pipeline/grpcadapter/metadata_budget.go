@@ -70,11 +70,16 @@ func SetMetadataWithPool(env *pipeline.PacketEnvelope, metadata *data.PacketMeta
 // ReservePacketWithMetadata admits original backing and metadata atomically
 // before allocating the normalized representation.
 func ReservePacketWithMetadata(env *pipeline.PacketEnvelope, metadata *data.PacketMetadata, pool *payloadbudget.Pool) error {
+	return ReservePacketWithMetadataAndPolicy(env, metadata, pool, nil)
+}
+
+// ReservePacketWithMetadataAndPolicy also funds the detached batch policy when supplied.
+func ReservePacketWithMetadataAndPolicy(env *pipeline.PacketEnvelope, metadata *data.PacketMetadata, pool *payloadbudget.Pool, policy *pipeline.BatchCapturePolicy) error {
 	bytes, err := MetadataReservationBytes(metadata)
 	if err != nil {
 		return err
 	}
-	return env.ReserveForwardingPayloadAndMetadata(pool, bytes, func() (*pipeline.Metadata, error) { return prepareMetadata(metadata) })
+	return env.ReserveForwardingPayloadAndMetadataWithPolicy(pool, bytes, func() (*pipeline.Metadata, error) { return prepareMetadata(metadata) }, policy)
 }
 
 func prepareMetadata(metadata *data.PacketMetadata) (*pipeline.Metadata, error) {

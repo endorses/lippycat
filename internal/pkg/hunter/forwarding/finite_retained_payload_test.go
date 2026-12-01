@@ -206,6 +206,47 @@ func TestFiniteDrainRefusesAnImpossibleInputAndOutputReservation(t *testing.T) {
 	require.Zero(t, pool.Snapshot().Bytes)
 }
 
+func TestFiniteDrainRefusesPinnedRawProofAndMetadataCoexistence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		input, product := replayQueuePacket(t, 1), replayQueuePacket(t, 2)
+		metadata := &data.PacketMetadata{Protocol: "SIP"}
+		metadataBytes, err := grpcadapter.MetadataReservationBytes(metadata)
+		require.NoError(t, err)
+		proof := []byte{1, 2, 3}
+		product.BorrowCaptureSelectionProof(proof)
+		// The derived packet would fit alone. Its detached proof makes the
+		// same reservation impossible while the distinct raw owner is pinned.
+		limit := uint64(len(input.Data)+len(product.Data)) + metadataBytes
+		pool := payloadbudget.New(limit)
+		buffer, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{
+			RegularCapacity: 1, InputPayloadBytes: limit, ForwardingPayloadPool: pool, FiniteForwardingBackpressure: true,
+		})
+		require.NoError(t, err)
+		defer buffer.Close()
+		require.NoError(t, buffer.SendBlockingContext(t.Context(), captureadapter.ToPacketInfo(input)))
+		held := <-buffer.Receive()
+		defer held.ReleaseForwardingPayload()
+		queue := NewFiniteReplayQueue(make(chan *pipeline.PacketBatch, 1))
+		collector := stats.New()
+		producer, err := NewChecked(Config{BatchSize: 1, FiniteReplayQueue: queue,
+			ForwardingPayloadPool: pool, ValidateCaptureSelection: func(*pipeline.PacketEnvelope) bool { return true },
+		}, collector, testPacketBufferProvider{buffer}, t.Context(), queue.batches)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, producer.Close()) }()
+		product.Source.CapturePolicyGeneration = producer.captureGeneration
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		err = producer.PublishDetachedRetainedPacket(context.WithValue(ctx, finiteRawHolderKey{}, buffer), product, metadata)
+		require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+		require.Zero(t, time.Since(start), "a pinned owner cannot release itself to satisfy an impossible reservation")
+		require.EqualValues(t, 1, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
+		require.EqualValues(t, len(input.Data), pool.Snapshot().Bytes)
+		held.ReleaseProcessedForwardingBytes()
+		require.Zero(t, pool.Snapshot().Bytes)
+	})
+}
+
 func TestDetachedFiniteCanceledProductCountsOnlyActualOwnerRetirement(t *testing.T) {
 	for _, owner := range []string{"operation", "manager", "shutdown"} {
 		t.Run(owner, func(t *testing.T) {

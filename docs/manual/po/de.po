@@ -45931,3 +45931,7 @@ msgstr "Verwenden Sie `--protocol radius` mit `--effective`, um UDP-Erfassungspo
 #: src/part3-distributed/hunt.md src/part3-distributed/tap.md
 msgid "Ordinary VoIP file replay with local media selection uses the checked encapsulation path for SIP call selection and inherited RTP. Independent matches remain eligible on every path. SIP signalling in one IP family can select media in another when the checked path matches."
 msgstr "Die gewöhnliche Wiedergabe von VoIP-Dateien mit lokaler Medienauswahl verwendet den geprüften Kapselungspfad für die SIP-Anrufauswahl und für geerbtes RTP. Unabhängige Übereinstimmungen sind auf jedem Pfad zulässig. SIP-Signalisierung in einer IP-Familie kann Medien in einer anderen auswählen, wenn der geprüfte Pfad übereinstimmt."
+
+#: src/part3-distributed/hunt.md
+msgid "The forwarding pool covers queued signed selection proofs and signed batch policy bytes. A batch reserves its policy when admitting its first packet. The reservation follows the pending batch through sender replacement. Restored disk batches reserve their policy in memory until handoff or disposal."
+msgstr "Der Weiterleitungspool erfasst signierte Auswahlnachweise in der Warteschlange und die Bytes der signierten Stapelrichtlinien. Ein Stapel reserviert seine Richtlinie bei der Zulassung des ersten Pakets. Die Reservierung folgt dem ausstehenden Stapel beim Wechsel des Senders. Aus dem Plattenspeicher wiederhergestellte Stapel reservieren ihre Richtlinie bis zur Übergabe oder zum Verwerfen im Speicher."

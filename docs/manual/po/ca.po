@@ -45753,3 +45753,7 @@ msgstr "Feu servir `--protocol radius` amb `--effective` per incloure els ports 
 #: src/part3-distributed/hunt.md src/part3-distributed/tap.md
 msgid "Ordinary VoIP file replay with local media selection uses the checked encapsulation path for SIP call selection and inherited RTP. Independent matches remain eligible on every path. SIP signalling in one IP family can select media in another when the checked path matches."
 msgstr "La reproducció ordinària de fitxers VoIP amb selecció local de mitjans fa servir el camí d’encapsulació verificat per a la selecció de trucades SIP i l’RTP heretat. Les coincidències independents continuen sent admissibles en tots els camins. La senyalització SIP d’una família IP pot seleccionar mitjans d’una altra quan el camí verificat coincideix."
+
+#: src/part3-distributed/hunt.md
+msgid "The forwarding pool covers queued signed selection proofs and signed batch policy bytes. A batch reserves its policy when admitting its first packet. The reservation follows the pending batch through sender replacement. Restored disk batches reserve their policy in memory until handoff or disposal."
+msgstr "La reserva de reenviament cobreix les proves de selecció signades en cua i els bytes de la política signada dels lots. Un lot reserva la seva política quan admet el primer paquet. La reserva acompanya el lot pendent quan es reemplaça el node emissor. Els lots restaurats des del disc reserven la seva política en memòria fins al lliurament o la retirada."

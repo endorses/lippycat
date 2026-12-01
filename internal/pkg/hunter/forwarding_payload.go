@@ -29,9 +29,7 @@ drain:
 			}
 			if batch != nil {
 				h.statsCollector.RecordCustodyDiscard(uint64(len(batch.Packets)), true)
-				for _, packet := range batch.Packets {
-					packet.ReleaseForwardingPayload()
-				}
+				batch.ReleaseForwardingPayload()
 			}
 		default:
 			break drain

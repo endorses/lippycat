@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 )
@@ -49,6 +50,12 @@ func (p *PacketEnvelope) ReplacePreparedMetadata(pool *payloadbudget.Pool, bytes
 // together with the metadata it needs. A failed attempt can be retried without
 // carrying any reservation for the attempted representation.
 func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadata(pool *payloadbudget.Pool, bytes uint64, build func() (*Metadata, error)) error {
+	return p.ReserveForwardingPayloadAndMetadataWithPolicy(pool, bytes, build, nil)
+}
+
+// ReserveForwardingPayloadAndMetadataWithPolicy funds a new batch's policy with
+// the packet backing and its metadata in the same admission attempt.
+func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadataWithPolicy(pool *payloadbudget.Pool, bytes uint64, build func() (*Metadata, error), policy *BatchCapturePolicy) error {
 	if p == nil || build == nil {
 		return fmt.Errorf("prepare packet metadata: nil envelope or builder")
 	}
@@ -57,14 +64,37 @@ func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadata(pool *payloadbudget
 	if p.forwardingPayloadClaimed || p.forwardingPayloadReleased || p.preparedMetadataReleased || p.Metadata != nil {
 		return fmt.Errorf("packet envelope already has forwarding payload or metadata")
 	}
-	lease, credit, err := pool.TryAcquirePacketAndMetadata(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), bytes)
+	proofBytes := p.borrowedCaptureSelectionProofBytes()
+	if proofBytes > math.MaxUint64-bytes {
+		return payloadbudget.ErrTooLarge
+	}
+	needed, err := policy.withBytes(bytes + proofBytes)
 	if err != nil {
 		return err
 	}
-	if err := p.installPreparedMetadata(pool, credit, bytes, build); err != nil {
+	lease, credit, err := pool.TryAcquirePacketAndMetadata(p.PhysicalBacking(), p.Data, p.forwardingExtraPayload(), needed)
+	if err != nil {
+		return err
+	}
+	proof, proofLease, err := p.copyBorrowedCaptureSelectionProof(credit)
+	if err != nil {
+		credit.Close()
 		lease.Release()
 		return err
 	}
+	if err := policy.detach(credit); err != nil {
+		credit.Close()
+		proofLease.Release()
+		lease.Release()
+		return err
+	}
+	if err := p.installPreparedMetadata(pool, credit, bytes, build); err != nil {
+		policy.Release()
+		proofLease.Release()
+		lease.Release()
+		return err
+	}
+	p.installForwardingCaptureSelectionProof(proof, proofLease)
 	p.forwardingPayload, p.forwardingPayloadClaimed = lease, true
 	return nil
 }

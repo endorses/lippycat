@@ -2210,7 +2210,7 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 	envelope.ReleaseRetainedPacket = releaseOriginals
 	envelope.LocalSelection = local.Clone()
 	envelope.SetCaptureSelectionChecks(association, selectionCurrent)
-	envelope.CaptureSelectionProof = append([]byte(nil), proof...)
+	envelope.BorrowCaptureSelectionProof(proof)
 	envelope.Stages = envelope.Stages | stages
 	envelope.DirectMatchedFilterIDs = append([]string(nil), directFilterIDs...)
 	envelope.InheritedMatchedFilterIDs = append([]string(nil), inheritedFilterIDs...)

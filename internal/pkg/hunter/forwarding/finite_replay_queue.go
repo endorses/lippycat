@@ -89,7 +89,7 @@ func (q *FiniteReplayQueue) DiscardPending() uint64 {
 		return 0
 	}
 	q.incomplete.Store(true)
-	releasePayloads(batch.Packets)
+	batch.ReleaseForwardingPayload()
 	return uint64(len(batch.Packets))
 }
 

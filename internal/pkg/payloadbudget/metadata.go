@@ -33,10 +33,20 @@ func (p *Pool) TryMetadataCredit(bytes uint64) (*MetadataCredit, error) {
 // TryAcquirePacketAndMetadata reserves packet backing and normalization in one
 // attempt. A refused attempt leaves both allowances available to other work.
 func (p *Pool) TryAcquirePacketAndMetadata(original PhysicalBacking, analysis, extra []byte, bytes uint64) (*Lease, *MetadataCredit, error) {
+	return p.TryAcquireWithMetadataCredit(original, analysis, extra, nil, bytes)
+}
+
+// TryAcquireWithMetadataCredit admits existing packet and encoded metadata
+// arrays together with the allowance for bytes that still need to be copied.
+func (p *Pool) TryAcquireWithMetadataCredit(original PhysicalBacking, analysis, extra, encoded []byte, bytes uint64) (*Lease, *MetadataCredit, error) {
+	if bytes == 0 {
+		lease, err := p.TryAcquireWithMetadata(original, analysis, extra, encoded)
+		return lease, nil, err
+	}
 	if p == nil {
 		return nil, nil, nil
 	}
-	arrays, count := payloadArrays(original, analysis, extra, nil)
+	arrays, count := payloadArrays(original, analysis, extra, encoded)
 	raw, err := UnionBytes(arrays[:count]...)
 	if err != nil {
 		return nil, nil, err
@@ -59,11 +69,7 @@ func (p *Pool) TryAcquirePacketAndMetadata(original PhysicalBacking, analysis, e
 	}
 	p.used += needed + bytes
 	p.metadataBytes += bytes
-	lease := p.commitGroups(groups)
-	if bytes == 0 {
-		return lease, nil, nil
-	}
-	return lease, &MetadataCredit{pool: p, remaining: bytes}, nil
+	return p.commitGroups(groups), &MetadataCredit{pool: p, remaining: bytes}, nil
 }
 
 // AcquirePayload transfers only the new retained array union from this credit.

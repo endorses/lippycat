@@ -6963,3 +6963,7 @@ The command on port 15353 covers split and mixed messages, exact original PCAP, 
 ### Tap packet deduplication configuration
 
 Tap resolves its four packet deduplication settings into one checked command snapshot before debug, storage or capture startup. Explicit environment false overrides YAML true. Window zero and both capacity zeros retain the established default values. The supported byte count fits the signed width of the cache budget. Malformed sections, null leaves, nondecimal counts and invalid durations fail with the setting name. The actual DNS command test selects each analysis route through the documented environment switch and checks its structured events and exact original PCAP. [Configuration regressions](../../cmd/tap/packet_dedup_config_test.go) and [command regression](../../cmd/tap/dns_events_integration_test.go).
+
+### Native observation failure and queue retirement
+
+An ordered SMS or native protocol observation error can interrupt tap after it has dequeued the next physical packet. Tap counts that packet once in the existing capture-queue retirement population and returns its payload lease. Timer failures and drain markers carry no packet product. Source status and the sealed snapshot agree on the source epoch and count. Selected output, shutdown, original-record loss and legacy drop fields keep their independent measurements. [Native source regression](../../internal/pkg/processor/source/observation_retirement_test.go).

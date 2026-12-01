@@ -1432,6 +1432,18 @@ func (s *LocalSource) batchingWorkerLoop(input <-chan capture.PacketInfo, receiv
 	}
 }
 
+// A failed observation ends this dequeued input before selection. Its caller
+// still releases the capture and finite forwarding reservations.
+func (s *LocalSource) failCapturedObservation(pkt capture.PacketInfo, err error) {
+	if !pkt.IsDrainBarrier() {
+		s.stats.add(&s.stats.captureQueueRetired, 1)
+	}
+	s.recordOfflineError(err)
+	if s.cancel != nil {
+		s.cancel()
+	}
+}
+
 // processCapturedPacket owns one capture queue reference through synchronous processing.
 func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssembler TCPAssembler) {
 	if group := pktInfo.FragmentOriginals; group != nil && !s.IsFiniteReplay() && !s.fragmentPolicy.allows(group.PhysicalPolicyGeneration()) {
@@ -1443,18 +1455,12 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		defer s.finitePayload.release()
 	}
 	if err := s.advanceSMSReplayObservation(pktInfo); err != nil {
-		s.recordOfflineError(fmt.Errorf("advance ordered SMS observation: %w", err))
-		if s.cancel != nil {
-			s.cancel()
-		}
+		s.failCapturedObservation(pktInfo, fmt.Errorf("advance ordered SMS observation: %w", err))
 		return
 	}
 	s.advancePacketObservation(pktInfo)
 	if err := s.advanceNativeObservation(pktInfo); err != nil {
-		s.recordOfflineError(fmt.Errorf("advance native observation: %w", err))
-		if s.cancel != nil {
-			s.cancel()
-		}
+		s.failCapturedObservation(pktInfo, fmt.Errorf("advance native observation: %w", err))
 		return
 	}
 

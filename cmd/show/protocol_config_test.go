@@ -172,3 +172,40 @@ func TestShowConfigEffectiveRADIUSPortsAndAssociationLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestShowConfigEffectiveHTTPEventFramingPreflight(t *testing.T) {
+	for _, tc := range []struct{ name, yaml, want string }{
+		{"header exceeds envelope", "max_header_bytes: 2097152", "HTTP event framing/preview configuration"},
+		{"body exceeds envelope", "max_body_size: 2097152", "HTTP event framing/preview configuration"},
+		{"retention below reservation", "buffer_bytes: 8", "below minimum connection reservation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedShowConfig(t)
+			t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
+			loadShowConfig(t, "hunter:\n  http:\n    "+tc.yaml+"\n")
+			for _, source := range []string{"live", "offline"} {
+				out, _, err := executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
+				require.ErrorContains(t, err, tc.want)
+				require.Empty(t, out)
+			}
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", "1024")
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", "256")
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", "67108864")
+			out, _, err := executeShowConfig(t, "--effective", "--protocol", "http")
+			require.NoError(t, err)
+			_, rows := decodeShowResources(t, out)
+			require.Equal(t, json.Number("1024"), rows["hunter.http.max_header_bytes"]["effective"])
+			require.Equal(t, json.Number("256"), rows["hunter.http.max_body_size"]["requested"])
+			require.Equal(t, json.Number("67108864"), rows["hunter.http.buffer_bytes"]["effective"])
+		})
+	}
+}
+
+func TestShowConfigEffectiveHTTPPacketPreviewUsesPacketLimits(t *testing.T) {
+	isolatedShowConfig(t)
+	loadShowConfig(t, "hunter:\n  http:\n    capture_body: true\n    max_body_size: 2097152\n")
+	out, _, err := executeShowConfig(t, "--effective", "--protocol", "http")
+	require.NoError(t, err)
+	_, rows := decodeShowResources(t, out)
+	require.Equal(t, json.Number("2097152"), rows["hunter.http.max_body_size"]["effective"])
+}

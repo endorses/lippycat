@@ -66,8 +66,9 @@ func (h *Hunter) tlsEventAnalysisFingerprint(base string) string {
 	if err != nil {
 		panic(fmt.Sprintf("encode TLS event selection configuration: %v", err))
 	}
-	digest := sha256.Sum256(append([]byte(base+"\x00tls-completed-selection-v1\x00"), encoded...))
-	return "tls-completed-selection-v1:" + hex.EncodeToString(digest[:])
+	const revision = "tls-completed-selection-v2"
+	digest := sha256.Sum256(append([]byte(base+"\x00"+revision+"\x00"), encoded...))
+	return revision + ":" + hex.EncodeToString(digest[:])
 }
 
 func tlsEventFilterCatalog(requested []string) []string {

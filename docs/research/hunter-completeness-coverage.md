@@ -6872,6 +6872,8 @@ The native HTTP parser checks capture lengths in both the decoded view and its o
 
 Dedicated TLS event framing excludes physically truncated bytes after recording the connection observation. The source clock and connection summaries include the short record. A fully captured retransmission can supply the missing evidence on the same connection. [TLS event runtime tests](../../internal/pkg/eventanalysis/tls_selection_test.go) and [hunter event selection](../../internal/pkg/hunter/tls_event_path_test.go).
 
+The dedicated TLS selection profile advances to `tls-completed-selection-v2`. Recovery tests reopen pending generic and version 1 spools through the new hunter initialization and confirm the stored event and session policy remain intact. Each can drain under its saved profile and rotate to a fresh producer session. [Spool migration regression](../../internal/pkg/hunter/tls_event_recovery_test.go).
+
 ### Native original conversion attempts
 
 The tap source increments an attempt counter when an original and its analysis representation cannot form a checked packet carrier. Ordinary capture, TCP injection, learned capture and both VoIP policy paths preserve their existing legacy drop accounting. Retained publication leaves lost-record reporting with its analyzer. A single conversion may refer to a group of originals. The source epoch and saturation apply to the attempt count. [Local conversion and ownership tests](../../internal/pkg/processor/source/packet_conversion_test.go).

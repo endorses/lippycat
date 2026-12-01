@@ -4,12 +4,17 @@ package hunter
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/netip"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -19,17 +24,40 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestTLSEventPendingGenericCustodyRefusedWithoutRelabeling(t *testing.T) {
+func TestTLSEventPendingEarlierCustodyRefusedWithoutRelabeling(t *testing.T) {
+	t.Run("generic profile", func(t *testing.T) { testTLSEventPendingEarlierCustody(t, false) })
+	t.Run("dedicated selection v1", func(t *testing.T) { testTLSEventPendingEarlierCustody(t, true) })
+}
+
+func testTLSEventPendingEarlierCustody(t *testing.T, dedicated bool) {
+	t.Helper()
 	cfg := tlsEventHunterConfig()
 	cfg.EventSpoolDir = t.TempDir()
 	cfg.EventDeliveryProfile = "reliable"
-	generic := cfg
-	generic.TLSEvents = nil
-	old, err := New(eventFixtureConfig(t, generic))
+	previousConfig := cfg
+	if dedicated {
+		input := filepath.Join(t.TempDir(), "tls-recovery.pcap")
+		shutdownNativePCAP(t, input, nil)
+		cfg.OfflineFiles = []string{input}
+		previousConfig = cfg
+	} else {
+		previousConfig.TLSEvents = nil
+	}
+	old, err := New(eventFixtureConfig(t, previousConfig))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, old.Close()) })
 	const session = "30313233343536373839616263646566"
 	policy := old.eventSessionPolicy(session)
+	if dedicated {
+		encoded, err := json.Marshal(struct {
+			TLS                        *TLSEventConfig
+			NoFilterPolicy, CaptureBPF string
+		}{old.config.TLSEvents, old.config.NoFilterPolicy, old.config.BPFFilter})
+		require.NoError(t, err)
+		base := eventconfig.ReplayActivityRevision + ":" + eventconfig.Default().Fingerprint()
+		digest := sha256.Sum256(append([]byte(base+"\x00tls-completed-selection-v1\x00"), encoded...))
+		policy.AnalysisFingerprint = "tls-completed-selection-v1:" + hex.EncodeToString(digest[:])
+	}
 	spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: cfg.EventSpoolDir}))
 	require.NoError(t, err)
 	require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))
@@ -55,6 +83,13 @@ func TestTLSEventPendingGenericCustodyRefusedWithoutRelabeling(t *testing.T) {
 	got, known := reopened.SessionPolicy()
 	require.True(t, known)
 	require.Equal(t, policy, got)
+	require.NoError(t, reopened.BindSessionPolicy(policy))
+	require.NoError(t, reopened.Ack(cfg.HunterID, session, 1))
+	current := next.eventSessionPolicy("404142434445464748496a6b6c6d6e6f")
+	require.NoError(t, reopened.BindSessionPolicy(current))
+	got, known = reopened.SessionPolicy()
+	require.True(t, known)
+	require.Equal(t, current, got)
 }
 
 func TestTLSEventPolicyBoundaryCannotSelectHistoricalPrefix(t *testing.T) {

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -72,7 +71,8 @@ type decision struct {
 	entries                  []queuedEntry
 	responseFingerprint      [32]byte
 	responseSeen             bool
-	multipartWithdrawn       *atomic.Bool
+	multipartContributor     bool
+	multipartGroup           *MultipartGroup
 }
 type referenceDecision struct {
 	lease       *sipretention.Lease
@@ -613,6 +613,17 @@ func (c *Controller) control(detached context.Context, scope, key string, d *dec
 				return false, nil
 			}
 			if parent.allowed {
+				if g := parent.multipartGroup; g != nil {
+					ok, err := g.retainCurrent(1)
+					if !ok {
+						if err != nil {
+							c.stats.ResourceLimited++
+						}
+						c.reject(d)
+						return false, err
+					}
+					d.multipartGroup = g
+				}
 				d.allowed = true
 				return c.release(detached, []*decision{d}, nil)
 			}
@@ -667,10 +678,26 @@ func (c *Controller) response(detached context.Context, d *decision, e Entry) (b
 			return false, nil
 		}
 	}
-	d.responseSeen, d.responseFingerprint = true, fingerprint
 	if d.allowed {
+		if g := d.multipartGroup; g != nil {
+			if e.MultipartOutput == nil || e.MultipartOutput.Bind == nil {
+				discard(e)
+				return false, errMissingMultipartOutput
+			}
+			ok, err := g.retainCurrent(1)
+			if !ok {
+				if err != nil {
+					c.stats.ResourceLimited++
+				}
+				discard(e)
+				return false, err
+			}
+			e.MultipartOutput.Bind(g)
+		}
+		d.responseSeen, d.responseFingerprint = true, fingerprint
 		return c.publish(detached, e)
 	}
+	d.responseSeen, d.responseFingerprint = true, fingerprint
 	if !c.retain(d, e) {
 		c.rejectGroup(d)
 	}
@@ -765,11 +792,19 @@ func (c *Controller) current(decisions []*decision) bool {
 	return true
 }
 
-func (c *Controller) release(detached context.Context, decisions []*decision, assembly *sms.AssemblyInfo) (bool, error) {
-	if !c.current(decisions) {
-		for _, d := range decisions {
+// A later dependent that cannot be queued must not retire an already
+// published transaction whose own contributor evidence remains current.
+func (c *Controller) rejectPending(decisions []*decision) {
+	for _, d := range decisions {
+		if len(d.entries) > 0 {
 			c.reject(d)
 		}
+	}
+}
+
+func (c *Controller) release(detached context.Context, decisions []*decision, assembly *sms.AssemblyInfo) (bool, error) {
+	if !c.current(decisions) {
+		c.rejectPending(decisions)
 		return false, nil
 	}
 	count := 0
@@ -778,15 +813,6 @@ func (c *Controller) release(detached context.Context, decisions []*decision, as
 	}
 	if count == 0 {
 		return false, nil
-	}
-	if assembly != nil && assembly.Status == sms.AssemblyComplete {
-		if err := c.bindMultipartOutput(decisions, count); err != nil {
-			c.stats.ResourceLimited++
-			for _, d := range decisions {
-				c.reject(d)
-			}
-			return false, err
-		}
 	}
 	var workspace *sipretention.Lease
 	if detached != nil {
@@ -797,12 +823,17 @@ func (c *Controller) release(detached context.Context, decisions []*decision, as
 			workspace = c.claim(0, size)
 		}
 		if c.retentionErr != nil {
-			for _, d := range decisions {
-				c.reject(d)
-			}
+			c.rejectPending(decisions)
 			return false, c.retentionErr
 		}
 		defer workspace.Release()
+	}
+	if ok, err := c.bindDecisionOutputs(decisions, count, assembly); !ok {
+		if err != nil {
+			c.stats.ResourceLimited++
+		}
+		c.rejectPending(decisions)
+		return false, err
 	}
 	entries := make([]queuedEntry, 0, count)
 	for _, d := range decisions {
@@ -879,8 +910,12 @@ func hasOriginalOrder(entries []queuedEntry) bool {
 }
 func (c *Controller) account(e Entry) { c.stats.PendingMessages--; c.stats.PendingBytes -= e.Size }
 func (c *Controller) reject(d *decision) {
-	if d.multipartWithdrawn != nil {
-		d.multipartWithdrawn.Store(true)
+	if d.multipartGroup != nil {
+		if d.multipartContributor {
+			d.multipartGroup.withdrawn.Store(true)
+		}
+		d.multipartGroup.Release()
+		d.multipartGroup = nil
 	}
 	if !d.rejected {
 		c.stats.Rejected++
@@ -935,7 +970,11 @@ func discard(e Entry) {
 func (c *Controller) expire(now time.Time) {
 	c.assembler.ExpireDiscard(now)
 	for key, d := range c.transactions {
-		if now.Before(d.start.Add(c.config.Assembly.Lifetime)) {
+		deadline := d.start.Add(c.config.Assembly.Lifetime)
+		if g := d.multipartGroup; g != nil && g.deadline.Before(deadline) {
+			deadline = g.deadline
+		}
+		if now.Before(deadline) {
 			continue
 		}
 		c.reject(d)
@@ -1066,7 +1105,7 @@ func (c *Controller) close(drain bool) {
 func (c *Controller) clear(drain bool) {
 	for key, d := range c.transactions {
 		if drain {
-			d.multipartWithdrawn = nil
+			d.multipartContributor = false
 		}
 		c.reject(d)
 		delete(c.transactions, key)

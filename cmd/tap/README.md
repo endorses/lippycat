@@ -1511,7 +1511,7 @@ live under `tap.voip.sms`; see [SMS-over-IMS](../../docs/SMS_OVER_IMS.md).
 
 With keyword filtering enabled, tap decodes each complete observed 3GPP SMS body for keyword and multipart selection. Supplied decoded text and segment annotations cannot replace the body of that frame.
 
-With SMS keyword filtering enabled, a multipart match depends on every required part. Before using a queued multipart result, `tap voip` rechecks the contributing selections and the assembly lifetime. Withdrawal of a required part discards any queued packet products that depend on that multipart match.
+With SMS keyword filtering enabled, a multipart match depends on every required part. Before using a queued multipart result, `tap voip` rechecks the contributing selections and the assembly lifetime. Withdrawal of a required part discards any queued packet products that depend on that multipart match. Related SIP responses and RP reports that use a cached keyword decision must pass the same contributor checks within the original assembly lifetime.
 
 All eight SMS settings are validated before debug listeners, stores or capture setup, even when keyword filtering is disabled. Counts require positive integers, lifetime requires duration text, and keyword values are not coerced. Keyword files are read once during preflight; startup consumes the checked values. See the linked configuration reference for accepted types and explicit empty overrides.
 

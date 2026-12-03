@@ -7390,6 +7390,22 @@ and terminal errors and close release it.
 [Hunter output tests](../../internal/pkg/hunter/voip_sms_group_selection_test.go)
 and [overflow ownership tests](../../internal/pkg/hunter/buffer/multipart_selection_test.go).
 
+### Cached multipart SMS responses and reports
+
+After the original products retire, the bounded transaction cache can still
+qualify a matching SIP response, RP-ACK, RP-ERROR or retransmitted segment.
+Those products carry the same contributor proof through output and inherit the
+original assembly deadline. Clean drain releases the cache references, and a
+forced abort withdraws the group from queued output.
+
+Tests cover responses and reports that arrive after contributor withdrawal or
+are already queued when withdrawal or expiry occurs. An authorized hunter
+response reaches the sender after the original products retire. Withdrawing
+one contributor then blocks both a queued response and a newly arriving one.
+[Controller tests](../../internal/pkg/smsflow/multipart_cached_output_test.go),
+[native tap tests](../../internal/pkg/processor/source/sms_late_output_test.go)
+and [hunter send tests](../../internal/pkg/hunter/voip_sms_group_selection_test.go).
+
 ### Generic live packet capture with sticky relay failover
 
 The generic `hunt` command captures on an isolated veth pair and sends

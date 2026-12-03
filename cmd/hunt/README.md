@@ -1599,7 +1599,7 @@ boundaries; selected contributing packets are retained until that decision.
 Ordinary calls and RTP keep their existing policies. Configuration and resource
 limits live under `hunter.voip.sms`; see [SMS-over-IMS](../../docs/SMS_OVER_IMS.md).
 
-With SMS keyword filtering and ordinary local packet selection, `hunt voip` rechecks every required contributor to a multipart match at packet batch seal. Best-effort delivery checks the group again before sending, including after disk overflow replay. A required contributor must still be selected for a packet product to pass either check.
+With SMS keyword filtering and ordinary local packet selection, `hunt voip` rechecks every required contributor to a multipart match at packet batch seal. Best-effort delivery checks the group again before sending, including after disk overflow replay. A required contributor must still be selected for a packet product to pass either check. Related SIP responses and RP reports that use a cached keyword decision must pass the same contributor checks within the original assembly lifetime.
 
 All eight SMS settings are validated before debug listeners, stores or capture setup, even when keyword filtering is disabled. Counts require positive integers, lifetime requires duration text, and keyword values are not coerced. Keyword files are read once during preflight; startup consumes the checked values. See the linked configuration reference for accepted types and explicit empty overrides.
 

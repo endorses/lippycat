@@ -29,10 +29,11 @@ import (
 
 func TestHunterMultipartSMSRequiresBothOriginalRulesThroughSend(t *testing.T) {
 	for _, tc := range []struct {
-		name                                                                          string
-		disk, withdrawBeforeSeal, withdrawBeforeSend, expireBeforeSend, finish, abort bool
+		name                                                                                        string
+		disk, withdrawBeforeSeal, withdrawBeforeSend, expireBeforeSend, finish, abort, lateResponse bool
 	}{
 		{name: "current in memory"},
+		{name: "late responses after original handoff", lateResponse: true},
 		{name: "clean EOF before seal", finish: true},
 		{name: "abort before seal", abort: true},
 		{name: "withdraw before seal", withdrawBeforeSeal: true},
@@ -51,7 +52,7 @@ func TestHunterMultipartSMSRequiresBothOriginalRulesThroughSend(t *testing.T) {
 			})
 			collector := stats.New()
 			config := forwarding.Config{BatchSize: 8, BatchTimeout: time.Hour, DeferAdmission: true, SendTimeout: time.Second}
-			queue := make(chan *pipeline.PacketBatch, 1)
+			queue := make(chan *pipeline.PacketBatch, 2)
 			if tc.disk {
 				queue = make(chan *pipeline.PacketBatch)
 				config.DiskBufferEnabled = true
@@ -128,9 +129,23 @@ func TestHunterMultipartSMSRequiresBothOriginalRulesThroughSend(t *testing.T) {
 			if tc.expireBeforeSend {
 				clock.Advance(at.Add(time.Minute))
 			}
-			stream := &queuedSelectionStream{ctx: ctx, sent: make(chan *data.PacketBatch, 1)}
+			stream := &queuedSelectionStream{ctx: ctx, sent: make(chan *data.PacketBatch, 3)}
 			manager.SetStream(stream)
 			manager.ReleaseAdmission()
+			if tc.lateResponse {
+				respond := func(status string) {
+					// Correlate to the second transaction, whose own selector survives.
+					payload := []byte("SIP/2.0 " + status + "\r\n" +
+						"From: <sip:alice@example.test>;tag=alice\r\nTo: <sip:bob@example.test>;tag=bob\r\n" +
+						"Call-ID: second-sms\r\nCSeq: 1 MESSAGE\r\nVia: SIP/2.0/UDP peer;branch=z9hG4bK-second-sms\r\n" +
+						"P-Asserted-Identity: <sip:second-sms@example.test>\r\nContent-Length: 0\r\n\r\n")
+					require.True(t, tcp.HandleSIPMessageAt(payload, "second-sms", "198.51.100.2:5060", "192.0.2.1:5060", network.Reverse(), transport.Reverse(), at.Add(time.Second)))
+					require.NoError(t, processor.DrainSIP(ctx))
+					manager.SendBatch()
+				}
+				checkHunterLateSMSResponses(t, ctx, manager, collector, stream, respond, withdraw)
+				return
+			}
 			require.NoError(t, manager.WaitDelivery(ctx))
 			if tc.disk {
 				require.EqualValues(t, 1, manager.GetDiskBufferMetrics().TotalReads)
@@ -153,6 +168,59 @@ func TestHunterMultipartSMSRequiresBothOriginalRulesThroughSend(t *testing.T) {
 				require.Equal(t, "secret", pkt.GetMetadata().GetSip().GetSms().GetAssembly().GetText())
 			}
 		})
+	}
+}
+
+// Each send has finished releasing its packet-owned group references before
+// the next input. Only the controller's cached decision can qualify a response.
+func checkHunterLateSMSResponses(t *testing.T, ctx context.Context, manager *forwarding.Manager, collector *stats.Collector, stream *queuedSelectionStream, respond func(string), withdraw func() error) {
+	t.Helper()
+	receive := func() *data.PacketBatch {
+		t.Helper()
+		var batch *data.PacketBatch
+		select {
+		case batch = <-stream.sent:
+		case <-ctx.Done():
+			t.Fatal("expected a batch at the recording stream")
+		}
+		require.Eventually(t, func() bool {
+			snapshot, _ := collector.HoldingRegistry().Snapshot()
+			for _, holder := range snapshot {
+				if holder.Kind == data.PacketHoldingKind_PACKET_HOLDING_KIND_SENDER {
+					return holder.Available && holder.PacketProducts == 0
+				}
+			}
+			return false
+		}, time.Second, time.Millisecond)
+		return batch
+	}
+	originals := receive()
+	require.Len(t, originals.Packets, 2)
+	for _, original := range originals.Packets {
+		require.Equal(t, "secret", original.GetMetadata().GetSip().GetSms().GetAssembly().GetText())
+	}
+
+	respond("180 Ringing")
+	late := receive()
+	require.Len(t, late.Packets, 1)
+	require.EqualValues(t, 180, late.Packets[0].GetMetadata().GetSip().GetResponseCode())
+	require.Equal(t, []string{"second"}, late.Packets[0].GetDirectMatchedFilterIds())
+
+	// Seal another response while every contributor is current. PAUSE prevents
+	// its final sender admission until just the first request's rule is removed.
+	manager.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
+	respond("183 Session Progress")
+	require.EqualValues(t, 4, collector.ToProto(0).GetSelectedPacketProducts())
+	require.NoError(t, manager.ApplySelectionPolicy(withdraw))
+	respond("200 OK")
+	assert.EqualValues(t, 4, collector.ToProto(0).GetSelectedPacketProducts(), "a fresh late response cannot reuse the withdrawn group")
+	manager.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_RESUME})
+	require.NoError(t, manager.WaitDelivery(ctx))
+	assert.EqualValues(t, 1, collector.GetSelectionRevalidationRejectedPacketProducts(), "the sealed 183 must be refused at final sender validation")
+	for len(stream.sent) > 0 {
+		for _, pkt := range (<-stream.sent).Packets {
+			t.Errorf("sent late response %d under withdrawn multipart authority, matched=%v", pkt.GetMetadata().GetSip().GetResponseCode(), pkt.GetDirectMatchedFilterIds())
+		}
 	}
 }
 

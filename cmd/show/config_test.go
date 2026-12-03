@@ -24,6 +24,7 @@ func isolatedShowConfig(t *testing.T) {
 	for _, key := range []string{
 		"LIPPYCAT_VOIP_TCP_SIP_IDLE_TIMEOUT", "LIPPYCAT_VOIP_MAX_STREAMS",
 		"LIPPYCAT_HUNTER_VOIP_SIP_PORTS", "LIPPYCAT_HUNTER_VOIP_RTP_PORT_RANGES",
+		"LIPPYCAT_HUNTER_VOIP_FILTER_ENABLED", "LIPPYCAT_HUNTER_VOIP_FILTER_GPU_BACKEND", "LIPPYCAT_HUNTER_VOIP_FILTER_GPU_BATCH_SIZE",
 		"LIPPYCAT_VOIP_PATTERN_ALGORITHM", "LIPPYCAT_VOIP_PATTERN_BUFFER_MB",
 		"LIPPYCAT_PRODUCTION", "LIPPYCAT_HUNTER_INSECURE", "LIPPYCAT_HUNTER_TLS_SKIP_VERIFY",
 		"LIPPYCAT_DETECTOR_MAX_FLOWS", "LIPPYCAT_DETECTOR_MAX_CACHE_ENTRIES", "LIPPYCAT_DETECTOR_MAX_SIP_IP_PAIRS",
@@ -110,6 +111,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		"detector.max_flows", "detector.max_cache_entries", "detector.max_sip_ip_pairs",
 		"voip.sip_retained_payload_bytes", "voip.sip_retained_metadata_bytes",
 		"voip.pattern_algorithm", "voip.pattern_buffer_mb",
+		"hunter.voip_filter.enabled", "hunter.voip_filter.gpu_backend", "hunter.voip_filter.gpu_batch_size",
 		"hunter.voip.preserve_fragment_originals",
 		"hunter.voip.preserve_tcp_originals",
 		"hunter.voip.preserve_fragmented_tcp_originals",

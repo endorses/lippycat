@@ -226,8 +226,7 @@ func (bm *BufferManager) checkFilterWithOwnedCallback(
 	bm.mu.Unlock()
 
 	logger.Info("Call matched filter, invoking typed callback",
-		"call_id", bufferCallIDForLogging(buffer), "packet_count", len(sip)+len(rtp),
-		"from", metadata.From, "to", metadata.To)
+		"call_id", bufferCallIDForLogging(buffer), "packet_count", len(sip)+len(rtp))
 	onMatch(callID, sip, rtp, metadata, interfaceName, linkType, release)
 	return true
 }
@@ -317,9 +316,7 @@ func (bm *BufferManager) CheckFilter(callID string, filterFunc func(*CallMetadat
 		packets = buffer.DrainPackets()
 		logger.Info("Call matched filter, flushing buffer",
 			"call_id", bufferCallIDForLogging(buffer),
-			"packet_count", len(packets),
-			"from", buffer.GetMetadata().From,
-			"to", buffer.GetMetadata().To)
+			"packet_count", len(packets))
 	} else {
 		// Discard buffer
 		bm.releaseBufferLocked(callID)

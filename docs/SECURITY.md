@@ -641,6 +641,10 @@ Sanitized:  john.d...a1b2c3d4
 
 This allows log correlation while preventing information leakage.
 
+Diagnostic logs for SIP filter matches and call identity updates omit SIP
+`From` and `To` addresses. A missing-party warning identifies the empty
+fields. Captured packets and call views retain the addresses when available.
+
 ### Configuration
 
 ```yaml

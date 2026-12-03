@@ -375,8 +375,6 @@ func (h *HunterForwardHandler) handleObservedSIPMessage(sipMessage []byte, event
 
 	logger.Info("TCP SIP message matched filter, forwarding to processor",
 		"call_id", SanitizeCallIDForLogging(callID),
-		"from", metadata.From,
-		"to", metadata.To,
 		"method", method)
 
 	// Extract RTP ports from SDP for future RTP packet association

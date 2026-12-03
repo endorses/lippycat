@@ -20008,6 +20008,20 @@ msgstr "Pakete in PCAP-Datei speichern"
 msgid "`Ctrl+S`"
 msgstr "`Ctrl+S`"
 
+#: src/part4-administration/watch-remote.md:161
+msgid ""
+"When a live packet carries a verified decoding recipe, the packet view uses "
+"the decoded result and `Ctrl+S` saves the original capture record. For "
+"example, a VXLAN packet can display inner endpoints while PCAP retains the "
+"outer frame. Each PCAP file uses a single physical link type."
+msgstr ""
+"Wenn ein live erfasstes Paket eine geprüfte Dekodieranweisung enthält, zeigt "
+"die Paketansicht das dekodierte Ergebnis und `Ctrl+S` speichert den "
+"ursprünglichen Erfassungsdatensatz. Bei einem VXLAN-Paket kann die Ansicht "
+"zum Beispiel die inneren Endpunkte anzeigen, während die PCAP-Datei den "
+"äußeren Frame enthält. Jede PCAP-Datei verwendet einen einzigen physischen "
+"Linktyp."
+
 #: src/part4-administration/watch-remote.md:149
 msgid "Nodes View"
 msgstr "Nodes-Ansicht"
@@ -26666,6 +26680,17 @@ msgid ""
 msgstr ""
 "Aktivieren Sie dies in allen Umgebungen. Die Leistungsauswirkung ist "
 "vernachlässigbar (\\<1 Mikrosekunde pro Call-ID)."
+
+#: src/part5-advanced/security.md:677
+msgid ""
+"Diagnostic logs for SIP filter matches and call identity updates omit SIP "
+"`From` and `To` addresses. A missing-party warning identifies the empty "
+"fields. Captured packets and call views retain the addresses when available."
+msgstr ""
+"Diagnoseprotokolle zu SIP-Filtertreffern und zur Aktualisierung von "
+"Anrufidentitäten enthalten keine SIP-Adressen aus `From` und `To`. Eine "
+"Warnung nennt die leeren Felder. Aufgezeichnete Pakete und Anrufansichten "
+"enthalten die Adressen, sofern sie verfügbar sind."
 
 #: src/part5-advanced/security.md:702
 msgid "PCAP Encryption"
@@ -46175,6 +46200,27 @@ msgstr "Die dedizierte HTTP-Ereignisrekonstruktion erfordert vollständig erfass
 #: src/part4-administration/cli-admin.md
 msgid "Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value."
 msgstr "Verwenden Sie `--protocol voip`, um die drei Einstellungen für die Originalerhaltung bei VoIP aufzulösen. Andere Protokollkontexte zeigen weiterhin den angeforderten Wert und seine Quelle, mit dem Status `unsupported` und einem effektiven Nullwert."
+
+#: src/part4-administration/cli-admin.md:389
+msgid ""
+"The common and VoIP reports show `hunter.voip_filter.enabled`, "
+"`hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` with "
+"their sources. Dedicated VoIP always enables its matcher. The backend "
+"preference and batch size are inactive when filtering is disabled or startup "
+"supplies no accelerator settings. An explicit batch size of zero stays zero. "
+"The local report uses its own build’s defaults. Backend availability is "
+"`unavailable`. Other protocol contexts reject explicit GPU settings."
+msgstr ""
+"Der allgemeine Bericht und der VoIP-Bericht zeigen "
+"`hunter.voip_filter.enabled`, `hunter.voip_filter.gpu_backend` und "
+"`hunter.voip_filter.gpu_batch_size` mit ihren jeweiligen Quellen. Der "
+"dedizierte VoIP-Modus aktiviert seinen Filter immer. Die Backend-Präferenz "
+"und die Stapelgröße sind inaktiv, wenn der Filter deaktiviert ist oder der "
+"Start keine Beschleunigungseinstellungen übergibt. Eine ausdrücklich auf "
+"null gesetzte Stapelgröße bleibt null. Der lokale Bericht verwendet die "
+"Standardwerte seines eigenen Builds. Die Backend-Verfügbarkeit lautet "
+"`unavailable`. Andere Protokollkontexte lehnen ausdrückliche GPU-"
+"Einstellungen ab."
 
 #: src/appendices/config-reference.md
 msgid "Tap resolves the receiver byte limits from `--event-ingress-wal-max-bytes` and `--event-ingress-max-batch-bytes` first, then `LIPPYCAT_TAP_EVENTS_INGRESS_WAL_MAX_BYTES` and `LIPPYCAT_TAP_EVENTS_INGRESS_MAX_BATCH_BYTES`, then the corresponding `tap.events.ingress` keys in the selected YAML file. Use unsigned decimal counts. The WAL limit defaults to `1073741824` bytes (1 GiB), and zero selects that default. The batch limit defaults to `4194304` bytes (4 MiB), which is also its minimum. Invalid values stop startup before the debug listener or storage opens."

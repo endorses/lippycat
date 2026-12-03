@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/types"
@@ -59,7 +61,8 @@ func TestRemoteSMSCompleteUpstreamUpdatePreservesGroupIdentity(t *testing.T) {
 	require.Equal(t, "hello world", client.calls["one"].SMS[0].Message.Assembly.Text)
 }
 
-func TestRemoteSMSUsesCompleteRawFallbackAndPrefersMetadata(t *testing.T) {
+func completeRemoteSMSPacket(t *testing.T) *data.CapturedPacket {
+	t.Helper()
 	tp, err := hex.DecodeString("010005912143f500000ae8329bfd4697d9ec37")
 	require.NoError(t, err)
 	body := append([]byte{0, 0x23, 0, 0, byte(len(tp))}, tp...)
@@ -72,6 +75,12 @@ func TestRemoteSMSUsesCompleteRawFallbackAndPrefersMetadata(t *testing.T) {
 	require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, ip, udp, gopacket.Payload(payload)))
 	packet.Data = buffer.Bytes()
 	packet.LinkType = uint32(layers.LinkTypeRaw)
+	packet.CaptureLength, packet.OriginalLength = uint32(len(packet.Data)), uint32(len(packet.Data))
+	return packet
+}
+
+func TestRemoteSMSUsesCompleteRawFallbackAndPrefersMetadata(t *testing.T) {
+	packet := completeRemoteSMSPacket(t)
 	decoded := remoteSMS(packet, nil)
 	require.NotNil(t, decoded)
 	require.Equal(t, "hellohello", decoded.Text)
@@ -79,6 +88,69 @@ func TestRemoteSMSUsesCompleteRawFallbackAndPrefersMetadata(t *testing.T) {
 	require.Nil(t, remoteSMS(packet, nil))
 	packet.Metadata.Sip.Sms = grpcadapter.ToProtoSMS(&sms.Message{Status: sms.StatusDecoded, Text: "supplied"})
 	require.Equal(t, "supplied", remoteSMS(packet, nil).Text)
+}
+
+func TestRemoteLiveSMSFallbackUsesDisplayedView(t *testing.T) {
+	client, server, handler := offlineMonitoringSubscription(t)
+	require.NoError(t, client.StreamPacketsWithFilter([]string{"edge"}))
+	select {
+	case request := <-server.requests:
+		require.EqualValues(t, packetwire.OriginalPacketViewProfile, request.PacketViewProfile)
+	case <-time.After(5 * time.Second):
+		t.Fatal("monitor subscription did not reach server")
+	}
+	packet := completeRemoteSMSPacket(t)
+	packet.Metadata.Sip.Method, packet.Metadata.Sip.CseqMethod, packet.Metadata.Sip.CseqNumber = "MESSAGE", "MESSAGE", 1
+	packet.TimestampNs = time.Unix(1_700_000_000, 123).UnixNano()
+	packet.LinkType = uint32(layers.LinkTypeNull)
+	packet.Data = append([]byte{2, 0, 0, 0}, packet.Data...)
+	packet.CaptureLength, packet.OriginalLength = uint32(len(packet.Data)), uint32(len(packet.Data))
+	packet.PacketViewRecipe = &data.PacketViewRecipe{Version: packetview.Version}
+
+	receive := func() types.PacketDisplay {
+		t.Helper()
+		server.messages <- &data.PacketBatch{HunterId: "edge", Packets: []*data.CapturedPacket{packet}}
+		rows := receiveOfflineDisplay(t, handler)
+		require.Len(t, rows, 1)
+		return rows[0]
+	}
+	row := receive()
+	require.NotNil(t, row.VoIPData)
+	require.NotNil(t, row.VoIPData.SMS)
+	require.Equal(t, "hellohello", row.VoIPData.SMS.Text)
+	checkCall := func() {
+		t.Helper()
+		client.callsMu.RLock()
+		defer client.callsMu.RUnlock()
+		call := client.calls["raw"]
+		require.NotNil(t, call)
+		require.EqualValues(t, 1, call.PacketCount)
+		require.Len(t, call.SMS, 1)
+		require.Equal(t, "hellohello", call.SMS[0].Message.Text)
+		require.Empty(t, client.rtpStats)
+	}
+	checkCall()
+	direct, err := remoteSMSE(packet, nil)
+	require.NoError(t, err)
+	require.NotNil(t, direct)
+	require.Equal(t, "hellohello", direct.Text)
+
+	// A valid original record with a truncated IP header has no semantic view.
+	packet.Data = packet.Data[:8]
+	packet.CaptureLength = uint32(len(packet.Data))
+	packet.Metadata.Sip.CseqNumber++
+	direct, err = remoteSMSE(packet, nil)
+	require.NoError(t, err)
+	require.Nil(t, direct)
+	packet.Metadata.Sip.Sms = grpcadapter.ToProtoSMS(&sms.Message{Status: sms.StatusDecoded, Text: "supplied"})
+	packet.Metadata.Rtp = &data.RTPMetadata{Ssrc: 17, Sequence: 2}
+	direct, err = remoteSMSE(packet, nil)
+	require.NoError(t, err)
+	require.Equal(t, "supplied", direct.Text, "direct callers may already have independently decoded content")
+	row = receive()
+	require.NotNil(t, row.Original)
+	require.Nil(t, row.VoIPData)
+	checkCall()
 }
 
 func TestRemoteSMSExpiryAndProvenanceIsolation(t *testing.T) {

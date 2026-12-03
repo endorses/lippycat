@@ -32,8 +32,6 @@ type hunterConfigSpec struct {
 	protocol          protocolcatalog.Spec
 	bpfFilter         string
 	voIPMode          bool
-	enableVoIPFilter  bool
-	useGPUFlag        bool
 	includeDiskBuffer bool
 }
 
@@ -45,15 +43,22 @@ func protocolHunterConfigSpec(name, bpfFilter string) hunterConfigSpec {
 		protocol:          protocol,
 		bpfFilter:         bpfFilter,
 		voIPMode:          protocol.Hunter.VoIPMode,
-		enableVoIPFilter:  protocol.Hunter.EnableVoIPFilter,
-		useGPUFlag:        protocol.Hunter.UseGPUConfig,
 		includeDiskBuffer: protocol.Hunter.IncludeDiskBuffer,
 	}
 }
 
 func buildHunterConfig(spec hunterConfigSpec) hunter.Config {
 	eventconfig.Bind(eventPolicyFlags)
-	return buildHunterConfigBase(spec, eventconfig.FromViper(viper.GetViper()))
+	config := buildHunterConfigBase(spec, eventconfig.FromViper(viper.GetViper()))
+	if spec.protocol.Hunter.UseGPUConfig {
+		gpu := GetGPUConfig()
+		config.GPUBackend = gpu.GPUBackend
+		config.GPUBatchSize = gpu.GPUBatchSize
+		if !spec.protocol.Hunter.EnableVoIPFilter {
+			config.EnableVoIPFilter = gpu.EnableVoIPFilter
+		}
+	}
+	return config
 }
 
 func buildHunterConfigBase(spec hunterConfigSpec, eventPolicy *eventconfig.Config) hunter.Config {
@@ -69,7 +74,7 @@ func buildHunterConfigBase(spec hunterConfigSpec, eventPolicy *eventconfig.Confi
 		BatchTimeout:               time.Duration(cmdutil.GetIntConfig("hunter.batch_timeout_ms", batchTimeout)) * time.Millisecond,
 		BatchQueueSize:             cmdutil.GetIntConfig("hunter.batch_queue_size", batchQueueSize),
 		VoIPMode:                   spec.voIPMode,
-		EnableVoIPFilter:           spec.enableVoIPFilter,
+		EnableVoIPFilter:           spec.protocol.Hunter.EnableVoIPFilter,
 		SupportedFilterTypes:       append([]string(nil), spec.protocol.SupportedFilterTypes...),
 		NoFilterPolicy:             cmdutil.GetStringConfig("hunter.no_filter_policy", noFilterPolicy),
 		TLSEnabled:                 !cmdutil.GetBoolConfig("hunter.insecure", insecureAllowed),
@@ -89,14 +94,6 @@ func buildHunterConfigBase(spec hunterConfigSpec, eventPolicy *eventconfig.Confi
 	if spec.voIPMode {
 		config.VoIPSignallingPolicy = viper.GetString("hunter.voip.signalling_policy")
 		config.VoIPMediaPolicy = viper.GetString("hunter.voip.media_policy")
-	}
-	if spec.useGPUFlag {
-		gpu := GetGPUConfig()
-		config.GPUBackend = gpu.GPUBackend
-		config.GPUBatchSize = gpu.GPUBatchSize
-		if !spec.enableVoIPFilter {
-			config.EnableVoIPFilter = gpu.EnableVoIPFilter
-		}
 	}
 	if spec.includeDiskBuffer {
 		config.DiskBufferEnabled = cmdutil.GetBoolConfig("hunter.disk_buffer.enabled", diskBufferEnabled)
@@ -165,7 +162,7 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	gpu, explicitGPU, err := resolveGPUConfig(viper.GetViper(), eventPolicyFlags)
+	gpuSelection, err := cmdutil.ResolveGPUSelectionWithSources(viper.GetViper(), eventPolicyFlags, "hunter")
 	if err != nil {
 		return hunter.Config{}, err
 	}
@@ -206,15 +203,11 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 	if err != nil {
 		return hunter.Config{}, err
 	}
-	if !spec.useGPUFlag && explicitGPU {
-		return hunter.Config{}, fmt.Errorf("hunter.voip_filter settings are unsupported by the selected protocol")
+	gpu, err := hunterconfig.ProjectGPUSelection(gpuSelection, spec.protocol.Hunter)
+	if err != nil {
+		return hunter.Config{}, err
 	}
-	if spec.useGPUFlag && (consumesGPUConfig || explicitGPU) {
-		config.GPUBackend, config.GPUBatchSize = gpu.GPUBackend, gpu.GPUBatchSize
-		if !spec.enableVoIPFilter {
-			config.EnableVoIPFilter = gpu.EnableVoIPFilter
-		}
-	}
+	config.GPUBackend, config.GPUBatchSize, config.EnableVoIPFilter = gpu.GPUBackend, gpu.GPUBatchSize, gpu.EnableVoIPFilter
 	common.apply(&config)
 	booleans.apply(&config)
 	config.EventAnalysis, err = resolveHunterEventAnalysis(viper.GetViper(), eventPolicyFlags, config.EventAnalysis)

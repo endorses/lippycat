@@ -21,6 +21,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/processorcount"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
@@ -45,19 +46,16 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 		return types.PacketDisplay{}, fmt.Errorf("remote packet time: %w", err)
 	}
 
-	// Determine link type from packet metadata (safe: link types are small enum values)
-	linkType := layers.LinkType(pkt.LinkType) // #nosec G115
-	if linkType == 0 && pkt.OfflineProvenance == nil {
-		// Default to Ethernet if not specified
-		linkType = layers.LinkTypeEthernet
-	}
-
-	// Parse packet using gopacket with correct link type
-	packet := gopacket.NewPacket(pkt.Data, linkType, gopacket.Default)
+	linkType := layers.LinkType(pkt.LinkType)
 	analysisLinkType := linkType
+	raw := pkt.Data
+	var packet gopacket.Packet
+	var original *packetview.OriginalRecord
 	var fileFacts *types.FilePacketFacts
 	var viewRecipe *packetview.Recipe
-	if pkt.OfflineProvenance != nil {
+	useMetadata := pkt.Metadata != nil
+	switch {
+	case pkt.OfflineProvenance != nil:
 		var err error
 		var provenance packetwire.OfflineProvenance
 		packet, provenance, err = packetwire.AnalysisPacketWithOfflineProvenance(pkt)
@@ -75,13 +73,29 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 		fileFacts.ObservationTimeKnown = provenance.ObservationTimeKnown
 		fileFacts.Representation = types.FilePacketRepresentation(provenance.Representation)
 		analysisLinkType = provenance.Packet.EffectiveLinkType
+	case pkt.PacketViewRecipe != nil:
+		envelope, err := grpcadapter.FromCapturedPacket(pkt, pipeline.SourceProvenance{Kind: pipeline.SourceGRPC})
+		if err != nil {
+			return types.PacketDisplay{}, fmt.Errorf("remote packet view: %w", err)
+		}
+		packet, analysisLinkType, original = envelope.Packet(), envelope.LinkType, envelope.Original
+		recipe := original.Recipe()
+		viewRecipe, raw = &recipe, original.Data()
+		useMetadata = envelope.Metadata != nil
+	default:
+		if linkType == 0 {
+			linkType = layers.LinkTypeEthernet // Legacy unspecified framing.
+		}
+		analysisLinkType = linkType
+		packet = gopacket.NewPacket(raw, linkType, gopacket.Default)
+		packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: ts, CaptureLength: int(pkt.CaptureLength), Length: int(pkt.OriginalLength), InterfaceIndex: int(pkt.InterfaceIndex)}
 	}
 
 	// Use shared extraction logic for basic fields
 	fields := capture.ExtractPacketFields(packet)
 	// Truncated packet bytes may lack a decoded transport layer while the
 	// processor still supplies the original flow's transport metadata.
-	if fields.Transport == 0 && pkt.Metadata != nil {
+	if fields.Transport == 0 && useMetadata {
 		switch strings.ToLower(pkt.Metadata.Transport) {
 		case "tcp":
 			fields.Transport = uint8(layers.IPProtocolTCP)
@@ -97,7 +111,7 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 	info := fields.Info
 
 	// Use pre-computed metadata from processor if available (centralized detection)
-	if pkt.Metadata != nil && pkt.Metadata.Protocol != "" {
+	if useMetadata && pkt.Metadata.Protocol != "" {
 		protocol = pkt.Metadata.Protocol
 
 		// Use metadata IPs/ports if available (avoid re-parsing packet)
@@ -178,7 +192,7 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 
 	// Build VoIP metadata if present
 	var voipData *types.VoIPMetadata
-	if pkt.Metadata != nil && (pkt.Metadata.Sip != nil || pkt.Metadata.Rtp != nil) {
+	if useMetadata && (pkt.Metadata.Sip != nil || pkt.Metadata.Rtp != nil) {
 		voipData = &types.VoIPMetadata{}
 
 		// SIP metadata
@@ -227,7 +241,7 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 
 	// Build DNS metadata if present
 	var dnsData *types.DNSMetadata
-	if pkt.Metadata != nil && pkt.Metadata.Dns != nil {
+	if useMetadata && pkt.Metadata.Dns != nil {
 		dnsProto := pkt.Metadata.Dns
 		dnsData = &types.DNSMetadata{
 			TransactionID:       uint16(dnsProto.TransactionId), // #nosec G115 - DNS transaction ID is 16 bits
@@ -284,9 +298,6 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 	if o, err := grpcadapter.RADIUSFromProto(pkt); err == nil && o != nil {
 		radiusData = types.RADIUSMetadataFromObservation(o)
 	} else {
-		if pkt.OfflineProvenance == nil {
-			packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: ts, CaptureLength: int(pkt.CaptureLength), Length: int(pkt.OriginalLength)}
-		}
 		radiusData = capture.RADIUSDisplay(capture.PacketInfo{Packet: packet, LinkType: analysisLinkType})
 	}
 	if radiusData != nil {
@@ -294,6 +305,7 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 	}
 
 	return types.PacketDisplay{
+		Original:               original,
 		FileFacts:              fileFacts,
 		ViewRecipe:             viewRecipe,
 		ObservationDomain:      pkt.ObservationDomain,
@@ -307,7 +319,7 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 		Transport:              fields.Transport,
 		Length:                 int(pkt.OriginalLength),
 		Info:                   info,
-		RawData:                pkt.Data,
+		RawData:                raw,
 		NodeID:                 hunterID,  // Set node ID from batch
 		Interface:              ifaceName, // Interface where packet was captured
 		VoIPData:               voipData,  // VoIP metadata if applicable
@@ -595,6 +607,10 @@ func remoteCallTime(pkt *data.CapturedPacket) (time.Time, error) {
 }
 
 func (c *Client) updateCallStateE(pkt *data.CapturedPacket, hunterID string) (bool, error) {
+	return c.updateCallStateFromView(pkt, hunterID, nil)
+}
+
+func (c *Client) updateCallStateFromView(pkt *data.CapturedPacket, hunterID string, voipData *types.VoIPMetadata) (bool, error) {
 	timestamp, err := remoteCallTime(pkt)
 	if err != nil {
 		return false, err
@@ -656,9 +672,12 @@ func (c *Client) updateCallStateE(pkt *data.CapturedPacket, hunterID string) (bo
 		}
 	}
 
-	// Supplied decoded content takes precedence over compatibility parsing.
-	message := grpcadapter.FromProtoSMS(sip.Sms)
-	if message == nil {
+	// The subscriber has already interpreted the selected view and applied
+	// typed SMS precedence. Keep its result, including an absent message.
+	var message *sms.Message
+	if voipData != nil {
+		message = voipData.SMS
+	} else {
 		message = remoteSMS(pkt, nil)
 	}
 	if message != nil {
@@ -979,25 +998,28 @@ func remoteSMSE(packet *data.CapturedPacket, decoded gopacket.Packet) (*sms.Mess
 	if supplied := grpcadapter.FromProtoSMS(packet.Metadata.Sip.Sms); supplied != nil {
 		return supplied, nil
 	}
-	var raw []byte
-	if len(raw) == 0 {
-		if decoded == nil {
+	if decoded == nil {
+		switch {
+		case packet.OfflineProvenance != nil:
+			decoded, _, err = packetwire.AnalysisPacketWithOfflineProvenance(packet)
+		case packet.PacketViewRecipe != nil:
+			decoded, err = packetwire.AnalysisPacket(packet)
+		default:
 			link := layers.LinkType(packet.LinkType)
 			if link == 0 {
 				link = layers.LinkTypeEthernet
 			}
 			decoded = gopacket.NewPacket(packet.Data, link, gopacket.Default)
-			if packet.OfflineProvenance != nil {
-				decoded, _, err = packetwire.AnalysisPacketWithOfflineProvenance(packet)
-				if err != nil {
-					return nil, err
-				}
-			}
 		}
-		if transport := decoded.TransportLayer(); transport != nil {
-			raw = transport.LayerPayload()
+		if err != nil {
+			return nil, fmt.Errorf("remote SMS packet view: %w", err)
 		}
 	}
+	transport := decoded.TransportLayer()
+	if transport == nil {
+		return nil, nil
+	}
+	raw := transport.LayerPayload()
 	if !bytes.Contains(raw, []byte("\r\n\r\n")) && !bytes.Contains(raw, []byte("\n\n")) {
 		return nil, nil
 	}

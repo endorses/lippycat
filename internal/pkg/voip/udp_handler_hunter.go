@@ -498,8 +498,7 @@ func (h *UDPPacketHandler) handleSIPPacket(pkt capture.PacketInfo, layer *layers
 		if matched {
 			logger.Info("UDP SIP call matched filter, packets forwarded",
 				"call_id", SanitizeCallIDForLogging(rawCallID),
-				"from", metadata.From,
-				"to", metadata.To)
+				"method", method)
 		} else {
 			logger.Debug("UDP SIP call filtered out",
 				"call_id", SanitizeCallIDForLogging(rawCallID))

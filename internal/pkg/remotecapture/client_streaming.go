@@ -140,10 +140,11 @@ func (c *Client) StreamPacketsWithFilter(hunterIDs []string) error {
 						c.expireSMSLocked(display.Timestamp)
 						c.callsMu.Unlock()
 
-						// Update call state from VoIP metadata
-						if pkt.Metadata != nil {
+						// Only metadata accepted for this packet view may update
+						// live call state or RTP quality.
+						if display.VoIPData != nil {
 							if pkt.Metadata.Sip != nil {
-								terminal, err := c.updateCallStateE(pkt, batch.HunterId)
+								terminal, err := c.updateCallStateFromView(pkt, batch.HunterId, display.VoIPData)
 								if err != nil {
 									logger.Warn("Refused remote call mutation", "hunter_id", batch.HunterId, "error", err)
 								} else if terminal {

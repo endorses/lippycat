@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
+	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -80,6 +82,15 @@ func TestHunterEnvironmentOnlyGPUSelectionReachesRuntime(t *testing.T) {
 		require.Equal(t, "cpu-simd", config.GPUBackend)
 		require.Equal(t, 12, config.GPUBatchSize)
 	}
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_FILTER_ENABLED", "false")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_FILTER_GPU_BATCH_SIZE", "000")
+	for _, protocol := range []string{"generic", "voip"} {
+		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""))
+		require.NoError(t, err)
+		require.Equal(t, protocol == "voip", config.EnableVoIPFilter)
+		require.Zero(t, config.GPUBatchSize)
+		require.Equal(t, "cpu-simd", config.GPUBackend)
+	}
 	for _, protocol := range []string{"dns", "tls", "http", "email", "radius"} {
 		_, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""))
 		require.ErrorContains(t, err, "unsupported by the selected protocol")
@@ -100,9 +111,11 @@ func TestGPUFlagOverridesFileWithoutChangingOtherSelectedLeaves(t *testing.T) {
 	v.Set("hunter.voip_filter.gpu_backend", "file-invalid")
 	v.Set("hunter.voip_filter.gpu_batch_size", 23)
 	require.NoError(t, flags.Set("gpu-backend", "cpu-simd"))
-	config, explicit, err := resolveGPUConfig(v, flags)
+	selection, err := cmdutil.ResolveGPUSelectionWithSources(v, flags, "hunter")
 	require.NoError(t, err)
-	require.True(t, explicit)
+	config, err := hunterconfig.ProjectGPUSelection(selection, protocolcatalog.MustLookup("generic").Hunter)
+	require.NoError(t, err)
+	require.True(t, selection.Explicit)
 	require.True(t, config.EnableVoIPFilter)
 	require.Equal(t, "cpu-simd", config.GPUBackend)
 	require.Equal(t, 23, config.GPUBatchSize)

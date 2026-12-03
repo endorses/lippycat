@@ -6165,7 +6165,13 @@ The hunter counts concrete forwarding products abandoned at the run's final publ
 
 The processor retains the latest heartbeat separately from the historical snapshot in a received batch. Direct, relayed and reliable TLS tests use different counts in each snapshot and check status and topology. Native tap reports its shutdown count and omits the manager cause. A legacy reader can relay both optional fields without changing their presence. [Processor integration](../../internal/pkg/processor/packet_batch_reports_integration_test.go), [wire compatibility](../../api/gen/management/packet_discard_compatibility_test.go) and [operator guidance](../manual/src/part4-administration/operations.md).
 
-The broader loss-accounting item remains open. For example, if a selected batch requires a representation the peer cannot accept, the sender drops it before making an RPC. Today this appears only in the legacy processing and delivery aggregate. The current queued-validation counter also covers multiple causes and cannot establish that a specific predicate was revoked. [Send path](../../internal/pkg/hunter/forwarding/manager.go).
+If the peer cannot accept a selected packet representation, the sender
+records a representation refusal before making an RPC. Verified ordinary
+RADIUS filter withdrawal now contributes to selection-revalidation rejects.
+That count also includes other ordinary revalidation failures, so it cannot
+identify a particular revoked predicate on its own.
+[Representation refusal tests](../../internal/pkg/hunter/forwarding/send_error_test.go)
+and [queued RADIUS withdrawal](#queued-direct-radius-filter-withdrawal).
 
 ### Reliable spool loss in packet products
 
@@ -6450,11 +6456,24 @@ Native live queries expire and tunneling notices become eligible to repeat on th
 
 ### Replay retirement before protocol processing
 
-A finite hunter may dequeue an original while callbacks from the preceding input still need to finish. A failure at that boundary retires the dequeued product before analysis. Raw batches and the event hunter's final heartbeat now carry that retirement in the existing source counter. The mTLS fixture checks status and topology for one retirement at preparation or clock commit, and measured zero when publication fails after processing. Pre-staging authorization refusals after packet selection still lack a distinct stage counter. [Accepted-prefix raw batches](../../internal/pkg/hunter/forwarding/native_replay_observation_test.go) and [event receiver observations](../../internal/pkg/hunter/offline_events_integration_test.go).
+A finite hunter may dequeue an original while callbacks from the preceding input still need to finish. A failure at that boundary retires the dequeued product before analysis. Raw batches and the event hunter's final heartbeat carry that retirement in the existing source counter. The mTLS fixture checks status and topology for one retirement at preparation or clock commit, and measured zero when publication fails after processing. A separate counter covers selected reliable packet products refused by destination policy before staging. [Accepted-prefix raw batches](../../internal/pkg/hunter/forwarding/native_replay_observation_test.go), [event receiver observations](../../internal/pkg/hunter/offline_events_integration_test.go) and [destination policy counters](#reliable-raw-destination-policy-refusal-diagnostics).
 
 ### GPU selection and processor failover configuration sources
 
 Hunter and tap read the three role-specific VoIP filter environment variables on ordinary and CUDA builds. The CUDA flags parse batch counts as unsigned decimal text, so `010` selects ten. Explicit false and zero override file settings. The command tests cover the CPU-SIMD selection, unsupported protocol roles and invalid settings before startup. The hunter accepts only the documented environment names for the scalar or ordered processor destinations and the four failover controls. A process environment containing only undocumented aliases cannot supply a missing destination. [Both roles and configuration layers](../../internal/pkg/cmdutil/gpu_selection_test.go), [hunter runtime selection](../../cmd/hunt/gpu_config_test.go) and [failover preflight](../../cmd/hunt/failover_config_test.go).
+
+Live and offline effective reports use the same GPU validation and startup
+projection as the hunter. They identify the winning source for each setting
+and distinguish dedicated VoIP enablement from the requested value. An
+explicit batch count of zero stays zero. An ordinary build without explicitly
+selected settings leaves the backend and batch size inactive. The CUDA
+build supplies its static defaults when the matcher is enabled. Both report
+device availability as unavailable when showing active startup arguments.
+Other protocols reject explicit GPU settings. The regressions exercise the
+ordinary and CUDA reports without opening a device.
+[Effective report tests](../../cmd/show/gpu_config_test.go),
+[hunter startup tests](../../cmd/hunt/gpu_config_test.go) and
+[command reference](../../cmd/show/README.md).
 
 ### Integrated activation, recovery and shutdown checks
 
@@ -7491,6 +7510,17 @@ demotion from processor and remote loss diagnostics.
 [processor reception tests](../../internal/pkg/hunter/connection/manager_test.go)
 and [remote statistics tests](../../internal/pkg/tui/components/statistics_buffer_pressure_test.go).
 
+### SIP party identities in operational logs
+
+Hunter UDP and TCP match messages, matched-buffer diagnostics, and processor
+and tap call identity updates omit SIP `From` and `To` addresses. Missing-party
+warnings identify the empty fields. Captured packets and call views retain the
+available addresses. The regressions check both logger output and the selected
+packet or call record using synthetic identities.
+[Hunter tests](../../internal/pkg/voip/sip_party_diagnostics_hunter_test.go),
+[buffer and call aggregation tests](../../internal/pkg/voip/sip_party_diagnostics_test.go)
+and [manual](../manual/src/part5-advanced/security.md#call-id-sanitization).
+
 ### HTTP packet framing in effective configuration
 
 Dedicated HTTP packet startup and `show config --effective --protocol http`
@@ -7614,6 +7644,22 @@ invalid recipe headers. Receivers need the updated sinks to record these
 originals with the declared link type.
 [Capture adapter tests](../../internal/pkg/pipeline/captureadapter/link_type_test.go) and
 [processor sink tests](../../internal/pkg/processor/exact_pcap_consumers_test.go).
+
+### Live packet views in remote monitoring
+
+A remote monitor uses the validated live packet view to display endpoints and
+keeps the physical record for export. The subscriber test covers a declared
+`DLT_NULL` frame and a VXLAN frame with different inner and outer endpoints.
+Each yields one displayed product. Each saved PCAP retains the physical link,
+bytes, lengths and nanosecond timestamp. A legacy zero with no recipe still
+uses Ethernet. Invalid recipes fail conversion. An opaque view retains its
+physical record and supplies no typed inner endpoints or SIP and RTP state.
+The live call cache uses the same SMS result as the packet display. A declared
+loopback `MESSAGE` fixture yields one displayed product and one call packet
+with the same SMS text.
+[Remote subscription and PCAP tests](../../internal/pkg/remotecapture/live_display_export_test.go),
+[SMS and call-cache tests](../../internal/pkg/remotecapture/sms_test.go) and
+[remote watch manual](../manual/src/part4-administration/watch-remote.md#packet-view).
 
 ### Generic live packet capture with sticky relay failover
 

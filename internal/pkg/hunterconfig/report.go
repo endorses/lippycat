@@ -8,6 +8,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
@@ -303,6 +304,30 @@ func (r Resources) Report(source string) (Report, error) {
 		add(TLSPortsSetting.Key, ports, ports, "ports", "ports", "hunter_tls_server_ports", "", true)
 	}
 	sipPriority := r.SIPPriority.Config
+	protocolName := report.Protocol
+	if protocolName == "" {
+		protocolName = "generic"
+	}
+	gpuPolicy := protocolcatalog.MustLookup(protocolName).Hunter
+	gpu, err := ProjectGPUSelection(r.gpu, gpuPolicy)
+	if err != nil {
+		return Report{}, err
+	}
+	request := r.gpu.Requested
+	// These are the arguments supplied to the matcher. Whether a backend
+	// initializes or uses the batch setting is only known at runtime.
+	acceleration := gpu.EnableVoIPFilter && gpu.GPUBackend != ""
+	addGPU := func(name string, requested, effective any, unit, scope string, active, usesBackend bool) {
+		row := add("hunter.voip_filter."+name, requested, effective, unit, unit, scope, "", active)
+		if !gpuPolicy.UseGPUConfig {
+			row.Status = "unsupported"
+		} else if usesBackend && active {
+			row.Backend = &Backend{Availability: "unavailable", Reason: "matcher_not_started"}
+		}
+	}
+	addGPU("enabled", request.EnableVoIPFilter, gpu.EnableVoIPFilter, "boolean", "hunter_voip_filter_enablement", gpuPolicy.UseGPUConfig, false)
+	addGPU("gpu_backend", request.GPUBackend, gpu.GPUBackend, "backend", "hunter_accelerator_backend_preference", acceleration, true)
+	addGPU("gpu_batch_size", request.GPUBatchSize, gpu.GPUBatchSize, "packets", "hunter_accelerator_batch_configuration", acceleration, true)
 	add(SIPPromotionFlowsSetting.Key, sipPriority.PromotionMaxFlows, sipPriority.PromotionMaxFlows, "flows", "flows", "producer_bidirectional_sip_promotions", "", true)
 	add(SIPPromotionIdleSetting.Key, sipPriority.PromotionIdleTimeout.String(), int64(sipPriority.PromotionIdleTimeout), "Go_duration", "nanoseconds", "producer_bidirectional_sip_promotions", "", true)
 	add(SIPPortHintsSetting.Key, sipPriority.PortHints, sipPriority.PortHints, "boolean", "boolean", "sip_scheduling_only", "", true)

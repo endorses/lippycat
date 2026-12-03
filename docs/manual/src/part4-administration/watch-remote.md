@@ -158,6 +158,8 @@ The DNS queries view groups counts by domain. Response-time averages use only re
 | `Enter`               | View packet details       |
 | `Ctrl+S`              | Save packets to PCAP file |
 
+When a live packet carries a verified decoding recipe, the packet view uses the decoded result and `Ctrl+S` saves the original capture record. For example, a VXLAN packet can display inner endpoints while PCAP retains the outer frame. Each PCAP file uses a single physical link type.
+
 ### Nodes View {#nodes-view}
 
 | Key                    | Action                                      |

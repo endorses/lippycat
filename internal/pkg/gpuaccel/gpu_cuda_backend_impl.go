@@ -100,6 +100,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/logger"
 )
 
+// CUDACompiled reports build support without consulting a device.
+const CUDACompiled = true
+
 // cudaACAutomaton holds GPU buffers for a single Aho-Corasick automaton
 type cudaACAutomaton struct {
 	transitions    unsafe.Pointer // [numStates][256] int32 dense transition table

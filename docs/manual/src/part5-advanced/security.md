@@ -674,6 +674,8 @@ voip:
 
 Enable this in all environments. The performance impact is negligible (<1 microsecond per Call-ID).
 
+Diagnostic logs for SIP filter matches and call identity updates omit SIP `From` and `To` addresses. A missing-party warning identifies the empty fields. Captured packets and call views retain the addresses when available.
+
 ### PCAP Encryption {#pcap-encryption}
 
 PCAP files contain complete packet payloads — SIP credentials, RTP media, authentication data. Lippycat can encrypt PCAP files at rest using AES-256-GCM with PBKDF2 key derivation.

@@ -21068,6 +21068,19 @@ msgstr "Desa els paquets en un fitxer PCAP"
 msgid "`Ctrl+S`"
 msgstr "`Ctrl+S`"
 
+#: src/part4-administration/watch-remote.md:161
+msgid ""
+"When a live packet carries a verified decoding recipe, the packet view uses "
+"the decoded result and `Ctrl+S` saves the original capture record. For "
+"example, a VXLAN packet can display inner endpoints while PCAP retains the "
+"outer frame. Each PCAP file uses a single physical link type."
+msgstr ""
+"Quan un paquet en directe conté una recepta de descodificació verificada, "
+"la vista de paquets mostra el resultat descodificat i `Ctrl+S` desa el "
+"registre de captura original. Per exemple, la vista pot mostrar els punts "
+"finals interns d'un paquet VXLAN i el PCAP en conserva la trama externa. "
+"Cada fitxer PCAP fa servir un únic tipus d'enllaç físic."
+
 #: src/part4-administration/watch-remote.md:149
 msgid "Nodes View"
 msgstr "Vista Nodes"
@@ -27892,6 +27905,17 @@ msgid ""
 msgstr ""
 "Activeu-ho en tots els entorns. L'impacte en el rendiment és negligible "
 "(\\<1 microsegon per Call-ID)."
+
+#: src/part5-advanced/security.md:677
+msgid ""
+"Diagnostic logs for SIP filter matches and call identity updates omit SIP "
+"`From` and `To` addresses. A missing-party warning identifies the empty "
+"fields. Captured packets and call views retain the addresses when available."
+msgstr ""
+"Els registres de diagnòstic de coincidències amb filtres SIP i d'actualitzacions "
+"de la identitat de les trucades ometen les adreces SIP `From` i `To`. Un avís "
+"indica quins camps són buits. Els paquets capturats i les vistes de trucades "
+"conserven les adreces quan estan disponibles."
 
 #: src/part5-advanced/security.md:702
 msgid "PCAP Encryption"
@@ -45995,6 +46019,26 @@ msgstr "La reconstrucció dedicada d’esdeveniments HTTP requereix registres f�
 #: src/part4-administration/cli-admin.md
 msgid "Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value."
 msgstr "Feu servir `--protocol voip` per resoldre els tres paràmetres de conservació d’originals VoIP. Els altres contextos de protocol conserven el valor sol·licitat i l’origen, amb estat `unsupported` i un valor efectiu nul."
+
+#: src/part4-administration/cli-admin.md:389
+msgid ""
+"The common and VoIP reports show `hunter.voip_filter.enabled`, "
+"`hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` with "
+"their sources. Dedicated VoIP always enables its matcher. The backend "
+"preference and batch size are inactive when filtering is disabled or startup "
+"supplies no accelerator settings. An explicit batch size of zero stays zero. "
+"The local report uses its own build’s defaults. Backend availability is "
+"`unavailable`. Other protocol contexts reject explicit GPU settings."
+msgstr ""
+"Els informes comú i de VoIP mostren `hunter.voip_filter.enabled`, "
+"`hunter.voip_filter.gpu_backend` i `hunter.voip_filter.gpu_batch_size` amb "
+"el seu origen. El mode VoIP dedicat sempre activa el filtre. La preferència "
+"del motor i la mida del lot són inactives si el filtre està desactivat o si "
+"l’arrencada no proporciona cap paràmetre d’acceleració. Una mida del lot "
+"configurada explícitament a zero es manté a zero. L’informe local utilitza "
+"els valors per defecte de la seva compilació. La disponibilitat del motor "
+"és `unavailable`. Els altres contextos de protocol rebutgen els paràmetres "
+"de GPU explícits."
 
 #: src/appendices/config-reference.md
 msgid "Tap resolves the receiver byte limits from `--event-ingress-wal-max-bytes` and `--event-ingress-max-batch-bytes` first, then `LIPPYCAT_TAP_EVENTS_INGRESS_WAL_MAX_BYTES` and `LIPPYCAT_TAP_EVENTS_INGRESS_MAX_BATCH_BYTES`, then the corresponding `tap.events.ingress` keys in the selected YAML file. Use unsigned decimal counts. The WAL limit defaults to `1073741824` bytes (1 GiB), and zero selects that default. The batch limit defaults to `4194304` bytes (4 MiB), which is also its minimum. Invalid values stop startup before the debug listener or storage opens."

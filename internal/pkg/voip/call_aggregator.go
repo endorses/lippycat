@@ -1070,21 +1070,16 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 			callsCreatedEmptyTo.Add(1)
 		}
 
-		// Log with full From/To values for debugging
 		if from == "" || to == "" {
 			logger.Warn("New call created with empty From/To",
 				"call_id", SanitizeCallIDForLogging(sip.CallId),
-				"from_uri", sip.FromUri,
-				"from_user", sip.FromUser,
-				"to_uri", sip.ToUri,
-				"to_user", sip.ToUser,
+				"from_missing", from == "",
+				"to_missing", to == "",
 				"method", sip.Method,
 				"hunter", hunterID)
 		} else {
 			logger.Debug("New call detected",
 				"call_id", SanitizeCallIDForLogging(sip.CallId),
-				"from", from,
-				"to", to,
 				"method", sip.Method,
 				"hunter", hunterID)
 		}
@@ -1110,7 +1105,6 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 			callsUpdatedFrom.Add(1)
 			logger.Info("Updated call From from SIP packet",
 				"call_id", SanitizeCallIDForLogging(sip.CallId),
-				"from", from,
 				"method", sip.Method)
 		}
 		if call.To == "" && to != "" {
@@ -1118,7 +1112,6 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 			callsUpdatedTo.Add(1)
 			logger.Info("Updated call To from SIP packet",
 				"call_id", SanitizeCallIDForLogging(sip.CallId),
-				"to", to,
 				"method", sip.Method)
 		}
 	}

@@ -8,6 +8,9 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/ahocorasick"
 )
 
+// CUDACompiled reports build support without consulting a device.
+const CUDACompiled = false
+
 // CUDABackend implements GPU backend using NVIDIA CUDA (stub version)
 type CUDABackend struct {
 	config      *GPUConfig

@@ -386,6 +386,8 @@ Add `--protocol voip` to `show config --effective` to include the buffered TCP S
 
 Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value.
 
+The common and VoIP reports show `hunter.voip_filter.enabled`, `hunter.voip_filter.gpu_backend` and `hunter.voip_filter.gpu_batch_size` with their sources. Dedicated VoIP always enables its matcher. The backend preference and batch size are inactive when filtering is disabled or startup supplies no accelerator settings. An explicit batch size of zero stays zero. The local report uses its own build’s defaults. Backend availability is `unavailable`. Other protocol contexts reject explicit GPU settings.
+
 Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report.
 
 Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode.

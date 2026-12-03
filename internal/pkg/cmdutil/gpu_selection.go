@@ -55,27 +55,39 @@ func RegisterGPUSelectionFlags(cmd *cobra.Command, role string, enabled *bool, b
 // ResolveGPUSelection validates the same settings on every build and reports
 // whether a flag, documented environment variable or configuration selected one.
 func ResolveGPUSelection(v *viper.Viper, flags *pflag.FlagSet, role string) (GPUSelection, bool, error) {
+	selected, err := ResolveGPUSelectionWithSources(v, flags, role)
+	return selected.Requested, selected.Explicit, err
+}
+
+// GPUSelectionResolution retains the source of each checked setting.
+type GPUSelectionResolution struct {
+	Requested GPUSelection
+	Sources   map[string]SettingSource
+	Explicit  bool
+}
+
+func ResolveGPUSelectionWithSources(v *viper.Viper, flags *pflag.FlagSet, role string) (GPUSelectionResolution, error) {
 	s := gpuSettingsForRole(role)
 	lookup := *v
 	lookup.SetEnvPrefix("LIPPYCAT")
 	lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	enabled, enabledSource, err := s.enabled.ResolveWithSource(&lookup, flags)
 	if err != nil {
-		return GPUSelection{}, false, err
+		return GPUSelectionResolution{}, err
 	}
 	backend, backendSource, err := s.backend.ResolveWithSource(&lookup, flags)
 	if err != nil {
-		return GPUSelection{}, false, err
+		return GPUSelectionResolution{}, err
 	}
 	if backend == "" {
-		return GPUSelection{}, false, fmt.Errorf("%s must be auto, cuda, opencl, or cpu-simd", s.backend.Key)
+		return GPUSelectionResolution{}, fmt.Errorf("%s must be auto, cuda, opencl, or cpu-simd", s.backend.Key)
 	}
 	if err := gpuaccel.ValidateBackend(backend); err != nil {
-		return GPUSelection{}, false, fmt.Errorf("%s: %w", s.backend.Key, err)
+		return GPUSelectionResolution{}, fmt.Errorf("%s: %w", s.backend.Key, err)
 	}
 	batch, batchSource, err := s.batch.ResolveWithSource(&lookup, flags)
 	if err != nil {
-		return GPUSelection{}, false, err
+		return GPUSelectionResolution{}, err
 	}
 	// The original owner retains selected-file nulls. A malformed parent
 	// can also appear absent to Viper's scalar getters. Check only winning
@@ -89,9 +101,13 @@ func ResolveGPUSelection(v *viper.Viper, flags *pflag.FlagSet, role string) (GPU
 		if field.source != SourceFlag && field.source != SourceEnvironment {
 			_, _, err := selectedNativeSetting(&lookup, field.key)
 			if err != nil || SelectedConfigExplicitlyNull(v, field.key) {
-				return GPUSelection{}, false, fmt.Errorf("%s requires a non-null value in a configuration object", field.key)
+				return GPUSelectionResolution{}, fmt.Errorf("%s requires a non-null value in a configuration object", field.key)
 			}
 		}
 	}
-	return GPUSelection{EnableVoIPFilter: enabled, GPUBackend: backend, GPUBatchSize: batch}, explicit, nil
+	return GPUSelectionResolution{
+		Requested: GPUSelection{EnableVoIPFilter: enabled, GPUBackend: backend, GPUBatchSize: batch},
+		Sources:   map[string]SettingSource{s.enabled.Key: enabledSource, s.backend.Key: backendSource, s.batch.Key: batchSource},
+		Explicit:  explicit,
+	}, nil
 }

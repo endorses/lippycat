@@ -92,6 +92,7 @@ type Resources struct {
 	sipRetention                                         sipretentionconfig.Resolution
 	reassembly                                           eventconfig.ReassemblyPolicy
 	detector                                             detector.Limits
+	gpu                                                  cmdutil.GPUSelectionResolution
 	patternAlgorithm                                     gpuaccel.PatternAlgorithm
 	patternBufferRequest                                 *int
 	failover                                             failover.Config
@@ -284,6 +285,13 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r.reassembly, r.sources[eventconfig.ReassemblyMaxRetainedBytesKey], err = eventconfig.ResolveReassemblyWithSource(v)
 	if err != nil {
 		return Resources{}, err
+	}
+	r.gpu, err = cmdutil.ResolveGPUSelectionWithSources(v, flags, "hunter")
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range r.gpu.Sources {
+		r.sources[key] = source
 	}
 	r.patternAlgorithm, r.sources[PatternAlgorithmSetting.Key], err = resolvePatternAlgorithm(v, flags)
 	if err != nil {

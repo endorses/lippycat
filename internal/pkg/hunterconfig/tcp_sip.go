@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/smsconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -22,6 +23,7 @@ const (
 
 var (
 	VoIPUDPOnlySetting       = cmdutil.BoolSetting{Key: "hunter.voip.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_VOIP_UDP_ONLY", EnvironmentPrefix: "LIPPYCAT"}
+	VoIPSignallingSetting    = cmdutil.StringSetting{Key: "hunter.voip.signalling_policy", Flag: "signalling-policy", Environment: "LIPPYCAT_HUNTER_VOIP_SIGNALLING_POLICY", Default: "matched"}
 	TCPSIPStreamLimitSetting = cmdutil.CountSetting{Key: "voip.max_streams", Flag: "tcp-max-streams", Environment: "LIPPYCAT_VOIP_MAX_STREAMS", EnvironmentPrefix: "LIPPYCAT"}
 	ErrTCPSIPStreamLimit     = errors.New("voip.max_streams (--tcp-max-streams) must be an unsigned decimal integer within the platform int range; positive values may reject new TCP SIP streams")
 	ErrTCPSIPIdle            = errors.New("voip.tcp_sip_idle_timeout (--tcp-sip-idle-timeout) must be a non-negative Go duration representable above zero, or zero for the 120s default")
@@ -98,6 +100,8 @@ func ResolveTCPSIPIdle(v *viper.Viper, flags *pflag.FlagSet) (TCPSIPIdle, cmduti
 }
 
 type tcpSIPResources struct {
+	sms            smsconfig.Resources
+	signalling     voip.SignallingPolicy
 	callExpiration time.Duration
 	ports          VoIPPortRestrictions
 	idle           TCPSIPIdle
@@ -113,6 +117,17 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, err
 	}
 	var tcp tcpSIPResources
+	tcp.sms, err = smsconfig.ReadResources(v, "hunter.voip.sms", flags)
+	if err != nil {
+		return Resources{}, err
+	}
+	for key, source := range tcp.sms.Sources {
+		r.sources[key] = source
+	}
+	tcp.signalling, err = ResolveVoIPSignalling(v, flags)
+	if err != nil {
+		return Resources{}, err
+	}
 	tcp.callExpiration, r.sources[CallExpirationKey], err = ResolveCallExpiration(v, voip.GetConfig().CallExpirationTime)
 	if err != nil {
 		return Resources{}, err
@@ -137,6 +152,19 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	r.sources[VoIPRTPPortRangesSetting.Key] = tcp.ports.rtpSource
 	r.tcpSIP = &tcp
 	return r, nil
+}
+
+// ResolveVoIPSignalling selects and validates the SIP forwarding policy without exposing a rejected value.
+func ResolveVoIPSignalling(v *viper.Viper, flags *pflag.FlagSet) (voip.SignallingPolicy, error) {
+	request, err := VoIPSignallingSetting.Resolve(v, flags)
+	if err != nil {
+		return "", err
+	}
+	policy, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(request)}).Normalize()
+	if err != nil {
+		return "", fmt.Errorf("%s must be matched, all or none", VoIPSignallingSetting.Key)
+	}
+	return policy.Signalling, nil
 }
 
 // RegisterTCPSIPStreamLimit installs checked count parsing and value-free

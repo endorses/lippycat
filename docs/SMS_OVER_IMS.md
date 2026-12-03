@@ -100,7 +100,13 @@ metadata. Limits must be positive; `max_segments` cannot exceed the protocol's
 retransmission. Capture replacement, reset, and shutdown release pending state.
 These defaults are storage controls, not throughput or latency guarantees.
 
-VoIP SMS settings under `hunter.voip.sms` and `tap.voip.sms` are validated before debug listeners, stores or capture setup, including supplied limits when keywords are disabled. The five count limits require positive native integers or unsigned decimal text; floats, signs, booleans, nulls and overflow are rejected. `max_segments` retains its 255-part maximum. `lifetime` requires a positive duration string or a native typed duration, not an untyped integer. Keywords require a string list or one CSV record; keyword files require a string path and valid UTF-8 content. Startup reads the file once and uses an owned, checked candidate. Explicit empty keyword flags or a YAML empty list can disable their keyword source; an empty file-path flag disables that file source. Existing defaults and environment names remain unchanged.
+VoIP SMS settings under `hunter.voip.sms` and `tap.voip.sms` are validated before debug listeners, stores or capture setup, including supplied limits when keywords are disabled. The five count limits require positive native integers or unsigned decimal text; floats, signs, booleans, nulls and overflow are rejected. `max_segments` retains its 255-part maximum. `lifetime` requires a positive duration string or a native typed duration, not an untyped integer. Keywords require a string list or one CSV record; keyword files require a string path and valid UTF-8 content. Startup reads the file once and uses an owned, checked candidate. Explicit empty keyword flags or a YAML empty list can disable their keyword source; an empty file-path flag disables that file source.
+
+For the six resource settings, add the uppercase YAML leaf to
+`LIPPYCAT_HUNTER_VOIP_SMS_` or `LIPPYCAT_TAP_VOIP_SMS_` for the appropriate
+command. For example, `LIPPYCAT_HUNTER_VOIP_SMS_MAX_BYTES=2097152` sets the
+hunter’s multipart byte limit to 2 MiB. The environment value overrides the
+selected YAML leaf. An explicitly empty resource value fails preflight.
 
 TUI SMS content is additionally bounded by its call retention. Evicting packet
 bytes does not remove text from a retained call; clearing the capture removes

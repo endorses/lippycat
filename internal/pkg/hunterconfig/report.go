@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 )
 
 // Report contains only this fixed resource allowlist. It is a local resolved
@@ -188,6 +189,22 @@ func (r Resources) Report(source string) (Report, error) {
 	patternBuffer.Status = "unsupported"
 	if tcp := r.tcpSIP; tcp != nil {
 		report.Protocol = "voip"
+		sms := tcp.sms
+		const smsPrefix = "hunter.voip.sms."
+		assemble := tcp.signalling != voip.SignallingNone
+		add(smsPrefix+"max_assemblies", sms.Assembly.MaxAssemblies, sms.Assembly.MaxAssemblies, "assemblies", "assemblies", "hunter_voip_sms_assembly", "", assemble)
+		add(smsPrefix+"max_bytes", sms.Assembly.MaxBytes, sms.Assembly.MaxBytes, "bytes", "bytes", "hunter_voip_sms_assembly", "", assemble)
+		add(smsPrefix+"max_segments", sms.Assembly.MaxSegments, sms.Assembly.MaxSegments, "segments", "segments", "per_multipart_sms", "", assemble)
+		add(smsPrefix+"lifetime", sms.Assembly.Lifetime.String(), int64(sms.Assembly.Lifetime), "Go_duration", "nanoseconds", "hunter_voip_sms_retention", "", assemble)
+		for _, field := range []struct {
+			key, unit string
+			limit     int
+		}{{"max_pending_messages", "messages", sms.MaxPendingMessages}, {"max_pending_bytes", "bytes", sms.MaxPendingBytes}} {
+			row := add(smsPrefix+field.key, field.limit, field.limit, field.unit, field.unit, "hunter_voip_sms_keyword_selection", "", assemble && sms.HasInlineKeywords)
+			if assemble && !sms.HasInlineKeywords && sms.HasKeywordFile {
+				row.Status = "conditional"
+			}
+		}
 		add(VoIPUDPOnlySetting.Key, tcp.udpOnly, tcp.udpOnly, "boolean", "boolean", "hunter_voip_capture_transport", "", true)
 		add(CallExpirationKey, tcp.callExpiration.String(), int64(tcp.callExpiration), "Go_duration", "nanoseconds", "hunter_voip_inactive_calls", "", true)
 		ports := tcp.ports

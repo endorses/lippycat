@@ -260,6 +260,13 @@ The `hunter.voip.udp_only` row shows whether dedicated VoIP capture is restricte
 
 For live and offline VoIP capture, `voip.call_expiration_time` shows the inactive-call timeout as a duration and in nanoseconds. It applies to UDP-only capture as well. A source of `default` means the active VoIP profile supplied the timeout. The balanced profile uses `5m`.
 
+The `hunter.voip.sms` rows show the multipart assembly limits, lifetime and
+pending keyword-selection limits for live and offline VoIP capture. SMS limits
+are inactive when SIP signalling is disabled. The two pending limits are active
+when inline keywords are configured. They show `conditional` with a null
+effective value when the keyword file is the only configured source. The report
+does not read the file or reveal its name or keywords.
+
 Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value.
 
 Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report.

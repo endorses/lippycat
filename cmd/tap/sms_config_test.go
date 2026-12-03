@@ -53,3 +53,19 @@ func TestTapSMSFailedDebugDiscardsCandidate(t *testing.T) {
 	_, err := tapSMSConfig(cmd)
 	require.ErrorContains(t, err, "max_bytes")
 }
+
+func TestTapSMSResourceEnvironmentBeforeDebug(t *testing.T) {
+	cmd := admissionTapFixture(t, map[string]any{})
+	viper.AutomaticEnv()
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_SMS_MAX_SEGMENTS", "8")
+	t.Setenv("LIPPYCAT_TAP_VOIP_SMS_MAX_SEGMENTS", "256")
+	err := TapCmd.PersistentPreRunE(cmd, nil)
+	require.ErrorContains(t, err, "tap.voip.sms.max_segments")
+	require.NotContains(t, err.Error(), "debug")
+	viper.Set("tap.debug_listen", "")
+	t.Setenv("LIPPYCAT_TAP_VOIP_SMS_MAX_SEGMENTS", "24")
+	require.NoError(t, TapCmd.PersistentPreRunE(cmd, nil))
+	config, err := tapSMSConfig(cmd)
+	require.NoError(t, err)
+	require.Equal(t, 24, config.Assembly.MaxSegments)
+}

@@ -118,6 +118,9 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		expected[key] = true
 	}
 	if report.Protocol == "voip" {
+		for _, field := range []string{"max_assemblies", "max_bytes", "max_segments", "lifetime", "max_pending_messages", "max_pending_bytes"} {
+			expected["hunter.voip.sms."+field] = true
+		}
 		expected["hunter.voip.udp_only"] = true
 		expected["voip.call_expiration_time"] = true
 		expected["hunter.voip.sip_ports"] = true

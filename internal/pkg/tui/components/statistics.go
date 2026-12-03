@@ -180,6 +180,7 @@ type HunterContribution struct {
 	BestEffortDiskWriteFailedPacketProducts              uint64
 	BestEffortDiskCapacityRefusedPacketProducts          uint64
 	DnsAnalysisLostOriginalRecords                       uint64
+	PacketAnalysisLostOriginalRecords                    uint64
 	BestEffortDiskReplayDiscardedPacketProducts          uint64
 	ForwardingPayloadRefusedPacketProducts               uint64
 	ForwardingMetadataRefusedPacketProducts              uint64
@@ -192,6 +193,7 @@ type HunterContribution struct {
 	BestEffortDiskWriteFailedPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskCapacityRefusedPacketProductsKnown     bool // false: unavailable from legacy or absent source statistics
 	DnsAnalysisLostOriginalRecordsKnown                  bool // false: unavailable from legacy or absent source statistics
+	PacketAnalysisLostOriginalRecordsKnown               bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskReplayDiscardedPacketProductsKnown     bool // false: unavailable from legacy or absent source statistics
 	ForwardingPayloadRefusedPacketProductsKnown          bool // false: unavailable from legacy or absent source statistics
 	ForwardingMetadataRefusedPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
@@ -876,6 +878,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			BestEffortDiskWriteFailedPacketProducts:              hunter.BestEffortDiskWriteFailedPacketProducts,
 			BestEffortDiskCapacityRefusedPacketProducts:          hunter.BestEffortDiskCapacityRefusedPacketProducts,
 			DnsAnalysisLostOriginalRecords:                       hunter.DnsAnalysisLostOriginalRecords,
+			PacketAnalysisLostOriginalRecords:                    hunter.PacketAnalysisLostOriginalRecords,
 			BestEffortDiskReplayDiscardedPacketProducts:          hunter.BestEffortDiskReplayDiscardedPacketProducts,
 			ForwardingPayloadRefusedPacketProducts:               hunter.ForwardingPayloadRefusedPacketProducts,
 			ForwardingMetadataRefusedPacketProducts:              hunter.ForwardingMetadataRefusedPacketProducts,
@@ -888,6 +891,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 			BestEffortDiskWriteFailedPacketProductsKnown:         hunter.BestEffortDiskWriteFailedPacketProductsKnown,
 			BestEffortDiskCapacityRefusedPacketProductsKnown:     hunter.BestEffortDiskCapacityRefusedPacketProductsKnown,
 			DnsAnalysisLostOriginalRecordsKnown:                  hunter.DnsAnalysisLostOriginalRecordsKnown,
+			PacketAnalysisLostOriginalRecordsKnown:               hunter.PacketAnalysisLostOriginalRecordsKnown,
 			BestEffortDiskReplayDiscardedPacketProductsKnown:     hunter.BestEffortDiskReplayDiscardedPacketProductsKnown,
 			ForwardingPayloadRefusedPacketProductsKnown:          hunter.ForwardingPayloadRefusedPacketProductsKnown,
 			ForwardingMetadataRefusedPacketProductsKnown:         hunter.ForwardingMetadataRefusedPacketProductsKnown,

@@ -139,6 +139,12 @@ and do not wait for filesystem synchronization.
 
 Show details for a specific hunter.
 
+`stats.packet_analysis_lost_original_records` counts unpublished originals
+lost during native HTTP, email and TLS analysis in hunter packet mode. A reporting
+hunter can publish zero. Processor status reads the latest source report, and
+the received-batch view uses the saved source snapshot. Both qualify the count
+with the source counter epoch and saturation marker.
+
 `stats.application_filter_rejected_packet_products` counts inputs that the
 ordinary application matcher definitively excluded. It is a source counter
 reported by hunter heartbeats and native tap status. The processor also retains

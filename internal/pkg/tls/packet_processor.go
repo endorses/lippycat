@@ -204,6 +204,15 @@ func NewPacketProcessor(ctx context.Context, provider PacketSelectionProvider, c
 	p.assembler.SetPageRetention(p)
 	return p, nil
 }
+
+// TLSPacketLossReporter identifies the sink for capture reconstruction loss.
+func (p *PacketProcessor) TLSPacketLossReporter() PacketLossReporter {
+	p.ingress.Lock()
+	defer p.ingress.Unlock()
+	reporter, _ := p.provider.(PacketLossReporter)
+	return reporter
+}
+
 func (p *PacketProcessor) SupportedCaptureFilterTypes() []string {
 	return []string{"bpf", "ip_address", "tls_sni", "tls_ja3", "tls_ja3s", "tls_ja4"}
 }

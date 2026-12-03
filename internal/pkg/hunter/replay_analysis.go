@@ -76,7 +76,7 @@ func (h *Hunter) resetOfflineCaptureAnalysis() error {
 		}
 		h.ownedHTTPProcessor = next
 		if replace {
-			h.packetProcessor = next
+			h.SetPacketProcessor(next)
 		}
 	}
 	return h.ctx.Err()

@@ -1229,7 +1229,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var diskWriteFailed uint64
 	var diskCapacityRefused uint64
 	var dnsOriginalsLost uint64
+	var packetOriginalsLost uint64
 	var dnsOriginalsLostKnown bool
+	var packetOriginalsLostKnown bool
 	var diskReplayProducts, diskReplayUnknown uint64
 	var diskShutdownUnknown, diskRetirementUnknown uint64
 	var diskRetirementKnown bool
@@ -1335,7 +1337,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		diskWriteFailed = snapshot.BestEffortDiskWriteFailedPacketProducts
 		diskCapacityRefused = snapshot.BestEffortDiskCapacityRefusedPacketProducts
 		dnsOriginalsLost = snapshot.DnsAnalysisLostOriginalRecords
+		packetOriginalsLost = snapshot.PacketAnalysisLostOriginalRecords
 		dnsOriginalsLostKnown = snapshot.DnsAnalysisLostOriginalRecordsKnown
+		packetOriginalsLostKnown = snapshot.PacketAnalysisLostOriginalRecordsKnown
 		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
 		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
 		diskShutdownUnknown = snapshot.BestEffortDiskShutdownDiscardedUnknownRecords
@@ -1429,10 +1433,12 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			BestEffortDiskWriteFailedPacketProducts:          diskWriteFailed,
 			BestEffortDiskCapacityRefusedPacketProducts:      diskCapacityRefused,
 			DnsAnalysisLostOriginalRecords:                   dnsOriginalsLost,
+			PacketAnalysisLostOriginalRecords:                packetOriginalsLost,
 			BestEffortDiskReplayDiscardedPacketProducts:      diskReplayProducts,
 			BestEffortDiskWriteFailedPacketProductsKnown:     diskWriteKnown,
 			BestEffortDiskCapacityRefusedPacketProductsKnown: diskWriteKnown,
 			DnsAnalysisLostOriginalRecordsKnown:              dnsOriginalsLostKnown,
+			PacketAnalysisLostOriginalRecordsKnown:           packetOriginalsLostKnown,
 			BestEffortDiskReplayDiscardedPacketProductsKnown: diskReplayKnown,
 			BestEffortDiskReplayDiscardedUnknownRecords:      diskReplayUnknown,
 			BestEffortDiskReplayDiscardedUnknownRecordsKnown: diskReplayKnown,

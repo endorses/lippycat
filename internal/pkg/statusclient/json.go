@@ -131,6 +131,7 @@ type HunterStatsJSON struct {
 	BestEffortDiskWriteFailedPacketProducts         *uint64 `json:"best_effort_disk_write_failed_packet_products,omitempty"`
 	BestEffortDiskCapacityRefusedPacketProducts     *uint64 `json:"best_effort_disk_capacity_refused_packet_products,omitempty"`
 	DnsAnalysisLostOriginalRecords                  *uint64 `json:"dns_analysis_lost_original_records,omitempty"`
+	PacketAnalysisLostOriginalRecords               *uint64 `json:"packet_analysis_lost_original_records,omitempty"`
 	BestEffortDiskReplayDiscardedPacketProducts     *uint64 `json:"best_effort_disk_replay_discarded_packet_products,omitempty"`
 	ForwardingPayloadRefusedPacketProducts          *uint64 `json:"forwarding_payload_refused_packet_products,omitempty"`
 	ForwardingMetadataRefusedPacketProducts         *uint64 `json:"forwarding_metadata_refused_packet_products,omitempty"`
@@ -383,6 +384,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			BestEffortDiskWriteFailedPacketProducts:         types.CloneOptionalUint64(h.Stats.BestEffortDiskWriteFailedPacketProducts),
 			BestEffortDiskCapacityRefusedPacketProducts:     types.CloneOptionalUint64(h.Stats.BestEffortDiskCapacityRefusedPacketProducts),
 			DnsAnalysisLostOriginalRecords:                  types.CloneOptionalUint64(h.Stats.DnsAnalysisLostOriginalRecords),
+			PacketAnalysisLostOriginalRecords:               types.CloneOptionalUint64(h.Stats.PacketAnalysisLostOriginalRecords),
 			BestEffortDiskReplayDiscardedPacketProducts:     types.CloneOptionalUint64(h.Stats.BestEffortDiskReplayDiscardedPacketProducts),
 			ForwardingPayloadRefusedPacketProducts:          types.CloneOptionalUint64(h.Stats.ForwardingPayloadRefusedPacketProducts),
 			ForwardingMetadataRefusedPacketProducts:         types.CloneOptionalUint64(h.Stats.ForwardingMetadataRefusedPacketProducts),

@@ -33,6 +33,7 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	report.Reports[0].Stats.BestEffortDiskWriteFailedPacketProducts = &zero
 	report.Reports[0].Stats.BestEffortDiskCapacityRefusedPacketProducts = &zero
 	report.Reports[0].Stats.DnsAnalysisLostOriginalRecords = &zero
+	report.Reports[0].Stats.PacketAnalysisLostOriginalRecords = &zero
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedPacketProducts = &zero
 	report.Reports[0].Stats.ForwardingPayloadRefusedPacketProducts = &zero
 	report.Reports[0].Stats.ForwardingMetadataRefusedPacketProducts = &zero
@@ -43,6 +44,7 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	require.Contains(t, text, "Best-effort disk write failures (packet products): 0")
 	require.Contains(t, text, "Best-effort disk capacity refusals (packet products): 0")
 	require.Contains(t, text, "DNS packet analysis lost originals (records): 0")
+	require.Contains(t, text, "HTTP/email/TLS packet analysis lost originals (records): 0")
 	require.Contains(t, text, "Best-effort disk replay discarded packet products: 0")
 	require.Contains(t, text, "Forwarding payload capacity refusals (packet products): 0")
 	require.Contains(t, text, "Forwarding metadata capacity refusals (packet products): 0")
@@ -64,6 +66,7 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	report.Reports[0].Stats.BestEffortDiskWriteFailedPacketProducts = nil
 	report.Reports[0].Stats.BestEffortDiskCapacityRefusedPacketProducts = nil
 	report.Reports[0].Stats.DnsAnalysisLostOriginalRecords = nil
+	report.Reports[0].Stats.PacketAnalysisLostOriginalRecords = nil
 	report.Reports[0].Stats.BestEffortDiskReplayDiscardedPacketProducts = nil
 	report.Reports[0].Stats.ForwardingPayloadRefusedPacketProducts = nil
 	report.Reports[0].Stats.ForwardingMetadataRefusedPacketProducts = nil
@@ -74,6 +77,7 @@ func TestPacketBatchReportPresentationPresenceUnitsAndAvailability(t *testing.T)
 	require.Contains(t, text, "Best-effort disk write failures (packet products): unavailable")
 	require.Contains(t, text, "Best-effort disk capacity refusals (packet products): unavailable")
 	require.Contains(t, text, "DNS packet analysis lost originals (records): unavailable")
+	require.Contains(t, text, "HTTP/email/TLS packet analysis lost originals (records): unavailable")
 	require.Contains(t, text, "Best-effort disk replay discarded packet products: unavailable")
 	require.Contains(t, text, "Forwarding payload capacity refusals (packet products): unavailable")
 	require.Contains(t, text, "Forwarding metadata capacity refusals (packet products): unavailable")

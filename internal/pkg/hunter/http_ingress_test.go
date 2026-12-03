@@ -49,6 +49,9 @@ func TestConcreteHTTPHunterPreservesOriginalsThroughProducerSeal(t *testing.T) {
 	var batches []*pipeline.PacketBatch
 	producer := forwarding.New(forwarding.Config{HunterID: "http-edge", BatchSize: 16, BatchTimeout: time.Hour, BatchSink: func(b *pipeline.PacketBatch) error { batches = append(batches, b); return nil }}, h.statsCollector, nil, context.Background(), nil)
 	h.packetProducer = producer
+	start := h.statsCollector.ToProto(0)
+	require.NotNil(t, start.PacketAnalysisLostOriginalRecords)
+	require.Zero(t, start.GetPacketAnalysisLostOriginalRecords())
 	short := httpIngressOriginal(t, 1, "GET /short HTTP/1.1\r\nHost: example.test\r\n\r\n")
 	short.Packet.Metadata().Length += 7
 	require.False(t, h.packetProcessor.ProcessPacket(short))
@@ -66,6 +69,12 @@ func TestConcreteHTTPHunterPreservesOriginalsThroughProducerSeal(t *testing.T) {
 	require.Len(t, batches, 1)
 	require.Len(t, batches[0].Packets, 2)
 	heartbeat := h.statsCollector.ToProto(0)
+	require.Positive(t, h.ownedHTTPProcessor.GetBufferStats().LostPackets)
+	require.Equal(t, h.ownedHTTPProcessor.GetBufferStats().LostPackets, heartbeat.GetPacketAnalysisLostOriginalRecords())
+	require.True(t, batches[0].Stats.PacketAnalysisLostOriginalRecordsKnown)
+	require.Equal(t, heartbeat.GetPacketAnalysisLostOriginalRecords(), batches[0].Stats.PacketAnalysisLostOriginalRecords)
+	require.Equal(t, heartbeat.CounterEpoch, batches[0].Stats.CounterEpoch)
+	require.Zero(t, heartbeat.QueueLosses)
 	require.EqualValues(t, 2, heartbeat.PacketsMatched)
 	require.Equal(t, heartbeat.PacketsMatched, batches[0].Stats.FilteredMatched)
 	require.EqualValues(t, 2, batches[0].Stats.SelectedPacketProducts)

@@ -944,6 +944,10 @@ message BatchStats {
     // Cumulative in the source counter epoch once a reporting owner is installed.
     // Separate from analysis incidents, event queue losses and legacy dropped totals.
     optional uint64 dns_analysis_lost_original_records = 51;
+    // Unpublished originals reported lost by dedicated HTTP, email or TLS hunter packet analysis.
+    // Present once a reporting owner is installed in this source counter epoch.
+    // Analysis incidents, event queue losses and legacy dropped totals are separate.
+    optional uint64 packet_analysis_lost_original_records = 52;
 }
 
 // StreamControl messages from processor to hunter

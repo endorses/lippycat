@@ -37,7 +37,9 @@ type Collector struct {
 	diskWriteFailedPacketProducts               atomic.Uint64
 	diskCapacityRefusedPacketProducts           atomic.Uint64
 	dnsAnalysisLostOriginalRecords              atomic.Uint64
+	packetAnalysisLostOriginalRecords           atomic.Uint64
 	dnsPacketLossKnown                          bool
+	packetAnalysisLossKnown                     bool
 	bestEffortDiskReplayKnown                   bool
 	diskReplayDiscardedPacketProducts           atomic.Uint64
 	diskReplayDiscardedUnknownRecords           atomic.Uint64
@@ -250,6 +252,22 @@ func (c *Collector) RecordDNSPacketAnalysisLoss(originals uint64) {
 	c.dnsPacketLossKnown = true
 	counterutil.Add(&c.analysisLosses, 1, &c.counterSaturated)
 	counterutil.Add(&c.dnsAnalysisLostOriginalRecords, originals, &c.counterSaturated)
+}
+
+// EnablePacketAnalysisLoss marks a reporting HTTP, email or TLS packet owner in this collector epoch.
+func (c *Collector) EnablePacketAnalysisLoss() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.packetAnalysisLossKnown = true
+}
+
+// RecordPacketAnalysisLoss records one incident and its unpublished original records.
+func (c *Collector) RecordPacketAnalysisLoss(originals uint64) {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.packetAnalysisLossKnown = true
+	counterutil.Add(&c.analysisLosses, 1, &c.counterSaturated)
+	counterutil.Add(&c.packetAnalysisLostOriginalRecords, originals, &c.counterSaturated)
 }
 
 func (c *Collector) IncrementCaptureLoss(count uint64)  { c.add(&c.captureLosses, count) }
@@ -475,6 +493,10 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	if counts.DnsAnalysisLostOriginalRecordsKnown {
 		dnsOriginalsLost = proto.Uint64(counts.DnsAnalysisLostOriginalRecords)
 	}
+	var packetOriginalsLost *uint64
+	if counts.PacketAnalysisLostOriginalRecordsKnown {
+		packetOriginalsLost = proto.Uint64(counts.PacketAnalysisLostOriginalRecords)
+	}
 	if counts.BestEffortDiskWriteKnown {
 		diskWriteFailed = proto.Uint64(counts.BestEffortDiskWriteFailedPacketProducts)
 		diskCapacityRefused = proto.Uint64(counts.BestEffortDiskCapacityRefusedPacketProducts)
@@ -570,6 +592,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		BestEffortDiskWriteFailedPacketProducts:         diskWriteFailed,
 		BestEffortDiskCapacityRefusedPacketProducts:     diskCapacityRefused,
 		DnsAnalysisLostOriginalRecords:                  dnsOriginalsLost,
+		PacketAnalysisLostOriginalRecords:               packetOriginalsLost,
 		BestEffortDiskReplayDiscardedPacketProducts:     diskReplayProducts,
 		BestEffortDiskReplayDiscardedUnknownRecords:     diskReplayUnknown,
 		BestEffortDiskShutdownDiscardedUnknownRecords:   diskShutdownUnknown,

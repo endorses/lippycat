@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -53,6 +54,7 @@ func nativeTLSPath(t *testing.T, rules ...*management.Filter) *nativeTLSHarness 
 	f.h = &Hunter{config: Config{HunterID: "tls-native"}, applicationFilter: af, packetProducer: manager, statsCollector: collector}
 	f.processor, err = tlscapture.NewPacketProcessor(ctx, f.h, tlscapture.PacketProcessorConfig{MaxBytes: 64 << 20, MaxSessions: 100000, MaxApplicationBytes: 1 << 20, Ports: []uint16{18443}, MaxAge: 5 * time.Minute, ObservationClock: observationclock.NewReplay()})
 	require.NoError(t, err)
+	f.h.SetPacketProcessor(f.processor)
 	manager.SetApplicationFilter(af)
 	manager.SetPacketProcessor(nativeTLSPathProcessor{f.processor, f.processed})
 	var workers sync.WaitGroup
@@ -324,4 +326,28 @@ func TestTLSNativeProducerOpaqueRecordCannotBridgePendingHello(t *testing.T) {
 			require.Empty(t, f.output(originals), "a record interruption cannot turn separated plaintext fragments into a selected hello")
 		})
 	}
+}
+
+func TestTLSPacketAnalysisOriginalLossAvailabilityAndSaturation(t *testing.T) {
+	f := nativeTLSPath(t)
+	other := &Hunter{statsCollector: stats.New()}
+	other.SetPacketProcessor(f.processor)
+	require.Nil(t, other.statsCollector.ToProto(0).PacketAnalysisLostOriginalRecords)
+
+	initial := f.h.statsCollector.ToProto(0)
+	require.NotNil(t, initial.PacketAnalysisLostOriginalRecords)
+	require.Zero(t, initial.GetPacketAnalysisLostOriginalRecords())
+	f.h.RecordTLSLoss("retention", math.MaxUint64)
+	f.h.SetPacketProcessor(nil)
+	f.h.SetPacketProcessor(f.processor)
+	f.h.RecordTLSLoss("retention", 1)
+	current := f.h.statsCollector.ToProto(0)
+	require.Equal(t, initial.CounterEpoch, current.CounterEpoch)
+	require.Equal(t, uint64(math.MaxUint64), current.GetPacketAnalysisLostOriginalRecords())
+	require.True(t, current.GetCountersSaturated())
+	require.EqualValues(t, 2, current.AnalysisLosses)
+	require.Zero(t, current.QueueLosses)
+	require.Zero(t, current.PacketsDropped)
+	require.Nil(t, current.DnsAnalysisLostOriginalRecords)
+	require.Zero(t, initial.GetPacketAnalysisLostOriginalRecords())
 }

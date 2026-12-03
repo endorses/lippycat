@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 
-	httpcapture "github.com/endorses/lippycat/internal/pkg/http"
-
+	"github.com/endorses/lippycat/internal/pkg/email"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
+	httpcapture "github.com/endorses/lippycat/internal/pkg/http"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 )
 
 func (h *Hunter) initializeOwnedHTTPProcessor(ctx context.Context) error {
@@ -55,8 +56,31 @@ func (h *Hunter) initializeOwnedHTTPProcessor(ctx context.Context) error {
 		return packetspool.ErrDestinationBlocked
 	}
 	h.ownedHTTPCancel = cancel
-	h.ownedHTTPProcessor, h.packetProcessor = processor, processor
+	h.ownedHTTPProcessor = processor
+	h.SetPacketProcessor(processor)
 	return nil
+}
+
+// A zero is meaningful only after an installed packet owner reports into this collector.
+func (h *Hunter) enableReportingPacketAnalysisOwner(processor forwarding.PacketProcessor) {
+	var reportsHere bool
+	switch p := processor.(type) {
+	case interface {
+		HTTPPacketLossReporter() httpcapture.HTTPLossReporter
+	}:
+		reportsHere = p.HTTPPacketLossReporter() == h
+	case interface {
+		EmailPacketLossReporter() email.EmailLossReporter
+	}:
+		reportsHere = p.EmailPacketLossReporter() == h
+	case interface {
+		TLSPacketLossReporter() tlscapture.PacketLossReporter
+	}:
+		reportsHere = p.TLSPacketLossReporter() == h
+	}
+	if reportsHere {
+		h.statsCollector.EnablePacketAnalysisLoss()
+	}
 }
 
 // HTTP is admitted only by a concrete retained-packet or completed-event path.

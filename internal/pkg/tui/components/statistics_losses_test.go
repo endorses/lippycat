@@ -97,6 +97,7 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	current.BestEffortDiskWriteFailedPacketProductsKnown = true
 	current.BestEffortDiskCapacityRefusedPacketProductsKnown = true
 	current.DnsAnalysisLostOriginalRecordsKnown = true
+	current.PacketAnalysisLostOriginalRecordsKnown = true
 	current.BestEffortDiskReplayDiscardedPacketProductsKnown = true
 	current.BestEffortDiskReplayDiscardedUnknownRecordsKnown = true
 	current.BestEffortDiskReplayDiscardedUnknownRecords = 3
@@ -142,6 +143,7 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk write failures (packet products): 0")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk capacity refusals (packet products): 0")
 	require.Contains(t, view.renderHunterStageLosses(), "DNS packet analysis lost originals (records): 0")
+	require.Contains(t, view.renderHunterStageLosses(), "HTTP/email/TLS packet analysis lost originals (records): 0")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk replay discarded packet products: 0")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk replay discarded records with unknown packet counts: 3")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk shutdown discarded records with unknown packet counts: 0")
@@ -159,6 +161,7 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk write failures (packet products): 0")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk capacity refusals (packet products): 0")
 	require.Contains(t, ansi.Strip(nodes.View()), "DNS packet analysis lost originals (records): 0")
+	require.Contains(t, ansi.Strip(nodes.View()), "HTTP/email/TLS packet analysis lost originals (records): 0")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded packet products: 0")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded records with unknown packet counts: 3")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk shutdown discarded records with unknown packet counts: 0")
@@ -173,6 +176,7 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk write failures (packet products): unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk capacity refusals (packet products): unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "DNS packet analysis lost originals (records): unavailable")
+	require.Contains(t, ansi.Strip(nodes.View()), "HTTP/email/TLS packet analysis lost originals (records): unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded packet products: unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk replay discarded records with unknown packet counts: unavailable")
 	require.Contains(t, ansi.Strip(nodes.View()), "Best-effort disk shutdown discarded records with unknown packet counts: unavailable")
@@ -187,6 +191,7 @@ func TestRetirementDisplayPreservesAvailabilityAndPacketTotals(t *testing.T) {
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk write failures (packet products): unavailable")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk capacity refusals (packet products): unavailable")
 	require.Contains(t, view.renderHunterStageLosses(), "DNS packet analysis lost originals (records): unavailable")
+	require.Contains(t, view.renderHunterStageLosses(), "HTTP/email/TLS packet analysis lost originals (records): unavailable")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk replay discarded packet products: unavailable")
 	require.Contains(t, view.renderHunterStageLosses(), "Best-effort disk replay discarded records with unknown packet counts: unavailable")
 	require.Contains(t, ansi.Strip(view.renderHunterStageLosses()), "Retirement discards (packet envelopes): unavailable")

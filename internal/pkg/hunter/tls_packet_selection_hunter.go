@@ -49,8 +49,7 @@ func (h *Hunter) SelectTLSOriginalOwners(snapshot tlscapture.PacketSelectionSnap
 }
 func (h *Hunter) RecordTLSLoss(_ string, packets uint64) {
 	if h.statsCollector != nil {
-		h.statsCollector.IncrementAnalysisLoss(1)
-		h.statsCollector.IncrementQueueLoss(packets)
+		h.statsCollector.RecordPacketAnalysisLoss(packets)
 	}
 }
 

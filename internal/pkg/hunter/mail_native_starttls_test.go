@@ -173,6 +173,10 @@ func TestMailNativeSTARTTLSPrematureClientPlaintextAbortsGeneration(t *testing.T
 		t.Run(fmt.Sprintf("server first=%t", serverFirst), func(t *testing.T) {
 			originals, _ := nativeSTARTTLSMailOriginals(t, false, serverFirst, false, true)
 			h := newNativeSharedMailHarness(t, []*management.Filter{{Id: "subject", Type: management.FilterType_FILTER_EMAIL_SUBJECT, Pattern: "selected-*", Enabled: true}, {Id: "forged-address", Type: management.FilterType_FILTER_EMAIL_ADDRESS, Pattern: "forged*@example.test", Enabled: true}}, nil)
+			collector := h.processor.EmailPacketLossReporter().(*Hunter).statsCollector
+			start := collector.ToProto(0)
+			require.NotNil(t, start.PacketAnalysisLostOriginalRecords)
+			require.Zero(t, start.GetPacketAnalysisLostOriginalRecords())
 			// Native capture has the premature client command but no 220 response yet.
 			h.feed(t, originals[:5])
 			require.Eventually(t, func() bool { return h.processor.GetBufferStats().AbortedSessions == 1 }, time.Second, time.Millisecond)
@@ -184,6 +188,11 @@ func TestMailNativeSTARTTLSPrematureClientPlaintextAbortsGeneration(t *testing.T
 			final := h.processor.GetBufferStats()
 			require.EqualValues(t, 1, final.AbortedSessions)
 			require.Positive(t, final.LostPackets)
+			status := collector.ToProto(0)
+			require.EqualValues(t, final.LostPackets, status.GetPacketAnalysisLostOriginalRecords())
+			require.Positive(t, status.AnalysisLosses)
+			require.Zero(t, status.QueueLosses)
+			require.Zero(t, status.PacketsDropped)
 			require.Zero(t, final.RetainedBytes)
 			require.Zero(t, final.RetainedMetadataBytes)
 			require.Zero(t, final.RetainedSelectionBytes)

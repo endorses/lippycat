@@ -64,6 +64,9 @@ func NewHTTPPacketProcessor(parent context.Context, provider HTTPSelectionProvid
 	return p, nil
 }
 
+// HTTPPacketLossReporter identifies the sink for capture reconstruction loss.
+func (p *HTTPPacketProcessor) HTTPPacketLossReporter() HTTPLossReporter { return p.loss }
+
 func (p *HTTPPacketProcessor) SupportedCaptureFilterTypes() []string {
 	return []string{"bpf", "ip_address", "http_host", "http_url"}
 }

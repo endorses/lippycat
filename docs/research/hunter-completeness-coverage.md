@@ -7749,6 +7749,29 @@ own count.
 [email reception tests](../../internal/pkg/hunter/mail_selection_path_test.go)
 and [finite admission tests](../../internal/pkg/hunter/forwarding/finite_retained_payload_test.go).
 
+### HTTP, email and TLS packet analysis loss
+
+Dedicated HTTP, email and TLS packet producers report the cumulative number
+of unpublished originals lost during native analysis as
+`packet_analysis_lost_original_records`. A reporting source can publish zero.
+Heartbeat samples and sealed batch snapshots share the source counter epoch
+and saturation marker. An incident with no lost originals increments the
+analysis incident count. `queue_losses` reports event dispatcher and sink
+losses.
+
+A short HTTP frame followed by a selected frame verifies the original loss
+in both heartbeat and sealed batch diagnostics. A native SMTP STARTTLS test
+verifies that packet-only analysis loss stays out of the event queue count.
+TLS tests verify availability and saturation. Processor status and received
+batch views preserve the two source observations independently through CLI
+JSON and remote monitoring. The compatibility tests verify optional
+availability and the integrity of signed retained batches.
+[HTTP tests](../../internal/pkg/hunter/http_ingress_test.go),
+[SMTP tests](../../internal/pkg/hunter/mail_native_starttls_test.go),
+[TLS tests](../../internal/pkg/hunter/tls_native_path_test.go),
+[processor integration](../../internal/pkg/processor/packet_batch_reports_integration_test.go)
+and [signed replay tests](../../internal/pkg/packetreceipt/send_error_compatibility_test.go).
+
 ### Generic live packet capture with sticky relay failover
 
 The generic `hunt` command captures on an isolated veth pair and sends

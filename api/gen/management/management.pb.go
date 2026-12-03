@@ -2733,8 +2733,12 @@ type HunterStats struct {
 	// Cumulative in the source counter epoch once a reporting owner is installed.
 	// Separate from analysis incidents, event queue losses and legacy dropped totals.
 	DnsAnalysisLostOriginalRecords *uint64 `protobuf:"varint,83,opt,name=dns_analysis_lost_original_records,json=dnsAnalysisLostOriginalRecords,proto3,oneof" json:"dns_analysis_lost_original_records,omitempty"`
-	unknownFields                  protoimpl.UnknownFields
-	sizeCache                      protoimpl.SizeCache
+	// Unpublished originals reported lost by dedicated HTTP, email or TLS hunter packet analysis.
+	// Present once a reporting owner is installed in this source counter epoch.
+	// Analysis incidents, event queue losses and legacy dropped totals are separate.
+	PacketAnalysisLostOriginalRecords *uint64 `protobuf:"varint,84,opt,name=packet_analysis_lost_original_records,json=packetAnalysisLostOriginalRecords,proto3,oneof" json:"packet_analysis_lost_original_records,omitempty"`
+	unknownFields                     protoimpl.UnknownFields
+	sizeCache                         protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -3344,6 +3348,13 @@ func (x *HunterStats) GetBestEffortDiskCapacityRefusedPacketProducts() uint64 {
 func (x *HunterStats) GetDnsAnalysisLostOriginalRecords() uint64 {
 	if x != nil && x.DnsAnalysisLostOriginalRecords != nil {
 		return *x.DnsAnalysisLostOriginalRecords
+	}
+	return 0
+}
+
+func (x *HunterStats) GetPacketAnalysisLostOriginalRecords() uint64 {
+	if x != nil && x.PacketAnalysisLostOriginalRecords != nil {
+		return *x.PacketAnalysisLostOriginalRecords
 	}
 	return 0
 }
@@ -13946,7 +13957,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x86;\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x87<\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -14036,7 +14047,8 @@ const file_management_proto_rawDesc = "" +
 	"+application_filter_rejected_packet_products\x18P \x01(\x04H\x1dR'applicationFilterRejectedPacketProducts\x88\x01\x01\x12c\n" +
 	"-best_effort_disk_write_failed_packet_products\x18Q \x01(\x04H\x1eR'bestEffortDiskWriteFailedPacketProducts\x88\x01\x01\x12k\n" +
 	"1best_effort_disk_capacity_refused_packet_products\x18R \x01(\x04H\x1fR+bestEffortDiskCapacityRefusedPacketProducts\x88\x01\x01\x12O\n" +
-	"\"dns_analysis_lost_original_records\x18S \x01(\x04H R\x1ednsAnalysisLostOriginalRecords\x88\x01\x01B\x16\n" +
+	"\"dns_analysis_lost_original_records\x18S \x01(\x04H R\x1ednsAnalysisLostOriginalRecords\x88\x01\x01\x12U\n" +
+	"%packet_analysis_lost_original_records\x18T \x01(\x04H!R!packetAnalysisLostOriginalRecords\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -14069,7 +14081,8 @@ const file_management_proto_rawDesc = "" +
 	",_application_filter_rejected_packet_productsB0\n" +
 	"._best_effort_disk_write_failed_packet_productsB4\n" +
 	"2_best_effort_disk_capacity_refused_packet_productsB%\n" +
-	"#_dns_analysis_lost_original_records\"\x95\x02\n" +
+	"#_dns_analysis_lost_original_recordsB(\n" +
+	"&_packet_analysis_lost_original_records\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

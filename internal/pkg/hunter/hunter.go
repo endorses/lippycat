@@ -720,6 +720,7 @@ func (h *Hunter) SetPacketProcessor(processor forwarding.PacketProcessor) {
 	// into this run's collector while a successor is being installed.
 	if h.statsCollector != nil {
 		h.enableReportingDNSPacketOwner(processor)
+		h.enableReportingPacketAnalysisOwner(processor)
 		if receiver, ok := processor.(interface {
 			SetRTPAttributionRecorder(func(unresolved, ambiguous, suppressed uint64))
 		}); ok {

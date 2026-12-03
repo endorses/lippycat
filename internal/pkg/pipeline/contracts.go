@@ -318,10 +318,12 @@ type BatchStats struct {
 	BestEffortDiskWriteFailedPacketProducts          uint64
 	BestEffortDiskCapacityRefusedPacketProducts      uint64
 	DnsAnalysisLostOriginalRecords                   uint64
+	PacketAnalysisLostOriginalRecords                uint64
 	BestEffortDiskReplayDiscardedPacketProducts      uint64
 	BestEffortDiskWriteFailedPacketProductsKnown     bool
 	BestEffortDiskCapacityRefusedPacketProductsKnown bool
 	DnsAnalysisLostOriginalRecordsKnown              bool
+	PacketAnalysisLostOriginalRecordsKnown           bool
 	BestEffortDiskReplayDiscardedPacketProductsKnown bool
 	BestEffortDiskReplayDiscardedUnknownRecords      uint64
 	BestEffortDiskReplayDiscardedUnknownRecordsKnown bool

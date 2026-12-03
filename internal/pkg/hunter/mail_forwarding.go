@@ -19,8 +19,7 @@ func (h *Hunter) RecordEmailLoss(reason string, packets uint64) {
 	if h.statsCollector == nil {
 		return
 	}
-	h.statsCollector.IncrementAnalysisLoss(1)
-	h.statsCollector.IncrementQueueLoss(packets)
+	h.statsCollector.RecordPacketAnalysisLoss(packets)
 }
 
 // ForwardEmailPacket retains original source identity through the same observed

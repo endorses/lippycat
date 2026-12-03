@@ -53,6 +53,12 @@ type EmailPacketProcessor struct {
 	finishErr          error
 }
 
+// EmailPacketLossReporter identifies the sink for native mail buffer loss.
+func (p *EmailPacketProcessor) EmailPacketLossReporter() EmailLossReporter {
+	reporter, _ := p.handler.forwarder.(EmailLossReporter)
+	return reporter
+}
+
 func NewEmailPacketProcessor(ctx context.Context, forwarder EmailPacketForwarder, filter *ContentFilter, config SMTPStreamFactoryConfig) *EmailPacketProcessor {
 	p, err := NewEmailPacketProcessorChecked(ctx, forwarder, filter, config)
 	if err != nil {

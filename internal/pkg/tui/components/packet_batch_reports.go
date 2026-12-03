@@ -105,6 +105,7 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Best-effort disk write failures (packet products): " + batchReportCount(s.BestEffortDiskWriteFailedPacketProducts),
 		"Best-effort disk capacity refusals (packet products): " + batchReportCount(s.BestEffortDiskCapacityRefusedPacketProducts),
 		"DNS packet analysis lost originals (records): " + batchReportCount(s.DnsAnalysisLostOriginalRecords),
+		"HTTP/email/TLS packet analysis lost originals (records): " + batchReportCount(s.PacketAnalysisLostOriginalRecords),
 		"Best-effort disk replay discarded packet products: " + batchReportCount(s.BestEffortDiskReplayDiscardedPacketProducts),
 		"Forwarding payload capacity refusals (packet products): " + batchReportCount(s.ForwardingPayloadRefusedPacketProducts),
 		"Forwarding metadata capacity refusals (packet products): " + batchReportCount(s.ForwardingMetadataRefusedPacketProducts),

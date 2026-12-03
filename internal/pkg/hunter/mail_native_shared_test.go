@@ -135,6 +135,7 @@ func newNativeSharedMailHarnessConfigured(t *testing.T, filters []*management.Fi
 	processor, err := constructor(ctx, h, local, parserConfig)
 	require.NoError(t, err)
 	processed := make(chan struct{}, 64)
+	h.SetPacketProcessor(processor)
 	manager.SetPacketProcessor(selectedMailPathProcessor{processor, processed})
 	var workers sync.WaitGroup
 	workers.Add(1)

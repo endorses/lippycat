@@ -22,8 +22,7 @@ func (h *Hunter) RecordHTTPLoss(reason string, packets uint64) {
 	if h.statsCollector == nil {
 		return
 	}
-	h.statsCollector.IncrementAnalysisLoss(1)
-	h.statsCollector.IncrementQueueLoss(packets)
+	h.statsCollector.RecordPacketAnalysisLoss(packets)
 }
 
 // finishCaptureProtocols preserves the capture owner through reconnect, then

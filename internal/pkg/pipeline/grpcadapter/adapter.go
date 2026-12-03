@@ -204,10 +204,12 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.BestEffortDiskWriteFailedPacketProducts = b.Stats.GetBestEffortDiskWriteFailedPacketProducts()
 		out.Stats.BestEffortDiskCapacityRefusedPacketProducts = b.Stats.GetBestEffortDiskCapacityRefusedPacketProducts()
 		out.Stats.DnsAnalysisLostOriginalRecords = b.Stats.GetDnsAnalysisLostOriginalRecords()
+		out.Stats.PacketAnalysisLostOriginalRecords = b.Stats.GetPacketAnalysisLostOriginalRecords()
 		out.Stats.BestEffortDiskReplayDiscardedPacketProducts = b.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
 		out.Stats.BestEffortDiskWriteFailedPacketProductsKnown = b.Stats.BestEffortDiskWriteFailedPacketProducts != nil
 		out.Stats.BestEffortDiskCapacityRefusedPacketProductsKnown = b.Stats.BestEffortDiskCapacityRefusedPacketProducts != nil
 		out.Stats.DnsAnalysisLostOriginalRecordsKnown = b.Stats.DnsAnalysisLostOriginalRecords != nil
+		out.Stats.PacketAnalysisLostOriginalRecordsKnown = b.Stats.PacketAnalysisLostOriginalRecords != nil
 		out.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 		out.Stats.ForwardingPayloadRefusedPacketProducts = b.Stats.GetForwardingPayloadRefusedPacketProducts()
 		out.Stats.ForwardingMetadataRefusedPacketProducts = b.Stats.GetForwardingMetadataRefusedPacketProducts()
@@ -366,6 +368,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.DnsAnalysisLostOriginalRecordsKnown {
 			out.Stats.DnsAnalysisLostOriginalRecords = proto.Uint64(b.Stats.DnsAnalysisLostOriginalRecords)
+		}
+		if b.Stats.PacketAnalysisLostOriginalRecordsKnown {
+			out.Stats.PacketAnalysisLostOriginalRecords = proto.Uint64(b.Stats.PacketAnalysisLostOriginalRecords)
 		}
 		if b.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown {
 			out.Stats.BestEffortDiskReplayDiscardedPacketProducts = proto.Uint64(b.Stats.BestEffortDiskReplayDiscardedPacketProducts)

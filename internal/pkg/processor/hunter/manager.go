@@ -141,6 +141,7 @@ type ConnectedHunter struct {
 	BestEffortDiskWriteFailedPacketProducts         *uint64
 	BestEffortDiskCapacityRefusedPacketProducts     *uint64
 	DnsAnalysisLostOriginalRecords                  *uint64
+	PacketAnalysisLostOriginalRecords               *uint64
 	BestEffortDiskReplayDiscardedPacketProducts     *uint64
 	ForwardingPayloadRefusedPacketProducts          *uint64
 	ForwardingMetadataRefusedPacketProducts         *uint64
@@ -669,6 +670,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.BestEffortDiskWriteFailedPacketProducts = types.CloneOptionalUint64(stats.BestEffortDiskWriteFailedPacketProducts)
 			hunter.BestEffortDiskCapacityRefusedPacketProducts = types.CloneOptionalUint64(stats.BestEffortDiskCapacityRefusedPacketProducts)
 			hunter.DnsAnalysisLostOriginalRecords = types.CloneOptionalUint64(stats.DnsAnalysisLostOriginalRecords)
+			hunter.PacketAnalysisLostOriginalRecords = types.CloneOptionalUint64(stats.PacketAnalysisLostOriginalRecords)
 			hunter.BestEffortDiskReplayDiscardedPacketProducts = types.CloneOptionalUint64(stats.BestEffortDiskReplayDiscardedPacketProducts)
 			hunter.ForwardingPayloadRefusedPacketProducts = types.CloneOptionalUint64(stats.ForwardingPayloadRefusedPacketProducts)
 			hunter.ForwardingMetadataRefusedPacketProducts = types.CloneOptionalUint64(stats.ForwardingMetadataRefusedPacketProducts)
@@ -918,6 +920,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.BestEffortDiskWriteFailedPacketProducts = types.CloneOptionalUint64(hunter.BestEffortDiskWriteFailedPacketProducts)
 		snapshot.BestEffortDiskCapacityRefusedPacketProducts = types.CloneOptionalUint64(hunter.BestEffortDiskCapacityRefusedPacketProducts)
 		snapshot.DnsAnalysisLostOriginalRecords = types.CloneOptionalUint64(hunter.DnsAnalysisLostOriginalRecords)
+		snapshot.PacketAnalysisLostOriginalRecords = types.CloneOptionalUint64(hunter.PacketAnalysisLostOriginalRecords)
 		snapshot.BestEffortDiskReplayDiscardedPacketProducts = types.CloneOptionalUint64(hunter.BestEffortDiskReplayDiscardedPacketProducts)
 		snapshot.ForwardingPayloadRefusedPacketProducts = types.CloneOptionalUint64(hunter.ForwardingPayloadRefusedPacketProducts)
 		snapshot.ForwardingMetadataRefusedPacketProducts = types.CloneOptionalUint64(hunter.ForwardingMetadataRefusedPacketProducts)

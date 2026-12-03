@@ -20,8 +20,8 @@ import (
 )
 
 var hunterHTTPKeylogSettings = []cmdutil.StringSetting{
-	{Key: "hunter.http.tls_keylog", Flag: "tls-keylog", Environment: "LIPPYCAT_HUNTER_HTTP_TLS_KEYLOG"},
-	{Key: "hunter.http.tls_keylog_pipe", Flag: "tls-keylog-pipe", Environment: "LIPPYCAT_HUNTER_HTTP_TLS_KEYLOG_PIPE"},
+	{Key: "hunter.http.tls_keylog", Flag: "tls-keylog", Environment: "LIPPYCAT_HUNTER_HTTP_TLS_KEYLOG", EnvironmentPrefix: "LIPPYCAT"},
+	{Key: "hunter.http.tls_keylog_pipe", Flag: "tls-keylog-pipe", Environment: "LIPPYCAT_HUNTER_HTTP_TLS_KEYLOG_PIPE", EnvironmentPrefix: "LIPPYCAT"},
 }
 
 // Return the setting name for diagnostics without retaining a keylog path.
@@ -39,7 +39,7 @@ func requestedHunterHTTPKeylog(v *viper.Viper, flags *pflag.FlagSet) (string, er
 }
 
 func hunterHTTPTextSetting(leaf, flag string) cmdutil.StringSetting {
-	return cmdutil.StringSetting{Key: "hunter.http." + leaf, Flag: flag, Environment: "LIPPYCAT_HUNTER_HTTP_" + strings.ToUpper(leaf)}
+	return cmdutil.StringSetting{Key: "hunter.http." + leaf, Flag: flag, Environment: "LIPPYCAT_HUNTER_HTTP_" + strings.ToUpper(leaf), EnvironmentPrefix: "LIPPYCAT"}
 }
 
 type hunterHTTPConfig struct {

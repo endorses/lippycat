@@ -7249,6 +7249,22 @@ the effective values and environment source in the report. Unprefixed dotted
 variables cannot supply these settings. [Startup tests](../../cmd/hunt/protocol_resource_env_test.go)
 and [effective report tests](../../cmd/show/protocol_config_test.go).
 
+HTTP startup uses the same canonical lookup for local selectors and keylog
+requests. Undocumented dotted aliases cannot set a selector or trigger the
+unsupported HTTPS content-mode error. An explicitly requested keylog still
+fails during startup with the setting name and without disclosing its path.
+[HTTP preflight tests](../../cmd/hunt/http_config_test.go).
+
+### Capture, forwarding, spool and SIP priority environment
+
+Hunter startup and `show config --effective` use documented environment names
+for capture and forwarding payload ceilings, the event spool byte limit, the
+SIP promotion flow cap and both SIP hint switches. Tests verify the selected
+value and provenance, omission, an explicit false hint and an explicit zero
+spool limit. Undocumented dotted aliases are ignored. The documented legacy
+`PCAP_TIMEOUT_MS` read-timeout name remains accepted.
+[Shared startup and report test](../../cmd/hunt/common_resource_environment_test.go).
+
 ### Email configuration environment
 
 Dedicated email startup and effective diagnostics confine environment lookup

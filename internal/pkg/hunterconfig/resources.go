@@ -45,9 +45,9 @@ var ReadTimeoutSetting = cmdutil.CountSetting{Key: "pcap_timeout_ms", Environmen
 
 const LegacyReadTimeoutEnvironment = "PCAP_TIMEOUT_MS"
 
-var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Flag: "capture-payload-bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", Default: capture.DefaultInputPayloadBytes}
-var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", Default: payloadbudget.DefaultBytes}
-var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max_bytes", Flag: "event-spool-max-bytes", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", Default: 1 << 30}
+var CapturePayloadSetting = cmdutil.Uint64Setting{Key: "hunter.capture_payload_bytes", Flag: "capture-payload-bytes", Environment: "LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: capture.DefaultInputPayloadBytes}
+var ForwardingPayloadSetting = cmdutil.Uint64Setting{Key: "hunter.forwarding_payload_bytes", Environment: "LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: payloadbudget.DefaultBytes}
+var EventSpoolBytesSetting = cmdutil.Uint64Setting{Key: "hunter.events.spool.max_bytes", Flag: "event-spool-max-bytes", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_MAX_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: 1 << 30}
 var EventSpoolExhaustionPolicySetting = cmdutil.StringSetting{Key: "hunter.events.spool.exhaustion_policy", Flag: "event-spool-exhaustion-policy", Environment: "LIPPYCAT_HUNTER_EVENTS_SPOOL_EXHAUSTION_POLICY", EnvironmentPrefix: "LIPPYCAT", Default: "drop_oldest"}
 var EventDeliveryProfileSetting = cmdutil.StringSetting{Key: "hunter.events.delivery_profile", Flag: "event-delivery-profile", Environment: "LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", EnvironmentPrefix: "LIPPYCAT", Default: "reliable"}
 var ForwardModeSetting = cmdutil.StringSetting{Key: "hunter.forward_mode", Flag: "forward-mode", Environment: "LIPPYCAT_HUNTER_FORWARD_MODE", EnvironmentPrefix: "LIPPYCAT", Default: "packets"}

@@ -65,6 +65,8 @@ func TestHunterHTTPModeDefaultsAndExplicitClearingPriority(t *testing.T) {
 	for _, setting := range hunterHTTPKeylogSettings {
 		t.Run(setting.Flag, func(t *testing.T) {
 			v, command := hunterHTTPModeFixture(t)
+			v.AutomaticEnv()
+			t.Setenv(strings.ToUpper(setting.Key), "/nonexistent/SECRET-unprefixed")
 			require.NoError(t, validateHunterHTTPMode(v, command.Flags()))
 			leaf := strings.TrimPrefix(setting.Key, "hunter.http.")
 			readHunterHTTPModeYAML(t, v, "hunter:\n  http:\n    "+leaf+": /nonexistent/SECRET-file\n")
@@ -170,6 +172,10 @@ func TestHunterHTTPPreRunRejectsKeylogBeforeDebugSetup(t *testing.T) {
 
 func TestHunterHTTPConfigDefaultsAndSelectedFilters(t *testing.T) {
 	v, command := hunterHTTPModeFixture(t)
+	v.AutomaticEnv()
+	for _, key := range []string{"HOST", "PATH", "METHOD", "STATUS", "KEYWORDS"} {
+		t.Setenv("HUNTER.HTTP."+key, ",invalid")
+	}
 	config, err := resolveHunterHTTPConfig(v, command.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []int{80, 8080, 8000, 3000, 8888}, config.Ports)

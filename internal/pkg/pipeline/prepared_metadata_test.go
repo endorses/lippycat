@@ -11,21 +11,25 @@ import (
 )
 
 func TestMetadataPreparationIsDistinctFromWholePacketAndRADIUSAdmission(t *testing.T) {
-	pool := payloadbudget.New(140)
-	env := &PacketEnvelope{Data: make([]byte, 10), RADIUS: &radius.Observation{Packet: make([]byte, 20)}}
+	observation := &radius.Observation{Packet: make([]byte, 20)}
+	total, ok := observation.RetainedCloneSize()
+	require.True(t, ok)
+	descriptors := total - uint64(len(observation.Packet))
+	pool := payloadbudget.New(140 + descriptors)
+	env := &PacketEnvelope{Data: make([]byte, 10), RADIUS: observation}
 	require.NoError(t, env.ReplacePreparedMetadata(pool, 100, func() (*Metadata, error) { return &Metadata{Payload: make([]byte, 40)}, nil }))
 	require.EqualValues(t, 100, env.PreparedMetadataReservationBytes())
 	require.EqualValues(t, 60, env.PreparedMetadataResidualBytes())
 	require.EqualValues(t, 100, pool.Snapshot().Bytes)
 	require.NoError(t, env.ReserveForwardingPayload(pool), "preparation must not prematurely claim queue admission")
 	snap := pool.ReservationSnapshot()
-	require.EqualValues(t, 130, snap.ReservedBytes)
+	require.EqualValues(t, 130+descriptors, snap.ReservedBytes)
 	require.EqualValues(t, 70, snap.BackingBytes)
-	require.EqualValues(t, 60, snap.MetadataBytes)
+	require.EqualValues(t, 60+descriptors, snap.MetadataBytes)
 	called := false
 	require.Error(t, env.ReplacePreparedMetadata(pool, 1, func() (*Metadata, error) { called = true; return nil, nil }))
 	require.False(t, called)
-	require.EqualValues(t, 130, pool.Snapshot().Bytes)
+	require.EqualValues(t, 130+descriptors, pool.Snapshot().Bytes)
 	env.ReleaseForwardingPayload()
 	env.ReleaseForwardingPayload()
 	env.ReleasePreparedMetadata()

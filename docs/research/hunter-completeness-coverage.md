@@ -7482,6 +7482,21 @@ capacity refusal, and finite tap coexistence with retained input bytes.
 [replay tests](../../internal/pkg/hunter/forwarding/payload_budget_test.go)
 and [native tap tests](../../internal/pkg/processor/source/metadata_budget_test.go).
 
+### Retained RADIUS observations in packet queues
+
+Hunter and native tap reserve the detached RADIUS message and attribution
+before giving it to the forwarding queue. A shared physical frame is charged
+once through its backing owner. The capacity tests admit the decoded packet at
+its exact limit and reject it one byte below that limit. They also verify finite
+input coexistence, rollback on metadata failure and release after disposal.
+
+Disk replay validates and funds each decoded observation before removing the
+stored batch. External pressure leaves the file retryable. If the record
+cannot fit by itself, it settles once with its packet count. An invalid RADIUS
+annotation follows the existing raw packet admission policy.
+[Hunter queue and disk replay tests](../../internal/pkg/hunter/forwarding/radius_observation_budget_test.go)
+and [native tap tests](../../internal/pkg/processor/source/metadata_budget_test.go).
+
 ### Queued direct RADIUS filter withdrawal
 
 At a queued output boundary, a directly attributed ordinary RADIUS packet

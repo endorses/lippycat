@@ -2381,6 +2381,11 @@ func (m SelectionValidator) trimRADIUSSelection(envelope *pipeline.PacketEnvelop
 				valid, _, _ = matcher.CurrentLocalSelection(&pipeline.LocalSelectionProof{Direct: proof})
 			}
 			if valid {
+				if kept == nil {
+					// Revalidation may only shrink the admitted reference projection.
+					kept = make([]radius.AttributionReference, 0, len(refs))
+					keptProofs = make([]pipeline.SelectionTokenSet, 0, len(refs))
+				}
 				kept = append(kept, ref)
 				keptProofs = append(keptProofs, proof)
 			}

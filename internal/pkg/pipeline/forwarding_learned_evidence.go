@@ -5,6 +5,7 @@ import (
 
 	evidence "github.com/endorses/lippycat/api/gen/learnedevidence"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/pkg/radius"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -35,7 +36,7 @@ func (p *PacketEnvelope) CaptureEvidenceAdmissionBytes() (uint64, error) {
 }
 
 func (p *PacketEnvelope) captureEvidenceAdmissionBytes(other uint64) (uint64, error) {
-	for _, bytes := range []uint64{p.borrowedCaptureSelectionProofBytes(), p.learnedCaptureEvidenceBytes(), p.LocalSelection.RetainedBytes(), p.filterIDs().retainedBytes(p.LocalSelection)} {
+	for _, bytes := range []uint64{radiusMetadataBytes(p.RADIUS), p.borrowedCaptureSelectionProofBytes(), p.learnedCaptureEvidenceBytes(), p.LocalSelection.RetainedBytes(), p.filterIDs().retainedBytes(p.LocalSelection)} {
 		if bytes == math.MaxUint64 || bytes > math.MaxUint64-other {
 			return 0, payloadbudget.ErrTooLarge
 		}
@@ -50,7 +51,21 @@ func (p *PacketEnvelope) learnedCaptureEvidenceBytes() uint64 {
 	return uint64(proto.Size(p.LearnedCaptureEvidence))
 }
 
+// The physical RADIUS frame already participates in the interval reservation.
+func radiusMetadataBytes(o *radius.Observation) uint64 {
+	if o == nil {
+		return 0
+	}
+	n, ok := o.RetainedCloneSize()
+	if !ok {
+		return math.MaxUint64
+	}
+	return n - uint64(len(o.Packet))
+}
+
 type forwardingCaptureEvidence struct {
+	radius      *radius.Observation
+	radiusCost  *payloadbudget.MetadataCredit
 	proof       []byte
 	proofLease  *payloadbudget.Lease
 	learned     *evidence.LearnedCaptureEvidence
@@ -95,7 +110,16 @@ func (p *PacketEnvelope) prepareForwardingCaptureEvidence(credit *payloadbudget.
 		}
 		ids = ids.freeze(text, count)
 	}
-	return forwardingCaptureEvidence{ids: ids, idCost: idCost, proof: proof, proofLease: proofLease, learned: learned, learnedCost: learnedCost, local: local, localCost: localCost}, nil
+	result := forwardingCaptureEvidence{radius: p.RADIUS, ids: ids, idCost: idCost, proof: proof, proofLease: proofLease, learned: learned, learnedCost: learnedCost, local: local, localCost: localCost}
+	if budgeted && p.RADIUS != nil {
+		result.radiusCost, err = credit.Split(radiusMetadataBytes(p.RADIUS))
+		if err != nil {
+			result.release()
+			return forwardingCaptureEvidence{}, err
+		}
+		result.radius = p.RADIUS.CloneRetainedWithPacketBacking()
+	}
+	return result, nil
 }
 
 func (e forwardingCaptureEvidence) release() {
@@ -103,6 +127,7 @@ func (e forwardingCaptureEvidence) release() {
 	e.learnedCost.Close()
 	e.localCost.Close()
 	e.idCost.Close()
+	e.radiusCost.Close()
 }
 
 func (p *PacketEnvelope) installForwardingCaptureEvidence(e forwardingCaptureEvidence) {
@@ -113,4 +138,5 @@ func (p *PacketEnvelope) installForwardingCaptureEvidence(e forwardingCaptureEvi
 	p.AdoptForwardingLocalSelection(e.local, e.localCost)
 	p.setFilterIDs(e.ids)
 	p.filterAttributionCredit = e.idCost
+	p.RADIUS, p.radiusMetadataCredit = e.radius, e.radiusCost
 }

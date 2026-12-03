@@ -212,6 +212,8 @@ type PacketEnvelope struct {
 	captureSelectionProofLease     *payloadbudget.Lease
 	learnedCaptureEvidenceBorrowed bool
 	learnedCaptureEvidenceCredit   *payloadbudget.MetadataCredit
+	radiusMetadataCredit           *payloadbudget.MetadataCredit
+	radiusReplayPacket             *payloadbudget.Lease
 	localSelectionCredit           *payloadbudget.MetadataCredit
 	localSelectionDetached         bool
 	decodeOnce                     sync.Once
@@ -559,6 +561,8 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	p.captureSelectionProofLease = nil
 	learnedCredit := p.learnedCaptureEvidenceCredit
 	p.learnedCaptureEvidenceCredit = nil
+	radiusCredit, radiusLease := p.radiusMetadataCredit, p.radiusReplayPacket
+	p.radiusMetadataCredit, p.radiusReplayPacket = nil, nil
 	filterCredit := p.filterAttributionCredit
 	p.filterAttributionCredit = nil
 	localCredit := p.localSelectionCredit
@@ -570,6 +574,8 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	prepared.release()
 	proofLease.Release()
 	learnedCredit.Close()
+	radiusCredit.Close()
+	radiusLease.Release()
 	localCredit.Close()
 	filterCredit.Close()
 	lease.Release()

@@ -48,9 +48,9 @@ func fromCapturedPacketAtWithMetadata(p *data.CapturedPacket, source pipeline.So
 	return decodeCapturedPacket(p, source, captureTime, set, false)
 }
 
-// A private replay decoder may borrow immutable wire IDs until it admits their
-// native projection. All public adapters detach their annotation slices.
-func decodeCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance, captureTime time.Time, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error, borrowIDs bool) (*pipeline.PacketEnvelope, error) {
+// Private disk replay borrows immutable wire IDs and defers RADIUS reconstruction
+// until their native representations can be admitted to the forwarding pool.
+func decodeCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance, captureTime time.Time, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error, diskReplay bool) (*pipeline.PacketEnvelope, error) {
 	if p == nil {
 		return nil, fmt.Errorf("convert captured packet: nil packet")
 	}
@@ -80,7 +80,7 @@ func decodeCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenan
 		decoded.Original = original
 		e = decoded
 	}
-	if err := applyCapturedPacketAnnotations(e, p, set, borrowIDs); err != nil {
+	if err := applyCapturedPacketAnnotations(e, p, set, diskReplay); err != nil {
 		// This constructor owns the new envelope until it returns. A composed
 		// setter may install metadata and then fail a later admission check.
 		e.ReleasePreparedMetadata()
@@ -110,14 +110,14 @@ func ApplyCapturedPacketAnnotationsWithMetadata(e *pipeline.PacketEnvelope, p *d
 	return applyCapturedPacketAnnotations(e, p, set, false)
 }
 
-func applyCapturedPacketAnnotations(e *pipeline.PacketEnvelope, p *data.CapturedPacket, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error, borrowIDs bool) error {
+func applyCapturedPacketAnnotations(e *pipeline.PacketEnvelope, p *data.CapturedPacket, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error, diskReplay bool) error {
 	if e == nil || p == nil {
 		return fmt.Errorf("convert captured packet annotations: nil packet")
 	}
 	if err := pipeline.ValidateCaptureEvidence(&pipeline.PacketEnvelope{CaptureSelectionProof: p.CaptureSelectionProof, LearnedCaptureEvidence: p.LearnedCaptureEvidence}); err != nil {
 		return fmt.Errorf("decode capture evidence: %w", err)
 	}
-	if borrowIDs {
+	if diskReplay {
 		e.MatchedFilterIDs, e.DirectMatchedFilterIDs, e.InheritedMatchedFilterIDs = p.MatchedFilterIds, p.DirectMatchedFilterIds, p.InheritedMatchedFilterIds
 	} else {
 		e.MatchedFilterIDs = append([]string(nil), p.MatchedFilterIds...)
@@ -129,7 +129,9 @@ func applyCapturedPacketAnnotations(e *pipeline.PacketEnvelope, p *data.Captured
 	if p.LearnedCaptureEvidence != nil {
 		e.LearnedCaptureEvidence = proto.Clone(p.LearnedCaptureEvidence).(*learnedevidence.LearnedCaptureEvidence)
 	}
-	e.RADIUS, e.RADIUSValidationError = RADIUSFromProto(p)
+	if !diskReplay {
+		e.RADIUS, e.RADIUSValidationError = RADIUSFromProto(p)
+	}
 	if p.Radius != nil {
 		// RADIUS claims never authorize through the generic SIP/RTP ID path,
 		// including rejected claims that are dropped before the next adapter.

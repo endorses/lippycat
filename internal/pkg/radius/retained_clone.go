@@ -115,13 +115,22 @@ func (s *retainedSize) references(refs []AttributionReference) {
 // backing and independently owned text, matching RetainedCloneSize. Immutable
 // netip address zones and runtime-owned time locations remain shared.
 func (o *Observation) CloneRetained() *Observation {
+	result := o.CloneRetainedWithPacketBacking()
+	if result != nil {
+		result.Packet = retainedSlice(o.Packet)
+	}
+	return result
+}
+
+// CloneRetainedWithPacketBacking detaches the metadata graph while borrowing
+// the immutable captured packet. The caller owns that packet's backing.
+func (o *Observation) CloneRetainedWithPacketBacking() *Observation {
 	if o == nil {
 		return nil
 	}
 	result := *o
 	result.Scope = retainedScope(o.Scope)
 	result.Association.Status = AssociationStatus(strings.Clone(string(o.Association.Status)))
-	result.Packet = retainedSlice(o.Packet)
 	if o.Message != nil {
 		m := *o.Message
 		m.Raw = retainedSlice(m.Raw)

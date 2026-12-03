@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/endorses/lippycat/internal/pkg/radius"
 )
 
 type preparedMetadata struct {
@@ -50,7 +51,7 @@ func (p *PacketEnvelope) ReplacePreparedMetadata(pool *payloadbudget.Pool, bytes
 // All packet envelopes must be fresh. Raw backing and evidence are measured
 // before pricing the metadata, so a replay never waits on its own reservations.
 // prepare returns the pre-sized native metadata for the corresponding packet.
-func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay *payloadbudget.Credit, metadataBytes uint64, proofAt func(int) *LocalSelectionProof, prepare func(int) (*Metadata, uint64, error)) (err error) {
+func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay *payloadbudget.Credit, metadataBytes uint64, proofAt func(int) *LocalSelectionProof, prepare func(int) (*Metadata, uint64, error), validateRADIUS func(int) (*radius.Observation, error)) (err error) {
 	if !replay.OwnedBy(pool) {
 		return fmt.Errorf("restore packet batch: missing or mismatched replay credit")
 	}
@@ -76,44 +77,81 @@ func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay 
 		}
 		metadataBytes += cost
 	}
-	if metadataBytes == 0 {
-		return nil
+	if metadataBytes != 0 {
+		if err = replay.EnsureRemaining(metadataBytes); err != nil {
+			return err
+		}
+		for i, packet := range b.Packets {
+			var proof *LocalSelectionProof
+			if proofAt != nil {
+				proof = proofAt(i)
+			}
+			ids := packet.filterIDs()
+			text, count, bytes := ids.layout(proof)
+			idCredit, err := replay.TransferMetadata(bytes)
+			if err != nil {
+				return err
+			}
+			packet.filterAttributionCredit = idCredit
+			packet.setFilterIDs(ids.freeze(text, count))
+			metadata, size, err := prepare(i)
+			if err != nil {
+				return err
+			}
+			if metadata == nil {
+				continue
+			}
+			credit, err := replay.TransferMetadata(size)
+			if err != nil {
+				return err
+			}
+			packet.forwardingPayloadMu.Lock()
+			err = packet.adoptPreparedMetadata(pool, credit, size, metadata)
+			packet.forwardingPayloadMu.Unlock()
+			if err != nil {
+				return err
+			}
+			packet.Stages = packet.Stages.With(StageDetected).With(StageAnalyzed)
+		}
 	}
-	if err = replay.EnsureRemaining(metadataBytes); err != nil {
-		return err
-	}
+	// A compact annotation can expand beyond the serialized prefix. Validate
+	// and reserve observations one at a time after the other backings are paid.
+	// Invalid claims leave the raw packet eligible under its existing policy.
 	for i, packet := range b.Packets {
-		var proof *LocalSelectionProof
-		if proofAt != nil {
-			proof = proofAt(i)
-		}
-		ids := packet.filterIDs()
-		text, count, bytes := ids.layout(proof)
-		idCredit, err := replay.TransferMetadata(bytes)
-		if err != nil {
-			return err
-		}
-		packet.filterAttributionCredit = idCredit
-		packet.setFilterIDs(ids.freeze(text, count))
-		metadata, size, err := prepare(i)
-		if err != nil {
-			return err
-		}
-		if metadata == nil {
+		observation, validationErr := validateRADIUS(i)
+		packet.RADIUSValidationError = validationErr
+		if observation == nil {
 			continue
 		}
-		credit, err := replay.TransferMetadata(size)
-		if err != nil {
+		if err := packet.adoptDiskReplayRADIUS(replay, observation); err != nil {
 			return err
 		}
-		packet.forwardingPayloadMu.Lock()
-		err = packet.adoptPreparedMetadata(pool, credit, size, metadata)
-		packet.forwardingPayloadMu.Unlock()
-		if err != nil {
-			return err
-		}
-		packet.Stages = packet.Stages.With(StageDetected).With(StageAnalyzed)
 	}
+	return nil
+}
+
+// adoptDiskReplayRADIUS completes a privately held replay envelope after its
+// raw packet has been reserved. The wire validator supplies a newly allocated
+// physical frame. Only this record's credit can fund its frame and native graph.
+func (p *PacketEnvelope) adoptDiskReplayRADIUS(replay *payloadbudget.Credit, observation *radius.Observation) error {
+	size, ok := observation.RetainedCloneSize()
+	if !ok {
+		return payloadbudget.ErrTooLarge
+	}
+	if err := replay.EnsureRemaining(size); err != nil {
+		return err
+	}
+	frame, err := replay.Acquire(nil, observation.Packet)
+	if err != nil {
+		return err
+	}
+	metadata, err := replay.TransferMetadata(size - uint64(len(observation.Packet)))
+	if err != nil {
+		frame.Release()
+		return err
+	}
+	p.RADIUS = observation.CloneRetainedWithPacketBacking()
+	p.radiusReplayPacket, p.radiusMetadataCredit = frame, metadata
 	return nil
 }
 

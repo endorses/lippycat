@@ -112,12 +112,15 @@ func TestForwardingPayloadHeldUntilBlockedSendReturns(t *testing.T) {
 	require.Zero(t, pool.Snapshot().Bytes)
 }
 func TestForwardingPayloadCountsRADIUSFullPacketClone(t *testing.T) {
-	pool := payloadbudget.New(30)
+	observation := &radius.Observation{Packet: make([]byte, 10)}
+	charge, ok := observation.RetainedCloneSize()
+	require.True(t, ok)
+	pool := payloadbudget.New(20 + charge)
 	m := New(Config{BatchSize: 8, ForwardingPayloadPool: pool}, &flowStats{}, nil, t.Context(), nil)
 	defer func() { require.NoError(t, m.Close()) }()
-	packet := &pipeline.PacketEnvelope{Data: make([]byte, 10), RADIUS: &radius.Observation{Packet: make([]byte, 10)}, Metadata: forwardingBudgetMetadata(t)}
+	packet := &pipeline.PacketEnvelope{Data: make([]byte, 10), RADIUS: observation, Metadata: forwardingBudgetMetadata(t)}
 	require.False(t, m.AddPacketToBatch(packet))
-	require.EqualValues(t, 20+len(packet.Metadata.Payload), pool.Snapshot().Bytes)
+	require.EqualValues(t, charge+10+uint64(len(packet.Metadata.Payload)), pool.Snapshot().Bytes)
 	require.NoError(t, m.Close())
 	require.Zero(t, pool.Snapshot().Bytes)
 }

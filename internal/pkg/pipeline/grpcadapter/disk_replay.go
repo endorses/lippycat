@@ -1,11 +1,13 @@
 package grpcadapter
 
 import (
+	"time"
+
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
-	"time"
+	"github.com/endorses/lippycat/internal/pkg/radius"
 )
 
 // FromDiskReplayBatch constructs a private legacy overflow batch under its disk
@@ -53,7 +55,7 @@ func FromDiskReplayBatch(wire *data.PacketBatch, pool *payloadbudget.Pool, credi
 		pending = pending[1:]
 		metadata, err := prepareMetadata(item.metadata)
 		return metadata, item.bytes, err
-	})
+	}, func(i int) (*radius.Observation, error) { return RADIUSFromProto(wire.Packets[i]) })
 	if err != nil {
 		return nil, err
 	}

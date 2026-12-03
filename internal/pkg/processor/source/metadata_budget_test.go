@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
+	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/stretchr/testify/require"
 )
 
@@ -398,6 +399,49 @@ func TestFiniteFilterAttributionCoexistsWithRawAndSurvivesConsumerProjection(t *
 				require.Nil(t, batch.Envelopes[0].MatchedFilterIDs)
 				require.Equal(t, needed-2*descriptor, s.ForwardingPayloadSnapshot().Bytes)
 				batch.RunAfterProcess()
+			}
+			s.finitePayload.release()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
+}
+
+func TestFiniteRADIUSObservationCoexistsWithAliasedRaw(t *testing.T) {
+	raw := finitePayloadPacket(8)
+	data := raw.Packet.Data()[:4]
+	o := &radius.Observation{Packet: data, Message: &radius.Message{Raw: data}}
+	cost, ok := o.RetainedCloneSize()
+	require.True(t, ok)
+	// The full eight-byte raw holder also funds the observation's four-byte
+	// packet view. The separately owned message copy still consumes four bytes.
+	needed := 8 + cost - uint64(len(o.Packet))
+	for _, exact := range []bool{false, true} {
+		t.Run(map[bool]string{false: "one byte short", true: "exact"}[exact], func(t *testing.T) {
+			limit := needed
+			if !exact {
+				limit--
+			}
+			s := payloadSource(t, limit)
+			s.config.OfflineFiles = []string{"finite"}
+			require.NoError(t, s.finitePayload.acquire(t.Context(), raw))
+			e := &pipeline.PacketEnvelope{Data: data, RADIUS: o}
+			amount, err := s.finiteForwardingRequirement(e, 0)
+			require.NoError(t, err)
+			require.Equal(t, needed, amount)
+			err = s.appendEnvelopeDirectChecked(e, nil, nil, nil, true)
+			if exact {
+				require.NoError(t, err)
+				s.sendBatch()
+				b := <-s.Batches()
+				b.RunBeforeProcess()
+				require.Len(t, b.Envelopes, 1)
+				require.Same(t, &o.Packet[0], &b.Envelopes[0].RADIUS.Packet[0])
+				require.NotSame(t, &o.Message.Raw[0], &b.Envelopes[0].RADIUS.Message.Raw[0])
+				require.EqualValues(t, needed, s.ForwardingPayloadSnapshot().Bytes)
+				b.RunAfterProcess()
+			} else {
+				require.ErrorIs(t, err, ErrFinitePayloadCoexistence)
+				require.Empty(t, s.Batches())
 			}
 			s.finitePayload.release()
 			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)

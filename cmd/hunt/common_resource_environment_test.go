@@ -20,6 +20,9 @@ func TestHunterCommonResourceEnvironmentAtStartupAndInReport(t *testing.T) {
 		defaultValue, selected any
 		runtimeValue           func(hunter.Config) any
 	}{
+		{"hunter.shutdown_drain_timeout_ms", "37", int64(5000), int64(37), func(c hunter.Config) any { return c.ShutdownDrainTimeout.Milliseconds() }},
+		{"hunter.shutdown_timeout_ms", "5050", int64(10000), int64(5050), func(c hunter.Config) any { return c.ShutdownTimeout.Milliseconds() }},
+		{"hunter.disk_buffer.enabled", "true", false, true, func(c hunter.Config) any { return c.DiskBufferEnabled }},
 		{"hunter.capture_payload_bytes", "2222222", uint64(64 << 20), uint64(2222222), func(c hunter.Config) any { return c.CapturePayloadBytes }},
 		{"hunter.forwarding_payload_bytes", "3333333", uint64(64 << 20), uint64(3333333), func(c hunter.Config) any { return c.ForwardingPayloadBytes }},
 		{"hunter.events.spool.max_bytes", "0", uint64(1 << 30), uint64(0), func(c hunter.Config) any { return c.EventSpoolMaxBytes }},

@@ -22,12 +22,12 @@ var (
 	hunterESPICVSetting       = hunterconfig.ESPICVSetting
 	diskEnabledSetting        = hunterconfig.DiskEnabledSetting
 	eventFallbackSetting      = hunterconfig.EventFallbackSetting
-	debugAccessSetting        = cmdutil.BoolSetting{Key: "hunter.debug_allow_non_loopback", Flag: "debug-allow-non-loopback", Environment: "LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK"}
-	dnsNoticesSetting         = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES"}
-	inventorySetting          = cmdutil.BoolSetting{Key: "events.inventory.enabled", Flag: "inventory", Environment: "LIPPYCAT_EVENTS_INVENTORY_ENABLED", Default: true}
-	sshSetting                = cmdutil.BoolSetting{Key: "events.ssh.enabled", Flag: "ssh-analysis", Environment: "LIPPYCAT_EVENTS_SSH_ENABLED", Default: true}
+	debugAccessSetting        = cmdutil.BoolSetting{Key: "hunter.debug_allow_non_loopback", Flag: "debug-allow-non-loopback", Environment: "LIPPYCAT_HUNTER_DEBUG_ALLOW_NON_LOOPBACK", EnvironmentPrefix: "LIPPYCAT"}
+	dnsNoticesSetting         = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES", EnvironmentPrefix: "LIPPYCAT"}
+	inventorySetting          = cmdutil.BoolSetting{Key: "events.inventory.enabled", Flag: "inventory", Environment: "LIPPYCAT_EVENTS_INVENTORY_ENABLED", EnvironmentPrefix: "LIPPYCAT", Default: true}
+	sshSetting                = cmdutil.BoolSetting{Key: "events.ssh.enabled", Flag: "ssh-analysis", Environment: "LIPPYCAT_EVENTS_SSH_ENABLED", EnvironmentPrefix: "LIPPYCAT", Default: true}
 	dnsTunnelingHookSetting   = cmdutil.StringSetting{Key: "processor.tunneling_command"}
-	includeHTTPHeadersSetting = cmdutil.BoolSetting{Key: "logs.include_http_headers", Environment: "LIPPYCAT_LOGS_INCLUDE_HTTP_HEADERS"}
+	includeHTTPHeadersSetting = cmdutil.BoolSetting{Key: "logs.include_http_headers", Environment: "LIPPYCAT_LOGS_INCLUDE_HTTP_HEADERS", EnvironmentPrefix: "LIPPYCAT"}
 )
 
 func hunterBooleanSettings() []cmdutil.BoolSetting {
@@ -112,13 +112,18 @@ func resolveHunterBooleans(v *viper.Viper, flags *pflag.FlagSet) (hunterBooleans
 }
 
 func hunterCanonicalDNSNoticesProvided(v *viper.Viper, flags *pflag.FlagSet) bool {
-	_, environmentProvided := os.LookupEnv(dnsNoticesSetting.Environment)
-	provided := environmentProvided || v.InConfig(dnsNoticesSetting.Key) || v.IsSet(dnsNoticesSetting.Key) || flags != nil && flags.Lookup(dnsNoticesSetting.Flag) != nil && flags.Changed(dnsNoticesSetting.Flag)
+	setting := cmdutil.SourceSetting{
+		Key: dnsNoticesSetting.Key, Flag: dnsNoticesSetting.Flag,
+		Environment: dnsNoticesSetting.Environment, EnvironmentPrefix: dnsNoticesSetting.EnvironmentPrefix,
+	}
+	if setting.IsExplicit(v, flags) {
+		return true
+	}
 	if section, ok := v.Get("events.dns").(map[string]any); ok {
 		_, present := section["notices"]
-		provided = provided || present
+		return present
 	}
-	return provided
+	return false
 }
 
 func resolveHunterLegacyDNSNotices(v *viper.Viper, flags *pflag.FlagSet) (bool, cmdutil.SettingSource, error) {

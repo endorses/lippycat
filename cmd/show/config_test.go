@@ -1648,3 +1648,34 @@ func TestShowConfigEffectiveFilterPolicyMode(t *testing.T) {
 	require.Empty(t, stdout)
 	require.NotContains(t, err.Error()+stderr, "PRIVATE")
 }
+
+func TestShowConfigEffectiveShutdownTimersAndDiskEnvironment(t *testing.T) {
+	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	const drain = "hunter.shutdown_drain_timeout_ms"
+	const total = "hunter.shutdown_timeout_ms"
+	const disk = "hunter.disk_buffer.enabled"
+	for _, key := range []string{drain, total, disk} {
+		raw := strings.ToUpper(key)
+		t.Setenv(raw, "PRIVATE-invalid")
+		t.Setenv("LIPPYCAT_"+raw, "PRIVATE-invalid")
+	}
+	check := func(wantDrain, wantTotal string, wantDisk bool, source string) {
+		t.Helper()
+		out, stderr, err := executeShowConfig(t, "--effective")
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		_, rows := decodeShowResources(t, out)
+		for key, value := range map[string]any{drain: json.Number(wantDrain), total: json.Number(wantTotal), disk: wantDisk} {
+			require.Equal(t, value, rows[key]["requested"], key)
+			require.Equal(t, value, rows[key]["effective"], key)
+			require.Equal(t, source, rows[key]["source"], key)
+		}
+	}
+	check("5000", "10000", false, "default")
+	loadShowConfig(t, "hunter:\n  disk_buffer:\n    enabled: true\n")
+	t.Setenv("LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", "10")
+	t.Setenv("LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS", "20")
+	t.Setenv("LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED", "false")
+	check("10", "20", false, "environment")
+}

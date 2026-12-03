@@ -7273,6 +7273,22 @@ spool limit. Undocumented dotted aliases are ignored. The documented legacy
 `PCAP_TIMEOUT_MS` read-timeout name remains accepted.
 [Shared startup and report test](../../cmd/hunt/common_resource_environment_test.go).
 
+### Hunter analysis, debug and shutdown environment
+
+Hunter startup uses the documented environment names for non-loopback debug
+access, HTTP header enrichment, DNS notices, inventory and SSH analysis. The
+DNS notice presence check uses the same lookup as the value resolver, so an
+undocumented dotted alias cannot mask the legacy DNS tunneling setting. An
+explicit canonical false still disables notices.
+[Boolean and fallback tests](../../cmd/hunt/owned_boolean_config_test.go).
+
+The two shutdown timers and the best-effort disk overflow switch use canonical
+environment lookup in startup and the effective report. Tests check that
+unprefixed aliases leave defaults in effect and that explicit false disables
+disk overflow even when it is enabled in the selected file.
+[Startup tests](../../cmd/hunt/common_resource_environment_test.go)
+and [effective report tests](../../cmd/show/config_test.go).
+
 ### Email configuration environment
 
 Dedicated email startup and effective diagnostics confine environment lookup

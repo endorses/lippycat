@@ -15,7 +15,7 @@ import (
 var hunterDNSConfigFlags *pflag.FlagSet
 
 // Preserve the shared DNS analyzer's established configuration key.
-var hunterDNSTunnelingSetting = cmdutil.BoolSetting{Key: "dns.detect_tunneling", Flag: "detect-tunneling", Environment: "LIPPYCAT_DNS_DETECT_TUNNELING", Default: true}
+var hunterDNSTunnelingSetting = cmdutil.BoolSetting{Key: "dns.detect_tunneling", Flag: "detect-tunneling", Environment: "LIPPYCAT_DNS_DETECT_TUNNELING", EnvironmentPrefix: "LIPPYCAT", Default: true}
 
 type hunterDNSConfig struct {
 	Ports                    []uint16

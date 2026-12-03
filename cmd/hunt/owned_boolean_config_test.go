@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
@@ -22,6 +23,50 @@ func ownedBooleanFixture(t *testing.T) (*viper.Viper, *pflag.FlagSet) {
 		require.NoError(t, os.Unsetenv(env))
 	}
 	return v, flags
+}
+
+func TestHunterOwnedBooleansIgnoreDottedEnvironmentAliases(t *testing.T) {
+	for _, setting := range []cmdutil.BoolSetting{debugAccessSetting, dnsNoticesSetting, inventorySetting, sshSetting, includeHTTPHeadersSetting} {
+		t.Run(setting.Key, func(t *testing.T) {
+			v, flags := ownedBooleanFixture(t)
+			v.AutomaticEnv()
+			alias := "true"
+			if setting.Default {
+				alias = "false"
+			}
+			t.Setenv(strings.ToUpper(setting.Key), alias)
+			values, err := resolveHunterBooleans(v, flags)
+			require.NoError(t, err)
+			require.Equal(t, setting.Default, values.value(setting))
+
+			t.Setenv(setting.Environment, alias)
+			values, err = resolveHunterBooleans(v, flags)
+			require.NoError(t, err)
+			require.Equal(t, !setting.Default, values.value(setting))
+		})
+	}
+}
+
+func TestHunterDNSNoticesPresenceUsesCanonicalEnvironment(t *testing.T) {
+	v, flags := ownedBooleanFixture(t)
+	v.AutomaticEnv()
+	t.Setenv("DNS.DETECT_TUNNELING", "true")
+	values, err := resolveHunterBooleans(v, flags)
+	require.NoError(t, err)
+	require.False(t, values.dnsNoticesProvided)
+	require.False(t, values.value(dnsNoticesSetting))
+
+	t.Setenv("EVENTS.DNS.NOTICES", "false")
+	t.Setenv(hunterDNSTunnelingSetting.Environment, "true")
+	values, err = resolveHunterBooleans(v, flags)
+	require.NoError(t, err)
+	require.True(t, values.value(dnsNoticesSetting), "the dotted alias must not mask the selected legacy setting")
+
+	t.Setenv(dnsNoticesSetting.Environment, "false")
+	values, err = resolveHunterBooleans(v, flags)
+	require.NoError(t, err)
+	require.True(t, values.dnsNoticesProvided)
+	require.False(t, values.value(dnsNoticesSetting))
 }
 
 func TestHunterHeaderBooleanStrictSourcesAndOwnedProjection(t *testing.T) {

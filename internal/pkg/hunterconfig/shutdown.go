@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	ShutdownDrainTimeoutSetting = cmdutil.CountSetting{Key: "hunter.shutdown_drain_timeout_ms", Flag: "shutdown-drain-timeout-ms", Environment: "LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", Default: int(huntershutdown.DefaultDrainTimeout / time.Millisecond)}
-	ShutdownTimeoutSetting      = cmdutil.CountSetting{Key: "hunter.shutdown_timeout_ms", Flag: "shutdown-timeout-ms", Environment: "LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS", Default: int(huntershutdown.DefaultTimeout / time.Millisecond)}
+	ShutdownDrainTimeoutSetting = cmdutil.CountSetting{Key: "hunter.shutdown_drain_timeout_ms", Flag: "shutdown-drain-timeout-ms", Environment: "LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", EnvironmentPrefix: "LIPPYCAT", Default: int(huntershutdown.DefaultDrainTimeout / time.Millisecond)}
+	ShutdownTimeoutSetting      = cmdutil.CountSetting{Key: "hunter.shutdown_timeout_ms", Flag: "shutdown-timeout-ms", Environment: "LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS", EnvironmentPrefix: "LIPPYCAT", Default: int(huntershutdown.DefaultTimeout / time.Millisecond)}
 )
 
 func ResolveShutdownLimits(v *viper.Viper, flags *pflag.FlagSet) (huntershutdown.Limits, error) {
@@ -31,7 +31,7 @@ func ResolveShutdownLimitsWithSource(v *viper.Viper, flags *pflag.FlagSet) (hunt
 		target  *time.Duration
 	}{{ShutdownDrainTimeoutSetting, &limits.DrainTimeout}, {ShutdownTimeoutSetting, &limits.Timeout}} {
 		s := field.setting
-		value, source, err := (cmdutil.Uint64Setting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, Default: uint64(s.Default)}).ResolveWithSource(v, flags)
+		value, source, err := (cmdutil.Uint64Setting{Key: s.Key, Flag: s.Flag, Environment: s.Environment, EnvironmentPrefix: s.EnvironmentPrefix, Default: uint64(s.Default)}).ResolveWithSource(v, flags)
 		if err != nil || value == 0 || value > uint64(math.MaxInt) || value > uint64(math.MaxInt64/int64(time.Millisecond)) {
 			return huntershutdown.Limits{}, sources, fmt.Errorf("%s must be positive integer milliseconds within the platform int and duration range", s.Key)
 		}

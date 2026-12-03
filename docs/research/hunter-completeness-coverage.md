@@ -7289,6 +7289,12 @@ disk overflow even when it is enabled in the selected file.
 [Startup tests](../../cmd/hunt/common_resource_environment_test.go)
 and [effective report tests](../../cmd/show/config_test.go).
 
+The overflow directory also uses the documented environment name at startup.
+Unprefixed dotted names cannot redirect the store. The checked startup test
+exercises the default, a selected file path, a programmatic path, and the exact
+environment value. A programmatic null still requires a valid override.
+[Directory tests](../../cmd/hunt/boolean_config_test.go).
+
 ### Email configuration environment
 
 Dedicated email startup and effective diagnostics confine environment lookup

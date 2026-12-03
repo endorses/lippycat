@@ -177,6 +177,42 @@ func TestCommonHunterBooleanValidationPrecedesDebugAndRuntime(t *testing.T) {
 	}
 }
 
+func TestHunterDiskDirectoryAtStartupIgnoresDottedEnvironment(t *testing.T) {
+	installCommonConfigFixture(t)
+	v := viper.GetViper()
+	v.AutomaticEnv()
+	t.Setenv(hunterDiskDirectoryEnvironment, "")
+	require.NoError(t, os.Unsetenv(hunterDiskDirectoryEnvironment))
+	t.Setenv("HUNTER.DISK_BUFFER.DIR", "/unintended/overflow")
+	t.Setenv("LIPPYCAT_HUNTER.DISK_BUFFER.DIR", "/unintended/prefixed-overflow")
+	t.Setenv("LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED", "true")
+	check := func(want string) {
+		t.Helper()
+		config, err := buildHunterConfigChecked(genericHunterConfigSpec(""))
+		require.NoError(t, err)
+		require.True(t, config.DiskBufferEnabled)
+		require.Equal(t, want, config.DiskBufferDir)
+	}
+	check(defaultHunterDiskDirectory)
+	loadEventSpoolAgeYAML(t, v, hunterSettingYAML(hunterDiskDirectoryKey, "/selected/file"))
+	check("/selected/file")
+	v.Set(hunterDiskDirectoryKey, "/programmatic/path")
+	check("/programmatic/path")
+	t.Setenv(hunterDiskDirectoryEnvironment, " /canonical path ")
+	check(" /canonical path ")
+}
+
+func TestHunterDiskDirectoryProgrammaticNull(t *testing.T) {
+	v, flags := hunterBooleanFixture(t)
+	v.Set("hunter.disk_buffer", map[string]any{"dir": nil})
+	_, err := resolveHunterDiskDirectory(v, flags)
+	require.ErrorContains(t, err, hunterDiskDirectoryKey)
+	t.Setenv(hunterDiskDirectoryEnvironment, "/valid")
+	directory, err := resolveHunterDiskDirectory(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, "/valid", directory)
+}
+
 func TestHunterDiskDirectorySelectedSources(t *testing.T) {
 	v, flags := hunterBooleanFixture(t)
 	loadEventSpoolAgeYAML(t, v, "hunter:\n  disk_buffer:\n    dir: /selected/file\n")

@@ -192,12 +192,17 @@ func resolveHunterDiskDirectory(v *viper.Viper, flags *pflag.FlagSet) (string, e
 		if cmdutil.SelectedConfigExplicitlyNull(v, hunterDiskDirectoryKey) {
 			return "", invalidHunterDiskDirectory()
 		}
-		if section, ok := v.Get("hunter.disk_buffer").(map[string]any); ok {
+		// Keep the root command's AutomaticEnv behavior local to its documented
+		// spelling without changing native path, null, or bound flag handling.
+		lookup := *v
+		lookup.SetEnvPrefix("LIPPYCAT")
+		lookup.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+		if section, ok := lookup.Get("hunter.disk_buffer").(map[string]any); ok {
 			if value, present := section["dir"]; present && value == nil {
 				return "", invalidHunterDiskDirectory()
 			}
 		}
-		raw = v.Get(hunterDiskDirectoryKey)
+		raw = lookup.Get(hunterDiskDirectoryKey)
 		if raw == nil {
 			return defaultHunterDiskDirectory, nil
 		}

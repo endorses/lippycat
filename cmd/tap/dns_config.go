@@ -5,7 +5,6 @@ package tap
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,13 +20,13 @@ import (
 )
 
 var (
-	tapDNSPortsSetting         = cmdutil.StringSetting{Key: "tap.dns.ports", Flag: "dns-port", Environment: "LIPPYCAT_TAP_DNS_PORTS", Default: "53"}
-	tapDNSDomainSetting        = cmdutil.StringSetting{Key: "tap.dns.domain_pattern", Flag: "domain", Environment: "LIPPYCAT_TAP_DNS_DOMAIN_PATTERN"}
-	tapDNSDomainsFileSetting   = cmdutil.StringSetting{Key: "tap.dns.domains_file", Flag: "domains-file", Environment: "LIPPYCAT_TAP_DNS_DOMAINS_FILE"}
-	tapDNSUDPOnlySetting       = cmdutil.BoolSetting{Key: "tap.dns.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_TAP_DNS_UDP_ONLY"}
-	tapDNSTunnelingSetting     = cmdutil.BoolSetting{Key: "dns.detect_tunneling", Flag: "detect-tunneling", Environment: "LIPPYCAT_DNS_DETECT_TUNNELING", Default: true}
-	tapDNSNoticesSetting       = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES"}
-	tapDNSAnalysisPortsSetting = cmdutil.StringListSetting{Key: "events.dns.ports", Flag: "dns-analysis-ports", Environment: "LIPPYCAT_EVENTS_DNS_PORTS"}
+	tapDNSPortsSetting         = cmdutil.StringSetting{Key: "tap.dns.ports", Flag: "dns-port", Environment: "LIPPYCAT_TAP_DNS_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: "53"}
+	tapDNSDomainSetting        = cmdutil.StringSetting{Key: "tap.dns.domain_pattern", Flag: "domain", Environment: "LIPPYCAT_TAP_DNS_DOMAIN_PATTERN", EnvironmentPrefix: "LIPPYCAT"}
+	tapDNSDomainsFileSetting   = cmdutil.StringSetting{Key: "tap.dns.domains_file", Flag: "domains-file", Environment: "LIPPYCAT_TAP_DNS_DOMAINS_FILE", EnvironmentPrefix: "LIPPYCAT"}
+	tapDNSUDPOnlySetting       = cmdutil.BoolSetting{Key: "tap.dns.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_TAP_DNS_UDP_ONLY", EnvironmentPrefix: "LIPPYCAT"}
+	tapDNSTunnelingSetting     = cmdutil.BoolSetting{Key: "dns.detect_tunneling", Flag: "detect-tunneling", Environment: "LIPPYCAT_DNS_DETECT_TUNNELING", EnvironmentPrefix: "LIPPYCAT", Default: true}
+	tapDNSNoticesSetting       = cmdutil.BoolSetting{Key: "events.dns.notices", Flag: "dns-notices", Environment: "LIPPYCAT_EVENTS_DNS_NOTICES", EnvironmentPrefix: "LIPPYCAT"}
+	tapDNSAnalysisPortsSetting = cmdutil.StringListSetting{Key: "events.dns.ports", Flag: "dns-analysis-ports", Environment: "LIPPYCAT_EVENTS_DNS_PORTS", EnvironmentPrefix: "LIPPYCAT"}
 )
 
 type tapDNSConfig struct {
@@ -110,13 +109,11 @@ func resolveTapDNSConfig(v *viper.Viper, flags *pflag.FlagSet) (tapDNSConfig, er
 	c.Native = dns.PacketProcessorConfig{MaxBytes: retention.MaxRetainedBytes, MaxSessions: eventanalysis.DefaultMaxConnections, Ports: slices.Clone(c.Ports), UDPOnly: c.UDPOnly, MaxAge: dns.DefaultCorrelationConfig().MaxAge}
 	analysis := eventconfig.FromViper(v)
 	policy := analysis.EffectiveDNS()
-	if provided, err := tapDNSAnalysisPortsProvided(v, flags); err != nil {
+	values, selectedPorts, err := tapDNSAnalysisPortsSetting.ResolveWithSource(v, flags)
+	if err != nil {
 		return c, err
-	} else if provided {
-		values, err := tapDNSAnalysisPortsSetting.Resolve(v, flags)
-		if err != nil {
-			return c, err
-		}
+	}
+	if selectedPorts != cmdutil.SourceDefault {
 		ports, err := parseTapDNSPorts(strings.Join(values, ","))
 		if err != nil {
 			return c, fmt.Errorf("events.dns.ports must be a nonempty string list of distinct decimal ports from 1 through 65535")
@@ -151,16 +148,6 @@ func resolveTapDNSConfig(v *viper.Viper, flags *pflag.FlagSet) (tapDNSConfig, er
 		return c, err
 	}
 	return c, nil
-}
-func tapDNSAnalysisPortsProvided(v *viper.Viper, flags *pflag.FlagSet) (bool, error) {
-	if flags != nil && flags.Lookup(tapDNSAnalysisPortsSetting.Flag) != nil && flags.Changed(tapDNSAnalysisPortsSetting.Flag) {
-		return true, nil
-	}
-	if _, found := os.LookupEnv(tapDNSAnalysisPortsSetting.Environment); found {
-		return true, nil
-	}
-	_, present, err := cmdutil.SelectedNativeSetting(v, tapDNSAnalysisPortsSetting.Key)
-	return present || v.IsSet(tapDNSAnalysisPortsSetting.Key), err
 }
 func sameTapDNSPorts(a, b []uint16) bool {
 	if len(a) != len(b) {

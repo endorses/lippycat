@@ -43519,6 +43519,22 @@ msgstr "Die Live-Korrelation von SIP, Medien und SMS behält Produzent, Sitzung,
 msgid "Dedicated TCP DNS field selection requires an observed SYN to establish the framing generation; data without that SYN needs independently captured IP or explicit no-filter authority, without inferring a message boundary. A coalesced original requires a surviving DNS match for every message it contains, unless independently captured IP or explicit no-filter policy authorizes that original. Inherited filter IDs include only IDs common to every message owner. Capture-predicate lifetimes are rechecked at producer admission and sealing. Final policy rejection is distinct from analysis failure and packet loss."
 msgstr "Die dedizierte TCP-DNS-Feldauswahl erfordert einen beobachteten SYN, um die Framing-Generation festzulegen; Daten ohne diesen SYN benötigen eine unabhängig erfasste IP-Berechtigung oder eine ausdrückliche Berechtigung ohne Filter, ohne eine Nachrichtengrenze abzuleiten. Ein Original mit zusammengefassten Nachrichten erfordert für jede enthaltene Nachricht einen weiterhin gültigen DNS-Treffer, sofern nicht eine unabhängig erfasste IP-Berechtigung oder eine ausdrückliche Richtlinie ohne Filter dieses Original zulässt. Geerbte Filter-IDs enthalten nur IDs, die allen Nachrichteninhabern gemeinsam sind. Die Gültigkeitsdauer der Erfassungsprädikate wird bei der Zulassung zum Produzenten und beim Versiegeln erneut geprüft. Eine endgültige Richtlinienablehnung unterscheidet sich von Analysefehlern und Paketverlusten."
 
+#: src/part3-distributed/hunt.md:602
+msgid ""
+"Dedicated DNS event forwarding also requires an observed SYN before a TCP "
+"DNS message can reach domain selection. The TCP-capable reliable profile is "
+"`dns-completed-selection-v2`. Before switching, drain pending version 1 "
+"records with their original build and configuration or use a separate spool. "
+"`--udp-only` uses `dns-completed-selection-v1`."
+msgstr ""
+"Auch die dedizierte DNS-Ereignisweiterleitung erfordert einen beobachteten "
+"SYN, bevor eine TCP-DNS-Nachricht die Domainauswahl erreicht. Das "
+"zuverlässige Profil mit TCP-Unterstützung heißt "
+"`dns-completed-selection-v2`. Arbeiten Sie vor dem Wechsel ausstehende "
+"Datensätze der Version 1 mit dem ursprünglichen Build und der ursprünglichen "
+"Konfiguration ab oder verwenden Sie einen getrennten Spool. `--udp-only` "
+"verwendet `dns-completed-selection-v1`."
+
 #: src/part3-distributed/hunt.md src/part5-advanced/tls.md
 msgid "TLS event mode (`--forward-mode events`) reconstructs complete native hellos before applying SNI or JA3/JA3S/JA4 selection. It supports TCP splits, handshakes spanning TLS records and several hellos in one record or TCP payload. The configured `--tls-port` values govern both capture and this dedicated event profile; each completed hello is selected separately."
 msgstr "Der TLS-Ereignismodus (`--forward-mode events`) rekonstruiert vollständige native Hellos, bevor die Auswahl nach SNI oder JA3/JA3S/JA4 erfolgt. Unterstützt werden Aufteilungen auf TCP-Segmente, Handshakes über mehrere TLS-Records und mehrere Hellos in einem Record oder einer TCP-Nutzlast. Die konfigurierten Werte von `--tls-port` gelten sowohl für die Erfassung als auch für dieses dedizierte Ereignisprofil; jedes vollständige Hello wird separat ausgewählt."

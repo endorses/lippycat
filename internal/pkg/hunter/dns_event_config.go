@@ -93,8 +93,12 @@ func (h *Hunter) dnsEventAnalysisFingerprint(base string) string {
 	if err != nil {
 		panic(fmt.Sprintf("encode DNS event selection configuration: %v", err))
 	}
-	sum := sha256.Sum256(append([]byte(base+"\x00dns-completed-selection-v1\x00"), encoded...))
-	return "dns-completed-selection-v1:" + hex.EncodeToString(sum[:])
+	revision := "dns-completed-selection-v2"
+	if h.config.DNSEvents.UDPOnly {
+		revision = "dns-completed-selection-v1" // TCP framing is unavailable in this profile.
+	}
+	sum := sha256.Sum256(append([]byte(base+"\x00"+revision+"\x00"), encoded...))
+	return revision + ":" + hex.EncodeToString(sum[:])
 }
 func dnsEventFilterCatalog(requested []string) []string {
 	catalog := concreteCaptureFilterCatalog(requested, false, false, true, false)

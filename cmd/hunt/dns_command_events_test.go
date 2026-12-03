@@ -42,8 +42,13 @@ func TestHuntDNSReplayDeliversSelectedCompletedQuery(t *testing.T) {
 	sequence := uint32(1000)
 	start := time.Unix(1_700_000_000, 250_000_000)
 	var completion time.Time
-	for i, payload := range [][]byte{nil, frame(1, "blocked.test"), query[:1], query[1:]} {
-		syn := i == 0
+	// The first segment looks like a complete selected query but belongs to an
+	// unobserved TCP generation. A later SYN starts framing on this same tuple.
+	for i, payload := range [][]byte{frame(9, selected), nil, frame(1, "blocked.test"), query[:1], query[1:]} {
+		syn := i == 1
+		if syn {
+			sequence = 4000
+		}
 		completion = start.Add(time.Duration(i) * time.Second)
 		tcp := layers.TCP{SrcPort: 42002, DstPort: port, Seq: sequence, SYN: syn, ACK: !syn}
 		info, err := eventfixture.SSHSegment(true, tcp, payload, completion)

@@ -122,6 +122,11 @@ func (f *applicationFactory) New(netFlow, tcpFlow gopacket.Flow, tcp *layers.TCP
 			nativeLive = ctx.source.nativeLive
 		}
 	}
+	// Dedicated DNS field selection needs an observed generation boundary;
+	// midstream bytes alone cannot identify the first DNS length prefix.
+	if f.runtime.configuredDNSFlow(tcpFlow) && (tcp == nil || !tcp.SYN) {
+		return nil
+	}
 	// Runtime serializes assembler callbacks under its mutex. Reserve only
 	// actual connections, after the assembler has handled orphan controls and
 	// retired any predecessor generation. A refusal must not allocate a pool

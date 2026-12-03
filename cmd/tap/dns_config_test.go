@@ -49,12 +49,16 @@ func tapDNSReadYAML(t *testing.T, v *viper.Viper, text string) {
 
 func TestTapDNSConfigSelectedSourcesDriveCaptureNativeAndCanonicalPorts(t *testing.T) {
 	v, cmd := tapDNSConfigFixture(t)
+	v.AutomaticEnv()
 	cfg, err := resolveTapDNSConfig(v, cmd.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []uint16{53}, cfg.Ports)
 	require.True(t, cfg.DetectTunneling)
 	require.True(t, cfg.Analysis.EffectiveDNS().DetectTunneling)
-	tapDNSReadYAML(t, v, "tap:\n  dns:\n    ports: '15353,25353'\n    udp_only: true\n    domain_pattern: '*.example.test'\n    domains_file: 'file.txt'\ndns:\n  detect_tunneling: false\nevents:\n  reassembly:\n    max_retained_bytes: 2097152\n")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("tap:\n  dns:\n    ports: '15353,25353'\n    udp_only: true\n    domain_pattern: '*.example.test'\n    domains_file: 'file.txt'\ndns:\n  detect_tunneling: false\nevents:\n  reassembly:\n    max_retained_bytes: 2097152\n"), 0600))
+	require.NoError(t, cmdutil.LoadConfigFile(v, path))
+	t.Setenv("TAP.DNS.PORTS", "65353")
 	before := v.AllSettings()
 	cfg, err = resolveTapDNSConfig(v, cmd.Flags())
 	require.NoError(t, err)
@@ -75,6 +79,8 @@ func TestTapDNSConfigSelectedSourcesDriveCaptureNativeAndCanonicalPorts(t *testi
 	cfg, err = resolveTapDNSConfig(v, cmd.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []uint16{35353}, cfg.Native.Ports)
+	require.Equal(t, cfg.Native.Ports, cfg.Analysis.EffectiveDNS().Ports)
+	require.Equal(t, "(udp or tcp) and (port 35353)", dns.NewFilterBuilder().Build(dns.FilterConfig{Ports: cfg.Ports, UDPOnly: cfg.UDPOnly}))
 	require.False(t, cfg.UDPOnly)
 	require.True(t, cfg.DetectTunneling)
 	require.Equal(t, []string{"environment.test"}, cfg.Domains)
@@ -86,10 +92,42 @@ func TestTapDNSConfigSelectedSourcesDriveCaptureNativeAndCanonicalPorts(t *testi
 	cfg, err = resolveTapDNSConfig(v, cmd.Flags())
 	require.NoError(t, err)
 	require.Equal(t, []uint16{45353}, cfg.Ports)
+	require.Equal(t, cfg.Ports, cfg.Native.Ports)
+	require.Equal(t, cfg.Ports, cfg.Analysis.EffectiveDNS().Ports)
+	require.Equal(t, "udp and (port 45353)", dns.NewFilterBuilder().Build(dns.FilterConfig{Ports: cfg.Ports, UDPOnly: cfg.UDPOnly}))
 	require.True(t, cfg.UDPOnly)
 	require.False(t, cfg.DetectTunneling)
 	require.Empty(t, cfg.Domains)
 	require.Empty(t, cfg.DomainsFile)
+}
+
+func TestTapDNSIgnoresUndocumentedEnvironmentAliases(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"TAP.DNS.PORTS", "15353"},
+		{"TAP.DNS.UDP_ONLY", "true"},
+		{"TAP.DNS.DOMAIN_PATTERN", "other.example.test"},
+		{"TAP.DNS.DOMAINS_FILE", "other-domains.txt"},
+		{"DNS.DETECT_TUNNELING", "false"},
+		{"EVENTS.DNS.NOTICES", "false"},
+		{"EVENTS.DNS.PORTS", "15353"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			v, cmd := tapDNSConfigFixture(t)
+			v.AutomaticEnv()
+			t.Setenv(tc.key, tc.value)
+			cfg, err := resolveTapDNSConfig(v, cmd.Flags())
+			require.NoError(t, err)
+			require.Equal(t, []uint16{53}, cfg.Ports)
+			require.Equal(t, cfg.Ports, cfg.Native.Ports)
+			require.Equal(t, cfg.Ports, cfg.Analysis.EffectiveDNS().Ports)
+			require.False(t, cfg.UDPOnly)
+			require.False(t, cfg.Native.UDPOnly)
+			require.True(t, cfg.DetectTunneling)
+			require.True(t, cfg.Analysis.EffectiveDNS().DetectTunneling)
+			require.Empty(t, cfg.Domains)
+			require.Empty(t, cfg.DomainsFile)
+		})
+	}
 }
 
 func TestTapDNSConfigCanonicalNoticePrecedenceAndPortAgreement(t *testing.T) {
@@ -132,6 +170,15 @@ func TestTapDNSConfigRejectsInvalidNativeTypesAndExplicitEmptyPorts(t *testing.T
 		_, err := resolveTapDNSConfig(v, cmd.Flags())
 		require.ErrorContains(t, err, tapDNSPortsSetting.Key)
 		t.Setenv(tapDNSPortsSetting.Environment, "15353")
+		_, err = resolveTapDNSConfig(v, cmd.Flags())
+		require.NoError(t, err)
+	}
+	for _, raw := range []string{"53", "null", "[]", "{}"} {
+		v, cmd := tapDNSConfigFixture(t)
+		tapDNSReadYAML(t, v, "events:\n  dns:\n    ports: "+raw+"\n")
+		_, err := resolveTapDNSConfig(v, cmd.Flags())
+		require.ErrorContains(t, err, tapDNSAnalysisPortsSetting.Key)
+		t.Setenv(tapDNSAnalysisPortsSetting.Environment, "53")
 		_, err = resolveTapDNSConfig(v, cmd.Flags())
 		require.NoError(t, err)
 	}

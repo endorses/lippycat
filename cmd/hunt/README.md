@@ -630,6 +630,12 @@ Generic `hunt` DNS field matching remains packet-local and requires a complete v
 
 Dedicated TCP DNS field selection requires an observed SYN to establish the framing generation; data without that SYN needs independently captured IP or explicit no-filter authority, without inferring a message boundary. A coalesced original requires a surviving DNS match for every message it contains, unless independently captured IP or explicit no-filter policy authorizes that original. Inherited filter IDs include only IDs common to every message owner. Capture-predicate lifetimes are rechecked at producer admission and sealing. Final policy rejection is distinct from analysis failure and packet loss.
 
+Dedicated DNS event forwarding also requires an observed SYN before a TCP DNS
+message can reach domain selection. The TCP-capable reliable profile is
+`dns-completed-selection-v2`. Before switching, drain pending version 1 records
+with their original build and configuration or use a separate spool.
+`--udp-only` uses `dns-completed-selection-v1`.
+
 **Features:**
 
 - DNS query/response capture

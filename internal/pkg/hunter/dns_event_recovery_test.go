@@ -4,7 +4,10 @@ package hunter
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"net/netip"
 	"sync/atomic"
 	"testing"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
@@ -36,16 +40,29 @@ func closeDNSEventPipeline(t *testing.T, h *Hunter) {
 }
 func TestDNSEventRecoveryBindsCompletedProfileAndCurrentPolicy(t *testing.T) {
 	for _, drained := range []bool{false, true} {
-		for _, change := range []string{"unchanged", "ports", "UDP only", "sessions", "retained bytes", "empty policy", "BPF", "analysis policy", "query limits"} {
+		for _, change := range []string{"unchanged", "previous TCP framing", "ports", "UDP only", "sessions", "retained bytes", "empty policy", "BPF", "analysis policy", "query limits"} {
 			t.Run(change+map[bool]string{false: " pending", true: " drained"}[drained], func(t *testing.T) {
 				cfg := dnsEventHunterConfig()
 				cfg.EventSpoolDir = t.TempDir()
 				cfg.EventDeliveryProfile = "reliable"
+				if change == "previous TCP framing" {
+					cfg.OfflineFiles = []string{completedEventRecoveryPCAP(t)}
+				}
 				old, err := New(eventFixtureConfig(t, cfg))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, old.Close()) })
 				const session = "30313233343536373839616263646566"
 				policy := old.eventSessionPolicy(session)
+				if change == "previous TCP framing" {
+					base := eventconfig.ReplayActivityRevision + ":" + old.config.EventAnalysis.Fingerprint()
+					encoded, err := json.Marshal(struct {
+						DNS                        *DNSEventConfig
+						NoFilterPolicy, CaptureBPF string
+					}{old.config.DNSEvents, old.config.NoFilterPolicy, old.config.BPFFilter})
+					require.NoError(t, err)
+					digest := sha256.Sum256(append([]byte(base+"\x00dns-completed-selection-v1\x00"), encoded...))
+					policy.AnalysisFingerprint = "dns-completed-selection-v1:" + hex.EncodeToString(digest[:])
+				}
 				spool, err := eventspool.Open(eventFixtureSpoolConfig(t, eventspool.Config{Directory: cfg.EventSpoolDir}))
 				require.NoError(t, err)
 				require.NoError(t, spool.BindSessionPolicy(eventFixturePolicy(t, policy)))

@@ -166,7 +166,7 @@ func TestDNSRetentionWorkspaceRefusalPreservesOwnerRequiresFreshSYN(t *testing.T
 	stats := r.DNSRetentionStats()
 	held := stats.Limit - stats.Used - temporary - fixedConnectionBytes()/2
 	require.True(t, r.dnsRetention.reserve(held, "workspace"))
-	dnsRetentionPacket(t, r, refused, 101, "A", frame[:1], at)
+	dnsRetentionPacket(t, r, refused, 100, "S", nil, at)
 	require.Positive(t, r.DNSRetentionStats().WorkspaceRejected)
 	require.True(t, r.dnsRequireSYN)
 	r.dnsRetention.release(held)

@@ -6470,7 +6470,8 @@ selected settings leaves the backend and batch size inactive. The CUDA
 build supplies its static defaults when the matcher is enabled. Both report
 device availability as unavailable when showing active startup arguments.
 Other protocols reject explicit GPU settings. The regressions exercise the
-ordinary and CUDA reports without opening a device.
+ordinary and CUDA reports without opening a device. All three CUDA build
+and vet partitions passed, and the acceleration package ran on a CUDA device.
 [Effective report tests](../../cmd/show/gpu_config_test.go),
 [hunter startup tests](../../cmd/hunt/gpu_config_test.go) and
 [command reference](../../cmd/show/README.md).
@@ -7759,6 +7760,33 @@ live and offline dedicated RADIUS events.
 [admission tests](../../internal/pkg/hunter/radius_event_capture_test.go),
 [recovery tests](../../internal/pkg/hunter/radius_event_config_test.go) and
 [report tests](../../cmd/show/protocol_config_test.go).
+
+### Observed TCP SYN for dedicated DNS event selection
+
+Dedicated DNS event forwarding admits TCP DNS messages to domain selection
+after observing a SYN for their stream generation. Midstream input still
+contributes to independent connection accounting. An mTLS command test sends
+a selected name before a SYN, then a later stream on the same tuple with a
+SYN. The processor logs one DNS event from the later stream, with the original
+completion time, and receives zero raw packets in both delivery profiles.
+
+TCP-capable reliable forwarding uses `dns-completed-selection-v2`. The spool
+test rejects pending v1 records and preserves their contents. An empty store
+can switch to v2. The UDP-only profile uses the original v1 fingerprint.
+[Real command tests](../../cmd/hunt/dns_command_events_test.go),
+[selection and connection tests](../../internal/pkg/eventanalysis/dns_selection_test.go),
+[durable recovery tests](../../internal/pkg/hunter/dns_event_recovery_test.go)
+and [operator upgrade instructions](../../cmd/hunt/README.md).
+
+### Dedicated tap DNS configuration sources
+
+Dedicated `tap dns` reads the documented environment for its capture ports,
+domain and domain-file selectors, transport selection, tunneling, notices
+and analysis-port agreement. Dotted environment aliases cannot supply those
+values. An explicit flag takes precedence over the canonical environment, then
+the selected YAML. Tests exercise the actual command preflight and verify that
+the selected ports drive the capture predicate and both analysis paths.
+[Tap DNS configuration tests](../../cmd/tap/dns_config_test.go).
 
 ### Command qualification by forwarding profile
 

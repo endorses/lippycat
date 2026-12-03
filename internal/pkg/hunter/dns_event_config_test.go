@@ -88,12 +88,13 @@ func TestDNSEventConcreteCatalogAndCustomProcessorFence(t *testing.T) {
 
 func TestDNSEventRetentionValidationProjectionAndLegacyFingerprint(t *testing.T) {
 	legacy := &Hunter{config: Config{DNSEvents: dnsEventConfigFixture(), NoFilterPolicy: "deny"}}
-	// This is the pre-budget profile encoding: adding a zero-valued optional
-	// bound must not silently invalidate pending legacy custody.
-	encoded := `{"DNS":{"Ports":[18053],"UDPOnly":false,"MaxSessions":0},"NoFilterPolicy":"deny","CaptureBPF":""}`
+	// UDP-only custody retains the exact pre-budget encoding and semantics.
+	legacy.config.DNSEvents.UDPOnly = true
+	encoded := `{"DNS":{"Ports":[18053],"UDPOnly":true,"MaxSessions":0},"NoFilterPolicy":"deny","CaptureBPF":""}`
 	sum := sha256.Sum256([]byte("base\x00dns-completed-selection-v1\x00" + encoded))
 	require.Equal(t, "dns-completed-selection-v1:"+hex.EncodeToString(sum[:]), legacy.dnsEventAnalysisFingerprint("base"))
 	cfg := dnsEventHunterConfig()
+	cfg.DNSEvents.UDPOnly = true
 	cfg.DNSEvents.MaxRetainedBytes = 1
 	_, err := New(eventFixtureConfig(t, cfg))
 	require.ErrorContains(t, err, "below minimum")

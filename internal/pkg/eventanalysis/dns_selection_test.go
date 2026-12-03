@@ -114,6 +114,50 @@ func TestDNSSelectionSplitTCPConfiguredPortPrecedenceAndCoalescedMessages(t *tes
 		})
 	}
 }
+func TestDedicatedDNSTCPRequiresObservedSYN(t *testing.T) {
+	const port = 18053
+	frame := canonicalDNSFrame(canonicalDNSPayload(t, 3, "selected.test", false))
+	source := Source{NodeID: "edge", CaptureEpoch: "session"}
+	for _, tc := range []struct {
+		name      string
+		dedicated bool
+		maxBytes  uint64
+	}{
+		{"generic", false, 0}, {"dedicated", true, 0}, {"bounded dedicated", true, 64 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg *DNSConfig
+			if tc.dedicated {
+				cfg = &DNSConfig{MaxRetainedBytes: tc.maxBytes}
+			}
+			r, d, sink := dnsSelectedRuntime(t, []uint16{port}, cfg)
+			require.NoError(t, r.ObservePacket(source, tcpPacket(t, 40000, port, 101, false, frame, time.Unix(100, 0))))
+			got, notices := dnsReassemblyOutput(t, d, sink)
+			if !tc.dedicated {
+				require.Len(t, got, 1)
+				return
+			}
+			require.Empty(t, got)
+			require.Empty(t, notices)
+			require.Empty(t, r.activeTCPFlows)
+			require.EqualValues(t, 0, r.Stats().ReassemblyRejected)
+			// A refused midstream packet still participates in connection accounting.
+			r.EOF()
+			require.NoError(t, d.Flush(t.Context()))
+			sink.mu.Lock()
+			var connections []events.ConnEvent
+			for _, event := range sink.events {
+				if conn, ok := event.(events.ConnEvent); ok {
+					connections = append(connections, conn)
+				}
+			}
+			sink.mu.Unlock()
+			require.Len(t, connections, 1)
+			require.EqualValues(t, 1, connections[0].OriginPackets+connections[0].ResponsePackets)
+		})
+	}
+}
+
 func TestDNSSelectionDedicatedPortsRejectHintAndMetadataOnly(t *testing.T) {
 	calls := 0
 	r, d, s := dnsSelectedRuntime(t, []uint16{18053}, &DNSConfig{Selector: DNSMessageSelectorFunc(func(DNSMessageSelectionInput) bool { calls++; return true })})

@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sync"
-	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -24,49 +22,6 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// HTTPHunterProcessorConfig supplies the existing capture, stream and reassembly
-// limits. FramingBytes is an explicit logical reservation for the native control,
-// parser and worker metadata, excluding copied SG bytes charged as they arrive.
-// It is not a measurement or promise of physical Go heap use.
-type HTTPHunterProcessorConfig struct {
-	Buffer       HunterBufferConfig
-	Stream       HTTPStreamFactoryConfig
-	Reassembly   pipeline.ReassemblyConfig
-	FramingBytes int
-}
-
-// HTTPLossReporter receives capture/reconstruction failures, excluding ordinary
-// completed local-predicate nonmatches.
-type HTTPLossReporter interface{ RecordHTTPLoss(string, uint64) }
-
-type HTTPPacketProcessor struct {
-	ingress                                  sync.Mutex
-	publicationMu                            sync.Mutex
-	publicationRunning, publicationRequested bool
-	publicationDone                          chan struct{}
-	finitePublication                        atomic.Bool
-	closed                                   bool
-	fixed                                    uint64
-	final                                    time.Time
-	finalKnown                               bool
-	clockSet, offline                        bool
-	highWaterKnown                           bool
-	highWater                                time.Time
-	idleTimeout                              time.Duration
-	engine                                   *pipeline.ReassemblyEngine
-	factory                                  *hunterHTTPFactory
-	store                                    *HunterBufferStore
-	ctx                                      context.Context
-	cancel                                   context.CancelFunc
-	workers                                  sync.WaitGroup
-	closeOnce                                sync.Once
-	finishOnce                               sync.Once
-	filterMu                                 sync.RWMutex
-	filter                                   *ContentFilter
-	localGeneration                          uint64
-	loss                                     HTTPLossReporter
-	processed, forwarded, lost               atomic.Uint64
-}
 type HTTPHunterProcessorStats struct {
 	HunterBufferStats
 	ProcessedPackets, ForwardedPackets, LostPackets uint64
@@ -442,23 +397,6 @@ func httpHunterPacketKey(info capture.PacketInfo, tcp *layers.TCP) (HunterSessio
 	return HunterSessionKey{Scope: projected, Prefix: prefix, Flow: createHTTPSessionID(info.Packet.NetworkLayer().NetworkFlow(), tcp.TransportFlow()), PolicyGeneration: capture.CapturePolicyGeneration(info.Packet)}, nil
 }
 
-type hunterHTTPContext struct {
-	captureInfo     gopacket.CaptureInfo
-	flags           hunterHTTPContextFlags
-	ancillary       [2]any
-	replay          bool
-	retentionTime   time.Time
-	retentionKnown  bool
-	physicalKnown   bool
-	physicalScope   observationscope.Scope
-	namespace       string
-	info            capture.PacketInfo
-	key             HunterSessionKey
-	localGeneration uint64
-	filter          *ContentFilter
-	owner           *hunterHTTPConnection
-}
-
 // The assembler ages from the effective source clock. Control reads the
 // separately preserved physical time from this private, embedded projection.
 func (c *hunterHTTPContext) httpPhysicalCaptureTime() (time.Time, bool) {
@@ -492,12 +430,6 @@ func (c *hunterHTTPContext) ReassemblyObservationTime() (time.Time, bool) {
 }
 func (c *hunterHTTPContext) ReassemblyNamespace() string            { return c.namespace }
 func (c *hunterHTTPContext) HTTPStreamObserver() HTTPStreamObserver { return c.owner }
-
-type hunterHTTPFactory struct {
-	processor    *HTTPPacketProcessor
-	native       HTTPStreamFactory
-	framingBytes int
-}
 
 func (f *hunterHTTPFactory) New(net, transport gopacket.Flow, tcp *layers.TCP, input reassembly.AssemblerContext) reassembly.Stream {
 	ac, ok := input.(*hunterHTTPContext)
@@ -557,9 +489,5 @@ func (f *hunterHTTPFactory) Shutdown() error {
 	native.streamWorkers.Wait()
 	return native.Shutdown()
 }
-
-// This projection is embedded in its accounted context; no borrowed box or
-// ancillary array survives input admission.
-type hunterHTTPContextFlags controlFlags
 
 func (f *hunterHTTPContextFlags) HTTPControlFlags() (bool, bool) { return f.partial, f.filtered }

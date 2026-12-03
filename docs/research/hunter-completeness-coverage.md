@@ -7088,7 +7088,7 @@ The command tests cover packet and event forwarding in live and offline contexts
 
 ### Effective HTTP event framing preflight
 
-For live and offline event forwarding, `show config --effective --protocol http` passes its resolved ports, framing and retention to the same parser validator used by hunter startup. Excessive header or preview sizes and insufficient retained bytes return an error before writing the JSON report. The tests cover environment overrides and a packet-mode preview size outside the event envelope. [Effective resolver](../../internal/pkg/hunterconfig/protocol_report.go), [diagnostics regression](../../cmd/show/protocol_config_test.go) and [hunter preflight](../../cmd/hunt/http_config_test.go).
+For live and offline event forwarding, `show config --effective --protocol http` passes its resolved ports, framing and retention to the same parser validator used by hunter startup. Excessive header or preview sizes and insufficient retained bytes return an error before writing the JSON report. The tests cover environment overrides and a packet-mode preview size outside the event envelope. [Effective resolver](../../internal/pkg/hunterconfig/http_packet.go), [diagnostics regression](../../cmd/show/protocol_config_test.go) and [hunter preflight](../../cmd/hunt/http_config_test.go).
 
 ### Retirement totals across processor reports
 
@@ -7409,12 +7409,35 @@ and [hunter send tests](../../internal/pkg/hunter/voip_sms_group_selection_test.
 ### HTTP packet framing in effective configuration
 
 Dedicated HTTP packet startup and `show config --effective --protocol http`
-use the same stream settings and framing reservation. Both reject a byte
-budget at or below that reservation. The report applies the check to live and
-offline capture, including in the CLI-only binary. The additional native
-packet processor workspace check remains specific to startup.
+use the same stream settings, framing reservation and fixed processor
+workspace check. Both reject a byte budget at or below the combined
+reservation. The report applies the check to live and offline capture,
+including in the CLI-only binary. It derives the reservation from the same
+descriptor layouts as the native owner on the target architecture. The CLI
+binary excludes the native HTTP capture handlers.
 [Effective configuration tests](../../cmd/show/protocol_config_test.go) and
 [startup validation tests](../../cmd/hunt/http_config_test.go).
+
+### Canonical hunter API key source
+
+Hunter startup uses the explicit `--api-key` flag, then
+`LIPPYCAT_HUNTER_API_KEY`, then the selected `hunter.api_key` configuration.
+Omission leaves the credential unset. An explicit empty or invalid value
+returns a validation error without echoing the credential. The regression
+enables root-style automatic environment lookups and verifies that bare or
+prefixed dotted aliases cannot supply a credential or mask the selected YAML.
+[API key precedence tests](../../cmd/hunt/security_test.go).
+
+### Direct RTP when media ownership changes during admission
+
+The local UDP RTP producer rechecks the original endpoint and call lifetime
+after matching a direct packet predicate. It takes the Call-ID, inherited
+filter IDs and their proof from the same owner check. A competing call leaves
+the original RTP packet independently selected with its direct IDs and
+clears the call association. The regression introduces the competitor during
+direct matching and checks exact bytes, RTP metadata and filter evidence.
+Unique and inherited-only control cases verify both outcomes.
+[Producer regression](../../internal/pkg/voip/hunter_local_selection_test.go).
 
 ### Dedicated DNS analysis loss in packet mode
 
@@ -7458,6 +7481,17 @@ backup. The backup remains active after the primary returns. The terminal
 reports the original source and actual ingress relay for each accepted batch,
 and terminal PCAP contains each frame exactly once and in order.
 [Live CLI regression](../../cmd/hunt/generic_relay_failover_linux_test.go).
+
+### Dedicated live HTTP with sticky failover
+
+The live `hunt http` command captures on an isolated veth pair and forwards
+best-effort originals over mutual TLS. Two processors select different HTTP
+hosts. The primary receives the split request for its host. The backup selects
+its own host after failover and keeps receiving after the primary returns.
+The receiver reports the expected inherited filter IDs, and both PCAP files
+contain the exact selected segments. The fixture also injects requests for the
+other host before and after the policy changes.
+[Live HTTP command test](../../cmd/hunt/http_sticky_failover_linux_test.go).
 
 ### Fragmented TCP SIP originals in multi-file native tap replay
 

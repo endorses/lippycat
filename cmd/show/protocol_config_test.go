@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/endorses/lippycat/internal/pkg/http"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -228,6 +230,34 @@ func TestShowConfigEffectiveHTTPPacketFramingPreflight(t *testing.T) {
 			out, _, err = executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
 			require.ErrorContains(t, err, "HTTP framing reservation overflow")
 			require.Empty(t, out)
+		})
+	}
+}
+
+func TestShowConfigEffectiveHTTPPacketFixedWorkspaceBoundary(t *testing.T) {
+	isolatedShowConfig(t)
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "packets")
+	loadShowConfig(t, "hunter:\n  http:\n    ports: '8000,8080,9090'\n    max_header_bytes: 4096\n")
+	resources, err := hunterconfig.ResolveHTTPResources(viper.GetViper(), nil)
+	require.NoError(t, err)
+	cfg, err := resources.PacketProcessorConfig(1)
+	require.NoError(t, err)
+	floor := http.HTTPHunterProcessorFixedReservation(cfg) + uint64(cfg.FramingBytes)
+	for _, source := range []string{"live", "offline"} {
+		t.Run(source, func(t *testing.T) {
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", strconv.FormatUint(floor, 10))
+			out, _, err := executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
+			require.ErrorContains(t, err, "hunter HTTP retention: HTTP byte allowance must exceed fixed workspace and framing reservation "+strconv.FormatUint(floor, 10))
+			require.Empty(t, out)
+
+			allowed := strconv.FormatUint(floor+1, 10)
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", allowed)
+			out, _, err = executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
+			require.NoError(t, err)
+			_, rows := decodeShowResources(t, out)
+			limit := rows["hunter.http.buffer_bytes"]
+			require.Equal(t, "active", limit["status"])
+			require.Equal(t, json.Number(allowed), limit["effective"])
 		})
 	}
 }

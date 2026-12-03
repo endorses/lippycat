@@ -46127,3 +46127,11 @@ msgstr "En mode de paquets, el DNS informa d’aquests registres originals perdu
 #: src/part4-administration/cli-admin.md:250
 msgid "The optional `dns_analysis_lost_original_records` counts unpublished originals lost during native DNS analysis in `hunt dns` packet mode. A source with this measurement can report zero, and sources without it omit the field. The counter uses the source counter epoch and saturation marker. Processor status and received-batch views show their own snapshots. Older hunters can include these losses in `queue_losses`. Compare event queue loss between sources that have upgraded."
 msgstr "El camp opcional `dns_analysis_lost_original_records` compta els registres originals no publicats que es perden durant l’anàlisi nativa de DNS en mode de paquets de `hunt dns`. Una font que faci aquest mesurament pot informar d’un zero. Les fonts que no el facin ometen el camp. El comptador utilitza l’època de comptadors i el marcador de saturació de la font. L’estat del processador i les vistes dels lots rebuts mostren les seves pròpies instantànies. Les versions anteriors del Hunter poden incloure aquestes pèrdues a `queue_losses`. Compareu les pèrdues de la cua d’esdeveniments entre fonts actualitzades."
+
+#: src/part3-distributed/hunt.md:474
+msgid "If another call claims the endpoint while direct IP matching is in progress, the hunter keeps the original packet and its direct filter IDs. It clears the Call-ID and inherited filter IDs from that endpoint."
+msgstr "Si una altra trucada reclama el punt final mentre es comprova la coincidència directa d’IP, el hunter conserva el paquet original i els seus identificadors de filtre directes. Elimina el Call-ID i els identificadors de filtre heretats d’aquell punt final."
+
+#: src/part3-distributed/hunt.md:659
+msgid "In packet mode, `lc show config --effective --protocol http` checks the same framing and fixed processor workspace as `hunt http` for live capture and file replay."
+msgstr "En mode de paquets, `lc show config --effective --protocol http` comprova els mateixos requisits de tramatge i d’espai de treball fix del processador que `hunt http` per a la captura en directe i la reproducció de fitxers."

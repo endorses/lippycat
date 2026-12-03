@@ -24,6 +24,7 @@ import (
 )
 
 type localProofRecord struct {
+	metadata          *data.PacketMetadata
 	info              capture.PacketInfo
 	local             *pipeline.LocalSelectionProof
 	current           func() bool
@@ -35,10 +36,10 @@ type localProofForwarder struct {
 	source       [32]byte
 }
 
-func (f *localProofForwarder) ForwardPacketInfoWithLocalSelection(info capture.PacketInfo, _ *data.PacketMetadata, direct, inherited []string, _ []byte, current func() bool, local *pipeline.LocalSelectionProof) error {
+func (f *localProofForwarder) ForwardPacketInfoWithLocalSelection(info capture.PacketInfo, metadata *data.PacketMetadata, direct, inherited []string, _ []byte, current func() bool, local *pipeline.LocalSelectionProof) error {
 	// Keep exactly the values supplied by the adapter; cloning here would conceal
 	// aliasing defects in the production handoff.
-	f.localRecords <- localProofRecord{info, local, current, direct, inherited}
+	f.localRecords <- localProofRecord{info: info, metadata: metadata, local: local, current: current, direct: direct, inherited: inherited}
 	return nil
 }
 func (f *localProofForwarder) LocalSignallingSelectionProof() *pipeline.LocalSelectionProof {
@@ -288,4 +289,79 @@ func TestHunterInheritedSMSChecksKeepFrozenRuleAfterAssociationExpiry(t *testing
 	filter.revision.Store(2)
 	buffers.StoreMatchedSelection("call", []string{"selected"}, capturepolicy.FilterSelectionProof{"selected": [32]byte{2}})
 	require.False(t, env.CurrentCaptureSelection(), "replacement rule or call proof cannot authorize the old record")
+}
+
+type rtpOwnershipMatcher struct {
+	*localProofFilter
+	direct bool
+	change func()
+}
+
+func (f *rtpOwnershipMatcher) MatchPacketLevelWithSelectionProof(p gopacket.Packet) (bool, []string, capturepolicy.FilterSelectionProof) {
+	if f.change != nil {
+		f.change()
+	}
+	if !f.direct {
+		return false, nil, nil
+	}
+	return f.localProofFilter.MatchPacketLevelWithSelectionProof(p)
+}
+
+func TestRTPAdmissionPinsOriginalUniqueOwnerAcrossDirectMatch(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		direct, competing bool
+	}{
+		{"direct and unique", true, false},
+		{"direct and newly ambiguous", true, true},
+		{"inherited only and unique", false, false},
+		{"inherited only and newly ambiguous", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const endpoint, callID = "192.168.1.200:20000", "original-call"
+			tracker := TestCallTracker(t)
+			buffers := NewBufferManager(time.Minute, 10)
+			t.Cleanup(buffers.Close)
+			dst := &localProofForwarder{localRecords: make(chan localProofRecord, 1)}
+			h := NewUDPPacketHandler(tracker, dst, buffers)
+			t.Cleanup(h.Close)
+			associateEndpointForTest(tracker, endpoint, callID)
+			matcher := &rtpOwnershipMatcher{localProofFilter: newLocalProofFilter(), direct: tc.direct}
+			if tc.competing {
+				matcher.change = func() { associateEndpointForTest(tracker, endpoint, "competing-call") }
+			}
+			h.SetApplicationFilter(matcher)
+			buffers.StoreMatchedSelection(callID, []string{"signalling"}, capturepolicy.FilterSelectionProof{"signalling": [32]byte{1}})
+			buffers.MarkCallMatched(callID, &CallMetadata{CallID: callID}, "eth0", layers.LinkTypeEthernet)
+			packet := createUDPPacket(30000, 20000, []byte{0x80, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1})
+			raw := append([]byte(nil), packet.Data()...)
+			info := capture.PacketInfo{Packet: packet, Interface: "eth0", LinkType: layers.LinkTypeEthernet}
+			accepted := h.HandleUDPPacket(info, packet.TransportLayer().(*layers.UDP))
+			if tc.competing && !tc.direct {
+				require.False(t, accepted)
+				require.Empty(t, dst.localRecords)
+				return
+			}
+			require.True(t, accepted)
+			require.Len(t, dst.localRecords, 1)
+			record := <-dst.localRecords
+			require.Same(t, packet, record.info.Packet)
+			require.Equal(t, raw, record.info.Packet.Data())
+			require.EqualValues(t, 1, record.metadata.GetRtp().GetSequence())
+			require.NotNil(t, record.local)
+			if tc.direct {
+				require.Equal(t, []string{"packet-level"}, record.direct)
+				require.Equal(t, pipeline.SelectionTokenSet{"packet-level": [32]byte{1}}, record.local.Direct)
+			}
+			if tc.competing {
+				require.Nil(t, record.metadata.GetSip())
+				require.Empty(t, record.inherited)
+				require.Empty(t, record.local.Owners)
+			} else {
+				require.Equal(t, callID, record.metadata.GetSip().GetCallId())
+				require.Equal(t, []string{"signalling"}, record.inherited)
+				require.Equal(t, []pipeline.SelectionTokenSet{{"signalling": [32]byte{1}}}, record.local.Owners)
+			}
+		})
+	}
 }

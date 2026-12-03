@@ -56,24 +56,6 @@ func TestHuntGenericLiveBestEffortStickyRelayFailover(t *testing.T) {
 	cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true")
 	stopHunter := runLiveHunterCommand(t, dir, cmd, func(err error) { assert.NoError(t, err) })
 
-	waitRoute := func(relay *processor.Processor, failovers uint64) {
-		t.Helper()
-		require.Eventually(t, func() bool {
-			s, err := relay.GetHunterStatus(ctx, &management.StatusRequest{HunterId: hunterID})
-			if err != nil || len(s.GetHunters()) != 1 {
-				return false
-			}
-			h := s.GetHunters()[0]
-			stats := h.GetStats()
-			selection := stats.GetProcessorSelection()
-			if h.Status != management.HunterStatus_STATUS_HEALTHY || stats.GetActiveFilters() != 1 ||
-				selection.GetState() != "connected" || selection.GetActiveEndpoint() != relay.ListenAddr() || selection.GetFailoverCount() != failovers {
-				return false
-			}
-			log, err := os.ReadFile(filepath.Join(dir, "hunter.log"))
-			return err == nil && bytes.Contains(log, []byte("Packet capture started"))
-		}, 15*time.Second, 25*time.Millisecond, "hunter did not report active capture and the selected relay")
-	}
 	var expected [][]byte
 	lastBatch := make(map[string]uint64)
 	send := func(marker, relayID string) {
@@ -101,13 +83,13 @@ func TestHuntGenericLiveBestEffortStickyRelayFailover(t *testing.T) {
 		}, 8*time.Second, 20*time.Millisecond, "terminal did not receive marker %q through %s", marker, relayID)
 	}
 
-	waitRoute(primary, 0)
+	waitLiveStickyRoute(t, ctx, dir, hunterID, primary, 0)
 	send("primary", primaryID)
 	stopPrimary()
-	waitRoute(backup, 1)
+	waitLiveStickyRoute(t, ctx, dir, hunterID, backup, 1)
 	send("replacement", backupID)
 	recovered, stopRecovered := startRelay(primaryID, primaryAddr)
-	waitRoute(backup, 1)
+	waitLiveStickyRoute(t, ctx, dir, hunterID, backup, 1)
 	send("primary is available again", backupID)
 	s, err := recovered.GetHunterStatus(ctx, &management.StatusRequest{})
 	require.NoError(t, err)
@@ -121,4 +103,23 @@ func TestHuntGenericLiveBestEffortStickyRelayFailover(t *testing.T) {
 	for i, frame := range expected {
 		require.Equal(t, frame, records[i].frame, "terminal frame %d", i)
 	}
+}
+
+func waitLiveStickyRoute(t *testing.T, ctx context.Context, dir, hunterID string, receiver *processor.Processor, failovers uint64) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		s, err := receiver.GetHunterStatus(ctx, &management.StatusRequest{HunterId: hunterID})
+		if err != nil || len(s.GetHunters()) != 1 {
+			return false
+		}
+		h := s.GetHunters()[0]
+		stats := h.GetStats()
+		selection := stats.GetProcessorSelection()
+		if h.Status != management.HunterStatus_STATUS_HEALTHY || stats.GetActiveFilters() != 1 ||
+			selection.GetState() != "connected" || selection.GetActiveEndpoint() != receiver.ListenAddr() || selection.GetFailoverCount() != failovers {
+			return false
+		}
+		log, err := os.ReadFile(filepath.Join(dir, "hunter.log"))
+		return err == nil && bytes.Contains(log, []byte("Packet capture started"))
+	}, 15*time.Second, 25*time.Millisecond, "hunter did not report active capture and the selected processor")
 }

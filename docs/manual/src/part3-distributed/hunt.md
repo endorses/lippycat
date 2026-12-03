@@ -471,6 +471,8 @@ A live `hunt voip` parser can finish a TCP SIP message before its selection call
 
 Live RTP waiting for a call decision retains the call lifetime and any selection evidence already available. If signalling first selects the call later, the RTP can inherit that decision within the same capture generation. A reused Call-ID or endpoint cannot transfer an earlier dialog’s matches to the new dialog. An independent direct match on the RTP packet can still select it.
 
+If another call claims the endpoint while direct IP matching is in progress, the hunter keeps the original packet and its direct filter IDs. It clears the Call-ID and inherited filter IDs from that endpoint.
+
 Buffered live RTP keeps its own capture interface, link type, timestamp and record lengths. This also applies when SIP on another interface in the same configured mirror domain selects the call.
 
 VoIP hunter with TLS:
@@ -653,6 +655,8 @@ Native HTTP field selection requires complete physical capture records. An indep
 Dedicated HTTP event framing requires complete physical capture records. The `http-completed-selection-v2` profile leaves pending version 1 records in their original spool. Drain them with the previous build and configuration before switching, or use a separate spool.
 
 `--http-buffer-bytes` defaults to 67108864 bytes and bounds aggregate active HTTP retention across interfaces and sessions. In packet mode it covers retained originals, framing, metadata and selection evidence; in event mode it covers active framing, provenance and parser workspace. This is logical accounting, not an RSS limit. The byte limit can refuse another session before `--http-max-sessions` is reached. Connection/inventory trackers, event queues, accepted file analysis and transport custody retain their separate limits.
+
+In packet mode, `lc show config --effective --protocol http` checks the same framing and fixed processor workspace as `hunt http` for live capture and file replay.
 
 Event mode has a combined 1 MiB framing envelope per connection. Body keyword matching requires `--capture-body` and inspects at most `--max-body-size` preview bytes; header and preview limits above the event envelope are rejected before startup. Resource exhaustion stops affected HTTP framing rather than skipping ahead to another header; new admission can require a fresh TCP connection. Reservation refusals contribute to analysis-loss diagnostics without inventing packet loss or missing-event sequence ranges.
 

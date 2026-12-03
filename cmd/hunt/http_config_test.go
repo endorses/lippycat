@@ -5,6 +5,7 @@ package hunt
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -299,13 +300,13 @@ func TestHTTPHunterRetentionSettingsValidateBeforeResources(t *testing.T) {
 	v, command := hunterHTTPModeFixture(t)
 	c, err := resolveHunterHTTPConfig(v, command.Flags())
 	require.NoError(t, err)
-	cfg, err := c.streamProcessorConfig(16)
+	cfg, err := c.PacketProcessorConfig(16)
 	require.NoError(t, err)
 	require.EqualValues(t, 64<<20, cfg.Buffer.MaxBytes)
 	require.Equal(t, 16, cfg.Buffer.MaxPackets)
 	require.Greater(t, cfg.FramingBytes, 0)
 	c.BufferBytes = cfg.FramingBytes
-	_, err = c.streamProcessorConfig(16)
+	_, err = c.PacketProcessorConfig(16)
 	require.ErrorContains(t, err, "buffer_bytes")
 }
 
@@ -322,6 +323,20 @@ func TestHTTPHunterFramingBudgetRejectedDuringEarlyModeValidation(t *testing.T) 
 	v, command := hunterHTTPModeFixture(t)
 	require.NoError(t, command.Flags().Set(hunterconfig.HTTPBufferBytesSetting.Flag, "8"))
 	require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), "buffer_bytes")
+}
+
+func TestHTTPHunterFixedWorkspaceBoundaryDuringEarlyModeValidation(t *testing.T) {
+	v, command := hunterHTTPModeFixture(t)
+	require.NoError(t, command.Flags().Set(hunterconfig.HTTPPortsSetting.Flag, "8000,8080,9090"))
+	config, err := resolveHunterHTTPConfig(v, command.Flags())
+	require.NoError(t, err)
+	cfg, err := config.PacketProcessorConfig(1)
+	require.NoError(t, err)
+	floor := http.HTTPHunterProcessorFixedReservation(cfg) + uint64(cfg.FramingBytes)
+	require.NoError(t, command.Flags().Set(hunterconfig.HTTPBufferBytesSetting.Flag, strconv.FormatUint(floor, 10)))
+	require.ErrorContains(t, validateHunterHTTPMode(v, command.Flags()), "hunter HTTP retention: HTTP byte allowance must exceed fixed workspace and framing reservation "+strconv.FormatUint(floor, 10))
+	require.NoError(t, command.Flags().Set(hunterconfig.HTTPBufferBytesSetting.Flag, strconv.FormatUint(floor+1, 10)))
+	require.NoError(t, validateHunterHTTPMode(v, command.Flags()))
 }
 
 func TestHTTPHunterPacketFactorySharesLiveIngressClock(t *testing.T) {

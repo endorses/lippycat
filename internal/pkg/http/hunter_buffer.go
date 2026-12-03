@@ -10,23 +10,9 @@ import (
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
-	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/google/gopacket/layers"
 )
 
-// HunterBufferConfig contains explicit existing runtime limits. There are no
-// implicit resource defaults. Content bounds each session's graph/proof state;
-// MaxBytes also covers raw originals and their capture metadata across sessions.
-type HunterBufferConfig struct {
-	MaxBytes                                              uint64
-	MaxPackets, MaxSessions, MaxContentBytes, MaxBodySize int
-}
-type HunterSessionKey struct {
-	Scope            observationscope.Scope
-	Prefix           observationscope.Scope
-	Flow             string
-	PolicyGeneration uint64
-}
 type HTTPOriginalID uint64
 type HTTPOriginalRange struct {
 	Direction  int
@@ -35,22 +21,6 @@ type HTTPOriginalRange struct {
 type HTTPOwnerID struct {
 	Direction   int
 	HeaderBegin int64
-}
-type HunterBufferStats struct {
-	RetainedBytes, RetainedRawBytes, RetainedMetadataBytes     uint64
-	RetainedPackets, ActiveSessions, LeasedPackets, Admissions int
-	AbortedSessions, DroppedPackets                            uint64
-}
-type HunterBufferStore struct {
-	mu                   sync.Mutex
-	cfg                  HunterBufferConfig
-	provider             HTTPSelectionProvider
-	sessions             *HunterBufferSession
-	stats                HunterBufferStats
-	closed               bool
-	next                 uint64
-	ordered              bool
-	orderHead, orderTail *hunterOriginal
 }
 type HunterBufferSession struct {
 	store                                     *HunterBufferStore

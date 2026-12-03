@@ -617,14 +617,12 @@ func (h *UDPPacketHandler) handleRTPPacket(pkt capture.PacketInfo, layer *layers
 	}
 	bufCallID := mediaResolutionKey(resolution)
 	sourceEndpoint, destinationEndpoint := hunterEndpointKey(net.JoinHostPort(srcIP, srcPort), scope), hunterEndpointKey(net.JoinHostPort(dstIP, dstPort), scope)
-	inheritedFilterIDs := h.bufferMgr.MatchedFilterIDsForResolution(resolution, sourceEndpoint, destinationEndpoint)
 	if directMatched {
 		// Direct evidence selects this packet independently. Do not also place it
 		// in the call buffer, where a later identity decision could forward it a
 		// second time under different provenance.
-		local := &pipeline.PacketEnvelope{}
-		freezeHunterLocalSelection(local, h.bufferMgr, bufCallID, directProof)
-		h.forwardRTPPacketWithLocalSelection(resolution.CallID, pkt, layer, directFilterIDs, inheritedFilterIDs, nil, local.LocalSelection)
+		callID, inherited, local := h.bufferMgr.directMediaSelection(resolution, sourceEndpoint, destinationEndpoint, directProof)
+		h.forwardRTPPacketWithLocalSelection(callID, pkt, layer, directFilterIDs, inherited, nil, local)
 		return true
 	}
 

@@ -69,7 +69,7 @@ func validateHunterHTTPMode(v *viper.Viper, flags *pflag.FlagSet) error {
 	}
 	// Validate the framing/retention relationship before pre-run debug setup.
 	// Common capture validation supplies the actual positive packet count later.
-	_, err = effective.streamProcessorConfig(1)
+	_, err = effective.PacketProcessorConfig(1)
 	return err
 }
 
@@ -167,18 +167,6 @@ func (c hunterHTTPConfig) processorConfig() http.ProcessorConfig {
 		ContentFilter: http.NewContentFilter(c.Content)}
 }
 
-func (c hunterHTTPConfig) streamProcessorConfig(packetLimit int) (http.HTTPHunterProcessorConfig, error) {
-	stream, framing, err := c.PacketStreamConfig(packetLimit)
-	if err != nil {
-		return http.HTTPHunterProcessorConfig{}, err
-	}
-	result := http.HTTPHunterProcessorConfig{Stream: stream, FramingBytes: framing, Reassembly: pipeline.DefaultReassemblyConfig(), Buffer: http.HunterBufferConfig{MaxBytes: uint64(c.BufferBytes), MaxPackets: packetLimit, MaxSessions: c.MaxSessions, MaxContentBytes: c.BufferBytes, MaxBodySize: c.MaxBodySize}}
-	if err := result.Validate(); err != nil {
-		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter HTTP retention: %w", err)
-	}
-	return result, nil
-}
-
 // eventProcessorConfig maps the same resolved settings into the completed event
 // path. Its aggregate ledger and existing per-connection envelope are additional
 // framing constraints, validated before the runtime allocates capture resources.
@@ -210,7 +198,7 @@ func (c hunterHTTPConfig) applyForwardingConfig(config *hunter.Config) error {
 		config.HTTPPacketProcessorFactory = nil
 		return nil
 	}
-	processor, err := c.streamProcessorConfig(config.BufferSize)
+	processor, err := c.PacketProcessorConfig(config.BufferSize)
 	if err != nil {
 		return err
 	}

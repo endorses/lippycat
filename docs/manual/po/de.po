@@ -46307,3 +46307,11 @@ msgstr "DNS im Paketmodus meldet diese verlorenen Originaldatensätze in `dns_an
 #: src/part4-administration/cli-admin.md:250
 msgid "The optional `dns_analysis_lost_original_records` counts unpublished originals lost during native DNS analysis in `hunt dns` packet mode. A source with this measurement can report zero, and sources without it omit the field. The counter uses the source counter epoch and saturation marker. Processor status and received-batch views show their own snapshots. Older hunters can include these losses in `queue_losses`. Compare event queue loss between sources that have upgraded."
 msgstr "Das optionale Feld `dns_analysis_lost_original_records` zählt unveröffentlichte Originaldatensätze, die bei der nativen DNS-Analyse im Paketmodus von `hunt dns` verloren gehen. Eine Quelle mit dieser Messung kann null melden. Quellen ohne diese Messung lassen das Feld weg. Der Zähler verwendet die Zählerepoche und die Sättigungsmarkierung der Quelle. Der Prozessorstatus und die Ansichten empfangener Stapel zeigen jeweils eigene Momentaufnahmen. Ältere Hunter können diese Verluste in `queue_losses` einbeziehen. Vergleichen Sie Verluste in der Ereigniswarteschlange zwischen aktualisierten Quellen."
+
+#: src/part3-distributed/hunt.md:474
+msgid "If another call claims the endpoint while direct IP matching is in progress, the hunter keeps the original packet and its direct filter IDs. It clears the Call-ID and inherited filter IDs from that endpoint."
+msgstr "Beansprucht ein anderer Anruf den Endpunkt während der direkten IP-Filterprüfung, behält der Hunter das ursprüngliche Paket und seine direkten Filter-IDs bei. Er entfernt die Call-ID und die von diesem Endpunkt geerbten Filter-IDs."
+
+#: src/part3-distributed/hunt.md:659
+msgid "In packet mode, `lc show config --effective --protocol http` checks the same framing and fixed processor workspace as `hunt http` for live capture and file replay."
+msgstr "Im Paketmodus prüft `lc show config --effective --protocol http` für Live-Erfassung und die Wiedergabe von Mitschnittdateien dieselben Anforderungen an die Rahmung und den festen Arbeitsbereich des Prozessors wie `hunt http`."

@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
@@ -104,6 +105,32 @@ func freezeHunterLocalSelection(env *pipeline.PacketEnvelope, buffer *BufferMana
 		return
 	}
 	env.LocalSelection = local.Clone()
+}
+
+// A direct match survives a change of endpoint owner. Snapshot any call
+// attribution and its inherited evidence against the original resolution.
+func (bm *BufferManager) directMediaSelection(resolution callregistry.MediaResolution, source, destination string, direct capturepolicy.FilterSelectionProof) (string, []string, *pipeline.LocalSelectionProof) {
+	bm.mu.Lock()
+	defer bm.mu.Unlock()
+	bm.expireLocked()
+	var local *pipeline.LocalSelectionProof
+	if len(direct) != 0 {
+		local = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(capturepolicy.MergeProofs(nil, direct))}
+	}
+	if !bm.currentResolutionLocked(resolution, source, destination) {
+		return "", nil, local
+	}
+	id := mediaResolutionKey(resolution)
+	if !bm.matchedValidLocked(id) {
+		return resolution.CallID, nil, local
+	}
+	if inherited := bm.selectionProofs[id]; len(inherited) != 0 {
+		if local == nil {
+			local = &pipeline.LocalSelectionProof{}
+		}
+		local.Owners = []pipeline.SelectionTokenSet{pipeline.SelectionTokenSet(capturepolicy.MergeProofs(nil, inherited))}
+	}
+	return resolution.CallID, bm.currentFilterIDsLocked(id), local
 }
 
 // freezeRemoteSignalling retains only the original resolver receipt scalars.

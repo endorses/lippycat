@@ -61,7 +61,6 @@ func buildHunterConfigBase(spec hunterConfigSpec, eventPolicy *eventconfig.Confi
 		EventAnalysis:              eventPolicy,
 		ProcessorAddr:              cmdutil.GetStringConfig("hunter.processor_addr", processorAddr),
 		HunterID:                   cmdutil.GetStringConfig("hunter.hunter_id", hunterID),
-		APIKey:                     viper.GetString("hunter.api_key"),
 		Interfaces:                 cmdutil.GetStringSliceConfig("hunter.interfaces", interfaces),
 		BPFFilter:                  spec.bpfFilter,
 		BufferSize:                 cmdutil.GetIntConfig("hunter.buffer_size", bufferSize),
@@ -353,28 +352,14 @@ func buildHunterConfigChecked(spec hunterConfigSpec, candidates ...hunterCommonC
 }
 
 func resolveHunterAPIKey(v *viper.Viper, flags *pflag.FlagSet) (string, error) {
-	var value any
-	provided := false
-	if flags != nil && flags.Lookup("api-key") != nil && flags.Changed("api-key") {
-		value = flags.Lookup("api-key").Value.String()
-		provided = true
-	} else if env, ok := os.LookupEnv("LIPPYCAT_HUNTER_API_KEY"); ok {
-		value, provided = env, true
-	} else {
-		value = v.Get("hunter.api_key")
-		provided = v.InConfig("hunter.api_key") || (value != nil && value != "")
-		// InConfig treats YAML null as missing. An explicit null credential is
-		// still a malformed setting and must not disable authentication silently.
-		if section, ok := v.Get("hunter").(map[string]any); ok {
-			_, present := section["api_key"]
-			provided = provided || present
-		}
+	setting := cmdutil.StringSetting{
+		Key: "hunter.api_key", Flag: "api-key", Environment: "LIPPYCAT_HUNTER_API_KEY", EnvironmentPrefix: "LIPPYCAT",
 	}
-	if !provided {
+	key, source, err := setting.ResolveWithSource(v, flags)
+	if err == nil && key == "" && source == cmdutil.SourceDefault {
 		return "", nil
 	}
-	key, ok := value.(string)
-	if !ok || key == "" {
+	if err != nil || key == "" {
 		return "", fmt.Errorf("hunter API key must contain 1–4096 printable ASCII bytes")
 	}
 	if err := connection.ValidateAPIKey(key); err != nil {

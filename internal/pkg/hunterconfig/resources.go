@@ -87,6 +87,7 @@ type Resources struct {
 	esp                                                  ESPResolution
 	NoFilterPolicy                                       string
 	filterPolicyMode                                     string
+	liFilterOwner                                        bool
 	SIPPriority                                          SIPPriorityResolution
 	sipRetention                                         sipretentionconfig.Resolution
 	reassembly                                           eventconfig.ReassemblyPolicy
@@ -390,6 +391,7 @@ func Resolve(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 		return Resources{}, fmt.Errorf("invalid hunter.filter_policy configuration")
 	}
 	r.filterPolicyMode = policyConfig.Mode
+	r.liFilterOwner = policyConfig.Owner == "li"
 	r.sources["hunter.filter_policy.mode"] = cmdutil.SourceDefault
 	if v.IsSet("hunter.filter_policy") {
 		r.sources["hunter.filter_policy.mode"] = cmdutil.SourceViper

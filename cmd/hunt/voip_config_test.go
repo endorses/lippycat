@@ -226,6 +226,51 @@ func TestHunterVoIPTransportReportMatchesPacketFilter(t *testing.T) {
 	}
 }
 
+func TestHunterVoIPEventSelectionFlagsMatchEffectiveReport(t *testing.T) {
+	previous, previousFlags := *viper.GetViper(), hunterVoIPFlags
+	t.Cleanup(func() { *viper.GetViper(), hunterVoIPFlags = previous, previousFlags })
+	v, flags := voipConfigFixture(t)
+	*viper.GetViper(), hunterVoIPFlags = *v, flags
+	v = viper.GetViper()
+	v.Set("hunter.processor_addr", "receiver:55555")
+	v.Set("hunter.forward_mode", "events")
+	v.AutomaticEnv()
+	t.Setenv("HUNTER.VOIP.SIGNALLING_POLICY", "none")
+	t.Setenv("HUNTER.VOIP.MEDIA_POLICY", "processor")
+	defaults, err := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
+	require.NoError(t, err)
+	require.Equal(t, "matched", defaults.VoIPSignallingPolicy)
+	require.Equal(t, "local", defaults.VoIPMediaPolicy)
+	_, err = hunterconfig.ResolveVoIP(v, flags)
+	require.NoError(t, err)
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_SIGNALLING_POLICY", "none")
+	_, err = buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
+	require.ErrorContains(t, err, "ordinary matched signalling")
+	_, err = hunterconfig.ResolveVoIP(v, flags)
+	require.ErrorContains(t, err, "ordinary matched signalling")
+	t.Setenv("LIPPYCAT_HUNTER_VOIP_MEDIA_POLICY", "PRIVATE-value")
+	require.NoError(t, flags.Set("media-policy", "local"))
+	require.NoError(t, flags.Set("signalling-policy", "all"))
+	for _, udp := range []string{"false", "true"} {
+		require.NoError(t, flags.Set("udp-only", udp))
+		cfg, startupErr := buildHunterConfigChecked(protocolHunterConfigSpec("voip", ""))
+		resources, diagnosticErr := hunterconfig.ResolveVoIP(v, flags)
+		if udp == "false" {
+			require.ErrorContains(t, startupErr, "ordinary matched signalling and local media selection")
+			require.EqualError(t, diagnosticErr, startupErr.Error())
+			continue
+		}
+		require.NoError(t, startupErr)
+		require.Equal(t, "all", cfg.VoIPSignallingPolicy)
+		require.Equal(t, "local", cfg.VoIPMediaPolicy)
+		require.NoError(t, diagnosticErr)
+		for _, input := range []string{"live", "offline"} {
+			_, err := resources.Report(input)
+			require.NoError(t, err)
+		}
+	}
+}
+
 func TestHunterVoIPExplicitSourcesOverrideMalformedLowerLeaves(t *testing.T) {
 	for _, tc := range []struct{ leaf, raw, env, flag, environment, cli string }{
 		{"udp_only", "[]", hunterVoIPUDPOnlySetting.Environment, "udp-only", "true", "false"},

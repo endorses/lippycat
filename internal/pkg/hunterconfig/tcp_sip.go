@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/smsconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -23,7 +25,8 @@ const (
 
 var (
 	VoIPUDPOnlySetting       = cmdutil.BoolSetting{Key: "hunter.voip.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_VOIP_UDP_ONLY", EnvironmentPrefix: "LIPPYCAT"}
-	VoIPSignallingSetting    = cmdutil.StringSetting{Key: "hunter.voip.signalling_policy", Flag: "signalling-policy", Environment: "LIPPYCAT_HUNTER_VOIP_SIGNALLING_POLICY", Default: "matched"}
+	VoIPSignallingSetting    = cmdutil.StringSetting{Key: "hunter.voip.signalling_policy", Flag: "signalling-policy", Environment: "LIPPYCAT_HUNTER_VOIP_SIGNALLING_POLICY", EnvironmentPrefix: "LIPPYCAT", Default: "matched"}
+	VoIPMediaSetting         = cmdutil.StringSetting{Key: "hunter.voip.media_policy", Flag: "media-policy", Environment: "LIPPYCAT_HUNTER_VOIP_MEDIA_POLICY", EnvironmentPrefix: "LIPPYCAT", Default: "local"}
 	TCPSIPStreamLimitSetting = cmdutil.CountSetting{Key: "voip.max_streams", Flag: "tcp-max-streams", Environment: "LIPPYCAT_VOIP_MAX_STREAMS", EnvironmentPrefix: "LIPPYCAT"}
 	ErrTCPSIPStreamLimit     = errors.New("voip.max_streams (--tcp-max-streams) must be an unsigned decimal integer within the platform int range; positive values may reject new TCP SIP streams")
 	ErrTCPSIPIdle            = errors.New("voip.tcp_sip_idle_timeout (--tcp-sip-idle-timeout) must be a non-negative Go duration representable above zero, or zero for the 120s default")
@@ -101,7 +104,7 @@ func ResolveTCPSIPIdle(v *viper.Viper, flags *pflag.FlagSet) (TCPSIPIdle, cmduti
 
 type tcpSIPResources struct {
 	sms            smsconfig.Resources
-	signalling     voip.SignallingPolicy
+	signalling     capturepolicy.SignallingPolicy
 	callExpiration time.Duration
 	ports          VoIPPortRestrictions
 	idle           TCPSIPIdle
@@ -124,10 +127,11 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	for key, source := range tcp.sms.Sources {
 		r.sources[key] = source
 	}
-	tcp.signalling, err = ResolveVoIPSignalling(v, flags)
+	policies, err := ResolveVoIPCapturePolicies(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}
+	tcp.signalling = policies.Signalling
 	tcp.callExpiration, r.sources[CallExpirationKey], err = ResolveCallExpiration(v, voip.GetConfig().CallExpirationTime)
 	if err != nil {
 		return Resources{}, err
@@ -135,6 +139,17 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	tcp.udpOnly, r.sources[VoIPUDPOnlySetting.Key], err = VoIPUDPOnlySetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err
+	}
+	if r.forwardMode.effective == "events" && !tcp.udpOnly {
+		rules, err := cmdutil.ReadMediaRuleSettings(v, "hunter.voip.media_rules", mediarules.Settings{})
+		if err != nil {
+			return Resources{}, err
+		}
+		// Native learned adapters are supplied programmatically. The CLI's
+		// authority comes from the selected filter owner and media rules.
+		if err := ValidateVoIPEventTCP(policies, !r.liFilterOwner && !rules.Enabled); err != nil {
+			return Resources{}, err
+		}
 	}
 	tcp.idle, r.sources[TCPSIPIdleKey], err = ResolveTCPSIPIdle(v, flags)
 	if err != nil {
@@ -154,17 +169,33 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	return r, nil
 }
 
-// ResolveVoIPSignalling selects and validates the SIP forwarding policy without exposing a rejected value.
-func ResolveVoIPSignalling(v *viper.Viper, flags *pflag.FlagSet) (voip.SignallingPolicy, error) {
-	request, err := VoIPSignallingSetting.Resolve(v, flags)
+// ResolveVoIPCapturePolicies validates the selected policies without exposing a rejected value.
+func ResolveVoIPCapturePolicies(v *viper.Viper, flags *pflag.FlagSet) (capturepolicy.CapturePolicies, error) {
+	signalling, err := VoIPSignallingSetting.Resolve(v, flags)
 	if err != nil {
-		return "", err
+		return capturepolicy.CapturePolicies{}, err
 	}
-	policy, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(request)}).Normalize()
+	media, err := VoIPMediaSetting.Resolve(v, flags)
 	if err != nil {
-		return "", fmt.Errorf("%s must be matched, all or none", VoIPSignallingSetting.Key)
+		return capturepolicy.CapturePolicies{}, err
 	}
-	return policy.Signalling, nil
+	policy, err := (capturepolicy.CapturePolicies{Signalling: capturepolicy.SignallingPolicy(signalling), Media: capturepolicy.MediaPolicy(media)}).Normalize()
+	if err != nil {
+		return capturepolicy.CapturePolicies{}, errors.New("hunter.voip.signalling_policy must be matched, all or none; hunter.voip.media_policy must be local or processor")
+	}
+	return policy, nil
+}
+
+// ValidateVoIPEventTCP checks the authority over the physical TCP contributors.
+func ValidateVoIPEventTCP(policies capturepolicy.CapturePolicies, ordinaryAuthority bool) error {
+	policy, err := policies.Normalize()
+	if err != nil {
+		return errors.New("invalid hunter VoIP capture policies")
+	}
+	if !ordinaryAuthority || policy.Signalling != capturepolicy.SignallingMatched || policy.Media != capturepolicy.MediaLocal {
+		return errors.New("TCP VoIP event selection requires ordinary matched signalling and local media selection")
+	}
+	return nil
 }
 
 // RegisterTCPSIPStreamLimit installs checked count parsing and value-free

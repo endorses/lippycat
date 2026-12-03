@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/mediarules"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
@@ -75,13 +76,8 @@ func (config Config) ValidateVoIPEventMode() error {
 		return errors.New("VoIP event selection requires exclusive event forwarding without packet fallback")
 	}
 	if config.usesVoIPEventTCP() {
-		policy, err := (voip.CapturePolicies{Signalling: voip.SignallingPolicy(config.VoIPSignallingPolicy), Media: voip.MediaPolicy(config.VoIPMediaPolicy)}).Normalize()
-		if err != nil {
-			return err
-		}
-		if policy.Signalling != voip.SignallingMatched || policy.Media != voip.MediaLocal || !config.supportsPhysicalCustodyAuthority() {
-			return errors.New("TCP VoIP event selection requires ordinary matched signalling and local media selection")
-		}
+		policies := voip.CapturePolicies{Signalling: voip.SignallingPolicy(config.VoIPSignallingPolicy), Media: voip.MediaPolicy(config.VoIPMediaPolicy)}
+		return hunterconfig.ValidateVoIPEventTCP(policies, config.supportsPhysicalCustodyAuthority())
 	}
 	return nil
 }

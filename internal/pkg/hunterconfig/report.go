@@ -9,7 +9,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/sipretentionconfig"
-	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
 )
 
 // Report contains only this fixed resource allowlist. It is a local resolved
@@ -191,7 +191,7 @@ func (r Resources) Report(source string) (Report, error) {
 		report.Protocol = "voip"
 		sms := tcp.sms
 		const smsPrefix = "hunter.voip.sms."
-		assemble := tcp.signalling != voip.SignallingNone
+		assemble := tcp.signalling != capturepolicy.SignallingNone
 		add(smsPrefix+"max_assemblies", sms.Assembly.MaxAssemblies, sms.Assembly.MaxAssemblies, "assemblies", "assemblies", "hunter_voip_sms_assembly", "", assemble)
 		add(smsPrefix+"max_bytes", sms.Assembly.MaxBytes, sms.Assembly.MaxBytes, "bytes", "bytes", "hunter_voip_sms_assembly", "", assemble)
 		add(smsPrefix+"max_segments", sms.Assembly.MaxSegments, sms.Assembly.MaxSegments, "segments", "segments", "per_multipart_sms", "", assemble)

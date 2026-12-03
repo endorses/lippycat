@@ -277,6 +277,11 @@ when inline keywords are configured. They show `conditional` with a null
 effective value when the keyword file is the only configured source. The report
 does not read the file or reveal its name or keywords.
 
+For TCP-capable VoIP event forwarding, the report applies the hunter startup
+requirements for matched signalling, local media selection and ordinary
+capture authority. An incompatible configuration results in a field-safe error.
+The checks apply to live capture and file replay.
+
 Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value.
 
 Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report.

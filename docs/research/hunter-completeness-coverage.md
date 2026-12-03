@@ -7205,3 +7205,14 @@ duration strings in YAML retain their meaning. Canonical environment values
 use Go duration syntax. Nonpositive values select the existing defaults.
 Malformed selected values fail before debug, capture or output setup.
 [Tap completion configuration tests](../../cmd/tap/voip_completion_config_test.go).
+
+### VoIP event authority in effective configuration
+
+The dedicated VoIP report uses the hunter’s capture-policy resolver and its TCP
+event authority check before reporting effective values for live or offline
+capture. TCP-capable event forwarding requires ordinary matched signalling and
+local media selection. Packet and UDP-only profiles retain their own startup
+rules. The policy resolver accepts the canonical environment keys and preserves
+the selected YAML aliases. Shared diagnostics use the capture-policy types
+available to the standalone CLI build. [Startup parity](../../cmd/hunt/voip_config_test.go)
+and [diagnostic parity](../../cmd/show/voip_event_config_test.go).

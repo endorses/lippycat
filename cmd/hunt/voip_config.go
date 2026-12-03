@@ -15,7 +15,7 @@ import (
 var hunterVoIPFlags *pflag.FlagSet
 var hunterVoIPUDPOnlySetting = hunterconfig.VoIPUDPOnlySetting
 var hunterVoIPSignallingSetting = hunterconfig.VoIPSignallingSetting
-var hunterVoIPMediaSetting = cmdutil.StringSetting{Key: "hunter.voip.media_policy", Flag: "media-policy", Environment: "LIPPYCAT_HUNTER_VOIP_MEDIA_POLICY", Default: "local"}
+var hunterVoIPMediaSetting = hunterconfig.VoIPMediaSetting
 var hunterVoIPTextSettings = []cmdutil.StringSetting{
 	hunterconfig.VoIPSIPPortsSetting, hunterconfig.VoIPRTPPortRangesSetting, hunterVoIPSignallingSetting, hunterVoIPMediaSetting,
 }
@@ -58,19 +58,8 @@ func resolveHunterVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterVoIPCo
 	if err != nil {
 		return c, err
 	}
-	signalling, err := hunterconfig.ResolveVoIPSignalling(v, flags)
-	if err != nil {
-		return c, err
-	}
-	media, err := hunterVoIPMediaSetting.Resolve(v, flags)
-	if err != nil {
-		return c, err
-	}
-	c.Policies, err = (voip.CapturePolicies{Signalling: signalling, Media: voip.MediaPolicy(media)}).Normalize()
-	if err != nil {
-		return c, fmt.Errorf("hunter.voip.signalling_policy must be matched, all or none; hunter.voip.media_policy must be local or processor")
-	}
-	return c, nil
+	c.Policies, err = hunterconfig.ResolveVoIPCapturePolicies(v, flags)
+	return c, err
 }
 
 func (c hunterVoIPConfig) filterConfig(base string) voip.VoIPFilterConfig {

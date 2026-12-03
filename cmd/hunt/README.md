@@ -952,6 +952,12 @@ For live capture, `hunt voip -i eth0 --forward-mode events` supports TCP SIP con
 
 The ordinary UDP-only event profile now uses version 2. Live and finite TCP-capable event profiles each use version 3 and have distinct spool policies. Before upgrading an affected profile, drain pending events with the previous binary and its configuration, or choose a separate spool for the new profile. Pending events retain their original profile. Packet forwarding and signed custody profiles keep their existing versions.
 
+With SMS keyword filtering and signalling enabled, a dependent SIP reply
+contributes to connection summaries only while the original multipart match
+remains valid and before its deadline. A conflicting retransmission ends that
+match. Before upgrading an affected reliable event profile, drain pending
+records with the previous binary and configuration or use a separate spool.
+
 For live capture and file replay, `hunt voip` uses `voip.call_expiration_time` to expire inactive calls. This applies to packet and event forwarding, including UDP-only capture. Set a positive Go duration with a unit, such as `90s` or `5m`. The hunter rejects an explicit zero. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` overrides the selected YAML value, which can also be written as `hunter.voip.call_expiration_time`. On omission, the hunter uses the active VoIP profile. The balanced profile uses `5m`.
 
 Run `lc show config --effective --protocol voip` with `--source live` or `--source offline` to inspect `voip.call_expiration_time`. The report shows the duration, its effective value in nanoseconds and its source. A source of `default` means the active VoIP profile supplied the duration.

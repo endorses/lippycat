@@ -23,9 +23,10 @@ func mailSelectionFixture(t *testing.T) (*Hunter, *ApplicationFilter, capture.Pa
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	var batches []*pipeline.PacketBatch
-	m := forwarding.New(forwarding.Config{BatchSize: 100, BatchSink: func(batch *pipeline.PacketBatch) error { batches = append(batches, batch); return nil }}, stats.New(), nil, ctx, nil)
+	collector := stats.New()
+	m := forwarding.New(forwarding.Config{BatchSize: 100, BatchSink: func(batch *pipeline.PacketBatch) error { batches = append(batches, batch); return nil }}, collector, nil, ctx, nil)
 	t.Cleanup(func() { cancel(); require.NoError(t, m.Close()) })
-	return &Hunter{applicationFilter: af, packetProducer: m}, af, mailForwardingPacket(t), &batches
+	return &Hunter{applicationFilter: af, packetProducer: m, statsCollector: collector}, af, mailForwardingPacket(t), &batches
 }
 
 func captureMailSelection(t *testing.T, h *Hunter, info capture.PacketInfo) email.MailSelectionSnapshot {

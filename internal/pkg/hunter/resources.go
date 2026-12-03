@@ -112,3 +112,14 @@ func NormalizeResourceConfig(config Config) (Config, error) {
 	config.ShutdownDrainTimeout, config.ShutdownTimeout = shutdown.DrainTimeout, shutdown.Timeout
 	return config, nil
 }
+
+// The Go runtime can reject a channel whose byte count fits in an int.
+// Recover only around the actual allocation, before the hunter opens resources.
+func newHunterBatchQueue(capacity int) (queue chan *pipeline.PacketBatch, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("hunter.batch_queue_size: cannot create channel with %d batches: %v", capacity, cause)
+		}
+	}()
+	return make(chan *pipeline.PacketBatch, capacity), nil
+}

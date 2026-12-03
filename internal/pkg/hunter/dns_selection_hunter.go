@@ -30,9 +30,6 @@ func (h *Hunter) dnsPacketSelectionProvider() *DNSPacketSelectionProvider {
 		if errors.Is(err, forwarding.ErrCaptureProvenance) {
 			return errors.Join(dnscapture.ErrPacketSelectionRejected, err)
 		}
-		if err == nil && h.statsCollector != nil {
-			h.statsCollector.IncrementMatched()
-		}
 		return err
 	}
 	provider := NewDNSPacketSelectionProvider(h.applicationFilter, nil, h.observeDNSPacketMessage, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {

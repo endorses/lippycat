@@ -42733,6 +42733,19 @@ msgstr "`show config` gibt die lokalen Einstellungen als JSON-Objekt aus und ers
 msgid "The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline."
 msgstr "Der Bericht der Version 1 von `show config --effective --source live` enthält angeforderte und effektive Werte sowie Einheiten, Herkunft, Geltungsbereich und Anwendbarkeit. Mit `--source offline` prüfen Sie `hunter.offline.repeat_count` (Gesamtzahl der Durchläufe, Standardwert `1`) und `hunter.offline.pace` (Wiedergabe im Takt der Zeitstempel, Standardwert `false`). Bei Live-Erfassung haben beide Einstellungen den effektiven Wert null. Deaktivierte Festplattenkapazität erscheint als inaktiv. Einstellungen für die Live-Erfassung sind bei Dateieingabe nicht anwendbar."
 
+#: src/part4-administration/cli-admin.md:379
+msgid ""
+"The batch queue row gives the resolved capacity in batches. Hunter "
+"construction creates that channel before inspecting replay files or opening "
+"the packet spool. If the Go runtime rejects the channel size, startup "
+"returns an error naming `hunter.batch_queue_size`."
+msgstr ""
+"Die Zeile für die Stapelwarteschlange gibt die ermittelte Kapazität in "
+"Stapeln an. Der Hunter erstellt diesen Kanal, bevor er Wiedergabedateien "
+"prüft oder den Paketspool öffnet. Wenn die Go-Laufzeit die Kanalgröße "
+"ablehnt, meldet der Start einen Fehler mit dem Namen "
+"`hunter.batch_queue_size`."
+
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "The `promiscuous` row shows whether the hunter requests promiscuous mode on each live capture handle. Its effective value is null for offline input. For both sources, `hunter.no_filter_policy` shows how the hunter handles a published policy with no applicable selectors. The default `deny` selects no packets. An explicit `allow` selects packets within the other capture and forwarding restrictions."
 msgstr "Die Zeile `promiscuous` zeigt, ob der Hunter für jedes Live-Capture-Handle den Promiscuous-Modus anfordert. Bei Dateieingabe ist der effektive Wert null. Für beide Quellen zeigt `hunter.no_filter_policy`, wie der Hunter eine veröffentlichte Richtlinie ohne anwendbare Selektoren behandelt. Mit dem Standardwert `deny` wählt er keine Pakete aus. Mit einem expliziten `allow` wählt er Pakete innerhalb der übrigen Erfassungs- und Weiterleitungsbeschränkungen aus."
@@ -46269,6 +46282,22 @@ msgstr "Bei der Live-Erfassung unterstützt `hunt voip -i eth0 --forward-mode ev
 #: src/part3-distributed/hunt.md:1025
 msgid "The ordinary UDP-only event profile now uses version 2. Live and finite TCP-capable event profiles each use version 3 and have distinct spool policies. Before upgrading an affected profile, drain pending events with the previous binary and its configuration, or choose a separate spool for the new profile. Pending events retain their original profile. Packet forwarding and signed custody profiles keep their existing versions."
 msgstr "Das reguläre reine UDP-Ereignisprofil verwendet jetzt Version 2. Die TCP-fähigen Ereignisprofile für die Live-Erfassung und die endliche Wiedergabe verwenden jeweils Version 3 und haben unterschiedliche Spool-Richtlinien. Bevor Sie ein betroffenes Profil aktualisieren, übertragen Sie ausstehende Ereignisse mit der bisherigen Binärdatei und ihrer Konfiguration oder wählen Sie für das neue Profil einen separaten Spool. Ausstehende Ereignisse behalten ihr ursprüngliches Profil. Die Profile für Paketweiterleitung und signierte Verwahrungsbestätigungen behalten ihre bisherigen Versionen."
+
+#: src/part3-distributed/hunt.md:1043
+msgid ""
+"With SMS keyword filtering and signalling enabled, a dependent SIP reply "
+"contributes to connection summaries only while the original multipart match "
+"remains valid and before its deadline. A conflicting retransmission ends that "
+"match. Before upgrading an affected reliable event profile, drain pending "
+"records with the previous binary and configuration or use a separate spool."
+msgstr ""
+"Bei aktiviertem SMS-Schlüsselwortfilter und aktiver Signalisierung trägt "
+"eine zugehörige SIP-Antwort nur dann zur Verbindungszusammenfassung bei, "
+"wenn der Treffer für die ursprüngliche mehrteilige Nachricht noch gültig "
+"ist und seine Frist noch läuft. Eine widersprüchliche Wiederholung hebt "
+"den Treffer auf. Arbeiten Sie vor dem Upgrade eines betroffenen "
+"zuverlässigen Ereignisprofils ausstehende Datensätze mit der bisherigen "
+"Binärdatei und Konfiguration ab oder verwenden Sie einen getrennten Spool."
 
 #: src/part4-administration/cli-admin.md:252
 msgid "The optional `capture_queue_destination_refused_packet_products` and `capture_queue_shutdown_refused_packet_products` count dequeued products rejected before selection by a reliable destination or by shutdown, respectively. Both are subsets of `capture_queue_retired_packet_products` and share the source counter epoch and saturation marker. A reporting gate can publish zero. Older sources and sources without the corresponding gate omit the field. Processor status and received-batch views keep separate snapshots."

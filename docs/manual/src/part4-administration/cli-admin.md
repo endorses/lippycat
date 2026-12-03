@@ -376,6 +376,8 @@ lc show config
 
 The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline.
 
+The batch queue row gives the resolved capacity in batches. Hunter construction creates that channel before inspecting replay files or opening the packet spool. If the Go runtime rejects the channel size, startup returns an error naming `hunter.batch_queue_size`.
+
 The report shows three independent detector limits for live and offline capture. `detector.max_flows` counts flows, `detector.max_cache_entries` counts cached results, and `detector.max_sip_ip_pairs` counts SIP endpoint pairs.
 
 For hunters that process SIP, `voip.sip_retained_payload_bytes` and `voip.sip_retained_metadata_bytes` show the separate byte limits shared across the producer’s SIP buffers. The report shows the configured limits for both live capture and file replay.

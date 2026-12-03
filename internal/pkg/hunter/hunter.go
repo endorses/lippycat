@@ -439,7 +439,10 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 }
 
 func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hunterShutdownState) (_ *Hunter, result error) {
-	var err error
+	batchQueue, err := newHunterBatchQueue(config.BatchQueueSize)
+	if err != nil {
+		return nil, err
+	}
 	// The recovery-only open authenticates the existing checkpoint and refuses
 	// unsealed stores before any payload recovery or cleanup. Keep its exclusive
 	// owner through construction; it is never opened twice.
@@ -562,13 +565,6 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		Processors:                     append([]failover.Endpoint(nil), config.Processors...),
 	}, ctx)
 
-	// Determine batch queue size (default or configured)
-	batchQueueSize := config.BatchQueueSize
-	if batchQueueSize == 0 {
-		// Default: 1000 batches (matches forwarding manager default)
-		batchQueueSize = 1000
-	}
-
 	h = &Hunter{
 		packetSpool:           recoverySpool,
 		packetStartupClock:    clock,
@@ -581,8 +577,8 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		detectorLimits:        detectorLimits,
 		statsCollector:        stats.New(),
 		captureManager:        captureManager,
-		batchQueue:            make(chan *pipeline.PacketBatch, batchQueueSize),
-		batchQueueSize:        batchQueueSize,
+		batchQueue:            batchQueue,
+		batchQueueSize:        cap(batchQueue),
 		batchQueueEpoch:       rand.Text(),
 	}
 	if h.usingVoIPEventSink() {

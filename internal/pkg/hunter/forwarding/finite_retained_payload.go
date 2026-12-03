@@ -63,6 +63,35 @@ func (m *Manager) advanceFinitePublisher(observer replayObservationProcessor, at
 // its input and metadata through this call. The ordered native caller must hold
 // no parser or policy locks. Each attempt rechecks the original authority.
 func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
+	return m.publishDetachedRetainedPacket(ctx, envelope, metadata, false)
+}
+
+// PublishMatchedRetainedPacket records an independently selected native original
+// at staging admission. A nil context selects immediate, nonwaiting publication.
+func (m *Manager) PublishMatchedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {
+	if ctx == nil {
+		return m.publishImmediateRetainedPacket(envelope, metadata, true)
+	}
+	return m.publishDetachedRetainedPacket(ctx, envelope, metadata, true)
+}
+
+func (m *Manager) publishImmediateRetainedPacket(envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata, recordMatch bool) error {
+	full, err := m.tryAddObservedPacket(envelope, func() error {
+		if err := grpcadapter.SetMetadataWithPool(envelope, metadata, m.config.ForwardingPayloadPool); err != nil {
+			return fmt.Errorf("normalize retained packet metadata: %w", err)
+		}
+		return nil
+	}, nil, observedAdmission{recordMatch: recordMatch})
+	if err != nil && envelope != nil && envelope.ReleaseSIPResult != nil {
+		envelope.ReleaseForwardingPayload()
+	}
+	if full {
+		m.SendBatch()
+	}
+	return err
+}
+
+func (m *Manager) publishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata, recordMatch bool) error {
 	if envelope != nil && (!m.config.PreserveTCPOriginals && (len(envelope.TCPOriginals) != 0 || len(envelope.TCPOriginalOrdinals) != 0) ||
 		!m.config.PreserveFragmentedTCPOriginals && len(envelope.TCPOriginalFragmentCompletions) != 0) {
 		envelope.ReleaseLocalSelection()
@@ -70,19 +99,7 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if !m.usesFinitePublication() {
-		full, err := m.AddObservedPacketWithPreparation(envelope, func() error {
-			if err := grpcadapter.SetMetadataWithPool(envelope, metadata, m.config.ForwardingPayloadPool); err != nil {
-				return fmt.Errorf("normalize retained packet metadata: %w", err)
-			}
-			return nil
-		})
-		if err != nil && envelope != nil && envelope.ReleaseSIPResult != nil {
-			envelope.ReleaseForwardingPayload()
-		}
-		if full {
-			m.SendBatch()
-		}
-		return err
+		return m.publishImmediateRetainedPacket(envelope, metadata, recordMatch)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -108,7 +125,7 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 	}
 	for {
 		changed := pool.Changes()
-		full, err := m.tryPublishDetachedRetainedPacket(ctx, envelope, reserve)
+		full, err := m.tryPublishDetachedRetainedPacket(ctx, envelope, reserve, recordMatch)
 		if err == nil {
 			if full {
 				return m.sealBatch(ctx)
@@ -140,14 +157,14 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 	}
 }
 
-func (m *Manager) tryPublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, reserve func(*pipeline.BatchCapturePolicy) error) (bool, error) {
+func (m *Manager) tryPublishDetachedRetainedPacket(ctx context.Context, envelope *pipeline.PacketEnvelope, reserve func(*pipeline.BatchCapturePolicy) error, recordMatch bool) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	if !m.allowSelectedProduct(envelope) {
 		return false, ErrCaptureProvenance
 	}
-	return m.tryAddObservedPacket(envelope, nil, reserve, true)
+	return m.tryAddObservedPacket(envelope, nil, reserve, observedAdmission{retrying: true, recordMatch: recordMatch})
 }
 
 // A finite caller already owns this selected envelope while waiting to stage

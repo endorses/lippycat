@@ -42563,6 +42563,19 @@ msgstr "`show config` mostra un mapa JSON de la configuració local amb les cred
 msgid "The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Disabled disk capacity is inactive, and live capture settings are inapplicable offline."
 msgstr "L’informe de versió 1 de `show config --effective --source live` inclou els valors sol·licitats i efectius, les unitats, l’origen, l’àmbit i l’aplicabilitat. Utilitzeu `--source offline` per consultar `hunter.offline.repeat_count` (nombre total de passades, per defecte `1`) i `hunter.offline.pace` (reproducció al ritme de les marques de temps, per defecte `false`). Tots dos mostren un valor efectiu nul per a la captura en directe. La capacitat de disc desactivada apareix com a inactiva, i els paràmetres de captura en directe no s’apliquen a la lectura de fitxers."
 
+#: src/part4-administration/cli-admin.md:379
+msgid ""
+"The batch queue row gives the resolved capacity in batches. Hunter "
+"construction creates that channel before inspecting replay files or opening "
+"the packet spool. If the Go runtime rejects the channel size, startup "
+"returns an error naming `hunter.batch_queue_size`."
+msgstr ""
+"La fila de la cua de lots indica la capacitat resolta en nombre de lots. "
+"El hunter crea aquest canal abans d’inspeccionar els fitxers de reproducció "
+"o d’obrir la cua persistent de paquets. Si l’entorn d’execució de Go "
+"rebutja la mida del canal, l’arrencada retorna un error que indica "
+"`hunter.batch_queue_size`."
+
 #: src/part4-administration/cli-admin.md src/appendices/command-reference.md
 msgid "The `promiscuous` row shows whether the hunter requests promiscuous mode on each live capture handle. Its effective value is null for offline input. For both sources, `hunter.no_filter_policy` shows how the hunter handles a published policy with no applicable selectors. The default `deny` selects no packets. An explicit `allow` selects packets within the other capture and forwarding restrictions."
 msgstr "La fila `promiscuous` indica si el hunter sol·licita el mode promiscu per a cada descriptor de captura en directe. Amb entrada de fitxers, el valor efectiu és nul. Per a totes dues fonts, `hunter.no_filter_policy` indica com el hunter tracta una política publicada sense selectors aplicables. Amb el valor per defecte `deny`, no selecciona cap paquet. Amb un `allow` explícit, selecciona els paquets que compleixen les altres restriccions de captura i reenviament."
@@ -46087,6 +46100,22 @@ msgstr "Per a la captura en directe, `hunt voip -i eth0 --forward-mode events` a
 #: src/part3-distributed/hunt.md:1025
 msgid "The ordinary UDP-only event profile now uses version 2. Live and finite TCP-capable event profiles each use version 3 and have distinct spool policies. Before upgrading an affected profile, drain pending events with the previous binary and its configuration, or choose a separate spool for the new profile. Pending events retain their original profile. Packet forwarding and signed custody profiles keep their existing versions."
 msgstr "El perfil ordinari d’esdeveniments només UDP ara utilitza la versió 2. Els perfils d’esdeveniments que admeten TCP per a captura en directe i per a reproducció finita utilitzen cadascun la versió 3 i tenen polítiques de cua persistent diferents. Abans d’actualitzar un perfil afectat, buideu la cua d’esdeveniments pendents amb el binari anterior i la seva configuració, o trieu una cua persistent separada per al perfil nou. Els esdeveniments pendents conserven el seu perfil original. Els perfils de reenviament de paquets i de custòdia signada conserven les versions existents."
+
+#: src/part3-distributed/hunt.md:1043
+msgid ""
+"With SMS keyword filtering and signalling enabled, a dependent SIP reply "
+"contributes to connection summaries only while the original multipart match "
+"remains valid and before its deadline. A conflicting retransmission ends that "
+"match. Before upgrading an affected reliable event profile, drain pending "
+"records with the previous binary and configuration or use a separate spool."
+msgstr ""
+"Amb el filtratge d’SMS per paraules clau i la senyalització activats, una "
+"resposta SIP dependent només contribueix als resums de connexió mentre la "
+"coincidència del missatge multipart original continua vigent i abans que "
+"en venci el termini. Una retransmissió conflictiva posa fi a aquesta "
+"coincidència. Abans d’actualitzar un perfil fiable d’esdeveniments afectat, "
+"buideu els registres pendents amb el binari i la configuració anteriors o "
+"feu servir una cua persistent separada."
 
 #: src/part4-administration/cli-admin.md:252
 msgid "The optional `capture_queue_destination_refused_packet_products` and `capture_queue_shutdown_refused_packet_products` count dequeued products rejected before selection by a reliable destination or by shutdown, respectively. Both are subsets of `capture_queue_retired_packet_products` and share the source counter epoch and saturation marker. A reporting gate can publish zero. Older sources and sources without the corresponding gate omit the field. Processor status and received-batch views keep separate snapshots."

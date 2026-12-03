@@ -6476,6 +6476,17 @@ and vet partitions passed, and the acceleration package ran on a CUDA device.
 [hunter startup tests](../../cmd/hunt/gpu_config_test.go) and
 [command reference](../../cmd/show/README.md).
 
+### Hunter batch queue construction
+
+Hunter startup creates the forwarding channel before inspecting replay files
+or opening the packet spool. A size that Go cannot represent returns an error
+naming `hunter.batch_queue_size`. The static effective report shows the
+resolved capacity in batches. The regression verifies the early failure for
+both finite input and reliable packet setup, plus normal channel construction
+and a size that overflows the runtime's allocation arithmetic.
+[Hunter resource tests](../../internal/pkg/hunter/resources_test.go) and
+[configuration diagnostics](../../cmd/show/README.md).
+
 ### Integrated activation, recovery and shutdown checks
 
 A hunter stopped during capture activation drains its acknowledged prefix. A full native output queue fences a concurrent policy replacement. Two inputs with colliding call identifiers produce separate processor output. A finite tap with a one-record budget drains four originals through the processor into its PCAP. [Startup and shutdown](../../internal/pkg/hunter/startup_shutdown_test.go), [policy replacement](../../internal/pkg/hunter/finite_policy_backpressure_integration_test.go), [scoped processor output](../../internal/pkg/processor/live_output_scope_test.go) and [bounded tap output](../../cmd/tap/forwarding_payload_integration_test.go).
@@ -7426,6 +7437,27 @@ one contributor then blocks both a queued response and a newly arriving one.
 [native tap tests](../../internal/pkg/processor/source/sms_late_output_test.go)
 and [hunter send tests](../../internal/pkg/hunter/voip_sms_group_selection_test.go).
 
+### Multipart SMS selection in VoIP event forwarding
+
+With SMS keyword filtering and signalling enabled, a dependent event decision
+inherits the earliest deadline of the original multipart contributors. The
+scoped original transaction also supplies the report's current eligibility.
+The connection summary retains already accepted packets. The mTLS fixture
+submits two selected parts and an RP-ACK. A SIP reply one nanosecond before
+the deadline yields four packet observations. At the deadline or after a
+conflicting retransmission, the summary ends at the RP-ACK and contains
+three. Each run receives one connection event and zero raw packets.
+
+The reliable analysis fingerprint identifies the revised keyword-selection
+behavior. Recovery preserves pending events under their original fingerprint.
+A drained spool can start a new session. The tests also cover reports waiting
+when multipart selection completes, standalone SMS lifetimes and independent
+capture scopes with identical SIP identifiers.
+[Actual command tests](../../cmd/hunt/sms_event_lifetime_test.go),
+[controller tests](../../internal/pkg/smsflow/clock_test.go),
+[recovery tests](../../internal/pkg/hunter/event_policy_recovery_test.go)
+and [operator upgrade instructions](../../cmd/hunt/README.md).
+
 ### Disk overflow selection proof retention
 
 Best-effort disk overflow reserves forwarding metadata for its proof
@@ -7676,6 +7708,46 @@ with the same SMS text.
 [Remote subscription and PCAP tests](../../internal/pkg/remotecapture/live_display_export_test.go),
 [SMS and call-cache tests](../../internal/pkg/remotecapture/sms_test.go) and
 [remote watch manual](../manual/src/part4-administration/watch-remote.md#packet-view).
+
+### Original identity across supported capture profiles
+
+Native capture and file replay count original records at the reader boundary.
+Filtering, queue refusal and derivation have separate observations. File input
+retains each source and physical record position through packet processing.
+Packet-view recipes and explicit representation types identify the decoded
+view used for analysis or selection. Existing direct and relayed receiver
+tests verify the physical bytes, link type, captured and wire lengths and
+timestamp at the output boundary. Classic PCAP export requires physically
+representable records and one link type.
+[Hunter capture counts](../../internal/pkg/hunter/original_record_test.go),
+[file reader tests](../../internal/pkg/hunter/capture/offline_integration_test.go),
+[wire representations](../../internal/pkg/packetwire/offline_provenance_test.go)
+and [processor exports](../../internal/pkg/processor/pcap/offline_output_test.go).
+
+A receiver can record one logical packet product and write several verified
+physical original records. Connection accounting counts each physical input
+in a verified fragment group, and DNS consumes the reassembled datagram once.
+Native tap retains file ownership when several inputs reuse tuples or fragment
+identifiers. Remote monitoring uses the received analysis view and saves the
+physical framing of supported records.
+[Direct and relayed packet receiver](../../cmd/hunt/offline_tcp_originals_events_integration_test.go),
+[live fragment receiver](../../internal/pkg/processor/live_fragment_ingress_test.go),
+[finite fragment receiver](../../internal/pkg/processor/prepared_udp_fragment_events_test.go),
+[native tap replay](../../cmd/tap/fragmented_tcp_originals_test.go) and
+[remote subscription and PCAP tests](../../internal/pkg/remotecapture/live_display_export_test.go).
+
+### Matched originals in native protocol publishers
+
+Dedicated HTTP and email count each retained native original when forwarding
+accepts it into staging. DNS and TLS record their matches at the same
+boundary. Counting before the batch can seal makes the cumulative match count
+available in a size-one batch and in source heartbeats. Tests verify a selected
+HTTP request, SMTP originals with overlapping rules, admission retry after
+temporary pressure and a refused product. Successful RPC handoff retains its
+own count.
+[HTTP and source tests](../../internal/pkg/hunter/http_ingress_test.go),
+[email reception tests](../../internal/pkg/hunter/mail_selection_path_test.go)
+and [finite admission tests](../../internal/pkg/hunter/forwarding/finite_retained_payload_test.go).
 
 ### Generic live packet capture with sticky relay failover
 

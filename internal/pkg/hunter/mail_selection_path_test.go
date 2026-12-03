@@ -99,14 +99,22 @@ func TestMailSelectionActualCaptureToSealedBatch(t *testing.T) {
 			// finish before absence is asserted, without a timing-only negative check.
 			require.Eventually(t, func() bool { return processor.GetBufferStats().ActiveBuffers == 0 }, time.Second, time.Millisecond)
 			manager.SendBatch()
+			heartbeat := collector.ToProto(0)
+			require.EqualValues(t, len(batches), heartbeat.PacketsMatched)
+			require.Zero(t, heartbeat.GetBestEffortHandedOffPacketProducts())
 			if !tt.selected {
 				require.Empty(t, batches)
 				return
 			}
 			require.GreaterOrEqual(t, len(batches), 6)
 			var bodyOriginals int
+			var matched uint64
 			for len(batches) > 0 {
 				batch := <-batches
+				matched++
+				require.Len(t, batch.Packets, 1)
+				require.Equal(t, matched, batch.Stats.FilteredMatched)
+				require.Equal(t, matched, batch.Stats.SelectedPacketProducts)
 				require.Equal(t, []byte("capture-lifetime"), batch.SignedCapturePolicy)
 				for _, env := range batch.Packets {
 					original, ok := byRaw[string(env.Data)]

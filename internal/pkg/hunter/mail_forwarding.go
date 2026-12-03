@@ -10,7 +10,6 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
-	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 )
 
 // RecordEmailLoss keeps semantic loss notices separate from the known number
@@ -74,20 +73,5 @@ func (h *Hunter) forwardRetainedPacketWithContext(ctx context.Context, info capt
 	}
 	env.ReleaseCaptureSelection = releaseSelection
 	transferred = true
-	if ctx != nil {
-		return manager.PublishDetachedRetainedPacket(ctx, env, metadata)
-	}
-	full, err := manager.AddObservedPacketWithPreparation(env, func() error {
-		if err := grpcadapter.SetMetadataWithPool(env, metadata, h.forwardingPayloadPool); err != nil {
-			return fmt.Errorf("normalize retained packet metadata: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	if full {
-		manager.SendBatch()
-	}
-	return nil
+	return manager.PublishMatchedRetainedPacket(ctx, env, metadata)
 }

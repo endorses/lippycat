@@ -33,6 +33,9 @@ type Config struct {
 	MaxPendingBytes    int
 	// CheckedFileIsolation is set by ordinary native file capture owners.
 	CheckedFileIsolation bool `json:"-" yaml:"-" mapstructure:"-"`
+	// EventMultipartSelection binds event reports to the original assembly
+	// and its lifetime. Its presence is part of the native event policy.
+	EventMultipartSelection bool `json:"event_multipart_selection_v1,omitempty" yaml:"-" mapstructure:"-"`
 }
 
 // Entry has already passed baseline capture selection. Current revalidates that
@@ -64,10 +67,11 @@ type queuedEntry struct {
 type decision struct {
 	entriesLease             *sipretention.Lease
 	lease                    *sipretention.Lease
-	start                    time.Time
+	deadline                 time.Time
 	fingerprint              [32]byte
 	known, allowed, rejected bool
 	group, reference         string
+	eventParentTransaction   string
 	entries                  []queuedEntry
 	responseFingerprint      [32]byte
 	responseSeen             bool
@@ -502,10 +506,40 @@ func (c *Controller) process(entry Entry, detached context.Context) (forwarded b
 		}
 		return false, nil
 	}
+	// An RP report can have its own SIP transaction and no assembly ID.
+	// Carry the earliest contributing deadline into every dependent decision,
+	// including reports already queued when the multipart match completes.
+	if c.config.EventMultipartSelection && d.group != "" {
+		deadline := d.deadline
+		for _, part := range group {
+			if part.deadline.Before(deadline) {
+				deadline = part.deadline
+			}
+		}
+		for _, candidate := range all {
+			candidate.expireBy(deadline)
+		}
+		for _, report := range all[len(group):] {
+			report.bindEventParent(c.references[report.reference])
+		}
+	}
 	for _, candidate := range all {
 		candidate.allowed = true
 	}
 	return c.release(detached, all, &r.SMS.Assembly)
+}
+
+// A report has no assembly ID. Its decision's existing backing allowance
+// therefore covers this fixed-length transaction key in place of that ID.
+// The original parent cannot be replaced before the report's shared deadline.
+func (d *decision) bindEventParent(parent referenceDecision) {
+	d.eventParentTransaction = strings.Clone(parent.transaction)
+}
+
+func (d *decision) expireBy(deadline time.Time) {
+	if deadline.Before(d.deadline) {
+		d.deadline = deadline
+	}
 }
 
 func (c *Controller) newDecision(key string, now time.Time) *decision {
@@ -519,7 +553,7 @@ func (c *Controller) newDecision(key string, now time.Time) *decision {
 	if c.retentionErr != nil {
 		return nil
 	}
-	d := &decision{start: now, lease: lease}
+	d := &decision{deadline: now.Add(c.config.Assembly.Lifetime), lease: lease}
 	c.transactions[strings.Clone(key)] = d
 	return d
 }
@@ -613,6 +647,10 @@ func (c *Controller) control(detached context.Context, scope, key string, d *dec
 				return false, nil
 			}
 			if parent.allowed {
+				if c.config.EventMultipartSelection && parent.group != "" {
+					d.expireBy(parent.deadline)
+					d.bindEventParent(ref)
+				}
 				if g := parent.multipartGroup; g != nil {
 					ok, err := g.retainCurrent(1)
 					if !ok {
@@ -660,6 +698,14 @@ func (c *Controller) control(detached context.Context, scope, key string, d *dec
 }
 
 func (c *Controller) response(detached context.Context, d *decision, e Entry) (bool, error) {
+	if d.eventParentTransaction != "" && d.allowed {
+		// A later conflict rejects every contributor but does not rewrite
+		// observations already published into the connection event.
+		parent := c.transactions[d.eventParentTransaction]
+		if parent == nil || !parent.allowed || parent.rejected {
+			c.reject(d)
+		}
+	}
 	if d.rejected {
 		discard(e)
 		return false, nil
@@ -970,7 +1016,7 @@ func discard(e Entry) {
 func (c *Controller) expire(now time.Time) {
 	c.assembler.ExpireDiscard(now)
 	for key, d := range c.transactions {
-		deadline := d.start.Add(c.config.Assembly.Lifetime)
+		deadline := d.deadline
 		if g := d.multipartGroup; g != nil && g.deadline.Before(deadline) {
 			deadline = g.deadline
 		}

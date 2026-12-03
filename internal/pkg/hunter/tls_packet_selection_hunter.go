@@ -19,9 +19,6 @@ func (h *Hunter) tlsPacketSelectionProvider() *TLSPacketSelectionProvider {
 		if errors.Is(err, forwarding.ErrCaptureProvenance) {
 			return errors.Join(tlscapture.ErrPacketSelectionRejected, err)
 		}
-		if err == nil && h.statsCollector != nil {
-			h.statsCollector.IncrementMatched()
-		}
 		return err
 	}
 	provider := NewTLSPacketSelectionProvider(h.applicationFilter, nil, func(info capture.PacketInfo, metadata *data.PacketMetadata, guard func(*pipeline.PacketEnvelope) bool, release func()) error {

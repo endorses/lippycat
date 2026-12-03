@@ -202,6 +202,7 @@ func runVoIPHunt(cmd *cobra.Command, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	streamConfig.SMS.EventMultipartSelection = config.ForwardMode == "events" && policies.Signalling != voip.SignallingNone && len(streamConfig.SMS.Keywords) != 0
 	config.BindVoIPEventNativeSelection(streamConfig)
 	if err := hunter.ValidateSecurityConfig(config); err != nil {
 		return err

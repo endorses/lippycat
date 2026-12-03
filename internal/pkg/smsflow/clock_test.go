@@ -1,10 +1,12 @@
 package smsflow
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/stretchr/testify/require"
@@ -62,7 +64,7 @@ func TestControllerPrivateClockMarksDoNotRestampEarlierCallbacks(t *testing.T) {
 	first.Result.Timestamp = time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.False(t, process(t, c, first))
 	for _, decision := range c.transactions {
-		require.True(t, at.Equal(decision.start))
+		require.True(t, at.Add(time.Minute).Equal(decision.deadline))
 	}
 	clock.Advance(at.Add(time.Minute))
 	c.ExpireCurrent()
@@ -127,4 +129,87 @@ func TestControllerObservationClockBindingRequiresKnownAdmissionMark(t *testing.
 	used := newController(t, Config{})
 	used.Expire(time.Time{})
 	require.Error(t, used.SetObservationClock(observationclock.NewReplay()))
+}
+
+func TestEventReportTransactionInheritsOnlyMultipartDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		multipart, reportBeforeMatch bool
+	}{
+		{"multipart report after match", true, false},
+		{"multipart report before match", true, true},
+		{"single message", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const lifetime = time.Minute
+			c := newController(t, Config{Keywords: []string{"hello"}, Assembly: sms.Config{Lifetime: lifetime}, EventMultipartSelection: true})
+			defer c.Close()
+			at := observationTime
+			rec := &recorder{}
+			observe := func(label string, r pipeline.SIPResult, offset time.Duration) {
+				t.Helper()
+				r.Timestamp = at.Add(offset)
+				process(t, c, rec.entry(label, r))
+			}
+			reference := uint8(17)
+			if tc.multipart {
+				observe("first", request("first", 1, partMessage(1, "hel")), 0)
+				reference = 2
+			} else {
+				observe("single", request("single", 1, textMessage("hello")), 0)
+			}
+			report := control("report", reference)
+			if tc.reportBeforeMatch {
+				observe("report", report, time.Second)
+			}
+			if tc.multipart {
+				observe("second", request("second", 1, partMessage(2, "lo")), 2*time.Second)
+			}
+			if !tc.reportBeforeMatch {
+				observe("report", report, 3*time.Second)
+			}
+			observe("eligible response", response(report, 180), lifetime-time.Nanosecond)
+			require.Contains(t, rec.labels(), "report")
+			require.Contains(t, rec.labels(), "eligible response")
+			observe("later response", response(report, 200), lifetime)
+			require.Equal(t, !tc.multipart, slices.Contains(rec.labels(), "later response"))
+		})
+	}
+}
+
+func TestEventReportKeepsOriginalScopedTransactionAfterConflict(t *testing.T) {
+	for _, order := range []string{"report first", "report after match"} {
+		t.Run(order, func(t *testing.T) {
+			owner := sipretention.New(8<<20, 8<<20)
+			c := boundController(t, Config{Keywords: []string{"hello"}, EventMultipartSelection: true}, owner)
+			rec := &recorder{}
+			observe := func(source, label string, r pipeline.SIPResult) bool {
+				t.Helper()
+				r.Packet.Source.CaptureEpoch = source
+				return process(t, c, rec.entry(label, r))
+			}
+			report := control("report", 2)
+			for _, scope := range []string{"first source", "second source"} {
+				first := request("first", 1, partMessage(1, "hel"))
+				second := request("second", 1, partMessage(2, "lo"))
+				require.False(t, observe(scope, "part 1", first))
+				if order == "report first" {
+					require.False(t, observe(scope, "RP-ACK", report))
+				}
+				require.True(t, observe(scope, "part 2", second))
+				if order == "report after match" {
+					require.True(t, observe(scope, "RP-ACK", report))
+				}
+				require.True(t, observe(scope, "provisional", response(report, 180)))
+			}
+			require.Len(t, rec.delivered, 8)
+			require.False(t, observe("first source", "changed first part", request("first", 1, partMessage(1, "bad"))))
+			require.False(t, observe("first source", "reply after conflict", response(report, 200)))
+			require.True(t, observe("second source", "reply for independent group", response(report, 200)))
+			require.Len(t, rec.delivered, 9)
+			c.Close()
+			require.Zero(t, owner.Snapshot().PayloadBytes)
+			require.Zero(t, owner.Snapshot().MetadataBytes)
+		})
+	}
 }

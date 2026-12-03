@@ -61,12 +61,13 @@ func TestDetachedFiniteRetainedPublicationFlushesAndWaitsWithoutPartialCharge(t 
 		sender.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
 		sender.ReleaseAdmission()
 		started := time.Now()
-		require.NoError(t, producer.PublishDetachedRetainedPacket(t.Context(), first, metadata))
+		require.NoError(t, producer.PublishMatchedRetainedPacket(t.Context(), first, metadata))
 		result := make(chan error, 1)
-		go func() { result <- producer.PublishDetachedRetainedPacket(t.Context(), second, metadata) }()
+		go func() { result <- producer.PublishMatchedRetainedPacket(t.Context(), second, metadata) }()
 		synctest.Wait()
 		require.Empty(t, result)
 		require.Len(t, queue.batches, 1)
+		require.EqualValues(t, 1, collector.GetMatched(), "waiting for payload capacity does not admit a match")
 		require.Empty(t, stream.batches)
 		require.Equal(t, productBytes, pool.Snapshot().Bytes)
 		require.Nil(t, second.Metadata)
@@ -79,6 +80,8 @@ func TestDetachedFiniteRetainedPublicationFlushesAndWaitsWithoutPartialCharge(t 
 		for i, expected := range []*pipeline.PacketEnvelope{first, second} {
 			batch := <-stream.batches
 			requireReplayQueueBatch(t, batch, uint64(i+1), expected)
+			require.EqualValues(t, i+1, batch.GetStats().GetFilteredMatched())
+			require.EqualValues(t, i+1, batch.GetStats().GetSelectedPacketProducts())
 			require.Equal(t, "detached mail", batch.GetPackets()[0].GetMetadata().GetEmail().GetSubject())
 		}
 		require.Zero(t, time.Since(started))
@@ -86,6 +89,12 @@ func TestDetachedFiniteRetainedPublicationFlushesAndWaitsWithoutPartialCharge(t 
 		require.NotNil(t, collector.ToProto(0).ForwardingPayloadRefusedPacketProducts)
 		require.Zero(t, collector.ToProto(0).GetForwardingPayloadRefusedPacketProducts())
 		require.Zero(t, pool.Snapshot().Bytes)
+		rejected := replayQueuePacket(t, 3)
+		rejected.Source.CapturePolicyGeneration = producer.captureGeneration
+		rejected.CurrentCaptureSelection = func() bool { return false }
+		require.ErrorIs(t, producer.PublishMatchedRetainedPacket(t.Context(), rejected, metadata), ErrCaptureProvenance)
+		require.EqualValues(t, 2, collector.ToProto(0).PacketsMatched)
+		require.EqualValues(t, 1, collector.ToProto(0).GetPrequeueBoundaryRefusedPacketProducts())
 	})
 }
 

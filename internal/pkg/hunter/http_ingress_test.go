@@ -65,6 +65,11 @@ func TestConcreteHTTPHunterPreservesOriginalsThroughProducerSeal(t *testing.T) {
 	producer.SendBatch()
 	require.Len(t, batches, 1)
 	require.Len(t, batches[0].Packets, 2)
+	heartbeat := h.statsCollector.ToProto(0)
+	require.EqualValues(t, 2, heartbeat.PacketsMatched)
+	require.Equal(t, heartbeat.PacketsMatched, batches[0].Stats.FilteredMatched)
+	require.EqualValues(t, 2, batches[0].Stats.SelectedPacketProducts)
+	require.Zero(t, heartbeat.GetBestEffortHandedOffPacketProducts())
 	for i, info := range []capture.PacketInfo{first, second} {
 		got := batches[0].Packets[i]
 		require.Equal(t, info.Packet.Data(), got.Data)

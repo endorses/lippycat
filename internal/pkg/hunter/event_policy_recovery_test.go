@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/events/protoadapter"
 	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
@@ -40,6 +41,8 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
 		{name: "finite VoIP TCP profile pending UDP", change: "VoIP TCP", reject: true},
 		{name: "finite VoIP TCP profile drained UDP", change: "VoIP TCP", drained: true, rotate: true},
+		{name: "previous VoIP multipart pending", change: "VoIP multipart deadline", reject: true},
+		{name: "previous VoIP multipart drained", change: "VoIP multipart deadline", drained: true, rotate: true},
 		{name: "previous live VoIP UDP pending", change: "VoIP UDP v1", reject: true},
 		{name: "previous live VoIP UDP drained", change: "VoIP UDP v1", drained: true, rotate: true},
 		{name: "previous finite VoIP UDP pending", change: "VoIP file UDP v1", reject: true},
@@ -118,6 +121,11 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			case "VoIP TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 				config.OfflineFiles = []string{input.Name()}
+			case "VoIP multipart deadline":
+				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+				stream := voip.DefaultConfig()
+				stream.SMS.Keywords = []string{"hello"}
+				config.BindVoIPEventNativeSelection(*stream)
 			case "VoIP UDP v1":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 			case "VoIP file UDP v1":
@@ -239,6 +247,11 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			require.NoError(t, spool.Close())
 			next := old.Clone()
 			switch tc.change {
+			case "VoIP multipart deadline":
+				stream := voip.DefaultConfig()
+				stream.SMS.Keywords = []string{"hello"}
+				stream.SMS.EventMultipartSelection = true
+				config.BindVoIPEventNativeSelection(*stream)
 			case "changed VoIP":
 				config.VoIPSignallingPolicy = "all"
 			case "VoIP TCP", "VoIP live TCP":

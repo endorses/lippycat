@@ -74,7 +74,7 @@ func (m *Manager) tryAddFiniteRaw(envelope *pipeline.PacketEnvelope, prepare fun
 	if !m.allowSelectedProduct(envelope) {
 		return false, ErrCaptureProvenance
 	}
-	return m.tryAddObservedPacket(envelope, prepare, nil, true)
+	return m.tryAddObservedPacket(envelope, prepare, nil, observedAdmission{retrying: true})
 }
 
 func (m *Manager) checkFiniteRawCoexistence(buffer *capture.PacketBuffer, envelope *pipeline.PacketEnvelope, metadata *data.PacketMetadata) error {

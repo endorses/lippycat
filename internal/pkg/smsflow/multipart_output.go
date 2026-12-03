@@ -236,7 +236,7 @@ func (c *Controller) bindMultipartOutput(decisions []*decision, count int) error
 			}
 			g.proofs = append(g.proofs, multipartProof{current, lease})
 			g.beginCheck = e.MultipartOutput.BeginCheck
-			deadline := d.start.Add(c.config.Assembly.Lifetime)
+			deadline := d.deadline
 			if len(g.proofs) == 1 || deadline.Before(g.deadline) {
 				g.deadline = deadline
 			}

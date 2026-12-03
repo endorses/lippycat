@@ -3,13 +3,16 @@
 package hunter
 
 import (
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
+	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,4 +82,44 @@ func TestSIPPriorityLibraryConfigOwnsPortsAndRejectsInvalidLimits(t *testing.T) 
 		_, err := New(Config{ProcessorAddr: "processor:55555", SIPPriority: policy})
 		require.ErrorContains(t, err, "sip_priority")
 	}
+}
+
+func TestBatchQueueRuntimeRangeBeforeSourceAndSpool(t *testing.T) {
+	if runtime.GOARCH != "amd64" || runtime.Compiler != "gc" {
+		t.Skip("requires a statically countable queue larger than the amd64 virtual address space")
+	}
+	t.Setenv("LIPPYCAT_PRODUCTION", "")
+	// At eight bytes per slot this would need 2^58 bytes. The runtime
+	// rejects it at the channel size check, without allocating the storage.
+	slots := uint64(1) << 55
+	for _, mode := range []string{"finite", "reliable"} {
+		t.Run(mode, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "state")
+			config := packetAccessPreflightConfig(t, root)
+			if mode == "finite" {
+				config.FilterPolicy = filterpolicy.Config{}
+				config.Packets = packetforwarding.Config{}
+				config.OfflineFiles = []string{filepath.Join(root, "missing.pcap")}
+			}
+			config.BatchQueueSize = int(slots)
+			_, _, err := normalizeHunterConstruction(config)
+			require.NoError(t, err)
+			h, err := New(config)
+			require.Nil(t, h)
+			require.ErrorContains(t, err, "hunter.batch_queue_size")
+			require.NoDirExists(t, root)
+		})
+	}
+}
+
+func TestHunterBatchQueueAllocation(t *testing.T) {
+	// Multiplying MaxInt slots by pointer width overflows uintptr on both
+	// 32- and 64-bit targets, so this call never attempts to allocate storage.
+	queue, err := newHunterBatchQueue(math.MaxInt)
+	require.Nil(t, queue)
+	require.ErrorContains(t, err, "hunter.batch_queue_size")
+
+	queue, err = newHunterBatchQueue(3)
+	require.NoError(t, err)
+	require.Equal(t, 3, cap(queue))
 }

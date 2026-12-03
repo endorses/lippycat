@@ -96,7 +96,7 @@ func TestPrequeueBoundaryRefusesConcreteEnvelopeBeforeStaging(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = manager.tryPublishDetachedRetainedPacket(ctx, validPacket(), nil)
+	_, err = manager.tryPublishDetachedRetainedPacket(ctx, validPacket(), nil, false)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, manager.Close())
 	_, err = manager.AddObservedPacket(validPacket())

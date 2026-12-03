@@ -66,6 +66,12 @@ released together on a match, with their original provenance and timestamps.
 Responses and associated RP acknowledgements/errors follow the admitted
 exchange. No text match is inferred from a control message alone.
 
+In dedicated VoIP event forwarding, a reply to an associated report counts
+toward the connection summary only while the original multipart match remains
+valid and before its deadline. A conflicting retransmission ends that match.
+Drain pending records from an affected reliable event spool with the previous
+binary and configuration before upgrading, or use a separate spool.
+
 Nonmatching or undecodable messages are suppressed only while filtering is
 enabled. An incomplete, expired, conflicting, or resource-limited multipart
 message does not become a match. Pending retained packets are released from

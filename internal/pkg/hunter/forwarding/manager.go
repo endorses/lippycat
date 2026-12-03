@@ -2561,12 +2561,17 @@ func (m *Manager) AddObservedPacket(envelope *pipeline.PacketEnvelope) (bool, er
 // Preparation must not wait for capacity or reenter the producer. Ordinary
 // callers retain the historical preparation order.
 func (m *Manager) AddObservedPacketWithPreparation(envelope *pipeline.PacketEnvelope, prepare func() error) (bool, error) {
-	return m.tryAddObservedPacket(envelope, prepare, nil, false)
+	return m.tryAddObservedPacket(envelope, prepare, nil, observedAdmission{})
+}
+
+type observedAdmission struct {
+	retrying    bool
+	recordMatch bool // Native original matched; count once before this batch can seal.
 }
 
 // A retrying raw producer still owns its metadata and original after ErrFull.
 // Native callbacks cannot wait while they hold their parser or policy boundary.
-func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepare func() error, reserve func(*pipeline.BatchCapturePolicy) error, retrying bool) (full bool, err error) {
+func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepare func() error, reserve func(*pipeline.BatchCapturePolicy) error, admission observedAdmission) (full bool, err error) {
 	if prepare != nil && !m.usesFinitePublication() {
 		if err := prepare(); err != nil {
 			m.recordMetadataPreparationFailure(err, false)
@@ -2577,7 +2582,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		prepare = nil
 	}
 	if m.initErr != nil {
-		if !retrying {
+		if !admission.retrying {
 			envelope.ReleaseLocalSelection()
 			envelope.ReleasePreparedMetadata()
 		}
@@ -2590,7 +2595,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 	}
 	defer func() {
 		m.batchMu.Unlock()
-		if err != nil && !retrying {
+		if err != nil && !admission.retrying {
 			envelope.ReleaseLocalSelection()
 			envelope.ReleasePreparedMetadata()
 		}
@@ -2606,7 +2611,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		envelope.Source.ObservationDomain, envelope.Source.ObservationDomainKnown = m.config.ObservationDomain(envelope.Source.InterfaceName)
 	}
 	requireObservedGeneration := m.requiresObservedGeneration()
-	if requireObservedGeneration || retrying {
+	if requireObservedGeneration || admission.retrying {
 		generation := envelope.Source.CapturePolicyGeneration
 		allowed := m.config.CaptureAllowed
 		if generation == 0 || generation != m.captureGeneration || allowed == nil && requireObservedGeneration || allowed != nil && !allowed(time.Now()) {
@@ -2635,7 +2640,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 	}
 	if prepare != nil {
 		if err := prepare(); err != nil {
-			if !retrying {
+			if !admission.retrying {
 				m.recordMetadataPreparationFailure(err, false)
 				m.markFiniteReplayProductionIncomplete(err)
 			}
@@ -2650,7 +2655,7 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 	policy := m.newBatchPolicy()
 	if err := reserve(policy); err != nil {
 		failure := fmt.Errorf("reserve selected packet payload: %w", err)
-		if !retrying {
+		if !admission.retrying {
 			m.markFiniteReplayProductionIncomplete(failure)
 			m.recordPayloadAdmissionFailure(err)
 			return false, err
@@ -2661,6 +2666,9 @@ func (m *Manager) tryAddObservedPacket(envelope *pipeline.PacketEnvelope, prepar
 		m.currentBatchPolicy = policy
 	}
 	m.currentBatch = append(m.currentBatch, envelope)
+	if admission.recordMatch {
+		m.statsCollector.IncrementMatched()
+	}
 	m.observeStaging()
 	return len(m.currentBatch) >= m.config.BatchSize, nil
 }

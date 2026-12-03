@@ -11,7 +11,6 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
-	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	tlscapture "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -244,7 +243,6 @@ func TestTLSPacketProofRejectsForeignMatcherAndSealingGuard(t *testing.T) {
 	require.NoError(t, err)
 	allowed := true
 	released := 0
-	h.statsCollector = stats.New()
 	require.NoError(t, selected.ForwardRetained(info, &data.PacketMetadata{}, func() bool { return allowed }, func() { released++ }))
 	require.EqualValues(t, 1, h.statsCollector.GetMatched())
 	allowed = false

@@ -256,6 +256,11 @@ The effective report shows `hunter.filter_policy.mode` for live and offline capt
 
 The version 1 report from `show config --effective --source live` includes requested and effective values, units, source, scope and applicability. Use `--source offline` to inspect `hunter.offline.repeat_count` (total passes, default `1`) and `hunter.offline.pace` (timestamp pacing, default `false`). Both show a null effective value for live capture. Live capture settings are inapplicable offline.
 
+The batch queue row gives the resolved capacity in batches. Hunter construction
+creates the channel before inspecting replay files or opening the packet spool.
+If the Go runtime rejects the channel size, startup returns an error naming
+`hunter.batch_queue_size`.
+
 The common and VoIP reports include the source and startup values for
 `hunter.voip_filter.enabled`, `hunter.voip_filter.gpu_backend` and
 `hunter.voip_filter.gpu_batch_size`. Dedicated VoIP always enables its matcher.

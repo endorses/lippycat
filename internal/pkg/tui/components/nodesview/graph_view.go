@@ -252,7 +252,7 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 
 		// Add node type badge
 		nodeTypeBadge := buildNodeTypeBadge(proc.NodeType, proc.CaptureInterfaces)
-		procHeader = nodeTypeBadge + " " + procHeader
+		procHeader = nodeTypeBadge + " " + nodeDisplayText(procHeader)
 
 		// Add depth indicator to header
 		if proc.HierarchyDepth >= 0 {
@@ -268,7 +268,7 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 		procLines = append(procLines, procHeader)
 		// Only add address line if different from header
 		if proc.ProcessorID != "" {
-			procLines = append(procLines, proc.Address)
+			procLines = append(procLines, nodeDisplayText(proc.Address))
 		}
 
 		// Add latency estimate if available
@@ -285,7 +285,7 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 		// not for processors that are connecting or have never been connected yet
 		if !proc.Reachable && proc.ConnectionState == ProcessorConnectionStateFailed {
 			if proc.UnreachableReason != "" {
-				procLines = append(procLines, fmt.Sprintf("⚠ Unreachable: %s", proc.UnreachableReason))
+				procLines = append(procLines, fmt.Sprintf("⚠ Unreachable: %s", nodeDisplayText(proc.UnreachableReason)))
 			} else {
 				procLines = append(procLines, "⚠ Unreachable")
 			}
@@ -422,13 +422,13 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 				// Hunter header (centered, bold)
 				hunterName := fmt.Sprintf("Hunter-%d", hIdx+1)
 				if hunter.ID != "" {
-					hunterName = hunter.ID
+					hunterName = nodeDisplayText(hunter.ID)
 					hunterName = TruncateString(hunterName, hunterBoxWidth-4)
 				}
 				headerLines = append(headerLines, hunterName)
 
 				// IP address (shortened) (centered, bold)
-				ip := hunter.Hostname
+				ip := nodeDisplayText(hunter.Hostname)
 				ip = TruncateString(ip, hunterBoxWidth-4)
 				headerLines = append(headerLines, ip)
 
@@ -444,7 +444,7 @@ func RenderGraphView(params GraphViewParams) GraphViewResult {
 				iface := "any"
 				ifaceLabel := "Interface:"
 				if len(hunter.Interfaces) > 0 {
-					iface = strings.Join(hunter.Interfaces, ", ")
+					iface = nodeDisplayText(strings.Join(hunter.Interfaces, ", "))
 					if len(hunter.Interfaces) > 1 {
 						ifaceLabel = "Interfaces:"
 					}

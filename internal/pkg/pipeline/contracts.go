@@ -264,6 +264,7 @@ func (p *PacketEnvelope) ReleaseLocalSelection() {
 
 // PacketBatch preserves transport ordering provenance while keeping packets normalized.
 type PacketBatch struct {
+	diskSourceText      *payloadbudget.MetadataCredit
 	capturePolicyLease  *payloadbudget.Lease
 	SignedCapturePolicy []byte
 	Source              SourceProvenance

@@ -7529,6 +7529,17 @@ annotation follows the existing raw packet admission policy.
 [Hunter queue and disk replay tests](../../internal/pkg/hunter/forwarding/radius_observation_budget_test.go)
 and [native tap tests](../../internal/pkg/processor/source/metadata_budget_test.go).
 
+### Best-effort disk replay source metadata
+
+Best-effort replay funds retained source identifiers and interface names before
+removing a disk record. One backing allocation shares repeated text across a
+restored batch. A temporary refusal preserves the record, an exact-fit retry
+reads it, and an impossible record settles its known packet count once.
+Retiring one selected product leaves the source text funded for the other
+products until their batch settles. Live source strings belong to their
+configuration or capture owner.
+[Disk replay and live ownership tests](../../internal/pkg/hunter/forwarding/disk_source_budget_test.go).
+
 ### Queued direct RADIUS filter withdrawal
 
 At a queued output boundary, a directly attributed ordinary RADIUS packet
@@ -7568,6 +7579,16 @@ packet or call record using synthetic identities.
 [Hunter tests](../../internal/pkg/voip/sip_party_diagnostics_hunter_test.go),
 [buffer and call aggregation tests](../../internal/pkg/voip/sip_party_diagnostics_test.go)
 and [manual](../manual/src/part5-advanced/security.md#call-id-sanitization).
+
+### Remote Nodes display labels
+
+The remote Nodes tree, table and graph render received labels as single-line
+text before fitting them to the view. This covers identities, hostnames,
+addresses, interface names, node type labels and unreachable reasons. The
+graph and tables use the original IDs and addresses for selection and
+commands. The regression checks multiline input, aligned rows and graph
+hit-testing.
+[Nodes rendering tests](../../internal/pkg/tui/components/nodesview).
 
 ### HTTP packet framing in effective configuration
 
@@ -7936,6 +7957,20 @@ focused race tests passed.
 | Email | [Combined SMTP, POP3 and IMAP originals](#combined-mail-replay-through-the-packet-receiver) | [SMTP in both event profiles](#smtp-replay-custody-at-the-processor) |
 | RADIUS | [Selected request and response with independent receiver association](#radius-replay-through-the-packet-receiver) | [Local group selection, configured ports and both event profiles](#native-radius-event-selection-and-reliable-recovery) |
 
+The selected-original tests verify bytes and attribution together. DNS
+tests cover coalesced ownership, independent IP selection and response
+inheritance. HTTP, TLS and email test the complete filter-ID sets on captured
+contributors and recheck selection at publication. Live RADIUS uses typed
+response inheritance, and finite replay derives its local association from
+the retained originals. The VoIP and SMS tests cover direct and inherited
+filters and late dependent replies at the output boundary.
+[DNS publication](../../internal/pkg/hunter/dns_native_path_test.go),
+[HTTP publication](../../internal/pkg/hunter/http_selection_test.go),
+[TLS publication](../../internal/pkg/hunter/tls_packet_selection_test.go),
+[email publication](../../internal/pkg/hunter/mail_packet_selection_test.go),
+[RADIUS response inheritance](../../internal/pkg/hunter/forwarding/radius_test.go)
+and [SMS handoff tests](../../internal/pkg/hunter/voip_sms_group_selection_test.go).
+
 The shared custody paths also have actual receiver tests for destination
 blocking, sticky failover, restart and delivery after re-enablement. Dedicated
 DNS and TLS tests verify native selection into the same reliable packet spool.
@@ -7943,6 +7978,33 @@ DNS and TLS tests verify native selection into the same reliable packet spool.
 [reliable event destination tests](../../internal/pkg/hunter/event_destination_failover_integration_test.go),
 [DNS native packet custody](../../internal/pkg/hunter/dns_reliable_path_test.go) and
 [TLS native packet custody](../../internal/pkg/hunter/tls_reliable_path_test.go).
+
+### Native tap and distributed command parity
+
+HTTP and RADIUS compare both routes on the same captured originals. The
+VoIP commands use the same fixture and expected negotiated packets and
+connection summaries. The DNS, TLS and SMTP command tests verify selected
+completion in both distributed forwarding and native tap. Both SMS paths
+preserve finite file ownership when applying a multipart keyword selector.
+[HTTP comparison](../../cmd/hunt/http_command_parity_test.go),
+[RADIUS comparison](../../cmd/hunt/radius_command_replay_test.go),
+[hunter VoIP](../../cmd/hunt/voip_negotiation_replay_test.go),
+[native VoIP](../../cmd/tap/voip_negotiation_replay_test.go),
+[DNS completion](../../cmd/tap/dns_events_integration_test.go),
+[TLS completion](../../cmd/tap/tls_client_hello_events_integration_test.go),
+[SMTP completion](../../cmd/tap/smtp_completion_events_integration_test.go)
+and [native SMS](../../cmd/tap/sms_file_path_test.go).
+
+The ECH tests cover hunter selection and processor retries. SSH and DNS
+notices run through the hunter and the local log paths. Ordinary role builds
+and LI exclusion qualify builds without the optional implementations. The
+file replay comparisons use local capture files and loopback transport.
+[ECH receiver](../../internal/pkg/processor/ech_transport_test.go),
+[hunter SSH](../../internal/pkg/hunter/ssh_path_test.go),
+[tap SSH](../../cmd/tap/ssh_path_test.go),
+[hunter DNS notices](../../internal/pkg/hunter/dns_notice_path_test.go),
+[tap DNS notices](../../cmd/tap/dns_notice_path_test.go) and
+[role checks](../../scripts/check-build-matrix.sh).
 
 ### Fragmented TCP SIP originals in multi-file native tap replay
 

@@ -5,7 +5,6 @@ package nodesview
 import (
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/endorses/lippycat/api/gen/management"
@@ -19,7 +18,7 @@ func FragmentDiagnosticLines(value *management.FragmentTelemetry, available bool
 	if !available || !fragmenttelemetry.Valid(value) {
 		return []string{"Fragments: unavailable"}
 	}
-	epoch := TruncateString(cleanFragmentText(value.CaptureEpoch), 80)
+	epoch := TruncateString(nodeDisplayText(value.CaptureEpoch), 80)
 	v4, v6 := value.Ipv4, value.Ipv6
 	return []string{
 		fmt.Sprintf("Fragments: %s; capture epoch %s", value.Mode, epoch),
@@ -47,15 +46,6 @@ func fragmentReasons(r *management.FragmentRejectionReasons) string {
 	return fmt.Sprintf("%smalformed=%d overlap_conflict=%d header_conflict=%d terminal_conflict=%d invalidated=%d datagram_limit=%d fragment_limit=%d payload_limit=%d datagram_fragment_limit=%d", qualifier, r.Malformed, r.OverlapConflict, r.HeaderConflict, r.TerminalConflict, r.Invalidated, r.DatagramLimit, r.FragmentLimit, r.PayloadLimit, r.DatagramFragmentLimit)
 }
 
-func cleanFragmentText(value string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, value)
-}
-
 func renderFragmentSnapshots(hunters []types.HunterInfo, width int) string {
 	if len(hunters) == 0 {
 		return ""
@@ -63,7 +53,7 @@ func renderFragmentSnapshots(hunters []types.HunterInfo, width int) string {
 	var result strings.Builder
 	result.WriteString("\nFragment reconstruction (per capture; not raw packet drops)\n")
 	for _, hunter := range hunters {
-		fmt.Fprintf(&result, "  %s [%s]\n", cleanFragmentText(hunter.ID), cleanFragmentText(hunter.ProcessorAddr))
+		fmt.Fprintf(&result, "  %s [%s]\n", nodeDisplayText(hunter.ID), nodeDisplayText(hunter.ProcessorAddr))
 		available := !hunter.StatsUnavailable && (hunter.SourceStatsReported == nil || *hunter.SourceStatsReported)
 		for _, line := range FragmentDiagnosticLines(hunter.Fragments, available) {
 			fmt.Fprintf(&result, "    %s\n", line)

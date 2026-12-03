@@ -264,9 +264,9 @@ func RenderTreeView(params TableViewParams) (string, int) {
 		if !proc.Reachable && proc.ConnectionState == ProcessorConnectionStateFailed {
 			depthIndicator += "✗"
 		}
-		procLine = fmt.Sprintf(" %s %s 📡 %s %s", securityIcon, depthIndicator, buildNodeTypeBadge(proc.NodeType, proc.CaptureInterfaces), proc.Address)
+		procLine = fmt.Sprintf(" %s %s 📡 %s %s", securityIcon, depthIndicator, buildNodeTypeBadge(proc.NodeType, proc.CaptureInterfaces), nodeDisplayText(proc.Address))
 		if proc.ProcessorID != "" {
-			procLine += " [" + proc.ProcessorID + "]"
+			procLine += " [" + nodeDisplayText(proc.ProcessorID) + "]"
 		}
 		procLine += fmt.Sprintf(" (%d hunters)", proc.TotalHunters)
 		procLine = withChangeLabel(procLine, change.Label, max(0, params.Width-lipgloss.Width(treePrefix)-1))
@@ -282,7 +282,7 @@ func RenderTreeView(params TableViewParams) (string, int) {
 		// Show unreachable reason if processor is not reachable (only for failed connections)
 		if !proc.Reachable && proc.ConnectionState == ProcessorConnectionStateFailed && proc.UnreachableReason != "" {
 			unreachableStyle := lipgloss.NewStyle().Foreground(params.Theme.ErrorColor).Faint(true)
-			unreachableLine := fmt.Sprintf("    ⚠ Unreachable: %s", proc.UnreachableReason)
+			unreachableLine := fmt.Sprintf("    ⚠ Unreachable: %s", nodeDisplayText(proc.UnreachableReason))
 			b.WriteString(unreachableStyle.Render(unreachableLine) + "\n")
 			linesRendered++
 		}
@@ -428,11 +428,11 @@ func RenderTreeView(params TableViewParams) (string, int) {
 			}
 			params.HunterLines[linesRendered] = globalIndex
 			status := statusCell(statusIcon, statusColor, change.StatusChanged, params.Quiet)
-			id := withChangeLabel(hunter.ID, change.Label, widths[1])
+			id := withChangeLabel(nodeDisplayText(hunter.ID), change.Label, widths[1])
 			row := nodeTableLine(widths,
 				status+activityMarker(change.Activity),
 				changeAccent(id, change.Label != "", params.Quiet, params.Theme),
-				GetHunterModeBadge(hunter.Capabilities, params.Theme), hunter.Hostname, uptimeStr,
+				GetHunterModeBadge(hunter.Capabilities, params.Theme), nodeDisplayText(hunter.Hostname), uptimeStr,
 				resourceAccent(fitCell(cpu, widths[5]), change.CPU, isSelected, params.Theme),
 				resourceAccent(fitCell(memory, widths[6]), change.Memory, isSelected, params.Theme),
 				cellAccent(fitCell(captured, widths[7]), change.CapturedChanged, params.Quiet, params.Theme.SuccessColor),
@@ -558,8 +558,8 @@ func RenderFlatView(params TableViewParams) (string, int) {
 		isSelected := i == params.SelectedIndex
 		row := nodeTableLine(widths,
 			statusCell(statusText, statusColor, change.StatusChanged, params.Quiet)+activityMarker(change.Activity),
-			changeAccent(withChangeLabel(hunter.ID, change.Label, widths[1]), change.Label != "", params.Quiet, params.Theme),
-			"", hunter.Hostname, uptime,
+			changeAccent(withChangeLabel(nodeDisplayText(hunter.ID), change.Label, widths[1]), change.Label != "", params.Quiet, params.Theme),
+			"", nodeDisplayText(hunter.Hostname), uptime,
 			resourceAccent(fitCell(cpu, widths[5]), change.CPU, isSelected, params.Theme),
 			resourceAccent(fitCell(memory, widths[6]), change.Memory, isSelected, params.Theme),
 			cellAccent(fitCell(captured, widths[7]), change.CapturedChanged, params.Quiet, params.Theme.SuccessColor),
@@ -599,7 +599,7 @@ func buildNodeTypeBadge(nodeType management.NodeType, captureInterfaces []string
 	if nodeType == management.NodeType_NODE_TYPE_TAP {
 		badge := "[TAP]"
 		if len(captureInterfaces) > 0 {
-			badge += " " + strings.Join(captureInterfaces, ",")
+			badge += " " + nodeDisplayText(strings.Join(captureInterfaces, ","))
 		}
 		return badge
 	}

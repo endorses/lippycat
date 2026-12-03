@@ -162,6 +162,8 @@ When a live packet carries a verified decoding recipe, the packet view uses the 
 
 ### Nodes View {#nodes-view}
 
+Received node labels display on one line. Node selection and operations use the registered identifiers and addresses.
+
 | Key                    | Action                                      |
 | ---------------------- | ------------------------------------------- |
 | `↑` / `↓` or `j` / `k` | Navigate node list                          |

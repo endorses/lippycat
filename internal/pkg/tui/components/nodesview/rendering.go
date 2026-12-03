@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -24,6 +25,16 @@ const (
 	ProcessorConnectionStateConnected
 	ProcessorConnectionStateFailed
 )
+
+// nodeDisplayText keeps received node labels on one terminal line.
+func nodeDisplayText(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, value)
+}
 
 // TruncateString truncates a string to maxLen with ellipsis if needed
 func TruncateString(s string, maxLen int) string {

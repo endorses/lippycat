@@ -127,7 +127,7 @@ func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay 
 			return err
 		}
 	}
-	return nil
+	return b.reserveDiskReplaySourceText(replay)
 }
 
 // adoptDiskReplayRADIUS completes a privately held replay envelope after its

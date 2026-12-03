@@ -78,6 +78,7 @@ func (b *PacketBatch) ReleaseForwardingPayload() {
 		return
 	}
 	b.capturePolicyLease.Release()
+	b.diskSourceText.Close()
 	for _, packet := range b.Packets {
 		packet.ReleaseForwardingPayload()
 	}

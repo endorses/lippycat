@@ -11,6 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/endorses/lippycat/api/gen/management"
@@ -236,6 +237,73 @@ func TestNodeChangeColorsAndQuietAcrossThemeAndColorProfiles(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestNodeLabelsRenderOnOneLineAndKeepSelectionKeys(t *testing.T) {
+	fixture := func(separator string) (ProcessorInfo, map[NodeKey]NodeChanges) {
+		proc, _ := changeRenderingFixture()
+		hunter := &proc.Hunters[0]
+		proc.Address = "p" + separator + "addr"
+		proc.ProcessorID = "p" + separator + "id"
+		proc.NodeType = management.NodeType_NODE_TYPE_TAP
+		proc.CaptureInterfaces = []string{"tap" + separator + "if"}
+		proc.ConnectionState = ProcessorConnectionStateFailed
+		proc.UnreachableReason = "link" + separator + "down"
+		hunter.ProcessorAddr = proc.Address
+		hunter.ID = "h" + separator + "id"
+		hunter.Hostname = "h" + separator + "host"
+		hunter.Interfaces = []string{"h" + separator + "if"}
+		return proc, map[NodeKey]NodeChanges{
+			{ProcessorAddr: proc.Address, HunterID: hunter.ID}: {Label: "NEW"},
+		}
+	}
+	clean, cleanChanges := fixture(" ")
+	received, receivedChanges := fixture("\n")
+	for _, view := range []struct {
+		name   string
+		render func(TableViewParams) (string, int)
+	}{{"tree", RenderTreeView}, {"flat", RenderFlatView}} {
+		t.Run(view.name, func(t *testing.T) {
+			render := func(proc ProcessorInfo, changes map[NodeKey]NodeChanges) (string, int) {
+				return view.render(TableViewParams{Processors: []ProcessorInfo{proc}, Hunters: proc.Hunters, SelectedIndex: 0, Width: 160, Theme: themes.Solarized(), HunterLines: map[int]int{}, ProcessorLines: map[int]int{}, Changes: changes})
+			}
+			want, selected := render(clean, cleanChanges)
+			got, actual := render(received, receivedChanges)
+			require.Equal(t, selected, actual)
+			require.Equal(t, want, got)
+			row := strings.Split(ansi.Strip(got), "\n")[actual]
+			require.Contains(t, row, "h host")
+			require.Contains(t, row, "h id NEW")
+			if view.name == "tree" {
+				require.Contains(t, ansi.Strip(got), "[TAP] tap if")
+				require.Contains(t, ansi.Strip(got), "Unreachable: link down")
+			}
+		})
+	}
+
+	renderGraph := func(proc ProcessorInfo, changes map[NodeKey]NodeChanges) GraphViewResult {
+		return RenderGraphView(GraphViewParams{Processors: []ProcessorInfo{proc}, Hunters: proc.Hunters, Width: 160, SelectedIndex: 0, Theme: themes.Solarized(), Changes: changes})
+	}
+	expected := renderGraph(clean, cleanChanges)
+	actual := renderGraph(received, receivedChanges)
+	for _, label := range []string{"h host", "h if", "[TAP] tap if", "Unreachable: link down"} {
+		require.Contains(t, ansi.Strip(actual.Content), label)
+	}
+	require.Equal(t, expected.Content, actual.Content)
+	require.Equal(t, expected.SelectedNodeLine, actual.SelectedNodeLine)
+	require.Len(t, actual.HunterBoxRegions, 1)
+	region := actual.HunterBoxRegions[0]
+	click := HandleMouseClick(MouseClickParams{
+		ViewMode:         "graph",
+		MouseMsg:         tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: region.StartCol + 1, Y: region.StartLine + 5},
+		HunterBoxRegions: actual.HunterBoxRegions, ProcessorBoxRegions: actual.ProcessorBoxRegions,
+	})
+	require.True(t, click.WasHandled)
+	require.Equal(t, "h\nid", click.SelectedHunterID)
+	require.Equal(t, "p\naddr", click.SelectedHunterProcAddr)
+	require.Len(t, actual.ProcessorBoxRegions, 1)
+	require.Equal(t, "p\naddr", actual.ProcessorBoxRegions[0].ProcessorAddr)
+	require.Equal(t, "h\nhost", received.Hunters[0].Hostname)
 }
 
 func TestNodeCellsPrioritizeValuesAndUseTerminalWidths(t *testing.T) {

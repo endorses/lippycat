@@ -559,7 +559,20 @@ Every hunter command rejects explicit `LIPPYCAT_VOIP_PATTERN_BUFFER_MB` and `voi
 
 Hunter and tap each have a shared capture input budget of `67108864` bytes by default. Set it with `--capture-payload-bytes`, the role’s environment variable (`LIPPYCAT_HUNTER_CAPTURE_PAYLOAD_BYTES` or `LIPPYCAT_TAP_CAPTURE_PAYLOAD_BYTES`), or YAML (`hunter.capture_payload_bytes` or `tap.capture_payload_bytes`), in that order of precedence. Enter a positive unsigned 64-bit decimal byte count. Invalid values stop startup before capture or storage opens. In the typed hunter and tap configuration, zero selects the default. A standalone shared packet buffer keeps its legacy unbounded behavior when the byte limit is omitted.
 
-A hunter also owns one `67108864`-byte forwarding queue payload pool across capture and connection generations. Configure positive YAML `hunter.forwarding_payload_bytes` or `LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES`; environment wins, explicit zero is rejected, and typed zero selects the default. This pool covers queued capture input, merger/output, collector, incomplete batch, reconnect-persistent memory queue and sender ownership. Original, analysis and full-packet RADIUS byte arrays, plus encoded queued metadata payloads, count toward this pool; shared or overlapping arrays count once while queue owners overlap. Independently bounded protocol buffers, parsed metadata object graphs, serialization/encryption scratch and durable storage remain separate; this setting does not cap process RSS. The existing capture-input limit and its regular/SIP share still apply.
+A hunter owns one forwarding queue payload pool across capture and connection
+generations. Its default is `67108864` bytes. Set a positive
+`hunter.forwarding_payload_bytes` in YAML or
+`LIPPYCAT_HUNTER_FORWARDING_PAYLOAD_BYTES` in the environment. The environment
+takes precedence. An explicit zero is rejected. Zero in the typed API selects
+the default. The pool covers queued capture input, merger output, collector,
+incomplete batch, reconnect-persistent memory queue and sender. It includes
+original and analysis bytes, full-packet RADIUS bytes, encoded metadata,
+retained filter IDs, detached selection proofs and decoded RADIUS metadata.
+Best-effort overflow replay also includes its retained source IDs and interface
+names. Shared or overlapping backing counts once while queue owners overlap.
+Protocol parser buffers, serialization and encryption scratch, and durable
+storage have independent owners. Process RSS is a separate measurement. The
+capture input limit and its regular and SIP shares also apply.
 
 The forwarding pool covers queued signed selection proofs and signed batch policy bytes. A batch reserves its policy when admitting its first packet. The reservation follows the pending batch through sender replacement. Restored disk batches reserve their policy in memory until handoff or disposal.
 

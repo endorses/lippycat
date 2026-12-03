@@ -77,12 +77,14 @@ func TestDNSPacketHunterSharedPolicyStickyFailover(t *testing.T) {
 		require.NoError(t, h.Close())
 	})
 	t.Cleanup(stop)
-	waitRoute := func(receiver *failoverProcessorRuntime, revision, count uint64) {
+	waitReady := func(receiver *failoverProcessorRuntime, revision, count uint64) {
 		t.Helper()
 		require.Eventually(t, func() bool {
 			selection := h.statsCollector.ToProto(uint32(h.filterManager.GetFilterCount())).GetProcessorSelection()
-			return selection.GetState() == "connected" && selection.GetActiveEndpoint() == receiver.address && selection.GetFailoverCount() == count && h.filterManager.PolicyRevision() == revision
-		}, 10*time.Second, 5*time.Millisecond)
+			return selection.GetState() == "connected" && selection.GetActiveEndpoint() == receiver.address &&
+				selection.GetFailoverCount() == count && h.filterManager.PolicyRevision() == revision &&
+				h.captureManager.ActiveCaptureEpoch() != ""
+		}, 10*time.Second, 5*time.Millisecond, "waiting for the selected processor, policy revision, and capture epoch")
 	}
 	var transactionID uint16
 	send := func(domain string) []byte {
@@ -100,13 +102,13 @@ func TestDNSPacketHunterSharedPolicyStickyFailover(t *testing.T) {
 		t.Helper()
 		require.Eventually(t, func() bool { return receiver.p.GetStats().TotalPacketsReceived == count }, 10*time.Second, 5*time.Millisecond)
 	}
-	waitRoute(primary, 1, 0)
+	waitReady(primary, 1, 0)
 	send("second.test")
 	first := send("first.test")
 	waitPackets(primary, 1)
 	primary.stop()
 	assertFailoverPCAP(t, primary.config.WriteFile, [][]byte{first})
-	waitRoute(backup, 2, 1)
+	waitReady(backup, 2, 1)
 	send("first.test")
 	second := send("second.test")
 	waitPackets(backup, 1)
@@ -116,7 +118,7 @@ func TestDNSPacketHunterSharedPolicyStickyFailover(t *testing.T) {
 	recovered := startFailoverProcessor(t, recoveredCfg, pair, roots, events.KindDNS)
 	third := send("second.test")
 	waitPackets(backup, 2)
-	waitRoute(backup, 2, 1)
+	waitReady(backup, 2, 1)
 	require.Zero(t, recovered.p.GetStats().TotalPacketsReceived)
 	stop()
 	require.EqualValues(t, 5, native.Stats().ProcessedPackets)

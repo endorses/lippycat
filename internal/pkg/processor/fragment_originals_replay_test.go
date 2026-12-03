@@ -15,6 +15,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
@@ -109,6 +110,10 @@ func testFragmentOriginalsMutualTLS(t *testing.T, recipeVersion uint32) {
 	out := filepath.Join(t.TempDir(), "received.pcap")
 	p, err := newTestProcessor(t, Config{ProcessorID: "central", ListenAddr: "127.0.0.1:0", WriteFile: out, MaxSubscribers: 1})
 	require.NoError(t, err)
+	sink := &collectingSink{}
+	require.NoError(t, p.RegisterEventSink(sink, events.KindConn))
+	require.NoError(t, p.eventDispatcher.Start(t.Context()))
+	t.Cleanup(func() { p.eventRuntime.Close(); require.NoError(t, p.eventDispatcher.Close(context.Background())) })
 	p.pcapWriter, err = pcapwriter.NewWriter(out)
 	require.NoError(t, err)
 	p.pcapWriter.Start(t.Context())
@@ -181,6 +186,22 @@ func testFragmentOriginalsMutualTLS(t *testing.T, recipeVersion uint32) {
 	_, err = rpc.Recv()
 	require.ErrorIs(t, err, io.EOF)
 	require.EqualValues(t, 1, p.hunterManager.GetAll(edge)[0].PacketsReceived)
+	require.EqualValues(t, 1, p.eventRuntime.Stats().Observed)
+	require.NoError(t, p.eventDispatcher.Flush(t.Context()))
+	sink.mu.Lock()
+	captured := append([]events.Event(nil), sink.events...)
+	sink.mu.Unlock()
+	require.Len(t, captured, 1)
+	row := captured[0].(events.ConnEvent)
+	require.EqualValues(t, 2, row.OriginPackets)
+	require.Equal(t, time.Second, row.Duration)
+	if recipeVersion == 0 {
+		require.EqualValues(t, 56, row.OriginIPBytes)
+		require.EqualValues(t, 8, row.OriginBytes)
+	} else {
+		require.EqualValues(t, 218, row.OriginIPBytes)
+		require.EqualValues(t, 64, row.OriginBytes)
+	}
 	_, err = subscriber.Recv()
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), "file-view-only monitor must refuse the group without downgrading it")
 	f, err := os.Open(out)

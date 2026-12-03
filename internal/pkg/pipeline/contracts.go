@@ -138,7 +138,7 @@ type PacketEnvelope struct {
 	// FragmentOriginals retains each physical record behind a native finite
 	// reassembly. Transport and analysis retain their single datagram view.
 	FragmentOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"`
-	// ReceivedUDPFragments is derived locally from verified live originals.
+	// ReceivedUDPFragments is derived locally from verified physical originals.
 	ReceivedUDPFragments *capture.VerifiedUDPFragments `json:"-" yaml:"-"`
 	// TCPOriginals borrows physical contributors for exact PCAP output. The result
 	// lease holds them through the writer without changing the analysis view.

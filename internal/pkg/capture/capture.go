@@ -29,6 +29,9 @@ import (
 )
 
 type PacketInfo struct {
+	// PreparedUDPFragments is supplied only by the checked finite receiver.
+	PreparedUDPFragments *VerifiedUDPFragments `json:"-" yaml:"-"`
+
 	forwardingPayload       *payloadbudget.Lease
 	finiteForwardingPayload *finiteForwardingLease
 

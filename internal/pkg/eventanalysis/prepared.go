@@ -30,6 +30,17 @@ func validatePreparedPacket(info capture.PacketInfo) (preparedReplayOwner, error
 	if metadata == nil || !metadata.Timestamp.Equal(info.Provenance.EffectiveCapture.Timestamp) || metadata.Timestamp.After(info.ObservationTime) {
 		return preparedReplayOwner{}, fmt.Errorf("prepared file event timestamp differs from supplied observation progress")
 	}
+	if fragments := info.PreparedUDPFragments; fragments != nil {
+		if !info.Provenance.Derived || info.FragmentOriginals == nil || fragments.FiniteOriginals() != info.FragmentOriginals {
+			return preparedReplayOwner{}, fmt.Errorf("prepared fragmented UDP observation differs from its verified file group")
+		}
+		for i := 0; i < info.FragmentOriginals.Len(); i++ {
+			_, _, ci, _, known := info.FragmentOriginals.Record(i)
+			if known && ci.Timestamp.After(info.ObservationTime) {
+				return preparedReplayOwner{}, fmt.Errorf("UDP fragment exceeds prepared observation high-water")
+			}
+		}
+	}
 	return preparedOwner(info)
 }
 

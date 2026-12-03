@@ -124,7 +124,7 @@ func fromPacketBatchWithFragmentViews(batch *data.PacketBatch, recipeVersion uin
 		if err != nil {
 			return nil, err
 		}
-		path, err := capture.VerifyFragmentRecipeScope(originals, packet.Data, &value.Packet, recipe)
+		path, udpFragments, err := capture.VerifyFiniteFragmentObservation(originals, packet.Data, &value.Packet, recipe)
 		if err != nil {
 			return nil, fmt.Errorf("verify physical fragment originals: %w", err)
 		}
@@ -136,6 +136,7 @@ func fromPacketBatchWithFragmentViews(batch *data.PacketBatch, recipeVersion uin
 			return nil, err
 		}
 		envelope.FragmentOriginals = originals
+		envelope.ReceivedUDPFragments = udpFragments
 		if path.Available() {
 			facts := envelope.Source.ObservationScope.Facts()
 			facts.Layers, facts.EncapsulationKnown = path.Encapsulation()

@@ -88,7 +88,7 @@ func validatePreparedPacketFacts(batch *source.PacketBatch, packets []*data.Capt
 		}
 		info := capture.PacketInfo{Packet: decoded, LinkType: value.Packet.EffectiveLinkType, Interface: packet.InterfaceName,
 			SourcePath: origin.InputFile, SourceIndex: origin.ArgumentIndex, SourceSequence: origin.LogicalSequence, SourceInterfaceID: value.Packet.Context.InterfaceID,
-			Original: envelope.Original, Provenance: origin.PacketProvenance, ObservationScope: scope, ObservationTime: origin.ObservationTime, ObservationTimeKnown: origin.ObservationTimeKnown, RADIUS: envelope.RADIUS}
+			Original: envelope.Original, FragmentOriginals: envelope.FragmentOriginals, PreparedUDPFragments: envelope.ReceivedUDPFragments, Provenance: origin.PacketProvenance, ObservationScope: scope, ObservationTime: origin.ObservationTime, ObservationTimeKnown: origin.ObservationTimeKnown, RADIUS: envelope.RADIUS}
 		prepared[i] = preparedPacketEvent{file: true, info: info}
 	}
 	return prepared, nil

@@ -456,6 +456,9 @@ func (r *Runtime) ObserveCapturedAccepted(source Source, packets []*data.Capture
 // verified physical counters. The ordinary remote clock and protocol owners
 // see the completing datagram once.
 func (r *Runtime) ObserveReceivedUDPFragments(source Source, packet *data.CapturedPacket, fragments *capture.VerifiedUDPFragments) error {
+	if fragments != nil && fragments.FiniteOriginals() != nil {
+		return fmt.Errorf("received UDP fragments require a verified live group")
+	}
 	_, err := r.observeCapturedBatch(source, []*data.CapturedPacket{packet}, false, fragments)
 	return err
 }
@@ -612,6 +615,10 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		native.supplied = true
 		native.physicalKnown = info.Provenance == nil || !info.Provenance.Context.TimestampMissing
 	}
+	var fragments *capture.VerifiedUDPFragments
+	if prepared {
+		fragments = info.PreparedUDPFragments
+	}
 	observedAt, err := r.observeDecodedCaptured(source, &data.CapturedPacket{
 		Data:           info.Packet.Data(),
 		TimestampNs:    0,
@@ -620,7 +627,7 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 		CaptureLength:  uint32(info.Packet.Metadata().CaptureLength),
 		OriginalLength: uint32(info.Packet.Metadata().Length),
 		Radius:         radiusMetadata,
-	}, protocolHint, packet, &native, nil)
+	}, protocolHint, packet, &native, fragments)
 	if err != nil {
 		r.addOwnedCounter(&r.stats.Invalid, 1)
 		return err

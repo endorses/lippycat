@@ -77,7 +77,24 @@ func TestVerifyFragmentOriginalsFromFiniteCapture(t *testing.T) {
 					recipe, err := DeriveFragmentRecipe(group, info.Packet.Data(), info.Provenance)
 					require.NoError(t, err)
 					require.Nil(t, recipe)
-					scope, err := VerifyFragmentRecipeScope(group, info.Packet.Data(), info.Provenance, nil)
+					scope, udp, err := VerifyFiniteFragmentObservation(group, info.Packet.Data(), info.Provenance, nil)
+					require.NoError(t, err)
+					if transport == "udp" {
+						require.NotNil(t, udp)
+						require.Same(t, group, udp.FiniteOriginals())
+						packets, ipBytes, payloadBytes := udp.Counts()
+						require.EqualValues(t, 2, packets)
+						expectedIP := 2*20 + 8 + len(payload)
+						if ip6 {
+							expectedIP = 2*(40+8) + 8 + len(payload)
+						}
+						require.EqualValues(t, expectedIP, ipBytes)
+						require.EqualValues(t, len(payload), payloadBytes)
+						_, _, known := udp.TimeRange()
+						require.Equal(t, !missing, known)
+					} else {
+						require.Nil(t, udp)
+					}
 					require.NoError(t, err)
 					require.Equal(t, observationscope.Scope{}, scope)
 					require.Error(t, VerifyFragmentRecipe(group, info.Packet.Data(), info.Provenance, &packetview.Recipe{Version: packetview.Version, Steps: []packetview.Step{{Kind: packetview.VXLAN}}}))

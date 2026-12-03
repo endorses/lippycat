@@ -11,12 +11,19 @@ import (
 )
 
 // VerifiedUDPFragments describes physical IP records behind one receiver-checked
-// UDP datagram. The original source and its live handle belong to the envelope.
+// UDP datagram. The capture source and its observation scope belong to the envelope.
 type VerifiedUDPFragments struct {
+	finiteOriginals                *packetview.FragmentOriginals
 	src, dst                       netip.AddrPort
 	packets, ipBytes, payloadBytes uint64
 	first, last                    time.Time
 	timesKnown                     bool
+}
+
+// FiniteOriginals identifies the immutable contributor group verified with
+// this projection. Live observations return nil.
+func (v *VerifiedUDPFragments) FiniteOriginals() *packetview.FragmentOriginals {
+	return v.finiteOriginals
 }
 
 func (v *VerifiedUDPFragments) Matches(src, dst netip.AddrPort) bool {

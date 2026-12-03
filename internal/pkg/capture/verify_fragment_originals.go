@@ -36,19 +36,47 @@ func VerifyFragmentRecipe(group *packetview.FragmentOriginals, logical []byte, p
 // encapsulation path for a VXLAN group. Plain groups return an empty scope.
 // The capture source and its authority are established by the caller.
 func VerifyFragmentRecipeScope(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance, recipe *packetview.Recipe) (observationscope.Scope, error) {
+	view, err := verifyFiniteFragmentView(group, logical, provenance, recipe)
+	return view.scope, err
+}
+
+// VerifyFiniteFragmentObservation verifies the physical file contributors and
+// derives their connection counters for the receiver's prepared replay owner.
+func VerifyFiniteFragmentObservation(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance, recipe *packetview.Recipe) (observationscope.Scope, *VerifiedUDPFragments, error) {
+	if group.PhysicalPolicyGeneration() != 0 {
+		return observationscope.Scope{}, nil, errors.New("finite UDP accounting requires file fragment originals")
+	}
+	view, err := verifyFiniteFragmentView(group, logical, provenance, recipe)
+	if err != nil {
+		return observationscope.Scope{}, nil, err
+	}
+	udp := verifiedUDPFragments(group, view.packet, logical, provenance.EffectiveLinkType, view.recipe)
+	if udp != nil {
+		udp.finiteOriginals = group
+	}
+	return view.scope, udp, nil
+}
+
+type finiteFragmentView struct {
+	packet gopacket.Packet
+	recipe *packetview.Recipe
+	scope  observationscope.Scope
+}
+
+func verifyFiniteFragmentView(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance, recipe *packetview.Recipe) (finiteFragmentView, error) {
 	if recipe != nil {
 		if err := recipe.Validate(); err != nil {
-			return observationscope.Scope{}, fmt.Errorf("invalid post-reassembly recipe: %w", err)
+			return finiteFragmentView{}, fmt.Errorf("invalid post-reassembly recipe: %w", err)
 		}
 	}
-	actual, scope, err := deriveFragmentRecipeScope(group, logical, provenance)
+	view, err := deriveFiniteFragmentView(group, logical, provenance)
 	if err != nil {
-		return observationscope.Scope{}, err
+		return finiteFragmentView{}, err
 	}
-	if (recipe == nil) != (actual == nil) || actual != nil && !slices.Equal(recipe.Steps, actual.Steps) {
-		return observationscope.Scope{}, errors.New("post-reassembly recipe differs from physical datagram")
+	if (recipe == nil) != (view.recipe == nil) || view.recipe != nil && !slices.Equal(recipe.Steps, view.recipe.Steps) {
+		return finiteFragmentView{}, errors.New("post-reassembly recipe differs from physical datagram")
 	}
-	return scope, nil
+	return view, nil
 }
 
 // DeriveFragmentRecipe verifies finite file contributors and returns the
@@ -56,14 +84,13 @@ func VerifyFragmentRecipeScope(group *packetview.FragmentOriginals, logical []by
 // A plain terminal UDP or TCP result has no recipe. One base VXLAN header may
 // expose an inner Ethernet frame carrying terminal UDP or TCP.
 func DeriveFragmentRecipe(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) (*packetview.Recipe, error) {
-	recipe, _, err := deriveFragmentRecipeScope(group, logical, provenance)
-	return recipe, err
+	view, err := deriveFiniteFragmentView(group, logical, provenance)
+	return view.recipe, err
 }
 
-func deriveFragmentRecipeScope(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) (*packetview.Recipe, observationscope.Scope, error) {
-	var scope observationscope.Scope
+func deriveFiniteFragmentView(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) (finiteFragmentView, error) {
 	if err := checkFragmentCompletionFacts(group, logical, provenance); err != nil {
-		return nil, scope, err
+		return finiteFragmentView{}, err
 	}
 	rebuilt, err := reconstructPhysicalFragments(group, func(ci gopacket.CaptureInfo, known bool) error {
 		if !validFragmentCaptureInfo(ci, known, provenance.Context) {
@@ -75,14 +102,17 @@ func deriveFragmentRecipeScope(group *packetview.FragmentOriginals, logical []by
 		return nil
 	})
 	if err != nil {
-		return nil, scope, err
+		return finiteFragmentView{}, err
 	}
 	recipe, err := verifiedFragmentView(rebuilt, logical, provenance.OriginalLinkType, provenance.EffectiveLinkType)
-	if err != nil || recipe == nil {
-		return nil, scope, err
+	if err != nil {
+		return finiteFragmentView{}, err
 	}
-	scope, err = verifiedFragmentScope(rebuilt, provenance.OriginalLinkType, recipe)
-	return recipe, scope, err
+	view := finiteFragmentView{packet: rebuilt, recipe: recipe}
+	if recipe != nil {
+		view.scope, err = verifiedFragmentScope(rebuilt, provenance.OriginalLinkType, recipe)
+	}
+	return view, err
 }
 
 // DeriveLiveFragmentRecipe verifies one live physical group without making

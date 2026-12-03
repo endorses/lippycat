@@ -45,6 +45,56 @@ func (p *PacketEnvelope) ReplacePreparedMetadata(pool *payloadbudget.Pool, bytes
 	return p.installPreparedMetadata(pool, credit, bytes, build)
 }
 
+// ReserveDiskReplayPayload completes construction of a private overflow batch.
+// All packet envelopes must be fresh. Raw backing and evidence are measured
+// before pricing the metadata, so a replay never waits on its own reservations.
+// prepare returns the pre-sized native metadata for the corresponding packet.
+func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay *payloadbudget.Credit, metadataBytes uint64, prepare func(int) (*Metadata, uint64, error)) (err error) {
+	if !replay.OwnedBy(pool) {
+		return fmt.Errorf("restore packet batch: missing or mismatched replay credit")
+	}
+	if err = b.AdoptCapturePolicyCredit(replay); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			b.ReleaseForwardingPayload()
+		}
+	}()
+	for _, packet := range b.Packets {
+		if err = packet.ReserveForwardingPayloadCredit(replay); err != nil {
+			return err
+		}
+	}
+	if metadataBytes == 0 {
+		return nil
+	}
+	if err = replay.EnsureRemaining(metadataBytes); err != nil {
+		return err
+	}
+	for i, packet := range b.Packets {
+		metadata, size, err := prepare(i)
+		if err != nil {
+			return err
+		}
+		if metadata == nil {
+			continue
+		}
+		credit, err := replay.TransferMetadata(size)
+		if err != nil {
+			return err
+		}
+		packet.forwardingPayloadMu.Lock()
+		err = packet.adoptPreparedMetadata(pool, credit, size, metadata)
+		packet.forwardingPayloadMu.Unlock()
+		if err != nil {
+			return err
+		}
+		packet.Stages = packet.Stages.With(StageDetected).With(StageAnalyzed)
+	}
+	return nil
+}
+
 // ReserveForwardingPayloadAndMetadata admits an independently retained original
 // together with the metadata it needs. A failed attempt can be retried without
 // carrying any reservation for the attempted representation.
@@ -106,6 +156,12 @@ func (p *PacketEnvelope) installPreparedMetadata(pool *payloadbudget.Pool, credi
 		credit.Close()
 		return err
 	}
+	return p.adoptPreparedMetadata(pool, credit, bytes, next)
+}
+
+// The envelope owns the credit and adopts the fully prepared representation.
+func (p *PacketEnvelope) adoptPreparedMetadata(pool *payloadbudget.Pool, credit *payloadbudget.MetadataCredit, bytes uint64, next *Metadata) error {
+	var err error
 	var encoded *payloadbudget.Lease
 	if next != nil {
 		encoded, err = credit.AcquirePayload(next.Payload)

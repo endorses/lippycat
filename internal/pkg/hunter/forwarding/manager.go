@@ -2822,8 +2822,8 @@ func batchSourceKind(packets []*pipeline.PacketEnvelope) pipeline.SourceKind {
 
 // The legacy overflow encoding does not preserve file locators or wide times.
 // A current live owner cannot establish the origin of recovered history.
-func (m *Manager) decodeDiskBatch(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
-	batch, err := grpcadapter.FromPacketBatch(wire)
+func (m *Manager) decodeDiskBatch(wire *data.PacketBatch, credit *payloadbudget.Credit) (*pipeline.PacketBatch, error) {
+	batch, err := grpcadapter.FromDiskReplayBatch(wire, m.config.ForwardingPayloadPool, credit)
 	if err != nil {
 		return nil, err
 	}
@@ -2851,41 +2851,34 @@ func releasePayloads(packets []*pipeline.PacketEnvelope) {
 func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlement, error) {
 	var credit *payloadbudget.Credit
 	defer func() { credit.Close() }()
-	wire, selection, settled, err := m.diskBuffer.ReadWithSelectionAdmission(func(length uint64) error {
+	var batch *pipeline.PacketBatch
+	_, selection, settled, err := m.diskBuffer.ReadWithDecodedAdmission(func(length uint64) error {
 		var err error
 		credit, err = m.config.ForwardingPayloadPool.TryCredit(3 * length)
-		if errors.Is(err, payloadbudget.ErrFull) {
-			return errors.Join(buffer.ErrReadAdmissionDeferred, err)
-		}
-		return err
+		return diskAdmissionError(err)
+	}, func(wire *data.PacketBatch) error {
+		var err error
+		batch, err = m.decodeDiskBatch(wire, credit)
+		return diskAdmissionError(err)
 	})
-	if err != nil || wire == nil {
+	if err != nil || batch == nil {
+		// Buffer unlink can still fail after successful native admission.
+		batch.ReleaseForwardingPayload()
 		return nil, settled, err
 	}
-	batch, err := m.decodeDiskBatch(wire)
-	if err == nil && len(selection) == len(batch.Packets) {
+	if len(selection) == len(batch.Packets) {
 		for i, packet := range batch.Packets {
 			packet.LocalSelection = selection[i]
 		}
 	}
-	if err == nil {
-		err = batch.AdoptCapturePolicyCredit(credit)
-	}
-	if err == nil {
-		for _, packet := range batch.Packets {
-			if err = packet.ReserveForwardingPayloadCredit(credit); err != nil {
-				break
-			}
-		}
-	}
-	if err != nil {
-		if batch != nil {
-			batch.ReleaseForwardingPayload()
-		}
-		settled.PacketProducts += uint64(len(wire.Packets))
-		return nil, settled, err
-	}
 	return batch, settled, nil
+}
+
+func diskAdmissionError(err error) error {
+	if errors.Is(err, payloadbudget.ErrFull) {
+		return errors.Join(buffer.ErrReadAdmissionDeferred, err)
+	}
+	return err
 }
 
 func (m *Manager) advanceObservation(at time.Time) {

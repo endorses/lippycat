@@ -255,28 +255,34 @@ func (b *DiskOverflowBuffer) Read() (*data.PacketBatch, error) {
 // ReadWithOutcome transfers one batch or settles one unreadable record. It never
 // recursively locks, and failed removals cannot cause a record to be counted twice.
 func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, error) {
-	return b.readWithOutcome(nil, nil)
+	return b.readWithOutcome(nil, nil, nil)
 }
 
 // ReadWithSelection transfers hash-bound owner-local evidence separately from
 // transport claims. Nil entries carry no ordinary selection authority.
 func (b *DiskOverflowBuffer) ReadWithSelection() (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
 	var selection []*pipeline.LocalSelectionProof
-	batch, settled, err := b.readWithOutcome(&selection, nil)
+	batch, settled, err := b.readWithOutcome(&selection, nil, nil)
 	return batch, selection, settled, err
 }
 
 // ErrReadAdmissionDeferred leaves disk custody untouched. Callers may retry
-// after their queue payload allowance has space; no read allocation occurred.
+// after their queue payload allowance has space.
 var ErrReadAdmissionDeferred = errors.New("disk read admission deferred")
 
 func (b *DiskOverflowBuffer) ReadWithSelectionAdmission(admit func(uint64) error) (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
+	return b.ReadWithDecodedAdmission(admit, nil)
+}
+
+// ReadWithDecodedAdmission admits the wire prefix before allocating its bounded
+// input, then the native batch before removing the verified disk record.
+func (b *DiskOverflowBuffer) ReadWithDecodedAdmission(admit func(uint64) error, admitDecoded func(*data.PacketBatch) error) (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
 	var selection []*pipeline.LocalSelectionProof
-	batch, settled, err := b.readWithOutcome(&selection, admit)
+	batch, settled, err := b.readWithOutcome(&selection, admit, admitDecoded)
 	return batch, selection, settled, err
 }
 
-func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelectionProof, admit func(uint64) error) (*data.PacketBatch, Settlement, error) {
+func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelectionProof, admit func(uint64) error, admitDecoded func(*data.PacketBatch) error) (*data.PacketBatch, Settlement, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -368,6 +374,14 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 	}
 	if err == nil && known && uint64(len(batch.Packets)) != record.packets {
 		err = fmt.Errorf("admitted packet count changed: expected %d, got %d", record.packets, len(batch.Packets))
+	}
+	// The decoded record is still in disk custody. A transient refusal while
+	// pricing its native representation leaves the same record retryable.
+	if err == nil && admitDecoded != nil {
+		err = admitDecoded(&batch)
+		if errors.Is(err, ErrReadAdmissionDeferred) {
+			return nil, Settlement{}, err
+		}
 	}
 	removeErr := os.Remove(filename)
 	if os.IsNotExist(removeErr) {

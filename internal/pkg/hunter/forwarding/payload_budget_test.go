@@ -124,8 +124,11 @@ func TestDiskReplayPayloadDeferralPreservesCustodyAndRefinesCredit(t *testing.T)
 	stats := &flowStats{}
 	m := New(Config{BatchSize: 1, ForwardingPayloadPool: pool, DiskBufferEnabled: true, DiskBufferDir: t.TempDir()}, stats, nil, t.Context(), nil)
 	defer func() { require.NoError(t, m.Close()) }()
-	packet := &pipeline.PacketEnvelope{Data: make([]byte, 40), Metadata: forwardingBudgetMetadata(t)}
+	metadata := &data.PacketMetadata{Protocol: "DNS", Info: "query", Details: map[string]string{"query": "example.test"}}
+	packet := &pipeline.PacketEnvelope{Data: []byte{1, 2, 3, 4}}
+	require.NoError(t, grpcadapter.SetMetadataWithPool(packet, metadata, pool))
 	require.True(t, m.AddPacketToBatch(packet))
+	charge := pool.ReservationSnapshot()
 	m.SendBatch()
 	require.Zero(t, pool.Snapshot().Bytes)
 	before := m.diskBuffer.GetMetrics()
@@ -141,7 +144,15 @@ func TestDiskReplayPayloadDeferralPreservesCustodyAndRefinesCredit(t *testing.T)
 	require.NoError(t, err)
 	require.NotNil(t, batch)
 	require.Zero(t, settled.PacketProducts)
-	require.EqualValues(t, 40+len(packet.Metadata.Payload), pool.Snapshot().Bytes, "surplus conservative prefix credit must be returned")
+	restored := pool.ReservationSnapshot()
+	require.Positive(t, charge.MetadataBytes)
+	require.Equal(t, charge, restored, "the native metadata charge and its backing survive disk custody")
+	require.Equal(t, packet.Metadata.Details, batch.Packets[0].Metadata.Details)
+	require.Equal(t, packet.Metadata.Info, batch.Packets[0].Metadata.Info)
+	other := &pipeline.PacketEnvelope{Data: make([]byte, 4096-restored.ReservedBytes+1)}
+	_, err = m.AddObservedPacket(other)
+	require.ErrorIs(t, err, payloadbudget.ErrFull)
+	require.Equal(t, restored, pool.ReservationSnapshot())
 	require.True(t, m.sendBatch(batch))
 	require.Zero(t, pool.Snapshot().Bytes)
 }
@@ -201,4 +212,64 @@ func TestForwardingPayloadRefusalCountsOnlyCapacityAtSelectedStaging(t *testing.
 	require.EqualValues(t, 2, after.GetForwardingPayloadRefusedPacketProducts())
 	require.Zero(t, after.GetBatchQueueRefusedPacketProducts())
 	require.Zero(t, initial.GetForwardingPayloadRefusedPacketProducts())
+}
+
+func TestDiskReplayMetadataSupplementIsRetryableOrTerminal(t *testing.T) {
+	metadata := &data.PacketMetadata{}
+	cost, err := grpcadapter.MetadataReservationBytes(metadata)
+	require.NoError(t, err)
+	wire := &data.PacketBatch{Packets: []*data.CapturedPacket{
+		{Data: []byte{1}, Metadata: metadata},
+		{Data: []byte{2}},
+		{Data: []byte{3}, Metadata: metadata},
+	}}
+	total := 2*cost + 3
+	for _, transient := range []bool{true, false} {
+		name, limit := "permanent", total-1
+		if transient {
+			name, limit = "transient", total
+		}
+		t.Run(name, func(t *testing.T) {
+			pool := payloadbudget.New(limit)
+			m := New(Config{BatchSize: 3, ForwardingPayloadPool: pool, DiskBufferEnabled: true, DiskBufferDir: t.TempDir()}, &flowStats{}, nil, t.Context(), nil)
+			t.Cleanup(func() { require.NoError(t, m.Close()) })
+			require.NoError(t, m.diskBuffer.Write(wire))
+			before := m.diskBuffer.GetMetrics()
+			var other *payloadbudget.Lease
+			if transient {
+				var err error
+				other, err = pool.TryAcquire(nil, []byte{1})
+				require.NoError(t, err)
+				defer other.Release()
+			}
+			batch, settled, err := m.readBudgetedDiskBatch()
+			require.Nil(t, batch)
+			if transient {
+				require.ErrorIs(t, err, buffer.ErrReadAdmissionDeferred)
+				require.ErrorIs(t, err, payloadbudget.ErrFull)
+				require.Zero(t, settled.PacketProducts)
+				require.Equal(t, before, m.diskBuffer.GetMetrics())
+				require.EqualValues(t, 1, pool.Snapshot().Bytes)
+				other.Release()
+				batch, settled, err = m.readBudgetedDiskBatch()
+				require.NoError(t, err)
+				require.Zero(t, settled.PacketProducts)
+				require.Equal(t, total, pool.Snapshot().Bytes)
+				require.Equal(t, 2*cost, pool.ReservationSnapshot().MetadataBytes)
+				require.NotNil(t, batch.Packets[0].Metadata)
+				require.Nil(t, batch.Packets[1].Metadata)
+				require.NotNil(t, batch.Packets[2].Metadata)
+				require.True(t, batch.Packets[2].Stages.Has(pipeline.StageAnalyzed))
+				batch.ReleaseForwardingPayload()
+			} else {
+				require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+				require.EqualValues(t, 3, settled.PacketProducts)
+			}
+			require.Zero(t, pool.Snapshot().Bytes)
+			batch, settled, err = m.readBudgetedDiskBatch()
+			require.NoError(t, err)
+			require.Nil(t, batch)
+			require.Zero(t, settled.PacketProducts)
+		})
+	}
 }

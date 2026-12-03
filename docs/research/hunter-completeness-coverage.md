@@ -7346,6 +7346,23 @@ and remote Nodes and Statistics show the source count.
 [Authenticated telemetry test](../../internal/pkg/processor/packet_batch_reports_integration_test.go)
 and [remote view tests](../../internal/pkg/tui/components/statistics_losses_test.go).
 
+### Metadata reservations during best-effort disk replay
+
+The overflow reader reserves bounded wire input first. Before allocating
+detached metadata or removing the disk record, it prices the native summary,
+descriptors and `Details` strings alongside packet backing and policy evidence
+in the existing forwarding pool. It transfers the charge into the queued batch
+and releases it on settlement. A transient shortage leaves the same record
+pending. A record that cannot fit settles once with its known product count.
+
+The regression compares the same mixed batch before and after overflow and
+tries a second queue admission against the aggregate limit. Follow-up cases
+check exact-limit retry, permanent refusal, malformed records and retirement
+while a batch waits to send.
+[Budget tests](../../internal/pkg/hunter/forwarding/payload_budget_test.go),
+[read settlement tests](../../internal/pkg/hunter/forwarding/disk_retirement_test.go)
+and [pending retirement tests](../../internal/pkg/hunter/forwarding/pending_retirement_test.go).
+
 ### Generic live packet capture with sticky relay failover
 
 The generic `hunt` command captures on an isolated veth pair and sends

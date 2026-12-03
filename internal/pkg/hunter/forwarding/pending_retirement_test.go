@@ -10,6 +10,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/hunter/stats"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/testutil/manualclock"
@@ -146,7 +147,8 @@ func TestBestEffortPausedPendingDoesNotConsumeLaterDiskTicks(t *testing.T) {
 			clock := manualclock.New()
 			// The supplied sink suppresses the automatic sender; exercise its
 			// exact queue loop below with controlled disk ticks instead.
-			manager := New(Config{
+			pool := payloadbudget.New(4096)
+			manager := New(Config{ForwardingPayloadPool: pool,
 				BatchSize: 1, BatchSink: func(*pipeline.PacketBatch) error { return nil },
 				Clock: clock, SlowSendInterval: time.Hour,
 				DiskBufferEnabled: true, DiskBufferDir: t.TempDir(), DiskBufferMaxSize: 1 << 20,
@@ -162,6 +164,9 @@ func TestBestEffortPausedPendingDoesNotConsumeLaterDiskTicks(t *testing.T) {
 				}
 				wire, err := grpcadapter.ToPacketBatch(batch)
 				require.NoError(t, err)
+				for _, packet := range wire.Packets {
+					packet.Metadata = &data.PacketMetadata{Info: "pending"}
+				}
 				require.NoError(t, manager.diskBuffer.Write(wire))
 			}
 			ticks := make(chan time.Time, 4)
@@ -177,6 +182,7 @@ func TestBestEffortPausedPendingDoesNotConsumeLaterDiskTicks(t *testing.T) {
 			})
 			ticks <- clock.Now()
 			awaitPacingTimer(t, clock)
+			require.Positive(t, pool.ReservationSnapshot().MetadataBytes)
 			require.EqualValues(t, 1, manager.GetDiskBufferMetrics().TotalReads)
 			manager.HandleFlowControl(&data.StreamControl{FlowControl: data.FlowControl_FLOW_PAUSE})
 			for range 3 {
@@ -196,6 +202,7 @@ func TestBestEffortPausedPendingDoesNotConsumeLaterDiskTicks(t *testing.T) {
 			}
 			cancel()
 			awaitSend(t, done)
+			require.Zero(t, pool.Snapshot().Bytes)
 			if resume {
 				require.Equal(t, []uint64{1, 2}, stream.sequences)
 				require.Zero(t, collector.GetRetirementDiscards())

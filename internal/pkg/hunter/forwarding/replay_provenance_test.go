@@ -113,7 +113,7 @@ func TestForwardingReplayLegacyDiskRoundTripDoesNotInventFacts(t *testing.T) {
 		require.NoError(t, m.diskBuffer.Write(wire))
 		wire, err = m.diskBuffer.Read()
 		require.NoError(t, err)
-		restored, err := m.decodeDiskBatch(wire)
+		restored, err := m.decodeDiskBatch(wire, nil)
 		require.NoError(t, err)
 		require.Equal(t, pipeline.SourcePCAPReplay, restored.Source.Kind)
 		require.Equal(t, pipeline.SourcePCAPReplay, restored.Packets[0].Source.Kind, "current live owner cannot establish recovered history")

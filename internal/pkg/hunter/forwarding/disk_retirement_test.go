@@ -168,13 +168,14 @@ func TestDiskReadFailureSettlesKnownProductsAndUnknownRecordsOnce(t *testing.T) 
 			defer cancel()
 			collector := stats.New()
 			dir := t.TempDir()
-			manager := New(Config{BatchSize: 1, DeferAdmission: true, DiskBufferEnabled: true, DiskBufferDir: dir, DiskBufferMaxSize: 1 << 20}, collector, nil, ctx, nil)
+			pool := payloadbudget.New(4096)
+			manager := New(Config{ForwardingPayloadPool: pool, BatchSize: 1, DeferAdmission: true, DiskBufferEnabled: true, DiskBufferDir: dir, DiskBufferMaxSize: 1 << 20}, collector, nil, ctx, nil)
 			initial := collector.ToProto(0)
 			require.NotNil(t, initial.BestEffortDiskReplayDiscardedPacketProducts)
 			require.Zero(t, initial.GetBestEffortDiskReplayDiscardedPacketProducts())
 			require.NotNil(t, initial.BestEffortDiskReplayDiscardedUnknownRecords)
 			require.Zero(t, initial.GetBestEffortDiskReplayDiscardedUnknownRecords())
-			wire := &data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte("one")}, {Data: []byte("two"), CaptureSelectionProof: []byte("legacy"), LearnedCaptureEvidence: &learnedevidence.LearnedCaptureEvidence{}}}}
+			wire := &data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte("one"), Metadata: &data.PacketMetadata{Info: "checked"}}, {Data: []byte("two"), CaptureSelectionProof: []byte("legacy"), LearnedCaptureEvidence: &learnedevidence.LearnedCaptureEvidence{}}}}
 			require.NoError(t, manager.diskBuffer.Write(wire))
 			if corrupt {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "batch-0000000000.pb"), []byte{0}, 0600))
@@ -199,6 +200,7 @@ func TestDiskReadFailureSettlesKnownProductsAndUnknownRecordsOnce(t *testing.T) 
 			cancel()
 			<-done
 			manager.Wait()
+			require.Zero(t, pool.Snapshot().Bytes)
 			if corrupt {
 				require.DirExists(t, unknown)
 				closeErr := manager.Close()

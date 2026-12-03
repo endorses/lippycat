@@ -5,6 +5,7 @@ package payloadbudget
 // It is single-owner; its methods serialize through the owning pool.
 type Credit struct {
 	pool      *Pool
+	admitted  uint64
 	remaining uint64
 	closed    bool
 }
@@ -26,7 +27,7 @@ func (p *Pool) TryCredit(bytes uint64) (*Credit, error) {
 	}
 	p.used += bytes
 	p.diskCredit += bytes
-	return &Credit{pool: p, remaining: bytes}, nil
+	return &Credit{pool: p, admitted: bytes, remaining: bytes}, nil
 }
 func (c *Credit) Acquire(original PhysicalBacking, analysis []byte) (*Lease, error) {
 	return c.AcquireWithExtra(original, analysis, nil)
@@ -85,6 +86,36 @@ func (c *Credit) TransferMetadata(bytes uint64) (*MetadataCredit, error) {
 	p.diskCredit -= bytes
 	p.metadataBytes += bytes
 	return &MetadataCredit{pool: p, remaining: bytes}, nil
+}
+
+// EnsureRemaining funds the next stage of a single replay record after its
+// already-transferred backing and evidence have been measured. Other owners
+// may release space; this record's own transfers must fit alongside the rest.
+func (c *Credit) EnsureRemaining(bytes uint64) error {
+	if c == nil {
+		return nil
+	}
+	p := c.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.closed || p.closed {
+		return ErrClosed
+	}
+	if bytes <= c.remaining {
+		return nil
+	}
+	add := bytes - c.remaining
+	if add > p.limit-c.admitted {
+		return ErrTooLarge
+	}
+	if add > p.limit-p.used {
+		return ErrFull
+	}
+	c.admitted += add
+	c.remaining += add
+	p.used += add
+	p.diskCredit += add
+	return nil
 }
 
 func (c *Credit) Close() {

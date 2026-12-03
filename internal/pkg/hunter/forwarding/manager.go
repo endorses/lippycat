@@ -945,20 +945,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 
 				radiusMatcher, _ := m.applicationFilter.(radius.ObservationMatcher)
 				radiusMatcher = radius.CombineMatchers(radiusMatcher, m.config.RADIUSMatcher)
-				var radiusObservation *radius.Observation
-				radiusDomain := capture.ExpiryClockDomain(pktInfo)
-				if pktInfo.Provenance != nil && pktInfo.Provenance.Context.TimestampMissing {
-					radiusObservation = m.radiusProcessor.ProcessUnclockedDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
-				} else if radiusDomain == clockdomain.Live {
-					scope := pktInfo.ObservationScope
-					if !scope.Available() {
-						scope = capture.PacketObservationScope(pktInfo.Packet)
-					}
-					explicit := !pktInfo.Packet.Metadata().Timestamp.IsZero() || pktInfo.ObservationTimeKnown
-					radiusObservation = m.radiusProcessor.ProcessLiveCapture(pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, scope.CaptureEpoch(), explicit, capture.RADIUSAssociationNamespace(pktInfo))
-				} else {
-					radiusObservation = m.radiusProcessor.ProcessDomain(radiusDomain, pktInfo.Packet, pktInfo.LinkType, pktInfo.Interface, radiusMatcher, capture.RADIUSAssociationNamespace(pktInfo))
-				}
+				radiusObservation := capture.ObserveRADIUS(m.radiusProcessor, pktInfo, radiusMatcher)
 				if m.config.RADIUSOnly && radiusObservation == nil {
 					return
 				}

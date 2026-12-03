@@ -282,7 +282,7 @@ func (r Resources) Report(source string) (Report, error) {
 			{"radius.quiet_guard", requested.QuietGuard, effective.QuietGuard},
 			{"radius.cleanup_interval", requested.CleanupInterval, effective.CleanupInterval},
 		} {
-			add(field.key, field.requested.String(), int64(field.effective), "Go_duration", "nanoseconds", "hunter_radius_correlation", "", !eventMode)
+			add(field.key, field.requested.String(), int64(field.effective), "Go_duration", "nanoseconds", "hunter_radius_correlation", "", true)
 		}
 		for _, field := range []struct {
 			key, unit            string
@@ -294,7 +294,7 @@ func (r Resources) Report(source string) (Report, error) {
 			{"radius.candidate_bytes", "bytes", requested.CandidateBytes, effective.CandidateBytes},
 			{"radius.total_bytes", "bytes", requested.TotalBytes, effective.TotalBytes},
 		} {
-			add(field.key, field.requested, field.effective, field.unit, field.unit, "hunter_radius_correlation", "", !eventMode)
+			add(field.key, field.requested, field.effective, field.unit, field.unit, "hunter_radius_correlation", "", true)
 		}
 	}
 	if r.tlsPorts != nil {

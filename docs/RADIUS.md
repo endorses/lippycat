@@ -113,6 +113,10 @@ selection is the union of complete matching groups. A dynamic group can therefor
 forward traffic outside the ordinary command predicate. Groups never combine
 partial criteria, and ordinary matches do not authorize LI.
 
+Dedicated RADIUS event forwarding uses the configured UDP ports, complete-group selection and bounded request association. When local RADIUS criteria are configured, an event requires a complete match to the local group or a separate managed RADIUS group. A uniquely associated response can inherit a current request match.
+
+Reliable event spools bind this selection profile and its configuration. The new profile preserves and refuses pending records from the previous event analysis profile. Use a new spool directory to start the new profile. Review pending records before any replay using the old configuration.
+
 Different packets never contribute partial criteria. Repeated attributes can
 satisfy separate criteria without concatenation. Username matching is exact,
 case-sensitive UTF-8 byte matching: no trimming, wildcard, realm stripping or

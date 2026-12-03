@@ -6,9 +6,12 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	"github.com/endorses/lippycat/internal/pkg/logger"
+	"github.com/endorses/lippycat/internal/pkg/radius"
+	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
 )
 
 // analyzeEventPacket acquires the analysis/publication boundary AFTER dequeue.
@@ -24,7 +27,12 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 	if !h.eventCaptureAdmitted(info) {
 		return
 	}
-	if h.httpEventSelector != nil || h.dnsEventSelector != nil || h.tlsEventSelector != nil || h.smtpEventSelector != nil {
+	if h.config.RADIUSOnly {
+		if !h.selectRADIUSEvent(&info) {
+			return
+		}
+		h.statsCollector.IncrementMatched()
+	} else if h.httpEventSelector != nil || h.dnsEventSelector != nil || h.tlsEventSelector != nil || h.smtpEventSelector != nil {
 		// Dedicated application selection runs on completed messages. All capture-eligible
 		// fragments must reach reconstruction before field predicates run.
 	} else if h.packetProcessor != nil {
@@ -39,6 +47,40 @@ func (h *Hunter) analyzeEventPacket(info capture.PacketInfo) {
 		h.statsCollector.IncrementMatched()
 	}
 	h.observeEventOriginal(info)
+}
+
+// selectRADIUSEvent runs after physical capture and destination admission,
+// under the same event publication boundary as the analyzer. The shared
+// capture owner survives transport reconnects, and only a source change
+// retires its live transactions.
+func (h *Hunter) selectRADIUSEvent(info *capture.PacketInfo) bool {
+	if capture.ExpiryClockDomain(*info) == clockdomain.Live {
+		if err := h.radiusProcessor.AdvanceCaptureBoundary(h.captureManager.CaptureReopenBoundary()); err != nil {
+			h.statsCollector.IncrementAnalysisLoss(1)
+			logger.Error("Reset RADIUS event capture epoch", "error", err)
+			return false
+		}
+	}
+	var matcher radius.ObservationMatcher
+	if h.applicationFilter != nil {
+		matcher = h.applicationFilter
+	}
+	matcher = radius.CombineMatchers(matcher, h.config.RADIUSMatcher)
+	info.RADIUS = capture.ObserveRADIUS(h.radiusProcessor, *info, matcher)
+	if info.RADIUS == nil {
+		return false
+	}
+	if matcher != nil && radiusconfig.Selected(matcher, info.RADIUS) {
+		return true
+	}
+	if h.config.RADIUSMatcher != nil {
+		return false
+	}
+	if h.applicationFilter == nil {
+		return true
+	}
+	matched, _ := h.applicationFilter.MatchPacketWithIDs(info.Packet)
+	return matched
 }
 
 // Caller holds eventMu for the currently installed producer session.

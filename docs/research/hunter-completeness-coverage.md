@@ -7590,6 +7590,47 @@ reconstructs the request and response association from the imported bytes
 using its own observation identities.
 [RADIUS command test](../../cmd/hunt/radius_command_replay_test.go).
 
+### Native RADIUS event selection and reliable recovery
+
+Dedicated RADIUS event forwarding uses the capture-owned observation and
+transaction state. Physical capture and destination admission precede that
+state update. An explicit local username filter excludes a valid unrelated
+request even when the empty-filter policy permits unfiltered output. A
+separate complete managed RADIUS group can select independently. Transport
+reconnect retains physical ownership, and source reopen retires it.
+
+A local mTLS receiver verifies the unrestricted and exact-username cases,
+and receives an associated request and response on a configured UDP port
+under reliable custody. Event runs receive zero raw packets. The reliable
+spool matches the receiver's durable checkpoint, and a recovery regression
+refuses pending records with the prior analysis profile while preserving
+those records. All configured association limits appear in the report for
+live and offline dedicated RADIUS events.
+[Command test](../../cmd/hunt/radius_local_event_selection_test.go),
+[admission tests](../../internal/pkg/hunter/radius_event_capture_test.go),
+[recovery tests](../../internal/pkg/hunter/radius_event_config_test.go) and
+[report tests](../../cmd/show/protocol_config_test.go).
+
+### Command qualification by forwarding profile
+
+| Command | Packet and selection evidence | Event evidence |
+| --- | --- | --- |
+| Generic hunt | [Live sticky relay](#generic-live-packet-capture-with-sticky-relay-failover) and [finite originals](#native-loopback-originals-through-finite-hunter-replay) | [Finite EOF, committed recovery and retirement](../../internal/pkg/hunter/offline_events_integration_test.go) |
+| VoIP | [Live direct and relay originals with best-effort and reliable custody](../../cmd/hunt/live_tcp_originals_linux_test.go) | [Selected live TCP and finite VoIP output](../../cmd/hunt/live_voip_tcp_events_linux_test.go) and [file replay connection events](../../cmd/hunt/voip_negotiation_replay_test.go) |
+| DNS | [Signed shared policy and sticky DNS routes](#dedicated-dns-with-shared-policy-and-sticky-failover) | [Selected TCP completion and both event profiles](#dns-replay-custody-at-the-processor) |
+| HTTP | [Live sticky route with different processor policies](#dedicated-live-http-with-sticky-failover) | [File replay, tap parity and both event profiles](#http-replay-through-hunter-processor-and-native-tap) |
+| TLS | [Exact selected ClientHello contributors](#tls-replay-custody-at-the-processor) | [Configured ports, completed ClientHello and both event profiles](#tls-replay-custody-at-the-processor) |
+| Email | [Combined SMTP, POP3 and IMAP originals](#combined-mail-replay-through-the-packet-receiver) | [SMTP in both event profiles](#smtp-replay-custody-at-the-processor) |
+| RADIUS | [Selected request and response with independent receiver association](#radius-replay-through-the-packet-receiver) | [Local group selection, configured ports and both event profiles](#native-radius-event-selection-and-reliable-recovery) |
+
+The shared custody paths also have actual receiver tests for destination
+blocking, sticky failover, restart and delivery after re-enablement. Dedicated
+DNS and TLS tests verify native selection into the same reliable packet spool.
+[Reliable packet destination tests](../../internal/pkg/hunter/packet_destination_failover_integration_test.go),
+[reliable event destination tests](../../internal/pkg/hunter/event_destination_failover_integration_test.go),
+[DNS native packet custody](../../internal/pkg/hunter/dns_reliable_path_test.go) and
+[TLS native packet custody](../../internal/pkg/hunter/tls_reliable_path_test.go).
+
 ### Fragmented TCP SIP originals in multi-file native tap replay
 
 Ordinary VoIP tap can preserve the original Ethernet IPv4 and IPv6 fragments

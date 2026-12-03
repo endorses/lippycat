@@ -2,12 +2,36 @@ package capture
 
 import (
 	"bytes"
+
+	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
+
+// ObserveRADIUS applies native validation and scoped transaction association
+// before positive selection so that unmatched requests still compete.
+func ObserveRADIUS(owner *radius.CaptureProcessor, info PacketInfo, matcher radius.ObservationMatcher) *radius.Observation {
+	if owner == nil || info.Packet == nil {
+		return nil
+	}
+	domain := ExpiryClockDomain(info)
+	namespace := RADIUSAssociationNamespace(info)
+	if info.Provenance != nil && info.Provenance.Context.TimestampMissing {
+		return owner.ProcessUnclockedDomain(domain, info.Packet, info.LinkType, info.Interface, matcher, namespace)
+	}
+	if domain == clockdomain.Live {
+		scope := info.ObservationScope
+		if !scope.Available() {
+			scope = PacketObservationScope(info.Packet)
+		}
+		explicit := !info.Packet.Metadata().Timestamp.IsZero() || info.ObservationTimeKnown
+		return owner.ProcessLiveCapture(info.Packet, info.LinkType, info.Interface, matcher, scope.CaptureEpoch(), explicit, namespace)
+	}
+	return owner.ProcessDomain(domain, info.Packet, info.LinkType, info.Interface, matcher, namespace)
+}
 
 // RADIUSDisplay decodes a packet for presentation without creating attribution
 // or correlator state. Stateful ingress metadata takes precedence when available.

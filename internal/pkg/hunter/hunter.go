@@ -108,6 +108,7 @@ type Config struct {
 	RADIUSOnly             bool
 	RADIUSCorrelation      radius.CorrelatorConfig
 	RADIUSMatcher          radius.ObservationMatcher
+	radiusMatchDigest      [32]byte
 	ProcessorAddr          string
 	Processors             []failover.Endpoint
 	Failover               failover.Config
@@ -427,6 +428,10 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 		return Config{}, detector.Limits{}, fmt.Errorf("initialize hunter shared policy: %w", err)
 	}
 	if err := config.ValidateReliableHTTPKeylog(); err != nil {
+		return Config{}, detector.Limits{}, err
+	}
+	config, err = normalizeRADIUSEventSelection(config)
+	if err != nil {
 		return Config{}, detector.Limits{}, err
 	}
 	config.RADIUSPorts = append([]uint16(nil), config.RADIUSPorts...)
@@ -1487,8 +1492,9 @@ func (h *Hunter) eventSessionPolicy(sessionID string) eventspool.SessionPolicy {
 	} else {
 		base = eventconfig.ReplayActivityRevision + ":" + base
 	}
+	base = h.voipEventAnalysisFingerprint(h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(base)))))
 	policy := eventspool.SessionPolicy{
-		AnalysisFingerprint: h.voipEventAnalysisFingerprint(h.smtpEventAnalysisFingerprint(h.tlsEventAnalysisFingerprint(h.dnsEventAnalysisFingerprint(h.eventAnalysisFingerprint(base))))),
+		AnalysisFingerprint: h.radiusEventAnalysisFingerprint(base),
 		Version:             1, SourceNodeID: h.config.HunterID, ProducerSessionID: sessionID,
 		DeliveryProfile: deliveryProfile, IncludeHTTPHeaders: h.config.IncludeHTTPHeaders, SemanticRevision: 1,
 	}

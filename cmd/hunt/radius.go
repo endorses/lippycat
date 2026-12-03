@@ -3,6 +3,8 @@
 package hunt
 
 import (
+	"slices"
+
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
 	"github.com/spf13/cobra"
@@ -17,6 +19,11 @@ var radiusHuntCmd = &cobra.Command{Use: "radius", Short: "Capture visible RADIUS
 	common, err := resolveHunterCommonConfig(viper.GetViper(), eventPolicyFlags)
 	if err != nil {
 		return err
+	}
+	// Keep the generated port clause stable for equivalent event policies.
+	if common.ForwardMode == "events" {
+		c.Ports = slices.Clone(c.Ports)
+		slices.Sort(c.Ports)
 	}
 	return runHuntProtocol(cmd, args, "radius", c.BPF(common.BPFFilter), func(config *hunter.Config) {
 		config.RADIUSOnly = true

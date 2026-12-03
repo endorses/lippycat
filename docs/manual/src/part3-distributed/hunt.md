@@ -786,6 +786,10 @@ sudo lc hunt radius --no-filter-policy allow --processor processor:55555 -i mirr
 
 For hunt and tap, explicit local BPF restrictions and remote BPF policy also constrain RADIUS capture; the RADIUS service-port predicate does not bypass either restriction. Include both request and response directions and every service port needed for transaction correlation in those restrictions. A BPF match controls capture admission and never establishes subscriber identity or grants application selection.
 
+Dedicated RADIUS event forwarding uses the configured UDP ports, complete-group selection and bounded request association. When local RADIUS criteria are configured, an event requires a complete match to the local group or a separate managed RADIUS group. A uniquely associated response can inherit a current request match.
+
+Reliable event spools bind this selection profile and its configuration. The new profile preserves and refuses pending records from the previous event analysis profile. Use a new spool directory to start the new profile. Review pending records before any replay using the old configuration.
+
 The five RADIUS resource limits (`max_candidates`, `max_per_key`, `max_suppression_keys`, `candidate_bytes`, `total_bytes`) accept native integers or unsigned decimal text through their existing flags, `LIPPYCAT_RADIUS_*` environment variables and YAML keys. Quoted leading zeros remain decimal: `"010"` means ten. Signs, base prefixes, fractional values, booleans, nulls and overflow are rejected; existing positive bounds and the total-above-candidate relationship still apply. Hunter validates the complete RADIUS configuration before debug startup and uses that same checked candidate at runtime.
 
 The RADIUS subcommand shares its port, identity, scope, and bounded-correlation

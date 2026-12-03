@@ -7536,6 +7536,11 @@ on a port outside the configured set. The processor logs one selected hello
 with the original hunter ID, connection ports and completion timestamp.
 It receives zero raw packets. Reliable mode matches the durable sender
 positions to the receiver checkpoint after EOF.
+
+In best-effort packet mode, the same capture produces exactly two original
+TCP segments at the processor. Both inherit the SNI filter ID from the
+reconstructed ClientHello. The receiver and its saved PCAP preserve Ethernet
+framing, exact bytes, lengths, order and capture timestamps.
 [TLS command test](../../cmd/hunt/tls_command_events_test.go).
 
 ### Fragmented TCP SIP originals in multi-file native tap replay

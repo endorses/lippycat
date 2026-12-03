@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket/layers"
@@ -46,31 +47,89 @@ func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
 	require.NoError(t, err)
 	writer := pcapgo.NewWriterNanos(file)
 	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	writeHello := func(host string, client, server layers.TCPPort, start time.Time) time.Time {
+	writeHello := func(host string, client, server layers.TCPPort, start time.Time) []tcpReplayRecord {
 		t.Helper()
 		hello := replayClientHello(host)
 		sequence := uint32(1000)
-		var completion time.Time
+		var dataRecords []tcpReplayRecord
 		for i, payload := range [][]byte{nil, hello[:3], hello[3:]} {
 			syn := i == 0
-			completion = start.Add(time.Duration(i) * time.Second)
-			info, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: client, DstPort: server, Seq: sequence, SYN: syn, ACK: !syn}, payload, completion)
+			at := start.Add(time.Duration(i) * time.Second)
+			info, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: client, DstPort: server, Seq: sequence, SYN: syn, ACK: !syn}, payload, at)
 			require.NoError(t, err)
-			require.NoError(t, writer.WritePacket(info.Packet.Metadata().CaptureInfo, info.Packet.Data()))
+			record := tcpReplayRecord{data: info.Packet.Data(), info: info.Packet.Metadata().CaptureInfo}
+			require.NoError(t, writer.WritePacket(record.info, record.data))
 			sequence += uint32(len(payload))
 			if syn {
 				sequence++
+			} else {
+				dataRecords = append(dataRecords, record)
 			}
 		}
-		return completion
+		return dataRecords
 	}
 	start := time.Unix(1_700_000_000, 250_000_000)
 	writeHello("blocked.test", 42000, port, start)
 	writeHello("selected.test", 42001, 443, start.Add(3*time.Second))
-	completion := writeHello("selected.test", 42002, port, start.Add(6*time.Second))
+	originals := writeHello("selected.test", 42002, port, start.Add(6*time.Second))
+	require.Len(t, originals, 2)
+	completion := originals[1].info.Timestamp
 	require.NoError(t, file.Close())
 	cert, key := voipReplayCertificate(t, dir, hunterID)
 
+	filter := &management.Filter{Id: "selected-sni", Type: management.FilterType_FILTER_TLS_SNI, Pattern: "selected.test", Enabled: true}
+	runReplay := func(t *testing.T, dir, address string, flags ...string) {
+		t.Helper()
+		args := []string{"-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "tls",
+			"--id=" + hunterID, "--read-file=" + path, "--processor=" + address, "--tls-port=18443", "--no-filter-policy=deny",
+			"--tls-ca=" + cert, "--tls-cert=" + cert, "--tls-key=" + key}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], append(args, flags...)...)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+	}
+
+	t.Run("packets", func(t *testing.T) {
+		dir := t.TempDir()
+		pathOut := filepath.Join(dir, "received.pcap")
+		receiver := newVoIPReplayReceiver(t, dir, pathOut, cert, key, filter)
+		batches := observeVoIPReplay(t, receiver)
+		runReplay(t, dir, receiver.ListenAddr())
+		require.EqualValues(t, len(originals), receiver.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+		got := 0
+		deadline := time.After(5 * time.Second)
+		for got < len(originals) {
+			select {
+			case batch := <-batches:
+				require.Equal(t, hunterID, batch.GetHunterId())
+				for _, pkt := range batch.GetPackets() {
+					require.Less(t, got, len(originals))
+					want := originals[got]
+					require.Equal(t, want.data, pkt.GetData())
+					info, err := packetwire.PacketOutputCaptureInfo(pkt)
+					require.NoError(t, err)
+					require.Equal(t, want.info.Timestamp.UnixNano(), info.Timestamp.UnixNano())
+					require.Equal(t, want.info.CaptureLength, info.CaptureLength)
+					require.Equal(t, want.info.Length, info.Length)
+					require.EqualValues(t, layers.LinkTypeEthernet, pkt.GetLinkType())
+					provenance := pkt.GetOfflineProvenance()
+					require.Equal(t, path, provenance.GetInputFile())
+					require.NotEmpty(t, provenance.GetCaptureEpoch())
+					require.False(t, provenance.GetDerived())
+					require.Equal(t, []string{filter.Id}, pkt.GetMatchedFilterIds())
+					require.Equal(t, []string{filter.Id}, pkt.GetInheritedMatchedFilterIds())
+					require.Empty(t, pkt.GetDirectMatchedFilterIds())
+					got++
+				}
+			case <-deadline:
+				t.Fatalf("received %d of %d TLS originals", got, len(originals))
+			}
+		}
+		checkHTTPCommandReplayPCAP(t, pathOut, originals)
+	})
 	for _, profile := range []string{"memory_only", "reliable"} {
 		t.Run(profile, func(t *testing.T) {
 			dir := t.TempDir()
@@ -87,22 +146,12 @@ func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
 			}
 			receiver, err := processor.New(cfg)
 			require.NoError(t, err)
-			filter := &management.Filter{Id: "selected-sni", Type: management.FilterType_FILTER_TLS_SNI, Pattern: "selected.test", Enabled: true}
 			stop := startVoIPReplayProcessor(t, receiver, filter)
-			args := []string{"-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "tls",
-				"--id=" + hunterID, "--read-file=" + path, "--processor=" + receiver.ListenAddr(), "--tls-port=18443", "--no-filter-policy=deny",
-				"--tls-ca=" + cert, "--tls-cert=" + cert, "--tls-key=" + key,
-				"--forward-mode=events", "--event-delivery-profile=" + profile, "--event-spool-dir=" + spoolDir}
+			flags := []string{"--forward-mode=events", "--event-delivery-profile=" + profile, "--event-spool-dir=" + spoolDir}
 			if profile == "reliable" {
-				args = append(args, "--event-destination-id="+cfg.EventDestinationID, "--event-trusted-cert="+cert)
+				flags = append(flags, "--event-destination-id="+cfg.EventDestinationID, "--event-trusted-cert="+cert)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], args...)
-			cmd.Dir = dir
-			cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true")
-			output, err := cmd.CombinedOutput()
-			require.NoError(t, err, "%s", output)
+			runReplay(t, dir, receiver.ListenAddr(), flags...)
 			require.Zero(t, receiver.GetStats().TotalPacketsReceived)
 			stop()
 

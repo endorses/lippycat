@@ -4,8 +4,10 @@ package show
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -247,5 +249,52 @@ func TestShowConfigEffectiveVoIPPortRestrictions(t *testing.T) {
 		require.Empty(t, out)
 		require.NotContains(t, err.Error()+stderr, tc.value)
 		t.Setenv(tc.env, "")
+	}
+}
+
+func TestShowProtocolResourceEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		protocol string
+		settings map[string]string
+	}{
+		{"dns", map[string]string{"ports": "1053", "udp_only": "false", "buffer_bytes": "33554432", "max_sessions": "32"}},
+		{"tls", map[string]string{"ports": "8443"}},
+		{"http", map[string]string{"ports": "18080", "capture_body": "true", "max_sessions": "20", "max_body_size": "128", "buffer_bytes": "33554432", "max_header_bytes": "2048"}},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			isolatedShowConfig(t)
+			viper.AutomaticEnv()
+			report := func() map[string]map[string]any {
+				out, _, err := executeShowConfig(t, "--effective", "--protocol", tc.protocol)
+				require.NoError(t, err)
+				_, rows := decodeShowResources(t, out)
+				return rows
+			}
+			prefix := "hunter." + tc.protocol + "."
+			before := report()
+			for leaf := range tc.settings {
+				t.Setenv(strings.ToUpper(prefix+leaf), "PRIVATE-invalid")
+			}
+			if tc.protocol == "dns" {
+				t.Setenv("EVENTS.DNS.PORTS", "PRIVATE-invalid")
+			}
+			require.Equal(t, before, report())
+			for leaf, value := range tc.settings {
+				t.Setenv("LIPPYCAT_"+strings.ToUpper(strings.ReplaceAll(prefix+leaf, ".", "_")), value)
+			}
+			rows := report()
+			for leaf, value := range tc.settings {
+				row := rows[prefix+leaf]
+				require.Equal(t, "environment", row["source"], leaf)
+				switch leaf {
+				case "ports":
+					require.Equal(t, []any{json.Number(value)}, row["requested"], leaf)
+				case "capture_body", "udp_only":
+					require.Equal(t, value == "true", row["requested"], leaf)
+				default:
+					require.Equal(t, json.Number(value), row["requested"], leaf)
+				}
+			}
+		})
 	}
 }

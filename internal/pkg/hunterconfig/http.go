@@ -11,13 +11,13 @@ import (
 	"github.com/spf13/viper"
 )
 
-var HTTPPortsSetting = cmdutil.StringSetting{Key: "hunter.http.ports", Flag: "http-port", Environment: "LIPPYCAT_HUNTER_HTTP_PORTS", Default: "80,8080,8000,3000,8888"}
-var HTTPMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.http.max_sessions", Flag: "http-max-sessions", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS", Default: 1000}
+var HTTPPortsSetting = cmdutil.StringSetting{Key: "hunter.http.ports", Flag: "http-port", Environment: "LIPPYCAT_HUNTER_HTTP_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: "80,8080,8000,3000,8888"}
+var HTTPMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.http.max_sessions", Flag: "http-max-sessions", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_SESSIONS", EnvironmentPrefix: "LIPPYCAT", Default: 1000}
 
-var HTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.http.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY"}
-var HTTPMaxBodySizeSetting = cmdutil.CountSetting{Key: "hunter.http.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", Default: 65536}
-var HTTPBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.http.buffer_bytes", Flag: "http-buffer-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", Default: 64 << 20}
-var HTTPMaxHeaderBytesSetting = cmdutil.CountSetting{Key: "hunter.http.max_header_bytes", Flag: "http-max-header-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", Default: http.DefaultMaxHeaderBytes}
+var HTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.http.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_HTTP_CAPTURE_BODY", EnvironmentPrefix: "LIPPYCAT"}
+var HTTPMaxBodySizeSetting = cmdutil.CountSetting{Key: "hunter.http.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_BODY_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: 65536}
+var HTTPBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.http.buffer_bytes", Flag: "http-buffer-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: 64 << 20}
+var HTTPMaxHeaderBytesSetting = cmdutil.CountSetting{Key: "hunter.http.max_header_bytes", Flag: "http-max-header-bytes", Environment: "LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: http.DefaultMaxHeaderBytes}
 
 type HTTPResources struct {
 	Ports                                    []int

@@ -7216,3 +7216,15 @@ rules. The policy resolver accepts the canonical environment keys and preserves
 the selected YAML aliases. Shared diagnostics use the capture-policy types
 available to the standalone CLI build. [Startup parity](../../cmd/hunt/voip_config_test.go)
 and [diagnostic parity](../../cmd/show/voip_event_config_test.go).
+
+### DNS, TLS and HTTP configuration environment
+
+The dedicated hunter startup and effective configuration report resolve the
+documented `LIPPYCAT_` variables for DNS, TLS and HTTP ports and resources.
+Explicit port flags take precedence over the environment, and canonical values
+take precedence over the selected YAML. Shared DNS analysis uses the same
+dedicated DNS port selection when it falls back to `hunter.dns.ports`. The
+regressions exercise startup with malformed lower-priority values and verify
+the effective values and environment source in the report. Unprefixed dotted
+variables cannot supply these settings. [Startup tests](../../cmd/hunt/protocol_resource_env_test.go)
+and [effective report tests](../../cmd/show/protocol_config_test.go).

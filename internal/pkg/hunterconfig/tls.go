@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-var TLSPortsSetting = cmdutil.StringSetting{Key: "hunter.tls.ports", Flag: "tls-port", Environment: "LIPPYCAT_HUNTER_TLS_PORTS", Default: "443"}
+var TLSPortsSetting = cmdutil.StringSetting{Key: "hunter.tls.ports", Flag: "tls-port", Environment: "LIPPYCAT_HUNTER_TLS_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: "443"}
 
 // ResolveTLSPorts selects and parses the TLS server ports for capture and diagnostics.
 func ResolveTLSPorts(v *viper.Viper, flags *pflag.FlagSet) ([]uint16, cmdutil.SettingSource, error) {

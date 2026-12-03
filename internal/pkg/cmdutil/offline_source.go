@@ -77,9 +77,22 @@ func sourceSettingExplicit(v *viper.Viper, flags *pflag.FlagSet, setting SourceS
 	if _, present := os.LookupEnv(setting.Environment); setting.Environment != "" && present {
 		return true
 	}
-	lookup := canonicalEnvironmentLookup(v, setting.EnvironmentPrefix)
-	_, present, err := selectedNativeSettingFrom(v, lookup, setting.Key)
-	return present || err != nil || lookup.IsSet(setting.Key)
+	_, present, err := setting.ConfigValue(v)
+	return present || err != nil
+}
+
+// ConfigValue reads the selected native configuration value or an explicit
+// Viper fallback. Callers handle changed flags and exact environment names first.
+func (s SourceSetting) ConfigValue(v *viper.Viper) (any, bool, error) {
+	lookup := canonicalEnvironmentLookup(v, s.EnvironmentPrefix)
+	raw, present, err := selectedNativeSettingFrom(v, lookup, s.Key)
+	if err != nil || present {
+		return raw, present, err
+	}
+	if lookup.IsSet(s.Key) {
+		return lookup.Get(s.Key), true, nil
+	}
+	return nil, false, nil
 }
 
 // Finite owners deliberately do not inherit the timestamp-ordered replay API's

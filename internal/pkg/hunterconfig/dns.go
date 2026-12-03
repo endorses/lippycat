@@ -14,10 +14,10 @@ import (
 )
 
 var (
-	DNSPortsSetting       = cmdutil.StringSetting{Key: "hunter.dns.ports", Flag: "dns-port", Environment: "LIPPYCAT_HUNTER_DNS_PORTS", Default: "53"}
-	DNSUDPOnlySetting     = cmdutil.BoolSetting{Key: "hunter.dns.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_DNS_UDP_ONLY"}
-	DNSBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.dns.buffer_bytes", Flag: "dns-buffer-bytes", Environment: "LIPPYCAT_HUNTER_DNS_BUFFER_BYTES", Default: 64 << 20}
-	DNSMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.dns.max_sessions", Flag: "dns-max-sessions", Environment: "LIPPYCAT_HUNTER_DNS_MAX_SESSIONS", Default: 100000}
+	DNSPortsSetting       = cmdutil.StringSetting{Key: "hunter.dns.ports", Flag: "dns-port", Environment: "LIPPYCAT_HUNTER_DNS_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: "53"}
+	DNSUDPOnlySetting     = cmdutil.BoolSetting{Key: "hunter.dns.udp_only", Flag: "udp-only", Environment: "LIPPYCAT_HUNTER_DNS_UDP_ONLY", EnvironmentPrefix: "LIPPYCAT"}
+	DNSBufferBytesSetting = cmdutil.CountSetting{Key: "hunter.dns.buffer_bytes", Flag: "dns-buffer-bytes", Environment: "LIPPYCAT_HUNTER_DNS_BUFFER_BYTES", EnvironmentPrefix: "LIPPYCAT", Default: 64 << 20}
+	DNSMaxSessionsSetting = cmdutil.CountSetting{Key: "hunter.dns.max_sessions", Flag: "dns-max-sessions", Environment: "LIPPYCAT_HUNTER_DNS_MAX_SESSIONS", EnvironmentPrefix: "LIPPYCAT", Default: 100000}
 )
 
 // DNSResources holds the capture and retention settings of the dedicated DNS hunter.
@@ -104,9 +104,9 @@ func parseDNSPort(text string) uint16 {
 // match the dedicated capture ports as a set.
 func (r DNSResources) ValidateAnalysisPorts(v *viper.Viper, flags *pflag.FlagSet) error {
 	setting := cmdutil.StringListSetting{
-		Key: "events.dns.ports", Flag: "dns-analysis-ports", Environment: "LIPPYCAT_EVENTS_DNS_PORTS",
+		Key: "events.dns.ports", Flag: "dns-analysis-ports", Environment: "LIPPYCAT_EVENTS_DNS_PORTS", EnvironmentPrefix: "LIPPYCAT",
 	}
-	explicit := cmdutil.SourceSetting{Key: setting.Key, Flag: setting.Flag, Environment: setting.Environment}
+	explicit := cmdutil.SourceSetting{Key: setting.Key, Flag: setting.Flag, Environment: setting.Environment, EnvironmentPrefix: setting.EnvironmentPrefix}
 	if !explicit.IsExplicit(v, flags) {
 		return nil
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
+	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -197,12 +198,9 @@ func (f hunterAnalysisField) resolve(v *viper.Viper, flags *pflag.FlagSet) error
 	legacy := false
 	if !provided {
 		for _, key := range f.fallbacks {
-			value, present, e := cmdutil.SelectedNativeSetting(v, key)
+			value, present, e := hunterAnalysisConfigValue(v, key)
 			if e != nil {
 				return (&hunterAnalysisField{key: key}).invalid()
-			}
-			if !present && v.IsSet(key) {
-				value, present = v.Get(key), true
 			}
 			if present {
 				raw, provided, legacy = value, true, true
@@ -231,7 +229,7 @@ func (f hunterAnalysisField) resolve(v *viper.Viper, flags *pflag.FlagSet) error
 		if legacy {
 			values, err = hunterAnalysisLegacyPorts(raw)
 		} else {
-			values, err = (cmdutil.StringListSetting{Key: f.key, Flag: f.flag, Environment: f.environment()}).Resolve(v, flags)
+			values, err = (cmdutil.StringListSetting{Key: f.key, Flag: f.flag, Environment: f.environment(), EnvironmentPrefix: "LIPPYCAT"}).Resolve(v, flags)
 		}
 		if err != nil {
 			return f.invalid()
@@ -254,14 +252,25 @@ func hunterAnalysisRaw(v *viper.Viper, flags *pflag.FlagSet, f hunterAnalysisFie
 	if raw, present := os.LookupEnv(f.environment()); present {
 		return raw, true, nil
 	}
-	raw, present, err := cmdutil.SelectedNativeSetting(v, f.key)
-	if err != nil || present {
-		return raw, present, err
+	return hunterAnalysisConfigValue(v, f.key)
+}
+
+func hunterAnalysisConfigValue(v *viper.Viper, key string) (any, bool, error) {
+	if key == hunterconfig.DNSPortsSetting.Key {
+		ports := hunterconfig.DNSPortsSetting
+		_, env := os.LookupEnv(ports.Environment)
+		if env || hunterDNSConfigFlags != nil && hunterDNSConfigFlags.Changed(ports.Flag) {
+			raw, err := ports.Resolve(v, hunterDNSConfigFlags)
+			return raw, true, err
+		}
 	}
-	if v.IsSet(f.key) {
-		return v.Get(f.key), true, nil
+	// The shared DNS analysis also accepts legacy scalar or list ports. Read
+	// those native values before Viper can coerce them via a bound string flag.
+	setting := cmdutil.SourceSetting{Key: key}
+	if key == "events.dns.ports" || key == hunterconfig.DNSPortsSetting.Key {
+		setting.EnvironmentPrefix = "LIPPYCAT"
 	}
-	return nil, false, nil
+	return setting.ConfigValue(v)
 }
 
 func parseHunterAnalysisDuration(raw any, zero bool) (time.Duration, error) {

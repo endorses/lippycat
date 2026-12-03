@@ -27,6 +27,14 @@ connection partial. If a contributing record lacks a timestamp, the connection
 records the verified byte and packet totals with partial timing. The `dns` stream
 records each reassembled query or reply once.
 
+Finite `tap voip` uses the same physical connection counts for selected UDP
+datagrams with verified fragment groups. A terminal connection log can retain
+these groups on its own. For a supported reassembled VXLAN datagram the byte
+total uses the inner UDP application payload. If a PCAPNG fragment has no
+physical timestamp, the connection still gives exact byte and packet counts
+with partial timing coverage.
+
+
 ## DHCP, NTP, and local inventories
 
 The default seven streams remain `conn,dns,ssl,http,smtp,files,radius`. Select

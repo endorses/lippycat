@@ -205,7 +205,7 @@ func (s *LocalSource) captureOfflinePackets(ctx context.Context, filter string, 
 		OnOfflineObservationComplete: s.recordFinalObservation,
 		OfflinePace:                  s.config.OfflinePace,
 		SourceNodeID:                 s.SourceID(), ESPConfig: s.config.ESPConfig, IPv4Defrag: s.config.IPv4Defrag, IPv6Defrag: s.config.IPv6Defrag,
-		RetainFragmentOriginals: s.retainFragmentOriginals.Load(),
+		RetainFragmentOriginals: s.retainFragmentOriginals.Load() || s.config.RetainFileConnFragments,
 		ReassembleIPFragments:   s.config.ProtocolMode == "voip", OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureActivation: func(epoch string) error {
 			fragments = s.beginFragmentDiagnostics(epoch, fragmenttelemetry.ModeOfflineFinal)

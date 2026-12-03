@@ -50,11 +50,34 @@ func VerifyFiniteFragmentObservation(group *packetview.FragmentOriginals, logica
 	if err != nil {
 		return observationscope.Scope{}, nil, err
 	}
+	return view.scope, view.udpFragments(group, logical, provenance), nil
+}
+
+// DeriveNativeFiniteUDPFragments checks a native file datagram and its physical
+// path directly. The native source does not send a transformation declaration.
+func DeriveNativeFiniteUDPFragments(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) (observationscope.Scope, *VerifiedUDPFragments, error) {
+	if group.PhysicalPolicyGeneration() != 0 {
+		return observationscope.Scope{}, nil, errors.New("native file UDP requires finite fragment originals")
+	}
+	view, err := deriveFiniteFragmentView(group, logical, provenance)
+	if err != nil {
+		return observationscope.Scope{}, nil, err
+	}
+	if view.recipe == nil {
+		view.scope, err = verifiedFragmentScope(view.packet, provenance.OriginalLinkType, nil)
+		if err != nil {
+			return observationscope.Scope{}, nil, err
+		}
+	}
+	return view.scope, view.udpFragments(group, logical, provenance), nil
+}
+
+func (view finiteFragmentView) udpFragments(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) *VerifiedUDPFragments {
 	udp := verifiedUDPFragments(group, view.packet, logical, provenance.EffectiveLinkType, view.recipe)
 	if udp != nil {
 		udp.finiteOriginals = group
 	}
-	return view.scope, udp, nil
+	return udp
 }
 
 type finiteFragmentView struct {

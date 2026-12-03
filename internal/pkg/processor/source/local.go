@@ -407,6 +407,8 @@ type LocalSourceConfig struct {
 	// capture generation. Embedders can provide virtual or deterministic sources;
 	// nil opens the configured live Interfaces. Set before constructing the source.
 	CaptureInterfaces func() []pcaptypes.PcapInterface
+	// RetainFileConnFragments retains file fragment contributors for native connection logs.
+	RetainFileConnFragments bool
 	// RetainLiveTCPOriginals enables local physical output for eligible live TCP SIP.
 	RetainLiveTCPOriginals bool
 	RADIUSPorts            []uint16

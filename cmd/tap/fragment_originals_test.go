@@ -61,6 +61,27 @@ func TestTapVoIPUnifiedPCAPWritesSelectedPhysicalFragments(t *testing.T) {
 			checkTapFragmentPCAP(t, out, []fragmentCaptureRecord{tail, head})
 			checkTapFragmentPCAP(t, tapFragmentPCAPIn(t, callDir), []fragmentCaptureRecord{tail, head})
 
+			var ipBytes uint64
+			headerBytes := 20
+			for _, f := range accepted {
+				if ipv6 {
+					headerBytes = 40 + 8 // IPv6 base and Fragment headers.
+					ipBytes += 40 + uint64(binary.BigEndian.Uint16(f[18:20]))
+				} else {
+					ipBytes += uint64(binary.BigEndian.Uint16(f[16:18]))
+				}
+			}
+			payloadBytes := int(ipBytes) - 2*headerBytes - 8
+			checkTapOriginalConnection(t, filepath.Join(dir, "conn.log"), "udp", head.info.Timestamp, tail.info.Timestamp, 2, ipBytes, payloadBytes, time.Microsecond)
+
+			logsOnly := t.TempDir()
+			runTapVoIPFileWithCaptureArgs(t, logsOnly, in, "", filters, "--per-call-pcap=false", "--log-streams=conn")
+			checkTapOriginalConnection(t, filepath.Join(logsOnly, "conn.log"), "udp", head.info.Timestamp, tail.info.Timestamp, 2, ipBytes, payloadBytes, time.Microsecond)
+			files, err := filepath.Glob(filepath.Join(logsOnly, "*.pcap"))
+			require.NoError(t, err)
+			require.Empty(t, files)
+			require.NoDirExists(t, filepath.Join(logsOnly, "pcaps"))
+
 			// Per-call output is a capture retention owner even when unified
 			// output is disabled.
 			callOnly := t.TempDir()
@@ -73,6 +94,28 @@ func TestTapVoIPUnifiedPCAPWritesSelectedPhysicalFragments(t *testing.T) {
 			checkTapFragmentPCAP(t, replayed, []fragmentCaptureRecord{tail, head, tail, head})
 		})
 	}
+}
+
+func TestTapVoIPFileConnLogCountsFragmentedVXLAN(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "vxlan.pcap")
+	at := time.Unix(1_700_000_000, 0)
+	message := tapLocalSIPMessage("selected", "vxlan-connection", "INVITE", "")
+	inner, err := eventfixture.NetworkDatagram("192.0.2.3", "192.0.2.4", 5060, 5060, message, at)
+	require.NoError(t, err)
+	payload := append([]byte{0x08, 0, 0, 0, 0, 0, 17, 0}, inner.Packet.Data()...)
+	frames := eventfixture.UDPFragmentFrames(t, true, 42, 4789, payload)
+	f, err := os.Create(input)
+	require.NoError(t, err)
+	w := pcapgo.NewWriterNanos(f)
+	require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	for i, frame := range frames {
+		require.NoError(t, w.WritePacket(gopacket.CaptureInfo{Timestamp: at.Add(time.Duration(i) * time.Second), CaptureLength: len(frame), Length: len(frame)}, frame))
+	}
+	require.NoError(t, f.Close())
+	filters := map[string]*management.Filter{"selected": {Id: "selected", Type: management.FilterType_FILTER_SIP_USER, Enabled: true, Pattern: "selected", Revision: 1}}
+	runTapVoIPFileWithCaptureArgs(t, dir, input, "", filters, "--per-call-pcap=false", "--log-streams=conn")
+	checkTapOriginalConnection(t, filepath.Join(dir, "conn.log"), "udp", at, at.Add(time.Second), 2, uint64(2*(40+8)+8+len(payload)), len(message), time.Microsecond)
 }
 
 func TestTapVoIPRotatingPCAPWritesSelectedPhysicalFragments(t *testing.T) {
@@ -148,6 +191,14 @@ func TestTapVoIPRefusesPhysicalFragmentWithoutPCAPTimestamp(t *testing.T) {
 	stat, err := os.Stat(output)
 	require.NoError(t, err)
 	require.Zero(t, stat.Size(), "preflight must refuse the group before its first member is written")
+	logsOnly := t.TempDir()
+	runTapVoIPFileWithCaptureArgs(t, logsOnly, input, "", map[string]*management.Filter{
+		"selected": {Id: "selected", Type: management.FilterType_FILTER_SIP_USER, Enabled: true, Pattern: "selected", Revision: 1},
+	}, "--per-call-pcap=false", "--log-streams=conn")
+	ipBytes := uint64(binary.BigEndian.Uint16(head[16:18])) + uint64(binary.BigEndian.Uint16(tail[16:18]))
+	at := time.Unix(1_700_000_000, 421)
+	checkTapOriginalConnection(t, filepath.Join(logsOnly, "conn.log"), "udp", at, at, 2, ipBytes, int(ipBytes)-48, time.Microsecond)
+
 }
 
 func tapFragmentPCAPIn(t *testing.T, dir string) string {

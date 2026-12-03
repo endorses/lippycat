@@ -6,12 +6,15 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/observationscope"
+	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
 )
 
 // nativeObservation separates a supplied effective capture time (which may be
@@ -154,9 +157,29 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	if source.InterfaceIndex == 0 {
 		source.InterfaceIndex = e.Source.InterfaceIndex
 	}
-	source, err = sourceWithCheckedEncapsulation(source, e.Source.NativeEncapsulationScope, packet, e.LinkType, e.Original, e.Source.PacketProvenance != nil && e.Source.PacketProvenance.Derived)
-	if err != nil {
-		return err
+	var fragments *capture.VerifiedUDPFragments
+	if e.Source.Kind == pipeline.SourcePCAPReplay && e.FragmentOriginals != nil {
+		if _, udp := packet.TransportLayer().(*layers.UDP); udp {
+			var checked observationscope.Scope
+			checked, fragments, err = nativeFileUDPFragments(e)
+			if err != nil {
+				return err
+			}
+			if fragments != nil {
+				if source.ObservationScope != e.Source.ObservationScope || source.InputFile != e.Source.InputFile ||
+					source.CheckedEncapsulationScope.Available() && source.CheckedEncapsulationScope != checked ||
+					e.Source.NativeEncapsulationScope.Available() && e.Source.NativeEncapsulationScope != checked {
+					return fmt.Errorf("native UDP fragments differ from the selected capture scope or encapsulation")
+				}
+				source.CheckedEncapsulationScope = checked
+			}
+		}
+	}
+	if fragments == nil {
+		source, err = sourceWithCheckedEncapsulation(source, e.Source.NativeEncapsulationScope, packet, e.LinkType, e.Original, e.Source.PacketProvenance != nil && e.Source.PacketProvenance.Derived)
+		if err != nil {
+			return err
+		}
 	}
 	hint := ""
 	if raw.Metadata == nil {
@@ -182,10 +205,60 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 		native.supplied = true
 		native.physicalKnown = e.Source.PacketProvenance == nil || !e.Source.PacketProvenance.Context.TimestampMissing
 	}
-	observedAt, err := r.observeDecodedCaptured(source, raw, hint, packet, &native, nil)
+	observedAt, err := r.observeDecodedCaptured(source, raw, hint, packet, &native, fragments)
 	if err != nil {
 		return err
 	}
 	r.expireAfterBatch(observedAt)
 	return nil
+}
+
+// Legacy transformations may retain a packet for PCAP without a supported
+// mapping from its application bytes to individual fragments.
+func nativeFileUDPFragments(e *pipeline.PacketEnvelope) (observationscope.Scope, *capture.VerifiedUDPFragments, error) {
+	p, scope := e.Source.PacketProvenance, e.Source.ObservationScope
+	if e.Original != nil || p == nil || p.ViewRecipe != nil {
+		return observationscope.Scope{}, nil, nil
+	}
+	selected, _ := e.Source.NativeEncapsulationScope.Encapsulation()
+	var vxlan bool
+	for _, layer := range selected {
+		switch layer.Kind() {
+		case observationscope.LayerVLAN:
+		case observationscope.LayerVXLAN:
+			if vxlan {
+				return observationscope.Scope{}, nil, nil
+			}
+			vxlan = true
+		default:
+			return observationscope.Scope{}, nil, nil
+		}
+	}
+	arg, argKnown := scope.FileArgumentIndex()
+	if !p.Derived || p.SourcePath == "" || p.SourcePath != e.Source.InputFile || p.SourcePath != scope.InputFile() ||
+		!argKnown || arg != p.SourceIndex || e.Source.ArgumentIndex != arg || e.Source.LogicalSequence != p.LogicalSequence ||
+		p.EffectiveLinkType != e.LinkType || e.CaptureLength != p.EffectiveCapture.CaptureLength || e.OriginalLength != p.EffectiveCapture.Length ||
+		!e.CaptureTime.Equal(p.EffectiveCapture.Timestamp) || !e.Source.ObservationTimeKnown {
+		return observationscope.Scope{}, nil, fmt.Errorf("native UDP fragments differ from the selected file observation")
+	}
+	if p.Context.Format == offline.CaptureFormatPCAPNG {
+		section, sectionKnown := scope.FileSectionID()
+		iface, ifaceKnown := scope.FileInterfaceID()
+		if !sectionKnown || section != p.Context.SectionID || !ifaceKnown || iface != p.Context.InterfaceID || iface != e.Source.InterfaceIndex {
+			return observationscope.Scope{}, nil, fmt.Errorf("native UDP fragments differ from their file interface")
+		}
+	}
+	for i := 0; i < e.FragmentOriginals.Len(); i++ {
+		_, _, ci, _, timed := e.FragmentOriginals.Record(i)
+		if timed && ci.Timestamp.After(e.Source.ObservationTime) {
+			return observationscope.Scope{}, nil, fmt.Errorf("native UDP fragment exceeds file observation progress")
+		}
+	}
+	checked, udp, err := capture.DeriveNativeFiniteUDPFragments(e.FragmentOriginals, e.Data, p)
+	if err != nil {
+		return observationscope.Scope{}, nil, fmt.Errorf("verify native file UDP fragments: %w", err)
+	}
+	physical, known := checked.Encapsulation()
+	prefix, err := observationscope.New(observationscope.Facts{EncapsulationKnown: known, Layers: physical})
+	return prefix, udp, err
 }

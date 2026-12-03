@@ -528,8 +528,9 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		}()
 	}
 
+	writesConnLog := tapVoIPWritesConnLog(config)
 	retainTCPOriginals := !config.LIEnabled && !config.LIHandover.Enabled && policies.Media == voip.MediaLocal &&
-		policies.Signalling != voip.SignallingNone && (config.WriteFile != "" || pcapWriterConfig != nil || tapVoIPWritesConnLog(config))
+		policies.Signalling != voip.SignallingNone && (config.WriteFile != "" || pcapWriterConfig != nil || writesConnLog)
 	runtime, err := newTapRuntime(config, effectiveBPFFilter, protocolcatalog.MustLookup("voip"), tapRuntimeHooks{
 		NoFilterPolicy:         tapPreparedNoFilterPolicy(cmd),
 		EventTransport:         tapPreparedEventTransport(cmd),
@@ -539,6 +540,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		ProcessorMedia:         policies.Media == voip.MediaProcessor,
 		ConfigureSourceConfig: func(cfg *source.LocalSourceConfig) {
 			cfg.RetainLiveTCPOriginals = retainTCPOriginals && len(cfg.OfflineFiles) == 0
+			cfg.RetainFileConnFragments = len(cfg.OfflineFiles) != 0 && !config.LIEnabled && !config.LIHandover.Enabled && writesConnLog
 			if admissionSession != nil {
 				cfg.FilterInstaller = admissionSession.Installer()
 				cfg.AdmissionStatus = admissionSession

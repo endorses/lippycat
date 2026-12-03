@@ -108,6 +108,11 @@ func TestTapVoIPConnLogRetentionDemand(t *testing.T) {
 
 func checkTapTCPOriginalConnection(t *testing.T, path string, first, last time.Time, packets int, ipBytes uint64, payloadBytes int, tolerance time.Duration) {
 	t.Helper()
+	checkTapOriginalConnection(t, path, "tcp", first, last, packets, ipBytes, payloadBytes, tolerance)
+}
+
+func checkTapOriginalConnection(t *testing.T, path, protocol string, first, last time.Time, packets int, ipBytes uint64, payloadBytes int, tolerance time.Duration) {
+	t.Helper()
 	log, err := os.Open(path)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, log.Close()) }()
@@ -126,7 +131,7 @@ func checkTapTCPOriginalConnection(t *testing.T, path string, first, last time.T
 		ResponseBytes uint64  `json:"resp_bytes"`
 	}
 	require.NoError(t, decoder.Decode(&row))
-	require.Equal(t, "tcp", row.Protocol)
+	require.Equal(t, protocol, row.Protocol)
 	require.Equal(t, "filtered", row.Scope)
 	require.True(t, row.Partial)
 	require.EqualValues(t, packets, row.OriginPackets)

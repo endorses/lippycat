@@ -7312,3 +7312,15 @@ best-effort overflow writer can omit it. The signed-batch compatibility test
 verifies that an older decoder can preserve the new field through replay.
 [Authenticated telemetry test](../../internal/pkg/processor/packet_batch_reports_integration_test.go)
 and [signed-batch compatibility](../../internal/pkg/packetreceipt/send_error_compatibility_test.go).
+
+### Generic live packet capture with sticky relay failover
+
+The generic `hunt` command captures on an isolated veth pair and sends
+best-effort packet batches over mTLS through two alternative relays to one
+terminal processor. Both relays have delegation for the original hunter. The
+fixture sends one frame through the primary, waits for healthy capture on the
+backup after stopping the primary, and sends two more frames through the
+backup. The backup remains active after the primary returns. The terminal
+reports the original source and actual ingress relay for each accepted batch,
+and terminal PCAP contains each frame exactly once and in order.
+[Live CLI regression](../../cmd/hunt/generic_relay_failover_linux_test.go).

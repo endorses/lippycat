@@ -483,6 +483,11 @@ func startLiveVoIPHunter(t *testing.T, dir, device, processor, hunterID, cert, k
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	cmd := liveFragmentHunterCommand(ctx, dir, device, processor, hunterID, cert, key, flags...)
+	return runLiveHunterCommand(t, dir, cmd, checkStop)
+}
+
+func runLiveHunterCommand(t *testing.T, dir string, cmd *exec.Cmd, checkStop func(error)) func() {
+	t.Helper()
 	log, err := os.Create(filepath.Join(dir, "hunter.log"))
 	require.NoError(t, err)
 	t.Cleanup(func() {

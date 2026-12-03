@@ -53,6 +53,41 @@ func TestHunterFilesSelectionPreservesOrderedLiteralArgumentsAndOmitsLiveDefault
 	require.Equal(t, path, common.OfflineFiles[0])
 }
 
+func TestHunterOrderedFileEnvironmentAndFlagOverrideAtPreflight(t *testing.T) {
+	for _, flagOverride := range []bool{false, true} {
+		name := "environment"
+		if flagOverride {
+			name = "repeated flags"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newHunterPreflightFixture(t, "generic")
+			eventPolicyFlags.StringArray("read-file", nil, "")
+			f.command.PersistentFlags().AddFlag(eventPolicyFlags.Lookup("read-file"))
+			dir := t.TempDir()
+			first, second := filepath.Join(dir, "one,part.pcap"), filepath.Join(dir, "two.pcap")
+			require.NoError(t, os.WriteFile(first, nil, 0600))
+			require.NoError(t, os.WriteFile(second, nil, 0600))
+			setHunterPreflightLeaf(f.settings, "hunter.offline.files", []string{second})
+			setHunterPreflightLeaf(f.settings, "hunter.forward_mode", "events")
+			setHunterPreflightLeaf(f.settings, "hunter.events.delivery_profile", "memory_only")
+			t.Setenv("LIPPYCAT_HUNTER_OFFLINE_FILES", fmt.Sprintf("%q,%q,%q", first, second, first))
+			want := []string{first, second, first}
+			args := []string{}
+			if flagOverride {
+				args = []string{"--read-file", second, "--read-file", first}
+				want = []string{second, first}
+			}
+			f.load(t)
+			f.command.SetArgs(args)
+			require.NoError(t, f.command.Execute())
+			require.Equal(t, want, f.effective.OfflineFiles)
+			require.Empty(t, f.effective.Interfaces)
+			require.Equal(t, 1, f.runtimeEntered)
+			f.assertNoStores(t)
+		})
+	}
+}
+
 func TestHunterFilesRejectMissingClientCredentialsAndLiveOptionsBeforeDebug(t *testing.T) {
 	for _, option := range []string{"missing client credentials", "interface", "snaplen", "promisc", "pcap-buffer-size", "rtp enabled"} {
 		t.Run(option, func(t *testing.T) {
@@ -94,6 +129,7 @@ func TestHunterCaptureSettingsIgnoreBareEnvironmentForLiveAndFileInputs(t *testi
 	t.Setenv("PCAP_BUFFER_SIZE", "PRIVATE-invalid")
 	t.Setenv("HUNTER.INTERFACES", "PRIVATE-invalid")
 	t.Setenv("LIPPYCAT_HUNTER.INTERFACES", "PRIVATE-invalid")
+	t.Setenv("HUNTER.CAPTURE.SNAPLEN", "128")
 	t.Setenv("HUNTER.OFFLINE.FILES", "PRIVATE-invalid")
 	t.Setenv("LIPPYCAT_HUNTER.OFFLINE.FILES", "PRIVATE-invalid")
 	bools, err := resolveHunterBooleans(v, flags)
@@ -109,7 +145,7 @@ func TestHunterCaptureSettingsIgnoreBareEnvironmentForLiveAndFileInputs(t *testi
 	files, err = hunterOfflineSourceSettings().Resolve(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, []string{path}, files)
-	for _, name := range []string{promiscSetting.Environment, pcapBufferSetting.Environment, hunterInterfacesSetting.Environment} {
+	for _, name := range []string{promiscSetting.Environment, pcapBufferSetting.Environment, hunterInterfacesSetting.Environment, snaplenSetting.Environment} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "0")
 			_, err := hunterOfflineSourceSettings().Resolve(v, flags)

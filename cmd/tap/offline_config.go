@@ -40,8 +40,8 @@ var tapOfflineSettings = cmdutil.OfflineSourceSettings{
 		{Key: "tap.capture.snaplen", Flag: "snaplen", Environment: "LIPPYCAT_TAP_CAPTURE_SNAPLEN"},
 		{Key: "tap.promiscuous", Flag: "promisc", Environment: "LIPPYCAT_TAP_PROMISCUOUS"},
 		{Key: "promiscuous", Environment: "LIPPYCAT_PROMISCUOUS"},
-		{Key: "tap.pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_TAP_PCAP_BUFFER_SIZE"},
-		{Key: "pcap_buffer_size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE"},
+		{Key: "tap.pcap_buffer_size", EnvironmentPrefix: "LIPPYCAT", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_TAP_PCAP_BUFFER_SIZE"},
+		{Key: "pcap_buffer_size", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE"},
 	},
 }
 

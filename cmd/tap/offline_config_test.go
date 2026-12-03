@@ -43,6 +43,7 @@ func TestTapOfflineSelectionProjectsEveryProtocol(t *testing.T) {
 		require.Equal(t, []string{path, path}, got.OfflineFiles, name)
 		require.Empty(t, got.Interfaces, name)
 		require.Zero(t, got.Snaplen, name)
+		require.Nil(t, got.KernelBufferBytes, name)
 		require.Equal(t, "udp", got.BPFFilter)
 	}
 }
@@ -165,4 +166,19 @@ func TestTapOfflineLIRepeatedPreflightAcceptsEveryProtocol(t *testing.T) {
 	}
 	viper.Set("tap.offline.repeat_count", 0)
 	require.ErrorContains(t, validateTapOfflineCommand(TapCmd), "repeat_count")
+}
+
+func TestTapOfflineKernelBufferIgnoresUnprefixedAliases(t *testing.T) {
+	path, flags := tapOfflineFixture(t)
+	viper.AutomaticEnv()
+	t.Setenv("PCAP_BUFFER_SIZE", "4096")
+	t.Setenv("TAP.PCAP_BUFFER_SIZE", "4096")
+	require.NoError(t, flags.Set("read-file", path))
+	config, err := tapSourceConfigChecked(processor.Config{}, "", protocolcatalog.MustLookup("generic"))
+	require.NoError(t, err)
+	require.Nil(t, config.KernelBufferBytes)
+
+	t.Setenv("LIPPYCAT_PCAP_BUFFER_SIZE", "0")
+	_, err = tapSourceConfigChecked(processor.Config{}, "", protocolcatalog.MustLookup("generic"))
+	require.ErrorContains(t, err, "explicit live setting pcap_buffer_size")
 }

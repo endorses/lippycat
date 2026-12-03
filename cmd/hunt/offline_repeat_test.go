@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
@@ -52,6 +53,36 @@ func TestHunterReplayCountProjectsEveryProtocolAndPrecedence(t *testing.T) {
 				f.assertNoStores(t)
 			})
 		}
+	}
+}
+
+func TestHunterReplayIgnoresDottedEnvironmentAtStartup(t *testing.T) {
+	for _, mode := range []string{"live", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			finite := mode == "offline"
+			f := newHunterPreflightFixture(t, "generic")
+			registerHunterRepeatPreflight(t, f)
+			t.Setenv("HUNTER.OFFLINE.REPEAT_COUNT", "5")
+			t.Setenv("HUNTER.OFFLINE.PACE", "true")
+			t.Setenv("HUNTER.OFFLINE.FILES", "unused.pcap")
+			if finite {
+				path := filepath.Join(t.TempDir(), "input.pcap")
+				require.NoError(t, os.WriteFile(path, nil, 0600))
+				setHunterPreflightLeaf(f.settings, "hunter.offline.files", []string{path})
+				setHunterPreflightLeaf(f.settings, "hunter.forward_mode", "events")
+				setHunterPreflightLeaf(f.settings, "hunter.events.delivery_profile", "memory_only")
+				t.Setenv("HUNTER.CAPTURE.SNAPLEN", "128")
+			}
+			f.load(t)
+			viper.AutomaticEnv()
+			f.command.SetArgs([]string{})
+			require.NoError(t, f.command.Execute())
+			require.Equal(t, 1, f.runtimeEntered)
+			require.Nil(t, f.effective.OfflinePasses)
+			require.False(t, f.effective.OfflinePace)
+			require.Equal(t, finite, len(f.effective.OfflineFiles) > 0)
+			f.assertNoStores(t)
+		})
 	}
 }
 

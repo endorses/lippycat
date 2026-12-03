@@ -25,12 +25,12 @@ func hunterOfflineSourceSettings() cmdutil.OfflineSourceSettings {
 	return cmdutil.OfflineSourceSettings{
 		Files: hunterOfflineFilesSetting, MaxFiles: int(capture.DefaultOfflineMaxFiles),
 		Options: []cmdutil.SourceSetting{
-			{Key: hunterOfflinePaceSetting.Key, Flag: hunterOfflinePaceSetting.Flag, Environment: hunterOfflinePaceSetting.Environment},
-			{Key: hunterOfflinePassesSetting.Key, Flag: hunterOfflinePassesSetting.Flag, Environment: hunterOfflinePassesSetting.Environment},
+			{Key: hunterOfflinePaceSetting.Key, Flag: hunterOfflinePaceSetting.Flag, Environment: hunterOfflinePaceSetting.Environment, EnvironmentPrefix: hunterOfflinePaceSetting.EnvironmentPrefix},
+			{Key: hunterOfflinePassesSetting.Key, Flag: hunterOfflinePassesSetting.Flag, Environment: hunterOfflinePassesSetting.Environment, EnvironmentPrefix: hunterOfflinePassesSetting.EnvironmentPrefix},
 		},
 		Live: []cmdutil.SourceSetting{
 			{Key: hunterInterfacesSetting.Key, Flag: hunterInterfacesSetting.Flag, Environment: hunterInterfacesSetting.Environment, EnvironmentPrefix: hunterInterfacesSetting.EnvironmentPrefix},
-			{Key: snaplenSetting.Key, Flag: snaplenSetting.Flag, Environment: snaplenSetting.Environment},
+			{Key: snaplenSetting.Key, Flag: snaplenSetting.Flag, Environment: snaplenSetting.Environment, EnvironmentPrefix: snaplenSetting.EnvironmentPrefix},
 			{Key: promiscSetting.Key, Flag: promiscSetting.Flag, Environment: promiscSetting.Environment, EnvironmentPrefix: promiscSetting.EnvironmentPrefix},
 			{Key: pcapBufferSetting.Key, Flag: pcapBufferSetting.Flag, Environment: pcapBufferSetting.Environment, EnvironmentPrefix: pcapBufferSetting.EnvironmentPrefix},
 		},

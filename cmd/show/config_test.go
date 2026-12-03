@@ -250,6 +250,9 @@ func TestShowConfigEffectiveOfflineReaderRejectsInvalidSelectedValues(t *testing
 
 func TestShowConfigEffectiveReplaySettingsAndApplicability(t *testing.T) {
 	isolatedShowConfig(t)
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.OFFLINE.REPEAT_COUNT", "9")
+	t.Setenv("HUNTER.OFFLINE.PACE", "true")
 	check := func(source, passes, passSource, paceSource string, pace bool) {
 		t.Helper()
 		before := viper.AllSettings()
@@ -1219,6 +1222,53 @@ func TestShowConfigEffectiveFragmentOriginals(t *testing.T) {
 	t.Setenv("LIPPYCAT_HUNTER_PACKETS_DELIVERY_PROFILE", "best_effort")
 	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
 	check("offline", "inactive", "environment", false, nil)
+}
+
+func TestShowConfigEffectiveLiveFragmentDiskOverflow(t *testing.T) {
+	const fragments = "hunter.voip.preserve_fragment_originals"
+	const disk = "hunter.disk_buffer.enabled"
+	for _, tc := range []struct {
+		name      string
+		fragments bool
+		disk      bool
+	}{
+		{name: "defaults"},
+		{name: "fragment originals", fragments: true},
+		{name: "disk overflow", disk: true},
+		{name: "incompatible", fragments: true, disk: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedShowConfig(t)
+			if tc.fragments {
+				t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS", "true")
+			}
+			if tc.disk {
+				t.Setenv("LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED", "true")
+			}
+			stdout, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", "live")
+			if tc.fragments && tc.disk {
+				require.EqualError(t, err, "live best-effort fragment originals require memory-only forwarding")
+				require.Empty(t, stdout)
+				return
+			}
+			require.NoError(t, err)
+			_, rows := decodeShowResources(t, stdout)
+			require.Equal(t, tc.fragments, rows[fragments]["requested"])
+			require.Equal(t, tc.disk, rows[disk]["requested"])
+			if tc.fragments {
+				require.Equal(t, "inactive", rows[disk]["status"])
+				require.Nil(t, rows[disk]["effective"])
+			} else {
+				require.Equal(t, tc.disk, rows[disk]["effective"])
+			}
+			if tc.disk {
+				require.Equal(t, "inactive", rows[fragments]["status"])
+				require.Nil(t, rows[fragments]["effective"])
+			} else {
+				require.Equal(t, tc.fragments, rows[fragments]["effective"])
+			}
+		})
+	}
 }
 
 func TestShowConfigEffectiveTCPOriginals(t *testing.T) {

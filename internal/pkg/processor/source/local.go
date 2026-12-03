@@ -427,6 +427,10 @@ type LocalSourceConfig struct {
 	// Snaplen requests captured bytes per packet; zero selects the live backend default.
 	Snaplen int
 
+	// KernelBufferBytes pins the live receive buffer across capture generations.
+	// Nil leaves the backend in control; nonpositive values select its default.
+	KernelBufferBytes *int
+
 	// BatchSize is the number of packets per batch (default: 100)
 	BatchSize int
 
@@ -996,7 +1000,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, predica
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, epoch: liveEpoch, compiler: compiler, err: err}
-	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, RetainFragmentOriginals: retainFragments, RetainLiveUDPConnFragments: s.config.RetainLiveConnFragments && !retainFragments, RetainLiveTCPOriginals: s.config.RetainLiveTCPOriginals && s.config.ProtocolMode == "voip", PhysicalPolicyGeneration: s.fragmentPolicy.current, OnRuntimeError: s.reportCaptureFault, OnOriginalRecord: s.stats.AddCaptured,
+	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, KernelBufferBytes: s.config.KernelBufferBytes, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, RetainFragmentOriginals: retainFragments, RetainLiveUDPConnFragments: s.config.RetainLiveConnFragments && !retainFragments, RetainLiveTCPOriginals: s.config.RetainLiveTCPOriginals && s.config.ProtocolMode == "voip", PhysicalPolicyGeneration: s.fragmentPolicy.current, OnRuntimeError: s.reportCaptureFault, OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureCompilerReady: func(lease *capture.CaptureCompilerLease) error {
 			compiler = lease
 			return nil

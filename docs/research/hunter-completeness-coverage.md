@@ -7843,6 +7843,45 @@ reconstructed ClientHello. The receiver and its saved PCAP preserve Ethernet
 framing, exact bytes, lengths, order and capture timestamps.
 [TLS command test](../../cmd/hunt/tls_command_events_test.go).
 
+### Dedicated DNS command input shapes
+
+The packet and both event forwarding profiles read the same replay capture.
+It includes every byte boundary in a two-segment TCP query, a selected-looking
+query without a SYN followed by a valid generation on the same tuple, a blocked
+name, an identical tail retransmission and an incomplete query at EOF.
+The packet receiver checks the exact originals. Both event receivers check
+the transaction, flow and completion time for each selected query. All three
+paths passed twice under the race detector. [DNS command test](../../cmd/hunt/dns_command_events_test.go).
+
+### Dedicated RADIUS command input shapes
+
+The UDP replay tests include a short captured frame, a short declared RADIUS
+message and a malformed final attribute after a target username. An ambiguous
+response follows two competing same-tuple requests, one directly selected.
+Only that request and a subsequent independent selected pair reach the packet
+receiver and native tap PCAP. Unrestricted event output distinguishes ambiguous
+correlation from per-key capacity suppression. The reliable custom-port event
+path preserves the independent selected association and excludes the uncertain
+response. These command paths passed twice under the race detector.
+[Packet and tap comparison](../../cmd/hunt/radius_command_replay_test.go) and
+[event selection and capacity](../../cmd/hunt/radius_local_event_selection_test.go).
+
+### Hunter behavior setting sources
+
+The checked configuration and effective report tests assert selected values
+and provenance before runtime. Each setting uses its documented command
+surface and canonical environment variable. The offline source test preserves
+the argument order and duplicate paths when selecting CSV environment values
+and when repeated file flags override them.
+
+| Setting | Command and projection evidence |
+| --- | --- |
+| Empty selection and snaplen | [Default, precedence, runtime projection and bounds](../../cmd/hunt/offline_config_test.go), [live snaplen](../../cmd/hunt/resource_config_test.go) and [effective report](../../cmd/show/config_test.go) |
+| Capture payload and SIP priority | [Capture payload](../../cmd/hunt/capture_payload_config_test.go), [false and empty SIP overrides](../../cmd/hunt/sip_priority_config_test.go) and [runtime and diagnostics comparison](../../cmd/hunt/reconstruction_report_test.go) |
+| Shutdown and SLOW | [Both shutdown timers](../../cmd/hunt/shutdown_config_test.go), [SLOW precedence](../../cmd/hunt/resource_config_test.go) and [omitted SLOW and capture defaults](../../cmd/hunt/reconstruction_report_test.go) |
+| Event spool age and destination access | [Age and unlimited zero](../../cmd/hunt/event_spool_config_test.go), [omission and explicit destination intent](../../cmd/hunt/packet_destination_config_test.go) and [durable destination access](../../internal/pkg/hunter/packet_destination_startup_integration_test.go) |
+| Offline inputs, pace, repetitions and reader limits | [Ordered sources and pace](../../cmd/hunt/offline_config_test.go), [finite repetitions](../../cmd/hunt/offline_repeat_test.go), [reader limits](../../cmd/hunt/offline_reader_limits_test.go) and [effective report](../../cmd/show/config_test.go) |
+
 ### DNS replay custody at the processor
 
 Dedicated DNS file replay delivers a completed TCP query to a real mTLS
@@ -8038,3 +8077,87 @@ and pressure in the reassembly, capture-input and forwarding pools.
 [Live tap command tests](../../cmd/tap/voip_live_udp_fragment_events_linux_test.go),
 [capture queue limits](../../internal/pkg/capture/packet_buffer_payload_test.go)
 and [queued proof tests](../../internal/pkg/processor/source/live_fragment_policy_test.go).
+
+### Canonical replay and native tap resource selection
+
+Hunter file replay ignores undocumented dotted environment aliases for the
+repeat count, pacing and live-only snaplen check. Canonical flags, environment
+and selected YAML retain their precedence and the existing explicit false and
+zero semantics. Dedicated tap capture and forwarding payload ceilings, packet
+and SIP queue capacities, batch settings and SIP promotion controls use the
+same canonical environment convention.
+[Hunter replay source tests](../../cmd/hunt/offline_config_test.go),
+[repeat and pacing tests](../../cmd/hunt/offline_repeat_test.go) and
+[native tap resource tests](../../cmd/tap/resource_config_test.go).
+
+Tap keeps the normalized kernel receive buffer size in the checked native
+capture candidate and supplies it to each replacement interface. Zero and
+negative settings select the existing default. Explicit live kernel settings
+still conflict with file replay. The pipe-backed native reader test checks the
+initial and replacement buffer requests after mutating the caller's original
+value. [Tap file conflicts](../../cmd/tap/offline_config_test.go) and
+[native activation and replacement](../../internal/pkg/processor/source/local_terminal_capture_test.go).
+
+### Live fragment originals and disk overflow diagnostics
+
+The effective report uses the same packet disk-overflow check as hunter
+startup. Live best-effort VoIP permits disk overflow or fragment-original
+preservation individually. Selecting both fails before reporting, capture or
+storage startup. The report marks the incompatible alternative inactive
+when only one is selected. Reliable and finite delivery keep their existing
+disk-overflow checks. [Command diagnostics](../../cmd/show/config_test.go) and
+[hunter startup validation](../../internal/pkg/hunter/offline_config.go).
+
+### Configured limits and reservation release
+
+The capture lane tests cover the exact regular and SIP shares, cancelled
+admission, merger handoff, retirement and a concurrent close. The forwarding
+tests cover the original and detached metadata through selected staging,
+route retirement, blocked RPC, partial disk disposal, replay read failure and
+cancelled send. The native source tests cover blocked and successful finite
+handoffs. Temporary pressure and impossible records have different outcomes,
+and the final release restores the original pool balance once.
+[Capture lanes](../../internal/pkg/capture/packet_buffer_payload_test.go),
+[forwarding ownership](../../internal/pkg/hunter/forwarding/payload_budget_test.go),
+[disk replay](../../internal/pkg/hunter/forwarding/disk_source_budget_test.go),
+[reliable replay](../../internal/pkg/hunter/packetforwarding/replay_credit_test.go)
+and [native source](../../internal/pkg/processor/source/finite_payload_test.go).
+
+Independent suites exercise limit pressure and subsequent admission across
+capture domains, interfaces, bidirectional connections and worker-owned
+framing. They cover IPv4 and IPv6 datagrams, fragments and bytes, SIP promotion
+and detector entries, general and SIP TCP streams, application framing, and
+mail sessions, bytes and contributors. The configured-limit and reservation
+regressions passed twice under the race detector.
+[IPv4 across scopes](../../internal/pkg/capture/defrag_test.go),
+[IPv6 across interfaces](../../internal/pkg/capture/ipv6_budget_test.go),
+[SIP promotion](../../internal/pkg/capture/sip_flow_classifier_test.go),
+[detector scope](../../internal/pkg/detector/live_scope_test.go),
+[general TCP](../../internal/pkg/eventanalysis/tcp_admission_test.go),
+[SIP TCP](../../internal/pkg/voip/tcp_factory_limit_test.go),
+[framing ownership](../../internal/pkg/eventanalysis/generic_retention_test.go)
+and [mail reader ownership](../../internal/pkg/email/reader_resource_test.go).
+
+Managed rules and signed policy envelopes have count or encoded-size limits.
+Reliable event spools bound pending-loss metadata independently of logical
+record retention. Operators can explicitly disable both byte and age limits.
+In that configuration, pending disk records and their resident backlog can
+continue to grow while the receiver is unavailable. Reopening durable custody
+with lower limits preserves existing records and applies the configured
+pressure policy to subsequent admission.
+[Managed rules](../../internal/pkg/filtering/effective_policy.go),
+[signed envelopes](../../internal/pkg/filterpolicy/signature.go),
+[event loss metadata](../../internal/pkg/hunter/eventspool/durability_test.go),
+[retained custody](../../internal/pkg/hunter/eventspool/spool_test.go) and
+[event retention settings](../manual/src/appendices/config-reference.md).
+
+### Dedicated TLS command input shapes
+
+One replay capture exercises a complete ClientHello, every byte boundary
+between two segments of the same record, a conflicting header retransmission,
+and a frame carrying both a selected and an unselected ClientHello. It also
+includes a blocked SNI and a flow on a different port. The packet receiver
+checks the exact originals and filter IDs. The memory-only and reliable event
+receivers independently check the admitted flow IDs and completion timestamps.
+All three paths passed twice under the race detector.
+[TLS command test](../../cmd/hunt/tls_command_events_test.go).

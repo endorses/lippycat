@@ -121,7 +121,7 @@ func ValidateOfflinePacketDelivery(config Config) error {
 			return errors.New("live TCP SIP originals do not support legacy disk overflow")
 		}
 		if config.DiskBufferEnabled {
-			return hunterconfig.CheckPacketDiskOverflow(profile, true)
+			return hunterconfig.CheckPacketDiskOverflow(profile, true, false)
 		}
 		return nil
 	}
@@ -146,10 +146,7 @@ func ValidateOfflinePacketDelivery(config Config) error {
 				}
 			}
 			if config.DiskBufferEnabled {
-				if err := hunterconfig.CheckPacketDiskOverflow(profile, false); err != nil {
-					return err
-				}
-				return errors.New("live best-effort fragment originals require memory-only forwarding")
+				return hunterconfig.CheckPacketDiskOverflow(profile, false, true)
 			}
 			if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
 				return hunterconfig.ErrLiveFragmentOriginalsTLS
@@ -163,7 +160,7 @@ func ValidateOfflinePacketDelivery(config Config) error {
 		return errors.New("best-effort file replay requires verified mutual TLS")
 	}
 	if config.DiskBufferEnabled {
-		if err := hunterconfig.CheckPacketDiskOverflow(config.Packets.DeliveryProfile, true); err != nil {
+		if err := hunterconfig.CheckPacketDiskOverflow(config.Packets.DeliveryProfile, true, config.PreserveFragmentOriginals); err != nil {
 			return err
 		}
 	}

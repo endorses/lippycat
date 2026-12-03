@@ -20,11 +20,11 @@ import (
 )
 
 var (
-	sipPromotionFlowsSetting = cmdutil.CountSetting{Key: "tap.sip_priority.promotion_max_flows", Flag: "sip-priority-promotion-max-flows", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PROMOTION_MAX_FLOWS", Default: 4096}
-	sipPromotionIdleSetting  = cmdutil.StringSetting{Key: "tap.sip_priority.promotion_idle_timeout", Flag: "sip-priority-promotion-idle-timeout", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", Default: "2m0s"}
-	sipPortHintsSetting      = cmdutil.BoolSetting{Key: "tap.sip_priority.port_hints", Flag: "sip-priority-port-hints", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PORT_HINTS"}
-	sipPartialHintsSetting   = cmdutil.BoolSetting{Key: "tap.sip_priority.partial_prefix_hints", Flag: "sip-priority-partial-prefix-hints", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PARTIAL_PREFIX_HINTS"}
-	sipCleartextPortsSetting = cmdutil.StringListSetting{Key: "tap.sip_priority.cleartext_ports", Flag: "sip-priority-cleartext-ports", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_CLEARTEXT_PORTS", Default: []string{"5060"}}
+	sipPromotionFlowsSetting = cmdutil.CountSetting{Key: "tap.sip_priority.promotion_max_flows", Flag: "sip-priority-promotion-max-flows", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PROMOTION_MAX_FLOWS", EnvironmentPrefix: "LIPPYCAT", Default: 4096}
+	sipPromotionIdleSetting  = cmdutil.StringSetting{Key: "tap.sip_priority.promotion_idle_timeout", Flag: "sip-priority-promotion-idle-timeout", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PROMOTION_IDLE_TIMEOUT", EnvironmentPrefix: "LIPPYCAT", Default: "2m0s"}
+	sipPortHintsSetting      = cmdutil.BoolSetting{Key: "tap.sip_priority.port_hints", Flag: "sip-priority-port-hints", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PORT_HINTS", EnvironmentPrefix: "LIPPYCAT"}
+	sipPartialHintsSetting   = cmdutil.BoolSetting{Key: "tap.sip_priority.partial_prefix_hints", Flag: "sip-priority-partial-prefix-hints", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_PARTIAL_PREFIX_HINTS", EnvironmentPrefix: "LIPPYCAT"}
+	sipCleartextPortsSetting = cmdutil.StringListSetting{Key: "tap.sip_priority.cleartext_ports", Flag: "sip-priority-cleartext-ports", Environment: "LIPPYCAT_TAP_SIP_PRIORITY_CLEARTEXT_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: []string{"5060"}}
 )
 
 type sipPrioritySettingError struct{ key, requirement string }
@@ -80,7 +80,7 @@ func resolveTapSIPPriorityConfig(v *viper.Viper, flags *pflag.FlagSet) (capture.
 	var config capture.SIPPriorityConfig
 	// This existing resolver preserves selected-file native types and rejects
 	// malformed ancestors before any bound default can mask them.
-	flows, err := (cmdutil.Uint64Setting{Key: sipPromotionFlowsSetting.Key, Flag: sipPromotionFlowsSetting.Flag, Environment: sipPromotionFlowsSetting.Environment, Default: uint64(sipPromotionFlowsSetting.Default)}).Resolve(v, flags)
+	flows, err := (cmdutil.Uint64Setting{Key: sipPromotionFlowsSetting.Key, Flag: sipPromotionFlowsSetting.Flag, Environment: sipPromotionFlowsSetting.Environment, EnvironmentPrefix: sipPromotionFlowsSetting.EnvironmentPrefix, Default: uint64(sipPromotionFlowsSetting.Default)}).Resolve(v, flags)
 	if err != nil || flows == 0 || flows > uint64(math.MaxInt) {
 		return config, invalidSIPPromotionFlows()
 	}

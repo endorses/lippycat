@@ -55,8 +55,8 @@ var EventFallbackSetting = cmdutil.BoolSetting{Key: "hunter.events.fallback_to_p
 var PromiscuousSetting = cmdutil.BoolSetting{Key: "promiscuous", Flag: "promisc", Environment: "LIPPYCAT_PROMISCUOUS", EnvironmentPrefix: "LIPPYCAT"}
 var DiskEnabledSetting = cmdutil.BoolSetting{Key: "hunter.disk_buffer.enabled", Flag: "disk-buffer", Environment: "LIPPYCAT_HUNTER_DISK_BUFFER_ENABLED", EnvironmentPrefix: "LIPPYCAT"}
 var OfflineReaderSettings = captureconfig.OfflineReaderSettings{Prefix: "hunter.offline", EnvironmentPrefix: "LIPPYCAT_HUNTER_OFFLINE"}
-var OfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE"}
-var OfflinePassesSetting = cmdutil.Uint64Setting{Key: "hunter.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", Default: 1}
+var OfflinePaceSetting = cmdutil.BoolSetting{Key: "hunter.offline.pace", Flag: "replay-pace", Environment: "LIPPYCAT_HUNTER_OFFLINE_PACE", EnvironmentPrefix: "LIPPYCAT"}
+var OfflinePassesSetting = cmdutil.Uint64Setting{Key: "hunter.offline.repeat_count", Flag: "replay-count", Environment: "LIPPYCAT_HUNTER_OFFLINE_REPEAT_COUNT", EnvironmentPrefix: "LIPPYCAT", Default: 1}
 var PreserveFragmentOriginalsSetting = cmdutil.BoolSetting{Key: "hunter.voip.preserve_fragment_originals", Flag: "preserve-fragment-originals", Environment: "LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS", EnvironmentPrefix: "LIPPYCAT"}
 var PreserveTCPOriginalsSetting = cmdutil.BoolSetting{Key: "hunter.voip.preserve_tcp_originals", Flag: "preserve-tcp-originals", Environment: "LIPPYCAT_HUNTER_VOIP_PRESERVE_TCP_ORIGINALS", EnvironmentPrefix: "LIPPYCAT"}
 

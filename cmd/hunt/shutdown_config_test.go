@@ -62,6 +62,28 @@ func TestHunterShutdownPersistentFlagsReachEveryCheckedProtocol(t *testing.T) {
 	}
 }
 
+func TestHunterShutdownSelectedFileAndEnvironmentAtPreflight(t *testing.T) {
+	for _, layer := range []string{"file", "environment"} {
+		t.Run(layer, func(t *testing.T) {
+			f := shutdownPreflightFixture(t, "generic")
+			setHunterPreflightLeaf(f.settings, hunterconfig.ShutdownDrainTimeoutSetting.Key, 7)
+			setHunterPreflightLeaf(f.settings, hunterconfig.ShutdownTimeoutSetting.Key, 14)
+			drain, total := 7*time.Millisecond, 14*time.Millisecond
+			if layer == "environment" {
+				t.Setenv("LIPPYCAT_HUNTER_SHUTDOWN_DRAIN_TIMEOUT_MS", "8")
+				t.Setenv("LIPPYCAT_HUNTER_SHUTDOWN_TIMEOUT_MS", "16")
+				drain, total = 8*time.Millisecond, 16*time.Millisecond
+			}
+			f.load(t)
+			f.command.SetArgs([]string{})
+			require.NoError(t, f.command.Execute())
+			require.Equal(t, drain, f.effective.ShutdownDrainTimeout)
+			require.Equal(t, total, f.effective.ShutdownTimeout)
+			f.assertNoStores(t)
+		})
+	}
+}
+
 func TestHunterShutdownDefaultsAndInvalidValuesBeforeDebugOrRuntime(t *testing.T) {
 	f := shutdownPreflightFixture(t, "generic")
 	f.load(t)

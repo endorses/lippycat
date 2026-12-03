@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 )
@@ -14,6 +15,13 @@ import (
 // allocation arithmetic before constructors allocate channels or capture state.
 // It supplies no process-memory acceptance target.
 func NormalizeLocalSourceConfig(cfg LocalSourceConfig) (LocalSourceConfig, error) {
+	if cfg.KernelBufferBytes != nil {
+		size, err := pcaptypes.ResolveKernelBufferBytes(*cfg.KernelBufferBytes)
+		if err != nil {
+			return LocalSourceConfig{}, err
+		}
+		cfg.KernelBufferBytes = &size
+	}
 	if len(cfg.OfflineFiles) > 0 && cfg.OfflineReaderLimits == nil {
 		limits := capture.DefaultOfflineReaderLimits()
 		cfg.OfflineReaderLimits = &limits

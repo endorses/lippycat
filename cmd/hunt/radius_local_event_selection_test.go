@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
@@ -28,21 +29,28 @@ func TestHuntRADIUSEventsRespectLocalUsername(t *testing.T) {
 	const customPort = 18120
 	dir := t.TempDir()
 	input := filepath.Join(dir, "radius.pcap")
-	selected := writeSelectedRADIUSReplay(t, input)
+	_, all := writeSelectedRADIUSReplay(t, input)
 	customInput := filepath.Join(dir, "custom-port.pcap")
-	writeRADIUSReplayAtPort(t, customInput, selected, customPort)
+	writeRADIUSReplayAtPort(t, customInput, all, customPort)
 	cert, key := voipReplayCertificate(t, dir, hunterID)
 
-	// The requests-only BPF admits both independent, valid Access-Requests.
-	// 192.0.2.1 carries Alice; 192.0.2.8 carries a different, binary User-Name.
+	// The unrestricted receiver exposes why the contested response cannot inherit.
+	// With the username filter, only direct Alice requests and the independent
+	// uniquely associated response can reach either event delivery profile.
+	allClients := []string{"192.0.2.9", "192.0.2.9", "192.0.2.1", "192.0.2.8"}
+	aliceClients := []string{"192.0.2.9", "192.0.2.1"}
 	for _, tc := range []struct {
 		name, path, username, profile string
-		port                          int
+		port, maxPerKey               int
+		requestsOnly                  bool
 		wantClients                   []string
+		contested                     radius.AssociationStatus
 	}{
-		{"unrestricted", input, "", "memory_only", 1812, []string{"192.0.2.1", "192.0.2.8"}},
-		{"exact_username", input, "alice@example.test", "memory_only", 1812, []string{"192.0.2.1"}},
-		{"reliable_custom_port_pair", customInput, "alice@example.test", "reliable", customPort, []string{"192.0.2.1"}},
+		{"unrestricted", input, "", "memory_only", 1812, 0, true, allClients, ""},
+		{"unrestricted_ambiguous", input, "", "memory_only", 1812, 0, false, allClients, radius.AssociationAmbiguous},
+		{"unrestricted_bounded", input, "", "memory_only", 1812, 1, false, allClients, radius.AssociationCapacitySuppressed},
+		{"exact_username", input, "alice@example.test", "memory_only", 1812, 0, true, aliceClients, ""},
+		{"reliable_custom_port_pair", customInput, "alice@example.test", "reliable", customPort, 1, false, aliceClients, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -66,8 +74,12 @@ func TestHuntRADIUSEventsRespectLocalUsername(t *testing.T) {
 				"--forward-mode=events", "--event-delivery-profile=" + tc.profile, "--event-spool-dir=" + spoolDir}
 			if tc.profile == "reliable" {
 				args = append(args, "--radius-port="+strconv.Itoa(tc.port), "--event-destination-id="+cfg.EventDestinationID, "--event-trusted-cert="+cert)
-			} else {
+			}
+			if tc.requestsOnly {
 				args = append(args, "--filter=udp dst port 1812")
+			}
+			if tc.maxPerKey != 0 {
+				args = append(args, "--radius-max-per-key="+strconv.Itoa(tc.maxPerKey))
 			}
 			if tc.username != "" {
 				args = append(args, "--radius-username="+tc.username)
@@ -87,8 +99,9 @@ func TestHuntRADIUSEventsRespectLocalUsername(t *testing.T) {
 			defer func() { require.NoError(t, f.Close()) }()
 			decoder := json.NewDecoder(f)
 			var clients []string
-			var requestID string
-			var responseIDs []string
+			var guardRequestID string
+			var guardResponses []string
+			var contested []radius.AssociationStatus
 			for {
 				var row struct {
 					NodeID           string `json:"node_id"`
@@ -110,24 +123,40 @@ func TestHuntRADIUSEventsRespectLocalUsername(t *testing.T) {
 				if row.Code == 2 {
 					require.Equal(t, "198.51.100.10", row.Source)
 					require.Equal(t, tc.port, row.SourcePort)
-					require.Equal(t, "192.0.2.1", row.Destination)
-					require.Equal(t, "unique", row.Association)
-					responseIDs = append(responseIDs, row.RequestID)
+					switch row.Destination {
+					case "192.0.2.1":
+						require.Equal(t, string(radius.AssociationUnique), row.Association)
+						guardResponses = append(guardResponses, row.RequestID)
+					case "192.0.2.9":
+						require.Empty(t, row.RequestID)
+						contested = append(contested, radius.AssociationStatus(row.Association))
+					default:
+						t.Fatalf("unexpected RADIUS response destination %s", row.Destination)
+					}
 					continue
 				}
 				require.Equal(t, 1, row.Code)
 				require.Equal(t, "198.51.100.10", row.Destination)
 				require.Equal(t, tc.port, row.DestinationPort)
 				clients = append(clients, row.Source)
-				requestID = row.RequestID
+				if row.Source == "192.0.2.1" {
+					guardRequestID = row.RequestID
+				}
 			}
 			require.ElementsMatch(t, tc.wantClients, clients)
-			if tc.profile == "reliable" {
-				require.NotEmpty(t, requestID)
-				require.Equal(t, []string{requestID}, responseIDs)
-				checkEventReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)
+			require.NotEmpty(t, guardRequestID)
+			if tc.requestsOnly {
+				require.Empty(t, guardResponses)
 			} else {
-				require.Empty(t, responseIDs)
+				require.Equal(t, []string{guardRequestID}, guardResponses)
+			}
+			if tc.contested == "" {
+				require.Empty(t, contested)
+			} else {
+				require.Equal(t, []radius.AssociationStatus{tc.contested}, contested)
+			}
+			if tc.profile == "reliable" {
+				checkEventReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)
 			}
 		})
 	}
@@ -151,7 +180,9 @@ func writeRADIUSReplayAtPort(t *testing.T, path string, originals []tcpReplayRec
 		}
 		info, err := eventfixture.NetworkDatagram(ip.SrcIP.String(), ip.DstIP.String(), sourcePort, destPort, udp.Payload, record.info.Timestamp)
 		require.NoError(t, err)
-		require.NoError(t, writer.WritePacket(info.Packet.Metadata().CaptureInfo, info.Packet.Data()))
+		ci := info.Packet.Metadata().CaptureInfo
+		ci.Length += record.info.Length - record.info.CaptureLength
+		require.NoError(t, writer.WritePacket(ci, info.Packet.Data()))
 	}
 	require.NoError(t, os.WriteFile(path, file.Bytes(), 0600))
 }

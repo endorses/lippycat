@@ -373,6 +373,7 @@ func tapSourceConfigChecked(config processor.Config, effectiveBPF string, protoc
 		sourceConfig.OfflineFiles = files
 		sourceConfig.Interfaces = nil
 		sourceConfig.Snaplen = 0
+		sourceConfig.KernelBufferBytes = nil
 	}
 	if len(files) == 0 {
 		sourceConfig.Interfaces, err = resolveTapInterfaces()

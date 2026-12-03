@@ -53,7 +53,7 @@ func (r Resources) Report(source string) (Report, error) {
 	eventMode := r.forwardMode.effective == "events"
 	diskAvailable := true
 	if !eventMode {
-		err := CheckPacketDiskOverflow(r.packetProfile.effective, source == "offline")
+		err := CheckPacketDiskOverflow(r.packetProfile.effective, source == "offline", r.tcpSIP != nil && r.preserveFragmentOriginals)
 		if r.DiskEnabled && err != nil {
 			return Report{}, err
 		}
@@ -154,7 +154,8 @@ func (r Resources) Report(source string) (Report, error) {
 		return item
 	}
 	originalsTransport := !eventMode && !r.transport.Insecure && !r.transport.SkipVerify
-	addVoIPPreservation(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, "voip_fragment_capture", originalsTransport)
+	fragmentOriginalsAvailable := originalsTransport && (source != "live" || !r.DiskEnabled)
+	addVoIPPreservation(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, "voip_fragment_capture", fragmentOriginalsAvailable)
 	tcpScope := "voip_tcp_file_replay"
 	if source == "live" {
 		tcpScope = "voip_tcp_live_capture"

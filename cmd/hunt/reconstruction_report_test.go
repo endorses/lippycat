@@ -4,6 +4,7 @@ package hunt
 
 import (
 	"testing"
+	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
@@ -11,6 +12,16 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
+
+func TestHunterCapturePayloadAndSlowIntervalDefaultsAtPreflight(t *testing.T) {
+	f := newHunterPreflightFixture(t, "generic")
+	f.load(t)
+	f.command.SetArgs([]string{})
+	require.NoError(t, f.command.Execute())
+	require.Equal(t, 100*time.Millisecond, f.effective.SlowInterval)
+	require.EqualValues(t, 64<<20, f.effective.CapturePayloadBytes)
+	f.assertNoStores(t)
+}
 
 func TestHunterSIPPriorityEffectiveReportMatchesActualCommonCandidate(t *testing.T) {
 	v, flags := hunterSIPPriorityFixture(t)

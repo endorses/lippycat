@@ -11,9 +11,10 @@ import (
 )
 
 var tapForwardingPayloadSetting = cmdutil.Uint64Setting{
-	Key:         "tap.forwarding_payload_bytes",
-	Environment: "LIPPYCAT_TAP_FORWARDING_PAYLOAD_BYTES",
-	Default:     payloadbudget.DefaultBytes,
+	Key:               "tap.forwarding_payload_bytes",
+	Environment:       "LIPPYCAT_TAP_FORWARDING_PAYLOAD_BYTES",
+	EnvironmentPrefix: "LIPPYCAT",
+	Default:           payloadbudget.DefaultBytes,
 }
 
 func resolveTapForwardingPayload(v *viper.Viper) (uint64, error) {

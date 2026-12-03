@@ -38,13 +38,15 @@ func NormalizePacketDeliveryProfile(value string) (string, error) {
 }
 
 // CheckPacketDiskOverflow reports whether the normalized packet delivery
-// profile can use the legacy disk buffer with this capture source.
-func CheckPacketDiskOverflow(profile string, offline bool) error {
+// profile can use the legacy disk buffer with this capture source and selection.
+func CheckPacketDiskOverflow(profile string, offline, preserveFragmentOriginals bool) error {
 	switch {
 	case profile == "reliable":
 		return errors.New("reliable raw packets cannot use legacy destructive disk overflow; preserve/migrate it explicitly")
 	case profile == "best_effort" && offline:
 		return errors.New("best-effort file replay uses a memory queue and does not support disk overflow")
+	case !offline && preserveFragmentOriginals:
+		return errors.New("live best-effort fragment originals require memory-only forwarding")
 	default:
 		return nil
 	}

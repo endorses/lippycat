@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,43 +39,66 @@ func replayClientHello(name string) []byte {
 	return append(binary.BigEndian.AppendUint16([]byte{22, 3, 3}, uint16(len(handshake))), handshake...)
 }
 
+// Each split uses a distinct connection so one stream cannot supply missing bytes to another.
+func writeTLSCommandReplay(t *testing.T, path string, port layers.TCPPort) ([]tcpReplayRecord, map[int]time.Time) {
+	t.Helper()
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	writer := pcapgo.NewWriterNanos(file)
+	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	at := time.Unix(1_700_000_000, 250_000_000)
+	writeSegment := func(client, server layers.TCPPort, sequence uint32, payload []byte) tcpReplayRecord {
+		t.Helper()
+		syn := payload == nil
+		info, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: client, DstPort: server, Seq: sequence, SYN: syn, ACK: !syn}, payload, at)
+		require.NoError(t, err)
+		record := tcpReplayRecord{data: info.Packet.Data(), info: info.Packet.Metadata().CaptureInfo}
+		require.NoError(t, writer.WritePacket(record.info, record.data))
+		at = at.Add(time.Millisecond)
+		return record
+	}
+	writeHello := func(client, server layers.TCPPort, hello []byte, split int) []tcpReplayRecord {
+		t.Helper()
+		writeSegment(client, server, 1000, nil)
+		records := []tcpReplayRecord{writeSegment(client, server, 1001, hello[:split])}
+		if split < len(hello) {
+			records = append(records, writeSegment(client, server, 1001+uint32(split), hello[split:]))
+		}
+		return records
+	}
+	selected, blocked := replayClientHello("selected.test"), replayClientHello("blocked.test")
+	writeHello(42000, port, blocked, 3)
+	writeHello(42001, 443, selected, 3)
+
+	// A retransmission contradicts the retained record header before the hello completes.
+	writeSegment(42002, port, 1000, nil)
+	writeSegment(42002, port, 1001, selected[:3])
+	writeSegment(42002, port, 1002, []byte{selected[1] ^ 1})
+	writeSegment(42002, port, 1004, selected[3:])
+
+	// Each complete hello can authorize its own event. The mixed original cannot
+	// inherit selection from just one of its two message owners.
+	mixed := append(append([]byte(nil), selected...), blocked...)
+	mixedOriginal := writeHello(42003, port, mixed, len(mixed))[0]
+	completions := map[int]time.Time{42003: mixedOriginal.info.Timestamp}
+
+	var originals []tcpReplayRecord
+	for split := 1; split <= len(selected); split++ {
+		client := layers.TCPPort(42100 + split)
+		records := writeHello(client, port, selected, split)
+		originals = append(originals, records...)
+		completions[int(client)] = records[len(records)-1].info.Timestamp
+	}
+	require.NoError(t, file.Close())
+	return originals, completions
+}
+
 func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
 	const hunterID = "file-tls-edge"
 	const port = 18443
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hellos.pcap")
-	file, err := os.Create(path)
-	require.NoError(t, err)
-	writer := pcapgo.NewWriterNanos(file)
-	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	writeHello := func(host string, client, server layers.TCPPort, start time.Time) []tcpReplayRecord {
-		t.Helper()
-		hello := replayClientHello(host)
-		sequence := uint32(1000)
-		var dataRecords []tcpReplayRecord
-		for i, payload := range [][]byte{nil, hello[:3], hello[3:]} {
-			syn := i == 0
-			at := start.Add(time.Duration(i) * time.Second)
-			info, err := eventfixture.SSHSegment(true, layers.TCP{SrcPort: client, DstPort: server, Seq: sequence, SYN: syn, ACK: !syn}, payload, at)
-			require.NoError(t, err)
-			record := tcpReplayRecord{data: info.Packet.Data(), info: info.Packet.Metadata().CaptureInfo}
-			require.NoError(t, writer.WritePacket(record.info, record.data))
-			sequence += uint32(len(payload))
-			if syn {
-				sequence++
-			} else {
-				dataRecords = append(dataRecords, record)
-			}
-		}
-		return dataRecords
-	}
-	start := time.Unix(1_700_000_000, 250_000_000)
-	writeHello("blocked.test", 42000, port, start)
-	writeHello("selected.test", 42001, 443, start.Add(3*time.Second))
-	originals := writeHello("selected.test", 42002, port, start.Add(6*time.Second))
-	require.Len(t, originals, 2)
-	completion := originals[1].info.Timestamp
-	require.NoError(t, file.Close())
+	originals, completions := writeTLSCommandReplay(t, path, port)
 	cert, key := voipReplayCertificate(t, dir, hunterID)
 
 	filter := &management.Filter{Id: "selected-sni", Type: management.FilterType_FILTER_TLS_SNI, Pattern: "selected.test", Enabled: true}
@@ -137,7 +161,7 @@ func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
 			cfg := processor.Config{
 				ProcessorID: "tls-processor", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(dir, "filters", "filters.yaml"),
 				TLSEnabled: true, TLSClientAuth: true, TLSCAFile: cert, TLSCertFile: cert, TLSKeyFile: key,
-				EventIngressProfile: profile, EventAllowSensitiveFields: true, EventQueueSize: 128,
+				EventIngressProfile: profile, EventAllowSensitiveFields: true, EventQueueSize: 4 * len(completions),
 				LogConfig: &processor.StructuredLogConfig{Enabled: true, Directory: dir, Format: "json", Streams: []string{"ssl"}, QueueSize: 128},
 			}
 			if profile == "reliable" {
@@ -167,13 +191,18 @@ func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
 				Timestamp    float64 `json:"ts"`
 			}
 			decoder := json.NewDecoder(log)
-			require.NoError(t, decoder.Decode(&record))
-			require.Equal(t, hunterID, record.NodeID)
-			require.Equal(t, "selected.test", record.ServerName)
-			require.Equal(t, 42002, record.ClientPort)
-			require.Equal(t, port, record.ServerPort)
-			require.EqualValues(t, 1, record.ClientHellos)
-			require.InDelta(t, float64(completion.UnixNano())/1e9, record.Timestamp, 1e-6)
+			pending := maps.Clone(completions)
+			for len(pending) > 0 {
+				require.NoError(t, decoder.Decode(&record))
+				completion, ok := pending[record.ClientPort]
+				require.True(t, ok, "unexpected or duplicate TLS event on client port %d", record.ClientPort)
+				require.Equal(t, hunterID, record.NodeID)
+				require.Equal(t, "selected.test", record.ServerName)
+				require.Equal(t, port, record.ServerPort)
+				require.EqualValues(t, 1, record.ClientHellos)
+				require.InDelta(t, float64(completion.UnixNano())/1e9, record.Timestamp, 1e-6)
+				delete(pending, record.ClientPort)
+			}
 			require.ErrorIs(t, decoder.Decode(&record), io.EOF)
 			if profile == "reliable" {
 				checkEventReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)

@@ -38,6 +38,12 @@ type mixedTapInterface struct {
 	handle *pcap.Handle
 }
 
+// The pipe stands in for a live receiver; checked live options still go through startup.
+func (*mixedTapInterface) ConfigureKernelBuffer(size int) error {
+	_, err := pcaptypes.ResolveKernelBufferBytes(size)
+	return err
+}
+
 func (i *mixedTapInterface) Name() string                { return "capture0" }
 func (f *mixedTapInterface) SetCaptureFileHandle() error { return f.SetHandle() }
 

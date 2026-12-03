@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
@@ -80,6 +81,36 @@ func TestTapResourcesStrictTypedSourcesAndPrecedence(t *testing.T) {
 	}
 }
 
+func TestTapPacketResourcesIgnoreDottedEnvironmentAtStartup(t *testing.T) {
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	*viper.GetViper() = *viper.New()
+	viper.AutomaticEnv()
+	protocol := protocolcatalog.MustLookup("generic")
+	want, err := tapSourceConfigChecked(processor.Config{}, "", protocol)
+	require.NoError(t, err)
+	for _, key := range []string{
+		tapBufferSetting.Key, tapSIPSetting.Key, tapBatchSetting.Key, tapBatchTimeoutSetting.Key,
+		tapCapturePayloadSetting.Key, tapForwardingPayloadSetting.Key,
+		sipPromotionFlowsSetting.Key, sipPromotionIdleSetting.Key, sipPortHintsSetting.Key,
+		sipPartialHintsSetting.Key, sipCleartextPortsSetting.Key,
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(strings.ToUpper(key), "PRIVATE-invalid")
+			t.Setenv("LIPPYCAT_"+strings.ToUpper(key), "PRIVATE-invalid")
+			got, err := tapSourceConfigChecked(processor.Config{}, "", protocol)
+			require.NoError(t, err)
+			require.Equal(t, want.BufferSize, got.BufferSize)
+			require.Equal(t, want.SIPBufferSize, got.SIPBufferSize)
+			require.Equal(t, want.BatchSize, got.BatchSize)
+			require.Equal(t, want.BatchTimeout, got.BatchTimeout)
+			require.Equal(t, want.CapturePayloadBytes, got.CapturePayloadBytes)
+			require.Equal(t, want.ForwardingPayloadBytes, got.ForwardingPayloadBytes)
+			require.Equal(t, want.SIPPriority, got.SIPPriority)
+		})
+	}
+}
+
 func TestTapResourcesExplicitSentinelsAndOverflow(t *testing.T) {
 	for _, setting := range []cmdutil.CountSetting{tapBufferSetting, tapBatchSetting, tapBatchTimeoutSetting} {
 		t.Run(setting.Key, func(t *testing.T) {
@@ -137,4 +168,30 @@ func TestTapResourcesRejectBeforeRuntimeEffects(t *testing.T) {
 	require.ErrorContains(t, err, "batch_size")
 	_, err = os.Stat(root)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestTapKernelBufferPinsOnlyTheSelectedLiveValue(t *testing.T) {
+	t.Setenv("PCAP_BUFFER_SIZE", "777")
+	v := viper.New()
+	v.AutomaticEnv()
+	flags := tapResourceFlags(v)
+	checked := func(want int) {
+		t.Helper()
+		config, err := resolveTapResourcesFrom(v, flags, source.LocalSourceConfig{})
+		require.NoError(t, err)
+		require.NotNil(t, config.KernelBufferBytes)
+		require.Equal(t, want, *config.KernelBufferBytes)
+	}
+	checked(pcaptypes.DefaultPcapBufferSize)
+	v.SetConfigType("yaml")
+	require.NoError(t, v.ReadConfig(strings.NewReader("pcap_buffer_size: 4096")))
+	checked(4096)
+	t.Setenv("LIPPYCAT_PCAP_BUFFER_SIZE", "8192")
+	checked(8192)
+	require.NoError(t, flags.Set("pcap-buffer-size", "16384"))
+	checked(16384)
+	for _, sentinel := range []string{"0", "-1"} {
+		require.NoError(t, flags.Set("pcap-buffer-size", sentinel))
+		checked(pcaptypes.DefaultPcapBufferSize)
+	}
 }

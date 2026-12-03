@@ -150,8 +150,14 @@ func TestLocalTerminalCaptureStartupCausePreservedAndRedacted(t *testing.T) {
 // Each restart gets a separate blocking file reader; cancellation closes only
 // that generation's pipe, making the resulting EOF an intentional stop.
 type terminalPipeFixture struct {
-	reader, writer *os.File
-	handle         *pcap.Handle
+	reader, writer    *os.File
+	handle            *pcap.Handle
+	kernelBufferBytes int
+}
+
+func (f *terminalPipeFixture) ConfigureKernelBuffer(size int) error {
+	f.kernelBufferBytes = size
+	return nil
 }
 
 func (*terminalPipeFixture) Name() string                  { return "capture-pipe" }
@@ -207,8 +213,11 @@ func installLivePipeCapture(t *testing.T, s *LocalSource) (func() *terminalPipeF
 }
 
 func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
-	s := NewLocalSource(LocalSourceConfig{BPFFilter: "tcp", BufferSize: 8, BatchBuffer: 1})
-	_, active := installLivePipeCapture(t, s)
+	requested := 4096
+	s, err := NewLocalSourceChecked(LocalSourceConfig{BPFFilter: "tcp", BufferSize: 8, BatchBuffer: 1, KernelBufferBytes: &requested})
+	require.NoError(t, err)
+	requested = 8192
+	current, active := installLivePipeCapture(t, s)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -216,9 +225,13 @@ func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
 	waitTerminalCapture(t, active)
 	waitTerminalCapture(t, s.InitialCaptureReady())
 	require.True(t, s.CaptureReady())
+	require.Equal(t, 4096, current().kernelBufferBytes)
+	first := current()
 	require.NoError(t, s.SetBPFFilter("udp"))
 	waitTerminalCapture(t, active)
 	require.True(t, s.CaptureReady(), "successful replacement confirms a fresh generation")
+	require.NotSame(t, first, current())
+	require.Equal(t, 4096, current().kernelBufferBytes)
 	select {
 	case err := <-done:
 		t.Fatalf("restart incorrectly completed source: %v", err)

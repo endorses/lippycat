@@ -38,31 +38,77 @@ func TestHuntDNSReplayDeliversSelectedCompletedQuery(t *testing.T) {
 		require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true}, message))
 		return append(binary.BigEndian.AppendUint16(nil, uint16(len(buffer.Bytes()))), buffer.Bytes()...)
 	}
-	query := frame(2, selected)
-	sequence := uint32(1000)
-	start := time.Unix(1_700_000_000, 250_000_000)
-	var completion time.Time
-	// The first segment looks like a complete selected query but belongs to an
-	// unobserved TCP generation. A later SYN starts framing on this same tuple.
-	for i, payload := range [][]byte{frame(9, selected), nil, frame(1, "blocked.test"), query[:1], query[1:]} {
-		syn := i == 1
-		if syn {
-			sequence = 4000
-		}
-		completion = start.Add(time.Duration(i) * time.Second)
-		tcp := layers.TCP{SrcPort: 42002, DstPort: port, Seq: sequence, SYN: syn, ACK: !syn}
-		info, err := eventfixture.SSHSegment(true, tcp, payload, completion)
-		require.NoError(t, err)
-		require.NoError(t, writer.WritePacket(info.Packet.Metadata().CaptureInfo, info.Packet.Data()))
-		sequence += uint32(len(payload))
-		if syn {
-			sequence++
-		}
+	// Use independent streams and transaction IDs so that the event log can
+	// identify each cut even when pending queries flush in a different order.
+	type expectedQuery struct {
+		clientPort layers.TCPPort
+		completion time.Time
 	}
+	expected := make(map[uint16]expectedQuery)
+	var originals []tcpReplayRecord
+	at := time.Unix(1_700_000_000, 250_000_000)
+	write := func(client layers.TCPPort, sequence uint32, syn bool, payload []byte) tcpReplayRecord {
+		t.Helper()
+		tcp := layers.TCP{SrcPort: client, DstPort: port, Seq: sequence, SYN: syn, ACK: !syn}
+		info, err := eventfixture.SSHSegment(true, tcp, payload, at)
+		require.NoError(t, err)
+		at = at.Add(10 * time.Millisecond)
+		record := tcpReplayRecord{data: info.Packet.Data(), info: info.Packet.Metadata().CaptureInfo}
+		require.NoError(t, writer.WritePacket(record.info, record.data))
+		return record
+	}
+	const firstClient = 42002
+	// The first query has no observed SYN. The first split later uses this
+	// same tuple, with a new SYN and a complete blocked query before it.
+	write(firstClient, 1000, false, frame(65000, selected))
+	size := len(frame(1, selected))
+	for cut := 1; cut < size; cut++ {
+		id := uint16(cut)
+		query := frame(id, selected)
+		client := layers.TCPPort(firstClient + cut - 1)
+		write(client, 4000, true, nil)
+		sequence := uint32(4001)
+		if cut == 1 {
+			blocked := frame(65001, "blocked.test")
+			write(client, sequence, false, blocked)
+			sequence += uint32(len(blocked))
+		}
+		first := write(client, sequence, false, query[:cut])
+		last := write(client, sequence+uint32(cut), false, query[cut:])
+		originals = append(originals, first, last)
+		expected[id] = expectedQuery{clientPort: client, completion: last.info.Timestamp}
+		// Once the message completes, an identical tail retransmission has
+		// no new framing bytes or independently selected physical original.
+		write(client, sequence+uint32(cut), false, query[cut:])
+	}
+	truncated := frame(65002, selected)
+	write(43000, 8000, true, nil)
+	write(43000, 8001, false, truncated[:len(truncated)-1])
 	require.NoError(t, file.Close())
 	cert, key := voipReplayCertificate(t, dir, hunterID)
 	filter := &management.Filter{Id: "selected-domain", Type: management.FilterType_FILTER_DNS_DOMAIN, Pattern: selected, Enabled: true}
+	run := func(t *testing.T, dir, address string, flags ...string) {
+		t.Helper()
+		args := []string{"-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "dns",
+			"--id=" + hunterID, "--read-file=" + path, "--processor=" + address, "--dns-port=18053", "--no-filter-policy=deny",
+			"--tls-ca=" + cert, "--tls-cert=" + cert, "--tls-key=" + key}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], append(args, flags...)...)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+	}
 
+	t.Run("packets", func(t *testing.T) {
+		dir := t.TempDir()
+		pathOut := filepath.Join(dir, "receiver.pcap")
+		receiver := newVoIPReplayReceiver(t, dir, pathOut, cert, key, filter)
+		run(t, dir, receiver.ListenAddr())
+		require.EqualValues(t, len(originals), receiver.GetStats().PacketWorkCounters.GetProcessedPacketProducts())
+		checkHTTPCommandReplayPCAP(t, pathOut, originals)
+	})
 	for _, profile := range []string{"memory_only", "reliable"} {
 		t.Run(profile, func(t *testing.T) {
 			dir := t.TempDir()
@@ -80,20 +126,11 @@ func TestHuntDNSReplayDeliversSelectedCompletedQuery(t *testing.T) {
 			receiver, err := processor.New(cfg)
 			require.NoError(t, err)
 			stop := startVoIPReplayProcessor(t, receiver, filter)
-			args := []string{"-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "dns",
-				"--id=" + hunterID, "--read-file=" + path, "--processor=" + receiver.ListenAddr(), "--dns-port=18053", "--no-filter-policy=deny",
-				"--tls-ca=" + cert, "--tls-cert=" + cert, "--tls-key=" + key,
-				"--forward-mode=events", "--event-delivery-profile=" + profile, "--event-spool-dir=" + spoolDir}
+			flags := []string{"--forward-mode=events", "--event-delivery-profile=" + profile, "--event-spool-dir=" + spoolDir}
 			if profile == "reliable" {
-				args = append(args, "--event-destination-id="+cfg.EventDestinationID, "--event-trusted-cert="+cert)
+				flags = append(flags, "--event-destination-id="+cfg.EventDestinationID, "--event-trusted-cert="+cert)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], args...)
-			cmd.Dir = dir
-			cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true")
-			output, err := cmd.CombinedOutput()
-			require.NoError(t, err, "%s", output)
+			run(t, dir, receiver.ListenAddr(), flags...)
 			require.Zero(t, receiver.GetStats().TotalPacketsReceived)
 			stop()
 
@@ -109,13 +146,19 @@ func TestHuntDNSReplayDeliversSelectedCompletedQuery(t *testing.T) {
 				Timestamp     float64 `json:"ts"`
 			}
 			decoder := json.NewDecoder(log)
-			require.NoError(t, decoder.Decode(&record))
-			require.Equal(t, hunterID, record.NodeID)
-			require.Equal(t, selected, record.Query)
-			require.EqualValues(t, 2, record.TransactionID)
-			require.Equal(t, 42002, record.ClientPort)
-			require.Equal(t, port, record.ServerPort)
-			require.InDelta(t, float64(completion.UnixNano())/1e9, record.Timestamp, 1e-6)
+			seen := make(map[uint16]bool)
+			for range expected {
+				require.NoError(t, decoder.Decode(&record))
+				want, ok := expected[record.TransactionID]
+				require.True(t, ok, "unexpected transaction %d", record.TransactionID)
+				require.False(t, seen[record.TransactionID], "duplicate transaction %d", record.TransactionID)
+				seen[record.TransactionID] = true
+				require.Equal(t, hunterID, record.NodeID)
+				require.Equal(t, selected, record.Query)
+				require.EqualValues(t, want.clientPort, record.ClientPort)
+				require.Equal(t, port, record.ServerPort)
+				require.InDelta(t, float64(want.completion.UnixNano())/1e9, record.Timestamp, 1e-6)
+			}
 			require.ErrorIs(t, decoder.Decode(&record), io.EOF)
 			if profile == "reliable" {
 				checkEventReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)

@@ -22,7 +22,7 @@ func ResolveOfflinePassCountWithSource(v *viper.Viper, flags *pflag.FlagSet, set
 	if err != nil {
 		return nil, source, err
 	}
-	explicit := sourceSettingExplicit(v, flags, SourceSetting{Key: setting.Key, Flag: setting.Flag, Environment: setting.Environment})
+	explicit := sourceSettingExplicit(v, flags, SourceSetting{Key: setting.Key, Flag: setting.Flag, Environment: setting.Environment, EnvironmentPrefix: setting.EnvironmentPrefix})
 	if !explicit {
 		return nil, source, nil
 	}

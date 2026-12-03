@@ -16,11 +16,11 @@ import (
 )
 
 var (
-	tapBufferSetting       = cmdutil.CountSetting{Key: "tap.buffer_size", Flag: "buffer-size", Environment: "LIPPYCAT_TAP_BUFFER_SIZE", Default: 10000}
-	tapSIPSetting          = cmdutil.CountSetting{Key: "tap.sip_buffer_size", Flag: "sip-buffer-size", Environment: "LIPPYCAT_TAP_SIP_BUFFER_SIZE"}
-	tapBatchSetting        = cmdutil.CountSetting{Key: "tap.batch_size", Flag: "batch-size", Environment: "LIPPYCAT_TAP_BATCH_SIZE", Default: 100}
-	tapBatchTimeoutSetting = cmdutil.CountSetting{Key: "tap.batch_timeout_ms", Flag: "batch-timeout", Environment: "LIPPYCAT_TAP_BATCH_TIMEOUT_MS", Default: 100}
-	tapKernelBufferSetting = cmdutil.CountSetting{Key: "pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE", Default: pcaptypes.DefaultPcapBufferSize, Signed: true}
+	tapBufferSetting       = cmdutil.CountSetting{Key: "tap.buffer_size", Flag: "buffer-size", Environment: "LIPPYCAT_TAP_BUFFER_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: 10000}
+	tapSIPSetting          = cmdutil.CountSetting{Key: "tap.sip_buffer_size", Flag: "sip-buffer-size", Environment: "LIPPYCAT_TAP_SIP_BUFFER_SIZE", EnvironmentPrefix: "LIPPYCAT"}
+	tapBatchSetting        = cmdutil.CountSetting{Key: "tap.batch_size", Flag: "batch-size", Environment: "LIPPYCAT_TAP_BATCH_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: 100}
+	tapBatchTimeoutSetting = cmdutil.CountSetting{Key: "tap.batch_timeout_ms", Flag: "batch-timeout", Environment: "LIPPYCAT_TAP_BATCH_TIMEOUT_MS", EnvironmentPrefix: "LIPPYCAT", Default: 100}
+	tapKernelBufferSetting = cmdutil.CountSetting{Key: "pcap_buffer_size", Flag: "pcap-buffer-size", Environment: "LIPPYCAT_PCAP_BUFFER_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: pcaptypes.DefaultPcapBufferSize, Signed: true}
 )
 
 func bindTapResourceSettings(v *viper.Viper, flags *pflag.FlagSet) error {
@@ -79,8 +79,6 @@ func resolveTapResourcesFrom(v *viper.Viper, flags *pflag.FlagSet, config source
 	if err != nil {
 		return source.LocalSourceConfig{}, err
 	}
-	if kernelBytes > math.MaxInt32 {
-		return source.LocalSourceConfig{}, fmt.Errorf("pcap_buffer_size exceeds the libpcap signed 32-bit byte range")
-	}
+	config.KernelBufferBytes = &kernelBytes
 	return source.NormalizeLocalSourceConfig(config)
 }

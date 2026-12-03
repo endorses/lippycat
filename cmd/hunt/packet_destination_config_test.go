@@ -8,14 +8,14 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/destinationaccess"
-	"github.com/endorses/lippycat/internal/pkg/hunter"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
 func TestHunterPacketDestinationAccessSelectedIntent(t *testing.T) {
-	v, flags := hunterCommonFixture(t)
+	flags := installCommonConfigFixture(t)
+	v := viper.GetViper()
 	flags.String("destination-access", "enabled", "")
 	t.Setenv("LIPPYCAT_HUNTER_DESTINATION_ACCESS", "")
 	require.NoError(t, os.Unsetenv("LIPPYCAT_HUNTER_DESTINATION_ACCESS"))
@@ -23,12 +23,14 @@ func TestHunterPacketDestinationAccessSelectedIntent(t *testing.T) {
 		t.Helper()
 		common, err := resolveHunterCommonConfig(v, flags)
 		require.NoError(t, err)
-		var cfg hunter.Config
-		common.apply(&cfg)
+		cfg, err := buildHunterConfigChecked(genericHunterConfigSpec(""), common)
+		require.NoError(t, err)
+		require.Equal(t, "reliable", cfg.Packets.DeliveryProfile)
 		require.Equal(t, want, cfg.PacketDestinationAccess)
 	}
+	loadEventSpoolAgeYAML(t, v, reliablePacketSpoolYAML)
 	check(destinationaccess.Intent{Mode: destinationaccess.Enabled})
-	loadEventSpoolAgeYAML(t, v, "hunter:\n  destination_access: blocked\n")
+	loadEventSpoolAgeYAML(t, v, reliablePacketSpoolYAML+"  destination_access: blocked\n")
 	check(destinationaccess.Intent{Mode: destinationaccess.Blocked, Explicit: true})
 	t.Setenv("LIPPYCAT_HUNTER_DESTINATION_ACCESS", "enabled")
 	check(destinationaccess.Intent{Mode: destinationaccess.Enabled, Explicit: true})

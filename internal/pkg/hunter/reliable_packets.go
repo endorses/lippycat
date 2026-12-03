@@ -85,7 +85,7 @@ func (h *Hunter) configureReliablePackets() error {
 		return errors.New("reliable raw packets require verified mutual TLS")
 	}
 	if h.config.DiskBufferEnabled {
-		if err := hunterconfig.CheckPacketDiskOverflow(config.DeliveryProfile, h.IsOfflineCapture()); err != nil {
+		if err := hunterconfig.CheckPacketDiskOverflow(config.DeliveryProfile, h.IsOfflineCapture(), h.config.PreserveFragmentOriginals); err != nil {
 			return err
 		}
 	}

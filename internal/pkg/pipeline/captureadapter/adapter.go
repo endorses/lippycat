@@ -24,7 +24,9 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 		sourceKind = kind[0]
 	}
 	linkType := info.LinkType
-	if linkType == 0 && info.Packet != nil {
+	// Native file records supply the effective framing even when it is DLT_NULL (0).
+	// Only infer a missing link type for inputs without file provenance.
+	if linkType == 0 && info.Provenance == nil && info.Packet != nil {
 		switch {
 		case info.Packet.Layer(layers.LayerTypeEthernet) != nil:
 			linkType = layers.LinkTypeEthernet

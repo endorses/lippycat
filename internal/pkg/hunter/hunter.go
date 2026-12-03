@@ -718,6 +718,7 @@ func (h *Hunter) SetPacketProcessor(processor forwarding.PacketProcessor) {
 	// Bind before publication/owner Start; joined old owners retain their callback
 	// into this run's collector while a successor is being installed.
 	if h.statsCollector != nil {
+		h.enableReportingDNSPacketOwner(processor)
 		if receiver, ok := processor.(interface {
 			SetRTPAttributionRecorder(func(unresolved, ambiguous, suppressed uint64))
 		}); ok {

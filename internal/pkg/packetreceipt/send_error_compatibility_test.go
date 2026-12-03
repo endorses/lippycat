@@ -140,7 +140,7 @@ func TestBestEffortDropSnapshotsSurviveLegacySignedReplay(t *testing.T) {
 }
 
 func TestDiskRetirementDiscardsSurviveLegacySignedReplay(t *testing.T) {
-	legacy := legacyStatsDescriptor(t, "best_effort_disk_capacity_refused_packet_products", "best_effort_disk_write_failed_packet_products", "best_effort_disk_shutdown_discarded_unknown_records", "best_effort_disk_retirement_discarded_unknown_records")
+	legacy := legacyStatsDescriptor(t, "dns_analysis_lost_original_records", "best_effort_disk_capacity_refused_packet_products", "best_effort_disk_write_failed_packet_products", "best_effort_disk_shutdown_discarded_unknown_records", "best_effort_disk_retirement_discarded_unknown_records")
 	signer, verifier := receiptAuthority(t, "disk-retirement")
 	message := custodyTestMessage(4)
 	message.Batch.Stats = &data.BatchStats{
@@ -148,6 +148,7 @@ func TestDiskRetirementDiscardsSurviveLegacySignedReplay(t *testing.T) {
 		BestEffortDiskReplayDiscardedUnknownRecords:     proto.Uint64(8),
 		BestEffortDiskWriteFailedPacketProducts:         proto.Uint64(0),
 		BestEffortDiskCapacityRefusedPacketProducts:     proto.Uint64(2),
+		DnsAnalysisLostOriginalRecords:                  proto.Uint64(3),
 		BestEffortDiskShutdownDiscardedUnknownRecords:   proto.Uint64(0),
 		BestEffortDiskRetirementDiscardedUnknownRecords: proto.Uint64(math.MaxUint64),
 	}
@@ -168,6 +169,9 @@ func TestDiskRetirementDiscardsSurviveLegacySignedReplay(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(replayed, &restored))
 	require.NoError(t, verifier.Verify(receipt, message.Identity, &restored))
 	changed := proto.Clone(&restored).(*data.PacketBatch)
+	changed.Stats.DnsAnalysisLostOriginalRecords = nil
+	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
+	changed = proto.Clone(&restored).(*data.PacketBatch)
 	changed.Stats.BestEffortDiskCapacityRefusedPacketProducts = nil
 	require.Error(t, verifier.Verify(receipt, message.Identity, changed))
 	changed = proto.Clone(&restored).(*data.PacketBatch)

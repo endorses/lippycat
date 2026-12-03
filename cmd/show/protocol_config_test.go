@@ -4,6 +4,8 @@ package show
 
 import (
 	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -199,6 +201,33 @@ func TestShowConfigEffectiveHTTPEventFramingPreflight(t *testing.T) {
 			require.Equal(t, json.Number("1024"), rows["hunter.http.max_header_bytes"]["effective"])
 			require.Equal(t, json.Number("256"), rows["hunter.http.max_body_size"]["requested"])
 			require.Equal(t, json.Number("67108864"), rows["hunter.http.buffer_bytes"]["effective"])
+		})
+	}
+}
+
+func TestShowConfigEffectiveHTTPPacketFramingPreflight(t *testing.T) {
+	isolatedShowConfig(t)
+	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "packets")
+	for _, source := range []string{"live", "offline"} {
+		t.Run(source, func(t *testing.T) {
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", "8")
+			out, _, err := executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
+			require.ErrorContains(t, err, "hunter.http.buffer_bytes must exceed the configured HTTP framing reservation")
+			require.Empty(t, out)
+
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_BUFFER_BYTES", "67108864")
+			out, _, err = executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
+			require.NoError(t, err)
+			_, rows := decodeShowResources(t, out)
+			limit := rows["hunter.http.buffer_bytes"]
+			require.Equal(t, "active", limit["status"])
+			require.Equal(t, "environment", limit["source"])
+			require.Equal(t, json.Number("67108864"), limit["effective"])
+
+			t.Setenv("LIPPYCAT_HUNTER_HTTP_MAX_HEADER_BYTES", strconv.Itoa(math.MaxInt))
+			out, _, err = executeShowConfig(t, "--effective", "--protocol", "http", "--source", source)
+			require.ErrorContains(t, err, "HTTP framing reservation overflow")
+			require.Empty(t, out)
 		})
 	}
 }

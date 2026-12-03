@@ -371,3 +371,30 @@ func TestDNSPacketOwnerSharedByteRefusalFencesOnlyAffectedScope(t *testing.T) {
 	require.Equal(t, trackerScope(t, "edge", "two"), v.packets[0].ObservationScope)
 	require.EqualValues(t, 2, p.Stats().LostPackets)
 }
+
+func TestDNSPacketOwnerDecodeBudgetSettlesOneOriginalAfterSelection(t *testing.T) {
+	for _, independent := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unpublished", true: "independent original published"}[independent], func(t *testing.T) {
+			p, provider, feed := newPacketTestOwner(t)
+			provider.independent = independent
+			packet, _ := trackerPacket(t, false, false, 42000, []string{"selected.test"}, time.Unix(100, 0))
+			wire, ok := PacketWire(packet)
+			require.True(t, ok)
+			// Leave room for original retention and independent publication but not DNS decoding.
+			held := uint64(p.available()) - dnsPacketDecodeWorkspace(wire)
+			require.True(t, p.reserve(held))
+			defer p.release(held)
+			feed(packet)
+			require.Equal(t, "decode_limit", p.Stats().FirstFailure)
+			var wantLost uint64 = 1
+			if independent {
+				wantLost = 0
+				require.Len(t, provider.packets, 1)
+			} else {
+				require.Empty(t, provider.packets)
+			}
+			require.Equal(t, wantLost, p.Stats().LostPackets)
+			require.Equal(t, wantLost, provider.losses)
+		})
+	}
+}

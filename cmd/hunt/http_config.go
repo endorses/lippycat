@@ -43,11 +43,8 @@ func hunterHTTPTextSetting(leaf, flag string) cmdutil.StringSetting {
 }
 
 type hunterHTTPConfig struct {
-	Ports                                    []int
-	CaptureBody                              bool
-	MaxBodySize                              int
-	BufferBytes, MaxSessions, MaxHeaderBytes int
-	Content                                  http.ContentFilterConfig
+	hunterconfig.HTTPResources
+	Content http.ContentFilterConfig
 }
 
 func validateHunterHTTPMode(v *viper.Viper, flags *pflag.FlagSet) error {
@@ -89,9 +86,7 @@ func resolveHunterHTTPConfig(v *viper.Viper, flags *pflag.FlagSet) (hunterHTTPCo
 	if err != nil {
 		return result, err
 	}
-	result.Ports, result.MaxSessions = resources.Ports, resources.MaxSessions
-	result.CaptureBody, result.MaxBodySize = resources.CaptureBody, resources.MaxBodySize
-	result.BufferBytes, result.MaxHeaderBytes = resources.BufferBytes, resources.MaxHeaderBytes
+	result.HTTPResources = resources
 	for _, field := range []struct {
 		leaf, flag string
 		target     *[]string
@@ -173,22 +168,9 @@ func (c hunterHTTPConfig) processorConfig() http.ProcessorConfig {
 }
 
 func (c hunterHTTPConfig) streamProcessorConfig(packetLimit int) (http.HTTPHunterProcessorConfig, error) {
-	stream := http.DefaultHTTPStreamFactoryConfig()
-	stream.MaxGoroutines, stream.MaxHeaderBytes = c.MaxSessions, c.MaxHeaderBytes
-	stream.CaptureBody, stream.MaxBodySize = c.CaptureBody, c.MaxBodySize
-	stream.ServerPorts = make([]uint16, len(c.Ports))
-	for i, port := range c.Ports {
-		stream.ServerPorts[i] = uint16(port)
-	}
-	framing, err := http.HunterFramingReservation(stream)
+	stream, framing, err := c.PacketStreamConfig(packetLimit)
 	if err != nil {
 		return http.HTTPHunterProcessorConfig{}, err
-	}
-	if packetLimit <= 0 {
-		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter.buffer_size must be positive for HTTP retention")
-	}
-	if framing >= c.BufferBytes {
-		return http.HTTPHunterProcessorConfig{}, fmt.Errorf("hunter.http.buffer_bytes must exceed the configured HTTP framing reservation (%d bytes)", framing)
 	}
 	result := http.HTTPHunterProcessorConfig{Stream: stream, FramingBytes: framing, Reassembly: pipeline.DefaultReassemblyConfig(), Buffer: http.HunterBufferConfig{MaxBytes: uint64(c.BufferBytes), MaxPackets: packetLimit, MaxSessions: c.MaxSessions, MaxContentBytes: c.BufferBytes, MaxBodySize: c.MaxBodySize}}
 	if err := result.Validate(); err != nil {

@@ -51,6 +51,7 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Best-effort encoding or validation discards (packet products): " + stageProductCount(h.BestEffortEncodingErrorPacketProducts, available && h.BestEffortEncodingErrorPacketProductsKnown),
 		"Best-effort disk write failures (packet products): " + stageProductCount(h.BestEffortDiskWriteFailedPacketProducts, available && h.BestEffortDiskWriteFailedPacketProductsKnown),
 		"Best-effort disk capacity refusals (packet products): " + stageProductCount(h.BestEffortDiskCapacityRefusedPacketProducts, available && h.BestEffortDiskCapacityRefusedPacketProductsKnown),
+		"DNS packet analysis lost originals (records): " + stageProductCount(h.DnsAnalysisLostOriginalRecords, available && h.DnsAnalysisLostOriginalRecordsKnown),
 		"Best-effort disk replay discarded packet products: " + stageProductCount(h.BestEffortDiskReplayDiscardedPacketProducts, available && h.BestEffortDiskReplayDiscardedPacketProductsKnown),
 		"Forwarding payload capacity refusals (packet products): " + stageProductCount(h.ForwardingPayloadRefusedPacketProducts, available && h.ForwardingPayloadRefusedPacketProductsKnown),
 		"Forwarding metadata capacity refusals (packet products): " + stageProductCount(h.ForwardingMetadataRefusedPacketProducts, available && h.ForwardingMetadataRefusedPacketProductsKnown),

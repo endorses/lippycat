@@ -35,6 +35,8 @@ type Snapshot struct {
 	BestEffortEncodingErrorPacketProducts                                    uint64
 	BestEffortDiskWriteFailedPacketProducts                                  uint64
 	BestEffortDiskCapacityRefusedPacketProducts                              uint64
+	DnsAnalysisLostOriginalRecords                                           uint64
+	DnsAnalysisLostOriginalRecordsKnown                                      bool
 	BestEffortDiskReplayDiscardedPacketProducts                              uint64
 	BestEffortDiskReplayDiscardedUnknownRecords                              uint64
 	BestEffortDiskShutdownDiscardedUnknownRecords                            uint64

@@ -247,6 +247,8 @@ Observed-capture refusal attempts share the source `counter_epoch` and sticky `c
 
 The optional `native_analysis_lost_original_records` counts original records reported lost by native DNS, HTTP, TLS and email tap processing. A reporting source can publish a measured zero. A missing value means the source does not report this field. Control events with no associated originals contribute zero. This field shares the source counter epoch and saturation marker and breaks down part of the legacy drop total. Processor status and received-batch views show their own snapshots.
 
+The optional `dns_analysis_lost_original_records` counts unpublished originals lost during native DNS analysis in `hunt dns` packet mode. A source with this measurement can report zero, and sources without it omit the field. The counter uses the source counter epoch and saturation marker. Processor status and received-batch views show their own snapshots. Older hunters can include these losses in `queue_losses`. Compare event queue loss between sources that have upgraded.
+
 The optional `forwarding_metadata_encoding_error_packet_products` counts packet products that stop at typed metadata encoding before source handoff. Capacity and admission have their own fields. Each sealed batch or heartbeat samples the source counter epoch and saturation marker. A present zero is a measurement.
 
 The optional `native_original_conversion_failed_attempts` counts failed attempts by a tap source to build a packet representation backed by the captured original. One attempt can refer to several records, so use this field as a stage diagnostic in the source counter epoch. The tap status and sealed batches can report a measured zero. Sources without this measurement omit the field.

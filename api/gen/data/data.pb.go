@@ -4183,8 +4183,12 @@ type BatchStats struct {
 	// Packet products discarded because the configured overflow byte limit would be exceeded.
 	// Included in queue refusals and legacy drops. Present once a reporting writer opens.
 	BestEffortDiskCapacityRefusedPacketProducts *uint64 `protobuf:"varint,50,opt,name=best_effort_disk_capacity_refused_packet_products,json=bestEffortDiskCapacityRefusedPacketProducts,proto3,oneof" json:"best_effort_disk_capacity_refused_packet_products,omitempty"`
-	unknownFields                               protoimpl.UnknownFields
-	sizeCache                                   protoimpl.SizeCache
+	// Unpublished original records reported lost by dedicated DNS hunter packet analysis.
+	// Cumulative in the source counter epoch once a reporting owner is installed.
+	// Separate from analysis incidents, event queue losses and legacy dropped totals.
+	DnsAnalysisLostOriginalRecords *uint64 `protobuf:"varint,51,opt,name=dns_analysis_lost_original_records,json=dnsAnalysisLostOriginalRecords,proto3,oneof" json:"dns_analysis_lost_original_records,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -4563,6 +4567,13 @@ func (x *BatchStats) GetBestEffortDiskWriteFailedPacketProducts() uint64 {
 func (x *BatchStats) GetBestEffortDiskCapacityRefusedPacketProducts() uint64 {
 	if x != nil && x.BestEffortDiskCapacityRefusedPacketProducts != nil {
 		return *x.BestEffortDiskCapacityRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetDnsAnalysisLostOriginalRecords() uint64 {
+	if x != nil && x.DnsAnalysisLostOriginalRecords != nil {
+		return *x.DnsAnalysisLostOriginalRecords
 	}
 	return 0
 }
@@ -7227,7 +7238,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xaf+\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xa7,\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -7281,7 +7292,8 @@ const file_data_proto_rawDesc = "" +
 	"5native_sip_metadata_retention_refused_packet_products\x18/ \x01(\x04H\x1eR/nativeSipMetadataRetentionRefusedPacketProducts\x88\x01\x01\x12a\n" +
 	"+application_filter_rejected_packet_products\x180 \x01(\x04H\x1fR'applicationFilterRejectedPacketProducts\x88\x01\x01\x12c\n" +
 	"-best_effort_disk_write_failed_packet_products\x181 \x01(\x04H R'bestEffortDiskWriteFailedPacketProducts\x88\x01\x01\x12k\n" +
-	"1best_effort_disk_capacity_refused_packet_products\x182 \x01(\x04H!R+bestEffortDiskCapacityRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"1best_effort_disk_capacity_refused_packet_products\x182 \x01(\x04H!R+bestEffortDiskCapacityRefusedPacketProducts\x88\x01\x01\x12O\n" +
+	"\"dns_analysis_lost_original_records\x183 \x01(\x04H\"R\x1ednsAnalysisLostOriginalRecords\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -7315,7 +7327,8 @@ const file_data_proto_rawDesc = "" +
 	"6_native_sip_metadata_retention_refused_packet_productsB.\n" +
 	",_application_filter_rejected_packet_productsB0\n" +
 	"._best_effort_disk_write_failed_packet_productsB4\n" +
-	"2_best_effort_disk_capacity_refused_packet_products\"\xa4\x05\n" +
+	"2_best_effort_disk_capacity_refused_packet_productsB%\n" +
+	"#_dns_analysis_lost_original_records\"\xa4\x05\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

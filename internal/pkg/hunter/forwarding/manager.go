@@ -1233,6 +1233,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var preSendDropsKnown bool
 	var diskWriteFailed uint64
 	var diskCapacityRefused uint64
+	var dnsOriginalsLost uint64
+	var dnsOriginalsLostKnown bool
 	var diskReplayProducts, diskReplayUnknown uint64
 	var diskShutdownUnknown, diskRetirementUnknown uint64
 	var diskRetirementKnown bool
@@ -1337,6 +1339,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		preSendDropsKnown = snapshot.BestEffortPreSendDropsKnown
 		diskWriteFailed = snapshot.BestEffortDiskWriteFailedPacketProducts
 		diskCapacityRefused = snapshot.BestEffortDiskCapacityRefusedPacketProducts
+		dnsOriginalsLost = snapshot.DnsAnalysisLostOriginalRecords
+		dnsOriginalsLostKnown = snapshot.DnsAnalysisLostOriginalRecordsKnown
 		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
 		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
 		diskShutdownUnknown = snapshot.BestEffortDiskShutdownDiscardedUnknownRecords
@@ -1429,9 +1433,11 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			ForwardingMetadataRefusedPacketProductsKnown:     metadataRefusedKnown,
 			BestEffortDiskWriteFailedPacketProducts:          diskWriteFailed,
 			BestEffortDiskCapacityRefusedPacketProducts:      diskCapacityRefused,
+			DnsAnalysisLostOriginalRecords:                   dnsOriginalsLost,
 			BestEffortDiskReplayDiscardedPacketProducts:      diskReplayProducts,
 			BestEffortDiskWriteFailedPacketProductsKnown:     diskWriteKnown,
 			BestEffortDiskCapacityRefusedPacketProductsKnown: diskWriteKnown,
+			DnsAnalysisLostOriginalRecordsKnown:              dnsOriginalsLostKnown,
 			BestEffortDiskReplayDiscardedPacketProductsKnown: diskReplayKnown,
 			BestEffortDiskReplayDiscardedUnknownRecords:      diskReplayUnknown,
 			BestEffortDiskReplayDiscardedUnknownRecordsKnown: diskReplayKnown,

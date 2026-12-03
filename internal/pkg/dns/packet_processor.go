@@ -150,6 +150,13 @@ func NewPacketProcessor(ctx context.Context, provider PacketSelectionProvider, c
 	q.packetOwner = p
 	return p, nil
 }
+
+// DNSPacketLossReporter identifies the owner receiving this processor's loss observations.
+func (p *PacketProcessor) DNSPacketLossReporter() PacketLossReporter {
+	reporter, _ := p.provider.(PacketLossReporter)
+	return reporter
+}
+
 func (p *PacketProcessor) SupportedCaptureFilterTypes() []string {
 	return []string{"bpf", "ip_address", "dns_domain"}
 }
@@ -265,7 +272,7 @@ func (p *PacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 			workspace := dnsPacketDecodeWorkspace(wire)
 			if !p.reserve(workspace) {
 				original.failed = true
-				p.fault("decode_limit", 1)
+				original.reason = "decode_limit"
 			} else {
 				metadata := NewParser().ParseRaw(wire)
 				if metadata != nil {

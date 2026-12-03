@@ -7406,6 +7406,47 @@ one contributor then blocks both a queued response and a newly arriving one.
 [native tap tests](../../internal/pkg/processor/source/sms_late_output_test.go)
 and [hunter send tests](../../internal/pkg/hunter/voip_sms_group_selection_test.go).
 
+### HTTP packet framing in effective configuration
+
+Dedicated HTTP packet startup and `show config --effective --protocol http`
+use the same stream settings and framing reservation. Both reject a byte
+budget at or below that reservation. The report applies the check to live and
+offline capture, including in the CLI-only binary. The additional native
+packet processor workspace check remains specific to startup.
+[Effective configuration tests](../../cmd/show/protocol_config_test.go) and
+[startup validation tests](../../cmd/hunt/http_config_test.go).
+
+### Dedicated DNS analysis loss in packet mode
+
+The optional `dns_analysis_lost_original_records` counts unpublished originals
+lost in the dedicated DNS packet owner once. An installed reporting owner
+can report zero. Event-only sources omit the field. The collector records DNS
+analysis incidents separately, and the original-record count has its own
+heartbeat and sealed-batch snapshots. Older hunters could include this count
+in `queue_losses`.
+
+The regressions expire a retained TCP original and verify the resulting
+source and sealed-batch counters. Refusing UDP decode workspace counts an
+unpublished original once. An independently published original and a valid
+policy nonmatch contribute zero. Processor reports and remote diagnostics
+preserve the distinction between absent and measured-zero values.
+[DNS packet owner tests](../../internal/pkg/dns/packet_processor_test.go),
+[hunter pipeline tests](../../internal/pkg/hunter/dns_native_path_test.go) and
+[processor batch reports](../../internal/pkg/processor/packet_batch_reports_integration_test.go).
+
+### Native loopback originals through finite hunter replay
+
+Finite replay retains the explicit effective `DLT_NULL` link type from the
+file reader through packet transport. Its numeric value is zero. The capture
+adapter only infers framing for packets that lack file provenance.
+
+The generic hunter command replays a loopback file over mutual TLS to the
+processor, which writes the same loopback header, captured bytes, original
+length and nanosecond timestamp. The processor accepts one product. The adapter
+tests also verify exact wire provenance and legacy framing inference.
+[Command and PCAP regression](../../cmd/hunt/offline_null_link_test.go) and
+[capture adapter tests](../../internal/pkg/pipeline/captureadapter/link_type_test.go).
+
 ### Generic live packet capture with sticky relay failover
 
 The generic `hunt` command captures on an isolated veth pair and sends

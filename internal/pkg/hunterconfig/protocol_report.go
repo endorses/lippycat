@@ -1,7 +1,6 @@
 package hunterconfig
 
 import (
-	"github.com/endorses/lippycat/internal/pkg/eventanalysis"
 	"github.com/endorses/lippycat/internal/pkg/radiusconfig"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -25,36 +24,6 @@ func ResolveDNS(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	}
 	r.dns = &dns
 	for key, source := range dns.Sources {
-		r.sources[key] = source
-	}
-	return r, nil
-}
-
-// ResolveHTTP adds the dedicated HTTP port, framing, and retention settings.
-func ResolveHTTP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
-	r, err := Resolve(v, flags)
-	if err != nil {
-		return Resources{}, err
-	}
-	http, err := ResolveHTTPResources(v, flags)
-	if err != nil {
-		return Resources{}, err
-	}
-	if r.forwardMode.effective == "events" {
-		ports := make([]uint16, len(http.Ports))
-		for i, port := range http.Ports {
-			ports[i] = uint16(port)
-		}
-		parser := eventanalysis.HTTPConfig{
-			Ports: ports, MaxHeaderBytes: http.MaxHeaderBytes, CaptureBody: http.CaptureBody,
-			MaxBodySize: http.MaxBodySize, MaxRetainedBytes: uint64(http.BufferBytes),
-		}
-		if err := parser.Validate(); err != nil {
-			return Resources{}, err
-		}
-	}
-	r.http = &http
-	for key, source := range http.Sources {
 		r.sources[key] = source
 	}
 	return r, nil

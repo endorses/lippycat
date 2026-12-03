@@ -23,10 +23,12 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15, RetirementDiscards: proto.Uint64(7), ShutdownDiscardedPacketProducts: proto.Uint64(4), ManagerRetirementDiscardedPacketProducts: proto.Uint64(8), ForwardingRepresentationRefusedPacketProducts: proto.Uint64(9), BestEffortNoStreamPacketProducts: proto.Uint64(2), BestEffortEncodingErrorPacketProducts: proto.Uint64(6)}
 					hunter.Stats.BestEffortDiskWriteFailedPacketProducts = proto.Uint64(3)
 					hunter.Stats.BestEffortDiskCapacityRefusedPacketProducts = proto.Uint64(3)
+					hunter.Stats.DnsAnalysisLostOriginalRecords = proto.Uint64(3)
 				}
 				if state == "zero" {
 					hunter.Stats.BestEffortDiskWriteFailedPacketProducts = proto.Uint64(0)
 					hunter.Stats.BestEffortDiskCapacityRefusedPacketProducts = proto.Uint64(0)
+					hunter.Stats.DnsAnalysisLostOriginalRecords = proto.Uint64(0)
 					hunter.Stats.RetirementDiscards = proto.Uint64(0)
 					hunter.Stats.ManagerRetirementDiscardedPacketProducts = proto.Uint64(0)
 					hunter.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(0)
@@ -49,8 +51,10 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 				got := m.connectionMgr.HuntersByProcessor[owner][0]
 				require.Equal(t, state == "reported" || state == "zero", got.BestEffortDiskWriteFailedPacketProductsKnown)
 				require.Equal(t, state == "reported" || state == "zero", got.BestEffortDiskCapacityRefusedPacketProductsKnown)
+				require.Equal(t, state == "reported" || state == "zero", got.DnsAnalysisLostOriginalRecordsKnown)
 				require.Equal(t, hunter.Stats.GetBestEffortDiskWriteFailedPacketProducts(), got.BestEffortDiskWriteFailedPacketProducts)
 				require.Equal(t, hunter.Stats.GetBestEffortDiskCapacityRefusedPacketProducts(), got.BestEffortDiskCapacityRefusedPacketProducts)
+				require.Equal(t, hunter.Stats.GetDnsAnalysisLostOriginalRecords(), got.DnsAnalysisLostOriginalRecords)
 				require.Equal(t, state == "unavailable", got.StatsUnavailable)
 				require.Equal(t, state == "reported", got.ShutdownDiscardedPacketProductsKnown)
 				require.Equal(t, state == "reported" || state == "zero", got.ManagerRetirementDiscardedPacketProductsKnown)

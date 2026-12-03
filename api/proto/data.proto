@@ -940,6 +940,10 @@ message BatchStats {
     // Packet products discarded because the configured overflow byte limit would be exceeded.
     // Included in queue refusals and legacy drops. Present once a reporting writer opens.
     optional uint64 best_effort_disk_capacity_refused_packet_products = 50;
+    // Unpublished original records reported lost by dedicated DNS hunter packet analysis.
+    // Cumulative in the source counter epoch once a reporting owner is installed.
+    // Separate from analysis incidents, event queue losses and legacy dropped totals.
+    optional uint64 dns_analysis_lost_original_records = 51;
 }
 
 // StreamControl messages from processor to hunter

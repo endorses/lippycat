@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -161,6 +162,13 @@ func TestDNSNativeProducerCoalescedOwnersAndIncompleteTail(t *testing.T) {
 			f := nativeDNSPath(t, rules...)
 			f.feed(original)
 			seen := f.output(t, original)
+			status := f.h.statsCollector.ToProto(0)
+			wantLost := uint64(0)
+			if mode == "truncated" {
+				wantLost = 1
+			}
+			require.Equal(t, wantLost, status.GetDnsAnalysisLostOriginalRecords())
+			require.Zero(t, status.QueueLosses)
 			if mode == "unmatched" || mode == "truncated" {
 				require.Empty(t, seen)
 				return
@@ -376,4 +384,60 @@ func TestDNSNativeProducerCaptureBoundaryCannotBorrowEarlierPrefix(t *testing.T)
 			require.Zero(t, f.processor.Stats().RetainedBytes)
 		})
 	}
+}
+
+func TestDNSPacketHunterExpirySeparatesOriginalsFromEventQueue(t *testing.T) {
+	frame := nativeDNSFrame(t, "selected.test")
+	originals := nativeDNSOriginals(t, frame, frame[:8])
+	f := nativeDNSPath(t, dnsNativeRule("dns", "selected.test"))
+	start := f.h.statsCollector.ToProto(0)
+	require.NotNil(t, start.DnsAnalysisLostOriginalRecords)
+	require.Zero(t, start.GetDnsAnalysisLostOriginalRecords())
+	f.feed(originals)
+	require.NoError(t, f.processor.AdvanceReplayObservation(originals[2].ObservationTime.Add(time.Minute)))
+	seen := f.output(t, originals)
+	require.Len(t, seen, 1)
+	require.NotNil(t, seen[1])
+	require.EqualValues(t, 1, f.processor.Stats().LostPackets)
+	status := f.h.statsCollector.ToProto(0)
+	require.EqualValues(t, 1, status.GetDnsAnalysisLostOriginalRecords())
+	require.Positive(t, status.AnalysisLosses)
+	require.Zero(t, status.QueueLosses)
+	require.Zero(t, status.PacketsDropped)
+	require.Len(t, f.batches, 1)
+	batch := f.batches[0].Stats
+	require.True(t, batch.DnsAnalysisLostOriginalRecordsKnown)
+	require.Equal(t, status.CounterEpoch, batch.CounterEpoch)
+	require.Equal(t, status.GetDnsAnalysisLostOriginalRecords(), batch.DnsAnalysisLostOriginalRecords)
+	require.Zero(t, start.GetDnsAnalysisLostOriginalRecords())
+}
+
+func TestDNSPacketHunterLossAvailabilityFollowsReportingOwner(t *testing.T) {
+	h := &Hunter{statsCollector: stats.New()}
+	other := &Hunter{statsCollector: stats.New()}
+	owner, err := dnscapture.NewPacketProcessor(t.Context(), h, dnscapture.PacketProcessorConfig{
+		MaxBytes: 64 << 20, MaxSessions: 4, Ports: []uint16{53}, MaxAge: time.Second,
+	})
+	require.NoError(t, err)
+	t.Cleanup(owner.Close)
+	require.Nil(t, h.statsCollector.ToProto(0).DnsAnalysisLostOriginalRecords)
+	other.SetPacketProcessor(owner)
+	require.Nil(t, other.statsCollector.ToProto(0).DnsAnalysisLostOriginalRecords)
+	h.SetPacketProcessor(owner)
+	first := h.statsCollector.ToProto(0)
+	require.NotNil(t, first.DnsAnalysisLostOriginalRecords)
+	require.Zero(t, first.GetDnsAnalysisLostOriginalRecords())
+
+	h.RecordDNSLoss("retention", math.MaxUint64)
+	h.SetPacketProcessor(nil)
+	h.SetPacketProcessor(owner)
+	h.RecordDNSLoss("retention", 1)
+	current := h.statsCollector.ToProto(0)
+	require.Equal(t, first.CounterEpoch, current.CounterEpoch)
+	require.Equal(t, uint64(math.MaxUint64), current.GetDnsAnalysisLostOriginalRecords())
+	require.True(t, current.GetCountersSaturated())
+	require.EqualValues(t, 2, current.AnalysisLosses)
+	require.Zero(t, current.QueueLosses)
+	require.Zero(t, current.PacketsDropped)
+	require.Zero(t, first.GetDnsAnalysisLostOriginalRecords())
 }

@@ -1,9 +1,12 @@
 package captureadapter
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -98,4 +102,55 @@ func TestCookedV2InferenceAndRoundTripKeepFrameAndFileInterfaceDistinct(t *testi
 	require.NotNil(t, out.Packet.Layer(layers.LayerTypeUDP))
 	require.Equal(t, ci, packet.Metadata().CaptureInfo, "normalization must not modify borrowed packet metadata")
 	require.Equal(t, buf.Bytes(), packet.Data())
+}
+
+func TestFiniteNULLLinkSurvivesCaptureAndExactWireAdapters(t *testing.T) {
+	// DLT_NULL carries a four-byte address family before the IPv4 header.
+	raw := []byte{
+		2, 0, 0, 0,
+		0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 127, 0, 0, 1, 127, 0, 0, 2,
+		0x04, 0xd2, 0x10, 0xe1, 0, 8, 0, 0,
+	}
+	ci := gopacket.CaptureInfo{Timestamp: time.Unix(1700000000, 123456789), CaptureLength: len(raw), Length: len(raw) + 9}
+	path := filepath.Join(t.TempDir(), "null.pcap")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	w := pcapgo.NewWriterNanos(f)
+	require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeNull))
+	require.NoError(t, w.WritePacket(ci, raw))
+	require.NoError(t, f.Close())
+
+	var records []capture.PacketInfo
+	err = capture.RunOfflineSourceOrderStream(t.Context(), []string{path}, "", capture.CaptureOptions{SourceNodeID: "hunter"}, func(_ context.Context, input <-chan capture.PacketInfo) error {
+		for record := range input {
+			records = append(records, record)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.NotNil(t, records[0].Packet.Layer(layers.LayerTypeIPv4))
+
+	envelope := FromPacketInfo(records[0], pipeline.SourcePCAPReplay)
+	wire, err := grpcadapter.ToCapturedPacketWithOfflineProvenance(envelope)
+	require.NoError(t, err)
+	require.Equal(t, layers.LinkTypeNull, envelope.LinkType)
+	require.Equal(t, uint32(layers.LinkTypeNull), wire.LinkType)
+	require.Equal(t, raw, wire.Data)
+	require.EqualValues(t, ci.CaptureLength, wire.CaptureLength)
+	require.EqualValues(t, ci.Length, wire.OriginalLength)
+	require.Equal(t, ci.Timestamp.UnixNano(), wire.TimestampNs)
+
+	restored, err := grpcadapter.FromCapturedPacketWithOfflineProvenance(wire, pipeline.SourceProvenance{})
+	require.NoError(t, err)
+	require.Equal(t, layers.LinkTypeNull, restored.LinkType)
+	require.NotNil(t, restored.Packet().Layer(layers.LayerTypeLoopback))
+	require.NotNil(t, restored.Packet().Layer(layers.LayerTypeIPv4))
+
+	// Packet-only callbacks have no declared file link. Raw IP can still
+	// be recognized from the decoder, while opaque bytes stay unclassified.
+	ip := gopacket.NewPacket(raw[4:], layers.LayerTypeIPv4, gopacket.NoCopy)
+	require.Equal(t, layers.LinkTypeRaw, FromPacketInfo(capture.PacketInfo{Packet: ip}).LinkType)
+	unknown := gopacket.NewPacket([]byte{1, 2, 3}, gopacket.LayerTypePayload, gopacket.NoCopy)
+	require.Zero(t, FromPacketInfo(capture.PacketInfo{Packet: unknown}).LinkType)
 }

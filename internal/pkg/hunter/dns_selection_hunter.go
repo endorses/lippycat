@@ -64,8 +64,16 @@ func (h *Hunter) SelectDNSOriginalOwners(snapshot dnscapture.PacketSelectionSnap
 }
 func (h *Hunter) RecordDNSLoss(_ string, packets uint64) {
 	if h.statsCollector != nil {
-		h.statsCollector.IncrementAnalysisLoss(1)
-		h.statsCollector.IncrementQueueLoss(packets)
+		h.statsCollector.RecordDNSPacketAnalysisLoss(packets)
+	}
+}
+
+func (h *Hunter) enableReportingDNSPacketOwner(processor forwarding.PacketProcessor) {
+	owner, ok := processor.(interface {
+		DNSPacketLossReporter() dnscapture.PacketLossReporter
+	})
+	if ok && owner.DNSPacketLossReporter() == h {
+		h.statsCollector.EnableDNSPacketLoss()
 	}
 }
 

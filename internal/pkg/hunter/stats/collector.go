@@ -36,6 +36,8 @@ type Collector struct {
 	bestEffortDiskWriteKnown                    bool
 	diskWriteFailedPacketProducts               atomic.Uint64
 	diskCapacityRefusedPacketProducts           atomic.Uint64
+	dnsAnalysisLostOriginalRecords              atomic.Uint64
+	dnsPacketLossKnown                          bool
 	bestEffortDiskReplayKnown                   bool
 	diskReplayDiscardedPacketProducts           atomic.Uint64
 	diskReplayDiscardedUnknownRecords           atomic.Uint64
@@ -232,6 +234,22 @@ func (c *Collector) RecordQueuedBoundaryRefusedPacketProducts(count uint64) {
 
 func (c *Collector) GetQueuedBoundaryRefusedPacketProducts() uint64 {
 	return c.queuedBoundaryRefusedPacketProducts.Load()
+}
+
+// EnableDNSPacketLoss marks a reporting DNS packet owner in this collector epoch.
+func (c *Collector) EnableDNSPacketLoss() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.dnsPacketLossKnown = true
+}
+
+// RecordDNSPacketAnalysisLoss records one incident and its unpublished original records.
+func (c *Collector) RecordDNSPacketAnalysisLoss(originals uint64) {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.dnsPacketLossKnown = true
+	counterutil.Add(&c.analysisLosses, 1, &c.counterSaturated)
+	counterutil.Add(&c.dnsAnalysisLostOriginalRecords, originals, &c.counterSaturated)
 }
 
 func (c *Collector) IncrementCaptureLoss(count uint64)  { c.add(&c.captureLosses, count) }
@@ -453,6 +471,10 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	}
 	var diskWriteFailed *uint64
 	var diskCapacityRefused *uint64
+	var dnsOriginalsLost *uint64
+	if counts.DnsAnalysisLostOriginalRecordsKnown {
+		dnsOriginalsLost = proto.Uint64(counts.DnsAnalysisLostOriginalRecords)
+	}
 	if counts.BestEffortDiskWriteKnown {
 		diskWriteFailed = proto.Uint64(counts.BestEffortDiskWriteFailedPacketProducts)
 		diskCapacityRefused = proto.Uint64(counts.BestEffortDiskCapacityRefusedPacketProducts)
@@ -547,6 +569,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		ForwardingMetadataEncodingErrorPacketProducts:   metadataEncodingErrors,
 		BestEffortDiskWriteFailedPacketProducts:         diskWriteFailed,
 		BestEffortDiskCapacityRefusedPacketProducts:     diskCapacityRefused,
+		DnsAnalysisLostOriginalRecords:                  dnsOriginalsLost,
 		BestEffortDiskReplayDiscardedPacketProducts:     diskReplayProducts,
 		BestEffortDiskReplayDiscardedUnknownRecords:     diskReplayUnknown,
 		BestEffortDiskShutdownDiscardedUnknownRecords:   diskShutdownUnknown,

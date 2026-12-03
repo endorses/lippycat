@@ -45,6 +45,12 @@ func fromCapturedPacketAt(p *data.CapturedPacket, source pipeline.SourceProvenan
 	return fromCapturedPacketAtWithMetadata(p, source, captureTime, nil)
 }
 func fromCapturedPacketAtWithMetadata(p *data.CapturedPacket, source pipeline.SourceProvenance, captureTime time.Time, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error) (*pipeline.PacketEnvelope, error) {
+	return decodeCapturedPacket(p, source, captureTime, set, false)
+}
+
+// A private replay decoder may borrow immutable wire IDs until it admits their
+// native projection. All public adapters detach their annotation slices.
+func decodeCapturedPacket(p *data.CapturedPacket, source pipeline.SourceProvenance, captureTime time.Time, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error, borrowIDs bool) (*pipeline.PacketEnvelope, error) {
 	if p == nil {
 		return nil, fmt.Errorf("convert captured packet: nil packet")
 	}
@@ -53,7 +59,7 @@ func fromCapturedPacketAtWithMetadata(p *data.CapturedPacket, source pipeline.So
 	}
 	source.InterfaceName, source.InterfaceIndex = p.InterfaceName, p.InterfaceIndex
 	source.ObservationDomain, source.ObservationDomainKnown = p.ObservationDomain, p.ObservationDomainKnown
-	e := &pipeline.PacketEnvelope{Data: append([]byte(nil), p.Data...), LinkType: layers.LinkType(p.LinkType), CaptureTime: captureTime, CaptureLength: int(p.CaptureLength), OriginalLength: int(p.OriginalLength), Source: source, MatchedFilterIDs: append([]string(nil), p.MatchedFilterIds...), DirectMatchedFilterIDs: append([]string(nil), p.DirectMatchedFilterIds...), InheritedMatchedFilterIDs: append([]string(nil), p.InheritedMatchedFilterIds...), TLSKeys: fromTLSKeys(p.TlsKeys)}
+	e := &pipeline.PacketEnvelope{Data: append([]byte(nil), p.Data...), LinkType: layers.LinkType(p.LinkType), CaptureTime: captureTime, CaptureLength: int(p.CaptureLength), OriginalLength: int(p.OriginalLength), Source: source}
 	if p.PacketViewRecipe != nil {
 		recipe, err := packetwire.RecipeFromProto(p.PacketViewRecipe)
 		if err != nil {
@@ -70,11 +76,11 @@ func fromCapturedPacketAtWithMetadata(p *data.CapturedPacket, source pipeline.So
 		view.Packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: e.CaptureTime, CaptureLength: len(view.Packet.Data()), Length: len(view.Packet.Data()), InterfaceIndex: int(p.InterfaceIndex)}
 		packetview.StampStatus(view.Packet, view.Status)
 		decoded := pipeline.NewDecodedPacketEnvelope(view.Packet, view.LinkType)
-		decoded.Source, decoded.MatchedFilterIDs, decoded.DirectMatchedFilterIDs, decoded.InheritedMatchedFilterIDs, decoded.TLSKeys = e.Source, e.MatchedFilterIDs, e.DirectMatchedFilterIDs, e.InheritedMatchedFilterIDs, e.TLSKeys
+		decoded.Source = e.Source
 		decoded.Original = original
 		e = decoded
 	}
-	if err := ApplyCapturedPacketAnnotationsWithMetadata(e, p, set); err != nil {
+	if err := applyCapturedPacketAnnotations(e, p, set, borrowIDs); err != nil {
 		// This constructor owns the new envelope until it returns. A composed
 		// setter may install metadata and then fail a later admission check.
 		e.ReleasePreparedMetadata()
@@ -101,15 +107,23 @@ func ApplyCapturedPacketAnnotationsWithPool(e *pipeline.PacketEnvelope, p *data.
 // importing other annotations. The caller may wait/retry metadata admission
 // without repeating annotation allocations. Nil set preserves legacy behavior.
 func ApplyCapturedPacketAnnotationsWithMetadata(e *pipeline.PacketEnvelope, p *data.CapturedPacket, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error) error {
+	return applyCapturedPacketAnnotations(e, p, set, false)
+}
+
+func applyCapturedPacketAnnotations(e *pipeline.PacketEnvelope, p *data.CapturedPacket, set func(*pipeline.PacketEnvelope, *data.PacketMetadata) error, borrowIDs bool) error {
 	if e == nil || p == nil {
 		return fmt.Errorf("convert captured packet annotations: nil packet")
 	}
 	if err := pipeline.ValidateCaptureEvidence(&pipeline.PacketEnvelope{CaptureSelectionProof: p.CaptureSelectionProof, LearnedCaptureEvidence: p.LearnedCaptureEvidence}); err != nil {
 		return fmt.Errorf("decode capture evidence: %w", err)
 	}
-	e.MatchedFilterIDs = append([]string(nil), p.MatchedFilterIds...)
-	e.DirectMatchedFilterIDs = append([]string(nil), p.DirectMatchedFilterIds...)
-	e.InheritedMatchedFilterIDs = append([]string(nil), p.InheritedMatchedFilterIds...)
+	if borrowIDs {
+		e.MatchedFilterIDs, e.DirectMatchedFilterIDs, e.InheritedMatchedFilterIDs = p.MatchedFilterIds, p.DirectMatchedFilterIds, p.InheritedMatchedFilterIds
+	} else {
+		e.MatchedFilterIDs = append([]string(nil), p.MatchedFilterIds...)
+		e.DirectMatchedFilterIDs = append([]string(nil), p.DirectMatchedFilterIds...)
+		e.InheritedMatchedFilterIDs = append([]string(nil), p.InheritedMatchedFilterIds...)
+	}
 	e.TLSKeys = fromTLSKeys(p.TlsKeys)
 	e.CaptureSelectionProof = append([]byte(nil), p.CaptureSelectionProof...)
 	if p.LearnedCaptureEvidence != nil {

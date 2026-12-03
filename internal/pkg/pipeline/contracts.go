@@ -202,6 +202,7 @@ type PacketEnvelope struct {
 	RADIUSValidationError error
 
 	forwardingPayload              *payloadbudget.Lease
+	filterAttributionCredit        *payloadbudget.MetadataCredit
 	forwardingPayloadMu            sync.Mutex
 	forwardingPayloadClaimed       bool
 	forwardingPayloadReleased      bool
@@ -532,7 +533,7 @@ func (p *PacketEnvelope) ReserveForwardingPayloadWithPolicy(pool *payloadbudget.
 		return err
 	}
 	defer credit.Close()
-	evidence, err := p.prepareForwardingCaptureEvidence(credit)
+	evidence, err := p.prepareForwardingCaptureEvidence(credit, pool != nil)
 	if err != nil {
 		lease.Release()
 		return err
@@ -558,6 +559,8 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	p.captureSelectionProofLease = nil
 	learnedCredit := p.learnedCaptureEvidenceCredit
 	p.learnedCaptureEvidenceCredit = nil
+	filterCredit := p.filterAttributionCredit
+	p.filterAttributionCredit = nil
 	localCredit := p.localSelectionCredit
 	p.localSelectionCredit = nil
 	prepared := p.preparedMetadata
@@ -568,6 +571,7 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	proofLease.Release()
 	learnedCredit.Close()
 	localCredit.Close()
+	filterCredit.Close()
 	lease.Release()
 	p.retainedReleaseOnce.Do(func() {
 		if p.ReleaseRetainedPacket != nil {

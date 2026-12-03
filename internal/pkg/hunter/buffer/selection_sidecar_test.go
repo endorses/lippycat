@@ -174,7 +174,7 @@ func TestForwardingSpillTransfersFundedSelectionOnlyOnCommit(t *testing.T) {
 			require.Equal(t, 1, group.refs)
 			require.Equal(t, proofBytes+dirBytes, pool.Snapshot().Bytes)
 			delete(template.Direct, "chosen")
-			batch, settled, err := b.ReadForForwarding(nil, func(*data.PacketBatch) (*pipeline.PacketBatch, error) {
+			batch, settled, err := b.ReadForForwarding(nil, func(*data.PacketBatch, func(int) *pipeline.LocalSelectionProof) (*pipeline.PacketBatch, error) {
 				return &pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{{}}}, nil
 			})
 			require.NoError(t, err)
@@ -210,7 +210,7 @@ func TestForwardingSpillKeepsReducedRADIUSSelectionAndItsOriginalCredit(t *testi
 	require.Less(t, trimmed.RetainedBytes(), originalBytes)
 	require.NoError(t, b.WriteForwardingBatch(products(1), []*pipeline.PacketEnvelope{p}))
 	p.ReleaseForwardingPayload()
-	batch, settled, err := b.ReadForForwarding(nil, func(*data.PacketBatch) (*pipeline.PacketBatch, error) {
+	batch, settled, err := b.ReadForForwarding(nil, func(*data.PacketBatch, func(int) *pipeline.LocalSelectionProof) (*pipeline.PacketBatch, error) {
 		return &pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{{}}}, nil
 	})
 	require.NoError(t, err)

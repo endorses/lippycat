@@ -23,6 +23,14 @@ type selectionSidecar struct {
 	bytes     uint64
 }
 
+// proofAt borrows an immutable, verified ID directory while the disk owner is locked.
+func (s *selectionSidecar) proofAt(i int) *pipeline.LocalSelectionProof {
+	if s == nil || i >= len(s.entries) {
+		return nil
+	}
+	return s.entries[i].proof
+}
+
 func selectionDirectoryBytes(count int) uint64 {
 	const entry = uint64(unsafe.Sizeof(diskSelection{}))
 	if uint64(count) > math.MaxUint64/entry {

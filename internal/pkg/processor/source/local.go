@@ -1864,6 +1864,18 @@ func (s *LocalSource) publishBatch() (completion func()) {
 				if current := policyChecks[envelope]; current.evaluate != nil {
 					allowed, selectionRefusal := current.evaluate(envelope)
 					if allowed {
+						if err := envelope.ReconcileFilterAttribution(s.forwardingPayloadPool); err != nil {
+							if payloadbudget.IsCapacityError(err) {
+								err = fmt.Errorf("%w: %w", grpcadapter.ErrMetadataCapacity, err)
+							}
+							s.recordNormalizationFailure(err, true)
+							if finite {
+								s.finitePayloadFailed.Store(true)
+								s.recordOfflineError(fmt.Errorf("finite filter attribution: %w", err))
+							}
+							rejected = append(rejected, envelope)
+							continue
+						}
 						retained = append(retained, envelope)
 						continue
 					}

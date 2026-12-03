@@ -7443,6 +7443,54 @@ proofs and multipart group ownership also survive the transfer.
 [disk transfer tests](../../internal/pkg/hunter/buffer/selection_sidecar_test.go) and
 [native tap coexistence tests](../../internal/pkg/processor/source/finite_payload_test.go).
 
+### Retained filter attribution in packet queues
+
+Hunter and native tap queues reserve space for each retained filter-ID entry
+in the matched, direct and inherited lists. Matching entries can share text
+with the queue's detached proof or with another entry. Exact-fit batches can
+still seal and send. When revalidation withdraws a filter, the next boundary
+returns the allowance for its removed entries. If a new projection cannot
+fit, the forwarding source records a metadata capacity refusal.
+
+Disk replay verifies the stored record and its selection proof before using
+that proof to price the decoded lists. Temporary pressure preserves the
+record for retry. A record that cannot fit even after independent owners
+release their allocations settles once and lets the next record advance.
+Tests verify exact-fit admission and blocked send, withdrawal, separate
+capacity refusal, and finite tap coexistence with retained input bytes.
+[Queue tests](../../internal/pkg/hunter/forwarding/local_selection_budget_test.go),
+[replay tests](../../internal/pkg/hunter/forwarding/payload_budget_test.go)
+and [native tap tests](../../internal/pkg/processor/source/metadata_budget_test.go).
+
+### Queued direct RADIUS filter withdrawal
+
+At a queued output boundary, a directly attributed ordinary RADIUS packet
+whose verified filter lifetime was withdrawn counts once as a selection
+rejection. Mixed task or inherited evidence, protected capture and damaged
+proofs retain the generic queued-boundary classification. The regression
+uses a captured Access-Request and compares the heartbeat with the next
+sealed batch. It verifies one legacy drop, zero batch queue refusals and
+the same stage counts in both reports.
+[Queued withdrawal tests](../../internal/pkg/hunter/forwarding/radius_withdrawal_test.go).
+
+### Queue refusal, shutdown, retirement and selection counters
+
+New consumers use the measured batch queue refusal field. The mixed legacy
+total stays available to older peers. Successful spill and SIP demotion are
+outside the loss count. A queued packet can instead settle as a shutdown
+discard, manager retirement or ordinary selection rejection, with the
+reported stage kept separate from actual queue refusal. Ordinary selection
+rejection includes verified filter withdrawal and other revalidation failures.
+
+Race tests verify successful spill, the shutdown cutoff, retirement across
+route replacement, RADIUS filter withdrawal, and the exclusion of SIP
+demotion from processor and remote loss diagnostics.
+[Queue tests](../../internal/pkg/hunter/forwarding/queue_refusals_test.go),
+[shutdown tests](../../internal/pkg/hunter/forwarding/pending_retirement_test.go),
+[route replacement tests](../../internal/pkg/hunter/forwarding/retirement_test.go),
+[processor reception tests](../../internal/pkg/hunter/connection/manager_test.go)
+and [remote statistics tests](../../internal/pkg/tui/components/statistics_buffer_pressure_test.go).
+
 ### HTTP packet framing in effective configuration
 
 Dedicated HTTP packet startup and `show config --effective --protocol http`

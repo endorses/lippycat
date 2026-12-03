@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
@@ -58,7 +59,7 @@ func TestFiniteBestEffortImmediateRTPPreservesOriginalsUnderPause(t *testing.T) 
 	h, err := New(Config{HunterID: "finite-rtp", ProcessorAddr: "127.0.0.1:55555", OfflineFiles: []string{input},
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key,
 		VoIPMode: true, NoFilterPolicy: "deny", SupportedFilterTypes: protocolcatalog.MustLookup("voip").SupportedFilterTypes,
-		BatchSize: 10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 256 + proofBytes})
+		BatchSize: 10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 256 + proofBytes + 2*uint64(unsafe.Sizeof(""))})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	h.ctx, h.cancel = ctx, cancel

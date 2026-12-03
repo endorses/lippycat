@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 )
@@ -49,7 +50,7 @@ func (p *PacketEnvelope) ReplacePreparedMetadata(pool *payloadbudget.Pool, bytes
 // All packet envelopes must be fresh. Raw backing and evidence are measured
 // before pricing the metadata, so a replay never waits on its own reservations.
 // prepare returns the pre-sized native metadata for the corresponding packet.
-func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay *payloadbudget.Credit, metadataBytes uint64, prepare func(int) (*Metadata, uint64, error)) (err error) {
+func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay *payloadbudget.Credit, metadataBytes uint64, proofAt func(int) *LocalSelectionProof, prepare func(int) (*Metadata, uint64, error)) (err error) {
 	if !replay.OwnedBy(pool) {
 		return fmt.Errorf("restore packet batch: missing or mismatched replay credit")
 	}
@@ -61,10 +62,19 @@ func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay 
 			b.ReleaseForwardingPayload()
 		}
 	}()
-	for _, packet := range b.Packets {
+	for i, packet := range b.Packets {
 		if err = packet.ReserveForwardingPayloadCredit(replay); err != nil {
 			return err
 		}
+		var proof *LocalSelectionProof
+		if proofAt != nil {
+			proof = proofAt(i)
+		}
+		cost := packet.filterIDs().retainedBytes(proof)
+		if cost == math.MaxUint64 || cost > math.MaxUint64-metadataBytes {
+			return payloadbudget.ErrTooLarge
+		}
+		metadataBytes += cost
 	}
 	if metadataBytes == 0 {
 		return nil
@@ -73,6 +83,18 @@ func (b *PacketBatch) ReserveDiskReplayPayload(pool *payloadbudget.Pool, replay 
 		return err
 	}
 	for i, packet := range b.Packets {
+		var proof *LocalSelectionProof
+		if proofAt != nil {
+			proof = proofAt(i)
+		}
+		ids := packet.filterIDs()
+		text, count, bytes := ids.layout(proof)
+		idCredit, err := replay.TransferMetadata(bytes)
+		if err != nil {
+			return err
+		}
+		packet.filterAttributionCredit = idCredit
+		packet.setFilterIDs(ids.freeze(text, count))
 		metadata, size, err := prepare(i)
 		if err != nil {
 			return err
@@ -126,7 +148,7 @@ func (p *PacketEnvelope) ReserveForwardingPayloadAndMetadataWithPolicy(pool *pay
 	if err != nil {
 		return err
 	}
-	evidence, err := p.prepareForwardingCaptureEvidence(credit)
+	evidence, err := p.prepareForwardingCaptureEvidence(credit, pool != nil)
 	if err != nil {
 		credit.Close()
 		lease.Release()

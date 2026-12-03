@@ -312,18 +312,23 @@ func (b *DiskOverflowBuffer) ReadWithDecodedAdmission(admit func(uint64) error, 
 	if admit != nil {
 		prefix = func(length, _ uint64) error { return admit(length) }
 	}
-	batch, settled, err := b.readWithOutcome(&selection, prefix, admitDecoded)
+	batch, settled, err := b.readWithOutcome(&selection, prefix, func(wire *data.PacketBatch, _ *selectionSidecar) error {
+		if admitDecoded != nil {
+			return admitDecoded(wire)
+		}
+		return nil
+	})
 	return batch, selection.takeProofs(), settled, err
 }
 
 // ReadForForwarding transfers sidecar custody only after hash verification,
 // native admission and successful removal of the on-disk record.
-func (b *DiskOverflowBuffer) ReadForForwarding(admit func(length, pinned uint64) error, decode func(*data.PacketBatch) (*pipeline.PacketBatch, error)) (*pipeline.PacketBatch, Settlement, error) {
+func (b *DiskOverflowBuffer) ReadForForwarding(admit func(length, pinned uint64) error, decode func(*data.PacketBatch, func(int) *pipeline.LocalSelectionProof) (*pipeline.PacketBatch, error)) (*pipeline.PacketBatch, Settlement, error) {
 	var selection *selectionSidecar
 	var batch *pipeline.PacketBatch
-	_, settled, err := b.readWithOutcome(&selection, admit, func(wire *data.PacketBatch) error {
+	_, settled, err := b.readWithOutcome(&selection, admit, func(wire *data.PacketBatch, sidecar *selectionSidecar) error {
 		var err error
-		batch, err = decode(wire)
+		batch, err = decode(wire, sidecar.proofAt)
 		if err == nil && (batch == nil || len(batch.Packets) != len(wire.Packets)) {
 			return errors.New("decoded overflow batch packet count differs from stored batch")
 		}
@@ -338,7 +343,7 @@ func (b *DiskOverflowBuffer) ReadForForwarding(admit func(length, pinned uint64)
 	return batch, settled, nil
 }
 
-func (b *DiskOverflowBuffer) readWithOutcome(selection **selectionSidecar, admit func(uint64, uint64) error, admitDecoded func(*data.PacketBatch) error) (*data.PacketBatch, Settlement, error) {
+func (b *DiskOverflowBuffer) readWithOutcome(selection **selectionSidecar, admit func(uint64, uint64) error, admitDecoded func(*data.PacketBatch, *selectionSidecar) error) (*data.PacketBatch, Settlement, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -442,7 +447,7 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection **selectionSidecar, admit
 	// The decoded record is still in disk custody. A transient refusal while
 	// pricing its native representation leaves the same record retryable.
 	if err == nil && admitDecoded != nil {
-		err = admitDecoded(&batch)
+		err = admitDecoded(&batch, record.selection)
 		if errors.Is(err, ErrReadAdmissionDeferred) {
 			return nil, Settlement{}, err
 		}

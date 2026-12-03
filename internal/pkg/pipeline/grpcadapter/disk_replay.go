@@ -5,12 +5,13 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"time"
 )
 
 // FromDiskReplayBatch constructs a private legacy overflow batch under its disk
 // credit. The initial prefix reservation covers decoding the packet backings.
 // Normalized metadata can be larger than the prefix, even for an empty message.
-func FromDiskReplayBatch(wire *data.PacketBatch, pool *payloadbudget.Pool, credit *payloadbudget.Credit) (*pipeline.PacketBatch, error) {
+func FromDiskReplayBatch(wire *data.PacketBatch, pool *payloadbudget.Pool, credit *payloadbudget.Credit, proofAt func(int) *pipeline.LocalSelectionProof) (*pipeline.PacketBatch, error) {
 	if pool == nil && credit == nil {
 		return FromPacketBatch(wire)
 	}
@@ -37,14 +38,14 @@ func FromDiskReplayBatch(wire *data.PacketBatch, pool *payloadbudget.Pool, credi
 		return nil
 	}
 	batch, err := fromPacketBatch(wire, func(p *data.CapturedPacket, src pipeline.SourceProvenance) (*pipeline.PacketEnvelope, error) {
-		return FromCapturedPacketWithMetadata(p, src, deferMetadata)
+		return decodeCapturedPacket(p, src, time.Unix(0, p.GetTimestampNs()), deferMetadata, true)
 	})
 	if err != nil {
 		return nil, err
 	}
 	// Only the packet-view gate can enqueue metadata here. Keep its packet
 	// order so absent or non-terminal annotations need no native allocation.
-	err = batch.ReserveDiskReplayPayload(pool, credit, total, func(i int) (*pipeline.Metadata, uint64, error) {
+	err = batch.ReserveDiskReplayPayload(pool, credit, total, proofAt, func(i int) (*pipeline.Metadata, uint64, error) {
 		if len(pending) == 0 || batch.Packets[i] != pending[0].packet {
 			return nil, 0, nil
 		}

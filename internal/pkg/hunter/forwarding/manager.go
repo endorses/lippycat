@@ -3,6 +3,7 @@
 package forwarding
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1186,6 +1187,12 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		if m.config.BatchSink != nil {
 			m.stripLocalReplayFragmentBacking(envelope)
 		}
+		if err := envelope.ReconcileFilterAttribution(m.config.ForwardingPayloadPool); err != nil {
+			m.markFiniteReplayProductionIncomplete(err)
+			m.recordAttributionRefusal(err)
+			envelope.ReleaseForwardingPayload()
+			continue
+		}
 		kept = append(kept, envelope)
 	}
 	staged := m.stagingHolding.Hold(uint64(len(releases)), uint64(cap(releases)))
@@ -1735,6 +1742,15 @@ func (m *Manager) recordPayloadAdmissionFailure(err error) {
 	m.statsCollector.IncrementDropped(1)
 }
 
+// A separate projection that cannot fit during seal/send is metadata pressure.
+// Pool retirement and invalid owners retain only the inclusive drop outcome.
+func (m *Manager) recordAttributionRefusal(err error) {
+	if payloadbudget.IsCapacityError(err) {
+		err = fmt.Errorf("%w: %w", grpcadapter.ErrMetadataCapacity, err)
+	}
+	m.recordMetadataPreparationFailure(err, true)
+}
+
 // Retained native publishers report legacy drops at their original owner.
 func (m *Manager) recordMetadataPreparationFailure(err error, legacyDrop bool) {
 	if errors.Is(err, grpcadapter.ErrMetadataEncoding) {
@@ -2008,6 +2024,13 @@ func (m *Manager) sendBatch(batch *pipeline.PacketBatch) bool {
 			m.projectIndependentTCPSelection(envelope)
 		}
 		m.stripLocalReplayFragmentBacking(envelope)
+		if err := envelope.ReconcileFilterAttribution(m.config.ForwardingPayloadPool); err != nil {
+			m.markDeliveryIncomplete()
+			m.markFiniteReplayProductionIncomplete(err)
+			m.recordAttributionRefusal(err)
+			envelope.ReleaseForwardingPayload()
+			continue
+		}
 		kept = append(kept, envelope)
 	}
 	clear(batch.Packets[len(kept):])
@@ -2218,11 +2241,16 @@ func (m SelectionValidator) localSelectionDecision(envelope *pipeline.PacketEnve
 			inherited = slices.Compact(inherited)
 		}
 	}
-	selected = m.trimRADIUSSelection(envelope) || selected
-	if !selected {
-		// A failed remote or association alternative has an opaque authority
-		// reason. Even mixed ordinary proofs cannot classify that whole refusal.
-		if ordinaryRevalidation && !envelope.SelectionRevalidationOpaque && local.RemoteSignalling == nil && !remoteMedia && envelope.RADIUS == nil {
+	originalRADIUS := envelope.RADIUS // Trimming replaces both the observation and its local proof.
+	if !m.trimRADIUSSelection(envelope) && !selected {
+		if envelope.SelectionRevalidationOpaque || local.RemoteSignalling != nil || remoteMedia {
+			return localSelectionInvalid
+		}
+		if originalRADIUS != nil {
+			_, hasMatcher := m.applicationFilter.(localSelectionMatcher)
+			ordinaryRevalidation = hasMatcher && !m.config.RequireCaptureProvenance && directRADIUSWithdrawal(envelope, originalRADIUS, local)
+		}
+		if ordinaryRevalidation {
 			return localSelectionRejected
 		}
 		return localSelectionInvalid
@@ -2304,6 +2332,33 @@ func captureRADIUSSelection(envelope *pipeline.PacketEnvelope) {
 	}
 	envelope.LocalSelection.RADIUSDirect = proofs(envelope.RADIUS.Direct)
 	envelope.LocalSelection.RADIUSInherited = proofs(envelope.RADIUS.Inherited)
+}
+
+// A refused directly attributed packet is an ordinary withdrawal only when all
+// its original RADIUS groups were checked against their own local lifetimes.
+// Missing, inherited and task evidence cannot identify that reason.
+func directRADIUSWithdrawal(envelope *pipeline.PacketEnvelope, observation *radius.Observation, proof *pipeline.LocalSelectionProof) bool {
+	if len(observation.Direct) == 0 || len(observation.Direct) != len(proof.RADIUSDirect) || len(observation.Inherited) != 0 || len(proof.RADIUSInherited) != 0 {
+		return false
+	}
+	if len(proof.Owners) != 0 || proof.SourcePolicy != ([32]byte{}) || proof.LearnedBindings != ([32]byte{}) || proof.LearnedMediaProof || proof.MultipartSMS != nil {
+		return false
+	}
+	for id, lifetime := range proof.Direct {
+		if id == "" || lifetime == ([32]byte{}) {
+			return false
+		}
+	}
+	for i, ref := range observation.Direct {
+		tokens := proof.RADIUSDirect[i]
+		if ref.TaskID != "" || ref.TaskGeneration != 0 || ref.LocalFilterID == "" || ref.LocalFilterLifetime == ([32]byte{}) || len(tokens) != 1 || tokens[ref.LocalFilterID] != ref.LocalFilterLifetime {
+			return false
+		}
+	}
+	capture := observation.Capture
+	return capture.Timestamp.Equal(envelope.CaptureTime) && capture.LinkType == envelope.LinkType &&
+		capture.CapturedLength == envelope.CaptureLength && capture.OriginalLength == envelope.OriginalLength &&
+		bytes.Equal(observation.Packet, envelope.Data) && radius.ValidateNativeProvenance(observation) == nil
 }
 
 func (m SelectionValidator) trimRADIUSSelection(envelope *pipeline.PacketEnvelope) bool {
@@ -2815,8 +2870,8 @@ func batchSourceKind(packets []*pipeline.PacketEnvelope) pipeline.SourceKind {
 
 // The legacy overflow encoding does not preserve file locators or wide times.
 // A current live owner cannot establish the origin of recovered history.
-func (m *Manager) decodeDiskBatch(wire *data.PacketBatch, credit *payloadbudget.Credit) (*pipeline.PacketBatch, error) {
-	batch, err := grpcadapter.FromDiskReplayBatch(wire, m.config.ForwardingPayloadPool, credit)
+func (m *Manager) decodeDiskBatch(wire *data.PacketBatch, credit *payloadbudget.Credit, proofAt func(int) *pipeline.LocalSelectionProof) (*pipeline.PacketBatch, error) {
+	batch, err := grpcadapter.FromDiskReplayBatch(wire, m.config.ForwardingPayloadPool, credit, proofAt)
 	if err != nil {
 		return nil, err
 	}
@@ -2848,8 +2903,8 @@ func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlem
 		var err error
 		credit, err = m.config.ForwardingPayloadPool.TryCreditWithPinned(3*length, pinned)
 		return diskAdmissionError(err)
-	}, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
-		batch, err := m.decodeDiskBatch(wire, credit)
+	}, func(wire *data.PacketBatch, proofAt func(int) *pipeline.LocalSelectionProof) (*pipeline.PacketBatch, error) {
+		batch, err := m.decodeDiskBatch(wire, credit, proofAt)
 		return batch, diskAdmissionError(err)
 	})
 }

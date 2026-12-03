@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/hunter/buffer"
@@ -282,11 +283,12 @@ func TestDiskOverflowRetainsLocalProofMetadataUntilReplayRelease(t *testing.T) {
 	id := "original selector"
 	token := [32]byte{42}
 	proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{id: token}}
-	packet := &pipeline.PacketEnvelope{Data: []byte{1, 2, 3}, LocalSelection: proof}
+	packet := &pipeline.PacketEnvelope{Data: []byte{1, 2, 3}, MatchedFilterIDs: []string{id}, DirectMatchedFilterIDs: []string{id}, LocalSelection: proof}
 	require.NoError(t, packet.ReserveForwardingPayload(pool))
 	m.writeBatchToDisk(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet}})
 	held := pool.ReservationSnapshot().MetadataBytes
 	require.Greater(t, held, uint64(len(id)+len(token)))
+	proofCost := proof.RetainedBytes()
 	delete(proof.Direct, id)
 	before := m.diskBuffer.GetMetrics()
 	holder, err := pool.TryCredit(pool.Snapshot().Limit - held)
@@ -302,7 +304,10 @@ func TestDiskOverflowRetainsLocalProofMetadataUntilReplayRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, buffer.Settlement{}, settled)
 	require.Equal(t, token, batch.Packets[0].LocalSelection.Direct[id])
-	require.Greater(t, pool.ReservationSnapshot().MetadataBytes, uint64(len(id)+len(token)))
+	require.Equal(t, proofCost+2*uint64(unsafe.Sizeof("")), pool.ReservationSnapshot().MetadataBytes)
+	for key := range batch.Packets[0].LocalSelection.Direct {
+		require.Same(t, unsafe.StringData(key), unsafe.StringData(batch.Packets[0].MatchedFilterIDs[0]))
+	}
 	batch.ReleaseForwardingPayload()
 	require.Zero(t, pool.Snapshot().Bytes)
 }
@@ -346,6 +351,56 @@ func TestDiskReplayAccountsHeadAndTailProofsBeforeRetry(t *testing.T) {
 			require.Equal(t, buffer.Settlement{}, settled)
 			require.Equal(t, []byte{2}, batch.Packets[0].Data)
 			batch.ReleaseForwardingPayload()
+			require.Zero(t, pool.Snapshot().Bytes)
+		})
+	}
+}
+
+func TestDiskReplayFundsFilterAttributionBeforeUnlink(t *testing.T) {
+	// Compact repeated strings in the verified wire record expand into a
+	// substantially larger descriptor array shared across the native fields.
+	ids := make([]string, 64)
+	for i := range ids {
+		ids[i] = "x"
+	}
+	wire := &data.PacketBatch{Packets: []*data.CapturedPacket{{
+		Data: []byte{1}, MatchedFilterIds: ids, InheritedMatchedFilterIds: ids,
+	}}}
+	charge := uint64(2*len(ids))*uint64(unsafe.Sizeof("")) + 1
+	for _, transient := range []bool{false, true} {
+		t.Run(map[bool]string{false: "too large", true: "retry"}[transient], func(t *testing.T) {
+			limit := charge
+			if transient {
+				limit++
+			}
+			pool := payloadbudget.New(limit)
+			m := New(Config{BatchSize: 1, ForwardingPayloadPool: pool, DiskBufferEnabled: true, DiskBufferDir: t.TempDir()}, &flowStats{}, nil, t.Context(), nil)
+			t.Cleanup(func() { require.NoError(t, m.Close()) })
+			require.NoError(t, m.diskBuffer.Write(wire))
+			var other *payloadbudget.MetadataCredit
+			if transient {
+				var err error
+				other, err = pool.TryMetadataCredit(1)
+				require.NoError(t, err)
+			}
+			batch, settled, err := m.readBudgetedDiskBatch()
+			require.Nil(t, batch)
+			if transient {
+				require.ErrorIs(t, err, buffer.ErrReadAdmissionDeferred)
+				require.Equal(t, buffer.Settlement{}, settled)
+				require.EqualValues(t, 1, pool.Snapshot().Bytes)
+				other.Close()
+				batch, settled, err = m.readBudgetedDiskBatch()
+				require.NoError(t, err)
+				require.Equal(t, buffer.Settlement{}, settled)
+				require.Equal(t, charge, pool.ReservationSnapshot().MetadataBytes)
+				require.Equal(t, ids, batch.Packets[0].InheritedMatchedFilterIDs)
+				require.Same(t, unsafe.StringData(batch.Packets[0].MatchedFilterIDs[0]), unsafe.StringData(batch.Packets[0].InheritedMatchedFilterIDs[0]))
+				batch.ReleaseForwardingPayload()
+			} else {
+				require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+				require.EqualValues(t, 1, settled.PacketProducts)
+			}
 			require.Zero(t, pool.Snapshot().Bytes)
 		})
 	}

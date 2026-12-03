@@ -161,3 +161,33 @@ func (c *MetadataCredit) Close() {
 	close(p.changed)
 	p.changed = make(chan struct{})
 }
+
+// Resize adjusts an exclusively owned scalar reservation after revalidation.
+// A refused increase leaves the previous reservation intact.
+func (c *MetadataCredit) Resize(bytes uint64) error {
+	p := c.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.closed || p.closed && bytes > c.remaining {
+		return ErrClosed
+	}
+	if bytes > p.limit {
+		return ErrTooLarge
+	}
+	if bytes > c.remaining {
+		add := bytes - c.remaining
+		if add > p.limit-p.used {
+			return ErrFull
+		}
+		p.metadataBytes += add
+		p.used += add
+	} else if bytes < c.remaining {
+		refund := c.remaining - bytes
+		p.used -= refund
+		p.metadataBytes -= refund
+		close(p.changed)
+		p.changed = make(chan struct{})
+	}
+	c.remaining = bytes
+	return nil
+}

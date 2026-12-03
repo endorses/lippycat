@@ -354,3 +354,53 @@ func TestFiniteRetainedMetadataWaitDoesNotCountCapacityRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestFiniteFilterAttributionCoexistsWithRawAndSurvivesConsumerProjection(t *testing.T) {
+	const id = "target"
+	descriptor := uint64(unsafe.Sizeof(""))
+	raw := finitePayloadPacket(8)
+	proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{id: {1}}}
+	needed := 8 + proof.RetainedBytes() + 2*descriptor
+	for _, exact := range []bool{false, true} {
+		t.Run(map[bool]string{false: "one byte short", true: "exact"}[exact], func(t *testing.T) {
+			limit := needed
+			if !exact {
+				limit--
+			}
+			s := payloadSource(t, limit)
+			s.config.OfflineFiles = []string{"finite"}
+			require.NoError(t, s.finitePayload.acquire(t.Context(), raw))
+			envelope := &pipeline.PacketEnvelope{Data: raw.Packet.Data()[:4], LocalSelection: proof, MatchedFilterIDs: []string{id}, DirectMatchedFilterIDs: []string{id}}
+			if !exact {
+				// The finite coexistence preview includes overlapping raw backing
+				// once and both independent ID descriptors.
+				amount, costErr := s.finiteForwardingRequirement(envelope, 0)
+				require.NoError(t, costErr)
+				require.Equal(t, needed, amount)
+				err := s.appendEnvelopeDirectChecked(envelope, nil, nil, nil, true)
+				require.ErrorIs(t, err, ErrFinitePayloadCoexistence)
+				require.Empty(t, s.Batches())
+			} else {
+				checks := 0
+				check := func(p *pipeline.PacketEnvelope) bool {
+					checks++
+					if checks == 2 {
+						p.MatchedFilterIDs, p.DirectMatchedFilterIDs = nil, nil
+					}
+					return true
+				}
+				require.NoError(t, s.appendEnvelopeDirectChecked(envelope, nil, nil, check, true))
+				s.sendBatch()
+				batch := <-s.Batches()
+				require.Equal(t, needed, s.ForwardingPayloadSnapshot().Bytes)
+				batch.RunBeforeProcess()
+				require.Len(t, batch.Envelopes, 1)
+				require.Nil(t, batch.Envelopes[0].MatchedFilterIDs)
+				require.Equal(t, needed-2*descriptor, s.ForwardingPayloadSnapshot().Bytes)
+				batch.RunAfterProcess()
+			}
+			s.finitePayload.release()
+			require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+		})
+	}
+}

@@ -199,6 +199,33 @@ func TestHunterVoIPCandidateFeedsBPFAdmissionAndCheckedRuntime(t *testing.T) {
 	require.Empty(t, implicitAdmission.RTPPortRanges, "admission must not acquire implicit media port constraints")
 }
 
+func TestHunterVoIPTransportReportMatchesPacketFilter(t *testing.T) {
+	v, flags := voipConfigFixture(t)
+	t.Setenv(hunterVoIPUDPOnlySetting.Environment, "true")
+	require.NoError(t, flags.Set("sip-port", "5070"))
+	for _, source := range []cmdutil.SettingSource{cmdutil.SourceEnvironment, cmdutil.SourceFlag} {
+		if source == cmdutil.SourceFlag {
+			require.NoError(t, flags.Set("udp-only", "false"))
+		}
+		candidate, err := resolveHunterVoIPConfig(v, flags)
+		require.NoError(t, err)
+		resources, err := hunterconfig.ResolveVoIP(v, flags)
+		require.NoError(t, err)
+		report, err := resources.Report("live")
+		require.NoError(t, err)
+		require.Contains(t, report.Resources, hunterconfig.Resource{
+			Key: hunterVoIPUDPOnlySetting.Key, Requested: candidate.UDPOnly, Effective: candidate.UDPOnly,
+			RequestedUnit: "boolean", Unit: "boolean", Scope: "hunter_voip_capture_transport", Status: "active", Source: source,
+		})
+		filter, err := pcap.NewBPF(layers.LinkTypeIPv4, 65535, candidate.captureFilter(""))
+		require.NoError(t, err)
+		tcp := configuredVoIPPacket(t, true, 5070)
+		udp := configuredVoIPPacket(t, false, 5070)
+		require.Equal(t, !candidate.UDPOnly, filter.Matches(tcp.Metadata().CaptureInfo, tcp.Data()))
+		require.True(t, filter.Matches(udp.Metadata().CaptureInfo, udp.Data()))
+	}
+}
+
 func TestHunterVoIPExplicitSourcesOverrideMalformedLowerLeaves(t *testing.T) {
 	for _, tc := range []struct{ leaf, raw, env, flag, environment, cli string }{
 		{"udp_only", "[]", hunterVoIPUDPOnlySetting.Environment, "udp-only", "true", "false"},

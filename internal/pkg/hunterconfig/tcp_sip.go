@@ -117,7 +117,7 @@ func ResolveVoIP(v *viper.Viper, flags *pflag.FlagSet) (Resources, error) {
 	if err != nil {
 		return Resources{}, err
 	}
-	tcp.udpOnly, err = VoIPUDPOnlySetting.Resolve(v, flags)
+	tcp.udpOnly, r.sources[VoIPUDPOnlySetting.Key], err = VoIPUDPOnlySetting.ResolveWithSource(v, flags)
 	if err != nil {
 		return Resources{}, err
 	}

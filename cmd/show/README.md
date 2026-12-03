@@ -256,6 +256,8 @@ For hunters that process SIP, `voip.sip_retained_payload_bytes` and `voip.sip_re
 
 Use `--protocol voip` to inspect the TCP settings for `hunt voip`. The report shows `voip.max_streams` for packet capture and TCP-capable event capture, in live capture or file replay. Both directions share one slot and zero means unlimited. The live reader uses `voip.tcp_sip_idle_timeout` after receiving data. A request of `0s` selects 120 seconds, shown as `120000000000` nanoseconds. File replay uses recorded time for parser retention, so the live timeout has a null effective value. UDP-only event forwarding leaves both TCP settings inactive.
 
+The `hunter.voip.udp_only` row shows whether dedicated VoIP capture is restricted to UDP. It reports the selected boolean and its source for live capture and file replay in packet and event forwarding modes. The default is `false`. A CLI value, including `--udp-only=false`, overrides `LIPPYCAT_HUNTER_VOIP_UDP_ONLY` and the selected YAML value.
+
 For live and offline VoIP capture, `voip.call_expiration_time` shows the inactive-call timeout as a duration and in nanoseconds. It applies to UDP-only capture as well. A source of `default` means the active VoIP profile supplied the timeout. The balanced profile uses `5m`.
 
 Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value.

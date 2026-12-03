@@ -7151,3 +7151,7 @@ DNS still receives one query or response per reassembled datagram. The processor
 Dedicated VoIP hunters resolve the inactive-call duration from the environment, selected configuration file or active VoIP profile before starting capture. An explicit zero fails startup. When the setting is omitted, the balanced profile supplies five minutes. The effective configuration report shows the selected duration, nanoseconds and source for both live and offline capture. [Startup validation](../../cmd/hunt/call_expiration_test.go) and [effective configuration tests](../../cmd/show/config_test.go).
 
 Single-domain and interface-scoped trackers expire inactive calls at the configured deadline. Changing the duration changes the VoIP event-spool policy fingerprint for both UDP-only and TCP-capable profiles. [Tracker deadline tests](../../cmd/hunt/capture_protocol_pass_test.go) and [event policy tests](../../internal/pkg/hunter/voip_event_selection_test.go).
+
+### Dedicated VoIP transport in effective configuration
+
+The dedicated VoIP report exposes the selected UDP-only boolean and its source for live capture and file replay. Packet and event forwarding use the capture command’s precedence for the explicit flag, environment, selected YAML and default. An explicit false restores TCP eligibility. The regression compiles the startup BPF and checks UDP and TCP against the reported setting. [Capture filter regression](../../cmd/hunt/voip_config_test.go) and [diagnostic coverage](../../cmd/show/config_test.go).

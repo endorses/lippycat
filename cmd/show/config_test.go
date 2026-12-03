@@ -118,6 +118,7 @@ func decodeShowResources(t *testing.T, stdout string) (showResourceReport, map[s
 		expected[key] = true
 	}
 	if report.Protocol == "voip" {
+		expected["hunter.voip.udp_only"] = true
 		expected["voip.call_expiration_time"] = true
 		expected["hunter.voip.sip_ports"] = true
 		expected["hunter.voip.rtp_port_ranges"] = true
@@ -1431,6 +1432,8 @@ func TestShowConfigEffectiveBufferedTCPSIP(t *testing.T) {
 	report, rows := decodeShowResources(t, defaults)
 	require.Equal(t, "voip", report.Protocol)
 	idle, limit := rows["voip.tcp_sip_idle_timeout"], rows["voip.max_streams"]
+	require.Equal(t, false, rows["hunter.voip.udp_only"]["effective"])
+	require.Equal(t, "default", rows["hunter.voip.udp_only"]["source"])
 	require.Equal(t, "0s", idle["requested"])
 	require.Equal(t, json.Number("120000000000"), idle["effective"])
 	require.Equal(t, "default", idle["source"])
@@ -1491,11 +1494,17 @@ func TestShowConfigEffectiveVoIPTransportAndTCPReaders(t *testing.T) {
 	t.Setenv("LIPPYCAT_HUNTER.VOIP.UDP_ONLY", "PRIVATE")
 	t.Setenv("HUNTER.VOIP.UDP_ONLY", "PRIVATE")
 	loadShowConfig(t, "hunter:\n  voip:\n    udp_only: true\nvoip:\n  max_streams: 9\n  tcp_sip_idle_timeout: 7s\n")
-	check := func(source, limitStatus, idleStatus string) {
+	check := func(source, limitStatus, idleStatus string, udp bool, provenance string) {
 		t.Helper()
 		out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", source)
 		require.NoError(t, err)
 		_, rows := decodeShowResources(t, out)
+		transport := rows["hunter.voip.udp_only"]
+		require.Equal(t, udp, transport["requested"])
+		require.Equal(t, udp, transport["effective"])
+		require.Equal(t, "boolean", transport["unit"])
+		require.Equal(t, "active", transport["status"])
+		require.Equal(t, provenance, transport["source"])
 		limit, idle := rows["voip.max_streams"], rows["voip.tcp_sip_idle_timeout"]
 		require.Equal(t, "active", rows["voip.call_expiration_time"]["status"])
 		require.Equal(t, limitStatus, limit["status"])
@@ -1515,17 +1524,17 @@ func TestShowConfigEffectiveVoIPTransportAndTCPReaders(t *testing.T) {
 	}
 	t.Setenv(udpOnly, "")
 	require.NoError(t, os.Unsetenv(udpOnly))
-	check("live", "active", "active")
-	check("offline", "active", "inapplicable")
+	check("live", "active", "active", true, "viper")
+	check("offline", "active", "inapplicable", true, "viper")
 	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "events")
 	for _, profile := range []string{"memory-only", "reliable"} {
 		t.Setenv("LIPPYCAT_HUNTER_EVENTS_DELIVERY_PROFILE", profile)
 		require.NoError(t, os.Unsetenv(udpOnly))
-		check("live", "inactive", "inactive")
-		check("offline", "inactive", "inapplicable")
+		check("live", "inactive", "inactive", true, "viper")
+		check("offline", "inactive", "inapplicable", true, "viper")
 		t.Setenv(udpOnly, "false")
-		check("live", "active", "active")
-		check("offline", "active", "inapplicable")
+		check("live", "active", "active", false, "environment")
+		check("offline", "active", "inapplicable", false, "environment")
 	}
 	t.Setenv(udpOnly, "PRIVATE")
 	out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip")
@@ -1537,6 +1546,7 @@ func TestShowConfigEffectiveVoIPTransportAndTCPReaders(t *testing.T) {
 	_, rows := decodeShowResources(t, out)
 	require.NotContains(t, rows, "voip.max_streams")
 	require.NotContains(t, rows, "voip.call_expiration_time")
+	require.NotContains(t, rows, "hunter.voip.udp_only")
 	require.NotContains(t, rows, "voip.tcp_sip_idle_timeout")
 }
 

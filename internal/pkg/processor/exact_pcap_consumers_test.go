@@ -14,7 +14,10 @@ import (
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processor/pcap"
+	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
@@ -193,6 +196,54 @@ func TestExactPCAPMixedLinkRejectionPrecedesRotationAndCommit(t *testing.T) {
 			assertConsumerPCAPRecord(t, dir, packet, time.Unix(100, 123))
 		})
 	}
+}
+
+func TestPCAPSinksPreserveLiveNULLOriginal(t *testing.T) {
+	raw := append([]byte{2, 0, 0, 0}, duplicateTestPacket(t)...)
+	at := time.Unix(1700000000, 123)
+	packet := &data.CapturedPacket{
+		Data: raw, LinkType: uint32(layers.LinkTypeNull), TimestampNs: at.UnixNano(),
+		CaptureLength: uint32(len(raw)), OriginalLength: uint32(len(raw) + 9),
+		InterfaceName: "mirror", PacketViewRecipe: &data.PacketViewRecipe{Version: packetview.Version},
+		Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: "live-null", FromUser: "alice", ToUser: "bob"}},
+	}
+	wire := &data.PacketBatch{HunterId: "edge", Packets: []*data.CapturedPacket{packet}}
+	require.NoError(t, packetwire.ValidateBatchPacketViews(wire, packetwire.OriginalPacketViewProfile))
+	batch, err := source.FromProtoBatchE(wire)
+	require.NoError(t, err)
+	projection, err := batch.ToProcessingProtoBatchE()
+	require.NoError(t, err)
+	got := projection.Packets[0]
+	t.Run("unified", func(t *testing.T) {
+		dir := t.TempDir()
+		writer, err := pcap.NewWriter(filepath.Join(dir, "unified.pcap"))
+		require.NoError(t, err)
+		writer.Start(t.Context())
+		defer writer.Stop()
+		accepted, err := (&Processor{pcapWriter: writer}).queueUnifiedPCAPPackets(batch, projection.Packets)
+		require.NoError(t, err)
+		require.True(t, accepted)
+		require.NoError(t, writer.Flush(t.Context()))
+		assertConsumerPCAPRecord(t, dir, packet, at)
+	})
+	t.Run("session", func(t *testing.T) {
+		dir := t.TempDir()
+		writer, err := NewSessionOutputManager(&PcapWriterConfig{Enabled: true, OutputDir: dir, FilePattern: "{callid}.pcap", SyncInterval: time.Hour}, nil, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, writer.Close()) })
+		p := &Processor{sessionOutputManager: writer}
+		require.NoError(t, p.writeConsumerSessionPacket(batch, 0, got, nil))
+		assertConsumerPCAPRecord(t, dir, packet, at)
+	})
+	t.Run("rotate", func(t *testing.T) {
+		dir := t.TempDir()
+		writer, err := NewAutoRotatePcapWriter(&AutoRotateConfig{Enabled: true, OutputDir: dir, FilePattern: "capture.pcap", SyncInterval: time.Hour})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, writer.Close()) })
+		p := &Processor{autoRotatePcapWriter: writer}
+		require.NoError(t, p.writeConsumerRotatingPacket(batch, 0, got))
+		assertConsumerPCAPRecord(t, dir, packet, at)
+	})
 }
 
 func TestExactPCAPLegacyZeroFallbackRemainsEthernet(t *testing.T) {

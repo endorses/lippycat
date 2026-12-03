@@ -84,3 +84,22 @@ func PacketOutputCaptureInfo(packet *data.CapturedPacket) (gopacket.CaptureInfo,
 	}
 	return ci, nil
 }
+
+// PacketOutputPCAPInfo also reports whether a PCAP sink must preserve the exact
+// link instead of applying its legacy framing fallback. An intact profile-one
+// original declares its physical DLT_NULL even though the wire scalar is zero.
+func PacketOutputPCAPInfo(packet *data.CapturedPacket) (gopacket.CaptureInfo, bool, error) {
+	ci, err := PacketOutputCaptureInfo(packet)
+	if err != nil {
+		return ci, false, err
+	}
+	if packet.OfflineProvenance != nil {
+		return ci, true, nil
+	}
+	recipe := packet.PacketViewRecipe
+	if packet.LinkType != 0 || recipe == nil || len(recipe.Steps) != 0 {
+		return ci, false, nil
+	}
+	_, err = RecipeFromProto(recipe)
+	return ci, err == nil, err
+}

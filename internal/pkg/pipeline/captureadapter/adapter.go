@@ -24,9 +24,11 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 		sourceKind = kind[0]
 	}
 	linkType := info.LinkType
-	// Native file records supply the effective framing even when it is DLT_NULL (0).
-	// Only infer a missing link type for inputs without file provenance.
-	if linkType == 0 && info.Provenance == nil && info.Packet != nil {
+	original := info.OriginalRecord()
+	// An intact native original or a file record can explicitly declare DLT_NULL.
+	// Packet-only callbacks can omit framing and still need legacy inference.
+	intactNULL := linkType == layers.LinkTypeNull && original != nil && original.LinkType() == layers.LinkTypeNull && len(original.Recipe().Steps) == 0
+	if linkType == 0 && info.Provenance == nil && !intactNULL && info.Packet != nil {
 		switch {
 		case info.Packet.Layer(layers.LayerTypeEthernet) != nil:
 			linkType = layers.LinkTypeEthernet
@@ -40,7 +42,7 @@ func ResetFromPacketInfo(e *pipeline.PacketEnvelope, info capture.PacketInfo, ki
 	}
 	e.ResetDecodedPacket(info.Packet, linkType)
 	e.SelectionRevalidationOpaque = info.SelectionRevalidationOpaque
-	e.Original = info.OriginalRecord()
+	e.Original = original
 	e.FragmentOriginals = info.FragmentOriginalRecords()
 	e.TCPOriginals = info.TCPOriginals
 	e.TCPOriginalOrdinals = info.TCPOriginalOrdinals

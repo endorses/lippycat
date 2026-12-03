@@ -123,3 +123,16 @@ func TestConsumerCaptureLegacyZeroRemainsEpoch(t *testing.T) {
 	require.Equal(t, 5, ci.Length)
 	require.Equal(t, 2, ci.InterfaceIndex)
 }
+
+func TestPacketOutputPCAPInfoRefusesMalformedLiveNULLRecipe(t *testing.T) {
+	recipe := &data.PacketViewRecipe{}
+	packet := &data.CapturedPacket{LinkType: uint32(layers.LinkTypeNull), PacketViewRecipe: recipe}
+	_, exact, err := PacketOutputPCAPInfo(packet)
+	require.Error(t, err)
+	require.False(t, exact)
+	recipe.Version = 1
+	recipe.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 7, protowire.VarintType), 1))
+	_, exact, err = PacketOutputPCAPInfo(packet)
+	require.Error(t, err)
+	require.False(t, exact)
+}

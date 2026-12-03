@@ -302,9 +302,10 @@ func (p *Processor) injectConsumerPacket(batch *source.PacketBatch, index int, p
 func (p *Processor) writeConsumerSessionPacket(batch *source.PacketBatch, index int, packet *data.CapturedPacket, admission *CallAdmission) error {
 	originals := nativePCAPOriginals(batch, index)
 	var ci gopacket.CaptureInfo
+	var exactLink bool
 	var err error
 	if originals == nil {
-		ci, err = packetwire.PacketOutputCaptureInfo(packet)
+		ci, exactLink, err = packetwire.PacketOutputPCAPInfo(packet)
 		if err != nil {
 			return err
 		}
@@ -332,7 +333,7 @@ func (p *Processor) writeConsumerSessionPacket(batch *source.PacketBatch, index 
 	}
 	if originals != nil {
 		err = p.sessionOutputManager.writeSessionOriginalRecords(admission, packet, originals)
-	} else if packet.OfflineProvenance != nil {
+	} else if exactLink {
 		err = p.sessionOutputManager.writeExactSessionPacket(admission, packet, ci)
 	} else if admission != nil {
 		err = p.sessionOutputManager.writePacketWithAdmission(admission, meta.CallId, meta.FromUser, meta.ToUser, ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.Metadata.Rtp != nil, ci)
@@ -401,11 +402,11 @@ func nativePCAPOriginals(batch *source.PacketBatch, index int) packetview.Origin
 func (p *Processor) writeRotatingPacketRepresentation(batch *source.PacketBatch, index int, packet *data.CapturedPacket) error {
 	originals := nativePCAPOriginals(batch, index)
 	if originals == nil {
-		ci, err := packetwire.PacketOutputCaptureInfo(packet)
+		ci, exactLink, err := packetwire.PacketOutputPCAPInfo(packet)
 		if err != nil {
 			return err
 		}
-		return p.autoRotatePcapWriter.writePacket(ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), packet.OfflineProvenance != nil, ci)
+		return p.autoRotatePcapWriter.writePacket(ci.Timestamp, packet.Data, layers.LinkType(packet.LinkType), exactLink, ci)
 	}
 	if err := pcaputil.ValidateOriginalRecords(originals); err != nil {
 		return err

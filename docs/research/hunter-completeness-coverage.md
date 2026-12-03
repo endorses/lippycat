@@ -7551,6 +7551,22 @@ tests also verify exact wire provenance and legacy framing inference.
 [Command and PCAP regression](../../cmd/hunt/offline_null_link_test.go) and
 [capture adapter tests](../../internal/pkg/pipeline/captureadapter/link_type_test.go).
 
+### Native live loopback originals at processor PCAP sinks
+
+An intact native original with a zero-step packet-view recipe declares
+`DLT_NULL` even though its link field is zero. The capture adapter preserves
+that declaration. Upgraded unified, session and rotating PCAP sinks write the
+physical link type, captured bytes, lengths and nanosecond timestamp from
+that record. An unspecified zero from a legacy packet still uses Ethernet
+fallback.
+
+The regressions serialize a native capture fixture, check packet-view profile
+admission and inspect the resulting PCAP files. They also check rejection of
+invalid recipe headers. Receivers need the updated sinks to record these
+originals with the declared link type.
+[Capture adapter tests](../../internal/pkg/pipeline/captureadapter/link_type_test.go) and
+[processor sink tests](../../internal/pkg/processor/exact_pcap_consumers_test.go).
+
 ### Generic live packet capture with sticky relay failover
 
 The generic `hunt` command captures on an isolated veth pair and sends

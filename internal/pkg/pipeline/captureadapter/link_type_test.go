@@ -12,6 +12,8 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/google/gopacket"
@@ -102,6 +104,41 @@ func TestCookedV2InferenceAndRoundTripKeepFrameAndFileInterfaceDistinct(t *testi
 	require.NotNil(t, out.Packet.Layer(layers.LayerTypeUDP))
 	require.Equal(t, ci, packet.Metadata().CaptureInfo, "normalization must not modify borrowed packet metadata")
 	require.Equal(t, buf.Bytes(), packet.Data())
+}
+
+func TestLiveOriginalNULLLinkSurvivesPacketBatch(t *testing.T) {
+	raw := []byte{2, 0, 0, 0, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 127, 0, 0, 1, 127, 0, 0, 2, 0x04, 0xd2, 0x10, 0xe1, 0, 8, 0, 0}
+	ci := gopacket.CaptureInfo{Timestamp: time.Unix(1700000000, 123), CaptureLength: len(raw), Length: len(raw) + 9}
+	packet := gopacket.NewPacket(raw, layers.LinkTypeNull, gopacket.NoCopy)
+	packet.Metadata().CaptureInfo = ci
+	original, err := capture.NewOriginalRecord(raw, layers.LinkTypeNull, ci, packetview.Recipe{Version: packetview.Version})
+	require.NoError(t, err)
+	capture.StampOriginalRecord(packet, original)
+	info := capture.PacketInfo{Packet: packet, LinkType: layers.LinkTypeNull, Interface: "mirror"}
+	env := FromPacketInfo(info, pipeline.SourceLiveCapture)
+	require.Equal(t, layers.LinkTypeNull, env.LinkType)
+	wire, err := grpcadapter.ToPacketBatch(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{env}, CreatedAt: ci.Timestamp})
+	require.NoError(t, err)
+	require.ErrorIs(t, packetwire.ValidateBatchPacketViews(wire, 0), packetwire.ErrPacketViewUnsupported)
+	encoded, err := proto.Marshal(wire)
+	require.NoError(t, err)
+	var received data.PacketBatch
+	require.NoError(t, proto.Unmarshal(encoded, &received))
+	require.NoError(t, packetwire.ValidateBatchPacketViews(&received, packetwire.OriginalPacketViewProfile))
+	require.Len(t, received.Packets, 1)
+	p := received.Packets[0]
+	require.Nil(t, p.OfflineProvenance)
+	require.Equal(t, packetview.Version, p.GetPacketViewRecipe().GetVersion())
+	require.Empty(t, p.PacketViewRecipe.Steps)
+	require.Zero(t, p.LinkType)
+	require.Equal(t, raw, p.Data)
+	require.Equal(t, ci.Timestamp.UnixNano(), p.TimestampNs)
+	require.EqualValues(t, ci.CaptureLength, p.CaptureLength)
+	require.EqualValues(t, ci.Length, p.OriginalLength)
+	decoded, err := grpcadapter.FromPacketBatch(&received)
+	require.NoError(t, err)
+	require.NotNil(t, decoded.Packets[0].Packet().Layer(layers.LayerTypeLoopback))
+	require.NotNil(t, decoded.Packets[0].Packet().Layer(layers.LayerTypeUDP))
 }
 
 func TestFiniteNULLLinkSurvivesCaptureAndExactWireAdapters(t *testing.T) {

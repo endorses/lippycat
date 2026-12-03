@@ -173,11 +173,10 @@ func (r writeRequest) records(yield func(outputRecord) bool) {
 			}
 			continue
 		}
-		ci, err := packetwire.PacketOutputCaptureInfo(packet)
-		record := outputRecord{ci: ci, err: err}
+		ci, exact, err := packetwire.PacketOutputPCAPInfo(packet)
+		record := outputRecord{ci: ci, exact: exact, err: err}
 		if packet != nil {
 			record.raw, record.link = packet.Data, layers.LinkType(packet.LinkType)
-			record.exact = packet.OfflineProvenance != nil
 			if !record.exact && record.link == 0 {
 				record.link = layers.LinkTypeEthernet
 			}

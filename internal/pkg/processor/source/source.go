@@ -239,6 +239,7 @@ type Stats struct {
 	// Failed conversions of an original-backed capture into a local annotation carrier.
 	NativeOriginalConversionFailedAttempts          *uint64
 	NativeSIPMetadataRetentionRefusedPacketProducts *uint64
+	ApplicationFilterRejectedPacketProducts         *uint64
 	// PrequeueBoundaryRefusedPacketProducts counts initial retained-product
 	// refusals by an installed native processor, independently of legacy drops.
 	PrequeueBoundaryRefusedPacketProducts *uint64
@@ -348,6 +349,8 @@ type AtomicStats struct {
 	forwardingMetadataRefused                   atomic.Uint64
 	forwardingMetadataEncodingErrors            atomic.Uint64
 	nativeOriginalConversionFailedAttempts      atomic.Uint64
+	applicationFilterReported                   atomic.Bool
+	applicationFilterRejected                   atomic.Uint64
 	nativeSIPMetadataRetentionReported          atomic.Bool
 	nativeSIPMetadataRetentionRefused           atomic.Uint64
 	batchQueueRefusedPacketProducts             atomic.Uint64
@@ -392,6 +395,20 @@ func (s *AtomicStats) add(value *atomic.Uint64, count uint64) {
 	s.counterMu.RLock()
 	defer s.counterMu.RUnlock()
 	counterutil.Add(value, count, &s.countersSaturated)
+}
+
+// recordApplicationFilterVerdict qualifies this source after its first final
+// ordinary application-filter decision. A passing verdict can establish zero.
+func (s *AtomicStats) recordApplicationFilterVerdict(rejected bool) {
+	if !rejected && s.applicationFilterReported.Load() {
+		return
+	}
+	s.counterMu.RLock()
+	defer s.counterMu.RUnlock()
+	s.applicationFilterReported.Store(true)
+	if rejected {
+		counterutil.Add(&s.applicationFilterRejected, 1, &s.countersSaturated)
+	}
 }
 
 func (s *AtomicStats) sum(values ...uint64) uint64 {
@@ -533,6 +550,11 @@ func (s *AtomicStats) snapshotLocked() Stats {
 		count := s.nativeAnalysisLostOriginalRecords.Load()
 		nativeAnalysisLost = &count
 	}
+	var appFilterRejected *uint64
+	if s.applicationFilterReported.Load() {
+		count := s.applicationFilterRejected.Load()
+		appFilterRejected = &count
+	}
 	var nativeSIPMetadataRefused *uint64
 	if s.nativeSIPMetadataRetentionReported.Load() {
 		count := s.nativeSIPMetadataRetentionRefused.Load()
@@ -555,6 +577,7 @@ func (s *AtomicStats) snapshotLocked() Stats {
 		PrequeueBoundaryRefusedPacketProducts:            nativePrequeueSample,
 		NativeAnalysisLostOriginalRecords:                nativeAnalysisLost,
 		NativeSIPMetadataRetentionRefusedPacketProducts:  nativeSIPMetadataRefused,
+		ApplicationFilterRejectedPacketProducts:          appFilterRejected,
 		QueuedBoundaryRefusedPacketProducts:              s.queuedBoundaryRefusedPacketProducts.Load(),
 		QueuedBoundaryRefusedPacketProductsKnown:         s.counterEpoch != "",
 		CaptureQueueRetiredPacketProductsKnown:           s.counterEpoch != "",
@@ -832,10 +855,12 @@ func (b *PacketBatch) toProtoBatchE(encode func(*pipeline.PacketBatch) (*data.Pa
 		normalized.Stats = pipeline.BatchStats{CounterEpoch: b.Stats.CounterEpoch, CountersSaturated: b.Stats.GetCountersSaturated(), CountersSaturatedKnown: b.Stats.CountersSaturated != nil, QueueGaugesAvailable: b.Stats.GetQueueGaugesAvailable(), QueueGaugesAvailableKnown: b.Stats.QueueGaugesAvailable != nil, BufferUsageAvailable: b.Stats.GetBufferUsageAvailable(), BufferUsageAvailableKnown: b.Stats.BufferUsageAvailable != nil, TotalCaptured: b.Stats.TotalCaptured, FilteredMatched: b.Stats.FilteredMatched, Dropped: b.Stats.Dropped, BufferUsage: b.Stats.BufferUsage, CaptureBufferRegularDrops: b.Stats.CaptureBufferRegularDrops, CaptureBufferSIPDrops: b.Stats.CaptureBufferSipDrops, CaptureBufferSIPDemotions: b.Stats.CaptureBufferSipDemotions, CaptureQueueRetiredPacketProducts: b.Stats.GetCaptureQueueRetiredPacketProducts(), CaptureQueueRetiredPacketProductsKnown: b.Stats.CaptureQueueRetiredPacketProducts != nil, BatchChannelDrops: b.Stats.BatchChannelDrops, BatchQueueRefusedPacketProducts: b.Stats.GetBatchQueueRefusedPacketProducts(), BatchQueueRefusedPacketProductsKnown: b.Stats.BatchQueueRefusedPacketProducts != nil, SelectionRevalidationRejectedPacketProducts: b.Stats.GetSelectionRevalidationRejectedPacketProducts(), SelectionRevalidationRejectedPacketProductsKnown: b.Stats.SelectionRevalidationRejectedPacketProducts != nil, QueuedBoundaryRefusedPacketProducts: b.Stats.GetQueuedBoundaryRefusedPacketProducts(), QueuedBoundaryRefusedPacketProductsKnown: b.Stats.QueuedBoundaryRefusedPacketProducts != nil, BestEffortHandedOffPacketProducts: b.Stats.GetBestEffortHandedOffPacketProducts(), BestEffortHandedOffPacketProductsKnown: b.Stats.BestEffortHandedOffPacketProducts != nil, SendErrorPacketProducts: b.Stats.GetSendErrorPacketProducts(), SendErrorPacketProductsKnown: b.Stats.SendErrorPacketProducts != nil, ObservedCaptureBoundaryRefusedAttempts: b.Stats.GetObservedCaptureBoundaryRefusedAttempts(), ObservedCaptureBoundaryRefusedAttemptsKnown: b.Stats.ObservedCaptureBoundaryRefusedAttempts != nil, RetirementDiscards: b.Stats.GetRetirementDiscards(), RetirementDiscardsKnown: b.Stats.RetirementDiscards != nil, CaptureBufferRegularLen: b.Stats.CaptureBufferRegularLen, CaptureBufferRegularCapacity: b.Stats.CaptureBufferRegularCapacity, CaptureBufferSIPLen: b.Stats.CaptureBufferSipLen, CaptureBufferSIPCapacity: b.Stats.CaptureBufferSipCapacity, CaptureBufferOutputLen: b.Stats.CaptureBufferOutputLen, CaptureBufferOutputCapacity: b.Stats.CaptureBufferOutputCapacity}
 		normalized.Stats.NativeOriginalConversionFailedAttempts = b.Stats.GetNativeOriginalConversionFailedAttempts()
 		normalized.Stats.NativeSIPMetadataRetentionRefusedPacketProducts = b.Stats.GetNativeSipMetadataRetentionRefusedPacketProducts()
+		normalized.Stats.ApplicationFilterRejectedPacketProducts = b.Stats.GetApplicationFilterRejectedPacketProducts()
 		normalized.Stats.CaptureQueueDestinationRefusedPacketProducts = b.Stats.GetCaptureQueueDestinationRefusedPacketProducts()
 		normalized.Stats.CaptureQueueShutdownRefusedPacketProducts = b.Stats.GetCaptureQueueShutdownRefusedPacketProducts()
 		normalized.Stats.NativeOriginalConversionFailedAttemptsKnown = b.Stats.NativeOriginalConversionFailedAttempts != nil
 		normalized.Stats.NativeSIPMetadataRetentionRefusedPacketProductsKnown = b.Stats.NativeSipMetadataRetentionRefusedPacketProducts != nil
+		normalized.Stats.ApplicationFilterRejectedPacketProductsKnown = b.Stats.ApplicationFilterRejectedPacketProducts != nil
 		normalized.Stats.CaptureQueueDestinationRefusedPacketProductsKnown = b.Stats.CaptureQueueDestinationRefusedPacketProducts != nil
 		normalized.Stats.CaptureQueueShutdownRefusedPacketProductsKnown = b.Stats.CaptureQueueShutdownRefusedPacketProducts != nil
 		normalized.Stats.ForwardingMetadataEncodingErrorPacketProducts = b.Stats.GetForwardingMetadataEncodingErrorPacketProducts()

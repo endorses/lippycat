@@ -928,6 +928,11 @@ message BatchStats {
     // exhausts its payload or descriptor allowance. Source epoch and saturation apply.
     // Absent without a reporting owner. May overlap legacy drops; never add to them.
     optional uint64 native_sip_metadata_retention_refused_packet_products = 47;
+    // Dequeued input products excluded by a final ordinary application-filter miss.
+    // Excludes provisional native decisions and products admitted by RADIUS selection.
+    // Reported after the first such decision, including a pass. Source epoch and
+    // saturation apply. Intentional exclusions do not increment the legacy drop count.
+    optional uint64 application_filter_rejected_packet_products = 48;
 }
 
 // StreamControl messages from processor to hunter

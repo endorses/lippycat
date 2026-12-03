@@ -40,6 +40,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 			require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, h.Stats.QueuedBoundaryRefusedPacketProducts)
 			require.Equal(t, want.NativeAnalysisLostOriginalRecords, h.Stats.NativeAnalysisLostOriginalRecords)
 			require.Equal(t, want.NativeSipMetadataRetentionRefusedPacketProducts, h.Stats.NativeSipMetadataRetentionRefusedPacketProducts)
+			require.Equal(t, want.ApplicationFilterRejectedPacketProducts, h.Stats.ApplicationFilterRejectedPacketProducts)
 			require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, h.Stats.SelectionRevalidationRejectedPacketProducts)
 			require.Equal(t, want.ObservedCaptureBoundaryRefusedAttempts, h.Stats.ObservedCaptureBoundaryRefusedAttempts)
 			require.Equal(t, want.CounterEpoch, h.Stats.CounterEpoch)
@@ -53,6 +54,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 			}
 			require.NoError(t, json.Unmarshal(body, &decoded))
 			for key, count := range map[string]*uint64{
+				"application_filter_rejected_packet_products":           want.ApplicationFilterRejectedPacketProducts,
 				"native_sip_metadata_retention_refused_packet_products": want.NativeSipMetadataRetentionRefusedPacketProducts,
 				"prequeue_boundary_refused_packet_products":             want.PrequeueBoundaryRefusedPacketProducts,
 				"queued_boundary_refused_packet_products":               want.QueuedBoundaryRefusedPacketProducts,
@@ -76,6 +78,9 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 			if h.Stats.NativeAnalysisLostOriginalRecords != nil {
 				*h.Stats.NativeAnalysisLostOriginalRecords = 96
 			}
+			if h.Stats.ApplicationFilterRejectedPacketProducts != nil {
+				*h.Stats.ApplicationFilterRejectedPacketProducts = 94
+			}
 			if h.Stats.NativeSipMetadataRetentionRefusedPacketProducts != nil {
 				*h.Stats.NativeSipMetadataRetentionRefusedPacketProducts = 95
 			}
@@ -85,6 +90,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 		require.Equal(t, want.QueuedBoundaryRefusedPacketProducts, stored.QueuedBoundaryRefusedPacketProducts, "RPC result mutation cannot change the source observation")
 		require.Equal(t, want.NativeAnalysisLostOriginalRecords, stored.NativeAnalysisLostOriginalRecords)
 		require.Equal(t, want.NativeSipMetadataRetentionRefusedPacketProducts, stored.NativeSIPMetadataRetentionRefusedPacketProducts)
+		require.Equal(t, want.ApplicationFilterRejectedPacketProducts, stored.ApplicationFilterRejectedPacketProducts)
 		require.Equal(t, want.SelectionRevalidationRejectedPacketProducts, stored.SelectionRevalidationRejectedPacketProducts)
 	}
 	send := func(stats *management.HunterStats) {
@@ -97,7 +103,9 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	collector := hunterstats.New()
 	send(collector.ToProto(0))
 	collector.EnablePrequeueBoundaryCounters()
+	collector.RecordApplicationFilterVerdict(false)
 	measured := collector.ToProto(0)
+	require.Equal(t, proto.Uint64(0), measured.ApplicationFilterRejectedPacketProducts)
 	require.Equal(t, proto.Uint64(0), measured.PrequeueBoundaryRefusedPacketProducts)
 	measured.NativeAnalysisLostOriginalRecords = proto.Uint64(0)
 	measured.NativeSipMetadataRetentionRefusedPacketProducts = proto.Uint64(0)
@@ -106,7 +114,9 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	collector.RecordSelectionRevalidationRejectedPacketProducts(3)
 	collector.RecordObservedCaptureBoundaryRefusedAttempts(4)
 	collector.RecordPrequeueBoundaryRefusedPacketProducts(5)
+	collector.RecordApplicationFilterVerdict(true)
 	actual := collector.ToProto(0)
+	require.Equal(t, proto.Uint64(1), actual.ApplicationFilterRejectedPacketProducts)
 	require.EqualValues(t, 2, actual.GetQueuedBoundaryRefusedPacketProducts())
 	require.EqualValues(t, 3, actual.GetSelectionRevalidationRejectedPacketProducts())
 	require.EqualValues(t, 4, actual.GetObservedCaptureBoundaryRefusedAttempts())
@@ -119,6 +129,7 @@ func TestQueuedBoundaryRefusalProducerHeartbeatActualStatusTopologyAndJSON(t *te
 	// Typed boundary publication is separate from the producer's actual recording
 	// regressions; neither this snapshot nor its repetition increments a source.
 	maximum := proto.Clone(actual).(*management.HunterStats)
+	maximum.ApplicationFilterRejectedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.QueuedBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.PrequeueBoundaryRefusedPacketProducts = proto.Uint64(math.MaxUint64)
 	maximum.NativeAnalysisLostOriginalRecords = proto.Uint64(math.MaxUint64)

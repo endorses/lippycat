@@ -56,6 +56,7 @@ func (n *NodesView) renderQueuedBoundaryRefusals() string {
 		"Forwarding metadata encoding errors (packet products): " + stageProductCount(h.ForwardingMetadataEncodingErrorPacketProducts, available && h.ForwardingMetadataEncodingErrorPacketProductsKnown),
 		"Native original conversion failures (attempts): " + stageProductCount(h.NativeOriginalConversionFailedAttempts, available && h.NativeOriginalConversionFailedAttemptsKnown),
 		"Native SIP metadata retention refusals (packet products): " + stageProductCount(h.NativeSIPMetadataRetentionRefusedPacketProducts, available && h.NativeSIPMetadataRetentionRefusedPacketProductsKnown),
+		"Application-filter exclusions (input products): " + stageProductCount(h.ApplicationFilterRejectedPacketProducts, available && h.ApplicationFilterRejectedPacketProductsKnown),
 		"Dequeued packet products refused by destination policy: " + stageProductCount(h.CaptureQueueDestinationRefusedPacketProducts, available && h.CaptureQueueDestinationRefusedPacketProductsKnown),
 		"Dequeued packet products refused by shutdown: " + stageProductCount(h.CaptureQueueShutdownRefusedPacketProducts, available && h.CaptureQueueShutdownRefusedPacketProductsKnown),
 		"Best-effort disk replay discarded records with unknown packet counts: " + stageProductCount(h.BestEffortDiskReplayDiscardedUnknownRecords, available && h.BestEffortDiskReplayDiscardedUnknownRecordsKnown),

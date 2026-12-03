@@ -196,11 +196,13 @@ type HunterContribution struct {
 	ForwardingMetadataEncodingErrorPacketProducts        uint64
 	NativeOriginalConversionFailedAttempts               uint64
 	NativeSIPMetadataRetentionRefusedPacketProducts      uint64
+	ApplicationFilterRejectedPacketProducts              uint64
 	CaptureQueueDestinationRefusedPacketProducts         uint64
 	CaptureQueueShutdownRefusedPacketProducts            uint64
 	ForwardingMetadataEncodingErrorPacketProductsKnown   bool
 	NativeOriginalConversionFailedAttemptsKnown          bool
 	NativeSIPMetadataRetentionRefusedPacketProductsKnown bool
+	ApplicationFilterRejectedPacketProductsKnown         bool
 	CaptureQueueDestinationRefusedPacketProductsKnown    bool
 	CaptureQueueShutdownRefusedPacketProductsKnown       bool
 }
@@ -884,11 +886,13 @@ func (s *StatisticsView) prepareDistributedStats() {
 			ForwardingMetadataEncodingErrorPacketProducts:        hunter.ForwardingMetadataEncodingErrorPacketProducts,
 			NativeOriginalConversionFailedAttempts:               hunter.NativeOriginalConversionFailedAttempts,
 			NativeSIPMetadataRetentionRefusedPacketProducts:      hunter.NativeSIPMetadataRetentionRefusedPacketProducts,
+			ApplicationFilterRejectedPacketProducts:              hunter.ApplicationFilterRejectedPacketProducts,
 			CaptureQueueDestinationRefusedPacketProducts:         hunter.CaptureQueueDestinationRefusedPacketProducts,
 			CaptureQueueShutdownRefusedPacketProducts:            hunter.CaptureQueueShutdownRefusedPacketProducts,
 			ForwardingMetadataEncodingErrorPacketProductsKnown:   hunter.ForwardingMetadataEncodingErrorPacketProductsKnown,
 			NativeOriginalConversionFailedAttemptsKnown:          hunter.NativeOriginalConversionFailedAttemptsKnown,
 			NativeSIPMetadataRetentionRefusedPacketProductsKnown: hunter.NativeSIPMetadataRetentionRefusedPacketProductsKnown,
+			ApplicationFilterRejectedPacketProductsKnown:         hunter.ApplicationFilterRejectedPacketProductsKnown,
 			CaptureQueueDestinationRefusedPacketProductsKnown:    hunter.CaptureQueueDestinationRefusedPacketProductsKnown,
 			CaptureQueueShutdownRefusedPacketProductsKnown:       hunter.CaptureQueueShutdownRefusedPacketProductsKnown,
 		}

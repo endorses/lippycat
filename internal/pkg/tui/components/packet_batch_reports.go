@@ -109,6 +109,7 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Forwarding metadata encoding errors (packet products): " + batchReportCount(s.ForwardingMetadataEncodingErrorPacketProducts),
 		"Native original conversion failures (attempts): " + batchReportCount(s.NativeOriginalConversionFailedAttempts),
 		"Native SIP metadata retention refusals (packet products): " + batchReportCount(s.NativeSipMetadataRetentionRefusedPacketProducts),
+		"Application-filter exclusions (input products): " + batchReportCount(s.ApplicationFilterRejectedPacketProducts),
 		"Dequeued packet products refused by destination policy: " + batchReportCount(s.CaptureQueueDestinationRefusedPacketProducts),
 		"Dequeued packet products refused by shutdown: " + batchReportCount(s.CaptureQueueShutdownRefusedPacketProducts),
 		"Best-effort disk replay discarded records with unknown packet counts: " + batchReportCount(s.BestEffortDiskReplayDiscardedUnknownRecords),

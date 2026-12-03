@@ -4171,8 +4171,13 @@ type BatchStats struct {
 	// exhausts its payload or descriptor allowance. Source epoch and saturation apply.
 	// Absent without a reporting owner. May overlap legacy drops; never add to them.
 	NativeSipMetadataRetentionRefusedPacketProducts *uint64 `protobuf:"varint,47,opt,name=native_sip_metadata_retention_refused_packet_products,json=nativeSipMetadataRetentionRefusedPacketProducts,proto3,oneof" json:"native_sip_metadata_retention_refused_packet_products,omitempty"`
-	unknownFields                                   protoimpl.UnknownFields
-	sizeCache                                       protoimpl.SizeCache
+	// Dequeued input products excluded by a final ordinary application-filter miss.
+	// Excludes provisional native decisions and products admitted by RADIUS selection.
+	// Reported after the first such decision, including a pass. Source epoch and
+	// saturation apply. Intentional exclusions do not increment the legacy drop count.
+	ApplicationFilterRejectedPacketProducts *uint64 `protobuf:"varint,48,opt,name=application_filter_rejected_packet_products,json=applicationFilterRejectedPacketProducts,proto3,oneof" json:"application_filter_rejected_packet_products,omitempty"`
+	unknownFields                           protoimpl.UnknownFields
+	sizeCache                               protoimpl.SizeCache
 }
 
 func (x *BatchStats) Reset() {
@@ -4530,6 +4535,13 @@ func (x *BatchStats) GetCaptureQueueShutdownRefusedPacketProducts() uint64 {
 func (x *BatchStats) GetNativeSipMetadataRetentionRefusedPacketProducts() uint64 {
 	if x != nil && x.NativeSipMetadataRetentionRefusedPacketProducts != nil {
 		return *x.NativeSipMetadataRetentionRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *BatchStats) GetApplicationFilterRejectedPacketProducts() uint64 {
+	if x != nil && x.ApplicationFilterRejectedPacketProducts != nil {
+		return *x.ApplicationFilterRejectedPacketProducts
 	}
 	return 0
 }
@@ -7194,7 +7206,7 @@ const file_data_proto_rawDesc = "" +
 	"\vowner_epoch\x18\x01 \x01(\tR\n" +
 	"ownerEpoch\x12\x10\n" +
 	"\x03len\x18\x02 \x01(\x04R\x03len\x12\x1a\n" +
-	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xe2'\n" +
+	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\"\xf5(\n" +
 	"\n" +
 	"BatchStats\x12%\n" +
 	"\x0etotal_captured\x18\x01 \x01(\x04R\rtotalCaptured\x12)\n" +
@@ -7245,7 +7257,8 @@ const file_data_proto_rawDesc = "" +
 	"*native_original_conversion_failed_attempts\x18, \x01(\x04H\x1bR&nativeOriginalConversionFailedAttempts\x88\x01\x01\x12l\n" +
 	"1capture_queue_destination_refused_packet_products\x18- \x01(\x04H\x1cR,captureQueueDestinationRefusedPacketProducts\x88\x01\x01\x12f\n" +
 	".capture_queue_shutdown_refused_packet_products\x18. \x01(\x04H\x1dR)captureQueueShutdownRefusedPacketProducts\x88\x01\x01\x12s\n" +
-	"5native_sip_metadata_retention_refused_packet_products\x18/ \x01(\x04H\x1eR/nativeSipMetadataRetentionRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"5native_sip_metadata_retention_refused_packet_products\x18/ \x01(\x04H\x1eR/nativeSipMetadataRetentionRefusedPacketProducts\x88\x01\x01\x12a\n" +
+	"+application_filter_rejected_packet_products\x180 \x01(\x04H\x1fR'applicationFilterRejectedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -7276,7 +7289,8 @@ const file_data_proto_rawDesc = "" +
 	"+_native_original_conversion_failed_attemptsB4\n" +
 	"2_capture_queue_destination_refused_packet_productsB1\n" +
 	"/_capture_queue_shutdown_refused_packet_productsB8\n" +
-	"6_native_sip_metadata_retention_refused_packet_products\"\xa4\x05\n" +
+	"6_native_sip_metadata_retention_refused_packet_productsB.\n" +
+	",_application_filter_rejected_packet_products\"\xa4\x05\n" +
 	"\rStreamControl\x12!\n" +
 	"\fack_sequence\x18\x01 \x01(\x04R\vackSequence\x12=\n" +
 	"\fflow_control\x18\x02 \x01(\x0e2\x1a.lippycat.data.FlowControlR\vflowControl\x12\x14\n" +

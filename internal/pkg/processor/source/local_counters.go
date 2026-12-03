@@ -131,6 +131,7 @@ func (s *LocalSource) localBatchStats() *data.BatchStats {
 		ForwardingMetadataEncodingErrorPacketProducts:   counts.ForwardingMetadataEncodingErrorPacketProducts,
 		NativeOriginalConversionFailedAttempts:          counts.NativeOriginalConversionFailedAttempts,
 		NativeSipMetadataRetentionRefusedPacketProducts: counts.NativeSIPMetadataRetentionRefusedPacketProducts,
+		ApplicationFilterRejectedPacketProducts:         counts.ApplicationFilterRejectedPacketProducts,
 
 		TotalCaptured:                               counts.PacketsCaptured,
 		FilteredMatched:                             counts.PacketsForwarded,

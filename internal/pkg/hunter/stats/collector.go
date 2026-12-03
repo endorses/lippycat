@@ -41,6 +41,8 @@ type Collector struct {
 	diskRetirementDiscardedUnknownRecords       atomic.Uint64
 	rawDestinationRefusedPacketProducts         atomic.Uint64
 	rawDestinationRefusedKnown                  bool
+	applicationFilterReported                   atomic.Bool
+	applicationFilterRejected                   atomic.Uint64
 	captureQueueGateKnown                       bool
 	captureQueueDestinationRefused              atomic.Uint64
 	captureQueueShutdownRefused                 atomic.Uint64
@@ -465,6 +467,10 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 	if counts.BestEffortHandedOffPacketProductsKnown {
 		handedOff = proto.Uint64(counts.BestEffortHandedOffPacketProducts)
 	}
+	var appFilterRejected *uint64
+	if counts.ApplicationFilterRejectedPacketProductsKnown {
+		appFilterRejected = proto.Uint64(counts.ApplicationFilterRejectedPacketProducts)
+	}
 	var captureQueueDestinationRefused, captureQueueShutdownRefused *uint64
 	if counts.CaptureQueueDestinationRefusedPacketProductsKnown {
 		captureQueueDestinationRefused = proto.Uint64(counts.CaptureQueueDestinationRefusedPacketProducts)
@@ -518,6 +524,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		BatchQueueRefusedPacketProducts:                 &queueRefused,
 		CaptureQueueRetiredPacketProducts:               &captureRetired,
 		CaptureQueueDestinationRefusedPacketProducts:    captureQueueDestinationRefused,
+		ApplicationFilterRejectedPacketProducts:         appFilterRejected,
 		CaptureQueueShutdownRefusedPacketProducts:       captureQueueShutdownRefused,
 		SelectionRevalidationRejectedPacketProducts:     &selectionRejected,
 		SendErrorPacketProducts:                         &sendErrors,

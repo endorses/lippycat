@@ -139,6 +139,16 @@ and do not wait for filesystem synchronization.
 
 Show details for a specific hunter.
 
+`stats.application_filter_rejected_packet_products` counts inputs that the
+ordinary application matcher definitively excluded. It is a source counter
+reported by hunter heartbeats and native tap status. The processor also retains
+the sender’s snapshot on received packet batches. The count excludes provisional
+protocol decisions and products admitted through independent selection. Compare
+values in the same source epoch. A missing field means the source has supplied
+no ordinary matcher verdict. Zero means it has evaluated that path and recorded
+no exclusions. Exclusions are separate from transport loss and drop pressure.
+
+
 For a reliable packet sender, `stats.raw_packets.spool_losses` reports packet products lost to spool exhaustion, an oversized record, expiry or operator purge. The spool retains the counts across restarts. Check `unmeasured_records` for earlier losses with unknown packet counts and compare snapshots within the same `counter_epoch`. [Retained custody diagnostics](../../docs/manual/src/part3-distributed/processor-failover.md#inspect-retained-custody).
 
 ```bash

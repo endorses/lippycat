@@ -5,6 +5,7 @@ package forwarding
 import (
 	"context"
 	"github.com/endorses/lippycat/internal/pkg/capture"
+	hunterstats "github.com/endorses/lippycat/internal/pkg/hunter/stats"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/google/gopacket"
@@ -55,7 +56,8 @@ func TestForwardRADIUSIdentityFreeResponse(t *testing.T) {
 	defer processor.Close()
 	predicate, err := radius.CompilePredicate(radius.PredicateSpec{Kind: radius.PredicateUserName, Value: "alice@example.test", FilterID: "user", FilterRevision: 1})
 	require.NoError(t, err)
-	m := &Manager{config: Config{HunterID: "hunter", BatchSize: 2, BatchTimeout: time.Second}, connCtx: ctx, statsCollector: &flowStats{}, packetBufferProv: testPacketBufferProvider{buffer: buffer}, batchQueue: make(chan *pipeline.PacketBatch, 2), radiusProcessor: processor, applicationFilter: &radiusSourceFilter{predicate: predicate}}
+	collector := hunterstats.New()
+	m := &Manager{config: Config{HunterID: "hunter", BatchSize: 2, BatchTimeout: time.Second}, connCtx: ctx, statsCollector: collector, packetBufferProv: testPacketBufferProvider{buffer: buffer}, batchQueue: make(chan *pipeline.PacketBatch, 2), radiusProcessor: processor, applicationFilter: &radiusSourceFilter{predicate: predicate}}
 	file, err := os.Open(filepath.Join(radiusfixture.Write(t), "acceptance.pcap"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, file.Close()) }()
@@ -73,6 +75,8 @@ func TestForwardRADIUSIdentityFreeResponse(t *testing.T) {
 	}
 	select {
 	case batch := <-m.batchQueue:
+		require.True(t, batch.Stats.ApplicationFilterRejectedPacketProductsKnown)
+		require.Zero(t, batch.Stats.ApplicationFilterRejectedPacketProducts)
 		require.Len(t, batch.Packets, 2)
 		require.Equal(t, radius.AssociationUnique, batch.Packets[1].RADIUS.Association.Status)
 		require.Len(t, batch.Packets[1].RADIUS.Inherited, 1)

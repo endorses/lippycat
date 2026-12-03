@@ -43,6 +43,7 @@ func TestQueuedBoundaryRefusalLegacyReadersRetainHeartbeatAndReceivedBatchIndepe
 	}
 	removeOptional(dataDescription, "BatchStats", 26, "queued_boundary_refused_packet_products")
 	removeOptional(dataDescription, "BatchStats", 47, "native_sip_metadata_retention_refused_packet_products")
+	removeOptional(dataDescription, "BatchStats", 48, "application_filter_rejected_packet_products")
 	legacyData, err := protodesc.NewFile(dataDescription, protoregistry.GlobalFiles)
 	require.NoError(t, err)
 	registry := &protoregistry.Files{}
@@ -50,6 +51,7 @@ func TestQueuedBoundaryRefusalLegacyReadersRetainHeartbeatAndReceivedBatchIndepe
 	managementDescription := protodesc.ToFileDescriptorProto(management.File_management_proto)
 	removeOptional(managementDescription, "HunterStats", 58, "queued_boundary_refused_packet_products")
 	removeOptional(managementDescription, "HunterStats", 79, "native_sip_metadata_retention_refused_packet_products")
+	removeOptional(managementDescription, "HunterStats", 80, "application_filter_rejected_packet_products")
 	legacy, err := protodesc.NewFile(managementDescription, registry)
 	require.NoError(t, err)
 	require.Nil(t, legacy.Messages().ByName("HunterStats").Fields().ByNumber(58))
@@ -66,6 +68,7 @@ func TestQueuedBoundaryRefusalLegacyReadersRetainHeartbeatAndReceivedBatchIndepe
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		for _, saturated := range []*bool{nil, proto.Bool(false), proto.Bool(true)} {
 			stats := &management.HunterStats{CounterEpoch: "heartbeat-source", CountersSaturated: saturated,
+				ApplicationFilterRejectedPacketProducts:         count,
 				NativeSipMetadataRetentionRefusedPacketProducts: count,
 				QueuedBoundaryRefusedPacketProducts:             count, SendErrorPacketProducts: proto.Uint64(4), SelectionRevalidationRejectedPacketProducts: proto.Uint64(3), PacketsDropped: 13, BatchChannelDrops: 11,
 				RetirementDiscards: proto.Uint64(2), BatchQueueRefusedPacketProducts: proto.Uint64(5),
@@ -73,6 +76,7 @@ func TestQueuedBoundaryRefusalLegacyReadersRetainHeartbeatAndReceivedBatchIndepe
 			hunter := &management.ConnectedHunter{HunterId: "edge", Stats: stats}
 			reports := &management.PacketBatchReportSet{Version: 1, ReceiverId: "receiver", Reports: []*management.PacketBatchReport{{OwnerEpoch: "registration", PeerId: "edge", SourceId: "origin", BatchSequence: 7,
 				Stats: &data.BatchStats{CounterEpoch: "batch-source", CountersSaturated: proto.Bool(false), QueuedBoundaryRefusedPacketProducts: proto.Uint64(17), SendErrorPacketProducts: proto.Uint64(7), Dropped: 19,
+					ApplicationFilterRejectedPacketProducts:         proto.Uint64(12),
 					NativeSipMetadataRetentionRefusedPacketProducts: proto.Uint64(11), SelectionRevalidationRejectedPacketProducts: proto.Uint64(2), QueueGaugesAvailable: proto.Bool(false)}}}}
 			processor := &management.ProcessorNode{ProcessorId: "receiver", Hunters: []*management.ConnectedHunter{hunter}, PacketBatchReports: reports,
 				DownstreamProcessors: []*management.ProcessorNode{{ProcessorId: "child", Hunters: []*management.ConnectedHunter{hunter}}}}

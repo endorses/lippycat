@@ -1440,6 +1440,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 			ForwardingMetadataEncodingErrorPacketProducts:   stats.ForwardingMetadataEncodingErrorPacketProducts,
 			NativeOriginalConversionFailedAttempts:          stats.NativeOriginalConversionFailedAttempts,
 			NativeSipMetadataRetentionRefusedPacketProducts: stats.NativeSIPMetadataRetentionRefusedPacketProducts,
+			ApplicationFilterRejectedPacketProducts:         stats.ApplicationFilterRejectedPacketProducts,
 
 			// Local capture has no forwarding hop, so matched == forwarded.
 			PacketsMatched:                              stats.PacketsForwarded,

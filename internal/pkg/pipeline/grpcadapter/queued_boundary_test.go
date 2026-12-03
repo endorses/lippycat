@@ -15,6 +15,7 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 				QueuedBoundaryRefusedPacketProducts: count, PrequeueBoundaryRefusedPacketProducts: count, NativeAnalysisLostOriginalRecords: count,
 				NativeOriginalConversionFailedAttempts:          count,
 				NativeSipMetadataRetentionRefusedPacketProducts: count,
+				ApplicationFilterRejectedPacketProducts:         count,
 				CaptureQueueDestinationRefusedPacketProducts:    count,
 				CaptureQueueShutdownRefusedPacketProducts:       count,
 				CounterEpoch: "source", CountersSaturated: proto.Bool(sat), Dropped: 11, BatchChannelDrops: 9,
@@ -29,6 +30,7 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 			require.Equal(t, input.Stats.GetNativeAnalysisLostOriginalRecords(), domain.Stats.NativeAnalysisLostOriginalRecords)
 			require.Equal(t, count != nil, domain.Stats.NativeOriginalConversionFailedAttemptsKnown)
 			require.Equal(t, count != nil, domain.Stats.NativeSIPMetadataRetentionRefusedPacketProductsKnown)
+			require.Equal(t, count != nil, domain.Stats.ApplicationFilterRejectedPacketProductsKnown)
 			require.Equal(t, count != nil, domain.Stats.CaptureQueueDestinationRefusedPacketProductsKnown)
 			require.Equal(t, count != nil, domain.Stats.CaptureQueueShutdownRefusedPacketProductsKnown)
 			require.Equal(t, input.Stats.GetNativeOriginalConversionFailedAttempts(), domain.Stats.NativeOriginalConversionFailedAttempts)
@@ -44,6 +46,8 @@ func TestQueuedBoundaryRefusedPacketProductsRoundTripPresence(t *testing.T) {
 				*wire.Stats.NativeAnalysisLostOriginalRecords = 9
 				*wire.Stats.NativeOriginalConversionFailedAttempts = 10
 				*wire.Stats.NativeSipMetadataRetentionRefusedPacketProducts = 10
+				*wire.Stats.ApplicationFilterRejectedPacketProducts = 10
+				require.Equal(t, *count, domain.Stats.ApplicationFilterRejectedPacketProducts)
 				*wire.Stats.CaptureQueueDestinationRefusedPacketProducts = 10
 				*wire.Stats.CaptureQueueShutdownRefusedPacketProducts = 10
 				require.Equal(t, *count, domain.Stats.QueuedBoundaryRefusedPacketProducts)

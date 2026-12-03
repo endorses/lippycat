@@ -81,6 +81,9 @@ func TestLocalRADIUSPhysicalSourceIsolation(t *testing.T) {
 				want = 1
 			}
 			require.Len(t, batch.Envelopes, want)
+			require.NotNil(t, batch.Stats.ApplicationFilterRejectedPacketProducts)
+			require.EqualValues(t, 2-want, batch.Stats.GetApplicationFilterRejectedPacketProducts())
+			require.Zero(t, source.Stats().PacketsDropped)
 		})
 	}
 }

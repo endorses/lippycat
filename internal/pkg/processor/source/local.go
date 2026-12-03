@@ -1618,7 +1618,9 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		if !reuseVerdict {
 			matched, filterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
 		}
-		if !matched && !radiusSelected {
+		rejected := !matched && !radiusSelected
+		s.stats.recordApplicationFilterVerdict(rejected)
+		if rejected {
 			return
 		}
 		matchedFilterIDs = filterIDs

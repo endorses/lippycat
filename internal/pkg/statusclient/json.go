@@ -138,6 +138,7 @@ type HunterStatsJSON struct {
 	ForwardingMetadataEncodingErrorPacketProducts   *uint64 `json:"forwarding_metadata_encoding_error_packet_products,omitempty"`
 	NativeOriginalConversionFailedAttempts          *uint64 `json:"native_original_conversion_failed_attempts,omitempty"`
 	NativeSIPMetadataRetentionRefusedPacketProducts *uint64 `json:"native_sip_metadata_retention_refused_packet_products,omitempty"`
+	ApplicationFilterRejectedPacketProducts         *uint64 `json:"application_filter_rejected_packet_products,omitempty"`
 	CaptureQueueDestinationRefusedPacketProducts    *uint64 `json:"capture_queue_destination_refused_packet_products,omitempty"`
 	CaptureQueueShutdownRefusedPacketProducts       *uint64 `json:"capture_queue_shutdown_refused_packet_products,omitempty"`
 }
@@ -386,6 +387,7 @@ func hunterToJSON(h *management.ConnectedHunter) *HunterJSON {
 			ForwardingMetadataEncodingErrorPacketProducts:   types.CloneOptionalUint64(h.Stats.ForwardingMetadataEncodingErrorPacketProducts),
 			NativeOriginalConversionFailedAttempts:          types.CloneOptionalUint64(h.Stats.NativeOriginalConversionFailedAttempts),
 			NativeSIPMetadataRetentionRefusedPacketProducts: types.CloneOptionalUint64(h.Stats.NativeSipMetadataRetentionRefusedPacketProducts),
+			ApplicationFilterRejectedPacketProducts:         types.CloneOptionalUint64(h.Stats.ApplicationFilterRejectedPacketProducts),
 			CaptureQueueDestinationRefusedPacketProducts:    types.CloneOptionalUint64(h.Stats.CaptureQueueDestinationRefusedPacketProducts),
 			CaptureQueueShutdownRefusedPacketProducts:       types.CloneOptionalUint64(h.Stats.CaptureQueueShutdownRefusedPacketProducts),
 		}

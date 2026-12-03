@@ -17,12 +17,14 @@ func TestNativeAnalysisLossJSONUsesIndependentSourceAndBatchCounts(t *testing.T)
 			NativeAnalysisLostOriginalRecords: count, CounterEpoch: "native-run", PacketsDropped: 8,
 			ForwardingMetadataEncodingErrorPacketProducts:   count,
 			NativeOriginalConversionFailedAttempts:          count,
+			ApplicationFilterRejectedPacketProducts:         count,
 			NativeSipMetadataRetentionRefusedPacketProducts: count,
 		}}
 		batchStats := &data.BatchStats{
 			NativeAnalysisLostOriginalRecords: proto.Uint64(0), CounterEpoch: "prior-run", Dropped: 3,
 			ForwardingMetadataEncodingErrorPacketProducts:   proto.Uint64(2),
 			NativeOriginalConversionFailedAttempts:          proto.Uint64(5),
+			ApplicationFilterRejectedPacketProducts:         proto.Uint64(4),
 			NativeSipMetadataRetentionRefusedPacketProducts: proto.Uint64(6),
 		}
 		report := &management.PacketBatchReportSet{Version: 1, Reports: []*management.PacketBatchReport{{Stats: batchStats}}}
@@ -36,6 +38,7 @@ func TestNativeAnalysisLossJSONUsesIndependentSourceAndBatchCounts(t *testing.T)
 		require.Equal(t, count, details.Stats.ForwardingMetadataEncodingErrorPacketProducts)
 		require.Equal(t, count, details.Stats.NativeOriginalConversionFailedAttempts)
 		require.Equal(t, count, details.Stats.NativeSIPMetadataRetentionRefusedPacketProducts)
+		require.Equal(t, count, details.Stats.ApplicationFilterRejectedPacketProducts)
 		require.EqualValues(t, 8, details.Stats.PacketsDropped)
 		body, err = TopologyToJSON(&management.TopologyResponse{Processor: node}, true)
 		require.NoError(t, err)
@@ -49,6 +52,7 @@ func TestNativeAnalysisLossJSONUsesIndependentSourceAndBatchCounts(t *testing.T)
 		require.Equal(t, proto.Uint64(5), topology.PacketBatchReports.Reports[0].Stats.NativeOriginalConversionFailedAttempts)
 		require.Equal(t, proto.Uint64(6), topology.PacketBatchReports.Reports[0].Stats.NativeSipMetadataRetentionRefusedPacketProducts)
 		require.EqualValues(t, 3, topology.PacketBatchReports.Reports[0].Stats.Dropped)
+		require.Equal(t, proto.Uint64(4), topology.PacketBatchReports.Reports[0].Stats.ApplicationFilterRejectedPacketProducts)
 
 		body, err = StatusResponseToJSON(&management.StatusResponse{ProcessorStats: &management.ProcessorStats{PacketBatchReports: report}}, false)
 		require.NoError(t, err)
@@ -63,7 +67,10 @@ func TestNativeAnalysisLossJSONUsesIndependentSourceAndBatchCounts(t *testing.T)
 			require.Equal(t, original, *detached.Hunters[0].Stats.ForwardingMetadataEncodingErrorPacketProducts)
 			require.Equal(t, original, *detached.Hunters[0].Stats.NativeOriginalConversionFailedAttempts)
 			require.Equal(t, original, *detached.Hunters[0].Stats.NativeSIPMetadataRetentionRefusedPacketProducts)
+			require.Equal(t, original, *detached.Hunters[0].Stats.ApplicationFilterRejectedPacketProducts)
 		}
+		*batchStats.ApplicationFilterRejectedPacketProducts = 9
+		require.Equal(t, proto.Uint64(4), detached.PacketBatchReports.Reports[0].Stats.ApplicationFilterRejectedPacketProducts)
 		*batchStats.NativeAnalysisLostOriginalRecords = 9
 		require.Zero(t, detached.PacketBatchReports.Reports[0].Stats.GetNativeAnalysisLostOriginalRecords())
 		*batchStats.ForwardingMetadataEncodingErrorPacketProducts = 9

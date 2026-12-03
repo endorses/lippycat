@@ -778,6 +778,10 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 		return
 	}
 
+	// A custom protocol owner may retain inputs and publish them later. Only the
+	// fallback application matcher gives a final verdict at this point.
+	verdicts, _ := m.statsCollector.(interface{ RecordApplicationFilterVerdict(bool) })
+
 	ticker := time.NewTicker(m.config.BatchTimeout)
 	defer ticker.Stop()
 
@@ -992,8 +996,11 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					} else {
 						matched, filterIDs = m.applicationFilter.MatchPacketWithIDs(pktInfo.Packet)
 					}
-					if !matched && !radiusSelected {
-						// Packet didn't match application filter - skip it
+					rejected := !matched && !radiusSelected
+					if verdicts != nil {
+						verdicts.RecordApplicationFilterVerdict(rejected)
+					}
+					if rejected {
 						return
 					}
 					// Packet matched - count it and save filter IDs
@@ -1235,6 +1242,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var representationRefusedKnown bool
 	var handedOff uint64
 	var handedOffKnown bool
+	var appFilterRejected uint64
+	var appFilterReported bool
 	var captureQueueDestinationRefused, captureQueueShutdownRefused uint64
 	var captureQueueDestinationKnown, captureQueueShutdownKnown bool
 	var rawDestinationRefused uint64
@@ -1304,6 +1313,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	captured, matched := m.statsCollector.GetCaptured(), m.statsCollector.GetMatched()
 	if source, ok := m.statsCollector.(interface{ CounterSnapshot() counterutil.Snapshot }); ok {
 		snapshot := source.CounterSnapshot()
+		appFilterRejected, appFilterReported = snapshot.ApplicationFilterRejectedPacketProducts, snapshot.ApplicationFilterRejectedPacketProductsKnown
 		captured, matched, dropped = snapshot.Captured, snapshot.Matched, snapshot.Dropped
 		batchDrops, retirementDiscards, queueRefused = snapshot.PostCaptureDropped, snapshot.Retirement, snapshot.QueueRefusals
 		regularDrops, sipDrops, captureObservation.SIPDemoted = snapshot.RegularDropped, snapshot.SIPDropped, snapshot.SIPDemoted
@@ -1364,6 +1374,8 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 
 			CaptureQueueDestinationRefusedPacketProducts:      captureQueueDestinationRefused,
 			CaptureQueueDestinationRefusedPacketProductsKnown: captureQueueDestinationKnown,
+			ApplicationFilterRejectedPacketProducts:           appFilterRejected,
+			ApplicationFilterRejectedPacketProductsKnown:      appFilterReported,
 			CaptureQueueShutdownRefusedPacketProducts:         captureQueueShutdownRefused,
 			CaptureQueueShutdownRefusedPacketProductsKnown:    captureQueueShutdownKnown,
 

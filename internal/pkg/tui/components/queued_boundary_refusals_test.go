@@ -24,6 +24,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 			h.NativeAnalysisLostOriginalRecords, h.NativeAnalysisLostOriginalRecordsKnown = *count, true
 			h.NativeOriginalConversionFailedAttempts, h.NativeOriginalConversionFailedAttemptsKnown = *count, true
 			h.NativeSIPMetadataRetentionRefusedPacketProducts, h.NativeSIPMetadataRetentionRefusedPacketProductsKnown = *count, true
+			h.ApplicationFilterRejectedPacketProducts, h.ApplicationFilterRejectedPacketProductsKnown = *count, true
 			h.CaptureQueueDestinationRefusedPacketProducts, h.CaptureQueueDestinationRefusedPacketProductsKnown = *count, true
 			h.CaptureQueueShutdownRefusedPacketProducts, h.CaptureQueueShutdownRefusedPacketProductsKnown = *count, true
 		}
@@ -38,6 +39,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 			require.Contains(t, ansi.Strip(n.View()), "Native analysis lost original records: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "Native original conversion failures (attempts): "+want)
 			require.Contains(t, ansi.Strip(n.View()), "Native SIP metadata retention refusals (packet products): "+want)
+			require.Contains(t, ansi.Strip(n.View()), "Application-filter exclusions (input products): "+want)
 			require.Contains(t, ansi.Strip(n.View()), "Dequeued packet products refused by destination policy: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "Dequeued packet products refused by shutdown: "+want)
 			require.Contains(t, ansi.Strip(n.View()), "outside ordinary selection revalidation")
@@ -53,6 +55,7 @@ func TestQueuedBoundaryRefusalActualViewsAndIndependentRates(t *testing.T) {
 		require.Contains(t, ansi.Strip(s.View()), "Native analysis lost original records: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Native original conversion failures (attempts): "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Native SIP metadata retention refusals (packet products): "+want)
+		require.Contains(t, ansi.Strip(s.View()), "Application-filter exclusions (input products): "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Dequeued packet products refused by destination policy: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Dequeued packet products refused by shutdown: "+want)
 		require.Contains(t, ansi.Strip(s.View()), "Queued validation refusals outside ordinary selection revalidation.")
@@ -76,6 +79,7 @@ func TestQueuedBoundaryRefusalReceiverReportsRemainIndependent(t *testing.T) {
 		r.Reports[0].Stats.PrequeueBoundaryRefusedPacketProducts = count
 		r.Reports[0].Stats.NativeAnalysisLostOriginalRecords = count
 		r.Reports[0].Stats.NativeSipMetadataRetentionRefusedPacketProducts = count
+		r.Reports[0].Stats.ApplicationFilterRejectedPacketProducts = count
 		want := "unavailable"
 		if count != nil {
 			want = fmt.Sprint(*count)
@@ -105,6 +109,7 @@ func TestQueuedBoundaryRefusalReceiverReportsRemainIndependent(t *testing.T) {
 		require.Contains(t, ansi.Strip(n.View()), "Prequeue boundary refused packet products: "+want)
 		require.Contains(t, ansi.Strip(n.View()), "Native analysis lost original records: "+want)
 		require.Contains(t, ansi.Strip(n.View()), "Native SIP metadata retention refusals (packet products): "+want)
+		require.Contains(t, ansi.Strip(n.View()), "Application-filter exclusions (input products): "+want)
 		require.EqualValues(t, 7, s.GetDistributedStats().TotalPacketsDropped)
 		require.EqualValues(t, 11, s.GetDistributedStats().HunterContributions[0].QueuedBoundaryRefusedPacketProducts)
 		s.UpdateDistributedStats(nil, []ProcessorInfo{{Address: "receiver", PacketBatchReports: r}})

@@ -154,13 +154,14 @@ func TestForwardingMetadataEncodingLegacySignedCustodyCompatibility(t *testing.T
 }
 
 func TestNativePublicationLegacySignedCustodyCompatibility(t *testing.T) {
-	legacy := legacyStatsDescriptor(t, "native_original_conversion_failed_attempts", "native_sip_metadata_retention_refused_packet_products").Messages().ByName("PacketBatch")
+	legacy := legacyStatsDescriptor(t, "native_original_conversion_failed_attempts", "native_sip_metadata_retention_refused_packet_products", "application_filter_rejected_packet_products").Messages().ByName("PacketBatch")
 	signer, verifier := receiptAuthority(t, "native-conversion-authority")
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		message := custodyTestMessage(4)
 		message.Batch.Stats = &data.BatchStats{
 			CounterEpoch: "native-run", NativeOriginalConversionFailedAttempts: count,
 			NativeSipMetadataRetentionRefusedPacketProducts: count,
+			ApplicationFilterRejectedPacketProducts:         count,
 			ForwardingMetadataEncodingErrorPacketProducts:   proto.Uint64(2),
 		}
 		digest, err := BatchDigest(message.Batch)
@@ -181,6 +182,10 @@ func TestNativePublicationLegacySignedCustodyCompatibility(t *testing.T) {
 		require.NoError(t, verifier.Verify(receipt, message.Identity, restored))
 		require.Equal(t, count, restored.Stats.NativeOriginalConversionFailedAttempts)
 		require.Equal(t, count, restored.Stats.NativeSipMetadataRetentionRefusedPacketProducts)
+		require.Equal(t, count, restored.Stats.ApplicationFilterRejectedPacketProducts)
+		restored.Stats.ApplicationFilterRejectedPacketProducts = proto.Uint64(1)
+		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
+		restored.Stats.ApplicationFilterRejectedPacketProducts = count
 		restored.Stats.NativeSipMetadataRetentionRefusedPacketProducts = proto.Uint64(1)
 		require.Error(t, verifier.Verify(receipt, message.Identity, restored))
 		restored.Stats.NativeSipMetadataRetentionRefusedPacketProducts = count

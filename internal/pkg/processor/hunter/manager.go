@@ -148,6 +148,7 @@ type ConnectedHunter struct {
 	ForwardingMetadataEncodingErrorPacketProducts   *uint64 // nil: peer did not report metadata encoding errors
 	NativeOriginalConversionFailedAttempts          *uint64 // nil: peer did not report original conversion failures
 	NativeSIPMetadataRetentionRefusedPacketProducts *uint64 // nil: no native SIP metadata retention measurement
+	ApplicationFilterRejectedPacketProducts         *uint64 // nil: no ordinary application-filter verdict owner
 	CaptureQueueDestinationRefusedPacketProducts    *uint64 // nil: peer did not report this capture gate
 	CaptureQueueShutdownRefusedPacketProducts       *uint64 // nil: peer did not report this capture gate
 }
@@ -636,6 +637,7 @@ func (m *Manager) updateHeartbeat(ctx context.Context, contract *HeartbeatStream
 			hunter.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(stats.ForwardingMetadataEncodingErrorPacketProducts)
 			hunter.NativeOriginalConversionFailedAttempts = types.CloneOptionalUint64(stats.NativeOriginalConversionFailedAttempts)
 			hunter.NativeSIPMetadataRetentionRefusedPacketProducts = types.CloneOptionalUint64(stats.NativeSipMetadataRetentionRefusedPacketProducts)
+			hunter.ApplicationFilterRejectedPacketProducts = types.CloneOptionalUint64(stats.ApplicationFilterRejectedPacketProducts)
 			hunter.CaptureQueueDestinationRefusedPacketProducts = types.CloneOptionalUint64(stats.CaptureQueueDestinationRefusedPacketProducts)
 			hunter.CaptureQueueShutdownRefusedPacketProducts = types.CloneOptionalUint64(stats.CaptureQueueShutdownRefusedPacketProducts)
 			if stats.BestEffortHandedOffPacketProducts != nil {
@@ -884,6 +886,7 @@ func (m *Manager) GetAll(filterID string) []*ConnectedHunter {
 		snapshot.ForwardingMetadataEncodingErrorPacketProducts = types.CloneOptionalUint64(hunter.ForwardingMetadataEncodingErrorPacketProducts)
 		snapshot.NativeOriginalConversionFailedAttempts = types.CloneOptionalUint64(hunter.NativeOriginalConversionFailedAttempts)
 		snapshot.NativeSIPMetadataRetentionRefusedPacketProducts = types.CloneOptionalUint64(hunter.NativeSIPMetadataRetentionRefusedPacketProducts)
+		snapshot.ApplicationFilterRejectedPacketProducts = types.CloneOptionalUint64(hunter.ApplicationFilterRejectedPacketProducts)
 		snapshot.CaptureQueueDestinationRefusedPacketProducts = types.CloneOptionalUint64(hunter.CaptureQueueDestinationRefusedPacketProducts)
 		snapshot.CaptureQueueShutdownRefusedPacketProducts = types.CloneOptionalUint64(hunter.CaptureQueueShutdownRefusedPacketProducts)
 		if hunter.BestEffortHandedOffPacketProducts != nil {

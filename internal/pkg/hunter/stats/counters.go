@@ -31,6 +31,20 @@ func (c *Collector) CounterMetadata() (string, bool) {
 
 func (c *Collector) MarkCountersSaturated() { c.counterSaturated.Store(true) }
 
+// RecordApplicationFilterVerdict qualifies this source after its first final
+// ordinary application-filter decision. A passing verdict can establish zero.
+func (c *Collector) RecordApplicationFilterVerdict(rejected bool) {
+	if !rejected && c.applicationFilterReported.Load() {
+		return
+	}
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	c.applicationFilterReported.Store(true)
+	if rejected {
+		counterutil.Add(&c.applicationFilterRejected, 1, &c.counterSaturated)
+	}
+}
+
 // EnableSelectionCounters marks a packet producer available for this source.
 func (c *Collector) EnableSelectionCounters() {
 	c.counterMu.Lock()
@@ -85,6 +99,8 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 	discardsKnown := c.discardStagesKnown.Load()
 	prequeueRefused := c.prequeueBoundaryRefusedPacketProducts.Load()
 	s := counterutil.Snapshot{Epoch: c.counterEpoch,
+		ApplicationFilterRejectedPacketProducts:           c.applicationFilterRejected.Load(),
+		ApplicationFilterRejectedPacketProductsKnown:      c.applicationFilterReported.Load(),
 		CaptureQueueDestinationRefusedPacketProducts:      c.captureQueueDestinationRefused.Load(),
 		CaptureQueueShutdownRefusedPacketProducts:         c.captureQueueShutdownRefused.Load(),
 		CaptureQueueDestinationRefusedPacketProductsKnown: c.captureQueueGateKnown && c.rawDestinationRefusedKnown,

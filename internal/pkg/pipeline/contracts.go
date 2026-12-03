@@ -336,11 +336,13 @@ type BatchStats struct {
 	ForwardingMetadataEncodingErrorPacketProducts        uint64
 	NativeOriginalConversionFailedAttempts               uint64
 	NativeSIPMetadataRetentionRefusedPacketProducts      uint64
+	ApplicationFilterRejectedPacketProducts              uint64
 	CaptureQueueDestinationRefusedPacketProducts         uint64
 	CaptureQueueShutdownRefusedPacketProducts            uint64
 	ForwardingMetadataEncodingErrorPacketProductsKnown   bool
 	NativeOriginalConversionFailedAttemptsKnown          bool
 	NativeSIPMetadataRetentionRefusedPacketProductsKnown bool
+	ApplicationFilterRejectedPacketProductsKnown         bool
 	CaptureQueueDestinationRefusedPacketProductsKnown    bool
 	CaptureQueueShutdownRefusedPacketProductsKnown       bool
 	// BestEffortHandedOffPacketProducts counts successful local whole-message

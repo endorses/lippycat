@@ -2717,8 +2717,13 @@ type HunterStats struct {
 	// exhausts its payload or descriptor allowance. Source epoch and saturation apply.
 	// Absent without a reporting owner. May overlap legacy drops; never add to them.
 	NativeSipMetadataRetentionRefusedPacketProducts *uint64 `protobuf:"varint,79,opt,name=native_sip_metadata_retention_refused_packet_products,json=nativeSipMetadataRetentionRefusedPacketProducts,proto3,oneof" json:"native_sip_metadata_retention_refused_packet_products,omitempty"`
-	unknownFields                                   protoimpl.UnknownFields
-	sizeCache                                       protoimpl.SizeCache
+	// Dequeued input products excluded by a final ordinary application-filter miss.
+	// Excludes provisional native decisions and products admitted by RADIUS selection.
+	// Reported after the first such decision, including a pass. Source epoch and
+	// saturation apply. Intentional exclusions do not increment the legacy drop count.
+	ApplicationFilterRejectedPacketProducts *uint64 `protobuf:"varint,80,opt,name=application_filter_rejected_packet_products,json=applicationFilterRejectedPacketProducts,proto3,oneof" json:"application_filter_rejected_packet_products,omitempty"`
+	unknownFields                           protoimpl.UnknownFields
+	sizeCache                               protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -3300,6 +3305,13 @@ func (x *HunterStats) GetCaptureQueueShutdownRefusedPacketProducts() uint64 {
 func (x *HunterStats) GetNativeSipMetadataRetentionRefusedPacketProducts() uint64 {
 	if x != nil && x.NativeSipMetadataRetentionRefusedPacketProducts != nil {
 		return *x.NativeSipMetadataRetentionRefusedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetApplicationFilterRejectedPacketProducts() uint64 {
+	if x != nil && x.ApplicationFilterRejectedPacketProducts != nil {
+		return *x.ApplicationFilterRejectedPacketProducts
 	}
 	return 0
 }
@@ -13902,7 +13914,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xc16\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xd47\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -13988,7 +14000,8 @@ const file_management_proto_rawDesc = "" +
 	"*native_original_conversion_failed_attempts\x18L \x01(\x04H\x19R&nativeOriginalConversionFailedAttempts\x88\x01\x01\x12l\n" +
 	"1capture_queue_destination_refused_packet_products\x18M \x01(\x04H\x1aR,captureQueueDestinationRefusedPacketProducts\x88\x01\x01\x12f\n" +
 	".capture_queue_shutdown_refused_packet_products\x18N \x01(\x04H\x1bR)captureQueueShutdownRefusedPacketProducts\x88\x01\x01\x12s\n" +
-	"5native_sip_metadata_retention_refused_packet_products\x18O \x01(\x04H\x1cR/nativeSipMetadataRetentionRefusedPacketProducts\x88\x01\x01B\x16\n" +
+	"5native_sip_metadata_retention_refused_packet_products\x18O \x01(\x04H\x1cR/nativeSipMetadataRetentionRefusedPacketProducts\x88\x01\x01\x12a\n" +
+	"+application_filter_rejected_packet_products\x18P \x01(\x04H\x1dR'applicationFilterRejectedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -14017,7 +14030,8 @@ const file_management_proto_rawDesc = "" +
 	"+_native_original_conversion_failed_attemptsB4\n" +
 	"2_capture_queue_destination_refused_packet_productsB1\n" +
 	"/_capture_queue_shutdown_refused_packet_productsB8\n" +
-	"6_native_sip_metadata_retention_refused_packet_products\"\x95\x02\n" +
+	"6_native_sip_metadata_retention_refused_packet_productsB.\n" +
+	",_application_filter_rejected_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

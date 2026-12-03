@@ -44,7 +44,7 @@ func TestFiniteBestEffortHTTPPublishesCompletedOriginalsInOrder(t *testing.T) {
 	h, err := New(Config{HunterID: "finite-http", ProcessorAddr: "127.0.0.1:55555", OfflineFiles: []string{input},
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "deny",
 		SupportedFilterTypes: protocolcatalog.MustLookup("http").SupportedFilterTypes,
-		BatchSize:            10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 520,
+		BatchSize:            10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 520 + finiteMessageProofBytes("selected-host"),
 		HTTPPacketProcessorFactory: func(ctx context.Context, h *Hunter) (*httpcapture.HTTPPacketProcessor, error) {
 			return httpcapture.NewHTTPPacketProcessor(ctx, h, httpcapture.NewContentFilter(httpcapture.ContentFilterConfig{HostPatterns: []string{"example.test"}}), nativeConfig)
 		}})

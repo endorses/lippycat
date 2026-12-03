@@ -146,7 +146,7 @@ func TestFiniteBestEffortResumesActiveDNSFileAcrossPacketStreamReplacement(t *te
 		batches:              make(chan finiteDNSReplayBatch, 2*len(originals)),
 		eof:                  make(chan uint32, 2),
 	}
-	h, owners := newFiniteDNSFileHunter(t, peer, originals, 2)
+	h, owners := newFiniteDNSFileHunter(t, peer, originals, 2, rule)
 	owner := <-owners
 	ctx, _, done := runFiniteHunter(t, h)
 	first := requireFiniteDNSReplayOpening(t, peer, 1)

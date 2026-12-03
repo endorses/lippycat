@@ -1,6 +1,11 @@
 package pipeline
 
-import "strings"
+import (
+	"strings"
+	"unsafe"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
+)
 
 // RemoteSignallingSelection freezes the original dialog selection without
 // retaining parser headers, a packet callback, or a new server authorization.
@@ -109,4 +114,41 @@ func (p *LocalSelectionProof) clone(detachIDs bool) *LocalSelectionProof {
 		out.RADIUSInherited = append(out.RADIUSInherited, cloneSet(s))
 	}
 	return out
+}
+
+// RetainedBytes charges detached proof descriptors, logical map headers and entries,
+// and their ID text. Multipart groups already have their own bounded owner.
+func (p *LocalSelectionProof) RetainedBytes() uint64 {
+	if p == nil {
+		return 0
+	}
+	total := uint64(unsafe.Sizeof(*p))
+	setBytes := func(set SelectionTokenSet) {
+		if set == nil {
+			return
+		}
+		total, _ = counterutil.Sum(total, uint64(unsafe.Sizeof(set)))
+		for id, token := range set {
+			total, _ = counterutil.Sum(total, uint64(unsafe.Sizeof(id)+unsafe.Sizeof(token)))
+			total, _ = counterutil.Sum(total, uint64(len(id)))
+		}
+	}
+	setBytes(p.Direct)
+	for _, sets := range [][]SelectionTokenSet{p.Owners, p.RADIUSDirect, p.RADIUSInherited} {
+		for _, set := range sets {
+			total, _ = counterutil.Sum(total, uint64(unsafe.Sizeof(set)))
+			setBytes(set)
+		}
+	}
+	if remote := p.RemoteSignalling; remote != nil {
+		total, _ = counterutil.Sum(total, uint64(unsafe.Sizeof(*remote)))
+		for _, text := range []string{remote.CallID, remote.FromTag, remote.ToTag, remote.Method, remote.CSeqMethod, remote.ProcessorID} {
+			total, _ = counterutil.Sum(total, uint64(len(text)))
+		}
+		for _, id := range remote.InheritedFilterIDs {
+			total, _ = counterutil.Sum(total, uint64(unsafe.Sizeof(id)))
+			total, _ = counterutil.Sum(total, uint64(len(id)))
+		}
+	}
+	return total
 }

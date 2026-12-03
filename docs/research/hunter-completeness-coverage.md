@@ -7408,12 +7408,13 @@ and [hunter send tests](../../internal/pkg/hunter/voip_sms_group_selection_test.
 
 ### Disk overflow selection proof retention
 
-Best-effort disk overflow reserves shared forwarding metadata before keeping
-copies of local selection proofs. That allowance covers their descriptors,
-logical token maps and detached filter IDs. Replay transfers each packet's
-proof and charge after verifying the file contents and successfully removing
-the record. Failed writes, rejected reads and retirement release both the
-charge and any retained multipart references.
+Best-effort disk overflow reserves forwarding metadata for its proof
+directory. A successful write adopts the proof credits already held by the
+packet queue. The buffer makes a separately funded detached copy when a
+caller supplies a borrowed proof. Replay transfers each packet's proof and charge
+after verifying the file contents and successfully removing the record.
+Failed writes preserve the forwarding owner's charge while rejected reads
+and retirement release the disk owner's charge and multipart references.
 
 The regressions show that pressure from independent owners preserves the
 record for retry. A head record whose prefix or native metadata cannot fit
@@ -7424,6 +7425,23 @@ final release.
 [Disk sidecar tests](../../internal/pkg/hunter/buffer/selection_sidecar_test.go),
 [forwarding budget tests](../../internal/pkg/hunter/forwarding/payload_budget_test.go)
 and [multipart custody tests](../../internal/pkg/hunter/buffer/multipart_selection_test.go).
+
+### Local selection proof retention from forwarding admission
+
+Ordinary memory batches and finite replay reserve local selection proof
+descriptors, logical token maps and detached filter IDs with their packet
+backing. The queue retains that credit after the native selection callback
+releases its own work. The native tap coexistence check accounts for the
+proof and shared backing before waiting for forwarding space.
+
+Exact-limit tests admit one packet and its entire proof, reject the same
+product one byte below that allowance, and verify release after handoff or
+disposal. Overflow writes transfer the existing credit on commit. Rejected
+writes and mismatched pools preserve the original owner. Reduced RADIUS
+proofs and multipart group ownership also survive the transfer.
+[Forwarding admission tests](../../internal/pkg/hunter/forwarding/local_selection_budget_test.go),
+[disk transfer tests](../../internal/pkg/hunter/buffer/selection_sidecar_test.go) and
+[native tap coexistence tests](../../internal/pkg/processor/source/finite_payload_test.go).
 
 ### HTTP packet framing in effective configuration
 
@@ -7509,6 +7527,16 @@ preserve the distinction between absent and measured-zero values.
 [DNS packet owner tests](../../internal/pkg/dns/packet_processor_test.go),
 [hunter pipeline tests](../../internal/pkg/hunter/dns_native_path_test.go) and
 [processor batch reports](../../internal/pkg/processor/packet_batch_reports_integration_test.go).
+
+### Native tap capture loss and shutdown disposal
+
+The processor's virtual hunter uses the native tap's regular and SIP
+capture-lane failures plus the upstream capture stage count to report
+`capture_losses`. The regression abandons one selected packet at shutdown
+and observes one shutdown discard and one legacy drop with zero capture
+loss. Independent cases verify each capture lane, upstream loss and
+saturation.
+[Virtual hunter regression](../../internal/pkg/processor/native_capture_loss_test.go).
 
 ### Native loopback originals through finite hunter replay
 

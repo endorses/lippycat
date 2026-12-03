@@ -35,8 +35,8 @@ func (p *PacketEnvelope) CaptureEvidenceAdmissionBytes() (uint64, error) {
 }
 
 func (p *PacketEnvelope) captureEvidenceAdmissionBytes(other uint64) (uint64, error) {
-	for _, bytes := range []uint64{p.borrowedCaptureSelectionProofBytes(), p.learnedCaptureEvidenceBytes()} {
-		if bytes > math.MaxUint64-other {
+	for _, bytes := range []uint64{p.borrowedCaptureSelectionProofBytes(), p.learnedCaptureEvidenceBytes(), p.LocalSelection.RetainedBytes()} {
+		if bytes == math.MaxUint64 || bytes > math.MaxUint64-other {
 			return 0, payloadbudget.ErrTooLarge
 		}
 		other += bytes
@@ -55,6 +55,8 @@ type forwardingCaptureEvidence struct {
 	proofLease  *payloadbudget.Lease
 	learned     *evidence.LearnedCaptureEvidence
 	learnedCost *payloadbudget.MetadataCredit
+	local       *LocalSelectionProof
+	localCost   *payloadbudget.MetadataCredit
 }
 
 func (p *PacketEnvelope) prepareForwardingCaptureEvidence(credit *payloadbudget.MetadataCredit) (forwardingCaptureEvidence, error) {
@@ -67,16 +69,23 @@ func (p *PacketEnvelope) prepareForwardingCaptureEvidence(credit *payloadbudget.
 		proofLease.Release()
 		return forwardingCaptureEvidence{}, err
 	}
+	localCost, err := credit.Split(p.LocalSelection.RetainedBytes())
+	if err != nil {
+		learnedCost.Close()
+		proofLease.Release()
+		return forwardingCaptureEvidence{}, err
+	}
 	learned := p.LearnedCaptureEvidence
 	if p.learnedCaptureEvidenceBorrowed {
 		learned = proto.Clone(learned).(*evidence.LearnedCaptureEvidence)
 	}
-	return forwardingCaptureEvidence{proof: proof, proofLease: proofLease, learned: learned, learnedCost: learnedCost}, nil
+	return forwardingCaptureEvidence{proof: proof, proofLease: proofLease, learned: learned, learnedCost: learnedCost, local: p.LocalSelection.CloneOwnedIDs(), localCost: localCost}, nil
 }
 
 func (e forwardingCaptureEvidence) release() {
 	e.proofLease.Release()
 	e.learnedCost.Close()
+	e.localCost.Close()
 }
 
 func (p *PacketEnvelope) installForwardingCaptureEvidence(e forwardingCaptureEvidence) {
@@ -84,4 +93,5 @@ func (p *PacketEnvelope) installForwardingCaptureEvidence(e forwardingCaptureEvi
 	p.LearnedCaptureEvidence = e.learned
 	p.learnedCaptureEvidenceBorrowed = false
 	p.learnedCaptureEvidenceCredit = e.learnedCost
+	p.AdoptForwardingLocalSelection(e.local, e.localCost)
 }

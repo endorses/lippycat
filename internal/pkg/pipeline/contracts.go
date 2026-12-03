@@ -211,6 +211,8 @@ type PacketEnvelope struct {
 	captureSelectionProofLease     *payloadbudget.Lease
 	learnedCaptureEvidenceBorrowed bool
 	learnedCaptureEvidenceCredit   *payloadbudget.MetadataCredit
+	localSelectionCredit           *payloadbudget.MetadataCredit
+	localSelectionDetached         bool
 	decodeOnce                     sync.Once
 	selectionReleaseOnce           sync.Once
 	packet                         gopacket.Packet
@@ -556,6 +558,8 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	p.captureSelectionProofLease = nil
 	learnedCredit := p.learnedCaptureEvidenceCredit
 	p.learnedCaptureEvidenceCredit = nil
+	localCredit := p.localSelectionCredit
+	p.localSelectionCredit = nil
 	prepared := p.preparedMetadata
 	p.preparedMetadata = nil
 	p.forwardingPayloadReleased = true
@@ -563,6 +567,7 @@ func (p *PacketEnvelope) ReleaseForwardingPayload() {
 	prepared.release()
 	proofLease.Release()
 	learnedCredit.Close()
+	localCredit.Close()
 	lease.Release()
 	p.retainedReleaseOnce.Do(func() {
 		if p.ReleaseRetainedPacket != nil {

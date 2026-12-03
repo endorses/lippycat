@@ -983,7 +983,7 @@ func (m *Manager) ForwardPackets(wg *sync.WaitGroup) {
 					if matcher, ok := m.applicationFilter.(capturepolicy.SelectionProofMatcher); ok {
 						var proof capturepolicy.FilterSelectionProof
 						matched, filterIDs, proof = matcher.MatchPacketWithSelectionProof(pktInfo.Packet)
-						localSelection = (&pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(proof)}).Clone()
+						localSelection = &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet(proof)}
 					} else {
 						matched, filterIDs = m.applicationFilter.MatchPacketWithIDs(pktInfo.Packet)
 					}
@@ -1650,16 +1650,7 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
 		return
 	}
-	var selection []*pipeline.LocalSelectionProof
-	for i, envelope := range batch.Packets {
-		if envelope.LocalSelection != nil {
-			if selection == nil {
-				selection = make([]*pipeline.LocalSelectionProof, len(batch.Packets))
-			}
-			selection[i] = envelope.LocalSelection
-		}
-	}
-	if err := m.diskBuffer.WriteWithSelection(wireBatch, selection); err != nil {
+	if err := m.diskBuffer.WriteForwardingBatch(wireBatch, batch.Packets); err != nil {
 		logger.Warn("Disk overflow admission failed, dropping batch",
 			"sequence", batch.Sequence, "packets", len(batch.Packets), "error", err)
 		count := uint64(len(batch.Packets))

@@ -95,7 +95,7 @@ type finiteDNSFilePeer interface {
 	management.ManagementServiceServer
 }
 
-func newFiniteDNSFileHunter(t *testing.T, peer finiteDNSFilePeer, originals []capture.PacketInfo, passes uint32) (*Hunter, <-chan *dnscapture.PacketProcessor) {
+func newFiniteDNSFileHunter(t *testing.T, peer finiteDNSFilePeer, originals []capture.PacketInfo, passes uint32, filterID string) (*Hunter, <-chan *dnscapture.PacketProcessor) {
 	t.Helper()
 	input := filepath.Join(t.TempDir(), "active-dns.pcap")
 	file, err := os.Create(input)
@@ -122,7 +122,7 @@ func newFiniteDNSFileHunter(t *testing.T, peer finiteDNSFilePeer, originals []ca
 		HunterID: "edge", ProcessorAddr: listener.Addr().String(), OfflineFiles: []string{input}, OfflinePasses: &passes,
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key,
 		NoFilterPolicy: "deny", SupportedFilterTypes: protocolcatalog.MustLookup("dns").SupportedFilterTypes,
-		BatchSize: 10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 640,
+		BatchSize: 10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 640 + finiteMessageProofBytes(filterID),
 		Failover: failover.Config{AttemptTimeout: time.Second, ReconnectAttempts: 1},
 	})
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func TestFinitePolicyReplacementRefusesWhileNativeOutputIsPaused(t *testing.T) {
 	peer := &pausedFilePolicyPeer{
 		initial: dnsNativeRule("original-rule", domain), updates: make(chan *management.FilterUpdate, 1), streamJoined: make(chan struct{}),
 	}
-	h, owners := newFiniteDNSFileHunter(t, peer, originals, 1)
+	h, owners := newFiniteDNSFileHunter(t, peer, originals, 1, peer.initial.Id)
 	dns := <-owners
 	ctx, _, done := runFiniteHunter(t, h)
 	require.Eventually(t, func() bool { return len(h.batchQueue) == 1 && dns.Stats().RetainedPackets > 0 }, time.Second, time.Millisecond)

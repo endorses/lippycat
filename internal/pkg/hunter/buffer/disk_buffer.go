@@ -159,6 +159,20 @@ func (b *DiskOverflowBuffer) Write(batch *data.PacketBatch) error {
 // WriteWithSelection binds local-only evidence to the exact stored protobuf.
 // This sidecar exists only for this buffer owner; startup discards old files.
 func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selection []*pipeline.LocalSelectionProof) error {
+	return b.write(batch, selection, nil)
+}
+
+// WriteForwardingBatch transfers the admitted packet proofs and their existing
+// credits only after the wire record is committed. A failed write leaves the
+// caller owning every packet and its forwarding reservation.
+func (b *DiskOverflowBuffer) WriteForwardingBatch(batch *data.PacketBatch, packets []*pipeline.PacketEnvelope) error {
+	if batch == nil || len(packets) != len(batch.Packets) {
+		return errors.New("forwarding packet count differs from overflow batch")
+	}
+	return b.write(batch, nil, packets)
+}
+
+func (b *DiskOverflowBuffer) write(batch *data.PacketBatch, selection []*pipeline.LocalSelectionProof, packets []*pipeline.PacketEnvelope) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -194,7 +208,12 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	}
 	// Only this disk owner can carry the group across an overflow write.
 	// Roll back any references acquired before a later refusal or write error.
-	sidecar, err := retainDiskSelection(selection, b.selectionPool)
+	var sidecar *selectionSidecar
+	if packets != nil {
+		sidecar, err = stageForwardingSelection(packets, b.selectionPool)
+	} else {
+		sidecar, err = retainDiskSelection(selection, b.selectionPool)
+	}
 	if err != nil {
 		return err
 	}
@@ -241,6 +260,7 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 		return fmt.Errorf("%w: write buffer file: %w", ErrDiskWrite, errors.Join(err, removeErr))
 	}
 	b.writeSequence++
+	sidecar.commitForwardingSelection(packets)
 	b.admitted[sequence] = admittedRecord{packets: uint64(len(batch.Packets)), bytes: needed, selectionVersion: 1, payloadHash: sha256.Sum256(pbData), selection: sidecar}
 	if sidecar != nil {
 		b.pinnedSelectionBytes += sidecar.bytes

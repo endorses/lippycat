@@ -34,7 +34,7 @@ func TestFiniteBestEffortNativeMailDetachesOrderedPublication(t *testing.T) {
 	h, err := New(Config{HunterID: "finite-mail", ProcessorAddr: "127.0.0.1:55555", OfflineFiles: []string{input},
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "deny",
 		SupportedFilterTypes: protocolcatalog.MustLookup("email").SupportedFilterTypes,
-		BatchSize:            10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 640})
+		BatchSize:            10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 640 + finiteMessageProofBytes("selected-subject")})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	h.ctx, h.cancel = ctx, cancel

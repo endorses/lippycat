@@ -133,6 +133,9 @@ func (c *MetadataCredit) Split(bytes uint64) (*MetadataCredit, error) {
 	return &MetadataCredit{pool: p, remaining: bytes}, nil
 }
 
+// OwnedBy reports which pool funded this credit. A nil credit has no owner.
+func (c *MetadataCredit) OwnedBy(pool *Pool) bool { return c != nil && c.pool == pool }
+
 func (c *MetadataCredit) Remaining() uint64 {
 	if c == nil {
 		return 0

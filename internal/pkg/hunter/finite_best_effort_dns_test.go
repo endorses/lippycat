@@ -14,11 +14,21 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	dnscapture "github.com/endorses/lippycat/internal/pkg/dns"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 )
+
+// These paused publication fixtures leave capacity for one completed message.
+// Its contribution has an empty direct set and one inherited rule.
+func finiteMessageProofBytes(id string) uint64 {
+	return (&pipeline.LocalSelectionProof{
+		Direct: pipeline.SelectionTokenSet{},
+		Owners: []pipeline.SelectionTokenSet{{id: {1}}},
+	}).RetainedBytes()
+}
 
 func TestFiniteBestEffortNativeDNSDetachesOrderedPublication(t *testing.T) {
 	const domain = "selected.example.test"
@@ -37,7 +47,7 @@ func TestFiniteBestEffortNativeDNSDetachesOrderedPublication(t *testing.T) {
 	h, err := New(Config{HunterID: "finite-dns", ProcessorAddr: "127.0.0.1:55555", OfflineFiles: []string{input},
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key, NoFilterPolicy: "deny",
 		SupportedFilterTypes: protocolcatalog.MustLookup("dns").SupportedFilterTypes,
-		BatchSize:            10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 640})
+		BatchSize:            10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 640 + finiteMessageProofBytes("selected-domain")})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	h.ctx, h.cancel = ctx, cancel

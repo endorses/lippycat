@@ -23,51 +23,21 @@ type selectionSidecar struct {
 	bytes     uint64
 }
 
-// The retained-data model charges descriptors, logical map headers and entries,
-// and their ID text. Multipart groups already have their own bounded owner.
-func selectionBytes(p *pipeline.LocalSelectionProof) uint64 {
-	if p == nil {
-		return 0
+func selectionDirectoryBytes(count int) uint64 {
+	const entry = uint64(unsafe.Sizeof(diskSelection{}))
+	if uint64(count) > math.MaxUint64/entry {
+		return math.MaxUint64
 	}
-	total := uint64(unsafe.Sizeof(*p))
-	setBytes := func(set pipeline.SelectionTokenSet) {
-		if set == nil {
-			return
-		}
-		total = saturatedAdd(total, uint64(unsafe.Sizeof(set)))
-		for id, token := range set {
-			total = saturatedAdd(total, uint64(unsafe.Sizeof(id)+unsafe.Sizeof(token)))
-			total = saturatedAdd(total, uint64(len(id)))
-		}
-	}
-	setBytes(p.Direct)
-	for _, sets := range [][]pipeline.SelectionTokenSet{p.Owners, p.RADIUSDirect, p.RADIUSInherited} {
-		for _, set := range sets {
-			total = saturatedAdd(total, uint64(unsafe.Sizeof(set)))
-			setBytes(set)
-		}
-	}
-	if remote := p.RemoteSignalling; remote != nil {
-		total = saturatedAdd(total, uint64(unsafe.Sizeof(*remote)))
-		for _, text := range []string{remote.CallID, remote.FromTag, remote.ToTag, remote.Method, remote.CSeqMethod, remote.ProcessorID} {
-			total = saturatedAdd(total, uint64(len(text)))
-		}
-		for _, id := range remote.InheritedFilterIDs {
-			total = saturatedAdd(total, uint64(unsafe.Sizeof(id)))
-			total = saturatedAdd(total, uint64(len(id)))
-		}
-	}
-	return total
+	return saturatedAdd(uint64(unsafe.Sizeof(selectionSidecar{})), uint64(count)*entry)
 }
 
 func retainDiskSelection(proofs []*pipeline.LocalSelectionProof, pool *payloadbudget.Pool) (*selectionSidecar, error) {
 	if len(proofs) == 0 {
 		return nil, nil
 	}
-	total := uint64(unsafe.Sizeof(selectionSidecar{}))
+	total := selectionDirectoryBytes(len(proofs))
 	for _, proof := range proofs {
-		total = saturatedAdd(total, uint64(unsafe.Sizeof(diskSelection{})))
-		total = saturatedAdd(total, selectionBytes(proof))
+		total = saturatedAdd(total, proof.RetainedBytes())
 	}
 	if total == math.MaxUint64 {
 		return nil, payloadbudget.ErrTooLarge
@@ -82,7 +52,7 @@ func retainDiskSelection(proofs []*pipeline.LocalSelectionProof, pool *payloadbu
 			continue
 		}
 		item := &s.entries[i]
-		item.credit, err = credit.Split(selectionBytes(proof))
+		item.credit, err = credit.Split(proof.RetainedBytes())
 		if err != nil {
 			s.release()
 			return nil, err
@@ -94,6 +64,57 @@ func retainDiskSelection(proofs []*pipeline.LocalSelectionProof, pool *payloadbu
 		item.proof = proof.CloneOwnedIDs()
 	}
 	return s, nil
+}
+
+// The sender exclusively owns packets through the write. Only the directory and
+// independent group references change owners before the record is committed.
+func stageForwardingSelection(packets []*pipeline.PacketEnvelope, pool *payloadbudget.Pool) (*selectionSidecar, error) {
+	var sidecar *selectionSidecar
+	for i, packet := range packets {
+		if packet == nil {
+			sidecar.release()
+			return nil, errors.New("nil packet in overflow batch")
+		}
+		proof := packet.LocalSelection
+		if proof == nil {
+			continue
+		}
+		if !packet.HasForwardingLocalSelection(pool) {
+			sidecar.release()
+			return nil, errors.New("local selection is not owned by the overflow forwarding pool")
+		}
+		if sidecar == nil {
+			directory, err := pool.TryMetadataCredit(selectionDirectoryBytes(len(packets)))
+			if err != nil {
+				return nil, err
+			}
+			sidecar = &selectionSidecar{entries: make([]diskSelection, len(packets)), directory: directory, bytes: directory.Remaining()}
+		}
+		if proof.MultipartSMS != nil && !proof.MultipartSMS.Retain() {
+			sidecar.release()
+			return nil, errors.New("cannot retain multipart SMS selection for overflow")
+		}
+		if pool == nil {
+			// Legacy unbudgeted callers keep inspecting their sealed envelope.
+			// No forwarding credit exists to transfer in this mode.
+			proof = proof.CloneOwnedIDs()
+		}
+		sidecar.entries[i].proof = proof
+	}
+	return sidecar, nil
+}
+
+func (s *selectionSidecar) commitForwardingSelection(packets []*pipeline.PacketEnvelope) {
+	if s == nil || s.directory == nil {
+		return
+	}
+	for i, packet := range packets {
+		if s.entries[i].proof != nil {
+			credit := packet.TakeForwardingLocalSelectionCredit()
+			s.entries[i].credit = credit
+			s.bytes += credit.Remaining()
+		}
+	}
 }
 
 func (s *selectionSidecar) release() {
@@ -121,8 +142,7 @@ func (s *selectionSidecar) transferTo(batch *pipeline.PacketBatch) {
 			continue
 		}
 		packet := batch.Packets[i]
-		packet.LocalSelection = item.proof
-		packet.ReleaseRetainedPacket = item.credit.Close
+		packet.AdoptForwardingLocalSelection(item.proof, item.credit)
 		if item.proof.MultipartSMS != nil {
 			packet.ReleaseSIPResult = item.proof.MultipartSMS.Release
 		}

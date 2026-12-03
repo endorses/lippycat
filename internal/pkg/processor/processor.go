@@ -1370,7 +1370,7 @@ func (p *Processor) SynthesizeVirtualHunter() *management.ConnectedHunter {
 		}
 		return total
 	}
-	captureLosses := sum(stats.PacketsDropped, upstreamLosses.Capture)
+	captureLosses := sum(stats.CaptureBufferRegularDrops, stats.CaptureBufferSIPDrops, upstreamLosses.Capture)
 	analysisLosses := sum(eventRuntimeStats.Invalid, eventRuntimeStats.Dropped, eventRuntimeStats.ReassemblyEvicted, eventRuntimeStats.ReassemblyRejected, eventRuntimeStats.ReassemblyAborts, upstreamLosses.Analysis)
 	queueLosses := sum(eventDispatcherStats.Dropped, eventDispatcherStats.SinkDropped, upstreamLosses.Queue)
 	var selectionRevalidationRejected *uint64

@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/protocolcatalog"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/gopacket"
@@ -53,10 +54,11 @@ func TestFiniteBestEffortImmediateRTPPreservesOriginalsUnderPause(t *testing.T) 
 	}
 	require.NoError(t, file.Close())
 	_, certificate, key, _ := rawIntegrationCertificate(t)
+	proofBytes := (&pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"media-ip": {1}}}).RetainedBytes()
 	h, err := New(Config{HunterID: "finite-rtp", ProcessorAddr: "127.0.0.1:55555", OfflineFiles: []string{input},
 		TLSEnabled: true, TLSCAFile: certificate, TLSCertFile: certificate, TLSKeyFile: key,
 		VoIPMode: true, NoFilterPolicy: "deny", SupportedFilterTypes: protocolcatalog.MustLookup("voip").SupportedFilterTypes,
-		BatchSize: 10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 256})
+		BatchSize: 10, BatchTimeout: time.Hour, BatchQueueSize: 1, BufferSize: 2, ForwardingPayloadBytes: 256 + proofBytes})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	h.ctx, h.cancel = ctx, cancel

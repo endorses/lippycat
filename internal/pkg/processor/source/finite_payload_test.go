@@ -190,3 +190,30 @@ func TestLocalFiniteFragmentGroupChargedOnceAcrossHandoff(t *testing.T) {
 	env.ReleaseForwardingPayload()
 	require.Zero(t, source.ForwardingPayloadSnapshot().Bytes)
 }
+
+func TestFiniteForwardingProofCoexistsWithAliasedRawHolder(t *testing.T) {
+	proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"current": {1}}}
+	raw := finitePayloadPacket(8)
+	signed := []byte{1, 2, 3}
+	needed := uint64(len(raw.Packet.Data())+len(signed)) + proof.RetainedBytes()
+	for _, limit := range []uint64{needed - 1, needed} {
+		s := payloadSource(t, limit)
+		require.NoError(t, s.finitePayload.acquire(t.Context(), raw))
+		env := &pipeline.PacketEnvelope{Data: raw.Packet.Data()[:4], LocalSelection: proof}
+		env.BorrowCaptureSelectionProof(signed)
+		actual, err := s.finiteForwardingRequirement(env, 0)
+		require.NoError(t, err)
+		require.Equal(t, needed, actual)
+		err = s.waitFiniteForwardingPayload(env)
+		if limit < needed {
+			require.ErrorIs(t, err, ErrFinitePayloadCoexistence)
+			require.EqualValues(t, len(raw.Packet.Data()), s.ForwardingPayloadSnapshot().Bytes)
+		} else {
+			require.NoError(t, err)
+			require.Equal(t, needed, s.ForwardingPayloadSnapshot().Bytes)
+		}
+		env.ReleaseForwardingPayload()
+		s.finitePayload.release()
+		require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	}
+}

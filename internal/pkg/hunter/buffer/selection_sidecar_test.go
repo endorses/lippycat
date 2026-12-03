@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/stretchr/testify/require"
@@ -96,7 +97,7 @@ func TestDiskSelectionChargeCoversDetachedProofAndExactFit(t *testing.T) {
 	// retained remote string including the extra slice element descriptor.
 	mapCost := uint64(unsafe.Sizeof(set)+unsafe.Sizeof(id)+unsafe.Sizeof(token)) + uint64(len(id))
 	want := uint64(unsafe.Sizeof(*proof)) + 4*mapCost + 4*uint64(unsafe.Sizeof(set)) + uint64(unsafe.Sizeof(*remote)+unsafe.Sizeof(id)) + 7*uint64(len(id))
-	require.Equal(t, want, selectionBytes(proof))
+	require.Equal(t, want, proof.RetainedBytes())
 	total := want + uint64(unsafe.Sizeof(selectionSidecar{})+2*unsafe.Sizeof(diskSelection{}))
 	for _, limit := range []uint64{total - 1, total} {
 		pool := payloadbudget.New(limit)
@@ -121,4 +122,102 @@ func TestDiskSelectionChargeCoversDetachedProofAndExactFit(t *testing.T) {
 		}
 		require.Zero(t, pool.Snapshot().Bytes)
 	}
+}
+
+func TestForwardingSpillTransfersFundedSelectionOnlyOnCommit(t *testing.T) {
+	for _, outcome := range []string{"commit", "write failure", "directory full", "other pool"} {
+		t.Run(outcome, func(t *testing.T) {
+			group := &multipartReference{refs: 1}
+			template := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{"chosen": {1}}, MultipartSMS: group}
+			proofBytes := template.RetainedBytes()
+			dirBytes := selectionDirectoryBytes(1)
+			limit := uint64(1) + proofBytes + dirBytes
+			if outcome == "directory full" {
+				limit--
+			}
+			pool := payloadbudget.New(limit)
+			diskPool := pool
+			if outcome == "other pool" {
+				diskPool = payloadbudget.New(limit)
+			}
+			b, err := New(Config{Dir: t.TempDir(), ForwardingPayloadPool: diskPool})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, b.Close()) })
+			p := &pipeline.PacketEnvelope{Data: []byte{1}, LocalSelection: template, ReleaseSIPResult: group.Release}
+			require.NoError(t, p.ReserveForwardingPayload(pool))
+			frozen := p.LocalSelection
+			require.NotSame(t, template, frozen)
+			require.EqualValues(t, 1+proofBytes, pool.Snapshot().Bytes)
+			if outcome == "write failure" {
+				injectWriter(b, func(w *faultWriter) { w.failAt = 2 })
+			}
+			wire := products(1)
+			err = b.WriteForwardingBatch(wire, []*pipeline.PacketEnvelope{p})
+			if outcome != "commit" {
+				require.Error(t, err)
+				require.Zero(t, b.GetMetrics().TotalWrites)
+				require.Same(t, frozen, p.LocalSelection)
+				require.True(t, p.HasForwardingLocalSelection(pool))
+				require.Equal(t, 1, group.refs)
+				require.Equal(t, proofBytes, pool.ReservationSnapshot().MetadataBytes)
+				p.ReleaseForwardingPayload()
+				require.Zero(t, group.refs)
+				require.Zero(t, pool.Snapshot().Bytes)
+				require.Zero(t, diskPool.Snapshot().Bytes)
+				return
+			}
+			require.NoError(t, err)
+			require.Nil(t, p.LocalSelection)
+			require.Equal(t, 2, group.refs, "each custody owner holds its own group reference")
+			require.Equal(t, limit, pool.Snapshot().Bytes, "spill fits only by moving the existing proof")
+			p.ReleaseForwardingPayload()
+			require.Equal(t, 1, group.refs)
+			require.Equal(t, proofBytes+dirBytes, pool.Snapshot().Bytes)
+			delete(template.Direct, "chosen")
+			batch, settled, err := b.ReadForForwarding(nil, func(*data.PacketBatch) (*pipeline.PacketBatch, error) {
+				return &pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{{}}}, nil
+			})
+			require.NoError(t, err)
+			require.Equal(t, Settlement{}, settled)
+			got := batch.Packets[0]
+			require.Same(t, frozen, got.LocalSelection)
+			require.True(t, got.HasForwardingLocalSelection(pool))
+			require.Equal(t, [32]byte{1}, got.LocalSelection.Direct["chosen"])
+			require.Equal(t, proofBytes, pool.Snapshot().Bytes)
+			require.NoError(t, b.Close())
+			require.Equal(t, proofBytes, pool.Snapshot().Bytes)
+			batch.ReleaseForwardingPayload()
+			batch.ReleaseForwardingPayload()
+			require.Zero(t, group.refs)
+			require.Zero(t, pool.Snapshot().Bytes)
+		})
+	}
+}
+
+func TestForwardingSpillKeepsReducedRADIUSSelectionAndItsOriginalCredit(t *testing.T) {
+	proof := &pipeline.LocalSelectionProof{RADIUSDirect: []pipeline.SelectionTokenSet{{"active": {1}}, {"retired": {2}}}}
+	originalBytes := proof.RetainedBytes()
+	pool := payloadbudget.New(1 + originalBytes + selectionDirectoryBytes(1))
+	b, err := New(Config{Dir: t.TempDir(), ForwardingPayloadPool: pool})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+	p := &pipeline.PacketEnvelope{Data: []byte{1}, LocalSelection: proof}
+	require.NoError(t, p.ReserveForwardingPayload(pool))
+	// The validator installs a fresh, smaller projection of the retained maps.
+	trimmed := *p.LocalSelection
+	trimmed.RADIUSDirect = []pipeline.SelectionTokenSet{trimmed.RADIUSDirect[0]}
+	p.LocalSelection = &trimmed
+	require.Less(t, trimmed.RetainedBytes(), originalBytes)
+	require.NoError(t, b.WriteForwardingBatch(products(1), []*pipeline.PacketEnvelope{p}))
+	p.ReleaseForwardingPayload()
+	batch, settled, err := b.ReadForForwarding(nil, func(*data.PacketBatch) (*pipeline.PacketBatch, error) {
+		return &pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{{}}}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, Settlement{}, settled)
+	require.Same(t, &trimmed, batch.Packets[0].LocalSelection)
+	require.Len(t, batch.Packets[0].LocalSelection.RADIUSDirect, 1)
+	require.Equal(t, originalBytes, pool.Snapshot().Bytes)
+	batch.ReleaseForwardingPayload()
+	require.Zero(t, pool.Snapshot().Bytes)
 }

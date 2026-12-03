@@ -52,3 +52,29 @@ func (p *PacketEnvelope) installForwardingCaptureSelectionProof(proof []byte, le
 		p.captureSelectionProofBorrowed = false
 	}
 }
+
+// HasForwardingLocalSelection checks the source pool before disk custody can
+// borrow the immutable proof. Revalidation may have trimmed its RADIUS groups.
+func (p *PacketEnvelope) HasForwardingLocalSelection(pool *payloadbudget.Pool) bool {
+	p.forwardingPayloadMu.Lock()
+	defer p.forwardingPayloadMu.Unlock()
+	return p.localSelectionDetached && p.LocalSelection != nil && !p.forwardingPayloadReleased &&
+		(pool == nil && p.localSelectionCredit == nil || p.localSelectionCredit.OwnedBy(pool) && p.localSelectionCredit.Remaining() >= p.LocalSelection.RetainedBytes())
+}
+
+// TakeForwardingLocalSelectionCredit moves a staged proof's reservation into
+// a committed overflow record under the sender's exclusive ownership.
+func (p *PacketEnvelope) TakeForwardingLocalSelectionCredit() *payloadbudget.MetadataCredit {
+	p.forwardingPayloadMu.Lock()
+	defer p.forwardingPayloadMu.Unlock()
+	credit := p.localSelectionCredit
+	p.LocalSelection, p.localSelectionCredit, p.localSelectionDetached = nil, nil, false
+	return credit
+}
+
+// AdoptForwardingLocalSelection gives a fresh envelope the verified disk
+// record's already detached proof and reservation. The caller must exclusively
+// own the unpublished envelope or hold its forwarding payload lock.
+func (p *PacketEnvelope) AdoptForwardingLocalSelection(proof *LocalSelectionProof, credit *payloadbudget.MetadataCredit) {
+	p.LocalSelection, p.localSelectionCredit, p.localSelectionDetached = proof, credit, proof != nil
+}

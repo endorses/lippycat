@@ -99,6 +99,11 @@ func (s *LocalSource) finiteForwardingRequirement(envelope *pipeline.PacketEnvel
 	if err != nil {
 		return 0, err
 	}
+	evidence, err := envelope.CaptureEvidenceAdmissionBytes()
+	if err != nil || evidence > math.MaxUint64-nextMetadata {
+		return 0, payloadbudget.ErrTooLarge
+	}
+	nextMetadata += evidence
 	residual := envelope.PreparedMetadataResidualBytes()
 	if residual > math.MaxUint64-bytes || nextMetadata > math.MaxUint64-bytes-residual {
 		return 0, payloadbudget.ErrTooLarge

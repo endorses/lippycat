@@ -282,7 +282,9 @@ func TestDiskOverflowRetainsLocalProofMetadataUntilReplayRelease(t *testing.T) {
 	id := "original selector"
 	token := [32]byte{42}
 	proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{id: token}}
-	m.writeBatchToDisk(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{{Data: []byte{1, 2, 3}, LocalSelection: proof}}})
+	packet := &pipeline.PacketEnvelope{Data: []byte{1, 2, 3}, LocalSelection: proof}
+	require.NoError(t, packet.ReserveForwardingPayload(pool))
+	m.writeBatchToDisk(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{packet}})
 	held := pool.ReservationSnapshot().MetadataBytes
 	require.Greater(t, held, uint64(len(id)+len(token)))
 	delete(proof.Direct, id)

@@ -75,7 +75,7 @@ func DeriveNativeFiniteUDPFragments(group *packetview.FragmentOriginals, logical
 func (view finiteFragmentView) udpFragments(group *packetview.FragmentOriginals, logical []byte, provenance *offline.PacketProvenance) *VerifiedUDPFragments {
 	udp := verifiedUDPFragments(group, view.packet, logical, provenance.EffectiveLinkType, view.recipe)
 	if udp != nil {
-		udp.finiteOriginals = group
+		udp.finite = true
 	}
 	return udp
 }
@@ -156,6 +156,21 @@ func VerifyLiveFragmentRecipeScope(group *packetview.FragmentOriginals, logical 
 // checked terminal view exposes a UDP datagram with a proven payload extent.
 func VerifyLiveFragmentObservation(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType, recipe *packetview.Recipe) (observationscope.Scope, *VerifiedUDPFragments, error) {
 	return verifyLiveFragmentObservation(group, logical, effectiveLink, recipe, true)
+}
+
+// DeriveLiveUDPFragmentObservation verifies the physical path of a native
+// datagram whose capture owner has no separate wire recipe declaration.
+func DeriveLiveUDPFragmentObservation(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType) (observationscope.Scope, *VerifiedUDPFragments, error) {
+	rebuilt, recipe, err := verifyLiveFragmentView(group, logical, effectiveLink)
+	if err != nil {
+		return observationscope.Scope{}, nil, err
+	}
+	_, originalLink, _, _, _ := group.Record(0)
+	scope, err := verifiedFragmentScope(rebuilt, originalLink, recipe)
+	if err != nil {
+		return observationscope.Scope{}, nil, err
+	}
+	return scope, verifiedUDPFragments(group, rebuilt, logical, effectiveLink, recipe), nil
 }
 
 func verifyLiveFragmentObservation(group *packetview.FragmentOriginals, logical []byte, effectiveLink layers.LinkType, recipe *packetview.Recipe, account bool) (observationscope.Scope, *VerifiedUDPFragments, error) {

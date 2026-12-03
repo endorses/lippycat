@@ -527,18 +527,32 @@ type ObservationOutcome struct {
 
 // ObservePacketWithOutcome retains ObservePacket behavior and reports actual
 // retention refusals, including multiple independent attempts for one input.
-func (r *Runtime) ObservePacketWithOutcome(source Source, info capture.PacketInfo) (outcome ObservationOutcome, err error) {
+func (r *Runtime) ObservePacketWithOutcome(source Source, info capture.PacketInfo) (ObservationOutcome, error) {
+	return r.observeNativePacketWithOutcome(source, info, nil)
+}
+
+// ObservePacketWithVerifiedUDPFragments analyzes one selected local datagram.
+// The caller supplies the path and physical projection from the same verifier,
+// and owns admission, capture scope and the lifetime of the physical group.
+func (r *Runtime) ObservePacketWithVerifiedUDPFragments(source Source, info capture.PacketInfo, fragments *capture.VerifiedUDPFragments) (ObservationOutcome, error) {
+	if err := validateNativeUDPProjection(source, info, fragments); err != nil {
+		return ObservationOutcome{}, err
+	}
+	return r.observeNativePacketWithOutcome(source, info, fragments)
+}
+
+func (r *Runtime) observeNativePacketWithOutcome(source Source, info capture.PacketInfo, fragments *capture.VerifiedUDPFragments) (outcome ObservationOutcome, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.notifyCounterObserversLocked()
 	previous := r.activeObservationOutcome
 	r.activeObservationOutcome = &outcome
 	defer func() { r.activeObservationOutcome = previous }()
-	err = r.observePacketLocked(source, info, false)
+	err = r.observePacketLocked(source, info, false, fragments)
 	return outcome, err
 }
 
-func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, prepared bool, preparedDomain ...clockdomain.Domain) error {
+func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, prepared bool, fragments *capture.VerifiedUDPFragments, preparedDomain ...clockdomain.Domain) error {
 	if r.closed {
 		return fmt.Errorf("event analysis runtime is closed")
 	}
@@ -565,10 +579,12 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 			source.ObservationScope = capture.PacketObservationScope(info.Packet)
 		}
 	}
-	var prefixErr error
-	source, prefixErr = sourceWithCheckedEncapsulation(source, info.NativeEncapsulationScope, info.Packet, info.LinkType, info.OriginalRecord(), info.Provenance != nil && info.Provenance.Derived)
-	if prefixErr != nil {
-		return prefixErr
+	if prepared || fragments == nil {
+		var err error
+		source, err = sourceWithCheckedEncapsulation(source, info.NativeEncapsulationScope, info.Packet, info.LinkType, info.OriginalRecord(), info.Provenance != nil && info.Provenance.Derived)
+		if err != nil {
+			return err
+		}
 	}
 	domain := infoDomain(source, info)
 	if prepared && len(preparedDomain) == 1 {
@@ -614,10 +630,6 @@ func (r *Runtime) observePacketLocked(source Source, info capture.PacketInfo, pr
 	if source.InputFile != "" || source.ObservationScope.InputFile() != "" {
 		native.supplied = true
 		native.physicalKnown = info.Provenance == nil || !info.Provenance.Context.TimestampMissing
-	}
-	var fragments *capture.VerifiedUDPFragments
-	if prepared {
-		fragments = info.PreparedUDPFragments
 	}
 	observedAt, err := r.observeDecodedCaptured(source, &data.CapturedPacket{
 		Data:           info.Packet.Data(),
@@ -743,6 +755,9 @@ func (r *Runtime) observeDecodedCaptured(source Source, raw *data.CapturedPacket
 		}
 	}
 	flowMetadata, supported := capturedFlowMetadata(packet, inputMetadata)
+	if fragments != nil && !supported {
+		return time.Time{}, fmt.Errorf("verified UDP fragments require a captured UDP flow")
+	}
 	if len(raw.Data) > 0 && !supported && (packet.ErrorLayer() == nil || capturedNonIPFrame(packet)) {
 		// Generic capture includes non-IP frames, unsupported IP protocols, and
 		// fragments without a transport header. They cannot produce flow events,

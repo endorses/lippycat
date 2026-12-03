@@ -188,7 +188,7 @@ func (r *Runtime) ObservePreparedPacketForOwner(owner string, source Source, inf
 	if err != nil {
 		return err
 	}
-	return r.observePacketLocked(source, info, true, domain)
+	return r.observePacketLocked(source, info, true, info.PreparedUDPFragments, domain)
 }
 
 // FinishPreparedCaptureForOwner requires the caller to seal and join admission.

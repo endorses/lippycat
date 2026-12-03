@@ -7188,12 +7188,32 @@ The receiving processor keeps the latest heartbeat value separate from the sende
 
 The VoIP tap retains verified UDP fragment groups for terminal connection logging in finite replay, including runs without a PCAP writer. The event path reconstructs the physical scope and checks the file and capture progress before using exact physical packet and byte totals. Logical protocol analysis runs once at completion. The native command tests cover IPv4 and IPv6, a VXLAN inner datagram, an excluded call and a duplicate fragment. Existing PCAP output still writes the selected original records. An untimed PCAPNG fragment retains exact connection counts with partial timing, while the PCAP output path requires physical timestamps. [Tap command tests](../../cmd/tap/fragment_originals_test.go) and [native event validation](../../internal/pkg/eventanalysis/native_udp_fragments_test.go).
 
-Dedicated VoIP event forwarding still refuses reconstructed UDP before
-selection. Both initial admission and final event publication require a single
-original UDP record. Preserving complete groups on that path requires retained
-capture evidence at both checks and a new event policy fingerprint for the
-UDP-only, finite TCP-capable and live TCP-capable profiles. Pending records keep
-their existing policy and require the earlier profile to drain them. [VoIP event admission and fingerprint](../../internal/pkg/hunter/voip_event_selection.go).
+### Fragmented UDP connection accounting in dedicated VoIP event forwarding
+
+Ordinary VoIP event forwarding admits reconstructed UDP when the native reader
+retained a complete physical fragment group within the capture budget. It
+rechecks source, physical group identity, live capture publication, direct
+selection and destination authorization before observation. The hunter analyzes
+the logical datagram once and uses the verified original packets, IP bytes, UDP
+payload bytes and available capture interval in the connection summary. A group
+selected only through an existing association cannot produce a summary.
+[Hunter admission and selection](../../internal/pkg/hunter/voip_event_selection.go)
+and [physical proof validation](../../internal/pkg/hunter/voip_event_udp_fragments.go).
+
+The mTLS receiver observes IPv4 and IPv6 connection events with exact physical
+counts and no raw packet products. Finite tests exercise the UDP-only and
+TCP-capable profiles, duplicate fragments, incomplete groups, excluded calls
+and exact capture time. The native live test exercises both profiles over
+isolated veth pairs. A processor filter update shows that a group spanning two
+policy publications cannot produce a current connection observation.
+[Finite replay tests](../../cmd/hunt/voip_fragmented_udp_events_replay_test.go)
+and [live capture test](../../cmd/hunt/live_voip_udp_fragment_events_linux_test.go).
+
+The new policy fingerprints distinguish ordinary UDP-only version 2 from the
+live and finite TCP-capable version 3 profiles. The recovery tests verify that
+pending records retain the previous policy and bytes. A drained spool can
+start the revised profile under a new delivery session.
+[Spool recovery tests](../../internal/pkg/hunter/event_policy_recovery_test.go).
 
 ### Tap VoIP call completion settings
 

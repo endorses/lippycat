@@ -67,6 +67,13 @@ func (c Config) usesVoIPEventTCP() bool {
 	return c.VoIPMode && c.ForwardMode == "events" && !c.VoIPEventUDPOnly
 }
 
+func (c Config) usesVoIPEventUDPFragments() bool {
+	signalling := c.VoIPSignallingPolicy
+	return c.VoIPMode && c.ForwardMode == "events" &&
+		(signalling == "" || signalling == string(voip.SignallingMatched)) &&
+		c.supportsPhysicalCustodyAuthority()
+}
+
 // ValidateVoIPEventMode checks the output contract before opening the capture.
 func (config Config) ValidateVoIPEventMode() error {
 	if !config.VoIPMode || config.ForwardMode != "events" {
@@ -93,8 +100,12 @@ func (h *Hunter) prepareVoIPEventInput(info capture.PacketInfo) bool {
 	}
 	switch transport := info.Packet.TransportLayer().(type) {
 	case *layers.UDP:
-		if info.OriginalRecord() == nil {
-			// A reconstructed datagram cannot supply physical counts.
+		if group := info.FragmentOriginalRecords(); group != nil {
+			if !h.voipEventUDPFragmentOwner(info, group) {
+				h.statsCollector.IncrementAnalysisLoss(1)
+				return false
+			}
+		} else if info.OriginalRecord() == nil {
 			h.statsCollector.IncrementAnalysisLoss(1)
 			return false
 		}
@@ -260,10 +271,23 @@ func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.Pack
 	transport := info.Packet.TransportLayer()
 	_, tcp := transport.(*layers.TCP)
 	var fragmentedConnection capture.VerifiedTCPConnection
+	var udpPath observationscope.Scope
+	var udpFragments *capture.VerifiedUDPFragments
+	udpGroup := info.FragmentOriginalRecords()
 	switch transport.(type) {
 	case *layers.UDP:
-		if info.OriginalRecord() == nil || len(info.TCPOriginals) != 0 || live != nil {
+		if len(info.TCPOriginals) != 0 || live != nil ||
+			udpGroup == nil && info.OriginalRecord() == nil ||
+			udpGroup != nil && !h.voipEventUDPFragmentOwner(info, udpGroup) {
 			return voip.ErrDetachedPacketSelectionRejected
+		}
+		if udpGroup != nil {
+			var err error
+			udpPath, udpFragments, err = verifyVoIPEventUDPFragments(info, udpGroup)
+			if err != nil {
+				h.statsCollector.IncrementAnalysisLoss(1)
+				return fmt.Errorf("%w: %w", voip.ErrDetachedPacketSelectionRejected, err)
+			}
 		}
 	case *layers.TCP:
 		if len(info.TCPOriginals) == 0 || local == nil || len(local.Direct) == 0 {
@@ -304,7 +328,7 @@ func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.Pack
 	if !source.selection.Allows(env) {
 		return voip.ErrDetachedPacketSelectionRejected
 	}
-	if tcp {
+	if tcp || udpGroup != nil {
 		// Recheck direct authority independently from inherited rules. The
 		// empty-policy lifetime is valid direct evidence without a public ID.
 		if local == nil {
@@ -321,9 +345,19 @@ func (h *Hunter) observeSelectedVoIPEvent(ctx context.Context, info capture.Pack
 		return ctx.Err()
 	}
 	if !tcp {
+		if udpFragments != nil && !h.voipEventUDPFragmentOwner(info, udpGroup) {
+			return voip.ErrDetachedPacketSelectionRejected
+		}
 		h.statsCollector.IncrementMatched()
-		h.observeEventOriginal(info)
-		return nil
+		if udpFragments == nil {
+			h.observeEventOriginal(info)
+			return nil
+		}
+		eventSource := h.eventOriginalSource(info)
+		eventSource.CheckedEncapsulationScope = udpPath
+		outcome, err := h.eventRuntime.ObservePacketWithVerifiedUDPFragments(eventSource, info, udpFragments)
+		h.recordEventObservation(outcome, err)
+		return err
 	}
 	if fragmentedConnection.Len() != 0 {
 		interfaceIndex := info.SourceInterfaceID
@@ -556,16 +590,24 @@ func (h *Hunter) voipEventAnalysisFingerprint(base string) string {
 		return base
 	}
 	profile, policy := "voip-selected-udp-v1", h.voipEventPolicy
-	if h.RetainFiniteVoIPEventTCPOriginals() {
-		profile = "voip-selected-finite-tcp-v2"
+	retainUDP := h.config.usesVoIPEventUDPFragments()
+	if retainUDP {
+		profile = "voip-selected-udp-v2"
+	}
+	if h.RetainFiniteVoIPEventTCPOriginals() || retainUDP && h.IsOfflineCapture() {
+		if h.RetainFiniteVoIPEventTCPOriginals() {
+			profile = "voip-selected-finite-tcp-v3"
+		}
 		policy = voipPolicyDigest(struct {
 			Selection [32]byte
 			Reader    *capture.OfflineReaderLimits
 			IPv4      capture.IPv4DefragConfig
 			IPv6      capture.IPv6DefragConfig
 		}{policy, h.config.OfflineReaderLimits, h.config.voipEventIPv4Defrag, h.config.voipEventIPv6Defrag})
-	} else if h.RetainLiveVoIPEventTCPOriginals() {
-		profile = "voip-selected-live-tcp-v2"
+	} else if h.RetainLiveVoIPEventTCPOriginals() || retainUDP {
+		if h.RetainLiveVoIPEventTCPOriginals() {
+			profile = "voip-selected-live-tcp-v3"
+		}
 		policy = voipPolicyDigest(struct {
 			Selection                [32]byte
 			Interfaces               []string

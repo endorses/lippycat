@@ -73,7 +73,15 @@ func (h *Hunter) eventCaptureAdmitted(info capture.PacketInfo) bool {
 
 // observeEventOriginal consumes an already selected observation under eventMu.
 func (h *Hunter) observeEventOriginal(info capture.PacketInfo) {
-	outcome, err := h.eventRuntime.ObservePacketWithOutcome(eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}, info)
+	outcome, err := h.eventRuntime.ObservePacketWithOutcome(h.eventOriginalSource(info), info)
+	h.recordEventObservation(outcome, err)
+}
+
+func (h *Hunter) eventOriginalSource(info capture.PacketInfo) eventanalysis.Source {
+	return eventanalysis.Source{NodeID: h.config.HunterID, CaptureSource: h.config.HunterID, InterfaceName: info.Interface, CaptureScope: events.CaptureScopeFiltered}
+}
+
+func (h *Hunter) recordEventObservation(outcome eventanalysis.ObservationOutcome, err error) {
 	// Count refusals of actual analysis reservations wherever the runtime
 	// observes them, including generic reassembly. No event identity was lost
 	// at this boundary, and one observation can encounter multiple refusals.

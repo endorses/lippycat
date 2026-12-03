@@ -306,7 +306,7 @@ func normalizeHunterConstruction(config Config) (Config, detector.Limits, error)
 		}
 		config.VoIPSignallingPolicy, config.VoIPMediaPolicy = string(policies.Signalling), string(policies.Media)
 	}
-	if config.usesVoIPEventTCP() {
+	if config.usesVoIPEventTCP() || config.usesVoIPEventUDPFragments() {
 		config.voipEventIPv4Defrag, sourceErr = capture.IPv4DefragConfigFromViper()
 		if sourceErr != nil {
 			return Config{}, detector.Limits{}, sourceErr
@@ -537,7 +537,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		KernelBufferBytes:              config.KernelBufferBytes,
 		ESPConfig:                      config.ESPConfig,
 		ReassembleIPFragments:          config.VoIPMode,
-		RetainFragmentOriginals:        config.PreserveFragmentOriginals || config.PreserveFragmentedTCPOriginals && len(config.OfflineFiles) != 0 || config.usesFiniteVoIPEventTCP(),
+		RetainFragmentOriginals:        config.PreserveFragmentOriginals || config.PreserveFragmentedTCPOriginals && len(config.OfflineFiles) != 0 || config.usesFiniteVoIPEventTCP() || config.usesVoIPEventUDPFragments(),
 		RetainLiveTCPOriginals:         config.preservesLiveTCPOriginals() || config.usesLiveVoIPEventTCP(),
 		RetainLiveTCPFragmentOriginals: config.PreserveFragmentedTCPOriginals && config.preservesLiveTCPOriginals() || config.usesLiveVoIPEventTCP(),
 		IPv4Defrag:                     config.voipEventIPv4Defrag,

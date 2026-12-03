@@ -175,7 +175,7 @@ func (r *Runtime) observeNativeTCPOriginalRecords(source Source, e *pipeline.Pac
 			ObservationScope: e.Source.ObservationScope, NativeEncapsulationScope: path,
 			ObservationTime: e.Source.ObservationTime, ObservationTimeKnown: e.Source.ObservationTimeKnown,
 		}
-		if err := r.observePacketLocked(source, info, false); err != nil {
+		if err := r.observePacketLocked(source, info, false, nil); err != nil {
 			return err
 		}
 	}

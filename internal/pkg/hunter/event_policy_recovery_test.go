@@ -40,6 +40,14 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 		{name: "changed VoIP selection drained", change: "changed VoIP", drained: true, rotate: true},
 		{name: "finite VoIP TCP profile pending UDP", change: "VoIP TCP", reject: true},
 		{name: "finite VoIP TCP profile drained UDP", change: "VoIP TCP", drained: true, rotate: true},
+		{name: "previous live VoIP UDP pending", change: "VoIP UDP v1", reject: true},
+		{name: "previous live VoIP UDP drained", change: "VoIP UDP v1", drained: true, rotate: true},
+		{name: "previous finite VoIP UDP pending", change: "VoIP file UDP v1", reject: true},
+		{name: "previous finite VoIP UDP drained", change: "VoIP file UDP v1", drained: true, rotate: true},
+		{name: "previous finite VoIP TCP v2 pending", change: "VoIP TCP v2", reject: true},
+		{name: "previous finite VoIP TCP v2 drained", change: "VoIP TCP v2", drained: true, rotate: true},
+		{name: "previous live VoIP TCP v2 pending", change: "VoIP live TCP v2", reject: true},
+		{name: "previous live VoIP TCP v2 drained", change: "VoIP live TCP v2", drained: true, rotate: true},
 		{name: "previous finite VoIP TCP pending", change: "VoIP TCP v1", reject: true},
 		{name: "previous finite VoIP TCP drained", change: "VoIP TCP v1", drained: true, rotate: true},
 		{name: "live VoIP TCP profile pending UDP", change: "VoIP live TCP", reject: true},
@@ -104,13 +112,18 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 				}
 			case "same VoIP", "changed VoIP", "VoIP clock", "VoIP live TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
-			case "VoIP live TCP v1":
+			case "VoIP live TCP v1", "VoIP live TCP v2":
 				config.VoIPMode = true
 				config.Interfaces = []string{"fixture-interface"}
 			case "VoIP TCP":
 				config.VoIPMode, config.VoIPEventUDPOnly = true, true
 				config.OfflineFiles = []string{input.Name()}
-			case "VoIP TCP v1":
+			case "VoIP UDP v1":
+				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+			case "VoIP file UDP v1":
+				config.VoIPMode, config.VoIPEventUDPOnly = true, true
+				config.OfflineFiles = []string{input.Name()}
+			case "VoIP TCP v1", "VoIP TCP v2":
 				config.VoIPMode = true
 				config.OfflineFiles = []string{input.Name()}
 			case "TLS clock":
@@ -128,6 +141,35 @@ func TestRecoveredEventAnalysisPolicy(t *testing.T) {
 			require.NoError(t, err)
 			policy := h.eventSessionPolicy(session)
 			switch tc.change {
+			case "VoIP UDP v1", "VoIP file UDP v1", "VoIP live TCP v2", "VoIP TCP v2":
+				base := Hunter{config: Config{EventAnalysis: h.config.EventAnalysis, ESPConfig: h.config.ESPConfig, OfflineFiles: h.config.OfflineFiles}}
+				baseFingerprint := base.eventSessionPolicy(session).AnalysisFingerprint
+				profile, selection := "voip-selected-udp-v1", h.voipEventPolicy
+				switch tc.change {
+				case "VoIP live TCP v2":
+					profile = "voip-selected-live-tcp-v2"
+					selection = voipPolicyDigest(struct {
+						Selection                [32]byte
+						Interfaces               []string
+						Snaplen, Queue, SIPQueue int
+						KernelBuffer, Timeout    *int
+						Promiscuous              *bool
+						IPv4                     capture.IPv4DefragConfig
+						IPv6                     capture.IPv6DefragConfig
+					}{selection, h.config.Interfaces, h.config.Snaplen, h.config.BufferSize,
+						h.config.SIPBufferSize, h.config.KernelBufferBytes, h.config.ReadTimeoutMS, h.config.Promiscuous,
+						h.config.voipEventIPv4Defrag, h.config.voipEventIPv6Defrag})
+				case "VoIP TCP v2":
+					profile = "voip-selected-finite-tcp-v2"
+					selection = voipPolicyDigest(struct {
+						Selection [32]byte
+						Reader    *capture.OfflineReaderLimits
+						IPv4      capture.IPv4DefragConfig
+						IPv6      capture.IPv6DefragConfig
+					}{selection, h.config.OfflineReaderLimits, h.config.voipEventIPv4Defrag, h.config.voipEventIPv6Defrag})
+				}
+				digest := sha256.Sum256(append([]byte(baseFingerprint+"\x00"+profile+"\x00"), selection[:]...))
+				policy.AnalysisFingerprint = fmt.Sprintf("%s:%x", profile, digest)
 			case "VoIP live TCP v1":
 				base := Hunter{config: Config{EventAnalysis: h.config.EventAnalysis, ESPConfig: h.config.ESPConfig}}
 				baseFingerprint := base.eventSessionPolicy(session).AnalysisFingerprint

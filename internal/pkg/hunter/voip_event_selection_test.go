@@ -394,7 +394,7 @@ func finiteVoIPEventTCPFixture(t *testing.T, h *Hunter) capture.PacketInfo {
 	}
 }
 
-func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *testing.T) {
+func TestVoIPEventProfilesBindRelevantNativeSettings(t *testing.T) {
 	config := Config{VoIPMode: true, ForwardMode: "events", VoIPEventUDPOnly: true, OfflineFiles: []string{"fixture.pcap"}}
 	limits := capture.DefaultOfflineReaderLimits()
 	config.OfflineReaderLimits = &limits
@@ -405,18 +405,23 @@ func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *tes
 		return h.voipEventAnalysisFingerprint("base")
 	}
 	udp := fingerprint()
+	require.Contains(t, udp, "voip-selected-udp-v2:")
+	config.VoIPSignallingPolicy = string(voip.SignallingAll)
+	legacy := fingerprint()
 	legacyPolicy := config.voipEventPolicyDigest()
 	legacyDigest := sha256.Sum256(append([]byte("base\x00voip-selected-udp-v1\x00"), legacyPolicy[:]...))
-	require.Equal(t, fmt.Sprintf("voip-selected-udp-v1:%x", legacyDigest), udp)
+	require.Equal(t, fmt.Sprintf("voip-selected-udp-v1:%x", legacyDigest), legacy)
+	config.VoIPSignallingPolicy = ""
 	stream.CallExpirationTime += time.Second
 	require.NotEqual(t, udp, fingerprint())
 	stream.CallExpirationTime -= time.Second
 	stream.MaxStreams++
-	limits.MaxTempBytes++
 	require.Equal(t, udp, fingerprint())
+	limits.MaxTempBytes++
+	require.NotEqual(t, udp, fingerprint())
 	config.VoIPEventUDPOnly = false
 	tcp := fingerprint()
-	require.Contains(t, tcp, "voip-selected-finite-tcp-v2:")
+	require.Contains(t, tcp, "voip-selected-finite-tcp-v3:")
 	stream.CallExpirationTime += time.Second
 	require.NotEqual(t, tcp, fingerprint())
 	stream.CallExpirationTime -= time.Second
@@ -435,7 +440,7 @@ func TestVoIPEventTCPProfileBindsParserAndReaderWithExactUDPCompatibility(t *tes
 	config.voipEventIPv6Defrag.MaxFragmentsPerDatagram--
 	config.OfflineFiles = nil
 	live := fingerprint()
-	require.Contains(t, live, "voip-selected-live-tcp-v2:")
+	require.Contains(t, live, "voip-selected-live-tcp-v3:")
 	config.voipEventIPv6Defrag.MaxFragmentsPerDatagram++
 	require.NotEqual(t, live, fingerprint())
 	config.voipEventIPv6Defrag.MaxFragmentsPerDatagram--

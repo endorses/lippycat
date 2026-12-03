@@ -30,25 +30,8 @@ func TestNativeFileUDPVerifiesGroupBeforeProtocolAdmission(t *testing.T) {
 	dns := &layers.DNS{ID: 91, Questions: []layers.DNSQuestion{{Name: []byte(queryName), Type: layers.DNSTypeA, Class: layers.DNSClassIN}}}
 	require.NoError(t, gopacket.SerializeLayers(buffer, gopacket.SerializeOptions{FixLengths: true}, dns))
 	frames := eventfixture.UDPFragmentFrames(t, false, 33, 53, buffer.Bytes())
-	filename := filepath.Join(t.TempDir(), "file.pcap")
-	f, err := os.Create(filename)
-	require.NoError(t, err)
-	w := pcapgo.NewWriterNanos(f)
-	require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	for i, frame := range frames {
-		require.NoError(t, w.WritePacket(gopacket.CaptureInfo{Timestamp: at.Add(-time.Duration(i) * time.Second), CaptureLength: len(frame), Length: len(frame)}, frame))
-	}
-	require.NoError(t, f.Close())
-	var e *pipeline.PacketEnvelope
-	require.NoError(t, capture.RunOfflineSourceOrderStream(t.Context(), []string{filename}, "", capture.CaptureOptions{SourceNodeID: "edge", ReassembleIPFragments: true, RetainFragmentOriginals: true}, func(_ context.Context, input <-chan capture.PacketInfo) error {
-		for info := range input {
-			if info.Packet != nil {
-				require.Nil(t, e)
-				e = captureadapter.FromPacketInfo(info, pipeline.SourcePCAPReplay)
-			}
-		}
-		return nil
-	}))
+	info := readNativeUDPFragments(t, at, frames)
+	e := captureadapter.FromPacketInfo(info, pipeline.SourcePCAPReplay)
 	require.NotNil(t, e)
 	group := e.FragmentOriginals
 	require.Equal(t, 2, group.Len())
@@ -111,4 +94,137 @@ func TestNativeFileUDPVerifiesGroupBeforeProtocolAdmission(t *testing.T) {
 	}
 	require.Equal(t, 1, rows)
 	require.Equal(t, 1, queries)
+}
+
+func readNativeUDPFragments(t *testing.T, at time.Time, frames [2][]byte) capture.PacketInfo {
+	t.Helper()
+	filename := filepath.Join(t.TempDir(), "file.pcap")
+	f, err := os.Create(filename)
+	require.NoError(t, err)
+	w := pcapgo.NewWriterNanos(f)
+	require.NoError(t, w.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	for i, frame := range frames {
+		require.NoError(t, w.WritePacket(gopacket.CaptureInfo{Timestamp: at.Add(-time.Duration(i) * time.Second), CaptureLength: len(frame), Length: len(frame)}, frame))
+	}
+	require.NoError(t, f.Close())
+	var selected capture.PacketInfo
+	require.NoError(t, capture.RunOfflineSourceOrderStream(t.Context(), []string{filename}, "", capture.CaptureOptions{SourceNodeID: "edge", ReassembleIPFragments: true, RetainFragmentOriginals: true}, func(_ context.Context, input <-chan capture.PacketInfo) error {
+		for info := range input {
+			if info.Packet != nil {
+				require.Nil(t, selected.Packet)
+				selected = info
+			}
+		}
+		return nil
+	}))
+	require.NotNil(t, selected.FragmentOriginalRecords())
+	return selected
+}
+
+func TestObservePacketWithVerifiedUDPFragments(t *testing.T) {
+	at := time.Unix(1_700_000_000, 37)
+	name := strings.Repeat("x", 50) + ".example"
+	payload := canonicalDNSPayload(t, 7, name, false)
+	frames := eventfixture.UDPFragmentFrames(t, false, 33, 18053, payload)
+	file := readNativeUDPFragments(t, at, frames)
+	fileGroup := file.FragmentOriginalRecords()
+	live := capture.PacketInfo{LinkType: file.LinkType, Packet: gopacket.NewPacket(file.Packet.Data(), file.LinkType, gopacket.Default), Interface: "eth0"}
+	live.Packet.Metadata().CaptureInfo = file.Packet.Metadata().CaptureInfo
+	live.Packet.Metadata().AncillaryData = nil
+	var err error
+	live.ObservationScope, err = observationscope.New(observationscope.Facts{NodeID: "edge", CaptureEpoch: "pass", InterfaceName: live.Interface, LiveHandleIndexKnown: true})
+	require.NoError(t, err)
+	var records []packetview.FragmentRecord
+	for i := 0; i < fileGroup.Len(); i++ {
+		data, link, ci, ordinal, known := fileGroup.Record(i)
+		records = append(records, packetview.FragmentRecord{Data: data, LinkType: link, Capture: ci, PhysicalOrdinal: ordinal, TimestampKnown: known})
+	}
+	live.FragmentOriginals, err = packetview.NewLiveFragmentOriginalsOnHandle(records, 3, 0)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		info   capture.PacketInfo
+		domain clockdomain.Domain
+	}{{"file", file, clockdomain.Replay}, {"live", live, clockdomain.Live}} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := tc.info
+			var path observationscope.Scope
+			var proof *capture.VerifiedUDPFragments
+			if tc.domain == clockdomain.Replay {
+				path, proof, err = capture.DeriveNativeFiniteUDPFragments(fileGroup, info.Packet.Data(), info.Provenance)
+			} else {
+				path, proof, err = capture.DeriveLiveUDPFragmentObservation(info.FragmentOriginals, info.Packet.Data(), info.LinkType)
+			}
+			require.NoError(t, err)
+			layers, known := path.Encapsulation()
+			prefix, err := observationscope.New(observationscope.Facts{EncapsulationKnown: known, Layers: layers})
+			require.NoError(t, err)
+			src := Source{NodeID: "edge", CaptureSource: "edge", ObservationScope: info.ObservationScope, CheckedEncapsulationScope: prefix}
+			r, d, sink := dnsRetentionRuntime(t, dnsRetentionLimit(t), true, nil)
+			_, err = r.ObservePacketWithVerifiedUDPFragments(src, info, nil)
+			require.ErrorContains(t, err, "verified physical fragment group")
+			wrong := info
+			wrong.FragmentOriginals = live.FragmentOriginals
+			if tc.domain == clockdomain.Live {
+				wrong.FragmentOriginals = fileGroup
+			}
+			_, err = r.ObservePacketWithVerifiedUDPFragments(src, wrong, proof)
+			require.ErrorContains(t, err, "verified physical fragment group")
+			wrong = info
+			if tc.domain == clockdomain.Replay {
+				wrong.ObservationTime = info.Packet.Metadata().Timestamp
+				_, err = r.ObservePacketWithVerifiedUDPFragments(src, wrong, proof)
+				require.ErrorContains(t, err, "observation progress")
+			} else {
+				wrong.Interface = "eth1"
+				_, err = r.ObservePacketWithVerifiedUDPFragments(src, wrong, proof)
+				require.ErrorContains(t, err, "live capture source")
+			}
+			wrong = info
+			data := bytes.Clone(info.Packet.Data())
+			// Change the destination IPv4 address without changing lengths.
+			data[14+19] ^= 1
+			wrong.Packet = gopacket.NewPacket(data, info.LinkType, gopacket.Default)
+			*wrong.Packet.Metadata() = *info.Packet.Metadata()
+			_, err = r.ObservePacketWithVerifiedUDPFragments(src, wrong, proof)
+			require.ErrorContains(t, err, "differs from verified fragmented UDP")
+			require.Zero(t, r.Stats().Observed)
+			require.False(t, r.clocks[tc.domain].watermarkKnown)
+
+			outcome, err := r.ObservePacketWithVerifiedUDPFragments(src, info, proof)
+			require.NoError(t, err)
+			require.Equal(t, ObservationOutcome{}, outcome)
+			require.EqualValues(t, 1, r.Stats().Observed)
+			if tc.domain == clockdomain.Replay {
+				require.True(t, at.Equal(r.clocks[tc.domain].watermark))
+			}
+			r.EOF()
+			require.NoError(t, d.Flush(t.Context()))
+			var rows, queries int
+			for _, event := range sink.events {
+				switch ev := event.(type) {
+				case events.DNSEvent:
+					queries++
+					require.Equal(t, name, ev.Query)
+					require.True(t, info.Packet.Metadata().Timestamp.Equal(ev.Envelope().Timestamp))
+				case events.ConnEvent:
+					rows++
+					require.EqualValues(t, 2, ev.OriginPackets)
+					require.EqualValues(t, len(payload), ev.OriginBytes)
+					require.EqualValues(t, 2*20+8+len(payload), ev.OriginIPBytes)
+					require.True(t, at.Add(-time.Second).Equal(ev.Envelope().Timestamp))
+					require.Equal(t, time.Second, ev.Duration)
+				}
+			}
+			require.Equal(t, 1, rows)
+			require.Equal(t, 1, queries)
+
+			reservation, err := DNSDecodingReservation(payload)
+			require.NoError(t, err)
+			limited, _, _ := dnsRetentionRuntime(t, reservation-1, true, nil)
+			outcome, err = limited.ObservePacketWithVerifiedUDPFragments(src, info, proof)
+			require.NoError(t, err)
+			require.Equal(t, ObservationOutcome{RetentionRefusals: 1}, outcome)
+		})
+	}
 }

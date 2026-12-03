@@ -13,17 +13,26 @@ import (
 // VerifiedUDPFragments describes physical IP records behind one receiver-checked
 // UDP datagram. The capture source and its observation scope belong to the envelope.
 type VerifiedUDPFragments struct {
-	finiteOriginals                *packetview.FragmentOriginals
+	originals                      *packetview.FragmentOriginals
 	src, dst                       netip.AddrPort
 	packets, ipBytes, payloadBytes uint64
 	first, last                    time.Time
 	timesKnown                     bool
+	finite                         bool
+}
+
+// Originals identifies the immutable contributor group behind these counters.
+func (v *VerifiedUDPFragments) Originals() *packetview.FragmentOriginals {
+	return v.originals
 }
 
 // FiniteOriginals identifies the immutable contributor group verified with
 // this projection. Live observations return nil.
 func (v *VerifiedUDPFragments) FiniteOriginals() *packetview.FragmentOriginals {
-	return v.finiteOriginals
+	if !v.finite {
+		return nil
+	}
+	return v.originals
 }
 
 func (v *VerifiedUDPFragments) Matches(src, dst netip.AddrPort) bool {
@@ -81,8 +90,9 @@ func verifiedUDPFragments(group *packetview.FragmentOriginals, outer gopacket.Pa
 		return nil
 	}
 	facts := &VerifiedUDPFragments{
-		src: netip.AddrPortFrom(src.Unmap(), uint16(udp.SrcPort)),
-		dst: netip.AddrPortFrom(dst.Unmap(), uint16(udp.DstPort)),
+		originals: group,
+		src:       netip.AddrPortFrom(src.Unmap(), uint16(udp.SrcPort)),
+		dst:       netip.AddrPortFrom(dst.Unmap(), uint16(udp.DstPort)),
 	}
 	// An offloaded UDP length of zero may reach the ordinary analyzer. Retain
 	// its logical accounting as partial when no physical payload span is proven.

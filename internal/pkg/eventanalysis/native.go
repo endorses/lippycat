@@ -213,6 +213,65 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	return nil
 }
 
+// validateNativeUDPProjection ties the already verified physical group to its
+// local capture observation before the runtime admits a clock or protocol state.
+func validateNativeUDPProjection(source Source, info capture.PacketInfo, fragments *capture.VerifiedUDPFragments) error {
+	group, scope := info.FragmentOriginalRecords(), info.ObservationScope
+	if info.Packet == nil || info.Packet.Metadata() == nil || fragments == nil || group == nil || fragments.Originals() != group ||
+		info.OriginalRecord() != nil || len(info.TCPOriginals) != 0 || info.PreparedUDPFragments != nil {
+		return fmt.Errorf("local UDP observation requires its verified physical fragment group")
+	}
+	if count, _, _ := fragments.Counts(); count == 0 || count != uint64(group.Len()) {
+		return fmt.Errorf("local UDP observation requires exact physical contributor counts")
+	}
+	if scope.NodeID() == "" || scope.CaptureEpoch() == "" || source.NodeID != "" && source.NodeID != scope.NodeID() ||
+		source.CaptureEpoch != "" && source.CaptureEpoch != scope.CaptureEpoch() ||
+		source.ObservationScope.Available() && source.ObservationScope != scope || source.InputFile != "" && source.InputFile != info.SourcePath ||
+		scope.InputFile() != info.SourcePath || source.InterfaceName != "" && source.InterfaceName != info.Interface {
+		return fmt.Errorf("local UDP fragment source differs from the selected observation")
+	}
+	if !source.CheckedEncapsulationScope.Available() ||
+		info.NativeEncapsulationScope.Available() && source.CheckedEncapsulationScope != info.NativeEncapsulationScope {
+		return fmt.Errorf("local UDP fragments require a consistent verified encapsulation")
+	}
+	if err := validateCheckedEncapsulation(source.CheckedEncapsulationScope); err != nil {
+		return err
+	}
+	if info.SourcePath == "" {
+		handle, known := group.LiveCaptureHandle()
+		scopeHandle, scoped := scope.LiveHandleIndex()
+		if info.Provenance != nil || fragments.FiniteOriginals() != nil || !known || scoped && scopeHandle != handle ||
+			group.PhysicalPolicyGeneration() == 0 || scope.InterfaceName() == "" || scope.InterfaceName() != info.Interface || info.ObservationTimeKnown ||
+			source.InterfaceIndex != 0 && source.InterfaceIndex != capture.CaptureInterfaceIndex(info.Packet) {
+			return fmt.Errorf("local UDP fragments differ from their live capture source")
+		}
+		return nil
+	}
+	p, ci := info.Provenance, info.Packet.Metadata().CaptureInfo
+	arg, known := scope.FileArgumentIndex()
+	if p == nil || !p.Derived || fragments.FiniteOriginals() != group || group.PhysicalPolicyGeneration() != 0 ||
+		p.SourcePath != info.SourcePath || !known || p.SourceIndex != arg || info.SourceIndex != arg || p.LogicalSequence != info.SourceSequence ||
+		source.InterfaceIndex != 0 && source.InterfaceIndex != info.SourceInterfaceID || p.EffectiveLinkType != info.LinkType ||
+		p.EffectiveCapture.CaptureLength != ci.CaptureLength || p.EffectiveCapture.Length != ci.Length || !p.EffectiveCapture.Timestamp.Equal(ci.Timestamp) ||
+		!info.ObservationTimeKnown || ci.Timestamp.After(info.ObservationTime) {
+		return fmt.Errorf("local UDP fragments differ from the selected file observation")
+	}
+	if p.Context.Format == offline.CaptureFormatPCAPNG {
+		section, sectionKnown := scope.FileSectionID()
+		iface, ifaceKnown := scope.FileInterfaceID()
+		if !sectionKnown || section != p.Context.SectionID || !ifaceKnown || iface != p.Context.InterfaceID || iface != info.SourceInterfaceID {
+			return fmt.Errorf("local UDP fragments differ from their file interface")
+		}
+	}
+	for i := 0; i < group.Len(); i++ {
+		_, _, ci, _, timed := group.Record(i)
+		if timed && ci.Timestamp.After(info.ObservationTime) {
+			return fmt.Errorf("local UDP fragment exceeds file observation progress")
+		}
+	}
+	return nil
+}
+
 // Legacy transformations may retain a packet for PCAP without a supported
 // mapping from its application bytes to individual fragments.
 func nativeFileUDPFragments(e *pipeline.PacketEnvelope) (observationscope.Scope, *capture.VerifiedUDPFragments, error) {

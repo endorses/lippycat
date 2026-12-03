@@ -135,7 +135,7 @@ func (r *Runtime) ObservePreparedPacket(source Source, info capture.PacketInfo) 
 	if err := r.admitPreparedReplay(owner); err != nil {
 		return err
 	}
-	return r.observePacketLocked(source, info, true)
+	return r.observePacketLocked(source, info, true, info.PreparedUDPFragments)
 }
 
 // FinishPreparedCapture finalizes only the bound replay timeline at its captured

@@ -4,6 +4,8 @@ package forwarding
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -41,6 +43,12 @@ func TestActualQueueRefusalsDistinguishSuccessfulSpill(t *testing.T) {
 			require.EqualValues(t, 3, heartbeat.GetSelectedPacketProducts())
 			require.Zero(t, heartbeat.GetBestEffortHandedOffPacketProducts())
 			require.Zero(t, heartbeat.GetSelectionRevalidationRejectedPacketProducts(), "queue admission failures are not selection revalidation")
+			if tc.disk {
+				require.NotNil(t, heartbeat.BestEffortDiskWriteFailedPacketProducts)
+				require.Zero(t, heartbeat.GetBestEffortDiskWriteFailedPacketProducts())
+			} else {
+				require.Nil(t, heartbeat.BestEffortDiskWriteFailedPacketProducts)
+			}
 			require.Equal(t, tc.want, heartbeat.GetBatchQueueRefusedPacketProducts())
 			require.Equal(t, tc.want, heartbeat.BatchChannelDrops)
 			require.Equal(t, tc.want, heartbeat.PacketsDropped, "queue subset is included exactly once")
@@ -153,6 +161,51 @@ func TestQueueRefusalLegacyCollectorAvailability(t *testing.T) {
 	}
 }
 
+func TestOverflowDiskWriteFaultCountsRefusedProductsOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	collector := hunterstats.New()
+	require.Nil(t, collector.ToProto(0).BestEffortDiskWriteFailedPacketProducts)
+	dir := t.TempDir()
+	queue := make(chan *pipeline.PacketBatch, 1)
+	m := New(Config{BatchSize: 2, DeferAdmission: true, DiskBufferEnabled: true, DiskBufferDir: dir, DiskBufferMaxSize: 1 << 20}, collector, nil, ctx, queue)
+	t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+	addBatch := func() {
+		require.False(t, m.AddPacketToBatch(packet()))
+		require.True(t, m.AddPacketToBatch(packet()))
+		m.SendBatch()
+	}
+	addBatch()
+	require.Len(t, queue, 1)
+	// Cause the real exclusive create to fail after construction, before the
+	// buffer admits bytes. This works even if the test runs as root.
+	collision := filepath.Join(dir, "batch-0000000000.pb")
+	require.NoError(t, os.WriteFile(collision, nil, 0600))
+	addBatch()
+	heartbeat := collector.ToProto(0)
+	require.NotNil(t, heartbeat.BestEffortDiskWriteFailedPacketProducts)
+	require.EqualValues(t, 2, heartbeat.GetBestEffortDiskWriteFailedPacketProducts())
+	require.EqualValues(t, 2, heartbeat.GetBatchQueueRefusedPacketProducts())
+	require.EqualValues(t, 2, heartbeat.BatchChannelDrops)
+	require.EqualValues(t, 2, heartbeat.PacketsDropped)
+	require.Zero(t, m.GetDiskBufferMetrics().PendingBatches)
+	require.Zero(t, m.GetDiskBufferMetrics().TotalDropped)
+	require.NoError(t, os.Remove(collision))
+	addBatch()
+	require.EqualValues(t, 1, m.GetDiskBufferMetrics().PendingBatches)
+	first := <-queue
+	require.True(t, first.Stats.BestEffortDiskWriteFailedPacketProductsKnown)
+	require.Zero(t, first.Stats.BestEffortDiskWriteFailedPacketProducts)
+	require.Equal(t, first.Stats.CounterEpoch, heartbeat.CounterEpoch)
+	releasePayloads(first.Packets)
+	replayed, settlement, err := m.readBudgetedDiskBatch()
+	require.NoError(t, err)
+	require.Zero(t, settlement)
+	require.True(t, replayed.Stats.BestEffortDiskWriteFailedPacketProductsKnown)
+	require.EqualValues(t, 2, replayed.Stats.BestEffortDiskWriteFailedPacketProducts)
+	releasePayloads(replayed.Packets)
+	require.EqualValues(t, 2, collector.ToProto(0).GetBestEffortDiskWriteFailedPacketProducts())
+}
+
 func TestOverflowEncodingRefusalCountsPacketProducts(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	collector := hunterstats.New()
@@ -163,6 +216,7 @@ func TestOverflowEncodingRefusalCountsPacketProducts(t *testing.T) {
 	m.writeBatchToDisk(&pipeline.PacketBatch{CreatedAt: time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC), Packets: []*pipeline.PacketEnvelope{packet(), packet()}})
 	m.overflowMu.Unlock()
 	require.EqualValues(t, 2, collector.GetBatchQueueRefusedPacketProducts())
+	require.Zero(t, collector.ToProto(0).GetBestEffortDiskWriteFailedPacketProducts())
 	require.EqualValues(t, 2, collector.GetDropped())
 	require.Zero(t, m.GetDiskBufferMetrics().PendingBatches)
 	require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts())

@@ -21,8 +21,10 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 				}
 				if state == "reported" {
 					hunter.Stats = &management.HunterStats{CaptureLosses: 11, AnalysisLosses: 12, QueueLosses: 13, UnsupportedKindLosses: 14, TransportLosses: 15, RetirementDiscards: proto.Uint64(7), ShutdownDiscardedPacketProducts: proto.Uint64(4), ManagerRetirementDiscardedPacketProducts: proto.Uint64(8), ForwardingRepresentationRefusedPacketProducts: proto.Uint64(9), BestEffortNoStreamPacketProducts: proto.Uint64(2), BestEffortEncodingErrorPacketProducts: proto.Uint64(6)}
+					hunter.Stats.BestEffortDiskWriteFailedPacketProducts = proto.Uint64(3)
 				}
 				if state == "zero" {
+					hunter.Stats.BestEffortDiskWriteFailedPacketProducts = proto.Uint64(0)
 					hunter.Stats.RetirementDiscards = proto.Uint64(0)
 					hunter.Stats.ManagerRetirementDiscardedPacketProducts = proto.Uint64(0)
 					hunter.Stats.ForwardingRepresentationRefusedPacketProducts = proto.Uint64(0)
@@ -43,6 +45,8 @@ func TestTopologyConversionsPreserveStageLossCountersAndAvailability(t *testing.
 				}
 				require.Len(t, m.connectionMgr.HuntersByProcessor[owner], 1)
 				got := m.connectionMgr.HuntersByProcessor[owner][0]
+				require.Equal(t, state == "reported" || state == "zero", got.BestEffortDiskWriteFailedPacketProductsKnown)
+				require.Equal(t, hunter.Stats.GetBestEffortDiskWriteFailedPacketProducts(), got.BestEffortDiskWriteFailedPacketProducts)
 				require.Equal(t, state == "unavailable", got.StatsUnavailable)
 				require.Equal(t, state == "reported", got.ShutdownDiscardedPacketProductsKnown)
 				require.Equal(t, state == "reported" || state == "zero", got.ManagerRetirementDiscardedPacketProductsKnown)

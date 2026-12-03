@@ -40,6 +40,23 @@ func (c *Collector) RecordBestEffortEncodingErrorPacketProducts(count uint64) {
 	counterutil.Add(&c.packetsDropped, count, &c.counterSaturated)
 }
 
+// EnableBestEffortDiskWriteCounter marks actual writer availability for this source.
+func (c *Collector) EnableBestEffortDiskWriteCounter() {
+	c.counterMu.Lock()
+	defer c.counterMu.Unlock()
+	c.bestEffortDiskWriteKnown = true
+}
+
+// RecordBestEffortDiskWriteFailure classifies a terminal queue refusal while
+// recording each included product once in the existing queue and legacy totals.
+func (c *Collector) RecordBestEffortDiskWriteFailure(products uint64) {
+	c.counterMu.RLock()
+	defer c.counterMu.RUnlock()
+	counterutil.Add(&c.diskWriteFailedPacketProducts, products, &c.counterSaturated)
+	counterutil.Add(&c.batchQueueRefusedPacketProducts, products, &c.counterSaturated)
+	counterutil.Add(&c.packetsDropped, products, &c.counterSaturated)
+}
+
 // EnableBestEffortDiskReplayCounters records that this source has composed a
 // best-effort sender with a disk reader. Its totals survive route replacement.
 func (c *Collector) EnableBestEffortDiskReplayCounters() {

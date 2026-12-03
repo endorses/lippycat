@@ -706,6 +706,10 @@ message HunterStats {
     // Reported after the first such decision, including a pass. Source epoch and
     // saturation apply. Intentional exclusions do not increment the legacy drop count.
     optional uint64 application_filter_rejected_packet_products = 80;
+    // Packet products discarded when best-effort overflow file I/O failed.
+    // Included in batch queue refusals and legacy post-capture drops. Present
+    // once the source has opened a reporting overflow writer in this epoch.
+    optional uint64 best_effort_disk_write_failed_packet_products = 81;
 }
 
 // Versioned diagnostic metadata, independent of cumulative stage-loss totals.

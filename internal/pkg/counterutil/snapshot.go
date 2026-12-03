@@ -28,10 +28,12 @@ type Snapshot struct {
 	ForwardingMetadataRefusedPacketProducts                                  uint64
 	ForwardingPayloadRefusedPacketProductsKnown                              bool
 	ForwardingMetadataRefusedPacketProductsKnown                             bool
+	BestEffortDiskWriteKnown                                                 bool
 	BestEffortDiskReplayDiscardsKnown                                        bool
 	BestEffortPreSendDropsKnown                                              bool
 	BestEffortNoStreamPacketProducts                                         uint64
 	BestEffortEncodingErrorPacketProducts                                    uint64
+	BestEffortDiskWriteFailedPacketProducts                                  uint64
 	BestEffortDiskReplayDiscardedPacketProducts                              uint64
 	BestEffortDiskReplayDiscardedUnknownRecords                              uint64
 	BestEffortDiskShutdownDiscardedUnknownRecords                            uint64

@@ -7248,3 +7248,22 @@ regressions exercise startup with malformed lower-priority values and verify
 the effective values and environment source in the report. Unprefixed dotted
 variables cannot supply these settings. [Startup tests](../../cmd/hunt/protocol_resource_env_test.go)
 and [effective report tests](../../cmd/show/protocol_config_test.go).
+
+### Best-effort overflow file write failures
+
+The hunter counts packet products discarded because an overflow file could
+not be created, written or closed. The count is available once the overflow
+writer opens and belongs to the source counter epoch. Those products are
+already included in queue refusal and legacy drop totals. Capacity refusals and
+encoding errors leave the write-failure count unchanged. A collision test
+forces an exclusive-create error and verifies exact counts before a successful
+spill. [Disk write outcomes](../../internal/pkg/hunter/buffer/write_fault_test.go)
+and [forwarding regression](../../internal/pkg/hunter/forwarding/queue_refusals_test.go).
+
+The processor preserves optional presence and keeps each sealed batch snapshot
+separate from the latest heartbeat. Monitoring exposes the field in JSON and
+the remote Statistics and Nodes views. Older peers and native sources without a
+best-effort overflow writer can omit it. The signed-batch compatibility test
+verifies that an older decoder can preserve the new field through replay.
+[Authenticated telemetry test](../../internal/pkg/processor/packet_batch_reports_integration_test.go)
+and [signed-batch compatibility](../../internal/pkg/packetreceipt/send_error_compatibility_test.go).

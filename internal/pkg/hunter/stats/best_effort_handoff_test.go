@@ -248,3 +248,25 @@ func TestMetadataCapacityRefusalPairsOnlyExistingLegacyOwners(t *testing.T) {
 	require.EqualValues(t, 300, s.BatchChannelDrops)
 	require.Zero(t, s.GetForwardingPayloadRefusedPacketProducts())
 }
+
+func TestDiskWriteFailureAndQueueTotalsShareSnapshot(t *testing.T) {
+	c := New()
+	require.Nil(t, c.ToProto(0).BestEffortDiskWriteFailedPacketProducts)
+	c.EnableBestEffortDiskWriteCounter()
+	initial := c.ToProto(0)
+	require.NotNil(t, initial.BestEffortDiskWriteFailedPacketProducts)
+	require.Zero(t, initial.GetBestEffortDiskWriteFailedPacketProducts())
+	c.RecordBestEffortDiskWriteFailure(math.MaxUint64)
+	full := c.ToProto(0)
+	require.EqualValues(t, uint64(math.MaxUint64), full.GetBestEffortDiskWriteFailedPacketProducts())
+	require.Equal(t, full.GetBestEffortDiskWriteFailedPacketProducts(), full.GetBatchQueueRefusedPacketProducts())
+	require.Equal(t, full.BatchChannelDrops, full.GetBestEffortDiskWriteFailedPacketProducts())
+	require.Equal(t, full.PacketsDropped, full.BatchChannelDrops)
+	require.False(t, full.GetCountersSaturated())
+	c.EnableBestEffortDiskWriteCounter()
+	c.RecordBestEffortDiskWriteFailure(1)
+	final := c.ToProto(0)
+	require.Equal(t, full.CounterEpoch, final.CounterEpoch)
+	require.Equal(t, full.PacketsDropped, final.GetBestEffortDiskWriteFailedPacketProducts())
+	require.True(t, final.GetCountersSaturated())
+}

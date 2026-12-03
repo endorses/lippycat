@@ -592,6 +592,7 @@ type HunterInfo struct {
 	ForwardingRepresentationRefusedPacketProducts        uint64
 	BestEffortNoStreamPacketProducts                     uint64
 	BestEffortEncodingErrorPacketProducts                uint64
+	BestEffortDiskWriteFailedPacketProducts              uint64
 	BestEffortDiskReplayDiscardedPacketProducts          uint64
 	ForwardingPayloadRefusedPacketProducts               uint64
 	ForwardingMetadataRefusedPacketProducts              uint64
@@ -601,6 +602,7 @@ type HunterInfo struct {
 	ForwardingRepresentationRefusedPacketProductsKnown   bool // false: unavailable from legacy or absent source statistics
 	BestEffortNoStreamPacketProductsKnown                bool // false: unavailable from legacy or absent source statistics
 	BestEffortEncodingErrorPacketProductsKnown           bool // false: unavailable from legacy or absent source statistics
+	BestEffortDiskWriteFailedPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics
 	BestEffortDiskReplayDiscardedPacketProductsKnown     bool // false: unavailable from legacy or absent source statistics
 	ForwardingPayloadRefusedPacketProductsKnown          bool // false: unavailable from legacy or absent source statistics
 	ForwardingMetadataRefusedPacketProductsKnown         bool // false: unavailable from legacy or absent source statistics

@@ -69,6 +69,10 @@ type bufferWriter interface {
 	Close() error
 }
 
+// ErrDiskWrite identifies terminal overflow file creation, write or close
+// errors. Refusals before opening the file retain their own causes.
+var ErrDiskWrite = errors.New("disk overflow write failed")
+
 func openBufferWriter(filename string) (bufferWriter, error) {
 	return os.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 }
@@ -185,7 +189,7 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	filename := b.filename(sequence)
 	f, err := b.openWriter(filename)
 	if err != nil {
-		return fmt.Errorf("create buffer file: %w", err)
+		return fmt.Errorf("%w: create buffer file: %w", ErrDiskWrite, err)
 	}
 	var prefix [4]byte
 	binary.BigEndian.PutUint32(prefix[:], uint32(len(pbData)))
@@ -219,7 +223,7 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 			}
 			b.currentSize.Store(saturatedAdd(current, retained))
 		}
-		return fmt.Errorf("write buffer file: %w", errors.Join(err, removeErr))
+		return fmt.Errorf("%w: write buffer file: %w", ErrDiskWrite, errors.Join(err, removeErr))
 	}
 	b.writeSequence++
 	owned := make([]*pipeline.LocalSelectionProof, len(selection))

@@ -22,6 +22,7 @@ type faultWriter struct {
 	calls       int
 	failAt      int
 	short       bool
+	syncError   bool
 	closeError  bool
 	blockRemove bool
 }
@@ -39,6 +40,13 @@ func (w *faultWriter) Write(p []byte) (int, error) {
 		return n, errInjectedWrite
 	}
 	return w.File.Write(p)
+}
+
+func (w *faultWriter) Sync() error {
+	if w.syncError {
+		return errors.New("injected sync failure")
+	}
+	return w.File.Sync()
 }
 
 func (w *faultWriter) Close() error {
@@ -94,7 +102,7 @@ func TestWriteFaultSuccessfulCleanupNeverAdmitsAndReusesSequence(t *testing.T) {
 				}
 			})
 			err = b.Write(products(5))
-			require.Error(t, err)
+			require.ErrorIs(t, err, ErrDiskWrite)
 			switch kind {
 			case "partial_data":
 				require.ErrorIs(t, err, errInjectedWrite)
@@ -138,7 +146,7 @@ func TestWriteFaultFailedCleanupLatchesWithoutAdmittingOrRecounting(t *testing.T
 					w.short = kind == "short_data"
 				}
 			})
-			require.Error(t, b.Write(products(7)))
+			require.ErrorIs(t, b.Write(products(7)), ErrDiskWrite)
 			require.Empty(t, b.admitted)
 			require.Len(t, b.accounted, 1)
 			require.NotNil(t, b.writeFault)
@@ -147,7 +155,9 @@ func TestWriteFaultFailedCleanupLatchesWithoutAdmittingOrRecounting(t *testing.T
 			require.Zero(t, metrics.TotalWrites)
 			require.Positive(t, metrics.CurrentBytes)
 			b.openWriter = func(string) (bufferWriter, error) { t.Fatal("latched writer opened another file"); return nil, nil }
-			require.Error(t, b.Write(products(9)))
+			latchedErr := b.Write(products(9))
+			require.ErrorIs(t, latchedErr, b.writeFault)
+			require.NotErrorIs(t, latchedErr, ErrDiskWrite)
 			require.Equal(t, metrics, b.GetMetrics())
 			batch, outcome, err := b.ReadWithOutcome()
 			require.NoError(t, err)
@@ -161,4 +171,16 @@ func TestWriteFaultFailedCleanupLatchesWithoutAdmittingOrRecounting(t *testing.T
 			require.Equal(t, Settlement{}, outcome)
 		})
 	}
+}
+
+func TestBestEffortSyncWarningKeepsAdmittedBatch(t *testing.T) {
+	b, err := New(Config{Dir: t.TempDir()})
+	require.NoError(t, err)
+	injectWriter(b, func(w *faultWriter) { w.syncError = true })
+	require.NoError(t, b.Write(products(2)))
+	batch, outcome, err := b.ReadWithOutcome()
+	require.NoError(t, err)
+	require.Len(t, batch.Packets, 2)
+	require.Zero(t, outcome)
+	require.NoError(t, b.Close())
 }

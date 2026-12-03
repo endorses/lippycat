@@ -185,7 +185,9 @@ func fromPacketBatch(b *data.PacketBatch, decode func(*data.CapturedPacket, pipe
 		out.Stats.BestEffortNoStreamPacketProductsKnown = b.Stats.BestEffortNoStreamPacketProducts != nil
 		out.Stats.BestEffortEncodingErrorPacketProducts = b.Stats.GetBestEffortEncodingErrorPacketProducts()
 		out.Stats.BestEffortEncodingErrorPacketProductsKnown = b.Stats.BestEffortEncodingErrorPacketProducts != nil
+		out.Stats.BestEffortDiskWriteFailedPacketProducts = b.Stats.GetBestEffortDiskWriteFailedPacketProducts()
 		out.Stats.BestEffortDiskReplayDiscardedPacketProducts = b.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
+		out.Stats.BestEffortDiskWriteFailedPacketProductsKnown = b.Stats.BestEffortDiskWriteFailedPacketProducts != nil
 		out.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown = b.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 		out.Stats.ForwardingPayloadRefusedPacketProducts = b.Stats.GetForwardingPayloadRefusedPacketProducts()
 		out.Stats.ForwardingMetadataRefusedPacketProducts = b.Stats.GetForwardingMetadataRefusedPacketProducts()
@@ -335,6 +337,9 @@ func toPacketBatch(b *pipeline.PacketBatch, encode func(*pipeline.PacketEnvelope
 		}
 		if b.Stats.BestEffortEncodingErrorPacketProductsKnown {
 			out.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(b.Stats.BestEffortEncodingErrorPacketProducts)
+		}
+		if b.Stats.BestEffortDiskWriteFailedPacketProductsKnown {
+			out.Stats.BestEffortDiskWriteFailedPacketProducts = proto.Uint64(b.Stats.BestEffortDiskWriteFailedPacketProducts)
 		}
 		if b.Stats.BestEffortDiskReplayDiscardedPacketProductsKnown {
 			out.Stats.BestEffortDiskReplayDiscardedPacketProducts = proto.Uint64(b.Stats.BestEffortDiskReplayDiscardedPacketProducts)

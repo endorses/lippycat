@@ -13,13 +13,15 @@ func TestNativeAnalysisLossRemoteAvailabilityAndDetachment(t *testing.T) {
 	client := &Client{addr: "receiver"}
 	for _, count := range []*uint64{nil, proto.Uint64(0), proto.Uint64(math.MaxUint64)} {
 		hunter := &management.ConnectedHunter{Stats: &management.HunterStats{
-			NativeAnalysisLostOriginalRecords: count, CounterEpoch: "native-run", PacketsDropped: 8,
+			BestEffortDiskWriteFailedPacketProducts: count, NativeAnalysisLostOriginalRecords: count, CounterEpoch: "native-run", PacketsDropped: 8,
 		}}
 		want := hunter.Stats.GetNativeAnalysisLostOriginalRecords()
 		view := client.convertToHunterInfo(hunter)
 		if count != nil {
 			*count = 9
 		}
+		require.Equal(t, count != nil, view.BestEffortDiskWriteFailedPacketProductsKnown)
+		require.Equal(t, want, view.BestEffortDiskWriteFailedPacketProducts)
 		require.Equal(t, count != nil, view.NativeAnalysisLostOriginalRecordsKnown)
 		require.Equal(t, want, view.NativeAnalysisLostOriginalRecords)
 		require.Equal(t, "native-run", view.CounterEpoch)

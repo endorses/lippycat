@@ -511,6 +511,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 			logger.Error("Failed to initialize disk overflow buffer", "error", err)
 		} else {
 			m.diskBuffer = diskBuf
+			if recorder, ok := statsCollector.(interface{ EnableBestEffortDiskWriteCounter() }); ok {
+				recorder.EnableBestEffortDiskWriteCounter()
+			}
 			if recorder, ok := statsCollector.(interface{ EnableBestEffortDiskRetirementCounters() }); ok {
 				recorder.EnableBestEffortDiskRetirementCounters()
 			}
@@ -1228,6 +1231,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var sendErrors uint64
 	var noStream, encodingError uint64
 	var preSendDropsKnown bool
+	var diskWriteFailed uint64
 	var diskReplayProducts, diskReplayUnknown uint64
 	var diskShutdownUnknown, diskRetirementUnknown uint64
 	var diskRetirementKnown bool
@@ -1237,6 +1241,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var payloadRefusedKnown bool
 	var metadataRefusedKnown bool
 	var metadataEncodingErrorsKnown bool
+	var diskWriteKnown bool
 	var diskReplayKnown bool
 	var representationRefused uint64
 	var representationRefusedKnown bool
@@ -1329,6 +1334,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		noStream = snapshot.BestEffortNoStreamPacketProducts
 		encodingError = snapshot.BestEffortEncodingErrorPacketProducts
 		preSendDropsKnown = snapshot.BestEffortPreSendDropsKnown
+		diskWriteFailed = snapshot.BestEffortDiskWriteFailedPacketProducts
 		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
 		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
 		diskShutdownUnknown = snapshot.BestEffortDiskShutdownDiscardedUnknownRecords
@@ -1340,6 +1346,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		metadataRefusedKnown = snapshot.ForwardingMetadataRefusedPacketProductsKnown
 		metadataEncodingErrors = snapshot.ForwardingMetadataEncodingErrorPacketProducts
 		metadataEncodingErrorsKnown = snapshot.ForwardingMetadataEncodingErrorPacketProductsKnown
+		diskWriteKnown = snapshot.BestEffortDiskWriteKnown
 		diskReplayKnown = snapshot.BestEffortDiskReplayDiscardsKnown
 		representationRefused = snapshot.ForwardingRepresentationRefusedPacketProducts
 		representationRefusedKnown = snapshot.ForwardingRepresentationRefusedPacketProductsKnown
@@ -1418,7 +1425,9 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			ForwardingMetadataRefusedPacketProducts:          metadataRefused,
 			ForwardingPayloadRefusedPacketProductsKnown:      payloadRefusedKnown,
 			ForwardingMetadataRefusedPacketProductsKnown:     metadataRefusedKnown,
+			BestEffortDiskWriteFailedPacketProducts:          diskWriteFailed,
 			BestEffortDiskReplayDiscardedPacketProducts:      diskReplayProducts,
+			BestEffortDiskWriteFailedPacketProductsKnown:     diskWriteKnown,
 			BestEffortDiskReplayDiscardedPacketProductsKnown: diskReplayKnown,
 			BestEffortDiskReplayDiscardedUnknownRecords:      diskReplayUnknown,
 			BestEffortDiskReplayDiscardedUnknownRecordsKnown: diskReplayKnown,
@@ -1648,9 +1657,16 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 		selection[i] = envelope.LocalSelection
 	}
 	if err := m.diskBuffer.WriteWithSelection(wireBatch, selection); err != nil {
-		logger.Warn("Batch queue and disk buffer full, dropping batch",
+		logger.Warn("Disk overflow admission failed, dropping batch",
 			"sequence", batch.Sequence, "packets", len(batch.Packets), "error", err)
-		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
+		count := uint64(len(batch.Packets))
+		if errors.Is(err, buffer.ErrDiskWrite) {
+			if recorder, ok := m.statsCollector.(interface{ RecordBestEffortDiskWriteFailure(uint64) }); ok {
+				recorder.RecordBestEffortDiskWriteFailure(count)
+				return
+			}
+		}
+		m.recordBatchQueueRefusal(count)
 		return
 	}
 	m.diskBacklog = true

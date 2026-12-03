@@ -7155,3 +7155,7 @@ Single-domain and interface-scoped trackers expire inactive calls at the configu
 ### Dedicated VoIP transport in effective configuration
 
 The dedicated VoIP report exposes the selected UDP-only boolean and its source for live capture and file replay. Packet and event forwarding use the capture command’s precedence for the explicit flag, environment, selected YAML and default. An explicit false restores TCP eligibility. The regression compiles the startup BPF and checks UDP and TCP against the reported setting. [Capture filter regression](../../cmd/hunt/voip_config_test.go) and [diagnostic coverage](../../cmd/show/config_test.go).
+
+### Independent overflow in remote packet totals
+
+Remote Statistics qualifies captured packets, forwarded packets and reported drops independently. The load distribution uses an exact captured-packet total. Reported drops per captured record uses sources with a usable capture denominator and displays that source coverage. An overflowing forwarded total leaves a representable capture total and pressure ratio visible. A source that reports drops with zero captured records can overflow the drop total while the ratio for the eligible sources remains available. [Remote render and aggregation regressions](../../internal/pkg/tui/components/statistics_drop_availability_test.go).

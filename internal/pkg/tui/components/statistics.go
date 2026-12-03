@@ -721,8 +721,8 @@ func (s *StatisticsView) prepareDistributedStats() {
 		for _, source := range packetSourceSnapshots(proc.Hunters) {
 			if summary.PacketSources.observe(source) {
 				hunter := proc.Hunters[source.index]
-				summary.PacketSources.add(&summary.TotalPackets, hunter.PacketsCaptured)
-				summary.PacketSources.add(&summary.TotalDropped, hunter.PacketsDropped)
+				summary.PacketSources.add(&summary.TotalPackets, hunter.PacketsCaptured, &summary.PacketSources.CapturedOverflow)
+				summary.PacketSources.add(&summary.TotalDropped, hunter.PacketsDropped, &summary.PacketSources.DroppedOverflow)
 			}
 		}
 		for _, hunter := range proc.Hunters {
@@ -745,9 +745,9 @@ func (s *StatisticsView) prepareDistributedStats() {
 			continue
 		}
 		hunter := hunters[source.index]
-		ds.PacketSources.add(&ds.TotalPacketsCaptured, hunter.PacketsCaptured)
-		ds.PacketSources.add(&ds.TotalPacketsForwarded, hunter.PacketsForwarded)
-		ds.PacketSources.add(&ds.TotalPacketsDropped, hunter.PacketsDropped)
+		ds.PacketSources.add(&ds.TotalPacketsCaptured, hunter.PacketsCaptured, &ds.PacketSources.CapturedOverflow)
+		ds.PacketSources.add(&ds.TotalPacketsForwarded, hunter.PacketsForwarded, &ds.PacketSources.ForwardedOverflow)
+		ds.PacketSources.add(&ds.TotalPacketsDropped, hunter.PacketsDropped, &ds.PacketSources.DroppedOverflow)
 		ds.regularInputDrops.add(hunter.CaptureBufferRegularDrops)
 		ds.sipInputDrops.add(hunter.CaptureBufferSIPDrops)
 		ds.legacyPostCaptureDrops.add(hunter.BatchChannelDrops)
@@ -898,7 +898,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 	// Calculate contribution percentages
 	ds.PacketTotalsAvailable = ds.PacketSources.exact() && !ds.PacketSources.Overflow
 	ds.SIPDemotionsAvailable = ds.PacketSources.exact() && !ds.sipDemotionsOverflow
-	if ds.PacketTotalsAvailable {
+	if ds.PacketSources.exactCaptured() {
 		for _, source := range packetSources {
 			contribution := &ds.HunterContributions[source.index]
 			contribution.contributesToFleet = true
@@ -925,7 +925,7 @@ func (s *StatisticsView) prepareDistributedStats() {
 		ds.FleetMemoryLimit = fleetResources.finiteLimit
 		ds.FleetMemoryPercent = float64(fleetResources.finiteRSS) / float64(fleetResources.finiteLimit) * 100
 	}
-	if rateCaptured > 0 && rateTotalsValid && !ds.PacketSources.Overflow {
+	if rateCaptured > 0 && rateTotalsValid {
 		ds.OverallDropRate = float64(rateDropped) / float64(rateCaptured) * 100
 		ds.OverallDropRateAvailable = true
 	}
@@ -2409,15 +2409,15 @@ func (s *StatisticsView) renderDistributedSubView() string {
 	result.WriteString("\n\n")
 
 	result.WriteString(labelStyle.Render("Packets Captured:  "))
-	result.WriteString(valueStyle.Render(ds.PacketSources.format(ds.TotalPacketsCaptured, ds.PacketSources.Overflow)))
+	result.WriteString(valueStyle.Render(ds.PacketSources.format(ds.TotalPacketsCaptured, ds.PacketSources.CapturedOverflow)))
 	result.WriteString("\n")
 
 	result.WriteString(labelStyle.Render("Packets Forwarded: "))
-	result.WriteString(valueStyle.Render(ds.PacketSources.format(ds.TotalPacketsForwarded, ds.PacketSources.Overflow)))
+	result.WriteString(valueStyle.Render(ds.PacketSources.format(ds.TotalPacketsForwarded, ds.PacketSources.ForwardedOverflow)))
 	result.WriteString("\n")
 
 	result.WriteString(labelStyle.Render("Reported drops:    "))
-	result.WriteString(valueStyle.Render(ds.PacketSources.format(ds.TotalPacketsDropped, ds.PacketSources.Overflow)))
+	result.WriteString(valueStyle.Render(ds.PacketSources.format(ds.TotalPacketsDropped, ds.PacketSources.DroppedOverflow)))
 	if ds.OverallDropRateAvailable {
 		dropColor := s.theme.SuccessColor
 		if ds.OverallDropRate > 1 {
@@ -2592,8 +2592,8 @@ func (s *StatisticsView) renderLoadDistribution() string {
 	if s.distributedStats == nil || len(s.distributedStats.HunterContributions) == 0 {
 		return "  No hunter data available\n"
 	}
-	if !s.distributedStats.PacketTotalsAvailable {
-		return "  Unavailable (requires exact fleet packet totals)\n"
+	if !s.distributedStats.PacketSources.exactCaptured() {
+		return "  Unavailable (requires an exact captured-packet total)\n"
 	}
 
 	var result strings.Builder

@@ -11,9 +11,12 @@ import (
 
 // PacketCounterCoverage qualifies the current source snapshots represented by
 // a processor or fleet total. Saturation belongs to contributing sources only.
+// Overflow covers all aggregated packet totals. The separate flags identify the
+// sums that exceeded uint64 during aggregation.
 type PacketCounterCoverage struct {
-	Reported, Total     int
-	Saturated, Overflow bool
+	Reported, Total                                      int
+	Saturated, Overflow                                  bool
+	CapturedOverflow, ForwardedOverflow, DroppedOverflow bool
 }
 
 func (c *PacketCounterCoverage) observe(source packetSourceSnapshot) bool {
@@ -105,14 +108,21 @@ func (c *packetDropCount) add(value uint64) {
 	c.overflow = c.overflow || !ok
 }
 
-func (c *PacketCounterCoverage) add(total *uint64, value uint64) {
+func (c *PacketCounterCoverage) add(total *uint64, value uint64, fieldOverflow *bool) {
 	sum, ok := checkedDiagnosticSum(*total, value)
 	*total = sum
-	c.Overflow = c.Overflow || !ok
+	if !ok {
+		*fieldOverflow = true
+		c.Overflow = true
+	}
 }
 
 func (c PacketCounterCoverage) exact() bool {
 	return c.Reported > 0 && c.Reported == c.Total && !c.Saturated
+}
+
+func (c PacketCounterCoverage) exactCaptured() bool {
+	return c.exact() && !c.CapturedOverflow
 }
 
 func (c PacketCounterCoverage) format(value uint64, overflow bool) string {

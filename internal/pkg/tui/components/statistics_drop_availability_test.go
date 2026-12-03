@@ -247,3 +247,59 @@ func TestFleetPacketTotalsQualifyRepeatedSourceReports(t *testing.T) {
 		})
 	}
 }
+
+func TestStatisticsIndependentPacketTotalOverflow(t *testing.T) {
+	const overflow = "unavailable (aggregate overflow)"
+	for _, tc := range []struct {
+		name                         string
+		high                         HunterInfo
+		captured, forwarded, dropped string
+		capturedOK, rateOK           bool
+	}{
+		{"captured", HunterInfo{PacketsCaptured: math.MaxUint64, PacketsForwarded: 4, PacketsDropped: 1}, overflow, "5", "2", false, false},
+		{"forwarded", HunterInfo{PacketsCaptured: 9, PacketsForwarded: math.MaxUint64, PacketsDropped: 1}, "10", overflow, "2", true, true},
+		{"dropped", HunterInfo{PacketsCaptured: 9, PacketsForwarded: 4, PacketsDropped: math.MaxUint64}, "10", "5", overflow, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.high.ID = "west"
+			hunters := []HunterInfo{tc.high, {ID: "east", PacketsCaptured: 1, PacketsForwarded: 1, PacketsDropped: 1}}
+			view := NewStatisticsView()
+			view.UpdateDistributedStats(hunters, []ProcessorInfo{{Address: "site", Hunters: hunters}})
+			ds := view.GetDistributedStats()
+			require.False(t, ds.PacketTotalsAvailable)
+			require.True(t, ds.PacketSources.Overflow)
+			require.Equal(t, tc.rateOK, ds.OverallDropRateAvailable)
+			if tc.rateOK {
+				require.Equal(t, 20.0, ds.OverallDropRate)
+			}
+			summary := ds.ProcessorSummaries[0]
+			require.Equal(t, tc.captured == overflow, summary.PacketSources.CapturedOverflow)
+			require.Equal(t, tc.dropped == overflow, summary.PacketSources.DroppedOverflow)
+			result := ansi.Strip(view.renderDistributedSubView())
+			require.Contains(t, result, "Packets Captured:  "+tc.captured+"\n")
+			require.Contains(t, result, "Packets Forwarded: "+tc.forwarded+"\n")
+			require.Contains(t, result, "Reported drops:    "+tc.dropped+" (")
+			load := ansi.Strip(view.renderLoadDistribution())
+			if tc.capturedOK {
+				require.Contains(t, load, "90.0%")
+				require.Contains(t, load, "10.0%")
+			} else {
+				require.Contains(t, load, "Unavailable")
+			}
+		})
+	}
+}
+
+func TestStatisticsDropPressureUsesOnlySourcesWithCapturedRecords(t *testing.T) {
+	view := NewStatisticsView()
+	view.UpdateDistributedStats([]HunterInfo{
+		{ID: "observed", PacketsCaptured: 10, PacketsDropped: 1},
+		{ID: "no-denominator", PacketsDropped: math.MaxUint64},
+	}, nil)
+	ds := view.GetDistributedStats()
+	require.False(t, ds.PacketTotalsAvailable)
+	require.True(t, ds.OverallDropRateAvailable)
+	require.Equal(t, 10.0, ds.OverallDropRate)
+	require.Equal(t, 1, ds.DropRateSources)
+	require.Contains(t, ansi.Strip(view.renderDistributedSubView()), "10.00% reported drops/captured record; 1/2 sources")
+}

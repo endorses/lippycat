@@ -7428,6 +7428,15 @@ enables root-style automatic environment lookups and verifies that bare or
 prefixed dotted aliases cannot supply a credential or mask the selected YAML.
 [API key precedence tests](../../cmd/hunt/security_test.go).
 
+### Native TLS packet retention in effective configuration
+
+For `--protocol tls` in packet mode, the reassembly byte setting reports the
+`hunter_tls_packet_retention` scope. The native TLS owner uses that allowance
+for originals, reassembly and selection evidence. The effective value and its
+source remain visible for live capture and file replay. The regression checks
+dedicated TLS and common configurations in both forwarding modes.
+[Effective configuration tests](../../cmd/show/protocol_config_test.go).
+
 ### Direct RTP when media ownership changes during admission
 
 The local UDP RTP producer rechecks the original endpoint and call lifetime
@@ -7438,6 +7447,20 @@ clears the call association. The regression introduces the competitor during
 direct matching and checks exact bytes, RTP metadata and filter evidence.
 Unique and inherited-only control cases verify both outcomes.
 [Producer regression](../../internal/pkg/voip/hunter_local_selection_test.go).
+
+### Native tap inactive-call expiry
+
+Native VoIP tap loads the configured inactive-call timeout before opening
+capture. It applies the same duration rules as the hunter and uses its native
+30-minute default when the setting is omitted. This configuration controls
+call associations independently of completion grace and writer timeouts.
+
+A command replay with a two-second timeout retains the selected RTP packet
+one nanosecond before the deadline and expires the association at the
+deadline. With the setting omitted, the replay retains the packet at two
+seconds. Preflight tests check the selected YAML alias, environment priority,
+and rejection of malformed and zero durations.
+[Native tap command and preflight tests](../../cmd/tap/voip_call_expiration_test.go).
 
 ### Dedicated DNS analysis loss in packet mode
 
@@ -7492,6 +7515,28 @@ The receiver reports the expected inherited filter IDs, and both PCAP files
 contain the exact selected segments. The fixture also injects requests for the
 other host before and after the policy changes.
 [Live HTTP command test](../../cmd/hunt/http_sticky_failover_linux_test.go).
+
+### SMTP replay custody at the processor
+
+Dedicated SMTP file replay sends the same synthetic transactions to a real
+mTLS processor in memory-only and reliable event modes. Each profile logs
+one selected and completed SMTP transaction and receives zero raw packets.
+The reliable test reopens the sender spool after EOF and compares its source,
+producer session, signed destination and retired positions with the receiver's
+durable checkpoint. The sender has zero pending records and losses.
+[SMTP command test](../../cmd/hunt/smtp_events_integration_test.go) and
+[durable position assertions](../../cmd/hunt/http_command_parity_test.go).
+
+### TLS replay custody at the processor
+
+Dedicated TLS file replay sends selected ClientHello events to a real mTLS
+processor in memory-only and reliable modes. The fixture splits each hello
+across TCP segments and includes both an unselected SNI and a selected SNI
+on a port outside the configured set. The processor logs one selected hello
+with the original hunter ID, connection ports and completion timestamp.
+It receives zero raw packets. Reliable mode matches the durable sender
+positions to the receiver checkpoint after EOF.
+[TLS command test](../../cmd/hunt/tls_command_events_test.go).
 
 ### Fragmented TCP SIP originals in multi-file native tap replay
 

@@ -9,8 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,13 +21,6 @@ import (
 )
 
 func TestHuntEmailSMTPEventsSelectAfterReassembly(t *testing.T) {
-	const child = "smtp-events-child"
-	if i := slices.Index(os.Args, "--"); i >= 0 && i+1 < len(os.Args) && os.Args[i+1] == child {
-		HuntCmd.SetArgs(os.Args[i+2:])
-		require.NoError(t, HuntCmd.Execute())
-		return
-	}
-
 	const hunterID = "smtp-file-edge"
 	dir := t.TempDir()
 	path := filepath.Join(dir, "smtp.pcap")
@@ -61,48 +52,56 @@ func TestHuntEmailSMTPEventsSelectAfterReassembly(t *testing.T) {
 	require.NoError(t, f.Close())
 
 	cert, key := voipReplayCertificate(t, dir, hunterID)
+	for _, profile := range []string{"memory_only", "reliable"} {
+		t.Run(profile, func(t *testing.T) {
+			runSMTPEventReplay(t, path, hunterID, cert, key, profile)
+		})
+	}
+}
+
+func runSMTPEventReplay(t *testing.T, path, hunterID, cert, key, profile string) {
+	t.Helper()
+	dir := t.TempDir()
+	spoolDir := filepath.Join(dir, "sender-spool")
 	logDir := filepath.Join(dir, "logs")
-	receiver, err := processor.New(processor.Config{
+	cfg := processor.Config{
 		ProcessorID: "smtp-processor", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(dir, "filters", "filters.yaml"),
 		TLSEnabled: true, TLSClientAuth: true, TLSCAFile: cert, TLSCertFile: cert, TLSKeyFile: key,
-		EventIngressProfile: "memory_only", EventAllowSensitiveFields: true, EventQueueSize: 128,
+		EventIngressProfile: profile, EventAllowSensitiveFields: true, EventQueueSize: 128,
 		LogConfig: &processor.StructuredLogConfig{Enabled: true, Directory: logDir, Format: "json", Streams: []string{"smtp"}, QueueSize: 128},
-	})
+	}
+	if profile == "reliable" {
+		cfg.EventDestinationID = "smtp-custody"
+		cfg.EventIngressWALDirectory = filepath.Join(dir, "receiver-wal")
+	}
+	receiver, err := processor.New(cfg)
 	require.NoError(t, err)
+	var filters []*management.Filter
 	for _, pattern := range []string{"*complete", "forged"} {
-		response, err := receiver.UpdateFilter(t.Context(), &management.Filter{
+		filters = append(filters, &management.Filter{
 			Id: "subject-" + pattern, Type: management.FilterType_FILTER_EMAIL_SUBJECT, Pattern: pattern, Enabled: true,
 		})
-		require.NoError(t, err)
-		require.True(t, response.GetSuccess())
 	}
-	ctx, stop := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- receiver.Start(ctx) }()
-	join := sync.OnceFunc(func() {
-		stop()
-		select {
-		case err := <-done:
-			require.NoError(t, err)
-		case <-time.After(10 * time.Second):
-			t.Fatal("SMTP processor failed to stop")
-		}
-	})
-	t.Cleanup(join)
-	require.Eventually(t, func() bool { return receiver.ListenAddr() != "" }, 5*time.Second, time.Millisecond)
+	join := startVoIPReplayProcessor(t, receiver, filters...)
 	childCtx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	command := exec.CommandContext(childCtx, os.Args[0], "-test.run=^"+t.Name()+"$", "--", child, "email",
-		"--id="+hunterID, "--processor="+receiver.ListenAddr(), "--read-file="+path,
-		"--tls-ca="+cert, "--tls-cert="+cert, "--tls-key="+key,
+	args := []string{"-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "email",
+		"--id=" + hunterID, "--processor=" + receiver.ListenAddr(), "--read-file=" + path,
+		"--tls-ca=" + cert, "--tls-cert=" + cert, "--tls-key=" + key,
 		"--protocol=smtp", "--smtp-port=2525", "--subject=selected*,forged", "--no-filter-policy=deny",
-		"--forward-mode=events", "--event-delivery-profile=memory_only")
+		"--forward-mode=events", "--event-delivery-profile=" + profile, "--event-spool-dir=" + spoolDir}
+	if profile == "reliable" {
+		args = append(args, "--event-destination-id="+cfg.EventDestinationID, "--event-trusted-cert="+cert)
+	}
+	command := exec.CommandContext(childCtx, os.Args[0], args...)
+	command.Dir = dir
+	command.Env = append(command.Environ(), "LIPPYCAT_PRODUCTION=true")
 	out, err := command.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	require.EqualValues(t, 0, receiver.GetStats().TotalPacketsReceived)
 	join()
 
-	f, err = os.Open(filepath.Join(logDir, "smtp.log"))
+	f, err := os.Open(filepath.Join(logDir, "smtp.log"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, f.Close()) }()
 	var subjects []string
@@ -116,4 +115,7 @@ func TestHuntEmailSMTPEventsSelectAfterReassembly(t *testing.T) {
 	}
 	require.NoError(t, scanner.Err())
 	require.Equal(t, []string{"selected complete"}, subjects)
+	if profile == "reliable" {
+		checkEventReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)
+	}
 }

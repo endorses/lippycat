@@ -72,6 +72,35 @@ func TestShowConfigEffectiveTLSResources(t *testing.T) {
 	require.Empty(t, out)
 }
 
+func TestShowConfigEffectiveTLSRetentionScope(t *testing.T) {
+	isolatedShowConfig(t)
+	const limit = "8388608"
+	t.Setenv("LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES", limit)
+	for _, tc := range []struct{ protocol, mode, scope string }{
+		{"tls", "packets", "hunter_tls_packet_retention"},
+		{"tls", "events", "shared_event_reassembly"},
+		{"common", "packets", "shared_event_reassembly"},
+		{"common", "events", "shared_event_reassembly"},
+	} {
+		for _, source := range []string{"live", "offline"} {
+			t.Run(tc.protocol+"/"+tc.mode+"/"+source, func(t *testing.T) {
+				t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", tc.mode)
+				out, _, err := executeShowConfig(t, "--effective", "--protocol", tc.protocol, "--source", source)
+				require.NoError(t, err)
+				_, rows := decodeShowResources(t, out)
+				row := rows["events.reassembly.max_retained_bytes"]
+				require.Equal(t, tc.scope, row["scope"])
+				require.Equal(t, "active", row["status"])
+				require.Equal(t, "environment", row["source"])
+				require.Equal(t, "bytes", row["unit"])
+				require.Equal(t, "bytes", row["requested_unit"])
+				require.Equal(t, json.Number(limit), row["requested"])
+				require.Equal(t, json.Number(limit), row["effective"])
+			})
+		}
+	}
+}
+
 func TestShowConfigEffectiveHTTPResources(t *testing.T) {
 	isolatedShowConfig(t)
 	loadShowConfig(t, `hunter:

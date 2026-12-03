@@ -124,7 +124,7 @@ func TestHTTPCommandReplaySelectionMatchesNativeTap(t *testing.T) {
 			join()
 			checkHTTPCommandReplayEvents(t, dir, fixture.requests)
 			if profile == "reliable" {
-				checkHTTPReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)
+				checkEventReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)
 			}
 		})
 	}
@@ -144,7 +144,7 @@ func TestHTTPCommandReplaySelectionMatchesNativeTap(t *testing.T) {
 
 // Compare the sender's recovered offered and retired batch positions to the
 // checkpoint the receiver wrote after dispatching the accepted WAL records.
-func checkHTTPReplayCustody(t *testing.T, walDir, spoolDir, hunterID, destinationID, cert string) {
+func checkEventReplayCustody(t *testing.T, walDir, spoolDir, hunterID, destinationID, cert string) {
 	t.Helper()
 	binding, err := eventdest.LoadBinding(destinationID, cert)
 	require.NoError(t, err)

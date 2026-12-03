@@ -388,6 +388,8 @@ Add `--protocol email` to report the selected mail protocols, plaintext server p
 
 Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode.
 
+For `--protocol tls` in packet mode, `events.reassembly.max_retained_bytes` has scope `hunter_tls_packet_retention`. The native TLS packet owner uses this allowance for retained originals, reassembly and selection evidence.
+
 Add `--protocol http` to report the selected HTTP server ports and session limit from the HTTP hunter startup settings.
 
 Add `--protocol radius` to report the selected UDP capture ports and ordinary transaction association limits. Effective capture ports include 1812 and 1813. The timeout, quiet guard, cleanup interval and candidate limits apply to packet forwarding. They are inactive during event forwarding, while capture ports still apply.

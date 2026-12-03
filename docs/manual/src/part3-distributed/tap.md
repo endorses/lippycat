@@ -107,6 +107,8 @@ In native tap, a reassembled TCP SIP message keeps the direct filters that match
 
 When a call times out or is evicted, tap stops assigning newly captured RTP to that call while its PCAP finishes writing. A new call can receive media on the reused endpoint when it is the only eligible owner. Calls completed by SIP BYE retain their trailing-media grace period.
 
+Native `tap voip` uses `voip.call_expiration_time` for inactive call associations in live capture and file replay. Set a positive Go duration such as `90s`. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` overrides the selected YAML value, which can also be written as `hunter.voip.call_expiration_time`. On omission, the native tap uses `30m`. This deadline is independent of the completion grace period and the per-call PCAP writer timeout.
+
 With the `conn` log stream enabled, tap records selected RTP as UDP flows. The connection summary includes the captured endpoint addresses and ports, packet counts and IP byte counts in each direction. When the endpoint is reused after the flow idle timeout, the new flow gets a separate UID.
 
 Reopening live tap capture clears DNS tunneling evidence and RADIUS request associations from the retired handles. Queued records from those handles cannot seed the replacement state. Records from the new handles can correlate even when their timestamps repeat or move backward. Reapplying an unchanged filter keeps the existing handles and their evidence.

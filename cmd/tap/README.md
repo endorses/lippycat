@@ -680,6 +680,8 @@ These flags are only available with the `lc tap voip` subcommand:
 
 Tap VoIP resolves `--udp-only`, `--sip-port`, and `--rtp-port-range` before opening debug listeners or capture. Explicit flags override `LIPPYCAT_TAP_VOIP_UDP_ONLY`, `LIPPYCAT_TAP_VOIP_SIP_PORTS`, and `LIPPYCAT_TAP_VOIP_RTP_PORT_RANGES`, respectively, then the matching `tap.voip` YAML settings. Use `true` or `false` for UDP-only mode and quoted comma-separated ports or ranges in YAML. Empty port or range strings clear lower-priority values. Regular capture and eBPF admission use the same validated settings.
 
+Native `tap voip` uses `voip.call_expiration_time` for inactive call associations in live capture and file replay. Set a positive Go duration such as `90s`. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` overrides the selected YAML value, which can also be written as `hunter.voip.call_expiration_time`. On omission, the native tap uses `30m`. This deadline is independent of the completion grace period and the per-call PCAP writer timeout.
+
 #### Per-Call PCAP
 
 - `--per-call-pcap` - Enable per-call PCAP writing (enabled by default for tap voip)

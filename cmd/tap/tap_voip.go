@@ -615,6 +615,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	// This enables per-call PCAP writing and RTP association in tap mode
 	// Pass the ApplicationFilter so only matching calls are tracked
 	voipProcConfig := voipprocessor.DefaultConfig()
+	voipProcConfig.CallTimeout = localConfig.CallTimeout
 	voipProcConfig.ObservationClock = localSource.ProtocolObservationClock()
 	selectionPolicy := callregistry.StickySelectionPolicy{}
 	voipProcConfig.SelectionPolicy = selectionPolicy

@@ -292,6 +292,8 @@ Add `--protocol email` to report the selected mail protocols, plaintext server p
 
 Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode.
 
+For `--protocol tls` in packet mode, `events.reassembly.max_retained_bytes` has scope `hunter_tls_packet_retention`. The native TLS packet owner uses this allowance for retained originals, reassembly and selection evidence.
+
 Add `--protocol http` to report server ports, session limits, retained bytes, and per-message framing bytes from the HTTP hunter startup settings. The retained-byte scope follows the forwarding mode. Packet forwarding accounts for retained originals, framing, metadata, and selection proofs. Event forwarding accounts for framing, provenance, and parser workspace. `hunter.http.capture_body` controls preview capture. When it is disabled, `hunter.http.max_body_size` retains its requested value and source with a null effective value. Both live capture and file replay show these settings. In event mode, the report checks the framing envelope and minimum parser reservation that hunter startup requires.
 
 In packet mode, `lc show config --effective --protocol http` checks the same framing and fixed processor workspace as `hunt http` for live capture and file replay.

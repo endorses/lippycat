@@ -46135,3 +46135,11 @@ msgstr "Si una altra trucada reclama el punt final mentre es comprova la coincid
 #: src/part3-distributed/hunt.md:659
 msgid "In packet mode, `lc show config --effective --protocol http` checks the same framing and fixed processor workspace as `hunt http` for live capture and file replay."
 msgstr "En mode de paquets, `lc show config --effective --protocol http` comprova els mateixos requisits de tramatge i d’espai de treball fix del processador que `hunt http` per a la captura en directe i la reproducció de fitxers."
+
+#: src/part4-administration/cli-admin.md:391
+msgid "For `--protocol tls` in packet mode, `events.reassembly.max_retained_bytes` has scope `hunter_tls_packet_retention`. The native TLS packet owner uses this allowance for retained originals, reassembly and selection evidence."
+msgstr "Amb `--protocol tls` en mode de paquets, `events.reassembly.max_retained_bytes` té l’àmbit `hunter_tls_packet_retention`. El gestor natiu de paquets TLS utilitza aquest pressupost per retenir registres originals, fer el reassemblatge i conservar les proves de selecció."
+
+#: src/appendices/config-reference.md:403 src/part3-distributed/tap.md:110
+msgid "Native `tap voip` uses `voip.call_expiration_time` for inactive call associations in live capture and file replay. Set a positive Go duration such as `90s`. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` overrides the selected YAML value, which can also be written as `hunter.voip.call_expiration_time`. On omission, the native tap uses `30m`. This deadline is independent of the completion grace period and the per-call PCAP writer timeout."
+msgstr "El `tap voip` natiu utilitza `voip.call_expiration_time` per determinar quan caduquen les associacions de trucades inactives en captura en directe i en reproducció de fitxers. Especifiqueu una durada de Go positiva, com ara `90s`. `LIPPYCAT_VOIP_CALL_EXPIRATION_TIME` té prioritat sobre el valor del YAML seleccionat, que també es pot escriure com a `hunter.voip.call_expiration_time`. Si s’omet el paràmetre, el tap natiu utilitza `30m`. Aquest termini és independent del període de gràcia després de finalitzar la trucada i del temps d’espera de l’escriptor de PCAP per trucada."

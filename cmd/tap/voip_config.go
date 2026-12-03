@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -27,6 +28,7 @@ var tapVoIPRTPRangesSetting = cmdutil.StringSetting{Key: "tap.voip.rtp_port_rang
 type tapVoIPConfig struct {
 	Users                   *sipusers.Selector
 	TCPIdle                 time.Duration
+	CallTimeout             time.Duration
 	MaxStreams              int
 	Completion              processor.CallCompletionMonitorConfig
 	Filter                  voip.VoIPFilterConfig
@@ -135,6 +137,10 @@ func resolveTapVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (tapVoIPConfig, 
 		return tapVoIPConfig{}, err
 	}
 	config := tapVoIPConfig{Users: users, TCPIdle: idle.Effective(), MaxStreams: limit}
+	config.CallTimeout, _, err = hunterconfig.ResolveCallExpiration(v, voipprocessor.DefaultConfig().CallTimeout)
+	if err != nil {
+		return tapVoIPConfig{}, err
+	}
 	config.Filter.UDPOnly, err = tapVoIPUDPOnlySetting.Resolve(v, flags)
 	if err != nil {
 		return tapVoIPConfig{}, err

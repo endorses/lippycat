@@ -115,7 +115,7 @@ func ValidateOfflinePacketDelivery(config Config) error {
 			return errors.New("preserve-tcp-originals requires ordinary local media selection")
 		}
 		if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
-			return errors.New("preserve-tcp-originals requires verified mutual TLS")
+			return hunterconfig.ErrTCPOriginalsTLS
 		}
 		if config.preservesLiveTCPOriginals() && config.DiskBufferEnabled {
 			return errors.New("live TCP SIP originals do not support legacy disk overflow")
@@ -152,7 +152,7 @@ func ValidateOfflinePacketDelivery(config Config) error {
 				return errors.New("live best-effort fragment originals require memory-only forwarding")
 			}
 			if !config.TLSEnabled || config.TLSSkipVerify || config.TLSCertFile == "" || config.TLSKeyFile == "" {
-				return errors.New("live fragment originals require verified mutual TLS")
+				return hunterconfig.ErrLiveFragmentOriginalsTLS
 			}
 		}
 	}

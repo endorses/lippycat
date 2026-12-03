@@ -17,7 +17,7 @@ import (
 )
 
 func hunterEmailTextSetting(leaf, flag string) cmdutil.StringSetting {
-	return cmdutil.StringSetting{Key: "hunter.email." + leaf, Flag: flag, Environment: "LIPPYCAT_HUNTER_EMAIL_" + strings.ToUpper(leaf)}
+	return cmdutil.StringSetting{Key: "hunter.email." + leaf, Flag: flag, Environment: "LIPPYCAT_HUNTER_EMAIL_" + strings.ToUpper(leaf), EnvironmentPrefix: "LIPPYCAT"}
 }
 
 type hunterEmailConfig struct {

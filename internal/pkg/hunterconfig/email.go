@@ -13,12 +13,12 @@ import (
 )
 
 var (
-	EmailProtocolSetting    = cmdutil.StringSetting{Key: "hunter.email.protocol", Flag: "protocol", Environment: "LIPPYCAT_HUNTER_EMAIL_PROTOCOL", Default: "smtp"}
-	EmailSMTPPortsSetting   = cmdutil.StringSetting{Key: "hunter.email.smtp_ports", Flag: "smtp-port", Environment: "LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS", Default: "25,587"}
-	EmailIMAPPortsSetting   = cmdutil.StringSetting{Key: "hunter.email.imap_ports", Flag: "imap-port", Environment: "LIPPYCAT_HUNTER_EMAIL_IMAP_PORTS", Default: "143"}
-	EmailPOP3PortsSetting   = cmdutil.StringSetting{Key: "hunter.email.pop3_ports", Flag: "pop3-port", Environment: "LIPPYCAT_HUNTER_EMAIL_POP3_PORTS", Default: "110"}
-	EmailCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.email.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_EMAIL_CAPTURE_BODY"}
-	EmailMaxBodySizeSetting = cmdutil.CountSetting{Key: "hunter.email.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_EMAIL_MAX_BODY_SIZE", Default: 65536}
+	EmailProtocolSetting    = cmdutil.StringSetting{Key: "hunter.email.protocol", Flag: "protocol", Environment: "LIPPYCAT_HUNTER_EMAIL_PROTOCOL", EnvironmentPrefix: "LIPPYCAT", Default: "smtp"}
+	EmailSMTPPortsSetting   = cmdutil.StringSetting{Key: "hunter.email.smtp_ports", Flag: "smtp-port", Environment: "LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: "25,587"}
+	EmailIMAPPortsSetting   = cmdutil.StringSetting{Key: "hunter.email.imap_ports", Flag: "imap-port", Environment: "LIPPYCAT_HUNTER_EMAIL_IMAP_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: "143"}
+	EmailPOP3PortsSetting   = cmdutil.StringSetting{Key: "hunter.email.pop3_ports", Flag: "pop3-port", Environment: "LIPPYCAT_HUNTER_EMAIL_POP3_PORTS", EnvironmentPrefix: "LIPPYCAT", Default: "110"}
+	EmailCaptureBodySetting = cmdutil.BoolSetting{Key: "hunter.email.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_HUNTER_EMAIL_CAPTURE_BODY", EnvironmentPrefix: "LIPPYCAT"}
+	EmailMaxBodySizeSetting = cmdutil.CountSetting{Key: "hunter.email.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_HUNTER_EMAIL_MAX_BODY_SIZE", EnvironmentPrefix: "LIPPYCAT", Default: 65536}
 )
 
 // EmailResources contains only hunter email resource settings. Inactive

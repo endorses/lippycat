@@ -284,6 +284,10 @@ The checks apply to live capture and file replay.
 
 Use `--protocol voip` to resolve the three VoIP original-preservation settings. Other protocol contexts retain the requested value and source, with status `unsupported` and a null effective value.
 
+In live packet mode, the report rejects requested VoIP original preservation
+when plaintext is enabled or TLS verification is disabled. Hunter startup
+checks the certificate files and authenticates the peer.
+
 Add `--protocol email` to report the selected mail protocols, plaintext server ports and body preview settings for `hunt email`. The report shows a null effective value for ports outside the selected protocol. Body preview settings apply to SMTP and POP3, and the per-message byte limit becomes effective when body capture is enabled. Message selectors stay outside the report.
 
 Add `--protocol dns` to report typed DNS server ports, UDP-only capture, the retained byte limit and the TCP session limit. The TCP session limit is inactive during UDP-only capture. Add `--protocol tls` to report the selected TLS server ports. Both contexts use the startup validation for the selected forwarding mode.

@@ -148,12 +148,13 @@ func (r Resources) Report(source string) (Report, error) {
 		}
 		return item
 	}
-	addVoIPPreservation(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, "voip_fragment_capture", !eventMode)
+	originalsTransport := !eventMode && !r.transport.Insecure && !r.transport.SkipVerify
+	addVoIPPreservation(PreserveFragmentOriginalsSetting.Key, r.preserveFragmentOriginals, "voip_fragment_capture", originalsTransport)
 	tcpScope := "voip_tcp_file_replay"
 	if source == "live" {
 		tcpScope = "voip_tcp_live_capture"
 	}
-	tcpOriginalsAvailable := !eventMode && !r.DiskEnabled && !r.preserveFragmentOriginals && !r.transport.Insecure && !r.transport.SkipVerify
+	tcpOriginalsAvailable := originalsTransport && !r.DiskEnabled && !r.preserveFragmentOriginals
 	tcpOriginals := addVoIPPreservation(PreserveTCPOriginalsSetting.Key, r.preserveTCPOriginals, tcpScope, tcpOriginalsAvailable && !r.preserveFragmentedTCPOriginals)
 	if source == "live" && tcpOriginals.Status == "active" {
 		tcpOriginals.Backend = &Backend{Availability: "unavailable", Reason: "capture_not_started"}
@@ -360,6 +361,18 @@ func (r Resources) validateTransportPolicy(source string) error {
 	}
 	if source == "offline" {
 		return fmt.Errorf("best-effort file replay requires verified mutual TLS")
+	}
+	if r.tcpSIP != nil {
+		// In live best-effort packet mode it is the requested VoIP originals
+		// profile itself that requires verified mutual TLS.
+		switch {
+		case r.preserveFragmentedTCPOriginals:
+			return fmt.Errorf("%s: %w", PreserveFragmentedTCPOriginalsSetting.Key, ErrTCPOriginalsTLS)
+		case r.preserveTCPOriginals:
+			return fmt.Errorf("%s: %w", PreserveTCPOriginalsSetting.Key, ErrTCPOriginalsTLS)
+		case r.preserveFragmentOriginals:
+			return fmt.Errorf("%s: %w", PreserveFragmentOriginalsSetting.Key, ErrLiveFragmentOriginalsTLS)
+		}
 	}
 	return nil
 }

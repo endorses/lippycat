@@ -7249,6 +7249,27 @@ the effective values and environment source in the report. Unprefixed dotted
 variables cannot supply these settings. [Startup tests](../../cmd/hunt/protocol_resource_env_test.go)
 and [effective report tests](../../cmd/show/protocol_config_test.go).
 
+### Email configuration environment
+
+Dedicated email startup and effective diagnostics confine environment lookup
+for protocol, ports and body preview to documented `LIPPYCAT_` names.
+Local message selectors use the same lookup at startup and stay out of the
+effective report. The tests exercise automatic environment lookup and verify
+that legacy unprefixed Viper aliases cannot override file values or defaults.
+[Startup tests](../../cmd/hunt/email_config_test.go)
+and [effective report tests](../../cmd/show/email_config_test.go).
+
+### Transport checks for VoIP original-preservation diagnostics
+
+For live best-effort VoIP packet forwarding, the effective report now applies
+the startup requirement for verified TLS when original preservation is
+requested. It rejects plaintext and disabled certificate verification with the
+affected setting name. An explicit false override can disable preservation.
+The report leaves certificate file checks and peer authentication to startup.
+Tests cover all three preservation settings, finite replay, reliable packet
+transport and an unsupported protocol context.
+[Effective report tests](../../cmd/show/voip_originals_transport_test.go).
+
 ### Best-effort overflow file write failures
 
 The hunter counts packet products discarded because an overflow file could

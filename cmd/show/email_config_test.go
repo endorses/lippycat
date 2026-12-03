@@ -6,12 +6,18 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
 func TestShowConfigEffectiveEmailResources(t *testing.T) {
 	isolatedShowConfig(t)
+	viper.AutomaticEnv()
 	loadShowConfig(t, "hunter:\n  email:\n    protocol: all\n    smtp_ports: '2525,2587'\n    imap_ports: '2143'\n    capture_body: true\n    max_body_size: 4096\n    keywords: PRIVATE-message-selector\n")
+	t.Setenv("HUNTER.EMAIL.PROTOCOL", "invalid")
+	t.Setenv("HUNTER.EMAIL.IMAP_PORTS", "invalid")
+	t.Setenv("HUNTER.EMAIL.POP3_PORTS", "invalid")
+	t.Setenv("HUNTER.EMAIL.MAX_BODY_SIZE", "1")
 	t.Setenv("LIPPYCAT_HUNTER_EMAIL_SMTP_PORTS", "3025")
 	t.Setenv("LIPPYCAT_HUNTER_EMAIL_CAPTURE_BODY", "false")
 	for _, source := range []string{"live", "offline"} {

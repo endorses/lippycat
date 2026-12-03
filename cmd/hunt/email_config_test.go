@@ -109,6 +109,30 @@ func TestHunterEmailSettingsRespectExplicitSourcePriority(t *testing.T) {
 	require.Equal(t, 96, config.MaxBodySize)
 }
 
+func TestHunterEmailIgnoresUnprefixedEnvironment(t *testing.T) {
+	v, command := hunterEmailFixture(t)
+	v.AutomaticEnv()
+	readHunterEmailYAML(t, v, "hunter:\n  email:\n    protocol: all\n    sender: '*@file.test'\n")
+	t.Setenv("HUNTER.EMAIL.PROTOCOL", "invalid")
+	t.Setenv("HUNTER.EMAIL.SMTP_PORTS", "invalid")
+	t.Setenv("HUNTER.EMAIL.IMAP_PORTS", "invalid")
+	t.Setenv("HUNTER.EMAIL.POP3_PORTS", "invalid")
+	t.Setenv("HUNTER.EMAIL.CAPTURE_BODY", "true")
+	t.Setenv("HUNTER.EMAIL.MAX_BODY_SIZE", "1")
+	t.Setenv("HUNTER.EMAIL.SENDER", "*@unprefixed.test")
+	config, err := resolveHunterEmailConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []uint16{25, 587, 110, 143}, config.Ports)
+	require.Equal(t, []string{"*@file.test"}, config.Content.SenderPatterns)
+	require.False(t, config.CaptureBody)
+	require.Equal(t, 65536, config.MaxBodySize)
+
+	t.Setenv("LIPPYCAT_HUNTER_EMAIL_SENDER", "*@canonical.test")
+	config, err = resolveHunterEmailConfig(v, command.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []string{"*@canonical.test"}, config.Content.SenderPatterns)
+}
+
 func TestHunterEmailRejectsInvalidSelectedSettings(t *testing.T) {
 	for _, test := range []struct{ key, raw string }{
 		{"protocol", "''"}, {"protocol", "[smtp]"}, {"smtp_ports", "''"},

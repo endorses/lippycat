@@ -1202,6 +1202,7 @@ Verification:
 - [ ] For each affected protocol, run complete, every relevant segmented boundary, retransmitted, coalesced, truncated, malformed, ambiguous and resource-exhausted inputs through both command packet and event paths.
 - [ ] Assert selected original bytes and complete attribution, not just parser fields; include publication boundaries and response inheritance.
 - [ ] Compare real hunter/processor output with equivalent local tap behavior and retain existing ECH/SMS/RADIUS/SSH/DNS-notice integration coverage. [HTTP packet and event parity](../research/hunter-completeness-coverage.md#http-replay-through-hunter-processor-and-native-tap).
+- [x] Compare native RADIUS tap and hunter-to-processor replay on the same captured originals and managed selector. Verify exact PCAP output, the excluded request and local request/response association on both routes. [RADIUS parity evidence](../research/hunter-completeness-coverage.md#radius-replay-through-the-packet-receiver).
 - [x] Assert explicit rejection of unsupported HTTPS/mail modes and no content/credential leakage in default diagnostics.
 
 ## Phase 11 — Add bounded offline hunter capture

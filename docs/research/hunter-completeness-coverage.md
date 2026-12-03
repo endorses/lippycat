@@ -7848,6 +7848,13 @@ over mutual TLS and excludes a valid unrelated request. The processor
 preserves the original frames, input provenance, lengths and timestamps. It
 reconstructs the request and response association from the imported bytes
 using its own observation identities.
+
+Native `tap radius` runs the same capture and managed username selector. Its
+PCAP contains the same two originals in the same order, with Ethernet framing,
+captured and wire lengths and nanosecond timestamps. The local RADIUS log
+reports the same message codes, identifiers and directional tuples, and
+links the Access-Accept to its own request identity. Both routes exclude the
+other request.
 [RADIUS command test](../../cmd/hunt/radius_command_replay_test.go).
 
 ### Native RADIUS event selection and reliable recovery

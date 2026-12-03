@@ -5,16 +5,20 @@ package hunt
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/cmd/tap"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/endorses/lippycat/internal/pkg/testutil/radiusfixture"
 	"github.com/google/gopacket/layers"
@@ -24,6 +28,12 @@ import (
 )
 
 func TestHuntRADIUSReplayAtProcessor(t *testing.T) {
+	const tapChild = "radius-replay-tap"
+	if i := slices.Index(os.Args, "--"); i >= 0 && i+1 < len(os.Args) && os.Args[i+1] == tapChild {
+		tap.TapCmd.SetArgs(os.Args[i+2:])
+		require.NoError(t, tap.TapCmd.Execute())
+		return
+	}
 	const hunterID = "radius-file-hunter"
 	dir := t.TempDir()
 	input := filepath.Join(dir, "radius.pcap")
@@ -93,6 +103,72 @@ func TestHuntRADIUSReplayAtProcessor(t *testing.T) {
 	require.True(t, proto.Equal(request.GetRequestInstanceId(), response.GetRequestInstanceId()))
 	require.Equal(t, selected[0].info.Timestamp.UnixNano(), response.GetRequestFirstSeenNs())
 	checkHTTPCommandReplayPCAP(t, output, selected)
+
+	t.Run("native tap", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "tap.pcap")
+		filterPath := filepath.Join(dir, "filters", "filters.yaml")
+		store := filtering.NewYAMLPersistence()
+		require.NoError(t, store.Save(filterPath, map[string]*management.Filter{filter.Id: filter}))
+		require.NoError(t, store.Close())
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHuntRADIUSReplayAtProcessor$", "--", tapChild, "radius",
+			"--id=radius-file-tap", "--read-file="+input, "--write-file="+path, "--auto-rotate-pcap=false",
+			"--radius-operator-scope=operator-a", "--radius-profile-revision=v1", "--no-filter-policy=deny", "--filter-file="+filterPath,
+			"--log-dir="+dir, "--log-streams=radius", "--log-format=json", "--listen=127.0.0.1:0", "--insecure")
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=false")
+		log, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", log)
+		checkHTTPCommandReplayPCAP(t, path, selected)
+		checkTapRADIUSAssociations(t, filepath.Join(dir, "radius.log"), selected, observations)
+	})
+}
+
+func checkTapRADIUSAssociations(t *testing.T, path string, originals []tcpReplayRecord, receiver []*data.RADIUSObservation) {
+	t.Helper()
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, f.Close()) }()
+	decoder := json.NewDecoder(f)
+	type radiusRow struct {
+		Code, Identifier int
+		ObservationID    string  `json:"observation_id"`
+		RequestID        string  `json:"request_instance_id"`
+		Association      string  `json:"association"`
+		Source           string  `json:"id.orig_h"`
+		SourcePort       int     `json:"id.orig_p"`
+		Destination      string  `json:"id.resp_h"`
+		DestinationPort  int     `json:"id.resp_p"`
+		Time             float64 `json:"ts"`
+	}
+	var requestID string
+	for i, want := range receiver {
+		var row radiusRow
+		require.NoError(t, decoder.Decode(&row))
+		require.GreaterOrEqual(t, len(want.GetMessage()), 2)
+		require.EqualValues(t, want.GetMessage()[0], row.Code)
+		require.EqualValues(t, want.GetMessage()[1], row.Identifier)
+		require.Equal(t, want.GetAssociationStatus(), row.Association)
+		require.InDelta(t, float64(originals[i].info.Timestamp.UnixNano())/1e9, row.Time, 1e-6)
+		require.NotEmpty(t, row.ObservationID)
+		if i == 0 {
+			requestID = row.ObservationID
+			require.Equal(t, "192.0.2.1", row.Source)
+			require.Equal(t, 40000, row.SourcePort)
+			require.Equal(t, "198.51.100.10", row.Destination)
+			require.Equal(t, 1812, row.DestinationPort)
+		} else {
+			require.NotEqual(t, requestID, row.ObservationID)
+			require.Equal(t, "198.51.100.10", row.Source)
+			require.Equal(t, 1812, row.SourcePort)
+			require.Equal(t, "192.0.2.1", row.Destination)
+			require.Equal(t, 40000, row.DestinationPort)
+		}
+		require.Equal(t, requestID, row.RequestID)
+	}
+	require.ErrorIs(t, decoder.Decode(&radiusRow{}), io.EOF)
 }
 
 // The first exchange in the independent fixture is an Access-Request for Alice

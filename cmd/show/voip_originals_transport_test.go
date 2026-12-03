@@ -3,8 +3,10 @@
 package show
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,16 +61,31 @@ func TestEffectiveVoIPOriginalsTransport(t *testing.T) {
 }
 
 func TestEffectiveVoIPDisabledOriginalsWithPlaintext(t *testing.T) {
-	isolatedShowConfig(t)
-	loadShowConfig(t, "hunter:\n  voip:\n    preserve_fragment_originals: true\n")
-	t.Setenv("LIPPYCAT_HUNTER_VOIP_PRESERVE_FRAGMENT_ORIGINALS", "false")
-	t.Setenv("LIPPYCAT_HUNTER_INSECURE", "true")
-	out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", "live")
-	require.NoError(t, err)
-	_, rows := decodeShowResources(t, out)
-	row := rows["hunter.voip.preserve_fragment_originals"]
-	require.Equal(t, "environment", row["source"])
-	require.Equal(t, false, row["requested"])
-	require.Equal(t, "inactive", row["status"])
-	require.Nil(t, row["effective"])
+	for _, setting := range []string{"preserve_fragment_originals", "preserve_tcp_originals"} {
+		t.Run(setting, func(t *testing.T) {
+			isolatedShowConfig(t)
+			viper.AutomaticEnv()
+			key := "hunter.voip." + setting
+			t.Setenv(strings.ToUpper(key), "true")
+			out, _, err := executeShowConfig(t, "--effective", "--protocol", "voip", "--source", "live")
+			require.NoError(t, err)
+			_, rows := decodeShowResources(t, out)
+			row := rows[key]
+			require.Equal(t, "default", row["source"])
+			require.Equal(t, false, row["requested"])
+			require.Equal(t, false, row["effective"])
+
+			loadShowConfig(t, "hunter:\n  voip:\n    "+setting+": true\n")
+			t.Setenv("LIPPYCAT_HUNTER_VOIP_"+strings.ToUpper(setting), "false")
+			t.Setenv("LIPPYCAT_HUNTER_INSECURE", "true")
+			out, _, err = executeShowConfig(t, "--effective", "--protocol", "voip", "--source", "live")
+			require.NoError(t, err)
+			_, rows = decodeShowResources(t, out)
+			row = rows[key]
+			require.Equal(t, "environment", row["source"])
+			require.Equal(t, false, row["requested"])
+			require.Equal(t, "inactive", row["status"])
+			require.Nil(t, row["effective"])
+		})
+	}
 }

@@ -243,7 +243,6 @@ func TestPreserveFragmentOriginalsCheckedHunterConfig(t *testing.T) {
 	setting := hunterconfig.PreserveFragmentOriginalsSetting
 	t.Setenv(setting.Environment, "")
 	require.NoError(t, os.Unsetenv(setting.Environment))
-	loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  voip:\n    preserve_fragment_originals: true\n")
 	viper.Set("hunter.processor_addr", "receiver.example:55555")
 	viper.Set("hunter.tls.cert_file", "source.pem")
 	viper.Set("hunter.tls.key_file", "source.key")
@@ -255,7 +254,13 @@ func TestPreserveFragmentOriginalsCheckedHunterConfig(t *testing.T) {
 		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""), common)
 		return config.PreserveFragmentOriginals, err
 	}
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.VOIP.PRESERVE_FRAGMENT_ORIGINALS", "true")
 	on, err := resolve("voip")
+	require.NoError(t, err)
+	require.False(t, on, "an undocumented environment name cannot enable original capture")
+	loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  voip:\n    preserve_fragment_originals: true\n")
+	on, err = resolve("voip")
 	require.NoError(t, err)
 	require.True(t, on)
 	viper.Set("hunter.insecure", true)
@@ -308,7 +313,6 @@ func TestPreserveTCPOriginalsCheckedHunterConfig(t *testing.T) {
 	require.Nil(t, HuntCmd.PersistentFlags().Lookup(setting.Flag))
 	t.Setenv(setting.Environment, "")
 	require.NoError(t, os.Unsetenv(setting.Environment))
-	loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  voip:\n    preserve_tcp_originals: true\n")
 	viper.Set("hunter.processor_addr", "receiver.example:55555")
 	viper.Set("hunter.tls.cert_file", "source.pem")
 	viper.Set("hunter.tls.key_file", "source.key")
@@ -316,7 +320,13 @@ func TestPreserveTCPOriginalsCheckedHunterConfig(t *testing.T) {
 		config, err := buildHunterConfigChecked(protocolHunterConfigSpec(protocol, ""))
 		return config.PreserveTCPOriginals, err
 	}
+	viper.AutomaticEnv()
+	t.Setenv("HUNTER.VOIP.PRESERVE_TCP_ORIGINALS", "true")
 	on, err := resolve("voip")
+	require.NoError(t, err)
+	require.False(t, on, "an undocumented environment name cannot enable original capture")
+	loadEventSpoolAgeYAML(t, viper.GetViper(), "hunter:\n  voip:\n    preserve_tcp_originals: true\n")
+	on, err = resolve("voip")
 	require.NoError(t, err)
 	require.True(t, on)
 	viper.Set("hunter.disk_buffer.enabled", true)

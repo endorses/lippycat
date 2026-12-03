@@ -7447,6 +7447,17 @@ enables root-style automatic environment lookups and verifies that bare or
 prefixed dotted aliases cannot supply a credential or mask the selected YAML.
 [API key precedence tests](../../cmd/hunt/security_test.go).
 
+### VoIP original preservation environment
+
+VoIP startup and effective configuration use the documented environment
+variables to enable fragment-original and TCP-original preservation. With
+only undocumented dotted aliases present, both options use their disabled
+defaults. An explicit `false` in the canonical variable overrides YAML
+`true`. The CLI and startup regressions also cover explicit flags and the
+transport restrictions on the original output profiles.
+[Startup tests](../../cmd/hunt/offline_config_test.go) and
+[effective report tests](../../cmd/show/voip_originals_transport_test.go).
+
 ### Native TLS packet retention in effective configuration
 
 For `--protocol tls` in packet mode, the reassembly byte setting reports the

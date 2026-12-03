@@ -268,3 +268,27 @@ func TestTapHTTPCommandSnapshotsAllPatternFilesWithoutGlobalMutation(t *testing.
 		require.Error(t, err)
 	}
 }
+
+func TestTapHTTPIgnoresDottedEnvironment(t *testing.T) {
+	v, cmd := tapHTTPConfigFixture(t)
+	v.AutomaticEnv()
+	tapHTTPReadYAML(t, v, "tap:\n  http:\n    max_body_size: 256\n    max_sessions: 8\n    buffer_bytes: 8388608\n    max_header_bytes: 4096\n")
+	for key, value := range map[string]string{
+		"TAP.HTTP.PORTS": "28080", "TAP.HTTP.CAPTURE_BODY": "true",
+		"TAP.HTTP.MAX_BODY_SIZE": "0", "TAP.HTTP.MAX_SESSIONS": "0", "TAP.HTTP.BUFFER_BYTES": "0", "TAP.HTTP.MAX_HEADER_BYTES": "0",
+		"TAP.HTTP.HOST_PATTERN": "ignored.example.test", "TAP.HTTP.KEYWORDS_FILE": "ignored-keywords",
+		"TAP.HTTP.TLS_KEYLOG": "ignored-keylog",
+	} {
+		t.Setenv(key, value)
+	}
+	c, err := resolveTapHTTPConfig(v, cmd.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []int{80, 8080, 8000, 3000, 8888}, c.Ports)
+	require.False(t, c.CaptureBody)
+	require.Empty(t, c.Content.HostPatterns)
+	require.Empty(t, c.KeywordsFile)
+	require.Equal(t, 256, c.MaxBodySize)
+	require.Equal(t, 8, c.MaxSessions)
+	require.Equal(t, 8388608, c.BufferBytes)
+	require.Equal(t, 4096, c.MaxHeaderBytes)
+}

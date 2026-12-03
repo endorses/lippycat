@@ -178,3 +178,17 @@ func TestTapTLSSNIFilePrecedenceAndExplicitDisable(t *testing.T) {
 	require.NoError(t, err, "disabled file must not be opened")
 	require.Equal(t, []string{"*.example.test"}, cfg.Selectors.SNIPatterns, "disabling the file source preserves the independent command pattern")
 }
+
+func TestTapTLSIgnoresDottedEnvironment(t *testing.T) {
+	v, cmd := tapTLSConfigFixture(t)
+	v.AutomaticEnv()
+	t.Setenv("TAP.TLS.PORTS", "28443")
+	t.Setenv("TAP.TLS.SNI_PATTERN", "ignored.example.test")
+	t.Setenv("TAP.TLS.SNI_FILE", "ignored-patterns")
+	c, err := resolveTapTLSConfig(v, cmd.Flags())
+	require.NoError(t, err)
+	require.Equal(t, []int{443}, c.Ports)
+	require.Equal(t, []uint16{443}, c.Native.Ports)
+	require.Empty(t, c.Selectors.SNIPatterns)
+	require.Empty(t, c.SNIFile)
+}

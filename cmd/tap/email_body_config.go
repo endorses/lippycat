@@ -12,7 +12,7 @@ import (
 var emailBodyFlags *pflag.FlagSet
 
 func resolveTapEmailBody() (cmdutil.EmailBodyConfig, error) {
-	return cmdutil.ResolveEmailBodyWithEnvironment(viper.GetViper(), emailBodyFlags, "tap.email", "LIPPYCAT_TAP_EMAIL")
+	return cmdutil.ResolveEmailBodyWithEnvPrefix(viper.GetViper(), emailBodyFlags, "tap.email", "LIPPYCAT")
 }
 
 func applyTapEmailBody(config *processor.Config) error {
@@ -22,8 +22,8 @@ func applyTapEmailBody(config *processor.Config) error {
 	}
 	// Preserve an independent log body opt-in when the email-specific switch is
 	// omitted. Explicit false overrides it and never becomes an implicit opt-in.
-	explicit := (emailBodyFlags != nil && emailBodyFlags.Changed("capture-body")) || viper.IsSet("tap.email.capture_body") || cmdutil.SelectedConfigExplicitlyNull(viper.GetViper(), "tap.email.capture_body")
-	explicitSize := (emailBodyFlags != nil && emailBodyFlags.Changed("max-body-size")) || viper.IsSet("tap.email.max_body_size") || cmdutil.SelectedConfigExplicitlyNull(viper.GetViper(), "tap.email.max_body_size")
+	explicit := body.CaptureSource != cmdutil.SourceDefault
+	explicitSize := body.SizeSource != cmdutil.SourceDefault
 	if !explicit && !explicitSize {
 		return nil
 	}

@@ -22,15 +22,15 @@ import (
 
 var (
 	tapHTTPPortsSetting       = tapHTTPTextSetting("ports", "http-port", "80,8080,8000,3000,8888")
-	tapHTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "tap.http.capture_body", Flag: "capture-body", Environment: "LIPPYCAT_TAP_HTTP_CAPTURE_BODY"}
-	tapHTTPBodySizeSetting    = cmdutil.CountSetting{Key: "tap.http.max_body_size", Flag: "max-body-size", Environment: "LIPPYCAT_TAP_HTTP_MAX_BODY_SIZE", Default: 65536}
-	tapHTTPBufferBytesSetting = cmdutil.CountSetting{Key: "tap.http.buffer_bytes", Flag: "http-buffer-bytes", Environment: "LIPPYCAT_TAP_HTTP_BUFFER_BYTES", Default: 64 << 20}
-	tapHTTPMaxSessionsSetting = cmdutil.CountSetting{Key: "tap.http.max_sessions", Flag: "http-max-sessions", Environment: "LIPPYCAT_TAP_HTTP_MAX_SESSIONS", Default: 1000}
-	tapHTTPHeaderBytesSetting = cmdutil.CountSetting{Key: "tap.http.max_header_bytes", Flag: "http-max-header-bytes", Environment: "LIPPYCAT_TAP_HTTP_MAX_HEADER_BYTES", Default: http.DefaultMaxHTTPHeaderBytes}
+	tapHTTPCaptureBodySetting = cmdutil.BoolSetting{Key: "tap.http.capture_body", Flag: "capture-body", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_HTTP_CAPTURE_BODY"}
+	tapHTTPBodySizeSetting    = cmdutil.CountSetting{Key: "tap.http.max_body_size", Flag: "max-body-size", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_HTTP_MAX_BODY_SIZE", Default: 65536}
+	tapHTTPBufferBytesSetting = cmdutil.CountSetting{Key: "tap.http.buffer_bytes", Flag: "http-buffer-bytes", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_HTTP_BUFFER_BYTES", Default: 64 << 20}
+	tapHTTPMaxSessionsSetting = cmdutil.CountSetting{Key: "tap.http.max_sessions", Flag: "http-max-sessions", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_HTTP_MAX_SESSIONS", Default: 1000}
+	tapHTTPHeaderBytesSetting = cmdutil.CountSetting{Key: "tap.http.max_header_bytes", Flag: "http-max-header-bytes", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_HTTP_MAX_HEADER_BYTES", Default: http.DefaultMaxHTTPHeaderBytes}
 )
 
 func tapHTTPTextSetting(leaf, flag, fallback string) cmdutil.StringSetting {
-	return cmdutil.StringSetting{Key: "tap.http." + leaf, Flag: flag, Environment: "LIPPYCAT_TAP_HTTP_" + strings.ToUpper(leaf), Default: fallback}
+	return cmdutil.StringSetting{Key: "tap.http." + leaf, Flag: flag, EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_HTTP_" + strings.ToUpper(leaf), Default: fallback}
 }
 
 type tapHTTPConfig struct {

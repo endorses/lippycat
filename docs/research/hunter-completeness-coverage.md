@@ -7875,6 +7875,25 @@ the selected YAML. Tests exercise the actual command preflight and verify that
 the selected ports drive the capture predicate and both analysis paths.
 [Tap DNS configuration tests](../../cmd/tap/dns_config_test.go).
 
+### Dedicated tap HTTP, TLS and email configuration sources
+
+Dedicated HTTP, TLS and email tap startup selects explicit flags, canonical
+environment variables, selected YAML and defaults in that order.
+Tests verify that HTTP and TLS capture use the ports selected for native
+analysis, and that email selects ports from the active protocol. Explicit
+`false` overrides enabled previews, and an explicit email preview size of
+zero selects its documented default. The independently configured email log
+preview applies when the dedicated body control is omitted.
+
+Built tap commands reached their debug-listener preflight with malformed
+dotted aliases present. The same malformed values in canonical variables
+failed at their port or protocol field. The full affected package suites and
+focused race tests passed.
+[HTTP settings](../../cmd/tap/http_config_test.go),
+[TLS settings](../../cmd/tap/tls_config_test.go),
+[email settings](../../cmd/tap/email_config_test.go) and
+[email log previews](../../cmd/tap/email_body_config_test.go).
+
 ### Command qualification by forwarding profile
 
 | Command | Packet and selection evidence | Event evidence |

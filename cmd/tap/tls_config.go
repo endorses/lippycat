@@ -19,9 +19,9 @@ import (
 )
 
 var (
-	tapTLSPortsSetting   = cmdutil.StringSetting{Key: "tap.tls.ports", Flag: "tls-port", Environment: "LIPPYCAT_TAP_TLS_PORTS", Default: "443"}
-	tapTLSSNISetting     = cmdutil.StringSetting{Key: "tap.tls.sni_pattern", Flag: "sni", Environment: "LIPPYCAT_TAP_TLS_SNI_PATTERN"}
-	tapTLSSNIFileSetting = cmdutil.StringSetting{Key: "tap.tls.sni_file", Flag: "sni-file", Environment: "LIPPYCAT_TAP_TLS_SNI_FILE"}
+	tapTLSPortsSetting   = cmdutil.StringSetting{Key: "tap.tls.ports", Flag: "tls-port", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_TLS_PORTS", Default: "443"}
+	tapTLSSNISetting     = cmdutil.StringSetting{Key: "tap.tls.sni_pattern", Flag: "sni", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_TLS_SNI_PATTERN"}
+	tapTLSSNIFileSetting = cmdutil.StringSetting{Key: "tap.tls.sni_file", Flag: "sni-file", EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_TLS_SNI_FILE"}
 )
 
 // tapTLSConfig owns detached command settings; it never publishes TLS globals.

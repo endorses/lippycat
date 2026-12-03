@@ -40,6 +40,9 @@ func TestTapEmailExplicitFalsePreservesOmittedPolicyAndOwnsProjection(t *testing
 	previous, flags := *viper.GetViper(), emailBodyFlags
 	t.Cleanup(func() { *viper.GetViper() = previous; emailBodyFlags = flags })
 	viper.Reset()
+	viper.AutomaticEnv()
+	t.Setenv("TAP.EMAIL.CAPTURE_BODY", "false")
+	t.Setenv("TAP.EMAIL.MAX_BODY_SIZE", "4")
 	emailBodyFlags = pflag.NewFlagSet("body", pflag.ContinueOnError)
 	original := &processor.StructuredLogConfig{IncludeEmailBodyPreview: true, FileMaxSize: 17}
 	config := processor.Config{LogConfig: original}

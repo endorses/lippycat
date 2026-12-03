@@ -228,7 +228,39 @@ func TestTapEmailActualBodySizeFlagRejectsNonDecimal(t *testing.T) {
 		})
 	}
 	require.NoError(t, emailTapCmd.ParseFlags([]string{"--max-body-size=0"}))
-	body, err := cmdutil.ResolveEmailBodyWithEnvironment(viper.New(), emailTapCmd.Flags(), "tap.email", "LIPPYCAT_TAP_EMAIL")
+	body, err := cmdutil.ResolveEmailBodyWithEnvPrefix(viper.New(), emailTapCmd.Flags(), "tap.email", "LIPPYCAT")
 	require.NoError(t, err)
 	require.Equal(t, 65536, body.MaxBytes)
+}
+
+func TestTapEmailIgnoresDottedEnvironment(t *testing.T) {
+	v := viper.New()
+	v.AutomaticEnv()
+	flags := tapEmailTestFlags()
+	tapEmailYAML(t, v, "tap:\n  email:\n    max_body_size: 128\n")
+	for key, value := range map[string]string{
+		"TAP.EMAIL.PROTOCOL": "imap", "TAP.EMAIL.SMTP_PORTS": "3525", "TAP.EMAIL.IMAP_PORTS": "3143", "TAP.EMAIL.POP3_PORTS": "3110",
+		"TAP.EMAIL.CAPTURE_BODY": "true", "TAP.EMAIL.MAX_BODY_SIZE": "0", "TAP.EMAIL.KEYWORDS_FILE": "ignored-keywords",
+	} {
+		t.Setenv(key, value)
+	}
+	c, err := resolveTapEmailConfig(v, flags)
+	require.NoError(t, err)
+	require.Equal(t, "all", c.Protocol)
+	require.Equal(t, []uint16{25, 587, 143, 110}, c.Ports)
+	require.Equal(t, []uint16{25, 587}, c.NativePorts.SMTP)
+	require.Equal(t, []uint16{143}, c.NativePorts.IMAP)
+	require.Equal(t, []uint16{110}, c.NativePorts.POP3)
+	require.Empty(t, c.KeywordsFile)
+	require.False(t, c.CaptureBody)
+	require.False(t, c.BodyCaptureExplicit)
+	require.True(t, c.BodySizeExplicit)
+	require.Equal(t, 128, c.MaxBodySize)
+	t.Setenv("LIPPYCAT_TAP_EMAIL_CAPTURE_BODY", "false")
+	t.Setenv("LIPPYCAT_TAP_EMAIL_MAX_BODY_SIZE", "0")
+	c, err = resolveTapEmailConfig(v, flags)
+	require.NoError(t, err)
+	require.True(t, c.BodyCaptureExplicit && c.BodySizeExplicit)
+	require.False(t, c.CaptureBody)
+	require.Equal(t, 65536, c.MaxBodySize)
 }

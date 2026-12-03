@@ -12,28 +12,29 @@ import (
 // EmailBodyConfig selects bounded optional previews. Zero retains the existing
 // local parser's 64 KiB default; it never means unlimited retention.
 type EmailBodyConfig struct {
-	Capture  bool
-	MaxBytes int
+	Capture                   bool
+	MaxBytes                  int
+	CaptureSource, SizeSource SettingSource
 }
 
 func ResolveEmailBody(v *viper.Viper, flags *pflag.FlagSet, prefix string) (EmailBodyConfig, error) {
-	return ResolveEmailBodyWithEnvironment(v, flags, prefix, "")
+	return ResolveEmailBodyWithEnvPrefix(v, flags, prefix, "")
 }
 
-// ResolveEmailBodyWithEnvironment applies the same bounded preview contract
-// using exact environment names below envPrefix, when nonempty.
-func ResolveEmailBodyWithEnvironment(v *viper.Viper, flags *pflag.FlagSet, prefix, envPrefix string) (EmailBodyConfig, error) {
+// ResolveEmailBodyWithEnvPrefix applies the same bounded preview contract
+// with the canonical names formed from envPrefix and the full setting key.
+func ResolveEmailBodyWithEnvPrefix(v *viper.Viper, flags *pflag.FlagSet, prefix, envPrefix string) (EmailBodyConfig, error) {
 	environment := func(suffix string) string {
 		if envPrefix == "" {
 			return ""
 		}
-		return strings.TrimSuffix(envPrefix, "_") + "_" + suffix
+		return envPrefix + "_" + strings.ToUpper(strings.ReplaceAll(prefix, ".", "_")) + "_" + suffix
 	}
-	capture, err := (BoolSetting{Key: prefix + ".capture_body", Flag: "capture-body", Environment: environment("CAPTURE_BODY")}).Resolve(v, flags)
+	capture, captureSource, err := (BoolSetting{EnvironmentPrefix: envPrefix, Key: prefix + ".capture_body", Flag: "capture-body", Environment: environment("CAPTURE_BODY")}).ResolveWithSource(v, flags)
 	if err != nil {
 		return EmailBodyConfig{}, err
 	}
-	size, err := (CountSetting{Key: prefix + ".max_body_size", Flag: "max-body-size", Environment: environment("MAX_BODY_SIZE"), Default: 65536}).Resolve(v, flags)
+	size, sizeSource, err := (CountSetting{EnvironmentPrefix: envPrefix, Key: prefix + ".max_body_size", Flag: "max-body-size", Environment: environment("MAX_BODY_SIZE"), Default: 65536}).ResolveWithSource(v, flags)
 	if err != nil {
 		return EmailBodyConfig{}, err
 	}
@@ -43,5 +44,5 @@ func ResolveEmailBodyWithEnvironment(v *viper.Viper, flags *pflag.FlagSet, prefi
 	if size == 0 {
 		size = 65536
 	}
-	return EmailBodyConfig{Capture: capture, MaxBytes: size}, nil
+	return EmailBodyConfig{Capture: capture, MaxBytes: size, CaptureSource: captureSource, SizeSource: sizeSource}, nil
 }

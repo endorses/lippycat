@@ -24,7 +24,7 @@ var tapEmailIMAPPortsSetting = tapEmailTextSetting("imap_ports", "imap-port", "1
 var tapEmailPOP3PortsSetting = tapEmailTextSetting("pop3_ports", "pop3-port", "110")
 
 func tapEmailTextSetting(leaf, flag, fallback string) cmdutil.StringSetting {
-	return cmdutil.StringSetting{Key: "tap.email." + leaf, Flag: flag, Environment: "LIPPYCAT_TAP_EMAIL_" + strings.ToUpper(leaf), Default: fallback}
+	return cmdutil.StringSetting{Key: "tap.email." + leaf, Flag: flag, EnvironmentPrefix: "LIPPYCAT", Environment: "LIPPYCAT_TAP_EMAIL_" + strings.ToUpper(leaf), Default: fallback}
 }
 
 type tapEmailConfig struct {
@@ -138,7 +138,7 @@ func resolveTapEmailConfig(v *viper.Viper, flags *pflag.FlagSet) (tapEmailConfig
 		*item.target = ports
 		c.Ports = append(c.Ports, ports...)
 	}
-	body, err := cmdutil.ResolveEmailBodyWithEnvironment(v, flags, "tap.email", "LIPPYCAT_TAP_EMAIL")
+	body, err := cmdutil.ResolveEmailBodyWithEnvPrefix(v, flags, "tap.email", "LIPPYCAT")
 	if err != nil {
 		return c, err
 	}

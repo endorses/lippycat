@@ -7369,6 +7369,27 @@ while a batch waits to send.
 [read settlement tests](../../internal/pkg/hunter/forwarding/disk_retirement_test.go)
 and [pending retirement tests](../../internal/pkg/hunter/forwarding/pending_retirement_test.go).
 
+### Multipart SMS selection at packet output
+
+With keyword filtering enabled, native VoIP tap carries a bounded proof for
+the required contributors through queued multipart output. It rechecks their
+selections within one policy publication and keeps withdrawal sticky. The
+assembly deadline and conflicts also invalidate a queued group. Tests exercise
+actual native UDP capture processing, valid output after normal drain, and
+withdrawal while products from the same assembly span multiple batches.
+[Native output tests](../../internal/pkg/processor/source/sms_multipart_output_test.go)
+and [group ownership tests](../../internal/pkg/smsflow/multipart_output_test.go).
+
+Ordinary local VoIP hunter packet forwarding stores the contributor proofs
+through batch seal and the final best-effort send check. Disk overflow carries
+the same process-local proof with the batch. Tests use actual producer and
+sender paths to revoke one of two independently selected contributors before
+seal, after memory queueing, and after disk spill. Healthy controls publish
+both originals and their assembled text. Deferred replay preserves ownership,
+and terminal errors and close release it.
+[Hunter output tests](../../internal/pkg/hunter/voip_sms_group_selection_test.go)
+and [overflow ownership tests](../../internal/pkg/hunter/buffer/multipart_selection_test.go).
+
 ### Generic live packet capture with sticky relay failover
 
 The generic `hunt` command captures on an isolated veth pair and sends

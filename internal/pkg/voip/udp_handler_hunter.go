@@ -141,7 +141,9 @@ func NewUDPPacketHandlerWithContext(ctx context.Context, tracker *CallTracker, f
 	return h
 }
 
-func (h *UDPPacketHandler) Close() {
+func (h *UDPPacketHandler) Close() { h.close(nil) }
+
+func (h *UDPPacketHandler) close(completed context.Context) {
 	h.discardPendingRTP()
 	h.analysisMu.Lock()
 	for id, entries := range h.bufferedSIP {
@@ -152,8 +154,12 @@ func (h *UDPPacketHandler) Close() {
 	}
 	h.analysisMu.Unlock()
 	h.orchestrator.Close()
-	if h.capturePolicy.sms != nil {
-		h.capturePolicy.sms.Close()
+	if controller := h.capturePolicy.sms; controller != nil {
+		if completed != nil && completed.Err() == nil {
+			controller.Drain()
+		} else {
+			controller.Close()
+		}
 	}
 }
 

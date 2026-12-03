@@ -2179,6 +2179,9 @@ func (m SelectionValidator) localSelectionDecision(envelope *pipeline.PacketEnve
 		return localSelectionInvalid
 	}
 	local := envelope.LocalSelection
+	if local != nil && local.MultipartSMS != nil && !local.MultipartSMS.Current() {
+		return localSelectionRejected
+	}
 	remoteMedia := local != nil && local.RemoteMedia != ([32]byte{})
 	// A manager without an application matcher retains its existing explicit
 	// pass-through contract. Production hunters install the initialized-policy
@@ -2869,6 +2872,9 @@ func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlem
 	if len(selection) == len(batch.Packets) {
 		for i, packet := range batch.Packets {
 			packet.LocalSelection = selection[i]
+			if proof := selection[i]; proof != nil && proof.MultipartSMS != nil {
+				packet.ReleaseSIPResult = proof.MultipartSMS.Release
+			}
 		}
 	}
 	return batch, settled, nil

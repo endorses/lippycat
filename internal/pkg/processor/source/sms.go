@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
+	"math"
 	"sync"
 	"time"
 	"unsafe"
@@ -80,7 +81,9 @@ func (s *LocalSource) smsController() (*smsflow.Controller, error) {
 	return s.smsFlow, nil
 }
 
-func (s *LocalSource) closeSMS() {
+func (s *LocalSource) closeSMS() { s.retireSMS(false) }
+
+func (s *LocalSource) retireSMS(drain bool) {
 	s.smsBoundaryTime.Store(time.Now().UnixNano())
 	s.smsGeneration.Add(1)
 	s.smsMu.Lock()
@@ -88,7 +91,11 @@ func (s *LocalSource) closeSMS() {
 	s.smsFlow = nil
 	s.smsMu.Unlock()
 	if previous != nil {
-		previous.Close()
+		if drain {
+			previous.Drain()
+		} else {
+			previous.Close()
+		}
 	}
 }
 
@@ -115,6 +122,12 @@ func (s *LocalSource) SMSStats() smsflow.Stats {
 // appendEnvelope is the final local source gateway. Every eligible UDP,
 // reassembled TCP, and independent policy path passes here before any output.
 func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool, classification ...selectionCheckClassification) {
+	s.appendEnvelopeWithMultipartProof(envelope, policy, after, check, nil, classification...)
+}
+
+type smsMultipartProof func(*sipretention.Owner) (func() bool, *sipretention.Lease, error)
+
+func (s *LocalSource) appendEnvelopeWithMultipartProof(envelope *pipeline.PacketEnvelope, policy []byte, after func(), check func(*pipeline.PacketEnvelope) bool, proof smsMultipartProof, classification ...selectionCheckClassification) {
 	if s.config.ProtocolMode != "voip" || envelope == nil {
 		s.appendEnvelopeDirect(envelope, policy, after, check, classification...)
 		return
@@ -225,7 +238,8 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 	if envelope.Metadata != nil {
 		size += len(envelope.Metadata.Payload)
 	}
-	_, err = controller.Process(smsflow.Entry{Result: result, Size: size, RetentionTime: s.smsRetentionTime(envelope), RetentionTimeKnown: true, Current: releaseCheck, Discard: func() { envelope.ReleaseForwardingPayload(); completed() }, Deliver: func(updated pipeline.SIPResult) error {
+	var group *smsflow.MultipartGroup
+	entry := smsflow.Entry{Result: result, Size: size, RetentionTime: s.smsRetentionTime(envelope), RetentionTimeKnown: true, Current: releaseCheck, Discard: func() { envelope.ReleaseForwardingPayload(); completed() }, Deliver: func(updated pipeline.SIPResult) error {
 		if err := s.writeLocalSMSMetadata(envelope, metadata, updated); err != nil {
 			s.recordNormalizationFailure(err, false)
 			s.ReportSIPRetentionError(err)
@@ -233,9 +247,72 @@ func (s *LocalSource) appendEnvelope(envelope *pipeline.PacketEnvelope, policy [
 			completed()
 			return err
 		}
-		s.appendEnvelopeDirect(envelope, policy, completed, check, classification...)
+		finalCheck := check
+		if group != nil {
+			finalCheck = func(packet *pipeline.PacketEnvelope) bool {
+				own := check == nil || check(packet)
+				return group.Current() && own
+			}
+		}
+		s.appendEnvelopeDirect(envelope, policy, completed, finalCheck, classification...)
 		return nil
-	}})
+	}}
+	if controller.Enabled() {
+		// Freeze only the facts read by the native SIP authority checks. All
+		// projection writes target a private envelope, never a sibling that may
+		// already be in the processor or released in a previous batch.
+		stamp, captureGeneration := envelope.CaptureTime, envelope.Source.CapturePolicyGeneration
+		originalBytes := uint64(len(envelope.Packet().Data()))
+		entry.MultipartOutput = &smsflow.MultipartOutput{
+			BeginCheck: s.beginSMSPublicationCheck,
+			Proof: func() (func() bool, *sipretention.Lease, error) {
+				var valid func() bool
+				var hold *sipretention.Lease
+				var err error
+				if proof != nil {
+					valid, hold, err = proof(scratch.Owner())
+				} else if check != nil {
+					// Opaque native checks may need their captured SIP packet and
+					// parsed fields. Keep its existing workspace charged even when
+					// its own output is retired before a sibling.
+					payload, metadata := scratch.Costs()
+					if scratch != nil {
+						if originalBytes > math.MaxUint64-payload {
+							return nil, nil, sipretention.ErrTooLarge
+						}
+						if err := scratch.Resize(payload+originalBytes, metadata); err != nil {
+							return nil, nil, err
+						}
+					}
+					hold, err = scratch.Retain()
+					valid = func() bool {
+						probe := &pipeline.PacketEnvelope{CaptureTime: stamp, Source: pipeline.SourceProvenance{CapturePolicyGeneration: captureGeneration}}
+						return check(probe)
+					}
+				}
+				if err != nil {
+					return nil, nil, err
+				}
+				return func() bool {
+					s.mu.Lock()
+					stopped := s.stopped
+					s.mu.Unlock()
+					return !stopped && s.hasPacketDemand() && (valid == nil || valid())
+				}, hold, nil
+			},
+			Bind: func(g *smsflow.MultipartGroup) {
+				group = g
+				previous := envelope.ReleaseSIPResult
+				envelope.ReleaseSIPResult = func() {
+					g.Release()
+					if previous != nil {
+						previous()
+					}
+				}
+			},
+		}
+	}
+	_, err = controller.Process(entry)
 	if err != nil {
 		logger.Error("Process local SMS output", "error", err)
 		if errors.Is(err, sipretention.ErrPayloadFull) || errors.Is(err, sipretention.ErrMetadataFull) ||
@@ -353,33 +430,81 @@ func localSMSResult(envelope *pipeline.PacketEnvelope, requireObservedBody bool)
 	return result, metadata, result.Method == "MESSAGE" || result.CSeqMethod == "MESSAGE", nil
 }
 
+// A contributor can have several independent current predicates. Allow a
+// group only if the published owners span the entire check unchanged.
+func (s *LocalSource) beginSMSPublicationCheck() func() bool {
+	sample := func() (*byte, [3]uint64) {
+		s.mu.Lock()
+		owner, app, media, learned := s.smsPolicyOwner, s.appFilter, s.remoteMediaResolver, s.learnedRuntime
+		s.mu.Unlock()
+		var sequence [3]uint64
+		if p, ok := app.(fragmentPolicyPublisher); ok {
+			sequence[0] = p.FragmentPolicyGeneration()
+		}
+		if p, ok := media.(fragmentPolicyPublisher); ok {
+			sequence[1] = p.FragmentPolicyGeneration()
+		}
+		if learned != nil {
+			sequence[2] = learned.Store.PublicationSequence()
+		}
+		return owner, sequence
+	}
+	owner, initial := sample()
+	return func() bool { current, end := sample(); return owner == current && initial == end }
+}
+
 // smsSelectionCheck captures the authority already used by legacy source
 // selection. It never grants a new owner or media authorization.
 func (s *LocalSource) smsSelectionCheck(info capture.PacketInfo, lifetime callregistry.Lifetime) func(*pipeline.PacketEnvelope) bool {
+	check, _ := s.smsSelectionChecks(info, lifetime)
+	return check
+}
+
+func (s *LocalSource) smsSelectionChecks(info capture.PacketInfo, lifetime callregistry.Lifetime) (func(*pipeline.PacketEnvelope) bool, smsMultipartProof) {
 	s.smsMu.Lock()
 	enabled := s.smsFiltering
 	s.smsMu.Unlock()
 	if !enabled || info.Packet == nil || info.Packet.TransportLayer() == nil {
-		return nil
+		return nil, nil
 	}
 	event, err := sharedsip.Parse(info.Packet.TransportLayer().LayerPayload(), sharedsip.ParseOptions{})
 	if err != nil || event.Method != "MESSAGE" && event.CSeqMethod != "MESSAGE" {
-		return nil
+		return nil, nil
 	}
 	s.mu.Lock()
 	filter := s.appFilter
 	s.mu.Unlock()
 	if filter == nil {
-		return nil
+		return nil, func(*sipretention.Owner) (func() bool, *sipretention.Lease, error) {
+			return func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.appFilter == nil }, nil, nil
+		}
 	}
 	cacheKey := s.filterCacheKeyForPacket(event.CallID, info, lifetime)
+	var groupProof smsMultipartProof
 	var directProof, inheritedProof capturepolicy.FilterSelectionProof
 	if matcher, ok := filter.(capturepolicy.SelectionProofMatcher); ok {
 		_, _, directProof = matcher.MatchPacketWithSelectionProof(info.Packet)
 		if cached, ok := s.callFilterCache.Load(cacheKey); ok {
 			inheritedProof = capturepolicy.MergeProofs(nil, cached.proof)
 		}
+		groupProof = func(owner *sipretention.Owner) (func() bool, *sipretention.Lease, error) {
+			return freezeSMSProof(owner, directProof, inheritedProof, func(direct, inherited capturepolicy.FilterSelectionProof) func() bool {
+				return func() bool {
+					s.mu.Lock()
+					m, ok := s.appFilter.(capturepolicy.SelectionProofMatcher)
+					selection := s.selectionPolicy
+					s.mu.Unlock()
+					if !ok {
+						return false
+					}
+					matched, _ := m.CurrentSelection(direct)
+					_, ids := m.CurrentSelection(inherited)
+					return selection.Select(callregistry.SelectionInput{FilterConfigured: true, DirectMatch: matched, PreviouslySelected: len(ids) > 0})
+				}
+			})
+		}
 	}
+	packet := info.Packet
 	return func(envelope *pipeline.PacketEnvelope) bool {
 		s.mu.Lock()
 		current, selection := s.appFilter, s.selectionPolicy
@@ -387,7 +512,7 @@ func (s *LocalSource) smsSelectionCheck(info capture.PacketInfo, lifetime callre
 		if current == nil {
 			return false
 		} // Original configured authority was removed.
-		direct, directIDs := current.MatchPacketWithIDs(info.Packet)
+		direct, directIDs := current.MatchPacketWithIDs(packet)
 		inheritedIDs := s.cachedFilterIDsForCall(cacheKey)
 		if matcher, ok := current.(capturepolicy.SelectionProofMatcher); ok {
 			direct, directIDs = matcher.CurrentSelection(directProof)
@@ -400,7 +525,27 @@ func (s *LocalSource) smsSelectionCheck(info capture.PacketInfo, lifetime callre
 		envelope.InheritedMatchedFilterIDs = composeFilterIDs(inheritedIDs, nil)
 		envelope.MatchedFilterIDs = composeFilterIDs(directIDs, inheritedIDs)
 		return true
+	}, groupProof
+}
+
+// Freeze only the original predicate keys and tokens. No capture record or
+// completed SIP body crosses the contributing packet's ownership boundary.
+func freezeSMSProof(owner *sipretention.Owner, direct, inherited capturepolicy.FilterSelectionProof, build func(capturepolicy.FilterSelectionProof, capturepolicy.FilterSelectionProof) func() bool) (func() bool, *sipretention.Lease, error) {
+	lease, err := owner.TryReserve(0, sipretention.LeaseMetadataBytes)
+	if err != nil {
+		return nil, nil, err
 	}
+	d, err := capturepolicy.RetainFilterSelectionProof(lease, direct)
+	if err != nil {
+		lease.Release()
+		return nil, nil, err
+	}
+	i, err := capturepolicy.RetainFilterSelectionProof(lease, inherited)
+	if err != nil {
+		lease.Release()
+		return nil, nil, err
+	}
+	return build(d, i), lease, nil
 }
 
 // Wire length bounds unmarshal string/byte storage and repeated-field/map

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -48,6 +49,7 @@ type Entry struct {
 	Result             pipeline.SIPResult
 	Size               int
 	Current            func() bool
+	MultipartOutput    *MultipartOutput
 	Deliver            func(pipeline.SIPResult) error
 	// DeliverContext receives the context of the operation releasing this
 	// entry, including a segment retained during an earlier replay drain.
@@ -70,6 +72,7 @@ type decision struct {
 	entries                  []queuedEntry
 	responseFingerprint      [32]byte
 	responseSeen             bool
+	multipartWithdrawn       *atomic.Bool
 }
 type referenceDecision struct {
 	lease       *sipretention.Lease
@@ -776,6 +779,15 @@ func (c *Controller) release(detached context.Context, decisions []*decision, as
 	if count == 0 {
 		return false, nil
 	}
+	if assembly != nil && assembly.Status == sms.AssemblyComplete {
+		if err := c.bindMultipartOutput(decisions, count); err != nil {
+			c.stats.ResourceLimited++
+			for _, d := range decisions {
+				c.reject(d)
+			}
+			return false, err
+		}
+	}
 	var workspace *sipretention.Lease
 	if detached != nil {
 		size, representable := mulCost(uint64(count), uint64(unsafe.Sizeof(queuedEntry{})))
@@ -867,6 +879,9 @@ func hasOriginalOrder(entries []queuedEntry) bool {
 }
 func (c *Controller) account(e Entry) { c.stats.PendingMessages--; c.stats.PendingBytes -= e.Size }
 func (c *Controller) reject(d *decision) {
+	if d.multipartWithdrawn != nil {
+		d.multipartWithdrawn.Store(true)
+	}
 	if !d.rejected {
 		c.stats.Rejected++
 	}
@@ -1027,7 +1042,13 @@ func (c *Controller) Stats() Stats {
 }
 
 // Close releases pending output and prevents later processing.
-func (c *Controller) Close() {
+func (c *Controller) Close() { c.close(false) }
+
+// Drain releases pending parser state after the last input. A completed
+// product already with its consumer keeps its original proof and deadline.
+func (c *Controller) Drain() { c.close(true) }
+
+func (c *Controller) close(drain bool) {
 	c.publicationMu.Lock()
 	defer c.publicationMu.Unlock()
 	c.mu.Lock()
@@ -1037,13 +1058,16 @@ func (c *Controller) Close() {
 	}
 	c.closed = true
 	close(c.done)
-	c.clear()
+	c.clear(drain)
 	c.baseRetention.Release()
 	c.baseRetention = nil
 	c.assembler.Close()
 }
-func (c *Controller) clear() {
+func (c *Controller) clear(drain bool) {
 	for key, d := range c.transactions {
+		if drain {
+			d.multipartWithdrawn = nil
+		}
 		c.reject(d)
 		delete(c.transactions, key)
 		d.lease.Release()
@@ -1068,7 +1092,7 @@ func (c *Controller) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.used = true
-	c.clear()
+	c.clear(false)
 	c.assembler.Reset()
 }
 

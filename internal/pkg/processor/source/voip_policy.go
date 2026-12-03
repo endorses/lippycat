@@ -35,6 +35,7 @@ func (s *LocalSource) SetCapturePolicies(p capturepolicy.CapturePolicies, resolv
 	}
 	s.voipPolicies = normalized
 	s.remoteMediaResolver = resolver
+	s.smsPolicyOwner = new(byte)
 	return nil
 }
 
@@ -323,16 +324,17 @@ func (s *LocalSource) policyReleaseCheck(info capture.PacketInfo, event *shareds
 	s.mu.Lock()
 	resolver := s.remoteMediaResolver
 	s.mu.Unlock()
+	packet, iface := info.Packet, info.Interface
 	return func(envelope *pipeline.PacketEnvelope) bool {
 		var current capturepolicy.RemoteCallAssociation
 		valid := false
 		if proof != nil {
-			current, valid = proof.ResolveCurrent(resolver, event, info.Packet, info.Interface)
+			current, valid = proof.ResolveCurrent(resolver, event, packet, iface)
 		}
 		valid = valid && proof != nil && proof.SameSelection(current)
 		if valid && event == nil && len(proof.CaptureSelectionProof) > 0 {
 			verifier, ok := resolver.(capturepolicy.RemoteMediaProofValidator)
-			valid = ok && bytes.Equal(envelope.CaptureSelectionProof, proof.CaptureSelectionProof) && verifier.ValidateMediaProof(info.Packet, info.Interface, proof.CaptureSelectionProof, envelope.CaptureTime) && fragmentMediaProofCurrent(envelope, verifier, proof.CaptureSelectionProof)
+			valid = ok && bytes.Equal(envelope.CaptureSelectionProof, proof.CaptureSelectionProof) && verifier.ValidateMediaProof(packet, iface, proof.CaptureSelectionProof, envelope.CaptureTime) && fragmentMediaProofCurrent(envelope, verifier, proof.CaptureSelectionProof)
 		}
 		direct := false
 		if originalDirect != nil {

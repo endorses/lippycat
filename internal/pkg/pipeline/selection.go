@@ -18,10 +18,20 @@ type RemoteSignallingSelection struct {
 // identify uninterrupted, process-local predicate lifetimes, not server grants.
 type SelectionTokenSet map[string][32]byte
 
+// MultipartSelection is local custody evidence for a keyword-selected SMS
+// group. Cloning a selection only borrows it. Packet and overflow owners each
+// retain one reference until they pass or dispose of the corresponding output.
+type MultipartSelection interface {
+	Current() bool
+	Retain() bool
+	Release()
+}
+
 // LocalSelectionProof retains selection after reservation callbacks have been
 // released. Direct alternatives select independently; every Owners entry must
 // have a surviving alternative for inherited selection. It is never transported.
 type LocalSelectionProof struct {
+	MultipartSMS MultipartSelection `json:"-" yaml:"-"`
 	// SourcePolicy is a captured lifetime for an explicit immutable local
 	// source policy, distinct from ordinary application predicates.
 	SourcePolicy     [32]byte
@@ -56,6 +66,7 @@ func (p *LocalSelectionProof) Clone() *LocalSelectionProof {
 		return out
 	}
 	out := &LocalSelectionProof{
+		MultipartSMS:      p.MultipartSMS,
 		SourcePolicy:      p.SourcePolicy,
 		RemoteMedia:       p.RemoteMedia,
 		LearnedBindings:   p.LearnedBindings,

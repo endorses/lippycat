@@ -41,6 +41,7 @@ func (s *LocalSource) SetLearnedRuntime(runtime *core.Runtime, validate func(*pi
 		return core.ErrInvalid
 	}
 	s.learnedRuntime, s.validateLearnedProof = runtime, validate
+	s.smsPolicyOwner = new(byte)
 	s.learnedPolicySnapshot = nil
 	if len(policy) == 1 {
 		s.learnedPolicySnapshot = policy[0]

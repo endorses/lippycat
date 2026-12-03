@@ -139,6 +139,14 @@ type hunterForwardSink struct {
 	capturePolicy *hunterCapturePolicy
 }
 
+// A production packet producer supplies independent, value-only checks for
+// contributor lifetimes. Parser closures cannot survive asynchronous custody.
+type hunterMultipartSMSProofProvider interface {
+	CheckMultipartSMSOutput() bool
+	BeginMultipartSMSCheck() func() bool
+	FreezeMultipartSMSProof(*pipeline.PacketEnvelope, bool, *sipretention.Owner) (func() bool, *sipretention.Lease, error)
+}
+
 // hunterTCPOriginalForwarder consumes both releases. Selection lives through
 // batch sealing and original frames live through transport queue retirement.
 type hunterTCPOriginalForwarder interface {
@@ -174,19 +182,35 @@ func (hunterDialogCompletionPolicy) Completes(event sharedsip.Event) bool {
 func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInput) pipeline.Result {
 	if s.capturePolicy == nil || s.capturePolicy.sms == nil || s.capturePolicy.policies.Signalling == SignallingNone ||
 		(input.Result.SMS == nil && input.Result.Method != "MESSAGE" && input.Result.CSeqMethod != "MESSAGE") {
-		return s.deliverSIP(ctx, input)
+		return s.deliverSIP(ctx, input, nil)
 	}
 	retained, retainErr := input.Retention.Retain()
 	if retainErr != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: retainErr}
 	}
-	entryLease, reserveErr := input.Retention.Owner().TryReserve(0, uint64(unsafe.Sizeof(smsflow.Entry{}))+uint64(unsafe.Sizeof(sipflow.SinkInput{}))+uint64(unsafe.Sizeof(sync.Once{}))+128)
+	provider, hasProvider := s.forwarder.(hunterMultipartSMSProofProvider)
+	checkMultipart := hasProvider && s.capturePolicy.sms.Enabled() && s.capturePolicy.policies.Media == MediaLocal && provider.CheckMultipartSMSOutput()
+	entryBytes := uint64(unsafe.Sizeof(smsflow.Entry{})) + uint64(unsafe.Sizeof(sipflow.SinkInput{})) + uint64(unsafe.Sizeof(sync.Once{})) + 128
+	if checkMultipart {
+		entryBytes += uint64(unsafe.Sizeof(smsflow.MultipartOutput{})) + uint64(unsafe.Sizeof(provider)) + uint64(unsafe.Sizeof((*smsflow.MultipartGroup)(nil)))
+	}
+	entryLease, reserveErr := input.Retention.Owner().TryReserve(0, entryBytes)
 	if reserveErr != nil {
 		retained.Release()
 		return pipeline.Result{Outcome: pipeline.OutcomeDropped, DropReason: pipeline.DropBufferFull, Err: reserveErr}
 	}
 	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { retained.Release(); entryLease.Release() }) }
+	var group *smsflow.MultipartGroup
+	release := func() {
+		releaseOnce.Do(func() {
+			if group != nil {
+				group.Release()
+			}
+			retained.Release()
+			entryLease.Release()
+		})
+	}
+
 	current := func() bool {
 		env := input.Result.Packet
 		if env == nil {
@@ -231,11 +255,20 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 		}
 	}
 	entry := smsflow.Entry{RetentionTime: retentionTime, RetentionTimeKnown: retentionTimeKnown, Result: input.Result, Size: size, Current: current, Discard: release}
+	if checkMultipart {
+		entry.MultipartOutput = &smsflow.MultipartOutput{
+			BeginCheck: provider.BeginMultipartSMSCheck,
+			Proof: func() (func() bool, *sipretention.Lease, error) {
+				return provider.FreezeMultipartSMSProof(input.Result.Packet, s.capturePolicy.policies.Signalling == SignallingAll, input.Retention.Owner())
+			},
+			Bind: func(owned *smsflow.MultipartGroup) { group = owned },
+		}
+	}
 	publish := func(publicationCtx context.Context, result pipeline.SIPResult) error {
 		defer release()
 		publication := input
 		publication.Result, publication.Retention = result, retained
-		out := s.deliverSIP(publicationCtx, publication)
+		out := s.deliverSIP(publicationCtx, publication, group)
 		return out.Err
 	}
 	var err error
@@ -252,7 +285,7 @@ func (s hunterForwardSink) HandleSIP(ctx context.Context, input sipflow.SinkInpu
 	return pipeline.Result{Outcome: pipeline.OutcomeAccepted}
 }
 
-func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInput) pipeline.Result {
+func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInput, group *smsflow.MultipartGroup) pipeline.Result {
 	if s.capturePolicy != nil && s.capturePolicy.policies.Signalling == SignallingNone {
 		return pipeline.Result{Outcome: pipeline.OutcomeFiltered}
 	}
@@ -321,6 +354,15 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			}
 		}
 	}
+	local := env.LocalSelection
+	if group != nil {
+		var outgoing pipeline.LocalSelectionProof
+		if local != nil {
+			outgoing = *local
+		}
+		outgoing.MultipartSMS = group
+		local = &outgoing
+	}
 	var err error
 	if live, ok := input.Attachment.(hunterLiveTCPAttachment); ok {
 		forwarder, supported := s.forwarder.(hunterLiveTCPOriginalForwarder)
@@ -335,7 +377,7 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 		info.TCPOriginals, info.TCPOriginalOrdinals = held.Records(), ordinals
 		info.TCPOriginalFragmentCompletions = completions
 		err = forwarder.ForwardLiveTCPOriginals(info, metadata, provenance, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof,
-			env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, held.Release)
+			env.CurrentCaptureAssociation, selectionCurrent, local, held.Release)
 		if errors.Is(err, ErrDetachedPacketSelectionRejected) {
 			return pipeline.Result{Outcome: pipeline.OutcomeFiltered}
 		}
@@ -364,15 +406,15 @@ func (s hunterForwardSink) deliverSIP(ctx context.Context, input sipflow.SinkInp
 			info.TCPOriginals = held.Records()
 			info.TCPOriginalOrdinals, info.TCPOriginalFragmentCompletions = held.finiteReplayObservation()
 			err = forwarder.ForwardPacketInfoWithTCPOriginalsContext(ctx, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof,
-				env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release, held.Release)
+				env.CurrentCaptureAssociation, selectionCurrent, local, release, held.Release)
 		} else {
-			err = forwardPacketInfoWithSelectionChecksContext(ctx, s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection, release)
+			err = forwardPacketInfoWithSelectionChecksContext(ctx, s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, local, release)
 		}
 		if errors.Is(err, ErrDetachedPacketSelectionRejected) {
 			return pipeline.Result{Outcome: pipeline.OutcomeFiltered}
 		}
 	} else {
-		err = forwardPacketInfoWithSelectionChecks(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, env.LocalSelection)
+		err = forwardPacketInfoWithSelectionChecks(s.forwarder, info, metadata, env.DirectMatchedFilterIDs, env.InheritedMatchedFilterIDs, env.CaptureSelectionProof, env.CurrentCaptureAssociation, selectionCurrent, local)
 	}
 	if err != nil {
 		return pipeline.Result{Outcome: pipeline.OutcomeRetryableFailure, Err: err}

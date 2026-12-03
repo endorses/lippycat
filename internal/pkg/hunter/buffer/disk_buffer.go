@@ -187,6 +187,16 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 		b.incrementBatchCounter(&b.totalDropped)
 		return ErrDiskCapacity
 	}
+	// Only this disk owner can carry the group across an overflow write.
+	// Roll back any references acquired before a later refusal or write error.
+	held := 0
+	defer func() { releaseMultipartSelections(selection[:held]) }()
+	for i, proof := range selection {
+		if proof != nil && proof.MultipartSMS != nil && !proof.MultipartSMS.Retain() {
+			return errors.New("cannot retain multipart SMS selection for overflow")
+		}
+		held = i + 1
+	}
 	sequence := b.writeSequence
 	// O_EXCL prevents appending to a previous partial or unknown file.
 	filename := b.filename(sequence)
@@ -234,6 +244,7 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 		owned[i] = proof.Clone()
 	}
 	b.admitted[sequence] = admittedRecord{packets: uint64(len(batch.Packets)), bytes: needed, selectionVersion: 1, payloadHash: sha256.Sum256(pbData), selection: owned}
+	held = 0 // The admitted record now owns these references.
 	newSize := b.currentSize.Add(needed)
 	b.incrementBatchCounter(&b.totalWrites)
 	if newSize > b.peakDiskBytes.Load() {
@@ -244,6 +255,14 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 
 func (b *DiskOverflowBuffer) filename(sequence uint64) string {
 	return filepath.Join(b.dir, fmt.Sprintf("batch-%010d.pb", sequence))
+}
+
+func releaseMultipartSelections(proofs []*pipeline.LocalSelectionProof) {
+	for _, proof := range proofs {
+		if proof != nil && proof.MultipartSMS != nil {
+			proof.MultipartSMS.Release()
+		}
+	}
 }
 
 // Read retains compatibility; callers accounting custody should use ReadWithOutcome.
@@ -259,7 +278,7 @@ func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, e
 }
 
 // ReadWithSelection transfers hash-bound owner-local evidence separately from
-// transport claims. Nil entries carry no ordinary selection authority.
+// transport claims. The caller must release each returned MultipartSMS reference.
 func (b *DiskOverflowBuffer) ReadWithSelection() (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
 	var selection []*pipeline.LocalSelectionProof
 	batch, settled, err := b.readWithOutcome(&selection, nil, nil)
@@ -375,6 +394,14 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 	if err == nil && known && uint64(len(batch.Packets)) != record.packets {
 		err = fmt.Errorf("admitted packet count changed: expected %d, got %d", record.packets, len(batch.Packets))
 	}
+	if err == nil && selection == nil {
+		for _, proof := range record.selection {
+			if proof != nil && proof.MultipartSMS != nil {
+				err = errors.New("multipart SMS overflow replay requires a selection owner")
+				break
+			}
+		}
+	}
 	// The decoded record is still in disk custody. A transient refusal while
 	// pricing its native representation leaves the same record retryable.
 	if err == nil && admitDecoded != nil {
@@ -389,6 +416,7 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 	}
 	err = errors.Join(err, removeErr)
 	delete(b.admitted, sequence)
+	defer func() { releaseMultipartSelections(record.selection) }()
 	if removeErr != nil {
 		b.accounted[sequence] = true
 		b.writeFault = errors.Join(b.writeFault, removeErr)
@@ -415,6 +443,7 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 	b.incrementBatchCounter(&b.totalReads)
 	if selection != nil && record.selectionVersion == 1 && len(record.selection) == len(batch.Packets) {
 		*selection = record.selection
+		record.selection = nil
 	}
 	return &batch, Settlement{}, nil
 }
@@ -443,6 +472,7 @@ func (b *DiskOverflowBuffer) CloseWithOutcome() (Settlement, error) {
 	var settlement Settlement
 	knownFiles := make(map[string]bool, len(b.admitted)+len(b.accounted))
 	for sequence, record := range b.admitted {
+		releaseMultipartSelections(record.selection)
 		settlement.PacketProducts = saturatedAdd(settlement.PacketProducts, record.packets)
 		knownFiles[b.filename(sequence)] = true
 	}

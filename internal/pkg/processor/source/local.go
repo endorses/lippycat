@@ -266,6 +266,7 @@ type LocalSource struct {
 	smsFiltering                    bool
 	smsFlow                         *smsflow.Controller
 	smsGeneration                   atomic.Uint64
+	smsPolicyOwner                  *byte // replaced with each selection owner under mu
 	smsBoundaryTime                 atomic.Int64
 	learnedPolicySnapshot           func() ([]byte, error)
 	policyBatchMu                   sync.Mutex
@@ -589,6 +590,7 @@ func (s *LocalSource) SetApplicationFilter(filter ApplicationFilter) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.appFilter = filter
+	s.smsPolicyOwner = new(byte)
 	if s.started {
 		if err := s.bindLiveFragmentPolicyLocked(); err != nil {
 			s.reportCaptureFault(err)
@@ -604,6 +606,7 @@ func (s *LocalSource) SetSelectionPolicy(policy callregistry.SelectionPolicy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.selectionPolicy = policy
+	s.smsPolicyOwner = new(byte)
 }
 
 // SetVoIPProcessor sets an optional VoIP processor for SIP/RTP detection.
@@ -614,6 +617,7 @@ func (s *LocalSource) SetVoIPProcessor(processor VoIPProcessor) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.voipProcessor = processor
+	s.smsPolicyOwner = new(byte)
 	if processor != nil {
 		processor.AddSelectionLifecycleObserver(s)
 	}
@@ -828,7 +832,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			result = errors.Join(result, s.offlineError)
 			s.offlineErrorMu.Unlock()
 		}
-		s.closeSMS()
+		s.retireSMS(len(s.config.OfflineFiles) > 0 && result == nil)
 		s.callFilterCache.Clear()
 		s.radiusProcessor.Close()
 		s.stagingHolding.Close()
@@ -1365,11 +1369,18 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 		}
 		// The SMS controller also invokes this same original proof check before
 		// releasing a retained message. It keeps its existing independent gates.
-		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.withTCPOriginalsCheck(injectedPkt,
-			func(packet *pipeline.PacketEnvelope) bool { return apply(packet, false) }))
+		proof := func(owner *sipretention.Owner) (func() bool, *sipretention.Lease, error) {
+			return freezeSMSProof(owner, original.Direct, original.Inherited, func(d, i capturepolicy.FilterSelectionProof) func() bool {
+				frozen := &LocalSignallingSelection{Unfiltered: original.Unfiltered, Direct: d, Inherited: i}
+				evaluate := s.liveTCPSelection(callID, injectedPkt.PacketInfo, injectedPkt.CallLifetime, frozen)
+				return func() bool { return evaluate(&pipeline.PacketEnvelope{}, false) }
+			})
+		}
+		s.appendEnvelopeWithMultipartProof(envelope, nil, injectedPkt.AfterProcess, s.withTCPOriginalsCheck(injectedPkt,
+			func(packet *pipeline.PacketEnvelope) bool { return apply(packet, false) }), proof)
 	} else {
-		check := s.smsSelectionCheck(injectedPkt.PacketInfo, injectedPkt.CallLifetime)
-		s.appendEnvelope(envelope, nil, injectedPkt.AfterProcess, s.withTCPOriginalsCheck(injectedPkt, check))
+		check, proof := s.smsSelectionChecks(injectedPkt.PacketInfo, injectedPkt.CallLifetime)
+		s.appendEnvelopeWithMultipartProof(envelope, nil, injectedPkt.AfterProcess, s.withTCPOriginalsCheck(injectedPkt, check), proof)
 	}
 }
 
@@ -1761,7 +1772,8 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		}
 	}
 	// A packet is forwarded only after it can be admitted to a batch.
-	s.appendEnvelope(envelope, nil, nil, s.smsSelectionCheck(pktInfo, voipLifetime))
+	check, proof := s.smsSelectionChecks(pktInfo, voipLifetime)
+	s.appendEnvelopeWithMultipartProof(envelope, nil, nil, check, proof)
 
 }
 
@@ -2290,7 +2302,7 @@ injectionsDrained:
 		return err
 	}
 	s.sendBatch()
-	s.closeSMS()
+	s.retireSMS(true)
 
 	processed := make(chan struct{})
 	barrier := &PacketBatch{SourceID: s.SourceID(), AfterProcess: []func(){func() { close(processed) }}}

@@ -69,13 +69,20 @@ func (p *VoIPPacketProcessor) SetPreserveLiveTCPOriginals(enabled bool) {
 }
 
 // Close drains the independently buffered SIP sinks owned by both transports.
-func (p *VoIPPacketProcessor) Close() {
+func (p *VoIPPacketProcessor) Close() { p.close(nil) }
+
+// CloseAfterCapture joins the native sinks after the final input. Completed
+// SMS products keep their proofs for the producer's final seal. Cancellation
+// during the join revokes them through the ordinary abort path.
+func (p *VoIPPacketProcessor) CloseAfterCapture(ctx context.Context) { p.close(ctx) }
+
+func (p *VoIPPacketProcessor) close(completed context.Context) {
 	// Both transports share one SMS controller. Join TCP callbacks before UDP
 	// closes that controller, then join UDP and release its retained decisions.
 	if p.tcpHandler != nil {
 		p.tcpHandler.orchestrator.Close()
 	}
-	p.udpHandler.Close()
+	p.udpHandler.close(completed)
 }
 
 // SetSMSConfig configures one decoder/assembly/filter context shared by UDP and

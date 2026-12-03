@@ -137,8 +137,13 @@ func (o *hunterVoIPCaptureOwner) FinishCapture(ctx context.Context) error {
 				o.commitObservationLocked(o.finalObservation)
 			}
 		}
+		complete := o.finishErr == nil && o.observationErr == nil && ctx.Err() == nil && o.ctx.Err() == nil
 		o.feedMu.Unlock()
-		o.VoIPPacketProcessor.Close()
+		if complete {
+			o.VoIPPacketProcessor.CloseAfterCapture(o.ctx)
+		} else {
+			o.VoIPPacketProcessor.Close()
+		}
 		o.cancel()
 		o.workers.Wait()
 	})

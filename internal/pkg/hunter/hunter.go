@@ -2250,6 +2250,14 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 		envelope.LiveTCPProvenance = liveTCP
 		envelope.Source.CaptureEpoch = liveTCP.CaptureEpoch
 	}
+	if local != nil && local.MultipartSMS != nil {
+		group := local.MultipartSMS
+		if !group.Retain() {
+			releaseInput()
+			return voip.ErrDetachedPacketSelectionRejected
+		}
+		envelope.ReleaseSIPResult = group.Release
+	}
 	envelope.ReleaseCaptureSelection = release
 	envelope.ReleaseRetainedPacket = releaseOriginals
 	envelope.LocalSelection = local.Clone()
@@ -2278,7 +2286,7 @@ func (h *Hunter) forwardPacketInfoWithSelectionChecks(ctx context.Context, info 
 		return nil
 	})
 	if err != nil {
-		if liveTCP != nil {
+		if liveTCP != nil || local != nil && local.MultipartSMS != nil {
 			envelope.ReleaseForwardingPayload()
 		}
 		return err

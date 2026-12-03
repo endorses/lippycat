@@ -76,6 +76,9 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 			}
 			return nil
 		})
+		if err != nil && envelope != nil && envelope.ReleaseSIPResult != nil {
+			envelope.ReleaseForwardingPayload()
+		}
 		if full {
 			m.SendBatch()
 		}
@@ -128,7 +131,7 @@ func (m *Manager) PublishDetachedRetainedPacket(ctx context.Context, envelope *p
 			m.recordFiniteAdmissionFailure(err)
 		}
 		envelope.ReleaseLocalSelection()
-		if envelope != nil && envelope.ReleaseRetainedPacket != nil {
+		if envelope != nil && (envelope.ReleaseRetainedPacket != nil || envelope.ReleaseSIPResult != nil) {
 			envelope.ReleaseForwardingPayload()
 		} else {
 			envelope.ReleasePreparedMetadata()

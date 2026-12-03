@@ -39,7 +39,7 @@ func TestHTTPCommandReplaySelectionMatchesNativeTap(t *testing.T) {
 	const hunterID = "http-replay-edge"
 	dir := t.TempDir()
 	input := filepath.Join(dir, "http.pcap")
-	fixture := writeHTTPCommandReplayFixture(t, input)
+	fixture := writeHTTPCommandReplayFixture(t, input, httpReplayGap{})
 	cert, key := voipReplayCertificate(t, dir, hunterID)
 	selection := []string{"--http-port=18080", "--host=selected.test", "--method=GET", "--http-max-header-bytes=256"}
 	policy := &management.Filter{Id: "selected-host", Type: management.FilterType_FILTER_HTTP_HOST, Pattern: "selected.test", Enabled: true}
@@ -129,7 +129,8 @@ func TestHTTPCommandReplaySelectionMatchesNativeTap(t *testing.T) {
 			}
 		})
 	}
-	t.Run("tap", func(t *testing.T) {
+	runTap := func(t *testing.T, input string, fixture httpCommandReplayFixture) {
+		t.Helper()
 		dir := t.TempDir()
 		filterDir := filepath.Join(dir, "filters")
 		require.NoError(t, os.Mkdir(filterDir, 0700))
@@ -140,7 +141,21 @@ func TestHTTPCommandReplaySelectionMatchesNativeTap(t *testing.T) {
 		run(t, dir, false, append(args, selection...)...)
 		checkHTTPCommandReplayPCAP(t, output, fixture.originals)
 		checkHTTPCommandReplayEvents(t, dir, fixture.requests)
-	})
+	}
+	t.Run("tap", func(t *testing.T) { runTap(t, input, fixture) })
+	for _, tc := range []struct {
+		name string
+		gap  httpReplayGap
+	}{
+		{"tap_after_idle_gap", httpReplayGap{duration: 15 * time.Minute}},
+		{"tap_after_intermediate_observations", httpReplayGap{duration: 15 * time.Minute, step: time.Minute}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := filepath.Join(t.TempDir(), "http-gap.pcap")
+			fixture := writeHTTPCommandReplayFixture(t, input, tc.gap)
+			runTap(t, input, fixture)
+		})
+	}
 }
 
 // Compare the sender's recovered offered and retired batch positions to the
@@ -202,7 +217,11 @@ type httpCommandReplayFixture struct {
 	requests  map[string]httpReplayRequest
 }
 
-func writeHTTPCommandReplayFixture(t *testing.T, input string) httpCommandReplayFixture {
+type httpReplayGap struct {
+	duration, step time.Duration
+}
+
+func writeHTTPCommandReplayFixture(t *testing.T, input string, gap httpReplayGap) httpCommandReplayFixture {
 	t.Helper()
 	f, err := os.Create(input)
 	require.NoError(t, err)
@@ -234,6 +253,9 @@ func writeHTTPCommandReplayFixture(t *testing.T, input string) httpCommandReplay
 		{{syn: true}, {payload: "GET /over-limit HTTP/1.1\r\nHost: selected.test\r\nX-Filler: " + strings.Repeat("x", 256) + "\r\n\r\n"}},
 		{{syn: true}, {payload: "GET /ambiguous HTTP/1.1\r\nHost: selected.test\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"}},
 	}
+	if gap.step > 0 {
+		scenarios[0] = append(scenarios[0], segment{finish: true}, segment{server: true, finish: true})
+	}
 	const request = "GET %s HTTP/1.1\r\nHost: selected.test\r\nContent-Length: 0\r\n\r\n"
 	for cut := 1; cut < len(fmt.Sprintf(request, "/cut-000")); cut++ {
 		uri := fmt.Sprintf("/cut-%03d", cut)
@@ -248,6 +270,18 @@ func writeHTTPCommandReplayFixture(t *testing.T, input string) httpCommandReplay
 		})
 	}
 	for i, scenario := range scenarios {
+		if i == 1 {
+			if gap.step > 0 {
+				// These ACKs advance replay time without opening a selected HTTP flow.
+				for elapsed := gap.step; elapsed < gap.duration; elapsed += gap.step {
+					tcp := layers.TCP{SrcPort: 43000, DstPort: port, Seq: 100, Ack: 1000, ACK: true}
+					packet, err := eventfixture.SSHSegment(true, tcp, nil, at.Add(elapsed))
+					require.NoError(t, err)
+					require.NoError(t, w.WritePacket(packet.Packet.Metadata().CaptureInfo, packet.Packet.Data()))
+				}
+			}
+			at = at.Add(gap.duration)
+		}
 		clientPort := layers.TCPPort(42000 + i)
 		next := [2]uint32{100, 1000}
 		for _, part := range scenario {

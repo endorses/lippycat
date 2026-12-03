@@ -21,11 +21,12 @@ import (
 // lifecycle. A policy boundary joins old parser publication before downstream
 // custody settles; only then may Resume replace the store and framing owner.
 type tapHTTPNativeOwner struct {
-	mu         sync.Mutex
-	processor  *httpcapture.HTTPPacketProcessor
-	create     func(context.Context) (*httpcapture.HTTPPacketProcessor, error)
-	finishDone chan struct{}
-	terminal   bool
+	mu          sync.Mutex
+	processor   *httpcapture.HTTPPacketProcessor
+	create      func(context.Context) (*httpcapture.HTTPPacketProcessor, error)
+	replayDrain func() error
+	finishDone  chan struct{}
+	terminal    bool
 }
 
 func (p *tapHTTPNativeOwner) current() *httpcapture.HTTPPacketProcessor {
@@ -37,7 +38,15 @@ func (p *tapHTTPNativeOwner) ProcessPacket(info capture.PacketInfo) bool {
 	return p.current().ProcessPacket(info)
 }
 func (p *tapHTTPNativeOwner) AdvanceReplayObservation(at time.Time) error {
-	return p.current().AdvanceReplayObservation(at)
+	owner := p.current()
+	if p.replayDrain == nil {
+		return owner.AdvanceReplayObservation(at)
+	}
+	boundary, err := owner.AdvanceReplayObservationAndJoin(at)
+	if err != nil || !boundary {
+		return err
+	}
+	return p.replayDrain()
 }
 func (p *tapHTTPNativeOwner) RecordFinalReplayObservation(at time.Time) error {
 	return p.current().RecordFinalReplayObservation(at)
@@ -121,6 +130,10 @@ func tapHTTPProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFil
 			return err
 		}, s.RecordNativeAnalysisLoss)
 		provider.SetHTTPRequestPublisher(config.publishRequest)
+		var replayDrain func() error
+		if config.publishRequest != nil && s.IsFiniteReplay() {
+			replayDrain = s.DrainPacketsBeforeNativeCompletion
+		}
 		create := func(ctx context.Context) (*httpcapture.HTTPPacketProcessor, error) {
 			return httpcapture.NewHTTPPacketProcessor(ctx, provider, httpcapture.NewContentFilter(config.Content), cfg)
 		}
@@ -128,7 +141,7 @@ func tapHTTPProtocolPassFactory(s *source.LocalSource, af *hunter.ApplicationFil
 		if err != nil {
 			return tapCapturePass{}, err
 		}
-		owner := &tapHTTPNativeOwner{processor: processor, create: create}
+		owner := &tapHTTPNativeOwner{processor: processor, create: create, replayDrain: replayDrain}
 		if err := s.SetReportingNativePacketProcessor(owner); err != nil {
 			processor.Close()
 			return tapCapturePass{}, err

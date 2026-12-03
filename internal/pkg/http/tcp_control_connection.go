@@ -101,10 +101,14 @@ func (c *nativeHTTPConnection) retire() {
 	// No worker can publish after this join; discard terminal authority even
 	// when a capture ended before an associated final reply was observed.
 	c.control.Fail()
+	c.endObserver()
 	c.factory.admissionMu.Lock()
 	delete(c.factory.controls, c)
+	if c.factory.retirementChanged != nil {
+		close(c.factory.retirementChanged)
+		c.factory.retirementChanged = nil
+	}
 	c.factory.admissionMu.Unlock()
-	c.endObserver()
 }
 
 func (c *nativeHTTPConnection) endObserver() {

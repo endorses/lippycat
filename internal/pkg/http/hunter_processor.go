@@ -120,7 +120,7 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 			known = true
 		}
 		if known {
-			if err := p.advanceReplayObservationLocked(at); err != nil {
+			if _, err := p.advanceReplayObservationLocked(at); err != nil {
 				p.recordLoss("assembly", 1)
 				logger.Error("Expire hunter HTTP replay", "error", err)
 				return false
@@ -224,32 +224,56 @@ func (p *HTTPPacketProcessor) ProcessPacket(info capture.PacketInfo) bool {
 // including records excluded before analysis. It preserves physical packet and
 // HTTP observation timestamps and must precede FinishCapture.
 func (p *HTTPPacketProcessor) AdvanceReplayObservation(at time.Time) error {
+	_, err := p.advanceReplayObservation(at)
+	return err
+}
+
+// AdvanceReplayObservationAndJoin lets the ordered finite source settle earlier
+// packet output before offering later request metadata to the same processor.
+// At an idle boundary, only fenced connections must finish their parser work.
+func (p *HTTPPacketProcessor) AdvanceReplayObservationAndJoin(at time.Time) (bool, error) {
+	boundary, err := p.advanceReplayObservation(at)
+	if err != nil || !boundary {
+		return boundary, err
+	}
+	if err := p.waitExpiredReplayWorkers(); err != nil {
+		return true, err
+	}
+	p.joinPublication(p.ctx)
+	return true, p.ctx.Err()
+}
+
+func (p *HTTPPacketProcessor) advanceReplayObservation(at time.Time) (bool, error) {
 	p.ingress.Lock()
 	defer p.ingress.Unlock()
 	if p.closed || p.ctx.Err() != nil {
-		return errors.New("HTTP capture is closed")
+		return false, errors.New("HTTP capture is closed")
 	}
 	if p.clockSet && !p.offline {
 		p.recordLoss("clock_source", 0)
-		return errors.New("HTTP capture cannot mix live and replay clocks")
+		return false, errors.New("HTTP capture cannot mix live and replay clocks")
 	}
 	p.clockSet, p.offline = true, true
 	return p.advanceReplayObservationLocked(at)
 }
-func (p *HTTPPacketProcessor) advanceReplayObservationLocked(at time.Time) error {
+func (p *HTTPPacketProcessor) advanceReplayObservationLocked(at time.Time) (bool, error) {
+	// Even when the last parser already retired, the finite source can still
+	// hold its originals in a batch at the next observation after an idle gap.
+	gap := p.highWaterKnown && at.Sub(p.highWater) >= p.idleTimeout
 	if !p.highWaterKnown || at.After(p.highWater) {
 		p.highWater, p.highWaterKnown = at, true
 	}
 	// Fence incomplete HTTP authority before native expiry delivers reader EOF.
-	p.expireReplayControls(p.highWater.Add(-p.idleTimeout))
+	expired := p.expireReplayControls(p.highWater.Add(-p.idleTimeout))
 	// The native assembler uses a strict-before cutoff; replay expiry is inclusive.
-	return p.engine.FlushOlderThan(p.highWater.Add(-p.idleTimeout).Add(time.Nanosecond))
+	return expired || gap, p.engine.FlushOlderThan(p.highWater.Add(-p.idleTimeout).Add(time.Nanosecond))
 }
 
 // Native controls already form a bounded registry. Select one at a time so
 // expiry needs no unaccounted temporary pointer vector and never holds registry
 // or connection locks while entering the semantic control owner.
-func (p *HTTPPacketProcessor) expireReplayControls(cutoff time.Time) {
+func (p *HTTPPacketProcessor) expireReplayControls(cutoff time.Time) bool {
+	fenced := false
 	native := p.factory.native.(*httpStreamFactory)
 	for {
 		var expired *nativeHTTPConnection
@@ -275,12 +299,54 @@ func (p *HTTPPacketProcessor) expireReplayControls(cutoff time.Time) {
 		}
 		native.admissionMu.Unlock()
 		if expired == nil {
-			return
+			return fenced
+		}
+		fenced = true
+		expired.lifecycle.Lock()
+		completed := expired.completed
+		expired.lifecycle.Unlock()
+		if completed {
+			// Its captured EOF already closed both directions. A later
+			// generation may now own this tuple in the assembler.
+			continue
 		}
 		expired.control.expire()
 		owner := expired.observer.(*hunterHTTPConnection)
 		if _, err := p.engine.CloseStream(owner.netFlow, owner.transportFlow, owner.namespace); err != nil {
 			logger.Error("Close expired HTTP replay stream", "error", err)
+		}
+	}
+}
+
+// A closed transport can still have workers resolving originals. The controls
+// registry keeps each owner until EndHTTPStream has finished. No ingress,
+// policy, registry or connection lock is held while awaiting its notification.
+func (p *HTTPPacketProcessor) waitExpiredReplayWorkers() error {
+	native := p.factory.native.(*httpStreamFactory)
+	for {
+		native.admissionMu.Lock()
+		var done chan struct{}
+		for connection := range native.controls {
+			owner := connection.observer.(*hunterHTTPConnection)
+			owner.mu.Lock()
+			fenced := owner.expiryFenced
+			owner.mu.Unlock()
+			if fenced {
+				if native.retirementChanged == nil {
+					native.retirementChanged = make(chan struct{})
+				}
+				done = native.retirementChanged
+				break
+			}
+		}
+		native.admissionMu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-p.ctx.Done():
+			return p.ctx.Err()
 		}
 	}
 }
@@ -293,7 +359,7 @@ func (p *HTTPPacketProcessor) FinishCapture() {
 		p.ingress.Lock()
 		p.closed = true
 		if p.finalKnown && p.clockSet && p.offline {
-			if err := p.advanceReplayObservationLocked(p.final); err != nil {
+			if _, err := p.advanceReplayObservationLocked(p.final); err != nil {
 				logger.Error("Advance final HTTP replay observation", "error", err)
 			}
 		}

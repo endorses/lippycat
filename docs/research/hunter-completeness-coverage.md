@@ -8235,3 +8235,41 @@ the next connection. The receivers verify exact PCAP originals and filter
 attribution, request completion timestamps and response association. All four
 profiles passed twice under the race detector.
 [HTTP command test](../../cmd/hunt/http_command_parity_test.go).
+
+For native tap replay, a later observation at the existing HTTP idle boundary
+joins expired parser workers and settles already resolved packet output before
+the processor observes later native request metadata. The replay regression
+checks a request and response followed by a capture-time gap and a closed
+transaction followed by intermediate observations across the same elapsed
+time. Both produce one joined log row with the request completion time and
+HTTP status.
+The delayed-reader test exercises the inclusive deadline and verifies that the
+expired worker releases its reservations after publication.
+[Tap replay regression](../../cmd/hunt/http_command_parity_test.go) and
+[native reader retirement](../../internal/pkg/http/hunter_retention_clock_test.go).
+
+### Shared SSH, DNS notice and SMS verification
+
+Generic packet forwarding supplies SSH originals to the processor's analyzer.
+Event forwarding exercises the same directional handshake framing at the
+hunter. The split, overlap, role and quota tests exercise those shared parser
+boundaries. The mTLS receiver and native tap tests verify the resulting
+handshake events and log output. [SSH framing](../../internal/pkg/ssh/handshake_test.go),
+[SSH reassembly](../../internal/pkg/eventanalysis/ssh_reassembly_test.go),
+[hunter to processor](../../internal/pkg/hunter/ssh_path_test.go) and
+[native tap](../../cmd/tap/ssh_path_test.go).
+
+DNS notices use the same completed-query admission as DNS events. The tested
+cases include retransmission, scoped correlation, analyzer generation and a
+receiver that declines the event kind. Packet forwarding also exercises the
+processor's independent notice ownership. [DNS selection](../../internal/pkg/eventanalysis/dns_selection_test.go),
+[hunter notices](../../internal/pkg/hunter/dns_notice_path_test.go) and
+[processor notices](../../internal/pkg/processor/dns_notice_integration_test.go).
+
+Multipart SMS tests exercise exact originals, ambiguous and conflicting parts,
+resource refusal, expiry and application of the current selection. The command
+cases verify file and VLAN separation and the event receiver's acceptance of
+replies only within the group's original deadline.
+[Selected packet originals](../../cmd/hunt/sms_file_path_test.go),
+[event receiver](../../cmd/hunt/sms_event_lifetime_test.go) and
+[multipart ownership](../../internal/pkg/hunter/voip_sms_group_selection_test.go).

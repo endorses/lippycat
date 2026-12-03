@@ -57,15 +57,21 @@ func (p *HTTPPacketProcessor) DrainFinitePublication(ctx context.Context) {
 	if p.ctx.Err() != nil {
 		cancel()
 	}
+	p.joinPublication(ctx)
+}
+
+func (p *HTTPPacketProcessor) joinPublication(ctx context.Context) {
 	p.publicationMu.Lock()
 	if p.publicationRunning {
 		p.publicationRequested = true
+		if p.publicationDone == nil {
+			p.publicationDone = make(chan struct{})
+		}
 		done := p.publicationDone
 		p.publicationMu.Unlock()
 		<-done
 		return
 	}
-	p.publicationDone = make(chan struct{})
 	p.runPublicationLocked(ctx)
 }
 

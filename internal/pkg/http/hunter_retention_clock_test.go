@@ -325,3 +325,48 @@ func TestHTTPHunterReplayExpiryRetiresQueuedSuffixWithoutRevokingCompletedLease(
 	p.Close()
 	require.Zero(t, p.GetBufferStats().RetainedBytes)
 }
+
+func TestHTTPHunterReplayIdleBoundaryJoinsClosedReaderBeforePublishingLaterObservations(t *testing.T) {
+	p, provider, _, _ := newHTTPReplayClockProcessor(t)
+	p.SetFinitePublication(true)
+	entered, unblock := blockHunterHTTPReaders(t, p)
+	at := time.Unix(100, 0)
+	request := httpReplayAt(hunterHTTPTestPacket(t, false, 100, true, "GET / HTTP/1.1\r\nHost: allowed.test\r\n\r\n"), at, at)
+	p.ProcessPacket(request)
+	awaitHunterHTTPReader(t, entered)
+
+	boundary, err := p.AdvanceReplayObservationAndJoin(at.Add(time.Minute - time.Nanosecond))
+	require.NoError(t, err)
+	require.False(t, boundary)
+	type observation struct {
+		boundary bool
+		err      error
+	}
+	done := make(chan observation, 1)
+	go func() {
+		boundary, err := p.AdvanceReplayObservationAndJoin(at.Add(time.Minute))
+		done <- observation{boundary, err}
+	}()
+
+	native := p.factory.native.(*httpStreamFactory)
+	require.Eventually(t, func() bool {
+		native.admissionMu.Lock()
+		defer native.admissionMu.Unlock()
+		return native.retirementChanged != nil
+	}, 3*time.Second, time.Millisecond, "idle expiry closed the worker input and is waiting for its publication")
+	require.Empty(t, provider.wire())
+	unblock()
+	select {
+	case result := <-done:
+		require.NoError(t, result.err)
+		require.True(t, result.boundary)
+	case <-time.After(3 * time.Second):
+		t.Fatal("idle boundary did not join the released parser")
+	}
+	require.Equal(t, [][]byte{request.Packet.Data()}, provider.wire())
+	boundary, err = p.AdvanceReplayObservationAndJoin(at.Add(2 * time.Minute))
+	require.NoError(t, err)
+	require.True(t, boundary, "a later idle gap can still have pending output at the local source")
+	p.Close()
+	require.Zero(t, p.GetBufferStats().RetainedBytes)
+}

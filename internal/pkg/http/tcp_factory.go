@@ -44,6 +44,8 @@ type httpStreamFactory struct {
 	streamWorkers    sync.WaitGroup
 	closed           int32
 
+	retirementChanged chan struct{} // Set only while a finite source waits for closed workers.
+
 	// Track server ports to determine direction
 	serverPorts map[uint16]bool
 	portsMu     sync.RWMutex

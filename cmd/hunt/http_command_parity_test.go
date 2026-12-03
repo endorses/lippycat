@@ -17,6 +17,8 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/cmd/tap"
+	"github.com/endorses/lippycat/internal/pkg/eventdest"
+	"github.com/endorses/lippycat/internal/pkg/hunter/eventspool"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
@@ -98,21 +100,34 @@ func TestHTTPCommandReplaySelectionMatchesNativeTap(t *testing.T) {
 		}
 		checkHTTPCommandReplayPCAP(t, path, fixture.originals)
 	})
-	t.Run("events", func(t *testing.T) {
-		dir := t.TempDir()
-		p, err := processor.New(processor.Config{
-			ProcessorID: "http-event-processor", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(dir, "filters", "filters.yaml"),
-			TLSEnabled: true, TLSClientAuth: true, TLSCAFile: cert, TLSCertFile: cert, TLSKeyFile: key,
-			EventIngressProfile: "memory_only", EventAllowSensitiveFields: true, EventQueueSize: 128,
-			LogConfig: &processor.StructuredLogConfig{Enabled: true, Directory: dir, Format: "json", Streams: []string{"http"}, QueueSize: 128},
+	for _, profile := range []string{"memory_only", "reliable"} {
+		t.Run("events/"+profile, func(t *testing.T) {
+			dir := t.TempDir()
+			spoolDir := filepath.Join(dir, "sender-spool")
+			args := []string{"--forward-mode=events", "--event-delivery-profile=" + profile, "--event-spool-dir=" + spoolDir}
+			cfg := processor.Config{
+				ProcessorID: "http-event-processor", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(dir, "filters", "filters.yaml"),
+				TLSEnabled: true, TLSClientAuth: true, TLSCAFile: cert, TLSCertFile: cert, TLSKeyFile: key,
+				EventIngressProfile: profile, EventAllowSensitiveFields: true, EventQueueSize: 128,
+				LogConfig: &processor.StructuredLogConfig{Enabled: true, Directory: dir, Format: "json", Streams: []string{"http"}, QueueSize: 128},
+			}
+			if profile == "reliable" {
+				cfg.EventDestinationID = "http-custody"
+				cfg.EventIngressWALDirectory = filepath.Join(dir, "receiver-wal")
+				args = append(args, "--event-destination-id="+cfg.EventDestinationID, "--event-trusted-cert="+cert)
+			}
+			p, err := processor.New(cfg)
+			require.NoError(t, err)
+			join := startVoIPReplayProcessor(t, p, policy)
+			run(t, dir, true, huntArgs(p.ListenAddr(), args...)...)
+			require.Zero(t, p.GetStats().TotalPacketsReceived)
+			join()
+			checkHTTPCommandReplayEvents(t, dir, fixture.requests)
+			if profile == "reliable" {
+				checkHTTPReplayCustody(t, cfg.EventIngressWALDirectory, spoolDir, hunterID, cfg.EventDestinationID, cert)
+			}
 		})
-		require.NoError(t, err)
-		join := startVoIPReplayProcessor(t, p, policy)
-		run(t, dir, true, huntArgs(p.ListenAddr(), "--forward-mode=events", "--event-delivery-profile=memory_only", "--event-spool-dir="+filepath.Join(dir, "spool"))...)
-		require.Zero(t, p.GetStats().TotalPacketsReceived)
-		join()
-		checkHTTPCommandReplayEvents(t, dir, fixture.requests)
-	})
+	}
 	t.Run("tap", func(t *testing.T) {
 		dir := t.TempDir()
 		filterDir := filepath.Join(dir, "filters")
@@ -125,6 +140,55 @@ func TestHTTPCommandReplaySelectionMatchesNativeTap(t *testing.T) {
 		checkHTTPCommandReplayPCAP(t, output, fixture.originals)
 		checkHTTPCommandReplayEvents(t, dir, fixture.requests)
 	})
+}
+
+// Compare the sender's recovered offered and retired batch positions to the
+// checkpoint the receiver wrote after dispatching the accepted WAL records.
+func checkHTTPReplayCustody(t *testing.T, walDir, spoolDir, hunterID, destinationID, cert string) {
+	t.Helper()
+	binding, err := eventdest.LoadBinding(destinationID, cert)
+	require.NoError(t, err)
+	spool, err := eventspool.Open(eventspool.Config{Directory: spoolDir, DestinationID: binding.DestinationID, AuthoritySPKIFingerprint: binding.AuthoritySPKIFingerprint})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.Close()) })
+	policy, present := spool.SessionPolicy()
+	require.True(t, present)
+	require.Equal(t, "reliable", policy.DeliveryProfile)
+	require.Equal(t, binding.DestinationID, policy.DestinationID)
+	require.Equal(t, binding.AuthoritySPKIFingerprint, policy.AuthoritySPKIFingerprint)
+
+	sender := spool.LossMetadataSnapshot()
+	require.True(t, sender.Durable)
+	require.True(t, sender.Available)
+	require.Equal(t, hunterID, sender.SourceNodeID)
+	require.NotEmpty(t, sender.ProducerSessionID)
+	require.Positive(t, sender.LastEventSequence)
+	require.Positive(t, sender.LastBatchSequence)
+	require.Equal(t, sender.LastBatchSequence, sender.OfferedBatchSequence)
+	require.Equal(t, sender.LastBatchSequence, sender.RetiredBatchSequence)
+	require.Zero(t, sender.Status.PendingRecords)
+	require.Zero(t, sender.Status.PendingLosses)
+	require.False(t, sender.Status.DurabilityUncertain)
+
+	data, err := os.ReadFile(filepath.Join(walDir, "processor-events.checkpoint"))
+	require.NoError(t, err)
+	var checkpoint struct {
+		DestinationID string `json:"destination_id"`
+		Sessions      []struct {
+			Source   string `json:"source_node_id"`
+			Producer string `json:"producer_session_id"`
+			Batch    uint64 `json:"batch"`
+			Event    uint64 `json:"event"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(data, &checkpoint))
+	require.Equal(t, destinationID, checkpoint.DestinationID)
+	require.Len(t, checkpoint.Sessions, 1)
+	session := checkpoint.Sessions[0]
+	require.Equal(t, sender.SourceNodeID, session.Source)
+	require.Equal(t, sender.ProducerSessionID, session.Producer)
+	require.Equal(t, sender.LastBatchSequence, session.Batch)
+	require.Equal(t, sender.LastEventSequence, session.Event)
 }
 
 type httpReplayRequest struct {

@@ -7166,6 +7166,14 @@ The same Ethernet PCAP runs through the dedicated HTTP hunter with both packet a
 
 A coalesced original containing a selected and an excluded request stays out of both PCAP outputs while both event paths record the selected request. A physically truncated request, an over-limit header and ambiguous Transfer-Encoding with Content-Length produce neither output. [Command parity regression](../../cmd/hunt/http_command_parity_test.go).
 
+The command regression runs event replay with both memory-only and reliable
+delivery. Reliable mode pins the processor destination and uses its event WAL.
+It receives the same selected HTTP rows and completion timestamps. After
+graceful EOF, the reopened sender spool and receiver checkpoint agree on the
+source, producer session and final batch and event sequences. The sender has
+retired every offered batch and has no pending records or loss declarations.
+[Reliable command and custody checks](../../cmd/hunt/http_command_parity_test.go).
+
 ### Fragmented UDP connection accounting at the finite packet receiver
 
 Finite packet replay carries independently verified UDP fragment counts into the prepared event path. The processor checks that the counts belong to the exact file fragment group and that each known contributor time is within the accepted replay progress. Fixed and per-owner replay clocks still advance on the logical completion. Connection records count the physical IP packets and UDP application bytes, while DNS emits one event at completion. Unknown contributor time keeps exact byte and packet totals with partial timing. [Prepared replay regressions](../../internal/pkg/processor/prepared_udp_fragment_events_test.go).

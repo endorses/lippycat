@@ -11,6 +11,13 @@ type Credit struct {
 }
 
 func (p *Pool) TryCredit(bytes uint64) (*Credit, error) {
+	return p.TryCreditWithPinned(bytes, 0)
+}
+
+// TryCreditWithPinned accounts for the caller's existing reservations that
+// cannot be released before this replay settles. They are already charged to
+// the pool and only affect whether retrying can ever satisfy this admission.
+func (p *Pool) TryCreditWithPinned(bytes, pinned uint64) (*Credit, error) {
 	if p == nil {
 		return nil, nil
 	}
@@ -19,7 +26,7 @@ func (p *Pool) TryCredit(bytes uint64) (*Credit, error) {
 	if p.closed {
 		return nil, ErrClosed
 	}
-	if bytes > p.limit {
+	if pinned > p.limit || bytes > p.limit-pinned {
 		return nil, ErrTooLarge
 	}
 	if bytes > p.limit-p.used {
@@ -27,7 +34,7 @@ func (p *Pool) TryCredit(bytes uint64) (*Credit, error) {
 	}
 	p.used += bytes
 	p.diskCredit += bytes
-	return &Credit{pool: p, admitted: bytes, remaining: bytes}, nil
+	return &Credit{pool: p, admitted: pinned + bytes, remaining: bytes}, nil
 }
 func (c *Credit) Acquire(original PhysicalBacking, analysis []byte) (*Lease, error) {
 	return c.AcquireWithExtra(original, analysis, nil)

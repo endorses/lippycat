@@ -504,8 +504,9 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	// Initialize disk overflow buffer if enabled
 	if config.DiskBufferEnabled {
 		diskBuf, err := buffer.New(buffer.Config{
-			Dir:          config.DiskBufferDir,
-			MaxDiskBytes: config.DiskBufferMaxSize,
+			ForwardingPayloadPool: config.ForwardingPayloadPool,
+			Dir:                   config.DiskBufferDir,
+			MaxDiskBytes:          config.DiskBufferMaxSize,
 		})
 		if err != nil {
 			logger.Error("Failed to initialize disk overflow buffer", "error", err)
@@ -1662,9 +1663,14 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 		m.recordBatchQueueRefusal(uint64(len(batch.Packets)))
 		return
 	}
-	selection := make([]*pipeline.LocalSelectionProof, len(batch.Packets))
+	var selection []*pipeline.LocalSelectionProof
 	for i, envelope := range batch.Packets {
-		selection[i] = envelope.LocalSelection
+		if envelope.LocalSelection != nil {
+			if selection == nil {
+				selection = make([]*pipeline.LocalSelectionProof, len(batch.Packets))
+			}
+			selection[i] = envelope.LocalSelection
+		}
 	}
 	if err := m.diskBuffer.WriteWithSelection(wireBatch, selection); err != nil {
 		logger.Warn("Disk overflow admission failed, dropping batch",
@@ -2860,30 +2866,14 @@ func releasePayloads(packets []*pipeline.PacketEnvelope) {
 func (m *Manager) readBudgetedDiskBatch() (*pipeline.PacketBatch, buffer.Settlement, error) {
 	var credit *payloadbudget.Credit
 	defer func() { credit.Close() }()
-	var batch *pipeline.PacketBatch
-	_, selection, settled, err := m.diskBuffer.ReadWithDecodedAdmission(func(length uint64) error {
+	return m.diskBuffer.ReadForForwarding(func(length, pinned uint64) error {
 		var err error
-		credit, err = m.config.ForwardingPayloadPool.TryCredit(3 * length)
+		credit, err = m.config.ForwardingPayloadPool.TryCreditWithPinned(3*length, pinned)
 		return diskAdmissionError(err)
-	}, func(wire *data.PacketBatch) error {
-		var err error
-		batch, err = m.decodeDiskBatch(wire, credit)
-		return diskAdmissionError(err)
+	}, func(wire *data.PacketBatch) (*pipeline.PacketBatch, error) {
+		batch, err := m.decodeDiskBatch(wire, credit)
+		return batch, diskAdmissionError(err)
 	})
-	if err != nil || batch == nil {
-		// Buffer unlink can still fail after successful native admission.
-		batch.ReleaseForwardingPayload()
-		return nil, settled, err
-	}
-	if len(selection) == len(batch.Packets) {
-		for i, packet := range batch.Packets {
-			packet.LocalSelection = selection[i]
-			if proof := selection[i]; proof != nil && proof.MultipartSMS != nil {
-				packet.ReleaseSIPResult = proof.MultipartSMS.Release
-			}
-		}
-	}
-	return batch, settled, nil
 }
 
 func diskAdmissionError(err error) error {

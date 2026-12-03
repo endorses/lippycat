@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/radius"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func forwardingBudgetMetadata(t *testing.T) *pipeline.Metadata {
@@ -270,6 +271,80 @@ func TestDiskReplayMetadataSupplementIsRetryableOrTerminal(t *testing.T) {
 			require.NoError(t, err)
 			require.Nil(t, batch)
 			require.Zero(t, settled.PacketProducts)
+		})
+	}
+}
+
+func TestDiskOverflowRetainsLocalProofMetadataUntilReplayRelease(t *testing.T) {
+	pool := payloadbudget.New(32768)
+	m := New(Config{BatchSize: 1, ForwardingPayloadPool: pool, DiskBufferEnabled: true, DiskBufferDir: t.TempDir()}, &flowStats{}, nil, t.Context(), nil)
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	id := "original selector"
+	token := [32]byte{42}
+	proof := &pipeline.LocalSelectionProof{Direct: pipeline.SelectionTokenSet{id: token}}
+	m.writeBatchToDisk(&pipeline.PacketBatch{Packets: []*pipeline.PacketEnvelope{{Data: []byte{1, 2, 3}, LocalSelection: proof}}})
+	held := pool.ReservationSnapshot().MetadataBytes
+	require.Greater(t, held, uint64(len(id)+len(token)))
+	delete(proof.Direct, id)
+	before := m.diskBuffer.GetMetrics()
+	holder, err := pool.TryCredit(pool.Snapshot().Limit - held)
+	require.NoError(t, err)
+	batch, settled, err := m.readBudgetedDiskBatch()
+	require.ErrorIs(t, err, buffer.ErrReadAdmissionDeferred)
+	require.Nil(t, batch)
+	require.Equal(t, buffer.Settlement{}, settled)
+	require.Equal(t, before, m.diskBuffer.GetMetrics())
+	require.Equal(t, held, pool.ReservationSnapshot().MetadataBytes)
+	holder.Close()
+	batch, settled, err = m.readBudgetedDiskBatch()
+	require.NoError(t, err)
+	require.Equal(t, buffer.Settlement{}, settled)
+	require.Equal(t, token, batch.Packets[0].LocalSelection.Direct[id])
+	require.Greater(t, pool.ReservationSnapshot().MetadataBytes, uint64(len(id)+len(token)))
+	batch.ReleaseForwardingPayload()
+	require.Zero(t, pool.Snapshot().Bytes)
+}
+
+func TestDiskReplayAccountsHeadAndTailProofsBeforeRetry(t *testing.T) {
+	proofs := []*pipeline.LocalSelectionProof{{Direct: pipeline.SelectionTokenSet{"rule": {1}}}}
+	tail := &data.PacketBatch{Packets: []*data.CapturedPacket{{Data: []byte{2}}}}
+	probe := payloadbudget.New(32768)
+	b, err := buffer.New(buffer.Config{Dir: t.TempDir(), ForwardingPayloadPool: probe})
+	require.NoError(t, err)
+	require.NoError(t, b.WriteWithSelection(tail, proofs))
+	sidecar := probe.ReservationSnapshot().MetadataBytes
+	require.NoError(t, b.Close())
+	require.Zero(t, probe.Snapshot().Bytes)
+	for _, supplement := range []bool{false, true} {
+		head := &data.PacketBatch{Packets: []*data.CapturedPacket{{Data: make([]byte, 128)}}}
+		headroom := 3 * uint64(proto.Size(head))
+		name := "prefix"
+		if supplement {
+			name = "normalized metadata"
+			head.Packets[0] = &data.CapturedPacket{Data: []byte{1}, Metadata: &data.PacketMetadata{}}
+			cost, err := grpcadapter.MetadataReservationBytes(head.Packets[0].Metadata)
+			require.NoError(t, err)
+			headroom = 1 + cost
+			require.Greater(t, headroom, 3*uint64(proto.Size(head)))
+		}
+		t.Run(name, func(t *testing.T) {
+			pool := payloadbudget.New(2*sidecar + headroom - 1)
+			m := New(Config{BatchSize: 1, ForwardingPayloadPool: pool, DiskBufferEnabled: true, DiskBufferDir: t.TempDir()}, &flowStats{}, nil, t.Context(), nil)
+			t.Cleanup(func() { require.NoError(t, m.Close()) })
+			require.NoError(t, m.diskBuffer.WriteWithSelection(head, proofs))
+			require.NoError(t, m.diskBuffer.WriteWithSelection(tail, proofs))
+			require.Equal(t, 2*sidecar, pool.ReservationSnapshot().MetadataBytes)
+			batch, settled, err := m.readBudgetedDiskBatch()
+			require.ErrorIs(t, err, payloadbudget.ErrTooLarge)
+			require.Nil(t, batch)
+			require.Equal(t, buffer.Settlement{PacketProducts: 1}, settled)
+			require.Equal(t, sidecar, pool.ReservationSnapshot().MetadataBytes)
+			batch, settled, err = m.readBudgetedDiskBatch()
+			require.NoError(t, err)
+			require.Equal(t, buffer.Settlement{}, settled)
+			require.Equal(t, []byte{2}, batch.Packets[0].Data)
+			batch.ReleaseForwardingPayload()
+			require.Zero(t, pool.Snapshot().Bytes)
 		})
 	}
 }

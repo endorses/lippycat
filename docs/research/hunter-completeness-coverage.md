@@ -5581,13 +5581,13 @@ Actual memory and disk queue tests exercise original bytes, matching IDs,
 continuous renewals, unrelated changes, deletion and re-addition, expiry,
 ambiguity and replaced control. The token stays in the hunter's local proof or
 disk sidecar. Signed grants and committed reliable replay use their existing
-verifiers. The token has fixed size and uses the existing bounded sidecar
-population. Explicit disk-sidecar metadata charging remains open, as does the
-broader cross-authority lifetime inventory.
+verifiers. The disk sidecar retains the token within the forwarding metadata
+allowance through final handoff.
 [Rule lifetime](../../internal/pkg/learnedrules/store.go),
 [sender revalidation](../../internal/pkg/hunter/forwarding/manager.go),
 [queue regression](../../internal/pkg/hunter/remote_selection_diagnostics_test.go),
-[protected capture control](../../internal/pkg/hunter/forwarding/selection_revalidation_test.go).
+[protected capture control](../../internal/pkg/hunter/forwarding/selection_revalidation_test.go)
+and [proof retention evidence](#disk-overflow-selection-proof-retention).
 
 ## Native SMS multipart selection
 
@@ -7405,6 +7405,25 @@ one contributor then blocks both a queued response and a newly arriving one.
 [Controller tests](../../internal/pkg/smsflow/multipart_cached_output_test.go),
 [native tap tests](../../internal/pkg/processor/source/sms_late_output_test.go)
 and [hunter send tests](../../internal/pkg/hunter/voip_sms_group_selection_test.go).
+
+### Disk overflow selection proof retention
+
+Best-effort disk overflow reserves shared forwarding metadata before keeping
+copies of local selection proofs. That allowance covers their descriptors,
+logical token maps and detached filter IDs. Replay transfers each packet's
+proof and charge after verifying the file contents and successfully removing
+the record. Failed writes, rejected reads and retirement release both the
+charge and any retained multipart references.
+
+The regressions show that pressure from independent owners preserves the
+record for retry. A head record whose prefix or native metadata cannot fit
+alongside the disk buffer's retained proofs settles once with its known
+packet count. The following record can then replay. Other cases verify exact
+fit, withdrawal, tampering, failed unlink and zero outstanding charge after
+final release.
+[Disk sidecar tests](../../internal/pkg/hunter/buffer/selection_sidecar_test.go),
+[forwarding budget tests](../../internal/pkg/hunter/forwarding/payload_budget_test.go)
+and [multipart custody tests](../../internal/pkg/hunter/buffer/multipart_selection_test.go).
 
 ### HTTP packet framing in effective configuration
 

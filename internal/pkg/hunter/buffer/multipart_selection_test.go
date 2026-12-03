@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +28,9 @@ func (g *multipartReference) Release() { g.refs-- }
 func TestOverflowMultipartOwnership(t *testing.T) {
 	for _, outcome := range []string{"transfer", "legacy read", "unlink failure", "close", "write failure", "partial refusal"} {
 		t.Run(outcome, func(t *testing.T) {
-			b, err := New(Config{Dir: t.TempDir()})
+			pool := payloadbudget.New(32768)
+			t.Cleanup(func() { require.Zero(t, pool.Snapshot().Bytes) })
+			b, err := New(Config{Dir: t.TempDir(), ForwardingPayloadPool: pool})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, b.Close()) })
 			group := &multipartReference{refs: 1}

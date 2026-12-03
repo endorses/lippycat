@@ -19,6 +19,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"google.golang.org/protobuf/proto"
@@ -28,9 +29,11 @@ import (
 // Layout: [4-byte length][protobuf batch][4-byte length][protobuf batch]...
 type DiskOverflowBuffer struct {
 	// Configuration
-	dir              string // Directory for buffer files
-	maxDiskBytes     uint64 // Maximum disk space to use
-	compressionLevel int    // 0=none, 1-9=gzip level
+	dir                  string // Directory for buffer files
+	maxDiskBytes         uint64 // Maximum disk space to use
+	selectionPool        *payloadbudget.Pool
+	pinnedSelectionBytes uint64 // Protected by mu; disk-owned until record settlement.
+	compressionLevel     int    // 0=none, 1-9=gzip level
 
 	// State
 	mu            sync.Mutex
@@ -84,7 +87,7 @@ type admittedRecord struct {
 	packets, bytes   uint64
 	selectionVersion uint8
 	payloadHash      [32]byte
-	selection        []*pipeline.LocalSelectionProof
+	selection        *selectionSidecar
 }
 
 func saturatedAdd(a, b uint64) uint64 {
@@ -96,9 +99,10 @@ func saturatedAdd(a, b uint64) uint64 {
 
 // Config contains disk buffer configuration
 type Config struct {
-	Dir              string // Directory for buffer files (default: /var/tmp/lippycat-buffer)
-	MaxDiskBytes     uint64 // Maximum disk space (default: 1GB)
-	CompressionLevel int    // Compression level 0-9 (default: 0 = disabled for speed)
+	ForwardingPayloadPool *payloadbudget.Pool
+	Dir                   string // Directory for buffer files (default: /var/tmp/lippycat-buffer)
+	MaxDiskBytes          uint64 // Maximum disk space (default: 1GB)
+	CompressionLevel      int    // Compression level 0-9 (default: 0 = disabled for speed)
 }
 
 // New creates a new disk overflow buffer
@@ -137,6 +141,7 @@ func New(config Config) (*DiskOverflowBuffer, error) {
 
 	return &DiskOverflowBuffer{
 		dir:              config.Dir,
+		selectionPool:    config.ForwardingPayloadPool,
 		maxDiskBytes:     config.MaxDiskBytes,
 		compressionLevel: config.CompressionLevel,
 		admitted:         make(map[uint64]admittedRecord),
@@ -189,14 +194,11 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	}
 	// Only this disk owner can carry the group across an overflow write.
 	// Roll back any references acquired before a later refusal or write error.
-	held := 0
-	defer func() { releaseMultipartSelections(selection[:held]) }()
-	for i, proof := range selection {
-		if proof != nil && proof.MultipartSMS != nil && !proof.MultipartSMS.Retain() {
-			return errors.New("cannot retain multipart SMS selection for overflow")
-		}
-		held = i + 1
+	sidecar, err := retainDiskSelection(selection, b.selectionPool)
+	if err != nil {
+		return err
 	}
+	defer func() { sidecar.release() }()
 	sequence := b.writeSequence
 	// O_EXCL prevents appending to a previous partial or unknown file.
 	filename := b.filename(sequence)
@@ -239,12 +241,11 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 		return fmt.Errorf("%w: write buffer file: %w", ErrDiskWrite, errors.Join(err, removeErr))
 	}
 	b.writeSequence++
-	owned := make([]*pipeline.LocalSelectionProof, len(selection))
-	for i, proof := range selection {
-		owned[i] = proof.Clone()
+	b.admitted[sequence] = admittedRecord{packets: uint64(len(batch.Packets)), bytes: needed, selectionVersion: 1, payloadHash: sha256.Sum256(pbData), selection: sidecar}
+	if sidecar != nil {
+		b.pinnedSelectionBytes += sidecar.bytes
 	}
-	b.admitted[sequence] = admittedRecord{packets: uint64(len(batch.Packets)), bytes: needed, selectionVersion: 1, payloadHash: sha256.Sum256(pbData), selection: owned}
-	held = 0 // The admitted record now owns these references.
+	sidecar = nil // The admitted record owns the credits and group references.
 	newSize := b.currentSize.Add(needed)
 	b.incrementBatchCounter(&b.totalWrites)
 	if newSize > b.peakDiskBytes.Load() {
@@ -255,14 +256,6 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 
 func (b *DiskOverflowBuffer) filename(sequence uint64) string {
 	return filepath.Join(b.dir, fmt.Sprintf("batch-%010d.pb", sequence))
-}
-
-func releaseMultipartSelections(proofs []*pipeline.LocalSelectionProof) {
-	for _, proof := range proofs {
-		if proof != nil && proof.MultipartSMS != nil {
-			proof.MultipartSMS.Release()
-		}
-	}
 }
 
 // Read retains compatibility; callers accounting custody should use ReadWithOutcome.
@@ -280,9 +273,7 @@ func (b *DiskOverflowBuffer) ReadWithOutcome() (*data.PacketBatch, Settlement, e
 // ReadWithSelection transfers hash-bound owner-local evidence separately from
 // transport claims. The caller must release each returned MultipartSMS reference.
 func (b *DiskOverflowBuffer) ReadWithSelection() (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
-	var selection []*pipeline.LocalSelectionProof
-	batch, settled, err := b.readWithOutcome(&selection, nil, nil)
-	return batch, selection, settled, err
+	return b.ReadWithDecodedAdmission(nil, nil)
 }
 
 // ErrReadAdmissionDeferred leaves disk custody untouched. Callers may retry
@@ -296,12 +287,38 @@ func (b *DiskOverflowBuffer) ReadWithSelectionAdmission(admit func(uint64) error
 // ReadWithDecodedAdmission admits the wire prefix before allocating its bounded
 // input, then the native batch before removing the verified disk record.
 func (b *DiskOverflowBuffer) ReadWithDecodedAdmission(admit func(uint64) error, admitDecoded func(*data.PacketBatch) error) (*data.PacketBatch, []*pipeline.LocalSelectionProof, Settlement, error) {
-	var selection []*pipeline.LocalSelectionProof
-	batch, settled, err := b.readWithOutcome(&selection, admit, admitDecoded)
-	return batch, selection, settled, err
+	var selection *selectionSidecar
+	var prefix func(uint64, uint64) error
+	if admit != nil {
+		prefix = func(length, _ uint64) error { return admit(length) }
+	}
+	batch, settled, err := b.readWithOutcome(&selection, prefix, admitDecoded)
+	return batch, selection.takeProofs(), settled, err
 }
 
-func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelectionProof, admit func(uint64) error, admitDecoded func(*data.PacketBatch) error) (*data.PacketBatch, Settlement, error) {
+// ReadForForwarding transfers sidecar custody only after hash verification,
+// native admission and successful removal of the on-disk record.
+func (b *DiskOverflowBuffer) ReadForForwarding(admit func(length, pinned uint64) error, decode func(*data.PacketBatch) (*pipeline.PacketBatch, error)) (*pipeline.PacketBatch, Settlement, error) {
+	var selection *selectionSidecar
+	var batch *pipeline.PacketBatch
+	_, settled, err := b.readWithOutcome(&selection, admit, func(wire *data.PacketBatch) error {
+		var err error
+		batch, err = decode(wire)
+		if err == nil && (batch == nil || len(batch.Packets) != len(wire.Packets)) {
+			return errors.New("decoded overflow batch packet count differs from stored batch")
+		}
+		return err
+	})
+	if err != nil {
+		// Native admission can succeed before the subsequent disk unlink fails.
+		batch.ReleaseForwardingPayload()
+		return nil, settled, err
+	}
+	selection.transferTo(batch)
+	return batch, settled, nil
+}
+
+func (b *DiskOverflowBuffer) readWithOutcome(selection **selectionSidecar, admit func(uint64, uint64) error, admitDecoded func(*data.PacketBatch) error) (*data.PacketBatch, Settlement, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -347,7 +364,7 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 					_, err = f.Seek(4, io.SeekStart)
 				}
 				if err == nil && admit != nil {
-					if admissionErr := admit(uint64(length)); admissionErr != nil {
+					if admissionErr := admit(uint64(length), b.pinnedSelectionBytes); admissionErr != nil {
 						if errors.Is(admissionErr, ErrReadAdmissionDeferred) {
 							closeErr := f.Close()
 							if closeErr != nil {
@@ -394,9 +411,9 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 	if err == nil && known && uint64(len(batch.Packets)) != record.packets {
 		err = fmt.Errorf("admitted packet count changed: expected %d, got %d", record.packets, len(batch.Packets))
 	}
-	if err == nil && selection == nil {
-		for _, proof := range record.selection {
-			if proof != nil && proof.MultipartSMS != nil {
+	if err == nil && selection == nil && record.selection != nil {
+		for _, item := range record.selection.entries {
+			if item.proof != nil && item.proof.MultipartSMS != nil {
 				err = errors.New("multipart SMS overflow replay requires a selection owner")
 				break
 			}
@@ -416,7 +433,10 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 	}
 	err = errors.Join(err, removeErr)
 	delete(b.admitted, sequence)
-	defer func() { releaseMultipartSelections(record.selection) }()
+	if record.selection != nil {
+		b.pinnedSelectionBytes -= record.selection.bytes
+	}
+	defer func() { record.selection.release() }()
 	if removeErr != nil {
 		b.accounted[sequence] = true
 		b.writeFault = errors.Join(b.writeFault, removeErr)
@@ -441,7 +461,7 @@ func (b *DiskOverflowBuffer) readWithOutcome(selection *[]*pipeline.LocalSelecti
 		return nil, settlement, fmt.Errorf("read buffer file %s: %w", filename, err)
 	}
 	b.incrementBatchCounter(&b.totalReads)
-	if selection != nil && record.selectionVersion == 1 && len(record.selection) == len(batch.Packets) {
+	if selection != nil && record.selectionVersion == 1 {
 		*selection = record.selection
 		record.selection = nil
 	}
@@ -472,7 +492,7 @@ func (b *DiskOverflowBuffer) CloseWithOutcome() (Settlement, error) {
 	var settlement Settlement
 	knownFiles := make(map[string]bool, len(b.admitted)+len(b.accounted))
 	for sequence, record := range b.admitted {
-		releaseMultipartSelections(record.selection)
+		record.selection.release()
 		settlement.PacketProducts = saturatedAdd(settlement.PacketProducts, record.packets)
 		knownFiles[b.filename(sequence)] = true
 	}
@@ -489,6 +509,7 @@ func (b *DiskOverflowBuffer) CloseWithOutcome() (Settlement, error) {
 		}
 	}
 	clear(b.admitted)
+	b.pinnedSelectionBytes = 0
 	clear(b.accounted)
 	b.currentSize.Store(0)
 	return settlement, b.closeErr

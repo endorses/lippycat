@@ -52,6 +52,16 @@ type LocalSelectionProof struct {
 }
 
 func (p *LocalSelectionProof) Clone() *LocalSelectionProof {
+	return p.clone(false)
+}
+
+// CloneOwnedIDs detaches map key text for a long-lived owner that reserves the
+// visible ID lengths and cannot retain longer substrings from the producer.
+func (p *LocalSelectionProof) CloneOwnedIDs() *LocalSelectionProof {
+	return p.clone(true)
+}
+
+func (p *LocalSelectionProof) clone(detachIDs bool) *LocalSelectionProof {
 	if p == nil {
 		return nil
 	}
@@ -61,6 +71,9 @@ func (p *LocalSelectionProof) Clone() *LocalSelectionProof {
 		}
 		out := make(SelectionTokenSet, len(s))
 		for k, v := range s {
+			if detachIDs {
+				k = strings.Clone(k)
+			}
 			out[k] = v
 		}
 		return out

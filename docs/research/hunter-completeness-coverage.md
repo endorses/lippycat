@@ -7543,6 +7543,34 @@ reconstructed ClientHello. The receiver and its saved PCAP preserve Ethernet
 framing, exact bytes, lengths, order and capture timestamps.
 [TLS command test](../../cmd/hunt/tls_command_events_test.go).
 
+### DNS replay custody at the processor
+
+Dedicated DNS file replay delivers a completed TCP query to a real mTLS
+processor in memory-only and reliable event modes. The fixture splits the TCP
+length prefix and includes an unselected query on the same connection. The
+processor logs one selected query with its original hunter, transaction ID,
+connection ports and completion timestamp. It receives zero raw packets.
+Reliable mode matches the durable sender positions and receiver checkpoint.
+[DNS command test](../../cmd/hunt/dns_command_events_test.go).
+
+### Combined mail replay through the packet receiver
+
+`hunt email --protocol all` replays completed SMTP, POP3 and IMAP exchanges
+over mutual TLS. The processor receives twelve selected originals with the
+expected mail metadata and inherited filter IDs. An additional completed
+SMTP exchange has an unselected subject. The processor PCAP preserves the
+selected Ethernet frames, capture order, lengths and timestamps.
+[Combined mail command test](../../cmd/hunt/email_all_command_packets_test.go).
+
+### RADIUS replay through the packet receiver
+
+Dedicated RADIUS replay sends the selected Access-Request and Access-Accept
+over mutual TLS and excludes a valid unrelated request. The processor
+preserves the original frames, input provenance, lengths and timestamps. It
+reconstructs the request and response association from the imported bytes
+using its own observation identities.
+[RADIUS command test](../../cmd/hunt/radius_command_replay_test.go).
+
 ### Fragmented TCP SIP originals in multi-file native tap replay
 
 Ordinary VoIP tap can preserve the original Ethernet IPv4 and IPv6 fragments

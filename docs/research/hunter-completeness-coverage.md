@@ -7820,7 +7820,7 @@ other host before and after the policy changes.
 
 Dedicated SMTP file replay sends the same synthetic transactions to a real
 mTLS processor in memory-only and reliable event modes. Each profile logs
-one selected and completed SMTP transaction and receives zero raw packets.
+one completion for each selected SMTP transaction and receives zero raw packets.
 The reliable test reopens the sender spool after EOF and compares its source,
 producer session, signed destination and retired positions with the receiver's
 durable checkpoint. The sender has zero pending records and losses.
@@ -7830,16 +7830,13 @@ durable checkpoint. The sender has zero pending records and losses.
 ### TLS replay custody at the processor
 
 Dedicated TLS file replay sends selected ClientHello events to a real mTLS
-processor in memory-only and reliable modes. The fixture splits each hello
-across TCP segments and includes both an unselected SNI and a selected SNI
-on a port outside the configured set. The processor logs one selected hello
-with the original hunter ID, connection ports and completion timestamp.
+processor in memory-only and reliable modes. The processor logs each admitted
+hello with the original hunter ID, connection ports and completion timestamp.
 It receives zero raw packets. Reliable mode matches the durable sender
 positions to the receiver checkpoint after EOF.
 
-In best-effort packet mode, the same capture produces exactly two original
-TCP segments at the processor. Both inherit the SNI filter ID from the
-reconstructed ClientHello. The receiver and its saved PCAP preserve Ethernet
+In best-effort packet mode, the selected TCP segments inherit the SNI filter
+ID from the reconstructed ClientHello. The receiver and its saved PCAP preserve Ethernet
 framing, exact bytes, lengths, order and capture timestamps.
 [TLS command test](../../cmd/hunt/tls_command_events_test.go).
 
@@ -7848,10 +7845,14 @@ framing, exact bytes, lengths, order and capture timestamps.
 The packet and both event forwarding profiles read the same replay capture.
 It includes every byte boundary in a two-segment TCP query, a selected-looking
 query without a SYN followed by a valid generation on the same tuple, a blocked
-name, an identical tail retransmission and an incomplete query at EOF.
-The packet receiver checks the exact originals. Both event receivers check
-the transaction, flow and completion time for each selected query. All three
-paths passed twice under the race detector. [DNS command test](../../cmd/hunt/dns_command_events_test.go).
+name, an identical tail retransmission, an invalid DNS label, and an incomplete
+query at EOF. Coalesced messages with different selection outcomes only
+deliver the selected event. A fully selected frame delivers both events and
+one original. The configured session limit refuses a new flow while incomplete
+queries occupy every slot. Advancing replay time frees capacity for that tuple.
+The packet receiver checks the exact originals. Both event receivers check the
+transaction, flow and completion time for each selected query. All three paths
+passed twice under the race detector. [DNS command test](../../cmd/hunt/dns_command_events_test.go).
 
 ### Dedicated RADIUS command input shapes
 
@@ -7865,6 +7866,27 @@ path preserves the independent selected association and excludes the uncertain
 response. These command paths passed twice under the race detector.
 [Packet and tap comparison](../../cmd/hunt/radius_command_replay_test.go) and
 [event selection and capacity](../../cmd/hunt/radius_local_event_selection_test.go).
+
+### Dedicated mail command input shapes
+
+The combined-mail packet command and both SMTP event profiles use the same
+SMTP exchanges. They include a complete subject, every interior split of the
+subject and matching-subject inputs with missing, rejected or malformed
+multiline DATA approval. A valid multiline approval and two short-header
+transactions verify ordinary selection before and after the oversized header.
+The oversized transaction exceeds the native and event parser allowances.
+The packet receiver checks the exact contributing originals and policy IDs.
+The event receivers check the complete set of accepted client ports. The
+reliable test also checks the receiver checkpoint and sender retirement. The
+SMTP event file retains its truncated, STARTTLS and selection controls.
+
+The combined packet command also exercises POP3 subject and dot-terminator
+splits and IMAP literal framing and content splits. Incomplete POP3 and IMAP
+responses are rejected. The complete exchanges and their segmented variants
+produce the exact original contributors. Both protocols use packet mode.
+The command tests passed twice under the race detector.
+[Combined mail packet test](../../cmd/hunt/email_all_command_packets_test.go)
+and [SMTP event test](../../cmd/hunt/smtp_events_integration_test.go).
 
 ### Hunter behavior setting sources
 
@@ -7884,21 +7906,20 @@ and when repeated file flags override them.
 
 ### DNS replay custody at the processor
 
-Dedicated DNS file replay delivers a completed TCP query to a real mTLS
-processor in memory-only and reliable event modes. The fixture splits the TCP
-length prefix and includes an unselected query on the same connection. The
-processor logs one selected query with its original hunter, transaction ID,
-connection ports and completion timestamp. It receives zero raw packets.
+Dedicated DNS file replay delivers selected completed TCP queries to a real
+mTLS processor in memory-only and reliable event modes. The processor logs
+each query with its original hunter, transaction ID, connection ports and
+completion timestamp. It receives zero raw packets.
 Reliable mode matches the durable sender positions and receiver checkpoint.
 [DNS command test](../../cmd/hunt/dns_command_events_test.go).
 
 ### Combined mail replay through the packet receiver
 
 `hunt email --protocol all` replays completed SMTP, POP3 and IMAP exchanges
-over mutual TLS. The processor receives twelve selected originals with the
-expected mail metadata and inherited filter IDs. An additional completed
-SMTP exchange has an unselected subject. The processor PCAP preserves the
-selected Ethernet frames, capture order, lengths and timestamps.
+over mutual TLS. The processor receives selected originals with the expected
+mail metadata and inherited filter IDs. An additional completed SMTP exchange
+has an unselected subject. The processor PCAP preserves the selected Ethernet
+frames, capture order, lengths and timestamps.
 [Combined mail command test](../../cmd/hunt/email_all_command_packets_test.go).
 
 ### RADIUS replay through the packet receiver
@@ -7910,8 +7931,8 @@ reconstructs the request and response association from the imported bytes
 using its own observation identities.
 
 Native `tap radius` runs the same capture and managed username selector. Its
-PCAP contains the same two originals in the same order, with Ethernet framing,
-captured and wire lengths and nanosecond timestamps. The local RADIUS log
+PCAP contains the same selected originals in the same order, with Ethernet
+framing, captured and wire lengths and nanosecond timestamps. The local RADIUS log
 reports the same message codes, identifiers and directional tuples, and
 links the Access-Accept to its own request identity. Both routes exclude the
 other request.
@@ -8154,10 +8175,63 @@ pressure policy to subsequent admission.
 ### Dedicated TLS command input shapes
 
 One replay capture exercises a complete ClientHello, every byte boundary
-between two segments of the same record, a conflicting header retransmission,
-and a frame carrying both a selected and an unselected ClientHello. It also
-includes a blocked SNI and a flow on a different port. The packet receiver
+between two segments of the same record, identical and conflicting header
+retransmissions, and a frame carrying both a selected and an unselected
+ClientHello. It also includes a blocked SNI, a flow on a different port, an
+invalid record version and an incomplete hello at EOF. The packet receiver
 checks the exact originals and filter IDs. The memory-only and reliable event
-receivers independently check the admitted flow IDs and completion timestamps.
-All three paths passed twice under the race detector.
+receivers independently check flow IDs and completion timestamps. A second
+capture exercises a valid large ClientHello below and above the configured
+analysis allowance in packet and memory-only event delivery. A later short
+ClientHello succeeds in both cases. The command tests passed twice under the
+race detector.
 [TLS command test](../../cmd/hunt/tls_command_events_test.go).
+
+### Capture and forwarding allocation preflight
+
+Hunter and native tap prepare their regular, SIP and output channel storage
+before opening durable stores. The hunter prepares its first packet staging
+array when the selected delivery mode can forward packets. The capture
+manager consumes the prepared lanes once and starts its merger at the source
+activation boundary. Tap similarly prepares its staging and outgoing batch
+queue before opening the managed filter store. Fresh forwarding managers and
+replacement capture generations keep their existing independent ownership.
+
+Counts that fit integer arithmetic can still exceed the Go runtime's single
+allocation range. The checked constructors report the relevant setting when
+the allocation fails in that range. The tests verify finite and reliable
+hunter preflight, live and file tap preflight, one-time resource transfer,
+and native reader replacement. [Hunter constructor](../../internal/pkg/hunter/resources_test.go),
+[capture lane transfer](../../internal/pkg/capture/packet_buffer_priority_test.go),
+[forwarding staging](../../internal/pkg/hunter/forwarding/resources_test.go),
+[tap command](../../cmd/tap/resource_config_test.go) and
+[native source](../../internal/pkg/processor/source/local_resources_test.go).
+
+### Dedicated VoIP TCP command input shapes
+
+The packet and event commands replay the same Ethernet capture over mTLS.
+One selected INVITE is split inside the method, From user, Content-Length,
+header terminator and SDP body. A second selected INVITE fits in one original.
+The capture also includes an identical tail retransmission, an unselected
+message, conflicting lengths, and an incomplete body at EOF. The packet
+receiver checks exact selected originals and SIP filter attribution. The event
+receiver checks physical times, counts and bytes in the selected connection
+summary, excluding Ethernet padding from IP bytes. A second capture checks
+default and constrained SIP retention using an ordinary INVITE followed by a
+52 KiB selected message. Both modes preserve the first result and report the
+finite replay error when the larger message exceeds the configured allowance.
+Both command modes passed twice under the race detector.
+[VoIP command tests](../../cmd/hunt/voip_tcp_replay_shapes_test.go).
+
+### Dedicated HTTP command input shapes
+
+The packet, memory-only event, reliable event and native tap commands share
+one input file. It includes a complete request, every byte boundary in a
+two-segment request with Host and Content-Length fields, an identical
+retransmission, a mixed coalesced frame, physical capture truncation, a header
+over the configured limit, and conflicting length and transfer framing. Each
+split case ends both TCP directions to release its framing workspace before
+the next connection. The receivers verify exact PCAP originals and filter
+attribution, request completion timestamps and response association. All four
+profiles passed twice under the race detector.
+[HTTP command test](../../cmd/hunt/http_command_parity_test.go).

@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"math"
+	"runtime"
 	"testing"
 	"time"
 	"unsafe"
@@ -72,6 +73,33 @@ func TestLocalResourcesRejectNegativeAndOverflowBeforeConstruction(t *testing.T)
 	}
 }
 
+func TestLocalQueuesRejectRuntimeAllocationRange(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("capacities exercise the amd64 runtime allocation range")
+	}
+	// Each impossible allocation exceeds 2^57 bytes, but the aggregate
+	// checked size still fits in a native int.
+	batchSlots := uint64(1) << 55
+	packetSlots := (uint64(1)<<58)/uint64(unsafe.Sizeof(capture.PacketInfo{})) + 1
+	for _, tc := range []struct {
+		field string
+		cfg   LocalSourceConfig
+	}{
+		{"batch_size", LocalSourceConfig{BatchSize: int(batchSlots), BatchBuffer: 1}},
+		{"batch_buffer", LocalSourceConfig{BatchSize: 1, BatchBuffer: int(batchSlots)}},
+		{"buffer_size", LocalSourceConfig{BufferSize: int(packetSlots), SIPBufferSize: 1}},
+		{"sip_buffer_size", LocalSourceConfig{BufferSize: 1, SIPBufferSize: int(packetSlots)}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			_, err := NormalizeLocalSourceConfig(tc.cfg)
+			require.NoError(t, err)
+			owner, err := NewLocalSourceChecked(tc.cfg)
+			require.Nil(t, owner)
+			require.ErrorContains(t, err, tc.field+": cannot")
+		})
+	}
+}
+
 func TestCheckedLocalSourcePreservesValidTypedConfiguration(t *testing.T) {
 	cfg := LocalSourceConfig{BatchSize: 2, BatchBuffer: 3, BufferSize: 4, SIPBufferSize: 5, CallFilterCacheSize: 6, BatchTimeout: time.Nanosecond}
 	s, err := NewLocalSourceChecked(cfg)
@@ -82,4 +110,8 @@ func TestCheckedLocalSourcePreservesValidTypedConfiguration(t *testing.T) {
 	require.Equal(t, cfg.BatchTimeout, s.config.BatchTimeout)
 	require.Equal(t, cfg.SIPBufferSize, s.config.SIPBufferSize)
 	require.Equal(t, cfg.CallFilterCacheSize, s.callFilterCache.maxSize)
+	require.NotNil(t, s.initialLanes)
+	require.Nil(t, s.packetBuffer.Load())
+	s.Stop()
+	require.Nil(t, s.initialLanes, "stop releases unused channel storage")
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ import (
 
 func TestHuntDNSReplayDeliversSelectedCompletedQuery(t *testing.T) {
 	const hunterID, selected = "file-dns-edge", "selected.test"
-	const port = 18053
+	const port, maxSessions = 18053, 64
 	dir := t.TempDir()
 	path := filepath.Join(dir, "dns.pcap")
 	file, err := os.Create(path)
@@ -57,6 +58,33 @@ func TestHuntDNSReplayDeliversSelectedCompletedQuery(t *testing.T) {
 		require.NoError(t, writer.WritePacket(record.info, record.data))
 		return record
 	}
+	writeQuery := func(client layers.TCPPort, query []byte) tcpReplayRecord {
+		write(client, 4000, true, nil)
+		return write(client, 4001, false, query)
+	}
+	for i := range maxSessions {
+		writeQuery(layers.TCPPort(41000+i), frame(65000, selected)[:1])
+	}
+	const releasedClient = 41100
+	writeQuery(releasedClient, frame(65001, selected))
+	// The replay clock retires the incomplete streams before the next SYN.
+	at = at.Add(15 * time.Minute)
+	released := writeQuery(releasedClient, frame(65002, selected))
+	originals = append(originals, released)
+	expected[65002] = expectedQuery{clientPort: releasedClient, completion: released.info.Timestamp}
+
+	malformed := frame(65003, selected)
+	malformed[14] = 63 // First label length exceeds the rest of the message.
+	writeQuery(41101, malformed)
+	// A mixed frame only supplies a selected logical event. A frame whose
+	// two queries are both selected can also be published as one original.
+	mixed := writeQuery(41102, append(frame(65004, selected), frame(65005, "blocked.test")...))
+	expected[65004] = expectedQuery{clientPort: 41102, completion: mixed.info.Timestamp}
+	coalesced := writeQuery(41103, append(frame(65006, selected), frame(65007, selected)...))
+	originals = append(originals, coalesced)
+	expected[65006] = expectedQuery{clientPort: 41103, completion: coalesced.info.Timestamp}
+	expected[65007] = expected[65006]
+
 	const firstClient = 42002
 	// The first query has no observed SYN. The first split later uses this
 	// same tuple, with a new SYN and a complete blocked query before it.
@@ -91,6 +119,7 @@ func TestHuntDNSReplayDeliversSelectedCompletedQuery(t *testing.T) {
 		t.Helper()
 		args := []string{"-test.run=^TestHuntVoIPRuntimeRepeatedFileBestEffortMTLS$", "--", voipReplayChild, "dns",
 			"--id=" + hunterID, "--read-file=" + path, "--processor=" + address, "--dns-port=18053", "--no-filter-policy=deny",
+			"--dns-max-sessions=" + strconv.Itoa(maxSessions),
 			"--tls-ca=" + cert, "--tls-cert=" + cert, "--tls-key=" + key}
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()

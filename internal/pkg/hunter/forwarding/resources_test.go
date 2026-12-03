@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,48 @@ func TestForwardingResourceDefaultsAndExplicitValues(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, explicit, got)
 }
+func TestPreparedStagingTransfersOnceAcrossForwardingManagers(t *testing.T) {
+	staging, err := PrepareBatchStaging(3)
+	require.NoError(t, err)
+	config := Config{BatchSize: 2, PreparedBatchStaging: staging, BatchSink: func(*pipeline.PacketBatch) error { return nil }}
+	_, err = NewChecked(config, &flowStats{}, nil, t.Context(), nil)
+	require.ErrorContains(t, err, "forwarding.batch_size")
+
+	config.BatchSize = 3
+	var initial []*pipeline.PacketEnvelope
+	claim := staging.claim
+	config.PreparedBatchStaging.claim = func() []*pipeline.PacketEnvelope {
+		batch := claim()
+		if batch != nil {
+			initial = batch
+		}
+		return batch
+	}
+	first, err := NewChecked(config, &flowStats{}, nil, t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, first.Close()) })
+	require.Equal(t, 3, cap(first.currentBatch))
+	require.NotNil(t, initial)
+	require.True(t, unsafe.SliceData(first.currentBatch) == unsafe.SliceData(initial))
+	second, err := NewChecked(config, &flowStats{}, nil, t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	require.Equal(t, 3, cap(second.currentBatch))
+	require.True(t, unsafe.SliceData(second.currentBatch) != unsafe.SliceData(initial))
+}
+
+func TestDirectForwardingRefusesRuntimeBatchCapacityBeforeDisk(t *testing.T) {
+	if runtime.GOARCH != "amd64" || runtime.Compiler != "gc" {
+		t.Skip("requires a statically countable batch larger than the amd64 virtual address space")
+	}
+	capacity := uint64(1) << 55
+	path := filepath.Join(t.TempDir(), "overflow")
+	manager, err := NewChecked(Config{BatchSize: int(capacity), DiskBufferEnabled: true, DiskBufferDir: path}, &flowStats{}, nil, t.Context(), nil)
+	require.Nil(t, manager)
+	require.ErrorContains(t, err, "forwarding.batch_size")
+	require.NoDirExists(t, path)
+}
+
 func TestForwardingResourceValidationBeforeConstructorEffects(t *testing.T) {
 	maximum := int(^uint(0) >> 1)
 	cases := []struct {

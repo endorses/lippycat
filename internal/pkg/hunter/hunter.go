@@ -249,9 +249,10 @@ type Hunter struct {
 	requestedFilterTypes []string
 
 	// Persistent batch queue (survives reconnections)
-	batchQueue      chan *pipeline.PacketBatch
-	batchQueueSize  int
-	batchQueueEpoch string
+	batchQueue           chan *pipeline.PacketBatch
+	batchQueueSize       int
+	batchQueueEpoch      string
+	preparedBatchStaging forwarding.PreparedBatchStaging
 
 	// Control
 	ctx                    context.Context
@@ -443,6 +444,17 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	if err != nil {
 		return nil, err
 	}
+	initialLanes, err := capture.PreparePacketLanes(capture.PacketBufferConfig{RegularCapacity: config.BufferSize, SIPCapacity: config.SIPBufferSize})
+	if err != nil {
+		return nil, fmt.Errorf("hunter.%w", err)
+	}
+	var staging forwarding.PreparedBatchStaging
+	if config.ForwardMode != "events" || config.EventFallbackToPackets {
+		staging, err = forwarding.PrepareBatchStaging(config.BatchSize)
+		if err != nil {
+			return nil, fmt.Errorf("hunter.batch_size: %w", err)
+		}
+	}
 	// The recovery-only open authenticates the existing checkpoint and refuses
 	// unsealed stores before any payload recovery or cleanup. Keep its exclusive
 	// owner through construction; it is never opened twice.
@@ -527,6 +539,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 	// a successor call ahead of earlier RTP on the finite source.
 	orderedFileSelection := len(config.OfflineFiles) > 0 && (config.PreserveFragmentOriginals || config.PreserveTCPOriginals || config.PreserveFragmentedTCPOriginals || config.ForwardMode == "events" && config.VoIPMode || config.ForwardMode != "events" && config.Packets.DeliveryProfile == "best_effort")
 	captureManager := huntercapture.New(huntercapture.Config{
+		InitialLanes:     initialLanes,
 		AdmissionAllowed: func() bool { return h == nil || h.packetDestinationProductionAllowed() },
 		FragmentApplicationPolicy: func() uint64 {
 			if h == nil || h.applicationFilter == nil {
@@ -578,6 +591,7 @@ func newPreparedHunter(config Config, detectorLimits detector.Limits, owner *hun
 		statsCollector:        stats.New(),
 		captureManager:        captureManager,
 		batchQueue:            batchQueue,
+		preparedBatchStaging:  staging,
 		batchQueueSize:        cap(batchQueue),
 		batchQueueEpoch:       rand.Text(),
 	}

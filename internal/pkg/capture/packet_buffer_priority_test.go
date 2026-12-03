@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +40,37 @@ func TestResolvePacketBufferConfig(t *testing.T) {
 			require.ErrorContains(t, err, tc.field)
 		})
 	}
+}
+
+func TestPreparedPacketLanesTransferExactlyOnce(t *testing.T) {
+	config := PacketBufferConfig{RegularCapacity: 4, SIPCapacity: 2, OutputCapacity: 3}
+	prepared, err := PreparePacketLanes(config)
+	require.NoError(t, err)
+	config.PreparedLanes = prepared
+	original := prepared.lanes
+
+	mismatch := config
+	mismatch.OutputCapacity++
+	_, err = NewPacketBufferWithConfig(t.Context(), mismatch)
+	require.ErrorContains(t, err, "capacities differ")
+	pb, err := NewPacketBufferWithConfig(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(pb.Close)
+	require.True(t, original.regular == pb.ch && original.sip == pb.sipCh && original.output == pb.mergedCh)
+	require.Equal(t, packetLanes{}, prepared.lanes)
+	_, err = NewPacketBufferWithConfig(t.Context(), config)
+	require.ErrorContains(t, err, "already consumed")
+}
+
+func TestPacketLaneAllocationRefusesUnrepresentableOutput(t *testing.T) {
+	// Even on a 32-bit target MaxInt PacketInfo slots overflow uintptr.
+	config := PacketBufferConfig{RegularCapacity: 1, OutputCapacity: math.MaxInt}
+	lanes, err := PreparePacketLanes(config)
+	require.Nil(t, lanes)
+	require.ErrorContains(t, err, "packet_buffer_output_size")
+	buffer, err := NewPacketBufferWithConfig(t.Context(), config)
+	require.Nil(t, buffer)
+	require.ErrorContains(t, err, "packet_buffer_output_size")
 }
 
 func TestConfiguredPacketBufferResolvedCapacities(t *testing.T) {

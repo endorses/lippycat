@@ -15,6 +15,8 @@ const defaultOverflowSummaryInterval = time.Minute
 // PacketBufferConfig describes the three bounded lanes owned by a PacketBuffer.
 // A zero SIPCapacity or OutputCapacity selects the regular lane capacity.
 type PacketBufferConfig struct {
+	// PreparedLanes optionally supplies the storage for this buffer's first activation.
+	PreparedLanes         *PreparedPacketLanes
 	ForwardingPayloadPool *payloadbudget.Pool
 	// LiveObservationNow supplies local elapsed time for SIP scheduling, IP fragments and ESP context.
 	LiveObservationNow func() time.Time

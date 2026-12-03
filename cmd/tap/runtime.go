@@ -55,7 +55,7 @@ type tapRuntime struct {
 
 // newTapRuntime constructs the shared processor/source/filter graph used by tap
 // protocol commands.
-func newTapRuntime(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec, hooks tapRuntimeHooks) (*tapRuntime, error) {
+func newTapRuntime(config processor.Config, effectiveBPF string, protocol protocolcatalog.Spec, hooks tapRuntimeHooks) (_ *tapRuntime, resultErr error) {
 	policy := hooks.NoFilterPolicy
 	if policy == "" {
 		var err error
@@ -188,6 +188,25 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 		}
 		return exclusions.Prepare(ctx, endpoint, localTarget.SetTransportExclusion)
 	}
+	// Own the configured queue storage before processor construction opens its
+	// managed store. Capture handles and the merger still start in LocalSource.Start.
+	sourceConfig.BPFFilter = effectiveBPF
+	localSource, err := source.NewLocalSourceChecked(sourceConfig)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if resultErr != nil {
+			localSource.Stop()
+		}
+	}()
+	obsClock := observationclock.NewLive(nil)
+	if len(sourceConfig.OfflineFiles) > 0 {
+		obsClock = observationclock.NewReplay()
+	}
+	if err := localSource.SetObservationClock(obsClock); err != nil {
+		return nil, err
+	}
 	p, err := processor.New(config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create processor: %w", err)
@@ -197,18 +216,6 @@ func newTapRuntime(config processor.Config, effectiveBPF string, protocol protoc
 		logger.Info("Own-traffic BPF exclusion applied")
 	}
 
-	sourceConfig.BPFFilter = effectiveBPF
-	obsClock := observationclock.NewLive(nil)
-	if len(sourceConfig.OfflineFiles) > 0 {
-		obsClock = observationclock.NewReplay()
-	}
-	localSource, err := source.NewLocalSourceChecked(sourceConfig)
-	if err != nil {
-		return nil, errors.Join(err, p.Shutdown())
-	}
-	if err := localSource.SetObservationClock(obsClock); err != nil {
-		return nil, errors.Join(err, p.Shutdown())
-	}
 	localTarget = filtering.NewLocalTarget(filtering.LocalTargetConfig{SourceID: localSource.SourceID(), BaseBPF: effectiveBPF, ApplicationIPSelectors: hooks.ApplicationIPSelectors, CentralOnlyFilters: config.MediaRules.Enabled, ProcessorMedia: hooks.ProcessorMedia})
 	localTarget.SetBPFUpdater(localSource)
 	if len(sourceConfig.OfflineFiles) == 0 {

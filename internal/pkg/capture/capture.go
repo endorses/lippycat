@@ -199,6 +199,72 @@ func (pb *PacketBuffer) heartbeatFields() []any {
 	return provider()
 }
 
+type packetLanes struct {
+	regular, sip, output chan PacketInfo
+}
+
+// PreparedPacketLanes holds channel storage without starting a capture or merger.
+// Pass it to one checked packet buffer constructor with the same capacities.
+type PreparedPacketLanes struct {
+	mu    sync.Mutex
+	lanes packetLanes
+}
+
+func PreparePacketLanes(config PacketBufferConfig) (*PreparedPacketLanes, error) {
+	resolved, err := ResolvePacketBufferConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	lanes, err := allocatePacketLanes(resolved)
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedPacketLanes{lanes: lanes}, nil
+}
+
+func allocatePacketLanes(config ResolvedPacketBufferConfig) (packetLanes, error) {
+	regular, err := makePacketLane("buffer_size", config.RegularCapacity)
+	if err != nil {
+		return packetLanes{}, err
+	}
+	sip, err := makePacketLane("sip_buffer_size", config.SIPCapacity)
+	if err != nil {
+		return packetLanes{}, err
+	}
+	output, err := makePacketLane("packet_buffer_output_size", config.OutputCapacity)
+	if err != nil {
+		return packetLanes{}, err
+	}
+	return packetLanes{regular: regular, sip: sip, output: output}, nil
+}
+
+func makePacketLane(field string, capacity int) (lane chan PacketInfo, err error) {
+	// The runtime can refuse a channel even when its byte count fits in an int.
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("%s: cannot create packet channel with capacity %d: %v", field, capacity, cause)
+		}
+	}()
+	return make(chan PacketInfo, capacity), nil
+}
+
+func (p *PreparedPacketLanes) take(config ResolvedPacketBufferConfig) (packetLanes, error) {
+	if p == nil {
+		return allocatePacketLanes(config)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	lanes := p.lanes
+	if lanes.regular == nil {
+		return packetLanes{}, errors.New("prepared packet lanes already consumed")
+	}
+	if cap(lanes.regular) != config.RegularCapacity || cap(lanes.sip) != config.SIPCapacity || cap(lanes.output) != config.OutputCapacity {
+		return packetLanes{}, errors.New("prepared packet lane capacities differ from configuration")
+	}
+	p.lanes = packetLanes{}
+	return lanes, nil
+}
+
 func NewPacketBuffer(ctx context.Context, bufferSize int) *PacketBuffer {
 	pb, err := NewPacketBufferWithConfig(ctx, PacketBufferConfig{RegularCapacity: bufferSize})
 	if err != nil {
@@ -224,6 +290,10 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 	if err != nil {
 		return nil, err
 	}
+	lanes, err := config.PreparedLanes.take(resolved)
+	if err != nil {
+		return nil, err
+	}
 	if now == nil {
 		now = time.Now
 	}
@@ -236,9 +306,9 @@ func newPacketBufferWithRuntime(ctx context.Context, config PacketBufferConfig, 
 		ownerEpoch:        rand.Text(),
 		inputPayload:      newInputPayloadPool(resolved.InputPayloadBytes),
 		forwardingPayload: config.ForwardingPayloadPool,
-		ch:                make(chan PacketInfo, resolved.RegularCapacity),
-		sipCh:             make(chan PacketInfo, resolved.SIPCapacity),
-		mergedCh:          make(chan PacketInfo, resolved.OutputCapacity),
+		ch:                lanes.regular,
+		sipCh:             lanes.sip,
+		mergedCh:          lanes.output,
 		drainRequests:     make(chan *packetDrainBarrier),
 		ctx:               ctx,
 		cancel:            cancel,

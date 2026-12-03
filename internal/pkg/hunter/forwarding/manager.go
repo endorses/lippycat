@@ -212,8 +212,53 @@ const (
 	ProductionDestinationRefused
 )
 
-// Config contains forwarding configuration
+// PreparedBatchStaging reserves the first packet batch for a hunter run. Copies
+// share one claim, including when a connection and persistent producer overlap.
+type PreparedBatchStaging struct {
+	capacity int
+	claim    func() []*pipeline.PacketEnvelope
+}
+
+func PrepareBatchStaging(capacity int) (PreparedBatchStaging, error) {
+	batch, err := allocateBatchStaging(capacity)
+	if err != nil {
+		return PreparedBatchStaging{}, err
+	}
+	var once sync.Once
+	claim := func() (owned []*pipeline.PacketEnvelope) {
+		once.Do(func() {
+			owned = batch
+			batch = nil
+		})
+		return owned
+	}
+	return PreparedBatchStaging{capacity: capacity, claim: claim}, nil
+}
+
+func (p PreparedBatchStaging) take(capacity int) ([]*pipeline.PacketEnvelope, error) {
+	if p.claim != nil {
+		if p.capacity != capacity {
+			return nil, errors.New("prepared packet batch capacity differs from configuration")
+		}
+		if batch := p.claim(); batch != nil {
+			return batch, nil
+		}
+	}
+	return allocateBatchStaging(capacity)
+}
+
+func allocateBatchStaging(capacity int) (batch []*pipeline.PacketEnvelope, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("cannot allocate staging for %d packets: %v", capacity, cause)
+		}
+	}()
+	return make([]*pipeline.PacketEnvelope, 0, capacity), nil
+}
+
+// Config contains forwarding configuration.
 type Config struct {
+	PreparedBatchStaging  PreparedBatchStaging
 	ForwardingPayloadPool *payloadbudget.Pool
 	// PreserveFragmentOriginals requires the exact finite replay capability on each sender.
 	PreserveFragmentOriginals bool
@@ -457,9 +502,13 @@ func NewChecked(config Config, statsCollector StatsCollector, packetBufferProv P
 	if config.Clock == nil {
 		config.Clock = pacing.RealClock{}
 	}
+	staging, err := config.PreparedBatchStaging.take(config.BatchSize)
+	if err != nil {
+		return nil, fmt.Errorf("forwarding.batch_size: %w", err)
+	}
 	m := &Manager{
 		config:           config,
-		currentBatch:     make([]*pipeline.PacketEnvelope, 0, config.BatchSize),
+		currentBatch:     staging,
 		productionDone:   make(chan struct{}),
 		deliveryRequests: make(chan deliveryRequest, 1),
 		deliveryDone:     make(chan struct{}),

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -211,13 +212,15 @@ func writeHTTPCommandReplayFixture(t *testing.T, input string) httpCommandReplay
 	const port = 18080
 	at := time.Unix(1_700_000_000, 421)
 	fixture := httpCommandReplayFixture{requests: make(map[string]httpReplayRequest)}
-	for i, scenario := range [][]struct {
-		payload                      string
-		server, syn, short, original bool
-		retransmit                   bool
-		uri                          string
-		status                       int
-	}{
+	type segment struct {
+		payload             string
+		server, syn, finish bool
+		short, original     bool
+		retransmit          bool
+		uri                 string
+		status              int
+	}
+	scenarios := [][]segment{
 		{
 			{syn: true}, {server: true, syn: true},
 			{payload: "GET /split HTTP/1.1\r\nHo", original: true},
@@ -230,7 +233,21 @@ func writeHTTPCommandReplayFixture(t *testing.T, input string) httpCommandReplay
 		{{syn: true}, {payload: "GET /short HTTP/1.1\r\nHost: selected.test\r\n\r\n", short: true}},
 		{{syn: true}, {payload: "GET /over-limit HTTP/1.1\r\nHost: selected.test\r\nX-Filler: " + strings.Repeat("x", 256) + "\r\n\r\n"}},
 		{{syn: true}, {payload: "GET /ambiguous HTTP/1.1\r\nHost: selected.test\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"}},
-	} {
+	}
+	const request = "GET %s HTTP/1.1\r\nHost: selected.test\r\nContent-Length: 0\r\n\r\n"
+	for cut := 1; cut < len(fmt.Sprintf(request, "/cut-000")); cut++ {
+		uri := fmt.Sprintf("/cut-%03d", cut)
+		payload := fmt.Sprintf(request, uri)
+		scenarios = append(scenarios, []segment{
+			{syn: true},
+			{server: true, syn: true},
+			{payload: payload[:cut], original: true},
+			{payload: payload[cut:], original: true, uri: uri},
+			{finish: true},
+			{server: true, finish: true},
+		})
+	}
+	for i, scenario := range scenarios {
 		clientPort := layers.TCPPort(42000 + i)
 		next := [2]uint32{100, 1000}
 		for _, part := range scenario {
@@ -238,7 +255,7 @@ func writeHTTPCommandReplayFixture(t *testing.T, input string) httpCommandReplay
 			if part.server {
 				side, src, dst = 1, dst, src
 			}
-			tcp := layers.TCP{SrcPort: src, DstPort: dst, Seq: next[side], Ack: next[1-side], SYN: part.syn, ACK: part.server || !part.syn}
+			tcp := layers.TCP{SrcPort: src, DstPort: dst, Seq: next[side], Ack: next[1-side], SYN: part.syn, FIN: part.finish, ACK: part.server || !part.syn}
 			if part.retransmit {
 				tcp.Seq -= uint32(len(part.payload))
 			}
@@ -258,7 +275,7 @@ func writeHTTPCommandReplayFixture(t *testing.T, input string) httpCommandReplay
 			if !part.retransmit {
 				next[side] += uint32(len(part.payload))
 			}
-			if part.syn {
+			if part.syn || part.finish {
 				next[side]++
 			}
 			at = at.Add(10 * time.Millisecond)

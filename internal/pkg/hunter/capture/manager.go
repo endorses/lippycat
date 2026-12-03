@@ -74,7 +74,8 @@ type Manager struct {
 	finiteForwardingBackpressure bool
 
 	// Packet buffer (shared with forwarding)
-	bufferMu     sync.RWMutex // publishes replacements to concurrent telemetry readers
+	bufferMu     sync.RWMutex                 // publishes replacements to concurrent telemetry readers
+	initialLanes *capture.PreparedPacketLanes // lifecycleMu, until first activation or stop
 	packetBuffer *capture.PacketBuffer
 	stopBuffer   atomic.Pointer[capture.PacketBuffer] // nonblocking shutdown admission fence
 
@@ -112,6 +113,7 @@ func (m *Manager) publishCaptureCancellation() error {
 
 // Config contains capture manager configuration
 type Config struct {
+	InitialLanes *capture.PreparedPacketLanes
 	// AdmissionAllowed is checked before every source activation. It must not
 	// acquire capture lifecycle locks. Nil preserves ordinary capture behavior.
 	AdmissionAllowed func() bool
@@ -171,6 +173,7 @@ func New(config Config, mainCtx context.Context) *Manager {
 		config.CapturePayloadBytes = capture.DefaultInputPayloadBytes
 	}
 	m := &Manager{
+		initialLanes:          config.InitialLanes,
 		admissionAllowed:      config.AdmissionAllowed,
 		boundaryNow:           time.Now,
 		liveObservationNow:    config.LiveObservationNow,
@@ -407,12 +410,17 @@ func (m *Manager) RetainLiveTCPFragmentOriginals() error {
 }
 
 func (m *Manager) newPacketBuffer() (*capture.PacketBuffer, error) {
-	return capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{
+	buffer, err := capture.NewPacketBufferWithConfig(m.mainCtx, capture.PacketBufferConfig{
+		PreparedLanes:   m.initialLanes,
 		RegularCapacity: m.bufferSize, SIPCapacity: m.sipBufferSize, SIPPriority: m.sipPriority,
 		LiveObservationNow: m.liveObservationNow,
 		InputPayloadBytes:  m.capturePayloadBytes, ForwardingPayloadPool: m.forwardingPayloadPool,
 		FiniteForwardingBackpressure: m.finiteForwardingBackpressure,
 	})
+	if err == nil {
+		m.initialLanes = nil
+	}
+	return buffer, err
 }
 
 func (m *Manager) prepareBuffer() error {
@@ -836,6 +844,7 @@ func (m *Manager) ApplyInitialFilters(filters []*management.Filter) error {
 func (m *Manager) Stop() {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	m.initialLanes = nil
 	if m.captureCancel != nil {
 		m.captureCancel()
 	}

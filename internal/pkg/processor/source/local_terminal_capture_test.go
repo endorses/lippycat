@@ -216,6 +216,8 @@ func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
 	requested := 4096
 	s, err := NewLocalSourceChecked(LocalSourceConfig{BPFFilter: "tcp", BufferSize: 8, BatchBuffer: 1, KernelBufferBytes: &requested})
 	require.NoError(t, err)
+	prepared := s.initialLanes
+	require.NotNil(t, prepared)
 	requested = 8192
 	current, active := installLivePipeCapture(t, s)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -225,6 +227,11 @@ func TestLocalTerminalCaptureRestartAndCancelAreBenign(t *testing.T) {
 	waitTerminalCapture(t, active)
 	waitTerminalCapture(t, s.InitialCaptureReady())
 	require.True(t, s.CaptureReady())
+	duplicate, err := capture.NewPacketBufferWithConfig(t.Context(), capture.PacketBufferConfig{RegularCapacity: 8, PreparedLanes: prepared})
+	if duplicate != nil {
+		duplicate.Close()
+	}
+	require.ErrorContains(t, err, "already consumed", "first Start must use the storage checked at construction")
 	require.Equal(t, 4096, current().kernelBufferBytes)
 	first := current()
 	require.NoError(t, s.SetBPFFilter("udp"))

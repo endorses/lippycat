@@ -297,6 +297,7 @@ type LocalSource struct {
 
 	// Capture state (packetBuffer is atomic: Stats() reads it concurrently with Start())
 	packetBuffer atomic.Pointer[capture.PacketBuffer]
+	initialLanes *capture.PreparedPacketLanes // boundaryMu, before first activation
 	// captureTelemetryMu makes retiring one buffer and publishing its replacement
 	// atomic to Stats()/batch snapshots. PacketBuffer counters are per-buffer;
 	// retired totals preserve the longer-lived PacketSource counter contract.
@@ -505,6 +506,14 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	currentBatch, batches, err := prepareLocalBatchStorage(cfg.BatchSize, cfg.BatchBuffer)
+	if err != nil {
+		return nil, err
+	}
+	initialLanes, err := capture.PreparePacketLanes(capture.PacketBufferConfig{RegularCapacity: cfg.BufferSize, SIPCapacity: cfg.SIPBufferSize})
+	if err != nil {
+		return nil, err
+	}
 	cfg.SIPPriority = cfg.SIPPriority.Clone()
 	cfg.OfflineFiles = append([]string(nil), cfg.OfflineFiles...)
 	if cfg.OfflinePasses != nil {
@@ -543,6 +552,9 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		selectionPolicy:         callregistry.StickySelectionPolicy{},
 		captureError:            make(chan error, 1),
 		initialCaptureReady:     make(chan struct{}),
+		initialLanes:            initialLanes,
+		currentBatch:            currentBatch,
+		batches:                 batches,
 	}
 	s.observationClock.Store(clock)
 	radiusConfig := cfg.RADIUSCorrelation
@@ -554,9 +566,7 @@ func NewLocalSourceChecked(cfg LocalSourceConfig) (*LocalSource, error) {
 		return nil, fmt.Errorf("initialize RADIUS capture: %w", err)
 	}
 	s.forwardingPayloadPool = payloadbudget.New(cfg.ForwardingPayloadBytes)
-	s.currentBatch = make([]*pipeline.PacketEnvelope, 0, cfg.BatchSize)
 	s.holdingRegistry = packetqueuetelemetry.NewHoldingRegistry()
-	s.batches = make(chan *PacketBatch, cfg.BatchBuffer)
 	s.batchQueueEpoch = rand.Text()
 	s.stats = newLocalAtomicStats()
 	s.callFilterCache = newCallFilterCacheWithClock(cfg.CallFilterCacheSize, clock)
@@ -758,7 +768,10 @@ func (s *LocalSource) newPacketBuffer() (*capture.PacketBuffer, error) {
 	if clock := s.ObservationClock(); clock != nil && !clock.Replay() {
 		liveNow = clock.Now
 	}
+	prepared := s.initialLanes
+	s.initialLanes = nil
 	packetBuffer, err := capture.NewPacketBufferWithConfig(s.ctx, capture.PacketBufferConfig{
+		PreparedLanes:         prepared,
 		RegularCapacity:       s.config.BufferSize,
 		LiveObservationNow:    liveNow,
 		InputPayloadBytes:     s.config.CapturePayloadBytes,
@@ -802,6 +815,7 @@ func (s *LocalSource) Start(ctx context.Context) (result error) {
 			s.boundaryMu.Unlock()
 		}
 		s.boundaryMu.Lock()
+		s.initialLanes = nil
 		retiring := s.ctx.Err() != nil && !s.finitePayloadFailed.Load()
 		s.mu.Lock()
 		s.stopped = true
@@ -2417,6 +2431,7 @@ func (s *LocalSource) Stop() {
 	// Cancel asynchronous owners before waiting for a boundary that might be
 	// joining them. Once this lock passes, no old policy callback can resume.
 	s.boundaryMu.Lock()
+	s.initialLanes = nil
 	s.mu.Lock()
 	dnsProcessor := s.dnsProcessor
 	captureDone := s.captureDone

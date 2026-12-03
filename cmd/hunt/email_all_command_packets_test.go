@@ -47,9 +47,14 @@ func TestHuntEmailAllReplaySelectsCompletedSMTPPOP3AndIMAP(t *testing.T) {
 	}
 
 	start := time.Unix(1_700_000_000, 125_000_000)
-	smtp, err := eventfixture.SMTPExchangeOnPorts("354 continue\r\n", start, 42000, 2525, "selected-smtp", "")
-	require.NoError(t, err)
-	write(smtp, "SMTP", "selected-smtp", 3, 8) // MAIL/RCPT/DATA through final 250.
+	for _, exchange := range smtpReplayExchanges(t, start) {
+		if exchange.wantOriginals == 0 {
+			write(exchange.frames, "", "", -1, -1)
+			continue
+		}
+		const first = 3 // MAIL, RCPT and DATA in the same original.
+		write(exchange.frames, "SMTP", smtpReplaySubject, first, first+exchange.wantOriginals-1)
+	}
 	blocked, err := eventfixture.SMTPExchangeOnPorts("354 continue\r\n", start.Add(time.Second), 42001, 2525, "other", "")
 	require.NoError(t, err)
 	write(blocked, "", "", -1, -1)
@@ -58,13 +63,13 @@ func TestHuntEmailAllReplaySelectsCompletedSMTPPOP3AndIMAP(t *testing.T) {
 		server bool
 		text   string
 	}
-	writeRetrieval := func(protocol, subject string, serverPort layers.TCPPort, at time.Time, parts []part) {
+	writeRetrieval := func(protocol, subject string, clientPort, serverPort layers.TCPPort, at time.Time, parts []part) {
 		t.Helper()
 		var frames []capture.PacketInfo
 		seq := [2]uint32{1000, 9000}
 		for i, segment := range parts {
 			dir := 0
-			src, dst := layers.TCPPort(42002), serverPort
+			src, dst := clientPort, serverPort
 			if segment.server {
 				dir = 1
 				src, dst = dst, src
@@ -79,20 +84,40 @@ func TestHuntEmailAllReplaySelectsCompletedSMTPPOP3AndIMAP(t *testing.T) {
 				seq[dir]++
 			}
 		}
-		write(frames, protocol, subject, 5, 7) // RETR/FETCH through its captured completion.
+		if subject == "" {
+			write(frames, "", "", -1, -1)
+			return
+		}
+		write(frames, protocol, subject, 5, len(parts)-3) // RETR/FETCH through its captured completion.
 	}
 
-	writeRetrieval("POP3", "selected-pop3", 2110, start.Add(2*time.Second), []part{
+	pop3 := []part{
 		{}, {server: true}, {true, "+OK ready\r\n"}, {false, "USER reader\r\n"}, {true, "+OK user\r\n"},
 		{false, "RETR 1\r\n"}, {true, "+OK message\r\nSubject: selected-pop3\r\n\r\nbody\r\n"}, {true, ".\r\n"},
 		{}, {server: true},
-	})
+	}
+	writeRetrieval("POP3", "selected-pop3", 42002, 2110, start.Add(2*time.Second), pop3)
+	pop3Split := append([]part{}, pop3[:6]...)
+	pop3Split = append(pop3Split, part{true, "+OK message\r\nSubject: selec"}, part{true, "ted-pop3\r\n\r\nbody\r\n.\r"}, part{true, "\n"}, part{}, part{server: true})
+	writeRetrieval("POP3", "selected-pop3", 42003, 2110, start.Add(3*time.Second), pop3Split)
+	pop3Incomplete := append([]part{}, pop3[:7]...)
+	pop3Incomplete = append(pop3Incomplete, part{}, part{server: true})
+	writeRetrieval("POP3", "", 42004, 2110, start.Add(4*time.Second), pop3Incomplete)
+
 	literal := "Subject: selected-imap\r\n\r\nbody\r\n"
-	writeRetrieval("IMAP", "selected-imap", 2143, start.Add(3*time.Second), []part{
+	imap := []part{
 		{}, {server: true}, {true, "* OK ready\r\n"}, {false, "a1 SELECT inbox\r\n"}, {true, "a1 OK selected\r\n"},
 		{false, "a2 FETCH 1 BODY[]\r\n"}, {true, fmt.Sprintf("* 1 FETCH (BODY[] {%d}\r\n%s", len(literal), literal)}, {true, ")\r\na2 OK finished\r\n"},
 		{}, {server: true},
-	})
+	}
+	writeRetrieval("IMAP", "selected-imap", 42002, 2143, start.Add(5*time.Second), imap)
+	imapSplit := append([]part{}, imap[:6]...)
+	imapSplit = append(imapSplit, part{true, fmt.Sprintf("* 1 FETCH (BODY[] {%d}\r", len(literal))}, part{true, "\n" + literal[:12]}, part{true, literal[12:]})
+	imapSplit = append(imapSplit, imap[7:]...)
+	writeRetrieval("IMAP", "selected-imap", 42003, 2143, start.Add(6*time.Second), imapSplit)
+	imapIncomplete := append([]part{}, imap[:6]...)
+	imapIncomplete = append(imapIncomplete, part{true, fmt.Sprintf("* 1 FETCH (BODY[] {%d}\r\n%s", len(literal)+1, literal)}, part{}, part{server: true})
+	writeRetrieval("IMAP", "", 42004, 2143, start.Add(7*time.Second), imapIncomplete)
 	require.NoError(t, file.Close())
 
 	output := filepath.Join(dir, "selected.pcap")
@@ -119,6 +144,9 @@ func TestHuntEmailAllReplaySelectsCompletedSMTPPOP3AndIMAP(t *testing.T) {
 				require.Less(t, offset, len(selected))
 				want := selected[offset]
 				require.Equal(t, want.record.data, packet.GetData())
+				require.Equal(t, want.record.info.Timestamp.UnixNano(), packet.GetTimestampNs())
+				require.EqualValues(t, want.record.info.CaptureLength, packet.GetCaptureLength())
+				require.EqualValues(t, want.record.info.Length, packet.GetOriginalLength())
 				require.Equal(t, input, packet.GetOfflineProvenance().GetInputFile())
 				require.False(t, packet.GetOfflineProvenance().GetDerived())
 				require.Equal(t, []string{policy.Id}, packet.GetMatchedFilterIds())

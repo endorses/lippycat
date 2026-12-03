@@ -133,3 +133,19 @@ func NormalizeLocalSourceConfig(cfg LocalSourceConfig) (LocalSourceConfig, error
 	}
 	return cfg, nil
 }
+
+// A byte count can fit in an int and still exceed the runtime's single
+// allocation range. Only the two configurable batch allocations are guarded.
+func prepareLocalBatchStorage(batchSize, batchBuffer int) (batch []*pipeline.PacketEnvelope, queue chan *PacketBatch, err error) {
+	field, count := "batch_size", batchSize
+	defer func() {
+		if cause := recover(); cause != nil {
+			batch, queue = nil, nil
+			err = fmt.Errorf("%s: cannot allocate capacity %d: %v", field, count, cause)
+		}
+	}()
+	batch = make([]*pipeline.PacketEnvelope, 0, batchSize)
+	field, count = "batch_buffer", batchBuffer
+	queue = make(chan *PacketBatch, batchBuffer)
+	return batch, queue, nil
+}

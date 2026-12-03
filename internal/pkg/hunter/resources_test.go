@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
@@ -84,32 +85,67 @@ func TestSIPPriorityLibraryConfigOwnsPortsAndRejectsInvalidLimits(t *testing.T) 
 	}
 }
 
-func TestBatchQueueRuntimeRangeBeforeSourceAndSpool(t *testing.T) {
+func TestQueueRuntimeRangeBeforeSourceAndSpool(t *testing.T) {
 	if runtime.GOARCH != "amd64" || runtime.Compiler != "gc" {
 		t.Skip("requires a statically countable queue larger than the amd64 virtual address space")
 	}
 	t.Setenv("LIPPYCAT_PRODUCTION", "")
-	// At eight bytes per slot this would need 2^58 bytes. The runtime
-	// rejects it at the channel size check, without allocating the storage.
-	slots := uint64(1) << 55
-	for _, mode := range []string{"finite", "reliable"} {
-		t.Run(mode, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "state")
-			config := packetAccessPreflightConfig(t, root)
-			if mode == "finite" {
-				config.FilterPolicy = filterpolicy.Config{}
-				config.Packets = packetforwarding.Config{}
-				config.OfflineFiles = []string{filepath.Join(root, "missing.pcap")}
-			}
-			config.BatchQueueSize = int(slots)
-			_, _, err := normalizeHunterConstruction(config)
-			require.NoError(t, err)
-			h, err := New(config)
-			require.Nil(t, h)
-			require.ErrorContains(t, err, "hunter.batch_queue_size")
-			require.NoDirExists(t, root)
-		})
+	// Each rejected queue needs at least 2^58 bytes. The runtime rejects
+	// that channel size before attempting to allocate storage.
+	batchSlots := uint64(1) << 55
+	packetSlots := (uint64(1)<<58)/uint64(unsafe.Sizeof(capture.PacketInfo{})) + 1
+	for _, queue := range []struct {
+		key string
+		set func(*Config)
+	}{
+		{"hunter.batch_queue_size", func(c *Config) { c.BatchQueueSize = int(batchSlots) }},
+		{"hunter.batch_size", func(c *Config) { c.BatchSize, c.BatchQueueSize = int(batchSlots), 1 }},
+		{"hunter.buffer_size", func(c *Config) { c.BufferSize = int(packetSlots) }},
+		{"hunter.sip_buffer_size", func(c *Config) { c.BufferSize, c.SIPBufferSize = 1, int(packetSlots) }},
+	} {
+		for _, mode := range []string{"finite", "reliable"} {
+			t.Run(queue.key+"/"+mode, func(t *testing.T) {
+				root := filepath.Join(t.TempDir(), "state")
+				config := packetAccessPreflightConfig(t, root)
+				if mode == "finite" {
+					config.FilterPolicy = filterpolicy.Config{}
+					config.Packets = packetforwarding.Config{}
+					config.OfflineFiles = []string{filepath.Join(root, "missing.pcap")}
+				}
+				queue.set(&config)
+				_, _, err := normalizeHunterConstruction(config)
+				require.NoError(t, err)
+				h, err := New(config)
+				require.Nil(t, h)
+				require.ErrorContains(t, err, queue.key)
+				require.NoDirExists(t, root)
+			})
+		}
 	}
+}
+
+func TestEventOnlyHunterSkipsPacketStagingAllocation(t *testing.T) {
+	if runtime.GOARCH != "amd64" || runtime.Compiler != "gc" {
+		t.Skip("requires a statically countable batch larger than the amd64 virtual address space")
+	}
+	t.Setenv("LIPPYCAT_PRODUCTION", "")
+	root := filepath.Join(t.TempDir(), "state")
+	config := Config{HunterID: "events", ProcessorAddr: "receiver:55555", ForwardMode: "events",
+		EventDeliveryProfile: "memory_only", BatchQueueSize: 1, BufferSize: 1}
+	size := uint64(1) << 55
+	config.BatchSize = int(size)
+	config.OfflineFiles = []string{filepath.Join(root, "missing.pcap")}
+	_, _, err := normalizeHunterConstruction(config)
+	require.NoError(t, err)
+	_, err = New(config)
+	require.ErrorIs(t, err, os.ErrNotExist, "event-only startup should reach the source check")
+	require.NoDirExists(t, root)
+	config.OfflineFiles = nil
+	config.EventFallbackToPackets = true
+	_, _, err = normalizeHunterConstruction(config)
+	require.NoError(t, err)
+	_, err = New(config)
+	require.ErrorContains(t, err, "hunter.batch_size", "live packet fallback needs staging")
 }
 
 func TestHunterBatchQueueAllocation(t *testing.T) {

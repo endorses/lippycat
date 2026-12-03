@@ -7,11 +7,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/processor"
@@ -168,6 +171,43 @@ func TestTapResourcesRejectBeforeRuntimeEffects(t *testing.T) {
 	require.ErrorContains(t, err, "batch_size")
 	_, err = os.Stat(root)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestTapQueueAllocationRangeRejectsBeforeFilterStore(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("capacities exercise the amd64 runtime allocation range")
+	}
+	previous := *viper.GetViper()
+	t.Cleanup(func() { *viper.GetViper() = previous })
+	*viper.GetViper() = *viper.New()
+	t.Setenv("LIPPYCAT_PRODUCTION", "")
+	t.Setenv(tapBufferSetting.Environment, "1")
+	packetSlots := (uint64(1)<<58)/uint64(unsafe.Sizeof(capture.PacketInfo{})) + 1
+	for _, tc := range []struct {
+		setting cmdutil.CountSetting
+		slots   uint64
+	}{
+		{tapBufferSetting, packetSlots},
+		{tapSIPSetting, packetSlots},
+		// 2^51 bytes exceeds the amd64 Go heap address range. The
+		// default 1000 queued batches still fit the integer product.
+		{tapBatchSetting, uint64(1) << 48},
+	} {
+		for _, mode := range []string{"live", "offline"} {
+			t.Run(tc.setting.Key+"/"+mode, func(t *testing.T) {
+				root := filepath.Join(t.TempDir(), "managed")
+				t.Setenv(tc.setting.Environment, strconv.FormatUint(tc.slots, 10))
+				if mode == "offline" {
+					t.Setenv("LIPPYCAT_TAP_OFFLINE_FILES", testTapNoFilterPolicyCapture(t))
+				}
+				config := processor.Config{ProcessorID: "tap-test", ListenAddr: "127.0.0.1:0", FilterFile: filepath.Join(root, "filters.yaml")}
+				rt, err := newTapRuntime(config, "", protocolcatalog.MustLookup("generic"), tapRuntimeHooks{})
+				require.Nil(t, rt)
+				require.ErrorContains(t, err, strings.TrimPrefix(tc.setting.Key, "tap.")+": cannot")
+				require.NoDirExists(t, root)
+			})
+		}
+	}
 }
 
 func TestTapKernelBufferPinsOnlyTheSelectedLiveValue(t *testing.T) {

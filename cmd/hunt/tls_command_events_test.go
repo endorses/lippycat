@@ -3,6 +3,7 @@
 package hunt
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -11,20 +12,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	tlsparser "github.com/endorses/lippycat/internal/pkg/tls"
 	"github.com/endorses/lippycat/internal/testutil/eventfixture"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 )
 
+const tlsReplaySmallBudget = 384 << 10
+
 // Construct one complete TLS handshake record with a server-name extension.
-func replayClientHello(name string) []byte {
+func replayClientHello(name string, cipherCount int) []byte {
 	sni := binary.BigEndian.AppendUint16(nil, uint16(3+len(name)))
 	sni = append(sni, 0)
 	sni = binary.BigEndian.AppendUint16(sni, uint16(len(name)))
@@ -32,7 +38,12 @@ func replayClientHello(name string) []byte {
 	extensions := binary.BigEndian.AppendUint16([]byte{0, 0}, uint16(len(sni)))
 	extensions = append(extensions, sni...)
 	body := append([]byte{3, 3}, make([]byte, 32)...)
-	body = append(body, 0, 0, 2, 0x13, 1, 1, 0) // empty session ID, one cipher, null compression
+	body = append(body, 0) // empty session ID
+	body = binary.BigEndian.AppendUint16(body, uint16(2*cipherCount))
+	for i := range cipherCount {
+		body = binary.BigEndian.AppendUint16(body, uint16(0x1301+i))
+	}
+	body = append(body, 1, 0) // null compression
 	body = binary.BigEndian.AppendUint16(body, uint16(len(extensions)))
 	body = append(body, extensions...)
 	handshake := append([]byte{1, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
@@ -40,10 +51,11 @@ func replayClientHello(name string) []byte {
 }
 
 // Each split uses a distinct connection so one stream cannot supply missing bytes to another.
-func writeTLSCommandReplay(t *testing.T, path string, port layers.TCPPort) ([]tcpReplayRecord, map[int]time.Time) {
+func writeTLSCommandReplay(t *testing.T, path string, port layers.TCPPort, budget uint64) ([]tcpReplayRecord, map[int]time.Time) {
 	t.Helper()
 	file, err := os.Create(path)
 	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
 	writer := pcapgo.NewWriterNanos(file)
 	require.NoError(t, writer.WriteFileHeader(65535, layers.LinkTypeEthernet))
 	at := time.Unix(1_700_000_000, 250_000_000)
@@ -66,7 +78,31 @@ func writeTLSCommandReplay(t *testing.T, path string, port layers.TCPPort) ([]tc
 		}
 		return records
 	}
-	selected, blocked := replayClientHello("selected.test"), replayClientHello("blocked.test")
+	selected, blocked := replayClientHello("selected.test", 1), replayClientHello("blocked.test", 1)
+	var originals []tcpReplayRecord
+	completions := make(map[int]time.Time)
+	expectHello := func(client int, records []tcpReplayRecord) {
+		originals = append(originals, records...)
+		completions[client] = records[len(records)-1].info.Timestamp
+	}
+
+	// Both runs read the same valid, selected ClientHello. It fits in one TLS
+	// record, but its cipher vector needs more fingerprint workspace than the
+	// smaller allowance. The ordinary hello on the next tuple still fits.
+	wide := replayClientHello("selected.test", 7600)
+	work, ok := tlsparser.HandshakeRetentionBytes(wide[5:])
+	require.True(t, ok)
+	require.Greater(t, work, uint64(tlsReplaySmallBudget))
+	require.Less(t, work, eventconfig.DefaultReassemblyRetainedBytes)
+	wideRecords := writeHello(41998, port, wide, 3)
+	if budget != tlsReplaySmallBudget {
+		expectHello(41998, wideRecords)
+	}
+	expectHello(41999, writeHello(41999, port, selected, 3))
+	if budget == tlsReplaySmallBudget {
+		return originals, completions
+	}
+
 	writeHello(42000, port, blocked, 3)
 	writeHello(42001, 443, selected, 3)
 
@@ -80,25 +116,44 @@ func writeTLSCommandReplay(t *testing.T, path string, port layers.TCPPort) ([]tc
 	// inherit selection from just one of its two message owners.
 	mixed := append(append([]byte(nil), selected...), blocked...)
 	mixedOriginal := writeHello(42003, port, mixed, len(mixed))[0]
-	completions := map[int]time.Time{42003: mixedOriginal.info.Timestamp}
+	completions[42003] = mixedOriginal.info.Timestamp
 
-	var originals []tcpReplayRecord
+	// An identical retransmission while the prefix is pending contributes two
+	// distinct physical originals to the same completed hello.
+	writeSegment(42004, port, 1000, nil)
+	first := writeSegment(42004, port, 1001, selected[:3])
+	again := writeSegment(42004, port, 1001, selected[:3])
+	tail := writeSegment(42004, port, 1004, selected[3:])
+	expectHello(42004, []tcpReplayRecord{first, again, tail})
+
+	malformed := bytes.Clone(selected)
+	malformed[1] = 0xff // invalid TLS record version enclosing a selected SNI
+	writeHello(42005, port, malformed, 5)
+
 	for split := 1; split <= len(selected); split++ {
 		client := layers.TCPPort(42100 + split)
-		records := writeHello(client, port, selected, split)
-		originals = append(originals, records...)
-		completions[int(client)] = records[len(records)-1].info.Timestamp
+		expectHello(int(client), writeHello(client, port, selected, split))
 	}
-	require.NoError(t, file.Close())
+	// EOF leaves the record and handshake one byte short on this last tuple.
+	writeHello(42006, port, selected[:len(selected)-1], 3)
 	return originals, completions
 }
 
 func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
+	checkTLSCommandReplay(t, eventconfig.DefaultReassemblyRetainedBytes)
+}
+
+func TestHuntTLSReplayRefusesOverBudgetHello(t *testing.T) {
+	checkTLSCommandReplay(t, tlsReplaySmallBudget)
+}
+
+func checkTLSCommandReplay(t *testing.T, budget uint64) {
+	t.Helper()
 	const hunterID = "file-tls-edge"
 	const port = 18443
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hellos.pcap")
-	originals, completions := writeTLSCommandReplay(t, path, port)
+	originals, completions := writeTLSCommandReplay(t, path, port, budget)
 	cert, key := voipReplayCertificate(t, dir, hunterID)
 
 	filter := &management.Filter{Id: "selected-sni", Type: management.FilterType_FILTER_TLS_SNI, Pattern: "selected.test", Enabled: true}
@@ -111,7 +166,7 @@ func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, os.Args[0], append(args, flags...)...)
 		cmd.Dir = dir
-		cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true")
+		cmd.Env = append(cmd.Environ(), "LIPPYCAT_PRODUCTION=true", "LIPPYCAT_EVENTS_REASSEMBLY_MAX_RETAINED_BYTES="+strconv.FormatUint(budget, 10))
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, "%s", output)
 	}
@@ -154,7 +209,11 @@ func TestHuntTLSReplayDeliversSelectedSplitHello(t *testing.T) {
 		}
 		checkHTTPCommandReplayPCAP(t, pathOut, originals)
 	})
-	for _, profile := range []string{"memory_only", "reliable"} {
+	profiles := []string{"memory_only"}
+	if budget != tlsReplaySmallBudget {
+		profiles = append(profiles, "reliable")
+	}
+	for _, profile := range profiles {
 		t.Run(profile, func(t *testing.T) {
 			dir := t.TempDir()
 			spoolDir := filepath.Join(dir, "sender-spool")

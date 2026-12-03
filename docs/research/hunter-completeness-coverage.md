@@ -7159,3 +7159,9 @@ The dedicated VoIP report exposes the selected UDP-only boolean and its source f
 ### Independent overflow in remote packet totals
 
 Remote Statistics qualifies captured packets, forwarded packets and reported drops independently. The load distribution uses an exact captured-packet total. Reported drops per captured record uses sources with a usable capture denominator and displays that source coverage. An overflowing forwarded total leaves a representable capture total and pressure ratio visible. A source that reports drops with zero captured records can overflow the drop total while the ratio for the eligible sources remains available. [Remote render and aggregation regressions](../../internal/pkg/tui/components/statistics_drop_availability_test.go).
+
+### HTTP replay through hunter, processor and native tap
+
+The same Ethernet PCAP runs through the dedicated HTTP hunter with both packet and event forwarding to an mTLS processor, and through native HTTP tap. The test uses a nondefault HTTP port and preserves the exact bytes, lengths, link type and capture time of each authorized original. Hunter packets retain replay provenance and the inherited host filter ID. Both packet outputs include the selected request’s retransmitted prefix and its associated response. Both event paths emit one transaction for that request with its response status and the request’s completion time.
+
+A coalesced original containing a selected and an excluded request stays out of both PCAP outputs while both event paths record the selected request. A physically truncated request, an over-limit header and ambiguous Transfer-Encoding with Content-Length produce neither output. [Command parity regression](../../cmd/hunt/http_command_parity_test.go).

@@ -952,6 +952,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.BestEffortNoStreamPacketProducts = hunter.Stats.GetBestEffortNoStreamPacketProducts()
 		hunterInfo.BestEffortEncodingErrorPacketProducts = hunter.Stats.GetBestEffortEncodingErrorPacketProducts()
 		hunterInfo.BestEffortDiskWriteFailedPacketProducts = hunter.Stats.GetBestEffortDiskWriteFailedPacketProducts()
+		hunterInfo.BestEffortDiskCapacityRefusedPacketProducts = hunter.Stats.GetBestEffortDiskCapacityRefusedPacketProducts()
 		hunterInfo.BestEffortDiskReplayDiscardedPacketProducts = hunter.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
 		hunterInfo.ForwardingPayloadRefusedPacketProducts = hunter.Stats.GetForwardingPayloadRefusedPacketProducts()
 		hunterInfo.ForwardingMetadataRefusedPacketProducts = hunter.Stats.GetForwardingMetadataRefusedPacketProducts()
@@ -965,6 +966,7 @@ func (m *Model) addHunterFromTopologyUpdate(processorAddr string, hunter *manage
 		hunterInfo.BestEffortNoStreamPacketProductsKnown = hunter.Stats.BestEffortNoStreamPacketProducts != nil
 		hunterInfo.BestEffortEncodingErrorPacketProductsKnown = hunter.Stats.BestEffortEncodingErrorPacketProducts != nil
 		hunterInfo.BestEffortDiskWriteFailedPacketProductsKnown = hunter.Stats.BestEffortDiskWriteFailedPacketProducts != nil
+		hunterInfo.BestEffortDiskCapacityRefusedPacketProductsKnown = hunter.Stats.BestEffortDiskCapacityRefusedPacketProducts != nil
 		hunterInfo.BestEffortDiskReplayDiscardedPacketProductsKnown = hunter.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 		hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = hunter.Stats.ForwardingPayloadRefusedPacketProducts != nil
 		hunterInfo.ForwardingMetadataRefusedPacketProductsKnown = hunter.Stats.ForwardingMetadataRefusedPacketProducts != nil
@@ -1168,6 +1170,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.BestEffortNoStreamPacketProducts = h.Stats.GetBestEffortNoStreamPacketProducts()
 				hunterInfo.BestEffortEncodingErrorPacketProducts = h.Stats.GetBestEffortEncodingErrorPacketProducts()
 				hunterInfo.BestEffortDiskWriteFailedPacketProducts = h.Stats.GetBestEffortDiskWriteFailedPacketProducts()
+				hunterInfo.BestEffortDiskCapacityRefusedPacketProducts = h.Stats.GetBestEffortDiskCapacityRefusedPacketProducts()
 				hunterInfo.BestEffortDiskReplayDiscardedPacketProducts = h.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
 				hunterInfo.ForwardingPayloadRefusedPacketProducts = h.Stats.GetForwardingPayloadRefusedPacketProducts()
 				hunterInfo.ForwardingMetadataRefusedPacketProducts = h.Stats.GetForwardingMetadataRefusedPacketProducts()
@@ -1181,6 +1184,7 @@ func (m *Model) addProcessorFromTopologyUpdate(processor *management.ProcessorNo
 				hunterInfo.BestEffortNoStreamPacketProductsKnown = h.Stats.BestEffortNoStreamPacketProducts != nil
 				hunterInfo.BestEffortEncodingErrorPacketProductsKnown = h.Stats.BestEffortEncodingErrorPacketProducts != nil
 				hunterInfo.BestEffortDiskWriteFailedPacketProductsKnown = h.Stats.BestEffortDiskWriteFailedPacketProducts != nil
+				hunterInfo.BestEffortDiskCapacityRefusedPacketProductsKnown = h.Stats.BestEffortDiskCapacityRefusedPacketProducts != nil
 				hunterInfo.BestEffortDiskReplayDiscardedPacketProductsKnown = h.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 				hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = h.Stats.ForwardingPayloadRefusedPacketProducts != nil
 				hunterInfo.ForwardingMetadataRefusedPacketProductsKnown = h.Stats.ForwardingMetadataRefusedPacketProducts != nil
@@ -1385,6 +1389,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.BestEffortNoStreamPacketProducts = h.Stats.GetBestEffortNoStreamPacketProducts()
 			hunterInfo.BestEffortEncodingErrorPacketProducts = h.Stats.GetBestEffortEncodingErrorPacketProducts()
 			hunterInfo.BestEffortDiskWriteFailedPacketProducts = h.Stats.GetBestEffortDiskWriteFailedPacketProducts()
+			hunterInfo.BestEffortDiskCapacityRefusedPacketProducts = h.Stats.GetBestEffortDiskCapacityRefusedPacketProducts()
 			hunterInfo.BestEffortDiskReplayDiscardedPacketProducts = h.Stats.GetBestEffortDiskReplayDiscardedPacketProducts()
 			hunterInfo.ForwardingPayloadRefusedPacketProducts = h.Stats.GetForwardingPayloadRefusedPacketProducts()
 			hunterInfo.ForwardingMetadataRefusedPacketProducts = h.Stats.GetForwardingMetadataRefusedPacketProducts()
@@ -1398,6 +1403,7 @@ func (m Model) processTopologyNode(node *management.ProcessorNode, address strin
 			hunterInfo.BestEffortNoStreamPacketProductsKnown = h.Stats.BestEffortNoStreamPacketProducts != nil
 			hunterInfo.BestEffortEncodingErrorPacketProductsKnown = h.Stats.BestEffortEncodingErrorPacketProducts != nil
 			hunterInfo.BestEffortDiskWriteFailedPacketProductsKnown = h.Stats.BestEffortDiskWriteFailedPacketProducts != nil
+			hunterInfo.BestEffortDiskCapacityRefusedPacketProductsKnown = h.Stats.BestEffortDiskCapacityRefusedPacketProducts != nil
 			hunterInfo.BestEffortDiskReplayDiscardedPacketProductsKnown = h.Stats.BestEffortDiskReplayDiscardedPacketProducts != nil
 			hunterInfo.ForwardingPayloadRefusedPacketProductsKnown = h.Stats.ForwardingPayloadRefusedPacketProducts != nil
 			hunterInfo.ForwardingMetadataRefusedPacketProductsKnown = h.Stats.ForwardingMetadataRefusedPacketProducts != nil

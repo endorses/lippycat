@@ -1232,6 +1232,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 	var noStream, encodingError uint64
 	var preSendDropsKnown bool
 	var diskWriteFailed uint64
+	var diskCapacityRefused uint64
 	var diskReplayProducts, diskReplayUnknown uint64
 	var diskShutdownUnknown, diskRetirementUnknown uint64
 	var diskRetirementKnown bool
@@ -1335,6 +1336,7 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 		encodingError = snapshot.BestEffortEncodingErrorPacketProducts
 		preSendDropsKnown = snapshot.BestEffortPreSendDropsKnown
 		diskWriteFailed = snapshot.BestEffortDiskWriteFailedPacketProducts
+		diskCapacityRefused = snapshot.BestEffortDiskCapacityRefusedPacketProducts
 		diskReplayProducts = snapshot.BestEffortDiskReplayDiscardedPacketProducts
 		diskReplayUnknown = snapshot.BestEffortDiskReplayDiscardedUnknownRecords
 		diskShutdownUnknown = snapshot.BestEffortDiskShutdownDiscardedUnknownRecords
@@ -1426,8 +1428,10 @@ func (m *Manager) sealBatch(ctx context.Context) error {
 			ForwardingPayloadRefusedPacketProductsKnown:      payloadRefusedKnown,
 			ForwardingMetadataRefusedPacketProductsKnown:     metadataRefusedKnown,
 			BestEffortDiskWriteFailedPacketProducts:          diskWriteFailed,
+			BestEffortDiskCapacityRefusedPacketProducts:      diskCapacityRefused,
 			BestEffortDiskReplayDiscardedPacketProducts:      diskReplayProducts,
 			BestEffortDiskWriteFailedPacketProductsKnown:     diskWriteKnown,
+			BestEffortDiskCapacityRefusedPacketProductsKnown: diskWriteKnown,
 			BestEffortDiskReplayDiscardedPacketProductsKnown: diskReplayKnown,
 			BestEffortDiskReplayDiscardedUnknownRecords:      diskReplayUnknown,
 			BestEffortDiskReplayDiscardedUnknownRecordsKnown: diskReplayKnown,
@@ -1660,6 +1664,12 @@ func (m *Manager) writeBatchToDisk(batch *pipeline.PacketBatch) {
 		logger.Warn("Disk overflow admission failed, dropping batch",
 			"sequence", batch.Sequence, "packets", len(batch.Packets), "error", err)
 		count := uint64(len(batch.Packets))
+		if errors.Is(err, buffer.ErrDiskCapacity) {
+			if recorder, ok := m.statsCollector.(interface{ RecordBestEffortDiskCapacityRefusal(uint64) }); ok {
+				recorder.RecordBestEffortDiskCapacityRefusal(count)
+				return
+			}
+		}
 		if errors.Is(err, buffer.ErrDiskWrite) {
 			if recorder, ok := m.statsCollector.(interface{ RecordBestEffortDiskWriteFailure(uint64) }); ok {
 				recorder.RecordBestEffortDiskWriteFailure(count)

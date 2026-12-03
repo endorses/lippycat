@@ -44,9 +44,12 @@ func TestActualQueueRefusalsDistinguishSuccessfulSpill(t *testing.T) {
 			require.Zero(t, heartbeat.GetBestEffortHandedOffPacketProducts())
 			require.Zero(t, heartbeat.GetSelectionRevalidationRejectedPacketProducts(), "queue admission failures are not selection revalidation")
 			if tc.disk {
+				require.Equal(t, tc.want, heartbeat.GetBestEffortDiskCapacityRefusedPacketProducts())
+				require.NotNil(t, heartbeat.BestEffortDiskCapacityRefusedPacketProducts)
 				require.NotNil(t, heartbeat.BestEffortDiskWriteFailedPacketProducts)
 				require.Zero(t, heartbeat.GetBestEffortDiskWriteFailedPacketProducts())
 			} else {
+				require.Nil(t, heartbeat.BestEffortDiskCapacityRefusedPacketProducts)
 				require.Nil(t, heartbeat.BestEffortDiskWriteFailedPacketProducts)
 			}
 			require.Equal(t, tc.want, heartbeat.GetBatchQueueRefusedPacketProducts())
@@ -65,12 +68,17 @@ func TestActualQueueRefusalsDistinguishSuccessfulSpill(t *testing.T) {
 			first := <-queue
 			require.True(t, first.Stats.SelectedPacketProductsKnown)
 			require.EqualValues(t, 1, first.Stats.SelectedPacketProducts)
+			require.Equal(t, tc.disk, first.Stats.BestEffortDiskCapacityRefusedPacketProductsKnown)
+			require.Zero(t, first.Stats.BestEffortDiskCapacityRefusedPacketProducts)
 			require.True(t, first.Stats.BatchQueueRefusedPacketProductsKnown)
 			require.Zero(t, first.Stats.BatchQueueRefusedPacketProducts, "published snapshot predates later refusals")
 			if !tc.disk || tc.want > 0 {
 				require.True(t, m.AddPacketToBatch(packet()))
 				m.SendBatch()
 				next := <-queue
+				require.Equal(t, tc.disk, next.Stats.BestEffortDiskCapacityRefusedPacketProductsKnown)
+				require.Equal(t, heartbeat.GetBestEffortDiskCapacityRefusedPacketProducts(), next.Stats.BestEffortDiskCapacityRefusedPacketProducts)
+				require.Equal(t, heartbeat.CounterEpoch, next.Stats.CounterEpoch)
 				require.True(t, next.Stats.BatchQueueRefusedPacketProductsKnown)
 				require.Equal(t, tc.want, next.Stats.BatchQueueRefusedPacketProducts)
 				require.Equal(t, heartbeat.BatchChannelDrops, next.Stats.BatchChannelDrops)
@@ -184,6 +192,7 @@ func TestOverflowDiskWriteFaultCountsRefusedProductsOnce(t *testing.T) {
 	heartbeat := collector.ToProto(0)
 	require.NotNil(t, heartbeat.BestEffortDiskWriteFailedPacketProducts)
 	require.EqualValues(t, 2, heartbeat.GetBestEffortDiskWriteFailedPacketProducts())
+	require.Zero(t, heartbeat.GetBestEffortDiskCapacityRefusedPacketProducts())
 	require.EqualValues(t, 2, heartbeat.GetBatchQueueRefusedPacketProducts())
 	require.EqualValues(t, 2, heartbeat.BatchChannelDrops)
 	require.EqualValues(t, 2, heartbeat.PacketsDropped)
@@ -206,6 +215,38 @@ func TestOverflowDiskWriteFaultCountsRefusedProductsOnce(t *testing.T) {
 	require.EqualValues(t, 2, collector.ToProto(0).GetBestEffortDiskWriteFailedPacketProducts())
 }
 
+func TestOverflowCapacityRefusalCountsProductsWithinOneBatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	collector := hunterstats.New()
+	queue := make(chan *pipeline.PacketBatch, 1)
+	m := New(Config{BatchSize: 2, DeferAdmission: true, DiskBufferEnabled: true, DiskBufferDir: t.TempDir(), DiskBufferMaxSize: 1}, collector, nil, ctx, queue)
+	t.Cleanup(func() { cancel(); m.Wait(); require.NoError(t, m.Close()) })
+	addBatch := func() {
+		require.False(t, m.AddPacketToBatch(packet()))
+		require.True(t, m.AddPacketToBatch(packet()))
+		m.SendBatch()
+	}
+	addBatch()
+	addBatch()
+	before := <-queue
+	require.True(t, before.Stats.BestEffortDiskCapacityRefusedPacketProductsKnown)
+	require.Zero(t, before.Stats.BestEffortDiskCapacityRefusedPacketProducts)
+	releasePayloads(before.Packets)
+	status := collector.ToProto(0)
+	require.EqualValues(t, 1, m.GetDiskBufferMetrics().TotalDropped)
+	require.EqualValues(t, 2, status.GetBestEffortDiskCapacityRefusedPacketProducts())
+	require.EqualValues(t, 2, status.GetBatchQueueRefusedPacketProducts())
+	require.EqualValues(t, 2, status.BatchChannelDrops)
+	require.EqualValues(t, 2, status.PacketsDropped)
+	require.Zero(t, status.GetBestEffortDiskWriteFailedPacketProducts())
+	addBatch()
+	after := <-queue
+	require.Equal(t, status.CounterEpoch, after.Stats.CounterEpoch)
+	require.True(t, after.Stats.BestEffortDiskCapacityRefusedPacketProductsKnown)
+	require.EqualValues(t, 2, after.Stats.BestEffortDiskCapacityRefusedPacketProducts)
+	releasePayloads(after.Packets)
+}
+
 func TestOverflowEncodingRefusalCountsPacketProducts(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	collector := hunterstats.New()
@@ -217,6 +258,7 @@ func TestOverflowEncodingRefusalCountsPacketProducts(t *testing.T) {
 	m.overflowMu.Unlock()
 	require.EqualValues(t, 2, collector.GetBatchQueueRefusedPacketProducts())
 	require.Zero(t, collector.ToProto(0).GetBestEffortDiskWriteFailedPacketProducts())
+	require.Zero(t, collector.ToProto(0).GetBestEffortDiskCapacityRefusedPacketProducts())
 	require.EqualValues(t, 2, collector.GetDropped())
 	require.Zero(t, m.GetDiskBufferMetrics().PendingBatches)
 	require.Zero(t, collector.GetSelectionRevalidationRejectedPacketProducts())

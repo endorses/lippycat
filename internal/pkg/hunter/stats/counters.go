@@ -117,6 +117,7 @@ func (c *Collector) CounterSnapshot() counterutil.Snapshot {
 		BestEffortNoStreamPacketProducts:             c.bestEffortNoStreamPacketProducts.Load(),
 		BestEffortEncodingErrorPacketProducts:        c.bestEffortEncodingErrorPacketProducts.Load(),
 		BestEffortDiskWriteFailedPacketProducts:      c.diskWriteFailedPacketProducts.Load(),
+		BestEffortDiskCapacityRefusedPacketProducts:  c.diskCapacityRefusedPacketProducts.Load(),
 		BestEffortDiskReplayDiscardedPacketProducts:  c.diskReplayDiscardedPacketProducts.Load(),
 		BestEffortDiskReplayDiscardedUnknownRecords:  c.diskReplayDiscardedUnknownRecords.Load(),
 		BestEffortDiskWriteKnown:                     c.bestEffortDiskWriteKnown,

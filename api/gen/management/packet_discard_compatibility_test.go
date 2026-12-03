@@ -24,7 +24,8 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(6),
 			BestEffortNoStreamPacketProducts:              proto.Uint64(0), BestEffortEncodingErrorPacketProducts: proto.Uint64(1),
 			BestEffortDiskWriteFailedPacketProducts: proto.Uint64(0), BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(2), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(0),
-			ForwardingPayloadRefusedPacketProducts: proto.Uint64(0), ForwardingMetadataRefusedPacketProducts: proto.Uint64(4),
+			BestEffortDiskCapacityRefusedPacketProducts: proto.Uint64(0),
+			ForwardingPayloadRefusedPacketProducts:      proto.Uint64(0), ForwardingMetadataRefusedPacketProducts: proto.Uint64(4),
 			NativeAnalysisLostOriginalRecords: proto.Uint64(3), ForwardingMetadataEncodingErrorPacketProducts: proto.Uint64(0),
 		}, 62, 12, 46},
 		{"batch", &data.BatchStats{
@@ -33,7 +34,8 @@ func TestPacketDiscardCausesAcrossLegacyReaders(t *testing.T) {
 			ForwardingRepresentationRefusedPacketProducts: proto.Uint64(0),
 			BestEffortNoStreamPacketProducts:              proto.Uint64(2), BestEffortEncodingErrorPacketProducts: proto.Uint64(0),
 			BestEffortDiskWriteFailedPacketProducts: proto.Uint64(3), BestEffortDiskReplayDiscardedPacketProducts: proto.Uint64(0), BestEffortDiskReplayDiscardedUnknownRecords: proto.Uint64(3),
-			ForwardingPayloadRefusedPacketProducts: proto.Uint64(5), ForwardingMetadataRefusedPacketProducts: proto.Uint64(0),
+			BestEffortDiskCapacityRefusedPacketProducts: proto.Uint64(3),
+			ForwardingPayloadRefusedPacketProducts:      proto.Uint64(5), ForwardingMetadataRefusedPacketProducts: proto.Uint64(0),
 			NativeAnalysisLostOriginalRecords: proto.Uint64(0), ForwardingMetadataEncodingErrorPacketProducts: proto.Uint64(8),
 		}, 30, 7, 15},
 	} {

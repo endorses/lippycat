@@ -937,6 +937,9 @@ message BatchStats {
     // Included in batch queue refusals and legacy post-capture drops. Present
     // once the source has opened a reporting overflow writer in this epoch.
     optional uint64 best_effort_disk_write_failed_packet_products = 49;
+    // Packet products discarded because the configured overflow byte limit would be exceeded.
+    // Included in queue refusals and legacy drops. Present once a reporting writer opens.
+    optional uint64 best_effort_disk_capacity_refused_packet_products = 50;
 }
 
 // StreamControl messages from processor to hunter

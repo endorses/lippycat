@@ -270,3 +270,25 @@ func TestDiskWriteFailureAndQueueTotalsShareSnapshot(t *testing.T) {
 	require.Equal(t, full.PacketsDropped, final.GetBestEffortDiskWriteFailedPacketProducts())
 	require.True(t, final.GetCountersSaturated())
 }
+
+func TestDiskCapacityRefusalsSaturateWithoutIncrementingWriteFailures(t *testing.T) {
+	c := New()
+	require.Nil(t, c.ToProto(0).BestEffortDiskCapacityRefusedPacketProducts)
+	c.EnableBestEffortDiskWriteCounter()
+	initial := c.ToProto(0)
+	require.NotNil(t, initial.BestEffortDiskCapacityRefusedPacketProducts)
+	require.Zero(t, initial.GetBestEffortDiskCapacityRefusedPacketProducts())
+	c.RecordBestEffortDiskCapacityRefusal(math.MaxUint64)
+	full := c.ToProto(0)
+	require.False(t, full.GetCountersSaturated())
+	require.Equal(t, uint64(math.MaxUint64), full.GetBestEffortDiskCapacityRefusedPacketProducts())
+	c.RecordBestEffortDiskCapacityRefusal(1)
+	final := c.ToProto(0)
+	require.Equal(t, initial.CounterEpoch, final.CounterEpoch)
+	require.True(t, final.GetCountersSaturated())
+	require.Equal(t, full.GetBestEffortDiskCapacityRefusedPacketProducts(), final.GetBestEffortDiskCapacityRefusedPacketProducts())
+	require.Equal(t, final.GetBestEffortDiskCapacityRefusedPacketProducts(), final.GetBatchQueueRefusedPacketProducts())
+	require.Equal(t, final.GetBatchQueueRefusedPacketProducts(), final.BatchChannelDrops)
+	require.Equal(t, final.BatchChannelDrops, final.PacketsDropped)
+	require.Zero(t, final.GetBestEffortDiskWriteFailedPacketProducts())
+}

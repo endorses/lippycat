@@ -122,6 +122,7 @@ func (s *StatisticsView) renderHunterStageLosses() string {
 		result.WriteString("    Best-effort encoding or validation discards (packet products): " + stageProductCount(hunter.BestEffortEncodingErrorPacketProducts, hunter.BestEffortEncodingErrorPacketProductsKnown) + "\n")
 		result.WriteString("    Legacy drops include both pre-send counts.\n")
 		result.WriteString("    Best-effort disk write failures (packet products): " + stageProductCount(hunter.BestEffortDiskWriteFailedPacketProducts, hunter.BestEffortDiskWriteFailedPacketProductsKnown) + "\n")
+		result.WriteString("    Best-effort disk capacity refusals (packet products): " + stageProductCount(hunter.BestEffortDiskCapacityRefusedPacketProducts, hunter.BestEffortDiskCapacityRefusedPacketProductsKnown) + "\n")
 		result.WriteString("    Best-effort disk replay discarded packet products: " + stageProductCount(hunter.BestEffortDiskReplayDiscardedPacketProducts, hunter.BestEffortDiskReplayDiscardedPacketProductsKnown) + "\n")
 		result.WriteString("    Forwarding payload capacity refusals (packet products): " + stageProductCount(hunter.ForwardingPayloadRefusedPacketProducts, hunter.ForwardingPayloadRefusedPacketProductsKnown) + "\n")
 		result.WriteString("    Forwarding metadata capacity refusals (packet products): " + stageProductCount(hunter.ForwardingMetadataRefusedPacketProducts, hunter.ForwardingMetadataRefusedPacketProductsKnown) + "\n")

@@ -311,8 +311,10 @@ type BatchStats struct {
 	// Terminal disk replay settlements carry separate units for known products
 	// and records whose original product count is unknown.
 	BestEffortDiskWriteFailedPacketProducts          uint64
+	BestEffortDiskCapacityRefusedPacketProducts      uint64
 	BestEffortDiskReplayDiscardedPacketProducts      uint64
 	BestEffortDiskWriteFailedPacketProductsKnown     bool
+	BestEffortDiskCapacityRefusedPacketProductsKnown bool
 	BestEffortDiskReplayDiscardedPacketProductsKnown bool
 	BestEffortDiskReplayDiscardedUnknownRecords      uint64
 	BestEffortDiskReplayDiscardedUnknownRecordsKnown bool

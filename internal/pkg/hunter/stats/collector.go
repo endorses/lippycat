@@ -35,6 +35,7 @@ type Collector struct {
 	forwardingPayloadKnown                      bool
 	bestEffortDiskWriteKnown                    bool
 	diskWriteFailedPacketProducts               atomic.Uint64
+	diskCapacityRefusedPacketProducts           atomic.Uint64
 	bestEffortDiskReplayKnown                   bool
 	diskReplayDiscardedPacketProducts           atomic.Uint64
 	diskReplayDiscardedUnknownRecords           atomic.Uint64
@@ -451,8 +452,10 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		metadataEncodingErrors = proto.Uint64(counts.ForwardingMetadataEncodingErrorPacketProducts)
 	}
 	var diskWriteFailed *uint64
+	var diskCapacityRefused *uint64
 	if counts.BestEffortDiskWriteKnown {
 		diskWriteFailed = proto.Uint64(counts.BestEffortDiskWriteFailedPacketProducts)
+		diskCapacityRefused = proto.Uint64(counts.BestEffortDiskCapacityRefusedPacketProducts)
 	}
 	var diskReplayProducts, diskReplayUnknown *uint64
 	if counts.BestEffortDiskReplayDiscardsKnown {
@@ -543,6 +546,7 @@ func (c *Collector) toProto(activeFilters uint32, snapshot *capture.PacketBuffer
 		ForwardingMetadataRefusedPacketProducts:         metadataRefused,
 		ForwardingMetadataEncodingErrorPacketProducts:   metadataEncodingErrors,
 		BestEffortDiskWriteFailedPacketProducts:         diskWriteFailed,
+		BestEffortDiskCapacityRefusedPacketProducts:     diskCapacityRefused,
 		BestEffortDiskReplayDiscardedPacketProducts:     diskReplayProducts,
 		BestEffortDiskReplayDiscardedUnknownRecords:     diskReplayUnknown,
 		BestEffortDiskShutdownDiscardedUnknownRecords:   diskShutdownUnknown,

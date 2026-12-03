@@ -112,7 +112,8 @@ func TestDiskOverflowBuffer_MaxSize(t *testing.T) {
 
 	// Write should fail (too large)
 	err = buf.Write(largeBatch)
-	assert.Error(t, err)
+	assert.ErrorIs(t, err, ErrDiskCapacity)
+	assert.NotErrorIs(t, err, ErrDiskWrite)
 
 	// Metrics should show dropped batch
 	metrics := buf.GetMetrics()

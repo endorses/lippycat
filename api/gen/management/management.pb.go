@@ -2726,8 +2726,11 @@ type HunterStats struct {
 	// Included in batch queue refusals and legacy post-capture drops. Present
 	// once the source has opened a reporting overflow writer in this epoch.
 	BestEffortDiskWriteFailedPacketProducts *uint64 `protobuf:"varint,81,opt,name=best_effort_disk_write_failed_packet_products,json=bestEffortDiskWriteFailedPacketProducts,proto3,oneof" json:"best_effort_disk_write_failed_packet_products,omitempty"`
-	unknownFields                           protoimpl.UnknownFields
-	sizeCache                               protoimpl.SizeCache
+	// Packet products discarded because the configured overflow byte limit would be exceeded.
+	// Included in queue refusals and legacy drops. Present once a reporting writer opens.
+	BestEffortDiskCapacityRefusedPacketProducts *uint64 `protobuf:"varint,82,opt,name=best_effort_disk_capacity_refused_packet_products,json=bestEffortDiskCapacityRefusedPacketProducts,proto3,oneof" json:"best_effort_disk_capacity_refused_packet_products,omitempty"`
+	unknownFields                               protoimpl.UnknownFields
+	sizeCache                                   protoimpl.SizeCache
 }
 
 func (x *HunterStats) Reset() {
@@ -3323,6 +3326,13 @@ func (x *HunterStats) GetApplicationFilterRejectedPacketProducts() uint64 {
 func (x *HunterStats) GetBestEffortDiskWriteFailedPacketProducts() uint64 {
 	if x != nil && x.BestEffortDiskWriteFailedPacketProducts != nil {
 		return *x.BestEffortDiskWriteFailedPacketProducts
+	}
+	return 0
+}
+
+func (x *HunterStats) GetBestEffortDiskCapacityRefusedPacketProducts() uint64 {
+	if x != nil && x.BestEffortDiskCapacityRefusedPacketProducts != nil {
+		return *x.BestEffortDiskCapacityRefusedPacketProducts
 	}
 	return 0
 }
@@ -13925,7 +13935,7 @@ const file_management_proto_rawDesc = "" +
 	"\ftimestamp_ns\x18\x02 \x01(\x03R\vtimestampNs\x129\n" +
 	"\x06status\x18\x03 \x01(\x0e2!.lippycat.management.HunterStatusR\x06status\x126\n" +
 	"\x05stats\x18\x04 \x01(\v2 .lippycat.management.HunterStatsR\x05stats\x121\n" +
-	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\xeb8\n" +
+	"\x14heartbeat_generation\x18\x05 \x01(\fR\x13heartbeatGeneration\"\x8e:\n" +
 	"\vHunterStats\x12)\n" +
 	"\x10packets_captured\x18\x01 \x01(\x04R\x0fpacketsCaptured\x12'\n" +
 	"\x0fpackets_matched\x18\x02 \x01(\x04R\x0epacketsMatched\x12+\n" +
@@ -14013,7 +14023,8 @@ const file_management_proto_rawDesc = "" +
 	".capture_queue_shutdown_refused_packet_products\x18N \x01(\x04H\x1bR)captureQueueShutdownRefusedPacketProducts\x88\x01\x01\x12s\n" +
 	"5native_sip_metadata_retention_refused_packet_products\x18O \x01(\x04H\x1cR/nativeSipMetadataRetentionRefusedPacketProducts\x88\x01\x01\x12a\n" +
 	"+application_filter_rejected_packet_products\x18P \x01(\x04H\x1dR'applicationFilterRejectedPacketProducts\x88\x01\x01\x12c\n" +
-	"-best_effort_disk_write_failed_packet_products\x18Q \x01(\x04H\x1eR'bestEffortDiskWriteFailedPacketProducts\x88\x01\x01B\x16\n" +
+	"-best_effort_disk_write_failed_packet_products\x18Q \x01(\x04H\x1eR'bestEffortDiskWriteFailedPacketProducts\x88\x01\x01\x12k\n" +
+	"1best_effort_disk_capacity_refused_packet_products\x18R \x01(\x04H\x1fR+bestEffortDiskCapacityRefusedPacketProducts\x88\x01\x01B\x16\n" +
 	"\x14_retirement_discardsB&\n" +
 	"$_batch_queue_refused_packet_productsB\x15\n" +
 	"\x13_counters_saturatedB(\n" +
@@ -14044,7 +14055,8 @@ const file_management_proto_rawDesc = "" +
 	"/_capture_queue_shutdown_refused_packet_productsB8\n" +
 	"6_native_sip_metadata_retention_refused_packet_productsB.\n" +
 	",_application_filter_rejected_packet_productsB0\n" +
-	"._best_effort_disk_write_failed_packet_products\"\x95\x02\n" +
+	"._best_effort_disk_write_failed_packet_productsB4\n" +
+	"2_best_effort_disk_capacity_refused_packet_products\"\x95\x02\n" +
 	"\x0fEventLossStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12$\n" +
 	"\x0esource_node_id\x18\x02 \x01(\tR\fsourceNodeId\x12'\n" +

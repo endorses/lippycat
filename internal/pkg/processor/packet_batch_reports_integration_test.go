@@ -78,6 +78,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	batch.Stats.BestEffortNoStreamPacketProducts = proto.Uint64(19)
 	batch.Stats.BestEffortEncodingErrorPacketProducts = proto.Uint64(0)
 	batch.Stats.BestEffortDiskWriteFailedPacketProducts = proto.Uint64(12)
+	batch.Stats.BestEffortDiskCapacityRefusedPacketProducts = proto.Uint64(5)
 	batch.Stats.BestEffortDiskReplayDiscardedPacketProducts = proto.Uint64(7)
 	batch.Stats.ForwardingPayloadRefusedPacketProducts = proto.Uint64(7)
 	batch.Stats.ForwardingMetadataRefusedPacketProducts = proto.Uint64(9)
@@ -107,6 +108,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.Equal(t, proto.Uint64(19), first.Stats.BestEffortNoStreamPacketProducts)
 	require.Equal(t, proto.Uint64(0), first.Stats.BestEffortEncodingErrorPacketProducts)
 	require.Equal(t, proto.Uint64(12), first.Stats.BestEffortDiskWriteFailedPacketProducts)
+	require.Equal(t, proto.Uint64(5), first.Stats.BestEffortDiskCapacityRefusedPacketProducts)
 	require.Equal(t, proto.Uint64(7), first.Stats.BestEffortDiskReplayDiscardedPacketProducts)
 	require.Equal(t, proto.Uint64(7), first.Stats.ForwardingPayloadRefusedPacketProducts)
 	require.Equal(t, proto.Uint64(9), first.Stats.ForwardingMetadataRefusedPacketProducts)
@@ -126,6 +128,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 			BestEffortNoStreamPacketProducts:                proto.Uint64(0),
 			BestEffortEncodingErrorPacketProducts:           proto.Uint64(13),
 			BestEffortDiskWriteFailedPacketProducts:         proto.Uint64(0),
+			BestEffortDiskCapacityRefusedPacketProducts:     proto.Uint64(4),
 			BestEffortDiskReplayDiscardedPacketProducts:     proto.Uint64(0),
 			ForwardingPayloadRefusedPacketProducts:          proto.Uint64(0),
 			ForwardingMetadataRefusedPacketProducts:         proto.Uint64(0),
@@ -162,6 +165,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Equal(t, proto.Uint64(0), stats.BestEffortNoStreamPacketProducts)
 		require.Equal(t, proto.Uint64(13), stats.BestEffortEncodingErrorPacketProducts)
 		require.Equal(t, proto.Uint64(0), stats.BestEffortDiskWriteFailedPacketProducts)
+		require.Equal(t, proto.Uint64(4), stats.BestEffortDiskCapacityRefusedPacketProducts)
 		require.Equal(t, proto.Uint64(0), stats.BestEffortDiskReplayDiscardedPacketProducts)
 		require.Equal(t, proto.Uint64(0), stats.ForwardingPayloadRefusedPacketProducts)
 		require.Equal(t, proto.Uint64(0), stats.ForwardingMetadataRefusedPacketProducts)
@@ -184,6 +188,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Nil(t, stats.BestEffortNoStreamPacketProducts)
 		require.Nil(t, stats.BestEffortEncodingErrorPacketProducts)
 		require.Nil(t, stats.BestEffortDiskWriteFailedPacketProducts)
+		require.Nil(t, stats.BestEffortDiskCapacityRefusedPacketProducts)
 		require.Nil(t, stats.BestEffortDiskReplayDiscardedPacketProducts)
 		require.Nil(t, stats.ForwardingPayloadRefusedPacketProducts)
 		require.Nil(t, stats.ForwardingMetadataRefusedPacketProducts)
@@ -227,6 +232,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 	require.Equal(t, proto.Uint64(4), reports.Reports[1].Stats.BestEffortEncodingErrorPacketProducts)
 	require.Equal(t, proto.Uint64(3), reports.Reports[1].Stats.BestEffortDiskReplayDiscardedUnknownRecords)
 	require.Nil(t, reports.Reports[1].Stats.BestEffortDiskWriteFailedPacketProducts)
+	require.Nil(t, reports.Reports[1].Stats.BestEffortDiskCapacityRefusedPacketProducts)
 	require.Nil(t, reports.Reports[1].Stats.BestEffortDiskReplayDiscardedPacketProducts)
 	require.Nil(t, reports.Reports[1].Stats.ForwardingPayloadRefusedPacketProducts)
 	require.Nil(t, reports.Reports[1].Stats.ForwardingMetadataRefusedPacketProducts)
@@ -261,6 +267,7 @@ func TestPacketBatchReportsActualTLSDirectRelayReliableStatusAndTopology(t *test
 		require.Equal(t, proto.Uint64(0), report.Stats.BestEffortNoStreamPacketProducts)
 		require.Nil(t, report.Stats.BestEffortEncodingErrorPacketProducts)
 		require.Nil(t, report.Stats.BestEffortDiskWriteFailedPacketProducts)
+		require.Nil(t, report.Stats.BestEffortDiskCapacityRefusedPacketProducts)
 		require.Nil(t, report.Stats.BestEffortDiskReplayDiscardedPacketProducts)
 		require.Nil(t, report.Stats.ForwardingPayloadRefusedPacketProducts)
 		require.Nil(t, report.Stats.ForwardingMetadataRefusedPacketProducts)
@@ -338,6 +345,7 @@ func TestPacketBatchReportNativeLocalHandoffUsesActualActivation(t *testing.T) {
 	require.Nil(t, report.Stats.BestEffortNoStreamPacketProducts)
 	require.Nil(t, report.Stats.BestEffortEncodingErrorPacketProducts)
 	require.Nil(t, report.Stats.BestEffortDiskWriteFailedPacketProducts)
+	require.Nil(t, report.Stats.BestEffortDiskCapacityRefusedPacketProducts)
 	require.Nil(t, report.Stats.BestEffortDiskReplayDiscardedPacketProducts)
 	require.Equal(t, proto.Uint64(0), report.Stats.ForwardingPayloadRefusedPacketProducts)
 	require.Equal(t, proto.Uint64(0), report.Stats.ForwardingMetadataRefusedPacketProducts)
@@ -346,6 +354,7 @@ func TestPacketBatchReportNativeLocalHandoffUsesActualActivation(t *testing.T) {
 	require.Nil(t, nativeStats.BestEffortNoStreamPacketProducts)
 	require.Nil(t, nativeStats.BestEffortEncodingErrorPacketProducts)
 	require.Nil(t, nativeStats.BestEffortDiskWriteFailedPacketProducts)
+	require.Nil(t, nativeStats.BestEffortDiskCapacityRefusedPacketProducts)
 	require.Nil(t, nativeStats.BestEffortDiskReplayDiscardedPacketProducts)
 	require.Equal(t, proto.Uint64(0), nativeStats.ForwardingPayloadRefusedPacketProducts)
 	require.Equal(t, proto.Uint64(0), nativeStats.ForwardingMetadataRefusedPacketProducts)

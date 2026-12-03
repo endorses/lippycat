@@ -2,7 +2,11 @@
 
 package stats
 
-import "github.com/endorses/lippycat/internal/pkg/counterutil"
+import (
+	"sync/atomic"
+
+	"github.com/endorses/lippycat/internal/pkg/counterutil"
+)
 
 // EnableBestEffortHandoffCounters qualifies the sender's optional counters when an
 // actual best-effort sender is composed. It never resets the source lifetime.
@@ -50,9 +54,18 @@ func (c *Collector) EnableBestEffortDiskWriteCounter() {
 // RecordBestEffortDiskWriteFailure classifies a terminal queue refusal while
 // recording each included product once in the existing queue and legacy totals.
 func (c *Collector) RecordBestEffortDiskWriteFailure(products uint64) {
+	c.recordDiskQueueRefusal(&c.diskWriteFailedPacketProducts, products)
+}
+
+// RecordBestEffortDiskCapacityRefusal counts products refused by the configured byte limit.
+func (c *Collector) RecordBestEffortDiskCapacityRefusal(products uint64) {
+	c.recordDiskQueueRefusal(&c.diskCapacityRefusedPacketProducts, products)
+}
+
+func (c *Collector) recordDiskQueueRefusal(cause *atomic.Uint64, products uint64) {
 	c.counterMu.RLock()
 	defer c.counterMu.RUnlock()
-	counterutil.Add(&c.diskWriteFailedPacketProducts, products, &c.counterSaturated)
+	counterutil.Add(cause, products, &c.counterSaturated)
 	counterutil.Add(&c.batchQueueRefusedPacketProducts, products, &c.counterSaturated)
 	counterutil.Add(&c.packetsDropped, products, &c.counterSaturated)
 }

@@ -103,6 +103,7 @@ func batchStatsReportLines(s *data.BatchStats) []string {
 		"Best-effort discards without a stream (packet products): " + batchReportCount(s.BestEffortNoStreamPacketProducts),
 		"Best-effort encoding or validation discards (packet products): " + batchReportCount(s.BestEffortEncodingErrorPacketProducts),
 		"Best-effort disk write failures (packet products): " + batchReportCount(s.BestEffortDiskWriteFailedPacketProducts),
+		"Best-effort disk capacity refusals (packet products): " + batchReportCount(s.BestEffortDiskCapacityRefusedPacketProducts),
 		"Best-effort disk replay discarded packet products: " + batchReportCount(s.BestEffortDiskReplayDiscardedPacketProducts),
 		"Forwarding payload capacity refusals (packet products): " + batchReportCount(s.ForwardingPayloadRefusedPacketProducts),
 		"Forwarding metadata capacity refusals (packet products): " + batchReportCount(s.ForwardingMetadataRefusedPacketProducts),

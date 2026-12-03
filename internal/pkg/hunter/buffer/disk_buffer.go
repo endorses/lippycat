@@ -73,6 +73,9 @@ type bufferWriter interface {
 // errors. Refusals before opening the file retain their own causes.
 var ErrDiskWrite = errors.New("disk overflow write failed")
 
+// ErrDiskCapacity indicates that the configured overflow byte limit refused the batch.
+var ErrDiskCapacity = errors.New("disk buffer full")
+
 func openBufferWriter(filename string) (bufferWriter, error) {
 	return os.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 }
@@ -182,7 +185,7 @@ func (b *DiskOverflowBuffer) WriteWithSelection(batch *data.PacketBatch, selecti
 	current := b.currentSize.Load()
 	if current > b.maxDiskBytes || needed > b.maxDiskBytes-current {
 		b.incrementBatchCounter(&b.totalDropped)
-		return fmt.Errorf("disk buffer full")
+		return ErrDiskCapacity
 	}
 	sequence := b.writeSequence
 	// O_EXCL prevents appending to a previous partial or unknown file.

@@ -7329,6 +7329,23 @@ verifies that an older decoder can preserve the new field through replay.
 [Authenticated telemetry test](../../internal/pkg/processor/packet_batch_reports_integration_test.go)
 and [signed-batch compatibility](../../internal/pkg/packetreceipt/send_error_compatibility_test.go).
 
+### Best-effort overflow byte-limit refusals
+
+The hunter counts packet products refused when a best-effort batch would
+exceed the configured disk overflow byte limit. The counter shares the source
+epoch with queue refusals and legacy drops. A two-product batch that cannot
+fit contributes two to each product count and one to the disk buffer's local
+batch-refusal metric. The regression checks successful spill, disabled overflow,
+write failures and encoding failures separately.
+[Sender admission tests](../../internal/pkg/hunter/forwarding/queue_refusals_test.go)
+and [buffer capacity test](../../internal/pkg/hunter/buffer/disk_buffer_test.go).
+
+Heartbeats and sealed batches carry their own snapshots. The processor retains
+optional presence in status, topology and historical batch reports. CLI JSON
+and remote Nodes and Statistics show the source count.
+[Authenticated telemetry test](../../internal/pkg/processor/packet_batch_reports_integration_test.go)
+and [remote view tests](../../internal/pkg/tui/components/statistics_losses_test.go).
+
 ### Generic live packet capture with sticky relay failover
 
 The generic `hunt` command captures on an isolated veth pair and sends

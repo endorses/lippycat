@@ -6,6 +6,8 @@ import (
 	"errors"
 	"math"
 	"sync"
+
+	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
 )
 
 // ErrPacketPayloadTooLarge reports a record which can never fit the selected
@@ -109,12 +111,51 @@ func (l *inputPayloadLease) release() {
 		p.changed = make(chan struct{})
 	})
 }
+
+// A live logical packet can still use its ordinary queue allowance when
+// retaining private connection evidence would exceed a configured byte limit.
+func (pb *PacketBuffer) reserveLiveInput(pkt PacketInfo, regular bool) (PacketInfo, error) {
+	ctx := context.Background()
+	for {
+		var err error
+		pkt, err = pb.reserveForwardingPayload(ctx, pkt, false)
+		if err == nil {
+			pkt, err = pb.reserveInputPayload(ctx, pkt, regular, false)
+		}
+		if err == nil || pkt.LiveUDPConnFragments == nil ||
+			!(errors.Is(err, payloadbudget.ErrTooLarge) || errors.Is(err, payloadbudget.ErrFull) || errors.Is(err, ErrPacketPayloadTooLarge) || errors.Is(err, errInputPayloadFull)) {
+			return pkt, err
+		}
+		pkt.ReleaseForwardingPayload()
+		pkt.forwardingPayload = nil
+		pkt.LiveUDPConnFragments = nil
+	}
+}
+
+func (pb *PacketBuffer) enqueueLiveRegular(pkt *PacketInfo) bool {
+	if pkt.LiveUDPConnFragments != nil && !pkt.inputPayload.enterRegular() {
+		pkt.releaseInputPayload()
+		pkt.ReleaseForwardingPayload()
+		pkt.inputPayload, pkt.forwardingPayload, pkt.LiveUDPConnFragments = nil, nil, nil
+		var err error
+		*pkt, err = pb.reserveLiveInput(*pkt, true)
+		if err != nil {
+			return false
+		}
+	}
+	return pb.enqueueRegular(*pkt, false)
+}
+
 func (pb *PacketBuffer) reserveInputPayload(ctx context.Context, pkt PacketInfo, regular, blocking bool) (PacketInfo, error) {
 	var n uint64
 	if pkt.Packet != nil {
 		var valid bool
 		n, valid = pkt.OriginalRecord().RetainedPayloadBytes(pkt.Packet.Data())
-		if group := pkt.FragmentOriginalRecords(); group != nil {
+		group := pkt.FragmentOriginalRecords()
+		if group == nil {
+			group = pkt.LiveUDPConnFragments
+		}
+		if group != nil {
 			size := uint64(len(group.Data()))
 			if size > math.MaxUint64-n {
 				return pkt, ErrPacketPayloadTooLarge

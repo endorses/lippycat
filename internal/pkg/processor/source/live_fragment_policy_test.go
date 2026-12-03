@@ -8,6 +8,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
@@ -96,6 +97,10 @@ func TestLiveFragmentOpaquePublisherRefusedBeforeOpen(t *testing.T) {
 
 func processLiveFragmentGroup(t *testing.T, s *LocalSource, generation uint64, at time.Time) {
 	t.Helper()
+	s.processCapturedPacket(liveFragmentPacketInfo(t, generation, at), nil)
+}
+func liveFragmentPacketInfo(t *testing.T, generation uint64, at time.Time) capture.PacketInfo {
+	t.Helper()
 	raw := finiteLocalFrame(t, 1)
 	packet := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
 	packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(raw), Length: len(raw)}
@@ -104,5 +109,74 @@ func processLiveFragmentGroup(t *testing.T, s *LocalSource, generation uint64, a
 		{Data: []byte{2}, Capture: gopacket.CaptureInfo{Timestamp: at, CaptureLength: 1, Length: 1}, PhysicalOrdinal: 1, TimestampKnown: true},
 	}, generation)
 	require.NoError(t, err)
-	s.processCapturedPacket(capture.PacketInfo{Packet: packet, Interface: "policy.pcapng", LinkType: layers.LinkTypeEthernet, FragmentOriginals: group}, nil)
+	return capture.PacketInfo{Packet: packet, Interface: "policy.pcapng", LinkType: layers.LinkTypeEthernet, FragmentOriginals: group}
+}
+
+func TestLocalConnOnlyFragmentProofFencedWithoutDroppingLogicalPacket(t *testing.T) {
+	s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip", BatchSize: 1, BatchBuffer: 2, RetainLiveConnFragments: true})
+	s.ctx = t.Context()
+	t.Cleanup(s.radiusProcessor.Close)
+	filter := &liveFragmentFilter{sourcePolicyFilter: sourcePolicyFilter{direct: true}}
+	s.SetApplicationFilter(filter)
+	require.NoError(t, s.bindLiveFragmentPolicyLocked())
+	for _, retire := range []bool{false, true} {
+		info := liveFragmentPacketInfo(t, s.fragmentPolicy.current(), time.Unix(1600, 12))
+		info.LiveUDPConnFragments, info.FragmentOriginals = info.FragmentOriginals, nil
+		s.processCapturedPacket(info, nil)
+		batch := originalRecordBatch(t, s)
+		require.Len(t, batch.Envelopes, 1)
+		envelope := batch.Envelopes[0]
+		require.Same(t, info.LiveUDPConnFragments, envelope.NativeLiveUDPOriginals)
+		require.Nil(t, envelope.FragmentOriginals)
+		wire, err := batch.toProtoBatchE(grpcadapter.ToPacketBatchWithLiveFragmentOriginals)
+		require.NoError(t, err)
+		require.Len(t, wire.Packets, 1)
+		require.Nil(t, wire.Packets[0].GetLiveFragmentOriginals())
+		require.Equal(t, info.Packet.Data(), wire.Packets[0].Data)
+		if retire {
+			filter.generation.Add(1)
+		}
+		batch.RunBeforeProcess()
+		require.Len(t, batch.Envelopes, 1)
+		if retire {
+			require.Nil(t, envelope.NativeLiveUDPOriginals)
+		} else {
+			require.Same(t, info.LiveUDPConnFragments, envelope.NativeLiveUDPOriginals)
+		}
+		batch.RunAfterProcess()
+		require.Zero(t, s.Stats().QueuedBoundaryRefusedPacketProducts)
+		require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
+	}
+}
+
+func TestLocalConnEvidenceYieldsToSourceForwardingLimit(t *testing.T) {
+	newSource := func(limit uint64) *LocalSource {
+		s := NewLocalSource(LocalSourceConfig{ProtocolMode: "voip", BatchSize: 1, BatchBuffer: 1, RetainLiveConnFragments: true, ForwardingPayloadBytes: limit})
+		s.ctx = t.Context()
+		t.Cleanup(s.radiusProcessor.Close)
+		s.SetApplicationFilter(&liveFragmentFilter{sourcePolicyFilter: sourcePolicyFilter{direct: true}})
+		require.NoError(t, s.bindLiveFragmentPolicyLocked())
+		return s
+	}
+	baseline := newSource(0)
+	info := liveFragmentPacketInfo(t, baseline.fragmentPolicy.current(), time.Unix(1600, 12))
+	group := info.FragmentOriginals
+	info.FragmentOriginals = nil
+	baseline.processCapturedPacket(info, nil)
+	batch := originalRecordBatch(t, baseline)
+	limit := baseline.ForwardingPayloadSnapshot().Bytes
+	require.Positive(t, limit)
+	batch.RunAfterProcess()
+	s := newSource(limit)
+	require.Equal(t, s.fragmentPolicy.current(), group.PhysicalPolicyGeneration())
+	info.LiveUDPConnFragments = group
+	s.processCapturedPacket(info, nil)
+	held := originalRecordBatch(t, s)
+	held.RunBeforeProcess()
+	require.Len(t, held.Envelopes, 1)
+	require.Nil(t, held.Envelopes[0].NativeLiveUDPOriginals)
+	require.Equal(t, info.Packet.Data(), held.Envelopes[0].Data)
+	require.Equal(t, limit, s.ForwardingPayloadSnapshot().Bytes)
+	held.RunAfterProcess()
+	require.Zero(t, s.ForwardingPayloadSnapshot().Bytes)
 }

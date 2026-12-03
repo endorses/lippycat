@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/payloadbudget"
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
 
@@ -320,5 +323,46 @@ func TestInputPayloadDrainAndInitialDiscardMarkersDoNotRetainBytes(t *testing.T)
 		require.Zero(t, pb.Snapshot().InputPayloadBytes)
 		require.Zero(t, pb.Snapshot().RegularInputPayloadBytes)
 		pb.Close()
+	}
+}
+
+func TestLocalConnEvidenceYieldsToCaptureQueueByteLimits(t *testing.T) {
+	packet, _, n := sameSizePayloadPackets()
+	var records []packetview.FragmentRecord
+	for i := range 2 {
+		raw := make([]byte, n)
+		records = append(records, packetview.FragmentRecord{Data: raw, LinkType: layers.LinkTypeEthernet, PhysicalOrdinal: uint64(i), Capture: gopacket.CaptureInfo{Length: len(raw), CaptureLength: len(raw)}})
+	}
+	var err error
+	packet.LiveUDPConnFragments, err = packetview.NewLiveFragmentOriginalsOnHandle(records, 1, 1)
+	require.NoError(t, err)
+	size := n + uint64(len(packet.LiveUDPConnFragments.Data()))
+	for _, tc := range []struct {
+		name           string
+		input, forward uint64
+		funded         bool
+	}{
+		{"funded", 2 * size, 2 * size, true}, {"total-input", 2 * n, 2 * size, false}, {"regular-input", size, 2 * size, false}, {"forwarding", 2 * size, n, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pb := manualPayloadBuffer(t, 2, 2, tc.input)
+			pb.forwardingPayload = payloadbudget.New(tc.forward)
+			require.True(t, pb.Send(packet))
+			got := <-pb.ch
+			require.Equal(t, packet.Packet.Data(), got.Packet.Data())
+			want := n
+			if tc.funded {
+				require.Same(t, packet.LiveUDPConnFragments, got.LiveUDPConnFragments)
+				want = size
+			} else {
+				require.Nil(t, got.LiveUDPConnFragments)
+			}
+			require.Equal(t, want, pb.Snapshot().InputPayloadBytes)
+			require.Equal(t, want, pb.Snapshot().RegularInputPayloadBytes)
+			require.Equal(t, want, pb.forwardingPayload.Snapshot().Bytes)
+			pb.retirePacket(got)
+			require.Zero(t, pb.Snapshot().InputPayloadBytes)
+			require.Zero(t, pb.forwardingPayload.Snapshot().Bytes)
+		})
 	}
 }

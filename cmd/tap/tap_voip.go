@@ -77,10 +77,11 @@ func (a *TapTCPAssembler) AssemblePacket(pktInfo capture.PacketInfo) bool {
 	if a.originalsOwner != nil && a.supportsOriginalLink(pktInfo) {
 		retain := voip.RetainTCPOriginal
 		if pktInfo.LinkType == layers.LinkTypeEthernet && pktInfo.FragmentOriginalRecords() != nil {
-			switch {
-			case kind == pipeline.SourceLiveCapture:
+			if kind == pipeline.SourceLiveCapture {
 				retain = voip.RetainLiveFragmentTCPOriginal
-			case a.singleReplayFile:
+			} else {
+				// Finite markers carry the owning file and argument index.
+				// Exact message assembly requires the same scope on every segment.
 				retain = voip.RetainFiniteFragmentTCPOriginal
 			}
 		}
@@ -540,6 +541,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		ProcessorMedia:         policies.Media == voip.MediaProcessor,
 		ConfigureSourceConfig: func(cfg *source.LocalSourceConfig) {
 			cfg.RetainLiveTCPOriginals = retainTCPOriginals && len(cfg.OfflineFiles) == 0
+			cfg.RetainLiveConnFragments = len(cfg.OfflineFiles) == 0 && !config.LIEnabled && !config.LIHandover.Enabled && policies.Media == voip.MediaLocal && policies.Signalling == voip.SignallingMatched && writesConnLog
 			cfg.RetainFileConnFragments = len(cfg.OfflineFiles) != 0 && !config.LIEnabled && !config.LIHandover.Enabled && writesConnLog
 			if admissionSession != nil {
 				cfg.FilterInstaller = admissionSession.Installer()

@@ -1,15 +1,18 @@
 package eventanalysis
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
+	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/observationscope"
 	"github.com/endorses/lippycat/internal/pkg/offline"
 	"github.com/endorses/lippycat/internal/pkg/packetview"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
+	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	"github.com/endorses/lippycat/internal/pkg/protocolmeta"
 	"github.com/endorses/lippycat/internal/pkg/radius"
@@ -158,6 +161,12 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 		source.InterfaceIndex = e.Source.InterfaceIndex
 	}
 	var fragments *capture.VerifiedUDPFragments
+	if e.Source.Kind == pipeline.SourceLiveCapture && e.NativeLiveUDPOriginals != nil {
+		fragments, err = nativeLiveUDPFragments(&source, e)
+		if err != nil {
+			logger.Debug("Skipping unverified local UDP connection counts", "error", err)
+		}
+	}
 	if e.Source.Kind == pipeline.SourcePCAPReplay && e.FragmentOriginals != nil {
 		if _, udp := packet.TransportLayer().(*layers.UDP); udp {
 			var checked observationscope.Scope
@@ -211,6 +220,55 @@ func (r *Runtime) observeEnvelope(source Source, e *pipeline.PacketEnvelope) err
 	}
 	r.expireAfterBatch(observedAt)
 	return nil
+}
+
+// The local tap can publish a logical packet even when optional physical
+// evidence fails validation. Install a checked path only after the group
+// matches the complete packet, source, handle, interface and completion time.
+func nativeLiveUDPFragments(source *Source, e *pipeline.PacketEnvelope) (*capture.VerifiedUDPFragments, error) {
+	group := e.NativeLiveUDPOriginals
+	info := captureadapter.ToPacketInfo(e)
+	ci := info.Packet.Metadata().CaptureInfo
+	if source.CaptureSource != e.Source.NodeID || source.CaptureSource == "" ||
+		!bytes.Equal(info.Packet.Data(), e.Data) || ci.CaptureLength != e.CaptureLength || ci.Length != e.OriginalLength || !ci.Timestamp.Equal(e.CaptureTime) {
+		return nil, fmt.Errorf("native UDP fragments differ from the selected capture")
+	}
+	captureIndex := capture.CaptureInterfaceIndex(info.Packet)
+	for i := 0; i < group.Len(); i++ {
+		_, _, member, _, known := group.Record(i)
+		if uint64(member.InterfaceIndex) != uint64(captureIndex) {
+			return nil, fmt.Errorf("native UDP fragment differs from the selected interface")
+		}
+		if i == group.Len()-1 && (!member.Timestamp.Equal(ci.Timestamp) || known == ci.Timestamp.IsZero()) {
+			return nil, fmt.Errorf("native UDP fragment differs from the completion timestamp")
+		}
+	}
+	path, fragments, err := capture.DeriveLiveUDPFragmentObservation(group, e.Data, e.LinkType)
+	if err != nil || fragments == nil {
+		return nil, err
+	}
+	if count, _, _ := fragments.Counts(); count == 0 {
+		return nil, nil
+	}
+	layers, known := path.Encapsulation()
+	checked, err := observationscope.New(observationscope.Facts{EncapsulationKnown: known, Layers: layers})
+	if err != nil {
+		return nil, err
+	}
+	if source.CheckedEncapsulationScope.Available() && source.CheckedEncapsulationScope != checked {
+		return nil, fmt.Errorf("native UDP fragments differ from the selected encapsulation")
+	}
+	// The processor publishes local events under its own producer ID. The
+	// physical observation scope belongs to the tap's local capture source.
+	captureSource := *source
+	captureSource.NodeID = source.CaptureSource
+	captureSource.CheckedEncapsulationScope = checked
+	info.FragmentOriginals = group
+	if err := validateNativeUDPProjection(captureSource, info, fragments); err != nil {
+		return nil, err
+	}
+	source.CheckedEncapsulationScope = checked
+	return fragments, nil
 }
 
 // validateNativeUDPProjection ties the already verified physical group to its

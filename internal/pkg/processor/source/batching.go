@@ -81,6 +81,26 @@ func (s *LocalSource) appendEnvelopeWithPolicyCheck(envelope *pipeline.PacketEnv
 		}
 	}
 	err := envelope.ReserveForwardingPayload(s.forwardingPayloadPool)
+	if envelope.NativeLiveUDPOriginals != nil && envelope.FragmentOriginals == nil && (errors.Is(err, payloadbudget.ErrFull) || errors.Is(err, payloadbudget.ErrTooLarge)) {
+		envelope.NativeLiveUDPOriginals = nil
+		err = envelope.ReserveForwardingPayload(s.forwardingPayloadPool)
+	}
+	if group := envelope.NativeLiveUDPOriginals; group != nil && envelope.FragmentOriginals == nil {
+		generation := group.PhysicalPolicyGeneration()
+		original := check.evaluate
+		check.evaluate = func(packet *pipeline.PacketEnvelope) (bool, bool) {
+			current := s.fragmentPolicy.allows(generation)
+			if original != nil {
+				if allowed, refused := original(packet); !allowed {
+					return false, refused
+				}
+			}
+			if !current || !s.fragmentPolicy.allows(generation) {
+				packet.NativeLiveUDPOriginals = nil
+			}
+			return true, false
+		}
+	}
 	if errors.Is(err, payloadbudget.ErrFull) && len(s.config.OfflineFiles) > 0 {
 		err = s.waitFiniteForwardingPayload(envelope)
 	}

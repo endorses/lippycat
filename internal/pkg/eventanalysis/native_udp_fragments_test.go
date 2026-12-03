@@ -128,19 +128,8 @@ func TestObservePacketWithVerifiedUDPFragments(t *testing.T) {
 	frames := eventfixture.UDPFragmentFrames(t, false, 33, 18053, payload)
 	file := readNativeUDPFragments(t, at, frames)
 	fileGroup := file.FragmentOriginalRecords()
-	live := capture.PacketInfo{LinkType: file.LinkType, Packet: gopacket.NewPacket(file.Packet.Data(), file.LinkType, gopacket.Default), Interface: "eth0"}
-	live.Packet.Metadata().CaptureInfo = file.Packet.Metadata().CaptureInfo
-	live.Packet.Metadata().AncillaryData = nil
+	live := liveUDPFragmentInfo(t, file)
 	var err error
-	live.ObservationScope, err = observationscope.New(observationscope.Facts{NodeID: "edge", CaptureEpoch: "pass", InterfaceName: live.Interface, LiveHandleIndexKnown: true})
-	require.NoError(t, err)
-	var records []packetview.FragmentRecord
-	for i := 0; i < fileGroup.Len(); i++ {
-		data, link, ci, ordinal, known := fileGroup.Record(i)
-		records = append(records, packetview.FragmentRecord{Data: data, LinkType: link, Capture: ci, PhysicalOrdinal: ordinal, TimestampKnown: known})
-	}
-	live.FragmentOriginals, err = packetview.NewLiveFragmentOriginalsOnHandle(records, 3, 0)
-	require.NoError(t, err)
 	for _, tc := range []struct {
 		name   string
 		info   capture.PacketInfo
@@ -226,5 +215,67 @@ func TestObservePacketWithVerifiedUDPFragments(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, ObservationOutcome{RetentionRefusals: 1}, outcome)
 		})
+	}
+}
+
+func liveUDPFragmentInfo(t *testing.T, file capture.PacketInfo) capture.PacketInfo {
+	t.Helper()
+	live := capture.PacketInfo{LinkType: file.LinkType, Packet: gopacket.NewPacket(file.Packet.Data(), file.LinkType, gopacket.Default), Interface: "eth0"}
+	live.Packet.Metadata().CaptureInfo = file.Packet.Metadata().CaptureInfo
+	live.Packet.Metadata().AncillaryData = nil
+	var err error
+	live.ObservationScope, err = observationscope.New(observationscope.Facts{NodeID: "edge", CaptureEpoch: "pass", InterfaceName: live.Interface, LiveHandleIndexKnown: true})
+	require.NoError(t, err)
+	var records []packetview.FragmentRecord
+	for i := 0; i < file.FragmentOriginalRecords().Len(); i++ {
+		data, link, ci, ordinal, known := file.FragmentOriginalRecords().Record(i)
+		records = append(records, packetview.FragmentRecord{Data: data, LinkType: link, Capture: ci, PhysicalOrdinal: ordinal, TimestampKnown: known})
+	}
+	live.FragmentOriginals, err = packetview.NewLiveFragmentOriginalsOnHandle(records, 3, 0)
+	require.NoError(t, err)
+	return live
+}
+
+func TestLocalLiveEnvelopeConnectionUsesOnlyMatchingFragmentEvidence(t *testing.T) {
+	at := time.Unix(1_700_000_000, 37)
+	payload := canonicalDNSPayload(t, 7, strings.Repeat("x", 50)+".example", false)
+	frames := eventfixture.UDPFragmentFrames(t, false, 33, 53, payload)
+	live := liveUDPFragmentInfo(t, readNativeUDPFragments(t, at, frames))
+	for _, mismatch := range []bool{false, true} {
+		e := captureadapter.FromPacketInfo(live, pipeline.SourceLiveCapture)
+		e.Source.NodeID = "edge"
+		e.NativeLiveUDPOriginals, e.FragmentOriginals = e.FragmentOriginals, nil
+		source := Source{NodeID: "producer", CaptureSource: "edge"}
+		if mismatch {
+			e.CaptureTime = e.CaptureTime.Add(time.Nanosecond)
+		}
+		r, d, sink := testRuntime(t, 16)
+		accepted, err := r.ObserveEnvelopesAccepted(source, []*pipeline.PacketEnvelope{e})
+		require.NoError(t, err)
+		require.Equal(t, []bool{true}, accepted)
+		r.Close()
+		require.NoError(t, d.Close(t.Context()))
+		var connections, queries int
+		for _, ev := range sink.events {
+			switch row := ev.(type) {
+			case events.DNSEvent:
+				queries++
+			case events.ConnEvent:
+				connections++
+				require.EqualValues(t, len(payload), row.OriginBytes)
+				if mismatch {
+					require.EqualValues(t, 1, row.OriginPackets)
+					require.EqualValues(t, 20+8+len(payload), row.OriginIPBytes)
+					require.Zero(t, row.Duration)
+				} else {
+					require.EqualValues(t, 2, row.OriginPackets)
+					require.EqualValues(t, 40+8+len(payload), row.OriginIPBytes)
+					require.True(t, at.Add(-time.Second).Equal(row.Envelope().Timestamp))
+					require.Equal(t, time.Second, row.Duration)
+				}
+			}
+		}
+		require.Equal(t, 1, connections)
+		require.Equal(t, 1, queries)
 	}
 }

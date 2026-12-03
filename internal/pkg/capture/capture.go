@@ -40,10 +40,11 @@ type PacketInfo struct {
 	// selection authority and is never transported.
 	SelectionRevalidationOpaque bool `json:"-" yaml:"-"`
 
-	FragmentOriginals   *packetview.FragmentOriginals `json:"-" yaml:"-"` // Local physical contributors to a reassembled datagram.
-	TCPOriginals        []*packetview.OriginalRecord  `json:"-" yaml:"-"` // Physical contributors owned by the message result.
-	TCPOriginalOrdinals []uint64                      `json:"-" yaml:"-"` // Physical ordinals parallel to TCPOriginals.
-	Original            *OriginalRecord               // Physical nonfragment capture; Packet/LinkType remain analysis view.
+	LiveUDPConnFragments *packetview.FragmentOriginals `json:"-" yaml:"-"` // Local analysis only, never packet output.
+	FragmentOriginals    *packetview.FragmentOriginals `json:"-" yaml:"-"` // Local physical contributors to a reassembled datagram.
+	TCPOriginals         []*packetview.OriginalRecord  `json:"-" yaml:"-"` // Physical contributors owned by the message result.
+	TCPOriginalOrdinals  []uint64                      `json:"-" yaml:"-"` // Physical ordinals parallel to TCPOriginals.
+	Original             *OriginalRecord               // Physical nonfragment capture; Packet/LinkType remain analysis view.
 
 	// Fragment membership is parallel to TCP originals when supplied.
 	TCPOriginalFragmentCompletions []packetview.TCPFragmentCompletion `json:"-" yaml:"-"`
@@ -414,10 +415,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 	// Fast SIP detection - route SIP to priority channel
 	isSIP := pb.isSIPPacketInfo(pkt)
 	var reserveErr error
-	pkt, reserveErr = pb.reserveForwardingPayload(context.Background(), pkt, false)
-	if reserveErr == nil {
-		pkt, reserveErr = pb.reserveInputPayload(context.Background(), pkt, false, false)
-	}
+	pkt, reserveErr = pb.reserveLiveInput(pkt, false)
 	if reserveErr != nil {
 		pkt.ReleaseForwardingPayload()
 		if pb.sendUnavailable(context.Background()) == nil {
@@ -441,7 +439,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 	if isSIP {
 		pb.incrementCounter(&pb.sipClassified)
 		if pb.hasRegularTCPPredecessor(pkt) {
-			if pb.enqueueRegular(pkt, false) {
+			if pb.enqueueLiveRegular(&pkt) {
 				pb.incrementCounter(&pb.sipOrdered)
 				return true
 			}
@@ -462,7 +460,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 			return false
 		default:
 			// The priority lane is full; try the regular lane as fallback.
-			if pb.enqueueRegular(pkt, false) {
+			if pb.enqueueLiveRegular(&pkt) {
 				pb.incrementCounter(&pb.sipDemoted)
 				pb.reportBufferPressure(false)
 				return true
@@ -478,7 +476,7 @@ func (pb *PacketBuffer) Send(pkt PacketInfo) (accepted bool) {
 	}
 
 	// Regular TCP packets retain tuple order until emitted.
-	if pb.enqueueRegular(pkt, false) {
+	if pb.enqueueLiveRegular(&pkt) {
 		return true
 	}
 	select {
@@ -798,9 +796,10 @@ type CaptureOptions struct {
 	KernelBufferBytes *int
 	ESPConfig         *OfflineESPConfig
 	// FilterInstaller opts into coordinated socket-filter preparation. Nil uses classic libpcap filtering.
-	FilterInstaller         FilterInstaller
-	domainState             *captureDomainState
-	RetainFragmentOriginals bool // Preserve admitted physical fragments for a local output owner.
+	FilterInstaller            FilterInstaller
+	domainState                *captureDomainState
+	RetainFragmentOriginals    bool // Preserve admitted physical fragments for a local output owner.
+	RetainLiveUDPConnFragments bool // Keep UDP fragments private to local analysis; packet outputs still see the datagram.
 	// RetainLiveTCPOriginals stamps eligible physical TCP observations when all
 	// live sources can share Ethernet framing in the local PCAP sinks.
 	RetainLiveTCPOriginals bool
@@ -1650,12 +1649,12 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 	if !offlineInput && len(options) > 0 {
 		option := options[len(options)-1]
 		retainTCP := option.retainsLiveTCPOriginals() && sourceLinkType == layers.LinkTypeEthernet
-		retainFragments := option.retainsLiveFragmentOriginals() && (option.RetainFragmentOriginals || retainTCP)
+		retainFragments := option.retainsLiveFragmentOriginals() && (option.RetainFragmentOriginals || option.RetainLiveUDPConnFragments || retainTCP)
 		if retainFragments && option.PhysicalPolicyGeneration == nil {
 			return errors.New("retained live fragments require a physical policy generation")
 		}
 		if retainFragments || retainTCP {
-			prepared := &livePhysicalReader{reader: reader, current: option.PhysicalPolicyGeneration, link: sourceLinkType, handleIndex: option.sourceIndex, detach: !ownedReader, retainTCP: retainTCP, tcpFragmentsOnly: !option.RetainFragmentOriginals}
+			prepared := &livePhysicalReader{reader: reader, current: option.PhysicalPolicyGeneration, link: sourceLinkType, handleIndex: option.sourceIndex, detach: !ownedReader, retainTCP: retainTCP, tcpFragmentsOnly: !option.RetainFragmentOriginals && retainTCP && option.RetainLiveTCPFragmentOriginals, udpFragmentsOnly: !option.RetainFragmentOriginals && option.RetainLiveUDPConnFragments}
 			if retainFragments {
 				prepared.budget = option.fragmentOriginalBudget
 				if prepared.budget == nil {
@@ -1859,7 +1858,10 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 			}
 		}
 		retainFragment := fragmented && physical.retainsFragment(packet)
-		physicalEligible := !retainFragment || physical.generation != 0
+		if retainFragment && reassemble && (atomicFragment == nil || atomic || atomicFragment.NextHeader != layers.IPProtocolESP) {
+			observation = physical.observation(packet)
+		}
+		physicalEligible := !retainFragment || physical.generation != 0 || observation != nil && observation.optionalLiveUDP
 		if fragmented {
 			if packet.Layer(layers.LayerTypeIPv4) != nil {
 				telemetry.observeFragment(iface.Name(), true, reassemble && physicalEligible)
@@ -1871,11 +1873,8 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		if fragmented && reassemble && !offlineInput {
 			fragmentAt = buffer.liveObservationTime()
 		}
-		if retainFragment && reassemble && (atomicFragment == nil || atomic || atomicFragment.NextHeader != layers.IPProtocolESP) {
-			if !physicalEligible {
-				continue
-			}
-			observation = physical.observation(packet)
+		if observation != nil && !physicalEligible {
+			continue
 		}
 		if fragmented && !reassemble {
 			// Preserve even noninitial fragments: their service ports are unknown.
@@ -1899,7 +1898,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 					if namespaceErr != nil {
 						return namespaceErr
 					}
-					if observation != nil {
+					if observation != nil && !observation.optionalLiveUDP {
 						namespace = physical.namespace(namespace)
 					}
 					reassembledIP, err = defragmenter.defragIPv4(ip4, fragmentAt, namespace, observation)
@@ -1925,7 +1924,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 
 					// Rebuild packet from reassembled IP layer
 					rebuilt := rebuildReassembledPacket(packet, reassembledIP, linkType)
-					if observation != nil && (observation.group == nil || rebuilt == packet) {
+					if observation != nil && !observation.optionalLiveUDP && (observation.group == nil || rebuilt == packet) {
 						continue
 					}
 					packet = rebuilt
@@ -1950,7 +1949,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 						if namespaceErr != nil {
 							return namespaceErr
 						}
-						if observation != nil {
+						if observation != nil && !observation.optionalLiveUDP {
 							namespace = physical.namespace(namespace)
 						}
 						reassembledIP6, err = v6defragmenter.defragIPv6(ip6, frag, fragmentAt, namespace, observation)
@@ -1975,7 +1974,7 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 							"payload_len", len(reassembledIP6.Payload))
 
 						rebuilt := rebuildReassembledIPv6Packet(packet, reassembledIP6, linkType)
-						if observation != nil && (observation.group == nil || rebuilt == packet) {
+						if observation != nil && !observation.optionalLiveUDP && (observation.group == nil || rebuilt == packet) {
 							continue
 						}
 						packet = rebuilt
@@ -1997,10 +1996,13 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		var originals *packetview.FragmentOriginals
 		if observation != nil {
 			if observation.group == nil || physical.current() != observation.liveGeneration {
-				continue
+				if !observation.optionalLiveUDP {
+					continue
+				}
+			} else {
+				originals = observation.group
 			}
-			originals = observation.group
-			if physical.parserGeneration != 0 {
+			if originals != nil && !observation.optionalLiveUDP && physical.parserGeneration != 0 {
 				StampCapturePolicy(packet, physical.parserGeneration)
 			}
 		}
@@ -2027,7 +2029,10 @@ func captureFromPreparedReader(ctx context.Context, iface pcaptypes.PcapInterfac
 		if observationScope.Available() {
 			StampObservationScope(packet, observationScope)
 		}
-		if originals != nil {
+		if originals != nil && observation.optionalLiveUDP {
+			pktInfo.LiveUDPConnFragments = originals
+			pktInfo.FragmentOriginals = nil
+		} else if originals != nil {
 			if tcpPhysical == nil || !tcpPhysical.stampFragmentTCPOriginal(packet, originals, observationScope) {
 				stampFragmentOriginals(packet, originals)
 			}

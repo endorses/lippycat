@@ -252,6 +252,12 @@ func TestTapVoIPLivePCAPPreservesFragmentedTCPContributors(t *testing.T) {
 
 func startTapVoIPLive(t *testing.T, dir, device, out, callDir string, extra ...string) func() {
 	t.Helper()
+	stop, _ := startTapVoIPLiveWithStatus(t, dir, device, out, callDir, extra...)
+	return stop
+}
+
+func startTapVoIPLiveWithStatus(t *testing.T, dir, device, out, callDir string, extra ...string) (func(), management.ManagementServiceClient) {
+	t.Helper()
 	path := filepath.Join(dir, "filters", "managed.yaml")
 	store := filtering.NewYAMLPersistence()
 	require.NoError(t, store.Save(path, map[string]*management.Filter{
@@ -304,5 +310,5 @@ func startTapVoIPLive(t *testing.T, dir, device, out, callDir string, extra ...s
 		status, err := client.GetHunterStatus(query, &management.StatusRequest{})
 		return err == nil && len(status.GetHunters()) == 1 && status.GetHunters()[0].GetStatus() == management.HunterStatus_STATUS_HEALTHY
 	}, 8*time.Second, 20*time.Millisecond, "live tap did not start")
-	return stop
+	return stop, client
 }

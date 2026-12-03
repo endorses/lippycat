@@ -250,3 +250,69 @@ func TestLiveFragmentOriginalBudgetHeldAcrossConcurrentHandoffs(t *testing.T) {
 	second.v4.Close()
 	second.v6.Close()
 }
+
+func TestLiveUDPConnEvidencePreservesLogicalReassembly(t *testing.T) {
+	for name, ip6 := range map[string]bool{"IPv4": false, "IPv6": true} {
+		for _, mode := range []string{"funded", "full-after-first", "publication", "unpublished"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				payload := bytes.Repeat([]byte{0xac}, 48)
+				raw := udpFragmentFrames(t, ip6, 5060, payload)
+				generation := uint64(1)
+				budget := &fragmentOriginalBudget{limit: maxFragmentOriginalBytes}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				start := time.Unix(1000, 123)
+				i := 0
+				reader := scriptedPacketReader{read: func() (gopacket.Packet, error) {
+					if i == len(raw) {
+						cancel()
+						return nil, io.EOF
+					}
+					if i == 1 {
+						require.Positive(t, budget.used)
+						switch mode {
+						case "full-after-first":
+							budget.limit = budget.used
+						case "publication":
+							generation++
+						case "unpublished":
+							generation = 0
+						}
+					}
+					packet := fragmentEthernet(t, raw[i], ip6)
+					packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: start.Add(time.Duration(i) * time.Second), CaptureLength: len(packet.Data()), Length: len(packet.Data()), InterfaceIndex: 3}
+					i++
+					return packet, nil
+				}}
+				d4, d6 := NewIPv4Defragmenter(), NewIPv6Defragmenter()
+				defer d4.Close()
+				defer d6.Close()
+				h := readinessHandle(t)
+				b := NewPacketBuffer(t.Context(), 8)
+				defer b.Close()
+				var received []PacketInfo
+				restore := SetPacketObserver(func(info *PacketInfo) { received = append(received, *info) })
+				defer restore()
+				opts := CaptureOptions{ReassembleIPFragments: true, RetainLiveUDPConnFragments: true, PhysicalPolicyGeneration: func() uint64 { return generation }, fragmentOriginalBudget: budget}
+				require.NoError(t, captureFromPreparedReader(ctx, &mockPcapInterface{name: "mirror", handle: h}, h, b, d4, d6, newTelemetryCollector(nil), &sync.Mutex{}, reader, opts))
+				require.Len(t, received, 1)
+				info := received[0]
+				require.Equal(t, payload, info.Packet.TransportLayer().LayerPayload())
+				require.Nil(t, info.FragmentOriginalRecords())
+				if mode == "funded" {
+					require.NotNil(t, info.LiveUDPConnFragments)
+					require.Equal(t, 2, info.LiveUDPConnFragments.Len())
+					_, verified, err := DeriveLiveUDPFragmentObservation(info.LiveUDPConnFragments, info.Packet.Data(), info.LinkType)
+					require.NoError(t, err)
+					first, last, known := verified.TimeRange()
+					require.True(t, known)
+					require.True(t, first.Equal(start))
+					require.True(t, last.Equal(start.Add(time.Second)))
+				} else {
+					require.Nil(t, info.LiveUDPConnFragments)
+				}
+				require.Zero(t, budget.used)
+			})
+		}
+	}
+}

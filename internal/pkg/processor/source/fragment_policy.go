@@ -32,7 +32,7 @@ func (s *LocalSource) bindLiveFragmentPolicyLocked() error {
 	p.active = false
 	p.read = [3]func() uint64{}
 	if s.IsFiniteReplay() || s.config.ProtocolMode != "voip" ||
-		!s.retainFragmentOriginals.Load() && !s.config.RetainLiveTCPOriginals {
+		!s.retainFragmentOriginals.Load() && !s.config.RetainLiveTCPOriginals && !s.config.RetainLiveConnFragments {
 		return nil
 	}
 	for i, owner := range []any{s.appFilter, s.remoteMediaResolver} {

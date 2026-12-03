@@ -138,6 +138,9 @@ type PacketEnvelope struct {
 	// FragmentOriginals retains each physical record behind a native finite
 	// reassembly. Transport and analysis retain their single datagram view.
 	FragmentOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"`
+	// NativeLiveUDPOriginals is selector-qualified local connection evidence.
+	// Packet writers and transports use only FragmentOriginals.
+	NativeLiveUDPOriginals *packetview.FragmentOriginals `json:"-" yaml:"-"`
 	// ReceivedUDPFragments is derived locally from verified physical originals.
 	ReceivedUDPFragments *capture.VerifiedUDPFragments `json:"-" yaml:"-"`
 	// TCPOriginals borrows physical contributors for exact PCAP output. The result
@@ -483,6 +486,9 @@ type Result struct {
 func (p *PacketEnvelope) PhysicalBacking() payloadbudget.PhysicalBacking {
 	if p.FragmentOriginals != nil {
 		return p.FragmentOriginals
+	}
+	if p.NativeLiveUDPOriginals != nil {
+		return p.NativeLiveUDPOriginals
 	}
 	return p.Original
 }

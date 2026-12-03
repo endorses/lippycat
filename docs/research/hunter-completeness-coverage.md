@@ -7324,3 +7324,36 @@ backup. The backup remains active after the primary returns. The terminal
 reports the original source and actual ingress relay for each accepted batch,
 and terminal PCAP contains each frame exactly once and in order.
 [Live CLI regression](../../cmd/hunt/generic_relay_failover_linux_test.go).
+
+### Fragmented TCP SIP originals in multi-file native tap replay
+
+Ordinary VoIP tap can preserve the original Ethernet IPv4 and IPv6 fragments
+of a TCP SIP message when the replay lists several inputs. Proof still binds
+each contributor to the same input file and capture scope as the completed
+message. Unified and per-call PCAP preserve the originals in capture order,
+and the connection summary counts the physical packets and bytes.
+
+The command tests cover an empty second file, two independent files with
+reused tuples, fragment IDs and stream sequences, and a message split across
+file boundaries. A coalesced original containing another message uses the
+existing synthesized SIP output. Raw IP framing keeps its single-classic-PCAP
+requirement. [Replay and file ownership tests](../../cmd/tap/fragmented_tcp_originals_test.go).
+
+### Fragmented UDP connection accounting in live native tap
+
+Ordinary live VoIP tap counts the verified originals of a directly selected
+UDP datagram in its local `conn` stream, including when PCAP output is disabled.
+It checks the source, capture handle, policy generation and completion before
+using physical packet counts, IP and UDP payload bytes, and available capture
+timing. The connection-only evidence stays local to analysis. A stale,
+unfunded or invalid private proof leaves the logical datagram eligible for its
+ordinary connection and packet handling. The stricter authority and custody
+checks for PCAP originals still apply to PCAP output.
+
+The isolated veth fixture checks IPv4 and IPv6 with connection logs alone and
+with PCAP output. It verifies exact counts, byte totals, capture times and
+selected originals. Deterministic tests check missing or retired evidence
+and pressure in the reassembly, capture-input and forwarding pools.
+[Live tap command tests](../../cmd/tap/voip_live_udp_fragment_events_linux_test.go),
+[capture queue limits](../../internal/pkg/capture/packet_buffer_payload_test.go)
+and [queued proof tests](../../internal/pkg/processor/source/live_fragment_policy_test.go).

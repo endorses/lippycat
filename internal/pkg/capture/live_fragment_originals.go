@@ -14,7 +14,7 @@ import (
 )
 
 func (options CaptureOptions) retainsLiveFragmentOriginals() bool {
-	return (options.RetainFragmentOriginals || options.RetainLiveTCPFragmentOriginals) && (options.ReassembleIPFragments || options.ReassembleIPFragmentsWhen != nil)
+	return (options.RetainFragmentOriginals || options.RetainLiveTCPFragmentOriginals || options.RetainLiveUDPConnFragments) && (options.ReassembleIPFragments || options.ReassembleIPFragmentsWhen != nil)
 }
 
 // Each live handle owns an arrival sequence. The policy owner supplies a
@@ -31,6 +31,7 @@ type livePhysicalReader struct {
 	parserGeneration    uint64
 	retainTCP           bool
 	tcpFragmentsOnly    bool
+	udpFragmentsOnly    bool
 	tcpTimestamp        time.Time
 }
 
@@ -79,17 +80,29 @@ func (r *livePhysicalReader) retainsFragment(packet gopacket.Packet) bool {
 	if r == nil || r.budget == nil {
 		return false
 	}
-	if !r.tcpFragmentsOnly {
+	if !r.tcpFragmentsOnly && !r.udpFragmentsOnly {
 		return true
 	}
+	retains := func(protocol layers.IPProtocol) bool {
+		return r.tcpFragmentsOnly && protocol == layers.IPProtocolTCP || r.udpFragmentsOnly && protocol == layers.IPProtocolUDP
+	}
 	if ip, ok := packet.NetworkLayer().(*layers.IPv4); ok {
-		return ip.Protocol == layers.IPProtocolTCP && (ip.Flags&layers.IPv4MoreFragments != 0 || ip.FragOffset != 0)
+		return retains(ip.Protocol) && (ip.Flags&layers.IPv4MoreFragments != 0 || ip.FragOffset != 0)
 	}
 	fragment := outerIPv6FragmentLayer(packet)
-	return fragment != nil && fragment.NextHeader == layers.IPProtocolTCP
+	return fragment != nil && retains(fragment.NextHeader)
 }
 
 func (r *livePhysicalReader) observation(packet gopacket.Packet) *fragmentObservation {
+	optionalUDP := r.udpFragmentsOnly
+	if optionalUDP && r.tcpFragmentsOnly {
+		if ip, ok := packet.NetworkLayer().(*layers.IPv4); ok {
+			optionalUDP = ip.Protocol == layers.IPProtocolUDP
+		} else {
+			frag := outerIPv6FragmentLayer(packet)
+			optionalUDP = frag != nil && frag.NextHeader == layers.IPProtocolUDP
+		}
+	}
 	ci := packet.Metadata().CaptureInfo
 	ci.AncillaryData = nil
 	// An SLL2 header may supply the checked index instead of backend metadata.
@@ -99,6 +112,7 @@ func (r *livePhysicalReader) observation(packet gopacket.Packet) *fragmentObserv
 		ci.InterfaceIndex = int(index)
 	}
 	return &fragmentObservation{
+		optionalLiveUDP: optionalUDP, parserGeneration: r.parserGeneration,
 		budget:         r.budget,
 		data:           packet.Data(),
 		liveGeneration: r.generation,

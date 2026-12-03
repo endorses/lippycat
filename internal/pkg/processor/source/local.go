@@ -409,6 +409,8 @@ type LocalSourceConfig struct {
 	CaptureInterfaces func() []pcaptypes.PcapInterface
 	// RetainFileConnFragments retains file fragment contributors for native connection logs.
 	RetainFileConnFragments bool
+	// RetainLiveConnFragments requests local connection accounting for directly selected VoIP UDP.
+	RetainLiveConnFragments bool
 	// RetainLiveTCPOriginals enables local physical output for eligible live TCP SIP.
 	RetainLiveTCPOriginals bool
 	RADIUSPorts            []uint16
@@ -990,7 +992,7 @@ func (s *LocalSource) capturePackets(ctx context.Context, filter string, predica
 	err := capture.InitWithBufferReadyChecked(ctx, devices, filter, s.packetBuffer.Load(), func(links []layers.LinkType, err error) {
 		started = err == nil
 		ready <- captureStartResult{links: links, epoch: liveEpoch, compiler: compiler, err: err}
-	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, RetainFragmentOriginals: retainFragments, RetainLiveTCPOriginals: s.config.RetainLiveTCPOriginals && s.config.ProtocolMode == "voip", PhysicalPolicyGeneration: s.fragmentPolicy.current, OnRuntimeError: s.reportCaptureFault, OnOriginalRecord: s.stats.AddCaptured,
+	}, capture.CaptureOptions{LivePredicate: livePredicate(filter, predicate), SourceNodeID: s.SourceID(), Snaplen: s.config.Snaplen, ReassembleIPFragments: s.config.ProtocolMode == "voip", FilterInstaller: s.config.FilterInstaller, RetainFragmentOriginals: retainFragments, RetainLiveUDPConnFragments: s.config.RetainLiveConnFragments && !retainFragments, RetainLiveTCPOriginals: s.config.RetainLiveTCPOriginals && s.config.ProtocolMode == "voip", PhysicalPolicyGeneration: s.fragmentPolicy.current, OnRuntimeError: s.reportCaptureFault, OnOriginalRecord: s.stats.AddCaptured,
 		OnCaptureCompilerReady: func(lease *capture.CaptureCompilerLease) error {
 			compiler = lease
 			return nil
@@ -1614,12 +1616,14 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	var matchedFilterIDs []string
 	var directMatchedFilterIDs []string
 	var inheritedMatchedFilterIDs []string
+	ordinaryMatch := !filterConfigured
 	if filterConfigured && !isVoIPPacket {
 		// Non-VoIP: filter decides pass/drop
 		matched, filterIDs := reuseMatched, reuseIDs
 		if !reuseVerdict {
 			matched, filterIDs = filter.MatchPacketWithIDs(pktInfo.Packet)
 		}
+		ordinaryMatch = matched
 		rejected := !matched && !radiusSelected
 		s.stats.recordApplicationFilterVerdict(rejected)
 		if rejected {
@@ -1646,6 +1650,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 			matched, directFilterIDs = filter.MatchPacketLevelWithIDs(pktInfo.Packet)
 		}
 
+		ordinaryMatch = matched
 		isMedia := pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil
 		if isMedia {
 			// RTP may inherit identity selection only after exact-endpoint
@@ -1741,6 +1746,12 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		// packet view can share the already owned native array; transaction/parser
 		// retention remains independently cloned and bounded.
 		envelope.RADIUS.Packet = envelope.Data
+	}
+	if _, udp := pktInfo.Packet.TransportLayer().(*layers.UDP); udp && s.config.RetainLiveConnFragments && ordinaryMatch && envelope.Original == nil && envelope.Source.Kind == pipeline.SourceLiveCapture {
+		envelope.NativeLiveUDPOriginals = pktInfo.LiveUDPConnFragments
+		if envelope.NativeLiveUDPOriginals == nil {
+			envelope.NativeLiveUDPOriginals = envelope.FragmentOriginals
+		}
 	}
 	if voipProc != nil && mediaResolution.Status == callregistry.MediaResolved && pbPkt.Metadata != nil && pbPkt.Metadata.Rtp != nil {
 		voipProc.RecordAttributedMediaScope(mediaResolution.CallID, pktInfo.Interface, voipCorrelationKey, mediaResolution.Lifetime)

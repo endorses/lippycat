@@ -341,7 +341,14 @@ func (d *IPv4Defragmenter) defragIPv4(in *layers.IPv4, t time.Time, namespace st
 		d.rejectLocked(fragmentPayloadLimit)
 		return nil, errors.New("defrag: capacity exhausted")
 	}
-	if !observation.reserve() {
+	var previous *pendingFragmentOriginals
+	var pieces int
+	if exists {
+		previous, pieces = &fl.originals, fl.List.Len()
+	}
+	var funded bool
+	observation, funded = observation.reserveFor(previous, pieces)
+	if !funded {
 		d.rejectLocked(fragmentPayloadLimit)
 		return nil, errors.New("defrag: physical fragment backing capacity exhausted")
 	}

@@ -235,7 +235,9 @@ func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment
 		return invalidate(fragmentMalformed, errors.New("defrag6: empty or non-aligned IPv6 fragment payload"))
 	}
 	if atomic {
-		if !observation.reserve() {
+		var funded bool
+		observation, funded = observation.reserveFor(nil, 0)
+		if !funded {
 			return reject(fragmentPayloadLimit, errors.New("defrag6: physical fragment backing capacity exhausted"))
 		}
 		var originals pendingFragmentOriginals
@@ -313,7 +315,14 @@ func (d *IPv6Defragmenter) defragIPv6(ip *layers.IPv6, frag *layers.IPv6Fragment
 	if fl != nil && len(fl.pieces) >= p.config.MaxFragmentsPerDatagram {
 		return reject(fragmentDatagramFragmentLimit, errors.New("defrag6: reassembly capacity exhausted"))
 	}
-	if !observation.reserve() {
+	var previous *pendingFragmentOriginals
+	var pieces int
+	if fl != nil {
+		previous, pieces = &fl.originals, len(fl.pieces)
+	}
+	var funded bool
+	observation, funded = observation.reserveFor(previous, pieces)
+	if !funded {
 		return reject(fragmentPayloadLimit, errors.New("defrag6: physical fragment backing capacity exhausted"))
 	}
 	if fl == nil {

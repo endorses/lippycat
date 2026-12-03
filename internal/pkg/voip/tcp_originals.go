@@ -132,7 +132,7 @@ func RetainTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (mark
 }
 
 // RetainFiniteFragmentTCPOriginal owns the verified physical backing of one
-// Ethernet TCP segment for single-file tap PCAP output.
+// Ethernet TCP segment from one file for native tap PCAP output.
 func RetainFiniteFragmentTCPOriginal(info capture.PacketInfo, owner *sipretention.Owner) (marker any, release func(), err error) {
 	return retainFiniteFragmentTCPOriginal(info, owner, false)
 }

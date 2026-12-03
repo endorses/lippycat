@@ -34,6 +34,9 @@ func (info PacketInfo) PhysicalBacking() payloadbudget.PhysicalBacking {
 	if g := info.FragmentOriginalRecords(); g != nil {
 		return g
 	}
+	if info.LiveUDPConnFragments != nil {
+		return info.LiveUDPConnFragments
+	}
 	if r := info.OriginalRecord(); r != nil {
 		return r
 	}
@@ -59,9 +62,24 @@ type fragmentOriginalBudget struct {
 	limit, used int
 }
 type pendingFragmentOriginals struct {
-	budget  *fragmentOriginalBudget
-	charge  int
-	records []packetview.FragmentRecord
+	budget                           *fragmentOriginalBudget
+	charge                           int
+	records                          []packetview.FragmentRecord
+	liveGeneration, parserGeneration uint64
+	liveHandle                       uint32
+}
+
+// Connection accounting is optional. Once any piece lacks matching, funded
+// evidence, retain only the logical fragments through the normal reassembler.
+// Charges for earlier pieces are released when the datagram is retired.
+func (o *fragmentObservation) reserveFor(p *pendingFragmentOriginals, previous int) (*fragmentObservation, bool) {
+	if o != nil && o.optionalLiveUDP {
+		if o.liveGeneration == 0 || previous > 0 && (p == nil || len(p.records) != previous || p.liveHandle != o.liveHandle || p.liveGeneration != o.liveGeneration || p.parserGeneration != o.parserGeneration) || !o.reserve() {
+			return nil, true
+		}
+		return o, true
+	}
+	return o, o.reserve()
 }
 
 func (o *fragmentObservation) physical() bool { return o != nil && o.budget != nil }
@@ -89,6 +107,9 @@ func (p *pendingFragmentOriginals) append(o *fragmentObservation) {
 		return
 	}
 	p.budget = o.budget
+	if o.optionalLiveUDP {
+		p.liveGeneration, p.parserGeneration, p.liveHandle = o.liveGeneration, o.parserGeneration, o.liveHandle
+	}
 	p.charge += o.charge
 	if len(p.records) == cap(p.records) {
 		records := make([]packetview.FragmentRecord, len(p.records), max(1, 2*len(p.records)))

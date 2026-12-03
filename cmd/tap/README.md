@@ -686,6 +686,15 @@ Tap VoIP resolves `--udp-only`, `--sip-port`, and `--rtp-port-range` before open
 
 `--sip-retry-window` (default `2m`) keeps a call open after a matched `503` to an INVITE so a distinct INVITE under the same Call-ID can retain signalling and early media. An unanswered failure closes when this window expires. This window is separate from `--pcap-grace-period` for trailing media after call completion, the per-call writer idle timeout, and `--pcap-closed-call-ttl` for completed-call suppression. Older peers without CSeq number and Via branch use ordinary failure finalization.
 
+Tap validates the grace period, duplicate-close TTL and SIP retry window
+before opening capture or output. The corresponding environment variables are
+`LIPPYCAT_TAP_PER_CALL_PCAP_GRACE_PERIOD`,
+`LIPPYCAT_TAP_PER_CALL_PCAP_CLOSED_CALL_TTL` and
+`LIPPYCAT_TAP_VOIP_SIP_RETRY_WINDOW`. Use Go durations such as `30s` for the
+environment. An explicit flag takes precedence over the environment and YAML.
+Nonpositive durations select the defaults of `5s`, `1h` and `2m` respectively.
+
+
 After finalization, a distinct INVITE can start a new generation. Its media waits for an answered INVITE and a matching newly advertised SDP port. Reused prior-generation SDP ports, observed RTP port pairs, and observed SSRCs are conservatively rejected, even when legitimate; post-restart ACK/BYE requires matching dialog tags. The rejections are counted in SIP retry telemetry. The writer idle timeout cannot close a matched-503 call before its retry deadline.
 
 ```bash

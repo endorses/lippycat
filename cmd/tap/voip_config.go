@@ -12,6 +12,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
+	"github.com/endorses/lippycat/internal/pkg/processor"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/endorses/lippycat/internal/pkg/voip/sipusers"
 	"github.com/spf13/cobra"
@@ -27,6 +28,7 @@ type tapVoIPConfig struct {
 	Users                   *sipusers.Selector
 	TCPIdle                 time.Duration
 	MaxStreams              int
+	Completion              processor.CallCompletionMonitorConfig
 	Filter                  voip.VoIPFilterConfig
 	SIPPorts, RTPPortRanges string
 }
@@ -152,6 +154,10 @@ func resolveTapVoIPConfig(v *viper.Viper, flags *pflag.FlagSet) (tapVoIPConfig, 
 	config.Filter.RTPPortRanges, err = voip.ParsePortRanges(config.RTPPortRanges)
 	if err != nil {
 		return tapVoIPConfig{}, fmt.Errorf("%s must contain valid comma-separated start-end ranges in 1-65535", tapVoIPRTPRangesSetting.Key)
+	}
+	config.Completion, err = resolveTapVoIPCompletion(v, flags)
+	if err != nil {
+		return tapVoIPConfig{}, err
 	}
 	return config, nil
 }

@@ -377,7 +377,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	callCompletionMonitorConfig := tapVoIPCompletionConfig()
+	callCompletionMonitorConfig := &localConfig.Completion
 
 	autoRotateConfig, err := tapAutoRotateCommandConfig(cmd)
 	if err != nil {
@@ -690,14 +690,6 @@ func tapVoIPWritesConnLog(config processor.Config) bool {
 		return config.UpstreamAddr == "" && len(config.UpstreamProcessors) == 0
 	default:
 		return false
-	}
-}
-
-func tapVoIPCompletionConfig() *processor.CallCompletionMonitorConfig {
-	return &processor.CallCompletionMonitorConfig{
-		GracePeriod:   effectiveTapVoIPGrace(viper.GetDuration("tap.per_call_pcap.grace_period")),
-		ClosedCallTTL: viper.GetDuration("tap.per_call_pcap.closed_call_ttl"),
-		RetryWindow:   viper.GetDuration("tap.voip.sip_retry_window"),
 	}
 }
 

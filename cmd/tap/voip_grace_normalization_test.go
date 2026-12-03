@@ -48,7 +48,9 @@ func TestTapVoIPGraceNormalizationAtRoutingAndStartup(t *testing.T) {
 					routingGrace := grace
 					if startup {
 						viper.Set("tap.per_call_pcap.grace_period", grace)
-						completion := tapVoIPCompletionConfig()
+						selected, err := resolveTapVoIPCompletion(viper.GetViper(), nil)
+						require.NoError(t, err)
+						completion := &selected
 						require.Equal(t, want, completion.GracePeriod, "normalize before processor construction")
 						filterDir := t.TempDir()
 						require.NoError(t, os.Chmod(filterDir, 0o700))

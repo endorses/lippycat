@@ -7187,3 +7187,21 @@ The receiving processor keeps the latest heartbeat value separate from the sende
 ### Fragmented UDP connection accounting in finite native tap
 
 The VoIP tap retains verified UDP fragment groups for terminal connection logging in finite replay, including runs without a PCAP writer. The event path reconstructs the physical scope and checks the file and capture progress before using exact physical packet and byte totals. Logical protocol analysis runs once at completion. The native command tests cover IPv4 and IPv6, a VXLAN inner datagram, an excluded call and a duplicate fragment. Existing PCAP output still writes the selected original records. An untimed PCAPNG fragment retains exact connection counts with partial timing, while the PCAP output path requires physical timestamps. [Tap command tests](../../cmd/tap/fragment_originals_test.go) and [native event validation](../../internal/pkg/eventanalysis/native_udp_fragments_test.go).
+
+Dedicated VoIP event forwarding still refuses reconstructed UDP before
+selection. Both initial admission and final event publication require a single
+original UDP record. Preserving complete groups on that path requires retained
+capture evidence at both checks and a new event policy fingerprint for the
+UDP-only, finite TCP-capable and live TCP-capable profiles. Pending records keep
+their existing policy and require the earlier profile to drain them. [VoIP event admission and fingerprint](../../internal/pkg/hunter/voip_event_selection.go).
+
+### Tap VoIP call completion settings
+
+Tap checks the selected PCAP grace period, duplicate-close TTL and SIP retry
+window during command preflight. It passes the selected durations to both the
+call monitor and capture routing. Explicit flags override the canonical
+environment variables and selected YAML. Existing integer nanoseconds and
+duration strings in YAML retain their meaning. Canonical environment values
+use Go duration syntax. Nonpositive values select the existing defaults.
+Malformed selected values fail before debug, capture or output setup.
+[Tap completion configuration tests](../../cmd/tap/voip_completion_config_test.go).

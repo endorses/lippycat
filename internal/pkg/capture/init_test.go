@@ -190,7 +190,8 @@ func TestInitWithContext(t *testing.T) {
 	})
 
 	t.Run("closes buffer on context cancellation", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 
 		pcapFile := createTestPcapFile(t, 20)
 		defer os.Remove(pcapFile.Name())
@@ -200,7 +201,9 @@ func TestInitWithContext(t *testing.T) {
 		ifaces := []pcaptypes.PcapInterface{iface}
 
 		var channelClosed atomic.Bool
+		consumerStarted := make(chan struct{})
 		processor := func(ch <-chan PacketInfo, asm *TCPAssembler) {
+			close(consumerStarted)
 			for range ch {
 				// Just drain
 			}
@@ -208,14 +211,29 @@ func TestInitWithContext(t *testing.T) {
 			channelClosed.Store(true)
 		}
 
+		// Hold the first record until cancellation so replay cannot finish at EOF.
+		readerStarted := make(chan struct{})
+		options := CaptureOptions{OnOriginalRecord: sync.OnceFunc(func() {
+			close(readerStarted)
+			<-ctx.Done()
+		})}
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			InitWithContext(ctx, ifaces, "", processor, nil, nil)
+			InitWithContext(ctx, ifaces, "", processor, nil, nil, options)
 		}()
 
-		// Give it time to start
-		time.Sleep(100 * time.Millisecond)
+		startup := time.NewTimer(3 * time.Second)
+		defer startup.Stop()
+		for _, started := range []<-chan struct{}{consumerStarted, readerStarted} {
+			select {
+			case <-started:
+			case <-done:
+				t.Fatal("InitWithContext returned before capture started")
+			case <-startup.C:
+				t.Fatal("capture did not start")
+			}
+		}
 
 		// Cancel context
 		cancel()

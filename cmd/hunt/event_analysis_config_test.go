@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/eventconfig"
 	"github.com/endorses/lippycat/internal/pkg/filterpolicy"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -154,7 +155,7 @@ func TestHunterAnalysisCountDurationThresholdAndListDomains(t *testing.T) {
 	cases := map[string][]string{
 		"events.inventory.max_entries": {"0", "-1", "1.5", "1e1", `"+10"`, `"0x10"`, `" 10"`, `"18446744073709551616"`},
 		"events.ssh.max_bytes":         {"0", "-1", "0.5", "9223372036854775808"},
-		"events.dhcp.timeout":          {"0", "1", "0.5", `"0s"`, `"-0s"`, `"0.5ns"`, `"9223372036854775808ns"`},
+		"events.dhcp.timeout":          {"0", "1", "0.5", `"0s"`, `"-0s"`, `"0.5ns"`, `"` + durationfixture.Overflow() + `"`},
 		"events.dns.debounce":          {"1", "0.0", `"-0s"`, `"+0.5ns"`, `"PRIVATE"`},
 		"events.dns.threshold":         {"-0.1", "1.1", ".nan", ".inf", `"NaN"`, `" PRIVATE "`},
 		"events.dns.ports":             {"[]", "['0']", "['65536']", "[' 53']", "[53]", `"53"`},

@@ -11,6 +11,7 @@ import (
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -65,7 +66,7 @@ func TestHunterEventSpoolAgeSelectedFileFormsAndAliases(t *testing.T) {
 }
 
 func TestHunterEventSpoolAgeRejectsMalformedFileValuesAndNullAncestors(t *testing.T) {
-	for _, value := range []string{`"SECRET-invalid-duration"`, `""`, `" 1h"`, `"1h "`, "-1ns", "-0.5ns", "-0s", "0.5ns", "+0.5ns", "0.0000000001s", "9223372036854775808ns", "1", "0.0", "true", "false", "null", "[1h]", "{value: 1h}"} {
+	for _, value := range []string{`"SECRET-invalid-duration"`, `""`, `" 1h"`, `"1h "`, "-1ns", "-0.5ns", "-0s", "0.5ns", "+0.5ns", "0.0000000001s", durationfixture.Overflow(), "1", "0.0", "true", "false", "null", "[1h]", "{value: 1h}"} {
 		t.Run(value, func(t *testing.T) {
 			v, flags := eventSpoolAgeFixture(t)
 			loadEventSpoolAgeYAML(t, v, "events:\n  spool:\n    max_age: "+value+"\n")
@@ -110,7 +111,7 @@ func TestHunterEventSpoolAgeCanonicalEnvironmentAndExplicitZeroPrecedence(t *tes
 	got, err = resolveHunterEventSpoolMaxAge(v, flags)
 	require.NoError(t, err)
 	require.Zero(t, got, "explicit environment zero overrides file retention")
-	for _, invalid := range []string{"", "1", "true", " 1h", "1h ", "-1s", "-0", "-0.0s", "-0.5ns", "+0.5ns", "0.5ns", "SECRET-invalid", "9223372036854775808ns"} {
+	for _, invalid := range []string{"", "1", "true", " 1h", "1h ", "-1s", "-0", "-0.0s", "-0.5ns", "+0.5ns", "0.5ns", "SECRET-invalid", durationfixture.Overflow()} {
 		t.Setenv(eventSpoolMaxAgeEnvironment, invalid)
 		_, err = resolveHunterEventSpoolMaxAge(v, flags)
 		require.ErrorContains(t, err, eventSpoolMaxAgeKey)
@@ -132,7 +133,7 @@ func TestHunterEventSpoolAgeFlagPreservesDurationContractAndRejectsWithoutMutati
 	require.Equal(t, "24h0m0s", wrapper.String())
 	require.NoError(t, bindHunterEventSpoolMaxAge(v, flags))
 	require.Same(t, wrapper, flag.Value, "binding must be idempotent")
-	for _, invalid := range []string{"-1s", "-0", "-0s", "-0.0s", "-0.5ns", "0.5ns", "+0.5ns", "0.5ns0.5ns", "0.0000000001s", "SECRET-invalid", "9223372036854775808ns"} {
+	for _, invalid := range []string{"-1s", "-0", "-0s", "-0.0s", "-0.5ns", "0.5ns", "+0.5ns", "0.5ns0.5ns", "0.0000000001s", "SECRET-invalid", durationfixture.Overflow()} {
 		err := flags.Set("event-spool-max-age", invalid)
 		require.ErrorContains(t, err, eventSpoolMaxAgeKey)
 		require.False(t, flag.Changed)

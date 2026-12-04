@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/processor"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -63,7 +64,7 @@ func TestTapEventSpoolAgeReachesUpstreamWithExplicitPrecedence(t *testing.T) {
 	apply(0)
 	t.Setenv(env, "1.5s")
 	apply(1500 * time.Millisecond)
-	for _, invalid := range []string{"", "-0", "1", "0.5ns", "9223372036854775808ns", "SECRET"} {
+	for _, invalid := range []string{"", "-0", "1", "0.5ns", durationfixture.Overflow(), "SECRET"} {
 		t.Setenv(env, invalid)
 		err := applyTapEventTransportConfig(&processor.Config{}, nil)
 		require.ErrorContains(t, err, key)

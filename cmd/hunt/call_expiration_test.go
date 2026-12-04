@@ -11,6 +11,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +42,7 @@ func TestHunterCallExpirationFromSelectedConfig(t *testing.T) {
 		{name: "null", yaml: "hunter: {voip: {call_expiration_time: null}}", invalid: true},
 		{name: "invalid environment", env: "PRIVATE-value", invalid: true},
 		{name: "negative", env: "-1s", invalid: true},
-		{name: "overflow", env: "9223372036854775808ns", invalid: true},
+		{name: "overflow", env: durationfixture.Overflow(), invalid: true},
 		{name: "rounds to zero", env: "0.01ns", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

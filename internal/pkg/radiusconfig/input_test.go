@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/radius"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
@@ -98,7 +99,7 @@ func TestOrdinaryRADIUSSettingsRejectCoercionAndRedactMalformedValues(t *testing
 		{"ports", "'PRIVATE'"}, {"ports", "[+1812, 1813.0]"}, {"ports", "'+1812'"},
 		{"username", "true"}, {"operator_scope", "{PRIVATE: value}"},
 		{"line_id", "\"PRIVATE\\0\""}, {"attribute", "[10361]"},
-		{"cleanup_interval", "'0.0000000001s'"}, {"cleanup_interval", "'9223372036854775808ns'"},
+		{"cleanup_interval", "'0.0000000001s'"}, {"cleanup_interval", "'" + durationfixture.Overflow() + "'"},
 		{"quiet_guard", "'PRIVATE'"}, {"transaction_timeout", "30"},
 	} {
 		t.Run(tc.leaf+"/"+tc.value, func(t *testing.T) {

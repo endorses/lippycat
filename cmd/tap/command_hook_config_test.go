@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -71,7 +72,7 @@ func TestTapCommandHookLimitsConfigValues(t *testing.T) {
 		{name: "zero uses defaults", yaml: "{command_timeout: '0', command_concurrency: 0}"},
 		{name: "negative duration", yaml: "{command_timeout: '-10s'}", key: tapCommandTimeoutSetting.Key, discarded: "-10s"},
 		{name: "malformed duration", yaml: "{command_timeout: 'PRIVATE-value'}", key: tapCommandTimeoutSetting.Key, discarded: "PRIVATE-value"},
-		{name: "duration overflow", yaml: "{command_timeout: '9223372036854775808ns'}", key: tapCommandTimeoutSetting.Key, discarded: "9223372036854775808ns"},
+		{name: "duration overflow", yaml: "{command_timeout: '" + durationfixture.Overflow() + "'}", key: tapCommandTimeoutSetting.Key, discarded: durationfixture.Overflow()},
 		{name: "duration underflow", yaml: "{command_timeout: '0.1ns'}", key: tapCommandTimeoutSetting.Key, discarded: "0.1ns"},
 		{name: "nonstring duration", yaml: "{command_timeout: 20}", key: tapCommandTimeoutSetting.Key, discarded: "20"},
 		{name: "null duration", yaml: "{command_timeout: null}", key: tapCommandTimeoutSetting.Key, discarded: "null"},

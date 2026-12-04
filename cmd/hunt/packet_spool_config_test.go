@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunter/packetforwarding"
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -119,7 +120,7 @@ func TestHunterPacketSpoolAgeZeroAndRepresentability(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
-	for _, raw := range []string{"1", "0.0", `"-0s"`, `"-0.5ns"`, `"+0.5ns"`, `"0.5ns"`, `"9223372036854775808ns"`} {
+	for _, raw := range []string{"1", "0.0", `"-0s"`, `"-0.5ns"`, `"+0.5ns"`, `"0.5ns"`, `"` + durationfixture.Overflow() + `"`} {
 		t.Run(raw, func(t *testing.T) {
 			v := packetSpoolFixture(t)
 			loadEventSpoolAgeYAML(t, v, "packets:\n  spool:\n    max_age: "+raw)

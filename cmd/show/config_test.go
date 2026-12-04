@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -619,7 +620,7 @@ func TestShowConfigEffectiveEventSpoolAge(t *testing.T) {
 	require.Equal(t, "0s", row["requested"])
 	require.Equal(t, json.Number("0"), row["effective"], "zero keeps the age limit unlimited")
 	t.Setenv("LIPPYCAT_HUNTER_FORWARD_MODE", "packets")
-	for _, invalid := range []string{"0.5ns", "-0s", "9223372036854775808ns", "PRIVATE_INVALID_DURATION"} {
+	for _, invalid := range []string{"0.5ns", "-0s", durationfixture.Overflow(), "PRIVATE_INVALID_DURATION"} {
 		t.Setenv(env, invalid)
 		out, stderr, err := executeShowConfig(t, "--effective")
 		require.ErrorContains(t, err, key)

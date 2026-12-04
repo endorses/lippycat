@@ -14,6 +14,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/hunterconfig"
 	"github.com/endorses/lippycat/internal/pkg/reassembly"
 	"github.com/endorses/lippycat/internal/pkg/voip"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/spf13/pflag"
@@ -64,7 +65,7 @@ func TestHunterSIPIdleTimeoutPriorityAndDefault(t *testing.T) {
 	got, err = resolveHunterSIPIdleTimeout(v, flags)
 	require.NoError(t, err)
 	require.Equal(t, 123*time.Second, got)
-	for _, text := range []string{"-1s", "-0s", "0.1ns", "-0.1ns", "9223372036854775808ns", "17", ""} {
+	for _, text := range []string{"-1s", "-0s", "0.1ns", "-0.1ns", durationfixture.Overflow(), "17", ""} {
 		require.ErrorContains(t, flags.Set(hunterSIPIdleFlag, text), hunterSIPIdleKey)
 	}
 }
@@ -115,7 +116,7 @@ func TestHunterSIPIdleTimeoutRejectsInvalidSourcesBeforeResources(t *testing.T) 
 			require.Equal(t, voip.DefaultTCPSIPIdleTimeout, got)
 		})
 	}
-	for _, text := range []string{"", "17", "-1s", "-0s", "0.1ns", "9223372036854775808ns", "PRIVATE-bad"} {
+	for _, text := range []string{"", "17", "-1s", "-0s", "0.1ns", durationfixture.Overflow(), "PRIVATE-bad"} {
 		t.Run("env/"+text, func(t *testing.T) {
 			v, flags := sipIdleFixture(t)
 			t.Setenv(hunterSIPIdleEnvironment, text)

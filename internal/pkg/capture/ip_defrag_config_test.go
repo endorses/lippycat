@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/cmdutil"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -77,7 +78,7 @@ func TestIPDefragConfigurationRejectsExplicitInvalidValues(t *testing.T) {
 		for _, key := range keys {
 			values := []string{"0", "-1", "true", "1.5", "null", "[]", "{}", "'SECRET-invalid'", "'18446744073709551616'"}
 			if key == "stale_age" || key == "sweep_interval" {
-				values = append(values, "'0s'", "'-1s'", "''", "'9223372036854775808ns'")
+				values = append(values, "'0s'", "'-1s'", "''", "'"+durationfixture.Overflow()+"'")
 			}
 			for _, raw := range values {
 				t.Run(family+"/"+key+"/"+raw, func(t *testing.T) {

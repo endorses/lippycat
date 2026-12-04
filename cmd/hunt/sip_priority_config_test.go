@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/hunter"
+	"github.com/endorses/lippycat/internal/testutil/durationfixture"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -97,7 +98,7 @@ func TestHunterSIPPriorityRejectsMalformedSettings(t *testing.T) {
 		values []string
 	}{
 		{sipPromotionFlowsSetting.Key, []string{"0", "-1", "1.5", "true", "null", "[SECRET]", "{SECRET: true}", "' 3'", "'+3'", "'1e2'", "18446744073709551615"}},
-		{sipPromotionIdleSetting.Key, []string{"0", "1", "'0s'", "'-0s'", "'-1s'", "'0.5ns'", "'1hSECRET'", "' 1s'", "'9223372036854775808ns'", "true", "null", "[SECRET]", "{SECRET: true}"}},
+		{sipPromotionIdleSetting.Key, []string{"0", "1", "'0s'", "'-0s'", "'-1s'", "'0.5ns'", "'1hSECRET'", "' 1s'", "'" + durationfixture.Overflow() + "'", "true", "null", "[SECRET]", "{SECRET: true}"}},
 		{sipPortHintsSetting.Key, []string{"0", "1", "'yes'", "''", "null", "[SECRET]", "{SECRET: true}"}},
 		{sipPartialHintsSetting.Key, []string{"0", "1", "'yes'", "''", "null", "[SECRET]", "{SECRET: true}"}},
 		{sipCleartextPortsSetting.Key, []string{"5060", "[5060]", "['0']", "['65536']", "['+5060']", "['5e3']", "[' 5060']", "['']", "true", "null", "{SECRET: true}"}},
@@ -187,7 +188,7 @@ func TestHunterSIPPriorityRejectsMalformedEnvironment(t *testing.T) {
 		invalid          []string
 	}{
 		{sipPromotionFlowsSetting.Key, sipPromotionFlowsSetting.Environment, []string{"", "0", "-1", "+1", "1.5", "1e2", "SECRET"}},
-		{sipPromotionIdleSetting.Key, sipPromotionIdleSetting.Environment, []string{"", "0", "-1s", "0.5ns", "9223372036854775808ns", "SECRET"}},
+		{sipPromotionIdleSetting.Key, sipPromotionIdleSetting.Environment, []string{"", "0", "-1s", "0.5ns", durationfixture.Overflow(), "SECRET"}},
 		{sipPortHintsSetting.Key, sipPortHintsSetting.Environment, []string{"", "1", "on", "SECRET"}},
 		{sipPartialHintsSetting.Key, sipPartialHintsSetting.Environment, []string{"", "0", "off", "SECRET"}},
 		{sipCleartextPortsSetting.Key, sipCleartextPortsSetting.Environment, []string{"", "0", "65536", "5060,SECRET", "5060\n5070", "[5060]"}},

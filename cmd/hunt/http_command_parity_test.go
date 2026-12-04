@@ -360,7 +360,7 @@ func checkHTTPCommandReplayEvents(t *testing.T, directory string, requests map[s
 		require.Equal(t, "GET", record.Method)
 		require.Equal(t, "selected.test", record.Host)
 		require.Equal(t, want.status, record.Status)
-		require.InDelta(t, float64(want.at.UnixNano())/1e9, record.Timestamp, 1e-6)
+		require.InDelta(t, float64(want.at.UnixNano())/1e9, record.Timestamp, 1e-6, "HTTP record %s", scanner.Text())
 	}
 	require.NoError(t, scanner.Err())
 	require.Len(t, seen, len(requests))

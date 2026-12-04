@@ -48,7 +48,9 @@ func (r *Runtime) ObserveSelectedNativeHTTPRequest(source Source, request httpca
 	source.nativeLive = r.separateLiveRetention()
 	transport := &data.PacketMetadata{SrcIp: request.Network.Src().String(), DstIp: request.Network.Dst().String(),
 		SrcPort: uint32(flowPort(request.Transport.Src())), DstPort: uint32(flowPort(request.Transport.Dst())), Transport: "tcp"}
-	env, err := r.envelope(source, transport, request.CaptureTime, source.CaptureScope, source.Partial)
+	// Replay parser callbacks can arrive ahead of previously selected raw
+	// packets. They do not advance the replay domain's identity expiry.
+	env, err := r.envelopeForObservation(source, transport, request.CaptureTime, source.CaptureScope, source.Partial, request.Replay)
 	if err != nil {
 		return err
 	}

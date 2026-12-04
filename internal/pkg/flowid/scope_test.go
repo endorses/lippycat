@@ -90,3 +90,41 @@ func TestInvalidScopedLookupDoesNotMutateCacheOrExpirePeers(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, before, c.Stats())
 }
+
+func TestUnorderedIdentityExpiresOnlyTheObservedFlow(t *testing.T) {
+	c, err := NewCache(Config{MaxEntries: 2, IdleTimeout: time.Minute})
+	require.NoError(t, err)
+	at := time.Unix(100, 0)
+	scope := Scope{1}
+	earlier := flow(ProtocolTCP, "192.0.2.1", 42000, "192.0.2.2", 443)
+	later := flow(ProtocolTCP, "192.0.2.1", 42001, "192.0.2.2", 443)
+	first, err := c.LookupObservedDomainScoped(earlier, at, clockdomain.Replay, scope)
+	require.NoError(t, err)
+	start := at.Add(15 * time.Minute)
+	env := events.Envelope{Flow: later, Timestamp: start}
+	laterFirst, err := c.EnrichUnorderedDomainScoped(env, start, clockdomain.Replay, scope)
+	require.NoError(t, err)
+	require.Zero(t, c.Stats().Expired)
+
+	// An older asynchronous completion cannot move the entry's idle deadline back.
+	backward, err := c.EnrichUnorderedDomainScoped(env, start.Add(-time.Minute), clockdomain.Replay, scope)
+	require.NoError(t, err)
+	require.Equal(t, laterFirst.UID, backward.UID)
+	beforeDeadline, err := c.EnrichUnorderedDomainScoped(env, start.Add(time.Minute-time.Nanosecond), clockdomain.Replay, scope)
+	require.NoError(t, err)
+	require.Equal(t, laterFirst.UID, beforeDeadline.UID)
+	newAt := start.Add(2*time.Minute - time.Nanosecond)
+	env.Timestamp = newAt
+	laterNext, err := c.EnrichUnorderedDomainScoped(env, newAt, clockdomain.Replay, scope)
+	require.NoError(t, err)
+	require.NotEqual(t, laterFirst.UID, laterNext.UID)
+	require.Equal(t, newAt, laterNext.Timestamp)
+	require.EqualValues(t, 1, c.Stats().Expired)
+
+	stillFirst, err := c.LookupObservedDomainScoped(earlier, at, clockdomain.Replay, scope)
+	require.NoError(t, err)
+	require.Equal(t, first, stillFirst)
+	c.ExpireDomain(at.Add(time.Minute), clockdomain.Replay)
+	require.EqualValues(t, 2, c.Stats().Expired)
+	require.Equal(t, 1, c.Stats().Size)
+}

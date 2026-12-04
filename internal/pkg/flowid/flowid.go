@@ -252,17 +252,17 @@ func (c *Cache) LookupObserved(flow events.FlowTuple, now time.Time) (Identity, 
 
 // LookupObservedDomain isolates clock expiry while sharing global capacity and LRU pressure.
 func (c *Cache) LookupObservedDomain(flow events.FlowTuple, now time.Time, domain clockdomain.Domain) (Identity, error) {
-	return c.lookupObservedDomain(flow, now, domain, Scope{}, false)
+	return c.lookupObservedDomain(flow, now, domain, Scope{}, false, true)
 }
 
 // LookupObservedDomainScoped isolates identities by observation namespace. Every
 // scope, including zero, is distinct from the legacy unscoped APIs. All scopes
 // share the configured capacity, LRU and selected-domain expiry.
 func (c *Cache) LookupObservedDomainScoped(flow events.FlowTuple, now time.Time, domain clockdomain.Domain, scope Scope) (Identity, error) {
-	return c.lookupObservedDomain(flow, now, domain, scope, true)
+	return c.lookupObservedDomain(flow, now, domain, scope, true, true)
 }
 
-func (c *Cache) lookupObservedDomain(flow events.FlowTuple, now time.Time, domain clockdomain.Domain, scope Scope, scoped bool) (Identity, error) {
+func (c *Cache) lookupObservedDomain(flow events.FlowTuple, now time.Time, domain clockdomain.Domain, scope Scope, scoped, sweepDomain bool) (Identity, error) {
 	if !domain.ValidRetention() {
 		return Identity{}, fmt.Errorf("invalid clock domain")
 	}
@@ -273,14 +273,22 @@ func (c *Cache) lookupObservedDomain(flow events.FlowTuple, now time.Time, domai
 	c.lookups.Add(1)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.expireLocked([]clockdomain.Frontier{{Domain: domain, Now: now}})
+	if sweepDomain {
+		c.expireLocked([]clockdomain.Frontier{{Domain: domain, Now: now}})
+	}
 	scopedKey := cacheKey{flow: key, domain: domain, scope: scope, scoped: scoped}
 	if elem, ok := c.entries[scopedKey]; ok {
 		item := elem.Value.(*entry)
-		item.lastSeen = now
-		c.lru.MoveToFront(elem)
-		c.hits.Add(1)
-		return item.identity, nil
+		if sweepDomain || item.lastSeen.Add(c.cfg.IdleTimeout).After(now) {
+			if sweepDomain || now.After(item.lastSeen) {
+				item.lastSeen = now
+			}
+			c.lru.MoveToFront(elem)
+			c.hits.Add(1)
+			return item.identity, nil
+		}
+		c.removeLocked(elem)
+		c.expired.Add(1)
 	}
 	c.misses.Add(1)
 	communityID := calculateCommunityID(key, c.cfg.Seed)
@@ -328,6 +336,19 @@ func (c *Cache) EnrichObservedDomain(env events.Envelope, retentionTime time.Tim
 // in a validated caller-supplied observation namespace.
 func (c *Cache) EnrichObservedDomainScoped(env events.Envelope, retentionTime time.Time, domain clockdomain.Domain, scope Scope) (events.Envelope, error) {
 	identity, err := c.LookupObservedDomainScoped(env.Flow, retentionTime, domain, scope)
+	if err != nil {
+		return env, err
+	}
+	env.UID, env.CommunityID = identity.UID, identity.CommunityID
+	return env, nil
+}
+
+// EnrichUnorderedDomainScoped attaches identity and applies idle expiry to
+// this flow only. An asynchronous completion may arrive ahead of buffered
+// packets from other flows. Ordered observations or ExpireDomains advance
+// expiry for the rest of the domain. Capacity and LRU pressure stay shared.
+func (c *Cache) EnrichUnorderedDomainScoped(env events.Envelope, retentionTime time.Time, domain clockdomain.Domain, scope Scope) (events.Envelope, error) {
+	identity, err := c.lookupObservedDomain(env.Flow, retentionTime, domain, scope, true, false)
 	if err != nil {
 		return env, err
 	}

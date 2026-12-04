@@ -1142,6 +1142,10 @@ func (r *Runtime) observationIdentityScope(source Source, env events.Envelope) (
 }
 
 func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Time, scope events.CaptureScope, partial bool, packets ...gopacket.Packet) (events.Envelope, error) {
+	return r.envelopeForObservation(source, meta, ts, scope, partial, false, packets...)
+}
+
+func (r *Runtime) envelopeForObservation(source Source, meta *data.PacketMetadata, ts time.Time, scope events.CaptureScope, partial, unordered bool, packets ...gopacket.Packet) (events.Envelope, error) {
 	env, err := baseEnvelope(source, meta, ts, scope, partial)
 	if err != nil {
 		return events.Envelope{}, err
@@ -1188,6 +1192,9 @@ func (r *Runtime) envelope(source Source, meta *data.PacketMetadata, ts time.Tim
 		retentionTime = r.liveFlowClocks.local
 	case clockdomain.RemoteLiveFlow:
 		retentionTime = r.liveFlowClocks.remoteExpiry
+	}
+	if unordered {
+		return r.identity.EnrichUnorderedDomainScoped(env, retentionTime, domain, identityScope)
 	}
 	return r.identity.EnrichObservedDomainScoped(env, retentionTime, domain, identityScope)
 }

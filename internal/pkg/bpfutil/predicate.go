@@ -2,6 +2,7 @@ package bpfutil
 
 import (
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -53,6 +54,9 @@ func (p Predicate) CompileOffline(link layers.LinkType, snaplen int) (*OfflinePr
 					return nil, ErrLiveCaptureRequired
 				}
 				return nil, errors.New("capture predicate is invalid for the input link type")
+			}
+			if runtime.GOOS == "linux" && hasSocketAncillaryLoads(program.Instructions()) {
+				return nil, ErrLiveCaptureRequired
 			}
 			programs = append(programs, program)
 		}

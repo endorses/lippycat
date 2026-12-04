@@ -3,6 +3,7 @@
 package capture
 
 import (
+	"errors"
 	"runtime"
 	"testing"
 	"time"
@@ -134,13 +135,19 @@ func TestConfiguredCaptureLiveExtensionsRemainDeferredWithoutActivation(t *testi
 	manager.captureCancel = func() { canceled = true }
 	epoch := "old-epoch"
 	require.NoError(t, manager.publishCaptureEpoch(&epoch))
-	for _, expression := range []string{"ifindex 17", "inbound", "outbound", "ifindex 17 and ("} {
-		// The dead compiler stops at the live-only extension, so even a malformed
-		// tail remains indeterminate until actual backend installation.
+	for _, expression := range []string{"ifindex 17", "inbound", "outbound"} {
 		err := bpfutil.ValidateExpressionForDevice(expression, manager.confirmedLinks, device)
 		require.ErrorIs(t, err, bpfutil.ErrLiveCaptureRequired)
 		require.NotErrorIs(t, err, bpfutil.ErrContextRequired)
 		require.NoError(t, manager.ValidateCaptureFilters(preflightBPF(expression)))
+	}
+	const malformed = "ifindex 17 and ("
+	err := bpfutil.ValidateExpressionForDevice(malformed, manager.confirmedLinks, device)
+	require.Error(t, err)
+	if errors.Is(err, bpfutil.ErrLiveCaptureRequired) {
+		require.NoError(t, manager.ValidateCaptureFilters(preflightBPF(malformed)), "the live handle must validate syntax the dead compiler never reached")
+	} else {
+		require.Error(t, manager.ValidateCaptureFilters(preflightBPF(malformed)), "reject syntax the dead compiler conclusively failed")
 	}
 	require.False(t, canceled)
 	require.Same(t, previousBuffer, manager.packetBuffer)

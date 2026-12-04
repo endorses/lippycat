@@ -9,6 +9,8 @@ import (
 )
 
 const (
+	linuxSocketAncillaryOffset = 0xfffff000 // Linux SKF_AD_OFF (-0x1000)
+
 	loadWord    = 0x20
 	loadHalf    = 0x28
 	loadByte    = 0x30
@@ -121,9 +123,9 @@ type ethernetWire struct {
 }
 
 func ancillary(extension bpf.Extension) nativeInstruction {
-	// Linux SKF_AD_OFF is -0x1000. The classic extension returns its value
-	// as a host-order u32, including TPID (ETH_P_8021Q/8021AD) and TCI.
-	return nativeInstruction{Code: loadWord, K: 0xfffff000 + uint32(extension)}
+	// The classic extension returns its value as a host-order u32, including
+	// TPID (ETH_P_8021Q/8021AD) and TCI.
+	return nativeInstruction{Code: loadWord, K: linuxSocketAncillaryOffset + uint32(extension)}
 }
 
 func (w ethernetWire) sequence(next int, code ...nativeInstruction) int {

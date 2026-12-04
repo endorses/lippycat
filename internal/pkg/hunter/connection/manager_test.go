@@ -119,9 +119,13 @@ func TestRegisterEventModeWithLegacyProcessorExplicitlyFallsBackToPackets(t *tes
 
 	require.NoError(t, manager.register())
 	require.True(t, client.request.GetEventForwarding().GetAllowPacketFallback())
-	require.Equal(t, "packets", manager.config.ForwardMode)
+	require.Equal(t, management.ForwardingMode_FORWARDING_MODE_EVENTS, client.request.GetEventForwarding().GetRequestedMode())
+	require.Equal(t, "events", manager.config.ForwardMode)
 	require.Equal(t, management.ForwardingMode_FORWARDING_MODE_PACKETS, manager.acceptedMode)
 	require.Equal(t, management.ForwardingMode_FORWARDING_MODE_PACKETS, <-manager.modeReady)
+
+	require.NoError(t, manager.register())
+	require.Equal(t, management.ForwardingMode_FORWARDING_MODE_PACKETS, client.request.GetEventForwarding().GetRequestedMode())
 }
 
 type mockCaptureManager struct {

@@ -209,6 +209,7 @@ type Manager struct {
 	eventForwarderMu   sync.RWMutex
 	acceptedPayload    atomic.Int32
 	acceptedMode       management.ForwardingMode
+	packetModeAccepted bool // Sticky registration choice, owned by the connection manager.
 	modeReady          chan management.ForwardingMode
 	startupError       chan error
 
@@ -763,10 +764,10 @@ func (m *Manager) setCooldownSelection() {
 }
 
 func (m *Manager) publishAcceptedMode() {
-	m.acceptedPayload.Store(int32(m.acceptedMode))
 	if m.acceptedMode == management.ForwardingMode_FORWARDING_MODE_PACKETS {
-		m.config.ForwardMode = "packets"
+		m.packetModeAccepted = true
 	}
+	m.acceptedPayload.Store(int32(m.acceptedMode))
 	select {
 	case m.modeReady <- m.acceptedMode:
 	default:
@@ -980,6 +981,12 @@ func (m *Manager) register() error {
 	if m.setupFenced() {
 		return ErrConnectionDraining
 	}
+	forwardMode := m.config.ForwardMode
+	// An accepted packet fallback stays active on subsequent registrations.
+	// Keep Config immutable while packet pass workers read it.
+	if m.packetModeAccepted {
+		forwardMode = "packets"
+	}
 	if m.config.PreserveFragmentOriginals && m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil) {
 		return packetwire.ErrFragmentOriginalsUnsupported
 	}
@@ -995,18 +1002,18 @@ func (m *Manager) register() error {
 	}
 	if tcpOriginalsVersion != 0 && (m.config.OpenPacketStream == nil && (!m.config.VoIPMode || m.config.BestEffortReplayIdentity == nil ||
 		m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || m.config.PreserveLiveTCPOriginals) || m.config.EventFallbackToPackets ||
-		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
+		forwardMode != "" && forwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
 		m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
 		return packetwire.ErrOfflineTCPOriginalsUnsupported
 	}
 	if m.config.PreserveLiveTCPOriginals && (m.config.BestEffortReplayIdentity != nil || m.config.OpenPacketStream == nil &&
 		(!m.config.VoIPMode || m.config.PreserveFragmentOriginals || m.config.PreserveLiveFragmentOriginals || tcpOriginalsVersion != 0) || m.config.EventFallbackToPackets ||
-		m.config.ForwardMode != "" && m.config.ForwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
+		forwardMode != "" && forwardMode != "packets" || !m.config.TLSEnabled || m.config.TLSSkipVerify ||
 		m.config.TLSCertFile == "" || m.config.TLSKeyFile == "") {
 		return packetwire.ErrLiveTCPOriginalsUnsupported
 	}
 	if m.config.PreserveLiveFragmentOriginals {
-		if m.config.BestEffortReplayIdentity != nil || m.config.ForwardMode != "" && m.config.ForwardMode != "packets" ||
+		if m.config.BestEffortReplayIdentity != nil || forwardMode != "" && forwardMode != "packets" ||
 			!m.config.TLSEnabled || m.config.TLSSkipVerify || m.config.TLSCertFile == "" || m.config.TLSKeyFile == "" {
 			return packetwire.ErrLiveFragmentOriginalsUnsupported
 		}
@@ -1014,7 +1021,7 @@ func (m *Manager) register() error {
 			return packetwire.ErrLiveFragmentOriginalsUnsupported
 		}
 	}
-	if m.config.BestEffortReplayIdentity != nil && (m.config.OpenPacketStream != nil || m.config.ForwardMode == "events") {
+	if m.config.BestEffortReplayIdentity != nil && (m.config.OpenPacketStream != nil || forwardMode == "events") {
 		return errors.New("best-effort replay requires ordinary packet transport")
 	}
 	m.packetMu.Lock()
@@ -1046,7 +1053,7 @@ func (m *Manager) register() error {
 	filterTypes := sharedfilter.CaptureFilterCatalogWithHTTP(m.config.SupportedFilterTypes, m.config.VoIPMode, m.config.RADIUSIngress, true, m.config.HTTPSelection)
 
 	requestedMode := management.ForwardingMode_FORWARDING_MODE_PACKETS
-	if m.config.ForwardMode == "events" {
+	if forwardMode == "events" {
 		requestedMode = management.ForwardingMode_FORWARDING_MODE_EVENTS
 	}
 	var radiusVersion uint32

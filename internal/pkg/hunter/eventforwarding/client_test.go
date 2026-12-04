@@ -164,6 +164,32 @@ func TestServeSendFailureCancelsBlockedControlDelivery(t *testing.T) {
 	}
 }
 
+func TestServeBatchSendEOFAfterCancellationKeepsCustody(t *testing.T) {
+	client, spool := newTestClient(t)
+	_, err := client.Enqueue(ingressBatch(1))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	controls := &fakeStream{controls: make(chan *eventsv1.EventIngressControl, 1)}
+	controls.controls <- &eventsv1.EventIngressControl{
+		Kind:            eventsv1.EventIngressControlKind_EVENT_INGRESS_CONTROL_KIND_ACCEPTED,
+		AcceptedProfile: eventsv1.IngressProfile_INGRESS_PROFILE_RELIABLE,
+	}
+	stream := rejectionWireStream{
+		recv: controls.Recv,
+		send: func(message *eventsv1.EventIngressMessage) error {
+			if message.GetBatch() == nil {
+				return nil
+			}
+			cancel()
+			return io.EOF
+		},
+	}
+	require.ErrorIs(t, client.Serve(ctx, stream, fakeStreamCancel(controls)), context.Canceled)
+	require.Len(t, spool.Batches(), 1)
+}
+
 func TestServeRejectsLateBatchBelowSentHighWater(t *testing.T) {
 	client, spool := newTestClient(t)
 	result, err := client.Enqueue(ingressBatch(2))

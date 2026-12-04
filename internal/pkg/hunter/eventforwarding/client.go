@@ -662,6 +662,10 @@ serveLoop:
 				c.delivery.recordAttempt(next.BatchSequence, uint64(len(next.Events)))
 				if err := stream.Send(&eventsv1.EventIngressMessage{Message: &eventsv1.EventIngressMessage_Batch{Batch: next}}); err != nil {
 					preserveReceiveRejection = errors.Is(err, io.EOF)
+					if ctxErr := ctx.Err(); preserveReceiveRejection && ctxErr != nil {
+						// gRPC can return EOF from Send when the caller cancels the stream.
+						return ctxErr
+					}
 					return fmt.Errorf("serve event forwarding: send batch %d: %w", sequence, err)
 				}
 				highestSent = sequence

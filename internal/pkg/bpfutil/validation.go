@@ -2,6 +2,7 @@ package bpfutil
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
@@ -66,7 +67,7 @@ func validateExpression(expression string, links []layers.LinkType, compile func
 	}
 	if len(links) > 0 {
 		for _, link := range links {
-			if _, err := compile(link, pcaptypes.MaxPcapSnapshotLen, expression); err != nil {
+			if _, err := checkedDeadProgram(compile(link, pcaptypes.MaxPcapSnapshotLen, expression)); err != nil {
 				if compilerNeedsContext(err) {
 					contextRequired = true
 					continue
@@ -81,7 +82,7 @@ func validateExpression(expression string, links []layers.LinkType, compile func
 		return contextError()
 	}
 	for _, link := range provisionalLinkTypes() {
-		if _, err := compile(link, pcaptypes.MaxPcapSnapshotLen, expression); err == nil {
+		if _, err := checkedDeadProgram(compile(link, pcaptypes.MaxPcapSnapshotLen, expression)); err == nil {
 			return nil
 		} else if compilerNeedsContext(err) {
 			contextRequired = true
@@ -96,7 +97,29 @@ func validateExpression(expression string, links []layers.LinkType, compile func
 }
 
 func compilerNeedsLiveCapture(err error) bool {
-	return err != nil && strings.HasPrefix(err.Error(), "not a live capture, ")
+	return errors.Is(err, ErrLiveCaptureRequired) || err != nil && strings.HasPrefix(err.Error(), "not a live capture, ")
+}
+
+func checkedDeadProgram(program []pcap.BPFInstruction, err error) ([]pcap.BPFInstruction, error) {
+	if err == nil && runtime.GOOS == "linux" && hasSocketAncillaryLoads(program) {
+		return nil, ErrLiveCaptureRequired
+	}
+	return program, err
+}
+
+// Some libpcap versions emit socket ancillary loads on a dead handle. Those
+// loads require Linux's in-kernel interpreter. Packet-backed metadata, such as
+// the interface index stored in a Linux cooked v2 header, remains usable offline.
+func hasSocketAncillaryLoads(program []pcap.BPFInstruction) bool {
+	for _, instruction := range program {
+		switch instruction.Code {
+		case loadWord, loadHalf, loadByte:
+			if instruction.K >= linuxSocketAncillaryOffset {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Recognize only explicit libpcap context diagnostics, never a caller-provided
@@ -106,7 +129,7 @@ func compilerNeedsContext(err error) bool {
 		return false
 	}
 	message := err.Error()
-	for _, prefix := range []string{"unknown host '", "unknown network '", "unknown port '", "unknown Ethernet-like host '", "netmask not known,"} {
+	for _, prefix := range []string{"unknown host '", "unknown network '", "unknown port '", "unknown Ethernet-like host '", "unknown ether host '", "unknown ether host: ", "netmask not known,"} {
 		if strings.HasPrefix(message, prefix) {
 			return true
 		}
@@ -165,7 +188,7 @@ func ValidateLivePredicate(p *Predicate, links []layers.LinkType, device string)
 	var unproved bool
 	for _, link := range links {
 		_, err := p.CompileLive(func(clause string) ([]pcap.BPFInstruction, error) {
-			return compile(link, pcaptypes.MaxPcapSnapshotLen, clause)
+			return checkedDeadProgram(compile(link, pcaptypes.MaxPcapSnapshotLen, clause))
 		})
 		switch {
 		case err == nil:

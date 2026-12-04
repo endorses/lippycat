@@ -293,10 +293,11 @@ func (p pcapBpfProgram) free() {
 }
 
 func (p pcapBpfProgram) toBPFInstruction() []BPFInstruction {
-	bpfInsn := (*[bpfInstructionBufferSize]C.struct_bpf_insn)(unsafe.Pointer(p.bf_insns))[0:p.bf_len:p.bf_len]
-	bpfInstruction := make([]BPFInstruction, len(bpfInsn), len(bpfInsn))
+	bpfInstruction := make([]BPFInstruction, int(p.bf_len))
+	base := unsafe.Pointer(p.bf_insns)
 
-	for i, v := range bpfInsn {
+	for i := range bpfInstruction {
+		v := (*C.struct_bpf_insn)(unsafe.Pointer(uintptr(base) + uintptr(i)*unsafe.Sizeof(C.struct_bpf_insn{})))
 		bpfInstruction[i].Code = uint16(v.code)
 		bpfInstruction[i].Jt = uint8(v.jt)
 		bpfInstruction[i].Jf = uint8(v.jf)

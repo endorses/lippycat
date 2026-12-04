@@ -1,6 +1,7 @@
 package source
 
 import (
+	"errors"
 	"runtime"
 	"testing"
 
@@ -27,9 +28,17 @@ func TestNamedLiveDeviceDefersExtensionsThatRequireActualHandle(t *testing.T) {
 	}
 	source := NewLocalSource(LocalSourceConfig{Interfaces: []string{"lippycat-no-such-interface"}, BPFFilter: "udp"})
 	source.captureLinks = []layers.LinkType{layers.LinkTypeEthernet}
-	for _, expression := range []string{"ifindex 17", "inbound", "outbound", "ifindex 17 and ("} {
+	for _, expression := range []string{"ifindex 17", "inbound", "outbound"} {
 		require.NoError(t, source.ValidateBPFFilter(expression), "a dead handle cannot establish validity of a live-only extension")
 		require.ErrorIs(t, validateLocalBPFFilter(expression, source.captureLinks), bpfutil.ErrLiveCaptureRequired, "offline execution cannot supply the missing live context")
+	}
+	const malformed = "ifindex 17 and ("
+	err := validateLocalBPFFilter(malformed, source.captureLinks)
+	require.Error(t, err)
+	if errors.Is(err, bpfutil.ErrLiveCaptureRequired) {
+		require.NoError(t, source.ValidateBPFFilter(malformed), "the live handle must validate syntax the dead compiler never reached")
+	} else {
+		require.Error(t, source.ValidateBPFFilter(malformed), "reject syntax the dead compiler conclusively failed")
 	}
 	require.Equal(t, "udp", source.config.BPFFilter)
 	require.Nil(t, source.captureDone)

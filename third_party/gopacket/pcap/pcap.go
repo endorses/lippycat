@@ -662,6 +662,13 @@ func (b *BPF) String() string {
 	return b.orig
 }
 
+// Instructions returns a detached copy of the exact compiled filter program.
+func (b *BPF) Instructions() []BPFInstruction {
+	instructions := b.bpf.bpf.toBPFInstruction()
+	runtime.KeepAlive(b)
+	return instructions
+}
+
 // Matches returns true if the given packet data matches this filter.
 func (b *BPF) Matches(ci gopacket.CaptureInfo, data []byte) bool {
 	return b.pcapOfflineFilter(ci, data)

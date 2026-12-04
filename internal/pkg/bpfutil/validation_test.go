@@ -27,11 +27,17 @@ func TestLiveOnlyExpressionRemainsIndeterminateOnDeadDeviceCompiler(t *testing.T
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux live BPF extensions")
 	}
-	for _, expression := range []string{"ifindex 17", "inbound", "outbound", "ifindex 17 and ("} {
+	for _, expression := range []string{"ifindex 17", "inbound", "outbound"} {
 		err := ValidateExpression(expression, []layers.LinkType{layers.LinkTypeEthernet})
 		require.ErrorIs(t, err, ErrLiveCaptureRequired)
 		require.NotErrorIs(t, err, ErrContextRequired)
 		require.ErrorIs(t, ValidateExpressionForDevice(expression, []layers.LinkType{layers.LinkTypeEthernet}, "lippycat-no-such-interface"), ErrLiveCaptureRequired)
+		predicate := Predicate{All: []string{"udp", expression}}
+		require.ErrorIs(t, ValidateLivePredicate(&predicate, []layers.LinkType{layers.LinkTypeEthernet}, ""), ErrLiveCaptureRequired)
+		_, err = predicate.CompileOffline(layers.LinkTypeEthernet, 65535)
+		require.ErrorIs(t, err, ErrLiveCaptureRequired)
+		_, err = predicate.CompileOffline(layers.LinkTypeLinuxSLL2, 65535)
+		require.NoError(t, err, "cooked v2 captures retain direction and interface index in their packet headers")
 	}
 	err := validateExpression("independent test expression", []layers.LinkType{layers.LinkTypeEthernet, layers.LinkTypeLinuxSLL2}, func(link layers.LinkType, _ int, _ string) ([]pcap.BPFInstruction, error) {
 		if link == layers.LinkTypeEthernet {
@@ -41,6 +47,22 @@ func TestLiveOnlyExpressionRemainsIndeterminateOnDeadDeviceCompiler(t *testing.T
 	})
 	require.ErrorIs(t, err, ErrContextRequired)
 	require.ErrorIs(t, err, ErrLiveCaptureRequired, "a live-only failure must not hide a separate unresolved source context")
+}
+
+func TestDeadCompilerRejectsSocketMetadataLoadsButNotLargeConstants(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux classic BPF socket ancillary offsets")
+	}
+	links := []layers.LinkType{layers.LinkTypeEthernet}
+	compile := func(instruction pcap.BPFInstruction) func(layers.LinkType, int, string) ([]pcap.BPFInstruction, error) {
+		return func(_ layers.LinkType, _ int, _ string) ([]pcap.BPFInstruction, error) {
+			return []pcap.BPFInstruction{instruction, {Code: bpfRetK, K: 65535}}, nil
+		}
+	}
+	for _, code := range []uint16{loadWord, loadHalf, loadByte} {
+		require.ErrorIs(t, validateExpression("compiled", links, compile(pcap.BPFInstruction{Code: code, K: linuxSocketAncillaryOffset + 8})), ErrLiveCaptureRequired)
+	}
+	require.NoError(t, validateExpression("compiled", links, compile(pcap.BPFInstruction{Code: bpfLoadImm, K: linuxSocketAncillaryOffset + 8})))
 }
 
 func TestDeviceExpressionValidationUsesRealNetmaskAndRejectsMaskedSyntax(t *testing.T) {
@@ -99,11 +121,24 @@ func TestValidateExpressionDoesNotPretendUnknownLinkCanCompile(t *testing.T) {
 }
 
 func TestValidateExpressionDistinguishesContextFromDefiniteFailure(t *testing.T) {
-	for _, expression := range []string{"ip broadcast", "host edge-private.invalid", "net edge-private.invalid", "tcp port lippycat-no-such-service", "gateway edge-private.invalid"} {
+	for _, expression := range []string{"ip broadcast", "host edge-private.invalid", "net edge-private.invalid", "tcp port lippycat-no-such-service"} {
 		for _, links := range [][]layers.LinkType{nil, {layers.LinkTypeEthernet}} {
 			err := ValidateExpression(expression, links)
 			require.ErrorIs(t, err, ErrContextRequired, expression)
 			require.NotContains(t, err.Error(), "edge-private")
+		}
+	}
+	const gateway = "gateway edge-private.invalid"
+	for _, links := range [][]layers.LinkType{nil, {layers.LinkTypeEthernet}} {
+		_, compilerErr := pcap.CompileBPFFilter(layers.LinkTypeEthernet, 65535, gateway)
+		require.Error(t, compilerErr)
+		err := ValidateExpression(gateway, links)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "edge-private")
+		if compilerErr.Error() == "'gateway' not supported in this configuration" {
+			require.NotErrorIs(t, err, ErrContextRequired, "some libpcap builds disable gateway syntax entirely")
+		} else {
+			require.ErrorIs(t, err, ErrContextRequired)
 		}
 	}
 	// libpcap reports missing source context before it can reach this malformed

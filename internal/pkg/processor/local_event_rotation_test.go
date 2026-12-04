@@ -5,18 +5,22 @@ package processor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/management"
+	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/capture/pcaptypes"
 	"github.com/endorses/lippycat/internal/pkg/events"
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	"github.com/endorses/lippycat/internal/pkg/hunter"
 	localfilter "github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/google/gopacket/pcap"
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,6 +57,24 @@ func (p *rotationCommitToken) ValidateBaseline() error {
 		return baseline.ValidateBaseline()
 	}
 	return nil
+}
+
+type rotationCaptureInstaller struct{ closeInput func() error }
+
+func (i rotationCaptureInstaller) Prepare(ctx context.Context, _ *pcap.Handle, _, _ string) (capture.PreparedFilter, error) {
+	stop := context.AfterFunc(ctx, func() { _ = i.closeInput() })
+	return rotationCaptureInput{closeInput: i.closeInput, stop: stop}, nil
+}
+
+type rotationCaptureInput struct {
+	closeInput func() error
+	stop       func() bool
+}
+
+func (rotationCaptureInput) Activate() error { return nil }
+func (i rotationCaptureInput) Close() error {
+	i.stop()
+	return i.closeInput()
 }
 
 func TestTapProducerIdentityPublishesOnlyAfterApplicationCommit(t *testing.T) {
@@ -99,14 +121,28 @@ func TestRunningTapRejectedApplicationDoesNotPublishNewEventIdentity(t *testing.
 	config.ProcessorID = p.config.ProcessorID
 	config.BufferSize = 8
 	config.BatchBuffer = 1
-	path := processorFinitePCAP(t, false)
+	input, err := os.ReadFile(processorFinitePCAP(t, false))
+	require.NoError(t, err)
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	closeInput := sync.OnceValue(writer.Close)
+	t.Cleanup(func() {
+		require.NoError(t, closeInput())
+		require.NoError(t, reader.Close())
+	})
+	// Hold the pcap reader open through policy validation. The capture
+	// generation's cancellation closes the writer to unblock quiescence.
+	_, err = writer.Write(input)
+	require.NoError(t, err)
+	config.FilterInstaller = rotationCaptureInstaller{closeInput: closeInput}
 	var opens atomic.Int32
 	config.CaptureInterfaces = func() []pcaptypes.PcapInterface {
-		opens.Add(1)
-		file, err := os.Open(path)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, file.Close()) })
-		return []pcaptypes.PcapInterface{pcaptypes.CreateOfflineInterface(file)}
+		if opens.Add(1) != 1 {
+			return nil
+		}
+		// The fixture participates in live generation setup while opening only
+		// a pcap file handle. Libpcap owns a separate descriptor for the pipe.
+		return []pcaptypes.PcapInterface{&phase9CaptureInterface{path: fmt.Sprintf("/dev/fd/%d", reader.Fd())}}
 	}
 	local := source.NewLocalSource(config)
 	require.NoError(t, app.SetSourceID(local.SourceID()))
@@ -134,7 +170,13 @@ func TestRunningTapRejectedApplicationDoesNotPublishNewEventIdentity(t *testing.
 			}
 		}
 	})
+	select {
+	case <-local.InitialCaptureReady():
+	case <-time.After(5 * time.Second):
+		t.Fatal("tap did not activate capture")
+	}
 	require.Eventually(t, func() bool { return local.Stats().PacketsCaptured == 3 }, 5*time.Second, time.Millisecond)
+	require.True(t, local.CaptureReady())
 	old := p.eventProducers.Assign(events.NewDNSEvent(events.Envelope{NodeID: p.config.ProcessorID})).Envelope()
 	probe.fail = errors.New("running application commit rejected")
 	probe.beforeCommit = func() {

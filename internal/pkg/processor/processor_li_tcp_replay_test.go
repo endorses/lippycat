@@ -48,9 +48,8 @@ func TestProcessorTapReplaysTCPReusePCAPToMDF(t *testing.T) {
 			t.Run(fmt.Sprintf("trailing-RST=%t/reverse=%t", trailingRST, reverse), func(t *testing.T) {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")
 				require.NoError(t, err)
-				address, port := listener.Addr().String(), listener.Addr().(*net.TCPAddr).Port
-				require.NoError(t, listener.Close())
-				mdf := (&persistentProcessorFixture{address: address}).listenMDF(t)
+				port := listener.Addr().(*net.TCPAddr).Port
+				mdf := serveTestMDF(t, listener)
 				cfg := storageKeyStartupConfig(t)
 				cfg.ProcessorID, cfg.ListenAddr, cfg.MaxHunters = "tcp-replay", "localhost:0", 1
 				p, err := newTestProcessor(t, cfg)

@@ -377,12 +377,15 @@ func (h *Hunter) shutdownResult(state *hunterShutdownState, joined bool) error {
 	if cleanupErr != nil && !errors.Is(cause, cleanupErr) {
 		cause = errors.Join(cause, cleanupErr)
 	}
-	if cause != nil || state.coordinator.DrainExpired() || state.coordinator.TotalExpired() {
-		if requestCause != nil {
-			cause = errors.Join(cause, requestCause)
-		}
+	drainExpired := state.coordinator.DrainExpired()
+	if drainExpired && !errors.Is(cause, context.DeadlineExceeded) {
+		cause = errors.Join(cause, context.DeadlineExceeded)
 	}
-	if state.coordinator.TotalExpired() || !joined {
+	totalExpired := state.coordinator.TotalExpired()
+	if requestCause != nil && (cause != nil || totalExpired) {
+		cause = errors.Join(cause, requestCause)
+	}
+	if totalExpired || !joined {
 		var responsibilities []string
 		if !joined {
 			if phase := state.responsibility.Load(); phase != nil {
@@ -392,7 +395,7 @@ func (h *Hunter) shutdownResult(state *hunterShutdownState, joined bool) error {
 		}
 		return &huntershutdown.Error{Outcome: huntershutdown.DeadlineExceeded, OwnerJoined: joined, Responsibilities: responsibilities, Cause: cause}
 	}
-	if drainErr != nil || state.coordinator.DrainExpired() {
+	if drainErr != nil || drainExpired {
 		return &huntershutdown.Error{Outcome: huntershutdown.IncompleteDelivery, OwnerJoined: true, Responsibilities: []string{"selected output did not settle"}, Cause: cause}
 	}
 	if cleanupErr != nil {

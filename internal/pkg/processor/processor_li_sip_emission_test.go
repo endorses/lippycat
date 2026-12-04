@@ -28,11 +28,8 @@ func TestProcessorSIPEmissionCoverageAndContentAdmission(t *testing.T) {
 		t.Run(fmt.Sprint(deliveryType), func(t *testing.T) {
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			require.NoError(t, err)
-			address := listener.Addr().String()
 			port := listener.Addr().(*net.TCPAddr).Port
-			require.NoError(t, listener.Close())
-			fixture := &persistentProcessorFixture{address: address}
-			products := fixture.listenMDF(t)
+			products := serveTestMDF(t, listener)
 			certDir := filepath.Join("..", "..", "..", "test", "testcerts", "li")
 			p, err := newTestProcessor(t, Config{
 				ProcessorID: "sip-coverage", ListenAddr: "localhost:0", MaxHunters: 1, LIEnabled: true,

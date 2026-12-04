@@ -392,7 +392,7 @@ func TestProcessorIRIPolicyUpdateWithdrawsBothQueuedProducts(t *testing.T) {
 	// while both products queue. The policy update must join those claims.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	address, port := listener.Addr().String(), listener.Addr().(*net.TCPAddr).Port
+	port := listener.Addr().(*net.TCPAddr).Port
 	t.Cleanup(func() {
 		if listener != nil {
 			require.NoError(t, listener.Close())
@@ -427,9 +427,9 @@ func TestProcessorIRIPolicyUpdateWithdrawsBothQueuedProducts(t *testing.T) {
 	require.NoError(t, p.liStorage.client.FlushPersistence(context.Background()))
 	require.Zero(t, p.liStorage.client.JournalStats().Retained)
 
-	require.NoError(t, listener.Close())
+	mdf := listener
 	listener = nil
-	products := (&persistentProcessorFixture{address: address}).listenMDF(t)
+	products := serveTestMDF(t, mdf)
 	packet.Timestamp = time.Now()
 	p.processLIPacketWithProvenance(packet, []string{filter}, nil)
 	rtp := orderedRTP(2, 43, "synthetic")

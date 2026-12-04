@@ -22,10 +22,8 @@ import (
 func TestOfflineLIPhysicalTimestampAtMDF(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	address, port := listener.Addr().String(), listener.Addr().(*net.TCPAddr).Port
-	require.NoError(t, listener.Close())
-	fixture := &persistentProcessorFixture{address: address}
-	products := fixture.listenMDF(t)
+	port := listener.Addr().(*net.TCPAddr).Port
+	products := serveTestMDF(t, listener)
 	certDir := filepath.Join("..", "..", "..", "test", "testcerts", "li")
 	p, err := newTestProcessor(t, Config{ProcessorID: "exact-li", ListenAddr: "127.0.0.1:0", LIEnabled: true,
 		LIDeliveryTLSCertFile: filepath.Join(certDir, "delivery-client-cert.pem"), LIDeliveryTLSKeyFile: filepath.Join(certDir, "delivery-client-key.pem"),

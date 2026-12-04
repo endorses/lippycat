@@ -244,8 +244,6 @@ func sipReplayMDF(t *testing.T) (int, <-chan *x2x3.PDU) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	address, port := listener.Addr().String(), listener.Addr().(*net.TCPAddr).Port
-	require.NoError(t, listener.Close())
-	products := (&persistentProcessorFixture{address: address}).listenMDF(t)
-	return port, products
+	port := listener.Addr().(*net.TCPAddr).Port
+	return port, serveTestMDF(t, listener)
 }

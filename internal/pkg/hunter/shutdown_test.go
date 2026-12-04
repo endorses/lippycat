@@ -12,6 +12,7 @@ import (
 
 	sharedfilter "github.com/endorses/lippycat/internal/pkg/filtering"
 	huntercapture "github.com/endorses/lippycat/internal/pkg/hunter/capture"
+	"github.com/endorses/lippycat/internal/pkg/hunter/forwarding"
 	"github.com/endorses/lippycat/internal/pkg/huntershutdown"
 	"github.com/endorses/lippycat/internal/pkg/packetspool"
 	"github.com/endorses/lippycat/internal/pkg/securestore"
@@ -131,6 +132,28 @@ func TestShutdownCompletedOwnerDoesNotConsumeRemainingTotalBudget(t *testing.T) 
 	shutdownTestWait(t, h.RunDone())
 	clock.Advance(time.Hour)
 	require.False(t, h.shutdown.Load().coordinator.TotalExpired(), "late observation preserves actual completion time")
+}
+
+func TestShutdownDeliveryFailurePreservesExpiredDrainDeadline(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		clock := manualclock.New()
+		coordinator, err := huntershutdown.New(huntershutdown.Limits{}, clock)
+		require.NoError(t, err)
+		coordinator.Stop()
+		shutdownTestTimers(t, clock)
+		if expired {
+			clock.Advance(5 * time.Second)
+		}
+		coordinator.Complete()
+
+		// A sender can report an unsettled queue without the deadline error
+		// when its transport retires at the drain boundary.
+		state := &hunterShutdownState{coordinator: coordinator, drainErr: forwarding.ErrDeliveryIncomplete}
+		result := (&Hunter{}).shutdownResult(state, true)
+		require.ErrorIs(t, result, huntershutdown.ErrIncompleteDelivery)
+		require.ErrorIs(t, result, forwarding.ErrDeliveryIncomplete)
+		require.Equal(t, expired, errors.Is(result, context.DeadlineExceeded))
+	}
 }
 
 func TestShutdownCommandCleanupFailurePreservesOriginalCause(t *testing.T) {

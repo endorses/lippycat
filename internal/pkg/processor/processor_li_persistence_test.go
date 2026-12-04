@@ -32,7 +32,7 @@ import (
 type persistentProcessorFixture struct {
 	config                  Config
 	xid, did                uuid.UUID
-	address                 string
+	mdfListener             net.Listener
 	mu                      sync.Mutex
 	target                  string
 	port                    int
@@ -88,10 +88,16 @@ func newPersistentProcessorFixture(t *testing.T) *persistentProcessorFixture {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	address := listener.Addr().String()
 	port := listener.Addr().(*net.TCPAddr).Port
-	require.NoError(t, listener.Close()) // MDF is deliberately unavailable during capture.
-	f := &persistentProcessorFixture{config: storageKeyStartupConfig(t), xid: uuid.New(), did: uuid.New(), address: address, port: port, target: "sip:alice@example.invalid", includeTask: true}
+	// Reserve the endpoint throughout capture and restart. Without accepting
+	// connections, the fixture cannot complete TLS or receive any products.
+	f := &persistentProcessorFixture{mdfListener: listener, xid: uuid.New(), did: uuid.New(), port: port, target: "sip:alice@example.invalid", includeTask: true}
+	t.Cleanup(func() {
+		if f.mdfListener != nil {
+			require.NoError(t, f.mdfListener.Close())
+		}
+	})
+	f.config = storageKeyStartupConfig(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestBody, readErr := io.ReadAll(r.Body)
 		if readErr != nil {
@@ -227,21 +233,19 @@ func exportProcessorX3Approval(t *testing.T) (string, delivery.X3ReplayManifest)
 
 func (f *persistentProcessorFixture) listenMDF(t *testing.T) <-chan *x2x3.PDU {
 	t.Helper()
-	certDir := filepath.Join("..", "..", "..", "test", "testcerts", "li")
-	certificate, err := tls.LoadX509KeyPair(filepath.Join(certDir, "mdf-server-cert.pem"), filepath.Join(certDir, "mdf-server-key.pem"))
-	require.NoError(t, err)
-	caBytes, err := os.ReadFile(filepath.Join(certDir, "ca-cert.pem"))
-	require.NoError(t, err)
-	ca := x509.NewCertPool()
-	require.True(t, ca.AppendCertsFromPEM(caBytes))
-	listener, err := tls.Listen("tcp", f.address, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca})
-	require.NoError(t, err)
+	listener := f.mdfListener
+	require.NotNil(t, listener)
+	f.mdfListener = nil
+	return serveTestMDF(t, listener)
+}
+
+func serveTestMDF(t *testing.T, tcpListener net.Listener) <-chan *x2x3.PDU {
+	t.Helper()
 	products := make(chan *x2x3.PDU, 8)
 	var mu sync.Mutex
 	var workers sync.WaitGroup
 	connections := make(map[net.Conn]struct{})
 	closed := false
-	workers.Add(1)
 	t.Cleanup(func() {
 		mu.Lock()
 		closed = true
@@ -249,9 +253,18 @@ func (f *persistentProcessorFixture) listenMDF(t *testing.T) <-chan *x2x3.PDU {
 			_ = connection.Close()
 		}
 		mu.Unlock()
-		require.NoError(t, listener.Close())
+		require.NoError(t, tcpListener.Close())
 		workers.Wait()
 	})
+	certDir := filepath.Join("..", "..", "..", "test", "testcerts", "li")
+	certificate, err := tls.LoadX509KeyPair(filepath.Join(certDir, "mdf-server-cert.pem"), filepath.Join(certDir, "mdf-server-key.pem"))
+	require.NoError(t, err)
+	caBytes, err := os.ReadFile(filepath.Join(certDir, "ca-cert.pem"))
+	require.NoError(t, err)
+	ca := x509.NewCertPool()
+	require.True(t, ca.AppendCertsFromPEM(caBytes))
+	listener := tls.NewListener(tcpListener, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca})
+	workers.Add(1)
 	go func() {
 		defer workers.Done()
 		for {

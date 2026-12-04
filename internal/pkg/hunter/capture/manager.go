@@ -1481,11 +1481,9 @@ func (m *Manager) startOffline(effective []*management.Filter) error {
 		<-generation.done
 		return fmt.Errorf("initialize offline capture: %w", err)
 	}
-	if err := m.checkAdmission(); err != nil {
-		m.captureCancel()
-		<-generation.done
-		return err
-	}
+	// Successful readiness means the source published its epoch and could
+	// enqueue packets. A later stop fences new input and leaves accepted work
+	// to the finite capture drain.
 	return nil
 }
 

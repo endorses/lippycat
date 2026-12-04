@@ -1220,11 +1220,7 @@ func (h *Hunter) run(ctx context.Context) (runErr error) {
 				h.drainAcceptedWork()
 				return nil
 			}
-			failure := fmt.Errorf("start capture after shared policy: %w", err)
-			h.failPolicyBoundary(failure)
-			h.captureManager.StopAdmission()
-			h.wg.Wait()
-			return failure
+			return h.startError(fmt.Errorf("start capture after shared policy: %w", err))
 		}
 	}
 	if h.eventRuntime != nil {

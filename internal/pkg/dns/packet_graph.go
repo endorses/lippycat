@@ -447,7 +447,6 @@ func (p *PacketProcessor) resolveOriginal(o *packetOriginal) {
 		}
 		p.publish(o, owners)
 		clear(owners)
-		owners = nil
 		p.release(size)
 	} else {
 		p.publicationRefused(o, "selection_limit")

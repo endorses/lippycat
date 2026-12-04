@@ -25,7 +25,7 @@ func profileSidecarWire(value []byte) []byte {
 }
 
 func TestOfflineProfileValidationSeparatesFramingFromSemantics(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Unix(0, 0), time.Unix(-42, 1), time.Date(2500, 1, 1, 0, 0, 0, 1, time.UTC)} {
+	for _, at := range []time.Time{{}, time.Unix(0, 0), time.Unix(-42, 1), time.Date(2500, 1, 1, 0, 0, 0, 1, time.UTC)} {
 		_, packet := offlineCodecFixture(t, at)
 		batch := &data.PacketBatch{Packets: []*data.CapturedPacket{packet, proto.Clone(packet).(*data.CapturedPacket)}}
 		raw, err := proto.Marshal(batch)
@@ -99,7 +99,7 @@ func TestOfflineProfileWireRejectsAmbiguousEncodings(t *testing.T) {
 		"invalid context bool":        profileSidecarWire(profileBytes(7, profileVarint(10, 2))),
 		"overflow varint":             profileSidecarWire(append([]byte{8}, []byte{255, 255, 255, 255, 255, 255, 255, 255, 255, 2}...)),
 		"sidecar group":               profileSidecarWire([]byte{0x3b, 0x3c}),
-		"outer group":                 []byte{0x2b, 0x2c},
+		"outer group":                 {0x2b, 0x2c},
 		"invalid string":              profileSidecarWire(profileBytes(2, []byte{255})),
 		"truncated sidecar":           profileBytes(4, []byte{0x9a, 1, 10}),
 		"truncated scalar":            profileSidecarWire([]byte{8, 0x80}),

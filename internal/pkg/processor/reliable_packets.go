@@ -399,9 +399,7 @@ func (p *Processor) StreamReliablePackets(stream data.ReliablePacketService_Stre
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
 	id := open.Identity
-	registeredBits := packetwire.LegacyLinkTypeBits
-	var registeredProfile uint32
-	var registeredOffline uint32
+	var registeredBits, registeredProfile, registeredOffline uint32
 	var contract *hunter.PacketStreamContract
 	var relayReceiptContract *downstream.PacketStreamContract
 	ctx := stream.Context()

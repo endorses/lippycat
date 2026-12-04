@@ -53,7 +53,7 @@ func TestCaptureTimestampWireBounds(t *testing.T) {
 }
 
 func TestBatchTimestampWireBoundsAndCaptureErrorPropagation(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Unix(0, 0), time.Unix(0, math.MinInt64), time.Unix(0, math.MaxInt64)} {
+	for _, at := range []time.Time{{}, time.Unix(0, 0), time.Unix(0, math.MinInt64), time.Unix(0, math.MaxInt64)} {
 		wire, err := ToPacketBatch(&pipeline.PacketBatch{CreatedAt: at})
 		require.NoError(t, err)
 		if at.IsZero() {

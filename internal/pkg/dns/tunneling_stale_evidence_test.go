@@ -9,7 +9,7 @@ import (
 )
 
 func TestTunnelingExpiredObservationCannotRecreateEvidence(t *testing.T) {
-	for _, start := range []time.Time{time.Time{}, time.Date(1200, 1, 1, 0, 0, 0, 0, time.UTC), time.Unix(100, 0), time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)} {
+	for _, start := range []time.Time{{}, time.Date(1200, 1, 1, 0, 0, 0, 0, time.UTC), time.Unix(100, 0), time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)} {
 		t.Run(start.String(), func(t *testing.T) {
 			cfg := clockedTunnelingConfig()
 			cfg.MaxAge = 10 * time.Second

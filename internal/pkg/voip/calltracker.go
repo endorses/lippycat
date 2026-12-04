@@ -384,9 +384,9 @@ func (c *CallInfo) setCallInfoStateOwnedAt(newState string, owned *sipretention.
 		return false
 	}
 	tracker.ExpireObservationCurrent()
-	now := tracker.clock.Now()
+	tracker.clock.Now() // Preserve the live observation before taking the tracker lock.
 	tracker.mu.Lock()
-	now = tracker.clock.Now()
+	now := tracker.clock.Now()
 	if tracker.callMap[c.identityKey()] != c || tracker.shuttingDown.Load() != 0 || tracker.callExpiredLocked(c, now) {
 		tracker.mu.Unlock()
 		owned.Release()
@@ -527,12 +527,12 @@ func (tracker *CallTracker) GetOrCreateCallCheckedAt(callID string, linkType lay
 func (tracker *CallTracker) GetOrCreateCallScopedCheckedAt(rawID, scope string, linkType layers.LinkType, physicalAt time.Time) (*CallInfo, error) {
 	callID := HunterCallKey(rawID, scope)
 	tracker.ExpireObservationCurrent()
-	now := tracker.clock.Now()
+	tracker.clock.Now() // Preserve the live observation before taking the tracker lock.
 	if tracker.shuttingDown.Load() != 0 {
 		return nil, ErrShuttingDown
 	}
 	tracker.mu.Lock()
-	now = tracker.clock.Now()
+	now := tracker.clock.Now()
 	tracker.sipWorkStarted = true
 	owner := tracker.config.SIPRetention
 	call, exists := tracker.callMap[callID]
@@ -682,10 +682,10 @@ func (ct *CallTracker) notifyCallEnded(call *CallInfo) error {
 
 func (ct *CallTracker) touchCall(callID string) bool {
 	ct.ExpireObservationCurrent()
-	now := ct.clock.Now()
+	ct.clock.Now() // Preserve the live observation before taking the tracker lock.
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
-	now = ct.clock.Now()
+	now := ct.clock.Now()
 	call := ct.callMap[callID]
 	// Some callers admit directly through AdmissionRegistry; their owning
 	// service defines that lifetime. Never invent a tracker deadline for it.

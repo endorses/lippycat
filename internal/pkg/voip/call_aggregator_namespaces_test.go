@@ -154,7 +154,7 @@ func TestCallAnalysisLiveProgressCannotExpireReplaySMS(t *testing.T) {
 }
 
 func TestCallAnalysisUnknownFirstRetryUsesRealInitialProgress(t *testing.T) {
-	for _, first := range []time.Time{time.Time{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)} {
+	for _, first := range []time.Time{{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)} {
 		t.Run(first.String(), func(t *testing.T) {
 			a := NewCallAggregator()
 			require.True(t, a.BeginCaptureAnalysis("pass"))

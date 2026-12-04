@@ -49,7 +49,7 @@ func (p *eventDestinationProducer) Assign(event events.Event) events.Event {
 		p.soft = true
 		return nil
 	}
-	if event == nil || reflect.ValueOf(event).Kind() == reflect.Ptr && reflect.ValueOf(event).IsNil() {
+	if event == nil || reflect.ValueOf(event).Kind() == reflect.Pointer && reflect.ValueOf(event).IsNil() {
 		return nil
 	}
 	envelope := event.Envelope()

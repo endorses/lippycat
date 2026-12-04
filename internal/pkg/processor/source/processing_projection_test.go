@@ -12,7 +12,7 @@ import (
 )
 
 func TestProcessingProjectionMixedPreservesExactFileAndLegacyFacts(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Unix(0, 0), time.Date(2500, 1, 1, 0, 0, 0, 13, time.UTC)} {
+	for _, at := range []time.Time{{}, time.Unix(0, 0), time.Date(2500, 1, 1, 0, 0, 0, 13, time.UTC)} {
 		t.Run(at.String(), func(t *testing.T) {
 			wire := sourceOfflineWireFixture(t, at)
 			wire.SignedCapturePolicy = []byte("signed-policy")

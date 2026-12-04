@@ -47,7 +47,7 @@ func (c *Client) convertToPacketDisplayE(pkt *data.CapturedPacket, hunterID stri
 	}
 
 	linkType := layers.LinkType(pkt.LinkType)
-	analysisLinkType := linkType
+	var analysisLinkType layers.LinkType
 	raw := pkt.Data
 	var packet gopacket.Packet
 	var original *packetview.OriginalRecord

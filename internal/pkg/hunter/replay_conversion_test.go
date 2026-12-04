@@ -35,7 +35,7 @@ func replayConversionFixture(t *testing.T, at time.Time) capture.PacketInfo {
 }
 
 func TestHunterReplayConversionPreservesExactRecordFacts(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Unix(0, 0).UTC(), time.Unix(1<<40, 123).UTC()} {
+	for _, at := range []time.Time{{}, time.Unix(0, 0).UTC(), time.Unix(1<<40, 123).UTC()} {
 		info := replayConversionFixture(t, at)
 		envelope := (&Hunter{config: Config{HunterID: "hunter-file"}}).convertPacket(info)
 		require.Equal(t, pipeline.SourcePCAPReplay, envelope.Source.Kind)

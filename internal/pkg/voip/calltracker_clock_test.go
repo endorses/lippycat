@@ -26,7 +26,7 @@ func replayClockTracker(t *testing.T) (*CallTracker, *observationclock.Clock) {
 }
 
 func TestCallTrackerReplayExpiryInclusiveBeforeRefresh(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Unix(0, 0)} {
+	for _, at := range []time.Time{{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Unix(0, 0)} {
 		t.Run(at.Format(time.RFC3339), func(t *testing.T) {
 			tracker, clock := replayClockTracker(t)
 			clock.Advance(at)

@@ -41,7 +41,7 @@ func clockBufferManager(t *testing.T, clock *observationclock.Clock, bounded boo
 }
 
 func TestBufferObservationClockReplayExpiryBeforeLookupPreservesPacketTime(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Unix(0, 0), time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)} {
+	for _, at := range []time.Time{{}, time.Unix(0, 0), time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)} {
 		for _, bounded := range []bool{false, true} {
 			t.Run(at.String()+map[bool]string{false: "/legacy", true: "/bounded"}[bounded], func(t *testing.T) {
 				clock := observationclock.NewReplay()

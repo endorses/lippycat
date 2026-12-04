@@ -67,7 +67,7 @@ func (idle TCPSIPIdle) Effective() time.Duration {
 
 func ResolveTCPSIPIdle(v *viper.Viper, flags *pflag.FlagSet) (TCPSIPIdle, cmdutil.SettingSource, error) {
 	var raw any
-	source := cmdutil.SourceDefault
+	var source cmdutil.SettingSource
 	if flags != nil && flags.Lookup(TCPSIPIdleFlag) != nil && flags.Changed(TCPSIPIdleFlag) {
 		raw, source = flags.Lookup(TCPSIPIdleFlag).Value.String(), cmdutil.SourceFlag
 	} else if value, present := os.LookupEnv(TCPSIPIdleEnvironment); present {

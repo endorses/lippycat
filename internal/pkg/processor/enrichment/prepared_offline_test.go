@@ -28,7 +28,7 @@ func preparedFileFixture(t *testing.T, payload []byte, at, high time.Time, missi
 }
 
 func TestPreparedEnrichmentExactSidecarTimesAndCacheExpiry(t *testing.T) {
-	for _, at := range []time.Time{time.Unix(1<<40, 123), time.Time{}, time.Unix(0, 0), time.Unix(-1<<40, 456)} {
+	for _, at := range []time.Time{time.Unix(1<<40, 123), {}, time.Unix(0, 0), time.Unix(-1<<40, 456)} {
 		t.Run(at.String(), func(t *testing.T) {
 			owner, err := detector.NewScopedSet(detector.DefaultLimits(), nil)
 			require.NoError(t, err)

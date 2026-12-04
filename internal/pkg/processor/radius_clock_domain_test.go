@@ -41,7 +41,7 @@ func radiusClockNative(t *testing.T, p *Processor, raw *data.CapturedPacket, at 
 }
 
 func TestNativeRADIUSReplaySurvivesRemoteLiveClock(t *testing.T) {
-	for _, at := range []time.Time{time.Date(0, 1, 1, 0, 0, 0, 123, time.UTC), time.Time{}, time.Unix(0, 0)} {
+	for _, at := range []time.Time{time.Date(0, 1, 1, 0, 0, 0, 123, time.UTC), {}, time.Unix(0, 0)} {
 		t.Run(at.Format(time.RFC3339Nano), func(t *testing.T) {
 			p, err := newTestProcessor(t, Config{ProcessorID: "radius-domain", ListenAddr: "127.0.0.1:0"})
 			require.NoError(t, err)

@@ -96,7 +96,7 @@ func assertSMSClockBatch(t *testing.T, batch *PacketBatch, at time.Time) {
 }
 
 func TestSMSReplayObservationWaitsForPriorCallbackBeforeFutureProgress(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)} {
+	for _, at := range []time.Time{{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)} {
 		t.Run(at.String(), func(t *testing.T) {
 			s := smsClockSource(t, []string{"clock.pcap"})
 			ctx, cancel := context.WithCancel(t.Context())

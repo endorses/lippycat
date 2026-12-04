@@ -10,7 +10,7 @@ import (
 )
 
 func TestDetectObservedKeepsSuppliedClockAcrossPacketTime(t *testing.T) {
-	for _, first := range []time.Time{time.Time{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)} {
+	for _, first := range []time.Time{{}, time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)} {
 		t.Run(first.String(), func(t *testing.T) {
 			d := NewReplayWithDefaultSignatures()
 			t.Cleanup(d.Shutdown)

@@ -135,7 +135,7 @@ func TestNativeInventoryDedupSharesCapacityWithTransportAndReplay(t *testing.T) 
 	tr, err := New(cfg)
 	require.NoError(t, err)
 	conn, proof := connection(17), Evidence{Host: events.EvidenceUDPBidirectional}
-	times := []time.Time{time.Time{}, time.Unix(1000, 0), time.Unix(10, 0)}
+	times := []time.Time{{}, time.Unix(1000, 0), time.Unix(10, 0)}
 	domains := []clockdomain.Domain{clockdomain.NativeLiveFlow, clockdomain.Live, clockdomain.Replay}
 	for i, domain := range domains {
 		require.Len(t, tr.ObserveDomain(domain, "same", times[i], conn, proof), 2)

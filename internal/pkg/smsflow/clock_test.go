@@ -20,7 +20,7 @@ func retainedClockEntry(rec *recorder, label string, at time.Time, part uint8) E
 }
 
 func TestControllerReplayClockKeepsKnownZeroAndWideTimesWithoutWallExpiry(t *testing.T) {
-	for _, at := range []time.Time{time.Time{}, time.Unix(0, 0), time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)} {
+	for _, at := range []time.Time{{}, time.Unix(0, 0), time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)} {
 		t.Run(at.String(), func(t *testing.T) {
 			owner := sipretention.New(8<<20, 8<<20)
 			c := boundController(t, Config{Keywords: []string{"hello"}, Assembly: sms.Config{Lifetime: time.Minute}}, owner)

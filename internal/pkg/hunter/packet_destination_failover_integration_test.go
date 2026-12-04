@@ -274,9 +274,12 @@ func TestRawDestinationActualFailoverRestartPreservesBlockedCustodyAndNativeLife
 	waitRawDestinationRoute(t, h, backup, 0)
 	waitCustody := func(sequence uint64) {
 		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			state := h.packetSpool.Status()
+			// The durable ACK can be visible before the receipt owner updates
+			// forwarding counters. Its snapshot waits for both publications.
+			state, delivery := h.packetDelivery.SnapshotWithSpool()
 			assert.Equal(c, sequence, state.AckedSequence, "native=%d matched=%d dropped=%d last=%d pending=%d terminal=%v", native.packets.Load(), h.statsCollector.GetMatched(), h.statsCollector.GetDropped(), state.LastSequence, state.PendingRecords, h.terminalError())
 			assert.Zero(c, state.PendingRecords)
+			assert.Equal(c, sequence, delivery.AcknowledgedPacketProducts)
 			assert.Equal(c, sequence, receiver.p.GetStats().TotalPacketsReceived)
 		}, 10*time.Second, time.Millisecond)
 	}

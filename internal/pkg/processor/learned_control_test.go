@@ -293,6 +293,7 @@ func TestDiagnosticAdapterActualRemoteHunterAndOrdinaryOutput(t *testing.T) {
 	}
 	require.Equal(t, first, received[0].Data)
 	require.Equal(t, second, received[1].Data)
+	require.Eventually(t, func() bool { return h.GetStatsCollector().GetCaptured() == uint64(len(inputFrames)) }, time.Second, time.Millisecond)
 	require.Eventually(t, func() bool { return p.GetStats().TotalPacketsReceived == 2 }, time.Second, time.Millisecond)
 	hcancel()
 	require.NoError(t, <-hdone)
@@ -333,36 +334,13 @@ func TestDiagnosticAdapterActualLocalTapAndOrdinaryOutput(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, localControl.Close()) }()
 	first, second := diagnosticFrame(t, false, false, 40000, 45000, 11), diagnosticFrame(t, true, true, 40000, 45001, 12)
-	reader, writer, err := os.Pipe()
-	require.NoError(t, err)
-	stream := pcapgo.NewWriter(writer)
-	require.NoError(t, stream.WriteFileHeader(65535, layers.LinkTypeEthernet))
-	frames := [][]byte{first, second, diagnosticFrame(t, false, true, 40000, 45000, 13)}
-	var closeWriter sync.Once
-	finishInput := func() { closeWriter.Do(func() { require.NoError(t, writer.Close()) }) }
-	t.Cleanup(func() {
-		err := reader.Close()
-		if err != nil && !errors.Is(err, syscall.EBADF) && !errors.Is(err, os.ErrClosed) {
-			t.Errorf("close transferred pcap reader: %v", err)
-		}
-	})
 	ready := make(chan struct{})
-	var once sync.Once
-	release := func() { once.Do(func() { close(ready) }) }
-	produced := make(chan error, 1)
-	go func() {
-		<-ready
-		for _, raw := range frames {
-			if err := stream.WritePacket(gopacket.CaptureInfo{Timestamp: time.Now(), CaptureLength: len(raw), Length: len(raw)}, raw); err != nil {
-				produced <- err
-				return
-			}
-		}
-		produced <- nil
-	}()
-	t.Cleanup(func() { release(); finishInput(); require.NoError(t, <-produced) })
+	release := sync.OnceFunc(func() { close(ready) })
+	// Put the excluded record first so both selected outputs also show that
+	// the negative case entered the capture sequence before shutdown.
+	input := diagnosticPCAP(t, ready, diagnosticFrame(t, false, true, 40000, 45000, 13), first, second)
 	local := source.NewLocalSource(source.LocalSourceConfig{ProcessorID: "central", ProtocolMode: "generic", Interfaces: []string{"capture0"}, BatchSize: 1, BatchTimeout: 10 * time.Millisecond, CaptureInterfaces: func() []pcaptypes.PcapInterface {
-		return []pcaptypes.PcapInterface{&gatedLearnedInterface{open: func() (*pcap.Handle, error) { return pcap.OpenOfflineFile(reader) }}}
+		return []pcaptypes.PcapInterface{input}
 	}})
 	local.SetApplicationFilter(denyDiagnosticFilter{})
 	require.NoError(t, local.SetLearnedRuntime(runtime, nil))
@@ -370,7 +348,7 @@ func TestDiagnosticAdapterActualLocalTapAndOrdinaryOutput(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- p.Start(ctx) }()
-	t.Cleanup(func() { release(); cancel(); finishInput(); require.NoError(t, <-done) })
+	t.Cleanup(func() { release(); cancel(); require.NoError(t, <-done) })
 	require.Eventually(t, func() bool { return p.ListenAddr() != "" }, 5*time.Second, time.Millisecond)
 	connection, err := grpc.NewClient(p.ListenAddr(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: pki.pool, ServerName: "central"})))
 	require.NoError(t, err)
@@ -405,10 +383,10 @@ func TestDiagnosticAdapterActualLocalTapAndOrdinaryOutput(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, [][]byte{first, second}, [][]byte{received[0].Data, received[1].Data})
+	require.Eventually(t, func() bool { return local.Stats().PacketsCaptured == 3 && !local.CaptureReady() }, 5*time.Second, time.Millisecond)
 	require.NoError(t, localControl.Close())
 	stopMonitor()
 	cancel()
-	finishInput()
 	require.NoError(t, <-done)
 	done <- nil
 	require.ElementsMatch(t, [][]byte{first, second}, readDiagnosticPCAP(t, output))

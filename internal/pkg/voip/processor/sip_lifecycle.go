@@ -149,14 +149,24 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 		}
 		return nativeSIPDecision{stateless: true}, nil
 	}
+	pending := state.completion
+	if pending != nil && !p.config.ObservationClock.Now().Before(pending.deadline) {
+		return nativeSIPDecision{stateless: true, retired: true}, nil
+	}
 	if decision.change == dialog.ByeObserved {
 		return nativeSIPDecision{}, p.updateNativeDialog(key, state, message, decision.change, initial)
 	}
 	if state.dialog.MatchesFailureACK(message) {
 		return nativeSIPDecision{}, nil
 	}
-	if pending := state.completion; pending != nil {
-		if !pending.continuable || !newInitial || !p.config.ObservationClock.Now().Before(pending.deadline) {
+	if pending != nil {
+		pendingForkResponse := pending.continuation == continueWithForkAnswer && state.dialog.ResolvesPendingInvite(message)
+		reopen := pending.continuation == continueWithInvite && newInitial && state.dialog.CanContinue(message) ||
+			pendingForkResponse && decision.change == dialog.DialogConfirmed
+		if !reopen {
+			if pendingForkResponse && message.Status >= 300 {
+				return nativeSIPDecision{observeMetadata: true}, p.updateNativeDialog(key, state, message, decision.change, initial)
+			}
 			if knownNativeSignaling(state, event, message) {
 				return nativeSIPDecision{}, nil
 			}
@@ -196,7 +206,7 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 	if err := p.updateNativeDialog(key, state, message, decision.change, initial); err != nil {
 		return nativeSIPDecision{}, err
 	}
-	if newInitial && state.completion != nil {
+	if pending != nil {
 		state.cancelCompletion()
 	}
 	switch decision.change {
@@ -216,20 +226,22 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 		decision.observeSDP = false
 		decision.observeMetadata = decision.change == dialog.AttemptResolved
 	case dialog.AttemptsExhausted:
-		var window time.Duration
 		decision.state = "FAILED"
 		if event.ResponseCode == 487 {
-			decision.state, window = "CANCELLED", p.config.CompletionGrace
-		} else if event.ResponseCode == 503 {
-			window = p.config.SIPRetryWindow
+			decision.state = "CANCELLED"
 		}
 		decision.observeSDP = false
-		decision.complete = p.prepareNativeCompletion(key, state, window, window > 0)
-	case dialog.DialogsExhausted:
+		window := state.dialog.ContinuationWindow(p.config.CompletionGrace, p.config.SIPRetryWindow)
+		decision.complete = p.prepareNativeCompletion(key, state, window, continueWithInvite)
+	case dialog.DialogsExhausted, dialog.DialogsDraining:
 		decision.state = "ENDED"
 		decision.observeSDP = false
 		decision.observeMetadata = false
-		decision.complete = p.prepareNativeCompletion(key, state, p.config.CompletionGrace, false)
+		continuation := noContinuation
+		if decision.change == dialog.DialogsDraining {
+			continuation = continueWithForkAnswer
+		}
+		decision.complete = p.prepareNativeCompletion(key, state, p.config.CompletionGrace, continuation)
 	}
 	return decision, nil
 }
@@ -502,8 +514,11 @@ func (s *callState) cancelCompletion() {
 	s.completion = nil
 }
 
-func (p *Processor) prepareNativeCompletion(key string, state *callState, window time.Duration, continuable bool) func() {
-	completion := &scopedCompletion{deadline: p.config.ObservationClock.Now().Add(window), reason: callregistry.EndCompleted, continuable: continuable}
+func (p *Processor) prepareNativeCompletion(key string, state *callState, window time.Duration, continuation scopedContinuation) func() {
+	if window <= 0 {
+		continuation = noContinuation
+	}
+	completion := &scopedCompletion{deadline: p.config.ObservationClock.Now().Add(window), reason: callregistry.EndCompleted, continuation: continuation}
 	state.completion = completion
 	lifetime := state.info.Lifetime
 	return func() { p.armNativeCompletion(key, lifetime, completion) }
@@ -526,7 +541,7 @@ func (p *Processor) armNativeCompletion(key string, lifetime callregistry.Lifeti
 	call, handler := state.info, p.nativeCompletionHandler
 	p.mu.Unlock()
 	p.eventMu.Unlock()
-	if !completion.continuable {
+	if completion.continuation == noContinuation {
 		p.registry.NotifyCallCompleting(key, lifetime)
 		if handler != nil {
 			handler(call, completion.reason)

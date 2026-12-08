@@ -87,6 +87,13 @@ func process(t *testing.T, tracker *Tracker, clock *testClock, node string, payl
 	return result
 }
 
+func rejectDialog(t *testing.T, tracker *Tracker, clock *testClock, payload []byte, expected error) {
+	t.Helper()
+	envelope, source := udpEnvelope(t, clock, "hunter-b", 1, payload, false)
+	_, err := tracker.Process(envelope, source)
+	require.ErrorIs(t, err, expected)
+}
+
 func TestSelectedCallMovesSourcesWithoutNewSignalling(t *testing.T) {
 	tracker, clock := trackerFixture(t, nil)
 	first := process(t, tracker, clock, "hunter-a", invite("alice-tag"))
@@ -183,6 +190,121 @@ func TestSelectedAttemptsKeepOwnershipThroughCancellationAndContinuation(t *test
 	require.Empty(t, tracker.Snapshot())
 	replacement := process(t, tracker, clock, "hunter-b", invite("new-tag"))
 	require.NotEqual(t, lifetime, replacement.Call.Info.Lifetime)
+}
+
+func TestSelectedChallengedByeKeepsOriginalCompletionDeadline(t *testing.T) {
+	for _, challenge := range []string{"401 Unauthorized", "407 Proxy Authentication Required"} {
+		t.Run(challenge, func(t *testing.T) {
+			tracker, clock := trackerFixture(t, nil)
+			first := process(t, tracker, clock, "hunter-a", invite("alice-tag"))
+			process(t, tracker, clock, "hunter-b", response())
+			bye := message("BYE sip:bob@example.invalid SIP/2.0", "alice-tag", "bob-tag", "z9hG4bK-bye", 2, "BYE", "")
+			ending := process(t, tracker, clock, "hunter-b", bye).Call
+			require.True(t, ending.Completing)
+			require.Equal(t, clock.Now().Add(2*time.Second), ending.CompletionDeadline)
+			retry := message("BYE sip:bob@example.invalid SIP/2.0", "alice-tag", "bob-tag", "z9hG4bK-retry", 3, "BYE", "")
+			rejectDialog(t, tracker, clock, retry, ErrDialog)
+			wrong := message("SIP/2.0 "+challenge, "alice-tag", "bob-tag", "z9hG4bK-unknown", 2, "BYE", "")
+			rejectDialog(t, tracker, clock, wrong, ErrDialog)
+			clock.Advance(time.Second)
+			matched := message("SIP/2.0 "+challenge, "alice-tag", "bob-tag", "z9hG4bK-bye", 2, "BYE", "")
+			reply := message("SIP/2.0 200 OK", "alice-tag", "bob-tag", "z9hG4bK-retry", 3, "BYE", "")
+			for _, payload := range [][]byte{matched, retry, reply} {
+				observed := process(t, tracker, clock, "hunter-b", payload).Call
+				require.Equal(t, first.Call.Info.Lifetime, observed.Info.Lifetime)
+				require.True(t, observed.Completing)
+				require.Equal(t, ending.CompletionDeadline, observed.CompletionDeadline)
+			}
+			clock.Advance(time.Second)
+			rejectDialog(t, tracker, clock, reply, ErrRetired)
+			require.Empty(t, tracker.Snapshot())
+		})
+	}
+}
+
+func TestSelectedInviteChallengeRequiresNewSequenceAndSelection(t *testing.T) {
+	const retryWindow = 5 * time.Second
+	selected := false
+	tracker, clock := trackerFixture(t, func(config *Config) {
+		config.RetryWindow = retryWindow
+		match := config.Match
+		config.Match = func(event sip.Event, envelope *pipeline.PacketEnvelope, source Source) (Selection, error) {
+			if event.Method == "INVITE" && event.ViaBranch != "z9hG4bK-invite" && !selected {
+				return Selection{}, nil
+			}
+			return match(event, envelope, source)
+		}
+	})
+	first := process(t, tracker, clock, "hunter-a", invite("alice-tag")).Call
+	challenge := message("SIP/2.0 407 Proxy Authentication Required", "alice-tag", "bob-tag", "z9hG4bK-invite", 1, "INVITE", "")
+	ending := process(t, tracker, clock, "hunter-b", challenge).Call
+	require.True(t, ending.Completing)
+	require.Equal(t, clock.Now().Add(retryWindow), ending.CompletionDeadline)
+	clock.Advance(time.Second)
+	ack := message("ACK sip:bob@example.invalid SIP/2.0", "alice-tag", "bob-tag", "z9hG4bK-invite", 1, "ACK", "")
+	require.Equal(t, ending.CompletionDeadline, process(t, tracker, clock, "hunter-a", ack).Call.CompletionDeadline)
+	const offer = "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 40002 RTP/AVP 0\r\n"
+	retry := message("INVITE sip:bob@example.invalid SIP/2.0", "alice-tag", "", "z9hG4bK-retry", 2, "INVITE", offer)
+	rejectDialog(t, tracker, clock, retry, ErrDialog)
+	selected = true
+	sameSequence := message("INVITE sip:bob@example.invalid SIP/2.0", "alice-tag", "", "z9hG4bK-retry", 1, "INVITE", offer)
+	rejectDialog(t, tracker, clock, sameSequence, ErrDialog)
+	require.Equal(t, ending.CompletionDeadline, tracker.Snapshot()[0].CompletionDeadline)
+	continued := process(t, tracker, clock, "hunter-a", retry)
+	require.Equal(t, []string{"identity-filter"}, continued.DirectFilterIDs)
+	require.Equal(t, first.Info.Lifetime, continued.Call.Info.Lifetime)
+	require.False(t, continued.Call.Completing)
+	require.True(t, continued.Call.CompletionDeadline.IsZero())
+	answer := message("SIP/2.0 200 OK", "alice-tag", "answered-bob-tag", "z9hG4bK-retry", 2, "INVITE", "v=0\r\nc=IN IP4 192.0.2.2\r\nm=audio 50002 RTP/AVP 0\r\n")
+	require.Equal(t, first.Info.Lifetime, process(t, tracker, clock, "hunter-b", answer).Call.Info.Lifetime)
+	clock.Advance(retryWindow)
+	tracker.Sweep()
+	require.Equal(t, first.Info.Lifetime, tracker.Snapshot()[0].Info.Lifetime)
+}
+
+func TestSelectedPendingForkCanAnswerOnlyBeforeByeDeadline(t *testing.T) {
+	for _, atDeadline := range []bool{false, true} {
+		name := "before deadline"
+		if atDeadline {
+			name = "at deadline"
+		}
+		t.Run(name, func(t *testing.T) {
+			tracker, clock := trackerFixture(t, nil)
+			// Distinct confirmed fork tags can require media-admission fallback.
+			// This test exercises the tracker deadline and lifetime on their own.
+			require.NoError(t, tracker.domains[1].processor.SetMetadataObserver(nil))
+			first := process(t, tracker, clock, "hunter-a", invite("alice-tag")).Call
+			const forkVia = "z9hG4bK-other-fork"
+			fork := message("INVITE sip:bob@example.invalid SIP/2.0", "alice-tag", "", forkVia, 1, "INVITE", "")
+			process(t, tracker, clock, "hunter-a", fork)
+			progress := message("SIP/2.0 183 Session Progress", "alice-tag", "other-bob-tag", forkVia, 1, "INVITE", "")
+			process(t, tracker, clock, "hunter-b", progress)
+			process(t, tracker, clock, "hunter-b", response())
+			bye := message("BYE sip:bob@example.invalid SIP/2.0", "alice-tag", "bob-tag", "z9hG4bK-bye", 2, "BYE", "")
+			ending := process(t, tracker, clock, "hunter-a", bye).Call
+			require.True(t, ending.Completing)
+			require.Equal(t, clock.Now().Add(2*time.Second), ending.CompletionDeadline)
+			unknown := message("INVITE sip:bob@example.invalid SIP/2.0", "alice-tag", "", "z9hG4bK-new", 3, "INVITE", "")
+			rejectDialog(t, tracker, clock, unknown, ErrDialog)
+			wrongAnswer := message("SIP/2.0 200 OK", "alice-tag", "other-bob-tag", "z9hG4bK-unseen", 1, "INVITE", "")
+			rejectDialog(t, tracker, clock, wrongAnswer, ErrDialog)
+			answer := message("SIP/2.0 200 OK", "alice-tag", "other-bob-tag", forkVia, 1, "INVITE", "v=0\r\nc=IN IP4 192.0.2.2\r\nm=audio 50002 RTP/AVP 0\r\n")
+			if atDeadline {
+				clock.Advance(ending.CompletionDeadline.Sub(clock.Now()))
+				rejectDialog(t, tracker, clock, answer, ErrRetired)
+				require.Empty(t, tracker.Snapshot())
+				return
+			}
+			clock.Advance(ending.CompletionDeadline.Sub(clock.Now()) - time.Nanosecond)
+			continued := process(t, tracker, clock, "hunter-b", answer).Call
+			require.Equal(t, first.Info.Lifetime, continued.Info.Lifetime)
+			require.False(t, continued.Completing)
+			require.True(t, continued.CompletionDeadline.IsZero())
+			clock.Advance(time.Nanosecond)
+			tracker.Sweep()
+			require.Equal(t, first.Info.Lifetime, tracker.Snapshot()[0].Info.Lifetime)
+		})
+	}
 }
 
 func TestWrongTagsAndTransactionsCannotMutateOrEndCall(t *testing.T) {

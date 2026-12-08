@@ -250,12 +250,20 @@ func (p *Processor) scheduleScopedCompletion(key string, lifetime callregistry.L
 }
 
 type scopedCompletion struct {
-	deadline    time.Time
-	wakeup      *time.Timer
-	reason      callregistry.EndReason
-	continuable bool
-	armed       bool
+	deadline     time.Time
+	wakeup       *time.Timer
+	reason       callregistry.EndReason
+	continuation scopedContinuation
+	armed        bool
 }
+
+type scopedContinuation uint8
+
+const (
+	noContinuation scopedContinuation = iota
+	continueWithInvite
+	continueWithForkAnswer
+)
 
 func (s *callState) completionDue(now time.Time) bool {
 	return s.completion != nil && s.completion.armed && !now.Before(s.completion.deadline)

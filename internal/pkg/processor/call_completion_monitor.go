@@ -22,7 +22,7 @@ type CallCompletionMonitorConfig struct {
 	CheckInterval  time.Duration    // How often to check for ended calls (default: 1s)
 	RTPWaitTimeout time.Duration    // Max time to wait for RTP after grace period (default: 60s)
 	ClosedCallTTL  time.Duration    // Time to retain completed call IDs for suppression (default: 1h)
-	RetryWindow    time.Duration    // Time to await a distinct INVITE after a matched 503 (default: 2m)
+	RetryWindow    time.Duration    // Time to await a distinct INVITE after a retryable failure (default: 2m)
 	Now            func() time.Time // Decision clock; defaults to time.Now
 }
 
@@ -365,10 +365,10 @@ func (m *CallCompletionMonitor) scheduleObservedCloseLocked(call voip.Aggregated
 	}
 	pending := &pendingCallInfo{
 		scheduledAt:         at,
-		rtpExpected:         call.State == voip.CallStateEnded,
+		rtpExpected:         call.State == voip.CallStateEnded || call.AwaitingForkAnswer(),
 		reason:              CallFinalizationProtocolComplete,
 		attemptVersion:      call.AttemptVersion,
-		retryFailure:        call.State == voip.CallStateFailed && awaitedContinuation,
+		retryFailure:        call.State == voip.CallStateFailed && call.LastResponseCode == 503 && awaitedContinuation,
 		awaitedContinuation: awaitedContinuation,
 	}
 	if m.bindNativeFinalizationLocked(call.CallID, pending, m.livePortLifetimeLocked(call.CallID)) {

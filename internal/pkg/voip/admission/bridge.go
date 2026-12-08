@@ -300,7 +300,7 @@ func (b *Bridge) observeValidated(result *pipeline.SIPResult) error {
 
 func (b *Bridge) key(result pipeline.SIPResult, candidates []mediaadmission.MetadataRecord) mediaadmission.DialogKey {
 	key := mediaadmission.DialogKey{Domain: b.cfg.Domain, Session: b.session, CallID: result.CallID, FromTag: result.FromTag, ToTag: result.ToTag, Branch: admissionViaBranch(result), CSeq: result.CSeqNumber, CSeqMethod: result.CSeqMethod, ResponseCode: result.ResponseCode, DescriptorOnly: len(result.SDP) == 0, CSeqValid: validRecoveryCSeq(result)}
-	if result.CSeqMethod == "INVITE" && result.ViaTopBranch != "" {
+	if (result.CSeqMethod == "INVITE" || result.CSeqMethod == "CANCEL") && result.ViaTopBranch != "" {
 		key.ViaChain = result.ViaChain
 	}
 	if call, exists := b.cfg.Registry.Call(result.CallID); exists {
@@ -401,7 +401,7 @@ func (b *Bridge) selectedObservationKeyLocked(result pipeline.SIPResult, candida
 }
 
 func admissionViaBranch(result pipeline.SIPResult) string {
-	if result.CSeqMethod == "INVITE" && result.ViaTopBranch != "" {
+	if (result.CSeqMethod == "INVITE" || result.CSeqMethod == "CANCEL") && result.ViaTopBranch != "" {
 		return result.ViaTopBranch
 	}
 	return result.ViaBranch
@@ -678,9 +678,14 @@ func (b *Bridge) Selected(result pipeline.SIPResult) error {
 			}
 		}
 	}
-	retire = uniqueEndpoints(append(retire, current.repairRetire...), b.cfg.Limits.MaxEndpointsPerOwner+1)
+	for _, endpoint := range current.repairRetire {
+		if _, required := current.mediaSet[endpoint]; !required {
+			retire = append(retire, endpoint)
+		}
+	}
+	retire = uniqueEndpoints(retire, b.cfg.Limits.MaxEndpointsPerOwner+1)
 	current.repairRetire = nil
-	if result.Method == "BYE" || result.Method == "CANCEL" {
+	if result.Method == "BYE" || result.Method == "CANCEL" && (!lifetimePermitted || !b.linkedInviteCancel(current, observationKey)) {
 		current.completing = true
 		errs = append(errs, b.releaseRetirementsLocked(current))
 	}

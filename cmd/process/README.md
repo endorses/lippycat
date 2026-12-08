@@ -120,9 +120,20 @@ Write separate SIP and RTP PCAP files for each VoIP call:
 - `--per-call-pcap-dir` - Output directory (default: `./pcaps`)
 - `--per-call-pcap-pattern` - Filename pattern (default: `{timestamp}_{callid}.pcap`)
 
-`--sip-retry-window` (default `2m`) keeps a call open after a matched `503` to an INVITE so a distinct INVITE under the same Call-ID can retain signalling and early media. An unanswered failure closes when this window expires. This window is separate from trailing PCAP grace after BYE, the per-call writer idle timeout, and `--pcap-closed-call-ttl` (the completed-call tombstone). Older peers without CSeq number and Via branch cannot establish a retry transaction and use ordinary failure finalization.
+`--sip-retry-window` (default `2m`) keeps an unanswered call open after a
+matched `401`, `407`, `422`, or `503` exhausts the observed INVITE attempts. A
+distinct INVITE from the same origin can keep the existing call and its
+outputs if it passes current selection before the deadline. After `401`, `407`,
+or `422`, the INVITE must have a higher CSeq number. A matched `3xx`, `408`,
+`480`, `486`, `487`, or `603` uses the shorter per-call PCAP grace for
+continuation when no dialog is active. Older peers without a CSeq number and
+Via branch use ordinary failure finalization.
 
-After a call has finalized, reuse of its Call-ID starts a new generation only with a distinct INVITE transaction. Media waits for an answered INVITE and a newly advertised SDP port. Reused prior-generation SDP ports, observed RTP port pairs, and observed SSRCs are conservatively rejected, even when legitimate; post-restart ACK/BYE requires matching dialog tags. These rejections are counted in processor SIP retry telemetry. The writer idle timeout cannot close a matched-503 call before its retry deadline.
+After the last BYE, an exact answer on an already pending fork can reopen the
+same call before trailing-media grace expires. A matched `401` or `407` to a
+BYE permits a new-branch retry at the next CSeq within the same grace.
+
+After a call has finalized, reuse of its Call-ID starts a new generation only with a distinct INVITE transaction. Media waits for an answered INVITE and a newly advertised SDP port. Reused prior-generation SDP ports, observed RTP port pairs, and observed SSRCs are conservatively rejected, even when legitimate. Post-restart ACK/BYE requires matching dialog tags. These rejections are counted in processor SIP retry telemetry. The writer idle timeout preserves the per-call PCAP through an active continuation window.
 
 The processor status API and heartbeat expose cumulative `sip_retry` counters for retries seen, recovered calls, retry-window expiries, rejected attempts, and rejected media. These counters have fixed cardinality and reset when the processor restarts.
 

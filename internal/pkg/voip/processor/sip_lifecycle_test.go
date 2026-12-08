@@ -183,7 +183,7 @@ func TestNativeUDPLastByeReleasesMediaWithUnansweredInviteObservation(t *testing
 func TestNativeUDPSourceDefersCompletionAndMarksRetiredOrigin(t *testing.T) {
 	clock := observationclock.NewReplay()
 	clock.Advance(time.Unix(100, 0))
-	p := New(Config{ObservationClock: clock})
+	p := New(Config{ObservationClock: clock, CompletionGrace: time.Second})
 	t.Cleanup(p.Close)
 	adapter := NewSourceAdapter(p)
 	const invite = "INVITE sip:peer@example.test SIP/2.0"
@@ -193,8 +193,8 @@ func TestNativeUDPSourceDefersCompletionAndMarksRetiredOrigin(t *testing.T) {
 	lifetime := result.GetCallLifetime()
 	require.NotZero(t, lifetime)
 	result.Release()
-	busy := capture.PacketInfo{Packet: nativeDialogSIPPacket(t, "SIP/2.0 486 Busy Here", "origin", "peer", "invite", "1 INVITE", "")}
-	result = adapter.ProcessPacketInfoForOutput(busy)
+	failure := capture.PacketInfo{Packet: nativeDialogSIPPacket(t, "SIP/2.0 404 Not Found", "origin", "peer", "invite", "1 INVITE", "")}
+	result = adapter.ProcessPacketInfoForOutput(failure)
 	require.NotNil(t, result)
 	require.Equal(t, lifetime, result.GetCallLifetime())
 	finish := result.TakeAfterProcess()

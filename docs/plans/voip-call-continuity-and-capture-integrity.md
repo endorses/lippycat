@@ -159,3 +159,19 @@ forks. The admission bridge requires adjacent Via chains within the selected
 call lifetime. Matching only a shared upstream suffix or observing a different
 SDP body leaves the configured fallback in effect.
 [Tap admission behavior](../../cmd/tap/README.md#opt-in-voip-ebpf-media-admission)
+
+## INVITE retries, provisional hops, and final BYE handling
+
+- [x] Keep eligible challenges and diversions in the selected call lifetime
+  for the configured SIP retry window or PCAP grace. Require a higher CSeq
+  for `401`, `407`, and `422`, retain exact branch evidence, and recheck current
+  selection before continuing.
+- [x] Retain enforcing RTP admission for linked observations through ordinary
+  ringing, consistent provisional SDP, and a verified canceled path that
+  forwards. Apply the configured fallback when complete Via or media evidence
+  is unavailable.
+- [x] Retain a matched BYE challenge and its exact retry through the original
+  trailing-media grace, while completing the dialog once.
+- [x] Bound cleanup when a distinct early fork remains pending after the last
+  BYE. Accept an exact answer inside the original grace and fence the pending
+  close by the current call lifetime and transition.

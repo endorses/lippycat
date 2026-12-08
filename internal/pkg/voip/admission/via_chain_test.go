@@ -26,16 +26,28 @@ type viaChainObservation struct {
 
 func (o viaChainObservation) message(t *testing.T, status int, sdp []byte) pipeline.SIPResult {
 	t.Helper()
-	start := "INVITE sip:peer@example.test SIP/2.0"
+	return o.messageWithToTag(t, status, "callee", sdp)
+}
+
+func (o viaChainObservation) messageWithToTag(t *testing.T, status int, peer string, sdp []byte) pipeline.SIPResult {
+	t.Helper()
+	return o.transaction(t, "INVITE", status, peer, sdp)
+}
+
+func (o viaChainObservation) transaction(t *testing.T, method string, status int, peer string, sdp []byte) pipeline.SIPResult {
+	t.Helper()
+	start := method + " sip:peer@example.test SIP/2.0"
 	src, dst := o.from, o.to
 	toTag := ""
 	if status != 0 {
 		start = fmt.Sprintf("SIP/2.0 %d Synthetic", status)
 		src, dst = dst, src
-		toTag = ";tag=callee"
+		if peer != "" {
+			toTag = ";tag=" + peer
+		}
 	}
-	wire := fmt.Appendf(nil, "%s\r\n%s\r\nFrom: <sip:caller@example.test>;tag=caller\r\nTo: <sip:peer@example.test>%s\r\nCall-ID: %s\r\nCSeq: 1 INVITE\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s",
-		start, o.via, toTag, viaChainCall, len(sdp), sdp)
+	wire := fmt.Appendf(nil, "%s\r\n%s\r\nFrom: <sip:caller@example.test>;tag=caller\r\nTo: <sip:peer@example.test>%s\r\nCall-ID: %s\r\nCSeq: 1 %s\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s",
+		start, o.via, toTag, viaChainCall, method, len(sdp), sdp)
 	ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: net.ParseIP(src), DstIP: net.ParseIP(dst)}
 	udp := &layers.UDP{SrcPort: 5060, DstPort: 5060}
 	require.NoError(t, udp.SetNetworkLayerForChecksum(ip))
@@ -202,10 +214,11 @@ func TestLinkedViaChainRetainsIndependentBranchOutcomes(t *testing.T) {
 		require.NoError(t, submitDerivation(t, bridge, registry, observation.message(t, 0, offer)))
 	}
 	failed := downstream.message(t, 487, nil)
-	_ = submitDerivation(t, bridge, registry, failed)
-	assertDerivationState(t, bridge, controller, policy, true)
+	require.NoError(t, submitDerivation(t, bridge, registry, failed))
+	assertDerivationState(t, bridge, controller, policy, false)
 	accepted := upstream.message(t, 200, derivationSDP("192.0.2.3", 20000, false))
-	_ = submitDerivation(t, bridge, registry, accepted)
+	require.NoError(t, submitDerivation(t, bridge, registry, accepted))
+	assertDerivationState(t, bridge, controller, policy, false)
 
 	bridge.mu.Lock()
 	defer bridge.mu.Unlock()
@@ -218,4 +231,113 @@ func TestLinkedViaChainRetainsIndependentBranchOutcomes(t *testing.T) {
 		finalStatuses[hop.branch] = hop.final
 	}
 	require.Equal(t, map[string]uint16{failed.ViaBranch: 487, accepted.ViaBranch: 200}, finalStatuses)
+}
+
+func TestLinkedViaChainCarriesOrdinaryEarlyDialogToFinalAnswer(t *testing.T) {
+	const policy = mediaadmission.FailureClosed
+	upstream := viaChainObservation{from: "192.0.2.1", to: "192.0.2.2", via: viaChainBase}
+	downstream := viaChainObservation{from: "192.0.2.2", to: "192.0.2.3", via: viaChainProxy + "\r\n" + viaChainBase}
+	offer := derivationSDP("192.0.2.1", 10000, false)
+	answer := derivationSDP("192.0.2.3", 20000, false)
+	for _, tc := range []struct {
+		name     string
+		progress []pipeline.SIPResult
+	}{
+		{"tagged ringing", []pipeline.SIPResult{upstream.message(t, 180, nil), downstream.message(t, 180, nil)}},
+		{"untagged ringing", []pipeline.SIPResult{upstream.messageWithToTag(t, 180, "", nil), downstream.messageWithToTag(t, 180, "", nil)}},
+		{"early SDP", []pipeline.SIPResult{upstream.message(t, 183, answer), downstream.message(t, 183, answer), upstream.messageWithToTag(t, 180, "", nil)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge, registry, controller := retirementFixture(t, mediaadmission.ModeEnforce, policy)
+			send := func(message pipeline.SIPResult) {
+				t.Helper()
+				require.NoError(t, submitDerivation(t, bridge, registry, message))
+				assertDerivationState(t, bridge, controller, policy, false)
+			}
+			send(upstream.message(t, 0, offer))
+			send(downstream.message(t, 0, offer))
+			for _, progress := range tc.progress {
+				send(progress)
+			}
+			send(downstream.message(t, 200, answer))
+			send(upstream.message(t, 200, answer))
+			assertDerivationMedia(t, bridge, viaChainCall, "192.0.2.1:10000", "192.0.2.1:10001", "192.0.2.3:20000", "192.0.2.3:20001")
+		})
+	}
+}
+
+func TestLinkedViaChainChangedEarlySDPUsesConfiguredFallback(t *testing.T) {
+	const policy = mediaadmission.FailureClosed
+	bridge, registry, controller := retirementFixture(t, mediaadmission.ModeEnforce, policy)
+	upstream := viaChainObservation{from: "192.0.2.1", to: "192.0.2.2", via: viaChainBase}
+	downstream := viaChainObservation{from: "192.0.2.2", to: "192.0.2.3", via: viaChainProxy + "\r\n" + viaChainBase}
+	offer := derivationSDP("192.0.2.1", 10000, false)
+	for _, msg := range []pipeline.SIPResult{
+		upstream.message(t, 0, offer), downstream.message(t, 0, offer), upstream.message(t, 183, derivationSDP("192.0.2.3", 20000, false)),
+	} {
+		require.NoError(t, submitDerivation(t, bridge, registry, msg))
+		assertDerivationState(t, bridge, controller, policy, false)
+	}
+	changed := downstream.message(t, 200, derivationSDP("192.0.2.3", 30000, false))
+	_ = submitDerivation(t, bridge, registry, changed)
+	assertDerivationState(t, bridge, controller, policy, true)
+}
+
+func TestLinkedViaChainForwardsThroughACanceledHop(t *testing.T) {
+	const policy = mediaadmission.FailureClosed
+	bridge, registry, controller := retirementFixture(t, mediaadmission.ModeEnforce, policy)
+	upstream := viaChainObservation{from: "192.0.2.1", to: "192.0.2.2", via: viaChainBase}
+	canceled := viaChainObservation{from: "192.0.2.2", to: "192.0.2.3", via: viaChainProxy + "\r\n" + viaChainBase}
+	forwarded := viaChainObservation{from: "192.0.2.2", to: "192.0.2.4", via: viaChainProxy + "-forwarded\r\n" + viaChainBase}
+	offer := derivationSDP("192.0.2.1", 10000, false)
+	early := derivationSDP("192.0.2.3", 20000, false)
+	answer := derivationSDP("192.0.2.4", 30000, false)
+	send := func(msg pipeline.SIPResult) {
+		t.Helper()
+		require.NoError(t, submitDerivation(t, bridge, registry, msg), "%s %d %s", msg.CSeqMethod, msg.ResponseCode, msg.ViaBranch)
+		assertDerivationState(t, bridge, controller, policy, false)
+	}
+	send(upstream.message(t, 0, offer))
+	send(canceled.message(t, 0, offer))
+	send(canceled.message(t, 183, early))
+	send(canceled.transaction(t, "CANCEL", 0, "", nil))
+	send(canceled.transaction(t, "CANCEL", 200, "callee", nil))
+	retirementOwns(t, registry, viaChainCall, "192.0.2.1:10000", "192.0.2.3:20000")
+	send(canceled.message(t, 487, nil))
+	snapshot, ok := registry.EndpointSnapshot(viaChainCall)
+	require.True(t, ok)
+	require.ElementsMatch(t, []string{"192.0.2.1:10000", "192.0.2.1:10001"}, snapshot.Endpoints)
+	for _, msg := range []pipeline.SIPResult{
+		forwarded.message(t, 0, offer), forwarded.messageWithToTag(t, 180, "forwarded", nil),
+		forwarded.messageWithToTag(t, 200, "forwarded", answer), upstream.messageWithToTag(t, 200, "forwarded", answer),
+	} {
+		send(msg)
+	}
+	assertDerivationMedia(t, bridge, viaChainCall, "192.0.2.1:10000", "192.0.2.1:10001", "192.0.2.4:30000", "192.0.2.4:30001")
+	late := canceled.messageWithToTag(t, 200, "different", derivationSDP("192.0.2.3", 40000, false))
+	_ = submitDerivation(t, bridge, registry, late)
+	assertDerivationState(t, bridge, controller, policy, true)
+	assertDerivationMedia(t, bridge, viaChainCall, "192.0.2.1:10000", "192.0.2.1:10001", "192.0.2.4:30000", "192.0.2.4:30001")
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	state := bridge.selected[viaChainCall].derivations[derivationSide{sender: "caller", peer: "forwarded", initiator: "caller"}]
+	require.NotNil(t, state)
+	require.Len(t, state.inviteHops, 3)
+	require.True(t, state.inviteHops[2].retired)
+	require.Equal(t, uint16(487), state.inviteHops[2].final)
+}
+
+func TestLinkedViaChainCancellationRetainsMediaSharedWithPendingOffer(t *testing.T) {
+	const policy = mediaadmission.FailureClosed
+	bridge, registry, controller := retirementFixture(t, mediaadmission.ModeEnforce, policy)
+	upstream := viaChainObservation{from: "192.0.2.1", to: "192.0.2.2", via: viaChainBase}
+	canceled := viaChainObservation{from: "192.0.2.2", to: "192.0.2.3", via: viaChainProxy + "\r\n" + viaChainBase}
+	shared := derivationSDP("192.0.2.1", 10000, false)
+	for _, msg := range []pipeline.SIPResult{
+		upstream.message(t, 0, shared), canceled.message(t, 0, shared), canceled.message(t, 183, shared), canceled.message(t, 487, nil),
+	} {
+		require.NoError(t, submitDerivation(t, bridge, registry, msg))
+		assertDerivationState(t, bridge, controller, policy, false)
+	}
+	retirementOwns(t, registry, viaChainCall, "192.0.2.1:10000", "192.0.2.1:10001")
 }

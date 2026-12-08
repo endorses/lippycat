@@ -87,14 +87,15 @@ type transaction struct {
 }
 
 type record struct {
-	call            Call
-	fromURI, toURI  string
-	lastSeen        time.Time
-	transactions    []transaction
-	dialogState     dialog.State
-	continuation    bool
-	selectionEvent  sip.Event
-	selectionSource Source
+	call               Call
+	fromURI, toURI     string
+	lastSeen           time.Time
+	transactions       []transaction
+	dialogState        dialog.State
+	continuation       bool
+	awaitingForkAnswer bool
+	selectionEvent     sip.Event
+	selectionSource    Source
 }
 
 type domainState struct {
@@ -238,7 +239,6 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 	var candidate *record
 	var selection Selection
 	var change dialog.Change
-	var inviteStatus int
 	var existingCall bool
 	var observeMedia bool
 	processed, err := child.processor.ProcessAuthenticatedEnvelope(envelope, voipprocessor.EnvelopePolicy{
@@ -271,11 +271,18 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 			if err := t.validateEvent(candidate, existing == nil, parsed, failureACK); err != nil {
 				return err
 			}
+			if candidate.call.Completing && observation.CSeqMethod == "INVITE" {
+				continues := candidate.continuation && candidate.dialogState.CanContinue(observation)
+				resolvesFork := candidate.awaitingForkAnswer && candidate.dialogState.ResolvesPendingInvite(observation)
+				repeatsFailure := candidate.dialogState.RepeatsInviteFailure(observation)
+				if !continues && !resolvesFork && !repeatsFailure {
+					return ErrDialog
+				}
+			}
 			change = candidate.dialogState.Observe(observation, t.config.MaxTransactionsPerCall, t.config.MaxDialogsPerCall)
 			if change == dialog.Rejected {
 				return ErrDialog
 			}
-			inviteStatus = parsed.ResponseCode
 			switch parsed.CSeqMethod {
 			case "INVITE":
 				observeMedia = change != dialog.Unchanged || parsed.Method == "INVITE" && candidate.dialogState.MatchesPendingInvite(observation)
@@ -347,28 +354,26 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 	candidate.call.Info, _ = child.processor.Call(processed.CallID)
 	candidate.lastSeen = t.config.Now()
 	switch {
-	case change == dialog.AttemptStarted && candidate.continuation:
+	case change == dialog.AttemptStarted && candidate.continuation, change == dialog.DialogConfirmed && candidate.awaitingForkAnswer:
 		candidate.continuation = false
+		candidate.awaitingForkAnswer = false
 		candidate.call.Completing = false
 		candidate.call.CompletionDeadline = time.Time{}
 	case change == dialog.AttemptsExhausted && !candidate.call.Completing:
-		var grace time.Duration
-		switch inviteStatus {
-		case 487:
-			grace = t.config.TrailingGrace
-		case 503:
-			grace = t.config.RetryWindow
-		}
+		grace := candidate.dialogState.ContinuationWindow(t.config.TrailingGrace, t.config.RetryWindow)
 		candidate.continuation = grace > 0
 		candidate.call.Completing = true
 		candidate.call.CompletionDeadline = candidate.lastSeen.Add(grace)
 		if !candidate.continuation {
 			child.processor.CallRegistry().NotifyCallCompleting(processed.CallID, candidate.call.Info.Lifetime)
 		}
-	case change == dialog.DialogsExhausted && !candidate.call.Completing:
+	case (change == dialog.DialogsExhausted || change == dialog.DialogsDraining) && !candidate.call.Completing:
 		candidate.call.Completing = true
 		candidate.call.CompletionDeadline = candidate.lastSeen.Add(t.config.TrailingGrace)
-		child.processor.CallRegistry().NotifyCallCompleting(processed.CallID, candidate.call.Info.Lifetime)
+		candidate.awaitingForkAnswer = change == dialog.DialogsDraining && t.config.TrailingGrace > 0
+		if !candidate.awaitingForkAnswer {
+			child.processor.CallRegistry().NotifyCallCompleting(processed.CallID, candidate.call.Info.Lifetime)
+		}
 	}
 	child.records[processed.CallID] = candidate
 	t.pruneLocked(child)

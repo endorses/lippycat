@@ -284,17 +284,21 @@ func (b *Bridge) bindEarlyDerivation(call *selectedCall, key mediaadmission.Dial
 		return
 	}
 	copy := *old
-	// Adding the peer string is charged before releasing the original.
-	oldBytes, oldEndpoints := derivationCost(early, old)
-	newBytes, newEndpoints := derivationCost(bound, &copy)
+	b.moveDerivation(call, early, bound, &copy)
+}
+
+func (b *Bridge) moveDerivation(call *selectedCall, from, to derivationSide, next *derivationState) bool {
+	oldBytes, oldEndpoints := derivationCost(from, call.derivations[from])
+	newBytes, newEndpoints := derivationCost(to, next)
 	if err := b.cfg.Metadata.ReserveSelectedDerivation(mediaadmission.SelectedDerivationUsage{Contexts: 1, Bytes: oldBytes, Endpoints: oldEndpoints}, mediaadmission.SelectedDerivationUsage{Contexts: 1, Bytes: newBytes, Endpoints: newEndpoints}); err != nil {
 		call.contextLost = true
-		return
+		return false
 	}
-	delete(call.derivations, early)
-	b.storeDerivation(call, bound, &copy)
+	delete(call.derivations, from)
+	b.storeDerivation(call, to, next)
 	b.derivationBytes += newBytes - oldBytes
 	b.derivationEndpoints += newEndpoints - oldEndpoints
+	return true
 }
 
 func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.MetadataRecord) bool {
@@ -305,7 +309,8 @@ func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.Met
 	if key.HeaderConflict {
 		return b.observeConflict(call, record)
 	}
-	if handled, usable := b.observeInviteHopRecord(call, record); handled {
+	handled, usable, linkedAnswer := b.observeInviteHopRecord(call, record)
+	if handled {
 		return usable
 	}
 	if key.CSeqMethod == "PRACK" && key.ResponseCode == 0 {
@@ -405,11 +410,11 @@ func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.Met
 				if !old.missing && !old.hasSDP && key.ResponseCode == 0 && !b.delayedOfferAnswer(call, side, old, key) {
 					next.complete = false
 				}
-				if (key.Branch != old.branch || key.CSeqMethod != old.method) && !b.delayedOfferAnswer(call, side, old, key) {
+				if (key.Branch != old.branch || key.CSeqMethod != old.method) && !linkedAnswer && !b.delayedOfferAnswer(call, side, old, key) {
 					next.complete = false
 				}
 			} else {
-				next.complete = old.complete && next.complete && (ackRetransmission || (key.Branch == old.branch && key.CSeqMethod == old.method)) && old.digest == next.digest && sameDerivationEndpoints(old.endpoints, next.endpoints)
+				next.complete = old.complete && next.complete && (linkedAnswer || ackRetransmission || (key.Branch == old.branch && key.CSeqMethod == old.method)) && old.digest == next.digest && sameDerivationEndpoints(old.endpoints, next.endpoints)
 			}
 			next.endpointsHealthy = next.endpointsHealthy && next.complete
 			next.repeatedRSeq, next.repeatedPending = old.repeatedRSeq, old.repeatedPending

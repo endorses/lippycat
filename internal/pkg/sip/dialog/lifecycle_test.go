@@ -51,7 +51,7 @@ func TestParallelAttemptsAndConfirmedDialogs(t *testing.T) {
 	require.True(t, state.Active())
 	observe(bye, Unchanged)
 	bye.Method, bye.Status = "", 200
-	observe(bye, Unchanged)
+	observe(bye, ByeObserved)
 	bye.Method, bye.Status, bye.FromTag, bye.Branch = "BYE", 0, "callee-c", "hangup-c"
 	observe(bye, DialogsExhausted)
 	require.False(t, state.Active())
@@ -148,7 +148,7 @@ func TestByeHopCopiesDoNotExtendCompletion(t *testing.T) {
 			observe(answer, DialogConfirmed)
 			bye := Message{Method: "BYE", CSeqMethod: "BYE", CSeq: 2, Branch: "first-bye", FromTag: "caller", ToTag: "callee"}
 			if tagged {
-				observe(bye, DialogEnded)
+				observe(bye, DialogsDraining)
 			} else {
 				observe(bye, DialogsExhausted)
 			}
@@ -158,7 +158,7 @@ func TestByeHopCopiesDoNotExtendCompletion(t *testing.T) {
 			observe(bye, ByeObserved)
 			observe(bye, Unchanged)
 			bye.Method, bye.Status = "", 200
-			observe(bye, Unchanged)
+			observe(bye, ByeObserved)
 			bye.FromTag, bye.ToTag = bye.ToTag, bye.FromTag
 			observe(bye, Rejected)
 		})

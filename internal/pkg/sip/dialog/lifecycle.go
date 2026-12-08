@@ -5,6 +5,7 @@ package dialog
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 type Message struct {
@@ -27,6 +28,7 @@ const (
 	DialogEnded
 	AttemptsExhausted
 	DialogsExhausted
+	DialogsDraining
 	ByeObserved
 	Rejected
 )
@@ -47,6 +49,8 @@ type earlyDialog struct {
 type byeObservation struct {
 	dialog int
 	branch string
+	cseq   uint64
+	final  uint32
 }
 
 type confirmed struct {
@@ -54,6 +58,7 @@ type confirmed struct {
 	byeBranch             string
 	byeCSeq               uint64
 	byeFirst              bool
+	byeFinal              uint32
 	firstCSeq, secondCSeq uint64
 	initialCSeq           uint64
 	initialFromFirst      bool
@@ -66,11 +71,78 @@ type State struct {
 	dialogs    []confirmed
 	early      []earlyDialog
 	byeAliases []byeObservation
+	failure    initialFailure
 }
 
 func (s State) Clone() State {
 	return State{attempts: slices.Clone(s.attempts), dialogs: slices.Clone(s.dialogs),
-		early: slices.Clone(s.early), byeAliases: slices.Clone(s.byeAliases)}
+		early: slices.Clone(s.early), byeAliases: slices.Clone(s.byeAliases), failure: s.failure}
+}
+
+type initialFailure struct {
+	from   string
+	cseq   uint64
+	status uint32
+}
+
+type continuationRule uint8
+
+const (
+	closeOnFailure continuationRule = iota
+	allowDiversion
+	allowRetry
+	requireNewSequence
+)
+
+func inviteContinuationRule(status uint32) continuationRule {
+	switch {
+	case status >= 300 && status < 400:
+		return allowDiversion
+	case status == 408 || status == 480 || status == 486 || status == 487 || status == 603:
+		return allowDiversion
+	case status == 401 || status == 407 || status == 422:
+		return requireNewSequence
+	case status == 503:
+		return allowRetry
+	default:
+		return closeOnFailure
+	}
+}
+
+// ContinuationWindow uses the caller's existing grace for diversion and retry
+// window for challenges, session-interval negotiation and temporary unavailability.
+func (s State) ContinuationWindow(grace, retry time.Duration) time.Duration {
+	switch inviteContinuationRule(s.failure.status) {
+	case allowDiversion:
+		return grace
+	case allowRetry, requireNewSequence:
+		return retry
+	default:
+		return 0
+	}
+}
+
+// CanContinue checks transaction evidence. The owner still checks current
+// selection and its observation-clock deadline before accepting the INVITE.
+func (s State) CanContinue(m Message) bool {
+	failure := s.failure
+	if m.Status != 0 || m.Method != "INVITE" || m.FromTag != failure.from || m.ToTag != "" || m.Branch == "" || s.MatchesInvite(m) {
+		return false
+	}
+	switch inviteContinuationRule(failure.status) {
+	case allowDiversion, allowRetry:
+		return m.CSeq >= failure.cseq
+	case requireNewSequence:
+		return m.CSeq > failure.cseq
+	default:
+		return false
+	}
+}
+
+// ResolvesPendingInvite proves a final response to an observed initial branch.
+func (s State) ResolvesPendingInvite(m Message) bool {
+	index := s.inviteIndex(m)
+	return m.Status >= 200 && m.CSeqMethod == "INVITE" && index >= 0 && s.attempts[index].to == "" && s.attempts[index].final == 0
 }
 
 func (s State) Active() bool {
@@ -225,22 +297,14 @@ func (s *State) observe(m Message, maxAttempts, maxDialogs int, apply bool) Chan
 		}
 		entry := &s.dialogs[index]
 		fromFirst := m.FromTag == entry.first
-		if entry.ended() || m.Status != 0 {
-			if entry.byeCSeq != m.CSeq || entry.byeFirst != fromFirst {
+		if entry.ended() {
+			if entry.byeFirst != fromFirst {
 				return Rejected
 			}
-			if entry.byeBranch == m.Branch || slices.ContainsFunc(s.byeAliases, func(b byeObservation) bool {
-				return b.dialog == index && b.branch == m.Branch
-			}) {
-				return Unchanged
-			}
-			if m.Status != 0 || len(s.byeAliases) >= maxDialogs {
-				return Rejected
-			}
-			if apply {
-				s.byeAliases = append(s.byeAliases, byeObservation{dialog: index, branch: strings.Clone(m.Branch)})
-			}
-			return ByeObserved
+			return s.observeEndedBye(index, m, maxDialogs, apply)
+		}
+		if m.Status != 0 {
+			return Rejected
 		}
 		lastInvite := entry.secondCSeq
 		if fromFirst {
@@ -260,12 +324,60 @@ func (s *State) observe(m Message, maxAttempts, maxDialogs int, apply bool) Chan
 			}
 		}
 		if s.pendingOtherFork() {
-			return DialogEnded
+			return DialogsDraining
 		}
 		return DialogsExhausted
 	}
 	return Unchanged
 }
+
+// A retry after an observed challenge supplies signaling for the ended dialog
+// without scheduling a second completion.
+func (s *State) observeEndedBye(index int, m Message, maxDialogs int, apply bool) Change {
+	entry := &s.dialogs[index]
+	if entry.byeBranch == m.Branch {
+		return observeByeFinal(entry.byeCSeq, &entry.byeFinal, m, apply)
+	}
+	latest := entry.byeCSeq
+	challenged := isByeChallenge(entry.byeFinal)
+	for i := range s.byeAliases {
+		alias := &s.byeAliases[i]
+		if alias.dialog != index {
+			continue
+		}
+		if alias.branch == m.Branch {
+			return observeByeFinal(alias.cseq, &alias.final, m, apply)
+		}
+		if alias.cseq > latest {
+			latest, challenged = alias.cseq, false
+		}
+		if alias.cseq == latest {
+			challenged = challenged || isByeChallenge(alias.final)
+		}
+	}
+	if m.Status != 0 || len(s.byeAliases) >= maxDialogs || m.CSeq != latest && (!challenged || m.CSeq-1 != latest) {
+		return Rejected
+	}
+	if apply {
+		s.byeAliases = append(s.byeAliases, byeObservation{dialog: index, branch: strings.Clone(m.Branch), cseq: m.CSeq})
+	}
+	return ByeObserved
+}
+
+func observeByeFinal(cseq uint64, final *uint32, m Message, apply bool) Change {
+	if m.CSeq != cseq {
+		return Rejected
+	}
+	if m.Status == 0 || *final != 0 {
+		return Unchanged
+	}
+	if apply {
+		*final = m.Status
+	}
+	return ByeObserved
+}
+
+func isByeChallenge(status uint32) bool { return status == 401 || status == 407 }
 
 func (s *State) observeInviteRequest(m Message, maxAttempts, maxDialogs int, apply bool) Change {
 	type inviteGroup struct {
@@ -301,6 +413,9 @@ func (s *State) observeInviteRequest(m Message, maxAttempts, maxDialogs int, app
 	if apply {
 		s.attempts = slices.DeleteFunc(s.attempts, obsolete)
 		s.attempts = append(s.attempts, attempt{branch: strings.Clone(m.Branch), from: strings.Clone(m.FromTag), to: strings.Clone(m.ToTag), cseq: m.CSeq})
+		if m.ToTag == "" {
+			s.failure = initialFailure{}
+		}
 	}
 	return AttemptStarted
 }
@@ -388,6 +503,9 @@ func (s *State) observeInviteResponse(m Message, maxDialogs int, apply bool) Cha
 				return AttemptResolved
 			}
 		}
+		if apply {
+			s.failure = initialFailure{from: entry.from, cseq: entry.cseq, status: m.Status}
+		}
 		return AttemptsExhausted
 	}
 	return Unchanged
@@ -405,7 +523,7 @@ func (s *State) resolveInvite(a *attempt, status uint32) {
 // RetainedBytes includes both owned tag/branch strings and slice backing
 // storage. Callers with a shared retention budget can charge this to the owner.
 func (s State) RetainedBytes() int {
-	cost := 80*cap(s.attempts) + 96*cap(s.dialogs) + 56*cap(s.early) + 24*cap(s.byeAliases)
+	cost := 80*cap(s.attempts) + 96*cap(s.dialogs) + 56*cap(s.early) + 40*cap(s.byeAliases)
 	for _, entry := range s.attempts {
 		cost += len(entry.branch) + len(entry.from) + len(entry.to) + len(entry.failureTag)
 	}

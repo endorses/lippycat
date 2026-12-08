@@ -718,21 +718,24 @@ Native `tap voip` uses `voip.call_expiration_time` for inactive call association
 - `--per-call-pcap-dir` - Output directory (default: `./pcaps`)
 - `--per-call-pcap-pattern` - Filename pattern (default: `{timestamp}_{callid}.pcap`)
 
-`--sip-retry-window` (default `2m`) keeps a call open after a matched `503` to an INVITE so a distinct INVITE under the same Call-ID can retain signalling and early media. An unanswered failure closes when this window expires. This window is separate from `--pcap-grace-period` for trailing media after call completion, the per-call writer idle timeout, and `--pcap-closed-call-ttl` for completed-call suppression. Older peers without CSeq number and Via branch use ordinary failure finalization.
+`--sip-retry-window` (default `2m`) keeps an unanswered call open after a
+matched `401`, `407`, `422`, or `503` exhausts the observed INVITE attempts. A
+distinct INVITE from the same origin can keep the existing call and its
+outputs if it passes current selection before the deadline. After `401`, `407`,
+or `422`, the INVITE must have a higher CSeq number. Older peers without a CSeq
+number and Via branch use ordinary failure finalization.
 
-A CANCEL request and its response leave the INVITE pending. When a matched
-`487` exhausts the pending attempts and no dialog remains active, the call can
-accept a distinct, currently selected attempt during `--pcap-grace-period`.
-Repeated observations keep the original deadline. A matched BYE ends its
-dialog, and the last dialog uses the configured trailing-media grace. A copy of
-the answered INVITE with no evidence of a separate pending dialog does not hold
-the call open after the last BYE.
+A CANCEL request and its response leave the INVITE pending. A matched `3xx`,
+`408`, `480`, `486`, `487`, or `603` that exhausts the observed attempts opens
+the shorter `--pcap-grace-period` when no dialog is active. A currently selected
+INVITE can continue the call at the same CSeq on a new branch or at a higher
+CSeq. If the window expires, the later signaling needs independent authorization.
 
-A matched `408`, `480`, or `486` that exhausts the observed attempts closes the
-call without a continuation window. For diversion following these responses,
-capture a leg whose INVITE is still pending to retain the current media and
-per-call PCAP ownership. With only the failed leg visible, independently
-authorized late signaling can still be eligible for delivery.
+A matched BYE ends its dialog. After the last BYE, an exact answer to another
+already pending fork can reopen the same call before the trailing-media grace
+expires. An exact `401` or `407` to a BYE permits a retry on a new branch at
+the next CSeq. The original BYE still sets the completion deadline. Duplicate
+observations and BYE retries leave all existing deadlines in place.
 
 Tap validates the grace period, duplicate-close TTL and SIP retry window
 before opening capture or output. The corresponding environment variables are
@@ -743,7 +746,7 @@ environment. An explicit flag takes precedence over the environment and YAML.
 Nonpositive durations select the defaults of `5s`, `1h` and `2m` respectively.
 
 
-After finalization, a distinct INVITE can start a new generation. Its media waits for an answered INVITE and a matching newly advertised SDP port. Reused prior-generation SDP ports, observed RTP port pairs, and observed SSRCs are conservatively rejected, even when legitimate; post-restart ACK/BYE requires matching dialog tags. The rejections are counted in SIP retry telemetry. The writer idle timeout cannot close a matched-503 call before its retry deadline.
+After finalization, a distinct INVITE can start a new generation. Its media waits for an answered INVITE and a matching newly advertised SDP port. Reused prior-generation SDP ports, observed RTP port pairs, and observed SSRCs are conservatively rejected, even when legitimate. Post-restart ACK/BYE requires matching dialog tags. The rejections are counted in SIP retry telemetry. The writer idle timeout preserves the per-call PCAP through an active continuation window.
 
 ```bash
 lc tap voip --no-filter-policy allow -i eth0 \
@@ -1463,8 +1466,11 @@ behavior. Mode/policy flags alone do not enable it. Pre-match RTP is not retaine
 
 Within one capture domain, an INVITE with SDP can retain RTP admission across
 adjacent proxy hops when the observed Via chains differ by one prepended hop
-and the SDP is unchanged. The admission bridge checks responses against their
-own observed request branches. Missing Via evidence, sibling forks, divergent
+and the SDP is unchanged. The admission bridge matches responses to their
+own observed request branches through ordinary ringing and provisional SDP
+that matches the final answer. A `487` on a linked hop can leave admission
+enforcing while a new downstream branch continues from a still-pending
+observed ancestor. Missing Via evidence, unresolved sibling forks, divergent
 responses, and changes to SDP still use the configured fallback. Reliable
 provisional negotiation continues to require exact branch linkage.
 

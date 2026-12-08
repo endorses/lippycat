@@ -389,7 +389,7 @@ func (cc *CallCorrelator) processPacketWithCallState(packet *data.CapturedPacket
 	if acceptedCall != nil {
 		leg.state = correlatedLegState(acceptedCall.State)
 		if acceptedCall.HasContinuationDeadline() && acceptedCall.AttemptVersion != 0 &&
-			sip.CseqMethod == "INVITE" && (sip.ResponseCode == 487 || sip.ResponseCode == 503) {
+			!acceptedCall.AwaitingForkAnswer() && sip.CseqMethod == "INVITE" && sip.ResponseCode >= 300 {
 			leg.continuation = &correlatedContinuation{fromTag: fromTag, start: acceptedCall.StartTime, version: acceptedCall.AttemptVersion}
 		} else if !acceptedCall.HasContinuationDeadline() {
 			leg.continuation = nil

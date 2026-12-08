@@ -104,7 +104,7 @@ func (p *Processor) LocalDialogQualified(envelope *pipeline.PacketEnvelope, call
 	}
 	if state.dialog.Known() {
 		message := nativeDialogMessage(sharedsip.Event{FromTag: fromTag, ToTag: toTag})
-		return state.dialog.HasActiveDialog(message) || state.completion != nil && !state.completion.continuable &&
+		return state.dialog.HasActiveDialog(message) || state.completion != nil && state.completion.continuation != continueWithInvite &&
 			!state.completionExpired(p.config.ObservationClock) && state.dialog.HasDialog(message)
 	}
 	return state.metadata != nil && state.metadata.FromTag == fromTag && state.metadata.ToTag == toTag

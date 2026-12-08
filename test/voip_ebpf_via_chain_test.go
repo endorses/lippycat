@@ -24,6 +24,11 @@ func TestVoIPEBPFCommandLinkedViaChain(t *testing.T) {
 	const callID = "via-chain-selected-call"
 	upstreamOffer := admissionNegotiationSIP(callID, false, 1, "upstream", "", "192.0.2.2", "m=audio 42002 RTP/AVP 0\r\n")
 	upstreamAnswer := admissionNegotiationSIP(callID, true, 1, "upstream", "receiver", "192.0.2.1", "m=audio 43000 RTP/AVP 0\r\n")
+	upstreamEarlyAnswer := bytes.Replace(upstreamAnswer, []byte("SIP/2.0 200 OK"), []byte("SIP/2.0 183 Session Progress"), 1)
+	ringing := func(tag string) []byte {
+		packet := admissionNegotiationSIP(callID, true, 1, "upstream", tag, "", "")
+		return bytes.Replace(packet, []byte("SIP/2.0 200 OK"), []byte("SIP/2.0 180 Ringing"), 1)
+	}
 	upstreamVia := []byte("Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-upstream\r\n")
 	withProxyVia := func(packet []byte) []byte {
 		t.Helper()
@@ -41,6 +46,9 @@ func TestVoIPEBPFCommandLinkedViaChain(t *testing.T) {
 	}{
 		{"upstream INVITE", 5060, 5061, upstreamOffer, 2},
 		{"proxied INVITE", 5062, 5060, withProxyVia(upstreamOffer), 2},
+		{"untagged ringing", 5061, 5060, ringing(""), 2},
+		{"tagged ringing", 5060, 5062, withProxyVia(ringing("receiver")), 2},
+		{"upstream early SDP", 5061, 5060, upstreamEarlyAnswer, 4},
 		{"proxied response", 5060, 5062, withProxyVia(upstreamAnswer), 4},
 		{"upstream response", 5061, 5060, upstreamAnswer, 4},
 	} {

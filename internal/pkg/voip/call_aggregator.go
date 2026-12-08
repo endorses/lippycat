@@ -132,7 +132,8 @@ type AggregatedCall struct {
 	PacketCount        int
 	SIPMethod          string    // Last SIP method seen
 	RetryDeadline      time.Time // Decision-clock deadline for verified continuation
-	AttemptVersion     uint64    // Identifies the current call transition
+	awaitingForkAnswer bool
+	AttemptVersion     uint64 // Identifies the current call transition
 	currentAttempt     inviteAttempt
 	confirmedAttempt   inviteAttempt
 	attempts           map[inviteAttempt]struct{}
@@ -484,8 +485,10 @@ func callRetryDeadlineKnown(call *AggregatedCall) bool {
 // HasContinuationDeadline identifies a terminal branch awaiting a retry or
 // whose continuation window has already elapsed.
 func (call AggregatedCall) HasContinuationDeadline() bool {
-	return (call.State == CallStateFailed || call.State == CallStateCancelled) && callRetryDeadlineKnown(&call)
+	return (call.awaitingForkAnswer || call.State == CallStateFailed || call.State == CallStateCancelled || call.State == CallStateBusy) && callRetryDeadlineKnown(&call)
 }
+
+func (call AggregatedCall) AwaitingForkAnswer() bool { return call.awaitingForkAnswer }
 
 // AcceptSIP rejects transactions retired by a generation restart and delayed
 // responses that do not belong to the current INVITE attempt.
@@ -595,6 +598,23 @@ func (ca *CallAggregator) acceptDialogObservation(call *AggregatedCall, sip *dat
 		return false
 	}
 	method := effectiveSIPMethod(sip)
+	if call.awaitingForkAnswer {
+		if !ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
+			return false
+		}
+		switch method {
+		case "INVITE":
+			return call.dialogState.ResolvesPendingInvite(m) && (change == dialog.DialogConfirmed || m.Status >= 300) ||
+				call.dialogState.RepeatsInviteFailure(m)
+		case "BYE":
+			return true
+		case "CANCEL":
+			return call.dialogState.MatchesInvite(m)
+		case "ACK":
+			return call.dialogState.MatchesFailureACK(m)
+		}
+		return false
+	}
 	if call.State == CallStateCancelled || call.State == CallStateFailed || call.State == CallStateBusy {
 		hasWindow := call.HasContinuationDeadline()
 		if hasWindow && !ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
@@ -603,7 +623,7 @@ func (ca *CallAggregator) acceptDialogObservation(call *AggregatedCall, sip *dat
 		switch method {
 		case "INVITE":
 			return call.dialogState.RepeatsInviteFailure(m) ||
-				hasWindow && change == dialog.AttemptStarted && m.ToTag == "" && m.FromTag == call.fromTag
+				hasWindow && change == dialog.AttemptStarted && call.dialogState.CanContinue(m)
 		case "CANCEL":
 			return call.dialogState.MatchesInvite(m)
 		case "ACK":
@@ -1288,6 +1308,18 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 
 func (ca *CallAggregator) observeTrackedDialog(call *AggregatedCall, sip *data.SIPMetadata, attempt inviteAttempt, at time.Time) dialog.Change {
 	change := call.dialogState.Observe(dialogMessage(sip), maxTrackedInviteAttempts, maxConfirmedDialogs)
+	reopened := call.awaitingForkAnswer && change == dialog.DialogConfirmed
+	if call.awaitingForkAnswer {
+		if !reopened {
+			return dialog.Unchanged
+		}
+		call.awaitingForkAnswer = false
+		call.State = CallStateTrying
+		call.EndTime = time.Time{}
+		call.TimewaitStart = time.Time{}
+		call.timewaitSince, call.timewaitKnown = time.Time{}, false
+		call.RetryDeadline, call.retryDeadlineKnown = time.Time{}, false
+	}
 	switch change {
 	case dialog.AttemptStarted:
 		if sip.ToTag == "" {
@@ -1300,8 +1332,8 @@ func (ca *CallAggregator) observeTrackedDialog(call *AggregatedCall, sip *data.S
 		if call.fromTag == "" {
 			call.fromTag = sip.FromTag
 		}
-		if call.State == CallStateFailed || call.State == CallStateCancelled {
-			call.retrying = call.State == CallStateFailed
+		if call.State == CallStateFailed || call.State == CallStateCancelled || call.State == CallStateBusy {
+			call.retrying = call.State == CallStateFailed && call.LastResponseCode == 503
 			if call.retrying {
 				ca.addRetryCounter(&ca.retriesSeen, 1)
 			}
@@ -1318,21 +1350,20 @@ func (ca *CallAggregator) observeTrackedDialog(call *AggregatedCall, sip *data.S
 		call.toTag = sip.ToTag
 		ca.updateCallState(call, "", "INVITE", sip.ResponseCode, at)
 	case dialog.AttemptsExhausted:
-		switch sip.ResponseCode {
-		case 487:
-			ca.setContinuationDeadline(call, ca.cancelGrace)
-		case 503:
-			ca.setContinuationDeadline(call, ca.retryWindow)
-		}
+		ca.setContinuationDeadline(call, call.dialogState.ContinuationWindow(ca.cancelGrace, ca.retryWindow))
 		ca.updateCallState(call, "", "INVITE", sip.ResponseCode, at)
 	case dialog.DialogEnded:
 		if !call.dialogState.Active() && call.dialogState.Pending() {
 			call.State = CallStateTrying
 		}
-	case dialog.DialogsExhausted:
+	case dialog.DialogsExhausted, dialog.DialogsDraining:
+		if change == dialog.DialogsDraining && ca.cancelGrace > 0 {
+			call.awaitingForkAnswer = true
+			ca.setContinuationDeadline(call, ca.cancelGrace)
+		}
 		ca.updateCallState(call, "BYE", "", 0, at)
 	}
-	if change == dialog.AttemptStarted || change == dialog.AttemptsExhausted || change == dialog.DialogsExhausted {
+	if reopened || change == dialog.AttemptStarted || change == dialog.AttemptsExhausted || change == dialog.DialogsExhausted || change == dialog.DialogsDraining {
 		ca.nextAttemptVersion++
 		call.AttemptVersion = ca.nextAttemptVersion
 	}
@@ -1938,6 +1969,7 @@ func (ca *CallAggregator) deepCopyCall(call *AggregatedCall) AggregatedCall {
 		PacketCount:        call.PacketCount,
 		SIPMethod:          call.SIPMethod,
 		RetryDeadline:      call.RetryDeadline,
+		awaitingForkAnswer: call.awaitingForkAnswer,
 		retryDeadlineKnown: call.retryDeadlineKnown,
 		AttemptVersion:     call.AttemptVersion,
 	}
@@ -2095,6 +2127,14 @@ func (ca *CallAggregator) GetBYETimewait() time.Duration {
 	return ca.byeTimewait
 }
 
+func (ca *CallAggregator) timewaitExpiredLocked(call *AggregatedCall) bool {
+	now := ca.decisionTimeLocked(call)
+	if call.awaitingForkAnswer {
+		return !now.Before(call.RetryDeadline)
+	}
+	return now.Sub(callTimewaitStart(call)) >= ca.byeTimewait
+}
+
 // IsTimewaitExpired checks if a call in ENDING state has completed its timewait period.
 // Returns false if the call is not in ENDING state or timewait has not expired.
 func (ca *CallAggregator) IsTimewaitExpired(callID string) bool {
@@ -2111,7 +2151,7 @@ func (ca *CallAggregator) IsTimewaitExpired(callID string) bool {
 	}
 
 	// Check if timewait has expired
-	return ca.decisionTimeLocked(call).Sub(callTimewaitStart(call)) >= ca.byeTimewait
+	return ca.timewaitExpiredLocked(call)
 }
 
 // CompleteTimewait transitions a call from ENDING to ENDED state if timewait has expired.
@@ -2130,7 +2170,7 @@ func (ca *CallAggregator) CompleteTimewait(callID string) bool {
 	}
 
 	// Check if timewait has expired
-	if ca.decisionTimeLocked(call).Sub(callTimewaitStart(call)) < ca.byeTimewait {
+	if !ca.timewaitExpiredLocked(call) {
 		return false
 	}
 

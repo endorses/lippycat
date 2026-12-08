@@ -50,7 +50,7 @@ func (s *callState) matchesLocalDialog(event sharedsip.Event) bool {
 		return false
 	}
 	message := nativeDialogMessage(event)
-	return s.dialog.HasDialog(message) || s.dialog.MatchesInvite(message) ||
+	return s.dialog.HasDialog(message) || s.dialog.HasEarlyDialog(message) || s.dialog.MatchesInvite(message) || s.dialog.MatchesFailureACK(message) ||
 		event.Method == "INVITE" && event.ToTag == "" && s.dialog.HasInitialFromTag(event.FromTag) ||
 		compatibleLocalDialog(s.metadata, event)
 }
@@ -149,6 +149,12 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 		}
 		return nativeSIPDecision{stateless: true}, nil
 	}
+	if decision.change == dialog.ByeObserved {
+		return nativeSIPDecision{}, p.updateNativeDialog(key, state, message, decision.change, initial)
+	}
+	if state.dialog.MatchesFailureACK(message) {
+		return nativeSIPDecision{}, nil
+	}
 	if pending := state.completion; pending != nil {
 		if !pending.continuable || !newInitial || !p.config.ObservationClock.Now().Before(pending.deadline) {
 			if knownNativeSignaling(state, event, message) {
@@ -165,14 +171,18 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 	}
 	if decision.change == dialog.Unchanged && state.dialog.Known() {
 		active := state.dialog.HasActiveDialog(message)
+		early := state.dialog.HasEarlyDialog(message)
 		// The bridge separately validates its own reliable provisional linkage.
 		// The local endpoint registry needs the observed offer as well when the
 		// answer arrives before any dialog has been confirmed.
 		if event.CSeqMethod == "PRACK" && (active || state.dialog.Pending() && state.dialog.HasInitialFromTag(event.FromTag)) {
 			return nativeSIPDecision{observeMetadata: true, observeSDP: state.matchesEarlyAnswer(event)}, nil
 		}
-		if !active {
+		if !active && !early {
 			return nativeSIPDecision{stateless: true}, nil
+		}
+		if !active {
+			return nativeSIPDecision{observeMetadata: true, observeSDP: event.CSeqMethod == "UPDATE" && event.ResponseCode < 300}, nil
 		}
 	}
 	if state.dialog.Known() {
@@ -235,8 +245,7 @@ func knownNativeSignaling(state *callState, event sharedsip.Event, message dialo
 }
 
 func (p *Processor) updateNativeDialog(key string, state *callState, message dialog.Message, change dialog.Change, initial *nativeInitialClaims) error {
-	if change != dialog.AttemptStarted && change != dialog.DialogConfirmed && change != dialog.DialogEnded && change != dialog.DialogsExhausted {
-		state.dialog.Observe(message, maxNativeInviteAttempts, maxNativeDialogs)
+	if change == dialog.Unchanged {
 		return nil
 	}
 	// Copy on growth while the old claim is live. Reserve both backing arrays

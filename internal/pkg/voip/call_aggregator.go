@@ -516,7 +516,7 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 			}
 		}
 	}
-	if sip.Method == "INVITE" && identified && len(call.attempts) >= 8 {
+	if !call.dialogState.Known() && sip.Method == "INVITE" && identified && len(call.attempts) >= 8 {
 		if _, seen := call.attempts[attempt]; !seen {
 			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 			return false
@@ -606,6 +606,8 @@ func (ca *CallAggregator) acceptDialogObservation(call *AggregatedCall, sip *dat
 				hasWindow && change == dialog.AttemptStarted && m.ToTag == "" && m.FromTag == call.fromTag
 		case "CANCEL":
 			return call.dialogState.MatchesInvite(m)
+		case "ACK":
+			return call.dialogState.MatchesFailureACK(m)
 		}
 		return false
 	}
@@ -1247,8 +1249,14 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 		switch effectiveSIPMethod(sip) {
 		case "INVITE":
 			allowMedia = change == dialog.AttemptStarted || change == dialog.AttemptProgress || change == dialog.AttemptAccepted || change == dialog.DialogConfirmed
-		case "ACK", "PRACK", "UPDATE":
+		case "ACK":
+			m := dialogMessage(sip)
+			allowMedia = allowMedia && call.dialogState.HasActiveDialog(m) && !call.dialogState.MatchesFailureACK(m)
+		case "PRACK":
 			allowMedia = allowMedia && call.dialogState.HasActiveDialog(dialogMessage(sip))
+		case "UPDATE":
+			m := dialogMessage(sip)
+			allowMedia = allowMedia && (call.dialogState.HasActiveDialog(m) || call.dialogState.HasEarlyDialog(m))
 		default:
 			allowMedia = false
 		}
@@ -1282,11 +1290,13 @@ func (ca *CallAggregator) observeTrackedDialog(call *AggregatedCall, sip *data.S
 	change := call.dialogState.Observe(dialogMessage(sip), maxTrackedInviteAttempts, maxConfirmedDialogs)
 	switch change {
 	case dialog.AttemptStarted:
-		if call.attempts == nil {
-			call.attempts = make(map[inviteAttempt]struct{})
+		if sip.ToTag == "" {
+			if call.attempts == nil {
+				call.attempts = make(map[inviteAttempt]struct{})
+			}
+			call.attempts[attempt] = struct{}{}
+			call.currentAttempt = attempt
 		}
-		call.attempts[attempt] = struct{}{}
-		call.currentAttempt = attempt
 		if call.fromTag == "" {
 			call.fromTag = sip.FromTag
 		}

@@ -27,16 +27,27 @@ const (
 	DialogEnded
 	AttemptsExhausted
 	DialogsExhausted
+	ByeObserved
 	Rejected
 )
 
 type attempt struct {
-	branch, from, to string
-	cseq             uint64
-	final            uint32
+	branch, from, to, failureTag string
+	cseq                         uint64
+	final                        uint32
 }
 
 type tags struct{ first, second string }
+
+type earlyDialog struct {
+	from, to, branch string
+	cseq             uint64
+}
+
+type byeObservation struct {
+	dialog int
+	branch string
+}
 
 type confirmed struct {
 	tags
@@ -44,17 +55,22 @@ type confirmed struct {
 	byeCSeq               uint64
 	byeFirst              bool
 	firstCSeq, secondCSeq uint64
+	initialCSeq           uint64
+	initialFromFirst      bool
 }
 
 func (d confirmed) ended() bool { return d.byeBranch != "" }
 
 type State struct {
-	attempts []attempt
-	dialogs  []confirmed
+	attempts   []attempt
+	dialogs    []confirmed
+	early      []earlyDialog
+	byeAliases []byeObservation
 }
 
 func (s State) Clone() State {
-	return State{attempts: slices.Clone(s.attempts), dialogs: slices.Clone(s.dialogs)}
+	return State{attempts: slices.Clone(s.attempts), dialogs: slices.Clone(s.dialogs),
+		early: slices.Clone(s.early), byeAliases: slices.Clone(s.byeAliases)}
 }
 
 func (s State) Active() bool {
@@ -105,7 +121,29 @@ func (s State) HasEndedDialog(m Message) bool {
 	return index >= 0 && s.dialogs[index].ended()
 }
 
+func (s State) HasEarlyDialog(m Message) bool {
+	return slices.ContainsFunc(s.early, func(d earlyDialog) bool {
+		if (d.from != m.FromTag || d.to != m.ToTag) && (d.from != m.ToTag || d.to != m.FromTag) {
+			return false
+		}
+		return s.MatchesPendingInvite(Message{FromTag: d.from, ToTag: d.to, CSeq: d.cseq, Branch: d.branch, Status: 100})
+	})
+}
+
+func (s State) MatchesFailureACK(m Message) bool {
+	if m.Method != "ACK" || m.CSeqMethod != "ACK" || m.Status != 0 || m.ToTag == "" {
+		return false
+	}
+	// An ACK to a failure uses the request branch and the final response tag.
+	m.Status = 100
+	index := s.inviteIndex(m)
+	return index >= 0 && s.attempts[index].final >= 300 && s.attempts[index].failureTag == m.ToTag
+}
+
 func (s State) MatchesACK(m Message) bool {
+	if s.MatchesFailureACK(m) {
+		return true
+	}
 	index := s.dialogIndex(m)
 	if index < 0 || s.dialogs[index].ended() || m.CSeq == 0 {
 		return false
@@ -177,18 +215,7 @@ func (s *State) observe(m Message, maxAttempts, maxDialogs int, apply bool) Chan
 				return Rejected
 			}
 		}
-		for _, seen := range s.attempts {
-			if seen.from == m.FromTag && seen.to == m.ToTag && (seen.cseq > m.CSeq || m.ToTag != "" && seen.cseq == m.CSeq) {
-				return Rejected
-			}
-		}
-		if len(s.attempts) >= maxAttempts {
-			return Rejected
-		}
-		if apply {
-			s.attempts = append(s.attempts, attempt{branch: strings.Clone(m.Branch), from: strings.Clone(m.FromTag), to: strings.Clone(m.ToTag), cseq: m.CSeq})
-		}
-		return AttemptStarted
+		return s.observeInviteRequest(m, maxAttempts, maxDialogs, apply)
 	case m.Status != 0 && m.CSeqMethod == "INVITE":
 		return s.observeInviteResponse(m, maxDialogs, apply)
 	case m.Status == 0 && m.Method == "BYE" || m.Status >= 200 && m.CSeqMethod == "BYE":
@@ -199,10 +226,21 @@ func (s *State) observe(m Message, maxAttempts, maxDialogs int, apply bool) Chan
 		entry := &s.dialogs[index]
 		fromFirst := m.FromTag == entry.first
 		if entry.ended() || m.Status != 0 {
-			if entry.byeCSeq == m.CSeq && entry.byeBranch == m.Branch && entry.byeFirst == fromFirst {
+			if entry.byeCSeq != m.CSeq || entry.byeFirst != fromFirst {
+				return Rejected
+			}
+			if entry.byeBranch == m.Branch || slices.ContainsFunc(s.byeAliases, func(b byeObservation) bool {
+				return b.dialog == index && b.branch == m.Branch
+			}) {
 				return Unchanged
 			}
-			return Rejected
+			if m.Status != 0 || len(s.byeAliases) >= maxDialogs {
+				return Rejected
+			}
+			if apply {
+				s.byeAliases = append(s.byeAliases, byeObservation{dialog: index, branch: strings.Clone(m.Branch)})
+			}
+			return ByeObserved
 		}
 		lastInvite := entry.secondCSeq
 		if fromFirst {
@@ -221,12 +259,70 @@ func (s *State) observe(m Message, maxAttempts, maxDialogs int, apply bool) Chan
 				return DialogEnded
 			}
 		}
-		if s.Pending() {
+		if s.pendingOtherFork() {
 			return DialogEnded
 		}
 		return DialogsExhausted
 	}
 	return Unchanged
+}
+
+func (s *State) observeInviteRequest(m Message, maxAttempts, maxDialogs int, apply bool) Change {
+	type inviteGroup struct {
+		from, to string
+		cseq     uint64
+	}
+	var groups []inviteGroup
+	group := inviteGroup{from: m.FromTag, to: m.ToTag, cseq: m.CSeq}
+	obsolete := func(a attempt) bool {
+		return m.ToTag != "" && a.from == m.FromTag && a.to == m.ToTag && a.cseq < m.CSeq && a.final != 0
+	}
+	retained := 0
+	for _, a := range s.attempts {
+		if a.from == m.FromTag && a.to == m.ToTag && a.cseq > m.CSeq {
+			return Rejected
+		}
+		if obsolete(a) {
+			continue
+		}
+		retained++
+		if a.final == 0 {
+			key := inviteGroup{from: a.from, to: a.to, cseq: a.cseq}
+			if !slices.Contains(groups, key) {
+				groups = append(groups, key)
+			}
+		}
+	}
+	// Account for one INVITE sequence across observations while retaining the
+	// independent result of each branch under a separate finite limit.
+	if retained >= maxAttempts+maxDialogs-1 || len(groups) >= maxAttempts && !slices.Contains(groups, group) {
+		return Rejected
+	}
+	if apply {
+		s.attempts = slices.DeleteFunc(s.attempts, obsolete)
+		s.attempts = append(s.attempts, attempt{branch: strings.Clone(m.Branch), from: strings.Clone(m.FromTag), to: strings.Clone(m.ToTag), cseq: m.CSeq})
+	}
+	return AttemptStarted
+}
+
+// An unconfirmed observation of an INVITE sequence that already established
+// a dialog can be a hop whose final response was missed. Only evidence of a
+// distinct provisional dialog keeps that sequence pending after the last BYE.
+func (s State) pendingOtherFork() bool {
+	for _, a := range s.attempts {
+		if a.to != "" || a.final != 0 {
+			continue
+		}
+		answered := slices.ContainsFunc(s.dialogs, func(d confirmed) bool {
+			return d.initialCSeq == a.cseq && (d.initialFromFirst && d.first == a.from || !d.initialFromFirst && d.second == a.from)
+		})
+		if !answered || slices.ContainsFunc(s.early, func(d earlyDialog) bool {
+			return d.from == a.from && d.cseq == a.cseq && d.branch == a.branch && !s.HasDialog(Message{FromTag: d.from, ToTag: d.to})
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *State) observeInviteResponse(m Message, maxDialogs int, apply bool) Change {
@@ -238,6 +334,13 @@ func (s *State) observeInviteResponse(m Message, maxDialogs int, apply bool) Cha
 	switch {
 	case m.Status < 200:
 		if entry.final == 0 {
+			if apply && entry.to == "" && m.Status > 100 && m.ToTag != "" && m.ToTag != m.FromTag && len(s.early) < maxDialogs {
+				early := earlyDialog{from: entry.from, to: m.ToTag, cseq: entry.cseq, branch: entry.branch}
+				if !slices.Contains(s.early, early) {
+					early.to = strings.Clone(early.to)
+					s.early = append(s.early, early)
+				}
+			}
 			return AttemptProgress
 		}
 	case m.Status < 300:
@@ -253,7 +356,7 @@ func (s *State) observeInviteResponse(m Message, maxDialogs int, apply bool) Cha
 			}
 			if entry.final == 0 {
 				if apply {
-					entry.final = m.Status
+					s.resolveInvite(entry, m.Status)
 					s.dialogs[existing].rememberAnswer(m)
 				}
 				return AttemptAccepted
@@ -265,15 +368,17 @@ func (s *State) observeInviteResponse(m Message, maxDialogs int, apply bool) Cha
 		}
 		if apply {
 			key := dialogTags(m)
-			next := confirmed{tags: tags{strings.Clone(key.first), strings.Clone(key.second)}}
+			next := confirmed{tags: tags{strings.Clone(key.first), strings.Clone(key.second)},
+				initialCSeq: m.CSeq, initialFromFirst: m.FromTag == key.first}
 			next.rememberAnswer(m)
 			s.dialogs = append(s.dialogs, next)
-			entry.final = m.Status
+			s.resolveInvite(entry, m.Status)
 		}
 		return DialogConfirmed
 	case entry.final == 0:
 		if apply {
-			entry.final = m.Status
+			s.resolveInvite(entry, m.Status)
+			entry.failureTag = strings.Clone(m.ToTag)
 		}
 		if entry.to != "" || s.Active() {
 			return AttemptResolved
@@ -288,12 +393,27 @@ func (s *State) observeInviteResponse(m Message, maxDialogs int, apply bool) Cha
 	return Unchanged
 }
 
+func (s *State) resolveInvite(a *attempt, status uint32) {
+	a.final = status
+	if a.to == "" {
+		s.early = slices.DeleteFunc(s.early, func(d earlyDialog) bool {
+			return d.from == a.from && d.cseq == a.cseq && d.branch == a.branch
+		})
+	}
+}
+
 // RetainedBytes includes both owned tag/branch strings and slice backing
 // storage. Callers with a shared retention budget can charge this to the owner.
 func (s State) RetainedBytes() int {
-	cost := 64*cap(s.attempts) + 80*cap(s.dialogs)
+	cost := 80*cap(s.attempts) + 96*cap(s.dialogs) + 56*cap(s.early) + 24*cap(s.byeAliases)
 	for _, entry := range s.attempts {
-		cost += len(entry.branch) + len(entry.from) + len(entry.to)
+		cost += len(entry.branch) + len(entry.from) + len(entry.to) + len(entry.failureTag)
+	}
+	for _, entry := range s.early {
+		cost += len(entry.to)
+	}
+	for _, entry := range s.byeAliases {
+		cost += len(entry.branch)
 	}
 	for _, entry := range s.dialogs {
 		cost += len(entry.first) + len(entry.second) + len(entry.byeBranch)

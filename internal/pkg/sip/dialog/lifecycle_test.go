@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,6 +56,113 @@ func TestParallelAttemptsAndConfirmedDialogs(t *testing.T) {
 	observe(bye, DialogsExhausted)
 	require.False(t, state.Active())
 	observe(answer, Rejected)
+}
+
+func TestEarlyDialogAndFailureACKRequireObservedTags(t *testing.T) {
+	invite := Message{Method: "INVITE", CSeqMethod: "INVITE", CSeq: 1, Branch: "start", FromTag: "caller"}
+	var state State
+	observe := func(m Message, want Change) {
+		t.Helper()
+		require.Equal(t, want, state.Observe(m, 8, 8))
+	}
+	observe(invite, AttemptStarted)
+	progress := invite
+	progress.Method, progress.Status, progress.ToTag = "", 183, "callee"
+	observe(progress, AttemptProgress)
+	require.True(t, state.HasEarlyDialog(Message{FromTag: "callee", ToTag: "caller"}))
+	require.False(t, state.HasEarlyDialog(Message{FromTag: "callee", ToTag: "other"}))
+	failure := progress
+	failure.Status = 487
+	observe(failure, AttemptsExhausted)
+	require.False(t, state.HasEarlyDialog(progress))
+	ack := Message{Method: "ACK", CSeqMethod: "ACK", CSeq: 1, Branch: "start", FromTag: "caller", ToTag: "callee"}
+	require.True(t, state.MatchesACK(ack))
+	ack.ToTag = "other"
+	require.False(t, state.MatchesACK(ack))
+	ack.ToTag, ack.Branch = "callee", "different"
+	require.False(t, state.MatchesACK(ack))
+}
+
+func TestInviteSequencesRetainIndependentBranchesAndReuseRefreshHistory(t *testing.T) {
+	var state State
+	observe := func(m Message, want Change) {
+		t.Helper()
+		require.Equal(t, want, state.Preview(m, 2, 8), "%+v", m)
+		require.Equal(t, want, state.Observe(m, 2, 8), "%+v", m)
+	}
+	invite := Message{Method: "INVITE", CSeqMethod: "INVITE", CSeq: 1, FromTag: "caller"}
+	for i := 1; i <= 3; i++ {
+		invite.Branch = fmt.Sprintf("initial-%d", i)
+		observe(invite, AttemptStarted)
+	}
+	answer := invite
+	answer.Method, answer.Status, answer.ToTag = "", 200, "callee"
+	observe(answer, DialogConfirmed)
+	require.True(t, state.Pending(), "one branch answer leaves the others pending")
+	for i := 1; i <= 2; i++ {
+		answer.Branch = fmt.Sprintf("initial-%d", i)
+		observe(answer, AttemptAccepted)
+	}
+	var oldest Message
+	for seq := uint64(2); seq <= 11; seq++ {
+		for i := 1; i <= 3; i++ {
+			refresh := Message{Method: "INVITE", CSeqMethod: "INVITE", CSeq: seq, Branch: fmt.Sprintf("refresh-%d-%d", seq, i), FromTag: "caller", ToTag: "callee"}
+			observe(refresh, AttemptStarted)
+			if seq == 2 && i == 1 {
+				oldest = refresh
+			}
+			refresh.Method, refresh.Status = "", 200
+			observe(refresh, AttemptAccepted)
+		}
+	}
+	observe(oldest, Rejected)
+	oldest.Method, oldest.Status = "", 200
+	observe(oldest, Rejected)
+	require.Len(t, state.attempts, 6)
+}
+
+func TestByeHopCopiesDoNotExtendCompletion(t *testing.T) {
+	for _, tagged := range []bool{false, true} {
+		name := "unanswered hop"
+		if tagged {
+			name = "distinct early dialog"
+		}
+		t.Run(name, func(t *testing.T) {
+			var state State
+			observe := func(m Message, want Change) {
+				t.Helper()
+				require.Equal(t, want, state.Preview(m, 8, 8))
+				require.Equal(t, want, state.Observe(m, 8, 8))
+			}
+			invite := Message{Method: "INVITE", CSeqMethod: "INVITE", CSeq: 1, Branch: "first", FromTag: "caller"}
+			observe(invite, AttemptStarted)
+			second := invite
+			second.Branch = "second"
+			observe(second, AttemptStarted)
+			if tagged {
+				second.Method, second.Status, second.ToTag = "", 180, "other-callee"
+				observe(second, AttemptProgress)
+			}
+			answer := invite
+			answer.Method, answer.Status, answer.ToTag = "", 200, "callee"
+			observe(answer, DialogConfirmed)
+			bye := Message{Method: "BYE", CSeqMethod: "BYE", CSeq: 2, Branch: "first-bye", FromTag: "caller", ToTag: "callee"}
+			if tagged {
+				observe(bye, DialogEnded)
+			} else {
+				observe(bye, DialogsExhausted)
+			}
+			bye.Method, bye.Status, bye.Branch = "", 200, "second-bye"
+			observe(bye, Rejected)
+			bye.Method, bye.Status = "BYE", 0
+			observe(bye, ByeObserved)
+			observe(bye, Unchanged)
+			bye.Method, bye.Status = "", 200
+			observe(bye, Unchanged)
+			bye.FromTag, bye.ToTag = bye.ToTag, bye.FromTag
+			observe(bye, Rejected)
+		})
+	}
 }
 
 func TestExhaustedAttemptLeavesHistoryForDistinctContinuation(t *testing.T) {

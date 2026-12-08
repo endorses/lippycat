@@ -263,12 +263,13 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 			if candidate == nil {
 				candidate = &record{call: Call{Domain: source.Domain}, fromURI: parsed.FromURI, toURI: parsed.ToURI}
 			}
-			if err := t.validateEvent(candidate, existing == nil, parsed); err != nil {
-				return err
-			}
 			observation := dialog.Message{
 				Method: parsed.Method, CSeqMethod: parsed.CSeqMethod, CSeq: parsed.CSeqNumber,
 				Branch: parsed.ViaBranch, FromTag: parsed.FromTag, ToTag: parsed.ToTag, Status: uint32(parsed.ResponseCode),
+			}
+			failureACK := candidate.dialogState.MatchesFailureACK(observation)
+			if err := t.validateEvent(candidate, existing == nil, parsed, failureACK); err != nil {
+				return err
 			}
 			change = candidate.dialogState.Observe(observation, t.config.MaxTransactionsPerCall, t.config.MaxDialogsPerCall)
 			if change == dialog.Rejected {
@@ -280,6 +281,8 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 				observeMedia = change != dialog.Unchanged || parsed.Method == "INVITE" && candidate.dialogState.MatchesPendingInvite(observation)
 			case "BYE", "CANCEL":
 				observeMedia = false
+			case "ACK":
+				observeMedia = !candidate.call.Completing && candidate.dialogState.HasActiveDialog(observation) && !failureACK
 			default:
 				observeMedia = !candidate.call.Completing && !candidate.dialogState.HasEndedDialog(observation)
 			}
@@ -379,7 +382,7 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 	return result, err
 }
 
-func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) error {
+func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event, failureACK bool) error {
 	if event.CallID == "" || event.FromTag == "" || event.ViaBranch == "" || event.CSeqNumber == 0 || event.CSeqMethod == "" || len(event.FromTag) > 1024 || len(event.ToTag) > 1024 || len(event.ViaBranch) > 1024 || len(event.FromURI) > 1024 || len(event.ToURI) > 1024 {
 		return ErrDialog
 	}
@@ -401,7 +404,7 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) 
 			return ErrDialog
 		}
 		continuing := current.continuation && event.Method == "INVITE" && event.ToTag == ""
-		if current.call.Completing && event.ResponseCode == 0 && event.Method != "BYE" && event.Method != "CANCEL" && !continuing {
+		if current.call.Completing && event.ResponseCode == 0 && event.Method != "BYE" && event.Method != "CANCEL" && !continuing && !failureACK {
 			return ErrDialog
 		}
 	}
@@ -440,7 +443,7 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) 
 			if event.FromTag != current.call.FromTag || (event.Method != "INVITE" && event.Method != "CANCEL") {
 				return ErrDialog
 			}
-		} else if !hasDialog(current.call.Dialogs, Dialog{event.FromTag, event.ToTag}) {
+		} else if !failureACK && !hasDialog(current.call.Dialogs, Dialog{event.FromTag, event.ToTag}) {
 			return ErrDialog
 		}
 	}
@@ -467,8 +470,9 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) 
 				continue
 			}
 			initial := old.method == "INVITE" && old.toTag == ""
-			fork := initial && event.Method == "INVITE" && event.ToTag == "" && old.cseq == event.CSeqNumber
-			if (old.toTag == event.ToTag || initial) && old.cseq >= event.CSeqNumber && !fork {
+			anotherBranch := old.cseq == event.CSeqNumber && old.toTag == event.ToTag && old.method == event.Method &&
+				(event.Method == "INVITE" || event.Method == "BYE")
+			if (old.toTag == event.ToTag || initial) && old.cseq >= event.CSeqNumber && !anotherBranch {
 				return ErrDialog
 			}
 		}

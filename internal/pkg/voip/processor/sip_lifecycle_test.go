@@ -22,9 +22,9 @@ func (f *nativeDialogTestFilter) MatchPacketWithIDs(gopacket.Packet) (bool, []st
 	return f.direct, nil
 }
 
-func sendNativeDialogSIP(t *testing.T, p *Processor, start, fromTag, toTag, branch, cseq, sdp string) callregistry.Lifetime {
+func sendNativeDialogSIP(t *testing.T, p *Processor, start, fromTag, toTag, branch, cseq, sdp string, headers ...string) callregistry.Lifetime {
 	t.Helper()
-	result := p.Process(nativeDialogSIPPacket(t, start, fromTag, toTag, branch, cseq, sdp))
+	result := p.Process(nativeDialogSIPPacket(t, start, fromTag, toTag, branch, cseq, sdp, headers...))
 	require.NotNil(t, result)
 	defer result.Release()
 	return result.CallLifetime
@@ -67,6 +67,117 @@ func TestNativeUDPPRACKAssociatesAnswerForKnownProvisionalFork(t *testing.T) {
 	require.Empty(t, p.CallIDsForEndpoint("192.0.2.1:24000"))
 	require.Equal(t, lifetime, send(prack, "first-peer", "answer", "2 PRACK", answer, "RAck: 91 1 INVITE\r\n"))
 	require.Equal(t, []string{"native-dialog"}, p.CallIDsForEndpoint("192.0.2.1:24000"))
+}
+
+func TestNativeUDPUpdateAssociatesMediaInBothEarlyDialogDirections(t *testing.T) {
+	clock := observationclock.NewReplay()
+	clock.Advance(time.Unix(100, 0))
+	p := New(Config{ObservationClock: clock})
+	t.Cleanup(p.Close)
+
+	const invite = "INVITE sip:peer@example.test SIP/2.0"
+	const success = "SIP/2.0 200 OK"
+	lifetime := sendNativeDialogSIP(t, p, invite, "origin", "", "invite", "1 INVITE", "", "Supported: 100rel\r\n")
+	require.NotZero(t, lifetime)
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, "SIP/2.0 183 Session Progress", "origin", "peer", "invite", "1 INVITE", "", "Require: 100rel\r\nRSeq: 91\r\n"))
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, "PRACK sip:peer@example.test SIP/2.0", "origin", "peer", "prack", "2 PRACK", "", "RAck: 91 1 INVITE\r\n"))
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, success, "origin", "peer", "prack", "2 PRACK", ""))
+
+	const update = "UPDATE sip:peer@example.test SIP/2.0"
+	for _, observation := range []struct {
+		start, from, to, branch, cseq, ip string
+		port                              int
+	}{
+		{update, "origin", "peer", "update-origin", "3 UPDATE", "192.0.2.1", 24000},
+		{success, "origin", "peer", "update-origin", "3 UPDATE", "192.0.2.2", 24002},
+		{update, "peer", "origin", "update-peer", "1 UPDATE", "192.0.2.2", 24004},
+		{success, "peer", "origin", "update-peer", "1 UPDATE", "192.0.2.1", 24006},
+	} {
+		sdp := fmt.Sprintf("v=0\r\nc=IN IP4 %s\r\nm=audio %d RTP/AVP 0\r\n", observation.ip, observation.port)
+		require.Equal(t, lifetime, sendNativeDialogSIP(t, p, observation.start, observation.from, observation.to, observation.branch, observation.cseq, sdp),
+			"%s with CSeq %s", observation.start, observation.cseq)
+		endpoint := fmt.Sprintf("%s:%d", observation.ip, observation.port)
+		require.Equal(t, []string{"native-dialog"}, p.CallIDsForEndpoint(endpoint))
+	}
+	current, ok := p.Call("native-dialog")
+	require.True(t, ok)
+	require.Equal(t, "INVITE", current.State)
+}
+
+func TestNativeUDPSequentialReinvitesAssociateNewMediaAtEveryHop(t *testing.T) {
+	for _, hops := range []int{1, 3} {
+		t.Run(fmt.Sprintf("hops=%d", hops), func(t *testing.T) {
+			clock := observationclock.NewReplay()
+			clock.Advance(time.Unix(100, 0))
+			p := New(Config{ObservationClock: clock, MaxEndpointsPerCall: 64})
+			t.Cleanup(p.Close)
+
+			const invite = "INVITE sip:peer@example.test SIP/2.0"
+			const success = "SIP/2.0 200 OK"
+			const callID = "native-dialog"
+			lifetime := sendNativeDialogSIP(t, p, invite, "origin", "", "initial", "1 INVITE", "")
+			require.NotZero(t, lifetime)
+			require.Equal(t, lifetime, sendNativeDialogSIP(t, p, success, "origin", "peer", "initial", "1 INVITE", ""))
+
+			for sequence := 2; sequence <= 11; sequence++ {
+				cseq := fmt.Sprintf("%d INVITE", sequence)
+				for hop := range hops {
+					branch := fmt.Sprintf("reinvite-%d-%d", sequence, hop)
+					port := 24000 + sequence*10 + hop*2
+					offer := fmt.Sprintf("v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio %d RTP/AVP 0\r\n", port)
+					require.Equal(t, lifetime, sendNativeDialogSIP(t, p, invite, "origin", "peer", branch, cseq, offer), "%s request", branch)
+					require.Equal(t, []string{callID}, p.CallIDsForEndpoint(fmt.Sprintf("192.0.2.1:%d", port)))
+				}
+				for hop := range hops {
+					branch := fmt.Sprintf("reinvite-%d-%d", sequence, hop)
+					require.Equal(t, lifetime, sendNativeDialogSIP(t, p, success, "origin", "peer", branch, cseq, ""), "%s response", branch)
+				}
+				for hop := range hops {
+					branch := fmt.Sprintf("ack-%d-%d", sequence, hop)
+					require.Equal(t, lifetime, sendNativeDialogSIP(t, p, "ACK sip:peer@example.test SIP/2.0", "origin", "peer", branch, fmt.Sprintf("%d ACK", sequence), ""), branch)
+				}
+			}
+
+			const staleOffer = "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 25000 RTP/AVP 0\r\n"
+			require.Zero(t, sendNativeDialogSIP(t, p, invite, "origin", "peer", "old-sequence", "2 INVITE", staleOffer))
+			require.Empty(t, p.CallIDsForEndpoint("192.0.2.1:25000"))
+			current, ok := p.Call(callID)
+			require.True(t, ok)
+			require.Equal(t, lifetime, current.Lifetime)
+			require.Equal(t, "ACTIVE", current.State)
+		})
+	}
+}
+
+func TestNativeUDPLastByeReleasesMediaWithUnansweredInviteObservation(t *testing.T) {
+	base := time.Unix(100, 0)
+	clock := observationclock.NewReplay()
+	clock.Advance(base)
+	const grace = 3 * time.Second
+	p := New(Config{ObservationClock: clock, CompletionGrace: grace, CallTimeout: time.Minute})
+	t.Cleanup(p.Close)
+
+	const callID = "native-dialog"
+	const invite = "INVITE sip:peer@example.test SIP/2.0"
+	const success = "SIP/2.0 200 OK"
+	const offer = "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 24000 RTP/AVP 0\r\n"
+	lifetime := sendNativeDialogSIP(t, p, invite, "origin", "", "first-hop", "1 INVITE", offer)
+	require.NotZero(t, lifetime)
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, invite, "origin", "", "second-hop", "1 INVITE", offer))
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, success, "origin", "peer", "first-hop", "1 INVITE", ""))
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, "BYE sip:peer@example.test SIP/2.0", "origin", "peer", "bye", "2 BYE", ""))
+	require.Equal(t, []string{callID}, p.CallIDsForEndpoint("192.0.2.1:24000"))
+
+	p.AdvanceObservation(base.Add(grace - time.Nanosecond))
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, success, "origin", "peer", "bye", "2 BYE", ""))
+	require.Equal(t, []string{callID}, p.CallIDsForEndpoint("192.0.2.1:24000"))
+
+	p.AdvanceObservation(base.Add(grace))
+	_, exists := p.Call(callID)
+	require.False(t, exists)
+	require.Empty(t, p.CallIDsForEndpoint("192.0.2.1:24000"))
+	require.Zero(t, sendNativeDialogSIP(t, p, success, "origin", "peer", "second-hop", "1 INVITE", offer))
+	require.Empty(t, p.CallIDsForEndpoint("192.0.2.1:24000"))
 }
 
 func TestNativeUDPSourceDefersCompletionAndMarksRetiredOrigin(t *testing.T) {

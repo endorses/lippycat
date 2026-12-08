@@ -50,8 +50,23 @@ func TestKernelAdmissionPredicateReadsStrippedVLANTag(t *testing.T) {
 	}
 	require.NoError(t, unix.SetsockoptInt(rx, unix.SOL_SOCKET, unix.SO_ATTACH_BPF, program.FD()))
 	require.NoError(t, unix.Bind(rx, &unix.SockaddrLinklayer{Ifindex: loopback.Index, Protocol: networkOrder(unix.ETH_P_ALL)}))
-	timeout := unix.NsecToTimeval((250 * time.Millisecond).Nanoseconds())
-	require.NoError(t, unix.SetsockoptTimeval(rx, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeout))
+	receive := func(buf []byte) (int, error) {
+		// Retry signal interruptions within a single receive window.
+		deadline := time.Now().Add(250 * time.Millisecond)
+		for {
+			flags := 0
+			if remaining := time.Until(deadline); remaining > 0 {
+				timeout := unix.NsecToTimeval(remaining.Nanoseconds())
+				require.NoError(t, unix.SetsockoptTimeval(rx, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeout))
+			} else {
+				flags = unix.MSG_DONTWAIT
+			}
+			n, _, err := unix.Recvfrom(rx, buf, flags)
+			if err != unix.EINTR || flags != 0 {
+				return n, err
+			}
+		}
+	}
 	send := func(proto, tci uint16, marker byte) {
 		frame := make([]byte, 64)
 		binary.BigEndian.PutUint16(frame[12:], proto)
@@ -64,11 +79,11 @@ func TestKernelAdmissionPredicateReadsStrippedVLANTag(t *testing.T) {
 	send(tpid, tag+1, 2)
 	send(tpid, tag, 3)
 	var received [64]byte
-	n, _, err := unix.Recvfrom(rx, received[:], 0)
+	n, err := receive(received[:])
 	require.NoError(t, err)
 	require.Equal(t, 60, n)
 	require.EqualValues(t, payloadType, binary.BigEndian.Uint16(received[12:14]))
 	require.EqualValues(t, 3, received[14])
-	_, _, err = unix.Recvfrom(rx, received[:], 0)
+	_, err = receive(received[:])
 	require.ErrorIs(t, err, unix.EAGAIN)
 }

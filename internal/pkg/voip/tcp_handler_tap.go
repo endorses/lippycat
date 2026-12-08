@@ -189,7 +189,7 @@ type nativeTapRegistry interface {
 func nativeTapObservation(observed voipprocessor.ReassembledSIPObservation) sipflow.RegistryObservation {
 	return sipflow.RegistryObservation{Stateless: observed.Lifetime == (callregistry.Lifetime{}), SkipMetadataObserver: observed.SkipMetadata,
 		Attachment: tapAttachment{metadata: observed.Metadata, lifetime: observed.Lifetime, complete: observed.AfterProcess,
-			nativeLifecycle: true, callRejected: observed.CallRejected, callRetired: observed.CallRetired}}
+			nativeLifecycle: true, callRejected: observed.CallRejected, callRetired: observed.CallRetired, callSignalingOnly: observed.CallSignalingOnly}}
 }
 
 func (a tapRegistryAdapter) Observe(r pipeline.SIPResult) (sipflow.RegistryObservation, error) {
@@ -223,19 +223,20 @@ type tapInjectionSink struct {
 }
 
 type tapAttachment struct {
-	localSIPSelected bool
-	localSignalling  *source.LocalSignallingSelection
-	directProof      capturepolicy.FilterSelectionProof
-	remote           *tapRemoteReceipt
-	lifetime         callregistry.Lifetime
-	metadata         *data.PacketMetadata
-	tcpOriginals     *TCPContributors // Borrowed until the injection sink settles the handoff.
-	terminal         bool
-	nativeLifecycle  bool
-	callRejected     bool
-	callRetired      bool
-	complete         func()
-	accepted         chan struct{}
+	localSIPSelected  bool
+	localSignalling   *source.LocalSignallingSelection
+	directProof       capturepolicy.FilterSelectionProof
+	remote            *tapRemoteReceipt
+	lifetime          callregistry.Lifetime
+	metadata          *data.PacketMetadata
+	tcpOriginals      *TCPContributors // Borrowed until the injection sink settles the handoff.
+	terminal          bool
+	nativeLifecycle   bool
+	callRejected      bool
+	callRetired       bool
+	callSignalingOnly bool
+	complete          func()
+	accepted          chan struct{}
 }
 
 func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) pipeline.Result {
@@ -347,6 +348,7 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 	}
 	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release, TCPOriginalsGeneration: originalsGeneration}
 	injected.CallLifecycleRejected, injected.CallLifecycleRetired = attachment.callRejected, attachment.callRetired
+	injected.CallLifecycleSignalingOnly = attachment.callSignalingOnly
 	injected.NativeLiveTCPProvenance = nativeLiveTCP
 	injected.LocalSignalling = attachment.localSignalling
 	if s.capturePolicy != nil && s.capturePolicy.policies.Media == MediaProcessor {

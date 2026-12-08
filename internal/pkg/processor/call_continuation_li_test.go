@@ -32,6 +32,7 @@ import (
 func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 	const grace = time.Second
 	const retryWindow = 3 * time.Second
+	const diversionWindow = 4 * time.Second
 	const peer = "peer"
 	const first = "first"
 	invite := dialogReplayMessage{method: "INVITE", cseq: 1, branch: first}
@@ -64,6 +65,22 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 		ack := dialogReplayMessage{method: "ACK", cseq: seq, branch: fmt.Sprintf("ack-%d", seq), toTag: forwardedPeer}
 		reinvites = append(reinvites, reinvite, reinvite.reply("200 OK", forwardedPeer), ack)
 	}
+	// An exact transaction ACK reaches the call PCAP during terminal grace.
+	// Rejected signaling can still have independent X2 authorization.
+	terminalInvite := invite
+	terminalInvite.sdp = dialogReplaySDP("192.0.2.1", 24000)
+	wrongACK := negativeACK
+	wrongACK.branch = "wrong-branch"
+	wrongACK.omitCallPCAP = true
+	lateACK := negativeACK
+	lateACK.delay = grace
+	lateACK.headers = "User-Agent: replay-late\r\n"
+	lateACK.omitCallPCAP = true
+	rejectedInvite := dialogReplayMessage{method: "INVITE", cseq: 2, branch: "rejected",
+		sdp: terminalInvite.sdp, omitCallPCAP: true}
+	rejectedAnswer := rejectedInvite.reply("200 OK", "rejected-peer")
+	rejectedAnswer.sdp = dialogReplaySDP("192.0.2.2", 24002)
+	rejectedMedia := dialogReplayMessage{rtp: true, omitCallPCAP: true}
 	type replayCase struct {
 		name     string
 		messages []dialogReplayMessage
@@ -75,6 +92,8 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 		{"bye_at_three_hops", hops},
 		{"bye_after_proxy_challenge", []dialogReplayMessage{invite, answer, ack, bye, challengedBYE, retryBYE, retryBYE.reply("200 OK", peer)}},
 		{"forwarding_and_reinvites_at_three_hops", dialogReplayAtThreeHops(reinvites)},
+		{"terminal_failure_ack_only", []dialogReplayMessage{terminalInvite, terminalInvite.reply("404 Not Found", peer),
+			wrongACK, rejectedMedia, rejectedInvite, rejectedAnswer, rejectedMedia, negativeACK, lateACK}},
 	}
 	for _, status := range []struct {
 		name, line, failureHeaders, retryHeaders string
@@ -84,12 +103,16 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 		{"401", "401 Unauthorized", "WWW-Authenticate: Digest realm=\"example.invalid\", nonce=\"fixture\"\r\n", testAuthorization, 2, 2 * grace},
 		{"407", "407 Proxy Authentication Required", "Proxy-Authenticate: Digest realm=\"example.invalid\", nonce=\"fixture\"\r\n", testProxyAuthorization, 2, 2 * grace},
 		{"422", "422 Session Interval Too Small", "Min-SE: 1800\r\n", "Session-Expires: 1800\r\n", 2, 2 * grace},
+		{"484_retry", "484 Address Incomplete", "", "", 2, 2 * grace},
+		{"488_retry", "488 Not Acceptable Here", "", "", 2, 2 * grace},
 		{"302", "302 Moved Temporarily", "Contact: <sip:diversion@example.invalid>\r\n", "", 2, 0},
 		{"486_retry", "486 Busy Here", "", "", 2, 0},
 		{"408_diversion", "408 Request Timeout", "", "", 1, 0},
 		{"480_diversion", "480 Temporarily Unavailable", "", "", 1, 0},
 		{"486_diversion", "486 Busy Here", "", "", 1, 0},
 		{"487_diversion", "487 Request Terminated", "", "", 1, 0},
+		{"500_diversion", "500 Server Internal Error", "", "", 1, 3 * grace},
+		{"504_diversion", "504 Server Time-out", "", "", 1, 3 * grace},
 		{"603_diversion", "603 Decline", "", "", 1, 0},
 	} {
 		failure := invite.reply(status.line, peer)
@@ -119,7 +142,7 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 			// Allow the entire fixture to be pending while the MDF connects.
 			cfg.LIDeliveryX2SpoolMaxBytes = 8 << 20
 			cfg.PcapWriterConfig = &PcapWriterConfig{Enabled: true, OutputDir: dir, FilePattern: "{timestamp}_{callid}.pcap", SyncInterval: time.Hour}
-			cfg.CallCompletionMonitorConfig = &CallCompletionMonitorConfig{GracePeriod: grace, RetryWindow: retryWindow}
+			cfg.CallCompletionMonitorConfig = &CallCompletionMonitorConfig{GracePeriod: grace, RetryWindow: retryWindow, DiversionWindow: diversionWindow}
 			cfg.MediaRules = MediaRulesConfig{Sources: []MediaSourceMapping{{HunterID: "dialog-replay-local", Interface: "dialog.pcap", Domain: 7, HunterDomain: 9}}}
 			cfg.LIDeliveryShutdownTimeout = 5 * time.Second
 			p, err := newTestProcessor(t, cfg)
@@ -140,6 +163,7 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 			nativeCfg.NeedFilterIDs = true
 			nativeCfg.CompletionGrace = grace
 			nativeCfg.SIPRetryWindow = retryWindow
+			nativeCfg.SIPDiversionWindow = diversionWindow
 			nativeCfg.FileCorrelationIsolation = true
 			adapter := voipprocessor.NewSourceAdapter(voipprocessor.New(nativeCfg))
 			t.Cleanup(adapter.Close)
@@ -169,6 +193,10 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 			require.Equal(t, frames, protocolHandoverPCAP(t, dir, "sip"))
 			if len(media) > 0 {
 				require.Equal(t, media, protocolHandoverPCAP(t, dir, "rtp"))
+			} else {
+				rtpFiles, err := filepath.Glob(filepath.Join(dir, "*_rtp.pcap"))
+				require.NoError(t, err)
+				require.Empty(t, rtpFiles)
 			}
 			// The MDF reads pooled TLS streams independently. Sequence
 			// numbers carry signaling order across those connections.
@@ -210,6 +238,7 @@ type dialogReplayMessage struct {
 	hop                                         byte
 	reverse                                     bool
 	rtp                                         bool
+	omitCallPCAP                                bool
 }
 
 func (m dialogReplayMessage) reply(status, toTag string) dialogReplayMessage {
@@ -287,9 +316,13 @@ func writeDialogReplay(t *testing.T, path string, messages []dialogReplayMessage
 		raw := frame.Bytes()
 		require.NoError(t, writer.WritePacket(gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(raw), Length: len(raw)}, raw))
 		if m.rtp {
-			media = append(media, raw)
+			if !m.omitCallPCAP {
+				media = append(media, raw)
+			}
 		} else {
-			frames = append(frames, raw)
+			if !m.omitCallPCAP {
+				frames = append(frames, raw)
+			}
 			payloads = append(payloads, payload)
 		}
 	}
@@ -303,11 +336,12 @@ func TestProcessorCancelledAttemptContinuationKeepsAuthorizedOutputs(t *testing.
 	products := serveTestMDF(t, listener)
 	clock := &protocolHandoverClock{}
 	const grace = time.Second
+	const diversionWindow = 4 * time.Second
 	dir := t.TempDir()
 	cfg := storageKeyStartupConfig(t)
 	cfg.ProcessorID = "continuation"
 	cfg.PcapWriterConfig = &PcapWriterConfig{Enabled: true, OutputDir: dir, FilePattern: "{timestamp}_{callid}.pcap", SyncInterval: time.Hour}
-	cfg.CallCompletionMonitorConfig = &CallCompletionMonitorConfig{GracePeriod: grace, Now: clock.now}
+	cfg.CallCompletionMonitorConfig = &CallCompletionMonitorConfig{GracePeriod: grace, DiversionWindow: diversionWindow, Now: clock.now}
 	p, err := newTestProcessor(t, cfg)
 	require.NoError(t, err)
 	p.ctx, p.cancel = context.WithCancel(context.Background())
@@ -410,7 +444,7 @@ func TestProcessorCancelledAttemptContinuationKeepsAuthorizedOutputs(t *testing.
 	cancelled, exists := p.callAggregator.GetCall(callID)
 	require.True(t, exists)
 	require.Equal(t, voip.CallStateCancelled, cancelled.State)
-	require.True(t, cancelled.RetryDeadline.Equal(start.Add(grace)))
+	require.True(t, cancelled.RetryDeadline.Equal(start.Add(diversionWindow)))
 	monitor.checkEndedCalls()
 	monitor.processPendingClose()
 	require.False(t, p.callLifecycle.HasCompletedCall(callID))
@@ -424,7 +458,7 @@ func TestProcessorCancelledAttemptContinuationKeepsAuthorizedOutputs(t *testing.
 	require.True(t, exists)
 	require.Equal(t, voip.CallStateActive, active.State)
 
-	clock.set(start.Add(grace))
+	clock.set(start.Add(diversionWindow))
 	monitor.checkEndedCalls()
 	monitor.processPendingClose()
 	require.False(t, p.callLifecycle.HasCompletedCall(callID), "the previous deadline cannot retire the continued call")
@@ -438,14 +472,14 @@ func TestProcessorCancelledAttemptContinuationKeepsAuthorizedOutputs(t *testing.
 	require.Equal(t, media.Data, content.Payload)
 
 	sendSIP("edge-b", "BYE "+dirTargetURI+" SIP/2.0", "BYE", 3, "z9hG4bK-bye", "second-peer", "", true)
-	clock.set(start.Add(2*grace - time.Nanosecond))
+	clock.set(start.Add(diversionWindow + grace - time.Nanosecond))
 	monitor.checkEndedCalls()
 	monitor.processPendingClose()
 	require.False(t, p.callLifecycle.HasCompletedCall(callID), "the pending early dialog has the original grace to answer")
-	clock.set(start.Add(2 * grace))
+	clock.set(start.Add(diversionWindow + grace))
 	monitor.checkEndedCalls()
 	monitor.processPendingClose()
-	require.True(t, p.callLifecycle.HasCompletedCall(callID), "the unanswered early dialog does not block PCAP finalization")
+	require.True(t, p.callLifecycle.HasCompletedCall(callID), "the unanswered early dialog does not extend the BYE grace period")
 	require.Equal(t, wantSIP, protocolHandoverPCAP(t, dir, "sip"))
 	require.Equal(t, [][]byte{media.Data}, protocolHandoverPCAP(t, dir, "rtp"))
 

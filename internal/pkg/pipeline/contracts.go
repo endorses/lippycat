@@ -164,6 +164,9 @@ type PacketEnvelope struct {
 	// CallLifecycleRetired records a verified retired origin. It can
 	// qualify an observation for independent signaling authorization only.
 	CallLifecycleRetired bool `json:"-" yaml:"-"`
+	// CallLifecycleSignalingOnly records a verified rejected retry observation.
+	// It requires separate current SIP task authorization for signaling output.
+	CallLifecycleSignalingOnly bool `json:"-" yaml:"-"`
 	// CaptureSelectionProof owns an original legacy signed-media artifact.
 	CaptureSelectionProof []byte
 	// LearnedCaptureEvidence owns typed candidate references and original proofs.

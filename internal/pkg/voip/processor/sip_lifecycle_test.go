@@ -182,17 +182,20 @@ func TestNativeUDPLastByeReleasesMediaWithUnansweredInviteObservation(t *testing
 
 func TestNativeUDPSourceDefersCompletionAndMarksRetiredOrigin(t *testing.T) {
 	clock := observationclock.NewReplay()
-	clock.Advance(time.Unix(100, 0))
+	base := time.Unix(100, 0)
+	clock.Advance(base)
 	p := New(Config{ObservationClock: clock, CompletionGrace: time.Second})
 	t.Cleanup(p.Close)
 	adapter := NewSourceAdapter(p)
 	const invite = "INVITE sip:peer@example.test SIP/2.0"
-	first := capture.PacketInfo{Packet: nativeDialogSIPPacket(t, invite, "origin", "", "invite", "1 INVITE", "")}
+	first := capture.PacketInfo{Packet: nativeDialogSIPPacket(t, invite, "origin", "", "invite", "1 INVITE",
+		"v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 24000 RTP/AVP 0\r\n")}
 	result := adapter.ProcessPacketInfoForOutput(first)
 	require.NotNil(t, result)
 	lifetime := result.GetCallLifetime()
 	require.NotZero(t, lifetime)
 	result.Release()
+	require.Equal(t, []string{"native-dialog"}, p.CallIDsForEndpoint("192.0.2.1:24000"))
 	failure := capture.PacketInfo{Packet: nativeDialogSIPPacket(t, "SIP/2.0 404 Not Found", "origin", "peer", "invite", "1 INVITE", "")}
 	result = adapter.ProcessPacketInfoForOutput(failure)
 	require.NotNil(t, result)
@@ -202,9 +205,16 @@ func TestNativeUDPSourceDefersCompletionAndMarksRetiredOrigin(t *testing.T) {
 	result.Release()
 	_, active := p.Call("native-dialog")
 	require.True(t, active)
+	require.Empty(t, p.CallIDsForEndpoint("192.0.2.1:24000"))
 	finish()
+	p.AdvanceObservation(base.Add(time.Second - time.Nanosecond))
+	const ack = "ACK sip:peer@example.test SIP/2.0"
+	require.Zero(t, sendNativeDialogSIP(t, p, ack, "origin", "peer", "wrong", "1 ACK", ""))
+	require.Equal(t, lifetime, sendNativeDialogSIP(t, p, ack, "origin", "peer", "invite", "1 ACK", ""))
+	p.AdvanceObservation(base.Add(time.Second))
 	_, active = p.Call("native-dialog")
 	require.False(t, active)
+	require.Zero(t, sendNativeDialogSIP(t, p, ack, "origin", "peer", "invite", "1 ACK", ""))
 	result = adapter.ProcessPacketInfoForOutput(first)
 	require.NotNil(t, result)
 	t.Cleanup(result.Release)
@@ -313,4 +323,51 @@ func TestNativeUDPInviteFailureUsesRetryWindow(t *testing.T) {
 	current, ok = p.Call("native-dialog")
 	require.True(t, ok)
 	require.Equal(t, "INVITE", current.State)
+}
+
+func TestNativeRejectedChallengeRetryIsSignalingOnly(t *testing.T) {
+	base := time.Unix(100, 0)
+	clock := observationclock.NewReplay()
+	clock.Advance(base)
+	p := New(Config{ObservationClock: clock, SIPRetryWindow: 5 * time.Second})
+	t.Cleanup(p.Close)
+	adapter := NewSourceAdapter(p)
+	const invite = "INVITE sip:peer@example.test SIP/2.0"
+	const answer = "SIP/2.0 200 OK"
+	send := func(start, peer, branch, cseq, sdp string) (callregistry.Lifetime, bool) {
+		t.Helper()
+		result := adapter.ProcessPacketInfoForOutput(capture.PacketInfo{
+			Packet: nativeDialogSIPPacket(t, start, "origin", peer, branch, cseq, sdp),
+		})
+		require.NotNil(t, result)
+		defer result.Release()
+		return result.GetCallLifetime(), result.CallLifecycleSignalingOnly()
+	}
+	first, signaling := send(invite, "", "initial", "1 INVITE", "")
+	require.NotZero(t, first)
+	require.False(t, signaling)
+	held, signaling := send("SIP/2.0 422 Session Interval Too Small", "challenge-peer", "initial", "1 INVITE", "")
+	require.Equal(t, first, held)
+	require.False(t, signaling)
+	deadline := p.calls["native-dialog"].completion.deadline
+	clock.Advance(deadline.Add(-time.Nanosecond))
+	_, signaling = send(answer, "retry-peer", "retry", "1 INVITE", "")
+	require.False(t, signaling)
+	for _, observation := range []struct{ start, peer, branch, cseq, sdp string }{
+		{invite, "", "retry", "1 INVITE", ""},
+		{answer, "retry-peer", "retry", "1 INVITE", "v=0\r\nc=IN IP4 192.0.2.2\r\nm=audio 24000 RTP/AVP 0\r\n"},
+		{"ACK sip:peer@example.test SIP/2.0", "retry-peer", "ack", "1 ACK", ""},
+		{"BYE sip:peer@example.test SIP/2.0", "retry-peer", "bye", "2 BYE", ""},
+		{answer, "retry-peer", "bye", "2 BYE", ""},
+	} {
+		lifetime, signaling := send(observation.start, observation.peer, observation.branch, observation.cseq, observation.sdp)
+		require.Zero(t, lifetime)
+		require.True(t, signaling)
+	}
+	require.Equal(t, deadline, p.calls["native-dialog"].completion.deadline)
+	require.Empty(t, p.CallIDsForEndpoint("192.0.2.2:24000"))
+	p.AdvanceObservation(deadline)
+	lifetime, signaling := send(invite, "", "retry", "1 INVITE", "")
+	require.Zero(t, lifetime)
+	require.False(t, signaling)
 }

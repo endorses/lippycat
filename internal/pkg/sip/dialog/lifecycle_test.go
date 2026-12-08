@@ -3,6 +3,7 @@ package dialog
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -186,4 +187,36 @@ func TestExhaustedAttemptLeavesHistoryForDistinctContinuation(t *testing.T) {
 	require.False(t, state.Pending())
 	continuation.Branch = "over-budget"
 	require.Equal(t, Rejected, copy.Observe(continuation, 2, 1))
+}
+
+func TestInviteContinuationRules(t *testing.T) {
+	const inherited, retry, diversion = 5 * time.Second, 2 * time.Minute, 20 * time.Second
+	initial := Message{Method: "INVITE", CSeqMethod: "INVITE", CSeq: 1, Branch: "initial", FromTag: "caller"}
+	next := initial
+	next.Branch = "retry"
+	higher := next
+	higher.CSeq++
+	for _, tc := range []struct {
+		statuses        []uint32
+		window, unset   time.Duration
+		sameCSeq, later bool
+	}{
+		{[]uint32{300, 302, 399, 408, 480, 486, 487, 500, 504, 603}, diversion, inherited, true, true},
+		{[]uint32{401, 407, 415, 420, 421, 422, 484, 488}, retry, retry, false, true},
+		{[]uint32{503}, retry, retry, true, true},
+		{[]uint32{403, 404, 491, 600, 606}, 0, 0, false, false},
+	} {
+		for _, status := range tc.statuses {
+			var state State
+			require.Equal(t, AttemptStarted, state.Observe(initial, 8, 8))
+			failure := initial
+			failure.Method, failure.Status, failure.ToTag = "", status, "callee"
+			require.Equal(t, AttemptsExhausted, state.Observe(failure, 8, 8))
+			require.Equal(t, tc.window, state.ContinuationWindow(inherited, retry, diversion), "response %d", status)
+			require.Equal(t, tc.unset, state.ContinuationWindow(inherited, retry, 0), "response %d", status)
+			require.Equal(t, tc.sameCSeq, state.CanContinue(next), "response %d", status)
+			require.Equal(t, tc.later, state.CanContinue(higher), "response %d", status)
+			require.False(t, state.CanContinue(initial), "response %d", status)
+		}
+	}
 }

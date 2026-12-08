@@ -29,11 +29,12 @@ func NewSourceAdapter(proc *Processor) *SourceAdapter {
 // SourceProcessResult implements the source.VoIPResult interface.
 // It wraps the processor's ProcessResult for use with LocalSource.
 type SourceProcessResult struct {
-	localSIPSelected bool
-	retention        *sipflow.RetainedResult
-	afterProcess     func()
-	callRejected     bool
-	callRetired      bool
+	localSIPSelected  bool
+	retention         *sipflow.RetainedResult
+	afterProcess      func()
+	callRejected      bool
+	callRetired       bool
+	callSignalingOnly bool
 
 	isVoIP          bool
 	callID          string
@@ -68,6 +69,10 @@ func (r *SourceProcessResult) TakeAfterProcess() func() {
 func (r *SourceProcessResult) CallLifecycleVerdict() (rejected, retired bool) {
 	return r.callRejected, r.callRetired
 }
+func (r *SourceProcessResult) CallLifecycleSignalingOnly() bool {
+	return r.callSignalingOnly
+}
+
 func (r *SourceProcessResult) RetentionOwner() *sipretention.Owner {
 	if r == nil || r.retention == nil {
 		return nil
@@ -151,21 +156,22 @@ func adaptSourceResult(result *ProcessResult) *SourceProcessResult {
 	retention := result.retention
 	result.retention = nil
 	return &SourceProcessResult{
-		retention:        retention,
-		afterProcess:     result.afterProcess,
-		callRejected:     result.callRejected,
-		callRetired:      result.callRetired,
-		localSIPSelected: result.LocalSIPSelected,
-		isVoIP:           result.IsVoIP,
-		callID:           result.CallID,
-		correlationKey:   result.CorrelationKey,
-		lifetime:         result.CallLifetime,
-		callIDs:          result.CallIDs,
-		mediaResolution:  result.MediaResolution,
-		metadata:         result.Metadata,
-		filterEvaluated:  result.FilterEvaluated,
-		filterMatched:    result.FilterMatched,
-		filterIDs:        result.FilterIDs,
+		retention:         retention,
+		afterProcess:      result.afterProcess,
+		callRejected:      result.callRejected,
+		callRetired:       result.callRetired,
+		callSignalingOnly: result.callSignalingOnly,
+		localSIPSelected:  result.LocalSIPSelected,
+		isVoIP:            result.IsVoIP,
+		callID:            result.CallID,
+		correlationKey:    result.CorrelationKey,
+		lifetime:          result.CallLifetime,
+		callIDs:           result.CallIDs,
+		mediaResolution:   result.MediaResolution,
+		metadata:          result.Metadata,
+		filterEvaluated:   result.FilterEvaluated,
+		filterMatched:     result.FilterMatched,
+		filterIDs:         result.FilterIDs,
 	}
 }
 

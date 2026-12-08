@@ -143,6 +143,7 @@ var (
 	perCallPcapMaxWriters int
 	pcapClosedCallTTL     time.Duration
 	sipRetryWindow        time.Duration
+	sipDiversionWindow    time.Duration
 	// Auto-rotate PCAP flags
 	autoRotatePcapEnabled     bool
 	autoRotatePcapDir         string
@@ -242,6 +243,7 @@ func init() {
 	ProcessCmd.Flags().IntVar(&perCallPcapMaxWriters, "per-call-pcap-max-writers", 0, "Soft active per-call PCAP writer pressure threshold (0 = disabled)")
 	ProcessCmd.Flags().DurationVar(&pcapClosedCallTTL, "pcap-closed-call-ttl", time.Hour, "How long to suppress duplicate PCAP close handling for completed calls")
 	ProcessCmd.Flags().DurationVar(&sipRetryWindow, "sip-retry-window", 2*time.Minute, "How long a failed INVITE can await a distinct retry under the same Call-ID")
+	ProcessCmd.Flags().DurationVar(&sipDiversionWindow, "sip-diversion-window", 0, "How long an unanswered INVITE can await a diversion under the same Call-ID (0 = use PCAP grace period)")
 
 	// Auto-rotate PCAP writing
 	ProcessCmd.Flags().BoolVar(&autoRotatePcapEnabled, "auto-rotate-pcap", false, "Enable auto-rotating PCAP writing for non-VoIP traffic")
@@ -321,6 +323,8 @@ func init() {
 	_ = viper.BindPFlag("processor.per_call_pcap.max_writers", ProcessCmd.Flags().Lookup("per-call-pcap-max-writers"))
 	_ = viper.BindPFlag("processor.per_call_pcap.closed_call_ttl", ProcessCmd.Flags().Lookup("pcap-closed-call-ttl"))
 	_ = viper.BindPFlag("processor.voip.sip_retry_window", ProcessCmd.Flags().Lookup("sip-retry-window"))
+	_ = viper.BindPFlag("processor.voip.sip_diversion_window", ProcessCmd.Flags().Lookup("sip-diversion-window"))
+	_ = viper.BindEnv("processor.voip.sip_diversion_window", "LIPPYCAT_PROCESSOR_VOIP_SIP_DIVERSION_WINDOW")
 	_ = viper.BindPFlag("processor.auto_rotate_pcap.enabled", ProcessCmd.Flags().Lookup("auto-rotate-pcap"))
 	_ = viper.BindPFlag("processor.auto_rotate_pcap.output_dir", ProcessCmd.Flags().Lookup("auto-rotate-pcap-dir"))
 	_ = viper.BindPFlag("processor.auto_rotate_pcap.file_pattern", ProcessCmd.Flags().Lookup("auto-rotate-pcap-pattern"))
@@ -346,6 +350,21 @@ func init() {
 	_ = viper.BindPFlag("processor.tls_keylog.output_dir", ProcessCmd.Flags().Lookup("tls-keylog-dir"))
 	_ = viper.BindPFlag("processor.debug_listen", ProcessCmd.Flags().Lookup("debug-listen"))
 	_ = viper.BindPFlag("processor.debug_allow_non_loopback", ProcessCmd.Flags().Lookup("debug-allow-non-loopback"))
+}
+
+func processSIPDiversionWindow(config *viper.Viper) (time.Duration, error) {
+	const key = "processor.voip.sip_diversion_window"
+	if !config.IsSet(key) {
+		return 0, nil
+	}
+	window, err := time.ParseDuration(config.GetString(key))
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a Go duration: %w", key, err)
+	}
+	if window < 0 {
+		return 0, fmt.Errorf("%s must be non-negative", key)
+	}
+	return window, nil
 }
 
 func runProcess(cmd *cobra.Command, args []string) error {
@@ -376,9 +395,14 @@ func runProcess(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	diversionWindow, err := processSIPDiversionWindow(viper.GetViper())
+	if err != nil {
+		return err
+	}
 	callCompletionMonitorConfig := &processor.CallCompletionMonitorConfig{
-		ClosedCallTTL: viper.GetDuration("processor.per_call_pcap.closed_call_ttl"),
-		RetryWindow:   viper.GetDuration("processor.voip.sip_retry_window"),
+		ClosedCallTTL:   viper.GetDuration("processor.per_call_pcap.closed_call_ttl"),
+		RetryWindow:     viper.GetDuration("processor.voip.sip_retry_window"),
+		DiversionWindow: diversionWindow,
 	}
 
 	// Build auto-rotate PCAP config if enabled

@@ -106,10 +106,11 @@ type InjectedPacket struct {
 
 	CallLifetime callregistry.Lifetime
 	// These native decisions may only be supplied by the local SIP registry.
-	CallLifecycleRejected bool
-	CallLifecycleRetired  bool
-	PacketInfo            capture.PacketInfo
-	Metadata              *data.PacketMetadata
+	CallLifecycleRejected      bool
+	CallLifecycleRetired       bool
+	CallLifecycleSignalingOnly bool
+	PacketInfo                 capture.PacketInfo
+	Metadata                   *data.PacketMetadata
 	// AfterProcess runs after the packet's batch has traversed the processor
 	// pipeline. It is used for lifecycle transitions that must follow the final
 	// packet's processing and synchronous output writes.
@@ -1328,7 +1329,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 			return
 		}
 		filterIDs := composeFilterIDs(directIDs, inheritedIDs)
-		if matched && len(directIDs) > 0 {
+		if matched && len(directIDs) > 0 && !injectedPkt.CallLifecycleRejected {
 			// Cache SIP CallID → filterIDs for RTP correlation
 			if pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
 				callID := pbPkt.Metadata.Sip.CallId
@@ -1378,11 +1379,12 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	envelope.SIPRetention = metadataClaim
 	envelope.ReleaseSIPResult = injectedPkt.ReleaseSIPResult
 	envelope.CallLifecycleRejected, envelope.CallLifecycleRetired = injectedPkt.CallLifecycleRejected, injectedPkt.CallLifecycleRetired
+	envelope.CallLifecycleSignalingOnly = injectedPkt.CallLifecycleSignalingOnly
 	releaseTransferred = true
 	if original := injectedPkt.LocalSignalling; original != nil {
 		callID := pbPkt.GetMetadata().GetSip().GetCallId()
 		apply := s.liveTCPSelection(callID, injectedPkt.PacketInfo, injectedPkt.CallLifetime, original)
-		if !apply(envelope, true) {
+		if !apply(envelope, !injectedPkt.CallLifecycleRejected) {
 			envelope.ReleaseForwardingPayload()
 			if injectedPkt.AfterProcess != nil {
 				injectedPkt.AfterProcess()
@@ -1599,6 +1601,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	var voipCorrelationKey string
 	var voipLifetime callregistry.Lifetime
 	var mediaResolution callregistry.MediaResolution
+	var callRejected, callRetired, callSignalingOnly bool
 	var reuseVerdict, reuseMatched bool
 	var reuseIDs []string
 	var retainedVoIP *voipprocessor.SourceProcessResult
@@ -1614,6 +1617,8 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 			voipCorrelationKey = result.GetCorrelationKey()
 			voipLifetime = result.GetCallLifetime()
 			mediaResolution = result.GetMediaResolution()
+			callRejected, callRetired = result.CallLifecycleVerdict()
+			callSignalingOnly = result.CallLifecycleSignalingOnly()
 			reuseVerdict, reuseMatched, reuseIDs = result.FilterVerdict()
 			if result.IsVoIPPacket() {
 				pbPkt.Metadata = result.GetMetadata()
@@ -1714,7 +1719,8 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 
 			// For SIP packets that match, cache CallID → filterIDs
 			// so RTP packets (same CallID) can inherit the filter IDs
-			if len(directFilterIDs) > 0 && pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil {
+			if len(directFilterIDs) > 0 && pbPkt.Metadata != nil && pbPkt.Metadata.Sip != nil && pbPkt.Metadata.Rtp == nil &&
+				!callRejected {
 				callID := pbPkt.Metadata.Sip.CallId
 				if callID != "" {
 					cacheKey := s.filterCacheKeyForScope(callID, pktInfo.Interface, voipCorrelationKey, voipLifetime)
@@ -1771,7 +1777,8 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	envelope.SIPRetention = metadataClaim
 	var afterProcess func()
 	if retainedVoIP != nil {
-		envelope.CallLifecycleRejected, envelope.CallLifecycleRetired = retainedVoIP.CallLifecycleVerdict()
+		envelope.CallLifecycleRejected, envelope.CallLifecycleRetired = callRejected, callRetired
+		envelope.CallLifecycleSignalingOnly = callSignalingOnly
 		afterProcess = retainedVoIP.TakeAfterProcess()
 		envelope.ReleaseSIPResult = retainedVoIP.Release
 		retainedVoIP = nil

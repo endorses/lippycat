@@ -117,12 +117,21 @@ func (p *Processor) initMediaControl() error {
 	if err = r.refreshMatcherLocked(p); err != nil {
 		return err
 	}
-	retryWindow := DefaultCallCompletionMonitorConfig().RetryWindow
-	if p.config.CallCompletionMonitorConfig != nil && p.config.CallCompletionMonitorConfig.RetryWindow > 0 {
-		retryWindow = p.config.CallCompletionMonitorConfig.RetryWindow
+	defaultCompletion := DefaultCallCompletionMonitorConfig()
+	retryWindow, sipGrace := defaultCompletion.RetryWindow, defaultCompletion.GracePeriod
+	var diversionWindow time.Duration
+	if completion := p.config.CallCompletionMonitorConfig; completion != nil {
+		if completion.GracePeriod > 0 {
+			sipGrace = completion.GracePeriod
+		}
+		if completion.RetryWindow > 0 {
+			retryWindow = completion.RetryWindow
+		}
+		diversionWindow = completion.DiversionWindow
 	}
 	r.tracker, err = callselection.New(callselection.Config{
-		Domains: domains, Limits: limits, TrailingGrace: cfg.TrailingGrace, RetryWindow: retryWindow,
+		Domains: domains, Limits: limits, TrailingGrace: cfg.TrailingGrace,
+		SIPCompletionGrace: sipGrace, RetryWindow: retryWindow, DiversionWindow: diversionWindow,
 		Processor: voipprocessor.Config{MaxCalls: cfg.MaxRules, MaxEndpointsPerCall: cfg.MaxEndpointsPerRule, MaxEndpointAssociations: cfg.MaxEndpoints, CallTimeout: cfg.CallTimeout},
 		Authorize: func(source callselection.Source) error {
 			if _, ok := p.mediaMapping(source.NodeID, source.InterfaceName); !ok {
@@ -235,7 +244,7 @@ func (p *Processor) processMediaControl(batch *source.PacketBatch) {
 		return
 	}
 	for _, envelope := range batch.Envelopes {
-		if envelope == nil || envelope.CallLifecycleRejected {
+		if envelope == nil || envelope.CallLifecycleRejected || envelope.CallLifecycleSignalingOnly {
 			continue
 		}
 		domain, ok := p.mediaSourceDomain(envelope)
@@ -255,6 +264,7 @@ func (p *Processor) processMediaControl(batch *source.PacketBatch) {
 			if err != nil {
 				envelope.CallLifecycleRejected = true
 				envelope.CallLifecycleRetired = errors.Is(err, callselection.ErrRetired)
+				envelope.CallLifecycleSignalingOnly = errors.Is(err, callselection.ErrSignalingOnly)
 			}
 			continue
 		}

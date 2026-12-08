@@ -30,7 +30,18 @@ func resolveTapVoIPCompletion(v *viper.Viper, flags *pflag.FlagSet) (processor.C
 		return config, err
 	}
 	config.RetryWindow, err = tapCompletionDuration(v, flags, "tap.voip.sip_retry_window", "sip-retry-window", defaults.RetryWindow)
-	return config, err
+	if err != nil {
+		return config, err
+	}
+	const diversionKey = "tap.voip.sip_diversion_window"
+	config.DiversionWindow, err = tapCompletionDuration(v, flags, diversionKey, "sip-diversion-window", defaults.DiversionWindow)
+	if err != nil {
+		return config, err
+	}
+	if config.DiversionWindow < 0 {
+		return config, fmt.Errorf("%s must be non-negative", diversionKey)
+	}
+	return config, nil
 }
 
 func tapCompletionDuration(v *viper.Viper, flags *pflag.FlagSet, key, flag string, fallback time.Duration) (time.Duration, error) {

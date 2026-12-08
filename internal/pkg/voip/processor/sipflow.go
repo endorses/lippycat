@@ -55,13 +55,14 @@ type processorNoCompletion struct{}
 func (processorNoCompletion) Completes(sharedsip.Event) bool { return false }
 
 type processorSIPAttachment struct {
-	lifetime     callregistry.Lifetime
-	metadata     *CallMetadata
-	pbMetadata   *data.PacketMetadata
-	afterProcess func()
-	stateUpdated bool
-	rejected     bool
-	retired      bool
+	lifetime      callregistry.Lifetime
+	metadata      *CallMetadata
+	pbMetadata    *data.PacketMetadata
+	afterProcess  func()
+	stateUpdated  bool
+	rejected      bool
+	retired       bool
+	signalingOnly bool
 }
 
 type processorSIPRegistry struct{ processor *Processor }
@@ -105,9 +106,9 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	if leases.State != nil {
 		detachCallMetadata(metadata)
 	}
-	stateless := func(retired bool) sipflow.RegistryObservation {
+	stateless := func(retired, signalingOnly bool) sipflow.RegistryObservation {
 		return sipflow.RegistryObservation{Stateless: true, Attachment: processorSIPAttachment{metadata: metadata,
-			pbMetadata: protobufMetadataFromResult(result, metadata), rejected: true, retired: retired}}
+			pbMetadata: protobufMetadataFromResult(result, metadata), rejected: true, retired: retired, signalingOnly: signalingOnly}}
 	}
 	p.mu.RLock()
 	old := p.calls[key]
@@ -118,7 +119,7 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 	directLocal := p.config.LocalSIPSelector.MatchHeaders(result.Headers)
 	if retired || p.config.LocalSIPSelector.Configured() && incompatible && directLocal ||
 		!p.config.ExternalDialogLifecycle && old == nil && nativeSIPNeedsOwner(event) {
-		return stateless(retired), nil
+		return stateless(retired, false), nil
 	}
 	initial := nativeInitialClaims{owner: p.config.SIPRetention}
 	defer initial.release()
@@ -157,7 +158,7 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 		event.Method == "INVITE" && event.ToTag == "" && transactionEvidence(event) && !observedState.dialog.MatchesInvite(nativeDialogMessage(event))
 	p.mu.RUnlock()
 	if statelessDirect {
-		return stateless(false), nil
+		return stateless(false, false), nil
 	}
 	if !sameLifetime || !localCurrent {
 		return sipflow.RegistryObservation{}, fmt.Errorf("call lifetime retired before SIP observation")
@@ -177,11 +178,16 @@ func (r processorSIPRegistry) observe(result pipeline.SIPResult, leases sipflow.
 		return sipflow.RegistryObservation{}, err
 	}
 	if decision.stateless {
-		return stateless(decision.retired), nil
+		return stateless(decision.retired, decision.signalingOnly), nil
 	}
 	if decision.updateState {
 		p.updateCallStateOwned(key, decision.state, metadata, stateLease, physical...)
 		stateLease = nil
+	}
+	if decision.releaseMedia {
+		if snapshot, ok := p.registry.EndpointSnapshot(key); ok && snapshot.Call.Lifetime == call.Lifetime {
+			p.registry.TryDissociateEndpointsForLifetime(key, call.Lifetime, snapshot.Endpoints)
+		}
 	}
 	if decision.observeSDP && len(result.SDP) > 0 && !p.config.DeferSDPAssociations {
 		for _, port := range p.parseSDPEndpointKeys(string(result.SDP)) {

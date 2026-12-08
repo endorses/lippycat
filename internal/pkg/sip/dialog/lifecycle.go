@@ -67,22 +67,24 @@ type confirmed struct {
 func (d confirmed) ended() bool { return d.byeBranch != "" }
 
 type State struct {
-	attempts   []attempt
-	dialogs    []confirmed
-	early      []earlyDialog
-	byeAliases []byeObservation
-	failure    initialFailure
+	attempts        []attempt
+	dialogs         []confirmed
+	early           []earlyDialog
+	byeAliases      []byeObservation
+	failure         initialFailure
+	rejectedRetries []rejectedRetry
 }
 
 func (s State) Clone() State {
 	return State{attempts: slices.Clone(s.attempts), dialogs: slices.Clone(s.dialogs),
-		early: slices.Clone(s.early), byeAliases: slices.Clone(s.byeAliases), failure: s.failure}
+		early: slices.Clone(s.early), byeAliases: slices.Clone(s.byeAliases), failure: s.failure,
+		rejectedRetries: slices.Clone(s.rejectedRetries)}
 }
 
 type initialFailure struct {
-	from   string
-	cseq   uint64
-	status uint32
+	from, tag, branch string
+	cseq              uint64
+	status            uint32
 }
 
 type continuationRule uint8
@@ -95,31 +97,46 @@ const (
 )
 
 func inviteContinuationRule(status uint32) continuationRule {
-	switch {
-	case status >= 300 && status < 400:
+	if status >= 300 && status < 400 {
 		return allowDiversion
-	case status == 408 || status == 480 || status == 486 || status == 487 || status == 603:
+	}
+	switch status {
+	case 408, 480, 486, 487, 500, 504, 603:
 		return allowDiversion
-	case status == 401 || status == 407 || status == 422:
+	case 401, 407, 415, 420, 421, 422, 484, 488:
 		return requireNewSequence
-	case status == 503:
+	case 503:
 		return allowRetry
 	default:
 		return closeOnFailure
 	}
 }
 
-// ContinuationWindow uses the caller's existing grace for diversion and retry
-// window for challenges, session-interval negotiation and temporary unavailability.
-func (s State) ContinuationWindow(grace, retry time.Duration) time.Duration {
+// ContinuationWindow uses the configured diversion duration or inherited
+// grace for a route change, and the retry window for a retryable failure.
+func (s State) ContinuationWindow(grace, retry, diversion time.Duration) time.Duration {
 	switch inviteContinuationRule(s.failure.status) {
 	case allowDiversion:
+		if diversion > 0 {
+			return diversion
+		}
 		return grace
 	case allowRetry, requireNewSequence:
 		return retry
 	default:
 		return 0
 	}
+}
+
+func (s State) CanRetainFailureACK() bool { return s.failure.tag != "" }
+
+// MatchesTerminalFailure accepts only the closing response and its ACK.
+func (s State) MatchesTerminalFailure(m Message) bool {
+	f := s.failure
+	if f.tag == "" || m.FromTag != f.from || m.ToTag != f.tag || m.CSeq != f.cseq || m.Branch != f.branch {
+		return false
+	}
+	return m.CSeqMethod == "INVITE" && m.Status == f.status || m.CSeqMethod == "ACK" && s.MatchesFailureACK(m)
 }
 
 // CanContinue checks transaction evidence. The owner still checks current
@@ -415,6 +432,7 @@ func (s *State) observeInviteRequest(m Message, maxAttempts, maxDialogs int, app
 		s.attempts = append(s.attempts, attempt{branch: strings.Clone(m.Branch), from: strings.Clone(m.FromTag), to: strings.Clone(m.ToTag), cseq: m.CSeq})
 		if m.ToTag == "" {
 			s.failure = initialFailure{}
+			s.rejectedRetries = nil
 		}
 	}
 	return AttemptStarted
@@ -504,7 +522,7 @@ func (s *State) observeInviteResponse(m Message, maxDialogs int, apply bool) Cha
 			}
 		}
 		if apply {
-			s.failure = initialFailure{from: entry.from, cseq: entry.cseq, status: m.Status}
+			s.failure = initialFailure{from: entry.from, tag: entry.failureTag, branch: entry.branch, cseq: entry.cseq, status: m.Status}
 		}
 		return AttemptsExhausted
 	}
@@ -523,7 +541,10 @@ func (s *State) resolveInvite(a *attempt, status uint32) {
 // RetainedBytes includes both owned tag/branch strings and slice backing
 // storage. Callers with a shared retention budget can charge this to the owner.
 func (s State) RetainedBytes() int {
-	cost := 80*cap(s.attempts) + 96*cap(s.dialogs) + 56*cap(s.early) + 40*cap(s.byeAliases)
+	cost := 80*cap(s.attempts) + 96*cap(s.dialogs) + 56*cap(s.early) + 40*cap(s.byeAliases) + 64*cap(s.rejectedRetries)
+	for _, entry := range s.rejectedRetries {
+		cost += len(entry.branch) + len(entry.peer) + len(entry.byeBranch)
+	}
 	for _, entry := range s.attempts {
 		cost += len(entry.branch) + len(entry.from) + len(entry.to) + len(entry.failureTag)
 	}

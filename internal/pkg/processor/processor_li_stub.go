@@ -46,6 +46,10 @@ func (p *Processor) processLIPacketWithAdmissionAndDedup(_ *types.PacketDisplay,
 func (p *Processor) processLIPacketWithCaptureOrigin(_ *types.PacketDisplay, _, _ []string, _ *CallAdmission, _ *packetdedup.Observation, _ bool, _ *sip.Event, _ ...[]byte) {
 }
 
+func (p *Processor) observeRejectedRetryLISignaling(_ *source.PacketBatch, _ int, _ *data.CapturedPacket, _ string) bool {
+	return false
+}
+
 // isLIEnabled always returns false when LI is not compiled in.
 func (p *Processor) isLIEnabled() bool { return false }
 

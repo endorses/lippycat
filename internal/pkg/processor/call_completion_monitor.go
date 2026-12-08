@@ -18,12 +18,13 @@ import (
 
 // CallCompletionMonitorConfig configures the call completion monitor
 type CallCompletionMonitorConfig struct {
-	GracePeriod    time.Duration    // Time to wait after call ends before closing PCAP (default: 5s)
-	CheckInterval  time.Duration    // How often to check for ended calls (default: 1s)
-	RTPWaitTimeout time.Duration    // Max time to wait for RTP after grace period (default: 60s)
-	ClosedCallTTL  time.Duration    // Time to retain completed call IDs for suppression (default: 1h)
-	RetryWindow    time.Duration    // Time to await a distinct INVITE after a retryable failure (default: 2m)
-	Now            func() time.Time // Decision clock; defaults to time.Now
+	GracePeriod     time.Duration    // Time to wait after call ends before closing PCAP (default: 5s)
+	CheckInterval   time.Duration    // How often to check for ended calls (default: 1s)
+	RTPWaitTimeout  time.Duration    // Max time to wait for RTP after grace period (default: 60s)
+	ClosedCallTTL   time.Duration    // Time to retain completed call IDs for suppression (default: 1h)
+	RetryWindow     time.Duration    // Time to await a distinct INVITE after a retryable failure (default: 2m)
+	DiversionWindow time.Duration    // Time to await a new branch after diversion (unset uses GracePeriod)
+	Now             func() time.Time // Decision clock; defaults to time.Now
 }
 
 // DefaultCallCompletionMonitorConfig returns default configuration
@@ -47,6 +48,7 @@ type pendingCallInfo struct {
 	attemptVersion      uint64
 	retryFailure        bool
 	awaitedContinuation bool
+	deadlineBound       bool
 }
 
 // VoIPPortCleaner is an interface for cleaning up VoIP port-to-call mappings.
@@ -119,6 +121,7 @@ func NewCallCompletionMonitorWithLifecycle(
 	}
 	if aggregator != nil {
 		aggregator.SetRetryWindow(config.RetryWindow)
+		aggregator.SetDiversionWindow(config.DiversionWindow)
 		aggregator.SetCancellationGrace(config.GracePeriod)
 		aggregator.SetClock(config.Now)
 	}
@@ -219,7 +222,7 @@ func (m *CallCompletionMonitor) processPacketAnalysis(packet *data.CapturedPacke
 	if pending := m.pendingClose[callID]; pending != nil && pending.attemptVersion != call.AttemptVersion {
 		delete(m.pendingClose, callID)
 	}
-	if call.HasContinuationDeadline() && m.pendingClose[callID] == nil {
+	if call.HasCompletionDeadline() && m.pendingClose[callID] == nil {
 		m.scheduleObservedCloseLocked(*call, m.callDecisionTime(callID))
 	}
 	m.mu.Unlock()
@@ -360,7 +363,8 @@ func (m *CallCompletionMonitor) checkEndedCalls() {
 // lookup at expiry may already see the old native lifetime as unavailable.
 func (m *CallCompletionMonitor) scheduleObservedCloseLocked(call voip.AggregatedCall, at time.Time) {
 	awaitedContinuation := call.HasContinuationDeadline()
-	if awaitedContinuation {
+	deadlineBound := call.HasCompletionDeadline()
+	if deadlineBound {
 		at = call.RetryDeadline
 	}
 	pending := &pendingCallInfo{
@@ -370,6 +374,7 @@ func (m *CallCompletionMonitor) scheduleObservedCloseLocked(call voip.Aggregated
 		attemptVersion:      call.AttemptVersion,
 		retryFailure:        call.State == voip.CallStateFailed && call.LastResponseCode == 503 && awaitedContinuation,
 		awaitedContinuation: awaitedContinuation,
+		deadlineBound:       deadlineBound,
 	}
 	if m.bindNativeFinalizationLocked(call.CallID, pending, m.livePortLifetimeLocked(call.CallID)) {
 		m.pendingClose[call.CallID] = pending
@@ -456,13 +461,13 @@ func (m *CallCompletionMonitor) processPendingClose() {
 	for callID, info := range m.pendingClose {
 		now := m.callDecisionTime(callID)
 		if info.attemptVersion != 0 && m.aggregator != nil {
-			if call, exists := m.aggregator.GetCall(callID); !exists || call.AttemptVersion != info.attemptVersion || info.awaitedContinuation && !call.HasContinuationDeadline() {
+			if call, exists := m.aggregator.GetCall(callID); !exists || call.AttemptVersion != info.attemptVersion || info.deadlineBound && !call.HasCompletionDeadline() {
 				delete(m.pendingClose, callID)
 				continue
 			}
 		}
 		grace := m.config.GracePeriod
-		if info.awaitedContinuation {
+		if info.deadlineBound {
 			grace = 0
 		}
 		gracePeriodExpired := !now.Before(info.scheduledAt.Add(grace))
@@ -571,7 +576,7 @@ func (m *CallCompletionMonitor) sweepIdleWriters() {
 			return true
 		}
 		call, exists := m.aggregator.GetCall(callID)
-		return exists && call.HasContinuationDeadline() && m.callDecisionTime(callID).Before(call.RetryDeadline)
+		return exists && call.HasCompletionDeadline() && m.callDecisionTime(callID).Before(call.RetryDeadline)
 	})
 	if closed > 0 {
 		logger.Warn("Closed idle per-call PCAP writers",

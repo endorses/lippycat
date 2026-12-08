@@ -51,6 +51,7 @@ func (s *callState) matchesLocalDialog(event sharedsip.Event) bool {
 	}
 	message := nativeDialogMessage(event)
 	return s.dialog.HasDialog(message) || s.dialog.HasEarlyDialog(message) || s.dialog.MatchesInvite(message) || s.dialog.MatchesFailureACK(message) ||
+		transactionEvidence(event) && s.dialog.AllowsRejectedRetry(message, maxNativeInviteAttempts) ||
 		event.Method == "INVITE" && event.ToTag == "" && s.dialog.HasInitialFromTag(event.FromTag) ||
 		compatibleLocalDialog(s.metadata, event)
 }
@@ -67,6 +68,8 @@ type nativeSIPDecision struct {
 	state           string
 	stateless       bool
 	retired         bool
+	signalingOnly   bool
+	releaseMedia    bool
 	uncertaintyOnly bool
 	observeSDP      bool
 	observeMetadata bool
@@ -107,6 +110,16 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 		return nativeSIPDecision{stateless: true, retired: true}, nil
 	}
 	message := nativeDialogMessage(event)
+	pending := state.completion
+	if pending != nil && !p.config.ObservationClock.Now().Before(pending.deadline) {
+		return nativeSIPDecision{stateless: true, retired: true}, nil
+	}
+	if pending != nil && pending.continuation == retainFailureACK {
+		if transactionEvidence(event) && state.dialog.MatchesTerminalFailure(message) {
+			return nativeSIPDecision{}, nil
+		}
+		return nativeSIPDecision{stateless: true, retired: true}, nil
+	}
 	if !transactionEvidence(event) || !state.dialog.Known() && (event.Method != "INVITE" || event.ToTag != "") {
 		if state.dialog.Known() && lifecycleSIP(event) {
 			if state.completion == nil && state.dialog.HasActiveDialog(message) && event.Method == "INVITE" &&
@@ -137,6 +150,13 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 		}
 		return decision, nil
 	}
+	if pending != nil && pending.continuation == continueWithInvite && (event.Method != "INVITE" || directlySelected) &&
+		state.dialog.AllowsRejectedRetry(message, maxNativeInviteAttempts) {
+		if err := p.updateNativeDialog(key, state, message, dialog.Unchanged, initial, true); err != nil {
+			return nativeSIPDecision{}, err
+		}
+		return nativeSIPDecision{stateless: true, signalingOnly: true}, nil
+	}
 	decision.change = state.dialog.Preview(message, maxNativeInviteAttempts, maxNativeDialogs)
 	newInitial := decision.change == dialog.AttemptStarted && event.ToTag == ""
 	if newInitial && state.dialog.Known() && (!state.dialog.HasInitialFromTag(event.FromTag) || !directlySelected) {
@@ -149,12 +169,8 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 		}
 		return nativeSIPDecision{stateless: true}, nil
 	}
-	pending := state.completion
-	if pending != nil && !p.config.ObservationClock.Now().Before(pending.deadline) {
-		return nativeSIPDecision{stateless: true, retired: true}, nil
-	}
 	if decision.change == dialog.ByeObserved {
-		return nativeSIPDecision{}, p.updateNativeDialog(key, state, message, decision.change, initial)
+		return nativeSIPDecision{}, p.updateNativeDialog(key, state, message, decision.change, initial, false)
 	}
 	if state.dialog.MatchesFailureACK(message) {
 		return nativeSIPDecision{}, nil
@@ -165,7 +181,7 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 			pendingForkResponse && decision.change == dialog.DialogConfirmed
 		if !reopen {
 			if pendingForkResponse && message.Status >= 300 {
-				return nativeSIPDecision{observeMetadata: true}, p.updateNativeDialog(key, state, message, decision.change, initial)
+				return nativeSIPDecision{observeMetadata: true}, p.updateNativeDialog(key, state, message, decision.change, initial, false)
 			}
 			if knownNativeSignaling(state, event, message) {
 				return nativeSIPDecision{}, nil
@@ -203,7 +219,7 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 			return nativeSIPDecision{}, err
 		}
 	}
-	if err := p.updateNativeDialog(key, state, message, decision.change, initial); err != nil {
+	if err := p.updateNativeDialog(key, state, message, decision.change, initial, false); err != nil {
 		return nativeSIPDecision{}, err
 	}
 	if pending != nil {
@@ -231,8 +247,16 @@ func (p *Processor) observeNativeSIP(key string, state *callState, event shareds
 			decision.state = "CANCELLED"
 		}
 		decision.observeSDP = false
-		window := state.dialog.ContinuationWindow(p.config.CompletionGrace, p.config.SIPRetryWindow)
-		decision.complete = p.prepareNativeCompletion(key, state, window, continueWithInvite)
+		window := state.dialog.ContinuationWindow(p.config.CompletionGrace, p.config.SIPRetryWindow, p.config.SIPDiversionWindow)
+		continuation := continueWithInvite
+		if window <= 0 {
+			decision.releaseMedia = true
+			decision.observeMetadata = false
+			if state.dialog.CanRetainFailureACK() {
+				window, continuation = p.config.CompletionGrace, retainFailureACK
+			}
+		}
+		decision.complete = p.prepareNativeCompletion(key, state, window, continuation)
 	case dialog.DialogsExhausted, dialog.DialogsDraining:
 		decision.state = "ENDED"
 		decision.observeSDP = false
@@ -256,8 +280,8 @@ func knownNativeSignaling(state *callState, event sharedsip.Event, message dialo
 	return state.dialog.MatchesInvite(message) || state.dialog.HasDialog(message)
 }
 
-func (p *Processor) updateNativeDialog(key string, state *callState, message dialog.Message, change dialog.Change, initial *nativeInitialClaims) error {
-	if change == dialog.Unchanged {
+func (p *Processor) updateNativeDialog(key string, state *callState, message dialog.Message, change dialog.Change, initial *nativeInitialClaims, signalingOnly bool) error {
+	if change == dialog.Unchanged && !signalingOnly {
 		return nil
 	}
 	// Copy on growth while the old claim is live. Reserve both backing arrays
@@ -279,7 +303,11 @@ func (p *Processor) updateNativeDialog(key string, state *callState, message dia
 		}
 	}
 	next := state.dialog.Clone()
-	next.Observe(message, maxNativeInviteAttempts, maxNativeDialogs)
+	if signalingOnly {
+		next.ObserveRejectedRetry(message, maxNativeInviteAttempts)
+	} else {
+		next.Observe(message, maxNativeInviteAttempts, maxNativeDialogs)
+	}
 	if err := claim.Resize(0, uint64(next.RetainedBytes())); err != nil {
 		claim.Release()
 		return err
@@ -541,9 +569,9 @@ func (p *Processor) armNativeCompletion(key string, lifetime callregistry.Lifeti
 	call, handler := state.info, p.nativeCompletionHandler
 	p.mu.Unlock()
 	p.eventMu.Unlock()
-	if completion.continuation == noContinuation {
+	if completion.continuation == noContinuation || completion.continuation == retainFailureACK {
 		p.registry.NotifyCallCompleting(key, lifetime)
-		if handler != nil {
+		if handler != nil && completion.continuation == noContinuation {
 			handler(call, completion.reason)
 		}
 	}

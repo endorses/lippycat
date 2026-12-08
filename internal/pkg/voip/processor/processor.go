@@ -46,11 +46,12 @@ type VoIPProcessor interface {
 // ProcessResult contains the result of processing a single packet.
 type ProcessResult struct {
 	// LocalSIPSelected freezes local qualification for this accepted observation.
-	LocalSIPSelected bool
-	retention        *sipflow.RetainedResult
-	afterProcess     func()
-	callRejected     bool
-	callRetired      bool
+	LocalSIPSelected  bool
+	retention         *sipflow.RetainedResult
+	afterProcess      func()
+	callRejected      bool
+	callRetired       bool
+	callSignalingOnly bool
 
 	// IsVoIP indicates whether the packet is a VoIP packet (SIP or RTP).
 	IsVoIP bool
@@ -179,10 +180,12 @@ type Config struct {
 	DeferSDPAssociations bool
 	// ExternalDialogLifecycle leaves SIP transitions to an authenticated owner.
 	ExternalDialogLifecycle bool `json:"-" yaml:"-" mapstructure:"-"`
-	// CompletionGrace covers both unanswered continuation and trailing media.
+	// CompletionGrace covers trailing media, terminal ACKs, and default diversion.
 	CompletionGrace time.Duration `json:"-" yaml:"-" mapstructure:"-"`
 	// SIPRetryWindow covers a new attempt after a retryable INVITE failure.
 	SIPRetryWindow time.Duration `json:"-" yaml:"-" mapstructure:"-"`
+	// SIPDiversionWindow defaults to CompletionGrace when unset.
+	SIPDiversionWindow time.Duration `json:"-" yaml:"-" mapstructure:"-"`
 	// MaxCalls is the maximum number of calls to track concurrently.
 	// Older calls are evicted when this limit is reached.
 	MaxCalls int
@@ -434,12 +437,13 @@ func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPR
 // ReassembledSIPObservation transfers an exact, ordered native transition to
 // the TCP injection sink. The sink settles AfterProcess after handoff or drop.
 type ReassembledSIPObservation struct {
-	Metadata     *data.PacketMetadata
-	Lifetime     callregistry.Lifetime
-	AfterProcess func()
-	SkipMetadata bool
-	CallRejected bool
-	CallRetired  bool
+	Metadata          *data.PacketMetadata
+	Lifetime          callregistry.Lifetime
+	AfterProcess      func()
+	SkipMetadata      bool
+	CallRejected      bool
+	CallRetired       bool
+	CallSignalingOnly bool
 }
 
 func (p *Processor) PrepareReassembledSIPResult(result pipeline.SIPResult, leases sipflow.RegistryLeases) (ReassembledSIPObservation, error) {
@@ -492,7 +496,7 @@ func (p *Processor) PrepareReassembledSIPResult(result pipeline.SIPResult, lease
 	}
 	return ReassembledSIPObservation{Metadata: attachment.pbMetadata, Lifetime: attachment.lifetime,
 		AfterProcess: attachment.afterProcess, SkipMetadata: observation.SkipMetadataObserver,
-		CallRejected: attachment.rejected, CallRetired: attachment.retired}, nil
+		CallRejected: attachment.rejected, CallRetired: attachment.retired, CallSignalingOnly: attachment.signalingOnly}, nil
 }
 
 // processUDP processes a UDP packet for SIP/RTP content.

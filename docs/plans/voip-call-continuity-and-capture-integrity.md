@@ -175,3 +175,17 @@ SDP body leaves the configured fallback in effect.
 - [x] Bound cleanup when a distinct early fork remains pending after the last
   BYE. Accept an exact answer inside the original grace and fence the pending
   close by the current call lifetime and transition.
+
+## Diversion timing and terminal signaling
+
+- [x] Keep selected route advances after `500` and `504`, and higher-CSeq
+  renegotiation after `415`, `420`, `421`, `484`, and `488`, in the same call.
+- [x] Read and document an independent SIP diversion window for tap and
+  processor capture with per-call grace as the default. Verify that diversion
+  timing leaves the final BYE deadline unchanged.
+- [x] Deliver independently authorized SIP from rejected same-CSeq retries
+  after `401`, `407`, and `422` through the original retry deadline. Preserve
+  the existing call state and ownership.
+- [x] Retain exact negative ACKs for terminal INVITE failures in per-call PCAP
+  during existing grace. Release media immediately and verify that unrelated
+  signaling and RTP cannot reopen the call or enter its PCAP.

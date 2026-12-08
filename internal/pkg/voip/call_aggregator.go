@@ -133,6 +133,7 @@ type AggregatedCall struct {
 	SIPMethod          string    // Last SIP method seen
 	RetryDeadline      time.Time // Decision-clock deadline for verified continuation
 	awaitingForkAnswer bool
+	awaitingFailureACK bool
 	AttemptVersion     uint64 // Identifies the current call transition
 	currentAttempt     inviteAttempt
 	confirmedAttempt   inviteAttempt
@@ -209,6 +210,7 @@ type CallAggregator struct {
 	maxCalls           int                      // Maximum calls to keep
 	byeTimewait        time.Duration            // How long to wait after BYE before transitioning to ENDED
 	retryWindow        time.Duration
+	diversionWindow    time.Duration
 	cancelGrace        time.Duration
 	nextAttemptVersion uint64
 	now                func() time.Time
@@ -432,8 +434,15 @@ func (ca *CallAggregator) SetRetryWindow(window time.Duration) {
 	ca.mu.Unlock()
 }
 
-// SetCancellationGrace configures how long a matched cancelled attempt can
-// await a distinct continuation after its last pending branch ends.
+// SetDiversionWindow overrides the inherited grace for a new route or destination.
+func (ca *CallAggregator) SetDiversionWindow(window time.Duration) {
+	ca.mu.Lock()
+	ca.diversionWindow = window
+	ca.mu.Unlock()
+}
+
+// SetCancellationGrace sets the grace used for terminal ACKs, pending forks,
+// and route or destination changes when no separate diversion window is set.
 func (ca *CallAggregator) SetCancellationGrace(grace time.Duration) {
 	ca.mu.Lock()
 	ca.cancelGrace = grace
@@ -485,7 +494,30 @@ func callRetryDeadlineKnown(call *AggregatedCall) bool {
 // HasContinuationDeadline identifies a terminal branch awaiting a retry or
 // whose continuation window has already elapsed.
 func (call AggregatedCall) HasContinuationDeadline() bool {
-	return (call.awaitingForkAnswer || call.State == CallStateFailed || call.State == CallStateCancelled || call.State == CallStateBusy) && callRetryDeadlineKnown(&call)
+	return !call.awaitingFailureACK && (call.awaitingForkAnswer || call.State == CallStateFailed || call.State == CallStateCancelled || call.State == CallStateBusy) && callRetryDeadlineKnown(&call)
+}
+
+func (call AggregatedCall) HasCompletionDeadline() bool {
+	return call.awaitingFailureACK || call.HasContinuationDeadline()
+}
+
+func (call AggregatedCall) AwaitingFailureACK() bool { return call.awaitingFailureACK }
+
+// ObserveRejectedRetrySIP records signaling-only evidence after the caller
+// independently authorizes the packet. It never advances the call lifecycle.
+func (ca *CallAggregator) ObserveRejectedRetrySIP(sip *data.SIPMetadata, clockOwner string) bool {
+	if sip == nil {
+		return false
+	}
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	call := ca.calls[sip.CallId]
+	clock := ca.analysisClockLocked(clockOwner)
+	if call == nil || call.finalized || call.analysisClock != clock || clockOwner != "" && clock == nil ||
+		!call.HasContinuationDeadline() || !ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
+		return false
+	}
+	return call.dialogState.ObserveRejectedRetry(dialogMessage(sip), maxTrackedInviteAttempts)
 }
 
 func (call AggregatedCall) AwaitingForkAnswer() bool { return call.awaitingForkAnswer }
@@ -593,6 +625,9 @@ func dialogMessage(sip *data.SIPMetadata) dialog.Message {
 
 func (ca *CallAggregator) acceptDialogObservation(call *AggregatedCall, sip *data.SIPMetadata) bool {
 	m := dialogMessage(sip)
+	if call.awaitingFailureACK {
+		return ca.decisionTimeLocked(call).Before(call.RetryDeadline) && call.dialogState.MatchesTerminalFailure(m)
+	}
 	change := call.dialogState.Preview(m, maxTrackedInviteAttempts, maxConfirmedDialogs)
 	if change == dialog.Rejected {
 		return false
@@ -657,6 +692,11 @@ func (ca *CallAggregator) AcceptRTP(packet *data.CapturedPacket) bool {
 	callID := packet.Metadata.Sip.CallId
 	ca.mu.RLock()
 	defer ca.mu.RUnlock()
+	call := ca.calls[callID]
+	if call != nil && call.awaitingFailureACK {
+		ca.addRetryCounter(&ca.rejectedMedia, 1)
+		return false
+	}
 	if _, restarted := ca.retired[callID]; !restarted {
 		return true
 	}
@@ -683,7 +723,6 @@ func (ca *CallAggregator) AcceptRTP(packet *data.CapturedPacket) bool {
 		ca.addRetryCounter(&ca.rejectedMedia, 1)
 		return false
 	}
-	call := ca.calls[callID]
 	if call == nil || call.State != CallStateActive || len(call.mediaPorts) == 0 {
 		ca.addRetryCounter(&ca.rejectedMedia, 1)
 		return false
@@ -1350,7 +1389,12 @@ func (ca *CallAggregator) observeTrackedDialog(call *AggregatedCall, sip *data.S
 		call.toTag = sip.ToTag
 		ca.updateCallState(call, "", "INVITE", sip.ResponseCode, at)
 	case dialog.AttemptsExhausted:
-		ca.setContinuationDeadline(call, call.dialogState.ContinuationWindow(ca.cancelGrace, ca.retryWindow))
+		window := call.dialogState.ContinuationWindow(ca.cancelGrace, ca.retryWindow, ca.diversionWindow)
+		if window <= 0 && ca.cancelGrace > 0 && call.dialogState.CanRetainFailureACK() {
+			call.awaitingFailureACK = true
+			window = ca.cancelGrace
+		}
+		ca.setContinuationDeadline(call, window)
 		ca.updateCallState(call, "", "INVITE", sip.ResponseCode, at)
 	case dialog.DialogEnded:
 		if !call.dialogState.Active() && call.dialogState.Pending() {
@@ -1970,6 +2014,7 @@ func (ca *CallAggregator) deepCopyCall(call *AggregatedCall) AggregatedCall {
 		SIPMethod:          call.SIPMethod,
 		RetryDeadline:      call.RetryDeadline,
 		awaitingForkAnswer: call.awaitingForkAnswer,
+		awaitingFailureACK: call.awaitingFailureACK,
 		retryDeadlineKnown: call.retryDeadlineKnown,
 		AttemptVersion:     call.AttemptVersion,
 	}

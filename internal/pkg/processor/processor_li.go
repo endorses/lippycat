@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/li"
 	"github.com/endorses/lippycat/internal/pkg/li/delivery"
@@ -592,7 +593,7 @@ func (p *Processor) initLIRuntime() {
 				defer stopCancel()
 				p.deliverLICorrelationSnapshot(snapshot, decision, processPacket)
 			}
-			// Retired-call signaling and imported files can use an existing
+			// Signaling-only observations and imported files can use an existing
 			// logical decision without refreshing its evidence or expiry.
 			if snapshot.packet.LISignalingOnly || snapshot.packet.ReplayPass > 1 || isRemotePreparedOwner(snapshot.packet.CaptureScope) {
 				err = p.liStorage.correlation.ResolveReplayObservationAsync(p.ctx, snapshot.packet, snapshot.bytes, deliver)
@@ -1134,11 +1135,23 @@ func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, d
 		}
 		probeAdmission.Release()
 	}
+	provenance, ok := p.liPacketProvenance(pkt, directFilterIDs, inheritedFilterIDs, localObservation, signalingEvent, capturePolicy...)
+	if !ok {
+		return
+	}
+	if admission != nil {
+		p.liPacketAdmissions.Store(pkt, admission)
+		defer p.liPacketAdmissions.Delete(pkt)
+	}
+	p.liManager.ProcessPacketWithProvenance(pkt, provenance)
+}
+
+func (p *Processor) liPacketProvenance(pkt *types.PacketDisplay, directFilterIDs, inheritedFilterIDs []string, localObservation bool, signalingEvent *sip.Event, capturePolicy ...[]byte) (li.PacketFilterProvenance, bool) {
 	var localAuthority *li.HandoverAuthority
 	if localObservation {
 		selected, authority, ok := p.localSIPSelection(pkt)
 		if !ok {
-			return
+			return li.PacketFilterProvenance{}, false
 		}
 		directFilterIDs, inheritedFilterIDs = selected, nil
 		localAuthority = authority
@@ -1155,12 +1168,12 @@ func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, d
 		}
 		authority, err := p.liSelectionCaptureAuthority(pkt, directFilterIDs, inheritedFilterIDs, capturePolicy[0], selectionProof)
 		if err != nil {
-			return
+			return li.PacketFilterProvenance{}, false
 		}
 		provenance.CaptureAuthority = authority
 	} else if p.config.LIHandover.Enabled && !localObservation {
 		// An explicitly enabled LI owner never falls back to unsigned old IDs.
-		return
+		return li.PacketFilterProvenance{}, false
 	}
 	if signalingEvent != nil && !localObservation {
 		// Match current task filters against the strictly parsed packet. Keep
@@ -1168,13 +1181,13 @@ func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, d
 		// ownership cannot authorize the signaling.
 		selected, current, err := p.liManager.SelectLocalSIP(*signalingEvent, pkt.NodeID)
 		if err != nil {
-			return
+			return li.PacketFilterProvenance{}, false
 		}
 		provenance.DirectFilterIDs = slices.DeleteFunc(selected, func(id string) bool {
 			return !slices.Contains(directFilterIDs, id)
 		})
 		if len(provenance.DirectFilterIDs) == 0 {
-			return
+			return li.PacketFilterProvenance{}, false
 		}
 		provenance.InheritedFilterIDs = nil
 		if provenance.CaptureAuthority == nil {
@@ -1187,11 +1200,43 @@ func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, d
 		provenance.AuthoritativeCallID = pkt.VoIPData.CallID
 		provenance.InheritedFromCallID = pkt.VoIPData.CallID
 	}
-	if admission != nil {
-		p.liPacketAdmissions.Store(pkt, admission)
-		defer p.liPacketAdmissions.Delete(pkt)
+	return provenance, true
+}
+
+// observeRejectedRetryLISignaling tracks only independently authorized SIP
+// transaction evidence. It leaves delivery to the ordered LI pass, which
+// checks current task authorization again.
+func (p *Processor) observeRejectedRetryLISignaling(batch *source.PacketBatch, index int, pkt *data.CapturedPacket, clockOwner string) bool {
+	if p.filterProcessingBlocked() {
+		return false
 	}
-	p.liManager.ProcessPacketWithProvenance(pkt, provenance)
+	display, event, localObservation := p.batchLIPacket(batch, index, pkt, true)
+	if event == nil || event.ReliableHeaderEvidence.Conflicts.CSeq ||
+		event.DuplicateReliableHeaders.CSeq && !event.ReliableHeaderEvidence.CSeqValid {
+		return false
+	}
+	var capturePolicy [][]byte
+	if !localObservation {
+		proof, err := capturedMediaProof(pkt)
+		if err != nil {
+			logger.Warn("LI capture evidence rejected", "error", err)
+			return false
+		}
+		capturePolicy = [][]byte{batch.SignedCapturePolicy, proof}
+	}
+	if _, ok := p.liPacketProvenance(display, liDirectFilterIDs(pkt), pkt.InheritedMatchedFilterIds, localObservation, event, capturePolicy...); !ok {
+		return false
+	}
+	return p.callAggregator.ObserveRejectedRetrySIP(&data.SIPMetadata{
+		CallId:       display.CaptureCallKey,
+		Method:       event.Method,
+		ResponseCode: uint32(event.ResponseCode), // #nosec G115 -- parsed SIP uses zero for requests and 100–699 for responses
+		CseqMethod:   event.CSeqMethod,
+		CseqNumber:   event.CSeqNumber,
+		ViaBranch:    event.ViaBranch,
+		FromTag:      event.FromTag,
+		ToTag:        event.ToTag,
+	}, clockOwner)
 }
 
 // isLIEnabled returns whether LI is enabled on this processor.

@@ -139,6 +139,7 @@ var (
 	perCallPcapMaxWriters int
 	pcapClosedCallTTL     time.Duration
 	sipRetryWindow        time.Duration
+	sipDiversionWindow    time.Duration
 )
 
 var voipTapCmd = &cobra.Command{
@@ -220,6 +221,7 @@ func init() {
 	voipTapCmd.Flags().IntVar(&perCallPcapMaxWriters, "per-call-pcap-max-writers", 0, "Soft active per-call PCAP writer pressure threshold (0 = disabled)")
 	voipTapCmd.Flags().DurationVar(&pcapClosedCallTTL, "pcap-closed-call-ttl", time.Hour, "How long to suppress duplicate PCAP close handling for completed calls")
 	voipTapCmd.Flags().DurationVar(&sipRetryWindow, "sip-retry-window", 2*time.Minute, "How long a failed INVITE can await a distinct retry under the same Call-ID")
+	voipTapCmd.Flags().DurationVar(&sipDiversionWindow, "sip-diversion-window", 0, "How long an unanswered INVITE can await a diversion under the same Call-ID (0 = use PCAP grace period)")
 
 	// Bind VoIP-specific flags to viper
 	// Note: --voip-command is a persistent flag from TapCmd, already bound to tap.voip_command
@@ -257,6 +259,8 @@ func init() {
 	_ = viper.BindPFlag("tap.per_call_pcap.max_writers", voipTapCmd.Flags().Lookup("per-call-pcap-max-writers"))
 	_ = viper.BindPFlag("tap.per_call_pcap.closed_call_ttl", voipTapCmd.Flags().Lookup("pcap-closed-call-ttl"))
 	_ = viper.BindPFlag("tap.voip.sip_retry_window", voipTapCmd.Flags().Lookup("sip-retry-window"))
+	_ = viper.BindPFlag("tap.voip.sip_diversion_window", voipTapCmd.Flags().Lookup("sip-diversion-window"))
+	_ = viper.BindEnv("tap.voip.sip_diversion_window", "LIPPYCAT_TAP_VOIP_SIP_DIVERSION_WINDOW")
 }
 
 func runVoIPTap(cmd *cobra.Command, args []string) error {
@@ -617,6 +621,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	voipProcConfig := voipprocessor.DefaultConfig()
 	voipProcConfig.CallTimeout = localConfig.CallTimeout
 	voipProcConfig.SIPRetryWindow = callCompletionMonitorConfig.RetryWindow
+	voipProcConfig.SIPDiversionWindow = callCompletionMonitorConfig.DiversionWindow
 	voipProcConfig.ObservationClock = localSource.ProtocolObservationClock()
 	selectionPolicy := callregistry.StickySelectionPolicy{}
 	voipProcConfig.SelectionPolicy = selectionPolicy

@@ -3,6 +3,7 @@ package callselection
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -134,6 +135,8 @@ func TestSelectedCallMovesSourcesWithoutNewSignalling(t *testing.T) {
 func TestSelectedAttemptsKeepOwnershipThroughCancellationAndContinuation(t *testing.T) {
 	allowContinuation := false
 	tracker, clock := trackerFixture(t, func(config *Config) {
+		config.TrailingGrace = time.Second
+		config.SIPCompletionGrace = 2 * time.Second
 		base := config.Match
 		config.Match = func(event sip.Event, envelope *pipeline.PacketEnvelope, source Source) (Selection, error) {
 			selection, err := base(event, envelope, source)
@@ -170,6 +173,7 @@ func TestSelectedAttemptsKeepOwnershipThroughCancellationAndContinuation(t *test
 	require.Equal(t, ending.CompletionDeadline, tracker.Snapshot()[0].CompletionDeadline)
 
 	allowContinuation = true
+	clock.Advance(500 * time.Millisecond)
 	continued := process(t, tracker, clock, "hunter-b", next).Call
 	require.Equal(t, lifetime, continued.Info.Lifetime)
 	require.False(t, continued.Completing)
@@ -425,4 +429,68 @@ func TestSnapshotIsOwnedAndUnknownTrafficDoesNotFail(t *testing.T) {
 	result, err := tracker.Process(envelope, source)
 	require.NoError(t, err)
 	require.Nil(t, result.Process)
+}
+
+func TestRejectedChallengeRetryKeepsSeparateSignalingEvidence(t *testing.T) {
+	allowRetry := false
+	tracker, clock := trackerFixture(t, func(config *Config) {
+		config.RetryWindow = 5 * time.Second
+		match := config.Match
+		config.Match = func(event sip.Event, envelope *pipeline.PacketEnvelope, source Source) (Selection, error) {
+			if event.ViaBranch == "z9hG4bK-retry" && !allowRetry {
+				return Selection{}, nil
+			}
+			return match(event, envelope, source)
+		}
+	})
+	const origin, peer, inviteBranch, retryBranch = "alice-tag", "retry-peer", "z9hG4bK-invite", "z9hG4bK-retry"
+	const inviteStart = "INVITE sip:bob@example.invalid SIP/2.0"
+	first := process(t, tracker, clock, "hunter-a", invite(origin)).Call
+	challenge := message("SIP/2.0 407 Proxy Authentication Required", origin, "challenge-peer", inviteBranch, 1, "INVITE", "")
+	deadline := process(t, tracker, clock, "hunter-a", challenge).Call.CompletionDeadline
+	retry := message(inviteStart, origin, "", retryBranch, 1, "INVITE", "")
+	answer := message("SIP/2.0 200 OK", origin, peer, retryBranch, 1, "INVITE", "v=0\r\nc=IN IP4 192.0.2.2\r\nm=audio 50002 RTP/AVP 0\r\n")
+	rejectDialog(t, tracker, clock, retry, ErrDialog)
+	rejectDialog(t, tracker, clock, answer, ErrDialog)
+	allowRetry = true
+	clock.Advance(5*time.Second - time.Nanosecond)
+	rejectDialog(t, tracker, clock, retry, ErrSignalingOnly)
+	rejectDialog(t, tracker, clock, answer, ErrSignalingOnly)
+	ack := message("ACK sip:bob@example.invalid SIP/2.0", origin, peer, "z9hG4bK-ack", 1, "ACK", "")
+	rejectDialog(t, tracker, clock, ack, ErrSignalingOnly)
+	held := tracker.Snapshot()[0]
+	require.Equal(t, first.Info.Lifetime, held.Info.Lifetime)
+	require.Equal(t, deadline, held.CompletionDeadline)
+	require.Empty(t, held.Dialogs)
+	require.NotContains(t, held.Endpoints, mediaadmission.EndpointKey{Domain: 1, Addr: netip.MustParseAddr("192.0.2.2"), Port: 50002})
+	clock.Advance(time.Nanosecond)
+	rejectDialog(t, tracker, clock, retry, ErrRetired)
+	require.Empty(t, tracker.Snapshot())
+}
+
+func TestTerminalFailureRetainsOnlyExactNegativeACK(t *testing.T) {
+	tracker, clock := trackerFixture(t, func(config *Config) {
+		config.TrailingGrace = time.Second
+		config.SIPCompletionGrace = 2 * time.Second
+	})
+	const origin, peer, branch = "alice-tag", "failed-peer", "z9hG4bK-invite"
+	first := process(t, tracker, clock, "hunter-a", invite(origin)).Call
+	require.NotEmpty(t, first.Endpoints)
+	failure := message("SIP/2.0 404 Not Found", origin, peer, branch, 1, "INVITE", "")
+	held := process(t, tracker, clock, "hunter-a", failure).Call
+	require.True(t, held.Completing)
+	require.Empty(t, held.Endpoints)
+	require.Equal(t, clock.Now().Add(2*time.Second), held.CompletionDeadline)
+	const ackStart = "ACK sip:bob@example.invalid SIP/2.0"
+	rejectDialog(t, tracker, clock, message(ackStart, origin, peer, "z9hG4bK-other", 1, "ACK", ""), ErrRetired)
+	rejectDialog(t, tracker, clock, message("INVITE sip:bob@example.invalid SIP/2.0", origin, "", "z9hG4bK-next", 2, "INVITE", ""), ErrRetired)
+	clock.Advance(2*time.Second - time.Nanosecond)
+	ack := message(ackStart, origin, peer, branch, 1, "ACK", "")
+	observed := process(t, tracker, clock, "hunter-b", ack).Call
+	require.Equal(t, first.Info.Lifetime, observed.Info.Lifetime)
+	require.Equal(t, held.CompletionDeadline, observed.CompletionDeadline)
+	require.Empty(t, observed.Endpoints)
+	clock.Advance(time.Nanosecond)
+	rejectDialog(t, tracker, clock, ack, ErrRetired)
+	require.Empty(t, tracker.Snapshot())
 }

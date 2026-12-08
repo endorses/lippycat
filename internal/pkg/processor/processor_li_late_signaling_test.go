@@ -187,3 +187,85 @@ func TestProcessorRetiredTrackerSignalingUsesPrivateLocalSelection(t *testing.T)
 	require.Equal(t, before.X3Encoded, after.X3Encoded)
 	require.Zero(t, p.callLifecycle.Telemetry().ActiveCalls)
 }
+
+func TestProcessorRejectedRetrySignalingUsesCurrentDirectTaskMatch(t *testing.T) {
+	p, err := newTestProcessor(t, Config{
+		ProcessorID: "retry-signaling", ListenAddr: "localhost:0", MaxHunters: 1, LIEnabled: true,
+		CallCompletionMonitorConfig: &CallCompletionMonitorConfig{GracePeriod: time.Second, RetryWindow: time.Minute},
+	})
+	require.NoError(t, err)
+	p.ctx, p.cancel = context.WithCancel(context.Background())
+	require.NoError(t, p.startLIManager())
+	did, xid := uuid.New(), uuid.New()
+	require.NoError(t, p.liManager.CreateDestination(&li.Destination{DID: did, Address: "mdf.example.invalid", Port: 9999, X2Enabled: true, X3Enabled: true}))
+	require.NoError(t, p.liManager.ActivateTask(&li.InterceptTask{XID: xid, Targets: []li.TargetIdentity{dirTarget}, DestinationIDs: []uuid.UUID{did}, DeliveryType: li.DeliveryX2andX3}))
+	filterIDs := []string{"li-" + xid.String() + "-0"}
+	const callID = "retry-signaling@example.invalid"
+	at := time.Now().UTC()
+	packet := func(method string, response uint32, branch, tag, from string, sequence uint64) *data.CapturedPacket {
+		start := fmt.Sprintf("%s %s SIP/2.0", method, dirRemoteURI)
+		if response != 0 {
+			start = fmt.Sprintf("SIP/2.0 %d Test Response", response)
+		}
+		to := "<" + dirRemoteURI + ">"
+		if tag != "" {
+			to += ";tag=" + tag
+		}
+		raw := fmt.Appendf(nil, "%s\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-%s\r\nFrom: <%s>;tag=caller\r\nTo: %s\r\nCall-ID: %s\r\nCSeq: %d %s\r\nContent-Length: 0\r\n\r\n",
+			start, branch, from, to, callID, sequence, method)
+		frame := liTestSIPFrame(t, raw, false)
+		at = at.Add(time.Millisecond)
+		return &data.CapturedPacket{Data: frame, LinkType: uint32(layers.LinkTypeEthernet), TimestampNs: at.UnixNano(),
+			CaptureLength: uint32(len(frame)), OriginalLength: uint32(len(frame)), MatchedFilterIds: filterIDs, DirectMatchedFilterIds: filterIDs,
+			Metadata: &data.PacketMetadata{Protocol: "SIP", Sip: &data.SIPMetadata{CallId: callID, Method: method, ResponseCode: response,
+				CseqMethod: method, CseqNumber: sequence, FromUri: dirTargetURI, ToUri: dirRemoteURI, FromTag: "caller", ToTag: tag, ViaBranch: "z9hG4bK-" + branch}}}
+	}
+	process := func(trusted bool, packets ...*data.CapturedPacket) {
+		batch, err := source.FromProtoBatchE(&data.PacketBatch{HunterId: "remote", Packets: packets})
+		require.NoError(t, err)
+		batch.MediaSourceTrusted = trusted
+		require.NoError(t, p.processBatchChecked(batch))
+	}
+	process(true, packet("INVITE", 0, "initial", "", dirTargetURI, 1),
+		packet("INVITE", 407, "initial", "challenge", dirTargetURI, 1),
+		packet("ACK", 0, "initial", "challenge", dirTargetURI, 1))
+	callBefore, ok := p.callAggregator.GetCall(callID)
+	require.True(t, ok)
+	require.False(t, callBefore.RetryDeadline.IsZero())
+	before := p.getLIEncodingStats()
+
+	// A filter inherited from the call, a false raw identity, or an untrusted
+	// batch cannot supply the rejected transaction's opening evidence.
+	inherited := packet("INVITE", 0, "inherited", "", dirTargetURI, 1)
+	inherited.DirectMatchedFilterIds, inherited.InheritedMatchedFilterIds = nil, filterIDs
+	process(true, inherited, packet("INVITE", 200, "inherited", "inherited-peer", dirTargetURI, 1))
+	process(true, packet("INVITE", 0, "spoofed", "", "sip:other@example.invalid", 1),
+		packet("INVITE", 200, "spoofed", "spoofed-peer", dirTargetURI, 1))
+	process(false, packet("INVITE", 0, "untrusted", "", dirTargetURI, 1))
+	process(true, packet("INVITE", 200, "untrusted", "untrusted-peer", dirTargetURI, 1))
+	p.config.LIHandover.Enabled = true
+	process(true, packet("INVITE", 0, "unsigned", "", dirTargetURI, 1))
+	p.config.LIHandover.Enabled = false
+	process(true, packet("INVITE", 200, "unsigned", "unsigned-peer", dirTargetURI, 1))
+	require.Equal(t, before.X2Encoded, p.getLIEncodingStats().X2Encoded)
+
+	// Exact transaction and dialog evidence permits the current SIP task to
+	// observe the rejected retry while the original call remains unchanged.
+	process(true, packet("INVITE", 0, "retry", "", dirTargetURI, 1),
+		packet("INVITE", 200, "retry", "retry-peer", "sip:other@example.invalid", 1),
+		packet("ACK", 0, "retry-ack", "retry-peer", dirTargetURI, 1))
+	require.Equal(t, before.X2Encoded+1, p.getLIEncodingStats().X2Encoded)
+	process(true, packet("INVITE", 200, "retry", "retry-peer", dirTargetURI, 1),
+		packet("ACK", 0, "retry-ack", "retry-peer", dirTargetURI, 1),
+		packet("BYE", 0, "retry-bye", "retry-peer", dirTargetURI, 2),
+		packet("BYE", 200, "retry-bye", "retry-peer", dirTargetURI, 2))
+	after := p.getLIEncodingStats()
+	require.Equal(t, before.X2Encoded+5, after.X2Encoded)
+	require.Equal(t, before.X3Encoded, after.X3Encoded)
+	callAfter, ok := p.callAggregator.GetCall(callID)
+	require.True(t, ok)
+	require.Equal(t, callBefore.State, callAfter.State)
+	require.Equal(t, callBefore.PacketCount, callAfter.PacketCount)
+	require.Equal(t, callBefore.RetryDeadline, callAfter.RetryDeadline)
+	require.False(t, p.callLifecycle.HasCompletedCall(callID))
+}

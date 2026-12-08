@@ -372,22 +372,33 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	}
 	voipAllowed := make([]bool, len(packets))
 	for index := range voipAllowed {
-		voipAllowed[index] = !batch.Envelopes[index].CallLifecycleRejected
+		envelope := batch.Envelopes[index]
+		voipAllowed[index] = !envelope.CallLifecycleRejected && !envelope.CallLifecycleSignalingOnly
 	}
-	// A parseable SIP packet may still have its own current task authorization
-	// after call completion. A completed key does not relax capture-scope
-	// validation, and this path grants no call ownership.
+	// A rejected SIP observation can have its own current task authorization
+	// during terminal ACK grace, after call completion, or during a verified
+	// rejected retry. The output path requires independent capture and task
+	// authorization and grants no call ownership.
 	signalingOnly := make([]bool, len(packets))
-	markCompletedCallSignaling := func(index int) bool {
+	markRejectedCallSignaling := func(index int) bool {
 		packet := callPackets[index]
 		sip := packet.GetMetadata().GetSip()
 		if !p.isLIEnabled() || !batch.MediaSourceTrusted || sip.GetCallId() == "" || packet.GetMetadata().GetRtp() != nil || packet.Radius != nil {
 			return false
 		}
-		completed := batch.Envelopes[index].CallLifecycleRetired ||
+		if p.callAggregator != nil && !p.callAggregator.CanProcessPacketAnalysis(packet, callScopes[index], callOwners[index]) {
+			return false
+		}
+		envelope := batch.Envelopes[index]
+		completed := envelope.CallLifecycleRetired ||
 			p.callLifecycle != nil && p.callLifecycle.HasCompletedCall(sip.CallId) ||
 			p.callAggregator != nil && p.callAggregator.WasFinalized(sip.CallId)
-		signalingOnly[index] = completed && (p.callAggregator == nil || p.callAggregator.CanProcessPacketAnalysis(packet, callScopes[index], callOwners[index]))
+		signalingOnly[index] = completed || envelope.CallLifecycleSignalingOnly
+		if !signalingOnly[index] && !envelope.CallLifecycleRejected && p.callAggregator != nil {
+			call, found := p.callAggregator.GetCall(sip.CallId)
+			signalingOnly[index] = found && (call.AwaitingFailureACK() ||
+				p.observeRejectedRetryLISignaling(batch, index, packets[index], callOwners[index]))
+		}
 		return signalingOnly[index]
 	}
 	// Replay clocks may finalize a call at the next record. Transfer each
@@ -415,7 +426,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			if err != nil {
 				voipAllowed[index] = false
 				logger.Debug("Replay packet call admission rejected", "call_id", packet.Metadata.Sip.CallId, "error", err)
-				if IsCallFinalized(err) && markCompletedCallSignaling(index) {
+				if IsCallFinalized(err) && markRejectedCallSignaling(index) {
 					earlyLIHandled[index] = true
 					p.processBatchLISignalingPacket(batch, index, packets[index])
 					return nil
@@ -456,7 +467,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	for index, packet := range callPackets {
 		p.advanceCallAnalysisObservation(batch, index)
 		if !voipAllowed[index] {
-			if !markCompletedCallSignaling(index) && capture != nil {
+			if !markRejectedCallSignaling(index) && capture != nil {
 				return fmt.Errorf("prepared call packet %d lifecycle admission rejected", index)
 			}
 			if err := writeReplayCallPacket(index); err != nil {
@@ -471,7 +482,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 				claim, include = p.beginPacketConsumer(batch, index, "analysis/calls/"+packet.Metadata.Sip.CallId)
 				if !include {
 					voipAllowed[index] = p.duplicateCallPacketAllowed(packet)
-					if !voipAllowed[index] && !markCompletedCallSignaling(index) && capture != nil {
+					if !voipAllowed[index] && !markRejectedCallSignaling(index) && capture != nil {
 						return fmt.Errorf("prepared call packet %d duplicate lifecycle admission rejected", index)
 					}
 					if err := writeReplayCallPacket(index); err != nil {
@@ -490,7 +501,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 				voipAllowed[index] = p.callAggregator.ProcessPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index])
 			}
 			finishPacketConsumer(claim, voipAllowed[index])
-			if !voipAllowed[index] && !markCompletedCallSignaling(index) && capture != nil {
+			if !voipAllowed[index] && !markRejectedCallSignaling(index) && capture != nil {
 				return fmt.Errorf("prepared call packet %d analysis rejected", index)
 			}
 		}
@@ -540,7 +551,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			if admissionErr == nil {
 				packetAdmissions[index] = admission
 			}
-			if IsCallFinalized(admissionErr) && markCompletedCallSignaling(index) {
+			if IsCallFinalized(admissionErr) && markRejectedCallSignaling(index) {
 				voipAllowed[index] = false
 				continue
 			}

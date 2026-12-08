@@ -26,25 +26,8 @@ func (p *Processor) processBatchLISignalingPacket(batch *source.PacketBatch, ind
 }
 
 func (p *Processor) processBatchLI(batch *source.PacketBatch, index int, pkt *data.CapturedPacket, admission *CallAdmission, signalingOnly bool) {
-	sipPacket := pkt.GetMetadata().GetSip() != nil && pkt.GetMetadata().GetRtp() == nil && pkt.Radius == nil
-	localObservation := sipPacket && p.config.LIHandover.Enabled && p.config.LITaskFilterDistributionScope == "local_only" &&
-		batch.MediaSourceTrusted && batch.Envelopes[index].Source.Kind == pipeline.SourceLiveCapture
-	// Skip packets without matched filter IDs (not targeted by LI)
-	if len(pkt.MatchedFilterIds) == 0 && pkt.Radius == nil && !(signalingOnly && localObservation) {
-		return
-	}
-	if signalingOnly && (!batch.MediaSourceTrusted || !sipPacket || pkt.GetMetadata().GetProtocol() == "RADIUS") {
-		return
-	}
-	if pkt.OfflineProvenance != nil {
-		if _, err := packetwire.ValidateOfflinePacketProvenance(pkt); err != nil {
-			logger.Warn("LI packet capture facts rejected", "error", err)
-			return
-		}
-	}
-	capturedAt, err := packetwire.PacketOriginalCaptureTime(pkt)
-	if err != nil {
-		logger.Warn("LI physical capture time rejected", "error", err)
+	display, signalingEvent, localObservation := p.batchLIPacket(batch, index, pkt, signalingOnly)
+	if display == nil {
 		return
 	}
 	logger.Info("LI processing packet with filter IDs",
@@ -52,6 +35,48 @@ func (p *Processor) processBatchLI(batch *source.PacketBatch, index int, pkt *da
 		"has_sip", pkt.Metadata != nil && pkt.Metadata.Sip != nil,
 		"has_rtp", pkt.Metadata != nil && pkt.Metadata.Rtp != nil,
 	)
+	if pkt.Radius != nil {
+		p.processLIRADIUSPacket(display, pkt, batch)
+	} else {
+		observation := p.packetDuplicateObservation(batch, index, "li")
+		if localObservation && display.VoIPData != nil {
+			p.processLocalLIPacketWithAdmissionAndDedup(display, nil, nil, admission, observation)
+		} else {
+			proof, err := capturedMediaProof(pkt)
+			if err == nil {
+				p.processLIPacketWithCaptureOrigin(display, liDirectFilterIDs(pkt), pkt.InheritedMatchedFilterIds, admission, observation, false, signalingEvent, batch.SignedCapturePolicy, proof)
+			} else {
+				logger.Warn("LI capture evidence rejected", "error", err)
+			}
+		}
+	}
+	if p.afterLIPacket != nil {
+		p.afterLIPacket()
+	}
+}
+
+func (p *Processor) batchLIPacket(batch *source.PacketBatch, index int, pkt *data.CapturedPacket, signalingOnly bool) (*types.PacketDisplay, *sip.Event, bool) {
+	sipPacket := pkt.GetMetadata().GetSip() != nil && pkt.GetMetadata().GetRtp() == nil && pkt.Radius == nil
+	localObservation := sipPacket && p.config.LIHandover.Enabled && p.config.LITaskFilterDistributionScope == "local_only" &&
+		batch.MediaSourceTrusted && batch.Envelopes[index].Source.Kind == pipeline.SourceLiveCapture
+	// Skip packets without matched filter IDs (not targeted by LI)
+	if len(pkt.MatchedFilterIds) == 0 && pkt.Radius == nil && !(signalingOnly && localObservation) {
+		return nil, nil, false
+	}
+	if signalingOnly && (!batch.MediaSourceTrusted || !sipPacket || pkt.GetMetadata().GetProtocol() == "RADIUS") {
+		return nil, nil, false
+	}
+	if pkt.OfflineProvenance != nil {
+		if _, err := packetwire.ValidateOfflinePacketProvenance(pkt); err != nil {
+			logger.Warn("LI packet capture facts rejected", "error", err)
+			return nil, nil, false
+		}
+	}
+	capturedAt, err := packetwire.PacketOriginalCaptureTime(pkt)
+	if err != nil {
+		logger.Warn("LI physical capture time rejected", "error", err)
+		return nil, nil, false
+	}
 
 	// Convert to PacketDisplay for LI processing
 	display := types.PacketDisplay{
@@ -73,7 +98,7 @@ func (p *Processor) processBatchLI(batch *source.PacketBatch, index int, pkt *da
 		scope, _, err := p.callPacketScope(batch, index)
 		if err != nil {
 			logger.Warn("LI packet call namespace rejected", "error", err)
-			return
+			return nil, nil, false
 		}
 		scope = p.scopeLegacyLiveCallKey(scope, pkt.Metadata.Sip.CallId)
 		if scope != "" {
@@ -113,7 +138,7 @@ func (p *Processor) processBatchLI(batch *source.PacketBatch, index int, pkt *da
 			}
 			if signalingOnly {
 				if display.VoIPData == nil {
-					return
+					return nil, nil, false
 				}
 				display.LISignalingOnly = true
 				signalingEvent = &parsed
@@ -127,31 +152,15 @@ func (p *Processor) processBatchLI(batch *source.PacketBatch, index int, pkt *da
 			}
 		}
 	}
+	return &display, signalingEvent, localObservation
+}
 
-	// Use per-packet filter IDs for LI correlation
-	directFilterIDs := pkt.DirectMatchedFilterIds
-	if len(directFilterIDs) == 0 && len(pkt.InheritedMatchedFilterIds) == 0 {
+func liDirectFilterIDs(pkt *data.CapturedPacket) []string {
+	if len(pkt.DirectMatchedFilterIds) == 0 && len(pkt.InheritedMatchedFilterIds) == 0 {
 		// Legacy peers carry only the compatibility union. Treat it as
 		// direct evidence; the LI boundary permits only media-safe IP/CIDR
 		// filters for RTP and therefore still fails closed for identities.
-		directFilterIDs = pkt.MatchedFilterIds
+		return pkt.MatchedFilterIds
 	}
-	if pkt.Radius != nil {
-		p.processLIRADIUSPacket(&display, pkt, batch)
-	} else {
-		observation := p.packetDuplicateObservation(batch, index, "li")
-		if localObservation && display.VoIPData != nil {
-			p.processLocalLIPacketWithAdmissionAndDedup(&display, nil, nil, admission, observation)
-		} else {
-			proof, err := capturedMediaProof(pkt)
-			if err == nil {
-				p.processLIPacketWithCaptureOrigin(&display, directFilterIDs, pkt.InheritedMatchedFilterIds, admission, observation, false, signalingEvent, batch.SignedCapturePolicy, proof)
-			} else {
-				logger.Warn("LI capture evidence rejected", "error", err)
-			}
-		}
-	}
-	if p.afterLIPacket != nil {
-		p.afterLIPacket()
-	}
+	return pkt.DirectMatchedFilterIds
 }

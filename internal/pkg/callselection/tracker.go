@@ -22,11 +22,12 @@ import (
 )
 
 var (
-	ErrSource   = errors.New("untrusted or unmapped call-selection source")
-	ErrDialog   = errors.New("SIP observation does not prove the selected dialog transaction")
-	ErrRetired  = fmt.Errorf("%w: selected dialog has retired", ErrDialog)
-	ErrCapacity = errors.New("central call-selection metadata capacity exceeded")
-	ErrClosed   = errors.New("central call selection closed")
+	ErrSource        = errors.New("untrusted or unmapped call-selection source")
+	ErrDialog        = errors.New("SIP observation does not prove the selected dialog transaction")
+	ErrRetired       = fmt.Errorf("%w: selected dialog has retired", ErrDialog)
+	ErrSignalingOnly = fmt.Errorf("%w: retry is signaling only", ErrDialog)
+	ErrCapacity      = errors.New("central call-selection metadata capacity exceeded")
+	ErrClosed        = errors.New("central call selection closed")
 )
 
 // Source is supplied by the authenticated ingress owner, never decoded from a
@@ -54,7 +55,9 @@ type Config struct {
 	Match                  func(sip.Event, *pipeline.PacketEnvelope, Source) (Selection, error)
 	Authorize              func(Source) error
 	TrailingGrace          time.Duration
+	SIPCompletionGrace     time.Duration // Grace for terminal ACKs and default diversion.
 	RetryWindow            time.Duration
+	DiversionWindow        time.Duration
 	Now                    func() time.Time
 	MaxDialogsPerCall      int
 	MaxTransactionsPerCall int
@@ -94,6 +97,7 @@ type record struct {
 	dialogState        dialog.State
 	continuation       bool
 	awaitingForkAnswer bool
+	awaitingFailureACK bool
 	selectionEvent     sip.Event
 	selectionSource    Source
 }
@@ -122,8 +126,11 @@ type Tracker struct {
 }
 
 func New(config Config) (*Tracker, error) {
-	if len(config.Domains) == 0 || config.Match == nil || config.Authorize == nil || config.TrailingGrace < 0 || config.RetryWindow < 0 {
+	if len(config.Domains) == 0 || config.Match == nil || config.Authorize == nil || config.TrailingGrace < 0 || config.SIPCompletionGrace < 0 || config.RetryWindow < 0 || config.DiversionWindow < 0 {
 		return nil, errors.New("central call selection requires domains, source authorization, selection and nonnegative grace")
+	}
+	if config.SIPCompletionGrace == 0 {
+		config.SIPCompletionGrace = config.TrailingGrace
 	}
 	if config.MaxDialogsPerCall == 0 {
 		config.MaxDialogsPerCall = 32
@@ -267,6 +274,29 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 				Method: parsed.Method, CSeqMethod: parsed.CSeqMethod, CSeq: parsed.CSeqNumber,
 				Branch: parsed.ViaBranch, FromTag: parsed.FromTag, ToTag: parsed.ToTag, Status: uint32(parsed.ResponseCode),
 			}
+			if err := validateDialogIdentity(candidate, existing == nil, parsed); err != nil {
+				return err
+			}
+			if candidate.awaitingFailureACK && !candidate.dialogState.MatchesTerminalFailure(observation) {
+				return ErrRetired
+			}
+			if candidate.continuation && candidate.dialogState.AllowsRejectedRetry(observation, t.config.MaxTransactionsPerCall) {
+				if observation.Method == "INVITE" {
+					direct, err := t.config.Match(parsed, envelope, source)
+					if err != nil {
+						return err
+					}
+					if !direct.Selected || direct.Revision == 0 || direct.Revision < candidate.call.SelectionRevision {
+						return ErrDialog
+					}
+				}
+				candidate.dialogState.ObserveRejectedRetry(observation, t.config.MaxTransactionsPerCall)
+				if t.metadataBytesLocked()-recordBytes(existing)+recordBytes(candidate) > t.config.MaxBytes {
+					return ErrCapacity
+				}
+				child.records[parsed.CallID] = candidate
+				return ErrSignalingOnly
+			}
 			failureACK := candidate.dialogState.MatchesFailureACK(observation)
 			if err := t.validateEvent(candidate, existing == nil, parsed, failureACK); err != nil {
 				return err
@@ -286,6 +316,9 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 			switch parsed.CSeqMethod {
 			case "INVITE":
 				observeMedia = change != dialog.Unchanged || parsed.Method == "INVITE" && candidate.dialogState.MatchesPendingInvite(observation)
+				if change == dialog.AttemptsExhausted && candidate.dialogState.ContinuationWindow(t.config.SIPCompletionGrace, t.config.RetryWindow, t.config.DiversionWindow) <= 0 {
+					observeMedia = false
+				}
 			case "BYE", "CANCEL":
 				observeMedia = false
 			case "ACK":
@@ -360,13 +393,20 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 		candidate.call.Completing = false
 		candidate.call.CompletionDeadline = time.Time{}
 	case change == dialog.AttemptsExhausted && !candidate.call.Completing:
-		grace := candidate.dialogState.ContinuationWindow(t.config.TrailingGrace, t.config.RetryWindow)
+		grace := candidate.dialogState.ContinuationWindow(t.config.SIPCompletionGrace, t.config.RetryWindow, t.config.DiversionWindow)
 		candidate.continuation = grace > 0
 		candidate.call.Completing = true
-		candidate.call.CompletionDeadline = candidate.lastSeen.Add(grace)
 		if !candidate.continuation {
-			child.processor.CallRegistry().NotifyCallCompleting(processed.CallID, candidate.call.Info.Lifetime)
+			if t.config.SIPCompletionGrace > 0 && candidate.dialogState.CanRetainFailureACK() {
+				grace, candidate.awaitingFailureACK = t.config.SIPCompletionGrace, true
+			}
+			registry := child.processor.CallRegistry()
+			if snapshot, ok := registry.EndpointSnapshot(processed.CallID); ok && snapshot.Call.Lifetime == candidate.call.Info.Lifetime {
+				registry.TryDissociateEndpointsForLifetime(processed.CallID, candidate.call.Info.Lifetime, snapshot.Endpoints)
+			}
+			registry.NotifyCallCompleting(processed.CallID, candidate.call.Info.Lifetime)
 		}
+		candidate.call.CompletionDeadline = candidate.lastSeen.Add(grace)
 	case (change == dialog.DialogsExhausted || change == dialog.DialogsDraining) && !candidate.call.Completing:
 		candidate.call.Completing = true
 		candidate.call.CompletionDeadline = candidate.lastSeen.Add(t.config.TrailingGrace)
@@ -387,7 +427,7 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 	return result, err
 }
 
-func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event, failureACK bool) error {
+func validateDialogIdentity(current *record, initial bool, event sip.Event) error {
 	if event.CallID == "" || event.FromTag == "" || event.ViaBranch == "" || event.CSeqNumber == 0 || event.CSeqMethod == "" || len(event.FromTag) > 1024 || len(event.ToTag) > 1024 || len(event.ViaBranch) > 1024 || len(event.FromURI) > 1024 || len(event.ToURI) > 1024 {
 		return ErrDialog
 	}
@@ -401,13 +441,20 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event, 
 		if event.Method != "INVITE" || event.ToTag != "" {
 			return ErrDialog
 		}
-		current.call.FromTag = event.FromTag
 	} else {
 		forward := event.FromURI == current.fromURI && event.ToURI == current.toURI
 		reverse := event.FromURI == current.toURI && event.ToURI == current.fromURI
 		if !forward && !reverse {
 			return ErrDialog
 		}
+	}
+	return nil
+}
+
+func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event, failureACK bool) error {
+	if initial {
+		current.call.FromTag = event.FromTag
+	} else {
 		continuing := current.continuation && event.Method == "INVITE" && event.ToTag == ""
 		if current.call.Completing && event.ResponseCode == 0 && event.Method != "BYE" && event.Method != "CANCEL" && !continuing && !failureACK {
 			return ErrDialog

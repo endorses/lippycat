@@ -20,9 +20,10 @@ func TestTapVoIPCompletionDurationsSnapshotPrecedence(t *testing.T) {
 	previous := *viper.GetViper()
 	t.Cleanup(func() { *viper.GetViper() = previous })
 	*viper.GetViper() = *viper.New()
-	tapVoIPTestYAML(t, viper.GetViper(), "tap:\n  per_call_pcap: {grace_period: 23, closed_call_ttl: 32s}\n  voip: {sip_retry_window: 3m}\n")
+	tapVoIPTestYAML(t, viper.GetViper(), "tap:\n  per_call_pcap: {grace_period: 23, closed_call_ttl: 32s}\n  voip: {sip_retry_window: 3m, sip_diversion_window: 6s}\n")
 	cmd := &cobra.Command{}
-	for _, name := range []string{"pcap-grace-period", "pcap-closed-call-ttl", "sip-retry-window"} {
+	completionFlags := []string{"pcap-grace-period", "pcap-closed-call-ttl", "sip-retry-window", "sip-diversion-window"}
+	for _, name := range completionFlags {
 		cmd.Flags().Duration(name, 0, "")
 	}
 	read := func() processor.CallCompletionMonitorConfig {
@@ -36,19 +37,23 @@ func TestTapVoIPCompletionDurationsSnapshotPrecedence(t *testing.T) {
 	require.Equal(t, time.Duration(23), selected.GracePeriod)
 	require.Equal(t, 32*time.Second, selected.ClosedCallTTL)
 	require.Equal(t, 3*time.Minute, selected.RetryWindow)
+	require.Equal(t, 6*time.Second, selected.DiversionWindow)
 	t.Setenv("LIPPYCAT_TAP_PER_CALL_PCAP_GRACE_PERIOD", "5.5s")
 	t.Setenv("LIPPYCAT_TAP_PER_CALL_PCAP_CLOSED_CALL_TTL", "77ns")
 	t.Setenv("LIPPYCAT_TAP_VOIP_SIP_RETRY_WINDOW", "11s")
+	t.Setenv("LIPPYCAT_TAP_VOIP_SIP_DIVERSION_WINDOW", "8s")
 	selected = read()
 	require.Equal(t, 5500*time.Millisecond, selected.GracePeriod)
 	require.Equal(t, 77*time.Nanosecond, selected.ClosedCallTTL)
 	require.Equal(t, 11*time.Second, selected.RetryWindow)
-	for _, name := range []string{"pcap-grace-period", "pcap-closed-call-ttl", "sip-retry-window"} {
+	require.Equal(t, 8*time.Second, selected.DiversionWindow)
+	for _, name := range completionFlags {
 		require.NoError(t, cmd.Flags().Set(name, "0"))
 	}
 	t.Setenv("LIPPYCAT_TAP_PER_CALL_PCAP_GRACE_PERIOD", "invalid")
 	t.Setenv("LIPPYCAT_TAP_PER_CALL_PCAP_CLOSED_CALL_TTL", "")
 	t.Setenv("LIPPYCAT_TAP_VOIP_SIP_RETRY_WINDOW", "invalid")
+	t.Setenv("LIPPYCAT_TAP_VOIP_SIP_DIVERSION_WINDOW", "invalid")
 	frozen, err := tapVoIPCommandConfig(cmd)
 	require.NoError(t, err)
 	require.Equal(t, selected, frozen.Completion)
@@ -56,6 +61,7 @@ func TestTapVoIPCompletionDurationsSnapshotPrecedence(t *testing.T) {
 	require.Equal(t, effectiveTapVoIPGrace(0), selected.GracePeriod)
 	require.Zero(t, selected.ClosedCallTTL)
 	require.Zero(t, selected.RetryWindow)
+	require.Zero(t, selected.DiversionWindow)
 }
 
 func TestTapVoIPCompletionDurationsLegacyQuotedNanoseconds(t *testing.T) {
@@ -85,6 +91,7 @@ func TestTapVoIPCompletionDurationsPreserveMonitorFallback(t *testing.T) {
 	require.Equal(t, defaults.GracePeriod, before.GracePeriod)
 	require.Equal(t, defaults.ClosedCallTTL, before.ClosedCallTTL)
 	require.Equal(t, defaults.RetryWindow, before.RetryWindow)
+	require.Zero(t, before.DiversionWindow)
 	for _, text := range []string{"0", "-1ns"} {
 		flags := pflag.NewFlagSet("duration-test", pflag.ContinueOnError)
 		for _, name := range []string{"pcap-grace-period", "pcap-closed-call-ttl", "sip-retry-window"} {
@@ -97,7 +104,14 @@ func TestTapVoIPCompletionDurationsPreserveMonitorFallback(t *testing.T) {
 		require.Equal(t, defaults.GracePeriod, config.GracePeriod)
 		require.Equal(t, defaults.ClosedCallTTL, config.ClosedCallTTL)
 		require.Equal(t, defaults.RetryWindow, config.RetryWindow)
+		require.Zero(t, config.DiversionWindow)
 	}
+}
+
+func TestTapVoIPCompletionDiversionWindowRejectsNegative(t *testing.T) {
+	t.Setenv("LIPPYCAT_TAP_VOIP_SIP_DIVERSION_WINDOW", "-1s")
+	_, err := resolveTapVoIPCompletion(viper.New(), nil)
+	require.ErrorContains(t, err, "tap.voip.sip_diversion_window must be non-negative")
 }
 
 func TestTapVoIPCompletionDurationsRejectBeforeDebug(t *testing.T) {
@@ -105,6 +119,7 @@ func TestTapVoIPCompletionDurationsRejectBeforeDebug(t *testing.T) {
 		{"per_call_pcap", "closed_call_ttl", "LIPPYCAT_TAP_PER_CALL_PCAP_CLOSED_CALL_TTL"},
 		{"per_call_pcap", "grace_period", "LIPPYCAT_TAP_PER_CALL_PCAP_GRACE_PERIOD"},
 		{"voip", "sip_retry_window", "LIPPYCAT_TAP_VOIP_SIP_RETRY_WINDOW"},
+		{"voip", "sip_diversion_window", "LIPPYCAT_TAP_VOIP_SIP_DIVERSION_WINDOW"},
 	} {
 		t.Run(setting.key, func(t *testing.T) {
 			old, ctx := *viper.GetViper(), voipTapCmd.Context()

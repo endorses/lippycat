@@ -120,14 +120,30 @@ Write separate SIP and RTP PCAP files for each VoIP call:
 - `--per-call-pcap-dir` - Output directory (default: `./pcaps`)
 - `--per-call-pcap-pattern` - Filename pattern (default: `{timestamp}_{callid}.pcap`)
 
-`--sip-retry-window` (default `2m`) keeps an unanswered call open after a
-matched `401`, `407`, `422`, or `503` exhausts the observed INVITE attempts. A
-distinct INVITE from the same origin can keep the existing call and its
-outputs if it passes current selection before the deadline. After `401`, `407`,
-or `422`, the INVITE must have a higher CSeq number. A matched `3xx`, `408`,
-`480`, `486`, `487`, or `603` uses the shorter per-call PCAP grace for
-continuation when no dialog is active. Older peers without a CSeq number and
-Via branch use ordinary failure finalization.
+`--sip-retry-window` (default `2m`) keeps an unanswered call open when a
+matched `401`, `407`, `415`, `420`, `421`, `422`, `484`, `488`, or `503`
+exhausts the observed INVITE attempts. A distinct INVITE from the same origin
+can keep the call and its outputs if it passes current selection before the
+deadline. These responses require a higher CSeq, except `503` also permits
+the same CSeq on a new branch.
+
+`--sip-diversion-window` applies after a matched `3xx`, `408`, `480`, `486`,
+`487`, `500`, `504`, or `603` exhausts the observed INVITE attempts with
+no active dialog. A currently selected INVITE can continue on a new branch at
+the same or a higher CSeq. Zero or an unset value inherits the per-call PCAP
+grace. A positive duration sets a separate deadline for diversion.
+Set a Go duration such as `30s` with `processor.voip.sip_diversion_window`
+or `LIPPYCAT_PROCESSOR_VOIP_SIP_DIVERSION_WINDOW`.
+
+Other final INVITE failures terminate the attempt. During per-call PCAP grace,
+the capture can retain retransmissions of the exact final response and its
+matching negative ACK. The failed call releases media ownership immediately.
+Older peers without transaction evidence use ordinary failure finalization.
+
+After `401`, `407`, or `422`, an invalid same-CSeq retry and SIP linked to
+that retry can qualify for X2 signaling through current, independent task
+authorization within the original retry window. This leaves the call deadline,
+per-call PCAP, and media ownership unchanged.
 
 After the last BYE, an exact answer on an already pending fork can reopen the
 same call before trailing-media grace expires. A matched `401` or `407` to a

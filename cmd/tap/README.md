@@ -718,18 +718,31 @@ Native `tap voip` uses `voip.call_expiration_time` for inactive call association
 - `--per-call-pcap-dir` - Output directory (default: `./pcaps`)
 - `--per-call-pcap-pattern` - Filename pattern (default: `{timestamp}_{callid}.pcap`)
 
-`--sip-retry-window` (default `2m`) keeps an unanswered call open after a
-matched `401`, `407`, `422`, or `503` exhausts the observed INVITE attempts. A
-distinct INVITE from the same origin can keep the existing call and its
-outputs if it passes current selection before the deadline. After `401`, `407`,
-or `422`, the INVITE must have a higher CSeq number. Older peers without a CSeq
-number and Via branch use ordinary failure finalization.
+`--sip-retry-window` (default `2m`) keeps an unanswered call open when a
+matched `401`, `407`, `415`, `420`, `421`, `422`, `484`, `488`, or `503`
+exhausts the observed INVITE attempts. A distinct INVITE from the same origin
+can keep the call and its outputs if it passes current selection before the
+deadline. These responses require a higher CSeq, except `503` also permits
+the same CSeq on a new branch.
 
-A CANCEL request and its response leave the INVITE pending. A matched `3xx`,
-`408`, `480`, `486`, `487`, or `603` that exhausts the observed attempts opens
-the shorter `--pcap-grace-period` when no dialog is active. A currently selected
-INVITE can continue the call at the same CSeq on a new branch or at a higher
-CSeq. If the window expires, the later signaling needs independent authorization.
+`--sip-diversion-window` applies after a matched `3xx`, `408`, `480`, `486`,
+`487`, `500`, `504`, or `603` exhausts the observed INVITE attempts with
+no active dialog. A currently selected INVITE can continue on a new branch at
+the same or a higher CSeq. Zero or an unset value inherits the per-call PCAP
+grace. A positive duration sets a separate deadline for diversion.
+Set the same value with `tap.voip.sip_diversion_window` or `LIPPYCAT_TAP_VOIP_SIP_DIVERSION_WINDOW`.
+
+A CANCEL request and its response leave the INVITE pending.
+
+Other final INVITE failures terminate the attempt. During per-call PCAP grace,
+the capture can retain retransmissions of the exact final response and its
+matching negative ACK. The failed call releases media ownership immediately.
+Older peers without transaction evidence use ordinary failure finalization.
+
+After `401`, `407`, or `422`, an invalid same-CSeq retry and SIP linked to
+that retry can qualify for X2 signaling through current, independent task
+authorization within the original retry window. This leaves the call deadline,
+per-call PCAP, and media ownership unchanged.
 
 A matched BYE ends its dialog. After the last BYE, an exact answer to another
 already pending fork can reopen the same call before the trailing-media grace
@@ -737,8 +750,8 @@ expires. An exact `401` or `407` to a BYE permits a retry on a new branch at
 the next CSeq. The original BYE still sets the completion deadline. Duplicate
 observations and BYE retries leave all existing deadlines in place.
 
-Tap validates the grace period, duplicate-close TTL and SIP retry window
-before opening capture or output. The corresponding environment variables are
+Tap validates these durations before opening capture or output. The environment
+variables for PCAP grace, duplicate-close TTL, and SIP retry are
 `LIPPYCAT_TAP_PER_CALL_PCAP_GRACE_PERIOD`,
 `LIPPYCAT_TAP_PER_CALL_PCAP_CLOSED_CALL_TTL` and
 `LIPPYCAT_TAP_VOIP_SIP_RETRY_WINDOW`. Use Go durations such as `30s` for the

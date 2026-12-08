@@ -263,6 +263,7 @@ const (
 	noContinuation scopedContinuation = iota
 	continueWithInvite
 	continueWithForkAnswer
+	retainFailureACK
 )
 
 func (s *callState) completionDue(now time.Time) bool {

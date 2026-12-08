@@ -263,23 +263,33 @@ func TestWireFormatJournalMixedReplayLiveAndRollback(t *testing.T) {
 				}
 				require.NoError(t, client.FlushPersistence(context.Background()))
 				client.Start()
-				for index, originalBytes := range expected {
+				// The MDF merges reads from independent TLS connections.
+				parser := x2x3.NewAttributeParser()
+				seen := make([]bool, len(expected))
+				for range expected {
 					select {
 					case data := <-received:
-						require.Equal(t, originalBytes, data, "recovery and rollback must retain each original wire representation")
 						var product x2x3.PDU
 						require.NoError(t, product.UnmarshalBinary(data))
 						require.Equal(t, xid, product.Header.XID)
-						require.Equal(t, uint32(index), binary.BigEndian.Uint32(x2x3.FindAttribute(product.Attributes, x2x3.AttrSequenceNumber).Value))
+						attribute := x2x3.FindAttribute(product.Attributes, x2x3.AttrSequenceNumber)
+						require.NotNil(t, attribute)
+						sequence, err := parser.ParseSequenceNumber(attribute)
+						require.NoError(t, err)
+						require.Less(t, sequence, uint32(len(expected)))
+						index := int(sequence)
+						require.False(t, seen[index], "duplicate product sequence %d", sequence)
+						seen[index] = true
+						require.Equal(t, expected[index], data, "sequence %d must retain its original wire representation", sequence)
 						require.Equal(t, "stable-processor", string(x2x3.FindAttribute(product.Attributes, x2x3.AttrIPID).Value))
-						attribute := x2x3.FindAttribute(product.Attributes, x2x3.AttrTimestamp)
+						attribute = x2x3.FindAttribute(product.Attributes, x2x3.AttrTimestamp)
 						require.NotNil(t, attribute)
 						size := x2x3.LegacyTimestampSize
 						if index == 1 && change.timestamp == x2x3.TimestampFormatETSI8 {
 							size = x2x3.StandardTimestampSize
 						}
 						require.Len(t, attribute.Value, size)
-						captured, err := x2x3.NewAttributeParser().ParseTimestamp(attribute)
+						captured, err := parser.ParseTimestamp(attribute)
 						require.NoError(t, err)
 						require.True(t, metadata.CapturedAt.Add(time.Duration(index)*time.Microsecond).Equal(captured))
 						matched := x2x3.FindAttribute(product.Attributes, x2x3.AttrMatchedTargetIdentifier)

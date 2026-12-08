@@ -75,6 +75,8 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 			frames, payloads := writeDialogReplay(t, path, tc.messages)
 			cfg := storageKeyStartupConfig(t)
 			cfg.ProcessorID = "dialog-replay"
+			// Allow the entire fixture to be pending while the MDF connects.
+			cfg.LIDeliveryX2SpoolMaxBytes = 8 << 20
 			cfg.PcapWriterConfig = &PcapWriterConfig{Enabled: true, OutputDir: dir, FilePattern: "{timestamp}_{callid}.pcap", SyncInterval: time.Hour}
 			cfg.CallCompletionMonitorConfig = &CallCompletionMonitorConfig{GracePeriod: grace}
 			cfg.MediaRules = MediaRulesConfig{Sources: []MediaSourceMapping{{HunterID: "dialog-replay-local", Interface: "dialog.pcap", Domain: 7, HunterDomain: 9}}}
@@ -119,6 +121,7 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 			require.NoError(t, p.Start(ctx))
 			require.NoError(t, p.Shutdown())
 			require.EqualValues(t, len(payloads), p.getLIEncodingStats().X2Encoded-before.X2Encoded)
+			require.Zero(t, p.liStorage.client.Stats().X2Dropped, "every encoded signaling product must reach delivery")
 			require.Equal(t, frames, protocolHandoverPCAP(t, dir, "sip"))
 			// The MDF reads pooled TLS streams independently. X2 sequence
 			// numbers carry signaling order across those connections.

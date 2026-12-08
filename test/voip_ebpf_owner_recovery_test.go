@@ -30,6 +30,8 @@ func TestVoIPEBPFCommandOwnerCapacityRecovery(t *testing.T) {
 				s := f.snapshot()
 				return s != nil && s.State == "enforcing" && s.Owners == 1 && s.InstalledEndpoints == 2 && s.PendingUpdates == 0
 			}, 20*time.Second, 100*time.Millisecond, "first dialog occupies the only owner token")
+			answer := admissionNegotiationSIP("owner-first", true, 1, "owner-first", "destination", "192.0.2.2", "m=audio 42002 RTP/AVP 0\r\n")
+			require.NoError(t, f.sender(5060, 5060, answer))
 
 			// Send the pending dialog exactly once. Everything after this point must
 			// recover from retained selected metadata, never from a SIP retransmission.

@@ -13,6 +13,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestESPContextBudgetReleasedByDeletion(t *testing.T) {
+	now := time.Unix(100, 0)
+	clock := func() time.Time { return now }
+	budget := &espContextBudget{limit: 2}
+	first := newTTLCacheWithClock[espFragmentKey, ipv6FragInfo](time.Minute, clock, budget)
+	second := newTTLCacheWithClock[espFragmentKey, ipv6FragInfo](time.Minute, clock, budget)
+	spis := newTTLCacheWithClock[espAssociationKey, layers.IPProtocol](time.Minute, clock, budget)
+	fragment := espFragmentKey{identifier: 55}
+	association := espAssociationKey{spi: 55}
+
+	require.True(t, first.Store(fragment, ipv6FragInfo{spi: 55}))
+	require.True(t, second.Store(fragment, ipv6FragInfo{spi: 56}))
+	require.False(t, spis.Store(association, layers.IPProtocolUDP))
+	first.Delete(fragment)
+	_, present := first.Load(fragment)
+	require.False(t, present)
+	other, present := second.Load(fragment)
+	require.True(t, present)
+	require.EqualValues(t, 56, other.spi)
+	require.EqualValues(t, 1, budget.used.Load())
+	first.Delete(fragment)
+	require.EqualValues(t, 1, budget.used.Load())
+	require.True(t, first.Store(fragment, ipv6FragInfo{spi: 55}))
+	require.False(t, spis.Store(association, layers.IPProtocolUDP))
+
+	now = now.Add(time.Minute)
+	first.Delete(fragment)
+	require.Zero(t, first.Sweep(), "sweeping an already deleted entry cannot release it again")
+	require.EqualValues(t, 1, budget.used.Load())
+	require.True(t, spis.Store(association, layers.IPProtocolUDP))
+	second.Clear()
+	spis.Clear()
+	require.Zero(t, budget.used.Load())
+}
+
 func TestESPContextBudgetSharedAcrossLiveDomains(t *testing.T) {
 	now := time.Unix(100, 0)
 	states := newCaptureDomainStates(

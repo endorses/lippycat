@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/api/gen/data"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+	"github.com/stretchr/testify/require"
 )
 
 // targetSubstringFilter is a minimal ApplicationFilter test double. It matches a
@@ -86,6 +89,40 @@ func TestTapTCPHandlerCompletesTerminalDialogWhenInjectionChannelFull(t *testing
 	if len(registrar.completed) != 1 || registrar.completed[0] != "dropped-terminal" {
 		t.Fatalf("drop-path completions=%v", registrar.completed)
 	}
+}
+
+func TestTapTCPNativeDialogKeepsOwnerThroughOrderedTerminalHandoff(t *testing.T) {
+	clock := observationclock.NewReplay()
+	at := time.Unix(100, 0)
+	clock.Advance(at)
+	registry := voipprocessor.New(voipprocessor.Config{ObservationClock: clock})
+	t.Cleanup(registry.Close)
+	ch := make(chan source.InjectedPacket, 1)
+	h := NewTapTCPHandlerWithContext(t.Context(), ch)
+	t.Cleanup(h.Close)
+	h.SetCallRegistry(registry)
+	h.SetApplicationFilter(&targetSubstringFilter{target: "native-tcp"})
+	const callID = "native-tcp"
+	nf, tf := testNetFlow(t, "192.0.2.1", "192.0.2.2"), testTransportFlow(t, 5060, 5060)
+	send := func(start, toTag, branch, cseq string) source.InjectedPacket {
+		t.Helper()
+		message := []byte(fmt.Sprintf("%s\r\nVia: SIP/2.0/TCP example.test;branch=z9hG4bK-%s\r\nFrom: <sip:caller@example.test>;tag=origin\r\nTo: <sip:peer@example.test>%s\r\nCall-ID: %s\r\nCSeq: %s\r\nContent-Length: 0\r\n\r\n", start, branch, toTag, callID, cseq))
+		require.True(t, h.HandleSIPMessageAt(message, callID, "192.0.2.1:5060", "192.0.2.2:5060", nf, tf, at))
+		return <-ch
+	}
+	initial := send("INVITE sip:peer@example.test SIP/2.0", "", "invite", "1 INVITE")
+	require.NotZero(t, initial.CallLifetime)
+	initial.AfterProcess()
+	accepted := send("SIP/2.0 200 OK", ";tag=peer", "invite", "1 INVITE")
+	require.Equal(t, initial.CallLifetime, accepted.CallLifetime)
+	accepted.AfterProcess()
+	terminal := send("BYE sip:peer@example.test SIP/2.0", ";tag=peer", "bye", "2 BYE")
+	require.Equal(t, initial.CallLifetime, terminal.CallLifetime)
+	_, active := registry.Call(callID)
+	require.True(t, active, "the included terminal SIP still owns its lifetime at handoff")
+	terminal.AfterProcess()
+	_, active = registry.Call(callID)
+	require.False(t, active)
 }
 
 func (f *targetSubstringFilter) MatchPacket(pkt gopacket.Packet) bool {

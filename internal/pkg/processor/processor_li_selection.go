@@ -183,7 +183,7 @@ func (p *Processor) liSelectionCaptureAuthority(packet *types.PacketDisplay, dir
 // source fields never select this adapter. Local observation is independent of
 // the media-only authority exported to hunters.
 func (p *Processor) processLocalLIPacketWithAdmissionAndDedup(packet *types.PacketDisplay, direct, inherited []string, admission *CallAdmission, observation *packetdedup.Observation) {
-	p.processLIPacketWithCaptureOrigin(packet, nil, nil, admission, observation, true)
+	p.processLIPacketWithCaptureOrigin(packet, nil, nil, admission, observation, true, nil)
 }
 
 func (p *Processor) localSIPSelection(packet *types.PacketDisplay) ([]string, *li.HandoverAuthority, bool) {

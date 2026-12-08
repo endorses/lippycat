@@ -45,39 +45,47 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// sipPayloadFromCapturedPacket returns exactly one complete SIP message from
-// a decoded transport payload. In particular, it never searches IP or TCP
-// headers for SIP text and never includes a following pipelined message.
-func sipPayloadFromPacketView(pkt *data.CapturedPacket) []byte {
+// sipFromPacketView parses SIP using its verified analysis bytes and endpoints.
+func sipFromPacketView(pkt *data.CapturedPacket) ([]byte, sip.Event) {
 	if pkt != nil && pkt.OfflineProvenance != nil {
 		analysis, facts, err := packetwire.AnalysisPacketWithOfflineProvenance(pkt)
 		if err != nil {
-			return nil
+			return nil, sip.Event{}
 		}
-		return sipPayloadFromCapturedPacket(analysis.Data(), facts.Packet.EffectiveLinkType)
+		return sipFromCapturedPacket(analysis.Data(), facts.Packet.EffectiveLinkType)
 	}
 	analysis, err := packetwire.AnalysisCapturedPacket(pkt)
 	if err != nil {
-		return nil
+		return nil, sip.Event{}
 	}
-	return sipPayloadFromCapturedPacket(analysis.Data, layers.LinkType(analysis.LinkType))
+	return sipFromCapturedPacket(analysis.Data, layers.LinkType(analysis.LinkType))
 }
 
-func sipPayloadFromCapturedPacket(raw []byte, linkType layers.LinkType) []byte {
+// sipFromCapturedPacket returns exactly one complete SIP message from a decoded
+// transport payload. It never searches IP or TCP headers for SIP text or
+// includes a following pipelined message.
+func sipFromCapturedPacket(raw []byte, linkType layers.LinkType) ([]byte, sip.Event) {
 	packet := gopacket.NewPacket(raw, linkType, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
 	if packet.ErrorLayer() != nil {
-		return nil
+		return nil, sip.Event{}
+	}
+	var options sip.ParseOptions
+	if nw := packet.NetworkLayer(); nw != nil {
+		options.SourceIP, options.DestinationIP = nw.NetworkFlow().Src().String(), nw.NetworkFlow().Dst().String()
 	}
 	var payload []byte
 	isTCP := false
-	if tcp := packet.Layer(layers.LayerTypeTCP); tcp != nil {
-		payload = tcp.LayerPayload()
+	switch transport := packet.TransportLayer().(type) {
+	case *layers.TCP:
+		payload = transport.LayerPayload()
+		options.SourcePort, options.DestinationPort = uint16(transport.SrcPort), uint16(transport.DstPort)
 		isTCP = true
-	} else if udp := packet.Layer(layers.LayerTypeUDP); udp != nil {
-		payload = udp.LayerPayload()
+	case *layers.UDP:
+		payload = transport.LayerPayload()
+		options.SourcePort, options.DestinationPort = uint16(transport.SrcPort), uint16(transport.DstPort)
 	}
 	if len(payload) == 0 {
-		return nil
+		return nil, sip.Event{}
 	}
 	// The SIP parser's supported message bound also prevents an unbounded
 	// copy when a packet contains additional transport data.
@@ -93,13 +101,13 @@ func sipPayloadFromCapturedPacket(raw []byte, linkType layers.LinkType) []byte {
 	if bytes.HasPrefix(payload, []byte("\n")) {
 		payload = payload[1:]
 	}
-	parsed, err := sip.Parse(payload, sip.ParseOptions{})
+	parsed, err := sip.Parse(payload, options)
 	if err != nil {
-		return nil
+		return nil, sip.Event{}
 	}
 	if _, framed := parsed.Headers["content-length"]; isTCP && !framed {
 		// Without Content-Length the end of a TCP SIP message is ambiguous.
-		return nil
+		return nil, sip.Event{}
 	}
 	headerEnd := bytes.Index(payload, []byte("\r\n\r\n"))
 	separatorLength := 4
@@ -108,17 +116,22 @@ func sipPayloadFromCapturedPacket(raw []byte, linkType layers.LinkType) []byte {
 		separatorLength = 2
 	}
 	if headerEnd < 0 {
-		return nil
+		return nil, sip.Event{}
 	}
 	end := headerEnd + separatorLength + len(parsed.Body)
 	if end > len(payload) {
-		return nil
+		return nil, sip.Event{}
 	}
-	return append([]byte(nil), payload[:end]...)
+	return append([]byte(nil), payload[:end]...), parsed
 }
 
-func sipMetadataForLI(pkt *data.CapturedPacket) *types.VoIPMetadata {
+func sipMetadataForLI(pkt *data.CapturedPacket) (*types.VoIPMetadata, sip.Event) {
 	meta := pkt.Metadata.Sip
+	raw, parsed := sipFromPacketView(pkt)
+	if parsed.CallID == "" || parsed.CallID != meta.CallId {
+		// Correlation must describe the message actually captured.
+		raw = nil
+	}
 	voip := &types.VoIPMetadata{
 		CallID:     meta.CallId,
 		Method:     meta.Method,
@@ -131,15 +144,7 @@ func sipMetadataForLI(pkt *data.CapturedPacket) *types.VoIPMetadata {
 		FromTag:    meta.FromTag,
 		ToTag:      meta.ToTag,
 		User:       meta.FromUser,
-		RawSIP:     sipPayloadFromPacketView(pkt),
-	}
-	if len(voip.RawSIP) > 0 {
-		parsed, err := sip.Parse(voip.RawSIP, sip.ParseOptions{})
-		if err != nil || parsed.CallID == "" || parsed.CallID != meta.CallId {
-			// Correlation must describe the message actually captured, rather
-			// than an unverified metadata claim from a peer.
-			voip.RawSIP = nil
-		}
+		RawSIP:     raw,
 	}
 	if meta.AccessNetworkInfo != nil {
 		voip.AccessNetworkInfo = &types.AccessNetworkInfo{
@@ -150,7 +155,7 @@ func sipMetadataForLI(pkt *data.CapturedPacket) *types.VoIPMetadata {
 		}
 	}
 	voip.VisitedNetworkID = meta.VisitedNetworkId
-	return voip
+	return voip, parsed
 }
 
 // processBatch processes a received packet batch using the source.PacketBatch abstraction.
@@ -369,6 +374,22 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	for index := range voipAllowed {
 		voipAllowed[index] = !batch.Envelopes[index].CallLifecycleRejected
 	}
+	// A parseable SIP packet may still have its own current task authorization
+	// after call completion. A completed key does not relax capture-scope
+	// validation, and this path grants no call ownership.
+	signalingOnly := make([]bool, len(packets))
+	markCompletedCallSignaling := func(index int) bool {
+		packet := callPackets[index]
+		sip := packet.GetMetadata().GetSip()
+		if !p.isLIEnabled() || !batch.MediaSourceTrusted || sip.GetCallId() == "" || packet.GetMetadata().GetRtp() != nil || packet.Radius != nil {
+			return false
+		}
+		completed := batch.Envelopes[index].CallLifecycleRetired ||
+			p.callLifecycle != nil && p.callLifecycle.HasCompletedCall(sip.CallId) ||
+			p.callAggregator != nil && p.callAggregator.WasFinalized(sip.CallId)
+		signalingOnly[index] = completed && (p.callAggregator == nil || p.callAggregator.CanProcessPacketAnalysis(packet, callScopes[index], callOwners[index]))
+		return signalingOnly[index]
+	}
 	// Replay clocks may finalize a call at the next record. Transfer each
 	// accepted record to its writer before exposing that later clock value.
 	// LI and per-call output share one record-scoped admission. Deferred replay
@@ -376,7 +397,14 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	earlyCallWrites := make([]bool, len(packets))
 	earlyLIHandled := make([]bool, len(packets))
 	writeReplayCallPacket := func(index int) error {
-		if callOwners[index] == "" || callOwners[index] == voip.NativeLiveCallClockOwner || !voipAllowed[index] {
+		if callOwners[index] == "" || callOwners[index] == voip.NativeLiveCallClockOwner {
+			return nil
+		}
+		if !voipAllowed[index] {
+			if signalingOnly[index] {
+				earlyLIHandled[index] = true
+				p.processBatchLISignalingPacket(batch, index, packets[index])
+			}
 			return nil
 		}
 		packet := callPackets[index]
@@ -387,6 +415,11 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			if err != nil {
 				voipAllowed[index] = false
 				logger.Debug("Replay packet call admission rejected", "call_id", packet.Metadata.Sip.CallId, "error", err)
+				if IsCallFinalized(err) && markCompletedCallSignaling(index) {
+					earlyLIHandled[index] = true
+					p.processBatchLISignalingPacket(batch, index, packets[index])
+					return nil
+				}
 				if capture != nil {
 					return fmt.Errorf("prepared call packet %d admission: %w", index, err)
 				}
@@ -423,8 +456,11 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	for index, packet := range callPackets {
 		p.advanceCallAnalysisObservation(batch, index)
 		if !voipAllowed[index] {
-			if capture != nil {
+			if !markCompletedCallSignaling(index) && capture != nil {
 				return fmt.Errorf("prepared call packet %d lifecycle admission rejected", index)
+			}
+			if err := writeReplayCallPacket(index); err != nil {
+				return err
 			}
 			continue
 		}
@@ -435,7 +471,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 				claim, include = p.beginPacketConsumer(batch, index, "analysis/calls/"+packet.Metadata.Sip.CallId)
 				if !include {
 					voipAllowed[index] = p.duplicateCallPacketAllowed(packet)
-					if capture != nil && !voipAllowed[index] {
+					if !voipAllowed[index] && !markCompletedCallSignaling(index) && capture != nil {
 						return fmt.Errorf("prepared call packet %d duplicate lifecycle admission rejected", index)
 					}
 					if err := writeReplayCallPacket(index); err != nil {
@@ -454,7 +490,7 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 				voipAllowed[index] = p.callAggregator.ProcessPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index])
 			}
 			finishPacketConsumer(claim, voipAllowed[index])
-			if capture != nil && !voipAllowed[index] {
+			if !voipAllowed[index] && !markCompletedCallSignaling(index) && capture != nil {
 				return fmt.Errorf("prepared call packet %d analysis rejected", index)
 			}
 		}
@@ -470,12 +506,12 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			if !voipAllowed[index] {
 				continue
 			}
-			if packet.Metadata != nil && packet.Metadata.Sip != nil && packet.Metadata.Sip.CallId != "" && packet.Metadata.Sip.FromTag != "" && packet.Metadata.Sip.ToTag != "" {
+			if canProjectCallCorrelation(packet.GetMetadata().GetSip()) {
 				claim, include := p.beginPacketConsumer(batch, index, "analysis/correlation")
 				if !include {
 					continue
 				}
-				accepted := p.callCorrelator.processPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index])
+				accepted := p.callCorrelator.processAcceptedPacketAnalysis(packet, sourceID, callScopes[index], callOwners[index], p.callAggregator)
 				finishPacketConsumer(claim, accepted)
 				if capture != nil && !accepted {
 					return fmt.Errorf("prepared call packet %d correlation rejected", index)
@@ -504,6 +540,10 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 			if admissionErr == nil {
 				packetAdmissions[index] = admission
 			}
+			if IsCallFinalized(admissionErr) && markCompletedCallSignaling(index) {
+				voipAllowed[index] = false
+				continue
+			}
 			if capture != nil && admissionErr != nil {
 				return fmt.Errorf("prepared call packet %d admission: %w", index, admissionErr)
 			}
@@ -511,10 +551,14 @@ func (p *Processor) processBatchCheckedWithCalls(batch *source.PacketBatch, capt
 	}
 	if p.isLIEnabled() {
 		for index, pkt := range packets {
-			if !voipAllowed[index] || earlyLIHandled[index] {
+			if earlyLIHandled[index] {
 				continue
 			}
-			p.processBatchLIPacket(batch, index, pkt, packetAdmissions[index])
+			if voipAllowed[index] {
+				p.processBatchLIPacket(batch, index, pkt, packetAdmissions[index])
+			} else if signalingOnly[index] {
+				p.processBatchLISignalingPacket(batch, index, pkt)
+			}
 		}
 	}
 

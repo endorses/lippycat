@@ -53,9 +53,11 @@ func TestOfflineLISIPViewKeepsCompleteMessage(t *testing.T) {
 	raw := []byte("SERVICE sip:b@example.test SIP/2.0\r\nCall-ID: exact\r\nContent-Length: 0\r\n\r\n")
 	base := &data.CapturedPacket{Data: liTestSIPFrame(t, raw, true), LinkType: uint32(layers.LinkTypeEthernet), Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: "exact", Method: "SERVICE"}}}
 	packet := withOfflineLICapture(t, base, time.Unix(1, 0), time.Unix(2, 0), false, false)
-	require.Equal(t, raw, sipMetadataForLI(packet).RawSIP)
+	metadata, _ := sipMetadataForLI(packet)
+	require.Equal(t, raw, metadata.RawSIP)
 	packet.OfflineProvenance.EffectiveCapture.Timestamp.Nanoseconds = 1e9
-	require.Empty(t, sipMetadataForLI(packet).RawSIP, "invalid exact facts cannot enter the compatibility raw SIP scanner")
+	metadata, _ = sipMetadataForLI(packet)
+	require.Empty(t, metadata.RawSIP, "invalid exact facts cannot enter the compatibility raw SIP scanner")
 }
 
 func TestOfflineLIRejectsUnavailableOrRepresentativeBeforeCallback(t *testing.T) {

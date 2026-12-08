@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetdedup"
 	"github.com/endorses/lippycat/internal/pkg/processor/filtering"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/google/uuid"
@@ -350,6 +352,11 @@ func (p *Processor) initLIRuntime() {
 		if li.IsRADIUSTask(task) {
 			return
 		}
+		deliverX2 := task.DeliveryType == li.DeliveryX2Only || task.DeliveryType == li.DeliveryX2andX3
+		deliverX3 := task.DeliveryType == li.DeliveryX3Only || task.DeliveryType == li.DeliveryX2andX3
+		if pkt.LISignalingOnly && !deliverX2 {
+			return
+		}
 		claim, suppress := p.beginLITaskDedup(task, pkt)
 		if suppress {
 			return
@@ -363,10 +370,8 @@ func (p *Processor) initLIRuntime() {
 			metadata.AdmittedAt = admission.admittedAt
 			metadata.CallIncarnation = admission.Incarnation()
 		}
-		// Determine what to deliver based on task configuration
-		deliverX2 := task.DeliveryType == li.DeliveryX2Only || task.DeliveryType == li.DeliveryX2andX3
-		deliverX3 := task.DeliveryType == li.DeliveryX3Only || task.DeliveryType == li.DeliveryX2andX3
-		if pkt.VoIPData != nil && !pkt.VoIPData.IsRTP {
+		signaling := pkt.VoIPData != nil && !pkt.VoIPData.IsRTP
+		if signaling {
 			signalingAdmission, active := p.liManager.AcquireTaskAdmission(task.XID, task.ActivationGeneration)
 			if !active {
 				return
@@ -374,7 +379,7 @@ func (p *Processor) initLIRuntime() {
 			defer signalingAdmission.Release()
 		}
 
-		if deliverX3 && pkt.VoIPData != nil && !pkt.VoIPData.IsRTP && pkt.VoIPData.CallID != "" {
+		if deliverX3 && signaling && !pkt.LISignalingOnly && pkt.VoIPData.CallID != "" {
 			callsAny, _ := liPinnedCalls.LoadOrStore(task.XID, &sync.Map{})
 			calls := callsAny.(*sync.Map)
 			calls.LoadOrStore(liCaptureCallKey(pkt, nil), struct{}{})
@@ -386,12 +391,12 @@ func (p *Processor) initLIRuntime() {
 		// Learn the target's media endpoints from signalling before any delivery
 		// gating: X3-only tasks deliver no IRI but their media still needs a
 		// direction, which only the signalling can supply.
-		if len(task.Targets) == 1 && pkt.VoIPData != nil && !pkt.VoIPData.IsRTP {
+		if len(task.Targets) == 1 && signaling && !pkt.LISignalingOnly {
 			liMediaDirection.ObserveSIPForCapture(task.XID, task.Targets[0], pkt, liCaptureCallKey(pkt, nil))
 		}
 
 		// Encode and deliver X2 (IRI - signaling) for SIP packets
-		if deliverX2 && pkt.VoIPData != nil && !pkt.VoIPData.IsRTP {
+		if deliverX2 && signaling {
 			if len(task.IRIPolicyReferences) > 0 && !p.allowIRI(task, p.liStorage.iriProfile.sipFacts(pkt)) {
 				return
 			}
@@ -538,6 +543,14 @@ func (p *Processor) initLIRuntime() {
 	p.liManager.SetPacketProcessor(func(task *li.InterceptTask, pkt *types.PacketDisplay) { processPacket(task, pkt, nil) })
 	if p.liStorage.correlation != nil {
 		p.liManager.SetPacketBatchProcessor(func(tasks []*li.InterceptTask, pkt *types.PacketDisplay) {
+			if pkt.LISignalingOnly {
+				tasks = slices.DeleteFunc(tasks, func(task *li.InterceptTask) bool {
+					return task.DeliveryType == li.DeliveryX3Only
+				})
+				if len(tasks) == 0 {
+					return
+				}
+			}
 			identities := make([]li.CallCorrelationTask, 0, len(tasks))
 			for _, task := range tasks {
 				identities = append(identities, li.CallCorrelationTask{StateIncarnation: p.liStorage.correlationContext, XID: task.XID, Generation: task.ActivationGeneration})
@@ -579,10 +592,9 @@ func (p *Processor) initLIRuntime() {
 				defer stopCancel()
 				p.deliverLICorrelationSnapshot(snapshot, decision, processPacket)
 			}
-			// Imported files are historical observations even on their first
-			// transport pass. They may reuse a retained logical decision, but
-			// cannot refresh its evidence, activity or expiry.
-			if snapshot.packet.ReplayPass > 1 || isRemotePreparedOwner(snapshot.packet.CaptureScope) {
+			// Retired-call signaling and imported files can use an existing
+			// logical decision without refreshing its evidence or expiry.
+			if snapshot.packet.LISignalingOnly || snapshot.packet.ReplayPass > 1 || isRemotePreparedOwner(snapshot.packet.CaptureScope) {
 				err = p.liStorage.correlation.ResolveReplayObservationAsync(p.ctx, snapshot.packet, snapshot.bytes, deliver)
 			} else {
 				err = p.liStorage.correlation.ResolveAsync(p.ctx, snapshot.packet, identities, snapshot.bytes, deliver)
@@ -1081,11 +1093,11 @@ func (p *Processor) processLIPacketWithAdmission(pkt *types.PacketDisplay, direc
 }
 
 func (p *Processor) processLIPacketWithAdmissionAndDedup(pkt *types.PacketDisplay, directFilterIDs, inheritedFilterIDs []string, admission *CallAdmission, observation *packetdedup.Observation, capturePolicy ...[]byte) {
-	p.processLIPacketWithCaptureOrigin(pkt, directFilterIDs, inheritedFilterIDs, admission, observation, false, capturePolicy...)
+	p.processLIPacketWithCaptureOrigin(pkt, directFilterIDs, inheritedFilterIDs, admission, observation, false, nil, capturePolicy...)
 }
 
 // localObservation may only be set by the private trusted local-capture adapter.
-func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, directFilterIDs, inheritedFilterIDs []string, admission *CallAdmission, observation *packetdedup.Observation, localObservation bool, capturePolicy ...[]byte) {
+func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, directFilterIDs, inheritedFilterIDs []string, admission *CallAdmission, observation *packetdedup.Observation, localObservation bool, signalingEvent *sip.Event, capturePolicy ...[]byte) {
 	if p.filterProcessingBlocked() {
 		return
 	}
@@ -1149,6 +1161,25 @@ func (p *Processor) processLIPacketWithCaptureOrigin(pkt *types.PacketDisplay, d
 	} else if p.config.LIHandover.Enabled && !localObservation {
 		// An explicitly enabled LI owner never falls back to unsigned old IDs.
 		return
+	}
+	if signalingEvent != nil && !localObservation {
+		// Match current task filters against the strictly parsed packet. Keep
+		// only direct IDs from the accepted capture, so expired inherited
+		// ownership cannot authorize the signaling.
+		selected, current, err := p.liManager.SelectLocalSIP(*signalingEvent, pkt.NodeID)
+		if err != nil {
+			return
+		}
+		provenance.DirectFilterIDs = slices.DeleteFunc(selected, func(id string) bool {
+			return !slices.Contains(directFilterIDs, id)
+		})
+		if len(provenance.DirectFilterIDs) == 0 {
+			return
+		}
+		provenance.InheritedFilterIDs = nil
+		if provenance.CaptureAuthority == nil {
+			provenance.CaptureAuthority = current
+		}
 	}
 	if pkt != nil && pkt.VoIPData != nil && pkt.VoIPData.IsRTP && len(inheritedFilterIDs) > 0 {
 		// The capture pipeline stamps Call-ID only after authoritative endpoint

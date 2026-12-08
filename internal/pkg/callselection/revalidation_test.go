@@ -41,6 +41,11 @@ func TestFilterRevalidationKeepsUnrelatedCallsAndRetiresRevokedSelection(t *test
 	result, err := tracker.Process(media, source)
 	require.NoError(t, err)
 	require.Nil(t, result.Call)
+	oldInvite, source := udpEnvelope(t, clock, "hunter-b", 1, invite("alice-tag"), false)
+	result, err = tracker.Process(oldInvite, source)
+	require.ErrorIs(t, err, ErrRetired)
+	require.Nil(t, result.Call)
+	require.Len(t, tracker.Snapshot(), 1)
 }
 
 func TestRevalidationFailureRetiresOnlyAffectedCall(t *testing.T) {

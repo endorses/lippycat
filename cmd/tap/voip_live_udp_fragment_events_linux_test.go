@@ -5,6 +5,7 @@ package tap
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
@@ -61,6 +62,24 @@ func TestTapVoIPLiveUDPFragmentConnections(t *testing.T) {
 					status, err := client.GetHunterStatus(ctx, &management.StatusRequest{})
 					return err == nil && len(status.GetHunters()) == 1 && status.Hunters[0].GetStats().GetPacketsForwarded() >= 1
 				}, 5*time.Second, 20*time.Millisecond)
+				if pcapOutput {
+					// The source reports forwarding when it queues a batch. Both
+					// physical records must reach the consumer before shutdown.
+					const fileHeaderBytes, packetHeaderBytes = 24, 16
+					wantSize := int64(fileHeaderBytes + 2*packetHeaderBytes + len(accepted[0]) + len(accepted[1]))
+					require.Eventually(t, func() bool {
+						var written bool
+						err := filepath.WalkDir(calls, func(path string, entry fs.DirEntry, err error) error {
+							if err != nil || entry.IsDir() || filepath.Ext(path) != ".pcap" {
+								return err
+							}
+							info, err := entry.Info()
+							written = written || err == nil && info.Size() >= wantSize
+							return err
+						})
+						return err == nil && written
+					}, 5*time.Second, 20*time.Millisecond, "processor did not write the selected fragment originals")
+				}
 				stop()
 				message := eventfixture.DialogMessage("selected", "selected-fragmented", "INVITE sip:peer@example.invalid SIP/2.0", "", "z9hG4bK-selected", "1 INVITE", "", eventfixture.AudioSDP("192.0.2.1", 10000))
 				checkTapOriginalConnection(t, filepath.Join(dir, "conn.log"), "udp", originals[0].info.Timestamp, originals[1].info.Timestamp, 2, uint64(len(accepted[0])+len(accepted[1])-28), len(message), 2*time.Microsecond)

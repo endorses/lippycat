@@ -128,14 +128,24 @@ func TestNativeLiveCallCompletionUsesSourceClockAlongsideTransport(t *testing.T)
 			const id = "same-live-call"
 			prepare := func(callID, method string, timestamp time.Time) (*source.PacketBatch, string) {
 				body := ""
-				if method == "INVITE" {
-					body = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 20000 RTP/AVP 0\r\n"
-				}
+				from, to, branch, number := "from", ";tag=to", "initial", 1
 				startLine := method + " sip:b@example.test SIP/2.0"
-				if method == "200 CANCEL" {
-					startLine, method = "SIP/2.0 200 OK", "CANCEL"
+				switch method {
+				case "INVITE", "NEW INVITE":
+					if method == "NEW INVITE" {
+						from, branch = "replacement", "new-initial"
+					}
+					method, to = "INVITE", ""
+					startLine = "INVITE sip:b@example.test SIP/2.0"
+					body = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 20000 RTP/AVP 0\r\n"
+				case "200 INVITE":
+					startLine, method = "SIP/2.0 200 OK", "INVITE"
+				case "487 INVITE":
+					startLine, method = "SIP/2.0 487 Request Terminated", "INVITE"
+				case "BYE":
+					branch, number = "hangup", 2
 				}
-				raw := liTestSIPFrame(t, []byte(fmt.Sprintf("%s\r\nCall-ID: %s\r\nFrom: <sip:a@example.test>;tag=from\r\nTo: <sip:b@example.test>;tag=to\r\nCSeq: 1 %s\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", startLine, callID, method, len(body), body)), false)
+				raw := liTestSIPFrame(t, []byte(fmt.Sprintf("%s\r\nVia: SIP/2.0/UDP example.test;branch=z9hG4bK-%s\r\nCall-ID: %s\r\nFrom: <sip:a@example.test>;tag=%s\r\nTo: <sip:b@example.test>%s\r\nCSeq: %d %s\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", startLine, branch, callID, from, to, number, method, len(body), body)), false)
 				packet := gopacket.NewPacket(raw, layers.LinkTypeEthernet, gopacket.Default)
 				packet.Metadata().CaptureInfo = gopacket.CaptureInfo{Timestamp: timestamp, CaptureLength: len(raw), Length: len(raw)}
 				info := capture.PacketInfo{Packet: packet, LinkType: layers.LinkTypeEthernet, Interface: "left", ObservationScope: physical}
@@ -155,9 +165,10 @@ func TestNativeLiveCallCompletionUsesSourceClockAlongsideTransport(t *testing.T)
 				// Single-child tap may observe terminal signalling before that call
 				// ever reaches central aggregation. Its local callback owns grace.
 				_, key := prepare("observer-first", "INVITE", at)
+				prepare("observer-first", "200 INVITE", at)
 				call, ok := left.CallScope("observer-first", key)
 				require.True(t, ok)
-				_, terminalKey := prepare("observer-first", "200 CANCEL", at)
+				_, terminalKey := prepare("observer-first", "BYE", at)
 				require.Equal(t, key, terminalKey)
 				private, err := liveCallScopeFromKey(key)
 				require.NoError(t, err)
@@ -175,7 +186,7 @@ func TestNativeLiveCallCompletionUsesSourceClockAlongsideTransport(t *testing.T)
 				localElapsed.Store(int64(monitor.config.GracePeriod))
 				_, ok = left.CallScope("observer-first", key)
 				require.False(t, ok, "the native lookup must expire even before central monitor maintenance")
-				_, replacementKey := prepare("observer-first", "INVITE", at)
+				_, replacementKey := prepare("observer-first", "NEW INVITE", at)
 				require.Equal(t, key, replacementKey)
 				replacement, ok := left.CallScope("observer-first", key)
 				require.True(t, ok)
@@ -201,7 +212,7 @@ func TestNativeLiveCallCompletionUsesSourceClockAlongsideTransport(t *testing.T)
 			peerKey := scopedCallKey("live", id)
 			require.Equal(t, peerNow(), p.callAggregator.DecisionTime(peerKey))
 			require.Equal(t, clock.Now(), p.callAggregator.DecisionTime(key))
-			terminal, terminalCorrelation := prepare(id, "CANCEL", at.Add(-time.Hour))
+			terminal, terminalCorrelation := prepare(id, "487 INVITE", at.Add(-time.Hour))
 			require.Equal(t, correlation, terminalCorrelation)
 			require.NoError(t, p.processBatchChecked(terminal))
 			call, ok := p.callAggregator.GetCall(key)
@@ -225,6 +236,7 @@ func TestNativeLiveCallCompletionUsesSourceClockAlongsideTransport(t *testing.T)
 			require.True(t, ok)
 			require.Positive(t, left.EndpointAssociationCount())
 			localElapsed.Store(start + int64(monitor.config.GracePeriod))
+			monitor.checkEndedCalls()
 			monitor.processPendingClose()
 			require.True(t, p.callLifecycle.IsFinalized(key))
 			_, ok = left.CallScope(id, correlation)

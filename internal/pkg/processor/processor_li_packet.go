@@ -10,6 +10,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/processor/source"
+	"github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/google/gopacket/layers"
 )
@@ -17,8 +18,22 @@ import (
 // processBatchLIPacket preserves original packet identity while attaching only
 // locally established capture ownership to the synchronous encoding boundary.
 func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, pkt *data.CapturedPacket, admission *CallAdmission) {
+	p.processBatchLI(batch, index, pkt, admission, false)
+}
+
+func (p *Processor) processBatchLISignalingPacket(batch *source.PacketBatch, index int, pkt *data.CapturedPacket) {
+	p.processBatchLI(batch, index, pkt, nil, true)
+}
+
+func (p *Processor) processBatchLI(batch *source.PacketBatch, index int, pkt *data.CapturedPacket, admission *CallAdmission, signalingOnly bool) {
+	sipPacket := pkt.GetMetadata().GetSip() != nil && pkt.GetMetadata().GetRtp() == nil && pkt.Radius == nil
+	localObservation := sipPacket && p.config.LIHandover.Enabled && p.config.LITaskFilterDistributionScope == "local_only" &&
+		batch.MediaSourceTrusted && batch.Envelopes[index].Source.Kind == pipeline.SourceLiveCapture
 	// Skip packets without matched filter IDs (not targeted by LI)
-	if len(pkt.MatchedFilterIds) == 0 && pkt.Radius == nil {
+	if len(pkt.MatchedFilterIds) == 0 && pkt.Radius == nil && !(signalingOnly && localObservation) {
+		return
+	}
+	if signalingOnly && (!batch.MediaSourceTrusted || !sipPacket || pkt.GetMetadata().GetProtocol() == "RADIUS") {
 		return
 	}
 	if pkt.OfflineProvenance != nil {
@@ -52,6 +67,7 @@ func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, p
 	display.DeferredConsumerAdmission = batch.DeferredConsumerAdmission
 	display.ReplayPass = batch.ReplayPass
 	display.CaptureScope = p.rawCallScope(batch)
+	var signalingEvent *sip.Event
 	if pkt.Metadata != nil && pkt.Metadata.Sip != nil && pkt.Metadata.Sip.CallId != "" {
 		display.CaptureCallKey = pkt.Metadata.Sip.CallId
 		scope, _, err := p.callPacketScope(batch, index)
@@ -87,12 +103,27 @@ func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, p
 			}
 		} else if pkt.Metadata.Sip != nil {
 			// SIP signaling packet
-			display.VoIPData = sipMetadataForLI(pkt)
+			metadata, parsed := sipMetadataForLI(pkt)
+			display.VoIPData = metadata
 			if len(display.VoIPData.RawSIP) == 0 {
 				// A failed transport framing/parse is authoritative. Do not
 				// let the encoder's legacy raw-frame scan recover a later
 				// SIP-looking line from malformed or incomplete traffic.
 				display.VoIPData = nil
+			}
+			if signalingOnly {
+				if display.VoIPData == nil {
+					return
+				}
+				display.LISignalingOnly = true
+				signalingEvent = &parsed
+				metadata.Method, metadata.Status = parsed.Method, parsed.ResponseCode
+				metadata.CSeqMethod, metadata.CSeqNumber = parsed.CSeqMethod, parsed.CSeqNumber
+				metadata.ViaBranch, metadata.FromTag, metadata.ToTag = parsed.ViaBranch, parsed.FromTag, parsed.ToTag
+				metadata.From, metadata.To, metadata.User = parsed.FromURI, parsed.ToURI, parsed.FromUser
+				display.SrcIP, display.DstIP = parsed.SourceIP, parsed.DestinationIP
+				display.SrcPort = strconv.FormatUint(uint64(parsed.SourcePort), 10)
+				display.DstPort = strconv.FormatUint(uint64(parsed.DestinationPort), 10)
 			}
 		}
 	}
@@ -108,12 +139,13 @@ func (p *Processor) processBatchLIPacket(batch *source.PacketBatch, index int, p
 	if pkt.Radius != nil {
 		p.processLIRADIUSPacket(&display, pkt, batch)
 	} else {
-		if p.config.LIHandover.Enabled && p.config.LITaskFilterDistributionScope == "local_only" && batch.MediaSourceTrusted && batch.Envelopes[index].Source.Kind == pipeline.SourceLiveCapture && display.VoIPData != nil && !display.VoIPData.IsRTP {
-			p.processLocalLIPacketWithAdmissionAndDedup(&display, directFilterIDs, pkt.InheritedMatchedFilterIds, admission, p.packetDuplicateObservation(batch, index, "li"))
+		observation := p.packetDuplicateObservation(batch, index, "li")
+		if localObservation && display.VoIPData != nil {
+			p.processLocalLIPacketWithAdmissionAndDedup(&display, nil, nil, admission, observation)
 		} else {
 			proof, err := capturedMediaProof(pkt)
 			if err == nil {
-				p.processLIPacketWithAdmissionAndDedup(&display, directFilterIDs, pkt.InheritedMatchedFilterIds, admission, p.packetDuplicateObservation(batch, index, "li"), batch.SignedCapturePolicy, proof)
+				p.processLIPacketWithCaptureOrigin(&display, directFilterIDs, pkt.InheritedMatchedFilterIds, admission, observation, false, signalingEvent, batch.SignedCapturePolicy, proof)
 			} else {
 				logger.Warn("LI capture evidence rejected", "error", err)
 			}

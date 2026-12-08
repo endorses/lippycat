@@ -174,7 +174,7 @@ func (s *tapSelections) mergeProof(owner *sipretention.Owner, id string, matcher
 type tapTerminalResponses struct{}
 
 func (tapTerminalResponses) Completes(e sharedsip.Event) bool {
-	return e.ResponseCode >= 200 && (e.CSeqMethod == "BYE" || e.CSeqMethod == "CANCEL")
+	return e.ResponseCode >= 200 && e.CSeqMethod == "BYE"
 }
 
 type tapRegistryAdapter struct {
@@ -182,9 +182,23 @@ type tapRegistryAdapter struct {
 	handler  *TapTCPHandler
 }
 
+type nativeTapRegistry interface {
+	PrepareReassembledSIPResult(pipeline.SIPResult, sipflow.RegistryLeases) (voipprocessor.ReassembledSIPObservation, error)
+}
+
+func nativeTapObservation(observed voipprocessor.ReassembledSIPObservation) sipflow.RegistryObservation {
+	return sipflow.RegistryObservation{Stateless: observed.Lifetime == (callregistry.Lifetime{}), SkipMetadataObserver: observed.SkipMetadata,
+		Attachment: tapAttachment{metadata: observed.Metadata, lifetime: observed.Lifetime, complete: observed.AfterProcess,
+			nativeLifecycle: true, callRejected: observed.CallRejected, callRetired: observed.CallRetired}}
+}
+
 func (a tapRegistryAdapter) Observe(r pipeline.SIPResult) (sipflow.RegistryObservation, error) {
 	if a.registry == nil || r.Packet == nil {
 		return sipflow.RegistryObservation{}, nil
+	}
+	if native, ok := a.registry.(nativeTapRegistry); ok {
+		observed, err := native.PrepareReassembledSIPResult(r, sipflow.RegistryLeases{})
+		return nativeTapObservation(observed), err
 	}
 	if scoped, ok := a.registry.(interface {
 		ProcessReassembledSIPResultWithLifetime(pipeline.SIPResult) (*data.PacketMetadata, callregistry.Lifetime, error)
@@ -217,6 +231,9 @@ type tapAttachment struct {
 	metadata         *data.PacketMetadata
 	tcpOriginals     *TCPContributors // Borrowed until the injection sink settles the handoff.
 	terminal         bool
+	nativeLifecycle  bool
+	callRejected     bool
+	callRetired      bool
 	complete         func()
 	accepted         chan struct{}
 }
@@ -329,6 +346,7 @@ func (s tapInjectionSink) HandleSIP(ctx context.Context, in sipflow.SinkInput) p
 		}
 	}
 	injected := source.InjectedPacket{PacketInfo: info, Metadata: metadata, CallLifetime: attachment.lifetime, AfterProcess: callback, SIPRetentionOwner: in.Retention.Owner(), LocalSIPSelected: attachment.localSIPSelected, ReleaseSIPResult: release, TCPOriginalsGeneration: originalsGeneration}
+	injected.CallLifecycleRejected, injected.CallLifecycleRetired = attachment.callRejected, attachment.callRetired
 	injected.NativeLiveTCPProvenance = nativeLiveTCP
 	injected.LocalSignalling = attachment.localSignalling
 	if s.capturePolicy != nil && s.capturePolicy.policies.Media == MediaProcessor {
@@ -434,20 +452,24 @@ func (h *TapTCPHandler) ensureFlow() *sipflow.Orchestrator {
 		registry = nil
 		observer = nil
 	}
-	if h.selections == nil {
-		h.selections = &tapSelections{m: make(map[string]struct{}), proofs: make(map[string]capturepolicy.FilterSelectionProof)}
-		h.selections.matcher, _ = h.appFilter.(capturepolicy.SelectionProofMatcher)
-	}
-	var selectionStore sipflow.SelectionStore = h.selections
-	if h.localSIPSelector.Configured() {
+	_, nativeLifecycle := h.registry.(nativeTapRegistry)
+	nativeLifecycle = nativeLifecycle && registry != nil
+	var selectionStore sipflow.SelectionStore
+	if h.localSIPSelector.Configured() || nativeLifecycle {
 		native, ok := h.registry.(interface{ SIPSelectionStore() sipflow.SelectionStore })
 		if !ok {
 			logger.Error("Local SIP selection requires native bounded selection ownership")
 			return nil
 		}
 		selectionStore = native.SIPSelectionStore()
+	} else {
+		if h.selections == nil {
+			h.selections = &tapSelections{m: make(map[string]struct{}), proofs: make(map[string]capturepolicy.FilterSelectionProof)}
+			h.selections.matcher, _ = h.appFilter.(capturepolicy.SelectionProofMatcher)
+		}
+		selectionStore = h.selections
 	}
-	o, err := sipflow.New(sipflow.Config{DeferSelectionUntilRegistry: h.localSIPSelector.Configured(), SIPRetention: h.sipRetention, OnSIPRetentionError: h.onSIPRetentionError, MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: selectionStore, SelectionKey: h.selectionKey, Registry: registry, Completion: tapTerminalResponses{}})
+	o, err := sipflow.New(sipflow.Config{DeferSelectionUntilRegistry: h.localSIPSelector.Configured() || nativeLifecycle, SIPRetention: h.sipRetention, OnSIPRetentionError: h.onSIPRetentionError, MetadataObserver: observer, SelectionPolicy: callregistry.StickySelectionPolicy{}, SelectionStore: selectionStore, SelectionKey: h.selectionKey, Registry: registry, Completion: tapTerminalResponses{}})
 	if err != nil {
 		logger.Error("Failed to create tap SIP orchestration", "error", err)
 		return nil
@@ -673,7 +695,7 @@ func (h *TapTCPHandler) prepareLiveTCPSelection(input *sipflow.Message, id strin
 			}
 		}
 		input.Match = func(sharedsip.Event) bool {
-			if matched && !h.localSIPSelector.Configured() {
+			if matched && h.selections != nil && !h.localSIPSelector.Configured() {
 				if err := h.selections.mergeProof(h.sipRetention, key, matcher, local.Direct); err != nil && h.onSIPRetentionError != nil {
 					h.onSIPRetentionError(err)
 				}
@@ -692,7 +714,12 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 			metadata, _ = r.Attachment.(*data.PacketMetadata)
 		}
 		accepted := make(chan struct{})
-		var complete func()
+		complete := attachment.complete
+		// The native registry owns transition invalidation. In particular a
+		// continuable branch must keep the selection until the lifetime ends.
+		if attachment.nativeLifecycle || h.capturePolicy.policies.Media == MediaProcessor {
+			r.Terminal = false
+		}
 		if r.Terminal && h.registry != nil && (!h.localSIPSelector.Configured() || attachment.lifetime != (callregistry.Lifetime{})) {
 			callID := r.SIP.CallID
 			scope, scopeErr := h.correlationKey(r.SIP.Packet)
@@ -718,7 +745,7 @@ func (h *TapTCPHandler) dispatchSIP(o *sipflow.Orchestrator, r sipflow.ProcessRe
 				}
 			}
 		}
-		attachment.metadata, attachment.terminal = metadata, r.Terminal
+		attachment.metadata, attachment.terminal = metadata, r.Terminal || complete != nil
 		attachment.complete, attachment.accepted, attachment.localSIPSelected = complete, accepted, true
 		attachment.tcpOriginals = originals
 		r.Attachment = attachment
@@ -807,6 +834,10 @@ func (a tapRegistryAdapter) RetentionPlan(result pipeline.SIPResult) (sipflow.Re
 func (a tapRegistryAdapter) ObserveRetained(result pipeline.SIPResult, leases sipflow.RegistryLeases) (sipflow.RegistryObservation, error) {
 	if a.registry == nil || result.Packet == nil {
 		return sipflow.RegistryObservation{}, nil
+	}
+	if native, ok := a.registry.(nativeTapRegistry); ok {
+		observed, err := native.PrepareReassembledSIPResult(result, leases)
+		return nativeTapObservation(observed), err
 	}
 	registry, ok := a.registry.(retainedTapRegistry)
 	if !ok {

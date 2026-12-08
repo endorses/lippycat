@@ -27,6 +27,7 @@ import (
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 )
 
 // convertToPacketDisplay converts a CapturedPacket to PacketDisplay
@@ -631,6 +632,9 @@ func (c *Client) updateCallStateFromView(pkt *data.CapturedPacket, hunterID stri
 	if c.smsClosed {
 		return false, nil
 	}
+	if scope, tracked := c.dialogScopes[sip.CallId]; tracked && scope != remoteScope(pkt) {
+		return false, nil
+	}
 	c.expireSMSLocked(timestamp)
 
 	call, exists := c.calls[sip.CallId]
@@ -646,26 +650,7 @@ func (c *Client) updateCallStateFromView(pkt *data.CapturedPacket, hunterID stri
 			return false, nil
 		}
 
-		// Prefer full URIs if available, fallback to username only
-		from := sip.FromUri
-		if from == "" {
-			from = sip.FromUser
-		}
-		to := sip.ToUri
-		if to == "" {
-			to = sip.ToUser
-		}
-
-		// New call
-		call = &types.CallInfo{
-			CallID:    sip.CallId,
-			From:      from,
-			To:        to,
-			State:     "NEW",
-			StartTime: timestamp,
-			NodeID:    c.nodeID,
-			Hunters:   []string{hunterID},
-		}
+		call = c.newCallDisplay(sip, hunterID, timestamp)
 		c.calls[sip.CallId] = call
 	} else {
 		// Update existing call
@@ -707,21 +692,120 @@ func (c *Client) updateCallStateFromView(pkt *data.CapturedPacket, hunterID stri
 	// Update state based on SIP method and response code
 	call.PacketCount++
 	prevState := call.State
-	deriveSIPState(call, sip.Method, sip.CseqMethod, sip.ResponseCode, timestamp)
+	if !c.projectTrackedDialogLocked(call, pkt, hunterID) {
+		deriveSIPState(call, sip.Method, sip.CseqMethod, sip.ResponseCode, timestamp)
+	}
 
-	// A call that just ended must be pushed to the handler promptly. Call
-	// updates are otherwise throttled and only sent when a packet batch
-	// arrives — but a terminating call is frequently the last traffic for that
-	// dialog, so without an immediate flush the ENDED state can be swallowed by
-	// the throttle and the TUI shows the call active indefinitely.
-	return isTerminalCallState(call.State) && call.State != prevState, nil
+	// Flush terminal transitions and verified recoveries promptly, including
+	// when there is no further traffic to release the throttled snapshot.
+	return call.State != prevState && (isTerminalCallState(call.State) || isTerminalCallState(prevState)), nil
 }
 
-// deriveSIPState updates call state based on SIP message.
-// This mirrors the logic in voip.CallAggregator.updateCallState — keep the
-// two in sync. cseqMethod is the CSeq method token, used to recover a
-// response's transaction method; NEW is accepted as a starting state so a
-// call first observed mid-dialog still advances out of NEW.
+func (c *Client) newCallDisplay(sip *data.SIPMetadata, hunterID string, timestamp time.Time) *types.CallInfo {
+	from, to := sip.FromUri, sip.ToUri
+	if from == "" {
+		from = sip.FromUser
+	}
+	if to == "" {
+		to = sip.ToUser
+	}
+	return &types.CallInfo{
+		CallID: sip.CallId, From: from, To: to, State: "NEW",
+		StartTime: timestamp, NodeID: c.nodeID, Hunters: []string{hunterID},
+	}
+}
+
+type remoteDialogScope struct {
+	domain uint32
+	known  bool
+}
+
+func remoteScope(packet *data.CapturedPacket) remoteDialogScope {
+	if packet.ObservationDomainKnown {
+		return remoteDialogScope{domain: packet.ObservationDomain, known: true}
+	}
+	return remoteDialogScope{}
+}
+
+// projectTrackedDialogLocked reuses the bounded call lifecycle and its live
+// observation clock. The remote row remains keyed by its visible Call-ID.
+func (c *Client) projectTrackedDialogLocked(call *types.CallInfo, pkt *data.CapturedPacket, hunterID string) bool {
+	sip := pkt.Metadata.Sip
+	_, tracked := c.dialogScopes[sip.CallId]
+	initial := sip.Method == "INVITE" && sip.ResponseCode == 0 && (sip.CseqMethod == "" || sip.CseqMethod == "INVITE") &&
+		sip.FromTag != "" && sip.ToTag == "" && sip.CseqNumber != 0 && sip.ViaBranch != ""
+	if !tracked && !initial {
+		return false
+	}
+	if c.dialogCalls == nil {
+		c.dialogCalls = voip.NewCallAggregator()
+		c.dialogScopes = make(map[string]remoteDialogScope)
+	}
+	aggregator := c.dialogCalls
+	timewaitEnded := aggregator.CompleteTimewait(sip.CallId)
+	current, exists := aggregator.GetCall(sip.CallId)
+	if tracked && !exists {
+		return true
+	}
+	if timewaitEnded {
+		applyRemoteDialogDisplay(call, current)
+	}
+	if exists && (current.State == voip.CallStateEnded || current.State == voip.CallStateBusy ||
+		(current.State == voip.CallStateCancelled || current.State == voip.CallStateFailed) &&
+			(!current.HasContinuationDeadline() || !aggregator.DecisionTime(sip.CallId).Before(current.RetryDeadline))) {
+		if !aggregator.WasFinalized(sip.CallId) {
+			aggregator.MarkFinalized(sip.CallId)
+		}
+		if !initial || !aggregator.CanRestartInvite(sip) {
+			return true
+		}
+		aggregator.ResetCall(sip.CallId)
+		*call = *c.newCallDisplay(sip, hunterID, time.Unix(0, pkt.TimestampNs))
+		call.PacketCount = 1
+		delete(c.rtpStats, sip.CallId)
+	}
+	if !aggregator.AcceptSIP(sip) {
+		return true
+	}
+	// This view owns presentation only. The original SMS and RTP projection
+	// stay with their existing consumers.
+	observation := &data.CapturedPacket{
+		TimestampNs: pkt.TimestampNs,
+		Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
+			CallId: sip.CallId, Method: sip.Method, CseqMethod: sip.CseqMethod, CseqNumber: sip.CseqNumber,
+			ViaBranch: sip.ViaBranch, FromTag: sip.FromTag, ToTag: sip.ToTag, ResponseCode: sip.ResponseCode,
+		}},
+	}
+	aggregator.ProcessPacket(observation, hunterID)
+	current, exists = aggregator.GetCall(sip.CallId)
+	if exists {
+		c.dialogScopes[sip.CallId] = remoteScope(pkt)
+		applyRemoteDialogDisplay(call, current)
+	}
+	return true
+}
+
+func applyRemoteDialogDisplay(call *types.CallInfo, current *voip.AggregatedCall) {
+	call.State = current.State.String()
+	call.LastResponseCode = current.LastResponseCode
+	call.StartTime = current.StartTime
+	call.EndTime = current.EndTime
+}
+
+func (c *Client) expireDialogsLocked() bool {
+	if c.dialogCalls == nil || c.dialogCalls.ProcessTimewaitExpiry() == 0 {
+		return false
+	}
+	for _, current := range c.dialogCalls.GetCalls() {
+		if display := c.calls[current.CallID]; display != nil && display.State == "ENDING" && current.State == voip.CallStateEnded {
+			applyRemoteDialogDisplay(display, &current)
+		}
+	}
+	return true
+}
+
+// deriveSIPState preserves dial-state display for peers that did not supply
+// complete transaction identity or for calls first seen after SIP setup.
 func deriveSIPState(call *types.CallInfo, method, cseqMethod string, responseCode uint32, timestamp time.Time) {
 	// Don't transition from terminal states
 	switch call.State {
@@ -762,20 +846,16 @@ func deriveSIPState(call *types.CallInfo, method, cseqMethod string, responseCod
 		if call.EndTime.IsZero() {
 			call.EndTime = timestamp
 		}
-	case "CANCEL":
-		call.State = "CANCELLED"
-		if call.EndTime.IsZero() {
-			call.EndTime = timestamp
-		}
 	}
 
 	// Handle provisional responses (1xx)
-	if responseCode == 180 {
+	inviteResponse := cseqMethod == "" || cseqMethod == "INVITE"
+	if responseCode == 180 && inviteResponse {
 		switch call.State {
 		case "NEW", "TRYING":
 			call.State = "RINGING"
 		}
-	} else if responseCode == 183 {
+	} else if responseCode == 183 && inviteResponse {
 		switch call.State {
 		case "NEW", "TRYING", "RINGING":
 			call.State = "PROGRESS"
@@ -801,26 +881,26 @@ func deriveSIPState(call *types.CallInfo, method, cseqMethod string, responseCod
 			if call.EndTime.IsZero() {
 				call.EndTime = timestamp
 			}
-		default:
+		case "", "INVITE":
 			// INVITE (or unknown / older hunter) — the call was answered.
 			switch call.State {
 			case "NEW", "TRYING", "RINGING", "PROGRESS":
 				call.State = "ACTIVE"
 			}
 		}
-	} else if responseCode == 486 {
+	} else if responseCode == 486 && inviteResponse && call.State != "ACTIVE" {
 		// 486 Busy Here
 		call.State = "BUSY"
 		if call.EndTime.IsZero() {
 			call.EndTime = timestamp
 		}
-	} else if responseCode == 487 {
+	} else if responseCode == 487 && inviteResponse && call.State != "ACTIVE" {
 		// 487 Request Terminated (response to CANCEL)
 		call.State = "CANCELLED"
 		if call.EndTime.IsZero() {
 			call.EndTime = timestamp
 		}
-	} else if responseCode >= 400 {
+	} else if responseCode >= 400 && inviteResponse && call.State != "ACTIVE" {
 		// Other 4xx/5xx/6xx errors - store code for display
 		call.State = "FAILED"
 		call.LastResponseCode = responseCode
@@ -856,6 +936,10 @@ func (c *Client) updateRTPQualityE(pkt *data.CapturedPacket) error {
 
 	c.callsMu.Lock()
 	defer c.callsMu.Unlock()
+
+	if scope, tracked := c.dialogScopes[callID]; tracked && scope != remoteScope(pkt) {
+		return nil
+	}
 
 	// Get or create call (RTP may arrive before SIP in some cases)
 	call, exists := c.calls[callID]
@@ -1096,6 +1180,7 @@ func (c *Client) runSMSExpiry() {
 		case now := <-ticker.C:
 			c.callsMu.Lock()
 			changed := c.expireSMSLocked(now)
+			changed = c.expireDialogsLocked() || changed
 			c.callsMu.Unlock()
 			if changed && c.ctx.Err() == nil {
 				c.maybeNotifyCallUpdates(true)

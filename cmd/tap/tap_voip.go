@@ -616,6 +616,7 @@ func runVoIPTap(cmd *cobra.Command, args []string) error {
 	// Pass the ApplicationFilter so only matching calls are tracked
 	voipProcConfig := voipprocessor.DefaultConfig()
 	voipProcConfig.CallTimeout = localConfig.CallTimeout
+	voipProcConfig.SIPRetryWindow = callCompletionMonitorConfig.RetryWindow
 	voipProcConfig.ObservationClock = localSource.ProtocolObservationClock()
 	selectionPolicy := callregistry.StickySelectionPolicy{}
 	voipProcConfig.SelectionPolicy = selectionPolicy

@@ -1380,7 +1380,14 @@ func initWithBufferAndTelemetryReady(ctx context.Context, ifaces []pcaptypes.Pca
 				failSource("activate snaplen", mismatch, mismatch.Error())
 				return
 			}
-			logger.Info("Capture source snaplen", "source", pif.Name(), "requested_snaplen", requestedSnaplen, "effective_snaplen", handle.SnapLen())
+			backend := "libpcap"
+			switch {
+			case handle.IsKernelCapture():
+				backend = "af_packet"
+			case handle.IsOffline():
+				backend = "offline"
+			}
+			logger.Info("Capture source snaplen", "source", pif.Name(), "backend", backend, "requested_snaplen", requestedSnaplen, "effective_snaplen", handle.SnapLen())
 			// Mark that at least one capture succeeded
 			captureSuccessCount.Add(1)
 			var handleMu sync.Mutex
@@ -2715,9 +2722,7 @@ func decapsulateIPv6FragmentESPWithCachesConfig(packet gopacket.Packet, espNullS
 		// A new initial fragment replaces this identifier's old incarnation.
 		// Invalidate before validation so malformed replacements cannot leave
 		// stale headers available to later fragments, which carry no SPI.
-		ipv6FragIDCache.mu.Lock()
-		delete(ipv6FragIDCache.entries, fragmentKey)
-		ipv6FragIDCache.mu.Unlock()
+		ipv6FragIDCache.Delete(fragmentKey)
 	}
 	if len(fragPayload) == 0 {
 		return packet, false

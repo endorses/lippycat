@@ -48,6 +48,9 @@ type Message struct {
 	// Validate applies topology security policy after the single shared parse and
 	// before selection or registry mutation.
 	Validate func(sharedsip.Event) error
+	// ObserveMedia lets an authenticated lifetime owner keep accepted signaling
+	// out of media observation after validating its transaction and dialog.
+	ObserveMedia func() bool
 }
 
 // Registry owns call state. Observe runs for selected messages before they are
@@ -63,10 +66,12 @@ type Registry interface {
 // and other topology details remain outside this package.
 type RegistryObservation struct {
 	// Stateless exports a direct result without granting or completing dialog ownership.
-	Stateless        bool
-	Lifecycle        []pipeline.CallLifecycleObservation
-	MatchedFilterIDs []string
-	Attachment       any
+	Stateless bool
+	// SkipMetadataObserver retains the output decision without publishing new media evidence.
+	SkipMetadataObserver bool
+	Lifecycle            []pipeline.CallLifecycleObservation
+	MatchedFilterIDs     []string
+	Attachment           any
 }
 
 // SelectionStore retains the sticky selection decision for a dialog. Its
@@ -418,8 +423,9 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		}
 	}
 	var metadataErr error
+	observeMedia := message.ObserveMedia == nil || message.ObserveMedia()
 	observeMetadata := func() {
-		if o.cfg.MetadataObserver == nil {
+		if !observeMedia || o.cfg.MetadataObserver == nil {
 			return
 		}
 		if observer, ok := o.cfg.MetadataObserver.(ReceiptMetadataObserver); ok {
@@ -526,13 +532,15 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 			if err := markSelection(); err != nil {
 				return fail(err)
 			}
-			observeMetadata()
+			if !observation.SkipMetadataObserver {
+				observeMetadata()
+			}
 		}
 		result.Lifecycle = append(result.Lifecycle, observation.Lifecycle...)
 		if len(observation.MatchedFilterIDs) > 0 {
 			result.MatchedFilterIDs = append([]string(nil), observation.MatchedFilterIDs...)
 		}
-		if o.cfg.MetadataObserver != nil && !observation.Stateless {
+		if observeMedia && o.cfg.MetadataObserver != nil && !observation.Stateless && !observation.SkipMetadataObserver {
 			metadataErr = errors.Join(metadataErr, o.cfg.MetadataObserver.Selected(result))
 		}
 		retained, retainErr := o.retainedResult(retainedLeases)

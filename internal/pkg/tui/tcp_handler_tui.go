@@ -188,6 +188,8 @@ func (h *TUISIPHandler) consumeSIPResult(result pipeline.SIPResult) {
 					CSeqMethod:  result.CSeqMethod,
 					CSeqNumber:  result.CSeqNumber,
 					ViaBranch:   result.ViaBranch,
+					FromTag:     result.FromTag,
+					ToTag:       result.ToTag,
 					ContentType: result.ContentType,
 					SMS:         result.SMS,
 					Method:      method,

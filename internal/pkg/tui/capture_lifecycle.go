@@ -194,8 +194,7 @@ func (m Model) handleRestartCaptureMsg(msg components.RestartCaptureMsg) (Model,
 			case components.CaptureModeOffline:
 				// Initialize offline call aggregator for VoIP analysis
 				m.callTracker = NewCallTracker()
-				m.offlineCallAggregator = NewLocalCallAggregator(program, m.callTracker)
-				m.offlineCallAggregator.offline = true
+				m.offlineCallAggregator = newOfflineLocalCallAggregator(program, m.callTracker, 0)
 				m.offlineCallAggregator.Start()
 
 				// Update background processor with the new call aggregator

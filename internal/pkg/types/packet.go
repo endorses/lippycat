@@ -28,6 +28,11 @@ type PacketDisplay struct {
 	CaptureCallKey string `json:"-" yaml:"-" offline:"-"`
 	ReplayPass     uint32 `json:"-" yaml:"-" offline:"-"`
 
+	// LISignalingOnly carries a local output restriction through deferred LI
+	// correlation. A signaling observation with this restriction cannot update
+	// media state or supply X3-only evidence.
+	LISignalingOnly bool `json:"-" yaml:"-" offline:"-"`
+
 	ObservationDomain      uint32 `json:",omitempty"`
 	ObservationDomainKnown bool   `json:",omitempty"`
 	CaptureID              uint64 `json:"-" offline:"-"` // TUI arrival identity; scoped to the active capture/dataset.

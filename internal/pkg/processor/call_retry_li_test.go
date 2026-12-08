@@ -39,7 +39,12 @@ func retrySIPPacket(method string, code uint32, cseq uint64, branch string, medi
 	if strings.Contains(branch, "new-generation") {
 		fromTag = "fresh-caller"
 	}
-	raw := fmt.Sprintf("%s\r\nVia: SIP/2.0/UDP gw.example.invalid;branch=%s\r\nCall-ID: %s\r\nCSeq: %d INVITE\r\nFrom: <%s>;tag=%s\r\nTo: <%s>\r\nContent-Type: application/sdp\r\n\r\n%s", startLine, branch, liRetryCallID, cseq, dirRemoteURI, fromTag, dirTargetURI, sdp)
+	toTag, to := "", "<"+dirTargetURI+">"
+	if code != 0 {
+		toTag = fmt.Sprintf("callee-%d", cseq)
+		to += ";tag=" + toTag
+	}
+	raw := fmt.Sprintf("%s\r\nVia: SIP/2.0/UDP gw.example.invalid;branch=%s\r\nCall-ID: %s\r\nCSeq: %d INVITE\r\nFrom: <%s>;tag=%s\r\nTo: %s\r\nContent-Type: application/sdp\r\n\r\n%s", startLine, branch, liRetryCallID, cseq, dirRemoteURI, fromTag, to, sdp)
 	return &data.CapturedPacket{
 		TimestampNs:    time.Now().UnixNano(),
 		Data:           []byte(raw),
@@ -49,7 +54,7 @@ func retrySIPPacket(method string, code uint32, cseq uint64, branch string, medi
 		Metadata: &data.PacketMetadata{
 			SrcIp: dirCoreAddr, DstIp: dirGWAddr, SrcPort: 5060, DstPort: 5060, Protocol: "SIP",
 			Sip: &data.SIPMetadata{CallId: liRetryCallID, Method: method, CseqMethod: "INVITE", CseqNumber: cseq, ViaBranch: branch, ResponseCode: code,
-				FromUser: "caller", ToUser: "callee", FromUri: dirRemoteURI, ToUri: dirTargetURI, FromTag: fromTag,
+				FromUser: "caller", ToUser: "callee", FromUri: dirRemoteURI, ToUri: dirTargetURI, FromTag: fromTag, ToTag: toTag,
 				MediaPorts: mediaPortsForRetry(mediaPort)},
 		},
 	}

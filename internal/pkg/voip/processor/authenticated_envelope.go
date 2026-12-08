@@ -15,6 +15,7 @@ type EnvelopePolicy struct {
 	ValidateSource func(pipeline.SourceProvenance) error
 	Validate       func(sip.Event) error
 	Match          func(sip.Event) (bool, []string, error)
+	ObserveMedia   func() bool
 }
 
 // ProcessAuthenticatedEnvelope retains the original source kind and capture
@@ -72,7 +73,8 @@ func (p *Processor) ProcessAuthenticatedEnvelope(envelope *pipeline.PacketEnvelo
 			selected, ids, err = policy.Match(event)
 			return err
 		},
-		Match: func(sip.Event) bool { return selected },
+		Match:        func(sip.Event) bool { return selected },
+		ObserveMedia: policy.ObserveMedia,
 	})
 	defer func() { analysis.Discard() }()
 	retained := analysis.TakeRetention()

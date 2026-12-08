@@ -102,6 +102,7 @@ func newTapVoIPRouting(procConfig voipprocessor.Config, streamConfig voip.Config
 	}
 	policies.Policies = normalized
 	grace = effectiveTapVoIPGrace(grace)
+	procConfig.CompletionGrace = grace
 	cfg := mediaadmission.DefaultConfig()
 	if session != nil {
 		cfg = session.Config

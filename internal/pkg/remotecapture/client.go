@@ -27,6 +27,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/signedwire"
 	"github.com/endorses/lippycat/internal/pkg/tlsutil"
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -85,7 +86,9 @@ type Client struct {
 	smsClosed       bool
 	smsExpiryWG     sync.WaitGroup
 	callsMu         sync.RWMutex
-	calls           map[string]*types.CallInfo  // callID -> call state
+	calls           map[string]*types.CallInfo // callID -> call state
+	dialogCalls     *voip.CallAggregator
+	dialogScopes    map[string]remoteDialogScope
 	rtpStats        map[string]*rtpQualityStats // callID -> RTP quality tracking
 	lastCallUpdate  time.Time
 	callUpdateTimer *time.Timer
@@ -279,6 +282,8 @@ func (c *Client) Close() {
 	c.smsClosed = true
 	c.smsAssembler.Close()
 	c.calls = make(map[string]*types.CallInfo)
+	c.dialogCalls = nil
+	c.dialogScopes = nil
 	c.callsMu.Unlock()
 	if c.conn != nil {
 		if err := c.conn.Close(); err != nil {

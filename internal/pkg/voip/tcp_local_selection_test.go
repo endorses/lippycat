@@ -85,8 +85,6 @@ func TestTapLocalStatelessDirectDoesNotMutateTCPStickyProofOrCompleteSibling(t *
 	require.Equal(t, before.Lifetime, after.Lifetime)
 	require.Equal(t, 1, observer.selected)
 	require.Equal(t, 1, observer.validated)
-	h.selections.mu.RLock()
-	defer h.selections.mu.RUnlock()
-	require.Empty(t, h.selections.m)
-	require.Empty(t, h.selections.proofs)
+	require.False(t, proc.SIPSelectionStore().Selected("shared"), "the stateless packet did not renew the retired selection proof")
+	require.Nil(t, h.selections, "native registry is the sole sticky selection owner")
 }

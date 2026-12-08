@@ -31,6 +31,9 @@ func NewSourceAdapter(proc *Processor) *SourceAdapter {
 type SourceProcessResult struct {
 	localSIPSelected bool
 	retention        *sipflow.RetainedResult
+	afterProcess     func()
+	callRejected     bool
+	callRetired      bool
 
 	isVoIP          bool
 	callID          string
@@ -47,8 +50,23 @@ type SourceProcessResult struct {
 // Release ends native-source ownership after normalization or refusal.
 func (r *SourceProcessResult) Release() {
 	if r != nil {
+		if complete := r.TakeAfterProcess(); complete != nil {
+			complete()
+		}
 		r.retention.Release()
 	}
+}
+
+// TakeAfterProcess transfers ordered completion to the processed batch. If a
+// packet is dropped before handoff, Release settles its pending transition.
+func (r *SourceProcessResult) TakeAfterProcess() func() {
+	complete := r.afterProcess
+	r.afterProcess = nil
+	return complete
+}
+
+func (r *SourceProcessResult) CallLifecycleVerdict() (rejected, retired bool) {
+	return r.callRejected, r.callRetired
 }
 func (r *SourceProcessResult) RetentionOwner() *sipretention.Owner {
 	if r == nil || r.retention == nil {
@@ -105,14 +123,24 @@ func (a *SourceAdapter) Process(packet gopacket.Packet) *SourceProcessResult {
 
 // ProcessPacketInfo retains interface identity through SIP metadata observation.
 func (a *SourceAdapter) ProcessPacketInfo(info capture.PacketInfo) *SourceProcessResult {
+	return a.processPacketInfo(info, true)
+}
+
+// ProcessPacketInfoForOutput defers terminal retirement until source output
+// has settled. Immediate-state callers use ProcessPacketInfo instead.
+func (a *SourceAdapter) ProcessPacketInfoForOutput(info capture.PacketInfo) *SourceProcessResult {
+	return a.processPacketInfo(info, false)
+}
+
+func (a *SourceAdapter) processPacketInfo(info capture.PacketInfo, completeTerminal bool) *SourceProcessResult {
 	if a.scoped != nil {
 		child := a.scoped.child(info.Interface)
 		if child == nil {
 			return nil
 		}
-		return child.ProcessPacketInfo(info)
+		return child.processPacketInfo(info, completeTerminal)
 	}
-	return adaptSourceResult(a.proc.ProcessPacketInfo(info))
+	return adaptSourceResult(a.proc.processPacketInfo(info, completeTerminal))
 }
 
 func adaptSourceResult(result *ProcessResult) *SourceProcessResult {
@@ -124,6 +152,9 @@ func adaptSourceResult(result *ProcessResult) *SourceProcessResult {
 	result.retention = nil
 	return &SourceProcessResult{
 		retention:        retention,
+		afterProcess:     result.afterProcess,
+		callRejected:     result.callRejected,
+		callRetired:      result.callRetired,
 		localSIPSelected: result.LocalSIPSelected,
 		isVoIP:           result.IsVoIP,
 		callID:           result.CallID,
@@ -196,6 +227,8 @@ func (a *SourceAdapter) setScopedCompletionHandler(grace time.Duration, handler 
 		return
 	}
 	p := a.proc
+	p.config.CompletionGrace = grace
+	p.nativeCompletionHandler = handler
 	p.SetCompletionHandler(func(call callregistry.Call, reason callregistry.EndReason) {
 		if handler != nil {
 			handler(call, reason)

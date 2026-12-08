@@ -155,6 +155,31 @@ values clear lower-priority settings; an empty path/mode selects runtime default
 and an empty read-key list clears prior keys. Startup never converts plaintext
 automatically.
 
+### Upgrading an LI-enabled tap
+
+1. Stop tap before migrating its managed filter store. Convert existing YAML
+   with `lc migrate filter-store --source-format yaml` or use `--init` for a new
+   empty store. Supply the destination and active key references described in
+   [offline migration](../migrate/README.md#offline-store-migration-and-key-rotation).
+   Preserve the original YAML when migrating to a new path.
+2. Verify the upgraded service's effective `--filter-file`, filter store mode
+   and key references using the precedence above. With LI enabled, `auto`
+   selects encrypted storage. An explicitly configured path still applies and
+   must point to the initialized encrypted store.
+3. If the tap uses persisted LI administrative state, check the configured ADMF
+   endpoint and `--li-admf-sync-on-startup` (`tap.li.admf_sync_on_startup`).
+   The switch defaults to enabled and requires a configured ADMF client to
+   start a sync. Check `li_startup_sync` in `lc show status -P <tap-address>`
+   with the service's usual TLS options. Tap capture readiness and persisted
+   task recovery are separate. Pending or retryable recovery can leave tasks
+   disarmed, including after a partial snapshot. A terminal unsupported
+   response requires X1 provisioning of the unconfirmed tasks. See
+   [ADMF startup recovery](../../docs/LI_INTEGRATION.md#admf-startup-recovery).
+4. Keep the existing X2 and X3 delivery settings during the upgrade unless
+   the receiver has been verified with generated records for each format you
+   plan to enable. Check its handling of earlier queued bytes alongside new
+   output, as described in [LI delivery encoding](#li-delivery-encoding).
+
 ## Structured Protocol Logs
 
 Tap uses the same normalized event and file-log pipeline as `process`. Enable it
@@ -414,6 +439,7 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 - `--replay-count` - Total file-list passes, including the first (default `1`; requires file input)
 - `-f, --filter` - BPF filter expression
 - `-p, --promisc` - Enable promiscuous mode
+- `--pcap-buffer-size` - Requested kernel receive buffer in bytes (default 16 MiB)
 - `-b, --buffer-size` - Packet buffer size (default: 10000)
 - `--sip-buffer-size` - SIP priority-lane size (`0` automatically matches
   `--buffer-size`; default: `0`)
@@ -433,6 +459,10 @@ Tap packet and batch settings accept strict decimal integers: `tap.buffer_size`,
 - `--esp-null` - Decapsulate ESP as NULL-encrypted using ESP trailer/SPI validation (off by default)
 - `--esp-heuristic` - Decapsulate ESP by sniffing payload content for SIP (off by default)
 - `--esp-icv-size` - ESP ICV size in bytes (0, 8, 12, 16; -1 = auto-detect). Requires `--esp-null`
+
+See [live capture backends and receive buffers](../../docs/PERFORMANCE.md#live-capture-backends-and-receive-buffers)
+and [capture and hunter heartbeats](../../docs/PERFORMANCE.md#capture-and-hunter-heartbeats)
+to verify the active backend and interpret packet drops.
 
 ### Management Interface
 
@@ -689,6 +719,12 @@ Native `tap voip` uses `voip.call_expiration_time` for inactive call association
 - `--per-call-pcap-pattern` - Filename pattern (default: `{timestamp}_{callid}.pcap`)
 
 `--sip-retry-window` (default `2m`) keeps a call open after a matched `503` to an INVITE so a distinct INVITE under the same Call-ID can retain signalling and early media. An unanswered failure closes when this window expires. This window is separate from `--pcap-grace-period` for trailing media after call completion, the per-call writer idle timeout, and `--pcap-closed-call-ttl` for completed-call suppression. Older peers without CSeq number and Via branch use ordinary failure finalization.
+
+A CANCEL request and its response leave the INVITE pending. When a matched
+`487` exhausts the pending attempts and no dialog remains active, the call can
+accept a distinct, currently selected attempt during `--pcap-grace-period`.
+Repeated observations keep the original deadline. A matched BYE ends its
+dialog, and the last dialog uses the configured trailing-media grace.
 
 Tap validates the grace period, duplicate-close TTL and SIP retry window
 before opening capture or output. The corresponding environment variables are

@@ -132,8 +132,8 @@ func TestCallAggregator_FailedCallStates(t *testing.T) {
 			name:          "CANCEL",
 			method:        "CANCEL",
 			responseCode:  0,
-			description:   "Call cancelled before answer",
-			expectedState: CallStateCancelled,
+			description:   "CANCEL request leaves the INVITE pending",
+			expectedState: CallStateTrying,
 		},
 		{
 			name:          "486 Busy",
@@ -191,7 +191,11 @@ func TestCallAggregator_FailedCallStates(t *testing.T) {
 			call, exists := ca.GetCall(callID)
 			assert.True(t, exists, "Call should exist")
 			assert.Equal(t, tt.expectedState, call.State, "State should be %s", tt.expectedState.String())
-			assert.NotZero(t, call.EndTime, "End time should be set")
+			if tt.expectedState == CallStateTrying {
+				assert.Zero(t, call.EndTime)
+			} else {
+				assert.NotZero(t, call.EndTime, "End time should be set")
+			}
 		})
 	}
 }

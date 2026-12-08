@@ -39,13 +39,14 @@ func DefaultCallCompletionMonitorConfig() *CallCompletionMonitorConfig {
 
 // pendingCallInfo tracks timing for a call pending closure
 type pendingCallInfo struct {
-	outputGeneration   uint64
-	nativePortLifetime *callregistry.Lifetime
-	scheduledAt        time.Time // When the call was first scheduled for closure
-	rtpExpected        bool      // Whether RTP is expected (call was ACTIVE)
-	reason             CallFinalizationReason
-	attemptVersion     uint64
-	retryFailure       bool
+	outputGeneration    uint64
+	nativePortLifetime  *callregistry.Lifetime
+	scheduledAt         time.Time // When the call was first scheduled for closure
+	rtpExpected         bool      // Whether RTP is expected (call was ACTIVE)
+	reason              CallFinalizationReason
+	attemptVersion      uint64
+	retryFailure        bool
+	awaitedContinuation bool
 }
 
 // VoIPPortCleaner is an interface for cleaning up VoIP port-to-call mappings.
@@ -118,6 +119,7 @@ func NewCallCompletionMonitorWithLifecycle(
 	}
 	if aggregator != nil {
 		aggregator.SetRetryWindow(config.RetryWindow)
+		aggregator.SetCancellationGrace(config.GracePeriod)
 		aggregator.SetClock(config.Now)
 	}
 	if lifecycle == nil && pcapManager != nil {
@@ -216,6 +218,9 @@ func (m *CallCompletionMonitor) processPacketAnalysis(packet *data.CapturedPacke
 	m.mu.Lock()
 	if pending := m.pendingClose[callID]; pending != nil && pending.attemptVersion != call.AttemptVersion {
 		delete(m.pendingClose, callID)
+	}
+	if call.HasContinuationDeadline() && m.pendingClose[callID] == nil {
+		m.scheduleObservedCloseLocked(*call, m.callDecisionTime(callID))
 	}
 	m.mu.Unlock()
 	return true
@@ -316,6 +321,8 @@ func (m *CallCompletionMonitor) monitorLoop() {
 
 // checkEndedCalls looks for calls that have ended and schedules them for closure
 func (m *CallCompletionMonitor) checkEndedCalls() {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
 	// First, process timewait expiry to transition ENDING calls to ENDED
 	// This is necessary because BYE puts calls in ENDING state with a timewait
 	// period before transitioning to ENDED state.
@@ -344,34 +351,28 @@ func (m *CallCompletionMonitor) checkEndedCalls() {
 		// Check if call has ended (any terminal state)
 		if call.State == voip.CallStateEnded || call.State == voip.CallStateFailed ||
 			call.State == voip.CallStateCancelled || call.State == voip.CallStateBusy {
-			if call.State == voip.CallStateFailed && !call.RetryDeadline.IsZero() && now.Before(call.RetryDeadline) {
-				continue
-			}
-			// RTP is expected for successful calls (ENDED state).
-			// Failed/cancelled/busy calls typically don't have RTP.
-			// For ENDED calls, we wait for RTP even if we haven't seen any yet,
-			// because RTP packets may arrive after the SIP BYE.
-			rtpExpected := call.State == voip.CallStateEnded
-
-			pending := &pendingCallInfo{
-				scheduledAt:    now,
-				rtpExpected:    rtpExpected,
-				reason:         CallFinalizationProtocolComplete,
-				attemptVersion: call.AttemptVersion,
-				retryFailure:   call.State == voip.CallStateFailed && !call.RetryDeadline.IsZero(),
-			}
-			if !m.bindNativeFinalizationLocked(call.CallID, pending, m.livePortLifetimeLocked(call.CallID)) {
-				continue
-			}
-			m.pendingClose[call.CallID] = pending
-
-			logger.Debug("Scheduled call PCAP closure",
-				"call_id", call.CallID,
-				"state", call.State.String(),
-				"rtp_expected", rtpExpected,
-				"rtp_packets_seen", call.RTPStats != nil && call.RTPStats.TotalPackets > 0,
-				"grace_period", m.config.GracePeriod)
+			m.scheduleObservedCloseLocked(call, now)
 		}
+	}
+}
+
+// Bind native and output lifetimes while the branch can still continue. A
+// lookup at expiry may already see the old native lifetime as unavailable.
+func (m *CallCompletionMonitor) scheduleObservedCloseLocked(call voip.AggregatedCall, at time.Time) {
+	awaitedContinuation := call.HasContinuationDeadline()
+	if awaitedContinuation {
+		at = call.RetryDeadline
+	}
+	pending := &pendingCallInfo{
+		scheduledAt:         at,
+		rtpExpected:         call.State == voip.CallStateEnded,
+		reason:              CallFinalizationProtocolComplete,
+		attemptVersion:      call.AttemptVersion,
+		retryFailure:        call.State == voip.CallStateFailed && awaitedContinuation,
+		awaitedContinuation: awaitedContinuation,
+	}
+	if m.bindNativeFinalizationLocked(call.CallID, pending, m.livePortLifetimeLocked(call.CallID)) {
+		m.pendingClose[call.CallID] = pending
 	}
 }
 
@@ -455,13 +456,13 @@ func (m *CallCompletionMonitor) processPendingClose() {
 	for callID, info := range m.pendingClose {
 		now := m.callDecisionTime(callID)
 		if info.attemptVersion != 0 && m.aggregator != nil {
-			if call, exists := m.aggregator.GetCall(callID); exists && (call.AttemptVersion != info.attemptVersion || (info.retryFailure && call.State != voip.CallStateFailed)) {
+			if call, exists := m.aggregator.GetCall(callID); !exists || call.AttemptVersion != info.attemptVersion || info.awaitedContinuation && !call.HasContinuationDeadline() {
 				delete(m.pendingClose, callID)
 				continue
 			}
 		}
 		grace := m.config.GracePeriod
-		if info.retryFailure {
+		if info.awaitedContinuation {
 			grace = 0
 		}
 		gracePeriodExpired := !now.Before(info.scheduledAt.Add(grace))
@@ -512,7 +513,7 @@ func (m *CallCompletionMonitor) processPendingClose() {
 	// Close PCAP files outside the lock
 	for _, pending := range toClose {
 		if pending.attemptVersion != 0 && m.aggregator != nil {
-			if call, exists := m.aggregator.GetCall(pending.callID); exists && call.AttemptVersion != pending.attemptVersion {
+			if call, exists := m.aggregator.GetCall(pending.callID); !exists || call.AttemptVersion != pending.attemptVersion {
 				continue
 			}
 		}
@@ -570,7 +571,7 @@ func (m *CallCompletionMonitor) sweepIdleWriters() {
 			return true
 		}
 		call, exists := m.aggregator.GetCall(callID)
-		return exists && call.State == voip.CallStateFailed && !call.RetryDeadline.IsZero() && m.callDecisionTime(callID).Before(call.RetryDeadline)
+		return exists && call.HasContinuationDeadline() && m.callDecisionTime(callID).Before(call.RetryDeadline)
 	})
 	if closed > 0 {
 		logger.Warn("Closed idle per-call PCAP writers",
@@ -593,7 +594,8 @@ func (m *CallCompletionMonitor) discardAllPending() {
 	logger.Info("Discarded pending call PCAP completions on shutdown", "count", len(toClose))
 }
 
-// GetPendingCount returns the number of calls pending closure
+// GetPendingCount counts pending closures, excluding calls that can still
+// accept a distinct continuation.
 func (m *CallCompletionMonitor) GetPendingCount() int {
 	if m == nil {
 		return 0
@@ -601,7 +603,13 @@ func (m *CallCompletionMonitor) GetPendingCount() int {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.pendingClose)
+	count := 0
+	for callID, pending := range m.pendingClose {
+		if !pending.awaitedContinuation || !m.callDecisionTime(callID).Before(pending.scheduledAt) {
+			count++
+		}
+	}
+	return count
 }
 
 // CancelPendingClose cancels a scheduled closure (used if call receives more packets)

@@ -9,6 +9,7 @@ import (
 	"github.com/endorses/lippycat/api/gen/management"
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1311,11 +1312,11 @@ func TestDeriveSIPState_StateTransitions(t *testing.T) {
 			expectedState: "ENDED",
 		},
 		{
-			name:          "CANCEL transitions to CANCELLED",
+			name:          "CANCEL leaves the INVITE pending",
 			initialState:  "RINGING",
 			method:        "CANCEL",
 			responseCode:  0,
-			expectedState: "CANCELLED",
+			expectedState: "RINGING",
 		},
 		{
 			name:          "200 OK transitions RINGING to ACTIVE",
@@ -1332,11 +1333,11 @@ func TestDeriveSIPState_StateTransitions(t *testing.T) {
 			expectedState: "FAILED",
 		},
 		{
-			name:          "5xx error transitions to FAILED",
+			name:          "unscoped 5xx keeps an established dialog",
 			initialState:  "ACTIVE",
 			method:        "",
 			responseCode:  500,
-			expectedState: "FAILED",
+			expectedState: "ACTIVE",
 		},
 	}
 
@@ -1353,6 +1354,49 @@ func TestDeriveSIPState_StateTransitions(t *testing.T) {
 			assert.Equal(t, tt.expectedState, call.State)
 		})
 	}
+}
+
+func TestRemoteDisplayKeepsConfirmedDialogsThroughContinuation(t *testing.T) {
+	now := time.Unix(100, 0)
+	client := &Client{
+		calls:        make(map[string]*types.CallInfo),
+		dialogCalls:  voip.NewCallAggregator(),
+		dialogScopes: make(map[string]remoteDialogScope),
+	}
+	client.dialogCalls.SetClock(func() time.Time { return now })
+	client.dialogCalls.SetCancellationGrace(time.Second)
+	client.dialogCalls.SetBYETimewait(2 * time.Second)
+	const callID = "synthetic-remote"
+	send := func(node, method, cseqMethod string, status uint32, cseq uint64, branch, toTag, state string, domain uint32) {
+		t.Helper()
+		pkt := &data.CapturedPacket{
+			TimestampNs: now.UnixNano(), ObservationDomain: domain, ObservationDomainKnown: true,
+			Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
+				CallId: callID, Method: method, CseqMethod: cseqMethod, ResponseCode: status,
+				CseqNumber: cseq, ViaBranch: branch, FromTag: "synthetic-origin", ToTag: toTag,
+			}},
+		}
+		client.updateCallState(pkt, node)
+		require.Equal(t, state, client.calls[callID].State)
+	}
+	send("first-hop", "INVITE", "INVITE", 0, 1, "initial", "", "TRYING", 1)
+	send("second-hop", "CANCEL", "CANCEL", 0, 1, "initial", "", "TRYING", 1)
+	send("second-hop", "", "CANCEL", 200, 1, "initial", "first-peer", "TRYING", 1)
+	send("second-hop", "", "INVITE", 487, 1, "initial", "first-peer", "TRYING", 2)
+	send("first-hop", "", "INVITE", 487, 1, "initial", "first-peer", "CANCELLED", 1)
+	now = now.Add(500 * time.Millisecond)
+	send("second-hop", "INVITE", "INVITE", 0, 2, "next", "", "TRYING", 1)
+	send("second-hop", "", "INVITE", 200, 2, "next", "second-peer", "ACTIVE", 1)
+	send("first-hop", "", "INVITE", 200, 2, "next", "third-peer", "ACTIVE", 1)
+	send("first-hop", "INVITE", "INVITE", 0, 3, "update", "third-peer", "ACTIVE", 1)
+	send("first-hop", "", "INVITE", 503, 3, "update", "third-peer", "ACTIVE", 1)
+	send("first-hop", "BYE", "BYE", 0, 4, "end-second", "second-peer", "ACTIVE", 1)
+	send("second-hop", "BYE", "BYE", 0, 4, "end-third", "third-peer", "ENDING", 1)
+	now = now.Add(2*time.Second - time.Nanosecond)
+	require.False(t, client.expireDialogsLocked())
+	now = now.Add(time.Nanosecond)
+	require.True(t, client.expireDialogsLocked())
+	require.Equal(t, "ENDED", client.calls[callID].State)
 }
 
 func TestCalculateMOS_Values(t *testing.T) {

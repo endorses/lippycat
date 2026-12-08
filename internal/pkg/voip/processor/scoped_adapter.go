@@ -49,6 +49,7 @@ func NewScopedSourceAdapter(config mediaadmission.Config, children map[mediaadmi
 		domain, child := domain, child
 		child.proc.fileCorrelationDomain = uint32(domain)
 		child.proc.fileCorrelationDomainKnown = true
+		child.proc.config.CompletionGrace = grace
 		child.SetCompletionHandler(func(call callregistry.Call, reason callregistry.EndReason) {
 			state.complete(child, call, reason)
 		})
@@ -236,37 +237,47 @@ func (p *Processor) scheduleScopedCompletion(key string, lifetime callregistry.L
 	if reason == callregistry.EndTimeout {
 		base = state.lastUpdated.Add(p.config.CallTimeout)
 	}
-	completion := &scopedCompletion{deadline: base.Add(grace)}
+	completion := &scopedCompletion{deadline: base.Add(grace), reason: reason, armed: true}
 	state.completion = completion
 	delay := completion.deadline.Sub(now)
 	if delay > 0 && !p.config.ObservationClock.Replay() {
-		completion.wakeup = time.AfterFunc(delay, func() { p.finishCompletionIfDue(key, lifetime) })
+		completion.wakeup = time.AfterFunc(delay, func() { p.finishCompletionIfDue(key, lifetime, completion) })
 	}
 	p.mu.Unlock()
 	if delay <= 0 {
-		p.finishCompletionIfDue(key, lifetime)
+		p.finishCompletionIfDue(key, lifetime, completion)
 	}
 }
 
 type scopedCompletion struct {
-	deadline time.Time
-	wakeup   *time.Timer
+	deadline    time.Time
+	wakeup      *time.Timer
+	reason      callregistry.EndReason
+	continuable bool
+	armed       bool
 }
 
 func (s *callState) completionDue(now time.Time) bool {
-	return s.completion != nil && !now.Before(s.completion.deadline)
+	return s.completion != nil && s.completion.armed && !now.Before(s.completion.deadline)
 }
 
 func (s *callState) completionExpired(clock *observationclock.Clock) bool {
 	return s.completion != nil && s.completionDue(clock.Now())
 }
 
-func (p *Processor) finishCompletionIfDue(key string, lifetime callregistry.Lifetime) {
-	p.mu.RLock()
+func (p *Processor) finishCompletionIfDue(key string, lifetime callregistry.Lifetime, completion *scopedCompletion) {
+	p.eventMu.Lock()
+	defer p.eventMu.Unlock()
+	p.mu.Lock()
 	state := p.calls[key]
-	due := state != nil && state.info.Lifetime == lifetime && state.completionExpired(p.config.ObservationClock)
-	p.mu.RUnlock()
-	if due {
-		p.finalizeCallKeyLifetime(key, lifetime)
+	if state == nil || state.info.Lifetime != lifetime || state.completion != completion || !state.completionExpired(p.config.ObservationClock) {
+		p.mu.Unlock()
+		return
 	}
+	p.retireNativeOriginLocked(state, p.config.ObservationClock.Now())
+	state.release()
+	delete(p.calls, key)
+	delete(p.pendingCompletion, key)
+	p.mu.Unlock()
+	p.registry.Remove(key, completion.reason)
 }

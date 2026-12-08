@@ -105,7 +105,7 @@ func TestLegacyCallWriteRefusalRetainsExpectedNoOpBehavior(t *testing.T) {
 func TestPreparedCallCorrelationOwnerRefusalReturnsError(t *testing.T) {
 	p, _ := preparedAcceptanceProcessor(t)
 	at := time.Unix(100, 0)
-	packet := withOfflineLICapture(t, protocolHandoverSIP(t, at, "INVITE"), at, at, false, false)
+	packet := withOfflineLICapture(t, protocolHandoverSIP(t, at, "RESPONSE"), at, at, false, false)
 	batch := preparedEventBatch(t, packet)
 	capture, err := p.beginPreparedCallCapture(batch)
 	require.NoError(t, err)

@@ -290,17 +290,25 @@ func TestFailoverTCPReplayCannotJoinOtherSourceEpochOrExpiredStream(t *testing.T
 func protocolHandoverSIP(t *testing.T, at time.Time, method string) *data.CapturedPacket {
 	t.Helper()
 	line, cseqMethod, code := method+" sip:callee@example.test SIP/2.0", method, uint32(0)
+	cseq, branch, toTag := uint64(1), "z9hG4bK-handover", ""
 	if method == "RESPONSE" {
 		line, cseqMethod, code = "SIP/2.0 200 OK", "INVITE", 200
+		toTag = "callee"
+	} else if method == "BYE" {
+		cseq, branch, toTag = 2, "z9hG4bK-handover-bye", "callee"
 	}
 	body := ""
 	if method == "INVITE" || method == "RESPONSE" {
 		body = "v=0\r\no=caller 1 1 IN IP4 10.23.0.1\r\ns=synthetic\r\nc=IN IP4 10.23.0.1\r\nt=0 0\r\nm=audio 40000 RTP/AVP 0\r\n"
 	}
-	payload := fmt.Sprintf("%s\r\nVia: SIP/2.0/UDP 10.23.0.1:5060;branch=z9hG4bK-handover\r\nFrom: <sip:caller@example.test>;tag=caller\r\nTo: <sip:callee@example.test>;tag=callee\r\nCall-ID: synthetic-handover\r\nCSeq: 1 %s\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", line, cseqMethod, len(body), body)
+	to := "<sip:callee@example.test>"
+	if toTag != "" {
+		to += ";tag=" + toTag
+	}
+	payload := fmt.Sprintf("%s\r\nVia: SIP/2.0/UDP 10.23.0.1:5060;branch=%s\r\nFrom: <sip:caller@example.test>;tag=caller\r\nTo: %s\r\nCall-ID: synthetic-handover\r\nCSeq: %d %s\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", line, branch, to, cseq, cseqMethod, len(body), body)
 	p := protocolHandoverPacket(t, at, &layers.UDP{SrcPort: 5060, DstPort: 5060}, []byte(payload))
 	p.Metadata.Protocol = "SIP"
-	p.Metadata.Sip = &data.SIPMetadata{CallId: "synthetic-handover", Method: method, ResponseCode: code, CseqMethod: cseqMethod, CseqNumber: 1, ViaBranch: "z9hG4bK-handover", FromUser: "caller", ToUser: "callee", FromUri: "sip:caller@example.test", ToUri: "sip:callee@example.test", FromTag: "caller", ToTag: "callee", MediaPorts: []uint32{40000}}
+	p.Metadata.Sip = &data.SIPMetadata{CallId: "synthetic-handover", Method: method, ResponseCode: code, CseqMethod: cseqMethod, CseqNumber: cseq, ViaBranch: branch, FromUser: "caller", ToUser: "callee", FromUri: "sip:caller@example.test", ToUri: "sip:callee@example.test", FromTag: "caller", ToTag: toTag, MediaPorts: []uint32{40000}}
 	return p
 }
 

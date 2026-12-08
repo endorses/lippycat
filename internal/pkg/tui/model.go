@@ -368,8 +368,7 @@ func (m *Model) PrepareLocalCallAggregator() *LocalCallAggregator {
 		return m.liveCallAggregator
 	case components.CaptureModeOffline:
 		if m.offlineCallAggregator == nil {
-			m.offlineCallAggregator = NewLocalCallAggregator(nil, m.callTracker)
-			m.offlineCallAggregator.offline = true
+			m.offlineCallAggregator = newOfflineLocalCallAggregator(nil, m.callTracker, 0)
 		}
 		return m.offlineCallAggregator
 	default:

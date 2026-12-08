@@ -14,6 +14,7 @@ import (
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
+	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
@@ -47,6 +48,9 @@ func policySIPMetadata(event sharedsip.Event) *data.PacketMetadata {
 // and packet-level selectors can create an independent media allowance.
 type policyCapture struct {
 	releaseSIPResult func()
+	afterProcess     func()
+	callRejected     bool
+	callRetired      bool
 
 	retention     *sipretention.Lease
 	metadataOwner *sipretention.Owner
@@ -149,17 +153,22 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	}
 	selected := direct
 	var lifetime callregistry.Lifetime
+	var rejected, retired bool
+	var nativeResult *voipprocessor.SourceProcessResult
 	var proof *capturepolicy.RemoteCallAssociation
 	if policies.Media == capturepolicy.MediaLocal {
 		if injected != nil {
 			lifetime = injected.CallLifetime
+			rejected, retired = injected.CallLifecycleRejected, injected.CallLifecycleRetired
 			selected = direct || lifetime != (callregistry.Lifetime{})
 		} else if voipProc != nil {
-			result := voipProc.ProcessPacketInfo(info)
+			result := voipProc.ProcessPacketInfoForOutput(info)
 			defer result.Release()
+			nativeResult = result
 			selected = result != nil && result.IsVoIPPacket() && result.GetMetadata() != nil && result.GetMetadata().Sip != nil
 			if result != nil {
 				lifetime = result.GetCallLifetime()
+				rejected, retired = result.CallLifecycleVerdict()
 				if evaluated, matched, ids := result.FilterVerdict(); evaluated {
 					direct, directIDs = matched, ids
 				}
@@ -207,7 +216,10 @@ func (s *LocalSource) policyPacket(info capture.PacketInfo, injected *InjectedPa
 	result.InheritedMatchedFilterIds = composeFilterIDs(inherited, nil)
 	result.MatchedFilterIds = composeFilterIDs(directIDs, inherited)
 	transferred = true
-	accepted := &policyCapture{packet: result, observed: info, retention: parsedClaim, metadataOwner: owner}
+	accepted := &policyCapture{packet: result, observed: info, retention: parsedClaim, metadataOwner: owner, callRejected: rejected, callRetired: retired}
+	if nativeResult != nil {
+		accepted.afterProcess = nativeResult.TakeAfterProcess()
+	}
 	if policies.Media == capturepolicy.MediaProcessor {
 		required := policies.Signalling == capturepolicy.SignallingMatched && (originalDirect != nil || !direct)
 		accepted.check = s.policyReleaseCheck(info, &event, proof, required, originalDirect)
@@ -223,6 +235,9 @@ func currentTCPDirect(filter ApplicationFilter, frozen capturepolicy.FilterSelec
 }
 
 func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) {
+	if accepted != nil && accepted.afterProcess != nil {
+		after = accepted.afterProcess
+	}
 	releaseTransferred := false
 	defer func() {
 		if !releaseTransferred && accepted != nil {
@@ -280,6 +295,8 @@ func (s *LocalSource) appendPolicyPacket(accepted *policyCapture, after func()) 
 	if encodedClaim != nil {
 		envelope.SIPRetention = encodedClaim
 	}
+	envelope.CallLifecycleRejected = envelope.CallLifecycleRejected || accepted.callRejected
+	envelope.CallLifecycleRetired = envelope.CallLifecycleRetired || accepted.callRetired
 	if accepted.retention != nil || accepted.releaseSIPResult != nil {
 		previousRelease := envelope.ReleaseSIPResult
 		envelope.ReleaseSIPResult = func() {

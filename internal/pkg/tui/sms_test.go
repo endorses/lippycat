@@ -160,7 +160,9 @@ func TestLocalSMSIdleNotificationExpiresLiveButNotOfflineCapture(t *testing.T) {
 	for _, replay := range []bool{false, true} {
 		t.Run(fmt.Sprint(replay), func(t *testing.T) {
 			aggregator := NewLocalCallAggregator(nil, nil)
-			aggregator.offline = replay
+			if replay {
+				aggregator = newOfflineLocalCallAggregator(nil, nil, 0)
+			}
 			defer aggregator.Stop()
 			packet := &types.PacketDisplay{Timestamp: time.Now().Add(-6 * time.Minute), VoIPData: &types.VoIPMetadata{CallID: "one", Method: "MESSAGE", SMS: &sms.Message{Status: sms.StatusDecoded, Text: "partial", Direction: sms.DirectionMO, To: "+123", Concat: &sms.Concatenation{Reference: 42, ReferenceBits: 8, Part: 1, Total: 2}}}}
 			aggregator.ProcessPacket(packet)

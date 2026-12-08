@@ -9,6 +9,7 @@ import (
 
 	"github.com/endorses/lippycat/api/gen/data"
 	"github.com/endorses/lippycat/internal/pkg/types"
+	"github.com/endorses/lippycat/internal/pkg/voip"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -310,6 +311,88 @@ func TestCallStateTransitions(t *testing.T) {
 
 	calls = cc.GetCorrelatedCalls()
 	assert.Equal(t, CallStateEnded, calls[0].State, "Should be ENDED after BYE")
+}
+
+func TestCorrelatedDisplayPreservesOtherAcceptedLegs(t *testing.T) {
+	cc := NewCallCorrelator()
+	defer cc.Stop()
+	aggregator := voip.NewCallAggregator()
+	at := time.Unix(100, 0)
+	send := func(id, method, cseqMethod string, status uint32, cseq uint64, branch, toTag string) {
+		t.Helper()
+		pkt := &data.CapturedPacket{TimestampNs: at.UnixNano(), Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
+			CallId: id, Method: method, CseqMethod: cseqMethod, ResponseCode: status,
+			CseqNumber: cseq, ViaBranch: branch, FromTag: "synthetic-origin", ToTag: toTag,
+		}}}
+		require.True(t, aggregator.AcceptSIP(pkt.Metadata.Sip))
+		aggregator.ProcessPacket(pkt, "synthetic-node")
+		if toTag != "" {
+			require.True(t, cc.processAcceptedPacketAnalysis(pkt, "synthetic-node", "", "", aggregator))
+		}
+	}
+	for _, id := range []string{"first-leg", "second-leg"} {
+		send(id, "INVITE", "INVITE", 0, 1, id+"-invite", "")
+		send(id, "", "INVITE", 200, 1, id+"-invite", "synthetic-peer")
+	}
+	calls := cc.GetCorrelatedCalls()
+	require.Len(t, calls, 1)
+	require.Equal(t, CallStateEstablished, calls[0].State)
+	send("first-leg", "INVITE", "INVITE", 0, 2, "update", "synthetic-peer")
+	send("first-leg", "", "INVITE", 503, 2, "update", "synthetic-peer")
+	require.Equal(t, CallStateEstablished, cc.GetCorrelatedCalls()[0].State)
+	send("first-leg", "BYE", "BYE", 0, 3, "first-bye", "synthetic-peer")
+	require.Equal(t, CallStateEstablished, cc.GetCorrelatedCalls()[0].State)
+	send("second-leg", "BYE", "BYE", 0, 2, "second-bye", "synthetic-peer")
+	require.Equal(t, CallStateEnded, cc.GetCorrelatedCalls()[0].State)
+}
+
+func TestCorrelatedDisplayProjectsUntaggedAcceptedContinuation(t *testing.T) {
+	cc := NewCallCorrelator()
+	defer cc.Stop()
+	aggregator := voip.NewCallAggregator()
+	at := time.Unix(100, 0)
+	aggregator.SetClock(func() time.Time { return at })
+	const callID = "synthetic-correlated-continuation"
+	packet := func(method string, response uint32, cseq uint64, branch, toTag string) *data.CapturedPacket {
+		return &data.CapturedPacket{TimestampNs: at.UnixNano(), Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
+			CallId: callID, Method: method, CseqMethod: "INVITE", ResponseCode: response,
+			CseqNumber: cseq, ViaBranch: branch, FromTag: "synthetic-origin", ToTag: toTag,
+		}}}
+	}
+	accept := func(pkt *data.CapturedPacket) {
+		t.Helper()
+		require.True(t, aggregator.AcceptSIP(pkt.Metadata.Sip))
+		aggregator.ProcessPacket(pkt, "synthetic-node")
+		require.True(t, canProjectCallCorrelation(pkt.Metadata.Sip))
+	}
+	initial := packet("INVITE", 0, 1, "initial", "")
+	accept(initial)
+	require.True(t, cc.processAcceptedPacketAnalysis(initial, "synthetic-node", "", "", aggregator))
+	require.Empty(t, cc.GetCorrelatedCalls(), "an early INVITE cannot create a correlation")
+	at = at.Add(time.Second)
+	failed := packet("", 487, 1, "initial", "first-peer")
+	accept(failed)
+	require.True(t, cc.processAcceptedPacketAnalysis(failed, "synthetic-node", "", "", aggregator))
+	calls := cc.GetCorrelatedCalls()
+	require.Len(t, calls, 1)
+	require.Equal(t, CallStateEnded, calls[0].State)
+	require.Equal(t, 1, calls[0].CallLegs[callID].PacketCount)
+
+	at = at.Add(time.Second)
+	continuation := packet("INVITE", 0, 2, "next", "")
+	accept(continuation)
+	require.False(t, cc.processAcceptedPacketAnalysis(continuation, "synthetic-node", "", "retired-owner", aggregator))
+	require.True(t, cc.processAcceptedPacketAnalysis(continuation, "synthetic-node", "unrelated-scope", "", aggregator))
+	require.Equal(t, CallStateEnded, cc.GetCorrelatedCalls()[0].State)
+	require.True(t, cc.processAcceptedPacketAnalysis(continuation, "synthetic-node", "", "", aggregator))
+	require.True(t, cc.processAcceptedPacketAnalysis(continuation, "synthetic-node", "", "", aggregator))
+	calls = cc.GetCorrelatedCalls()
+	require.Len(t, calls, 1)
+	require.Equal(t, CallStateTrying, calls[0].State, "continuation is visible before a tagged reply")
+	leg := calls[0].CallLegs[callID]
+	require.Equal(t, "INVITE", leg.Method)
+	require.Zero(t, leg.ResponseCode)
+	require.Equal(t, 2, leg.PacketCount, "the same accepted transition projects once")
 }
 
 // TestCleanupStaleCalls tests that stale calls are removed

@@ -105,8 +105,11 @@ type InjectedPacket struct {
 	SIPRetentionOwner *sipretention.Owner
 
 	CallLifetime callregistry.Lifetime
-	PacketInfo   capture.PacketInfo
-	Metadata     *data.PacketMetadata
+	// These native decisions may only be supplied by the local SIP registry.
+	CallLifecycleRejected bool
+	CallLifecycleRetired  bool
+	PacketInfo            capture.PacketInfo
+	Metadata              *data.PacketMetadata
 	// AfterProcess runs after the packet's batch has traversed the processor
 	// pipeline. It is used for lifecycle transitions that must follow the final
 	// packet's processing and synchronous output writes.
@@ -1374,6 +1377,7 @@ func (s *LocalSource) processTCPInjection(injectedPkt InjectedPacket) {
 	}
 	envelope.SIPRetention = metadataClaim
 	envelope.ReleaseSIPResult = injectedPkt.ReleaseSIPResult
+	envelope.CallLifecycleRejected, envelope.CallLifecycleRetired = injectedPkt.CallLifecycleRejected, injectedPkt.CallLifecycleRetired
 	releaseTransferred = true
 	if original := injectedPkt.LocalSignalling; original != nil {
 		callID := pbPkt.GetMetadata().GetSip().GetCallId()
@@ -1604,7 +1608,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		}
 	}()
 	if voipProc != nil {
-		if result := voipProc.ProcessPacketInfo(pktInfo); result != nil {
+		if result := voipProc.ProcessPacketInfoForOutput(pktInfo); result != nil {
 			retainedVoIP = result
 			voipCallID = result.GetCallID()
 			voipCorrelationKey = result.GetCorrelationKey()
@@ -1765,7 +1769,10 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 		return
 	}
 	envelope.SIPRetention = metadataClaim
+	var afterProcess func()
 	if retainedVoIP != nil {
+		envelope.CallLifecycleRejected, envelope.CallLifecycleRetired = retainedVoIP.CallLifecycleVerdict()
+		afterProcess = retainedVoIP.TakeAfterProcess()
 		envelope.ReleaseSIPResult = retainedVoIP.Release
 		retainedVoIP = nil
 	}
@@ -1791,7 +1798,7 @@ func (s *LocalSource) processCapturedPacket(pktInfo capture.PacketInfo, tcpAssem
 	}
 	// A packet is forwarded only after it can be admitted to a batch.
 	check, proof := s.smsSelectionChecks(pktInfo, voipLifetime)
-	s.appendEnvelopeWithMultipartProof(envelope, nil, nil, check, proof)
+	s.appendEnvelopeWithMultipartProof(envelope, nil, afterProcess, check, proof)
 
 }
 

@@ -119,6 +119,61 @@ func TestSelectedCallMovesSourcesWithoutNewSignalling(t *testing.T) {
 	require.Equal(t, callregistry.MediaUnresolved, result.Process.MediaResolution.Status)
 }
 
+func TestSelectedAttemptsKeepOwnershipThroughCancellationAndContinuation(t *testing.T) {
+	allowContinuation := false
+	tracker, clock := trackerFixture(t, func(config *Config) {
+		base := config.Match
+		config.Match = func(event sip.Event, envelope *pipeline.PacketEnvelope, source Source) (Selection, error) {
+			selection, err := base(event, envelope, source)
+			if event.ViaBranch == "z9hG4bK-continue" && !allowContinuation {
+				selection = Selection{}
+			}
+			return selection, err
+		}
+	})
+	first := process(t, tracker, clock, "hunter-a", invite("alice-tag"))
+	lifetime := first.Call.Info.Lifetime
+	cancel := message("CANCEL sip:bob@example.invalid SIP/2.0", "alice-tag", "", "z9hG4bK-invite", 1, "CANCEL", "")
+	cancelOK := message("SIP/2.0 200 OK", "alice-tag", "bob-tag", "z9hG4bK-invite", 1, "CANCEL", "")
+	require.False(t, process(t, tracker, clock, "hunter-b", cancel).Call.Completing)
+	require.False(t, process(t, tracker, clock, "hunter-b", cancelOK).Call.Completing)
+
+	failed := message("SIP/2.0 487 Request Terminated", "alice-tag", "bob-tag", "z9hG4bK-invite", 1, "INVITE", "")
+	ending := process(t, tracker, clock, "hunter-b", failed).Call
+	require.True(t, ending.Completing)
+	require.Equal(t, clock.Now().Add(2*time.Second), ending.CompletionDeadline)
+	clock.Advance(time.Second)
+	require.Equal(t, ending.CompletionDeadline, process(t, tracker, clock, "hunter-a", failed).Call.CompletionDeadline)
+
+	next := message("INVITE sip:bob@example.invalid SIP/2.0", "alice-tag", "", "z9hG4bK-continue", 1, "INVITE", "v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 40002 RTP/AVP 0\r\n")
+	envelope, source := udpEnvelope(t, clock, "hunter-b", 1, next, false)
+	_, err := tracker.Process(envelope, source)
+	require.ErrorIs(t, err, ErrDialog)
+	require.Equal(t, ending.CompletionDeadline, tracker.Snapshot()[0].CompletionDeadline)
+
+	allowContinuation = true
+	continued := process(t, tracker, clock, "hunter-b", next).Call
+	require.Equal(t, lifetime, continued.Info.Lifetime)
+	require.False(t, continued.Completing)
+	require.True(t, continued.CompletionDeadline.IsZero())
+	clock.Advance(time.Second)
+	tracker.Sweep()
+	require.Equal(t, lifetime, tracker.Snapshot()[0].Info.Lifetime)
+
+	answer := message("SIP/2.0 200 OK", "alice-tag", "other-bob-tag", "z9hG4bK-continue", 1, "INVITE", "v=0\r\nc=IN IP4 192.0.2.2\r\nm=audio 50002 RTP/AVP 0\r\n")
+	require.Equal(t, lifetime, process(t, tracker, clock, "hunter-a", answer).Call.Info.Lifetime)
+	bye := message("BYE sip:bob@example.invalid SIP/2.0", "alice-tag", "other-bob-tag", "z9hG4bK-bye", 3, "BYE", "")
+	require.True(t, process(t, tracker, clock, "hunter-a", bye).Call.Completing)
+	clock.Advance(2 * time.Second)
+	tracker.Sweep()
+	require.Empty(t, tracker.Snapshot())
+	_, err = tracker.Process(envelope, source)
+	require.ErrorIs(t, err, ErrRetired)
+	require.Empty(t, tracker.Snapshot())
+	replacement := process(t, tracker, clock, "hunter-b", invite("new-tag"))
+	require.NotEqual(t, lifetime, replacement.Call.Info.Lifetime)
+}
+
 func TestWrongTagsAndTransactionsCannotMutateOrEndCall(t *testing.T) {
 	tracker, clock := trackerFixture(t, nil)
 	process(t, tracker, clock, "hunter-a", invite("alice-tag"))

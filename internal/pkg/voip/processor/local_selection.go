@@ -2,6 +2,7 @@ package processor
 
 import (
 	"fmt"
+
 	"github.com/endorses/lippycat/internal/pkg/capture"
 	"github.com/endorses/lippycat/internal/pkg/clockdomain"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
@@ -26,10 +27,9 @@ func (p *Processor) LocalSIPAllowed(event sharedsip.Event, envelope *pipeline.Pa
 	p.mu.RLock()
 	state := p.calls[p.callKey(event.CallID, scope)]
 	qualified := p.localCallCurrentLocked(p.callKey(event.CallID, scope), state) && state.localSIPQualified
-	compatible := state == nil || compatibleLocalDialog(state.metadata, event)
+	compatible := state == nil || state.matchesLocalDialog(event)
 	p.mu.RUnlock()
 	return p.config.LocalSIPSelector.MatchHeaders(event.Headers) || compatible && qualified
-
 }
 
 func (p *Processor) locallyQualifiedKey(key string) bool {
@@ -76,6 +76,9 @@ func (p *Processor) ObserveQualifiedLocalSIP(event sharedsip.Event, envelope *pi
 			return validateCallID(e.CallID)
 		}})
 	defer analysis.Discard()
+	if attachment, ok := analysis.Attachment.(processorSIPAttachment); ok && attachment.afterProcess != nil {
+		attachment.afterProcess()
+	}
 	return analysis.Stage.Outcome == pipeline.OutcomeAccepted
 }
 
@@ -96,7 +99,15 @@ func (p *Processor) LocalDialogQualified(envelope *pipeline.PacketEnvelope, call
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	state := p.calls[p.callKey(callID, scope)]
-	return p.localCallCurrentLocked(p.callKey(callID, scope), state) && state.localSIPQualified && state.metadata != nil && state.metadata.FromTag == fromTag && state.metadata.ToTag == toTag
+	if !p.localCallCurrentLocked(p.callKey(callID, scope), state) || !state.localSIPQualified {
+		return false
+	}
+	if state.dialog.Known() {
+		message := nativeDialogMessage(sharedsip.Event{FromTag: fromTag, ToTag: toTag})
+		return state.dialog.HasActiveDialog(message) || state.completion != nil && !state.completion.continuable &&
+			!state.completionExpired(p.config.ObservationClock) && state.dialog.HasDialog(message)
+	}
+	return state.metadata != nil && state.metadata.FromTag == fromTag && state.metadata.ToTag == toTag
 }
 func (p *Processor) localSelectionEnvelope(info capture.PacketInfo) *pipeline.PacketEnvelope {
 	kind := pipeline.SourceLiveCapture

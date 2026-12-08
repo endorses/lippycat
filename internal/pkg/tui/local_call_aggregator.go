@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/endorses/lippycat/internal/pkg/detector/observationclock"
 	"github.com/endorses/lippycat/internal/pkg/logger"
 	"github.com/endorses/lippycat/internal/pkg/types"
 	"github.com/endorses/lippycat/internal/pkg/voip"
@@ -36,8 +37,8 @@ const rtpStalenessThreshold = 10 * time.Second
 // LocalCallAggregator wraps voip.CallAggregator for TUI local capture modes (live and offline)
 type LocalCallAggregator struct {
 	stopped         atomic.Bool
-	silent          bool // Offline indexing installs one final bounded snapshot.
-	offline         bool // Replay advances expiry only with the capture clock.
+	silent          bool                    // Offline indexing installs one final bounded snapshot.
+	replayClock     *observationclock.Clock // Replay advances only with ordered capture observations.
 	aggregator      *voip.CallAggregator
 	program         *tea.Program
 	callTracker     *CallTracker
@@ -66,6 +67,22 @@ func NewLocalCallAggregator(program *tea.Program, tracker *CallTracker) *LocalCa
 	}
 }
 
+func newOfflineLocalCallAggregator(program *tea.Program, tracker *CallTracker, maxCalls int) *LocalCallAggregator {
+	lca := NewLocalCallAggregator(program, tracker)
+	if maxCalls > 0 {
+		lca.aggregator = voip.NewCallAggregatorWithCapacity(maxCalls)
+	}
+	lca.replayClock = observationclock.NewReplay()
+	lca.aggregator.SetClock(lca.replayClock.Now)
+	return lca
+}
+
+func (lca *LocalCallAggregator) observeReplay(at time.Time) {
+	if lca.replayClock != nil {
+		lca.replayClock.Advance(at)
+	}
+}
+
 // SetProgram attaches the Bubble Tea program that receives call updates. It must
 // be called before Start or packet processing begins when the aggregator was
 // constructed before tea.NewProgram.
@@ -75,7 +92,11 @@ func (lca *LocalCallAggregator) SetProgram(program *tea.Program) {
 
 // ProcessPacket processes a packet and updates call state
 func (lca *LocalCallAggregator) ProcessPacket(pkt *types.PacketDisplay) {
-	if lca.stopped.Load() || pkt.VoIPData == nil {
+	if lca.stopped.Load() {
+		return
+	}
+	lca.observeReplay(pkt.Timestamp)
+	if pkt.VoIPData == nil {
 		return
 	}
 
@@ -119,10 +140,10 @@ func (lca *LocalCallAggregator) notifyCallUpdates() {
 	if lca.stopped.Load() {
 		return
 	}
-	if !lca.offline && !lca.silent {
+	if lca.replayClock == nil && !lca.silent {
 		lca.aggregator.ExpireSMS(time.Now())
 	}
-	calls := lca.aggregator.GetCalls()
+	calls := lca.GetCalls()
 
 	lca.mu.Lock()
 	if lca.stopped.Load() {
@@ -333,6 +354,7 @@ func (lca *LocalCallAggregator) Stop() {
 
 // GetCalls returns all tracked calls
 func (lca *LocalCallAggregator) GetCalls() []voip.AggregatedCall {
+	lca.aggregator.ProcessTimewaitExpiry()
 	return lca.aggregator.GetCalls()
 }
 

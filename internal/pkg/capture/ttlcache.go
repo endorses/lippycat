@@ -88,6 +88,16 @@ func (c *ttlCache[K, V]) Load(key K) (V, bool) {
 	return entry.value, true
 }
 
+// Delete removes a key and releases its reservation, including for expired entries.
+func (c *ttlCache[K, V]) Delete(key K) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; exists {
+		delete(c.entries, key)
+		c.budget.used.Add(-1)
+	}
+}
+
 // Sweep removes all entries that have reached their TTL and returns the count removed.
 func (c *ttlCache[K, V]) Sweep() int {
 	c.mu.Lock()

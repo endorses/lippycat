@@ -117,8 +117,12 @@ func (p *Processor) initMediaControl() error {
 	if err = r.refreshMatcherLocked(p); err != nil {
 		return err
 	}
+	retryWindow := DefaultCallCompletionMonitorConfig().RetryWindow
+	if p.config.CallCompletionMonitorConfig != nil && p.config.CallCompletionMonitorConfig.RetryWindow > 0 {
+		retryWindow = p.config.CallCompletionMonitorConfig.RetryWindow
+	}
 	r.tracker, err = callselection.New(callselection.Config{
-		Domains: domains, Limits: limits, TrailingGrace: cfg.TrailingGrace,
+		Domains: domains, Limits: limits, TrailingGrace: cfg.TrailingGrace, RetryWindow: retryWindow,
 		Processor: voipprocessor.Config{MaxCalls: cfg.MaxRules, MaxEndpointsPerCall: cfg.MaxEndpointsPerRule, MaxEndpointAssociations: cfg.MaxEndpoints, CallTimeout: cfg.CallTimeout},
 		Authorize: func(source callselection.Source) error {
 			if _, ok := p.mediaMapping(source.NodeID, source.InterfaceName); !ok {
@@ -250,6 +254,7 @@ func (p *Processor) processMediaControl(batch *source.PacketBatch) {
 		if result.Process == nil {
 			if err != nil {
 				envelope.CallLifecycleRejected = true
+				envelope.CallLifecycleRetired = errors.Is(err, callselection.ErrRetired)
 			}
 			continue
 		}

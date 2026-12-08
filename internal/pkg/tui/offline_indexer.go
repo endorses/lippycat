@@ -268,12 +268,8 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 			return nil, fmt.Errorf("offline TLS keys: %w", err)
 		}
 	}
-	agg := NewLocalCallAggregator(nil, session.Tracker)
+	agg := newOfflineLocalCallAggregator(nil, session.Tracker, cfg.MaxCalls)
 	agg.silent = true
-	agg.offline = true
-	if cfg.MaxCalls > 0 {
-		agg.aggregator = voip.NewCallAggregatorWithCapacity(cfg.MaxCalls)
-	}
 	flows := newOfflineSIPFlows()
 	protocols := detector.NewReplayWithDefaultSignatures()
 	defer protocols.Shutdown()
@@ -383,6 +379,7 @@ func indexOfflineDatasetPrepared(ctx context.Context, storage *offline.Storage, 
 		env := &replayEnvelope
 		captureadapter.ResetFromPacketInfo(env, info, pipeline.SourcePCAPReplay)
 		protocols.AdvanceObservation(env.CaptureTime)
+		agg.observeReplay(env.CaptureTime)
 		flows.advance(protocols.ObservationClock().Now())
 		if sipFactory != nil {
 			sipFactory.LastEvent = nil

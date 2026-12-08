@@ -138,7 +138,7 @@ func identityTransportParse(t *testing.T, f identitySyntheticSIP, transport stri
 	// The processor's metadata conversion verifies RawSIP against the actual
 	// transport message, exactly as for locally captured or forwarded packets.
 	frame := liTestSIPFrame(t, raw, transport == "tcp-segmented")
-	metadata := sipMetadataForLI(&data.CapturedPacket{Data: frame, LinkType: uint32(layers.LinkTypeEthernet), Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
+	metadata, _ := sipMetadataForLI(&data.CapturedPacket{Data: frame, LinkType: uint32(layers.LinkTypeEthernet), Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
 		CallId: event.CallID, Method: event.Method, CseqMethod: event.CSeqMethod, CseqNumber: event.CSeqNumber, ViaBranch: event.ViaBranch,
 		ResponseCode: uint32(event.ResponseCode), FromUri: event.From, ToUri: event.To, FromTag: event.FromTag, ToTag: event.ToTag,
 	}}})

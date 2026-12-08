@@ -46,6 +46,8 @@ func (cs CallState) String() string {
 
 // CallLeg represents one leg of a multi-hop call
 type CallLeg struct {
+	state        CallState
+	continuation *correlatedContinuation
 	CallID       string
 	HunterID     string
 	SrcIP        string
@@ -55,6 +57,12 @@ type CallLeg struct {
 	PacketCount  int
 	StartTime    time.Time
 	LastSeen     time.Time
+}
+
+type correlatedContinuation struct {
+	fromTag string
+	start   time.Time
+	version uint64
 }
 
 // CorrelatedCall represents a call tracked across multiple hops
@@ -156,6 +164,34 @@ func (cc *CallCorrelator) processPacketScoped(packet *data.CapturedPacket, hunte
 // processPacketAnalysis separates correlation identity from the pass clock shared
 // by merged file namespaces. A nonempty clock owner must already be active.
 func (cc *CallCorrelator) processPacketAnalysis(packet *data.CapturedPacket, hunterID, namespace, clockOwner string) bool {
+	return cc.processPacketWithCallState(packet, hunterID, namespace, clockOwner, nil)
+}
+
+func (cc *CallCorrelator) processAcceptedPacketAnalysis(packet *data.CapturedPacket, hunterID, namespace, clockOwner string, aggregator *voip.CallAggregator) bool {
+	sip := packet.GetMetadata().GetSip()
+	var acceptedCall *voip.AggregatedCall
+	if aggregator != nil && sip != nil {
+		acceptedCall, _ = aggregator.GetCall(sip.CallId)
+	}
+	if sip != nil && sip.ToTag == "" {
+		if !canProjectCallCorrelation(sip) {
+			return false
+		}
+		// The initial attempt, its final response, and the continuation all
+		// precede this projection. An ordinary first INVITE needs no lookup.
+		if acceptedCall == nil || acceptedCall.State != voip.CallStateTrying || acceptedCall.AttemptVersion == 0 || acceptedCall.PacketCount < 3 {
+			return true
+		}
+	}
+	return cc.processPacketWithCallState(packet, hunterID, namespace, clockOwner, acceptedCall)
+}
+
+func canProjectCallCorrelation(sip *data.SIPMetadata) bool {
+	return sip != nil && sip.CallId != "" && sip.FromTag != "" &&
+		(sip.ToTag != "" || sip.Method == "INVITE" && sip.ResponseCode == 0 && sip.CseqNumber != 0 && sip.ViaBranch != "")
+}
+
+func (cc *CallCorrelator) processPacketWithCallState(packet *data.CapturedPacket, hunterID, namespace, clockOwner string, acceptedCall *voip.AggregatedCall) bool {
 	if packet == nil || packet.Metadata == nil || packet.Metadata.Sip == nil {
 		return false
 	}
@@ -180,8 +216,9 @@ func (cc *CallCorrelator) processPacketAnalysis(packet *data.CapturedPacket, hun
 	fromTag := sip.FromTag
 	toTag := sip.ToTag
 
-	// Handle early dialog: defer correlation until ToTag is available
-	if toTag == "" {
+	// Only the authoritative aggregate can project an early continuation into
+	// an existing group. Direct callers still need the complete tag pair.
+	if toTag == "" && acceptedCall == nil {
 		logger.Debug("SIP packet without ToTag (early dialog), skipping correlation",
 			"call_id", sip.CallId,
 			"method", sip.Method,
@@ -189,13 +226,15 @@ func (cc *CallCorrelator) processPacketAnalysis(packet *data.CapturedPacket, hun
 		return false
 	}
 
-	// Generate correlation ID from normalized tag pair
-	tagCorrelationID := generateCorrelationID(fromTag, toTag)
-	if tagCorrelationID == "" {
-		return false
-	}
-	if namespace != "" {
-		tagCorrelationID = generateCorrelationID(namespace, tagCorrelationID)
+	var tagCorrelationID string
+	if toTag != "" {
+		tagCorrelationID = generateCorrelationID(fromTag, toTag)
+		if tagCorrelationID == "" {
+			return false
+		}
+		if namespace != "" {
+			tagCorrelationID = generateCorrelationID(namespace, tagCorrelationID)
+		}
 	}
 
 	// Prefer full URIs if available, fallback to username only
@@ -230,6 +269,10 @@ func (cc *CallCorrelator) processPacketAnalysis(packet *data.CapturedPacket, hun
 		windowAt = retainedAt
 	} else {
 		retainedAt = cc.now()
+	}
+	if toTag == "" {
+		cc.projectEarlyContinuationLocked(sip, namespace, clockOwner, acceptedCall, timestamp, retainedAt, clock == nil || clock.Known())
+		return true
 	}
 
 	// Try to find an existing call by tag correlation ID first
@@ -343,8 +386,42 @@ func (cc *CallCorrelator) processPacketAnalysis(packet *data.CapturedPacket, hun
 	// Update call state
 	call.LastSeen = timestamp
 	call.decisionSeen, call.decisionKnown = retainedAt, clock == nil || clock.Known()
-	cc.updateCallState(call, sip.Method, sip.ResponseCode)
+	if acceptedCall != nil {
+		leg.state = correlatedLegState(acceptedCall.State)
+		if acceptedCall.HasContinuationDeadline() && acceptedCall.AttemptVersion != 0 &&
+			sip.CseqMethod == "INVITE" && (sip.ResponseCode == 487 || sip.ResponseCode == 503) {
+			leg.continuation = &correlatedContinuation{fromTag: fromTag, start: acceptedCall.StartTime, version: acceptedCall.AttemptVersion}
+		} else if !acceptedCall.HasContinuationDeadline() {
+			leg.continuation = nil
+		}
+	} else {
+		updateLegacyLegState(leg, sip.Method, sip.CseqMethod, sip.ResponseCode)
+	}
+	cc.updateCallState(call, leg)
 	return true
+}
+
+func (cc *CallCorrelator) projectEarlyContinuationLocked(sip *data.SIPMetadata, namespace, clockOwner string, acceptedCall *voip.AggregatedCall, timestamp, retainedAt time.Time, decisionKnown bool) {
+	for _, call := range cc.calls {
+		if call.analysisRetired || call.analysisOwner != clockOwner || call.analysisScope != namespace {
+			continue
+		}
+		leg := call.CallLegs[sip.CallId]
+		if leg == nil || leg.continuation == nil {
+			continue
+		}
+		before := leg.continuation
+		if before.fromTag != sip.FromTag || !before.start.Equal(acceptedCall.StartTime) || before.version >= acceptedCall.AttemptVersion {
+			continue
+		}
+		leg.state = CallStateTrying
+		leg.continuation = nil
+		leg.Method, leg.ResponseCode = sip.Method, 0
+		leg.PacketCount++
+		leg.LastSeen, call.LastSeen = timestamp, timestamp
+		call.decisionSeen, call.decisionKnown = retainedAt, decisionKnown
+		cc.updateCallState(call, leg)
+	}
 }
 
 // ProcessPacketDisplay processes a PacketDisplay (for TUI offline mode)
@@ -464,36 +541,79 @@ func (cc *CallCorrelator) ProcessPacketDisplay(pkt *types.PacketDisplay, nodeID 
 	// Update call state
 	call.LastSeen = pkt.Timestamp
 	call.decisionSeen, call.decisionKnown = cc.now(), true
-	cc.updateCallState(call, voip.Method, leg.ResponseCode)
+	updateLegacyLegState(leg, voip.Method, voip.CSeqMethod, leg.ResponseCode)
+	cc.updateCallState(call, leg)
 }
 
-// updateCallState updates the call state based on SIP method and response code
-func (cc *CallCorrelator) updateCallState(call *CorrelatedCall, method string, responseCode uint32) {
-	oldState := call.State
+func correlatedLegState(state voip.CallState) CallState {
+	switch state {
+	case voip.CallStateRinging, voip.CallStateProgress:
+		return CallStateRinging
+	case voip.CallStateActive:
+		return CallStateEstablished
+	case voip.CallStateEnding, voip.CallStateEnded, voip.CallStateFailed, voip.CallStateCancelled, voip.CallStateBusy:
+		return CallStateEnded
+	default:
+		return CallStateTrying
+	}
+}
 
+func updateLegacyLegState(leg *CallLeg, method, cseqMethod string, responseCode uint32) {
+	if leg.state == CallStateEnded {
+		return
+	}
 	switch method {
 	case "INVITE":
-		if call.State == CallStateTrying {
-			call.State = CallStateRinging
+		if leg.state == CallStateTrying {
+			leg.state = CallStateRinging
 		}
 	case "ACK":
-		if call.State == CallStateRinging {
-			call.State = CallStateEstablished
+		if leg.state == CallStateRinging {
+			leg.state = CallStateEstablished
 		}
-	case "BYE", "CANCEL":
-		call.State = CallStateEnded
+	case "BYE":
+		leg.state = CallStateEnded
+		return
 	}
 
-	// Handle responses
-	if responseCode >= 180 && responseCode < 200 {
-		if call.State == CallStateTrying {
-			call.State = CallStateRinging
+	if cseqMethod != "" && cseqMethod != "INVITE" {
+		return
+	}
+	switch {
+	case responseCode >= 180 && responseCode < 200:
+		if leg.state == CallStateTrying {
+			leg.state = CallStateRinging
 		}
-	} else if responseCode >= 200 && responseCode < 300 {
-		if call.State == CallStateRinging {
-			call.State = CallStateEstablished
+	case responseCode >= 200 && responseCode < 300:
+		leg.state = CallStateEstablished
+	case responseCode >= 300 && leg.state != CallStateEstablished:
+		leg.state = CallStateEnded
+	}
+}
+
+// updateCallState projects the most advanced remaining leg. A terminated leg
+// cannot end a group while a sibling is active or still awaiting an answer.
+func (cc *CallCorrelator) updateCallState(call *CorrelatedCall, updated *CallLeg) {
+	oldState := call.State
+	active, ringing, trying := false, false, false
+	for _, leg := range call.CallLegs {
+		switch leg.state {
+		case CallStateEstablished:
+			active = true
+		case CallStateRinging:
+			ringing = true
+		case CallStateTrying:
+			trying = true
 		}
-	} else if responseCode >= 400 {
+	}
+	switch {
+	case active:
+		call.State = CallStateEstablished
+	case ringing:
+		call.State = CallStateRinging
+	case trying:
+		call.State = CallStateTrying
+	default:
 		call.State = CallStateEnded
 	}
 
@@ -503,8 +623,8 @@ func (cc *CallCorrelator) updateCallState(call *CorrelatedCall, method string, r
 			"correlation_id", call.CorrelationID,
 			"from_state", oldState.String(),
 			"to_state", call.State.String(),
-			"method", method,
-			"response_code", responseCode,
+			"method", updated.Method,
+			"response_code", updated.ResponseCode,
 			"leg_count", len(call.CallLegs))
 	}
 }
@@ -568,6 +688,7 @@ func (cc *CallCorrelator) copyCall(call *CorrelatedCall) *CorrelatedCall {
 	// Deep copy call legs
 	for callID, leg := range call.CallLegs {
 		legCopy := *leg
+		legCopy.continuation = nil
 		if call.analysisScope != "" {
 			if _, original, ok := splitScopedCallKey(callID); ok {
 				callID = original

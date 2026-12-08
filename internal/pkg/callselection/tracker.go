@@ -16,6 +16,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/mediaadmission"
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sip/dialog"
 	"github.com/endorses/lippycat/internal/pkg/voip/admission"
 	voipprocessor "github.com/endorses/lippycat/internal/pkg/voip/processor"
 )
@@ -23,6 +24,7 @@ import (
 var (
 	ErrSource   = errors.New("untrusted or unmapped call-selection source")
 	ErrDialog   = errors.New("SIP observation does not prove the selected dialog transaction")
+	ErrRetired  = fmt.Errorf("%w: selected dialog has retired", ErrDialog)
 	ErrCapacity = errors.New("central call-selection metadata capacity exceeded")
 	ErrClosed   = errors.New("central call selection closed")
 )
@@ -52,6 +54,7 @@ type Config struct {
 	Match                  func(sip.Event, *pipeline.PacketEnvelope, Source) (Selection, error)
 	Authorize              func(Source) error
 	TrailingGrace          time.Duration
+	RetryWindow            time.Duration
 	Now                    func() time.Time
 	MaxDialogsPerCall      int
 	MaxTransactionsPerCall int
@@ -88,17 +91,26 @@ type record struct {
 	fromURI, toURI  string
 	lastSeen        time.Time
 	transactions    []transaction
+	dialogState     dialog.State
+	continuation    bool
 	selectionEvent  sip.Event
 	selectionSource Source
 }
 
 type domainState struct {
-	processor *voipprocessor.Processor
-	bridge    *admission.Bridge
-	records   map[string]*record
+	processor         *voipprocessor.Processor
+	bridge            *admission.Bridge
+	records           map[string]*record
+	retired           map[inviteOrigin]time.Time
+	retiredBytes      int
+	nextRetiredExpiry time.Time
 	// Only valid during the synchronous, already-authorized Process boundary.
 	authorized *Source
 }
+
+type inviteOrigin struct{ callID, fromTag string }
+
+func (key inviteOrigin) retainedBytes() int { return 96 + len(key.callID) + len(key.fromTag) }
 
 type Tracker struct {
 	mu         sync.Mutex
@@ -109,7 +121,7 @@ type Tracker struct {
 }
 
 func New(config Config) (*Tracker, error) {
-	if len(config.Domains) == 0 || config.Match == nil || config.Authorize == nil || config.TrailingGrace < 0 {
+	if len(config.Domains) == 0 || config.Match == nil || config.Authorize == nil || config.TrailingGrace < 0 || config.RetryWindow < 0 {
 		return nil, errors.New("central call selection requires domains, source authorization, selection and nonnegative grace")
 	}
 	if config.MaxDialogsPerCall == 0 {
@@ -132,6 +144,9 @@ func New(config Config) (*Tracker, error) {
 	}
 	if config.Processor.MaxCalls <= 0 {
 		config.Processor.MaxCalls = voipprocessor.DefaultConfig().MaxCalls
+	}
+	if config.Processor.CallTimeout <= 0 {
+		config.Processor.CallTimeout = voipprocessor.DefaultConfig().CallTimeout
 	}
 	if config.Processor.MaxEndpointAssociations <= 0 {
 		config.Processor.MaxEndpointAssociations = config.Processor.MaxCalls * 4
@@ -171,8 +186,9 @@ func New(config Config) (*Tracker, error) {
 			pcfg.MaxEndpointAssociations++
 		}
 		pcfg.DeferSDPAssociations = true
+		pcfg.ExternalDialogLifecycle = true
 		pcfg.ApplicationFilter = nil // Selection is parsed and centrally validated.
-		child := &domainState{processor: voipprocessor.New(pcfg), records: make(map[string]*record)}
+		child := &domainState{processor: voipprocessor.New(pcfg), records: make(map[string]*record), retired: make(map[inviteOrigin]time.Time)}
 		tracker.domains[domain] = child
 		bridge, bridgeErr := admission.New(admission.Config{
 			Limits: limits, Domain: domain, Registry: child.processor.CallRegistry(), Controller: controller, Metadata: metadata,
@@ -219,9 +235,12 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 	t.sweepLocked()
 	child.authorized = &source
 	defer func() { child.authorized = nil }()
-	var event sip.Event
 	var candidate *record
 	var selection Selection
+	var change dialog.Change
+	var inviteStatus int
+	var existingCall bool
+	var observeMedia bool
 	processed, err := child.processor.ProcessAuthenticatedEnvelope(envelope, voipprocessor.EnvelopePolicy{
 		ValidateSource: func(provenance pipeline.SourceProvenance) error {
 			if !sourceMatches(provenance, source) {
@@ -230,8 +249,13 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 			return nil
 		},
 		Validate: func(parsed sip.Event) error {
-			event = parsed
+			_, fromRetired := child.retired[inviteOrigin{parsed.CallID, parsed.FromTag}]
+			_, toRetired := child.retired[inviteOrigin{parsed.CallID, parsed.ToTag}]
+			if fromRetired || toRetired {
+				return ErrRetired
+			}
 			existing := child.records[parsed.CallID]
+			existingCall = existing != nil
 			if existing == nil && t.callCountLocked() >= min(t.config.Processor.MaxCalls, t.config.Limits.OwnerCapacity) {
 				return ErrCapacity
 			}
@@ -242,6 +266,23 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 			if err := t.validateEvent(candidate, existing == nil, parsed); err != nil {
 				return err
 			}
+			observation := dialog.Message{
+				Method: parsed.Method, CSeqMethod: parsed.CSeqMethod, CSeq: parsed.CSeqNumber,
+				Branch: parsed.ViaBranch, FromTag: parsed.FromTag, ToTag: parsed.ToTag, Status: uint32(parsed.ResponseCode),
+			}
+			change = candidate.dialogState.Observe(observation, t.config.MaxTransactionsPerCall, t.config.MaxDialogsPerCall)
+			if change == dialog.Rejected {
+				return ErrDialog
+			}
+			inviteStatus = parsed.ResponseCode
+			switch parsed.CSeqMethod {
+			case "INVITE":
+				observeMedia = change != dialog.Unchanged || parsed.Method == "INVITE" && candidate.dialogState.MatchesPendingInvite(observation)
+			case "BYE", "CANCEL":
+				observeMedia = false
+			default:
+				observeMedia = !candidate.call.Completing && !candidate.dialogState.HasEndedDialog(observation)
+			}
 			return nil
 		},
 		Match: func(parsed sip.Event) (bool, []string, error) {
@@ -250,7 +291,10 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 			if matchErr != nil {
 				return false, nil, matchErr
 			}
-			if selection.Selected {
+			if existingCall && change == dialog.AttemptStarted && parsed.ToTag == "" && !selection.Selected {
+				return false, nil, ErrDialog
+			}
+			if selection.Selected && observeMedia {
 				if selection.Revision == 0 {
 					return false, nil, errors.New("selected call has no current selection revision")
 				}
@@ -278,6 +322,7 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 			}
 			return selection.Selected, selection.FilterIDs, nil
 		},
+		ObserveMedia: func() bool { return observeMedia },
 	})
 	result := Result{Process: processed}
 	if processed == nil {
@@ -298,7 +343,26 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 	}
 	candidate.call.Info, _ = child.processor.Call(processed.CallID)
 	candidate.lastSeen = t.config.Now()
-	if terminal(event) && !candidate.call.Completing {
+	switch {
+	case change == dialog.AttemptStarted && candidate.continuation:
+		candidate.continuation = false
+		candidate.call.Completing = false
+		candidate.call.CompletionDeadline = time.Time{}
+	case change == dialog.AttemptsExhausted && !candidate.call.Completing:
+		var grace time.Duration
+		switch inviteStatus {
+		case 487:
+			grace = t.config.TrailingGrace
+		case 503:
+			grace = t.config.RetryWindow
+		}
+		candidate.continuation = grace > 0
+		candidate.call.Completing = true
+		candidate.call.CompletionDeadline = candidate.lastSeen.Add(grace)
+		if !candidate.continuation {
+			child.processor.CallRegistry().NotifyCallCompleting(processed.CallID, candidate.call.Info.Lifetime)
+		}
+	case change == dialog.DialogsExhausted && !candidate.call.Completing:
 		candidate.call.Completing = true
 		candidate.call.CompletionDeadline = candidate.lastSeen.Add(t.config.TrailingGrace)
 		child.processor.CallRegistry().NotifyCallCompleting(processed.CallID, candidate.call.Info.Lifetime)
@@ -307,15 +371,12 @@ func (t *Tracker) Process(envelope *pipeline.PacketEnvelope, source Source) (Res
 	t.pruneLocked(child)
 	call := t.callSnapshotLocked(child, candidate)
 	result.Call = &call
-	result.DirectFilterIDs = append([]string(nil), selection.FilterIDs...)
-	if !selection.Selected {
+	if selection.Selected {
+		result.DirectFilterIDs = append([]string(nil), selection.FilterIDs...)
+	} else {
 		result.InheritedFilterIDs = append([]string(nil), call.FilterIDs...)
 	}
 	return result, err
-}
-
-func terminal(event sip.Event) bool {
-	return event.Method == "BYE" || event.Method == "CANCEL" || (event.ResponseCode >= 200 && (event.CSeqMethod == "BYE" || event.CSeqMethod == "CANCEL"))
 }
 
 func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) error {
@@ -339,7 +400,8 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) 
 		if !forward && !reverse {
 			return ErrDialog
 		}
-		if current.call.Completing && event.ResponseCode == 0 && event.Method != "BYE" && event.Method != "CANCEL" {
+		continuing := current.continuation && event.Method == "INVITE" && event.ToTag == ""
+		if current.call.Completing && event.ResponseCode == 0 && event.Method != "BYE" && event.Method != "CANCEL" && !continuing {
 			return ErrDialog
 		}
 	}
@@ -354,7 +416,7 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) 
 		if !found {
 			return ErrDialog
 		}
-		if event.ToTag != "" && event.ResponseCode > 100 && event.ResponseCode < 300 {
+		if event.CSeqMethod == "INVITE" && event.ToTag != "" && event.ResponseCode > 100 && event.ResponseCode < 300 {
 			dialog := Dialog{FromTag: event.FromTag, ToTag: event.ToTag}
 			if !hasDialog(current.call.Dialogs, dialog) {
 				if len(current.call.Dialogs) >= t.config.MaxDialogsPerCall {
@@ -366,25 +428,16 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) 
 				current.call.ToTag = event.ToTag
 			}
 		}
-		if terminal(event) && !hasDialog(current.call.Dialogs, Dialog{event.FromTag, event.ToTag}) && event.CSeqMethod != "CANCEL" {
+		if event.CSeqMethod == "BYE" && !hasDialog(current.call.Dialogs, Dialog{event.FromTag, event.ToTag}) {
 			return ErrDialog
 		}
 		return nil
 	}
 	if !initial {
 		if event.ToTag == "" {
-			// Only a retransmission of the initial INVITE or its exact CANCEL
-			// can share an early dialog without established tags.
+			// A new INVITE from the same origin can create another attempt.
+			// CANCEL must still match an exact observed INVITE transaction.
 			if event.FromTag != current.call.FromTag || (event.Method != "INVITE" && event.Method != "CANCEL") {
-				return ErrDialog
-			}
-			found := false
-			for _, request := range current.transactions {
-				if request.method == "INVITE" && request.fromTag == event.FromTag && request.cseq == event.CSeqNumber && request.branch == event.ViaBranch {
-					found = true
-				}
-			}
-			if !found {
 				return ErrDialog
 			}
 		} else if !hasDialog(current.call.Dialogs, Dialog{event.FromTag, event.ToTag}) {
@@ -410,7 +463,12 @@ func (t *Tracker) validateEvent(current *record, initial bool, event sip.Event) 
 	}
 	if event.Method != "ACK" && event.Method != "CANCEL" {
 		for _, old := range current.transactions {
-			if old.fromTag == event.FromTag && old.cseq >= event.CSeqNumber {
+			if old.method == "ACK" || old.method == "CANCEL" || old.fromTag != event.FromTag {
+				continue
+			}
+			initial := old.method == "INVITE" && old.toTag == ""
+			fork := initial && event.Method == "INVITE" && event.ToTag == "" && old.cseq == event.CSeqNumber
+			if (old.toTag == event.ToTag || initial) && old.cseq >= event.CSeqNumber && !fork {
 				return ErrDialog
 			}
 		}
@@ -439,6 +497,7 @@ func cloneRecord(value *record) *record {
 	copy.call.FilterIDs = append([]string(nil), value.call.FilterIDs...)
 	copy.call.Dialogs = append([]Dialog(nil), value.call.Dialogs...)
 	copy.transactions = append([]transaction(nil), value.transactions...)
+	copy.dialogState = value.dialogState.Clone()
 	copy.selectionEvent = selectionProof(value.selectionEvent)
 	return &copy
 }
@@ -502,8 +561,8 @@ func (t *Tracker) Reevaluate(match func(Call, sip.Event, Source) (Selection, err
 			if err != nil {
 				failures = append(failures, fmt.Errorf("revalidate selected call: %w", err))
 			}
+			t.retireLocked(child, id, value, t.config.Now())
 			child.processor.FinalizeCallLifetime(id, value.call.Info.Lifetime)
-			delete(child.records, id)
 		}
 	}
 	return errors.Join(failures...)
@@ -580,16 +639,43 @@ func (t *Tracker) sweepLocked() {
 	now := t.config.Now()
 	for _, child := range t.domains {
 		for id, value := range child.records {
-			timeout := t.config.Processor.CallTimeout
-			if timeout <= 0 {
-				timeout = voipprocessor.DefaultConfig().CallTimeout
-			}
-			if (value.call.Completing && !now.Before(value.call.CompletionDeadline)) || now.Sub(value.lastSeen) >= timeout {
+			if (value.call.Completing && !now.Before(value.call.CompletionDeadline)) || now.Sub(value.lastSeen) >= t.config.Processor.CallTimeout {
+				t.retireLocked(child, id, value, now)
 				child.processor.FinalizeCallLifetime(id, value.call.Info.Lifetime)
-				delete(child.records, id)
+			}
+		}
+		if !child.nextRetiredExpiry.IsZero() && !now.Before(child.nextRetiredExpiry) {
+			child.nextRetiredExpiry = time.Time{}
+			for key, expires := range child.retired {
+				if now.Before(expires) {
+					child.noteRetiredExpiry(expires)
+					continue
+				}
+				delete(child.retired, key)
+				child.retiredBytes -= key.retainedBytes()
 			}
 		}
 		t.pruneLocked(child)
+	}
+}
+
+func (t *Tracker) retireLocked(child *domainState, id string, value *record, now time.Time) {
+	// The departing record already pays for this smaller tombstone. Retain
+	// the initiating tag for the existing idle lifetime without extending it
+	// on rejected signaling or exposing it to other observation domains.
+	delete(child.records, id)
+	key := inviteOrigin{strings.Clone(id), strings.Clone(value.call.FromTag)}
+	if _, exists := child.retired[key]; !exists {
+		expires := now.Add(t.config.Processor.CallTimeout)
+		child.retired[key] = expires
+		child.retiredBytes += key.retainedBytes()
+		child.noteRetiredExpiry(expires)
+	}
+}
+
+func (child *domainState) noteRetiredExpiry(expires time.Time) {
+	if child.nextRetiredExpiry.IsZero() || expires.Before(child.nextRetiredExpiry) {
+		child.nextRetiredExpiry = expires
 	}
 }
 
@@ -597,7 +683,7 @@ func (t *Tracker) pruneLocked(child *domainState) {
 	for id, value := range child.records {
 		call, exists := child.processor.Call(id)
 		if !exists || call.Lifetime != value.call.Info.Lifetime {
-			delete(child.records, id)
+			t.retireLocked(child, id, value, t.config.Now())
 		}
 	}
 }
@@ -606,7 +692,7 @@ func recordBytes(value *record) int {
 	if value == nil {
 		return 0
 	}
-	cost := 512 + len(value.fromURI) + len(value.toURI) + len(value.call.Info.CallID)
+	cost := 512 + len(value.fromURI) + len(value.toURI) + len(value.call.Info.CallID) + value.dialogState.RetainedBytes()
 	for _, dialog := range value.call.Dialogs {
 		cost += 64 + len(dialog.FromTag) + len(dialog.ToTag)
 	}
@@ -629,6 +715,7 @@ func recordBytes(value *record) int {
 func (t *Tracker) metadataBytesLocked() int {
 	cost := 0
 	for _, child := range t.domains {
+		cost += child.retiredBytes
 		for _, record := range child.records {
 			cost += recordBytes(record)
 		}

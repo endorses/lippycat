@@ -107,8 +107,7 @@ func (m *Model) ensureCallAggregator() {
 		}
 
 	case components.CaptureModeOffline:
-		m.offlineCallAggregator = NewLocalCallAggregator(program, m.callTracker)
-		m.offlineCallAggregator.offline = true
+		m.offlineCallAggregator = newOfflineLocalCallAggregator(program, m.callTracker, 0)
 		m.offlineCallAggregator.Start()
 		if m.backgroundProcessor != nil {
 			m.backgroundProcessor.BeginGeneration()

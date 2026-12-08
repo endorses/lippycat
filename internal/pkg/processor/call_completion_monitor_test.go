@@ -89,7 +89,9 @@ func TestMonitorRestartRejectsOldTransactionAndMedia(t *testing.T) {
 	oldMedia := packet("", 0, 0, "")
 	oldMedia.Metadata.Rtp = &data.RTPMetadata{Ssrc: 100}
 	require.True(t, monitor.ProcessPacket(oldMedia, "hunter"))
-	require.True(t, monitor.ProcessPacket(packet("RESPONSE", 503, 1, "z9hG4bK-one"), "hunter"))
+	oldFailure := packet("RESPONSE", 503, 1, "z9hG4bK-one")
+	oldFailure.Metadata.Sip.FromTag = "old-from"
+	require.True(t, monitor.ProcessPacket(oldFailure, "hunter"))
 	monitor.checkEndedCalls()
 	monitor.processPendingClose()
 	require.True(t, lifecycle.IsFinalized("synthetic-restart"))
@@ -107,6 +109,7 @@ func TestMonitorRestartRejectsOldTransactionAndMedia(t *testing.T) {
 	require.False(t, monitor.ProcessPacket(packet("ACK", 0, 1, "z9hG4bK-old-ack"), "hunter"))
 	require.False(t, monitor.ProcessPacket(oldMedia, "hunter"))
 	answer := packet("RESPONSE", 200, 2, "z9hG4bK-two")
+	answer.Metadata.Sip.FromTag = "new-from"
 	answer.Metadata.Sip.ToTag = "new-to"
 	answer.Metadata.Sip.MediaPorts = []uint32{18000}
 	require.True(t, monitor.ProcessPacket(answer, "hunter"))
@@ -145,6 +148,73 @@ func TestMonitorRestartRejectsOldTransactionAndMedia(t *testing.T) {
 	require.EqualValues(t, 1, finalizations.Load())
 	require.GreaterOrEqual(t, aggregator.RetryTelemetry().RejectedAttempts, uint64(1))
 	require.GreaterOrEqual(t, aggregator.RetryTelemetry().RejectedMedia, uint64(2))
+}
+
+func TestMonitorCancellationContinuationKeepsItsOutputGeneration(t *testing.T) {
+	tests := []struct {
+		name        string
+		wait        time.Duration
+		continuable bool
+	}{
+		{name: "before deadline", wait: time.Second - time.Nanosecond, continuable: true},
+		{name: "at deadline", wait: time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Unix(1000, 0)
+			lifecycle := NewCallLifecycleRegistry(CallLifecycleConfig{})
+			aggregator := voip.NewCallAggregator()
+			monitor := NewCallCompletionMonitorWithLifecycle(&CallCompletionMonitorConfig{
+				GracePeriod: time.Second, Now: func() time.Time { return now },
+			}, aggregator, nil, lifecycle)
+			const id = "synthetic-continuation"
+			packet := func(method string, status uint32, cseq uint64, cseqMethod, branch, toTag string) *data.CapturedPacket {
+				return &data.CapturedPacket{TimestampNs: now.UnixNano(), Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{
+					CallId: id, Method: method, ResponseCode: status, CseqMethod: cseqMethod,
+					CseqNumber: cseq, ViaBranch: branch, FromTag: "synthetic-from", ToTag: toTag,
+				}}}
+			}
+			original, err := lifecycle.Admit(id)
+			require.NoError(t, err)
+			generation := original.Generation()
+			original.Release()
+			var finalized atomic.Int32
+			lifecycle.Subscribe(func(CallFinalizationEvent) { finalized.Add(1) })
+
+			require.True(t, monitor.ProcessPacket(packet("INVITE", 0, 1, "INVITE", "first", ""), "first-hop"))
+			require.True(t, monitor.ProcessPacket(packet("CANCEL", 0, 1, "CANCEL", "first", ""), "first-hop"))
+			require.True(t, monitor.ProcessPacket(packet("RESPONSE", 200, 1, "CANCEL", "first", "callee"), "second-hop"))
+			monitor.checkEndedCalls()
+			require.Zero(t, monitor.GetPendingCount())
+			require.True(t, monitor.ProcessPacket(packet("RESPONSE", 487, 1, "INVITE", "first", "callee"), "first-hop"))
+			ending, _ := aggregator.GetCall(id)
+			require.Equal(t, voip.CallStateCancelled, ending.State)
+			require.Equal(t, now.Add(time.Second), ending.RetryDeadline)
+			now = now.Add(tt.wait)
+			require.Equal(t, tt.continuable, monitor.ProcessPacket(packet("RESPONSE", 487, 1, "INVITE", "first", "callee"), "second-hop"))
+			repeated, _ := aggregator.GetCall(id)
+			require.Equal(t, ending.RetryDeadline, repeated.RetryDeadline)
+			require.Equal(t, ending.AttemptVersion, repeated.AttemptVersion)
+			require.Equal(t, tt.continuable, monitor.ProcessPacket(packet("INVITE", 0, 2, "INVITE", "next", ""), "second-hop"))
+			monitor.checkEndedCalls()
+			monitor.processPendingClose()
+			if !tt.continuable {
+				require.True(t, lifecycle.IsFinalized(id))
+				require.EqualValues(t, 1, finalized.Load())
+				return
+			}
+			require.Zero(t, finalized.Load())
+			require.True(t, monitor.ProcessPacket(packet("RESPONSE", 200, 2, "INVITE", "next", "other-callee"), "second-hop"))
+			current, err := lifecycle.Admit(id)
+			require.NoError(t, err)
+			require.Equal(t, generation, current.Generation())
+			current.Release()
+			active, _ := aggregator.GetCall(id)
+			require.Greater(t, active.AttemptVersion, ending.AttemptVersion)
+			require.Equal(t, voip.CallStateActive, active.State)
+			require.Zero(t, active.RetryDeadline)
+		})
+	}
 }
 
 func TestMonitorExpiredTombstoneDoesNotRepeatCompletion(t *testing.T) {
@@ -860,13 +930,13 @@ func TestCallCompletionMonitor_FailedCallStateDetection(t *testing.T) {
 	}
 	aggregator.ProcessPacket(invitePacket, "hunter-1")
 
-	// CANCEL (call failed)
+	// The final INVITE response resolves the cancelled attempt.
 	cancelPacket := &data.CapturedPacket{
 		TimestampNs: time.Now().UnixNano(),
 		Metadata: &data.PacketMetadata{
 			Sip: &data.SIPMetadata{
 				CallId: callID,
-				Method: "CANCEL",
+				Method: "RESPONSE", CseqMethod: "INVITE", ResponseCode: 487,
 			},
 		},
 	}

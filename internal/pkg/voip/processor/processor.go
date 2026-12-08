@@ -20,6 +20,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/pipeline"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/captureadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sip/dialog"
 	"github.com/endorses/lippycat/internal/pkg/sipflow"
 	"github.com/endorses/lippycat/internal/pkg/sipretention"
 	"github.com/endorses/lippycat/internal/pkg/voip/capturepolicy"
@@ -47,6 +48,9 @@ type ProcessResult struct {
 	// LocalSIPSelected freezes local qualification for this accepted observation.
 	LocalSIPSelected bool
 	retention        *sipflow.RetainedResult
+	afterProcess     func()
+	callRejected     bool
+	callRetired      bool
 
 	// IsVoIP indicates whether the packet is a VoIP packet (SIP or RTP).
 	IsVoIP bool
@@ -173,6 +177,12 @@ type Config struct {
 	// DeferSDPAssociations leaves endpoint publication to the configured metadata
 	// observer's validated offer/answer path. The default preserves local behavior.
 	DeferSDPAssociations bool
+	// ExternalDialogLifecycle leaves SIP transitions to an authenticated owner.
+	ExternalDialogLifecycle bool `json:"-" yaml:"-" mapstructure:"-"`
+	// CompletionGrace covers both unanswered continuation and trailing media.
+	CompletionGrace time.Duration `json:"-" yaml:"-" mapstructure:"-"`
+	// SIPRetryWindow covers a new attempt after a retryable INVITE failure.
+	SIPRetryWindow time.Duration `json:"-" yaml:"-" mapstructure:"-"`
 	// MaxCalls is the maximum number of calls to track concurrently.
 	// Older calls are evicted when this limit is reached.
 	MaxCalls int
@@ -215,6 +225,7 @@ func DefaultConfig() Config {
 		MaxEndpointsPerCall:     32,
 		MaxEndpointAssociations: 40000,
 		CallTimeout:             30 * time.Minute,
+		SIPRetryWindow:          2 * time.Minute,
 		MaxBufferAge:            30 * time.Second,
 		MaxBufferSize:           1000,
 	}
@@ -229,16 +240,18 @@ type Processor struct {
 	config                     Config
 
 	// Call tracking
-	calls     map[string]*callState
-	registry  *callregistry.Core // calls retains processor-only metadata
-	mu        sync.RWMutex
-	eventMu   sync.Mutex
-	janitorWG sync.WaitGroup
+	calls          map[string]*callState
+	retiredOrigins map[[32]byte]*nativeInviteOrigin
+	registry       *callregistry.Core // calls retains processor-only metadata
+	mu             sync.RWMutex
+	eventMu        sync.Mutex
+	janitorWG      sync.WaitGroup
 	// completionHandler transfers terminal decisions to an external lifecycle
 	// coordinator. While installed, completed calls retain their endpoint state
 	// until FinalizeCallCleanup is invoked by that coordinator.
-	completionHandler func(callregistry.Call, callregistry.EndReason)
-	pendingCompletion map[string]callregistry.EndReason
+	completionHandler       func(callregistry.Call, callregistry.EndReason)
+	nativeCompletionHandler func(callregistry.Call, callregistry.EndReason)
+	pendingCompletion       map[string]callregistry.EndReason
 
 	// Optional application filter for call selection
 	appFilter       ApplicationFilter
@@ -254,10 +267,17 @@ type Processor struct {
 
 // callState holds internal state for a tracked call.
 type callState struct {
-	completion           *scopedCompletion
-	localSIPQualified    bool
-	localSelectionClosed bool
-	keyRetention         *sipretention.Lease
+	completion               *scopedCompletion
+	dialog                   dialog.State
+	dialogRetention          *sipretention.Lease
+	origin                   *nativeInviteOrigin
+	earlyOffers              []nativeEarlyOffer
+	earlyOfferRetention      *sipretention.Lease
+	inviteConflicts          []nativeInviteConflict
+	inviteConflictsRetention *sipretention.Lease
+	localSIPQualified        bool
+	localSelectionClosed     bool
+	keyRetention             *sipretention.Lease
 
 	retention *sipretention.Lease
 
@@ -273,6 +293,12 @@ func (s *callState) release() {
 			s.completion.wakeup.Stop()
 		}
 		s.retention.Release()
+		s.dialogRetention.Release()
+		s.earlyOfferRetention.Release()
+		s.inviteConflictsRetention.Release()
+		if s.origin != nil {
+			s.origin.retention.Release()
+		}
 		s.keyRetention.Release()
 	}
 }
@@ -296,6 +322,9 @@ func New(cfg Config) *Processor {
 	}
 	if cfg.CallTimeout == 0 {
 		cfg.CallTimeout = 30 * time.Minute
+	}
+	if cfg.SIPRetryWindow == 0 {
+		cfg.SIPRetryWindow = DefaultConfig().SIPRetryWindow
 	}
 	if cfg.SelectionPolicy == nil {
 		cfg.SelectionPolicy = callregistry.StickySelectionPolicy{}
@@ -395,6 +424,25 @@ func (p *Processor) ProcessReassembledSIPResult(result pipeline.SIPResult) (*dat
 	return metadata, err
 }
 func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPResult) (*data.PacketMetadata, callregistry.Lifetime, error) {
+	observed, err := p.PrepareReassembledSIPResult(result, sipflow.RegistryLeases{})
+	if observed.AfterProcess != nil {
+		observed.AfterProcess()
+	}
+	return observed.Metadata, observed.Lifetime, err
+}
+
+// ReassembledSIPObservation transfers an exact, ordered native transition to
+// the TCP injection sink. The sink settles AfterProcess after handoff or drop.
+type ReassembledSIPObservation struct {
+	Metadata     *data.PacketMetadata
+	Lifetime     callregistry.Lifetime
+	AfterProcess func()
+	SkipMetadata bool
+	CallRejected bool
+	CallRetired  bool
+}
+
+func (p *Processor) PrepareReassembledSIPResult(result pipeline.SIPResult, leases sipflow.RegistryLeases) (ReassembledSIPObservation, error) {
 	p.cleanupExpiredCalls()
 	var proof capturepolicy.FilterSelectionProof
 	directPermission := p.appFilter == nil
@@ -403,10 +451,10 @@ func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPR
 		directPermission = direct
 		key, keyErr := p.selectionKey(result)
 		if keyErr != nil {
-			return nil, callregistry.Lifetime{}, keyErr
+			return ReassembledSIPObservation{}, keyErr
 		}
 		if !direct && !(processorSelectionStore{processor: p}).Selected(key) {
-			return nil, callregistry.Lifetime{}, fmt.Errorf("reassembled SIP selection is no longer current")
+			return ReassembledSIPObservation{}, fmt.Errorf("reassembled SIP selection is no longer current")
 		}
 		if direct {
 			proof = captured
@@ -419,19 +467,19 @@ func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPR
 		}
 	}
 
-	observation, err := (processorSIPRegistry{processor: p}).Observe(result)
+	observation, err := (processorSIPRegistry{processor: p}).observe(result, leases)
 	if err != nil {
-		return nil, callregistry.Lifetime{}, fmt.Errorf("observe reassembled SIP result: %w", err)
+		return ReassembledSIPObservation{}, fmt.Errorf("observe reassembled SIP result: %w", err)
 	}
 	if observation.Stateless && !directPermission {
-		return nil, callregistry.Lifetime{}, fmt.Errorf("stateless SIP requires direct current selection")
+		return ReassembledSIPObservation{}, fmt.Errorf("stateless SIP requires direct current selection")
 	}
 
 	attachment, ok := observation.Attachment.(processorSIPAttachment)
 	if !ok {
-		return nil, callregistry.Lifetime{}, fmt.Errorf("observe reassembled SIP result: unexpected attachment type %T", observation.Attachment)
+		return ReassembledSIPObservation{}, fmt.Errorf("observe reassembled SIP result: unexpected attachment type %T", observation.Attachment)
 	}
-	if proof != nil && attachment.lifetime != (callregistry.Lifetime{}) {
+	if proof != nil && attachment.stateUpdated && attachment.lifetime != (callregistry.Lifetime{}) {
 		p.mu.Lock()
 		key, _ := p.selectionKey(result)
 		if state := p.calls[key]; state != nil {
@@ -442,7 +490,9 @@ func (p *Processor) ProcessReassembledSIPResultWithLifetime(result pipeline.SIPR
 		}
 		p.mu.Unlock()
 	}
-	return attachment.pbMetadata, attachment.lifetime, nil
+	return ReassembledSIPObservation{Metadata: attachment.pbMetadata, Lifetime: attachment.lifetime,
+		AfterProcess: attachment.afterProcess, SkipMetadata: observation.SkipMetadataObserver,
+		CallRejected: attachment.rejected, CallRetired: attachment.retired}, nil
 }
 
 // processUDP processes a UDP packet for SIP/RTP content.
@@ -516,6 +566,12 @@ func (p *Processor) Close() {
 		state.release()
 	}
 	clear(p.calls)
+	for _, head := range p.retiredOrigins {
+		for origin := head; origin != nil; origin = origin.next {
+			origin.retention.Release()
+		}
+	}
+	clear(p.retiredOrigins)
 	p.mu.Unlock()
 	p.registry.Close()
 	p.eventMu.Unlock()
@@ -572,6 +628,7 @@ func (p *Processor) cleanupExpiredCallsAt(now time.Time) {
 		p.eventMu.Unlock()
 		return
 	}
+	p.expireNativeOriginsLocked(now)
 	type pendingNotification struct {
 		call    callregistry.Call
 		handler func(callregistry.Call, callregistry.EndReason)
@@ -580,7 +637,7 @@ func (p *Processor) cleanupExpiredCallsAt(now time.Time) {
 	for callID, state := range p.calls {
 		reason := callregistry.EndTimeout
 		if state.completionDue(now) {
-			reason = p.pendingCompletion[callID]
+			reason = state.completion.reason
 		} else {
 			if now.Before(state.lastUpdated.Add(p.config.CallTimeout)) {
 				continue
@@ -589,12 +646,14 @@ func (p *Processor) cleanupExpiredCallsAt(now time.Time) {
 				if _, pending := p.pendingCompletion[callID]; pending {
 					continue
 				}
+				state.cancelCompletion()
 				p.pendingCompletion[callID] = reason
 				state.localSelectionClosed = true
 				notifications = append(notifications, pendingNotification{call: state.info, handler: p.completionHandler})
 				continue
 			}
 		}
+		p.retireNativeOriginLocked(state, now)
 		state.release()
 		delete(p.pendingCompletion, callID)
 		delete(p.calls, callID)
@@ -718,6 +777,7 @@ func (p *Processor) evictOldestCallLocked(excludeCallID string) (CallInfo, bool)
 			state.localSelectionClosed = true
 			return state.info, true
 		}
+		p.retireNativeOriginLocked(state, p.config.ObservationClock.Now())
 		state.release()
 		delete(p.calls, oldestID)
 		p.registry.Remove(oldestID, callregistry.EndEvicted)
@@ -809,7 +869,21 @@ func (p *Processor) CompleteCallLifetime(callID string, lifetime callregistry.Li
 	p.completeCall(p.callKey(callID, ""), lifetime)
 }
 func (p *Processor) completeCall(callID string, expected callregistry.Lifetime) {
+	p.completeObservedLegacyCall(callID, expected, nil)
+}
+
+func (p *Processor) completeObservedLegacyCall(callID string, expected callregistry.Lifetime, observation *CallMetadata) {
 	p.eventMu.Lock()
+	if observation != nil {
+		p.mu.RLock()
+		state := p.calls[callID]
+		current := state != nil && state.metadata == observation && !state.dialog.Known()
+		p.mu.RUnlock()
+		if !current {
+			p.eventMu.Unlock()
+			return
+		}
+	}
 	current, exists := p.registry.Call(callID)
 	if !exists || (expected.Session != 0 && current.Lifetime != expected) {
 		p.eventMu.Unlock()
@@ -828,6 +902,7 @@ func (p *Processor) completeCall(callID string, expected callregistry.Lifetime) 
 		p.pendingCompletion[callID] = callregistry.EndCompleted
 		p.mu.Lock()
 		if state := p.calls[callID]; state != nil {
+			state.cancelCompletion()
 			state.localSelectionClosed = true
 		}
 		p.mu.Unlock()
@@ -836,8 +911,8 @@ func (p *Processor) completeCall(callID string, expected callregistry.Lifetime) 
 		handler(call, callregistry.EndCompleted)
 		return
 	}
+	p.finalizeCallKeyLifetimeLocked(callID, current.Lifetime)
 	p.eventMu.Unlock()
-	p.finalizeCallKeyLifetime(callID, current.Lifetime)
 }
 
 // FinalizeCallCleanup removes a call after an external lifecycle coordinator
@@ -860,6 +935,9 @@ func (p *Processor) removeCall(callID string, reason callregistry.EndReason) {
 	_, exists := p.calls[callID]
 	if exists {
 		if state := p.calls[callID]; state != nil {
+			if reason != callregistry.EndShutdown {
+				p.retireNativeOriginLocked(state, p.config.ObservationClock.Now())
+			}
 			state.release()
 		}
 		delete(p.calls, callID)
@@ -945,6 +1023,10 @@ var _ callregistry.Registry = (*Processor)(nil)
 // ProcessPacketInfo preserves capture provenance for local-only admission and
 // observation domains. Process remains available for callers without provenance.
 func (p *Processor) ProcessPacketInfo(info capture.PacketInfo) *ProcessResult {
+	return p.processPacketInfo(info, true)
+}
+
+func (p *Processor) processPacketInfo(info capture.PacketInfo, completeTerminal bool) *ProcessResult {
 	p.cleanupExpiredCalls()
 	packet := info.Packet
 	if packet == nil {
@@ -964,10 +1046,10 @@ func (p *Processor) ProcessPacketInfo(info capture.PacketInfo) *ProcessResult {
 		if result := p.detectRTPInEnvelope(packet, udp, envelope, kind == pipeline.SourcePCAPReplay); result != nil {
 			return result
 		}
-		return p.detectSIPWithEnvelope(packet, udp, udp.Payload, true, envelope)
+		return p.detectSIPWithEnvelope(packet, udp, udp.Payload, completeTerminal, envelope)
 	}
 	if layer := packet.Layer(layers.LayerTypeTCP); layer != nil {
-		return p.detectSIPWithEnvelope(packet, nil, layer.(*layers.TCP).Payload, true, envelope)
+		return p.detectSIPWithEnvelope(packet, nil, layer.(*layers.TCP).Payload, completeTerminal, envelope)
 	}
 	return nil
 }
@@ -990,6 +1072,10 @@ func (p *Processor) FinalizeCallLifetime(callID string, lifetime callregistry.Li
 func (p *Processor) finalizeCallKeyLifetime(callID string, lifetime callregistry.Lifetime) {
 	p.eventMu.Lock()
 	defer p.eventMu.Unlock()
+	p.finalizeCallKeyLifetimeLocked(callID, lifetime)
+}
+
+func (p *Processor) finalizeCallKeyLifetimeLocked(callID string, lifetime callregistry.Lifetime) {
 	p.mu.Lock()
 	call, exists := p.registry.Call(callID)
 	if !exists || call.Lifetime != lifetime {
@@ -1001,6 +1087,9 @@ func (p *Processor) finalizeCallKeyLifetime(callID string, lifetime callregistry
 		reason = callregistry.EndCompleted
 	}
 	if state := p.calls[callID]; state != nil {
+		if reason != callregistry.EndShutdown {
+			p.retireNativeOriginLocked(state, p.config.ObservationClock.Now())
+		}
 		state.release()
 	}
 	delete(p.calls, callID)

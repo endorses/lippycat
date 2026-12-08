@@ -215,6 +215,9 @@ func TestScopedLiveCompletionUsesChildClockBeforeMediaLookup(t *testing.T) {
 		}
 		call, ok := left.Call("same")
 		require.True(t, ok)
+		left.mu.RLock()
+		oldCompletion := left.calls["same"].completion
+		left.mu.RUnlock()
 		leftTime.Set(at.Add(grace - time.Nanosecond))
 		rightTime.Set(at.Add(-time.Hour))
 		time.Sleep(grace)
@@ -234,7 +237,7 @@ func TestScopedLiveCompletionUsesChildClockBeforeMediaLookup(t *testing.T) {
 		require.Equal(t, callregistry.MediaUnresolved, resolve("left"))
 		require.Equal(t, callregistry.MediaResolved, resolve("right"))
 		left.AssociateEndpoint("same", "192.0.2.2:10000")
-		left.finishCompletionIfDue("same", call.Lifetime)
+		left.finishCompletionIfDue("same", call.Lifetime, oldCompletion)
 		replacement, ok := left.Call("same")
 		require.True(t, ok)
 		require.NotEqual(t, call.Lifetime, replacement.Lifetime)

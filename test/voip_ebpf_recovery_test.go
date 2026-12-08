@@ -37,6 +37,8 @@ func TestVoIPEBPFCommandRecovery(t *testing.T) {
 					s := f.snapshot()
 					return s != nil && s.State == "degraded-"+policy && s.UpdateErrors > 0
 				}, 20*time.Second, 100*time.Millisecond, "configured capacity failure state is visible")
+				answer := admissionNegotiationSIP("overflow-call", true, 1, "overflow-call", "destination", "192.0.2.2", "m=audio 43002 RTP/AVP 0\r\n")
+				require.NoError(t, f.sender(5060, 5060, answer))
 				before := f.snapshot()
 				require.NotNil(t, before)
 				payload := func(marker string) []byte {
@@ -61,8 +63,7 @@ func TestVoIPEBPFCommandRecovery(t *testing.T) {
 				if policy == "open" {
 					require.Eventually(t, func() bool { return bytes.Contains(readAdmissionPCAPs(t, f.out), []byte("RECOVERY-OVERFLOW")) }, 15*time.Second, 100*time.Millisecond, "selected overflow media still reaches output while open")
 				}
-				// A confirmed terminal response starts the existing trailing-media grace in
-				// both topologies. Send once: retransmitted completion would extend grace.
+				// Close the confirmed dialog and wait for trailing media in both topologies.
 				terminal := []byte("SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-end\r\nFrom: <sip:selected@example.test>;tag=origin\r\nTo: <sip:receiver@example.test>;tag=destination\r\nCall-ID: overflow-call\r\nCSeq: 2 BYE\r\nContent-Length: 0\r\n\r\n")
 				bye := []byte(strings.Replace(string(terminal), "SIP/2.0 200 OK", "BYE sip:receiver@example.test SIP/2.0", 1))
 				require.NoError(t, f.sender(5060, 5060, bye))

@@ -54,7 +54,7 @@ func TestSIPMetadataForLIPreservesCompleteTransportMessage(t *testing.T) {
 				Data: liTestSIPFrame(t, tc.payload, tc.tcp), LinkType: uint32(layers.LinkTypeEthernet),
 				Metadata: &data.PacketMetadata{Sip: &data.SIPMetadata{CallId: "call", ResponseCode: 200}},
 			}
-			meta := sipMetadataForLI(pkt)
+			meta, _ := sipMetadataForLI(pkt)
 			require.Equal(t, tc.want, meta.RawSIP)
 			require.Equal(t, "call", meta.CallID)
 		})

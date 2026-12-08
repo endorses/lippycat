@@ -107,7 +107,7 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 	if !ok {
 		return nil
 	}
-	if filterMatched && proof != nil && attachment.lifetime != (callregistry.Lifetime{}) {
+	if filterMatched && proof != nil && attachment.stateUpdated && attachment.lifetime != (callregistry.Lifetime{}) {
 		p.mu.Lock()
 		if state := p.calls[key]; state != nil {
 			current, ok := p.registry.Call(key)
@@ -117,13 +117,17 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 		}
 		p.mu.Unlock()
 	}
-	if completeTerminal && attachment.lifetime != (callregistry.Lifetime{}) && isTerminalDialogResponse(attachment.metadata) {
-		p.CompleteCallScopeLifetime(callID, scope, attachment.lifetime)
+	if completeTerminal && attachment.afterProcess != nil {
+		attachment.afterProcess()
+		attachment.afterProcess = nil
 	}
 
 	transferred = true
 	return &ProcessResult{
 		retention:        retained,
+		afterProcess:     attachment.afterProcess,
+		callRejected:     attachment.rejected,
+		callRetired:      attachment.retired,
 		IsVoIP:           true,
 		LocalSIPSelected: true,
 		PacketType:       PacketTypeSIP,
@@ -137,13 +141,6 @@ func (p *Processor) detectSIPWithEnvelope(packet gopacket.Packet, udp *layers.UD
 		FilterMatched:    filterMatched,
 		FilterIDs:        filterIDs,
 	}
-}
-
-func isTerminalDialogResponse(metadata *CallMetadata) bool {
-	if metadata == nil || metadata.ResponseCode < 200 {
-		return false
-	}
-	return metadata.CSeqMethod == "BYE" || metadata.CSeqMethod == "CANCEL"
 }
 
 // isSIPMessage checks if payload looks like a SIP message.

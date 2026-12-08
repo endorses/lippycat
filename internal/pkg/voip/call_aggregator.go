@@ -17,6 +17,7 @@ import (
 	"github.com/endorses/lippycat/internal/pkg/packetwire"
 	"github.com/endorses/lippycat/internal/pkg/pipeline/grpcadapter"
 	sharedsip "github.com/endorses/lippycat/internal/pkg/sip"
+	"github.com/endorses/lippycat/internal/pkg/sip/dialog"
 	"github.com/endorses/lippycat/internal/pkg/sms"
 	"github.com/endorses/lippycat/internal/pkg/types"
 )
@@ -113,6 +114,7 @@ type AggregatedCall struct {
 	analysisClock      *observationclock.Clock
 	unclockedRetention bool
 	retryDeadlineKnown bool
+	continuationWindow time.Duration
 	timewaitSince      time.Time
 	timewaitKnown      bool
 	SMS                []types.SMSRecord
@@ -129,12 +131,13 @@ type AggregatedCall struct {
 	Hunters            []string // Which hunters saw this call
 	PacketCount        int
 	SIPMethod          string    // Last SIP method seen
-	RetryDeadline      time.Time // Decision-clock deadline for a matched failed INVITE
-	AttemptVersion     uint64    // Changes when a distinct INVITE attempt starts
+	RetryDeadline      time.Time // Decision-clock deadline for verified continuation
+	AttemptVersion     uint64    // Identifies the current call transition
 	currentAttempt     inviteAttempt
 	confirmedAttempt   inviteAttempt
 	attempts           map[inviteAttempt]struct{}
 	failedAttempts     map[inviteAttempt]struct{}
+	dialogState        dialog.State
 	seenSSRC           map[uint32]struct{}
 	mediaPorts         map[uint32]struct{}
 	observedRTPPairs   map[rtpPortPair]struct{}
@@ -205,6 +208,7 @@ type CallAggregator struct {
 	maxCalls           int                      // Maximum calls to keep
 	byeTimewait        time.Duration            // How long to wait after BYE before transitioning to ENDED
 	retryWindow        time.Duration
+	cancelGrace        time.Duration
 	nextAttemptVersion uint64
 	now                func() time.Time
 	// Retry diagnostics have a separate barrier: recording commonly occurs
@@ -287,6 +291,7 @@ func NewCallAggregatorWithCapacity(maxCalls int) *CallAggregator {
 		maxCalls:          maxCalls,
 		byeTimewait:       DefaultBYETimewait,
 		retryWindow:       2 * time.Minute,
+		cancelGrace:       5 * time.Second,
 		now:               observationclock.NewLive(nil).Now,
 		analysisClocks:    make(map[string]*observationclock.Clock),
 		callsDirty:        true, // Start dirty so first GetCalls builds cache
@@ -373,7 +378,7 @@ func (ca *CallAggregator) advanceCaptureAnalysisLocked(scope string, clock *obse
 					call.timewaitSince = at
 				}
 				if callRetryDeadlineKnown(call) {
-					call.RetryDeadline = at.Add(ca.retryWindow)
+					call.RetryDeadline = at.Add(call.continuationWindow)
 				}
 				for _, record := range call.SMS {
 					if record.Message != nil && record.Message.Assembly.Status == sms.AssemblyPending {
@@ -426,10 +431,18 @@ func (ca *CallAggregator) SetRetryWindow(window time.Duration) {
 	ca.mu.Unlock()
 }
 
+// SetCancellationGrace configures how long a matched cancelled attempt can
+// await a distinct continuation after its last pending branch ends.
+func (ca *CallAggregator) SetCancellationGrace(grace time.Duration) {
+	ca.mu.Lock()
+	ca.cancelGrace = grace
+	ca.mu.Unlock()
+}
+
 // CanRestartInvite requires a previously observed, distinct transaction before
 // a completed Call-ID may be reused. Missing identity remains ambiguous.
 func (ca *CallAggregator) CanRestartInvite(sip *data.SIPMetadata) bool {
-	if sip == nil || sip.Method != "INVITE" {
+	if sip == nil || sip.Method != "INVITE" || sip.ToTag != "" {
 		return false
 	}
 	attempt, identified := inviteAttemptFromSIP(sip)
@@ -468,6 +481,12 @@ func callRetryDeadlineKnown(call *AggregatedCall) bool {
 	return call.retryDeadlineKnown || !call.RetryDeadline.IsZero()
 }
 
+// HasContinuationDeadline identifies a terminal branch awaiting a retry or
+// whose continuation window has already elapsed.
+func (call AggregatedCall) HasContinuationDeadline() bool {
+	return (call.State == CallStateFailed || call.State == CallStateCancelled) && callRetryDeadlineKnown(&call)
+}
+
 // AcceptSIP rejects transactions retired by a generation restart and delayed
 // responses that do not belong to the current INVITE attempt.
 func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
@@ -481,8 +500,8 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 		return true
 	}
 	attempt, identified := inviteAttemptFromSIP(sip)
-	if call.State == CallStateFailed {
-		if sip.ResponseCode >= 200 {
+	if call.State == CallStateFailed || call.State == CallStateCancelled {
+		if sip.ResponseCode >= 200 && !call.dialogState.Known() {
 			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 			return false
 		}
@@ -508,6 +527,13 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 			return false
 		}
+	}
+	if call.dialogState.Known() {
+		if !ca.acceptDialogObservation(call, sip) {
+			ca.addRetryCounter(&ca.rejectedAttempts, 1)
+			return false
+		}
+		return true
 	}
 	if call.currentAttempt == (inviteAttempt{}) {
 		return true
@@ -546,6 +572,55 @@ func (ca *CallAggregator) AcceptSIP(sip *data.SIPMetadata) bool {
 			ca.addRetryCounter(&ca.rejectedAttempts, 1)
 		}
 		return accepted
+	}
+	return true
+}
+
+const (
+	maxTrackedInviteAttempts = 8
+	maxConfirmedDialogs      = 32
+)
+
+func dialogMessage(sip *data.SIPMetadata) dialog.Message {
+	return dialog.Message{
+		Method: sip.Method, CSeqMethod: sip.CseqMethod, CSeq: sip.CseqNumber,
+		Branch: sip.ViaBranch, FromTag: sip.FromTag, ToTag: sip.ToTag, Status: sip.ResponseCode,
+	}
+}
+
+func (ca *CallAggregator) acceptDialogObservation(call *AggregatedCall, sip *data.SIPMetadata) bool {
+	m := dialogMessage(sip)
+	change := call.dialogState.Preview(m, maxTrackedInviteAttempts, maxConfirmedDialogs)
+	if change == dialog.Rejected {
+		return false
+	}
+	method := effectiveSIPMethod(sip)
+	if call.State == CallStateCancelled || call.State == CallStateFailed || call.State == CallStateBusy {
+		hasWindow := call.HasContinuationDeadline()
+		if hasWindow && !ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
+			return false
+		}
+		switch method {
+		case "INVITE":
+			return call.dialogState.RepeatsInviteFailure(m) ||
+				hasWindow && change == dialog.AttemptStarted && m.ToTag == "" && m.FromTag == call.fromTag
+		case "CANCEL":
+			return call.dialogState.MatchesInvite(m)
+		}
+		return false
+	}
+	switch method {
+	case "INVITE":
+		if (change == dialog.AttemptStarted || change == dialog.DialogConfirmed) && (call.State == CallStateEnding || call.State == CallStateEnded) {
+			return false
+		}
+		if change == dialog.AttemptStarted && m.ToTag == "" && m.FromTag != call.fromTag {
+			return false
+		}
+	case "CANCEL":
+		return call.dialogState.MatchesInvite(m)
+	case "ACK":
+		return call.dialogState.MatchesACK(m)
 	}
 	return true
 }
@@ -703,6 +778,7 @@ func (ca *CallAggregator) MarkFinalized(callID string) {
 			ca.retired[callID] = retired
 			call.attempts = nil
 			call.failedAttempts = nil
+			call.dialogState = dialog.State{}
 		}
 	}
 	ca.mu.Unlock()
@@ -933,16 +1009,11 @@ func (ca *CallAggregator) ProcessPacketDisplay(pkt *types.PacketDisplay, nodeID 
 	}
 }
 
-// isDialogMethod reports whether a SIP request method, observed on its
-// own, implies an INVITE dialog — and therefore may create a call even
-// when the originating INVITE was missed or arrived out of order. The
-// dialog-continuation methods (ACK/BYE/CANCEL/INFO/PRACK/UPDATE/REFER)
-// only ever occur inside an established INVITE dialog, so seeing one is
-// proof a dialog exists. REGISTER/OPTIONS/SUBSCRIBE/NOTIFY/PUBLISH are
-// deliberately excluded so they never spawn call entries.
+// isDialogMethod identifies signaling that can start a displayed call when
+// the originating INVITE was missed or arrived out of order.
 func isDialogMethod(method string) bool {
 	switch strings.ToUpper(method) {
-	case "INVITE", "ACK", "BYE", "CANCEL", "INFO", "PRACK", "UPDATE", "REFER", "MESSAGE":
+	case "INVITE", "ACK", "BYE", "INFO", "PRACK", "UPDATE", "REFER", "MESSAGE":
 		return true
 	default:
 		return false
@@ -990,12 +1061,16 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 	if exists && len(expectedClock) == 1 && call.analysisClock != expectedClock[0] {
 		return false
 	}
+	if exists && call.dialogState.Known() && !ca.acceptDialogObservation(call, sip) {
+		ca.addRetryCounter(&ca.rejectedAttempts, 1)
+		return false
+	}
 	if !exists {
 		// A call is created from any message that belongs to an INVITE
 		// dialog: the INVITE itself, or — when the INVITE was missed or
 		// arrived out of order (capture started mid-call, or packets
 		// reordered across hunters) — any dialog-continuation request
-		// (ACK/BYE/CANCEL/INFO/PRACK/UPDATE/REFER) or a response whose
+		// (ACK/BYE/INFO/PRACK/UPDATE/REFER) or a response whose
 		// CSeq names a dialog method.
 		//
 		// Non-dialog traffic (REGISTER/OPTIONS/SUBSCRIBE/NOTIFY/PUBLISH)
@@ -1160,10 +1235,111 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 	// Update last packet time
 	call.LastPacketTime = timestamp
 
-	// A response may only change this dialog when it belongs to the current
-	// INVITE transaction. Old peers lack this identity; they retain ordinary
-	// terminal handling, but cannot make a failed call retryable.
 	attempt, identified := inviteAttemptFromSIP(sip)
+	tracked := call.dialogState.Known() || call.State != CallStateActive &&
+		sip.Method == "INVITE" && identified && sip.FromTag != "" && sip.ToTag == ""
+	allowMedia := sip.ResponseCode < 300
+	if tracked {
+		change := ca.observeTrackedDialog(call, sip, attempt, timestamp)
+		if change == dialog.Rejected {
+			return false
+		}
+		switch effectiveSIPMethod(sip) {
+		case "INVITE":
+			allowMedia = change == dialog.AttemptStarted || change == dialog.AttemptProgress || change == dialog.AttemptAccepted || change == dialog.DialogConfirmed
+		case "ACK", "PRACK", "UPDATE":
+			allowMedia = allowMedia && call.dialogState.HasActiveDialog(dialogMessage(sip))
+		default:
+			allowMedia = false
+		}
+	}
+	if !tracked && !ca.observeLegacyAttempt(call, sip, attempt, identified) {
+		return true
+	}
+	if allowMedia && len(sip.MediaPorts) > 0 {
+		if call.mediaPorts == nil {
+			call.mediaPorts = make(map[uint32]struct{})
+		}
+		for _, port := range sip.MediaPorts {
+			if port > 0 && port <= 65535 && len(call.mediaPorts) < 16 {
+				call.mediaPorts[port] = struct{}{}
+			}
+		}
+	}
+	call.SIPMethod = sip.Method
+	if !tracked {
+		ca.updateCallState(call, sip.Method, sip.CseqMethod, sip.ResponseCode, timestamp)
+	}
+	if call.retrying && call.State == CallStateActive {
+		call.retrying = false
+		ca.addRetryCounter(&ca.recoveredCalls, 1)
+	}
+	call.PacketCount++
+	return true
+}
+
+func (ca *CallAggregator) observeTrackedDialog(call *AggregatedCall, sip *data.SIPMetadata, attempt inviteAttempt, at time.Time) dialog.Change {
+	change := call.dialogState.Observe(dialogMessage(sip), maxTrackedInviteAttempts, maxConfirmedDialogs)
+	switch change {
+	case dialog.AttemptStarted:
+		if call.attempts == nil {
+			call.attempts = make(map[inviteAttempt]struct{})
+		}
+		call.attempts[attempt] = struct{}{}
+		call.currentAttempt = attempt
+		if call.fromTag == "" {
+			call.fromTag = sip.FromTag
+		}
+		if call.State == CallStateFailed || call.State == CallStateCancelled {
+			call.retrying = call.State == CallStateFailed
+			if call.retrying {
+				ca.addRetryCounter(&ca.retriesSeen, 1)
+			}
+			call.State = CallStateTrying
+			call.EndTime = time.Time{}
+			call.LastResponseCode = 0
+			call.RetryDeadline = time.Time{}
+			call.retryDeadlineKnown = false
+		}
+		ca.updateCallState(call, "INVITE", "", 0, at)
+	case dialog.AttemptProgress:
+		ca.updateCallState(call, "", "INVITE", sip.ResponseCode, at)
+	case dialog.DialogConfirmed:
+		call.toTag = sip.ToTag
+		ca.updateCallState(call, "", "INVITE", sip.ResponseCode, at)
+	case dialog.AttemptsExhausted:
+		switch sip.ResponseCode {
+		case 487:
+			ca.setContinuationDeadline(call, ca.cancelGrace)
+		case 503:
+			ca.setContinuationDeadline(call, ca.retryWindow)
+		}
+		ca.updateCallState(call, "", "INVITE", sip.ResponseCode, at)
+	case dialog.DialogEnded:
+		if !call.dialogState.Active() && call.dialogState.Pending() {
+			call.State = CallStateTrying
+		}
+	case dialog.DialogsExhausted:
+		ca.updateCallState(call, "BYE", "", 0, at)
+	}
+	if change == dialog.AttemptStarted || change == dialog.AttemptsExhausted || change == dialog.DialogsExhausted {
+		ca.nextAttemptVersion++
+		call.AttemptVersion = ca.nextAttemptVersion
+	}
+	return change
+}
+
+func (ca *CallAggregator) setContinuationDeadline(call *AggregatedCall, window time.Duration) {
+	if window > 0 {
+		call.RetryDeadline = ca.decisionTimeLocked(call).Add(window)
+		call.continuationWindow = window
+		call.retryDeadlineKnown = true
+	}
+}
+
+// Old peers without dialog tags retain ordinary display behavior. Their
+// transaction keys still fence retries and reused Call-IDs.
+func (ca *CallAggregator) observeLegacyAttempt(call *AggregatedCall, sip *data.SIPMetadata, attempt inviteAttempt, identified bool) bool {
 	if sip.Method == "INVITE" && identified {
 		if call.attempts == nil {
 			call.attempts = make(map[inviteAttempt]struct{})
@@ -1172,7 +1348,7 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 		if _, seen := call.attempts[attempt]; !seen {
 			if len(call.attempts) >= 8 {
 				ca.addRetryCounter(&ca.rejectedAttempts, 1)
-				return true
+				return false
 			}
 			call.attempts[attempt] = struct{}{}
 			if call.State == CallStateFailed && callRetryDeadlineKnown(call) && ca.decisionTimeLocked(call).Before(call.RetryDeadline) {
@@ -1195,17 +1371,17 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 		_, known := call.attempts[attempt]
 		_, failed := call.failedAttempts[attempt]
 		if !identified || !known || failed {
-			return true
+			return false
 		}
-		if sip.ResponseCode >= 400 {
+		if sip.ResponseCode >= 300 {
 			call.failedAttempts[attempt] = struct{}{}
 			if call.established {
 				call.currentAttempt = call.confirmedAttempt
-				return true // A failed in-dialog re-INVITE cannot end the established call.
+				return false
 			}
 			for other := range call.attempts {
 				if _, otherFailed := call.failedAttempts[other]; !otherFailed {
-					return true // Another INVITE can still answer.
+					return false
 				}
 			}
 		}
@@ -1221,18 +1397,7 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 		}
 	}
 	if sip.ResponseCode == 503 && sip.CseqMethod == "INVITE" && identified {
-		call.RetryDeadline = ca.decisionTimeLocked(call).Add(ca.retryWindow)
-		call.retryDeadlineKnown = true
-	}
-	if len(sip.MediaPorts) > 0 {
-		if call.mediaPorts == nil {
-			call.mediaPorts = make(map[uint32]struct{})
-		}
-		for _, port := range sip.MediaPorts {
-			if port > 0 && port <= 65535 && len(call.mediaPorts) < 16 {
-				call.mediaPorts[port] = struct{}{}
-			}
-		}
+		ca.setContinuationDeadline(call, ca.retryWindow)
 	}
 	if sip.Method == "INVITE" && sip.FromTag != "" {
 		call.fromTag = sip.FromTag
@@ -1241,14 +1406,6 @@ func (ca *CallAggregator) processSIPPacketFromDomainAt(packet *data.CapturedPack
 		call.toTag = sip.ToTag
 	}
 
-	// Update state based on SIP method
-	call.SIPMethod = sip.Method
-	ca.updateCallState(call, sip.Method, sip.CseqMethod, sip.ResponseCode, timestamp)
-	if call.retrying && call.State == CallStateActive {
-		call.retrying = false
-		ca.addRetryCounter(&ca.recoveredCalls, 1)
-	}
-	call.PacketCount++
 	return true
 }
 
@@ -1301,15 +1458,6 @@ func (ca *CallAggregator) updateCallState(call *AggregatedCall, method, cseqMeth
 			call.timewaitSince, call.timewaitKnown = ca.decisionTimeLocked(call), true
 			call.EndTime = timestamp // EndTime is set when BYE is received
 		}
-	case "CANCEL":
-		// Don't transition from terminal states
-		switch call.State {
-		case CallStateEnded, CallStateFailed, CallStateCancelled, CallStateBusy:
-			// Already in a terminal state, ignore CANCEL
-		default:
-			call.State = CallStateCancelled
-			call.EndTime = timestamp // Use packet timestamp instead of time.Now()
-		}
 	case "MESSAGE":
 		// A SIP MESSAGE is a standalone transaction (SMS / pager-mode), not a
 		// dialog — there is no BYE, so it must not be tracked as an ongoing
@@ -1325,13 +1473,17 @@ func (ca *CallAggregator) updateCallState(call *AggregatedCall, method, cseqMeth
 	}
 
 	// Handle provisional responses (1xx)
-	if responseCode == 180 {
+	inviteResponse := cseqMethod == "" || cseqMethod == "INVITE"
+	if responseCode >= 300 && call.State == CallStateActive {
+		return // A legacy response cannot end an already established call.
+	}
+	if responseCode == 180 && inviteResponse {
 		// 180 Ringing - phone is actually ringing
 		switch call.State {
 		case CallStateNew, CallStateTrying:
 			call.State = CallStateRinging
 		}
-	} else if responseCode == 183 {
+	} else if responseCode == 183 && inviteResponse {
 		// 183 Session Progress - early media established
 		switch call.State {
 		case CallStateNew, CallStateTrying, CallStateRinging:
@@ -1366,26 +1518,26 @@ func (ca *CallAggregator) updateCallState(call *AggregatedCall, method, cseqMeth
 				call.State = CallStateMessage
 				call.EndTime = timestamp
 			}
-		default:
+		case "", "INVITE":
 			// INVITE (or unknown / older hunter) — the call was answered.
 			switch call.State {
 			case CallStateNew, CallStateTrying, CallStateRinging, CallStateProgress:
 				call.State = CallStateActive
 			}
 		}
-	} else if responseCode == 486 {
+	} else if responseCode == 486 && inviteResponse {
 		// 486 Busy Here - callee is busy
 		call.State = CallStateBusy
 		call.EndTime = timestamp
-	} else if responseCode == 487 {
+	} else if responseCode == 487 && inviteResponse {
 		// 487 Request Terminated - server's response to CANCEL
 		call.State = CallStateCancelled
 		call.EndTime = timestamp
-	} else if responseCode >= 400 {
-		if cseqMethod != "" && cseqMethod != "INVITE" {
+	} else if responseCode >= 300 {
+		if !inviteResponse {
 			return
 		}
-		// Other 4xx/5xx errors - store the code for display (e.g., "E:401", "E:503")
+		// Store the final INVITE status for display.
 		call.State = CallStateFailed
 		call.LastResponseCode = responseCode
 		call.EndTime = timestamp // Use packet timestamp instead of time.Now()
@@ -1763,20 +1915,21 @@ func (ca *CallAggregator) GetCallCount() int {
 // Caller must hold at least a read lock (ca.mu.RLock()).
 func (ca *CallAggregator) deepCopyCall(call *AggregatedCall) AggregatedCall {
 	callCopy := AggregatedCall{
-		CallID:           call.CallID,
-		SMS:              types.CloneSMSRecords(call.SMS),
-		From:             call.From,
-		To:               call.To,
-		State:            call.State,
-		LastResponseCode: call.LastResponseCode,
-		StartTime:        call.StartTime,
-		EndTime:          call.EndTime,
-		LastPacketTime:   call.LastPacketTime,
-		TimewaitStart:    call.TimewaitStart,
-		PacketCount:      call.PacketCount,
-		SIPMethod:        call.SIPMethod,
-		RetryDeadline:    call.RetryDeadline,
-		AttemptVersion:   call.AttemptVersion,
+		CallID:             call.CallID,
+		SMS:                types.CloneSMSRecords(call.SMS),
+		From:               call.From,
+		To:                 call.To,
+		State:              call.State,
+		LastResponseCode:   call.LastResponseCode,
+		StartTime:          call.StartTime,
+		EndTime:            call.EndTime,
+		LastPacketTime:     call.LastPacketTime,
+		TimewaitStart:      call.TimewaitStart,
+		PacketCount:        call.PacketCount,
+		SIPMethod:          call.SIPMethod,
+		RetryDeadline:      call.RetryDeadline,
+		retryDeadlineKnown: call.retryDeadlineKnown,
+		AttemptVersion:     call.AttemptVersion,
 	}
 
 	// Deep copy pointer fields (RTPStats)

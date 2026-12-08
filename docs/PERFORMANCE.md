@@ -517,6 +517,69 @@ totals. Use all three lane length/capacity gauges together. Larger buffers
 absorb bounded bursts but cannot compensate indefinitely when arrival exceeds
 downstream service capacity.
 
+### Live Capture Backends and Receive Buffers
+
+Live hunter and tap sources with an effective BPF restriction use a dedicated
+receive-disabled Linux `AF_PACKET` socket on named Ethernet and loopback
+interfaces. The source installs the complete predicate before enabling reception.
+Unsupported interface and predicate combinations fail before activation.
+Select named interfaces when upgrading a restricted source configured with
+the libpcap `any` pseudo-interface.
+Unrestricted sources normally use the libpcap live handle. After successful
+startup, check the `backend` field of the `Capture source snaplen` log for the
+activated source. It is `af_packet` for the dedicated socket, `libpcap` for
+classic live capture, and `offline` for file capture. Restrictions can change
+with managed filters, so check this field again after a capture replacement.
+
+For tap and hunter, the requested kernel receive-buffer size comes from
+`--pcap-buffer-size`, then `LIPPYCAT_PCAP_BUFFER_SIZE`, then the root YAML
+`pcap_buffer_size` key. Values are bytes. Omitting the setting or supplying a
+nonpositive value selects 16 MiB. `--buffer-size` and `--sip-buffer-size`
+configure separate userspace capacities in packets.
+
+On Linux, use `ss -0 -a -n -e -m -p` in the capture process's network namespace
+with permission to see its packet sockets. Match the process and bound
+interface. A mapped libpcap packet ring appears in `/proc/<pid>/maps` as a
+mapping of the capture socket inode from `ss` or `/proc/<pid>/fd`. The mapped
+range gives its byte size. If libpcap does not expose a ring, record the
+effective ring size as unavailable. For the dedicated socket, the `rb` value
+in `skmem` reflects Linux `SO_RCVBUF` accounting. Linux may clamp the request
+to `net.core.rmem_max` and reports the resulting size doubled for bookkeeping.
+Compare requests and observed values using the same backend and accounting
+method.
+
+#### Comparing live backends with generated traffic
+
+Run the opt-in observation in a fresh Linux network namespace with permission
+to create packet sockets and configure its interfaces.
+
+```bash
+LIPPYCAT_TEST_CAPTURE_BACKENDS=1 go test -tags all -exec 'unshare -Urn' \
+  ./internal/pkg/capture -run '^TestLiveCaptureBackendObservations$' -count=1 -v
+```
+
+The test uses loopback and a disposable Ethernet pair. Each backend receives
+the same number of generated UDP packets with the same burst schedule and
+matching BPF condition. The reader fills a bounded userspace queue whose
+output is held during the observation. Each row gives the offered packet rate,
+requested buffer, effective socket accounting or ring size when available,
+and separate kernel, interface, and userspace drop deltas. Interpret the
+results as observations of that host and workload.
+
+One Linux 6.18 and libpcap 1.11 run sent 4,096 packets per row with a 4 MiB
+receive-buffer request and 64 slots in each userspace lane.
+
+| Interface | Backend | Effective receive buffer | Offered packets/s | Backend receive delta | Kernel drop delta | Interface drop delta | Userspace drop delta |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Loopback | libpcap | 4 MiB ring | 98,976 | 8,192 | 0 | 0 | 3,967 |
+| Loopback | Dedicated `AF_PACKET` | 8 MiB `SO_RCVBUF` | 106,640 | 4,096 | 0 | 0 | 3,967 |
+| Virtual Ethernet | libpcap | 4 MiB ring | 116,727 | 4,096 | 0 | 0 | 3,967 |
+| Virtual Ethernet | Dedicated `AF_PACKET` | 8 MiB `SO_RCVBUF` | 111,797 | 4,096 | 0 | 0 | 3,967 |
+
+The libpcap loopback receive sample counted two records per generated packet.
+Userspace refusals were identical in this run because the same bounded input
+and output lanes filled while their consumer was held.
+
 ### BPF Filters
 
 Use BPF filters to reduce capture scope and improve performance:
@@ -653,8 +716,6 @@ has not been apportioned to THP. See the [Go GC guidance on Linux THP](https://g
 and [Go's GODEBUG documentation](https://go.dev/doc/godebug). Go describes
 `disablethp` as a workaround that may be removed in a future release.
 
-#Capture heartbeat `packets_processed` counts logical outputs handed to the packet-buffer admission path, including refused admissions; it is separate from original backend records. Reconstruction can change that population. Backend receive, kernel-drop and interface-drop counters keep their backend scope, and their observations may overlap. None supplies a universal denominator for downstream, analysis or TUI detail losses. Hunter capture-buffer loss accumulation follows each buffer lifetime and samples its final joined tail, so replacing a buffer or ending before the next maintenance tick does not discard that buffer’s remaining refusal counts.
-
 ## Detector Capacity and Retention
 
 The stateful protocol detector bounds both active flow state and cached
@@ -723,6 +784,40 @@ top -p $(pgrep -f 'lc (sniff|hunt|process|tap)')
 ```
 
 ## Monitoring and Diagnostics
+
+### Capture and Hunter Heartbeats
+
+The local JSON log message `Capture heartbeat` at info level reports
+cumulative counters about every 30 seconds.
+Each active capture handle reports its interface's counters, alongside the
+latest session-wide samples and userspace buffer totals. The hunter gRPC
+heartbeat sends a separate set of source statistics to the processor.
+
+| Counter | Unit and scope |
+| --- | --- |
+| JSON `pcap_kernel_dropped` | Packet records the backend reports as dropped at the kernel receive stage for this handle. |
+| JSON `pcap_interface_dropped` | Interface packet drops reported through this handle when the backend supplies them. The dedicated Linux socket exports no separate interface-drop statistic. A zero value can mean unavailable. |
+| JSON `total_kernel_dropped` | Sum of the latest kernel and interface drop samples across the capture session. The underlying observations can overlap. |
+| JSON `packet_buffer_dropped` | Packet products refused by the shared regular and SIP userspace input lanes over the buffer's lifetime. SIP demotion retains a packet and has its own counter. |
+| gRPC `stats.packets_dropped` | Source collector's local refusal and discard total. It includes the capture input lanes, post-capture drops and selected-product retirement discards. Kernel and interface counters are outside this total. |
+
+For per-interface counters, subtract the prior sample for the same handle
+from the later sample. For session-wide counters, retain one sample per time
+interval for the shared scope and calculate its delta. Summing
+`total_kernel_dropped` or `packet_buffer_dropped` across interface rows would
+count the shared totals again. Session totals include the most recent sample
+from each interface, so their component sample times may differ. Divide a
+delta by the actual elapsed seconds for a rate. Start a new baseline after a
+handle, session or buffer replacement as appropriate, or when a counter
+decreases. For gRPC counters, use
+the same source and `counter_epoch`; the collector accumulates the lane
+refusals across buffer replacements and samples each buffer's final joined
+tail. Treat a missing epoch as unknown and a saturated count as a lower bound.
+
+`pcap_packets_received` keeps the backend's original record scope. The JSON
+`packets_processed` field counts logical outputs that reached packet-buffer
+admission, including refused products. Reassembly can change that population.
+Use stage-specific counters for processor queues, analysis and TUI loss.
 
 ### Detector Capacity Telemetry
 

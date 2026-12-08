@@ -158,9 +158,12 @@ type PacketEnvelope struct {
 	// direct capture carries IP fragments backing a TCP segment.
 	TCPOriginalFragmentCompletions []packetview.TCPFragmentCompletion `json:"-" yaml:"-"`
 
-	// CallLifecycleRejected is a local central-validation verdict. Raw forensic
-	// outputs can retain the packet, but it cannot mutate selected call owners.
-	CallLifecycleRejected bool
+	// CallLifecycleRejected is a trusted native or central validation verdict.
+	// Raw forensic output can retain the packet independently of call ownership.
+	CallLifecycleRejected bool `json:"-" yaml:"-"`
+	// CallLifecycleRetired records a verified retired origin. It can
+	// qualify an observation for independent signaling authorization only.
+	CallLifecycleRetired bool `json:"-" yaml:"-"`
 	// CaptureSelectionProof owns an original legacy signed-media artifact.
 	CaptureSelectionProof []byte
 	// LearnedCaptureEvidence owns typed candidate references and original proofs.

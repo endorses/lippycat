@@ -69,6 +69,8 @@ func TestProcessorTapReplaysTCPReusePCAPToMDF(t *testing.T) {
 				streamConfig := voip.DefaultConfig()
 				streamConfig.MaxStreams = 2
 				factory := voip.NewSipStreamFactoryWithConfig(t.Context(), handler, *streamConfig, nil)
+				drainer, ok := factory.(interface{ DrainCapture(context.Context) error })
+				require.True(t, ok, "finite replay requires a drainable SIP stream factory")
 				assembler := capture.NewTCPAssembler(factory)
 				t.Cleanup(func() { assembler.FlushAll(); require.NoError(t, factory.Shutdown()) })
 				file, err := os.Open(path)
@@ -84,6 +86,10 @@ func TestProcessorTapReplaysTCPReusePCAPToMDF(t *testing.T) {
 					packet := gopacket.NewPacket(raw, reader.LinkType(), gopacket.Default)
 					require.Nil(t, packet.ErrorLayer())
 					assembler.Assemble(packet.NetworkLayer().NetworkFlow(), packet.Layer(layers.LayerTypeTCP).(*layers.TCP), info.Timestamp)
+					// Join parser and sink work before reading the next record, as
+					// finite tap replay does before advancing its observation clock.
+					require.NoError(t, drainer.DrainCapture(t.Context()))
+					require.NoError(t, handler.DrainSIP(t.Context()))
 				}
 				require.NoError(t, file.Close())
 				require.Eventually(t, func() bool { return len(injected) == len(expected) }, time.Second, time.Millisecond, "both directions of both connections must reach the tap handler")
@@ -127,7 +133,7 @@ func TestProcessorTapReplaysTCPReusePCAPToMDF(t *testing.T) {
 						require.EqualValues(t, tcp.SrcPort, binary.BigEndian.Uint16(x2x3.FindAttribute(product.Attributes, x2x3.AttrSourcePort).Value))
 						require.EqualValues(t, tcp.DstPort, binary.BigEndian.Uint16(x2x3.FindAttribute(product.Attributes, x2x3.AttrDestPort).Value))
 					case <-time.After(5 * time.Second):
-						t.Fatal("replayed target SIP did not reach MDF")
+						t.Fatalf("replayed SIP message %s did not reach MDF", key)
 					}
 				}
 				require.Len(t, counts, 2)

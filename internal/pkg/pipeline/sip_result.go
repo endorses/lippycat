@@ -16,7 +16,8 @@ func SIPResultFromEvent(event sharedsip.Event, env *PacketEnvelope) SIPResult {
 func SIPResultFromEventWithSMS(event sharedsip.Event, env *PacketEnvelope, message *sms.Message) SIPResult {
 	result := SIPResult{
 		Timestamp: event.Timestamp, CallID: event.CallID, Method: event.Method,
-		CSeqMethod: event.CSeqMethod, CSeqNumber: event.CSeqNumber, ViaBranch: event.ViaBranch, ResponseCode: event.ResponseCode,
+		CSeqMethod: event.CSeqMethod, CSeqNumber: event.CSeqNumber, ResponseCode: event.ResponseCode,
+		ViaBranch: event.ViaBranch, ViaTopBranch: event.ViaTopBranch, ViaChain: event.ViaChain,
 		From: event.From, To: event.To, FromUser: event.FromUser, ToUser: event.ToUser,
 		FromURI: event.FromURI, ToURI: event.ToURI, FromTag: event.FromTag, ToTag: event.ToTag,
 		PAssertedIdentity: event.PAssertedIdentity, ContentType: event.ContentType,

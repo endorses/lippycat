@@ -1,7 +1,6 @@
 # VoIP call continuity and capture integrity
 
-**Status** SIP continuity implemented and tested. Multi-hop RTP admission
-remains open.
+**Status** Implemented and verified.
 
 Keep SIP transaction and dialog state distinct from the lifetime of a tracked
 call. A call with a pending attempt or an established dialog should retain its
@@ -149,10 +148,14 @@ Start with [capture telemetry](../../internal/pkg/capture/telemetry.go),
   failed branch exhausts all observed attempts.
 - [x] Verify the SIP changes in shared transition tests, the native processor,
   and task-authorized signaling and per-call PCAP output.
-- [ ] Preserve RTP eBPF enforcement when observations across multiple proxy
-  hops in one capture domain can be linked to the same negotiation.
+- [x] Preserve RTP eBPF enforcement when bounded, ordered Via evidence links
+  adjacent proxy hops observing the same INVITE and unchanged SDP. Match final
+  responses to their exact observed branches. Check linked RTP admission in a
+  live tap and exercise fallback for missing evidence, sibling forks, and
+  changed SDP.
 
 Distinct signaling addresses and identical SDP can still represent separate
-forks. The admission bridge uses the configured RTP eBPF fallback when the
-observations lack enough evidence to link the branches.
+forks. The admission bridge requires adjacent Via chains within the selected
+call lifetime. Matching only a shared upstream suffix or observing a different
+SDP body leaves the configured fallback in effect.
 [Tap admission behavior](../../cmd/tap/README.md#opt-in-voip-ebpf-media-admission)

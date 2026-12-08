@@ -753,8 +753,8 @@ func (c *Controller) response(detached context.Context, d *decision, e Entry) (b
 func resultBytes(r pipeline.SIPResult) int {
 	// All variable-size fields retained by the controller are charged as well as
 	// fixed result/map/slice storage. Packet bytes are charged by Entry.Size.
-	size := 512 + len(r.Body) + len(r.SDP)
-	for _, s := range []string{r.CallID, r.Method, r.CSeqMethod, r.ViaBranch, r.From, r.To, r.FromUser, r.ToUser, r.FromURI, r.ToURI, r.FromTag, r.ToTag, r.PAssertedIdentity, r.ContentType, r.SourceIP, r.DestinationIP} {
+	size := 592 + len(r.Body) + len(r.SDP)
+	for _, s := range resultStrings(r) {
 		size += len(s)
 	}
 	for key, value := range r.Headers {

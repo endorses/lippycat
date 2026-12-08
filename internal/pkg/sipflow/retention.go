@@ -177,6 +177,9 @@ func retentionFailure(err error) ProcessResult {
 // Parser string aliases remain charged by the retained parsed-input root.
 func ResultRetentionCost(event sharedsip.Event, envelope *pipeline.PacketEnvelope) (RetentionCost, error) {
 	cost := RetentionCost{Payload: uint64(len(event.Body)) + uint64(len(event.SDP)), Metadata: uint64(unsafe.Sizeof(pipeline.SIPResult{})) + uint64(len(event.Headers))*2*uint64(unsafe.Sizeof(""))}
+	if event.ViaTopBranch != event.ViaBranch {
+		cost.Metadata += uint64(len(event.ViaTopBranch))
+	}
 	if envelope != nil {
 		cost.Metadata += uint64(len(envelope.MatchedFilterIDs)) * uint64(unsafe.Sizeof(""))
 		cost.Metadata += uint64(unsafe.Sizeof(envelope.Source.NativeEncapsulationScope)) + uint64(envelope.Source.NativeEncapsulationScope.RetainedTextBytes())

@@ -21,6 +21,8 @@ type SIPResult struct {
 	CallID, Method, CSeqMethod     string
 	CSeqNumber                     uint64
 	ViaBranch                      string
+	ViaTopBranch                   string
+	ViaChain                       sip.ViaChain
 	ResponseCode                   int
 	From, To, FromUser, ToUser     string
 	FromURI, ToURI, FromTag, ToTag string

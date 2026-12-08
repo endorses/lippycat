@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/endorses/lippycat/internal/pkg/callregistry"
 	"github.com/endorses/lippycat/internal/pkg/logger"
@@ -189,6 +190,8 @@ type validatedObservation struct {
 
 func (validatedObservation) SIPObservationReceipt() {}
 
+func (*Bridge) ObservationReceiptBytes() uint64 { return uint64(unsafe.Sizeof(validatedObservation{})) }
+
 // ObserveValidated retains compatibility with value observers through staging.
 // Callers that may delay selection should carry the receipt returned in result
 // by ObserveValidatedReceipt; staging alone cannot prove receipt after eviction.
@@ -296,7 +299,10 @@ func (b *Bridge) observeValidated(result *pipeline.SIPResult) error {
 }
 
 func (b *Bridge) key(result pipeline.SIPResult, candidates []mediaadmission.MetadataRecord) mediaadmission.DialogKey {
-	key := mediaadmission.DialogKey{Domain: b.cfg.Domain, Session: b.session, CallID: result.CallID, FromTag: result.FromTag, ToTag: result.ToTag, Branch: result.ViaBranch, CSeq: result.CSeqNumber, CSeqMethod: result.CSeqMethod, ResponseCode: result.ResponseCode, DescriptorOnly: len(result.SDP) == 0, CSeqValid: validRecoveryCSeq(result)}
+	key := mediaadmission.DialogKey{Domain: b.cfg.Domain, Session: b.session, CallID: result.CallID, FromTag: result.FromTag, ToTag: result.ToTag, Branch: admissionViaBranch(result), CSeq: result.CSeqNumber, CSeqMethod: result.CSeqMethod, ResponseCode: result.ResponseCode, DescriptorOnly: len(result.SDP) == 0, CSeqValid: validRecoveryCSeq(result)}
+	if result.CSeqMethod == "INVITE" && result.ViaTopBranch != "" {
+		key.ViaChain = result.ViaChain
+	}
 	if call, exists := b.cfg.Registry.Call(result.CallID); exists {
 		key.LifetimeSession, key.LifetimeGeneration = call.Lifetime.Session, call.Lifetime.Generation
 	}
@@ -394,8 +400,15 @@ func (b *Bridge) selectedObservationKeyLocked(result pipeline.SIPResult, candida
 	return key
 }
 
+func admissionViaBranch(result pipeline.SIPResult) string {
+	if result.CSeqMethod == "INVITE" && result.ViaTopBranch != "" {
+		return result.ViaTopBranch
+	}
+	return result.ViaBranch
+}
+
 func sameTransaction(key mediaadmission.DialogKey, result pipeline.SIPResult) bool {
-	return key.CallID == result.CallID && key.FromTag == result.FromTag && key.Branch != "" && key.Branch == result.ViaBranch && key.CSeq == result.CSeqNumber && key.CSeqMethod == result.CSeqMethod
+	return key.CallID == result.CallID && key.FromTag == result.FromTag && key.Branch != "" && key.Branch == admissionViaBranch(result) && key.CSeq == result.CSeqNumber && key.CSeqMethod == result.CSeqMethod
 }
 func compatible(key mediaadmission.DialogKey, result pipeline.SIPResult) bool {
 	if key.CallID != result.CallID {
@@ -567,10 +580,14 @@ func (b *Bridge) Selected(result pipeline.SIPResult) error {
 		lifetimePermitted = false
 	}
 	if lifetimePermitted && result.ResponseCode >= 300 && !recoveryKey.HeaderConflict {
-		b.rejectDerivation(current, result)
+		if !b.recordLinkedInviteFailure(current, recoveryKey) {
+			b.rejectDerivation(current, result)
+		}
 	} else if lifetimePermitted && validRecoveryCSeq(result) && !recoveryKey.HeaderConflict && result.ResponseCode > 100 && result.ResponseCode < 300 && (result.CSeqMethod == "INVITE" || result.CSeqMethod == "UPDATE") {
-		b.requireRequestDerivation(current, result)
-		retireSuperseded, retirementCSeq = b.acceptDerivation(current, result)
+		if !b.recordLinkedInviteAnswer(current, recoveryKey) {
+			b.requireRequestDerivation(current, result)
+			retireSuperseded, retirementCSeq = b.acceptDerivation(current, result)
+		}
 	}
 	if lifetimePermitted && !known && !current.known && (result.Method == "INVITE" || result.CSeqMethod == "INVITE") {
 		// An absent/expired pending offer cannot prove a selected call has no

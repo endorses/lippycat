@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/endorses/lippycat/internal/pkg/counterutil"
+	"github.com/endorses/lippycat/internal/pkg/sip"
 )
 
 // DialogKey deliberately includes a lifetime and transaction identity. The SIP
@@ -24,6 +25,7 @@ type DialogKey struct {
 	Branch     string
 	CSeq       uint64
 	CSeqMethod string
+	ViaChain   sip.ViaChain
 	// Message role prevents an answer from overwriting its offer's derivation.
 	ResponseCode                        int
 	DescriptorOnly                      bool
@@ -178,7 +180,7 @@ func (s *MetadataStore) addCounter(counter *uint64, count uint64) {
 // retained endpoint/map storage, and per-entry/list overhead. It bounds charged
 // retained state; the Go allocator's runtime bookkeeping is not an RSS guarantee.
 func metadataBytes(key DialogKey, endpoints int) int {
-	return 352 + len(key.CallID) + len(key.FromTag) + len(key.ToTag) + len(key.Branch) + len(key.CSeqMethod) + endpoints*128
+	return 416 + len(key.CallID) + len(key.FromTag) + len(key.ToTag) + len(key.Branch) + len(key.CSeqMethod) + endpoints*128
 }
 
 func (s *MetadataStore) Observe(key DialogKey, endpoints []EndpointKey, now time.Time) error {

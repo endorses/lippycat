@@ -69,8 +69,8 @@ func mulCost(n, count uint64) (uint64, bool) {
 	return n * count, true
 }
 
-func resultStrings(r pipeline.SIPResult) [16]string {
-	return [16]string{r.CallID, r.Method, r.CSeqMethod, r.ViaBranch, r.From, r.To, r.FromUser, r.ToUser, r.FromURI, r.ToURI, r.FromTag, r.ToTag, r.PAssertedIdentity, r.ContentType, r.SourceIP, r.DestinationIP}
+func resultStrings(r pipeline.SIPResult) [17]string {
+	return [17]string{r.CallID, r.Method, r.CSeqMethod, r.ViaBranch, r.ViaTopBranch, r.From, r.To, r.FromUser, r.ToUser, r.FromURI, r.ToURI, r.FromTag, r.ToTag, r.PAssertedIdentity, r.ContentType, r.SourceIP, r.DestinationIP}
 }
 func messageCost(m *sms.Message) (p, b uint64) {
 	if m == nil {
@@ -148,6 +148,7 @@ func cloneResult(r pipeline.SIPResult) pipeline.SIPResult {
 	r.Method = strings.Clone(r.Method)
 	r.CSeqMethod = strings.Clone(r.CSeqMethod)
 	r.ViaBranch = strings.Clone(r.ViaBranch)
+	r.ViaTopBranch = strings.Clone(r.ViaTopBranch)
 	r.From = strings.Clone(r.From)
 	r.To = strings.Clone(r.To)
 	r.FromUser = strings.Clone(r.FromUser)

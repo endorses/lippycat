@@ -510,6 +510,7 @@ func cloneRecord(value *record) *record {
 // SIP bodies, SDP, packets, transport metadata claims or their backing buffers.
 func selectionProof(event sip.Event) sip.Event {
 	event.Body, event.SDP = nil, nil
+	event.ViaTopBranch, event.ViaChain = "", sip.ViaChain{}
 	headers := make(map[string]string, len(event.Headers))
 	for key, value := range event.Headers {
 		headers[strings.Clone(key)] = strings.Clone(value)
@@ -696,7 +697,7 @@ func recordBytes(value *record) int {
 	if value == nil {
 		return 0
 	}
-	cost := 512 + len(value.fromURI) + len(value.toURI) + len(value.call.Info.CallID) + value.dialogState.RetainedBytes()
+	cost := 592 + len(value.fromURI) + len(value.toURI) + len(value.call.Info.CallID) + value.dialogState.RetainedBytes()
 	for _, dialog := range value.call.Dialogs {
 		cost += 64 + len(dialog.FromTag) + len(dialog.ToTag)
 	}

@@ -20,6 +20,8 @@ type derivationSide struct {
 }
 
 type derivationState struct {
+	inviteHops                       []inviteHop
+	initialInvite                    bool
 	delayedAckAnswered               bool
 	delayedAckBranch                 string
 	cseq                             uint64
@@ -99,7 +101,10 @@ func derivationCost(side derivationSide, state *derivationState) (int, int) {
 		return 0, 0
 	}
 	endpoints := len(state.endpoints) + len(state.retirementEndpoints) + len(state.retainedEndpoints)
-	bytes := 552 + len(side.sender) + len(side.peer) + len(side.initiator) + len(state.branch) + len(state.method) + len(state.prackBranch) + len(state.repeatedAckBranch) + len(state.delayedAckBranch) + endpoints*128
+	bytes := 576 + len(side.sender) + len(side.peer) + len(side.initiator) + len(state.branch) + len(state.method) + len(state.prackBranch) + len(state.repeatedAckBranch) + len(state.delayedAckBranch) + endpoints*128
+	for _, hop := range state.inviteHops {
+		bytes += 88 + len(hop.branch)
+	}
 	if state.previous != nil {
 		priorBytes, priorEndpoints := derivationCost(side, state.previous)
 		bytes += priorBytes
@@ -300,6 +305,9 @@ func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.Met
 	if key.HeaderConflict {
 		return b.observeConflict(call, record)
 	}
+	if handled, usable := b.observeInviteHopRecord(call, record); handled {
+		return usable
+	}
 	if key.CSeqMethod == "PRACK" && key.ResponseCode == 0 {
 		return b.observePRACK(call, record)
 	}
@@ -372,6 +380,9 @@ func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.Met
 			return false
 		}
 		if key.CSeq == old.cseq {
+			if key.Branch == old.branch && key.CSeqMethod == old.method {
+				next.inviteHops, next.initialInvite = old.inviteHops, old.initialInvite
+			}
 			next.endpointsHealthy = old.endpointsHealthy
 			next.delayedAckAnswered, next.delayedAckBranch = old.delayedAckAnswered, old.delayedAckBranch
 			next.observed = old.observed
@@ -440,6 +451,10 @@ func (b *Bridge) observeDerivation(call *selectedCall, record mediaadmission.Met
 			next.previous = rollbackDerivation(old)
 			next.recoveryPending = next.recoveryPending || old.recoveryPending || unresolvedState(old)
 		}
+	}
+	if next.inviteHops == nil && key.ResponseCode == 0 && linkedInviteKey(key) && next.complete && next.hasSDP {
+		next.inviteHops = []inviteHop{{chain: key.ViaChain, branch: strings.Clone(key.Branch)}}
+		next.initialInvite = record.Key.ToTag == ""
 	}
 	if delayedACK || ackRetransmission {
 		next.branch, next.method = old.branch, "INVITE"
@@ -640,7 +655,7 @@ func (b *Bridge) rejectDerivation(call *selectedCall, result pipeline.SIPResult)
 	b.bindEarlyDerivation(call, key)
 	retired := false
 	for side, state := range call.derivations {
-		if side.prack || side.initiator != result.FromTag || state.cseq != result.CSeqNumber || state.branch != result.ViaBranch || state.method != result.CSeqMethod {
+		if side.prack || side.initiator != key.FromTag || state.cseq != key.CSeq || state.branch != key.Branch || state.method != key.CSeqMethod {
 			continue
 		}
 		if side.peer != "" && side.sender != result.ToTag && side.peer != result.ToTag {

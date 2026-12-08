@@ -129,6 +129,7 @@ type MetadataObserver interface {
 // validated result before selection or registry callbacks can delay it.
 type ReceiptMetadataObserver interface {
 	ObserveValidatedReceipt(*pipeline.SIPResult) error
+	ObservationReceiptBytes() uint64
 }
 
 type Config struct {
@@ -383,6 +384,9 @@ func (o *Orchestrator) analyze(message Message, prepare bool) (out ProcessResult
 		cost, err := ResultRetentionCost(event, message.Envelope)
 		if err != nil {
 			return fail(err)
+		}
+		if observer, ok := o.cfg.MetadataObserver.(ReceiptMetadataObserver); ok && !prepare {
+			cost.Metadata += observer.ObservationReceiptBytes()
 		}
 		copied, err := reserveCost(owner, cost)
 		if err != nil {

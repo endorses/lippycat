@@ -1461,11 +1461,12 @@ selected calls. It is off by default and retains libpcap capture. Use
 `--rtp-ebpf-failure-policy=closed` to change the default scoped runtime fail-open
 behavior. Mode/policy flags alone do not enable it. Pre-match RTP is not retained.
 
-Within one capture domain, SIP observations of the same Call-ID and CSeq on
-different top Via branches can trigger the configured fallback even when the
-signaling addresses differ and the SDP matches. The branch and SDP observations
-can also represent separate forks, so the admission bridge retains its
-conservative behavior.
+Within one capture domain, an INVITE with SDP can retain RTP admission across
+adjacent proxy hops when the observed Via chains differ by one prepended hop
+and the SDP is unchanged. The admission bridge checks responses against their
+own observed request branches. Missing Via evidence, sibling forks, divergent
+responses, and changes to SDP still use the configured fallback. Reliable
+provisional negotiation continues to require exact branch linkage.
 
 VoIP RTP admission settings under `hunter.voip.rtp_ebpf` and `tap.voip.rtp_ebpf` are checked before debug listeners, stores or kernel setup, even when admission is disabled. Booleans accept only true/false; counts require positive integers or unsigned decimal text, and `shadow_sample_every` must fit uint32. Durations accept positive duration strings or integer nanoseconds. Nulls, fractional counts, overflow and invalid mode/policy names fail. Changed flags override the corresponding lower-priority leaf, including explicit false. Startup uses the checked, detached candidate. Existing defaults, enabled-session representation limits and interface-domain rules remain unchanged; mode or policy alone never enables admission.
 

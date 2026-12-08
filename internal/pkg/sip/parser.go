@@ -64,6 +64,8 @@ type SIPEvent struct {
 	StartLine, Method, RequestURI, CSeqMethod          string
 	CSeqNumber                                         uint64
 	ViaBranch                                          string
+	ViaTopBranch                                       string
+	ViaChain                                           ViaChain
 	ResponseCode                                       int
 	CallID, From, To, FromUser, ToUser, FromURI, ToURI string
 	FromTag, ToTag, PAssertedIdentity, ContentType     string
@@ -105,7 +107,8 @@ func IsStartLine(line string) bool {
 
 func Parse(data []byte, opts ParseOptions) (SIPEvent, error) {
 	var ev SIPEvent
-	if len(data) > MaxMessageSize {
+	truncated := len(data) > MaxMessageSize
+	if truncated {
 		data = data[:MaxMessageSize]
 	}
 	headerEnd, sepLen := bytes.Index(data, []byte("\r\n\r\n")), 4
@@ -140,7 +143,18 @@ func Parse(data []byte, opts ParseOptions) (SIPEvent, error) {
 	var contentLengths []string
 	var previousHeader string
 	var reliableEvidence reliableEvidenceAccumulator
+	var viaEvidence viaChainAccumulator
 	var topVia string
+	finishHeader := func() {
+		if previousHeader == "" {
+			return
+		}
+		value := ev.Headers[previousHeader]
+		reliableEvidence.observe(previousHeader, value)
+		if previousHeader == "via" && sepLen != 0 && !truncated {
+			viaEvidence.observe(value)
+		}
+	}
 	for _, raw := range lines[1:] {
 		raw = bytes.TrimSuffix(raw, []byte("\r"))
 		if len(raw) > 0 && (raw[0] == ' ' || raw[0] == '\t') {
@@ -155,9 +169,7 @@ func Parse(data []byte, opts ParseOptions) (SIPEvent, error) {
 			}
 			continue
 		}
-		if previousHeader != "" {
-			reliableEvidence.observe(previousHeader, ev.Headers[previousHeader])
-		}
+		finishHeader()
 		previousHeader = ""
 		line := bytes.TrimSpace(raw)
 		if len(line) == 0 {
@@ -198,9 +210,7 @@ func Parse(data []byte, opts ParseOptions) (SIPEvent, error) {
 		}
 		ev.Headers[name] = value
 	}
-	if previousHeader != "" {
-		reliableEvidence.observe(previousHeader, ev.Headers[previousHeader])
-	}
+	finishHeader()
 	ev.ReliableHeaderEvidence = reliableEvidence.result()
 	bodyStart := headerEnd + sepLen
 	if bodyStart < len(data) {
@@ -246,6 +256,14 @@ func Parse(data []byte, opts ParseOptions) (SIPEvent, error) {
 		if ok && strings.EqualFold(key, "branch") {
 			ev.ViaBranch = strings.Trim(value, "\" ")
 			break
+		}
+	}
+	if chain, branch := viaEvidence.result(); branch != "" {
+		// Keep the first Via of a validated chain separate from legacy
+		// single-line extraction, which existing peers use for matching.
+		ev.ViaChain, ev.ViaTopBranch = chain, ev.ViaBranch
+		if branch != ev.ViaBranch {
+			ev.ViaTopBranch = strings.Clone(branch)
 		}
 	}
 	return ev, nil

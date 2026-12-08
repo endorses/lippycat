@@ -120,13 +120,24 @@ func TestNativeDialogSignalingReachesAuthorizedOutputs(t *testing.T) {
 			require.NoError(t, p.Shutdown())
 			require.EqualValues(t, len(payloads), p.getLIEncodingStats().X2Encoded-before.X2Encoded)
 			require.Equal(t, frames, protocolHandoverPCAP(t, dir, "sip"))
+			// The MDF reads pooled TLS streams independently. X2 sequence
+			// numbers carry signaling order across those connections.
+			parser := x2x3.NewAttributeParser()
+			seen := make([]bool, len(payloads))
 			var correlation uint64
-			for i, payload := range payloads {
+			for i := range payloads {
 				product, ok := <-received
 				require.True(t, ok, "expected X2 product %d: %v", i, ctx.Err())
 				require.Equal(t, task.XID, product.Header.XID)
 				require.Equal(t, x2x3.PDUTypeX2, product.Header.Type)
-				require.Equal(t, payload, product.Payload)
+				attribute := x2x3.FindAttribute(product.Attributes, x2x3.AttrSequenceNumber)
+				require.NotNil(t, attribute, "X2 product lacks its sequence number")
+				sequence, err := parser.ParseSequenceNumber(attribute)
+				require.NoError(t, err)
+				require.Less(t, sequence, uint32(len(payloads)))
+				require.False(t, seen[sequence], "duplicate X2 sequence %d", sequence)
+				require.Equal(t, payloads[sequence], product.Payload, "X2 sequence %d", sequence)
+				seen[sequence] = true
 				if i == 0 {
 					correlation = product.Header.CorrelationID
 				}

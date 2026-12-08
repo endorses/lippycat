@@ -169,26 +169,42 @@ func TestEnvelopeBridgePreservesAcceptedBatchAcrossPause(t *testing.T) {
 		})
 	}
 
-	envelopes := make(chan *pipeline.PacketEnvelope, 50)
+	const total = 50
+	envelopes := make(chan *pipeline.PacketEnvelope, total)
 	env := telemetryUDPEnvelope(t, pipeline.SourceLiveCapture, []byte("pause"))
-	for range 50 {
-		envelopes <- env
-	}
+	// With one envelope available, the first timer flush has a known size.
+	envelopes <- env
 	done := make(chan struct{})
 	go func() {
 		bridge.run(envelopes)
 		close(done)
 	}()
+	finish := sync.OnceFunc(func() {
+		close(envelopes)
+		select {
+		case <-accepted:
+		case <-done:
+		}
+		pause.Resume()
+		<-done
+	})
+	t.Cleanup(finish)
 
-	<-accepted
-	require.Eventually(t, func() bool { return pendingPackets.liveLen() == 50 }, time.Second, time.Millisecond)
-	require.Equal(t, int64(50), GetBridgeStats().PacketsReceived)
+	select {
+	case <-accepted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("bridge did not queue the first batch")
+	}
+	for range total - 1 {
+		envelopes <- env
+	}
+	require.Eventually(t, func() bool { return pendingPackets.liveLen() == 1 }, time.Second, time.Millisecond)
+	require.Equal(t, int64(1), GetBridgeStats().PacketsReceived)
 	require.Zero(t, GetBridgeStats().BatchQueuePacketDrops)
 
-	pause.Resume()
-	close(envelopes)
-	<-done
-	require.Len(t, DrainPendingPackets(false), 50)
+	finish()
+	require.Len(t, DrainPendingPackets(false), total)
+	require.Equal(t, int64(total), GetBridgeStats().PacketsReceived)
 	require.Zero(t, GetBridgeStats().QueueDepth)
 }
 
